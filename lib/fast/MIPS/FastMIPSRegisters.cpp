@@ -76,6 +76,8 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // of vector registers of sixteen bytes. The lifter writes the register
   // that is always zero as the number.
   const uint8_t Width = Model.Target->FullRegWidth;
+  if (isMIPSN32(Image.Arch))
+    Model.SignedPointerBytes = Model.Target->PointerSize;
   const unsigned ABIWord = Model.Target->integerReturnWordBytes();
   // The R5900 adds its second HI and LO, its shift amount and its
   // floating-point accumulator and condition after them.

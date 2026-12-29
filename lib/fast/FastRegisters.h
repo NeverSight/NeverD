@@ -176,6 +176,9 @@ struct RegisterModel {
 
   /// Bytes of an address: of the stack pointer and of what a jump goes to.
   unsigned AddressBytes = 8;
+  /// A narrower pointer represented in an address register by sign extension.
+  /// Zero when the ABI does not have such a representation.
+  unsigned SignedPointerBytes = 0;
   uint32_t StackPointer = 0;
   /// The cell the convention keeps a frame address in, or UINT32_MAX.
   uint32_t FramePointer = UINT32_MAX;

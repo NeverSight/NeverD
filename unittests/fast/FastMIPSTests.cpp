@@ -472,6 +472,43 @@ TEST(FastMIPS, PlacesTheOffsetAndOriginOfLargeFileSeek) {
   }
 }
 
+TEST(FastMIPS, N32UsesSignedPointersForLinkedImportsAndTheFrame) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Load, uint32_t Base, bool High = false) {
+      const uint32_t Page = High ? 0x80402000 : 0x402000;
+      auto Image = classicImage(
+          A, {0x27bdfff0, 0xffbf0008, 0xffbc0000, // frame, save ra and gp
+              High ? 0x3c018001u : 0x3c010001u, Base, 0x243c9000, 0x24040005,
+              0x24050007,                   // fd and offset in full registers
+              Load, 0x0320f809, 0x24060002, // jalr t9; set origin
+              0xdfbc0000, 0xdfbf0008, 0x03e00008, 0x27bd0010});
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", Page,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "lseek64", Page + 16);
+      fasttest::bindImport(Image, "other", (Page ^ 0x80000000) + 16);
+      return fasttest::decompile(Image, {{Image.Entry, "seeks"}});
+    };
+    constexpr uint32_t AddEntry = 0x00390821;      // addu at,at,t9
+    const auto Exact = Read(0x8f998010, AddEntry); // lw t9,-32752(gp)
+    EXPECT_NE(Exact.find("lseek64(5, 7, 2)"), std::string::npos) << Exact;
+    EXPECT_EQ(Exact.find("stack_"), std::string::npos) << Exact;
+    EXPECT_EQ(Exact.find(" = ra;"), std::string::npos) << Exact;
+    const auto High = Read(0x8f998010, AddEntry, true);
+    EXPECT_NE(High.find("lseek64(5, 7, 2)"), std::string::npos) << High;
+    EXPECT_EQ(High.find("other("), std::string::npos) << High;
+    for (const uint32_t Load :
+         {0x9f998010u, 0xdf998010u, 0x8f998014u}) { // lwu, ld, other slot
+      const auto Other = Read(Load, AddEntry);
+      EXPECT_EQ(Other.find("lseek64("), std::string::npos) << Other;
+    }
+    const auto Unknown = Read(0x8f998010, 0x00240821); // addu at,at,a0
+    EXPECT_EQ(Unknown.find("lseek64("), std::string::npos) << Unknown;
+  }
+}
+
 TEST(FastMIPS, ShowsTheTrapBeforeTheEffectOnTheContinuingPath) {
   for (Arch A : ClassicProfiles) {
     SCOPED_TRACE(getArchName(A));

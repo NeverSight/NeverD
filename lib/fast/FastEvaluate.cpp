@@ -844,6 +844,68 @@ bool BlockEvaluator::clearAbove(const WalkOp &Op, unsigned Kept) {
   return true;
 }
 
+/// The low word of an ABI pointer, plus a displacement, sign extended back
+/// to a register. Keep the origin only for a stack or image address. An
+/// arbitrary register can have significant high bits.
+static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
+  const unsigned Bytes = Values.node(Word).Size;
+  int64_t By = 0;
+  if (Values.isOperation(Word, NdOp::INT_ADD)) {
+    const auto &Add = Values.node(Word);
+    if (Add.B == NoValue || !Values.isConstant(Add.B) ||
+        Values.node(Add.B).Aux != ValueGraph::NotAddress ||
+        Values.node(Add.B).Size != Bytes)
+      return NoValue;
+    By = Values.signedConstant(Add.B);
+    Word = Add.A;
+  }
+  if (Word == NoValue || !Values.isOperation(Word, NdOp::SUBBYTES))
+    return NoValue;
+  const auto &Part = Values.node(Word);
+  if (Part.Size != Bytes || Values.asConstant(Part.B) != 0 ||
+      Values.node(Part.A).Size != Width)
+    return NoValue;
+  const auto Base = Part.A;
+  const unsigned Bits = Bytes * 8;
+  if (Values.isStackRelative(Base)) {
+    int64_t Offset;
+    if (llvm::AddOverflow(Values.stackOffset(Base), By, Offset) ||
+        !llvm::isIntN(Bits, Offset))
+      return NoValue;
+    return Values.stack(Offset, Width, Values.stackAfter(Base));
+  }
+  if (!Values.isConstant(Base) ||
+      Values.node(Base).Aux != ValueGraph::IsAddress)
+    return NoValue;
+  const uint64_t Address = Values.constantBits(Base) + By;
+  return Values.constant(llvm::SignExtend64(Address, Bits), Width,
+                         ValueGraph::IsAddress);
+}
+
+/// A loaded import must have the ABI pointer width and reach the jump with
+/// the promised extension. The ELF slot key is the narrow virtual address.
+static std::optional<va_t> importSlot(const ValueGraph &Values,
+                                      const RegisterModel &Registers,
+                                      Value Target) {
+  unsigned Width = Registers.AddressBytes;
+  if (Registers.SignedPointerBytes) {
+    const auto &Extended = Values.node(Target);
+    if (!Values.isOperation(Target, NdOp::INT_SEXT) || Extended.Size != Width)
+      return std::nullopt;
+    Target = Extended.A;
+    Width = Registers.SignedPointerBytes;
+  }
+  const auto &Read = Values.node(Target);
+  if (Read.Kind != ValueKind::Load || Read.Aux != 0 || Read.Size != Width)
+    return std::nullopt;
+  const auto Slot = Values.asConstant(Read.A);
+  if (!Slot || !Registers.SignedPointerBytes)
+    return Slot;
+  if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
+    return std::nullopt;
+  return *Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8);
+}
+
 Value BlockEvaluator::address(Value V) const {
   // A lifter may widen an address past the machine's own width with
   // zeros before it reads through it: the address is the one widened.
@@ -2734,7 +2796,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
                                   Values.node(B).Size != Op.Output.Size))
           level(Op, A, B);
-        Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+        Made = NoValue;
+        if (Registers.SignedPointerBytes && Op.Opcode == NdOp::INT_SEXT &&
+            Op.Output.Size == Registers.AddressBytes &&
+            Values.node(A).Size == Registers.SignedPointerBytes)
+          Made = signedAddress(Values, A, Op.Output.Size);
+        if (Made == NoValue)
+          Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
       }
       // `or %edi, %eax` with every bit of edi set reads no result in eax.
       if (Op.NumInputs == 2 && BeforeRead.Instruction == Instruction &&
@@ -3166,16 +3234,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           S.ThroughSlot = true;
         }
         if (S.A != NoValue && ImportSlots) {
-          const ValueNode &Read =
-              Values.node(jumpTarget(Values, Registers, Destination));
-          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
-              Read.Size == Registers.AddressBytes)
-            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
-                Slot && ImportSlots->importAt(*Slot)) {
-              S.A = NoValue;
-              S.Target = *Slot;
-              S.ThroughSlot = true;
-            }
+          const Value Target = jumpTarget(Values, Registers, Destination);
+          if (const auto Slot = importSlot(Values, Registers, Target);
+              Slot && ImportSlots->importAt(*Slot)) {
+            S.A = NoValue;
+            S.Target = *Slot;
+            S.ThroughSlot = true;
+          }
         }
         S.NeverReturns = Calls && Insn.CallNeverReturns;
         S.Size =
