@@ -21,6 +21,7 @@
 
 #include "neverd/emulation/ProcessReportFields.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
@@ -227,10 +228,17 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
 
 void writeHexArray(llvm::json::OStream &J, llvm::StringRef Key,
                    llvm::ArrayRef<uint64_t> Values) {
-  J.attributeArray(Key, [&] {
-    for (uint64_t Value : Values)
-      J.value(bits(Value));
+  // Only bits(uint64_t) contributes text here. Its hexadecimal digits need
+  // no escaping; keep arbitrary strings on the regular JSON writer.
+  J.attributeBegin(Key);
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << '[';
+    llvm::interleave(
+        Values, OS, [&](uint64_t Value) { OS << '"' << bits(Value) << '"'; },
+        ",");
+    OS << ']';
   });
+  J.attributeEnd();
 }
 
 void writeNativeCalls(llvm::json::OStream &J, const ProcessResult &Result) {

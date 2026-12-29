@@ -6615,6 +6615,12 @@ Unlike the probe, `emulate` distinguishes guest failures and incomplete stops
 from a successful return. Keep the JSON report for exits 2 and 3; see
 [process exit codes](process-emulation.md). No separate probe is required.
 
+`ProcessReport.HexTraceKeepsEmptyArraysAndFullWidthWords` checks the
+compact hexadecimal array spelling shared by register captures, traces and
+call arguments. Empty arrays stay empty; zero, repeated words and all 64 bits
+must retain their order and lowercase digits. The cross-profile stream test
+also checks canonical JSON and escaping of names and diagnostics.
+
 `ProcessPublic.CLIResponsePreservesLargeJSONAndQuotedEnvironment` checks
 that `emulate` streams exactly the SDK's report and a single newline to
 stdout and to `-o`. A rejected request leaves a previous report intact.

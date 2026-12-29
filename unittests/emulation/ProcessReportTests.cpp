@@ -101,6 +101,19 @@ TEST(ProcessReport, StreamKeepsCanonicalBytesAndNativeCallShapeAcrossProfiles) {
   }
 }
 
+TEST(ProcessReport, HexTraceKeepsEmptyArraysAndFullWidthWords) {
+  ProcessResult R{ProcessProfile::AndroidNativeAArch64,
+                  GuestArchitecture::AArch64,
+                  ExecutionBackendKind::Unicorn,
+                  {}};
+  EXPECT_NE(processResultJSON(R).find(R"("trace":[])"), std::string::npos);
+  R.Trace = {0, 0xa, 0x10, 0xabcdef, 0x8000000000000000ULL, UINT64_MAX, 0};
+  const auto Text = processResultJSON(R);
+  EXPECT_NE(Text.find(R"("trace":["0","a","10","abcdef",)"
+                      R"("8000000000000000","ffffffffffffffff","0"])"),
+            std::string::npos);
+}
+
 TEST(ProcessReport,
      CPUStateObservationIsStrictLosslessAndKeepsFailureSeparate) {
   auto Default = llvm::cantFail(processOptionsFromJSON(R"({"android":{}})"));
