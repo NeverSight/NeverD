@@ -516,6 +516,50 @@ TEST(MedStackDelta, EntryProofRetainsOccurrenceAndFormatIdentity) {
   }
 }
 
+TEST(MedStackDelta, CallbackStackIsNotACopyOfTheIncomingStack) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedFunc F;
+  F.Entry = 0x1000;
+  auto SP = rsp(0);
+  SP.TheArch = Arch::X86;
+  SP.RegOff = TRI.StackPointer;
+  SP.Size = 4;
+  MedBlock Runtime;
+  Runtime.Id = 0;
+  Runtime.StartAddr = F.Entry;
+  MedOp Frame;
+  Frame.Opcode = NdOp::COPY;
+  Frame.Output = SP;
+  Frame.Output.SSAVer = 1;
+  Frame.addInput(SP);
+  Frame.RegistrationRoot = MedOp::RegistrationRootKind::CallbackStackPointer;
+  ASSERT_TRUE(hasValidRegistrationRootShape(Frame));
+  Runtime.Ops.push_back(Frame);
+  F.Blocks.push_back(std::move(Runtime));
+
+  // All three queries use the same definition identity. A private callback
+  // stack does not inherit ESP. A restored stack has a COFF-only offset.
+  auto &Root = F.Blocks.front().Ops.front();
+  MedDefSiteIndex Defs(F);
+  ASSERT_FALSE(
+      stackPtrDelta(F, TRI, Root.Output, 0, &Defs, BinaryFormat::COFF));
+  Root.RegistrationRoot = MedOp::RegistrationRootKind::RestoredStackPointer;
+  Root.RegistrationStackOffset = -16;
+  Defs.invalidate();
+  ASSERT_TRUE(hasValidRegistrationRootShape(Root));
+  for (bool Reversed : {false, true}) {
+    const auto First = Reversed ? BinaryFormat::COFF : BinaryFormat::ELF;
+    const auto Last = Reversed ? BinaryFormat::ELF : BinaryFormat::COFF;
+    for (auto Format : {First, Last}) {
+      const std::optional<int64_t> Expected = Format == BinaryFormat::COFF
+                                                  ? std::optional<int64_t>(-20)
+                                                  : std::nullopt;
+      EXPECT_EQ(stackPtrDelta(F, TRI, Root.Output, 0, &Defs, Format), Expected);
+    }
+    Defs.invalidate();
+  }
+}
+
 TEST(MedStackDelta, FallbackIndexKeepsFreshProofsAcrossQueryOrder) {
   MedFunc F;
   const MedVar Last = joinChain(F, 65, {16, 16});

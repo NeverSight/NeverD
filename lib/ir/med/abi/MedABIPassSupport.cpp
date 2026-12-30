@@ -1878,13 +1878,11 @@ static StackDeltaWalk stackPtrDeltaUncached(const MedFunc &Func,
   const MedOp *Def = Site.Op;
   const MedBlock &DefBlock = *Site.Block;
 
-  // The runtime enters a filter or a handler with a stack pointer it knows:
-  // no copy of the function's own at entry, whatever the operation reads.
+  // A runtime frame is not a copy of the incoming register. Let the
+  // entry-offset proof check the exact occurrence and file format, neither
+  // of which belongs to this walk's definition-only cache.
   if (Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
-    if (const auto Root = registrationRootEntryStackOffset(*Def)) {
-      Walk.Delta = *Root;
-      return Walk;
-    }
+    return Walk;
   if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1) {
     const MedVar &In = Def->Inputs[0];
     // The entry stack-pointer self-copy (`COPY ESP, ESP`, the live-in marker)
