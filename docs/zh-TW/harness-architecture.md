@@ -13,6 +13,7 @@
 | 入口 | 職責 | 分工界線 |
 |---|---|---|
 | `neverd-harness-gui` 和 `neverd-harness run` | 管理跨分析物件的調查，涵蓋目標、對話、證據和變更提案的審閱。 | 專案由 [Harness 執行環境](../../tools/neverd-harness/README.md)管理。兩個入口都使用專案中選取的對話，但不共用執行中的處理程序。 |
+| [`neverd-harness-tui`](../../tools/neverd-harness-tui/README.md) (`ndh-tui`) | 在終端機繼續上次的對話，切換答案版本，按 `F4` 查看所選回合的證據。 | Harness 執行階段會分別保存各版答案及後續追問。按 `A` 將證據附加至草稿，再按 `F5` 傳送。 |
 | `neverd-gui` 和 `neverd-harness-ui` | 檢視程式碼、圖表、參照和型別。就目前選取的內容詢問 Harness，並從回答跳回對應位址。 | [外掛](gui-plugins.md)是用戶端，不是執行環境。外掛的對話獨立儲存。切換專案會取消連至目前工作階段的請求。 |
 | `neverd`、`neverd-worker` 和 `libneverd` | 分別負責命令列分析、worker 工作階段和二進位語意分析。 | Harness 通常為每個分析物件使用一個 worker 來讀取資料。工作台外掛透過本機橋接介面讀取目前工作階段的資料。指令語意並非由模型定義。 |
 

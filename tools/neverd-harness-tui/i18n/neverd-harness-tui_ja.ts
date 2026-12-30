@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>元の質問のコンテキストで再送信しますか？ 下書きはそのまま残ります。前の回答に切り替えると、その後のやり取りを確認できます。</translation>
+    </message>
+    <message>
       <source>Cannot read the collaboration profile.</source>
       <translation>連携プロファイルを読み取れません。</translation>
     </message>

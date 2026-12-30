@@ -200,6 +200,48 @@ void WorkspaceScreen::messageLinks(QString text, Action back) {
     auto label = match.captured(1);
     choose(label.isEmpty() ? link : label + "   ·   " + link,
            [this, link] { openLink(link); });
+    const auto path = Client.fileLinkPath(link);
+    if (!path.isEmpty()) {
+      Choices.back().Details = [this, text, back = Back, link, path] {
+        auto resume = [this, text, back, query = Filter, index = Selected] {
+          messageLinks(text, back);
+          Filter = query;
+          Selected = index;
+        };
+        picker(path);
+        Back = resume;
+        const auto show = guiText("MarkdownView", "Show in folder");
+        choose(show, [this, show, path, link, resume] {
+          confirm(
+              show, path,
+              [this, path, link] {
+                if (Client.fileLinkPath(link) != path) {
+                  chat();
+                  Feedback = guiText("neverd::harness::WorkspaceClient",
+                                     "Could not show this file in its folder.");
+                  return;
+                }
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+                if (Client.revealFileLink(link, path))
+                  chat();
+#else
+            // QDesktopServices needs a GUI application. Use the same
+            // directory-only opener as the terminal project menu.
+            openDesktop(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+              },
+              resume);
+        });
+        choose(guiText("MarkdownView", "Copy file path"),
+               [this, link, path, resume] {
+                 if (Client.fileLinkPath(link) == path)
+                   copyText(path, resume);
+                 else
+                   Feedback = guiText("neverd::harness::HarnessController",
+                                      "The requested file changed.");
+               });
+      };
+    }
   }
   choose(guiText("Main", "Search files or paste path:line:column"),
          [this, title] {

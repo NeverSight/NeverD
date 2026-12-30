@@ -172,7 +172,7 @@ Other messages keep their order. Stopping a task pauses the queue.
 | F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range and P the previous one. For complete reference tables, N and P jump between groups of 24 rows. R toggles raw text on verified source and reference views or jumps back to the first range of a paged record. Press A to attach it to the next question or Esc to return. |
 | Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
 | Ctrl-R | Recall a previous prompt. After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
-| F8 | Review pending analysis objects. |
+| F8 | Review pending analysis objects. Use Y or N for one request, or F6 for a project rule. |
 | F9 | Configure the API URL, protocol, model and optional API key. F6 in this form opens advanced settings, credential controls, connection tests and server limits. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
@@ -271,6 +271,28 @@ the whole block. Chat wraps prose between words when space allows. For code
 and tables it keeps the original spacing and uses the available columns.
 Headings, emphasis, links and fenced code use the reading theme. The terminal
 uses the GUI's language names and fenced code aliases.
+
+### Try another answer
+
+Open `/messages` and select a reply in the main conversation or a side chat.
+Choose **Regenerate answer** to reuse the question, or **Edit and resend**
+to revise it first. In the editor, **Enter** inserts a line and **F5** opens
+the preview. Check the question and its original references before pressing
+**Y**. Your current draft and its attachments stay in the composer.
+Use `/edit` to change saved text without sending a request.
+
+Each answer keeps the follow-ups written under it. **Previous answer** and
+**Next answer** restore the selected version and its follow-ups without
+contacting the model. The answer number appears beside NeverD. Press **F4**
+to inspect evidence from that turn or **Esc** to return to the composer.
+These actions need a runtime with reply versions and an idle conversation.
+
+### Open links and evidence
+
+In `/links`, press **Enter** to visit a file location. For a file inside the
+project, **F6** offers **Copy file path** and **Show in folder**. Confirm the
+destination with **Y** or press **Esc** to return to the filtered list.
+macOS and Windows select the file. Linux opens the containing directory.
 
 Numbered evidence links in a reply appear as `[1]`, `[2]` and so on. With
 `--mouse`, click a number to open the verified record. With the keyboard,
@@ -427,6 +449,17 @@ row number or a range to stage or unstage just those rows. The confirmation
 shows the complete selected lines, including both sides of a replacement.
 
 ## Tools and backups
+
+When NeverD asks to add an analysis object, press **F8** and choose the
+request. **Y** allows it once and **N** declines it once. To remember a
+decision, press **F6** and choose the rule. Verify the requesting project
+and directory before confirming. A request can belong to a different project
+from the chat you are reading.
+
+In `/settings` → **General**, choose whether the current project should use
+the workspace default, always ask, allow automatically or decline
+automatically. Press **F5** to review a project change and **Y** to save it.
+Earlier runtimes offer only the workspace default and one-time decisions.
 
 Use `/tools` to review a tool source. Enabling the source, granting Harness
 access and granting external clients access are separate choices. On a
@@ -587,6 +620,15 @@ checks independent drafts, restricted access, token masking, rejected
 posts, retries with the same request ID and a bounded agent exchange. The
 POSIX sign-in test uses a local CLI fixture to check the code screen, copy
 confirmation, retry and cancellation without contacting an identity provider.
+
+With a matching runtime, the revisions test switches main and side answers,
+reopens a saved conversation and checks the drafts and request count. The
+approvals test declines a single request, cancels a proposed rule, verifies
+a saved rule after restart and resets it. With the real worker, the revision
+evidence test restores an earlier answer, checks that **F4** targets that
+turn, attaches its record and checks the next question after reopening.
+The navigation test also checks
+that a file moved during confirmation cannot open a stale destination.
 
 The session, inspection, mouse, history and evidence-page tests need a worker
 that fingerprints and disassembles the sample ELF. The desktop fixture SDK

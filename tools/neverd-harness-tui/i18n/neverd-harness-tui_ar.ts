@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>هل تريد إعادة الإرسال بالسياق الأصلي؟ ستبقى مسودتك كما هي. ارجع إلى الإجابة السابقة لعرض أسئلة المتابعة.</translation>
+    </message>
+    <message>
       <source>Cannot read the collaboration profile.</source>
       <translation>تعذّرت قراءة ملف إعدادات التعاون.</translation>
     </message>

@@ -136,13 +136,16 @@ if(BUILD_TESTING)
         neverd_terminal_test(EvidencePages evidence_pages.py 90)
       endif()
       if(TARGET neverd-harness)
-        # A separately installed runtime may predate attachments or project sharing.
+        # A separately installed runtime may predate attachments, sharing or reply versions.
         neverd_terminal_test(Images terminal_images.py 180)
         neverd_terminal_test(Sharing terminal_sharing.py 180)
+        neverd_terminal_test(Revisions terminal_revisions.py 180)
+        neverd_terminal_test(Approvals terminal_approvals.py 180)
       endif()
       if(TARGET neverd-harness AND TARGET neverd-worker AND NEVERD_WORKER_REAL_ENGINE_TESTS)
-        # Installed runtimes may predate the document inspector.
+        # These require the current runtime and real worker records.
         neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)
+        neverd_terminal_test(RevisionEvidence terminal_revision_evidence.py 180)
       endif()
       neverd_terminal_test(Workspace terminal_workspace.py 180)
       if(TARGET neverd-collab)

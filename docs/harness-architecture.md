@@ -11,6 +11,7 @@
 | Entry point | Responsibility | Boundary |
 |---|---|---|
 | `neverd-harness-gui` and `neverd-harness run` | Manage investigations across objects, with goals, conversations, evidence and reviewed proposals. | The [Harness runtime](../tools/neverd-harness/README.md) owns the project. Both use the selected conversation, not a shared live process. |
+| [`neverd-harness-tui`](../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Resume a saved conversation in a terminal, switch answer versions and use `F4` to inspect evidence for the selected turn. | The Harness runtime keeps each answer with its follow-ups. Press `A` to attach a record to the draft and `F5` to send. |
 | `neverd-gui` and `neverd-harness-ui` | Inspect code, graphs, references and types. Ask Harness about the current selection and follow an answer back to an address. | The [plugin](gui-plugins.md) is a client, not the runtime. Its chat is separate. Switching projects cancels the attached request. |
 | `neverd`, `neverd-worker` and `libneverd` | Provide command-line analysis, worker sessions and binary semantics. | Harness normally reads through a worker per object. The workbench plugin reads the active session through a local bridge. The model does not define instruction semantics. |
 

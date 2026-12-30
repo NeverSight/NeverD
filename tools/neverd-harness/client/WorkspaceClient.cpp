@@ -31,6 +31,8 @@
 #if defined(QT_GUI_LIB) && defined(Q_OS_MACOS)
 #include <QProcess>
 #elif defined(QT_GUI_LIB) && defined(Q_OS_WIN)
+#include <QScopeGuard>
+#include <objbase.h>
 #include <qt_windows.h>
 #include <shlobj.h>
 #endif
@@ -171,8 +173,17 @@ bool WorkspaceClient::revealFileLink(const QString &link,
     if (QProcess::startDetached(QStringLiteral("/usr/bin/open"), {"-R", path}))
       return true;
 #elif defined(Q_OS_WIN)
+    // The terminal uses QCoreApplication and has no GUI platform plugin to
+    // initialize COM. Balance S_OK and S_FALSE, leaving an existing apartment
+    // with a different concurrency model untouched.
+    const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto cleanup = qScopeGuard([apartment] {
+      if (SUCCEEDED(apartment))
+        CoUninitialize();
+    });
     PIDLIST_ABSOLUTE item = nullptr;
-    if (SUCCEEDED(SHParseDisplayName(reinterpret_cast<LPCWSTR>(path.utf16()),
+    if ((SUCCEEDED(apartment) || apartment == RPC_E_CHANGED_MODE) &&
+        SUCCEEDED(SHParseDisplayName(reinterpret_cast<LPCWSTR>(path.utf16()),
                                      nullptr, &item, 0, nullptr))) {
       const auto shown = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
       CoTaskMemFree(item);
@@ -182,7 +193,8 @@ bool WorkspaceClient::revealFileLink(const QString &link,
 #endif
 #ifndef Q_OS_MACOS
     const auto folder = QUrl::fromLocalFile(QFileInfo(path).absolutePath());
-    if (QDesktopServices::openUrl(folder))
+    if (qobject_cast<QGuiApplication *>(QCoreApplication::instance()) &&
+        QDesktopServices::openUrl(folder))
       return true;
 #endif
 #endif

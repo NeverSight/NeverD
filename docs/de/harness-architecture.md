@@ -13,6 +13,7 @@
 | Einstiegspunkt | Aufgabe | Abgrenzung |
 |---|---|---|
 | `neverd-harness-gui` und `neverd-harness run` | Objektübergreifende Untersuchungen mit Zielen, Gesprächen, Belegen und geprüften Änderungsvorschlägen verwalten. | Die [Harness-Laufzeitumgebung](../../tools/neverd-harness/README.md) verwaltet das Projekt. Beide nutzen das ausgewählte Gespräch, aber keinen gemeinsamen laufenden Prozess. |
+| [`neverd-harness-tui`](../../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Ein gespeichertes Gespräch im Terminal fortsetzen, zwischen Antworten wechseln und mit `F4` die Belege zur ausgewählten Antwort prüfen. | Harness speichert zu jeder Antwort den weiteren Gesprächsverlauf. Mit `A` den Beleg an den Entwurf anhängen und mit `F5` senden. |
 | `neverd-gui` und `neverd-harness-ui` | Code, Graphen, Referenzen und Typen prüfen. Harness zur aktuellen Auswahl befragen und von einer Antwort zur Adresse springen. | Das [Plugin](gui-plugins.md) ist ein Client, nicht die Laufzeitumgebung. Es führt einen eigenen Chat. Ein Projektwechsel bricht die an die Sitzung gebundene Anfrage ab. |
 | `neverd`, `neverd-worker` und `libneverd` | Kommandozeilenanalyse, Worker-Sitzungen und die Semantik des Binärcodes bereitstellen. | Harness liest normalerweise über einen Worker je Objekt. Das Plugin der Arbeitsumgebung liest über eine lokale Brücke aus der aktiven Sitzung. Das Modell legt die Bedeutung der Maschinenbefehle nicht fest. |
 

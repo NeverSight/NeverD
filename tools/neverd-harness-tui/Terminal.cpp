@@ -319,9 +319,32 @@ Element menuRow(const QString &value, bool selected, const QString &query = {},
 Element WorkspaceScreen::shortcuts(const QString &hint, int width) {
   // The translations separate actions with two or more spaces. Keep keys
   // with their actions when a narrower window cannot fit the entire row.
+  auto parts = hint.split("  ", Qt::SkipEmptyParts);
+  if (hint.contains("Esc") && columns(hint) > width) {
+    // Long translations must leave a way back. Tighten the gaps first,
+    // then drop secondary hints before shortening the primary actions.
+    int needed = -2;
+    for (auto &part : parts) {
+      part = part.trimmed();
+      needed += columns(part) + 2;
+    }
+    for (auto i = parts.size() - 1; needed > width && i > 0; --i) {
+      const auto key = parts[i].section(' ', 0, 0);
+      if (key == "Esc" || key == "Enter" || key == "N" || key == "F4" ||
+          key == "F5" || key == "F6")
+        continue;
+      needed -= columns(parts.takeAt(i)) + 2;
+    }
+    for (auto i = parts.size(); needed > width && i > 0; --i) {
+      auto &part = parts[i - 1];
+      const auto key = part.section(' ', 0, 0);
+      needed -= columns(part) - columns(key);
+      part = key;
+    }
+  }
   Elements keys;
   int used = 0;
-  for (const auto &part : hint.split("  ", Qt::SkipEmptyParts)) {
+  for (const auto &part : parts) {
     const auto entry = part.trimmed();
     const int gap = keys.empty() ? 0 : 2 + part.startsWith(' ');
     used += gap + columns(entry);
@@ -1130,16 +1153,59 @@ void WorkspaceScreen::approvals() {
   picker(TerminalText::tr("Analysis object approvals"));
   for (const auto &item : Client.analysisObjectApprovals()) {
     const auto row = item.toMap();
-    choose(field(row, "path"), [this, row] {
-      Current = Page::Approval;
-      ApprovalId = field(row, "id");
-      Title = TerminalText::tr("Allow adding this analysis object?");
-      Body = field(row, "path") + TerminalText::tr("\n\nProject  ") +
-             field(row, "project") + TerminalText::tr("\nFrom     ") +
-             field(row, "source") + "\n\n" + field(row, "reason");
-      ReaderTop = 0;
-    });
+    const auto path = field(row, "path");
+    const auto name = QFileInfo(path).fileName();
+    const auto project = field(row, "project");
+    auto caption = name.isEmpty() ? path : name;
+    if (!project.isEmpty())
+      caption += "  ·  " + project;
+    choose(caption, [this, row] { approval(row); });
+    Choices.back().Aliases = path;
+    if (caption != path)
+      Choices.back().Summary = plain(path);
   }
+}
+
+void WorkspaceScreen::approval(QVariantMap request) {
+  const auto directory = field(request, "projectPath");
+  const auto detail =
+      field(request, "path") + TerminalText::tr("\n\nProject  ") +
+      field(request, "project") + "\n" + directory +
+      TerminalText::tr("\nFrom     ") + field(request, "source") + "\n\n" +
+      field(request, "reason");
+  reader(TerminalText::tr("Allow adding this analysis object?"), detail);
+  Current = Page::Approval;
+  ApprovalId = field(request, "id");
+  if (directory.isEmpty() ||
+      !Client.activeProject().contains("objectApprovalMode"))
+    return;
+  MoreLabel = guiText("ObjectApprovalCard", "More approval options");
+  More = [this, request, detail, title = MoreLabel] {
+    picker(title);
+    Back = [this, request] { approval(request); };
+    for (bool allow : {true, false}) {
+      const auto label =
+          allow ? guiText("ObjectApprovalCard", "Always allow for this project")
+                : guiText("ObjectApprovalCard",
+                          "Always decline for this project");
+      choose(label, [this, request, detail, label, allow] {
+        confirm(
+            label,
+            guiText("ObjectApprovalCard",
+                    "Applies to future requests in this project. "
+                    "Change it in Settings → General.") +
+                "\n\n" + detail,
+            [this, id = field(request, "id"), allow] {
+              const auto decided =
+                  Client.rememberAnalysisObjectApproval(id, allow);
+              approvals();
+              if (!decided)
+                Feedback = guiText("Main", "Operation not completed");
+            },
+            [this, request] { approval(request); });
+      });
+    }
+  };
 }
 
 void WorkspaceScreen::languages() {
@@ -1550,6 +1616,10 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       if (state == "saved" || state == "succeeded")
         state.clear();
       auto by = speakerLabel(role);
+      if (row.value("replyVersionCount").toInt() > 1)
+        by += "  ·  " + guiText("ChatTranscript", "Answer %1 of %2")
+                            .arg(field(row, "replyVersion"),
+                                 field(row, "replyVersionCount"));
       if (!state.isEmpty())
         by += "  ·  " + statusLabel(state);
       const bool user = role == "user";
@@ -2119,8 +2189,12 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
   const int column =
       compact ? std::min(available, Current == Page::Commands ? 88 : 96)
               : available;
+  // Leave room for the marker, an eleven-column option name and the gap.
+  const int maxOptionValue = std::max(1, column - 17);
   Elements rows;
-  const auto title = terminalLine(clipped(plain(Title), column, Browsing)) |
+  const bool pathTitle =
+      Browsing || (Current == Page::Picker && QDir::isAbsolutePath(Title));
+  const auto title = terminalLine(clipped(plain(Title), column, pathTitle)) |
                      bold | color(Accent);
   auto filter =
       terminalLine(clipped(plain(prompt), column, true)) | color(Muted);
@@ -2144,6 +2218,13 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
   if (!finding && count && height >= 10) {
     const auto &choice = Choices[matching[Selected]];
     notes = choice.Summary.split('\n', Qt::SkipEmptyParts);
+    if (Current == Page::Options && !choice.Trailing.isEmpty()) {
+      const int valueWidth = std::min(columns(choice.Trailing), maxOptionValue);
+      if (columns(choice.Label) + valueWidth + 6 > column)
+        notes << choice.Label;
+      if (columns(choice.Trailing) > valueWidth)
+        notes << choice.Trailing;
+    }
     // Keep the distinguishing suffix of a long chat title visible even
     // when two conversations have the same prefix.
     if (Current != Page::Options && !choice.FullTitle.isEmpty() &&
@@ -2179,10 +2260,14 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
     const auto *choice = finding ? nullptr : &Choices[matching[i]];
     const auto command =
         Current == Page::Commands ? choice->Command : QString{};
-    const auto token = choice && !choice->Trailing.isEmpty()
-                           ? "  " + choice->Trailing + " "
-                       : command.isEmpty() ? QString{}
-                                           : " /" + command + " ";
+    auto token = command.isEmpty() ? QString{} : " /" + command + " ";
+    if (choice && !choice->Trailing.isEmpty()) {
+      const auto value = Current == Page::Options
+                             ? QString::fromStdString(clipped(
+                                   plain(choice->Trailing), maxOptionValue))
+                             : choice->Trailing;
+      token = "  " + value + " ";
+    }
     const auto space = std::max(5, column - columns(token));
     const auto query = Current == Page::Commands && Filter.startsWith('/')
                            ? Filter.mid(1)
@@ -2705,7 +2790,7 @@ Element WorkspaceScreen::render() {
       hint += "   Ctrl-K " + guiText("ProjectSidebar", "Conversations");
     if (Browsing)
       hint = "F6 " + guiText("PathDialog", "Locations") + "   " + hint;
-    if (ListedFiles && hasDetails)
+    if (Current == Page::Picker && hasDetails)
       hint = "F6 " + guiText("ExecutionView", "Details") + "   " + hint;
     break;
   case Page::ProviderModels:
@@ -2747,8 +2832,13 @@ Element WorkspaceScreen::render() {
       hint = "F3 " + guiText("Main", "Browse…") + "   " + hint;
     break;
   case Page::Approval:
-    hint =
-        TerminalText::tr("Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat");
+    if (More)
+      hint = "Y " + guiText("ObjectApprovalCard", "Allow once") + "   N " +
+             guiText("ObjectApprovalCard", "Decline this time") + "   F6 " +
+             MoreLabel + "   " + TerminalText::tr("Esc Chat");
+    else
+      hint =
+          TerminalText::tr("Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat");
     break;
   case Page::Quit:
     hint = Client.connected()
@@ -2952,8 +3042,8 @@ bool WorkspaceScreen::handleList(Event event) {
   if (count == 0)
     return true;
   Selected = std::clamp(Selected, 0, count - 1);
-  if ((ListedFiles || Current == Page::Queue) && event == Event::F6 &&
-      !Ticket) {
+  if ((Current == Page::Picker || Current == Page::Queue) &&
+      event == Event::F6 && !Ticket) {
     auto show = Choices[matching[Selected]].Details;
     if (show)
       show();
@@ -3278,6 +3368,11 @@ bool WorkspaceScreen::handle(Event event) {
   }
   if (event == Event::F7 && (running() || ResumeAfterStop)) {
     stop();
+    return true;
+  }
+  if (Current == Page::Approval && event == Event::F6 && More) {
+    auto action = More;
+    action();
     return true;
   }
   if (Current == Page::Approval && (event == Event::y || event == Event::Y ||

@@ -13,6 +13,7 @@
 | 入口 | 职责 | 边界 |
 |---|---|---|
 | `neverd-harness-gui` 和 `neverd-harness run` | 围绕多个分析对象管理调查目标、会话、证据和待审阅的修改提案。 | [Harness 运行时](../../tools/neverd-harness/README.md)管理调查项目。两个入口都使用项目选中的会话，但不共用一个实时进程。 |
+| [`neverd-harness-tui`](../../tools/neverd-harness-tui/README.md) (`ndh-tui`) | 在终端继续上次的对话，切换答案版本，用 `F4` 查看所选轮次的证据。 | Harness 运行时会分别保存各版答案及后续追问。按 `A` 把证据附到草稿，再按 `F5` 发送。 |
 | `neverd-gui` 和 `neverd-harness-ui` | 检查代码、图、交叉引用和类型。可就当前选区询问 Harness，再从回答跳回地址。 | [插件](gui-plugins.md)是客户端，不是运行时。它单独保存对话，切换工作台项目会取消附着到当前项目的请求。 |
 | `neverd`、`neverd-worker` 和 `libneverd` | 分别提供命令行分析、工作进程会话和二进制语义。 | 默认情况下，Harness 为每个对象使用一个工作进程来读取分析结果。工作台插件通过本地桥接读取当前会话。指令语义不由模型决定。 |
 

@@ -44,14 +44,16 @@ void WorkspaceScreen::sessionCommands() {
       openLink(Argument);
       return;
     }
+    // The command opens directly from the draft. Only the message actions
+    // menu needs to reopen the selected message on Escape.
     if (Located && Located->Message >= 0 &&
         Located->Message < Messages.size()) {
-      messageSource(Messages.at(Located->Message).toMap());
+      messageLinks(field(Messages.at(Located->Message).toMap(), "text"));
       return;
     }
     for (auto i = Messages.crbegin(); i != Messages.crend(); ++i) {
       if (field(i->toMap(), "role") == "assistant") {
-        messageSource(i->toMap());
+        messageLinks(field(i->toMap(), "text"));
         return;
       }
     }

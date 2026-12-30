@@ -221,7 +221,9 @@ def inbox(view, board):
     key, body = board.posts[0]
     assert key and body == dict(body="Reviewed answer", kind="answer", reply_to=1)
     view.write(b"mark as read\r")
-    assert "Mark as read" not in view.expect("Latest", "Reviewed answer")
+    # Both labels are already visible before the action. ConPTY can split
+    # the following redraw before the read action disappears.
+    view.expect("Latest", "Reviewed answer", absent=("Mark as read",))
     view.write(b"open questions\r")
     view.expect("No messages", "Latest")
     assert {"tasks": ["true"]} in board.reads
@@ -312,6 +314,8 @@ def exercise(tui, cli, root, server):
             worker.join()
     assert len(server.requests) == 3
     assert "private draft" not in json.dumps(server.requests)
+    cursor, = root.rglob("collab/*.json")
+    assert json.loads(cursor.read_bytes())["seen"] == 2
     try:
         ws.open()
         assert ws.state["modelSettings"]["autoProtocol"] is True

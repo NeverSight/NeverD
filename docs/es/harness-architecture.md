@@ -13,6 +13,7 @@
 | Punto de entrada | Responsabilidad | Límites |
 |---|---|---|
 | `neverd-harness-gui` y `neverd-harness run` | Gestionar investigaciones que abarcan varios objetos, con objetivos, conversaciones, evidencias y propuestas revisadas. | El [entorno de ejecución de Harness](../../tools/neverd-harness/README.md) gestiona el proyecto. Ambos puntos de entrada usan la conversación seleccionada, sin compartir un proceso en ejecución. |
+| [`neverd-harness-tui`](../../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Retomar una conversación en la terminal, cambiar de versión de una respuesta y consultar con `F4` las evidencias del turno seleccionado. | Harness conserva cada respuesta junto con las preguntas posteriores. Pulsa `A` para adjuntar el registro al borrador y `F5` para enviarlo. |
 | `neverd-gui` y `neverd-harness-ui` | Examinar código, grafos, referencias y tipos. Consultar a Harness sobre la selección actual y saltar desde la respuesta a una dirección. | El [complemento](gui-plugins.md) es un cliente, no el entorno de ejecución. Tiene su propio chat. Al cambiar de proyecto se cancela la solicitud vinculada a la sesión. |
 | `neverd`, `neverd-worker` y `libneverd` | Ofrecer análisis por línea de comandos, sesiones de worker y la semántica del código binario. | Harness normalmente lee los datos a través de un worker por objeto. El complemento del banco de trabajo consulta la sesión activa mediante un puente local. El modelo no define la semántica de las instrucciones. |
 
