@@ -111,30 +111,19 @@ bool isX86AlignmentNop(const DecodedInsn &Insn) {
 size_t
 Decoder::classifyX86Prefix(llvm::ArrayRef<uint8_t> Bytes, va_t Addr,
                            llvm::MutableArrayRef<uint32_t> Output) const {
-  // One batch has one physical mode. End it at the next mode boundary,
-  // even when the first instruction precedes the code32 entry.
-  csh Scan = Handle;
-  if (X86Code32 && Addr < X86Code64Start) {
-    const bool Compat = inX86Code32(Addr);
-    if (Compat)
-      Scan = X86Code32->Handle;
-    const va_t End = Compat ? X86Code64Start : X86Code32Start;
-    if (End - Addr < Bytes.size())
-      Bytes = Bytes.take_front(End - Addr);
-  }
-  return X86_scanNativeBatch(Scan, Bytes.data(), Bytes.size(), Addr,
-                             Output.data(), Output.size())
+  const auto Span = x86ModeSpan(Addr, Bytes.size());
+  const csh Scan = Span.Code32 ? X86Code32->Handle : Handle;
+  return X86_scanNativeBatch(Scan, Bytes.data(), Span.Size, Addr, Output.data(),
+                             Output.size())
       .count;
 }
 
 va_t Decoder::directX86CallTarget(llvm::ArrayRef<uint8_t> Bytes,
                                   va_t Addr) const {
-  csh Scan = Handle;
-  if (inX86Code32(Addr)) {
-    if (Bytes.size() > X86Code64Start - Addr)
-      return InvalidVA;
-    Scan = X86Code32->Handle;
-  }
+  const auto Span = x86ModeSpan(Addr, Bytes.size());
+  if (Span.Size != Bytes.size())
+    return InvalidVA;
+  const csh Scan = Span.Code32 ? X86Code32->Handle : Handle;
   va_t Target;
   const uint16_t Length =
       X86_scanCallTarget(Scan, Bytes.data(), Bytes.size(), Addr, &Target);

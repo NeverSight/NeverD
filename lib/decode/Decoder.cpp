@@ -582,10 +582,6 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;
   uint64_t PC = Addr;
-  if (inX86Code32(Addr)) {
-    Remaining = std::min<uint64_t>(Remaining, X86Code64Start - Addr);
-    return cs_disasm_iter(X86Code32->Handle, &Code, &Remaining, &PC, InsnBuf);
-  }
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
@@ -717,6 +713,12 @@ int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
         isXtensa(TargetArch) || isAVR(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
+  // Use the decoder that proved this entry, including NeverD's own
+  // instruction forms. The long-mode fallbacks do not apply there.
+  const auto Span = x86ModeSpan(Addr, Len);
+  if (Span.Code32) [[unlikely]]
+    return X86Code32->decodeOne(Bytes, Span.Size, Addr, Out);
+  Len = Span.Size;
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
   if (!beginDecode(Out) || !Handle || !InsnBuf ||
       !decodeOtherPhysical(Bytes, Len, Addr)) {
@@ -760,6 +762,10 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
       isXtensa(TargetArch) || isAVR(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
+  const auto Span = x86ModeSpan(Addr, Len);
+  if (Span.Code32) [[unlikely]]
+    return X86Code32->decodeOneLight(Bytes, Span.Size, Addr, Out);
+  Len = Span.Size;
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
   if (!decodeOtherPhysical(Bytes, Len, Addr))

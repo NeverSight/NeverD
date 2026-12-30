@@ -465,6 +465,24 @@ private:
     return Addr >= X86Code32Start && Addr < X86Code64Start;
   }
 
+  // Both the batch scan and an individual decode must stop at the next
+  // proved mode change, including the start of a code32 entry.
+  struct X86ModeSpan {
+    size_t Size;
+    bool Code32;
+  };
+  X86ModeSpan x86ModeSpan(va_t Addr, size_t Len) const {
+    if (!X86Code32) [[likely]]
+      return {Len, false};
+    if (Addr >= X86Code64Start)
+      return {Len, false};
+    const bool Compat = inX86Code32(Addr);
+    const va_t End = Compat ? X86Code64Start : X86Code32Start;
+    if (End - Addr < Len)
+      Len = static_cast<size_t>(End - Addr);
+    return {Len, Compat};
+  }
+
   void liftAArch64ToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                         llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
                         bool ControlFlowOnly = false);

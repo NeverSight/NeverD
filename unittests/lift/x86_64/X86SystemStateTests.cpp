@@ -195,6 +195,59 @@ TEST(X86SystemState, PrefixAndCallScansRespectTheEstablishedCode32Range) {
   }
 }
 
+TEST(X86SystemState, Code32ReadsUseTheProvedModeAndItsOwnDecoder) {
+  // The byte before the entry is an incomplete near call. SERIALIZE,
+  // INC EAX and a NOP precede the far transfer to a long-mode REX NOP.
+  const std::vector<uint8_t> Bytes = {0xe8, 0x0f, 0x01, 0xe8, 0x40, 0x90,
+                                      0xea, 0x0c, 0x40, 0x02, 0,    0x18,
+                                      0,    0x40, 0x90, 0xc3};
+  auto I = kernelImage(Arch::X64, Bytes);
+  I.Segments[0].Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{I.Entry + 1, 0x24000};
+  Decoder D;
+  ASSERT_TRUE(D.init(I));
+  ASSERT_FALSE(D.hasUniformX86Mode());
+  DecodedInsn Insn{};
+  const auto Input = llvm::ArrayRef(Bytes);
+  EXPECT_EQ(D.directX86CallTarget(Input.take_front(5), I.Entry), InvalidVA);
+  for (const auto Read : {&Decoder::decodeOne, &Decoder::decodeOneLight,
+                          &Decoder::decodeOneForLift}) {
+    const auto At = [&](size_t Offset) {
+      return (D.*Read)(Bytes.data() + Offset, Bytes.size() - Offset,
+                       I.Entry + Offset, Insn);
+    };
+    EXPECT_EQ(At(0), 0);
+    EXPECT_EQ(At(1), 3);
+    EXPECT_EQ(At(4), 1);
+    EXPECT_EQ(At(6), 7);
+    EXPECT_EQ(At(13), 2);
+  }
+  ASSERT_EQ(
+      D.decodeOneForLift(Bytes.data() + 1, Bytes.size() - 1, I.Entry + 1, Insn),
+      3);
+  std::vector<LowOp> Ops;
+  D.liftToLow(Insn, Ops);
+  ASSERT_EQ(Ops.size(), 1U);
+  EXPECT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
+  EXPECT_EQ(Ops[0].Inputs[0].Offset, uint64_t(Intrinsic::X86Serialize));
+
+  D.setDetail(false);
+  D.setText(false);
+  EXPECT_EQ(D.decodeOneLight(Bytes.data(), Bytes.size(), I.Entry, Insn), 0);
+  EXPECT_EQ(
+      D.decodeOneLight(Bytes.data() + 1, Bytes.size() - 1, I.Entry + 1, Insn),
+      3);
+  D.setText(true);
+  D.setDetail(true);
+  I.ELFMetadata->XenPhysical32Entry.reset();
+  ASSERT_TRUE(D.init(I));
+  ASSERT_TRUE(D.hasUniformX86Mode());
+  ASSERT_EQ(D.decodeOne(Bytes.data(), Bytes.size(), I.Entry, Insn), 5);
+  EXPECT_EQ(D.directX86CallTarget(Input.take_front(5), I.Entry),
+            D.directCallTarget(Insn));
+}
+
 TEST(X86SystemState, Code32RepUsesAddr32WithLongModeCompletion) {
   const std::vector<uint8_t> Bytes = {0xf3, 0xa5, 0xea, 9, 0x80,
                                       5,    0,    0x20, 0, 0xc3};
