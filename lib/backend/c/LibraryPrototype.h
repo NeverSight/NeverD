@@ -6,7 +6,9 @@
 #ifndef NEVERD_BACKEND_C_LIBRARYPROTOTYPE_H
 #define NEVERD_BACKEND_C_LIBRARYPROTOTYPE_H
 #include "neverd/Common.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCVariant.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -18,6 +20,24 @@
 #include <vector>
 
 namespace neverd::c_library {
+/// Use the feature set of the target's declarations. At optimization levels
+/// above zero glibc expands four message lookups into calls to other symbols
+/// with extra arguments. Keep the actual function names and prototypes.
+template <typename Stream>
+inline void writeHeaders(Stream &OS, const std::set<std::string> &Headers,
+                         libc::LibCVariant Variant) {
+  if (libc::headersReadWithGnuSource(Variant))
+    OS << "#define _GNU_SOURCE 1\n";
+  bool Messages = false;
+  for (const auto &H : Headers) {
+    OS << "#include <" << H << ">\n";
+    Messages |= H == libc::kLibintlHeader;
+  }
+  if (Messages && Variant == libc::LibCVariant::GNU)
+    OS << "#undef gettext\n#undef dgettext\n"
+          "#undef ngettext\n#undef dngettext\n";
+}
+
 /// Tags and known typedefs in a runtime prototype come from its named
 /// header, including tags nested inside callback parameters. Callers use this
 /// only when they include that header, so debug types must not redefine them.

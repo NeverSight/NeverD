@@ -392,6 +392,57 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
   }
 }
 
+TEST(CSourcePresentation, LibraryHeadersKeepTheOriginalMessageLookups) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "translate";
+  F.ReturnType = NdType::makeVoid();
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr =
+      HighExpr::makeCall("gettext", 0x3000, {HighExpr::makeConst(0x2000, 8)});
+  F.Body.push_back(std::move(Call));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare ptr @gettext(ptr)
+    define void @translate() {
+      call ptr @gettext(ptr inttoptr (i64 8192 to ptr))
+      ret void
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(
+        LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+             : HighCEmitter().emit({F}, Out, Options));
+    const auto Include = Text.find("#include <libintl.h>");
+    const auto Use = Text.find("gettext(");
+    ASSERT_NE(Include, std::string::npos) << Text;
+    ASSERT_NE(Use, std::string::npos) << Text;
+    // With optimization the header redirects these four calls to
+    // dcgettext or dcngettext, changing the symbol and argument list.
+    for (const char *Name : {"gettext", "dgettext", "ngettext", "dngettext"}) {
+      const auto Undef = Text.find(std::string("#undef ") + Name + "\n");
+      EXPECT_GT(Undef, Include) << Text;
+      EXPECT_LT(Undef, Use) << Text;
+    }
+  }
+}
+
 TEST(CSourcePresentation, WindowsFormatsInCodeKeepTheirAddressesOnBothRoutes) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
