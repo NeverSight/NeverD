@@ -62,6 +62,17 @@ bool fitsImageOffsets(const BinaryImage &Img, uint64_t Address) {
          Address - Img.Base <= std::numeric_limits<uint32_t>::max();
 }
 
+bool thumbImage(const BinaryImage &Img) {
+  return Img.isCOFF() && Img.Arch == Arch::ARM && !Img.IsRelocatable &&
+         Img.Bits == Bitness::Bits32 && Img.Base <= UINT32_MAX;
+}
+
+bool fitsThumbRecord(const BinaryImage &Img, uint64_t Address, size_t Size) {
+  return Address >= Img.Base && Address <= UINT32_MAX &&
+         Address % sizeof(uint32_t) == 0 && Size <= UINT32_MAX - Address + 1 &&
+         !Img.hasBytePatchIn(Address, Size);
+}
+
 } // namespace
 
 std::map<uint64_t, std::pair<std::string, uint64_t>>
@@ -98,8 +109,10 @@ neverd::coff_loader::externalVFTables(const BinaryImage &Img) {
 std::optional<llvm::StringRef>
 neverd::coff_loader::readTypeDescriptorName(const BinaryImage &Img,
                                             uint64_t Address) {
-  constexpr size_t NameOffset = 2 * sizeof(uint64_t);
-  if (!fitsImageOffsets(Img, Address) ||
+  const bool Thumb = thumbImage(Img);
+  const size_t NameOffset = 2 * (Thumb ? sizeof(uint32_t) : sizeof(uint64_t));
+  if (!(Thumb ? fitsThumbRecord(Img, Address, NameOffset + 1)
+              : fitsImageOffsets(Img, Address)) ||
       !readData(Img, Address, NameOffset + 1, false))
     return std::nullopt;
   const Segment *Seg = Img.getSegmentFor(Address);
@@ -114,6 +127,7 @@ neverd::coff_loader::readTypeDescriptorName(const BinaryImage &Img,
     return std::nullopt;
   llvm::StringRef Type(Name, End - Name);
   if (Type.empty() ||
+      (Thumb && !fitsThumbRecord(Img, Address, NameOffset + Type.size() + 1)) ||
       llvm::any_of(Type, [](unsigned char C) { return C <= ' ' || C > '~'; }))
     return std::nullopt;
   return Type;
@@ -127,8 +141,7 @@ neverd::coff_loader::armWordThrowType(const BinaryImage &Img,
     return std::nullopt;
   constexpr size_t Word = sizeof(uint32_t);
   const auto Record = [&](uint64_t At, size_t Size) -> const uint8_t * {
-    if (At < Img.Base || At > UINT32_MAX - Size + 1 || At % Word ||
-        Img.hasBytePatchIn(At, Size))
+    if (!fitsThumbRecord(Img, At, Size))
       return nullptr;
     return readData(Img, At, Size);
   };
@@ -159,6 +172,14 @@ neverd::coff_loader::armWordThrowType(const BinaryImage &Img,
 std::optional<coff_loader::X64ThrowInfo>
 neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
                                       uint64_t Address) {
+  if (!fitsImageOffsets(Img, Address))
+    return std::nullopt;
+  return readMsvcThrowInfo(Img, Address);
+}
+
+std::optional<coff_loader::X64ThrowInfo>
+neverd::coff_loader::readMsvcThrowInfo(const BinaryImage &Img,
+                                       uint64_t Address) {
   constexpr size_t ThrowSize = 4 * sizeof(uint32_t);
   constexpr size_t CatchableSize = 7 * sizeof(uint32_t);
   // TI_IsConst, TI_IsVolatile and TI_IsUnaligned; TI_IsPure and TI_IsWinRT
@@ -167,35 +188,57 @@ neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
   // CT_IsSimpleType, CT_ByReferenceOnly, CT_HasVirtualBase and the
   // std::bad_alloc marker; CT_IsWinRTHandle is not C's.
   constexpr uint32_t KnownProperties = 0x1 | 0x2 | 0x4 | 0x10;
-  if (!fitsImageOffsets(Img, Address))
+  const bool Thumb = thumbImage(Img);
+  if (!Thumb && !fitsImageOffsets(Img, Address))
     return std::nullopt;
-  const uint8_t *Throw = readData(Img, Address, ThrowSize);
+  const auto Record = [&](uint64_t VA, size_t Size) -> const uint8_t * {
+    if (Thumb && !fitsThumbRecord(Img, VA, Size))
+      return nullptr;
+    return readData(Img, VA, Size);
+  };
+  const auto Callback = [&](uint32_t RVA, uint64_t &VA) {
+    VA = Img.rvaToVA(RVA);
+    if (Thumb) {
+      if (!(RVA & 1) || VA > UINT32_MAX)
+        return false;
+      --VA;
+      const auto *First = Img.readVA(VA, sizeof(uint16_t));
+      if (!First || Img.instructionModeAt(VA) != InstructionMode::Thumb)
+        return false;
+      // Prefixes 11101, 11110 and 11111 begin a wide Thumb instruction.
+      const size_t Bytes = (readLE<uint16_t>(First) >> 11) >= 0x1d
+                               ? sizeof(uint32_t)
+                               : sizeof(uint16_t);
+      return Bytes <= UINT32_MAX - VA + 1 && Img.isCodeRange(VA, Bytes) &&
+             Img.readVA(VA, Bytes) && !Img.hasBytePatchIn(VA, Bytes);
+    }
+    return Img.isCodeAddress(VA);
+  };
+  const uint8_t *Throw = Record(Address, ThrowSize);
   if (!Throw || (readLE<uint32_t>(Throw) & ~KnownAttributes) ||
       readLE<uint32_t>(Throw + 8))
     return std::nullopt;
   X64ThrowInfo Result;
   Result.Attributes = readLE<uint32_t>(Throw);
   if (const uint32_t Destructor = readLE<uint32_t>(Throw + 4)) {
-    Result.Destructor = Img.rvaToVA(Destructor);
-    if (!Img.isCodeAddress(Result.Destructor))
+    if (!Callback(Destructor, Result.Destructor))
       return std::nullopt;
   }
   const uint32_t ArrayRVA = readLE<uint32_t>(Throw + 12);
   const uint64_t ArrayVA = Img.rvaToVA(ArrayRVA);
-  const uint8_t *Array =
-      ArrayRVA ? readData(Img, ArrayVA, sizeof(uint32_t)) : nullptr;
+  const uint8_t *Array = ArrayRVA ? Record(ArrayVA, sizeof(uint32_t)) : nullptr;
   if (!Array)
     return std::nullopt;
   const uint32_t Count = readLE<uint32_t>(Array);
   if (!Count || Count > limits::loader::kMsvcThrowInfoMaxCatchableTypes)
     return std::nullopt;
-  Array = readData(Img, ArrayVA, (size_t(Count) + 1) * sizeof(uint32_t));
+  Array = Record(ArrayVA, (size_t(Count) + 1) * sizeof(uint32_t));
   if (!Array)
     return std::nullopt;
   for (uint32_t I = 0; I < Count; ++I) {
     const uint32_t CatchableRVA = readLE<uint32_t>(Array + (size_t(I) + 1) * 4);
     const uint8_t *Catchable =
-        CatchableRVA ? readData(Img, Img.rvaToVA(CatchableRVA), CatchableSize)
+        CatchableRVA ? Record(Img.rvaToVA(CatchableRVA), CatchableSize)
                      : nullptr;
     if (!Catchable)
       return std::nullopt;
@@ -207,7 +250,7 @@ neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
     Type.TypeDescriptor = Img.rvaToVA(TypeRVA);
     const std::optional<llvm::StringRef> Name =
         readTypeDescriptorName(Img, Type.TypeDescriptor);
-    if (!Name)
+    if (!Name || (Thumb && !Name->starts_with(".")))
       return std::nullopt;
     Type.DecoratedName = *Name;
     Type.MemberDisplacement =
@@ -216,12 +259,17 @@ neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
         static_cast<int32_t>(readLE<uint32_t>(Catchable + 12));
     Type.VBEntryDisplacement =
         static_cast<int32_t>(readLE<uint32_t>(Catchable + 16));
+    // The Thumb bridge supplies an unadjusted object to the runtime.
+    // A zero-offset base may have its own copy routine. A vbtable or a
+    // secondary subobject would require another frame and extent proof.
+    if (Thumb && ((Type.Properties & 4) || Type.MemberDisplacement != 0 ||
+                  Type.VBTableDisplacement != -1 || Type.VBEntryDisplacement))
+      return std::nullopt;
     Type.Size = readLE<uint32_t>(Catchable + 20);
     if (!Type.Size || Type.Size > uint32_t(std::numeric_limits<int32_t>::max()))
       return std::nullopt;
     if (const uint32_t Copy = readLE<uint32_t>(Catchable + 24)) {
-      Type.CopyFunction = Img.rvaToVA(Copy);
-      if (!Img.isCodeAddress(Type.CopyFunction))
+      if (!Callback(Copy, Type.CopyFunction))
         return std::nullopt;
     }
     Result.CatchableTypes.push_back(Type);

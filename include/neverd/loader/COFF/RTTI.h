@@ -128,6 +128,12 @@ externalVFTables(const BinaryImage &Img);
 std::optional<X64ThrowInfo> readX64ThrowInfo(const BinaryImage &Img,
                                              uint64_t Address);
 
+/// Image-relative x64, ARM64 and Thumb ThrowInfo for C source. Thumb
+/// callbacks are stored as tagged RVAs. Return their instruction addresses
+/// so they bind to declarations, whose C function pointers supply the tag.
+std::optional<X64ThrowInfo> readMsvcThrowInfo(const BinaryImage &Img,
+                                              uint64_t Address);
+
 } // namespace coff_loader
 } // namespace neverd
 

@@ -1127,6 +1127,7 @@ TEST(ARM32_SavedRegisters, OnlyASinglePlainThrownWordHasKnownExtent) {
   Img.Format = BinaryFormat::COFF;
   Img.Bits = Bitness::Bits32;
   Img.Base = 0x400000;
+  Img.Segments.reserve(2);
   auto &Data = Img.Segments.emplace_back();
   Data.VA = Img.Base + 0x100;
   Data.Size = Data.FileSz = 0x100;
@@ -1146,17 +1147,72 @@ TEST(ARM32_SavedRegisters, OnlyASinglePlainThrownWordHasKnownExtent) {
     return coff_loader::armWordThrowType(Img, Data.VA);
   };
   EXPECT_EQ(Check(), Img.Base + 0x140);
+  // A 32-bit descriptor has two 4-byte pointers before its name.
+  // A printable tail at +16 must never become this catch's identity.
+  const auto Name = [&] {
+    return coff_loader::readTypeDescriptorName(Img, Img.Base + 0x140);
+  };
+  EXPECT_FALSE(Name());
+  constexpr llvm::StringLiteral Type(".?AUValue@@");
+  std::copy(Type.begin(), Type.end(), Data.Data.begin() + 0x48);
+  ASSERT_TRUE(Name());
+  EXPECT_EQ(*Name(), Type);
+  Img.BytePatchRanges.emplace_back(Data.VA + 0x48 + Type.size(), 1);
+  EXPECT_FALSE(Name());
+  Img.BytePatchRanges.clear();
+  Img.Arch = Arch::X86;
+  EXPECT_FALSE(Name());
+  Img.Arch = Arch::ARM;
+  const auto Throw = coff_loader::readMsvcThrowInfo(Img, Data.VA);
+  ASSERT_TRUE(Throw);
+  EXPECT_TRUE(Throw->callbacks().empty());
+  ASSERT_EQ(Throw->CatchableTypes.size(), 1u);
+  EXPECT_EQ(Throw->CatchableTypes[0].TypeDescriptor, *Check());
+  EXPECT_EQ(Throw->CatchableTypes[0].DecoratedName, Type);
+  EXPECT_EQ(Throw->CatchableTypes[0].Size, sizeof(uint32_t));
+  EXPECT_EQ(Throw->CatchableTypes[0].VBTableDisplacement, -1);
+  EXPECT_FALSE(coff_loader::readX64ThrowInfo(Img, Data.VA));
   for (auto Field : {4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48}) {
     SCOPED_TRACE(Field);
     Data.Data[Field] ^= 4;
+    EXPECT_FALSE(coff_loader::readMsvcThrowInfo(Img, Data.VA));
     if (Field == 28)
       EXPECT_NE(Check(), Img.Base + 0x140);
     else
       EXPECT_FALSE(Check());
     Data.Data[Field] ^= 4;
   }
+  Img.Mode = InstructionMode::Thumb;
+  Segment Code;
+  Code.VA = Img.Base + 0x200;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0x70, 0x47, 0x70, 0x47};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Put(4, 0x201);
+  Put(48, 0x203);
+  Img.Segments.push_back(Code);
+  const auto WithCopy = coff_loader::readMsvcThrowInfo(Img, Data.VA);
+  ASSERT_TRUE(WithCopy);
+  EXPECT_EQ(WithCopy->Destructor, Code.VA);
+  ASSERT_EQ(WithCopy->CatchableTypes.size(), 1u);
+  EXPECT_EQ(WithCopy->CatchableTypes.front().CopyFunction, Code.VA + 2);
+  for (auto Field : {4, 48}) {
+    Data.Data[Field] ^= 1;
+    EXPECT_FALSE(coff_loader::readMsvcThrowInfo(Img, Data.VA));
+    Data.Data[Field] ^= 1;
+  }
+  Img.BytePatchRanges.emplace_back(Code.VA + 3, 1);
+  EXPECT_FALSE(coff_loader::readMsvcThrowInfo(Img, Data.VA));
+  Img.BytePatchRanges.clear();
+  // The last halfword alone cannot hold a wide instruction.
+  Img.Segments.back().Data[3] = 0xf0;
+  EXPECT_FALSE(coff_loader::readMsvcThrowInfo(Img, Data.VA));
+  Img.Segments.back().Data[3] = 0x47;
+  Put(4, 0);
+  Put(48, 0);
   Data.Flags = Data.Flags | SegmentFlags::Writable;
   EXPECT_FALSE(Check());
+  EXPECT_FALSE(coff_loader::readMsvcThrowInfo(Img, Data.VA));
 }
 
 TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
