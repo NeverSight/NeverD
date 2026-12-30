@@ -27,6 +27,10 @@ namespace neverd::llvmc {
 void nameLinkedImageObjects(llvm::Module &Module, const BinaryImage &Image,
                             const CEmitterOptions &Opts);
 
+/// In a whole program's source clone, separate proved ELF object definitions
+/// from an external mirror that also contains a runtime resolver.
+void defineELFImageObjects(llvm::Module &Module, const BinaryImage &Image);
+
 } // namespace neverd::llvmc
 
 #endif

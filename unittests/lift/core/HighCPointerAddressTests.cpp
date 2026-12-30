@@ -4453,6 +4453,160 @@ TEST(LLVMCPointerAddresses, AModuleNamesTheDataOfAMirrorItsEnvironmentHolds) {
   expectCSyntax(Source);
 }
 
+TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
+  // One external mirror spans the GOT, a writable callback, an initialized
+  // word and a pair of words in BSS. Only the resolver needs the loader.
+  BinaryImage Img =
+      makeImageObjectFixture(0x3000, std::vector<uint8_t>(48), true);
+  Img.Format = BinaryFormat::ELF;
+  Img.Base = 0;
+  auto &Seg = Img.Segments.front();
+  Seg.FileSz = 32;
+  Seg.Data[17] = 0x10;
+  Seg.Data[24] = 7;
+  const auto AddSection = [&](va_t VA, const char *Name, unsigned Type) {
+    Section S;
+    S.Name = Name;
+    S.VA = VA;
+    S.Size = 16;
+    S.FileSz = Type == llvm::ELF::SHT_NOBITS ? 0 : S.Size;
+    S.Type = Type;
+    S.Flags = Seg.Flags;
+    Img.Sections.push_back(S);
+  };
+  AddSection(0x3000, ".got.plt", llvm::ELF::SHT_PROGBITS);
+  AddSection(0x3010, ".data", llvm::ELF::SHT_PROGBITS);
+  AddSection(0x3020, ".bss", llvm::ELF::SHT_NOBITS);
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3008, RuntimeCallablePointerSlotKind::ELFLazyResolver));
+  Img.CodePtrRelocSlots.insert(0x3010);
+  Img.Symbols = {{"callback", 0x1000, 1, true},
+                 {"through", 0x3010, 8},
+                 {"count", 0x3018, 8},
+                 {"kept", 0x3020, 16}};
+  Img.ExactDataObjects = {{0x3010, 8},
+                          {0x3018, 8},
+                          {0x3020, 16},
+                          {0x3020, 16}}; // .symtab and .dynsym agree.
+  llvm::LLVMContext Context;
+  llvm::Module Module("elf-resolver-neighbours", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *I64 = B.getInt64Ty();
+  auto *Storage = new llvm::GlobalVariable(
+      Module,
+      llvm::StructType::get(Context, {I64, I64, I64, I64, I64, I64}, true),
+      false, llvm::GlobalValue::ExternalLinkage, nullptr, "__nd_codeptr_3000");
+  const auto Function = [&](const char *Name, bool Argument) {
+    auto *F = llvm::Function::Create(
+        Argument ? llvm::FunctionType::get(I64, {I64}, false)
+                 : llvm::FunctionType::get(I64, false),
+        llvm::GlobalValue::ExternalLinkage, Name, Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    return F;
+  };
+  auto *Target = Function("callback", true);
+  rewrite_source::setOriginalVA(*Target, 0x1000);
+  B.CreateRet(B.CreateAdd(Target->getArg(0), B.getInt64(5)));
+  const auto At = [&](uint64_t Offset) {
+    return B.CreateConstGEP1_64(B.getInt8Ty(), Storage, Offset);
+  };
+  auto *Run = Function("run_callback", false);
+  auto *Pointer = B.CreateIntToPtr(B.CreateLoad(I64, At(16)), B.getPtrTy());
+  B.CreateRet(B.CreateCall(Target->getFunctionType(), Pointer,
+                           {B.CreateLoad(I64, At(24))}));
+  auto *Set = Function("set_callback", true);
+  B.CreateStore(Set->getArg(0), At(16));
+  B.CreateRet(B.CreateLoad(I64, At(24)));
+  auto *Save = Function("save_high", true);
+  auto *Address = B.CreatePtrToInt(At(32), I64);
+  auto *High =
+      B.CreateIntToPtr(B.CreateAdd(Address, B.getInt64(8)), B.getPtrTy());
+  B.CreateStore(Save->getArg(0), High);
+  B.CreateRet(Address);
+  auto *Read = Function("read_slot", true);
+  auto *Slot = B.CreateAlloca(I64);
+  B.CreateStore(Address, Slot);
+  auto *Masked = B.CreateAnd(Read->getArg(0), B.getInt64(1));
+  auto *Indexed = B.CreateGEP(I64, At(32), Masked);
+  auto *FromStart = B.CreateGEP(I64, Storage, Masked);
+  auto *LastOffset = B.CreateConstGEP1_64(B.getInt8Ty(), FromStart, 32);
+  auto *Upper = B.CreateConstGEP1_64(B.getInt8Ty(), FromStart, 36);
+  auto *First = B.CreateIntToPtr(B.CreateLoad(I64, Slot), B.getPtrTy());
+  auto *Pair =
+      B.CreateAdd(B.CreateLoad(I64, First), B.CreateLoad(I64, Indexed));
+  auto *LowBits = B.CreateZExt(B.CreateLoad(B.getInt32Ty(), LastOffset), I64);
+  auto *HighBits = B.CreateZExt(B.CreateLoad(B.getInt32Ty(), Upper), I64);
+  B.CreateRet(
+      B.CreateAdd(Pair, B.CreateOr(LowBits, B.CreateShl(HighBits, 32))));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+
+  const auto Print = [&](const BinaryImage &Image,
+                         const llvm::Function *Only = nullptr) {
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(Module, OS, Options, nullptr, &Image, Only));
+    return Source;
+  };
+  const auto Source = Print(Img);
+  EXPECT_TRUE(Storage->isDeclaration());
+  EXPECT_EQ(Module.global_size(), 1u);
+  EXPECT_EQ(Source.find("extern uint64_t through;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+static uint64_t other(uint64_t n) { return n * 3; }
+int main(void) {
+  if (run_callback() != 12) return 1;
+  if (set_callback((uintptr_t)&other) != 7 || run_callback() != 21) return 2;
+  uint64_t *p = (uint64_t *)(uintptr_t)save_high(43);
+  if (p[0] != 0 || p[1] != 43) return 3;
+  p[0] = 9;
+  if (read_slot(3) != 95 || read_slot(4) != 27) return 4;
+  save_high(UINT64_C(0x123456789));
+  if (read_slot(1) != 9 + p[1] * 2) return 5;
+  return save_high(17) != (uintptr_t)p || p[0] != 9 || p[1] != 17;
+}
+)c",
+                            /*TrapUndefined=*/true);
+
+  EXPECT_NE(Print(Img, Run).find("extern uint64_t through;"),
+            std::string::npos);
+  auto Partial = Img;
+  Partial.ExactDataObjects[0].Size = 4;
+  EXPECT_NE(Print(Partial).find("extern uint64_t through;"), std::string::npos);
+  auto Mixed = Img;
+  Mixed.DataPtrRelocSlots.insert(0x3010);
+  EXPECT_NE(Print(Mixed).find("extern uint64_t through;"), std::string::npos);
+  auto Runtime = Img;
+  ASSERT_TRUE(Runtime.recordRuntimeCallablePointerSlot(
+      0x3010, RuntimeCallablePointerSlotKind::ELFLazyResolver));
+  EXPECT_NE(Print(Runtime).find("extern uint64_t through;"), std::string::npos);
+  auto Overlap = Img;
+  Overlap.ExactDataObjects.push_back({0x3028, 8});
+  EXPECT_NE(Print(Overlap).find("extern uint64_t through;"), std::string::npos);
+  auto *Alias = new llvm::GlobalVariable(Module, I64, false,
+                                         llvm::GlobalValue::ExternalLinkage,
+                                         nullptr, "__nd_data_3028.bss");
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Alias->eraseFromParent();
+  // A bounded starting index alone is insufficient if the last word straddles
+  // a boundary. An unbounded address must also keep the original storage.
+  auto *Index = llvm::cast<llvm::GetElementPtrInst>(Indexed);
+  Index->setOperand(0, At(33));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Index->setOperand(0, At(32));
+  auto *Suffix = llvm::cast<llvm::GetElementPtrInst>(Upper);
+  Suffix->setOperand(1, B.getInt64(37));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Suffix->setOperand(1, B.getInt64(36));
+  Masked->replaceAllUsesWith(Read->getArg(0));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+}
+
 TEST(LLVMCPointerAddresses, FormatLiteralDropsTrailingClobber) {
   BinaryImage Img = makeImageObjectFixture(
       0x140003400, {0x25, 0x00, 0x73, 0x00, 0x00, 0x00}, false);

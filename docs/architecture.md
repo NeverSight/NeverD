@@ -11509,9 +11509,21 @@ the loader relocates points to one, as a table of type_info pointers does,
 where it defined a copy under a name of its own; LLVM C rewrites, in its
 source clone, each address into the storage computed from literals that lies
 in such an object to an offset from a declaration of the symbol
-(`nameLinkedImageObjects`). A whole program's unit defines them as before. In
-the view of the original image that one function's LLVM C is built from, each
-use of a value takes it as the constant materializer gives it, which gave the
+(`nameLinkedImageObjects`). A whole program's unit defines them as before.
+
+In a linked ELF image a single writable segment can hold both the lazy
+resolver's GOT slot and the program's own data. Native code still uses the
+loader's mirror. In a whole program's LLVM C source clone,
+`defineELFImageObjects` can give the data its own definitions if every use
+of that mirror belongs to a disjoint, sized ELF object. An indexed load must
+fit even at the largest possible index, including both halves when a target
+reads a word in parts. A complete relocated function pointer names the
+corresponding function. Other relocations, overlapping views or an access
+whose extent is unknown keep the external storage. A selected function
+continues to use its provider.
+
+In the original image view used for one function's LLVM C, each use of a
+value takes it as the constant materializer gives it, which gave the
 address of a function entry the code took with a plain `lea` as its number, a
 stale address in a position-independent image: an authenticated entry is that
 function there, as an explicit code address is and as constant propagation

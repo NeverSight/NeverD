@@ -4745,6 +4745,11 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
               isDiscardableX86FlagRead(Opts.TheArch, *Call))
             Call->eraseFromParent();
         }
+  // Dead address computations no longer count as uses of a GOT mirror.
+  // The source clone alone can replace the run's ordinary data objects.
+  if (!ProjectionOnly)
+    if (const BinaryImage *Image = Img ? Img : Opts.Image)
+      llvmc::defineELFImageObjects(*Projection, *Image);
   if (llvm::verifyModule(*Projection, &llvm::errs())) {
     // A source pass left a definition's IR invalid. Leave it out as above,
     // from the caller's module, so that no pass runs on its body again.
