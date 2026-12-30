@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cassert>
 #include <deque>
 #include <iterator>
@@ -474,7 +475,7 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
 
 } // namespace
 
-llvm::SmallVector<InstructionRef, 2>
+InstructionFlowScratch::DataAccesses
 InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
                                      const DecodedInsn &DI) {
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Dec.detailEnabled() &&
@@ -490,7 +491,7 @@ InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
     case X86_INS_RET:
     case X86_INS_NOP:
       Ops.clear();
-      return {};
+      return {.NoFixedAddress = true};
     case X86_INS_PUSH:
     case X86_INS_POP:
     case X86_INS_CALL:
@@ -562,7 +563,7 @@ InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
                                UnknownRegister(Op.mem.index));
                      })) {
       Ops.clear();
-      return {};
+      return {.NoFixedAddress = true};
     }
   }
   const auto Slot = lift(Img, Dec, DI, nullptr);
@@ -584,9 +585,9 @@ InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
   // This scan consumes neither code references nor no-return proofs.
   // Unsized traversal still uses summarize() for its control flow.
   ReferenceValues Values;
-  return summarizeLowFlow<FlowUse::DataAccesses>(
-             Img, Needed, DI.Addr + DI.Size + *Slot, InvalidVA, Values)
-      .Refs;
+  return {summarizeLowFlow<FlowUse::DataAccesses>(
+              Img, Needed, DI.Addr + DI.Size + *Slot, InvalidVA, Values)
+              .Refs};
 }
 
 /// The flow of \p DI, with its stack pointer move when \p StackRegisters is
@@ -928,17 +929,68 @@ std::vector<va_t> unsizedBody(
   return {Body.begin(), Body.end()};
 }
 
-/// decodeFunctions over the functions of \p Extents, each an entry and its
-/// recorded size; \p Entries are every function's entries.
 using OutlyingChunks = std::map<va_t, std::vector<ExceptionAddressRange>>;
 
+/// A worker can reuse the length of an x86 instruction proven to contribute
+/// no data widths. A short prefix selects a slot, but every byte of the
+/// previously decoded instruction must match. Never read beyond the range.
+class X86DataAccessCache {
+  struct Entry {
+    uint64_t Bytes = 0;
+    unsigned Size = 0;
+  };
+  llvm::SmallVector<Entry, 2> Table;
+  unsigned Shift = 0;
+  Entry *Slot = nullptr;
+  uint64_t Bytes = 0;
+
+public:
+  explicit X86DataAccessCache(size_t Extents) {
+    if (!Extents)
+      return;
+    // A single changed function needs no allocation. Scale the table with
+    // the work claimed by this scan, up to a fixed per-worker bound.
+    static_assert(kX86DataAccessCacheIndexBits > 0 &&
+                  kX86DataAccessCacheIndexBits < 32);
+    const unsigned Bits = std::min<unsigned>(std::bit_width(Extents),
+                                             kX86DataAccessCacheIndexBits);
+    Table.resize(size_t{1} << Bits);
+    Shift = 32 - Bits;
+  }
+
+  unsigned lookup(const uint8_t *Code, size_t Available) {
+    Slot = nullptr;
+    if (Available < sizeof(Bytes))
+      return 0;
+    Bytes = readLE<uint64_t>(Code);
+    // Hash three bytes so short instructions can match even when the
+    // following instruction differs.
+    const uint32_t Hash =
+        (static_cast<uint32_t>(Bytes) & 0xffffffu) * 0x9e3779b9u;
+    Slot = &Table[Hash >> Shift];
+    const unsigned Size = Slot->Size;
+    if (Size &&
+        !((Bytes ^ Slot->Bytes) & llvm::maskTrailingOnes<uint64_t>(Size * 8)))
+      return Size;
+    return 0;
+  }
+
+  void remember(unsigned Size) {
+    if (Slot && Size <= sizeof(Bytes))
+      *Slot = {Bytes, Size};
+  }
+};
+
+/// Decode the functions of \p Extents using every entry in \p Entries as a
+/// boundary for unsized bodies. The width inventory supplies \p VisitRefs.
+/// All other consumers require a fresh instruction for every \p Visit.
 bool decodeExtents(
     const BinaryImage &Img, llvm::ArrayRef<std::pair<va_t, uint64_t>> Extents,
     llvm::ArrayRef<va_t> Entries,
     llvm::function_ref<void(size_t, llvm::ArrayRef<InstructionRef>)> VisitRefs,
     llvm::function_ref<void(size_t Index, Decoder &, const DecodedInsn &,
                             InstructionFlowScratch &)>
-        Visit,
+        Visit = {},
     const std::function<bool()> &Stop = {},
     std::vector<FunctionDecodeStatus> *Status = nullptr,
     const libc::NoReturnTargetIndex *NoReturnTargets = nullptr,
@@ -969,23 +1021,46 @@ bool decodeExtents(
       return;
     }
     InstructionFlowScratch Scratch(NoReturnTargets);
+    const bool ReuseLengths = VisitRefs && !Stop && Local.hasUniformX86Mode();
+    X86DataAccessCache Cache(ReuseLengths ? Total : 0);
     for (size_t Index = Claim(); Index < Total && !(Stop && Stop());
          Index = Claim()) {
       const auto [Entry, Size] = Extents[Index];
       auto &Report = Reports[Index];
       const auto ReadRange = [&](va_t Start, uint64_t Span, uint64_t Limit) {
         uint64_t Bytes = 0;
-        const bool ModeKnown =
-            decodeNativeRange(Img, Local, Start, Span, Limit,
-                              [&](const DecodedInsn &DI, const uint8_t *, int) {
-                                if (Stop && Stop())
-                                  return false;
-                                ++Report.Instructions;
-                                Report.Bytes += DI.Size;
-                                Bytes += DI.Size;
-                                Visit(Index, Local, DI, Scratch);
-                                return true;
-                              });
+        const auto Account = [&](unsigned Length) {
+          ++Report.Instructions;
+          Report.Bytes += Length;
+          Bytes += Length;
+        };
+        const auto Reuse = [&](const uint8_t *Code, size_t Available) {
+          const unsigned Length = Cache.lookup(Code, Available);
+          if (Length)
+            Account(Length);
+          return Length;
+        };
+        llvm::function_ref<unsigned(const uint8_t *, size_t)> KnownLength;
+        if (ReuseLengths)
+          KnownLength = Reuse;
+        const bool ModeKnown = decodeNativeRange(
+            Img, Local, Start, Span, Limit,
+            [&](const DecodedInsn &DI, const uint8_t *, int) {
+              if (Stop && Stop())
+                return false;
+              Account(DI.Size);
+              if (VisitRefs) {
+                const auto Access = Scratch.dataAccesses(Img, Local, DI);
+                if (Access.NoFixedAddress)
+                  Cache.remember(DI.Size);
+                else
+                  VisitRefs(Index, Access.Refs);
+              } else {
+                Visit(Index, Local, DI, Scratch);
+              }
+              return true;
+            },
+            KnownLength);
         Report.Incomplete |= !ModeKnown || (Span && Bytes != Span);
         Report.Stopped |= Stop && Stop();
       };
@@ -1495,12 +1570,7 @@ DataAccessScan::update(const BinaryImage &Img,
       if (isDataAccess(Ref))
         Slots[Index].emplace_back(Ref.To, Ref.Bytes);
   };
-  if (!Read.empty() &&
-      !decodeExtents(Img, Read, NextEntries, Collect,
-                     [&](size_t Index, Decoder &Dec, const DecodedInsn &DI,
-                         InstructionFlowScratch &Scratch) {
-                       Collect(Index, Scratch.dataAccesses(Img, Dec, DI));
-                     })) {
+  if (!Read.empty() && !decodeExtents(Img, Read, NextEntries, Collect)) {
     clear();
     return std::nullopt;
   }

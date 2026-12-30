@@ -211,6 +211,9 @@ public:
   bool selectMode(const BinaryImage &Img, va_t Addr,
                   std::optional<InstructionMode> IncomingMode = {});
   InstructionMode currentMode() const { return CurrentMode; }
+  /// Whether the same x86 encoding has the same length throughout this
+  /// image. A proven code32 prefix in a long-mode image changes that rule.
+  bool hasUniformX86Mode() const { return X86 && !X86Code32; }
   /// The AVR core whose instructions decode.
   const avr::Profile &avrCore() const { return AVRCore; }
 

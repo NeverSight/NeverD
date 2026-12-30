@@ -36,6 +36,9 @@ inline constexpr size_t kMaxAnalysisSectionFunctions = 4096;
 /// Lines admitted by one C/IR view page, shared with transport adapters.
 inline constexpr int kMaxCodeViewPageLines = 2048;
 inline constexpr int kDecodeBenchmarkMaxRepetitions = 100;
+/// Per-worker table of short x86 encodings proven to have no fixed data
+/// access. One entry per index, discarded at the end of the width scan.
+inline constexpr unsigned kX86DataAccessCacheIndexBits = 12;
 /// Maximum wait between cancellation probes while joining an owned discovery.
 inline constexpr unsigned kFunctionDiscoveryPollMilliseconds = 5;
 

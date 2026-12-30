@@ -27,7 +27,7 @@ SessionTestAccess::instructionDataAccesses(const BinaryImage &Img, Decoder &Dec,
                                            const DecodedInsn &Insn,
                                            bool Filter) {
   InstructionFlowScratch Scratch;
-  const auto Refs = Filter ? Scratch.dataAccesses(Img, Dec, Insn)
+  const auto Refs = Filter ? Scratch.dataAccesses(Img, Dec, Insn).Refs
                            : Scratch.summarize(Img, Dec, Insn).Refs;
   std::vector<std::pair<neverd_va_t, unsigned>> Widths;
   for (const auto &Ref : Refs)

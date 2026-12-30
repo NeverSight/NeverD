@@ -5731,6 +5731,46 @@ TEST_F(SessionCAPITest,
   }
 }
 
+TEST(InstructionFlow, RangesSelectTheFirstModeAndStopAtConflictingEvidence) {
+  using namespace neverd;
+  BinaryImage Img;
+  Img.Format = BinaryFormat::ELF;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Entry = 0x1000;
+  Segment &Text = Img.Segments.emplace_back();
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {0x48, 0x89, 0xc8, 0xc3};
+  Text.Size = Text.FileSz = Text.Data.size();
+
+  // After a 32-bit range, 0x48 must decode as REX.W in this 64-bit range.
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::X86));
+  std::vector<unsigned> Lengths;
+  const auto Read = [&] {
+    Lengths.clear();
+    return sdk::decodeNativeRange(
+        Img, Dec, Img.Entry, Text.Size, Text.Size,
+        [&](const DecodedInsn &, const uint8_t *, int Size) {
+          Lengths.push_back(Size);
+          return true;
+        });
+  };
+  ASSERT_TRUE(Read());
+  EXPECT_EQ(Lengths, (std::vector<unsigned>{3, 1}));
+
+  // A Thumb NOP followed by identical bytes in a data region.
+  Img.Arch = Arch::ARM;
+  Img.Bits = Bitness::Bits32;
+  Img.Mode = InstructionMode::MixedARMThumb;
+  Img.ARMCodeRegions = {{0x1000, 0x1002, ARMCodeRegionKind::Thumb},
+                        {0x1002, 0x1004, ARMCodeRegionKind::Data}};
+  Text.Data = {0x00, 0xbf, 0x00, 0xbf};
+  EXPECT_FALSE(Read());
+  EXPECT_EQ(Lengths, (std::vector<unsigned>{2}));
+}
+
 TEST(InstructionFlow, ConditionalCallsKeepTheUnexecutedArm) {
   neverd::BinaryImage Image;
   Image.Arch = neverd::Arch::ARM;
@@ -5770,6 +5810,84 @@ TEST(InstructionFlow, ConditionalCallsKeepTheUnexecutedArm) {
       EXPECT_EQ(Flow.NoReturn, !Conditional && !Patched);
     }
   }
+}
+
+TEST_F(SessionCAPITest, DataAccessWidthsKeepAddressAndExtentEvidence) {
+  using namespace neverd;
+  auto &State = *sdk::toSession(Session);
+  auto &Img = State.Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Entry = 0x1000;
+  Segment Text;
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  // A stack load shares its first three bytes with an absolute load.
+  // The two identical RIP loads reach different addresses. The final
+  // absolute load extends past the declared end of the function.
+  Text.Data = {0x48, 0x8b, 0x04, 0x24, 0x48, 0x8b, 0x04, 0x25, 0,
+               0x30, 0,    0,    0x8b, 0x05, 0x40, 0,    0,    0,
+               0x8b, 0x05, 0x40, 0,    0,    0,    0x48, 0x8b, 0x04,
+               0x24, 0x48, 0x8b, 0x04, 0x25, 0,    0x40, 0,    0};
+  Text.Size = Text.FileSz = Text.Data.size();
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, Text.Size - 1));
+  Img.Segments.push_back(std::move(Text));
+  State.Loaded = true;
+  sdk::SessionTestAccess::resetFunctions(State);
+  const auto *Widths = sdk::SessionTestAccess::dataAccessWidths(State);
+  ASSERT_NE(Widths, nullptr);
+  EXPECT_EQ(Widths->at(0x3000), 8u);
+  EXPECT_EQ(Widths->at(0x1052), 4u);
+  EXPECT_EQ(Widths->at(0x1058), 4u);
+  EXPECT_FALSE(Widths->at(0x4000));
+  const auto Full = sdk::SessionTestAccess::collectDataAccessWidths(State);
+  ASSERT_TRUE(Full);
+  EXPECT_TRUE(
+      std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
+}
+
+TEST_F(SessionCAPITest, DataAccessWidthsRespectCode32Transition) {
+  using namespace neverd;
+  auto &State = *sdk::toSession(Session);
+  auto &Img = State.Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Base = Img.Entry = 0x345000;
+  Img.ELFMetadata.emplace();
+  Img.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{Img.Entry, 0x24000};
+  Segment Text;
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  // 48 is a standalone DEC before the far transfer. Reusing that length
+  // in long mode drops REX.W and narrows the RIP-relative load.
+  Text.Data = {0x48, 0x8b, 0x05, 0,    0x60, 0x34, 0, 0xea, 0x0e, 0x40, 0x02, 0,
+               0x18, 0,    0x48, 0x8b, 0x05, 0x30, 0, 0,    0,    0xc3};
+  Text.Size = Text.FileSz = Text.Data.size();
+  Section Init;
+  Init.Name = ".init.text";
+  Init.VA = Text.VA;
+  Init.Flags = Text.Flags;
+  Init.Size = Init.FileSz = Text.Size;
+  Img.Sections.push_back(Init);
+  for (const char *Name : {"__ex_table", ".altinstructions"}) {
+    Section S;
+    S.Name = Name;
+    Img.Sections.push_back(S);
+  }
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, Text.Size));
+  Img.Segments.push_back(std::move(Text));
+  State.Loaded = true;
+  sdk::SessionTestAccess::resetFunctions(State);
+  const auto *Widths = sdk::SessionTestAccess::dataAccessWidths(State);
+  ASSERT_NE(Widths, nullptr);
+  EXPECT_EQ(Widths->at(Img.Entry + 0x45), 8u);
+  const auto Full = sdk::SessionTestAccess::collectDataAccessWidths(State);
+  ASSERT_TRUE(Full);
+  EXPECT_TRUE(
+      std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
 }
 
 TEST(InstructionDataAccesses, ScalarFilterAgreesWithCompleteLowIR) {
