@@ -137,6 +137,7 @@ NEVERD_API const char *neverd_vm_document_json_v1(const char *Path,
 /// Alternatively pass only "inspect", a query object as documented in
 /// docs/wasm.md. Its "part" selects a module view, an initial slot, or a
 /// function's instructions/calls/exceptions by exact "function_index".
+/// Use the same index for callers and direct paths (with "target_index").
 /// A page returns "items", "total", "offset", "next_offset" and "complete".
 /// Inspection never decompiles the module. "summary" and "slot" return a
 /// single object with no pagination.

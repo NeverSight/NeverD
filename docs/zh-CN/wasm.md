@@ -34,6 +34,8 @@ build-release/bin/neverd wasm module.wasm -o module.c
 | `imports`、`exports`、`types`、`tables`、`elements`、`tags` | 分页读取对应记录。函数索引包含开头的导入函数。 |
 | `slot` | 指定 `slot`，可选 `table`（默认为 0）。查询成功时返回初始函数索引和签名。 |
 | `instructions`、`calls`、`exceptions` | 指定 `function_index`。PC 相对首条指令，行内的 offset 是文件偏移。间接调用保留运行时表号和类型索引。 |
+| `callers` | 扫描模块定义，列出直接调用 `function_index` 的每个位置，目标可以是导入函数。保留双方索引、签名索引、PC 和文件偏移。 |
+| `path` | 从 `function_index` 到 `target_index` 查找一条已知最短直接调用路径，用 `found` 判断是否找到。起终点相同则为零条边。 |
 
 分页参数 `offset` 和 `limit` 按当前视图的行计数，下一页使用 `next_offset`。仅当已知不可变 i32 导入项 `env.tableBase` 的值时，才给 `slot` 或 `elements` 提供 `table_base`。未解析槽位不会绑定到相邻函数。请求导入函数的函数体会明确失败。
 
@@ -43,6 +45,7 @@ build-release/bin/neverd wasm module.wasm -o module.c
 |---|---|---|
 | 模块读取 | `lib/loader/Wasm/WasmModule.cpp` | 读取版本 1 模块的每个段、常量表达式和名称段 |
 | 代码读取 | `lib/loader/Wasm/WasmCode.cpp` | 按规范的算法校验每个函数体，记录每条指令的操作数栈高度、所在块和跳转目标 |
+| 查询 | `lib/pipeline/WasmAnalysis.cpp` | 查找直接调用者和调用路径 |
 | 降级 | `lib/lift/Wasm/WasmLowering.cpp` | 把一个校验过的函数降级为 LowIR |
 | 恢复 | `lib/pipeline/WasmRecovery.cpp` | 构建模块的映像，降级每个函数并输出 C |
 

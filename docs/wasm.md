@@ -57,6 +57,8 @@ or require the whole module to fit in a VM document.
 | `imports`, `exports`, `types`, `tables`, `elements`, `tags` | A page of the corresponding records. Function indices include the imported prefix. |
 | `slot` | Supply `slot` and optional `table` (default 0). A successful query gives the initial function index and signature. |
 | `instructions`, `calls`, `exceptions` | Supply `function_index`. Instruction PCs are relative to the first instruction, while each row's offset is a file offset. Indirect calls retain the runtime table and type index. |
+| `callers` | Scan definitions for direct calls to `function_index`, including imports. Each site retains the caller, callee, signature index, PC and file offset. |
+| `path` | Find a shortest known direct route from `function_index` to `target_index`. Inspect `found`. Equal endpoints have a zero-edge route. |
 
 Page with `offset` and `limit` in rows of the requested view. Continue at
 `next_offset`. For `slot` or `elements`, supply `table_base` when the
@@ -70,6 +72,7 @@ body fails explicitly.
 |---|---|---|
 | Module reader | `lib/loader/Wasm/WasmModule.cpp` | Reads every section of a version 1 module, its constant expressions and its name section |
 | Code reader | `lib/loader/Wasm/WasmCode.cpp` | Validates each function body with the specification's algorithm. It records each instruction's operand height, its block, and its branch targets |
+| Inspection | `lib/pipeline/WasmAnalysis.cpp` | Finds direct callers and call paths |
 | Lowering | `lib/lift/Wasm/WasmLowering.cpp` | Lowers one validated function to LowIR |
 | Recovery | `lib/pipeline/WasmRecovery.cpp` | Builds the module's image, lowers each function and writes the C |
 

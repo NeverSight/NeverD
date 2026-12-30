@@ -25,6 +25,7 @@
 #include "neverd/model/Artifact.h"
 #include "neverd/pipeline/CILRecovery.h"
 #include "neverd/pipeline/VMDocument.h"
+#include "neverd/pipeline/WasmAnalysis.h"
 #include "neverd/pipeline/WasmRecovery.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPISession.h"
@@ -279,10 +280,12 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
   const bool Code =
       Part == "instructions" || Part == "calls" || Part == "exceptions";
   const bool Slot = Part == "slot";
+  const bool Graph = Part == "callers" || Part == "path";
   for (const auto &[Key, Value] : Query) {
     if (Key == "part")
       continue;
-    if (!((Code && Key == "function_index") ||
+    if (!(((Code || Graph) && Key == "function_index") ||
+          (Part == "path" && (Key == "target_index" || Key == "max_depth")) ||
           (Slot && (Key == "slot" || Key == "table")) ||
           ((Slot || Part == "elements") && Key == "table_base") ||
           Key == "offset" || Key == "limit"))
@@ -383,7 +386,58 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
   const auto include = [&]() {
     return Total++ >= Start && int64_t(Rows.size()) < Limit;
   };
-  if (Code) {
+  if (Graph) {
+    const auto F = Query.getInteger("function_index");
+    if (!F || uint64_t(*F) >= M.functionCount())
+      return fail("expected a valid function_index");
+    const auto Depth =
+        Query.getInteger("max_depth").value_or(kDefaultCallPathDepth);
+    if (!Depth || Depth > kMaxCallPathDepth)
+      return fail("invalid WASM max_depth");
+    if (Part != "callers")
+      Out["max_depth"] = Depth;
+    function(Out, uint32_t(*F));
+    wasm::AnalysisCoverage Stats;
+    std::optional<uint32_t> Target;
+    if (Part == "path") {
+      auto T = Query.getInteger("target_index");
+      if (!T || uint64_t(*T) >= M.functionCount())
+        return fail("expected a valid target_index");
+      Target = uint32_t(*T);
+      Out["target_index"] = *Target;
+    }
+    auto Search = wasm::searchCalls(
+        M, File, uint32_t(*F), Target, unsigned(Depth),
+        [&](wasm::DirectCall C) {
+          if (!include())
+            return;
+          const auto Base =
+              M.Functions[C.Caller - M.ImportedFunctions].CodeOffset;
+          Rows.emplace_back(
+              json::Object{{"caller_index", C.Caller},
+                           {"callee_index", C.Callee},
+                           {"type_index", *M.functionTypeIndex(C.Callee)},
+                           {"imported", C.Callee < M.ImportedFunctions},
+                           {"offset", C.Offset},
+                           {"pc", C.Offset - Base}});
+        },
+        Cancelled);
+    if (!Search)
+      return Search.takeError();
+    Stats = std::move(Search->Coverage);
+    Out["scope"] = "direct_calls";
+    if (Target)
+      Out["found"] = Search->Found;
+    Out["bodies_read"] = Stats.Bodies;
+    Out["indirect_sites"] = Stats.Indirect;
+    Out["skipped_bodies"] = Stats.Skipped;
+    Out["depth_limited_sites"] = Stats.DepthLimited;
+    Out["analysis_complete"] = !Stats.Skipped && !Stats.DepthLimited;
+    if (Stats.Skipped) {
+      Out["first_skipped_index"] = Stats.FirstSkipped;
+      Out["diagnostic"] = std::move(Stats.Diagnostic);
+    }
+  } else if (Code) {
     const auto F = Query.getInteger("function_index");
     if (!F || uint64_t(*F) >= M.functionCount())
       return fail("expected a valid function_index");

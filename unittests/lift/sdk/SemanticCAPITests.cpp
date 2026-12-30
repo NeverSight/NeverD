@@ -468,6 +468,20 @@ TEST(NeverDSemanticCAPI, WasmInspectionSeparatesImportsSlotsAndRuntimeCalls) {
   EXPECT_EQ(Indirect.getString("resolution"), "runtime");
   EXPECT_FALSE(Indirect.get("callee_index"));
   EXPECT_EQ(Indirect.getInteger("table"), 0);
+  const auto Callers =
+      query(R"({"inspect":{"part":"callers","function_index":0}})");
+  ASSERT_EQ(Callers.getInteger("total"), 1);
+  EXPECT_EQ(Callers.getInteger("indirect_sites"), 1);
+  const auto &Edge = *Callers.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Edge.getInteger("caller_index"), 1);
+  EXPECT_EQ(Edge.getInteger("offset"), Direct.getInteger("offset"));
+  const auto PathToImport = query(
+      R"({"inspect":{"part":"path","function_index":1,"target_index":0}})");
+  ASSERT_EQ(PathToImport.getBoolean("found"), true);
+  ASSERT_EQ(PathToImport.getInteger("total"), 1);
+  EXPECT_EQ(
+      PathToImport.getArray("items")->front().getAsObject()->getInteger("pc"),
+      Direct.getInteger("pc"));
   auto Slot = query(R"({"inspect":{"part":"slot","slot":3,"table_base":3}})");
   EXPECT_EQ(Slot.getString("resolution"), "initial");
   EXPECT_EQ(Slot.getInteger("function_index"), 1);
@@ -476,6 +490,9 @@ TEST(NeverDSemanticCAPI, WasmInspectionSeparatesImportsSlotsAndRuntimeCalls) {
   EXPECT_EQ(Slot.getString("name"), "external");
   for (const auto *Invalid :
        {R"({"inspect":{"part":"slot","slot":3}})",
+        R"({"inspect":{"part":"path","function_index":1}})",
+        R"({"inspect":{"part":"path","function_index":1,"target_index":2}})",
+        R"({"inspect":{"part":"callers","function_index":1,"max_depth":2}})",
         R"({"inspect":{"part":"slot","slot":2,"table_base":3}})",
         R"({"inspect":{"part":"instructions","function_index":0}})",
         R"({"inspect":{"part":"calls","function_index":2}})",
