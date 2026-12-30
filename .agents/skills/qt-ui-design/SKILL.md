@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.160"
+  version: "1.161"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Quiet secondary tools in dense rows. Check paired copy feedback, compact chat controls and the first-run mark."
+  changelog: "Match workbench menus to toolbar families. Check compact commands in idle and busy chats. Compare inline slash accents with the neutral standalone command search."
 ---
 # Qt UI Design
 
@@ -27,6 +27,13 @@ Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Find the main command in each group without reading the tooltip. Compare
 the same tool in the menu, normal and focus toolbars, then disable it,
 change themes and turn it back on. Can you tell a held menu from hover?
+In a compact chat with several conversations, compare History, a row's
+context menu, More and `/`. Can you still spot the model and navigation
+controls? Keep the caption clock neutral. Move the pointer off the
+keyboard selection. Which row will Enter use? In standalone Harness
+check the model sliders and sidebar gear beside neutral controls. Type
+`/`, then open command search separately: only the first list uses
+color to distinguish related actions.
 Check the first-run mark with New and Open at normal and maximum type.
 The project and its files should own the space once work starts.
 Drop a class, archive, Web file or VM module onto Quick Start. Read a

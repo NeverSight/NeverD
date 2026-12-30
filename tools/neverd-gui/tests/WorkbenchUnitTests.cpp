@@ -114,6 +114,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWindow>
+#include <algorithm>
 #include <functional>
 #include <kddockwidgets/KDDockWidgets.h>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
@@ -1698,6 +1699,9 @@ private slots:
       QVERIFY(QDir().mkpath(captures));
       window.resize(1120, 48);
       window.show();
+      // An exposed but inactive window silently misses the keyboard ring.
+      window.activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(&window));
     }
     for (auto choice :
          {Theme::Choice::Dark, Theme::Choice::Light,
@@ -1705,17 +1709,40 @@ private slots:
           Theme::Choice::System}) {
       theme.setChoice(choice);
       theme.apply();
-      for (auto id : {ActionId::FileOpen, ActionId::JumpBack,
-                      ActionId::SearchText, ActionId::ViewPseudocode,
-                      ActionId::OptionsAnalyze, ActionId::OptionsCancel}) {
+      for (auto id :
+           {ActionId::FileOpen, ActionId::JumpBack, ActionId::JumpForward,
+            ActionId::JumpAnywhere, ActionId::SearchText,
+            ActionId::ViewPseudocode, ActionId::ViewFunctions,
+            ActionId::OptionsAnalyze, ActionId::OptionsCancel}) {
         auto *button = tool(id);
         QVERIFY(button);
         QCOMPARE(button->icon().cacheKey(),
                  registry.action(id)->icon().cacheKey());
       }
-      for (auto id :
-           {ActionId::FileSave, ActionId::JumpByName, ActionId::SearchBytes,
-            ActionId::ViewExports, ActionId::OptionsGeneral}) {
+      // The directed jumps form one blue family. The actual lists keep
+      // the hues of their tabs, not those of the jumps or the utilities.
+      QHash<QString, QColor> families;
+      for (const auto &[id, role] :
+           {std::pair{ActionId::FileSave, "IconInline"},
+            {ActionId::JumpFunction, "IconNavigation"},
+            {ActionId::JumpByName, "IconNavigation"},
+            {ActionId::JumpSegment, "IconNavigation"},
+            {ActionId::JumpEntry, "IconNavigation"},
+            {ActionId::SearchBytes, "IconSearch"},
+            {ActionId::SearchNextText, "IconSearch"},
+            {ActionId::ViewToggleGraph, "IconList"},
+            {ActionId::ViewMedIR, "IconList"},
+            {ActionId::ViewHex, "IconLibrary"},
+            {ActionId::ViewNames, "IconTransform"},
+            {ActionId::ViewStrings, "IconSearch"},
+            {ActionId::ViewImports, "IconNavigation"},
+            {ActionId::ViewExports, "IconTransform"},
+            {ActionId::ViewSegments, "IconLibrary"},
+            {ActionId::ViewLocalTypes, "IconNavigation"},
+            {ActionId::JumpXrefsTo, "IconNavigation"},
+            {ActionId::FileLoadSignatures, "IconInline"},
+            {ActionId::OptionsPalette, "IconInline"},
+            {ActionId::OptionsGeneral, "IconInline"}}) {
         auto *action = registry.action(id);
         auto *button = tool(id);
         auto *compact =
@@ -1736,24 +1763,54 @@ private slots:
         const auto command = action->icon().pixmap(32, 32);
         QCOMPARE(alpha(normal), alpha(command));
         QCOMPARE(normal.toImage() == command.toImage(), theme.highContrast());
-        if (!theme.highContrast())
-          QCOMPARE(describe(solidColors(normal)),
-                   theme.chrome("IconInline").name());
+        if (!theme.highContrast()) {
+          const auto colors = solidColors(normal);
+          QCOMPARE(colors.size(), 1);
+          const auto ink = QColor::fromRgb(*colors.begin());
+          const auto family = theme.chrome(QLatin1String(role));
+          if (family == theme.chrome("IconInline")) {
+            QCOMPARE(ink, family);
+          } else {
+            // Keep the hue but reduce chroma, not the stroke's opacity.
+            const auto chroma = [](const QColor &c) {
+              return std::max({c.red(), c.green(), c.blue()}) -
+                     std::min({c.red(), c.green(), c.blue()});
+            };
+            QVERIFY2(qAbs(ink.hue() - family.hue()) <= 3, role);
+            QVERIFY2(chroma(ink) >= chroma(family) * 0.5, role);
+            QVERIFY2(chroma(ink) <= chroma(family) * 0.75, role);
+            QCOMPARE(ink, families.value(role, ink));
+            families.insert(role, ink);
+          }
+        }
         // A latched command regains its own color, not a transient hover.
         QCOMPARE(on.toImage(), command.toImage());
         QCOMPARE(button->icon().pixmap(32, 32, QIcon::Active).toImage(),
                  normal.toImage());
       }
+      // The same glyph can be a neutral secondary tool in a panel.
+      const auto inlineSearch = toolIcon("search_bytes").pixmap(32, 32);
+      const auto grouped = tool(ActionId::SearchBytes)->icon().pixmap(32, 32);
+      QCOMPARE(inlineSearch.toImage() == grouped.toImage(),
+               theme.highContrast());
       if (!captures.isEmpty()) {
         QApplication::processEvents();
         const auto prefix = captures + "/toolbar-" + Theme::choiceName(choice);
         QVERIFY(window.grab().save(prefix + ".png"));
         auto *save = tool(ActionId::FileSave);
+        auto *previous = tool(ActionId::JumpFunction);
         auto *jump = tool(ActionId::JumpByName);
         auto *search = tool(ActionId::SearchBytes);
+        // Exercise a real Tab traversal, not a programmatic focus change.
+        previous->setFocusPolicy(Qt::StrongFocus);
+        jump->setFocusPolicy(Qt::StrongFocus);
+        QWidget::setTabOrder(previous, jump);
+        previous->setFocus(Qt::MouseFocusReason);
         save->setAttribute(Qt::WA_UnderMouse);
-        window.setAttribute(Qt::WA_KeyboardFocusChange);
-        jump->setFocus(Qt::TabFocusReason);
+        const auto idleJump = jump->grab().toImage();
+        QTest::keyClick(previous, Qt::Key_Tab);
+        QVERIFY(jump->hasFocus());
+        QVERIFY(jump->grab().toImage() != idleJump);
         search->setDown(true);
         auto *exports = registry.action(ActionId::ViewExports);
         exports->setEnabled(false);
@@ -2313,6 +2370,8 @@ private slots:
                  {"undo", "IconEdit"},
                  {"refresh", "IconEdit"},
                  {"save", "IconFile"},
+                 {"close", "IconInline"},
+                 {"exit", "IconInline"},
                  {"zoom_in", "IconSettings"},
                  {"zoom_out", "IconSettings"},
                  {"zoom_reset", "IconSettings"},

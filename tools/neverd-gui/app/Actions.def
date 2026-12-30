@@ -121,8 +121,8 @@ NEVERD_ACTION(
     QT_TRANSLATE_NOOP("Actions",
                       "Recover a Lua artifact and inspect its prototypes"))
 NEVERD_ACTION(
-    FilePackageReview,
-    QT_TRANSLATE_NOOP("Actions", "Offline package &review"), "", "package",
+    FilePackageReview, QT_TRANSLATE_NOOP("Actions", "Offline package &review"),
+    "", "package",
     QT_TRANSLATE_NOOP("Actions",
                       "Inspect local package evidence and analyst reviews"))
 NEVERD_ACTION(FileCompare, QT_TRANSLATE_NOOP("Actions", "Compare &binaries"),
@@ -243,26 +243,26 @@ NEVERD_VIEW_ACTION(
                       "them"))
 NEVERD_VIEW_ACTION(
     EditSplitVariable, QT_TRANSLATE_NOOP("Actions", "Split variable"), "",
-    "set_type",
+    "expand",
     QT_TRANSLATE_NOOP("Actions",
                       "Separate independent local variable lifetimes"))
 NEVERD_VIEW_ACTION(
     EditMapVariable, QT_TRANSLATE_NOOP("Actions", "Map to variable..."), "",
-    "rename",
+    "link",
     QT_TRANSLATE_NOOP(
         "Actions",
         "Associate copy-related variables with compatible live ranges"))
 NEVERD_VIEW_ACTION(EditUnmapVariable,
-                   QT_TRANSLATE_NOOP("Actions", "Unmap variable"), "", "rename",
+                   QT_TRANSLATE_NOOP("Actions", "Unmap variable"), "", "undo",
                    QT_TRANSLATE_NOOP("Actions", "Remove a variable mapping"))
 NEVERD_VIEW_ACTION(
     EditUnsplitVariable, QT_TRANSLATE_NOOP("Actions", "Unsplit variable"), "",
-    "set_type",
+    "collapse",
     QT_TRANSLATE_NOOP("Actions",
                       "Restore the original variable lifetime grouping"))
 NEVERD_VIEW_ACTION(
     EditResetVariables,
-    QT_TRANSLATE_NOOP("Actions", "Reset variable associations"), "", "rename",
+    QT_TRANSLATE_NOOP("Actions", "Reset variable associations"), "", "refresh",
     QT_TRANSLATE_NOOP("Actions",
                       "Regenerate this function without variable associations"))
 NEVERD_VIEW_ACTION(
@@ -272,8 +272,7 @@ NEVERD_VIEW_ACTION(
                                  "argument types for this call only"))
 NEVERD_VIEW_ACTION(
     EditResetCallTypes,
-    QT_TRANSLATE_NOOP("Actions", "Reset call-site declarations"), "",
-    "set_type",
+    QT_TRANSLATE_NOOP("Actions", "Reset call-site declarations"), "", "refresh",
     QT_TRANSLATE_NOOP(
         "Actions", "Regenerate this function without call-site declarations"))
 NEVERD_VIEW_ACTION(EditCreateFunction,
@@ -301,7 +300,7 @@ NEVERD_VIEW_ACTION(EditDefineData, QT_TRANSLATE_NOOP("Actions", "&Data"), "D",
                                      "Define a value at the current address; "
                                      "again for the next size"))
 NEVERD_VIEW_ACTION(EditDefineString, QT_TRANSLATE_NOOP("Actions", "&String"),
-                   "A", "string_item",
+                   "A", "strings",
                    QT_TRANSLATE_NOOP("Actions",
                                      "Define the string that "
                                      "starts at the current address"))
@@ -365,10 +364,11 @@ NEVERD_ACTION(EditAddAnalysisSection,
               QT_TRANSLATE_NOOP("Actions",
                                 "Map new code or data into this analysis"))
 
-NEVERD_VIEW_ACTION(
-    EditExportData, QT_TRANSLATE_NOOP("Actions", "Export data..."), "Shift+E",
-    "file_produce",
-    QT_TRANSLATE_NOOP("Actions", "Copy or save the selected bytes"))
+NEVERD_VIEW_ACTION(EditExportData,
+                   QT_TRANSLATE_NOOP("Actions", "Export data..."), "Shift+E",
+                   "file_produce",
+                   QT_TRANSLATE_NOOP("Actions",
+                                     "Copy or save the selected bytes"))
 
 // Jump.
 NEVERD_VIEW_ACTION(
@@ -662,7 +662,8 @@ NEVERD_ACTION(ViewCrossReferences,
 NEVERD_ACTION(ViewObjectInspector,
               QT_TRANSLATE_NOOP("Actions", "Object Inspector"), "",
               "view_details",
-              QT_TRANSLATE_NOOP("Actions", "Inspect an object file or artifact folder"))
+              QT_TRANSLATE_NOOP("Actions",
+                                "Inspect an object file or artifact folder"))
 NEVERD_ACTION(ViewPathfinder, QT_TRANSLATE_NOOP("Actions", "Pathfinder"), "",
               "pathfinder",
               QT_TRANSLATE_NOOP("Actions",
@@ -778,17 +779,17 @@ NEVERD_ACTION(
 
 NEVERD_ACTION(EditStackFrame,
               QT_TRANSLATE_NOOP("Actions", "Stack variables..."), "Ctrl+K",
-              "functions",
+              "type_struct",
               QT_TRANSLATE_NOOP("Actions",
                                 "Inspect and correct local stack variables"))
 NEVERD_ACTION(
     EditStackPointer, QT_TRANSLATE_NOOP("Actions", "Change stack pointer..."),
-    "Alt+K", "functions",
+    "Alt+K", "operand_offset",
     QT_TRANSLATE_NOOP("Actions",
                       "Correct the entry-relative SP after this instruction"))
 NEVERD_ACTION(EditStackOperand,
               QT_TRANSLATE_NOOP("Actions", "Stack variable operand..."), "K",
-              "functions",
+              "type_struct",
               QT_TRANSLATE_NOOP(
                   "Actions",
                   "Name a proven stack operand without changing its address"))
@@ -798,12 +799,12 @@ NEVERD_ACTION(EditMakeArray, QT_TRANSLATE_NOOP("Actions", "Make array..."), "*",
                                 "Define a bounded array of typed elements"))
 NEVERD_ACTION(EditMakeAlignment,
               QT_TRANSLATE_NOOP("Actions", "Make alignment..."), "L",
-              "data_item",
+              "jump_segment",
               QT_TRANSLATE_NOOP("Actions",
                                 "Mark padding ending on an alignment boundary"))
 NEVERD_VIEW_ACTION(
     EditOperandEnum, QT_TRANSLATE_NOOP("Actions", "Enum operand..."), "M",
-    "operand_struct",
+    "type_enum",
     QT_TRANSLATE_NOOP("Actions",
                       "Show an immediate as enumeration members or flags"))
 // Windows.

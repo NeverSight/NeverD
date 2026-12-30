@@ -10,8 +10,9 @@
 //===----------------------------------------------------------------------===//
 
 // NEVERD_TOOLBAR(Id, Title)
-// NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink): keep the color of each group's
-// main commands and Stop. Use quiet ink for their supporting tools.
+// NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink): keep landmarks and Stop at
+// Command strength. Jump tools lead to a location; Family tools echo the
+// destination's menu or tab. Leave general utilities Quiet.
 // NEVERD_TOOLBAR_SEPARATOR(Toolbar)
 #ifndef NEVERD_TOOLBAR
 #define NEVERD_TOOLBAR(Id, Title)
@@ -33,30 +34,30 @@ NEVERD_TOOLBAR_ITEM(NavigationTools, JumpForward, Command)
 
 NEVERD_TOOLBAR(JumpTools, QT_TRANSLATE_NOOP("Toolbars", "Jump"))
 NEVERD_TOOLBAR_ITEM(JumpTools, JumpAnywhere, Command)
-NEVERD_TOOLBAR_ITEM(JumpTools, JumpFunction, Quiet)
-NEVERD_TOOLBAR_ITEM(JumpTools, JumpByName, Quiet)
-NEVERD_TOOLBAR_ITEM(JumpTools, JumpSegment, Quiet)
-NEVERD_TOOLBAR_ITEM(JumpTools, JumpEntry, Quiet)
+NEVERD_TOOLBAR_ITEM(JumpTools, JumpFunction, Jump)
+NEVERD_TOOLBAR_ITEM(JumpTools, JumpByName, Jump)
+NEVERD_TOOLBAR_ITEM(JumpTools, JumpSegment, Jump)
+NEVERD_TOOLBAR_ITEM(JumpTools, JumpEntry, Jump)
 
 NEVERD_TOOLBAR(SearchTools, QT_TRANSLATE_NOOP("Toolbars", "Search"))
 NEVERD_TOOLBAR_ITEM(SearchTools, SearchText, Command)
-NEVERD_TOOLBAR_ITEM(SearchTools, SearchBytes, Quiet)
-NEVERD_TOOLBAR_ITEM(SearchTools, SearchNextText, Quiet)
+NEVERD_TOOLBAR_ITEM(SearchTools, SearchBytes, Family)
+NEVERD_TOOLBAR_ITEM(SearchTools, SearchNextText, Family)
 
 NEVERD_TOOLBAR(ViewTools, QT_TRANSLATE_NOOP("Toolbars", "Views"))
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewToggleGraph, Quiet)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewToggleGraph, Family)
 NEVERD_TOOLBAR_ITEM(ViewTools, ViewPseudocode, Command)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewMedIR, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewHex, Quiet)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewMedIR, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewHex, Family)
 NEVERD_TOOLBAR_SEPARATOR(ViewTools)
 NEVERD_TOOLBAR_ITEM(ViewTools, ViewFunctions, Command)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewNames, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewStrings, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewImports, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewExports, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewSegments, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, ViewLocalTypes, Quiet)
-NEVERD_TOOLBAR_ITEM(ViewTools, JumpXrefsTo, Quiet)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewNames, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewStrings, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewImports, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewExports, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewSegments, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, ViewLocalTypes, Family)
+NEVERD_TOOLBAR_ITEM(ViewTools, JumpXrefsTo, Family)
 
 NEVERD_TOOLBAR(AnalysisTools, QT_TRANSLATE_NOOP("Toolbars", "Analysis"))
 NEVERD_TOOLBAR_ITEM(AnalysisTools, OptionsAnalyze, Command)

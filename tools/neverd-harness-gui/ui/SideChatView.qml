@@ -281,6 +281,7 @@ ColumnLayout {
                         id: chatModel
                         objectName: "sideComposerModel"
                         glyph: "options"
+                        glyphColor: Theme.workspaceInk(glyph)
                         groupedTool: true
                         hint: qsTranslate("Conversation", "Model settings… · %1").arg(
                                   view.backend.sideSessionModel?.model || qsTranslate("Conversation", "Not configured"))

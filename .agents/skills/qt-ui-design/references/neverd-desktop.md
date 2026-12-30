@@ -2320,11 +2320,17 @@ a different hue for each position and a gray row of unrelated commands.
   quieter row ink for repeated objects. Keep file type marks distinct.
 - In a dense workbench strip, keep a few landmarks per group: Open, back
   and forward, Jump, Search, the main views and the run controls. The
-  supporting tools use `toolIcon()` (`IconInline`), not a transparent
-  version of the command. A checked tool gets its command color back;
+  other jumps share a softer navigation blue. Give related searches
+  and view tools quieter versions of their destination hues. Reserve
+  `IconInline` for utilities. Keep enabled strokes opaque: fading an
+  icon means it is disabled. A checked tool gets its command color back;
   hover and press change the face. High contrast keeps the full command
   palette. Set this on the tool, not the shared action: the menu and tab
   keep the original mark. Check both toolbars after an action changes.
+  Open File, Edit, Jump, Search and View alongside the strip. Group
+  related operations rather than alternating hues. Check the shapes of
+  adjacent actions in the same family, especially split and map. Keep
+  routine Close and Exit distinct from destructive operations.
   In the object inspector, Edit and Save As stand out from Find, Undo,
   Redo and Options. The inline check still confirms an edit.
 - In paired views, let only the side that copied show a check. Copy the
@@ -2354,6 +2360,16 @@ a different hue for each position and a gray row of unrelated commands.
   focus. Checked, disabled and primary faces own their foreground. Don't
   change layout, target size or label color on hover. Use the existing
   fill and focus ring, not a colored outline.
+- In standalone Harness the two settings controls use `IconSettings`
+  through `Theme.workspaceInk`: the model sliders (also at side-chat
+  width) and the gear at the bottom of the project sidebar. Leave the
+  model ID, adjacent keyboard, welcome controls and menu items neutral.
+  Test enabled, disabled and restored, including both contrast modes.
+- In standalone chat, limit inline `/` accents to New, settings, search,
+  conversations and context. Keep text, keyboard hints and ordinary
+  actions neutral. Preserve the stop and check states. Compare the same
+  commands in the main and side composer and in the neutral command
+  search. Test keyboard selection with the pointer over a different row.
 - Preserve state that matters: an unsent draft, a running task, pending
   approval, Restore versus Refresh, or a red bin versus an ordinary Close.
   Keep the check shape and result ink only while Copy is confirmed. Test
@@ -2784,14 +2800,29 @@ the workbench.
   gets the rose hover and press roles; inline cancel and remove stay
   neutral. A hidden window need not receive Leave. Click Close, reopen
   using Ask Agent and verify the cross is idle both in and out of the
-  workbench. Keep New blue. Use secondary ink for History, More, the
-  model and effort tools, and ordinary menu commands. Keep the button
-  pressed while its menu is visible, not while a request is pending.
+  workbench. Keep New blue. The History clock and More stay neutral.
+  Give the model sliders their settings blue, not the label or arrow.
+  Keep the button pressed while its menu is visible, not while a request
+  is pending.
   Dismiss with Escape and move the pointer off the button. Compare
   keyboard focus, hover and press without relying on a hue change.
   Keep the 36 px Close target; at the shortest height, leave room for a
   round Stop and a scrolling draft while the queue actions are visible.
   Let the workbench draw menu rows so check marks do not replace icons.
+- Match the compact chat's commands across History, its row menu, More,
+  the model menu and `/`. Use the host's quieter row inks for navigation,
+  editing, lookup and archives. Leave routine copy, font, keyboard and
+  reset tools neutral. Check a populated menu, not just an empty chat.
+  Distinguish search, next and previous chat by shape even without color.
+  Align labels across shortcuts and keep the keyboard target visible
+  while another row is hovered. Mirror its marker in RTL. Pressing Up
+  at the top of an incomplete command must not arm Enter to execute it.
+- Check compact commands during loading, in an empty chat, after a
+  response and during a run. Show why Rewind is unavailable instead
+  of dropping it from search. Keep Goal and Advisor in the panel with
+  their own editable fields and explicit confirmation. Escape returns
+  to the same draft. Check a long translated goal, a narrow panel and
+  both reading directions; actions stay reachable as the form scrolls.
 - A push button with a complete local fill, focus stroke and radius can
   set `customButtonFace` to omit the workbench plate below it. Check
   the first-use hint and both prompt scopes. A flat button alone can

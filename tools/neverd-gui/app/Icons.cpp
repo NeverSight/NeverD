@@ -4,6 +4,7 @@
 #include "ProjectDatabase.h"
 #include "Theme.h"
 
+#include <QColor>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -25,8 +26,6 @@ constexpr char IconPrefix[] = ":/neverd/icons/";
 // On an empty workbench most of the toolbar is unavailable. Keep the
 // silhouette readable, at the same strength as a disabled startup action.
 constexpr qreal DisabledOpacity = 0.45;
-
-enum class IconUse { Command, Row, Tool };
 
 struct IconRoles {
   QString command;
@@ -53,10 +52,22 @@ IconRoles toneRoles(const QString &name) {
 /// The color a bundled icon is drawn in under the current theme.
 QColor iconColor(const QString &role, IconUse ink) {
   const Theme &theme = Theme::instance();
-  if (ink == IconUse::Tool)
+  if (ink == IconUse::Quiet)
     return theme.chrome(QStringLiteral("IconInline"));
-  const QColor tone = theme.chrome(role);
-  return tone.isValid() ? tone : theme.chrome(QStringLiteral("IconForeground"));
+  const auto tone = theme.chrome(
+      ink == IconUse::Jump ? QStringLiteral("IconNavigation") : role);
+  if (!tone.isValid())
+    return theme.chrome(QStringLiteral("IconForeground"));
+  if (ink != IconUse::Jump && ink != IconUse::Family)
+    return tone;
+  // Use the value of the quiet tools, not their blue cast. Pulling all
+  // channels towards one gray keeps the destination's hue. Never fade
+  // a thin stroke to quiet it: opacity is how we mark unavailable tools.
+  const int gray = qGray(theme.chrome(QStringLiteral("IconInline")).rgb());
+  const auto tint = [gray](int channel) {
+    return gray + qRound((channel - gray) * 0.6);
+  };
+  return QColor(tint(tone.red()), tint(tone.green()), tint(tone.blue()));
 }
 
 /// The bundled icon at \p path with its `currentColor` painted in \p color.
@@ -139,7 +150,7 @@ private:
   IconUse inkFor(QIcon::State state) const {
     // Hover changes the face, not the symbol. Only a latched tool takes
     // back its command color, sharing the command's rendered pixmap.
-    if (use_ == IconUse::Tool &&
+    if (use_ != IconUse::Command && use_ != IconUse::Row &&
         (state == QIcon::On || Theme::instance().highContrast()))
       return IconUse::Command;
     return use_;
@@ -212,14 +223,11 @@ QAbstractFileIconProvider *fileIcons() {
   return &provider;
 }
 
-namespace {
-/// A command, repeated row and supporting tool can share an SVG, not a QIcon.
-QIcon bundledIcon(const QString &name, IconUse use) {
-  static QHash<QString, QIcon> commands, rows, tools;
-  auto &cache = use == IconUse::Tool  ? tools
-                : use == IconUse::Row ? rows
-                                      : commands;
-  if (auto it = cache.constFind(name); it != cache.cend())
+QIcon icon(const QString &name, IconUse use) {
+  // A toolbar, inline tool, menu and list can share an SVG, not a QIcon.
+  static QHash<std::pair<QString, IconUse>, QIcon> cache;
+  const auto key = std::pair{name, use};
+  if (auto it = cache.constFind(key); it != cache.cend())
     return *it;
   QIcon result;
   const QString path = IconPrefix + name + QStringLiteral(".svg");
@@ -232,17 +240,14 @@ QIcon bundledIcon(const QString &name, IconUse use) {
     result = QIcon(new SvgIconEngine(
         name, path, use == IconUse::Row ? roles.row : roles.command, use));
     // Partial names typed in an icon field aren't reusable resources.
-    cache.insert(name, result);
+    cache.insert(key, result);
   }
   return result;
 }
-} // namespace
 
-QIcon icon(const QString &name) { return bundledIcon(name, IconUse::Command); }
+QIcon rowIcon(const QString &name) { return icon(name, IconUse::Row); }
 
-QIcon rowIcon(const QString &name) { return bundledIcon(name, IconUse::Row); }
-
-QIcon toolIcon(const QString &name) { return bundledIcon(name, IconUse::Tool); }
+QIcon toolIcon(const QString &name) { return icon(name, IconUse::Quiet); }
 
 QIcon fileIconForName(const QFileInfo &file) {
   const QString suffix = file.suffix().toLower();

@@ -710,6 +710,7 @@ Surface {
                                 : (configureText.advanceWidth + Theme.iconSize + 28 <= composerActions.modelSpace
                                    ? configureText.text : "")
                             glyph: "options"
+                            glyphColor: Theme.workspaceInk(glyph)
                             hint: qsTr("Model settings… · %1").arg(modelAction.currentModel || qsTr("Not configured"))
                                   + (conversation.backend.sessionModel?.activeProtocol
                                      ? " · " + conversation.backend.sessionModel.activeProtocol : "")

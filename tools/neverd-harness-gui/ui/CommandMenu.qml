@@ -312,9 +312,25 @@ Popup {
                 Icon {
                     name: row.modelData.icon
                     opacity: row.modelData.token && name !== "check" ? 0 : 1
-                    color: Theme.highContrast ? (row.highlighted ? Theme.pickerTitle : Theme.menuText)
-                         : name === "stop" ? Theme.error : name === "check" ? Theme.activityInk
-                         : row.highlighted ? Theme.pickerTitle : row.hovered ? Theme.menuText : Theme.secondary
+                    color: {
+                        const active = row.highlighted ? Theme.pickerTitle : Theme.menuText
+                        if (Theme.highContrast) return active
+                        if (name === "stop") return Theme.error
+                        if (name === "check") return Theme.activityInk
+                        // Only inline slash completion uses these landmarks.
+                        // Explicit command search keeps its neutral rows.
+                        if (!menu.searching) {
+                            switch (name) {
+                            case "plus":
+                            case "options":
+                            case "settings": return Theme.workspaceInk(name)
+                            case "search": return Theme.chrome("RowIconSearch")
+                            case "chats": return Theme.chrome("RowIconList")
+                            case "link": return Theme.chrome("RowIconLibrary")
+                            }
+                        }
+                        return row.highlighted || row.hovered ? active : Theme.secondary
+                    }
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {

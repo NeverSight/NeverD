@@ -2403,6 +2403,9 @@ ChatComposer {
   }
 
   void modelFormKeepsToolsVisible() { checkMainWindow(WindowCheck::ModelForm); }
+  void settingsIconsFollowTheTheme() {
+    checkMainWindow(WindowCheck::SettingsIcons);
+  }
   void updateSheetFollowsTheTransferAndKeepsItsActionsInside() {
     checkMainWindow(WindowCheck::Updates);
   }
@@ -2431,6 +2434,13 @@ ChatComposer {
   }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
+  }
+  void commandSelectionSurvivesProgress_data() {
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("theme");
+    for (const auto *name : {"dark", "light", "hc-dark", "hc-light"})
+      QTest::newRow(name) << QString("zh-CN") << QString(name);
+    QTest::newRow("system") << QString("en") << QString("system");
   }
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
@@ -3897,6 +3907,7 @@ private:
     Welcome,
     Unavailable,
     ModelForm,
+    SettingsIcons,
     Updates,
     Resize,
     Caption,
@@ -4277,10 +4288,18 @@ private:
   }
 
   static void checkCommandSelection(QQuickWindow *window, QQmlEngine &engine,
-                                    WorkspaceClient &workspace) {
+                                    WorkspaceClient &workspace,
+                                    const HarnessAppearance &appearance) {
     const auto *theme =
         engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
     QVERIFY(theme);
+    const auto mark = [&](const char *role, bool selected = true) {
+      return appearance.highContrast()
+                 ? theme->property(selected ? "pickerTitle" : "menuText")
+                       .value<QColor>()
+                 : appearance.chromeColor(role, appearance.themeMode());
+    };
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
     QTest::mouseMove(window, {1, 1});
     for (auto *name : {"requestComposer", "sideChatComposer"}) {
       auto *editor = visibleItem(window->contentItem(), name);
@@ -4298,6 +4317,12 @@ private:
       const auto index = [&] { return rows->property("currentIndex").toInt(); };
       const auto offset = [&] { return rows->property("contentY").toReal(); };
       const bool side = editor->objectName() == "sideChatComposer";
+      if (!captures.isEmpty()) {
+        QVERIFY(waitForFrame(*window));
+        const auto prefix = side ? "/side-slash-" : "/slash-";
+        QVERIFY(window->grabWindow().save(captures + prefix +
+                                          QTest::currentDataTag() + ".png"));
+      }
       const auto currentGlyph = [&]() -> QQuickItem * {
         auto *row = rows->property("currentItem").value<QQuickItem *>();
         auto *body =
@@ -4306,7 +4331,8 @@ private:
       };
       QPointer<QQuickItem> first = currentGlyph();
       QVERIFY(first);
-      QCOMPARE(first->property("paint"), theme->property("pickerTitle"));
+      QCOMPARE(first->property("paint").value<QColor>(),
+               mark("IconNavigation"));
       // 'running' also notifies for progress and usage, between key presses.
       const auto progress = [&] {
         if (side)
@@ -4321,17 +4347,25 @@ private:
         key(Qt::Key_Down);
         QCOMPARE(index(), i);
         if (i == 1) {
-          // The brighter foreground follows keyboard selection in both menus.
+          // Keep landmarks stable while the keyboard moves the highlight.
           QVERIFY(first);
-          QCOMPARE(first->property("paint"), theme->property("secondary"));
+          QCOMPARE(first->property("paint").value<QColor>(),
+                   mark("IconNavigation", false));
           QVERIFY(currentGlyph());
+          QCOMPARE(currentGlyph()->property("paint").value<QColor>(),
+                   mark(side ? "RowIconLibrary" : "IconSettings"));
+        }
+        if (i == 2) {
+          QVERIFY(currentGlyph());
+          QCOMPARE(currentGlyph()->property("name").toString(),
+                   side ? "edit" : "dashboard");
           QCOMPARE(currentGlyph()->property("paint"),
                    theme->property("pickerTitle"));
         }
-        if (!side && i == 2) {
-          auto *effort = currentGlyph();
-          QVERIFY(effort);
-          QCOMPARE(effort->property("name").toString(), "dashboard");
+        if (!side && i == 3) {
+          QVERIFY(currentGlyph());
+          QCOMPARE(currentGlyph()->property("paint").value<QColor>(),
+                   mark("RowIconSearch"));
         }
         progress();
         QCOMPARE(index(), i);
@@ -4363,6 +4397,8 @@ private:
       editor->setProperty("text", side ? "/history" : "/resume");
       QTRY_VERIFY(menu->property("opened").toBool() && currentGlyph());
       QCOMPARE(currentGlyph()->property("name").toString(), "chats");
+      QCOMPARE(currentGlyph()->property("paint").value<QColor>(),
+               mark("RowIconList"));
       editor->setProperty("text", "/rewind");
       QTRY_VERIFY(currentGlyph());
       QCOMPARE(currentGlyph()->property("name").toString(), "clock");
@@ -4419,6 +4455,11 @@ private:
       auto *query = visibleItem(window->contentItem(), "commandQuery");
       QVERIFY(query);
       QTRY_VERIFY(query->hasActiveFocus());
+      // Explicit command search shares the delegate, not the slash accents.
+      QTRY_VERIFY(currentGlyph());
+      QCOMPARE(currentGlyph()->property("name").toString(), "plus");
+      QCOMPARE(currentGlyph()->property("paint"),
+               theme->property("pickerTitle"));
       query->setProperty("text", target.mid(1));
       progress();
       key(Qt::Key_Tab);
@@ -5820,7 +5861,7 @@ private:
                           check == WindowCheck::Queue ||
                           check == WindowCheck::ReplyVersions ||
                           check == WindowCheck::ObjectApproval;
-    if (check == WindowCheck::Source) {
+    if (check == WindowCheck::Source || check == WindowCheck::Commands) {
       QFETCH(QString, language);
       QFETCH(QString, theme);
       auto preferences = appearance.preferences();
@@ -5866,7 +5907,8 @@ private:
     if (liveChat)
       QCoreApplication::processEvents(); // Flush setup notices before showing
                                          // the chat.
-    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
+    if (check == WindowCheck::ModelForm ||
+        check == WindowCheck::SettingsIcons || check == WindowCheck::Caption ||
         check == WindowCheck::AdvisorAndRewind ||
         check == WindowCheck::Resize) {
       auto config = workspace.modelSettings();
@@ -5937,6 +5979,7 @@ private:
       QTRY_VERIFY(qAbs(intro->mapToScene(intro->boundingRect().center()).x() -
                        window->width() / 2.) <= 1);
       QTRY_VERIFY(find("welcomeMark"));
+      checkCommandInk(*window, engine, find("welcomeSettings"));
       captureSheet(*window, engine, appearance, "welcome-start");
       window->resize(800, 560);
       QVERIFY(waitForFrame(*window));
@@ -8519,6 +8562,55 @@ private:
       return checkComposerMouseSelection(window, workspace);
     if (check == WindowCheck::Repeat)
       return checkCommandRepeat(window, workspace);
+    if (check == WindowCheck::SettingsIcons) {
+      window->resize(1536, 810);
+      QTest::mouseMove(window, {1, 1});
+      const auto *theme =
+          engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+      QVERIFY(theme);
+      const auto find = [window](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      QTRY_VERIFY(find("sideComposerModel"));
+      const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+      auto prefs = appearance.preferences();
+      prefs["language"] = "zh-CN";
+      prefs["interfacePx"] = 14;
+      for (const auto *choice :
+           {"dark", "light", "hc-dark", "hc-light", "system"}) {
+        prefs["theme"] = choice;
+        QCOMPARE(appearance.save(prefs), QString{});
+        engine.retranslate();
+        QVERIFY(waitForFrame(*window));
+        const auto blue =
+            appearance.chromeColor("IconSettings", appearance.themeMode());
+        // Only the two settings marks carry blue, not their labels or the
+        // adjacent keyboard. Both composers use the same model control.
+        for (const auto *name :
+             {"composerModel", "sideComposerModel", "sidebarSettings"}) {
+          auto *button = find(name);
+          QVERIFY2(button && button->isEnabled(), name);
+          checkButtonInk(button, blue);
+          button->setEnabled(false);
+          checkButtonInk(button, theme->property("disabledText"));
+          button->setEnabled(true);
+          checkButtonInk(button, blue);
+        }
+        QCOMPARE(find("composerModel")->property("text").toString(),
+                 QStringLiteral("scroll-test"));
+        QCOMPARE(find("composerModel")->property("foreground"),
+                 theme->property("secondary"));
+        QCOMPARE(find("sidebarSettings")->property("foreground"),
+                 theme->property("text"));
+        checkButtonInk(find("showShortcuts"), theme->property("secondary"));
+        if (!captures.isEmpty()) {
+          QVERIFY(waitForFrame(*window));
+          QVERIFY(window->grabWindow().save(captures + "/settings-icons-" +
+                                            choice + ".png"));
+        }
+      }
+      return;
+    }
     if (check == WindowCheck::ModelForm) {
       window->resize(800, 560);
       const auto find = [&](const char *name) {
@@ -8813,7 +8905,7 @@ private:
       return;
     }
     if (check == WindowCheck::Commands)
-      return checkCommandSelection(window, engine, workspace);
+      return checkCommandSelection(window, engine, workspace, appearance);
     if (check == WindowCheck::Zoom) {
       auto prefs = appearance.preferences();
       prefs["conversationPx"] = 16;
@@ -14861,7 +14953,7 @@ ProjectSidebar {
     checkHeading("objects:p", 1);
     checkHeading("sessions:p", 2);
     for (const auto *name : {"sidebarNewProject", "sidebarOpenProject",
-                             "addObject:p", "newSession:p", "sidebarSettings"})
+                             "addObject:p", "newSession:p", "showShortcuts"})
       checkCommandInk(window, engine, find(name));
     const auto *theme =
         engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");

@@ -301,6 +301,9 @@ NEVERD_ICON("patched_bytes", Transform, "Codicons: diff-multiple")
 NEVERD_ICON("app", Brand, "NeverD: the NeverD logo")
 
 // Tones that differ from the group's.
+// Dismissing a file, window or the application is neither saving nor deleting.
+NEVERD_ICON_TONE("close", Inline)
+NEVERD_ICON_TONE("exit", Inline)
 // Starting work is not a warning. Keep rose for stopping and removing.
 NEVERD_ICON_TONE("analyze", View)
 NEVERD_ICON_TONE("function_create", Edit)

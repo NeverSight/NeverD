@@ -49,18 +49,16 @@ QString translated(const char *context, const char *text) {
   return QCoreApplication::translate(context, text);
 }
 
-enum class ToolInk { Command, Quiet };
-
 void addTool(QToolBar &bar, const ActionRegistry &registry, ActionId id,
-             ToolInk ink) {
+             IconUse ink) {
   auto *action = registry.action(id);
   bar.addAction(action);
-  if (ink == ToolInk::Command)
+  if (ink == IconUse::Command)
     return;
   // Keep the shared action (including its menu icon and shortcuts). Qt copies
   // its icon back to the button on any change, including enable and translate.
   auto *button = qobject_cast<QToolButton *>(bar.widgetForAction(action));
-  const auto symbol = toolIcon(QString::fromLatin1(Specs[int(id)].icon));
+  const auto symbol = icon(QString::fromLatin1(Specs[int(id)].icon), ink);
   const auto display = [button, symbol] { button->setIcon(symbol); };
   QObject::connect(action, &QAction::changed, button, display);
   display();
@@ -161,7 +159,7 @@ QList<QToolBar *> ActionRegistry::buildToolbars(QMainWindow *window) {
     toolbarTitles_.insert(toolbar, title);
     result.append(toolbar);
   };
-  const auto addItem = [&](const char *toolbarId, ActionId id, ToolInk ink) {
+  const auto addItem = [&](const char *toolbarId, ActionId id, IconUse ink) {
     if (auto *toolbar = byId.value(QString::fromLatin1(toolbarId)))
       addTool(*toolbar, *this, id, ink);
   };
@@ -171,7 +169,7 @@ QList<QToolBar *> ActionRegistry::buildToolbars(QMainWindow *window) {
   };
 #define NEVERD_TOOLBAR(Id, Title) makeToolbar(#Id, Title);
 #define NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink)                              \
-  addItem(#Toolbar, ActionId::Action, ToolInk::Ink);
+  addItem(#Toolbar, ActionId::Action, IconUse::Ink);
 #define NEVERD_TOOLBAR_SEPARATOR(Toolbar) addSeparator(#Toolbar);
 #include "Toolbars.def"
   retranslate();
@@ -198,7 +196,7 @@ QToolBar *ActionRegistry::buildFocusToolbar(QWidget *parent) const {
   if (!toolbar->actions().isEmpty())                                           \
     toolbar->addSeparator();
 #define NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink)                              \
-  addTool(*toolbar, *this, ActionId::Action, ToolInk::Ink);
+  addTool(*toolbar, *this, ActionId::Action, IconUse::Ink);
 #define NEVERD_TOOLBAR_SEPARATOR(Toolbar) toolbar->addSeparator();
 #include "Toolbars.def"
   return toolbar;

@@ -396,6 +396,7 @@ Surface {
                 fullLabel: qsTr("Workspace settings…")
                 brief: qsTr("Settings")
                 glyph: "settings"
+                glyphColor: Theme.workspaceInk(glyph)
                 budget: footer.width - shortcuts.width - Theme.spaceTiny
                 width: labelled ? budget : shortcuts.width
                 onClicked: sidebar.settingsRequested()

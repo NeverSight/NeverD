@@ -11,6 +11,7 @@
 #include "../Config.h"
 #include "ActionRegistry.h"
 #include "AddressSpace.h"
+#include "AnalysisPlugins.h"
 #include "ChooserView.h"
 #include "CodeView.h"
 #include "CommandInput.h"
@@ -1033,6 +1034,105 @@ private slots:
         continue;
       QVERIFY(!action->icon().pixmap(16, 16).isNull());
       QVERIFY(action->isIconVisibleInMenu());
+    }
+  }
+
+  void workbenchMenuHierarchy_data() {
+    QTest::addColumn<int>("choice");
+    QTest::newRow("dark") << int(Theme::Choice::Dark);
+    QTest::newRow("light") << int(Theme::Choice::Light);
+    QTest::newRow("hc-dark") << int(Theme::Choice::HighContrastDark);
+    QTest::newRow("hc-light") << int(Theme::Choice::HighContrastLight);
+    QTest::newRow("system") << int(Theme::Choice::System);
+  }
+  void workbenchMenuHierarchy() {
+    QFETCH(int, choice);
+    // Use the same optional workbench catalog as the compact chat captures.
+    QTranslator workbench;
+    const auto translation = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!translation.isEmpty()) {
+      QVERIFY(workbench.load(translation));
+      QVERIFY(qApp->installTranslator(&workbench));
+    }
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      theme.setChoice(previous);
+      theme.apply();
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    ActionRegistry registry;
+    QMenuBar bar;
+    bar.setNativeMenuBar(false);
+    registry.buildMenus(&bar, [](QMenu *, const QString &) {});
+    // Follow a symbol from the edit command to its view or dialog heading.
+    const auto glyph = [&](ActionId id) { return registry.action(id)->icon(); };
+    QCOMPARE(glyph(ActionId::EditDefineString).cacheKey(),
+             glyph(ActionId::ViewStrings).cacheKey());
+    QCOMPARE(glyph(ActionId::EditMakeAlignment).cacheKey(),
+             icon("jump_segment").cacheKey());
+    QCOMPARE(glyph(ActionId::EditOperandEnum).cacheKey(),
+             icon("type_enum").cacheKey());
+    // Opposite operations must remain distinct even without color.
+    const auto mask = [&](ActionId id) {
+      return glyph(id).pixmap(16, 16).toImage().convertToFormat(
+          QImage::Format_Alpha8);
+    };
+    QVERIFY(mask(ActionId::EditSplitVariable) !=
+            mask(ActionId::EditUnsplitVariable));
+    QVERIFY(mask(ActionId::EditMapVariable) !=
+            mask(ActionId::EditUnmapVariable));
+    QVERIFY(mask(ActionId::EditCallType) != mask(ActionId::EditResetCallTypes));
+    QVERIFY(mask(ActionId::EditStackFrame) != mask(ActionId::EditStackPointer));
+    // The Plugins menu is built by its owner, outside Menus.def.
+    AnalysisPlugins plugins(session, registry);
+    bar.insertMenu(registry.menu("Help")->menuAction(), plugins.menu());
+    QList<QMenu *> menus;
+    for (auto *action : bar.actions())
+      menus.append(action->menu());
+    QCOMPARE(menus.size(), 9);
+    menus << registry.menu("OpenSubviews") << registry.menu("Analysis");
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(QDir().mkpath(captures));
+    for (auto *menu : menus) {
+      QVERIFY(menu);
+      QList<QAction *> commands;
+      for (auto *action : menu->actions()) {
+        if (action->isSeparator() || !action->isVisible())
+          continue;
+        QVERIFY2(action->isIconVisibleInMenu() && !action->icon().isNull(),
+                 qPrintable(action->text()));
+        if (!action->menu() && action->isEnabled())
+          commands.append(action);
+      }
+      QVERIFY2(commands.size() >= 2, qPrintable(menu->title()));
+      menu->popup(QPoint(16, 16));
+      QTRY_VERIFY(menu->isVisible());
+      menu->setActiveAction(nullptr);
+      const auto idle = menu->grab().toImage();
+      const auto row = menu->actionGeometry(commands[1]);
+      QVERIFY(row.isValid());
+      menu->setActiveAction(commands[0]);
+      QTest::keyClick(menu, Qt::Key_Down);
+      QCOMPARE(menu->activeAction(), commands[1]);
+      commands[0]->setEnabled(false);
+      const auto active = menu->grab().toImage();
+      QCOMPARE(menu->actionGeometry(commands[1]), row);
+      const auto dpr = idle.devicePixelRatio();
+      const QRect selected(row.topLeft() * dpr, row.size() * dpr);
+      QVERIFY2(idle.copy(selected) != active.copy(selected),
+               qPrintable(commands[1]->text()));
+      if (!captures.isEmpty()) {
+        const auto file = captures + "/menubar-" + QTest::currentDataTag() +
+                          "-" + menu->objectName();
+        QVERIFY(idle.save(file + ".png"));
+        QVERIFY(active.save(file + "-active.png"));
+      }
+      QTest::keyClick(menu, Qt::Key_Escape);
+      QTRY_VERIFY(!menu->isVisible());
+      commands[0]->setEnabled(true);
     }
   }
 
@@ -3287,6 +3387,31 @@ private slots:
       QVERIFY(supporting.hsvSaturationF() < view.hsvSaturationF());
       for (const auto *surface : {"ToolBar", "ToolBarHover", "Window"})
         QVERIFY2(contrast(supporting, theme.chrome(surface)) >= 4.5, surface);
+      // Measure a whole stroke of each rendered family. List-row ink
+      // alone is too faint on a pressed button in the dark toolbar.
+      for (const auto &[name, use] : {std::pair{"jump_function", IconUse::Jump},
+                                      {"search_bytes", IconUse::Family},
+                                      {"graph", IconUse::Family},
+                                      {"hex", IconUse::Family},
+                                      {"exports", IconUse::Family},
+                                      {"imports", IconUse::Family}}) {
+        const auto image = icon(name, use).pixmap(64, 64).toImage();
+        QColor ink;
+        for (int y = 0; y < image.height() && !ink.isValid(); ++y)
+          for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y).alpha() == 255) {
+              ink = image.pixelColor(x, y);
+              break;
+            }
+        QVERIFY2(ink.isValid(), name);
+        QVERIFY2(contrast(ink, theme.chrome("ToolBar")) >=
+                     (theme.dark() ? 5.8 : 4.0),
+                 name);
+        for (const auto *surface : {"ToolBarHover", "ToolButtonChecked"})
+          QVERIFY2(contrast(ink, theme.chrome(surface)) >=
+                       (theme.dark() ? 4.2 : 3.1),
+                   name);
+      }
       // Most commands start disabled. Keep thin strokes on the empty
       // toolbar recognizable, without matching the available actions.
       const auto disabled =
