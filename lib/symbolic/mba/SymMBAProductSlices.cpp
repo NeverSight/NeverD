@@ -4082,7 +4082,7 @@ struct SliceSum {
   // If the constructor already pushed the truncation through the
   // low-word arithmetic, shorten its individual shifted digits instead.
   // Stop at each extract: its input may have a different precision.
-  SymRef projectLowDigits(SymRef V) {
+  SymRef projectLowDigits(SymRef V, bool Refine) {
     using Children = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
     const auto N = Ctx.numOperands(V);
     if (!N || N > limits::kMaxSliceProductFactors || Bytes < sizeof(Children) ||
@@ -4090,16 +4090,25 @@ struct SliceSum {
       return V;
     switch (Ctx.op(V)) {
     case SymOp::Extract: {
-      // Remove a shift that ends in zero or sign fill. Leave interior
-      // windows intact for the ordinary reader to combine.
+      // Only open an interior slice when a following word pass
+      // can combine it. Terminal slices expose the fill directly.
       auto S = Ctx.operand(V, 0);
       if (Ctx.width(S) > 64 ||
           (Ctx.op(S) != SymOp::LShr && Ctx.op(S) != SymOp::AShr) ||
           !Ctx.isConst(Ctx.operand(S, 1)) ||
-          Ctx.constWords(Ctx.operand(S, 1)).front() <
-              Ctx.width(S) - Ctx.width(V) - Ctx.node(V).Aux)
+          (!Refine && Ctx.constWords(Ctx.operand(S, 1)).front() <
+                          Ctx.width(S) - Ctx.width(V) - Ctx.node(V).Aux))
         return V;
-      return projectDigit(V);
+      auto D = projectDigit(V);
+      // Expose a complemented input to the XOR reader. A nonzero
+      // extract of ~x need not already be spelled ~extract(x).
+      if (Refine && Ctx.op(D) == SymOp::Extract &&
+          Ctx.op(Ctx.operand(D, 0)) == SymOp::Not) {
+        auto X = Ctx.operand(Ctx.operand(D, 0), 0);
+        if (Ctx.isVar(X) && Budget.consume(2))
+          return Ctx.mkNot(Ctx.mkExtract(X, Ctx.node(D).Aux, Ctx.width(D)));
+      }
+      return D;
     }
     case SymOp::Add:
     case SymOp::Mul:
@@ -4114,7 +4123,7 @@ struct SliceSum {
     Bytes -= sizeof(Children);
     Children Ops(Ctx.operands(V));
     for (auto &Child : Ops)
-      Child = projectLowDigits(Child);
+      Child = projectLowDigits(Child, Refine);
     return Ctx.operands(V).equals(Ops) ? V : Ctx.rebuild(V, Ops);
   }
 
@@ -5043,6 +5052,9 @@ SymRef joinTopPowers(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   return Out;
 }
 
+SymRef readShiftedProduct(SymContext &, SymRef, WorkBudget &, size_t,
+                          bool Paired = false);
+
 // A low-word extraction may have distributed into every arithmetic
 // operand. Recompute the same canonical projection from the unmasked
 // source; equal widths or equal low masks alone are not a certificate.
@@ -5083,18 +5095,28 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
         // arithmetic visible to the next walk. Two shifts hide the
         // structure and are only worthwhile as a final local reading.
         SymRef Out;
+        const bool Refine = Budget.available() / kFactorPasses >=
+                            limits::kStructuralFactorMaxEdges;
         if (Shift && (Cost + 4 >= readingCost(Ctx, View) ||
-                      !Budget.canConsume(Cost + 8) ||
-                      Budget.available() / kFactorPasses >=
-                          limits::kStructuralFactorMaxEdges)) {
+                      !Budget.canConsume(Cost + 8) || Refine)) {
           if (readingCost(Ctx, View) > 2 * limits::kMaxBooleanBoundaryNodes ||
               sizeof(SliceSum) > Bytes || !Budget.consume(4))
             return Root;
           SliceSum Sum{Ctx, Budget, Bytes - sizeof(SliceSum), Bits, 1, {}, {}};
-          auto Digit = Sum.projectLowDigits(Low);
+          auto Digit = Sum.projectLowDigits(Low, Refine);
           if (Digit == Low)
             return Root;
+          // Recover a shared factor before stopping at a local reading.
+          if (Refine)
+            Digit = Sum.factor(Digit);
           Out = Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkSExt(Digit, W)), Q);
+          if (Refine)
+            if (auto Short =
+                    readShiftedProduct(Ctx, Out, Budget, Sum.Bytes, true)) {
+              Out = Short;
+              if (readingCost(Ctx, Out) < readingCost(Ctx, Root))
+                Status = ProductFold::Local;
+            }
         } else {
           // One projection, both products and their join. Leave room for a
           // projection stack and a visited index even on a cold constructor.
@@ -5127,8 +5149,6 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
     }
   return Root;
 }
-
-SymRef readShiftedProduct(SymContext &, SymRef, WorkBudget &, size_t);
 
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
@@ -5634,13 +5654,15 @@ struct ShiftedProduct {
 };
 
 SymRef readShiftedProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
-                          size_t Bytes) {
+                          size_t Bytes, bool Paired) {
   const auto Cost = readingCost(Ctx, Root);
   // Reopening the whole product can compare every pair of
   // edges. Prefer the full walk if it has both a structural pass
   // and that quadratic alignment available.
   if ((Ctx.op(Root) != SymOp::Mul && Ctx.op(Root) != SymOp::Add) ||
-      Ctx.width(Root) > 64 || Cost > limits::kStructuralFactorMaxEdges ||
+      Ctx.width(Root) > 64 ||
+      // Two views share one index, but each has its own input edges.
+      Cost > (Paired ? 2 : 1) * limits::kStructuralFactorMaxEdges ||
       (Budget.available() / kFactorPasses >=
            limits::kStructuralFactorMaxEdges &&
        Budget.available() >= Cost * Cost) ||

@@ -2669,3 +2669,37 @@ TEST(SymMBAProductField, RetainsExactlyTheLiveMixedPowerCoefficient) {
     }
   }
 }
+
+TEST(SymMBAProductField, RechecksShiftPolarityAfterFactoringALowWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  auto K = [&](unsigned N) { return C.mkConst(4, N); };
+  auto Common = C.mkShl(Y, C.mkAnd(X, K(3)));
+  for (bool Flip : {false, true}) {
+    SCOPED_TRACE(Flip);
+    auto Shift = C.mkLShr(C.mkNot(X), K(2));
+    auto Gate = C.mkXor(C.mkNot(X), Flip ? C.mkNot(Y) : Y);
+    auto Word = C.mkAdd(C.mkMul(Shift, Common), C.mkMul(Gate, Common));
+    auto Narrow = C.mkSExt(C.mkExtract(Word, 0, 3), 4);
+    auto Mask = C.mkAnd(Word, K(7));
+    auto In = C.mkAdd(C.mkMul(X, Narrow), C.mkMul(Y, Mask));
+    auto Status = detail::ProductFold::Partial;
+    detail::WorkBudget Budget(1024);
+    auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+    EXPECT_EQ(Status, detail::ProductFold::Local);
+    auto Factored = C.mkMul(Common, C.mkAdd(Shift, Gate));
+    auto Ref = C.mkSExt(C.mkExtract(Factored, 0, 3), 4);
+    auto Expected = C.mkAdd(C.mkMul(X, Ref), C.mkMul(Y, Mask));
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Expected));
+    EXPECT_LT(Budget.used(), 1024u);
+    SymEvalPlan Plan(C, Out);
+    for (unsigned A = 0; A < 16; ++A)
+      for (unsigned B = 0; B < 16; ++B) {
+        unsigned Right = ((~A) & 15) >> 2;
+        unsigned Parity = (~A ^ (Flip ? ~B : B)) & 15;
+        unsigned U = ((Right + Parity) * (B << (A & 3))) & 7;
+        unsigned S = (U ^ 4u) - 4u;
+        ASSERT_EQ(Plan.evalU64({A, B}), (A * S + B * U) & 15);
+      }
+  }
+}
