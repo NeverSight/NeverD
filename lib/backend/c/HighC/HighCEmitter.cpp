@@ -4819,12 +4819,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       ImageConstants.push_back(&E);
       ImageConstantFunctions.try_emplace(&E, Reading);
     }
-    // A data import read names the import's slot; the read-only pointer it
-    // may be read through (MinGW's `.refptr`) is no object of the program's.
+    // A direct import read, including LDAR, names the loader's slot. Only a
+    // plain load can also look through a read-only pointer (MinGW .refptr).
     if (E.Kind == ExprKind::Load &&
-        E.MemoryOrdering == NdMemoryOrdering::None &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-        !E.Operands.empty() && E.Operands[0])
+        !E.Operands.empty() && E.Operands[0] &&
+        (E.MemoryOrdering == NdMemoryOrdering::None ||
+         (!E.SourceObservedLoad && constAddress(*E.Operands[0]))))
       if (const auto Slot =
               importDataSlotRead(*E.Operands[0], E.Type ? E.Type->Size : 0)) {
         ImportDataSlotReads.insert(*Slot);

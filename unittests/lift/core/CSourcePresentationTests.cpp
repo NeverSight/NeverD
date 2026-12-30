@@ -196,9 +196,20 @@ TEST(CSourcePresentation, AnImportSlotsPrototypeDeclaresItsRecords) {
   // `__imp_GetThreadContext`, whose prototype names `_CONTEXT`: the unit
   // spelled the record with no declaration, an unknown type to C.
   constexpr va_t Slot = 0x3000;
+  constexpr va_t CounterSlot = Slot + 16;
   class SlotDebug final : public NullDebugContext {
   public:
     std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address == CounterSlot) {
+        auto Counter = NdType::makeNamedRecord("_LARGE_INTEGER", 8);
+        Counter->IsUnion = true;
+        FunctionSym Function;
+        Function.Addr = Address;
+        Function.Name = "QueryPerformanceCounter";
+        Function.ReturnType = NdType::makeInt(4, true);
+        Function.Params = {{"counter", NdType::makePtr(Counter)}};
+        return Function;
+      }
       if (Address != Slot)
         return std::nullopt;
       auto Context = std::make_shared<NdType>();
@@ -280,6 +291,53 @@ TEST(CSourcePresentation, AnImportSlotsPrototypeDeclaresItsRecords) {
   EXPECT_NE(Backed.find("(uint64_t)__imp_GetThreadContext"), std::string::npos)
       << Backed;
   source_call_execution_test::checkSyntax(Backed);
+
+  // MSVC ARM64 can use LDAR to fetch the function pointer, even in startup
+  // code. The acquire must read the linker-provided slot itself.
+  Image.Arch = Options.TheArch = Arch::AArch64;
+  Function.Body.front().StoreAddr->Var.TheArch = Image.Arch;
+  auto &Read = Function.Body.front().StoreVal;
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  for (bool Backing : {false, true}) {
+    Options.WholeProgram = Backing;
+    std::string Ordered;
+    llvm::raw_string_ostream Output(Ordered);
+    ASSERT_TRUE(HighCEmitter().emit({Function}, Output, Options, &Debug));
+    EXPECT_NE(Ordered.find("__imp_GetThreadContext"), std::string::npos)
+        << Ordered;
+    EXPECT_NE(
+        Ordered.find("load_acquire_u64((uintptr_t)(&__imp_GetThreadContext))"),
+        std::string::npos)
+        << Ordered;
+    source_call_execution_test::checkSyntax(Ordered);
+  }
+
+  Read->Type = NdType::makeInt(4, false);
+  std::string Partial;
+  llvm::raw_string_ostream Output(Partial);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, Output, Options, &Debug));
+  EXPECT_EQ(Partial.find("__imp_GetThreadContext"), std::string::npos)
+      << Partial;
+
+  // The only declaration of this opaque union comes from the IAT slot's
+  // signature. Its forward declaration must agree with the prototype.
+  Import Counter;
+  Counter.Module = "KERNEL32.dll";
+  Counter.Name = "QueryPerformanceCounter";
+  Counter.IATAddr = CounterSlot;
+  Image.Imports.push_back(Counter);
+  Read = HighExpr::makeLoad(HighExpr::makeConst(CounterSlot, 8),
+                            NdType::makeInt(8, false));
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  std::string Union;
+  llvm::raw_string_ostream WithUnion(Union);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, WithUnion, Options, &Debug));
+  EXPECT_NE(Union.find("typedef union _LARGE_INTEGER _LARGE_INTEGER;"),
+            std::string::npos)
+      << Union;
+  EXPECT_NE(Union.find("__imp_QueryPerformanceCounter"), std::string::npos)
+      << Union;
+  source_call_execution_test::checkSyntax(Union);
 }
 
 TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {

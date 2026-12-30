@@ -293,11 +293,12 @@ void HighCWriter::writeSourceRecordDeclarations(
       if (Record && Record->Kind == NdTypeKind::Struct && !Record->IsEnum &&
           !Record->SourceName.empty()) {
         const std::string Name = cNamedTypeSpelling(Record->SourceName);
-        // A record the program's types know takes the keyword they give it.
+        // Prefer the program's definition. Opaque records can be known only
+        // from a prototype, including the type of an imported function slot.
         const auto Tag = RecordDefinitions.Tags.find(Name);
-        const char *Keyword = Tag != RecordDefinitions.Tags.end() && Tag->second
-                                  ? "union"
-                                  : "struct";
+        const bool Union =
+            Tag != RecordDefinitions.Tags.end() ? Tag->second : Record->IsUnion;
+        const char *Keyword = Union ? "union" : "struct";
         // So does a C library routine's name, which a header the unit
         // includes may declare (`struct stat` beside <sys/stat.h>'s stat).
         const bool Ordinary =
@@ -305,7 +306,7 @@ void HighCWriter::writeSourceRecordDeclarations(
             Defined.count(Name) || GlobalIdentifierAllocator.holds(Name) ||
             libc::headerOfDataObject(Name) || libc::isKnownFunction(Name);
         if (Ordinary)
-          TagRecords.emplace(Name, Keyword == llvm::StringRef("union"));
+          TagRecords.emplace(Name, Union);
         else if (Declared.insert(Name).second) {
           // A header the unit includes names some records by a typedef
           // alone, which the unit spells them by.
