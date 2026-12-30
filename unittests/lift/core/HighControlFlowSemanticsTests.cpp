@@ -3393,6 +3393,25 @@ TEST(HighControlFlowSemantics, NegativeOffsetSpellingKeepsTheOperationWidth) {
   }
 }
 
+TEST(HighControlFlowSemantics,
+     WordComparisonCountsSharedOperandsAndRejectsUnknowns) {
+  auto A = local(0);
+  A->Type = NdType::makeInt(8, false);
+  auto Pair = HighExpr::makeBinop(NdOp::INT_XOR, A, A);
+  Pair->Type = A->Type;
+  EXPECT_TRUE(canCompareIntegerTree(Pair, 3));
+  EXPECT_FALSE(canCompareIntegerTree(Pair, 2));
+
+  // A cycle cannot fit any finite expansion, even with just two nodes.
+  Pair->Operands[1] = Pair;
+  EXPECT_FALSE(canCompareIntegerTree(Pair, 8));
+  Pair->Operands[1] = A;
+  A->Var = MedVar::makeUnspecified(8, Arch::X64);
+  EXPECT_FALSE(canCompareIntegerTree(Pair, 3));
+  Pair->Operands[0] = Pair->Operands[1] = HighExpr::makeUndef(8);
+  EXPECT_FALSE(canCompareIntegerTree(Pair, 3));
+}
+
 TEST(HighControlFlowSemantics, WordIdentitiesBoundSharedExpressionExpansion) {
   ExprPtr X = local(0);
   X->Type = NdType::makeInt(8, false);

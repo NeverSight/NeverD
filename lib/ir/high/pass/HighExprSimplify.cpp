@@ -1098,24 +1098,17 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
        E->Op != NdOp::INT_XOR && E->Op != NdOp::INT_SUB &&
        E->Op != NdOp::INT_ADD) ||
       !E->Type || E->Type->Kind != NdTypeKind::Int || !E->Type->Size ||
-      E->Type->Size > 8 || !isEffectFree(E))
+      E->Type->Size > 8)
     return nullptr;
-  // Undef occurrences do not name one stable word. Also bound the expanded
-  // tree, not just distinct DAG nodes, before recursive equality checks.
-  size_t Budget = ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget;
-  llvm::SmallVector<const HighExpr *, 8> Pending{E.get()};
-  while (!Pending.empty()) {
-    const auto *V = Pending.pop_back_val();
-    if (!V || !Budget-- || V->Kind == ExprKind::Undef || V->IndirectTarget ||
-        (V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Unspecified))
-      return nullptr;
-    for (const auto &Operand : V->Operands)
-      Pending.push_back(Operand.get());
-  }
   const auto Word = [&](const ExprPtr &V) {
     return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
            V->Type->Size == E->Type->Size;
   };
+  const auto &A = E->Operands[0], &B = E->Operands[1];
+  if (!Word(A) || !Word(B) ||
+      !canCompareIntegerTree(
+          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget))
+    return nullptr;
   // The value without conversions between integers of the word's width.
   const auto Plain = [&](ExprPtr V) {
     while (Word(V) && V->Kind == ExprKind::Cast && V->CastTo &&
@@ -1171,10 +1164,10 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   const auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
     return Word(A) && Word(B) && Bits(A)->structuralEq(*Bits(B));
   };
-  const auto &A = E->Operands[0], &B = E->Operands[1];
-  if (!Word(A) || !Word(B))
-    return nullptr;
-  if (Same(A, B)) {
+  // Resolve each input through same-width casts and SSA names once.
+  // A successful rule still returns the original spelling of a kept value.
+  const ExprPtr Inputs[] = {Bits(A), Bits(B)};
+  if (E->Op != NdOp::INT_ADD && Inputs[0]->structuralEq(*Inputs[1])) {
     if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND)
       return asIntegerType(A, E->Type);
     if (E->Op == NdOp::INT_XOR || E->Op == NdOp::INT_SUB) {
@@ -1187,7 +1180,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND) {
     const NdOp Inner = E->Op == NdOp::INT_OR ? NdOp::INT_AND : NdOp::INT_OR;
     for (unsigned I = 0; I < 2; ++I) {
-      const auto Nested = Bits(E->Operands[I]);
+      const auto &Nested = Inputs[I];
       const auto &Value = E->Operands[1 - I];
       if (Nested->Kind == ExprKind::BinOp && Nested->Op == Inner &&
           Nested->Operands.size() == 2 &&
@@ -1219,8 +1212,8 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     for (unsigned I = 0; I < 2; ++I) {
       if (E->Op == NdOp::INT_SUB && I != 0)
         continue;
-      const auto Nested = Bits(E->Operands[I]);
-      const auto Offset = Bits(E->Operands[1 - I]);
+      const auto &Nested = Inputs[I];
+      const auto &Offset = Inputs[1 - I];
       if (!ScalarConstant(Offset) ||
           (!Pair(Nested, NdOp::INT_ADD) && !Pair(Nested, NdOp::INT_SUB)))
         continue;
@@ -1279,7 +1272,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     return Result;
   };
   for (unsigned I = 0; I < 2; ++I) {
-    const auto L = Bits(E->Operands[I]), R = Bits(E->Operands[1 - I]);
+    const auto &L = Inputs[I], &R = Inputs[1 - I];
     // (a | b) + (a & b) = a + b, modulo the word width.
     if (E->Op == NdOp::INT_ADD && Pair(L, NdOp::INT_OR) &&
         Pair(R, NdOp::INT_AND) && SamePair(L, R))
@@ -1297,7 +1290,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   // The bits both words set, and those only one sets, partition their OR:
   // (a | b) - (a & b) = a ^ b and (a | b) - (a ^ b) = a & b.
   if (E->Op == NdOp::INT_SUB) {
-    const auto L = Bits(A), R = Bits(B);
+    const auto &L = Inputs[0], &R = Inputs[1];
     if (Pair(L, NdOp::INT_OR) &&
         (Pair(R, NdOp::INT_AND) || Pair(R, NdOp::INT_XOR)) && SamePair(L, R))
       return Binary(R->Op == NdOp::INT_AND ? NdOp::INT_XOR : NdOp::INT_AND,

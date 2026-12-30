@@ -33,6 +33,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -221,6 +222,22 @@ bool discardableIntegerValue(const ExprPtr &Root, size_t &Budget) {
     --Budget;
     if (!discardableIntegerNode(E))
       return false;
+    for (const auto &Operand : E->Operands)
+      Pending.push_back(Operand.get());
+  }
+  return true;
+}
+
+bool canCompareIntegerTree(const ExprPtr &Root, size_t Budget) {
+  // Structural comparison can follow every path to a shared operand.
+  // Counting each occurrence also bounds the number of distinct nodes.
+  llvm::SmallVector<const HighExpr *, 8> Pending{Root.get()};
+  while (!Pending.empty()) {
+    const auto *E = Pending.pop_back_val();
+    if (!Budget || !discardableIntegerNode(E) || E->Kind == ExprKind::Undef ||
+        (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Unspecified))
+      return false;
+    --Budget;
     for (const auto &Operand : E->Operands)
       Pending.push_back(Operand.get());
   }
