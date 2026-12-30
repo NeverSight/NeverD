@@ -84,6 +84,9 @@ TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
   HighFunc F = makeFunction(0);
   F.Body.front().RetVal = Chain.back();
   EXPECT_EQ(Writer.writeIncludes({F}, {}), Targets);
+  Writer.writeForwardDecls({F}, Targets);
+  EXPECT_NE(Text.find(" argument("), std::string::npos) << Text;
+  EXPECT_NE(Text.find(" lookup("), std::string::npos) << Text;
   F.Body.front().RetVal = HighExpr::makeCall("consume", 0x1030, {Chain.back()});
   llvm::SmallVector<const HighExpr *, 4> ExternalCalls;
   Writer.prepareFunctionIdentifiers({F}, ExternalCalls);
@@ -203,6 +206,36 @@ int main(void) {
 )c";
   for (const char *Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Source, {Level});
+}
+
+TEST(HighCParamUsage, ASharedCallCanBeReadAfterADiscardedResult) {
+  for (bool Read : {false, true}) {
+    SCOPED_TRACE(Read);
+    auto Lookup = HighExpr::makeCall("fetch_entry", 0x501000, {});
+    Lookup->Type = NdType::makeInt(8);
+    HighFunc F = makeFunction(0);
+    HighStmt Discard;
+    Discard.Kind = StmtKind::Call;
+    Discard.CallExpr = Lookup;
+    F.Body.insert(F.Body.begin(), std::move(Discard));
+    if (Read) {
+      auto Value = Lookup;
+      for (unsigned I = 0; I != 17; ++I)
+        Value = HighExpr::makeBinop(NdOp::INT_ADD, Value, Value);
+      F.Body.back().RetVal = Value;
+    }
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.writeForwardDecls({F}, {"fetch_entry"});
+    EXPECT_NE(Text.find(Read ? "extern int64_t fetch_entry("
+                             : "extern int fetch_entry("),
+              std::string::npos)
+        << Text;
+  }
 }
 
 TEST(HighCParamUsage, IncludeDependenciesReachTheIndirectTarget) {

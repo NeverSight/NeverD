@@ -2567,7 +2567,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
     walkStmts(F.Body, [&](const HighStmt &S) {
       const HighExpr *Top =
           S.Kind == StmtKind::Call ? S.CallExpr.get() : S.Val.get();
-      std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
+      // A shared call may be discarded here and read in another statement.
+      // Its top-level destination and caller are fixed only within this one.
+      UnitExpressions Expressions;
+      const auto Visit = [&](const HighExpr *Expr) {
+        const HighExpr &E = *Expr;
         NeedsExceptionReturn |=
             E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::Eret;
         if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None) {
@@ -2687,9 +2691,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
             Bytes = std::max<uint16_t>(Bytes, S.Dst->Type ? S.Dst->Type->Size
                                                           : S.Dst->Var.Size);
         }
-        E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
       };
-      forEachExprAndFilter(S, [&](const ExprPtr &E) { Visit(*E); });
+      Expressions.visit(S, Visit);
     });
   }
   if (!Disagreeing.empty())
