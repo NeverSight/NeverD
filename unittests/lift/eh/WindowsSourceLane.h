@@ -100,7 +100,7 @@ inline std::string withoutCarriageReturns(const std::string &Printed) {
 }
 
 /// The processor a program of the lane is built for.
-enum class Machine { X64, X86, Arm64 };
+enum class Machine { X64, X86, Arm64, Arm };
 
 /// What clang takes to compile for \p For. MSVC's 32-bit `long double` is a
 /// double, but the C printed for x87 code means the type of its registers.
@@ -109,6 +109,8 @@ inline std::vector<std::string> targetArguments(Machine For) {
     return {"--target=x86_64-pc-windows-msvc"};
   if (For == Machine::Arm64)
     return {"--target=aarch64-pc-windows-msvc"};
+  if (For == Machine::Arm)
+    return {"--target=thumbv7-pc-windows-msvc"};
   return {"--target=i686-pc-windows-msvc", "-mlong-double-80"};
 }
 
@@ -198,6 +200,7 @@ inline std::string makeImportLibraries(const Lane &Tools, const Scratch &Dir,
             {"/lib", "/def:" + Definition,
              For == Machine::X64     ? "/machine:x64"
              : For == Machine::Arm64 ? "/machine:arm64"
+             : For == Machine::Arm   ? "/machine:arm"
                                      : "/machine:x86",
              "/out:" + Library},
             Dir, Output))

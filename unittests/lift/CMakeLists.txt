@@ -2563,6 +2563,7 @@ add_neverd_unittest(NeverDMsvcSourceEHTests
 )
 target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDMsvcSourceEHTests neverd)
 

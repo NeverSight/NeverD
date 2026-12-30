@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -29,6 +30,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -82,7 +84,7 @@ std::string withoutComments(const std::string &Source) {
 /// Windows and Wine export them from.
 constexpr ImportLibrary Imports[] = {
     {"crt.lib", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nputs\nexit\nabort\n"
-                "malloc\nfree\nmemcpy\nmemset\nfflush\n"},
+                "malloc\nfree\nmemcpy\nmemset\nstrlen\nfflush\n"},
     {"vcruntime.lib", "LIBRARY vcruntime140.dll\nEXPORTS\n__CxxFrameHandler3\n"
                       "_CxxThrowException\n__processing_throw\n"
                       "__std_terminate\n__std_type_info_destroy_list\n"
@@ -196,6 +198,69 @@ std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
                       : (*It)[2].matched ? (*It)[2].str()
                                          : (*It)[3].str());
   return Symbols;
+}
+
+// Local code labels get the Thumb bit from the PE linker too. Verify the
+// relocated table against the instructions: adding the bit twice moves
+// the protected range off the call without causing a link error.
+TEST(MsvcSourceLinker, ThumbInvokeProtectsExactlyTheIndirectCall) {
+  std::string Missing;
+  const auto Tools = findBuildTools(NEVERD_TEST_CLANG, Missing);
+  if (!Tools)
+    GTEST_SKIP() << Missing;
+  const Scratch Dir("neverd-thumb-invoke");
+  ASSERT_FALSE(Dir.Path.empty());
+  const auto Image = Dir.file("invoke.dll");
+  std::vector<std::string> Objects;
+  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Objects, Machine::Arm),
+            "");
+  std::string Output;
+  for (const std::string Name : {"neverd_eh_msvc.c", "neverd_eh_msvc_arm.S"}) {
+    const auto Out = Dir.file(Name + ".obj");
+    auto Args = targetArguments(Machine::Arm);
+    Args.insert(Args.end(), {"-fms-extensions", "-fno-strict-aliasing", "-O2",
+                             "-c", NEVERD_C_SUPPORT_DIR "/" + Name, "-o", Out});
+    ASSERT_EQ(run(Tools->Clang, Args, Dir, Output), 0) << Output;
+    Objects.push_back(Out);
+  }
+  std::vector<std::string> Link{"-dll", "-noentry", "-nodefaultlib",
+                                "-out:" + Image,
+                                "-export:neverd_eh_msvc_funcinfo,DATA"};
+  Link.insert(Link.end(), Objects.begin(), Objects.end());
+  ASSERT_EQ(run(Tools->Link, Link, Dir, Output), 0) << Output;
+  auto File = llvm::object::ObjectFile::createObjectFile(Image);
+  ASSERT_TRUE(static_cast<bool>(File)) << llvm::toString(File.takeError());
+  const auto *COFF =
+      llvm::dyn_cast<llvm::object::COFFObjectFile>(File->getBinary());
+  ASSERT_TRUE(COFF && COFF->getPE32Header());
+  uint32_t Pointer = 0;
+  for (const auto &Export : COFF->export_directories()) {
+    llvm::StringRef Name;
+    if (auto Err = Export.getSymbolName(Name))
+      FAIL() << llvm::toString(std::move(Err));
+    if (Name == "neverd_eh_msvc_funcinfo")
+      if (auto Err = Export.getExportRVA(Pointer))
+        FAIL() << llvm::toString(std::move(Err));
+  }
+  ASSERT_NE(Pointer, 0u);
+  auto Word = [&](uint32_t RVA) -> uint32_t {
+    llvm::ArrayRef<uint8_t> Bytes;
+    if (auto Err = COFF->getRvaAndSizeAsBytes(RVA, 4, Bytes)) {
+      ADD_FAILURE() << llvm::toString(std::move(Err));
+      return 0;
+    }
+    return llvm::support::endian::read32le(Bytes.data());
+  };
+  const auto Info = Word(Pointer);
+  ASSERT_EQ(Word(Info), 0x19930522u);
+  ASSERT_EQ(Word(Info + 20), 4u);
+  const auto States = Word(Info + 24);
+  const auto Call = Word(States + 8);
+  ASSERT_EQ(Call & 1, 1u);
+  EXPECT_EQ(Word(States + 12), 0u);
+  EXPECT_EQ(Word(States + 16), Call + 2);
+  EXPECT_EQ(Word(States + 20), UINT32_MAX);
+  EXPECT_EQ(Word(Call - 1), 0x20004790u); // BLX R2; MOVS R0, #0
 }
 
 TEST(MsvcSourceLinker, CollectsTargetsReferencedByCodeAndUnwindTables) {

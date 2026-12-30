@@ -39,8 +39,8 @@
  * catch's state, as the original's funclet does.
  *
  * Compile this C and neverd_eh_msvc.c for Windows. Assemble the matching
- * neverd_eh_msvc_x86_64.S or neverd_eh_msvc_aarch64.S and link with the
- * Microsoft C++ runtime (vcruntime) that defines __CxxFrameHandler3.
+ * neverd_eh_msvc_x86_64.S, neverd_eh_msvc_aarch64.S or neverd_eh_msvc_arm.S.
+ * Link with the Microsoft C++ runtime (vcruntime) for __CxxFrameHandler3.
  * When linking to Wine's built-in vcruntime instead, compile the support C
  * file with NEVERD_EH_MSVC_WINE_BUILTIN_CRT for its catch-copy count.
  *
@@ -58,7 +58,7 @@ extern "C" {
 /* Nothing. */
 #define NEVERD_EH_MSVC_NONE 0
 /* Calls action(0, frame + object). The adjustment is zero for the
-   establisher frame or the parent's saved X29 offset on ARM64. */
+   establisher frame, or restores the parent's R7 on Thumb or X29 on ARM64. */
 #define NEVERD_EH_MSVC_FUNCLET 1
 /* Calls action(frame + object): a destructor of an object in the frame. */
 #define NEVERD_EH_MSVC_DESTROY 2
@@ -153,8 +153,8 @@ intptr_t neverd_eh_msvc_setjmp(void *buffer, void *frame,
                                neverd_eh_msvc_jump *jump, void *routine)
     __attribute__((returns_twice));
 
-/* A fixed x64 or ARM64 GS wrapper checks the live image cookie in both
-   phases before calling a funclet. On ARM64 slot_offset is relative to
+/* A fixed x64 or ARM GS wrapper checks the live image cookie in both
+   phases before calling a funclet. On ARM slot_offset is relative to
    incoming SP. Only x64 uses frame_offset for a separate frame register. */
 int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
                              const neverd_eh_msvc_function *function,
