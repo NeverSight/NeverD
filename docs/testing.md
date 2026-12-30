@@ -29325,6 +29325,11 @@ checks one and two pushed arguments with ECX holding the record or the
 callee. Both C projections compile for Win32 and run on Linux x86 at
 -O0 and -O2. `FreeingPaddingKeepsAnIndirectCallsReceiver` keeps ECX
 when the same cleanup frees only padding.
+`AFrameSlotCallKeepsAllThreePushedWordsInOrder` calls a pointer stored in
+the local immediately above three pushes. ECX and EDX hold two of the
+pushed words in reverse order. The call must also receive the zero-extended
+byte in the third word. `FreeingAFrameSlotKeepsAnIndependentReceiver`
+uses the same frame reset with a separate receiver in ECX.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either

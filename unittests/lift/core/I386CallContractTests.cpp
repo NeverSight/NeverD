@@ -169,17 +169,84 @@ int main(void) {
     }
 }
 
-// A member call can pop its argument and leave the caller to free one
-// word of padding. The same add esp, 4 now leaves ECX as the receiver.
-TEST(I386CallContract, FreeingPaddingKeepsAnIndirectCallsReceiver) {
-  auto Image = makeImage({0x8b, 0x4c, 0x24, 0x04, // mov ecx, [esp+4]
-                          0x8b, 0x01,             // mov eax, [ecx]
-                          0x83, 0xec, 0x04,       // sub esp, 4
-                          0xff, 0x71, 0x04,       // push [ecx+4]
-                          0xff, 0xd0,             // call eax
-                          0x83, 0xc4, 0x04,       // add esp, 4
-                          0xc3},
-                         {});
+// Expose the instruction bytes, including stack adjustments folded away
+// by the frame reset, through the same file mapping the PE loader supplies.
+void addTextSection(BinaryImage &Image) {
+  auto &Code = Image.Segments.front();
+  Code.FileSz = Code.Size;
+  Section S;
+  S.Name = Code.Name;
+  S.VA = Code.VA;
+  S.Size = S.FileSz = Code.Size;
+  S.Flags = Code.Flags;
+  Image.Sections.push_back(S);
+}
+
+// Each scratch register holds one of the pushed words, in the opposite
+// order. The byte argument must survive the reload of the function pointer.
+TEST(I386CallContract, AFrameSlotCallKeepsAllThreePushedWordsInOrder) {
+  auto Image = makeImage(
+      {0x55, 0x8b, 0xec,             // push ebp; mov ebp, esp
+       0x83, 0xec, 0x08,             // sub esp, 8
+       0x8b, 0x45, 0x08,             // mov eax, [ebp+8]
+       0x8b, 0x08, 0x89, 0x4d, 0xf8, // mov ecx, [eax]; mov [ebp-8], ecx
+       0x83, 0x7d, 0xf8, 0x00,       // cmp dword [ebp-8], 0
+       0x75, 0x01, 0xcc,             // jne setup; int3
+       0x0f, 0xb6, 0x48, 0x0c, 0x51, // movzx ecx, byte [eax+12]; push ecx
+       0x8b, 0x48, 0x08, 0x51,       // mov ecx, [eax+8]; push ecx
+       0x8b, 0x50, 0x04, 0x52,       // mov edx, [eax+4]; push edx
+       0xff, 0x55, 0xf8,             // call [ebp-8]
+       0x83, 0xc4, 0x0c,             // add esp, 12
+       0x8b, 0xe5, 0x5d, 0xc3},      // mov esp, ebp; pop ebp; ret
+      {});
+  addTextSection(Image);
+  for (bool LLVM : {false, true})
+    for (bool NoOpt : {false, true}) {
+      SCOPED_TRACE(testing::Message() << LLVM << ':' << NoOpt);
+      llvm::LLVMContext Context;
+      PipelineOptions Opts;
+      Opts.EmitDumpOutput = false;
+      Opts.OnlyFunctionEntries = {Text};
+      Opts.LiftMode = LLVM;
+      Opts.SourceProjection = true;
+      Opts.NoOpt = NoOpt;
+      const auto Result = Pipeline().run(Image, Context, Opts);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      CEmitterOptions C;
+      C.TheArch = Image.Arch;
+      C.Format = Image.Format;
+      C.Image = &Image;
+      if (LLVM) {
+        ASSERT_TRUE(Result.LlvmModule);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, C));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+      }
+      source_call_execution_test::checkSyntax(
+          Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+      Source += R"(
+static uint32_t consume(uint32_t a, uint32_t b, uint32_t c) {
+  return a - 2 * b - c;
+}
+int main(void) {
+  uint32_t record[] = {(uintptr_t)consume, 53, 5, 0x1201};
+  return wrap()";
+      Source += LLVM ? "(uintptr_t)record" : "(void *)record";
+      Source += ") != 42;\n}\n";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Source, {"-m32", Level, "-fno-strict-aliasing", "-fms-extensions",
+                     "-D_MSC_VER=1930"});
+#else
+      RecordProperty("native_i386_execution", "requires Linux x86");
+#endif
+    }
+}
+
+void checkIndirectReceiver(const BinaryImage &Image) {
   llvm::LLVMContext Context;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -209,8 +276,37 @@ int main(void) {
     source_call_execution_test::compileAndRun(
         Source, {"-m32", Level, "-fno-strict-aliasing"});
 #else
-  RecordProperty("native_i386_execution", "requires Linux x86");
+  testing::Test::RecordProperty("native_i386_execution", "requires Linux x86");
 #endif
+}
+
+// A member call can pop its argument and leave the caller to free one
+// word of padding. The same add esp, 4 now leaves ECX as the receiver.
+TEST(I386CallContract, FreeingPaddingKeepsAnIndirectCallsReceiver) {
+  auto Image = makeImage({0x8b, 0x4c, 0x24, 0x04, // mov ecx, [esp+4]
+                          0x8b, 0x01,             // mov eax, [ecx]
+                          0x83, 0xec, 0x04,       // sub esp, 4
+                          0xff, 0x71, 0x04,       // push [ecx+4]
+                          0xff, 0xd0,             // call eax
+                          0x83, 0xc4, 0x04,       // add esp, 4
+                          0xc3},
+                         {});
+  checkIndirectReceiver(Image);
+}
+
+TEST(I386CallContract, FreeingAFrameSlotKeepsAnIndependentReceiver) {
+  auto Image = makeImage({0x55, 0x8b, 0xec, // push ebp; mov ebp, esp
+                          0x83, 0xec, 0x08, // sub esp, 8
+                          0x8b, 0x4d, 0x08, // mov ecx, [ebp+8]
+                          0x8b, 0x01, 0x89, 0x45,
+                          0xf8,             // mov eax, [ecx]; mov [ebp-8], eax
+                          0xff, 0x71, 0x04, // push [ecx+4]
+                          0xff, 0x55, 0xf8, // call [ebp-8]
+                          0x83, 0xc4, 0x04, // add esp, 4
+                          0x8b, 0xe5, 0x5d, 0xc3}, // mov esp, ebp; pop ebp; ret
+                         {});
+  addTextSection(Image);
+  checkIndirectReceiver(Image);
 }
 
 TEST(I386CallContract, PhysicalCallReturnSlotsDoNotKeepOldSourceConstants) {

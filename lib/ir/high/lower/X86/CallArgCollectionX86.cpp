@@ -17,6 +17,9 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ReadOnlyBytes.h"
+
+#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
 
@@ -45,9 +48,39 @@ ExprPtr slotPiece(ExprPtr Value, int64_t Width, int64_t Offset,
   return Slot;
 }
 
+/// A frame reset makes the preceding ADD ESP dead. MSVC can still leave
+/// that adjustment in the image. Require the call to read its target from
+/// the first local just above the pushes, with the adjustment taking ESP
+/// back to that slot. A gap may instead hold padding for a callee-pop call.
+bool cleansToFrameSlot(const CallArgScan &Scan, int64_t Bytes) {
+  if (!Scan.CallIdx || !Scan.CallStackEntryOffset || !Scan.EntryOffsetOf ||
+      Bytes > INT8_MAX)
+    return false;
+  const auto &Load = (*Scan.Ops)[Scan.CallIdx - 1];
+  const auto &Call = (*Scan.Ops)[Scan.CallIdx];
+  if (Load.Dead || Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.Addr != Call.Addr || Load.Output != Call.Inputs[0] ||
+      Load.Output.Size != Scan.TRI->PointerSize)
+    return false;
+  const auto Slot = Scan.EntryOffsetOf(Load.Inputs[0]);
+  if (!Slot || *Slot >= -int64_t(Scan.TRI->PointerSize) ||
+      *Slot < INT8_MIN - int64_t(Scan.TRI->PointerSize) ||
+      *Scan.CallStackEntryOffset != *Slot - Bytes)
+    return false;
+  // call [ebp+disp8]; add esp, imm8; mov esp, ebp. EBP addresses
+  // the saved frame pointer one word below the entry stack.
+  const auto Code = readImmutablePE32CodeBytes(*Scan.Image, Call.Addr, 8, {});
+  return Code && (*Code)[0] == 0xff && (*Code)[1] == 0x55 &&
+         (*Code)[2] == uint8_t(*Slot + Scan.TRI->PointerSize) &&
+         (*Code)[3] == 0x83 && (*Code)[4] == 0xc4 && (*Code)[5] == Bytes &&
+         (*Code)[6] == 0x8b && (*Code)[7] == 0xe5;
+}
+
 } // namespace
 
-bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info) {
+bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info,
+                            llvm::ArrayRef<std::optional<MedVar>> Registers) {
   if (!Scan.Image || Scan.Image->abiFormat() != BinaryFormat::COFF ||
       !Scan.Indirect || Scan.TailJump || Scan.CalleeRegisterArgs >= 0 ||
       !Info.IsIndirect || Info.TargetAddr || Info.SourceCallHint ||
@@ -58,11 +91,7 @@ bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info) {
     return false;
   const int64_t Word = Scan.TRI->PointerSize;
   const int64_t Bytes = static_cast<int64_t>(Info.Args.size()) * Word;
-  // A caller can undo padding while a fastcall callee pops its own
-  // arguments. Require the pushes to reach back to the entry stack and
-  // the caller to undo them all, with no room for an implicit pop.
-  if (Info.StackArgumentSlotBytes != Word ||
-      Scan.CallStackEntryOffset != -Bytes)
+  if (Info.StackArgumentSlotBytes != Word)
     return false;
   const auto &Ops = *Scan.Ops;
   const auto IsSP = [&](const MedVar &V) {
@@ -72,15 +101,30 @@ bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info) {
       Ops[Scan.CallIdx].Opcode != NdOp::INDIR_CALL ||
       Ops[Scan.CallIdx].NumInputs != 1)
     return false;
-  const auto &Restore = Ops[Scan.CallIdx + 1];
-  if (Restore.Dead || Restore.Opcode != NdOp::INT_ADD ||
-      Restore.NumInputs != 2 || !IsSP(Restore.Output) ||
-      !IsSP(Restore.Inputs[0]) || !Restore.Inputs[1].isConst() ||
-      Restore.Inputs[1].ConstVal != static_cast<uint64_t>(Bytes))
-    return false;
+  // A caller can undo padding while a fastcall callee pops its own
+  // arguments. Require the pushes to reach a known boundary and the
+  // caller to undo them all, with no room for an implicit pop.
+  std::optional<MedVar> SP;
+  if (Scan.CallStackEntryOffset == -Bytes) {
+    const auto &Restore = Ops[Scan.CallIdx + 1];
+    if (Restore.Dead || Restore.Opcode != NdOp::INT_ADD ||
+        Restore.NumInputs != 2 || !IsSP(Restore.Output) ||
+        !IsSP(Restore.Inputs[0]) || !Restore.Inputs[1].isConst() ||
+        Restore.Inputs[1].ConstVal != static_cast<uint64_t>(Bytes))
+      return false;
+    SP = Restore.Inputs[0];
+  } else {
+    // Resetting ESP from EBP also discards dead locals. An independent
+    // register value may still be a receiver. Only disregard scratch
+    // registers whose reaching values are themselves among the pushes.
+    for (const auto &Value : Registers)
+      if (Value && !llvm::is_contained(Info.Args, *Value))
+        return false;
+    if (!cleansToFrameSlot(Scan, Bytes))
+      return false;
+  }
   // A local at the call stack pointer does not establish an argument.
   // Match each recorded word to its own PUSH in reverse instruction order.
-  auto SP = Restore.Inputs[0];
   size_t I = Scan.CallIdx;
   for (size_t K = 0; K < Info.Args.size(); ++K) {
     while (I && Ops[I - 1].Opcode != NdOp::STORE) {
@@ -94,11 +138,14 @@ bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info) {
     const auto &Push = Ops[--I];
     if (Store.Dead || Store.Addr == InvalidVA || Store.NumInputs != 2 ||
         Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Store.Inputs[0] != SP || !IsSP(Store.Inputs[0]) ||
+        !IsSP(Store.Inputs[0]) ||
+        (SP ? Store.Inputs[0] != *SP
+            : Scan.EntryOffsetOf(Store.Inputs[0]) !=
+                  Scan.CallStackEntryOffset) ||
         Store.Inputs[1].Size != Word || Info.Args[K].Size != Word ||
         Store.Inputs[1] != Info.Args[K] || Push.Dead ||
         Push.Addr != Store.Addr || Push.Opcode != NdOp::INT_SUB ||
-        Push.NumInputs != 2 || !IsSP(Push.Output) || Push.Output != SP ||
+        Push.NumInputs != 2 || Push.Output != Store.Inputs[0] ||
         !IsSP(Push.Inputs[0]) || !Push.Inputs[1].isConst() ||
         Push.Inputs[1].ConstVal != uint64_t(Word))
       return false;

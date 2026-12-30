@@ -1797,7 +1797,9 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       const bool CompleteSetup =
           CI->ArgumentsFromPrototype ||
           (TargetArch == Arch::X86 && !ResolvedSlot &&
-           call_args_detail::callerCleansI386Pushes(Scan, *CI)) ||
+           call_args_detail::callerCleansI386Pushes(
+               Scan, *CI,
+               llvm::ArrayRef(FoundSource).take_front(ParamRegs.size()))) ||
           (TargetArch == Arch::X86 && CI->IsIndirect &&
            CI->ArgumentsInCalleeRegisterOrder && CI->SourceCalleeType &&
            !CI->SourceCallHint) ||
