@@ -47,16 +47,20 @@ def conversation(cli, home, context):
         assert process.wait(timeout=10) == 0
 
 
-def inspect(invoke, until, key, *, open_here=False, session=""):
+def result(invoke, until, method, *arguments):
     # Correlate replies even when the caller has not read the responses
     # for preceding fire-and-forget commands. Neither operation may emit
     # an unsolicited navigation event: the UI might have moved on.
-    request = invoke("locateEvidence" if open_here else "previewEvidence", session, key)
+    request = invoke(method, *arguments)
     while True:
         reply = until("response", "navigate")
         assert reply["type"] == "response", reply
         if reply["id"] == request:
             return reply["result"]
+
+
+def inspect(invoke, until, key, *, open_here=False, session=""):
+    return result(invoke, until, "locateEvidence" if open_here else "previewEvidence", session, key)
 
 
 def local_chats(cli, root, context):
@@ -66,6 +70,15 @@ def local_chats(cli, root, context):
     home.mkdir()
     with conversation(cli, home, context) as (invoke, until, ready):
         assert ready.get("chatControls") and ready["session"] == ""
+        assert ready["goalControls"] and ready["advisorControls"]
+        # Reading a form doesn't claim a writer, run a worker or contact a
+        # provider. A missing model is an inline error, not a fatal binding.
+        form = result(invoke, until, "chatGoal", "")["form"]
+        assert form["status"] == "none" and form["defaultRoundLimit"] > 0
+        assert "id" not in form and "evidence" not in form
+        assert result(invoke, until, "chatAdvisor", "")["error"]
+        for action in ("startGoal", "updateGoal", "pauseGoal", "askAdvisor"):
+            assert result(invoke, until, action, "", {})["error"]
         assert not (home / "workbench").exists()
         invoke("listChats")
         choices = until("chats")
@@ -89,14 +102,38 @@ def local_chats(cli, root, context):
         assert not until("error")["running"]
         invoke("switchChat", "", second)
         assert until("chats")["active"] == second
+    # Merely reopening a panel must not write recovery state or charge
+    # pending tokens twice. Only a local writer can commit that recovery.
+    state, = (home / "workbench").rglob(".nd-harness")
+    goal = state / "sessions" / second / "router" / "goal.json"
+    goal.parent.mkdir(parents=True, exist_ok=True)
+    date = "2026-01-01T12:00:00.000Z"
+    saved = dict(version=1, id="d26a9faa-9666-4150-a3e5-a61aff9b2281",
+                 objective="Finish the notes", status="active",
+                 summary="", nextStep="", evidence="private", error="",
+                 createdAt=date, updatedAt=date, tokenBudget=10000,
+                 usedTokens=40, pendingTokens=60, estimated=False,
+                 rounds=2, roundLimit=10)
+    original = json.dumps(saved).encode()
+    goal.write_bytes(original)
     with conversation(cli, home, context) as (invoke, until, ready):
         assert ready["session"] == second and ready["number"] == 2
         assert ready["title"] == "Sketch & notes"
+        assert ready["goalStatus"] == "interrupted" and ready["goalRounds"] == 2
+        assert result(invoke, until, "chatGoal", "")["error"]
+        assert result(invoke, until, "chatAdvisor", "")["error"]
+        form = result(invoke, until, "chatGoal", second)["form"]
+        assert form["objective"] == saved["objective"] and form["estimated"]
+        assert form["usedTokens"] == 100 and "evidence" not in form
+        assert goal.read_bytes() == original
         invoke("listChats")
         rows = until("chats")["items"]
         assert rows[0]["title"] == "Sketch & notes" and rows[0]["pinned"]
         invoke("pinChat", second, False)
         assert not until("chats")["items"][0]["pinned"]
+        recovered = json.loads(goal.read_bytes())
+        assert recovered["status"] == "interrupted" and recovered["usedTokens"] == 100
+        assert recovered["pendingTokens"] == 0
     assert not (home / "config.json").exists()
 
 
@@ -303,8 +340,22 @@ def run(cli, root, server, context, attachment):
         assert set(options) == {"model", "effort", "levels"}
         assert options["model"] == "mock" and options["levels"][0] == ""
         assert not server.requests and not (home / "workbench").exists()
+        advisor = result(invoke, until, "chatAdvisor", ready["session"])["form"]
+        assert advisor == {"advisorModel": "", "model": "mock"}
+        assert not server.requests and not (home / "workbench").exists()
         invoke("prepare", attachment)
         assert until("analysis_ready")["options"] == options
+
+        # A file-bound action must not target a different session after
+        # preparation. Typed text alone never submits a goal or opinion.
+        for action in ("chatGoal", "chatAdvisor"):
+            assert result(invoke, until, action, "wrong-chat")["error"]
+        assert result(invoke, until, "chatGoal", "")["form"]["status"] == "none"
+        invalid = {"objective": "Review notes", "tokenBudget": -1, "roundLimit": 2}
+        assert result(invoke, until, "startGoal", "", invalid)["error"]
+        question = {"requestId": "one", "model": "mock", "text": "How?"}
+        assert result(invoke, until, "askAdvisor", "wrong-chat", question)["error"]
+        assert not server.requests
 
         # Saving a different model in the standalone dialog must reach the
         # next request without re-attaching the worker or saving a local pick.

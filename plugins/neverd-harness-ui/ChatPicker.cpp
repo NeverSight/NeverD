@@ -13,6 +13,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLabel>
@@ -25,6 +26,7 @@
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QSvgRenderer>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
@@ -58,11 +60,14 @@ QIcon chatIcon(const QString &name, const QColor &ink) {
 namespace {
 enum Role { Source = Qt::UserRole, Key, Shortcut, Detail, Identifier };
 constexpr int VisibleRows = 7;
+} // namespace
 
-class ChoiceRow final : public QStyledItemDelegate {
+class ChatPicker::ChoiceRow final : public QStyledItemDelegate {
 public:
   ChoiceRow(Colors color, QObject *parent)
       : QStyledItemDelegate(parent), Color(color) {}
+
+  int KeyWidth = 0;
 
   QSize sizeHint(const QStyleOptionViewItem &option,
                  const QModelIndex &index) const override {
@@ -75,8 +80,11 @@ public:
   void paint(QPainter *p, const QStyleOptionViewItem &option,
              const QModelIndex &index) const override {
     const auto &area = option.rect;
-    const bool selected = option.state & QStyle::State_Selected;
-    const bool hovered = option.state & QStyle::State_MouseOver;
+    const bool enabled = option.state & QStyle::State_Enabled;
+    const bool selected = enabled && (option.state & QStyle::State_Selected);
+    const bool hovered = enabled && (option.state & QStyle::State_MouseOver);
+    const bool contrast = Color.highContrast();
+    const bool rtl = option.direction == Qt::RightToLeft;
     const auto title = index.data().toString();
     const auto key = index.data(Key).toString();
     const auto detail = index.data(Detail).toString();
@@ -91,23 +99,42 @@ public:
     // and measure with the row font, including at Retina scale.
     p->setFont(option.font);
     const auto font = p->fontMetrics();
+    const QFontMetricsF metrics(p->font(), p->device());
     p->setClipRect(area);
     p->setRenderHint(QPainter::Antialiasing);
     if (selected || hovered) {
-      p->setPen(Color.highContrast()
+      const auto selection = Color("ListSelection");
+      auto face = selected ? selection : Color("MenuSelection");
+      if (hovered && !contrast)
+        face = selected ? mix(selection, Color("ListSelectionText"), 0.04f)
+                        : mix(Color("Menu"), selection, 0.56f);
+      p->setPen(contrast
                     ? QPen(Color(selected ? "Focus" : "MenuSelectionBorder"))
                     : QPen(Qt::NoPen));
-      p->setBrush(Color(selected ? "ListSelection" : "MenuSelection"));
+      p->setBrush(face);
       p->drawRoundedRect(QRectF(area).adjusted(0.5, 1, -0.5, -1), 7, 7);
+      // The editor owns focus. Keep Enter's target distinct from a
+      // different row under the pointer, even with identical HC outlines.
+      if (selected) {
+        p->setPen(Qt::NoPen);
+        p->setBrush(Color(contrast ? "Focus" : "IconNavigation"));
+        p->drawRoundedRect(region(3, (area.height() - 14) / 2, 2, 14), 1, 1);
+      }
     }
     const bool identifier = index.data(Identifier).toBool();
     qvariant_cast<QIcon>(index.data(Qt::DecorationRole))
         .paint(p, region(identifier ? area.width() - 26 : 9,
                          (area.height() - 16) / 2, 16, 16));
-    const auto primary = Color(selected ? "ListSelectionText" : "Text");
+    const auto primary = Color(!enabled   ? "DisabledText"
+                               : selected ? "ListSelectionText"
+                               : hovered  ? "MenuSelectionText"
+                                          : "Text");
     const auto secondary =
-        Color(selected && Color.highContrast() ? "ListSelectionText"
-                                               : "SecondaryText");
+        contrast && (selected || hovered) ? primary : Color("SecondaryText");
+    const auto leading =
+        Qt::AlignAbsolute | (rtl ? Qt::AlignRight : Qt::AlignLeft);
+    const auto trailing =
+        Qt::AlignAbsolute | (rtl ? Qt::AlignLeft : Qt::AlignRight);
     if (identifier) {
       // The wire ID takes priority. The family name is a search hint,
       // not part of the value. Reserve the trailing check on every row.
@@ -116,58 +143,53 @@ public:
           detail.isEmpty()
               ? 0
               : std::min(width * 2 / 5,
-                         qCeil(QFontMetricsF(p->font(), p->device())
-                                   .horizontalAdvance(detail)) +
-                             2);
-      const bool rtl = option.direction == Qt::RightToLeft;
+                         qCeil(metrics.horizontalAdvance(detail)) + 2);
       const int id = std::max(0, width - (hint ? hint + 12 : 0));
       p->setPen(primary);
       p->drawText(region(10, 0, id, area.height()),
-                  Qt::AlignVCenter | Qt::AlignAbsolute |
-                      Qt::TextForceLeftToRight |
-                      (rtl ? Qt::AlignRight : Qt::AlignLeft),
+                  Qt::AlignVCenter | leading | Qt::TextForceLeftToRight,
                   font.elidedText(title, Qt::ElideMiddle, id));
       p->setPen(secondary);
       p->drawText(region(10 + width - hint, 0, hint, area.height()),
-                  Qt::AlignVCenter | Qt::AlignAbsolute |
-                      (rtl ? Qt::AlignLeft : Qt::AlignRight),
+                  Qt::AlignVCenter | trailing,
                   font.elidedText(detail, Qt::ElideMiddle, hint));
       p->restore();
       return;
     }
+    // Align descriptions before reserving any shortcuts. Otherwise a
+    // long chord shifts just that row's command column on a narrow card.
+    constexpr int gap = 10;
     int x = 34, end = area.width() - 10;
-    if (!binding.isEmpty()) {
-      const int w = qCeil(
-          QFontMetricsF(p->font(), p->device()).horizontalAdvance(binding));
-      if (end - w - x > 13 * font.averageCharWidth()) {
-        end -= w;
-        p->setPen(secondary);
-        p->drawText(region(end, 0, w, area.height()),
-                    Qt::AlignVCenter | Qt::AlignTrailing |
-                        Qt::TextForceLeftToRight,
-                    binding);
-        end -= 10;
-      }
-    }
     if (!key.isEmpty()) {
-      const int w =
-          std::min((end - x) / 2, font.horizontalAdvance("/progress") + 5);
-      p->setPen(secondary);
-      p->drawText(region(x, 0, w, area.height()),
-                  Qt::AlignVCenter | Qt::AlignLeading,
-                  font.elidedText(QChar(0x2066) + key + QChar(0x2069),
-                                  Qt::ElideRight, w));
-      x += w + 7;
+      const int width = std::min(KeyWidth, std::max(0, end - x - gap) * 2 / 5);
+      p->setPen(selected || !enabled ? primary : secondary);
+      p->drawText(region(x, 0, width, area.height()),
+                  Qt::AlignVCenter | leading | Qt::TextForceLeftToRight,
+                  font.elidedText(key, Qt::ElideRight, width));
+      x += width + gap;
+    }
+    if (!binding.isEmpty()) {
+      const int w = qCeil(metrics.horizontalAdvance(binding));
+      const int label = std::min(qCeil(metrics.horizontalAdvance(title)),
+                                 13 * font.averageCharWidth());
+      if (end - x >= label + gap + w) {
+        end -= w;
+        p->setPen(selected ? primary : secondary);
+        p->drawText(region(end, 0, w, area.height()),
+                    Qt::AlignVCenter | trailing | Qt::TextForceLeftToRight,
+                    binding);
+        end -= gap;
+      }
     }
     const int y = detail.isEmpty() ? (area.height() - font.height()) / 2 : 5;
     p->setPen(primary);
     p->drawText(region(x, y, end - x, font.height()),
-                Qt::AlignVCenter | Qt::AlignLeading,
+                Qt::AlignVCenter | leading,
                 font.elidedText(title, Qt::ElideRight, end - x));
     if (!detail.isEmpty()) {
       p->setPen(secondary);
       p->drawText(region(x, y + font.height() + 1, end - x, font.height()),
-                  Qt::AlignVCenter | Qt::AlignLeading,
+                  Qt::AlignVCenter | leading,
                   font.elidedText(detail, Qt::ElideRight, end - x));
     }
     p->restore();
@@ -177,6 +199,7 @@ private:
   Colors Color;
 };
 
+namespace {
 QRegularExpressionMatch commandParts(const QString &text) {
   // Do not intercept an absolute path, a quote, or a pasted code fragment.
   static const QRegularExpression start(QStringLiteral(
@@ -199,13 +222,15 @@ ChatPicker::ChatPicker(const AppearanceContext *appearance,
   layout->addWidget(Search);
   Rows = new QListWidget(this);
   Rows->setObjectName("NeverDHarnessChoices");
-  Rows->setItemDelegate(new ChoiceRow(Color, Rows));
+  Delegate = new ChoiceRow(Color, Rows);
+  Rows->setItemDelegate(Delegate);
   Rows->setFrameShape(NoFrame);
   Rows->setSelectionMode(QAbstractItemView::SingleSelection);
   Rows->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
   Rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   Rows->setFocusPolicy(Qt::NoFocus);
   Rows->setMouseTracking(true);
+  Rows->viewport()->setAttribute(Qt::WA_Hover);
   Rows->setCursor(Qt::PointingHandCursor);
   Rows->setSpacing(0);
   Rows->setMinimumSize(0, 0);
@@ -217,8 +242,12 @@ ChatPicker::ChatPicker(const AppearanceContext *appearance,
   Empty->setAlignment(Qt::AlignCenter);
   Empty->setWordWrap(true);
   layout->addWidget(Empty);
-  connect(Search, &QLineEdit::textChanged, this, &ChatPicker::filter);
-  connect(Rows, &QListWidget::itemClicked, this, [this] { accept(true); });
+  connect(Search, &QLineEdit::textChanged, this,
+          [this](const QString &text) { filter(text); });
+  connect(Rows, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+    if (item->flags() & Qt::ItemIsEnabled)
+      accept(true);
+  });
 }
 
 bool ChatPicker::isCommand(const QString &text) {
@@ -229,6 +258,7 @@ void ChatPicker::browse(Options options, const QString &hint,
                         const QString &query) {
   Entries = std::move(options);
   Inline = false;
+  CommandSearch = false;
   Composing = false;
   Search->show();
   Search->setPlaceholderText(hint);
@@ -294,6 +324,18 @@ void ChatPicker::bind(ChatShortcuts &keys, Provider commands) {
 void ChatPicker::openCommands() {
   browse(Commands(false),
          QCoreApplication::translate("ChatComposer", "Search commands"));
+  CommandSearch = true;
+}
+
+void ChatPicker::refreshCommands() {
+  if (isHidden())
+    return;
+  if (Inline)
+    complete();
+  else if (CommandSearch) {
+    Entries = Commands(false);
+    filter(Search->text(), true);
+  }
 }
 
 bool ChatPicker::complete() {
@@ -307,6 +349,7 @@ bool ChatPicker::complete() {
     Composing = false;
   Entries = Commands(true);
   Inline = true;
+  CommandSearch = false;
   Search->hide();
   Rows->setAccessibleName(
       QCoreApplication::translate("ChatComposer", "Search commands"));
@@ -319,11 +362,22 @@ void ChatPicker::refreshIcons() {
     auto *item = Rows->item(row);
     const auto &entry = Entries.at(item->data(Source).toInt());
     if (!entry.Icon.isEmpty())
-      item->setIcon(chatIcon(entry.Icon, Color(entry.Ink)));
+      item->setIcon(chatIcon(
+          entry.Icon, Color(entry.Enabled ? entry.Ink : "DisabledText")));
   }
 }
 
-void ChatPicker::filter(const QString &text) {
+void ChatPicker::filter(const QString &text, bool refresh) {
+  // A model-options refresh must not redirect Enter while the user is
+  // paging through "/". Retyping the same text is a new completion.
+  QString chosen;
+  if (Inline) {
+    const int revision = Editor->document()->revision();
+    refresh = revision == CompletionRevision;
+    CompletionRevision = revision;
+  }
+  if (refresh && Navigated && Rows->currentItem())
+    chosen = Rows->currentItem()->data(Key).toString();
   Rows->clear();
   QRegularExpressionMatch parts;
   if (Inline)
@@ -352,11 +406,13 @@ void ChatPicker::filter(const QString &text) {
     chord = "ctrl" + chord.mid(chord.indexOf('+'));
 #endif
   Navigated = false;
-  int preferred = 0;
+  int preferred = -1;
+  Delegate->KeyWidth = 0;
+  const QFontMetricsF metrics(Rows->font(), Rows->viewport());
   Argument = parts.captured(2).trimmed();
   for (qsizetype i = 0; i < Entries.size(); ++i) {
     const auto &entry = Entries.at(i);
-    if (!entry.Enabled)
+    if (!entry.Enabled && entry.DisabledReason.isEmpty())
       continue;
     const bool exact = entry.matchesKey(term);
     if (!entry.Tokens.isEmpty()) {
@@ -378,32 +434,49 @@ void ChatPicker::filter(const QString &text) {
         entry.Shortcut.compare(chord, Qt::CaseInsensitive) != 0 &&
         binding.compare(chord, Qt::CaseInsensitive) != 0)
       continue;
-    if (exact && entry.Tokens.isEmpty())
+    if (entry.Enabled &&
+        (preferred < 0 || (!Navigated && exact && entry.Tokens.isEmpty())))
       preferred = Rows->count();
     auto *item = new QListWidgetItem(entry.Title, Rows);
+    if (!entry.Enabled)
+      item->setFlags(item->flags() &
+                     ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
     if (Field) {
       item->setData(Identifier, true);
       if (term.isEmpty() && entry.Title == Field->text().trimmed())
         preferred = Rows->count() - 1;
     }
     if (!entry.Icon.isEmpty())
-      item->setIcon(chatIcon(entry.Icon, Color(entry.Ink)));
+      item->setIcon(chatIcon(
+          entry.Icon, Color(entry.Enabled ? entry.Ink : "DisabledText")));
     item->setData(Source, i);
-    if (!entry.Key.isEmpty())
-      item->setData(Key, entry.Tokens.isEmpty() ? "/" + entry.Key
-                                                : entry.Tokens.front());
-    if (!binding.isEmpty())
+    QString description = entry.Title;
+    if (!entry.Key.isEmpty()) {
+      const auto key =
+          entry.Tokens.isEmpty() ? "/" + entry.Key : entry.Tokens.front();
+      item->setData(Key, key);
+      if (entry.Enabled && !chosen.isEmpty() && key == chosen) {
+        preferred = Rows->count() - 1;
+        Navigated = true;
+      }
+      Delegate->KeyWidth = std::max(Delegate->KeyWidth,
+                                    qCeil(metrics.horizontalAdvance(key)) + 2);
+      description += QStringLiteral(" · \u2066") + key + QChar(0x2069);
+    }
+    if (!binding.isEmpty()) {
       item->setData(Shortcut, binding);
-    item->setData(Detail, entry.Detail);
-    const auto description = entry.Detail.isEmpty()
-                                 ? entry.Title
-                                 : entry.Title + "\n" + entry.Detail;
+      description += QStringLiteral(" · \u2066") + binding + QChar(0x2069);
+    }
+    const auto &detail = entry.Enabled ? entry.Detail : entry.DisabledReason;
+    item->setData(Detail, detail);
+    if (!detail.isEmpty())
+      description += '\n' + detail;
     item->setData(Qt::AccessibleDescriptionRole, description);
     item->setToolTip(
         description.toHtmlEscaped().prepend("<qt>").append("</qt>"));
   }
   Rows->setVisible(Rows->count());
-  if (Rows->count())
+  if (preferred >= 0)
     Rows->setCurrentRow(preferred);
   Empty->setVisible(!Rows->count() || !Notice.isEmpty());
   Empty->setText(Notice.isEmpty() ? QCoreApplication::translate(
@@ -482,9 +555,14 @@ void ChatPicker::dismiss(bool focus) {
   }
 }
 
+bool ChatPicker::blocksSubmission() const {
+  // A reason-only match isn't an action and mustn't look sendable.
+  return completing() && !Rows->currentItem();
+}
+
 void ChatPicker::accept(bool explicitChoice) {
   const auto *row = Rows->currentItem();
-  if (!row)
+  if (!row || !(row->flags() & Qt::ItemIsEnabled))
     return;
   // A choice may replace this very list, e.g. /history or /copy.
   const auto item = Entries.at(row->data(Source).toInt());
@@ -538,6 +616,8 @@ bool ChatPicker::navigate(QKeyEvent *key) {
   case Qt::Key_Tab:
     if (const auto *item = Rows->currentItem()) {
       const auto &entry = Entries.at(item->data(Source).toInt());
+      if (!entry.Enabled)
+        return true;
       if (!entry.Key.isEmpty()) {
         QString value = "/" + entry.Key;
         if (!entry.Tokens.isEmpty())
@@ -565,8 +645,16 @@ bool ChatPicker::navigate(QKeyEvent *key) {
     return false;
   }
   if (Rows->count()) {
-    Navigated = true;
-    Rows->setCurrentRow(std::clamp(next, 0, Rows->count() - 1));
+    const int step = next > Rows->currentRow() ? 1 : -1;
+    next = std::clamp(next, 0, Rows->count() - 1);
+    while (next >= 0 && next < Rows->count() &&
+           !(Rows->item(next)->flags() & Qt::ItemIsEnabled))
+      next += step;
+    // Bumping into the boundary isn't confirmation of a partial command.
+    if (next >= 0 && next < Rows->count() && next != Rows->currentRow()) {
+      Navigated = true;
+      Rows->setCurrentRow(next);
+    }
   }
   return true;
 }

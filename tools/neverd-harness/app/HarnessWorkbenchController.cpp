@@ -308,6 +308,22 @@ HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
   return result;
 }
 
+QJsonObject HarnessController::workbenchAdvisor(QString &server,
+                                                QString &error) const {
+  // Opening the advisor must not open a worker, load a credential or
+  // contact the provider. Pin the destination privately for askAdvisor.
+  server.clear();
+  QJsonObject config;
+  const auto saved = readConfiguredModel(config, error);
+  if (!saved || saved->Model.isEmpty()) {
+    if (error.isEmpty())
+      error = tr("Configure a model in the standalone NeverD Harness first.");
+    return {};
+  }
+  server = saved->BaseUrl;
+  return {{"advisorModel", saved->AdvisorModel}, {"model", saved->Model}};
+}
+
 bool HarnessController::reloadWorkbenchModel(QString &error) {
   QJsonObject config;
   const auto model = readConfiguredModel(config, error);

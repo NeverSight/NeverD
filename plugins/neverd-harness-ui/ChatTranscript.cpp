@@ -798,6 +798,13 @@ QList<ChatTranscript::Passage> ChatTranscript::questions() const {
   return entries;
 }
 
+QString ChatTranscript::latestReply() const {
+  for (auto it = Bubbles.crbegin(); it != Bubbles.crend(); ++it)
+    if ((*it)->isAnswer())
+      return (*it)->source();
+  return {};
+}
+
 QList<ChatTranscript::Passage> ChatTranscript::answerParts(int number) const {
   QList<Passage> entries;
   for (int i = int(Bubbles.size()) - 1; i >= 0; --i) {

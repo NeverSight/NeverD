@@ -40,6 +40,7 @@ private:
   void publishPrompts(const QString &method, const QString &active,
                       const QString &target);
   void manageChat(const QString &method, const QJsonArray &args);
+  QJsonObject chatTask(const QString &method, const QJsonArray &args);
   void publishExecution(const QString &runId, qsizetype first,
                         const QJsonArray &rows);
   void readExecution(const QString &runId);
@@ -54,8 +55,10 @@ private:
 
   HarnessController Controller;
   std::function<void(const QJsonObject &)> Publish;
-  // Only set while an edit is synchronously being accepted or rejected.
-  QString *EditError = nullptr;
+  // Only set while a synchronous action is being accepted or rejected.
+  QString *ActionError = nullptr;
+  QJsonObject GoalPreview;
+  QString AdvisorServer;
   QJsonObject Binding, PublishedState;
   QJsonArray Published;
   QString ImageDirectory;

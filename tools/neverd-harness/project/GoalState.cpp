@@ -74,7 +74,7 @@ bool GoalState::save(const Project &project, QString &error,
       toJson(), error);
 }
 bool GoalState::load(const Project &project, GoalState &goal, QString &error,
-                     const QString &sessionId) {
+                     const QString &sessionId, Recovery recovery) {
   const auto path = QDir(ProjectStore::sessionDirectory(project, sessionId))
                         .filePath("router/goal.json");
   if (!QFileInfo::exists(path)) {
@@ -151,7 +151,8 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
     candidate.Status = "interrupted";
     candidate.Error =
         Text::tr("Previous goal execution was interrupted; resume explicitly.");
-    if (!candidate.save(project, error, sessionId))
+    if (recovery == Recovery::Commit &&
+        !candidate.save(project, error, sessionId))
       return false;
   }
   goal = std::move(candidate);

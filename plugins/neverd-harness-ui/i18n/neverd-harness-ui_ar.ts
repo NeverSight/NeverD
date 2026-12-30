@@ -422,6 +422,10 @@
         <translation>إيقاف الاستجابة الحالية</translation>
     </message>
     <message>
+        <source>Available when this chat is idle</source>
+        <translation>متاح عندما تكون هذه المحادثة غير مشغولة</translation>
+    </message>
+    <message>
         <source>Loading saved conversation…</source>
         <translation>جارٍ تحميل المحادثة المحفوظة…</translation>
     </message>
@@ -663,6 +667,14 @@
         <source>Swap drafts</source>
         <translation>تبديل المسودتين</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>إلغاء الطلب</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>طلب رأي ثانٍ</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -748,6 +760,10 @@
     <message>
         <source>Back to reading</source>
         <translation>العودة إلى القراءة</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>نسخ</translation>
     </message>
 </context>
 <context>
@@ -854,6 +870,10 @@
     <message>
         <source>Search prompts in this chat</source>
         <translation>البحث في أسئلتي في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>لا توجد أسئلة سابقة</translation>
     </message>
 </context>
 <context>
@@ -1035,6 +1055,10 @@
     <message>
         <source>Default</source>
         <translation>افتراضي</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>اسم النموذج</translation>
     </message>
 </context>
 <context>
@@ -1317,6 +1341,141 @@
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>صورة غير مدعومة أو متحركة أو كبيرة جدًا: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>المستشار</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>سؤال لمرة واحدة</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>استشارة واحدة</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>سيُرسل هذا النص فقط. لن تتغير محادثتك.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>آخر رد</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>الهدف المستمر</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>بدء هدف جديد</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>إيقاف الهدف مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>حفظ واستئناف</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>بدء الهدف</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>صِف النتيجة المتوقعة ومتى تُعدّ مكتملة…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>إجمالي ميزانية الرموز المميزة</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>الحد الأقصى للجولات</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>بلا حد</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>الاستهلاك حتى الآن: %1 رمز · الجولات: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>التقدم الحالي</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>اترك الميزانية فارغة لعدم تقييد إجمالي الرموز. قد تشمل الجولة عدة طلبات. تظل حدود مزوّد الخدمة ورسومه سارية.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>تشمل الميزانية الإدخال والإخراج والمهام الفرعية وضغط السياق. يحجز كل طلب تقديرًا أولًا، والمرجع هو قياس الخادم. يحتفظ استئناف الهدف بالميزانية المستخدمة سابقًا.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>استئناف</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>قيد التنفيذ</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>اكتمل</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>الهدف</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>متوقف مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>يحتاج إلى انتباه</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>بلغت الحد الأقصى للمراجعات. ابدأ هدفًا جديدًا للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>جارٍ الاتصال بالنموذج.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>الهدف أو ميزانية الرموز المميزة أو حد الجولات غير صالح.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>بلغ الهدف حد ميزانيته أو جولاته. عدّل إعدادات الهدف أولًا.</translation>
     </message>
 </context>
 </TS>

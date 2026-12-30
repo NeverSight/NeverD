@@ -422,6 +422,10 @@
         <translation>停止当前回复</translation>
     </message>
     <message>
+        <source>Available when this chat is idle</source>
+        <translation>当前任务和队列结束后可用</translation>
+    </message>
+    <message>
         <source>Loading saved conversation…</source>
         <translation>正在载入已保存的对话…</translation>
     </message>
@@ -663,6 +667,14 @@
         <source>Swap drafts</source>
         <translation>交换草稿</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消请求</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>咨询顾问模型</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -748,6 +760,10 @@
     <message>
         <source>Back to reading</source>
         <translation>返回原处</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
     </message>
 </context>
 <context>
@@ -854,6 +870,10 @@
     <message>
         <source>Search prompts in this chat</source>
         <translation>搜索本次对话中提过的问题</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>还没有提过问题</translation>
     </message>
 </context>
 <context>
@@ -1035,6 +1055,10 @@
     <message>
         <source>Default</source>
         <translation>默认</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>模型名称</translation>
     </message>
 </context>
 <context>
@@ -1317,6 +1341,141 @@
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>不支持此格式、动图或超大图片：%1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>顾问模型</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>单次提问</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>单次咨询</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>只发送这里的文字，不会修改对话。</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>最近回复</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>持续目标</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>开始新目标</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>暂停目标</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>保存并继续</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>开始目标</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>描述预期成果和完成条件…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>累计 token 预算</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>最多推进轮数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>已用 %1 tokens · 已推进 %2 轮</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>当前进展</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>预算留空时不限累计用量。每轮可能发起多次请求，仍适用服务商的用量限制和计费规则。</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>预算包含输入、输出、子任务和上下文压缩。请求前按估算预留，实际用量以服务端计量为准。继续目标会保留已用预算。</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>继续</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>推进中</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>已完成</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>目标</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>已暂停</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>等待处理</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>复核次数已用完。如需继续，请开始新目标。</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>正在请求模型…</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>目标、token 预算和轮次上限无效。</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>已达到目标预算或轮次上限，请先调整目标设置。</translation>
     </message>
 </context>
 </TS>

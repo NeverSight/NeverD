@@ -58,6 +58,7 @@ public:
   void setProgress(const QJsonObject &state);
   void refreshAppearance();
   void setThreadControls(bool available) { ThreadControls = available; }
+  bool supportsThreads() const { return ThreadControls; }
   void setReplyControls(bool available) { ReplyControls = available; }
   std::function<void(const QString &, int)> SelectReplyVersion;
   bool canBranch(Tool action) const;
@@ -89,6 +90,7 @@ public:
   QString markdown() const;
   void browseQuestions(ChatPicker &picker, const QString &query, bool jump);
   void browseOutline(ChatPicker &picker);
+  QString latestReply() const;
   void copyReply(ChatPicker &picker, const QString &number,
                  bool immediately = false);
   void zoom(int delta);

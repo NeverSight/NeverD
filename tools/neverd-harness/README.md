@@ -1400,9 +1400,35 @@ before managing history.
 Choose **⋯ → Keyboard shortcuts** or press **Ctrl+/** to search actions
 and keys. Use **Ctrl+Shift+P** for commands without replacing the draft,
 or start the input with a slash. The compact chat also accepts `/shortcuts`
-for `/help`, `/prompts` for `/history`, `/undo` for `/rewind` and `/config`
-for `/settings`. Use Command for these Ctrl shortcuts
+for `/help`, `/prompts` for `/history`, `/undo` for `/rewind`, `/attach`
+for `/context` and `/config` for `/settings`. Use Command for these Ctrl shortcuts
 on macOS unless noted otherwise.
+
+In the slash list, the short bar marks the keyboard selection. Hovering
+over another command previews that row without moving the selection.
+**Enter** runs a complete command or a choice you moved to. With only
+a prefix, pressing **Up** at the first row and then **Enter** completes
+the name without running it. **Esc** dismisses the list.
+
+- `/rewind [words]` lists matching questions in this chat. Select a
+  question and confirm the preview to branch into a new chat with an
+  unsent draft. The original is unchanged. The command explains when
+  history is loading, there is no question yet or the chat is busy.
+  To keep versions in the **same** chat, edit and resend instead.
+- `/goal [objective]` opens a review page in the panel. Check the
+  cumulative token budget and maximum rounds before starting. Open the
+  goal indicator to pause a run or revise and resume a paused goal.
+  Resuming retains spent tokens and rounds; starting a new goal does not.
+- `/advisor [question]` opens a one-time consultation on the configured
+  server. Choose or type a model ID. **Latest reply** explicitly inserts
+  an editable copy into the question. **Ask once** sends only that field,
+  not the chat, current selection or draft. You can cancel the request or
+  copy the result. The answer does not enter the conversation and choosing
+  a model here does not change the chat model or global settings.
+
+Opening either page does not send a request to the model. Use command
+search to open it without replacing a draft. These commands use the
+workbench connection and do not grant standalone project or host access.
 
 | In the workbench conversation | Action |
 | --- | --- |

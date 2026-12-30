@@ -26,6 +26,7 @@
 #include "ChatQueue.h"
 #include "ChatShortcuts.h"
 #include "ChatStyle.h"
+#include "ChatTask.h"
 #include "ChatTranscript.h"
 #include "ChatUsage.h"
 #include "ComposerBox.h"
@@ -191,7 +192,7 @@ QString chatStyle(const Colors &color) {
           : QStringLiteral(R"css(
 QPlainTextEdit#NeverDHarnessEvidenceText,
 QTextBrowser#NeverDHarnessMessageText, QPlainTextEdit#NeverDHarnessPrompt,
-QPlainTextEdit#NeverDHarnessInstructions, QLineEdit#NeverDHarnessFind,
+QPlainTextEdit#NeverDHarnessInstructions, QPlainTextEdit#NeverDHarnessTaskText, QLineEdit#NeverDHarnessFind,
 QLineEdit#NeverDHarnessFilter, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
   selection-background-color: %1; selection-color: %2;
 }
@@ -265,6 +266,7 @@ QToolButton#NeverDHarnessCopyFailures:focus, QToolButton#NeverDHarnessFailures:f
 QToolButton#NeverDHarnessExecutionToggle:focus { border-color: %15; }
 QLabel#NeverDHarnessCallFailure { color: %19; padding: 3px 6px; font-size: %12px; }
 QScrollArea#NeverDHarnessTranscript, QWidget#NeverDHarnessMessages,
+QScrollArea#NeverDHarnessTaskArea, QWidget#NeverDHarnessTaskForm,
 QScrollArea#NeverDHarnessWelcomeArea, QWidget#NeverDHarnessWelcome {
   background: transparent; border: none;
 }
@@ -344,41 +346,51 @@ QToolButton#NeverDHarnessFindOptions {
 }
 QToolButton#NeverDHarnessFindOptions:hover { background: %7; }
 QToolButton#NeverDHarnessFindOptions:focus { border-color: %15; }
-QLabel#NeverDHarnessHint { color: %4; }
+QLabel#NeverDHarnessHint, QLabel#NeverDHarnessTaskNote { color: %4; }
+QLabel#NeverDHarnessTaskError { color: %19; }
 QFrame#NeverDHarnessScope {
   background: %5; border: 1px solid %9; border-radius: 10px;
 }
+QPushButton#NeverDHarnessTaskSubmit, QPushButton#NeverDHarnessPauseGoal,
+QPushButton#NeverDHarnessTaskClose, QToolButton#NeverDHarnessAdvisorReply,
 QFrame#NeverDHarnessScope QPushButton, QPushButton#NeverDHarnessCancelPrompt,
 QToolButton#NeverDHarnessResetPrompt, QPushButton#NeverDHarnessSavePrompt {
   padding: 4px 10px; background: transparent; color: %4;
   border: 1px solid %9; border-radius: 7px; min-height: 18px;
 }
+QToolButton#NeverDHarnessAdvisorReply:hover, QPushButton#NeverDHarnessTaskClose,
 QFrame#NeverDHarnessScope QPushButton:hover, QToolButton#NeverDHarnessResetPrompt:hover,
 QPushButton#NeverDHarnessCancelPrompt { background: %5; color: %13; }
-QFrame#NeverDHarnessScope QPushButton:checked, QPushButton#NeverDHarnessCancelPrompt:hover {
+QPushButton#NeverDHarnessTaskClose:hover, QFrame#NeverDHarnessScope QPushButton:checked,
+QPushButton#NeverDHarnessCancelPrompt:hover {
   background: %14; color: %17; font-weight: 600;
 }
-QPushButton#NeverDHarnessSavePrompt {
+QPushButton#NeverDHarnessTaskSubmit, QPushButton#NeverDHarnessPauseGoal, QPushButton#NeverDHarnessSavePrompt {
   background: %13; color: %1; font-weight: 600;
 }
+QPushButton#NeverDHarnessTaskSubmit:disabled, QPushButton#NeverDHarnessPauseGoal:disabled,
 QPushButton#NeverDHarnessSavePrompt:disabled { background: %5; color: %4; }
-QToolButton#NeverDHarnessResetPrompt:disabled { color: %18; }
+QToolButton#NeverDHarnessAdvisorReply:disabled, QToolButton#NeverDHarnessResetPrompt:disabled { color: %18; }
+QPushButton#NeverDHarnessTaskSubmit:focus, QPushButton#NeverDHarnessPauseGoal:focus,
+QPushButton#NeverDHarnessTaskClose:focus, QToolButton#NeverDHarnessAdvisorReply:focus,
 QFrame#NeverDHarnessScope QPushButton:focus, QPushButton#NeverDHarnessCancelPrompt:focus,
 QToolButton#NeverDHarnessResetPrompt:focus, QPushButton#NeverDHarnessSavePrompt:focus {
   border-color: %15;
 }
-QWidget#NeverDHarnessFollowUps QToolButton, QToolButton#NeverDHarnessSaveEdit {
+QToolButton#NeverDHarnessGoalStatus, QWidget#NeverDHarnessFollowUps QToolButton, QToolButton#NeverDHarnessSaveEdit {
   padding: 4px 5px; border-radius: 7px; min-height: 17px; min-width: 17px;
   border: 1px solid %9; background: transparent; color: %4;
 }
 QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"] {
   background: %5; color: %13;
 }
+QToolButton#NeverDHarnessGoalStatus:enabled:hover,
 QToolButton#NeverDHarnessSaveEdit:enabled:hover, QWidget#NeverDHarnessFollowUps QToolButton:hover,
 QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:hover {
   background: %7; color: %13;
 }
 QToolButton#NeverDHarnessSaveEdit:disabled { color: %18; }
+QToolButton#NeverDHarnessGoalStatus:focus,
 QWidget#NeverDHarnessFollowUps QToolButton:focus, QToolButton#NeverDHarnessSaveEdit:focus {
   border-color: %15;
 }
@@ -390,6 +402,7 @@ QToolButton#NeverDHarnessCopyFailures:pressed, QToolButton#NeverDHarnessFailures
 QToolButton#NeverDHarnessExecutionToggle:pressed, QToolButton#NeverDHarnessModelList:pressed,
 QToolButton#NeverDHarnessBackToReading:pressed, QToolButton#NeverDHarnessLatest:pressed,
 QToolButton#NeverDHarnessCopyCode:pressed, QToolButton#NeverDHarnessFindOptions:pressed,
+QToolButton#NeverDHarnessGoalStatus:pressed, QToolButton#NeverDHarnessAdvisorReply:pressed,
 QToolButton#NeverDHarnessResetPrompt:pressed, QWidget#NeverDHarnessFollowUps QToolButton:pressed,
 QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:pressed,
 QToolButton#NeverDHarnessSaveEdit:enabled:pressed {
@@ -400,8 +413,9 @@ QMenu {
   background-color: %16; color: %13; border: 1px solid %2; border-radius: 11px;
   padding: 4px; -qt-style-features: background-color;
 }
-QPlainTextEdit#NeverDHarnessInstructions, QPlainTextEdit#NeverDHarnessPrompt { font: %10; }
-QPlainTextEdit#NeverDHarnessInstructions,
+QPlainTextEdit#NeverDHarnessTaskText, QPlainTextEdit#NeverDHarnessInstructions,
+QPlainTextEdit#NeverDHarnessPrompt { font: %10; }
+QPlainTextEdit#NeverDHarnessTaskText, QPlainTextEdit#NeverDHarnessInstructions,
 QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
   background: transparent; border: none; padding: 0;
 }
@@ -702,6 +716,23 @@ private:
   VectorMark Mark{"chrome_close"};
 };
 
+// A command keeps its mark in the slash picker, the More and history
+// menus, and a chat row's context menu. Resolve the ink at display time.
+struct CommandIcon {
+  const char *Name;
+  const char *Ink = "SecondaryText";
+  QIcon icon(const Colors &color) const { return chatIcon(Name, color(Ink)); }
+};
+constexpr CommandIcon ModelIcon{"options", "IconSettings"};
+constexpr CommandIcon EffortIcon{"source_optimize", "RowIconList"};
+constexpr CommandIcon SearchIcon{"search_text", "RowIconSearch"};
+constexpr CommandIcon JumpIcon{"jump", "RowIconNavigation"};
+constexpr CommandIcon ForkIcon{"source_control_flow", "RowIconList"};
+constexpr CommandIcon RenameIcon{"rename", "RowIconEdit"};
+constexpr CommandIcon PinIcon{"pin", "RowIconNavigation"};
+constexpr CommandIcon PromptIcon{"string_references", "RowIconList"};
+constexpr CommandIcon ArchiveIcon{"package", "RowIconTransform"};
+
 class GlyphButton final : public QToolButton {
 public:
   enum class Glyph {
@@ -851,12 +882,14 @@ protected:
     const auto mark = QStyle::visualRect(layoutDirection(), rect(),
                                          QRect(x, 0, side, height()));
     painter.translate(QRectF(mark).center());
-    // The primary New action and a successful copy or confirmation are
-    // distinct from the ordinary tools, even under the pointer.
-    const auto markInk = !isEnabled()            ? ink
-                         : Shape == Glyph::Add   ? Color("IconNavigation")
-                         : Shape == Glyph::Check ? Color("IconEdit")
-                                                 : ink;
+    // Color the control, not the model name or a disclosure chevron.
+    // The clock, More and repeated transcript tools stay neutral.
+    const auto markInk = !isEnabled()               ? ink
+                         : Shape == Glyph::Add      ? Color("IconNavigation")
+                         : Shape == Glyph::Settings ? Color(ModelIcon.Ink)
+                         : effort && !caption       ? Color(EffortIcon.Ink)
+                         : Shape == Glyph::Check    ? Color("IconEdit")
+                                                    : ink;
     painter.setPen(
         QPen(markInk, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
@@ -2059,7 +2092,18 @@ private:
     Status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     Status->installEventFilter(this);
     Status->hide();
-    body->addWidget(Status);
+    auto *activity = new QHBoxLayout;
+    GoalButton = new QToolButton(Body);
+    GoalButton->setObjectName("NeverDHarnessGoalStatus");
+    GoalButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    GoalButton->setIconSize({15, 15});
+    GoalButton->setCursor(Qt::PointingHandCursor);
+    GoalButton->hide();
+    connect(GoalButton, &QToolButton::clicked, this,
+            [this] { showTask(true, {}); });
+    activity->addWidget(GoalButton);
+    activity->addWidget(Status, 1);
+    body->addLayout(activity);
     Queue = new ChatQueue(Appearance, Body);
     body->addWidget(Queue);
     connect(Queue, &ChatQueue::followUp, this, &FloatingChat::followUp);
@@ -2179,10 +2223,10 @@ private:
       if (Editing == Edit::None && ModelState == Options::Deferred &&
           !Prompt->document()->isEmpty())
         requestOptions();
-      updateControls();
       if (!Restoring && !Prompt->composing() && Prompt->hasFocus() &&
           !Prompt->isReadOnly() && Editing == Edit::None)
         Picker->complete();
+      updateControls();
     });
     compose->addWidget(Prompt);
 
@@ -2249,6 +2293,13 @@ private:
         },
         [this] { closePreferences(); }, panel);
     layout->addWidget(Preferences, 1);
+    Task = new ChatTask(
+        Appearance,
+        [this](const QString &action, const QJsonObject &values) {
+          applyTask(action, values);
+        },
+        [this] { closeTask(); }, panel);
+    layout->addWidget(Task, 1);
     auto *keys = new ChatShortcuts(panel);
     const auto shortcut = [this, keys](const QKeySequence &key, auto action) {
       keys->bind(Body, key, action);
@@ -2276,7 +2327,9 @@ private:
         findMatch(-1);
     });
     keys->bind(panel, QKeySequence(Qt::Key_Escape), [this] {
-      if (!Preferences->isHidden())
+      if (!Task->isHidden())
+        closeTask();
+      else if (!Preferences->isHidden())
         closePreferences();
       else if (Picker->isVisible())
         Picker->dismiss();
@@ -2294,6 +2347,8 @@ private:
       // Recolor the open view in place. In particular, don't reload a
       // prompt scope or restart an in-progress search to change its icons.
       Preferences->refreshIcons();
+      Task->refreshIcons();
+      updateGoalButton();
       if (!Evidence->isHidden())
         Evidence->refresh();
       Queue->retranslate();
@@ -2656,6 +2711,8 @@ private:
     updateModelLabels();
     hint(MoreButton, tr("More actions"));
     Preferences->retranslate();
+    Task->retranslate();
+    updateGoalButton();
     if (!Evidence->isHidden())
       Evidence->refresh();
     Queue->retranslate();
@@ -3146,7 +3203,9 @@ private:
     if (focus) {
       if (Panel->isWindow())
         Panel->activateWindow();
-      if (Preferences->isVisible())
+      if (Task->isVisible())
+        Task->focusField();
+      else if (Preferences->isVisible())
         Preferences->focusField();
       else
         Prompt->setFocus(Qt::OtherFocusReason);
@@ -3413,15 +3472,14 @@ private:
     connect(menu, &QMenu::aboutToHide, row, [row] { row->setMenu(nullptr); });
     connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     const Colors color(Appearance);
-    const auto ink = color("SecondaryText");
     if (ChatRowControls) {
       auto *pin = menu->addAction(
-          chatIcon("pin", ink), pinned ? tr("Unpin chat") : tr("Pin chat"),
-          this, [this, id, pinned] {
+          PinIcon.icon(color), pinned ? tr("Unpin chat") : tr("Pin chat"), this,
+          [this, id, pinned] {
             requestRow("pinChat", id, {ActiveChat, !pinned});
           });
       pin->setObjectName("NeverDHarnessPinChat");
-      auto *rename = menu->addAction(chatIcon("rename", ink), tr("Rename chat"),
+      auto *rename = menu->addAction(RenameIcon.icon(color), tr("Rename chat"),
                                      this, [this, id, name] {
                                        showCommand(Command::Rename);
                                        RenameTarget = id;
@@ -3431,7 +3489,7 @@ private:
       rename->setObjectName("NeverDHarnessRenameChat");
       if (PromptControls) {
         auto *settings = menu->addAction(
-            chatIcon("string_references", ink),
+            PromptIcon.icon(color),
             QCoreApplication::translate("WorkspaceSettings", "System prompt"),
             this, [this, id, name] { showPrompts(id, name); });
         settings->setObjectName("NeverDHarnessRowPrompt");
@@ -3439,7 +3497,7 @@ private:
     }
     if (ArchiveControls) {
       auto *archive = menu->addAction(
-          chatIcon("package", ink), tr("Archive chat"), this,
+          ArchiveIcon.icon(color), tr("Archive chat"), this,
           [this, id] { requestChat("archiveChat", {ActiveChat, id}); });
       archive->setObjectName("NeverDHarnessArchiveChat");
       menu->addSeparator();
@@ -3462,13 +3520,12 @@ private:
     const bool idle = writing && !Running && Queue->empty();
     const bool sessions = idle && ChatControls && HasProject && Ready;
     const bool reading = !History->empty() && writing;
-    const auto add = [&](const char *key, QString label, const char *icon,
+    const auto add = [&](const char *key, QString label, CommandIcon mark,
                          QString shortcut, bool enabled, auto choose,
-                         bool argument = false,
-                         const char *ink = "SecondaryText") {
+                         bool argument = false) {
       rows.append({std::move(label),
-                   icon,
-                   ink,
+                   mark.Name,
+                   mark.Ink,
                    std::move(choose),
                    key,
                    std::move(shortcut),
@@ -3476,19 +3533,22 @@ private:
                    argument,
                    enabled});
     };
-    add(
-        "new", tr("New chat"), "start_new", "Ctrl+N", sessions,
-        [this](const QString &) { NewButton->click(); }, false,
-        "IconNavigation");
-    add("model", tr("Model for this chat"), "options", {}, idle,
+    // Put the actions for a live turn ahead of unavailable idle commands.
+    add("stop", tr("Stop the current response"), {"close_small", "IconError"},
+        {}, Running, [this](const QString &) { Send->click(); });
+    add("queue", tr("View queued messages"), {"view_list"}, {},
+        writing && !Queue->empty(),
+        [this](const QString &) { Queue->openMenu(); });
+    add("new", tr("New chat"), {"start_new", "IconNavigation"}, "Ctrl+N",
+        sessions, [this](const QString &) { NewButton->click(); });
+    add("model", tr("Model for this chat"), ModelIcon, {}, idle,
         [this](const QString &) { SettingsButton->click(); });
 #ifdef Q_OS_MACOS
     const QString physical = "Meta+";
 #else
     const QString physical = "Ctrl+";
 #endif
-    add("effort", tr("Reasoning effort"), "source_optimize",
-        physical + "Shift+M",
+    add("effort", tr("Reasoning effort"), EffortIcon, physical + "Shift+M",
         idle && ModelState != Options::Unavailable && HasProject,
         [this](const QString &) { Effort->click(); });
     if (idle && HasProject && ModelState == Options::Loaded) {
@@ -3528,14 +3588,54 @@ private:
         "history",
         QCoreApplication::translate("PromptHistory",
                                     "Search prompts in this chat"),
-        "start_previous", "Ctrl+R", reading && idle,
+        {"start_previous", "RowIconTransform"}, "Ctrl+R", reading && idle,
         [this](const QString &arg) {
           History->browseQuestions(*Picker, arg, false);
         },
         true);
     rows.last().Alias = "prompts";
+    const auto idleHint = writing && !idle && Ready && HasProject
+                              ? tr("Available when this chat is idle")
+                              : QString{};
+    if (GoalControls) {
+      add(
+          "goal", QCoreApplication::translate("GoalEditor", "Persistent goal"),
+          {"bookmark", "RowIconTransform"}, {},
+          sessions || (writing && GoalStatus == "active"),
+          [this](const QString &text) { showTask(true, text); },
+          GoalStatus != "active");
+      rows.last().DisabledReason = idleHint;
+    }
+    if (AdvisorControls) {
+      add(
+          "advisor",
+          QCoreApplication::translate("ChatComposer",
+                                      "Ask for a second opinion"),
+          {"comment", "RowIconEdit"}, {}, sessions,
+          [this](const QString &text) { showTask(false, text); }, true);
+      rows.last().DisabledReason = idleHint;
+    }
+    add(
+        "rewind",
+        QCoreApplication::translate("ChatComposer", "Rewind to a question"),
+        {"undo"}, {}, sessions && History->canBranch(Tool::Rewind),
+        [this](const QString &arg) {
+          History->browseThreads(*Picker, Tool::Rewind, arg);
+        },
+        true);
+    auto &rewind = rows.last();
+    rewind.Alias = "undo";
+    if (!rewind.Enabled && writing && HasProject) {
+      if (!Ready && Process.active())
+        rewind.DisabledReason = tr("Loading saved conversation…");
+      else if (History->supportsThreads())
+        rewind.DisabledReason =
+            idle ? QCoreApplication::translate("PromptHistory",
+                                               "No previous prompts")
+                 : idleHint;
+    }
     const bool saved = Stashed.contains(ActiveChat);
-    add("stash", draftLabel(consumesInput), saved ? "undo" : "bookmark",
+    add("stash", draftLabel(consumesInput), {saved ? "undo" : "bookmark"},
         "Ctrl+S", writing && (saved || !consumesInput),
         [this](const QString &) { swapDraft(); });
     if (DraftControls) {
@@ -3543,7 +3643,7 @@ private:
       add("savedraft",
           HasSavedDraft ? tr("Replace local draft…")
                         : tr("Save draft locally…"),
-          "save", {},
+          {"save"}, {},
           available && !consumesInput &&
               !Prompt->toPlainText().trimmed().isEmpty(),
           [this](const QString &) { saveLocalDraft(); });
@@ -3552,24 +3652,23 @@ private:
             consumesInput || (Prompt->document()->isEmpty() && Images->empty())
                 ? tr("Load local draft")
                 : tr("Append local draft"),
-            "file_load", {}, available, [this](const QString &) {
+            {"file_load"}, {}, available, [this](const QString &) {
               requestChat("restoreChatDraft", {ActiveChat});
             });
-        add(
-            "deletedraft", tr("Delete local draft…"), "output_clear", {},
-            available,
+        add("deletedraft", tr("Delete local draft…"),
+            {"output_clear", "IconError"}, {}, available,
             [this](const QString &) {
               confirm(Decision::Remove, tr("Delete local draft?"),
                       tr("Only the saved copy for this chat will be deleted. "
                          "Your input will stay here."),
                       tr("Delete"),
                       [this] { requestChat("clearChatDraft", {ActiveChat}); });
-            },
-            false, "IconError");
+            });
       }
     }
     add(
-        "resume", tr("Search chats"), "comment", "Ctrl+K", sessions,
+        "resume", tr("Search chats"), {"comment", "RowIconNavigation"},
+        "Ctrl+K", sessions,
         [this](const QString &query) {
           requestChat("listChats", {}, [this, query](const QJsonArray &items) {
             if (Body->isVisible())
@@ -3579,14 +3678,14 @@ private:
         true);
     add("next",
         QCoreApplication::translate("ShortcutGuide", "Next conversation"),
-        "comment", physical + "Tab", sessions && MultipleChats,
+        {"down"}, physical + "Tab", sessions && MultipleChats,
         [this](const QString &) { cycleChat(1); });
     add("previous",
         QCoreApplication::translate("ShortcutGuide", "Previous conversation"),
-        "comment", physical + "Shift+Tab", sessions && MultipleChats,
+        {"up"}, physical + "Shift+Tab", sessions && MultipleChats,
         [this](const QString &) { cycleChat(-1); });
     add(
-        "find", tr("Find in chat"), "search_text", "Ctrl+F", reading,
+        "find", tr("Find in chat"), SearchIcon, "Ctrl+F", reading,
         [this](const QString &query) {
           showFind();
           if (!query.isEmpty())
@@ -3596,118 +3695,106 @@ private:
     add(
         "jump",
         QCoreApplication::translate("PromptHistory", "Jump to question"),
-        "jump", "Ctrl+Shift+O", reading,
+        JumpIcon, "Ctrl+Shift+O", reading,
         [this](const QString &arg) {
           History->browseQuestions(*Picker, arg, true);
         },
         true);
     add("outline",
         QCoreApplication::translate("ChatTranscript", "Reply outline"),
-        "view_list", "Ctrl+Shift+J", reading,
+        {"view_list"}, "Ctrl+Shift+J", reading,
         [this](const QString &) { History->browseOutline(*Picker); });
     add(
         "fork",
         QCoreApplication::translate("ChatTranscript", "Fork into a new chat"),
-        "source_control_flow", {}, sessions && History->canBranch(Tool::Fork),
+        ForkIcon, {}, sessions && History->canBranch(Tool::Fork),
         [this](const QString &arg) {
           History->browseThreads(*Picker, Tool::Fork, arg);
         },
         true);
     add(
-        "rewind",
-        QCoreApplication::translate("ChatComposer", "Rewind to a question"),
-        "undo", {}, sessions && History->canBranch(Tool::Rewind),
-        [this](const QString &arg) {
-          History->browseThreads(*Picker, Tool::Rewind, arg);
-        },
-        true);
-    rows.last().Alias = "undo";
-    add(
-        "runs", ChatTranscript::tr("Tool execution records"), "view_details",
+        "runs", ChatTranscript::tr("Tool execution records"), {"view_details"},
         {}, reading && History->hasRuns(),
         [this](const QString &arg) { History->browseRuns(*Picker, arg); },
         true);
     add("progress",
-        QCoreApplication::translate("SidePanel", "Analysis progress"), "sync",
+        QCoreApplication::translate("SidePanel", "Analysis progress"), {"sync"},
         {}, reading && History->hasRuns(),
         [this](const QString &) { History->showRun(); });
     add(
         "evidence", QCoreApplication::translate("SidePanel", "Evidence"),
-        "link", {}, reading,
+        {"link"}, {}, reading,
         [this](const QString &arg) { History->browseEvidence(*Picker, arg); },
         true);
     if (History->canReturn())
       add("back",
           QCoreApplication::translate("ChatTranscript", "Back to reading"),
-          History->isRightToLeft() ? "forward" : "back", {}, reading,
+          {History->isRightToLeft() ? "forward" : "back"}, {}, reading,
           [this](const QString &) { History->returnToReading(); });
-    add("bottom", ChatTranscript::tr("Jump to latest"), "down", {}, reading,
+    add("bottom", ChatTranscript::tr("Jump to latest"), {"down"}, {}, reading,
         [this](const QString &) { History->scrollToTail(true); });
     add(
         "copy",
         QCoreApplication::translate("ChatComposer",
                                     "Copy reply or block · [N]"),
-        "copy", {}, reading,
+        {"copy"}, {}, reading,
         [this](const QString &arg) { History->copyReply(*Picker, arg); }, true);
     add("latest",
         QCoreApplication::translate("ChatComposer", "Copy latest reply"),
-        "copy", "Ctrl+Shift+C", reading,
+        {"copy"}, "Ctrl+Shift+C", reading,
         [this](const QString &) { History->copyReply(*Picker, {}, true); });
     if (UsageControls)
       add("usage", QCoreApplication::translate("ContextMeter", "Chat usage"),
-          "calculator", {}, reading && Ready && !UsageRequest,
+          {"calculator"}, {}, reading && Ready && !UsageRequest,
           [this](const QString &) { showUsage(); });
     add(
-        "export", tr("Export chat…"), "file_produce", {}, reading,
+        "export", tr("Export chat…"), {"file_produce"}, {}, reading,
         [this](const QString &name) { exportChat(name); }, true);
-    add("context", tr("Attach current selection"), "link", {},
+    add("context", tr("Attach current selection"), {"link"}, {},
         idle && HasProject,
         [this](const QString &) { IncludeContext->click(); });
+    rows.last().Alias = "attach";
     add(
-        "rename", tr("Rename chat"), "rename", "Ctrl+Alt+R", sessions,
+        "rename", tr("Rename chat"), RenameIcon, "Ctrl+Alt+R", sessions,
         [this](const QString &arg) {
           showCommand(Command::Rename);
           if (!arg.isEmpty())
             ChatName->setText(arg);
         },
         true);
-    add("pin", Pinned ? tr("Unpin chat") : tr("Pin chat"), "pin", "Ctrl+Alt+P",
-        sessions, [this](const QString &) {
+    add("pin", Pinned ? tr("Unpin chat") : tr("Pin chat"), PinIcon,
+        "Ctrl+Alt+P", sessions, [this](const QString &) {
           requestChat("pinChat", {ActiveChat, !Pinned});
         });
     add("larger", QCoreApplication::translate("ShortcutGuide", "Larger text"),
-        "font", "Ctrl++", true, [this](const QString &) { History->zoom(1); });
+        {"font"}, "Ctrl++", true,
+        [this](const QString &) { History->zoom(1); });
     add("smaller", QCoreApplication::translate("ShortcutGuide", "Smaller text"),
-        "font", "Ctrl+-", true, [this](const QString &) { History->zoom(-1); });
+        {"font"}, "Ctrl+-", true,
+        [this](const QString &) { History->zoom(-1); });
     add("resetzoom",
         QCoreApplication::translate("ShortcutGuide", "Reset text size"),
-        "zoom_reset", "Ctrl+0", true,
+        {"zoom_reset"}, "Ctrl+0", true,
         [this](const QString &) { History->zoom(0); });
     add("prompt",
         QCoreApplication::translate("WorkspaceSettings", "System prompt"),
-        "string_references", {}, sessions && PromptControls,
+        PromptIcon, {}, sessions && PromptControls,
         [this](const QString &) { showPrompts(ActiveChat); });
-    add("archive", tr("Archive chat"), "package", {},
+    add("archive", tr("Archive chat"), ArchiveIcon, {},
         sessions && ArchiveControls, [this](const QString &) {
           requestChat("archiveChat", {ActiveChat, ActiveChat});
         });
-    add("archived", tr("Archived chats"), "package", {},
+    add("archived", tr("Archived chats"), ArchiveIcon, {},
         sessions && ArchiveControls,
         [this](const QString &) { requestChat("listArchivedChats"); });
-    add("settings", tr("Global model settings…"), "options", "Ctrl+,", idle,
+    add("settings", tr("Global model settings…"), ModelIcon, "Ctrl+,", idle,
         [this](const QString &) { openGlobalSettings(); });
     rows.last().Alias = "config";
     add("help",
         QCoreApplication::translate("ShortcutGuide", "Keyboard shortcuts"),
-        "keyboard", "Ctrl+/", writing,
+        {"help"}, "Ctrl+/", writing,
         [this](const QString &) { showShortcuts(); });
     rows.last().Alias = "shortcuts";
-    add("queue", tr("View queued messages"), "view_list", {},
-        writing && !Queue->empty(),
-        [this](const QString &) { Queue->openMenu(); });
-    add(
-        "stop", tr("Stop the current response"), "close_small", {}, Running,
-        [this](const QString &) { Send->click(); }, false, "IconError");
     return rows;
   }
 
@@ -3969,7 +4056,7 @@ private:
     if (!History->empty()) {
       action("find");
       auto *navigate =
-          MoreMenu->addMenu(chatIcon("jump", ink), tr("Navigate chat"));
+          MoreMenu->addMenu(JumpIcon.icon(color), tr("Navigate chat"));
       action("jump", navigate);
       action("outline", navigate);
       action("evidence", navigate);
@@ -3981,8 +4068,8 @@ private:
       if (Running && History->hasRuns())
         action("progress");
       if (History->canBranch(Tool::Fork) || History->canBranch(Tool::Rewind)) {
-        auto *branch = MoreMenu->addMenu(chatIcon("source_control_flow", ink),
-                                         tr("New chat from…"));
+        auto *branch =
+            MoreMenu->addMenu(ForkIcon.icon(color), tr("New chat from…"));
         action("fork", branch);
         action("rewind", branch);
       }
@@ -4044,7 +4131,7 @@ private:
     MoreMenu->addSeparator();
     const bool detached = Panel->isWindow();
     auto *toggle = MoreMenu->addAction(
-        chatIcon(detached ? "dock_back" : "float", ink),
+        chatIcon(detached ? "dock_back" : "float", color(JumpIcon.Ink)),
         detached ? tr("Return chat to the workbench")
                  : tr("Open chat in a separate window"),
         this, [this] {
@@ -4102,12 +4189,12 @@ private:
     if (!items.isEmpty()) {
       ChatMenu->addSeparator();
       auto *rename =
-          ChatMenu->addAction(chatIcon("rename", ink), tr("Rename chat"));
+          ChatMenu->addAction(RenameIcon.icon(color), tr("Rename chat"));
       rename->setObjectName("NeverDHarnessRenameChat");
       connect(rename, &QAction::triggered, this,
               [this] { showCommand(Command::Rename); });
       auto *pin = ChatMenu->addAction(
-          chatIcon("pin", ink), pinned ? tr("Unpin chat") : tr("Pin chat"));
+          PinIcon.icon(color), pinned ? tr("Unpin chat") : tr("Pin chat"));
       pin->setObjectName("NeverDHarnessPinChat");
       connect(pin, &QAction::triggered, this, [this, pinned] {
         requestChat("pinChat", {ActiveChat, !pinned});
@@ -4115,11 +4202,11 @@ private:
     }
     if (!History->empty()) {
       ChatMenu->addSeparator();
-      auto *search =
-          ChatMenu->addAction(chatIcon("search_text", ink),
-                              tr("Find in chat") + "\t" +
-                                  QKeySequence(QKeySequence::Find)
-                                      .toString(QKeySequence::NativeText));
+      auto *search = ChatMenu->addAction(
+          SearchIcon.icon(color), tr("Find in chat") + "\t" +
+                                      QKeySequence(QKeySequence::Find)
+                                          .toString(QKeySequence::NativeText));
+      search->setObjectName("NeverDHarnessFindChat");
       connect(search, &QAction::triggered, this, [this] { showFind(); });
       auto *copy = ChatMenu->addAction(chatIcon("copy", ink),
                                        tr("Copy chat as Markdown"));
@@ -4131,7 +4218,7 @@ private:
     if (ArchiveControls) {
       ChatMenu->addSeparator();
       auto *archived = ChatMenu->addAction(
-          chatIcon("package", ink), tr("Archived chats"), this,
+          ArchiveIcon.icon(color), tr("Archived chats"), this,
           [this] { requestChat("listArchivedChats"); });
       archived->setObjectName("NeverDHarnessArchivedChats");
     }
@@ -4150,6 +4237,124 @@ private:
                       : ChatsButton->width() - ChatMenu->sizeHint().width();
     ChatMenu->popup(
         ChatsButton->mapToGlobal(QPoint(x, ChatsButton->height() + 4)));
+  }
+
+  void updateGoalButton() {
+    GoalButton->setVisible(!GoalStatus.isEmpty() && GoalStatus != "none");
+    if (GoalButton->isHidden())
+      return;
+    const auto title = QCoreApplication::translate("GoalStrip", "Goal");
+    const auto label =
+        GoalStatus == "active" ? title
+        : GoalStatus == "completed"
+            ? QCoreApplication::translate("GoalStrip", "Completed")
+        : GoalStatus == "paused"
+            ? QCoreApplication::translate("GoalStrip", "Paused")
+            : QCoreApplication::translate("GoalStrip", "Needs attention");
+    GoalButton->setText(label + " · " + GoalRounds);
+    GoalButton->setIcon(
+        chatIcon("bookmark", Colors(Appearance)("RowIconTransform")));
+    hint(GoalButton,
+         QCoreApplication::translate("GoalEditor", "Persistent goal") + " · " +
+             GoalButton->text());
+  }
+
+  void receiveGoalStatus(const QJsonObject &message) {
+    const auto status = message["goalStatus"].toString();
+    if (status.isEmpty() && GoalStatus.isEmpty())
+      return;
+    const auto rounds = QStringLiteral("%1/%2")
+                            .arg(message["goalRounds"].toInt())
+                            .arg(message["goalLimit"].toInt());
+    if (status == GoalStatus && rounds == GoalRounds)
+      return;
+    GoalStatus = status;
+    GoalRounds = rounds;
+    updateGoalButton();
+  }
+
+  // Only the CLI may open a goal, resolve a configured advisor or start a
+  // request. The two sheets live alongside the chat, never in its draft.
+  void requestTask(const QString &action, const QJsonArray &args) {
+    if (!invoke(action, args))
+      return disconnected(tr("Could not initialize NeverD Harness CLI."), true);
+    TaskAction = action;
+    TaskRequest = RequestId;
+    updateControls();
+  }
+
+  void showTask(bool goal, const QString &text) {
+    TaskPrefill = text;
+    requestTask(goal ? "chatGoal" : "chatAdvisor", {ActiveChat});
+  }
+
+  void closeTask() {
+    // A goal write needs its receipt. An independent opinion, including
+    // one still waiting for preparation, can always be cancelled.
+    if (TaskAction == "askAdvisor" || Pending.value("task") == "askAdvisor") {
+      Pending = {};
+      TaskRequest = 0;
+      TaskAction.clear();
+      setStatus({});
+    }
+    if (TaskRequest || !Pending.isEmpty())
+      return;
+    if (!AdvisorRequest.isEmpty())
+      invoke("cancelAdvisor", {std::exchange(AdvisorRequest, {})});
+    Task->hide();
+    Body->show();
+    updateControls();
+    Prompt->setFocus(Qt::ShortcutFocusReason);
+  }
+
+  void applyTask(const QString &action, const QJsonObject &values) {
+    if (action == "pauseGoal")
+      return requestTask(action, {ActiveChat, values});
+    if (AwaitingSettings)
+      settingsReturned();
+    // Reuse the same live binding and preparation as a resend. Do not
+    // capture the selection, unsent images or text for either operation.
+    Pending = {{"context", Binding}, {"task", action}, {"values", values}};
+    updateControls();
+    preparePending();
+  }
+
+  void receiveTask(const QJsonObject &message) {
+    const auto action = std::exchange(TaskAction, {});
+    TaskRequest = 0;
+    const auto result = message["result"].toObject();
+    const auto error = message["error"].toString(result["error"].toString());
+    if (action == "chatGoal" || action == "chatAdvisor") {
+      const auto prefill = std::exchange(TaskPrefill, {});
+      auto form = result["form"].toObject();
+      if (!error.isEmpty()) {
+        if (!prefill.isEmpty() && Prompt->document()->isEmpty())
+          Prompt->setPlainText((action == "chatGoal" ? "/goal " : "/advisor ") +
+                               prefill);
+        setStatus(error);
+      } else if (Panel->isVisible()) {
+        if (action == "chatAdvisor") {
+          QJsonArray models = SessionModel["models"].toArray();
+          for (const auto &name :
+               {form.value("advisorModel"), ModelOptions.value("model"),
+                form.value("model")})
+            if (!name.toString().isEmpty() && !models.contains(name))
+              models.append(name);
+          form["models"] = models;
+        }
+        Body->hide();
+        Task->open(action == "chatGoal", prefill, form,
+                   action == "chatAdvisor" ? History->latestReply()
+                                           : QString{});
+      }
+    } else if (!error.isEmpty()) {
+      AdvisorRequest.clear();
+      Task->showAnswer({}, error);
+    } else if (action != "askAdvisor") {
+      closeTask();
+      History->scrollToTail();
+    }
+    updateControls();
   }
 
   void closePreferences() {
@@ -4202,6 +4407,7 @@ private:
       Meter->reset();
       Drafts.insert(ActiveChat, draft());
       ActiveChat = next;
+      receiveGoalStatus(message);
       if (!CommandBar->isHidden())
         closeCommand();
       restoreDraft(Drafts.take(ActiveChat));
@@ -4428,13 +4634,13 @@ private:
       pick->setCheckable(true);
       pick->setChecked(!inherited && current == id);
     }
-    const auto ink = Colors(Appearance)("SecondaryText");
+    const Colors color(Appearance);
     auto *choose = ModelMenu->addAction(
-        chatIcon("rename", ink), tr("Set model for this chat…"), this,
+        RenameIcon.icon(color), tr("Set model for this chat…"), this,
         [this] { showCommand(Command::Model); });
     choose->setObjectName("NeverDHarnessSetChatModel");
     ModelMenu->addSeparator();
-    ModelMenu->addAction(chatIcon("options", ink), tr("Global model settings…"),
+    ModelMenu->addAction(ModelIcon.icon(color), tr("Global model settings…"),
                          this, &FloatingChat::openGlobalSettings);
     const auto box = ModelMenu->sizeHint();
     const int x = SettingsButton->layoutDirection() == Qt::RightToLeft
@@ -4545,9 +4751,8 @@ private:
     ModelOptions = next;
     ModelState = Options::Loaded;
     updateModelLabels();
+    Picker->refreshCommands();
     updateControls();
-    if (Picker->completing())
-      Picker->complete();
     if (std::exchange(OpenModel, false) && SettingsButton->isVisible())
       showModelMenu();
     if (std::exchange(OpenEffort, false))
@@ -4559,12 +4764,14 @@ private:
       return;
     const bool editing = Editing != Edit::None;
     const bool renaming = !CommandBar->isHidden() && Search->isHidden();
-    const bool pending =
-        !PendingChat.isEmpty() || QueueRequest || !Pending.isEmpty();
-    const bool body = Preferences->isHidden();
+    const bool pending = !PendingChat.isEmpty() || QueueRequest ||
+                         !Pending.isEmpty() || TaskRequest;
+    const bool body = Preferences->isHidden() && Task->isHidden();
     const bool idle =
         body && !Running && !pending && !editing && !renaming && Queue->empty();
     MoreButton->setEnabled(body && !pending);
+    GoalButton->setEnabled(body && !pending && !editing && !renaming &&
+                           (idle || GoalStatus == "active"));
     CommandsButton->setEnabled(!editing && !renaming && !pending);
     if (!CommandsButton->isEnabled() && !Picker->suggesting())
       Picker->dismiss(false);
@@ -4645,8 +4852,9 @@ private:
     const bool available = editing
                                ? ChatControls && Ready && !EditingKey.isEmpty()
                                : Queue->empty();
-    Send->setEnabled(
-        stop || (!pending && !renaming && HasProject && available && hasInput));
+    Send->setEnabled(stop ||
+                     (!pending && !renaming && HasProject && available &&
+                      hasInput && !Picker->blocksSubmission()));
     SaveEdit->setEnabled(Editing == Edit::Resend && Send->isEnabled());
     Ball->setBusy(Running);
   }
@@ -4918,10 +5126,15 @@ private:
     const auto attachment =
         Host.attachSession(Pending.value("context").toObject(), error);
     if (attachment.isEmpty()) {
+      const bool task = Pending.contains("task");
       Pending = {};
-      Running = false;
-      finishInput();
-      setStatus(error);
+      if (task) {
+        Task->showAnswer({}, error);
+      } else {
+        Running = false;
+        finishInput();
+        setStatus(error);
+      }
       updateControls();
       return;
     }
@@ -4934,7 +5147,7 @@ private:
 
   void submit() {
     const auto request = std::exchange(Pending, {});
-    if (Editing == Edit::Resend) {
+    if (Editing == Edit::Resend || request.contains("task")) {
       // Preparation is asynchronous. Recheck the mounted analysis even
       // when it was already attached, but never forward its live selection.
       const auto current = Host.captureContext();
@@ -4943,9 +5156,23 @@ private:
           current["project_id"] != bound["project_id"] ||
           current["document"] != bound["document"] ||
           current["sha256"] != bound["sha256"] || Running || !Queue->empty()) {
-        setStatus(tr("The question could not be delivered."));
+        const auto error = tr("The question could not be delivered.");
+        if (request.contains("task"))
+          Task->showAnswer({}, error);
+        else
+          setStatus(error);
         updateControls();
         return;
+      }
+      if (request.contains("task")) {
+        auto values = request["values"].toObject();
+        const auto action = request["task"].toString();
+        if (action == "askAdvisor") {
+          AdvisorRequest = QUuid::createUuid().toString(QUuid::WithoutBraces);
+          values["requestId"] = AdvisorRequest;
+        }
+        setStatus({});
+        return requestTask(action, {ActiveChat, values});
       }
       requestChat("editAndResend", {ActiveChat, EditingKey, request["text"]});
       return;
@@ -4991,6 +5218,8 @@ private:
       ImageInputs = message.value("imageInputs").toBool();
       ArchiveControls = message.value("archiveControls").toBool();
       UsageControls = message.value("usageControls").toBool();
+      GoalControls = message.value("goalControls").toBool();
+      AdvisorControls = message.value("advisorControls").toBool();
       EvidencePreview = message.value("evidencePreview").toBool();
       Meter->setAvailable(UsageControls);
       History->setThreadControls(message.value("threadControls").toBool());
@@ -5007,6 +5236,7 @@ private:
       SessionModelControls = message.value("sessionModelControls").toBool();
       ChatModelList = message.value("chatModelList").toBool();
       ActiveChat = message.value("session").toString();
+      receiveGoalStatus(message);
       MultipleChats = message.value("multipleChats").toBool();
       ActiveTitle = message.value("title").toString().simplified();
       ActiveNumber = message.value("number").toInt(1);
@@ -5026,6 +5256,17 @@ private:
         setStatus({});
       else
         preparePending();
+      Picker->refreshCommands();
+      if (Picker->completing())
+        updateControls();
+    } else if (type == "response" && TaskRequest &&
+               message["id"].toInteger() == TaskRequest) {
+      receiveTask(message);
+    } else if (type == "advisor_resolved" && !AdvisorRequest.isEmpty() &&
+               message["requestId"] == AdvisorRequest) {
+      AdvisorRequest.clear();
+      Task->showAnswer(message["answer"].toString(),
+                       message["text"].toString());
     } else if (type == "chat_draft") {
       receiveDraft(message);
     } else if (type == "chats") {
@@ -5033,6 +5274,7 @@ private:
     } else if (type == "queue") {
       Queue->replace(message["entries"].toArray(), message["paused"].toBool());
       updatePromptHint();
+      Picker->refreshCommands();
       updateControls();
     } else if (type == "response" &&
                ((PreviewRequest &&
@@ -5071,11 +5313,22 @@ private:
         submit();
     } else if (type == "messages") {
       const auto first = message.value("from").toInteger(-1);
+      // Streaming text must not reset a list that the reader has scrolled.
+      // While running, only the first message or log unlocks extra commands.
+      const bool browsing = Running && Picker->isVisible();
+      const bool wasEmpty = History->empty();
+      const bool hadRuns = browsing && History->hasRuns();
       History->replaceTail(first, message.value("entries").toArray(),
                            QueueRequest != 0);
       if (!Find->text().isEmpty())
         findMatch(0, first);
       showConversation(!History->empty());
+      if (!Running || (browsing && (wasEmpty != History->empty() ||
+                                    hadRuns != History->hasRuns()))) {
+        Picker->refreshCommands();
+        if (Picker->completing())
+          updateControls();
+      }
     } else if (type == "execution") {
       History->updateExecution(message.value("runId").toString(),
                                message.value("from").toInteger(-1),
@@ -5107,7 +5360,11 @@ private:
       }
       if (Running && !message.value("running").toBool() && !Panel->isVisible())
         Ball->setUnread(true);
+      const bool wasRunning = Running;
+      const bool wasGoal = GoalStatus == "active";
       Running = message.value("running").toBool();
+      if (type == "state")
+        receiveGoalStatus(message);
       if (type == "state" || !Running) {
         Queue->setTurn(message.value("steerRun").toString(), !SteeringControls);
         History->setProgress(message);
@@ -5127,6 +5384,8 @@ private:
       setStatus(type == "error" ? message.value("text").toString()
                 : Running       ? message.value("activity").toString()
                                 : QString{});
+      if (wasRunning != Running || wasGoal != (GoalStatus == "active"))
+        Picker->refreshCommands();
       updateControls();
     } else if (type == "navigate" && !EvidencePreview && Body->isVisible()) {
       // Older CLIs only offer a direct jump.
@@ -5273,6 +5532,12 @@ private:
         SteeringControls = false;
     UsageRequest = 0;
     UsageControls = false;
+    GoalControls = AdvisorControls = false;
+    TaskRequest = 0;
+    TaskAction.clear();
+    TaskPrefill.clear();
+    AdvisorRequest.clear();
+    GoalStatus.clear();
     ChatApplied = {};
     QueueRequest = 0;
     QueueOperation.clear();
@@ -5298,6 +5563,8 @@ private:
       }
       MoreMenu->close();
       Preferences->hide();
+      Task->hide();
+      GoalButton->hide();
       Body->show();
       Meter->reset();
       Queue->setTurn({}, false);
@@ -5379,6 +5646,13 @@ private:
   QJsonObject EvidenceDocument;
   QWidget *Body = nullptr;
   ChatPrompts *Preferences = nullptr;
+  ChatTask *Task = nullptr;
+  QToolButton *GoalButton = nullptr;
+  qint64 TaskRequest = 0;
+  QString TaskAction, TaskPrefill, AdvisorRequest;
+  QString GoalStatus, GoalRounds;
+  bool GoalControls = false;
+  bool AdvisorControls = false;
   ChatQueue *Queue = nullptr;
   bool QueueControls = false;
   bool SteeringControls = false;

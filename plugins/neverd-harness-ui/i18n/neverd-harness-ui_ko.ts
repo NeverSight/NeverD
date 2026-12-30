@@ -422,6 +422,10 @@
         <translation>현재 응답 중지</translation>
     </message>
     <message>
+        <source>Available when this chat is idle</source>
+        <translation>이 대화가 대기 중일 때 사용할 수 있습니다</translation>
+    </message>
+    <message>
         <source>Loading saved conversation…</source>
         <translation>저장된 대화를 불러오는 중…</translation>
     </message>
@@ -663,6 +667,14 @@
         <source>Swap drafts</source>
         <translation>초안 맞바꾸기</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>요청 취소</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>다른 의견 요청</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -748,6 +760,10 @@
     <message>
         <source>Back to reading</source>
         <translation>읽던 곳으로</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
     </message>
 </context>
 <context>
@@ -854,6 +870,10 @@
     <message>
         <source>Search prompts in this chat</source>
         <translation>이 채팅에서 내가 한 질문 검색</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>이전 질문 없음</translation>
     </message>
 </context>
 <context>
@@ -1035,6 +1055,10 @@
     <message>
         <source>Default</source>
         <translation>기본값</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>모델 이름</translation>
     </message>
 </context>
 <context>
@@ -1317,6 +1341,141 @@
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>자문 모델</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>일회성 질문</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>한 번만 요청</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>이 텍스트만 보냅니다. 대화는 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>최근 답변</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>지속 목표</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>새 목표 시작</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>목표 일시 중지</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>저장 후 재개</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>목표 시작</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>기대하는 결과와 완료 조건을 설명하세요…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>총 토큰 예산</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>최대 라운드 수</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>무제한</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>누적 사용량: %1 토큰 · 라운드 수: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>현재 진행 상황</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>예산을 비워 두면 누적 토큰 수에 제한이 없습니다. 한 라운드에 여러 번 요청할 수 있으며 제공업체의 한도 및 요금은 그대로 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>예산에는 입력, 출력, 하위 작업, 컨텍스트 압축이 포함됩니다. 각 요청은 먼저 추정치를 예약하며, 실제 사용량은 서버의 측정값을 기준으로 합니다. 목표를 재개해도 이미 사용한 예산은 그대로 유지됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>재개</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>진행 중</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>완료됨</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>목표</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>일시 중지됨</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>확인 필요</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>뒤로</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>검토 횟수 한도에 도달했습니다. 계속하려면 새 목표를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>모델에 연결하는 중입니다.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>목표, 토큰 예산 또는 라운드 한도가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>목표가 예산 또는 라운드 한도에 도달했습니다. 먼저 목표 설정을 조정하세요.</translation>
     </message>
 </context>
 </TS>

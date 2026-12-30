@@ -17,6 +17,7 @@ add_library(neverd-harness-ui MODULE
   ChatPicker.cpp
   ChatPrompts.cpp
   ChatQueue.cpp
+  ChatTask.cpp
   ChatTranscript.cpp
   ChatUsage.cpp
   MessageText.cpp

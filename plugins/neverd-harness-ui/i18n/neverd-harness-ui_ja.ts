@@ -422,6 +422,10 @@
         <translation>現在の応答を停止</translation>
     </message>
     <message>
+        <source>Available when this chat is idle</source>
+        <translation>このチャットが待機中のときに利用できます</translation>
+    </message>
+    <message>
         <source>Loading saved conversation…</source>
         <translation>保存済みの会話を読み込み中…</translation>
     </message>
@@ -663,6 +667,14 @@
         <source>Swap drafts</source>
         <translation>下書きを入れ替え</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>予約を取り消す</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>別の意見を求める</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -748,6 +760,10 @@
     <message>
         <source>Back to reading</source>
         <translation>元の位置に戻る</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>コピー</translation>
     </message>
 </context>
 <context>
@@ -854,6 +870,10 @@
     <message>
         <source>Search prompts in this chat</source>
         <translation>このチャットでの質問を検索</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>まだ質問がありません</translation>
     </message>
 </context>
 <context>
@@ -1035,6 +1055,10 @@
     <message>
         <source>Default</source>
         <translation>既定</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>モデル名</translation>
     </message>
 </context>
 <context>
@@ -1317,6 +1341,141 @@
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>未対応の形式、アニメーション、または画像サイズ超過：%1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>アドバイザー</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>今回の質問</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>今回だけ相談</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>このテキストのみを送信します。会話は変更されません。</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>直近の回答</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>継続目標</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>新しい目標を開始</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>目標を一時停止</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>保存して再開</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>目標を開始</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>期待する成果と完了条件を入力…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>トークンの総予算</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>最大ラウンド数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>無制限</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>累計使用量：%1 トークン · ラウンド数：%2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>現在の進捗</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>予算を空欄にすると累計トークン数は無制限です。1 ラウンドで複数のリクエストが発生する場合があります。プロバイダーの制限と料金は引き続き適用されます。</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>予算には入力、出力、サブタスク、コンテキストの圧縮が含まれます。各リクエストではまず推定量を確保し、実際の使用量はサーバーの計測に従います。目標を再開しても、使用済みの予算は引き継がれます。</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>再開</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>進行中</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>完了</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>目標</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>一時停止中</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>要対応</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>検証回数の上限に達しました。続けるには新しい目標を開始してください。</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>モデルに接続しています。</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>目標、トークン予算、またはラウンド上限が無効です。</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>目標が予算またはラウンド上限に達しました。先に目標の設定を調整してください。</translation>
     </message>
 </context>
 </TS>

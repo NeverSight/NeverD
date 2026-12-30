@@ -422,6 +422,10 @@
         <translation>Aktuelle Antwort stoppen</translation>
     </message>
     <message>
+        <source>Available when this chat is idle</source>
+        <translation>Verfügbar, wenn dieser Chat inaktiv ist</translation>
+    </message>
+    <message>
         <source>Loading saved conversation…</source>
         <translation>Gespeicherte Unterhaltung wird geladen…</translation>
     </message>
@@ -663,6 +667,14 @@
         <source>Swap drafts</source>
         <translation>Entwürfe tauschen</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Anfrage abbrechen</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>Zweitmeinung einholen</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -748,6 +760,10 @@
     <message>
         <source>Back to reading</source>
         <translation>Zurück zum Text</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
     </message>
 </context>
 <context>
@@ -854,6 +870,10 @@
     <message>
         <source>Search prompts in this chat</source>
         <translation>Fragen in diesem Chat suchen</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Noch keine Fragen</translation>
     </message>
 </context>
 <context>
@@ -1035,6 +1055,10 @@
     <message>
         <source>Default</source>
         <translation>Standard</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>Modellname</translation>
     </message>
 </context>
 <context>
@@ -1317,6 +1341,141 @@
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>Bild nicht unterstützt, animiert oder zu groß: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Berater</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Einmalige Frage</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Einmal fragen</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Nur dieser Text wird gesendet. Der Chat bleibt unverändert.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Letzte Antwort</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>Dauerhaftes Ziel</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Neues Ziel starten</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Schließen</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>Ziel pausieren</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>Speichern und fortsetzen</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>Ziel starten</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>Beschreiben Sie das erwartete Ergebnis und wann es erreicht ist…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>Gesamtes Token-Budget</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>Maximale Rundenzahl</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Unbegrenzt</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Bisher verbraucht: %1 Token · Runden: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>Aktueller Fortschritt</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Ohne Budget gilt kein Tokenlimit. Eine Runde kann mehrere Anfragen umfassen. Die Limits und Preise des Anbieters gelten weiterhin.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>Das Budget umfasst Eingabe, Ausgabe, Teilaufgaben und Kontextkomprimierung. Jede Anfrage reserviert zunächst einen Schätzwert; maßgeblich ist die Messung des Servers. Beim Fortsetzen eines Ziels wird das bereits verbrauchte Budget weiter angerechnet.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>Fortsetzen</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>In Arbeit</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>Abgeschlossen</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>Ziel</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Pausiert</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>Aktion erforderlich</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>Zurück</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Prüflimit erreicht. Starten Sie ein neues Ziel, um fortzufahren.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>Modell wird kontaktiert.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>Das Ziel, das Token-Budget oder das Rundenlimit ist ungültig.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>Das Ziel hat sein Budget- oder Rundenlimit erreicht. Passen Sie zuerst die Zieleinstellungen an.</translation>
     </message>
 </context>
 </TS>

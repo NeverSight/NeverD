@@ -111,8 +111,8 @@ HarnessWorkbench::HarnessWorkbench(
           });
   connect(&Controller, &HarnessController::operationError, this,
           [this](const QString &error) {
-            if (EditError)
-              *EditError = error;
+            if (ActionError)
+              *ActionError = error;
             else
               fail(error);
           });
@@ -122,6 +122,16 @@ HarnessWorkbench::HarnessWorkbench(
           [this] { publishQueue(); });
   connect(&Controller, &HarnessController::runChanged, this,
           [this] { publishState(); });
+  connect(&Controller, &HarnessController::goalChanged, this,
+          [this] { publishState(); });
+  connect(&Controller, &HarnessController::advisorResolved, this,
+          [this](const QString &request, const QString &answer,
+                 const QString &error) {
+            Publish({{"type", "advisor_resolved"},
+                     {"requestId", request},
+                     {"answer", answer},
+                     {"text", error}});
+          });
   connect(
       &Controller, &HarnessController::executionRow, this,
       [this](const QString &runId, qsizetype index, const QJsonObject &record) {
@@ -157,6 +167,8 @@ void HarnessWorkbench::announceReady() {
       {"queueControls", true},
       {"steeringControls", true},
       {"threadControls", true},
+      {"goalControls", true},
+      {"advisorControls", true},
       {"usageControls", true},
       {"evidencePreview", true},
       {"localPromptControls", true},
@@ -173,6 +185,15 @@ void HarnessWorkbench::announceReady() {
   ready["sessionModelControls"] = true;
   if (Preview->Messages.isEmpty())
     Controller.addWorkbenchModels(ready, &*Preview);
+  // A goal may be interrupted before its first message. Don't prepare a
+  // worker or fail an otherwise readable history to display its status.
+  QString error;
+  const auto goal = Controller.workbenchGoal(&*Preview, error);
+  if (!goal.value("id").toString().isEmpty()) {
+    ready["goalStatus"] = goal["status"];
+    ready["goalRounds"] = goal["rounds"];
+    ready["goalLimit"] = goal["roundLimit"];
+  }
   Publish(ready);
   publishMessages();
 }
@@ -401,6 +422,10 @@ void HarnessWorkbench::publishState() {
       {"activity", progress.isEmpty()
                        ? QString{}
                        : progress.last().toMap().value("activity").toString()}};
+  Controller.addWorkbenchGoalStatus(state);
+  // Between two goal rounds Stop must still cancel the continuation.
+  if (state.value("goalStatus") == "active")
+    state["running"] = true;
   // Do not serialize the rest of contextUsage (it can contain previews).
   const auto usage = Controller.contextUsage();
   const auto run = usage.value("run").toMap();
@@ -592,7 +617,7 @@ void HarnessWorkbench::manageChat(const QString &method,
       // Resolve the edit once. A preflight error leaves the editor open;
       // a failure after publication is part of the new, switchable reply.
       QString failure;
-      QScopedValueRollback capture(EditError, &failure);
+      QScopedValueRollback capture(ActionError, &failure);
       bool accepted;
       if (method == "selectReplyVersion") {
         accepted =
@@ -617,8 +642,12 @@ void HarnessWorkbench::manageChat(const QString &method,
   if (method == "forkChat" || method == "rewindChat" || method == "newChat" ||
       method == "switchChat" || method == "deleteChat" ||
       method == "clearChats" || method == "archiveChat" ||
-      method == "restoreChat")
+      method == "restoreChat") {
+    GoalPreview = {};
+    AdvisorServer.clear();
     Controller.addWorkbenchModels(result, Preview ? &*Preview : nullptr);
+    Controller.addWorkbenchGoalStatus(result);
+  }
   result["hasSavedDraft"] =
       !Controller.workbenchDraft(Preview ? &*Preview : nullptr).isEmpty();
   result["type"] = "chats";
@@ -641,11 +670,102 @@ void HarnessWorkbench::publishPrompts(const QString &method,
            {"layers", layers}});
 }
 
+QJsonObject HarnessWorkbench::chatTask(const QString &method,
+                                       const QJsonArray &args) {
+  const auto unavailable = neverd::harness::HarnessController::tr(
+      "This conversation is no longer available.");
+  const auto *preview = Preview ? &*Preview : nullptr;
+  if (!Ready)
+    return {{"error", unavailable}};
+  const auto session = Controller.activeId().isEmpty()
+                           ? preview->Index.Active
+                           : Controller.activeProject()["sessionId"].toString();
+  if (args.first() != session)
+    return {{"error", unavailable}};
+
+  QString error;
+  if (method == "chatGoal") {
+    // Keep the persistent goal id and review evidence inside the runtime.
+    // Opening a sheet does not claim the writer or start a paid round.
+    GoalPreview = Controller.workbenchGoal(preview, error);
+    if (!error.isEmpty())
+      return {{"error", error}};
+    QJsonObject form;
+    for (const auto *key :
+         {"status", "objective", "summary", "nextStep", "error", "tokenBudget",
+          "roundLimit", "usedTokens", "rounds", "estimated",
+          "reviewLimitReached", "defaultTokenBudget", "defaultRoundLimit"})
+      form.insert(key, GoalPreview.value(key));
+    return {{"form", form}};
+  }
+  if (method == "chatAdvisor") {
+    auto form = Controller.workbenchAdvisor(AdvisorServer, error);
+    if (!error.isEmpty())
+      return {{"error", error}};
+    return {{"form", form}};
+  }
+  if (!AnalysisReady)
+    return {{"error", unavailable}};
+  const auto values = args.at(1).toObject();
+  if (method == "askAdvisor") {
+    const auto request = values["requestId"].toString();
+    const auto model = values["model"].toString().trimmed();
+    const auto text = values["text"].toString().trimmed();
+    if (request.isEmpty() || model.isEmpty() || text.isEmpty() ||
+        AdvisorServer.isEmpty())
+      return {{"error", neverd::harness::HarnessController::tr(
+                            "Check the advisor request and try again.")}};
+    Controller.askAdvisor(request, AdvisorServer, model, text);
+    return {};
+  }
+
+  // The conversation may have changed while a reader was looking at a
+  // preview. Never replace or resume a different objective after prepare.
+  const auto current = Controller.workbenchGoal(nullptr, error);
+  if (GoalPreview.isEmpty() || GoalPreview["id"] != current["id"])
+    return {{"error", unavailable}};
+  if (method == "pauseGoal") {
+    if (current["status"] != "active" || GoalPreview["status"] != "active")
+      return {{"error", unavailable}};
+    Controller.pauseGoal();
+    return {};
+  }
+  if (Controller.running() || Controller.reviewBusy() ||
+      !Controller.pendingInputs().isEmpty() || current["status"] == "active" ||
+      GoalPreview != current)
+    return {{"error", unavailable}};
+
+  const auto objective = values["objective"].toString();
+  const auto tokens = values["tokenBudget"].toInteger(-1);
+  const auto rounds = values["roundLimit"].toInt(-1);
+  QScopedValueRollback capture(ActionError, &error);
+  const bool accepted =
+      method == "startGoal"
+          ? Controller.startGoal(objective, tokens, rounds)
+          : Controller.updateGoal(objective, tokens, rounds) &&
+                Controller.resumeGoal();
+  if (!accepted)
+    return {{"error", error.isEmpty() ? unavailable : error}};
+  GoalPreview = {};
+  return {};
+}
+
 std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
                                                      const QJsonArray &args) {
   // Batch parts and the final submit must be consecutive, in order, and
   // belong to the active chat. Any other request abandons the batch.
   auto batch = std::exchange(Batch, {});
+  if (((method == "chatGoal" || method == "chatAdvisor") && args.size() == 1 &&
+       args.first().isString()) ||
+      ((method == "startGoal" || method == "updateGoal" ||
+        method == "pauseGoal" || method == "askAdvisor") &&
+       args.size() == 2 && args.first().isString() && args.at(1).isObject()))
+    return chatTask(method, args);
+  if (method == "cancelAdvisor" && args.size() == 1 &&
+      args.first().isString()) {
+    Controller.cancelAdvisor(args.first().toString());
+    return QJsonValue{};
+  }
   if (method == "readImage" && args.size() == 1 && args.first().isString()) {
     const auto key = ImageKeys.constFind(args.first().toString());
     if (key == ImageKeys.cend())

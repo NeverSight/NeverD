@@ -69,6 +69,10 @@ public:
                                      const QJsonObject &before,
                                      const QJsonObject &layers, QString &error);
   QJsonObject workbenchDraft(const WorkbenchConversation *preview) const;
+  QJsonObject workbenchGoal(const WorkbenchConversation *preview,
+                            QString &error) const;
+  void addWorkbenchGoalStatus(QJsonObject &state) const;
+  QJsonObject workbenchAdvisor(QString &server, QString &error) const;
   bool storeWorkbenchDraft(const QString &text, int cursor);
   bool activateWorkbenchChat(QString &error);
   bool copyWorkbenchChat(qsizetype row, bool rewind);
