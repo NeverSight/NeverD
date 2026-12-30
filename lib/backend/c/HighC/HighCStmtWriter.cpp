@@ -985,11 +985,94 @@ void HighCWriter::forgetProvedFlagsWrittenBy(const HighStmt &S) {
     DeferredFlagConstants.erase(Flag->second);
 }
 
+// On success the protected body can already have filled the result.
+// End that path there, instead of jumping over its return on failure.
+// Do not take a load, conversion, call or missing-state check into a try.
+bool HighCWriter::tryWriteSEHReturn(size_t &Index, int Indent) {
+  const auto &Body = CurrentFunc->Body;
+  const auto &S = Body[Index];
+  if (!hasFallthroughExceptClause(S) || S.Body.empty() ||
+      S.EHClauses.front().FinallyKind == HighEHClause::FinallyBody::WholeBody ||
+      SEHLandingsBehind.count(&S) || FallthroughExceptArms.count(&S) ||
+      sehTrySplitPoint(S) || GoLowered || InEHClauseBody || InSEHFinally ||
+      !ItaniumInvokes.empty() || !IndirectReturnName.empty() ||
+      currentVaStart() || stmtSuppressedAsDead(S))
+    return false;
+  auto Private = [&](const HighStmt &T) {
+    return !T.AbnormalExit && !T.LeavesTry && !isLabelAddress(T.Addr) &&
+           T.CxxContinuationReturnTargets.empty() && !SEHLandings.count(&T) &&
+           !SEHLandingsBehind.count(&T);
+  };
+  size_t J = Index + 1;
+  while (J < Body.size() && Body[J].Kind == StmtKind::Block &&
+         Body[J].Body.empty() && Private(Body[J]) && stmtHiddenFromC(Body[J]))
+    ++J;
+  if (J + 1 >= Body.size())
+    return false;
+  const auto &Exit = Body[J];
+  if (Exit.Kind != StmtKind::Return || !Private(Exit) ||
+      !Exit.sourceAddress() || stmtHiddenFromC(Exit) ||
+      stmtSuppressedAsDead(Exit))
+    return false;
+  const auto &Arm = S.EHClauseBodies.front();
+  va_t Target = S.EHClauses.front().HandlerVA;
+  if (Arm.empty()) {
+    if (!CurrentFunc->ExceptionMetadata ||
+        !CurrentFunc->ExceptionMetadata->ownsCode(Target))
+      return false;
+  } else {
+    const auto &Last = Arm.back();
+    if (Last.Kind != StmtKind::Goto || !Private(Last) || Last.sourceAddress())
+      return false;
+    Target = Last.GotoTarget;
+  }
+  if (Target != Body[J + 1].Addr || !isLabelAddress(Target) ||
+      EmittedLabels.count(Target))
+    return false;
+  bool Crosses = false;
+  walkStmts(S.Body, [&](const HighStmt &T) {
+    Crosses |= T.Kind == StmtKind::Goto || T.LeavesTry || T.Addr == Target ||
+               T.LoopHeaderAddr == Target;
+  });
+  walkStmts(Arm, [&](const HighStmt &T) {
+    Crosses |= T.Addr == Target || T.LoopHeaderAddr == Target;
+  });
+  if (Crosses)
+    return false;
+  if (InferredVoid) {
+    if (Exit.RetVal)
+      return false;
+  } else {
+    const auto &Copy = S.Body.back();
+    if (!FuncReturnType || FuncReturnType->Kind != NdTypeKind::Int ||
+        !Exit.RetVal || Exit.RetVal->Kind != ExprKind::Var || !Copy.IsPhiCopy ||
+        Copy.Kind != StmtKind::Assign || !Copy.Dst ||
+        Copy.Dst->Kind != ExprKind::Var || stmtHiddenFromC(Copy) ||
+        stmtSuppressedAsDead(Copy) || Exit.RetVal->Var != Copy.Dst->Var)
+      return false;
+    // This is the value of an already printed local, not a forwarded
+    // expression, a memory location or an unavailable register.
+    const auto &V = Exit.RetVal->Var;
+    const auto Name = varName(V);
+    if ((V.Kind != MedVar::Reg && V.Kind != MedVar::Temp) ||
+        !AssignedNames.count(Name) || !Analysis.AssignedVars.count(Name) ||
+        UnknownOnlyNames.count(Name) || DeferredUnknownFlags.count(Name) ||
+        CopyForward.count(Name) || FieldForward.count(Name) ||
+        ValueForward.count(Name) || placeVarText(*Exit.RetVal, 0) ||
+        frameSlotVarText(*Exit.RetVal))
+      return false;
+  }
+  writeMappedStmt(S, [&] { writeSEHTry(S, Indent, &Exit); });
+  Index = J;
+  return true;
+}
+
 // The statement writer recurses once per level of nesting. This body's
 // locals are large, and inlined there they would sit in every level's
 // frame: a long chain of nested tests then runs out of stack.
 LLVM_ATTRIBUTE_NOINLINE
-void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
+void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent,
+                              const HighStmt *Success) {
   // `__leave` ends the innermost __try block, so only this try's protected
   // body may use it, and only while nothing else runs on that exit: every
   // clause is an __except or a __finally printing an empty body.
@@ -1093,6 +1176,8 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
                                  ? &Landings
                                  : LeftClause.Landings);
     writeTryBody(Stmt.Body, Indent + 1);
+    if (Success)
+      writeStmt(*Success, Indent + 1);
   }
   if (Plan.Test)
     writeCIndentedSnippet(
@@ -1161,12 +1246,17 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
     {
       const bool SavedHandler = InEHClauseBody;
       InEHClauseBody = true;
-      writeTryBody(Stmt.EHClauseBodies.front(), Indent + 1, true);
+      const auto &Arm = Stmt.EHClauseBodies.front();
+      if (Success && !Arm.empty())
+        writeStmtsIsolated(Arm, Indent + 1, /*FreshEntry=*/true,
+                           Arm.size() - 1);
+      else
+        writeTryBody(Arm, Indent + 1, true);
       InEHClauseBody = SavedHandler;
     }
     // An arm whose handler is where the try falls through ends there, and
     // so does a copy of one: its handler has no label of its own.
-    if (Stmt.EHClauseBodies.front().empty() &&
+    if (!Success && Stmt.EHClauseBodies.front().empty() &&
         !FallthroughExceptArms.count(&Stmt) &&
         Clause.FinallyKind != HighEHClause::FinallyBody::WholeBody) {
       if (!CurrentFunc || !CurrentFunc->ExceptionMetadata ||
@@ -3758,6 +3848,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
             Stmts, I, FunctionBody ? std::min(End, NextItaniumGroup) : End,
             Indent);
     }
+    if (!Printed && FunctionBody && S.Kind == StmtKind::SEHTry &&
+        End == Stmts.size())
+      Printed = tryWriteSEHReturn(I, Indent);
     if (!Printed)
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))

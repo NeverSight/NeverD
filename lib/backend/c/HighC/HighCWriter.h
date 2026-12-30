@@ -514,7 +514,9 @@ public:
   void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
   /// One `__try` statement with its `__except` or `__finally`.
-  void writeSEHTry(const HighStmt &Stmt, int Indent);
+  void writeSEHTry(const HighStmt &Stmt, int Indent,
+                   const HighStmt *Success = nullptr);
+  bool tryWriteSEHReturn(size_t &Index, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
   bool cxxThrowUsesRuntimeCall(const HighExpr &ThrowCall) const;
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
