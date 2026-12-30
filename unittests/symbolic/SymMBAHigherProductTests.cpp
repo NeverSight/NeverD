@@ -78,6 +78,162 @@ llvm::APInt oracle(llvm::ArrayRef<llvm::APInt> V, unsigned Degree,
          (X & llvm::APInt::getSignMask(Width));
 }
 
+TEST(SymMBAHigherProduct, OneBitSquaresStillReadTheirBaseColumn) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  auto Zero = C.mkAdd(X, C.mkMul(X, X));
+  auto Gate = C.mkAdd(C.mkMul(X, Y), C.mkMul(X, C.mkNot(Y)));
+  for (size_t Cap : {128u, 512u, 65536u}) {
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxWork = Cap;
+    for (auto V : {Zero, Gate}) {
+      auto Square = C.mkMul(V, V);
+      auto Goal = V == Zero ? C.mkZero(1) : X;
+      ASSERT_NE(Square, V);
+      ASSERT_NE(V, Goal);
+      auto Out = simplifyMBADeep(C, Square, Opts);
+      EXPECT_EQ(Out.Expr, Goal);
+      EXPECT_LT(Out.Work, Cap);
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, PartialPairBudgetsPreserveReusedBitReadings) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  auto A = C.mkVar("a", 1), B = C.mkVar("b", 1);
+  auto Check = [&](SymRef E, SymRef Bound, unsigned Work) {
+    SCOPED_TRACE(Work);
+    MBAOptions Options;
+    Options.VerifySamples = 0;
+    Options.MaxWork = Work;
+    detail::WorkBudget Budget(Work);
+    auto Status = detail::ProductFold::Partial;
+    auto R = detail::foldPartitionPowers(C, E, Options, Budget, Status);
+    EXPECT_LE(C.readabilityCost(R), C.readabilityCost(Bound));
+    EXPECT_LE(Budget.used(), Work);
+    EXPECT_FALSE(Budget.exhausted());
+    SymEvalPlan Before(C, E), After(C, R);
+    for (unsigned V = 0; V < 16; ++V) {
+      uint64_t In[] = {V & 1u, (V >> 1) & 1u, (V >> 2) & 1u, (V >> 3) & 1u};
+      ASSERT_EQ(Before.evalU64(In), After.evalU64(In));
+    }
+  };
+  auto S = C.mkLShr(X, Y);
+  auto V = C.mkXor({C.mkAnd(X, Y), C.mkAnd(Y, A), C.mkAnd(A, B)});
+  Check(C.mkMul(S, S), S, 27);
+  Check(C.mkMul(V, V), V, 74);
+  auto Pair = C.mkXor(C.mkAnd(X, C.mkNot(Y)), C.mkAnd(A, C.mkNot(B)));
+  auto Direct = C.mkAdd(C.mkMul({X, X, C.mkNot(Y)}), C.mkMul(A, C.mkNot(B)));
+  for (unsigned Limit = 67; Limit <= 72; ++Limit)
+    Check(Direct, Pair, Limit);
+  llvm::SmallVector<SymRef, 64> Many(60, X);
+  Many.push_back(C.mkNot(Y));
+  Check(C.mkAdd(C.mkMul(Many), C.mkMul(A, C.mkNot(B))), Pair, 128);
+  Many.assign(22, X);
+  Many.push_back(C.mkNot(C.mkOr(Y, A)));
+  auto L = C.mkMul(Many);
+  Many.back() = C.mkAnd(C.mkNot(Y), C.mkNot(A));
+  Check(C.mkAdd({L, C.mkMul(Many), V}), V, 128);
+  auto Mux = C.mkAdd(C.mkMul({S, A, A}), C.mkShl(B, A));
+  Check(Mux, C.mkXor(B, C.mkAnd(A, C.mkXor(S, B))), 128);
+}
+
+TEST(SymMBAHigherProduct, ShiftReadingsUseExistingBitsAndReserveTheRecipe) {
+  SymContext C;
+  auto A = C.mkVar("a", 1), B = C.mkVar("b", 1);
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  MBAOptions O;
+  O.VerifySamples = 0;
+  O.MaxWork = 128;
+  auto S = C.mkLShr(X, Y);
+  auto L = C.mkAnd(A, S);
+  auto Input = C.mkAdd(C.mkMul({A, S, B, B}), C.mkMul({A, S, C.mkNot(B)}));
+  auto Goal = C.mkXor(C.mkAnd(Y, B), L);
+  auto Other = C.mkAdd(Input, C.mkMul(Y, B));
+  auto Direct = C.mkAdd(C.mkMul({X, X, C.mkNot(Y)}), C.mkMul(A, C.mkNot(B)));
+  for (auto In : {Input, Other, Direct}) {
+    auto R = simplifyMBADeep(C, In, O);
+    auto Bound = In == Input ? C.readabilityCost(L) : C.readabilityCost(Goal);
+    EXPECT_LE(R.SizeAfter, Bound);
+    EXPECT_LT(R.Work, O.MaxWork);
+    if (In == Direct)
+      EXPECT_EQ(C.toString(R.Expr).find(">>"), std::string::npos);
+    SymEvalPlan P(C, In), Q(C, R.Expr);
+    for (unsigned I = 0; I < 16; ++I) {
+      uint64_t V[] = {I & 1u, (I >> 1) & 1u, (I >> 2) & 1u, (I >> 3) & 1u};
+      ASSERT_EQ(P.evalU64(V), Q.evalU64(V));
+    }
+  }
+  llvm::SmallVector<SymRef, 40> Factors(36, X);
+  Factors.append({A, B});
+  auto Wide = C.mkMul(Factors);
+  auto Status = detail::ProductFold::Partial;
+  detail::WorkBudget Budget(128);
+  auto Out = detail::foldPartitionPowers(C, Wide, O, Budget, Status);
+  EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(C.mkAnd({X, A, B})));
+  EXPECT_LE(Budget.used(), 128u);
+}
+
+TEST(SymMBAHigherProduct, QuotientsOnlyEqualOneBitCofactorColumns) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1), Z = C.mkVar("z", 1);
+  auto D = C.mkVar("d", 1), E = C.mkVar("e", 1), F = C.mkVar("f", 1);
+  auto G = C.mkXor(D, C.mkShl(E, F));
+  MBAOptions O;
+  O.MaxWork = 128;
+  O.VerifySamples = 0;
+  auto Check = [&](SymRef Input, SymRef Bound, MBAOptions Options) {
+    SCOPED_TRACE(C.toString(Input));
+    const auto R = simplifyMBADeep(C, Input, Options);
+    EXPECT_LE(R.Work, Options.MaxWork);
+    EXPECT_LE(R.SizeAfter, C.readabilityCost(Bound));
+    SymEvalPlan Before(C, Input), After(C, R.Expr);
+    for (unsigned I = 0; I < 64; ++I) {
+      uint64_t V[] = {I & 1u,        (I >> 1) & 1u, (I >> 2) & 1u,
+                      (I >> 3) & 1u, (I >> 4) & 1u, (I >> 5) & 1u};
+      ASSERT_EQ(Before.evalU64(V), After.evalU64(V));
+    }
+  };
+  for (auto S : {C.mkAnd(Y, Z), C.mkXor(Y, Z), C.mkOr(Y, Z), C.mkLShr(Y, Z),
+                 C.mkLShr(Z, Y)}) {
+    // X ^ S ^ (D & X) keeps D but discards both E and F.
+    auto P = C.mkAdd(X, S);
+    auto Input =
+        C.mkAdd({C.mkMul(P, G), C.mkMul(P, C.mkNot(G)), C.mkAnd(D, X)});
+    auto Bound = C.mkXor(C.mkAnd(X, C.mkNot(D)), S);
+    Check(Input, Bound, O);
+    auto Near = C.mkAdd(Input, C.mkMul({X, D, Y}));
+    Check(Near, Near, O);
+    auto Small = O;
+    Small.MaxWork = 32;
+    Check(Input, Input, Small);
+    Small = O;
+    Small.MaxTableBytes = 0;
+    Check(Input, Input, Small);
+  }
+}
+
+TEST(SymMBAHigherProduct, RetainsShorterOneBitShiftReadings) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1), Z = C.mkVar("z", 1);
+  auto Shift = C.mkLShr(X, Y);
+  auto A = C.mkMul(Z, C.mkNot(C.mkOr(X, Y)));
+  auto B = C.mkMul(Z, C.mkAnd(C.mkNot(X), C.mkNot(Y)));
+  MBAOptions O;
+  O.MaxWork = 128;
+  O.VerifySamples = 0;
+  auto Pair = C.mkAdd(C.mkMul(Shift, Z), C.mkMul(Shift, C.mkNot(Z)));
+  EXPECT_EQ(simplifyMBADeep(C, Pair, O).Expr, Shift);
+  for (auto V : {Shift, C.mkXor(Shift, Z), C.mkLShr(X, C.mkXor(Y, Z))}) {
+    auto In = C.mkAdd({V, A, B});
+    auto R = simplifyMBADeep(C, In, O);
+    EXPECT_LT(R.Work, O.MaxWork);
+    EXPECT_EQ(R.Expr, V);
+  }
+}
+
 TEST(SymMBAHigherProduct, DropsOnlyProvenDeadOneBitSelectors) {
   SymContext C;
   auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1), Z = C.mkVar("z", 1);
