@@ -31747,6 +31747,16 @@ as its EH guard after them (`push eax`); that order proves the layout too. A
 frame whose FuncInfo has no try block catches nothing and keeps no saved stack
 pointer, so its guard may lie at [ebp-0x10].
 
+For a closed PE32 C++ function, `win32CxxBody` checks every transfer
+from the parent through the cleanup, catch and resume entries. The C++
+view prints typed handlers and local destructors. Whole-program C uses
+the same proof. It takes a copy of the object's one proved scalar before
+running the cleanups in unwind order. A matching base reference reads the
+same payload. Only a proved rethrow of the unchanged object can reach
+the next enclosing handler. LLVM C can emit both spellings under
+`__cplusplus`. Missing type, frame, state or continuation evidence keeps
+the ordinary projection and its diagnostics.
+
 The decompile view reads such a frame's catch returns from the catches' own
 code (`CFGBuilder::closeAnalysisCxxContinuations`). A catch returns in EAX the
 address the runtime resumes the function at, `mov eax, imm32; ret` at the depth

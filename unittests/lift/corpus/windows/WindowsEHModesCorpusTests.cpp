@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../core/SourceCallExecution.h"
 #include "../../eh/OriginalImageStorage.h"
 #include "WindowsEHCorpusManifest.h"
 #include "gtest/gtest.h"
@@ -607,6 +608,50 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
   }
 }
 
+// Execute the three emitted definitions with the storage containing the
+// original cleanup counter at 0x4050B0. The early return runs both ordinary
+// destructors. The nested throw runs one on unwind and one on return.
+TEST(WindowsEHModesCorpus, Win32CxxClosedTransfersRunAsC) {
+  if (!sys::findProgramByName("clang"))
+    GTEST_SKIP() << "clang is required to run the emitted C";
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 120, {}, LLVM, "c");
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    std::string Program = "#include <stdint.h>\n";
+    Program +=
+        LLVM ? "_Alignas(4) uint8_t unk_400000[0x50b4];\n"
+               "#define COUNT (*(volatile uint32_t *)(unk_400000 + 0x50b0))\n"
+             : "struct { _Alignas(4) uint8_t b[0xb4]; } g_405000_bytes;\n"
+               "#define COUNT (*(volatile uint32_t *)(g_405000_bytes.b + "
+               "0xb0))\n";
+    for (StringRef Name : {"sub_4011B0", "sub_401340", "sub_4013F0"}) {
+      const std::regex Definition("\nu?int32_t " + Name.str() +
+                                  R"(\([^()]*\) \{[\s\S]*?\n\}\n)");
+      std::smatch Match;
+      ASSERT_TRUE(std::regex_search(*Source, Match, Definition)) << Name.str();
+      Program += Match.str();
+    }
+    if (!LLVM)
+      EXPECT_FALSE(StringRef(Program).contains("throw eh_type_"));
+    Program += R"(
+int main(void) {
+  if ((uint32_t)sub_4011B0(5) != (uint32_t)-100 || COUNT != 11) return 1;
+  if (sub_4011B0(7) != 42 || COUNT != 11) return 2;
+  if (sub_401340() != 42 || COUNT != 11) return 3;
+  if (sub_4013F0(13) != 42 || COUNT != 111) return 4;
+  if (sub_4013F0(255) != 42 || COUNT != 211) return 5;
+  return 0;
+}
+)";
+    for (StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
 TEST(WindowsEHModesCorpus, Win32CxxChecksReservedCallWords) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
@@ -681,6 +726,8 @@ TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
       const StringRef Text(*Source);
       EXPECT_EQ(Text.contains("eh_cleanup eh_local_"), !ChangedCleanup);
       EXPECT_EQ(Text.contains("{23u};"), !ChangedCleanup);
+      if (LLVM)
+        EXPECT_EQ(Text.contains("const uint32_t eh_thrown_"), !ChangedCleanup);
     }
   }
 }

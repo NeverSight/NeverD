@@ -3585,17 +3585,22 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // A selected parent need not include the destructor that names its
   // counter. Register that access before choosing shared image storage.
   Win32CxxBodies.clear();
-  if (Opts.StructuredExceptionSyntax && Opts.TheArch == Arch::X86 &&
-      Opts.Format == BinaryFormat::COFF && EmitFunctionWrapper &&
-      Opts.PrecallMemory == Win64PrecallMemory::None)
+  // A plain function view exposes the physical frame slots and the
+  // explicit handler entries. A whole C program needs the transfers too.
+  if ((Opts.StructuredExceptionSyntax || Opts.WholeProgram) &&
+      Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+      EmitFunctionWrapper && Opts.PrecallMemory == Win64PrecallMemory::None)
     for (const auto &F : Funcs) {
       if (!F.ExceptionMetadata || !F.ExceptionMetadata->Cxx ||
           F.SourceTypeHint || F.IsVariadic || F.Params.size() > 1 ||
           F.ReturnsNoValue || F.DoesNotReturn || debugFunction(F) ||
           sourceBodyOrigin(F) || userDeclaresCallee(functionIdentifier(F)))
         continue;
-      if (auto Body =
-              c_stub::win32CxxBody(*Opts.Image, F.Entry, F.Params.size())) {
+      const auto Syntax = Opts.StructuredExceptionSyntax
+                              ? c_stub::Win32CxxSyntax::Cxx
+                              : c_stub::Win32CxxSyntax::C;
+      if (auto Body = c_stub::win32CxxBody(*Opts.Image, F.Entry,
+                                           F.Params.size(), Syntax)) {
         if (Body->Word)
           noteImageObject(Body->Word, NdType::makeInt(4, false), true, true);
         Win32CxxBodies.emplace(&F, std::move(*Body));

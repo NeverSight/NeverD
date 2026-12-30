@@ -12686,7 +12686,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     }
     // Only replace the body after preserving the ordinary declaration,
     // linkage and analysis annotation. The C-only bridge stays independent.
-    if (!NativeBody && Img && FunctionEntry && Opts.StructuredExceptionSyntax &&
+    if (!NativeBody && Img && FunctionEntry &&
+        (Opts.StructuredExceptionSyntax || Opts.WholeProgram) &&
         Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
         Opts.PrecallMemory == Win64PrecallMemory::None && !DebugFn &&
         !Fn.isVarArg() && !DefinitionTypes.Result.Type &&
@@ -12698,8 +12699,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         (Fn.arg_empty() ||
          (Fn.arg_size() == 1 && (Declarator == FName + "(uint32_t arg0)" ||
                                  Declarator == FName + "(int32_t arg0)")))) {
-      if (auto Body =
-              c_stub::win32CxxBody(*Img, *FunctionEntry, Fn.arg_size())) {
+      const auto Syntax = Opts.StructuredExceptionSyntax
+                              ? c_stub::Win32CxxSyntax::Both
+                              : c_stub::Win32CxxSyntax::C;
+      if (auto Body = c_stub::win32CxxBody(*Img, *FunctionEntry, Fn.arg_size(),
+                                           Syntax)) {
         if (!Body->Word)
           NativeBody = Body->render({});
         else if (isOriginalImageStorageBase(Img->Base))

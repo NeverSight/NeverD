@@ -26216,6 +26216,14 @@ becomes the `__except` expression.
 `HighCPointerAddresses.AHomeOnlyAFinallyClauseReadsStays` prints xcpt4's
 AArch64 /O2 `sub_140001350` with `var_m18 = arg0;`, the home whose copy its
 outer `__finally` clause passes to longjmp.
+`WindowsEHModesCorpus.Win32CxxClosedTransfersRunAsC` compiles the
+three emitted parent definitions of the VS2019 x86 guarded C++ probe
+as C at `-O0` and `-O2`. Check the early return, both nested catches,
+the rethrow, the masked buffer access and the observed cleanup counts.
+Run `Win32CxxNestedReferenceContinuations` and the modified-image
+controls too. The structured view must retain the typed clauses and the
+changed cleanup must invalidate the projection.
+
 `HighCPointerAddresses.AnX86CatchBlockReadsItsParentsFrame` prints MSVC's
 x86 /O0 `cxx_eh_probe` `sub_4011B0`, whose catch blocks the decompile view
 reaches by no exceptional edge: the first catch reads the thrown pointer from
