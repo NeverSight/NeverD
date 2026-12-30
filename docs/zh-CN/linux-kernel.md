@@ -4073,6 +4073,23 @@ build/bin/neverd execution execution.json --modules=modules.json
 
 以上请求只准备链接。收到创建成功的响应后，输入 `{"id":"check","op":"inspect"}` 查看 `environment_report`，再输入 `{"id":"end","op":"quit"}` 退出。省略 `--kernel` 时也应从请求里去掉 `kernel_id`。脚本不会遍历未指定的宿主目录。
 
+### 暂存模块时核对符号
+
+生成清单时可以把 `--check-symbols` 和 `--kernel` 一起使用。请使用同一版本的脚本和 CLI。下面从 `vendor_dlkm_a` 选取驱动，核对内核和包内依赖提供的符号。
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --check-symbols --package /images/super.img \
+  --partition vendor_dlkm_a --partition system_dlkm_a \
+  --stage-dir ./checked-drivers example.ko > modules.json
+```
+
+脚本只读取入选模块，逐个在内核和该模块自身 `depends` 能到达的依赖中查找导入。即使没有重定位，也会检查 `module_layout` 等[版本要求](https://github.com/torvalds/linux/blob/v6.18/kernel/module/version.c)。每个声明的 CRC 都要一致。找不到的[弱导入](https://github.com/torvalds/linux/blob/v6.18/kernel/module/main.c#L1455-L1469)单独计数。
+
+[符号命名空间](https://docs.kernel.org/core-api/symbol-namespaces.html)按严格方式检查。即使某个内核允许省略声明，这里也要求 `import_ns` 精确匹配。遇到 `module:` 限制时，使用者的模块名必须匹配导出方列出的名称或以星号结尾的模式。只有模块名允许连字符与下划线互换。
+
+成功时标准输出仍为清单，标准错误按使用者和符号统计核对数量。失败时脚本指出不匹配项，清理本次新建的暂存目录，不向标准输出写出清单。检查只读取元数据，不执行代码。重定位、指令支持、许可证和其他内核加载策略需要另行核对。
+
 ### 用匹配的内核准备独立模块环境
 
 如果驱动要使用独立模块助手，可以从同一次构建的内核读取配置和类型。下例中的模块需要操作数据包缓冲区，内核中含有 BTF。第一条命令生成模块清单，第二条生成执行配置。内核只提供元数据，不会加入来宾模块清单。

@@ -889,6 +889,38 @@ then send `{"id":"end","op":"quit"}`. With no `--kernel`, omit
 missing files fail without writing a partial catalogue. The script does
 not follow directory links or consult host module configuration.
 
+### Check symbols before staging modules
+
+Add `--check-symbols` to a catalogue command with `--kernel`. Use the
+script and CLI from the same build. For example, check a driver in
+`vendor_dlkm_a` against both the kernel and its packaged dependencies.
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --check-symbols --package /images/super.img \
+  --partition vendor_dlkm_a --partition system_dlkm_a \
+  --stage-dir ./checked-drivers example.ko > modules.json
+```
+
+The check reads only the selected modules. For each one, it looks up
+imports in the kernel and the providers reachable through that module's
+own `depends` records. It also checks [version requirements](https://github.com/torvalds/linux/blob/v6.18/kernel/module/version.c)
+without relocations, including `module_layout`. Each requested CRC must
+match. Missing [weak imports](https://github.com/torvalds/linux/blob/v6.18/kernel/module/main.c#L1455-L1469)
+are counted separately.
+
+For [symbol namespaces](https://docs.kernel.org/core-api/symbol-namespaces.html)
+this check requires an exact `import_ns` declaration, even if a particular
+kernel would allow it to be missing. For a `module:` restriction it checks
+the consumer's module name against the export's list of names and trailing
+wildcards. Only module names treat hyphens and underscores alike.
+
+On success, standard output still contains the catalogue. The counts on
+standard error are per consumer and symbol. On failure the script reports
+the mismatch, discards its new staging directory and writes no catalogue.
+The check reads metadata without running code. Relocations, supported
+instructions, licensing and other kernel load policies are outside its scope.
+
 ### Prepare a standalone module environment from a matching kernel
 
 Use [prepare_linux_kernel.py](../scripts/prepare_linux_kernel.py) when the

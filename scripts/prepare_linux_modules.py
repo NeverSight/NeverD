@@ -7,6 +7,8 @@ and --provider-package images supply possible providers. The helper reads
 module headers only for names reached through .modinfo.
 The catalogue uses linux.target, optional linux.core and normalized provider IDs.
 Use resolve_dependencies in the execution request to order and link them.
+With --check-symbols, verify imports against --kernel and the selected
+providers before publishing any catalogue or keeping staged files.
 """
 from __future__ import annotations
 
@@ -23,17 +25,19 @@ import zlib
 
 if __package__:
     from .linux_device_tree import read_tree
-    from .linux_image import image_headers, module_records
+    from .linux_image import image_headers, kernel_exports, module_imports, module_records
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver
     from .linux_module_package import module_package
+    from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
     from linux_device_tree import read_tree
-    from linux_image import image_headers, module_records
+    from linux_image import image_headers, kernel_exports, module_imports, module_records
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver
     from linux_module_package import module_package
+    from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
 
 
@@ -41,6 +45,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
     parser.add_argument("--kernel", type=Path, help="linked image or boot wrapper")
+    parser.add_argument("--check-symbols", action="store_true",
+                        help="require matching exports, requested CRCs and namespaces with --kernel")
     parser.add_argument("--module-dir", type=Path, action="append", default=[],
                         help="search this explicit directory recursively, repeatable")
     parser.add_argument("--package", type=Path,
@@ -74,6 +80,8 @@ def main():
     parser.add_argument("--modules-alias", type=Path, help="matching text modules.alias from depmod")
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
+    if args.check_symbols and not args.kernel:
+        parser.error("--check-symbols requires --kernel")
     if args.partition and (not args.package or args.ramdisk_index):
         parser.error("--partition requires --package without --ramdisk-index")
     if args.metadata_slot is not None or args.backup_metadata:
@@ -124,6 +132,16 @@ def main():
     def headers(path):
         return image_headers(cli, path, args.timeout)
 
+    def records(path):
+        return module_records(cli, path, args.timeout)
+
+    def verify(kernel, modules):
+        counts = check_module_symbols(kernel_exports(cli, kernel, args.timeout), modules,
+                                      lambda path: module_imports(cli, path, args.timeout), records)
+        print(f"checked modules={len(modules)} symbols={counts['symbols']} "
+              f"crcs={counts['versions']} namespaces={counts['namespaces']} "
+              f"unresolved_weak={counts['weak']}", file=sys.stderr)
+
     try:
         driver = None
         if args.dtb:
@@ -136,8 +154,8 @@ def main():
                   if packaged else nullcontext())
         with source as package:
             result = catalogue(args.primary, args.kernel, args.module_dir, headers, package,
-                               driver=driver,
-                               records=lambda path: module_records(cli, path, args.timeout))
+                               driver=driver, records=records,
+                               verify=verify if args.check_symbols else None)
     except (OSError, EOFError, tarfile.TarError, zlib.error, ValueError, KeyError,
             subprocess.TimeoutExpired) as error:
         print(error, file=sys.stderr)

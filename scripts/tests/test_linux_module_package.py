@@ -1,5 +1,6 @@
 """Test offline DLKM selection without requiring a host module tree."""
 import bz2
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import hashlib
 import io
@@ -16,8 +17,10 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import linux_module_package as package
+import prepare_linux_modules as cli
 from linux_device_tree import read_tree
 from linux_module_catalogue import catalogue, select_driver
+from linux_module_symbols import check_module_symbols
 
 
 def module(name, *depends, arch="aarch64"):
@@ -101,6 +104,63 @@ class LinuxModulePackageTests(unittest.TestCase):
     def select(self, primary="leaf.ko", root="lib/modules", extras=(), index=None):
         with package.module_package(self.source, root, self.stage, 30, index) as files:
             return catalogue(Path(primary), None, extras, self.headers, files)
+
+    def test_strict_symbol_check_is_optional_and_rolls_back_the_whole_package(self):
+        kernel = self.root / "Image"
+        kernel.write_text(json.dumps({"arch": "aarch64", "target_profile": {"domain": "kernel"}}))
+        self.archive([("lib/modules/leaf.ko", module("leaf", "sensor-bus")),
+                      ("lib/modules/sensor-bus.ko", module("sensor_bus")),
+                      ("lib/modules/unused.ko", b"unreadable")])
+        exports = {"arch": "aarch64", "exports": [{"name": "module_layout", "crc": 0x80000001}]}
+        provider = {"arch": "aarch64", "imports": [], "versions": [],
+                    "exports": [{"name": "sample", "crc": 42, "namespace": "SENSOR"}]}
+        consumer = {"arch": "aarch64", "imports": [{"name": "sample", "binding": "global"}],
+                    "versions": [{"name": "sample", "crc": 42},
+                                 {"name": "module_layout", "crc": 0x80000001}]}
+
+        def run(*flags):
+            argv = ["prepare_linux_modules.py", "--neverd", sys.executable, "--kernel", str(kernel),
+                    "--package", str(self.source), "--stage-dir", str(self.stage), *flags, "leaf.ko"]
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+                status = cli.main()
+            if status:
+                self.assertEqual(out.getvalue(), "")
+                self.assertFalse(self.stage.exists())
+            return status, out.getvalue(), err.getvalue()
+
+        with (patch.object(cli, "image_headers", side_effect=lambda _, p, t: self.headers(p)),
+              patch.object(cli, "kernel_exports", return_value=exports) as read,
+              patch.object(cli, "module_imports", side_effect=[provider, consumer] * 3),
+              patch.object(cli, "module_records", return_value=[]) as records):
+            status, out, err = run("--check-symbols")
+            self.assertEqual(status, 1)
+            self.assertIn("leaf: sample from sensor_bus requires import_ns", err)
+            records.return_value = [{"key": "import_ns", "value": "SENSOR"}]
+            exports["exports"][0]["crc"] = 1
+            status, out, err = run("--check-symbols")
+            self.assertEqual(status, 1)
+            self.assertIn("module_layout from vmlinux requires CRC 0x80000001, got 0x00000001", err)
+            exports["exports"][0]["crc"] = 0x80000001
+            status, out, err = run("--check-symbols")
+            self.assertEqual(status, 0, err)
+            self.assertIn("crcs=2 namespaces=1", err)
+            self.assertEqual([r["id"] for r in json.loads(out)["modules"]],
+                             ["linux.target", "linux.core", "sensor_bus"])
+            self.assertTrue(self.stage.is_dir())
+            self.assertEqual(read.call_count, 3)
+            self.assertNotIn("Image", self.read)
+            read.reset_mock()
+            self.stage = self.root / "ordinary"
+            self.assertEqual(run()[0], 0)
+            self.assertEqual(self.read.count("Image"), 1)
+            read.assert_not_called()
+
+    def test_symbol_check_needs_an_explicit_kernel(self):
+        with (patch.object(sys, "argv", ["prepare_linux_modules.py", "--check-symbols", "a.ko"]),
+              redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit)):
+            cli.main()
+        self.assertIn("--check-symbols requires --kernel", err.getvalue())
 
     def test_device_alias_selection_rechecks_the_actual_packaged_module(self):
         tree = {"/k@4": {"compatible": b"demo,main\0demo,key\0"}}
@@ -645,6 +705,85 @@ class LinuxModulePackageTests(unittest.TestCase):
                 reader.query = query
                 self.assertEqual(list(reader.entries("lib/modules")), [("leaf.ko", 21)])
                 self.assertEqual(seen, ["lib/modules", 12])
+
+
+class LinuxModuleSymbolTests(unittest.TestCase):
+    def setUp(self):
+        self.modules = {"leaf_driver": ("leaf", ["bus"]), "bus": ("bus", ["base"]),
+                        "base": ("base", [])}
+        self.kernel = {"arch": "x86", "exports": [{"name": "module_layout", "crc": 0}]}
+        self.tables = {p: {"arch": "x86", "imports": [], "versions": []}
+                       for p, _ in self.modules.values()}
+        self.export = {"name": "shared", "crc": 0xffffffff}
+        self.tables["base"]["exports"] = [self.export]
+        self.tables["leaf"]["imports"] = [{"name": "shared", "binding": "global"}]
+        self.records = {}
+
+    def check(self):
+        return check_module_symbols(self.kernel, self.modules, self.tables.__getitem__,
+                                    self.records.__getitem__)
+
+    def test_transitive_export_weak_import_and_zero_crc(self):
+        self.tables["leaf"]["imports"].append({"name": "absent", "binding": "weak"})
+        self.tables["leaf"]["versions"] = [{"name": "module_layout", "crc": 0},
+                                          {"name": "shared", "crc": 0xffffffff}]
+        self.assertEqual(self.check(), {"symbols": 2, "versions": 2, "weak": 1})
+        self.tables["leaf"]["imports"][-1]["binding"] = "global"
+        with self.assertRaisesRegex(ValueError, "no kernel or dependency export for absent"):
+            self.check()
+
+    def test_sibling_provider_is_outside_the_consumers_dependencies(self):
+        # Parse base first. Its export is already indexed when bus is checked.
+        self.modules = {"base": ("base", []), "bus": ("bus", []),
+                        "leaf_driver": ("leaf", ["bus", "base"])}
+        self.tables["bus"]["imports"] = self.tables["leaf"]["imports"]
+        with self.assertRaisesRegex(ValueError, "bus: no kernel or dependency export for shared"):
+            self.check()
+
+    def test_kernel_namespace_and_crc_are_independent_checks(self):
+        self.kernel["exports"].append({"name": "alloc", "namespace": "DMA_BUF", "crc": 5})
+        self.tables["leaf"]["imports"].append({"name": "alloc", "binding": "global"})
+        self.tables["leaf"]["versions"] = [{"name": "alloc", "crc": 5}]
+        self.records["leaf"] = [{"key": "import_ns", "value": "DMA"}]
+        with self.assertRaisesRegex(ValueError, "alloc from vmlinux requires import_ns"):
+            self.check()
+        self.records["leaf"].append({"key": "import_ns", "value": "DMA_BUF"})
+        self.assertEqual(self.check(), {"symbols": 2, "namespaces": 1, "versions": 1})
+        self.tables["leaf"]["versions"][0]["crc"] = 0
+        with self.assertRaisesRegex(ValueError, "requires CRC 0x00000000, got 0x00000005"):
+            self.check()
+
+    def test_ambiguous_exports_cycles_and_unavailable_crc(self):
+        self.tables["leaf"]["versions"] = [{"name": "shared", "crc": 42}]
+        del self.export["crc"]
+        with self.assertRaisesRegex(ValueError, "shared from base lacks required CRC"):
+            self.check()
+        self.tables["bus"]["exports"] = [self.export]
+        with self.assertRaisesRegex(ValueError, "ambiguous kernel export: shared"):
+            self.check()
+        self.modules["base"][1].append("bus")
+        with self.assertRaisesRegex(ValueError, "cyclic module dependency"):
+            self.check()
+
+    def test_namespace_declarations_belong_to_the_consumer_and_preserve_bytes(self):
+        self.export["namespace_hex"] = b"BUS\xff".hex()
+        self.records = {"bus": [{"raw_hex": b"import_ns=BUS\xff".hex()}],
+                        "leaf": [{"key": "import_ns", "value": "BUS"},
+                                 {"raw_hex": b"other=BUS\xff".hex()}]}
+        with self.assertRaisesRegex(ValueError, "leaf_driver: shared from base requires import_ns"):
+            self.check()
+        self.records["leaf"].extend(self.records["bus"])
+        self.assertEqual(self.check()["namespaces"], 1)
+
+    def test_module_restriction_uses_the_name_not_the_file_or_an_import_record(self):
+        for allowed in ("leaf-driver", "first,leaf_dr*", "leaf-*", "*"):
+            self.export["namespace"] = "module:" + allowed
+            self.assertEqual(self.check()["namespaces"], 1)
+        for denied in ("leaf", "leaf*driver", "leaf_driver_extra", "bus,base"):
+            self.export["namespace"] = "module:" + denied
+            self.records["leaf"] = [{"key": "import_ns", "value": self.export["namespace"]}]
+            with self.assertRaisesRegex(ValueError, "excludes this module"):
+                self.check()
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ Call select_driver with a parsed device tree, node path and binary modules.alias
 stream to select a target. Pass the result to catalogue with readers for the
 actual image headers and ordered .modinfo records. An explicit primary path
 can also be used on its own. Only the requested target and its dependencies
-are staged. The loader remains responsible for relocation and symbol versions.
+are staged. An optional verifier can inspect this set before staging completes.
+The loader remains responsible for relocation and runtime checks.
 """
 from __future__ import annotations
 
@@ -166,7 +167,8 @@ def index_providers(directories):
     return index
 
 
-def catalogue(primary, kernel, directories, headers, package=None, *, driver=None, records=None):
+def catalogue(primary, kernel, directories, headers, package=None, *, driver=None, records=None,
+              verify=None):
     """Return a lazy module list, checking each declared dependency as it is reached."""
     packaged_target = package is not None and package.primary is not None
     index = None
@@ -199,6 +201,7 @@ def catalogue(primary, kernel, directories, headers, package=None, *, driver=Non
     entries = []
     pending = deque()
     selected = set()
+    modules = {}
 
     def add(module_id, path):
         entries.append({"id": module_id, "image": str(path), "load": "lazy"})
@@ -208,8 +211,10 @@ def catalogue(primary, kernel, directories, headers, package=None, *, driver=Non
         if not info or not info.get("name") or "depends" not in info:
             raise ValueError(f"{path} needs unique .modinfo name and depends records")
         name = info["name"].replace("-", "_")
-        for item in info["depends"]:
-            provider = item.replace("-", "_")
+        providers = [item.replace("-", "_") for item in info["depends"]]
+        if verify is not None:
+            modules[name] = path, providers
+        for provider in providers:
             if provider not in selected:
                 selected.add(provider)
                 if len(selected) > 64:
@@ -224,10 +229,13 @@ def catalogue(primary, kernel, directories, headers, package=None, *, driver=Non
     add("linux.target", primary)
     if kernel is not None:
         kernel = kernel.resolve(strict=True)
-        linked = headers(kernel)
-        if (linked["arch"] != target["arch"] or "linux_module" in linked or
-                linked["target_profile"]["domain"] != "kernel"):
-            raise ValueError(f"{kernel} is not a matching linked kernel")
+        # The symbol verifier opens the linked kernel once and compares its
+        # architecture with every module. Avoid decoding a boot wrapper twice.
+        if verify is None:
+            linked = headers(kernel)
+            if (linked["arch"] != target["arch"] or "linux_module" in linked or
+                    linked["target_profile"]["domain"] != "kernel"):
+                raise ValueError(f"{kernel} is not a matching linked kernel")
         add("linux.core", kernel)
 
     # An ordinary distribution can have many thousands of modules. Only
@@ -253,4 +261,6 @@ def catalogue(primary, kernel, directories, headers, package=None, *, driver=Non
         if header["arch"] != target["arch"] or dependencies(path, header) != provider:
             raise ValueError(f"{path} does not provide {provider} for {target['arch']}")
         add(provider, path)
+    if verify is not None:
+        verify(kernel, modules)
     return {"modules": entries}

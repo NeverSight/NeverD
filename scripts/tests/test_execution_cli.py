@@ -3176,6 +3176,36 @@ class ExecutionCLI(unittest.TestCase):
                 dict(packet_type="packet", ethertype=246, receive="receive_frame"),
             ], arch)
 
+    def test_module_catalogue_checks_requested_crcs_before_emitting_json(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            kernel = directory / (isa + ("-linked-O2.elf" if isa == "I386" else "-linked.elf"))
+            consumer = directory / (isa + "-consumer.ko")
+            mismatch = directory / (isa + "-mismatch.ko")
+            if not all(p.is_file() for p in (kernel, consumer, mismatch)):
+                self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
+            with self.subTest(isa=isa):
+                cmd = [sys.executable, ROOT / "scripts/prepare_linux_modules.py",
+                       "--neverd", self.cli, "--kernel", kernel, "--check-symbols"]
+                ok = subprocess.run([*cmd, consumer], capture_output=True, text=True, timeout=60)
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertIn("modules=1 symbols=2 crcs=2", ok.stderr)
+                self.assertEqual([r["id"] for r in json.loads(ok.stdout)["modules"]],
+                                 ["linux.target", "linux.core"])
+                bad = subprocess.run([*cmd, mismatch], capture_output=True, text=True, timeout=60)
+                self.assertEqual(bad.returncode, 1)
+                self.assertEqual(bad.stdout, "")
+                self.assertIn("total from vmlinux requires CRC 0x89abcdee, got 0x89abcdef",
+                              bad.stderr)
+                if isa == "AArch64":
+                    wrong = subprocess.run([*cmd, directory / "X64-consumer.ko"],
+                                           capture_output=True, text=True, timeout=60)
+                    self.assertEqual(wrong.returncode, 1)
+                    self.assertEqual(wrong.stdout, "")
+                    self.assertIn("do not match the kernel architecture", wrong.stderr)
+
     def test_linux_module_imports_group_allocated_relocations(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
