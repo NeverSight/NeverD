@@ -7142,6 +7142,13 @@ perfect squares, the sign bit and the largest unsigned word for the
 guest (32 bits on i386, 64 bits on x86-64 and arm64). The JSON field
 `sqrt_cases` counts these extra calls.
 
+Use `--memory-ops` with `--backend` to exercise the image's `memset`,
+`memcpy`, `memmove` and `memcmp`. All four symbols must resolve. The check
+covers zero lengths, unaligned ranges, large zero fills, overlap in both
+directions and unequal unsigned bytes. It compares the entire guest buffer
+including the untouched ends, checks returned pointers and tests only the
+sign of the comparison result. `memory_ops` gives the call count by symbol.
+
 Add `--bit-counts` with `--backend` to check the guest's `__sw_hweight32`
 and each available 8-, 16- and 64-bit variant. Each width covers zero,
 every individual bit and several dense inputs. On i386 the low and high

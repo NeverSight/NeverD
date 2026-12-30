@@ -182,6 +182,67 @@ def check_roots(request, arch):
     return len(inputs)
 
 
+def check_memory_ops(request, arch):
+    """Compare the kernel's byte operations with immutable source slices."""
+    entries = {}
+    for name in ("memset", "memcpy", "memmove", "memcmp"):
+        result = request("lookup", instance_id="core", symbol=name)
+        require(result["found"], f"missing {name}")
+        entries[name] = result["address"]
+    counts = dict.fromkeys(entries, 0)
+
+    def pointer(offset):
+        return {"buffer": 0, "offset": offset}
+
+    def invoke(name, data, dest, source, size, expected, sign=None):
+        second = {"value": source} if name == "memset" else pointer(source)
+        invocation = {
+            "entry": entries[name], "abi": KERNEL_ABI[arch],
+            "arguments": [pointer(dest), second, {"value": size}],
+            "buffers": [{"size": len(data), "input_hex": data.hex(), "capture": True}],
+        }
+        request("invoke", invocation=invocation)
+        event = request("run")
+        label = f"{name}({dest}, {source}, {size})"
+        if event.get("reason") != "invocation_complete":
+            raise ValueError(f"{label} stopped {event}")
+        result = event["invocation"]
+        value = int(result["value"], 16)
+        buffer, = result["buffers"]
+        actual = bytes.fromhex(buffer["bytes_hex"])
+        require(actual == expected, f"{label} changed unexpected bytes or missed a write")
+        if name == "memcmp":
+            # Only the sign of the low 32-bit int is specified.
+            number = value & 0xffffffff
+            number -= (number >> 31) << 32
+            require((number > 0) - (number < 0) == sign, f"{label} returned {number}, expected sign {sign}")
+        else:
+            require(value == int(buffer["address"], 16) + dest, f"{label} returned the wrong pointer")
+        counts[name] += 1
+
+    for size in (0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128, 191, 256, 511, 1025):
+        left = 4 + (size + 1) % 64
+        right = left + size + 13
+        data = bytes((i * 73 ^ (i >> 3) ^ (i >> 8)) & 255 for i in range(right + size + 17))
+        for value in (0, 0x12a5):
+            expected = data[:left] + bytes([value & 255]) * size + data[left + size:]
+            invoke("memset", data, left, value, size, expected)
+        for name, dest, src in (("memcpy", left, right), ("memcpy", right, left),
+                                ("memmove", left, left + 1), ("memmove", left + 1, left),
+                                ("memmove", left, left)):
+            expected = data[:dest] + data[src:src + size] + data[dest + size:]
+            invoke(name, data, dest, src, size, expected)
+        equal = data[:right] + data[left:left + size] + data[right + size:]
+        invoke("memcmp", equal, left, right, size, equal, 0)
+        if size:
+            unequal = bytearray(equal)
+            unequal[left + size - 1] = 0xff
+            unequal[right + size - 1] = 0
+            invoke("memcmp", unequal, left, right, size, unequal, 1)
+            invoke("memcmp", unequal, right, left, size, unequal, -1)
+    return counts
+
+
 def check_bit_counts(request, arch):
     """Check every available software population count against the input bits."""
     cases = {}
@@ -274,10 +335,11 @@ def call(cli, directory, options, arch, configured_hz):
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     paused = (options.parameters or options.ticks or options.edge_cases or
-              options.bit_counts or options.mount_options)
+              options.bit_counts or options.mount_options or options.memory_ops)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
-        if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options):
+        if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
+                                  options.memory_ops):
             config["environment"].update(current_task={"size": 16384},
                                          shadow_call_stack=True)
     for name, value in (("modules", modules), ("call", config)):
@@ -324,6 +386,8 @@ def call(cli, directory, options, arch, configured_hz):
                     checks["sqrt_cases"] = check_roots(request, arch)
                 if options.bit_counts:
                     checks["bit_counts"] = check_bit_counts(request, arch)
+                if options.memory_ops:
+                    checks["memory_ops"] = check_memory_ops(request, arch)
                 if options.parameters:
                     checks["parameters"] = check_parameters(request, arch)
                 if options.mount_options:
@@ -497,6 +561,8 @@ def main():
                         help="also call int_sqrt in the guest (i386 requires unicorn)")
     parser.add_argument("--edge-cases", action="store_true",
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
+    parser.add_argument("--memory-ops", action="store_true",
+                        help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
     parser.add_argument("--bit-counts", action="store_true",
                         help="call __sw_hweight32 and any available 8/16/64-bit helpers. "
                              "With --decompile also check the 32-bit function signature")
@@ -513,6 +579,8 @@ def main():
     args = parser.parse_args()
     if args.edge_cases and not args.backend:
         parser.error("--edge-cases requires --backend")
+    if args.memory_ops and not args.backend:
+        parser.error("--memory-ops requires --backend")
     if args.bit_counts and not args.backend:
         parser.error("--bit-counts requires --backend")
     if args.parameters and not args.backend:

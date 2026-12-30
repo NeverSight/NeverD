@@ -27,7 +27,8 @@ from neverd_plugin.ffi import HostAPI
 from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
-from verify_linux_kernel import check_bit_counts, check_mount_options, check_ticks, check_unary_source
+from verify_linux_kernel import (check_bit_counts, check_memory_ops, check_mount_options,
+                                 check_ticks, check_unary_source)
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -533,6 +534,72 @@ class KernelVerifier(unittest.TestCase):
         verify(True)
         with self.assertRaisesRegex(ValueError, "jiffies64_to_nsecs.*expected"):
             verify(True, truncate=True)
+
+    def test_memory_comparisons_observe_the_whole_buffer_and_return_values(self):
+        def run(arch, abi, error=None):
+            invocation = None
+
+            def guest(op, **kwargs):
+                nonlocal invocation
+                if op == "lookup":
+                    self.assertEqual(kwargs["instance_id"], "core")
+                    return {"found": True, "address": kwargs["symbol"]}
+                if op == "invoke":
+                    invocation = kwargs["invocation"]
+                    self.assertEqual(invocation["abi"], abi)
+                    return {}
+                self.assertEqual(op, "run")
+                name = invocation["entry"]
+                buf, = invocation["buffers"]
+                self.assertTrue(buf["capture"])
+                data = bytearray.fromhex(buf["input_hex"])
+                self.assertEqual(len(data), buf["size"])
+                dest, src, size = invocation["arguments"]
+                offset = dest["offset"]
+                count = size["value"]
+                address = 0x12000
+                result = address + offset
+                if name == "memset":
+                    for i in range(count):
+                        data[offset + i] = src["value"] % 256
+                    if error == "tail":
+                        data[offset + count] ^= 1
+                elif name == "memcmp":
+                    result = 0
+                    for i in range(count):
+                        result = data[offset + i] - data[src["offset"] + i]
+                        if result:
+                            break
+                    if error == "sign":
+                        result = -result
+                    result = 0x1234567800000000 | (result & 0xffffffff)
+                else:
+                    self.assertIn(name, ("memcpy", "memmove"))
+                    start = src["offset"]
+                    if name == "memcpy":
+                        self.assertGreaterEqual(abs(offset - start), count)
+                    order = range(count)
+                    if offset > start and error != "forward":
+                        order = reversed(order)
+                    for i in order:
+                        data[offset + i] = data[start + i]
+                    if error == "pointer":
+                        result += 1
+                return {"reason": "invocation_complete", "invocation": {
+                    "value": hex(result), "buffers": [{"address": hex(address), "bytes_hex": data.hex()}]}}
+
+            return check_memory_ops(guest, arch)
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            with self.subTest(arch=arch):
+                self.assertEqual(run(arch, abi), {"memset": 32, "memcpy": 32, "memmove": 48, "memcmp": 46})
+        for fault, reason in (("tail", "memset.*bytes"), ("sign", "memcmp.*sign"),
+                              ("forward", "memmove.*bytes"), ("pointer", "memcpy.*pointer")):
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, reason):
+                run("aarch64", "aapcs64", fault)
+        with self.assertRaisesRegex(ValueError, "missing memset"):
+            check_memory_ops(lambda *args, **kwargs: {"found": False}, "x86")
 
     def test_bit_counts_resolve_each_width_and_check_the_guest_result(self):
         def only_32(op, **params):
