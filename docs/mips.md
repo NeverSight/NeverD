@@ -3789,6 +3789,12 @@ signed `ssize_t`. These types, `long` and the original `off_t` all have the
 pointer width. The distinction matters on n32, where registers are wider
 than pointers. Comparisons such as `memcmp` still return a signed `int`.
 
+For `fread` and `fwrite`, both input factors and the returned element
+count are unsigned `size_t`. The offset in `fseek` and the result of
+`ftell` are signed `long`. File descriptors, character arguments and
+stream status results use `int` even in n64. A call of `clearerr` or
+`rewind` has no result.
+
 The GNU declaration of `free` takes one pointer and has no result. A
 returning call with a validated void scalar signature clobbers v0. On a
 path around the call the register may still hold its incoming value. A

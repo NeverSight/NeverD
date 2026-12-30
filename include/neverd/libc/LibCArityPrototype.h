@@ -153,14 +153,44 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
   } else if (Name == "sysconf") {
     Function.ReturnType = NdType::makeInt(PointerBytes);
     Function.Params.emplace_back("name", Integer());
-  } else if (Name == "isatty") {
+  } else if (Name == "isatty" || Name == "close" || Name == "dup" ||
+             Name == "dup2") {
     Function.ReturnType = Integer();
     Function.Params.emplace_back("fd", Integer());
+    if (Name == "dup2")
+      Function.Params.emplace_back("newfd", Integer());
   } else if (Name == "__ctype_get_mb_cur_max") {
     Function.ReturnType = Size();
-  } else if (Name == "fileno") {
-    Function.ReturnType = Integer();
+  } else if (Name == "fread" || Name == "fwrite") {
+    // Counts are in elements. Both factors and the result are size_t.
+    Function.ReturnType = Size();
+    Function.Params.emplace_back("ptr", Pointer());
+    Function.Params.emplace_back("size", Size());
+    Function.Params.emplace_back("count", Size());
     Function.Params.emplace_back("stream", Pointer());
+  } else if (Name == "ftell" || Name == "fseek") {
+    auto Offset = NdType::makeInt(PointerBytes);
+    Function.ReturnType = Name == "ftell" ? Offset : Integer();
+    Function.Params.emplace_back("stream", Pointer());
+    if (Name == "fseek") {
+      Function.Params.emplace_back("offset", std::move(Offset));
+      Function.Params.emplace_back("whence", Integer());
+    }
+  } else if (Name == "fileno" || Name == "fflush" || Name == "fclose" ||
+             Name == "feof" || Name == "ferror" || Name == "fgetc" ||
+             Name == "getc" || Name == "clearerr" || Name == "rewind") {
+    Function.ReturnType =
+        Name == "clearerr" || Name == "rewind" ? NdType::makeVoid() : Integer();
+    Function.Params.emplace_back("stream", Pointer());
+  } else if (Name == "putc" || Name == "fputc") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("c", Integer());
+    Function.Params.emplace_back("stream", Pointer());
+  } else if (Name == "puts" || Name == "fputs") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("s", Pointer());
+    if (Name == "fputs")
+      Function.Params.emplace_back("stream", Pointer());
   } else if (isStandardAllocation(Name)) {
     Function.ReturnType = Pointer();
     if (Name == "calloc")

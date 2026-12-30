@@ -752,6 +752,53 @@ TEST(LibCArity, ByteSearchCanReturnAnInteriorPointer) {
   }
 }
 
+TEST(LibCArity, StreamCountsAndOffsetsUseDifferentSignedness) {
+  for (uint16_t Bytes : {4, 8}) {
+    SCOPED_TRACE(Bytes);
+    for (const char *Name :
+         {"fread", "fwrite", "fseek", "ftell", "feof", "ferror", "fflush",
+          "fclose", "fgetc", "getc", "fputc", "putc", "puts", "fputs",
+          "clearerr", "rewind", "close", "dup", "dup2"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuScalarPrototype(Name, LibCVariant::GNU, Bytes);
+      ASSERT_TRUE(F);
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Bytes);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      EXPECT_FALSE(F->ReturnedParameter);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+      if (F->Name == "clearerr" || F->Name == "rewind") {
+        EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Void);
+        ASSERT_EQ(F->Params.size(), 1u);
+        EXPECT_EQ(F->Params.front().second->Kind, NdTypeKind::Ptr);
+        continue;
+      }
+      const bool Transfer = F->Name == "fread" || F->Name == "fwrite";
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->IsSigned, !Transfer);
+      EXPECT_EQ(F->ReturnType->Size,
+                Transfer || F->Name == "ftell" ? Bytes : 4);
+      if (Transfer) {
+        ASSERT_EQ(F->Params.size(), 4u);
+        EXPECT_EQ(F->Params.front().second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(F->Params.back().second->Kind, NdTypeKind::Ptr);
+        for (unsigned I : {1, 2}) {
+          const auto &Type = F->Params[I].second;
+          EXPECT_EQ(Type->Kind, NdTypeKind::Int);
+          EXPECT_EQ(Type->Size, Bytes);
+          EXPECT_FALSE(Type->IsSigned);
+        }
+      } else if (F->Name == "fseek") {
+        ASSERT_EQ(F->Params.size(), 3u);
+        EXPECT_EQ(F->Params[1].second->Size, Bytes);
+        EXPECT_TRUE(F->Params[1].second->IsSigned);
+      }
+    }
+  }
+}
+
 TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
   for (uint16_t Bytes : {4, 8}) {
     SCOPED_TRACE(Bytes);
