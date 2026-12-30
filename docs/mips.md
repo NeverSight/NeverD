@@ -4022,8 +4022,11 @@ qualification.
 
 For GNU ELF signal-set routines, a local `sigset_t` can be borrowed for a
 call without exposing the saved link. This requires an original import with
-the matching fixed signature at every call, private caller stores, and a
-known outgoing area. Both mask arguments are checked at the call, after the
+the matching fixed signature at each returning call, private caller stores,
+and a known outgoing area. An unconditional failure with no successor at
+the end of a separate path cannot reach the saved-link reload. Its target
+still needs a provenance check, and the function gets no write boundary
+that another caller could reuse. Both mask arguments are checked after the
 delay slot. Each frame buffer must start outside the outgoing area, have
 unsigned-long alignment, and end at or below the first byte of the saved
 link. The user-space object occupies 128 bytes on o32, n32 and n64. A

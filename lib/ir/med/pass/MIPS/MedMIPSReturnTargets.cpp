@@ -183,9 +183,9 @@ bool nativeArgumentsAreNonFrame(
   return true;
 }
 
-// A fixed-size buffer only protects the suffix above its last byte. Require
-// a bound call at every site, including calls on paths without a return.
-// The slot and saved link must also survive all stores in the caller.
+// A fixed-size buffer only protects the suffix above its last byte. Bind
+// every call that can reach a return. The import slot and saved link must
+// also survive all stores in the caller.
 std::optional<int64_t> boundedBufferEnd(
     const MedFunc &Function, const TargetRegInfo &TRI,
     llvm::ArrayRef<MIPSImportedBuffer> Buffers,
@@ -202,6 +202,14 @@ std::optional<int64_t> boundedBufferEnd(
       --Remaining;
       if (Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL)
         continue;
+      // An unconditional failure at the end of a separate path cannot
+      // change a later call or the link used by a return. Still check its
+      // target and never publish a write boundary for such a function.
+      if (Call.DoesNotReturn && !Call.IsTailCall && Call.NumInputs == 1 &&
+          !ExternalWrite && Block.Succs.empty() && &Call == &Block.Ops.back()) {
+        Checked.Arguments[&Call].Registers = UINT32_MAX;
+        continue;
+      }
       if (ExternalWrite || Buffers.empty() || !Call.CallSiteId ||
           Call.SourceCallHint || Call.IsTailCall || Call.DoesNotReturn ||
           Buffers.front().CallSiteId != Call.CallSiteId)
@@ -1501,8 +1509,7 @@ bool hasMIPSSourceReturnTargets(
       UnexposedFrame = !HasCalls || FrameIsUnexposed(mips::GuardedCalls{});
       if (!*UnexposedFrame && QualifiedMemory && !PrivateStores &&
           SavedFPRs.empty() && MergeStores.empty() &&
-          Format == BinaryFormat::ELF && ImportedBuffers.size() == CallCount &&
-          Calls.size() == CallCount) {
+          Format == BinaryFormat::ELF && !ImportedBuffers.empty()) {
         mips::GuardedCalls Buffers;
         auto End =
             boundedBufferEnd(Function, TRI, ImportedBuffers, ClosedPrivateStart,

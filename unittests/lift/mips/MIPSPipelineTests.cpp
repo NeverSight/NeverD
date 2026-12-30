@@ -1854,6 +1854,45 @@ TEST(MIPSScalarCalls, SignalSetWritesMustEndBeforeTheSavedLink) {
   }
 }
 
+TEST(MIPSScalarCalls, SignalSetAndTerminalFailureHaveSeparatePaths) {
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (bool Terminal : {false, true})
+      for (bool Overlap : {false, true}) {
+        SCOPED_TRACE(Terminal);
+        SCOPED_TRACE(Overlap);
+        const uint32_t Caller[] = {
+            0x67bdff70, 0xffbf0088, // allocate 144, save ra
+            0x0c004058, Overlap ? 0x67a40010u : 0x67a40008u,
+            0x14400004, 0, // bnez v0, failure
+            0xdfbf0088, 0x03e00008,
+            0x67bd0090, 0x0c004054,
+            0x67a40000, // jal failure, expose sp
+            0xdfbf0088, 0x03e00008,
+            0x67bd0090};
+        auto Image = scalarImportImage(A, "sigemptyset", Caller);
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        Image->MIPS->FPABI = 1;
+        Import Failure;
+        Failure.Name = Terminal ? "__stack_chk_fail" : "failure";
+        Failure.IATAddr = 0x4020;
+        Image->Imports.push_back(Failure);
+        Image->ImportStubIndices[0x10150] = 1;
+        for (bool LLVM : {false, true}) {
+          SCOPED_TRACE(LLVM);
+          llvm::LLVMContext Context;
+          PipelineOptions Options;
+          Options.OnlyFunctionEntries = {Image->Entry};
+          Options.LiftMode = LLVM;
+          Options.EmitDumpOutput = false;
+          auto Result = Pipeline().run(*Image, Context, Options);
+          EXPECT_EQ(Result.Success, Terminal && !Overlap) << Result.Error;
+        }
+      }
+  }
+}
+
 TEST(MIPSScalarCalls, N32BufferAndReadUseOneFrameLocation) {
   for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
     SCOPED_TRACE(getArchName(A));
