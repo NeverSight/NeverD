@@ -267,6 +267,57 @@ TEST(SymMBAHigherProduct, DropsOnlyProvenDeadOneBitSelectors) {
   Check(Live, Live);
 }
 
+TEST(SymMBAHigherProduct, FlatUnitPairsNeedNoArithmeticTable) {
+  for (unsigned W : {6u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto P = C.mkMul(C.mkLShr(X, Y), C.mkOr(X, C.mkNot(Y)));
+    auto Q = C.mkMul(C.mkAShr(Y, X), C.mkOr(C.mkAdd(X, Y), C.mkOne(W)));
+    auto Input = C.mkAdd(P, Q);
+    MBAOptions Opts;
+    Opts.MaxTableBytes = 1;
+    for (bool Expand : {false, true}) {
+      detail::WorkBudget Budget(32);
+      detail::SolveReport Report;
+      EXPECT_EQ(detail::solveArithmetic(C, Input, Opts, Budget, Report, Expand),
+                Input);
+      EXPECT_EQ(Report.Outcome, MBAOutcome::NotApplicable);
+      EXPECT_FALSE(Report.BudgetExhausted);
+      ASSERT_GT(Budget.used(), 0u);
+      EXPECT_LT(Budget.used(), 32u);
+      detail::WorkBudget Tight(Budget.used() - 1);
+      detail::SolveReport Refused;
+      EXPECT_EQ(detail::solveArithmetic(C, Input, Opts, Tight, Refused, Expand),
+                Input);
+      EXPECT_TRUE(Refused.BudgetExhausted);
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, SharedAndHiddenFactorsStillNormalize) {
+  SymContext C;
+  auto X = C.mkVar("x", 8);
+  auto Masked = C.mkAnd(X, C.mkConst(8, 0xf0));
+  auto Joined = C.mkOr(C.mkOne(8), Masked);
+  auto A = C.mkVar("a", 8), B = C.mkVar("b", 8);
+  auto Common = C.mkMul(Masked, C.mkAdd(A, B));
+  // All four raw factors differ in the second sum, but the literal OR
+  // expands to 1 + Masked and exposes the same shared coordinate.
+  for (auto Word : {Masked, Joined}) {
+    auto Input = C.mkAdd(C.mkMul(Word, A), C.mkMul(Masked, B));
+    auto Expected = Word == Masked ? Common : C.mkAdd(Common, A);
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    detail::WorkBudget Budget(65536);
+    detail::SolveReport Report;
+    EXPECT_EQ(detail::solveArithmetic(C, Input, Opts, Budget, Report),
+              Expected);
+    EXPECT_EQ(Report.Evidence, MBAEvidence::Derivation);
+    EXPECT_FALSE(Report.BudgetExhausted);
+  }
+}
+
 TEST(SymMBAHigherProduct, PositiveOrArmsPreserveButDoNotIsolateAProduct) {
   for (unsigned W : {4u, 64u}) {
     SCOPED_TRACE(W);

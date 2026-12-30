@@ -548,20 +548,41 @@ public:
     return true;
   }
 
+  bool isFlatFactor(SymRef Child) const {
+    const auto Op = Ctx.op(Child);
+    return Op != SymOp::Add && Op != SymOp::Mul && !expandsComplement(Child) &&
+           !hasLiteralUnionShape(Child) &&
+           !ComplementCoordinates.contains(Child.index());
+  }
+
   bool isFlatProduct(SymRef R) {
     if (Ctx.numOperands(R) <
         limits::kSymMBAArithmeticNormalizeCtxNumOperandsRLimit)
       return false;
-    for (SymRef Child : Ctx.operands(R)) {
-      if (!Resources.charge(1))
+    for (SymRef Child : Ctx.operands(R))
+      if (!Resources.charge(1) || !isFlatFactor(Child))
         return false;
-      SymOp Op = Ctx.op(Child);
-      if (Op == SymOp::Add || Op == SymOp::Mul || expandsComplement(Child) ||
-          hasLiteralUnionShape(Child) ||
-          ComplementCoordinates.contains(Child.index()))
-        return false;
-    }
     return true;
+  }
+
+  // Two unit monomials on four distinct coordinates are already expanded.
+  // There is no shared factor or nonunit coefficient to take out. Both
+  // emitters would intern the original products and sum. This says nothing
+  // about other readings of the words inside these opaque coordinates.
+  bool isReducedProductPair(SymRef Root) const {
+    if (Ctx.op(Root) != SymOp::Add || Ctx.numOperands(Root) != 2)
+      return false;
+    const auto Terms = Ctx.operands(Root);
+    for (SymRef Term : Terms) {
+      if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) != 2)
+        return false;
+      for (SymRef Factor : Ctx.operands(Term))
+        if (Ctx.isConst(Factor) || !isFlatFactor(Factor))
+          return false;
+    }
+    const auto A = Ctx.operands(Terms[0]), B = Ctx.operands(Terms[1]);
+    return A[0] != A[1] && B[0] != B[1] && A[0] != B[0] && A[0] != B[1] &&
+           A[1] != B[0] && A[1] != B[1];
   }
 
   const Polynomial *normalize(SymRef Root, unsigned *AtomCount = nullptr) {
@@ -1413,6 +1434,12 @@ SymRef normalizeArithmeticImpl(SymContext &Ctx, SymRef E,
     }
     return E;
   };
+  // Six operand edges and all six coordinate comparisons, no table.
+  constexpr size_t PairWork = 6 + 6;
+  if (Budget.canConsume(PairWork) && Normalizer.isReducedProductPair(E)) {
+    Budget.consume(PairWork);
+    return E;
+  }
   unsigned Atoms = 0;
   const auto *Original = Normalizer.normalize(E, &Atoms);
   if (!Original)
