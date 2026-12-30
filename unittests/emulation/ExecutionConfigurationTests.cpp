@@ -37,6 +37,41 @@ ExecutionConfiguration checked(GuestArchitecture ISA) {
                         : ExecutionContract::CheckedAArch64;
   return Config;
 }
+TEST(ExecutionConfiguration, I386ResolvesOnlyToThe32BitSoftwareProfile) {
+  ExecutionConfiguration Config;
+  Config.Architecture = GuestArchitecture::X86;
+  const auto R = llvm::cantFail(resolveExecutionConfiguration(Config));
+  EXPECT_EQ(R.Configuration.Backend, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(R.Configuration.VirtualAddressBits, 32u);
+  EXPECT_EQ(R.Capabilities.Privilege, ExecutionPrivilege::Flat);
+  EXPECT_EQ(R.Capabilities.AddressModel, ExecutionAddressModel::Flat);
+  EXPECT_EQ(R.Capabilities.PageSize, 4096u);
+  EXPECT_TRUE(R.Capabilities.supports(ExecutionFeature::ScalarInteger));
+  EXPECT_FALSE(R.Capabilities.supports(ExecutionFeature::MemoryPreflight));
+  EXPECT_FALSE(R.Capabilities.supports(ExecutionFeature::ThreadPointer));
+  EXPECT_FALSE(R.Capabilities.SupportsNativeExecution);
+  auto Reject = [](const ExecutionConfiguration &C) {
+    auto Result = resolveExecutionConfiguration(C);
+    EXPECT_FALSE(bool(Result));
+    llvm::consumeError(Result.takeError());
+  };
+  Config.VirtualAddressBits = 64;
+  Reject(Config);
+  Config.VirtualAddressBits = 32;
+  for (auto Backend : {ExecutionBackendKind::KVM, ExecutionBackendKind::WHP,
+                       ExecutionBackendKind::HVF}) {
+    Config.Backend = Backend;
+    Reject(Config);
+  }
+  Config.Backend = ExecutionBackendKind::Unicorn;
+  for (auto Contract :
+       {ExecutionContract::CheckedX64, ExecutionContract::CheckedAArch64,
+        ExecutionContract::CheckedUserX64, ExecutionContract::Legacy}) {
+    Config.Contract = Contract;
+    Reject(Config);
+  }
+}
+
 TEST(ExecutionConfiguration, NativeDriverProfilesAreBackendQualified) {
   for (auto Backend : {ExecutionBackendKind::KVM, ExecutionBackendKind::WHP,
                        ExecutionBackendKind::HVF}) {
@@ -450,7 +485,8 @@ TEST(ExecutionConfiguration, InvalidBudgetsDoNotStartNativeCPU) {
 }
 TEST(ExecutionConfiguration,
      ReportedSoftwareMMIOExecutesThroughGuestInstructions) {
-  for (auto ISA : {GuestArchitecture::X64, GuestArchitecture::AArch64}) {
+  for (auto ISA : {GuestArchitecture::X86, GuestArchitecture::X64,
+                   GuestArchitecture::AArch64}) {
     ExecutionConfiguration Config;
     Config.Backend = ExecutionBackendKind::Unicorn;
     Config.Architecture = ISA;
@@ -491,9 +527,12 @@ TEST(ExecutionConfiguration,
     ASSERT_EQ(llvm::toString(CPU.map(Code, PageSize, Read | Write | Execute)),
               "");
     ASSERT_EQ(llvm::toString(CPU.mapMMIO(Device, PageSize, std::move(IO))), "");
-    if (ISA == GuestArchitecture::X64) {
+    if (ISA == GuestArchitecture::X86 || ISA == GuestArchitecture::X64) {
+      // MOV EAX, [ECX] uses the same bytes with RCX in long mode.
       ASSERT_EQ(llvm::toString(CPU.write(Code, LoadDeviceX64)), "");
-      ASSERT_EQ(llvm::toString(CPU.setReg(X64Register::CX, Device)), "");
+      auto Address = ISA == GuestArchitecture::X86 ? CPURegister::X86ECX
+                                                   : CPURegister::X64CX;
+      ASSERT_EQ(llvm::toString(CPU.writeRegister(Address, {Device, 0})), "");
     } else {
       std::vector<uint8_t> Bytes(sizeof(LoadDeviceARM));
       for (size_t I = 0; I < std::size(LoadDeviceARM); ++I)
@@ -512,8 +551,9 @@ TEST(ExecutionConfiguration,
     ASSERT_EQ(llvm::toString(CPU.run(Code, Timeout)), "");
     EXPECT_FALSE(CPU.fault());
     const auto Result = llvm::cantFail(CPU.readRegister(
-        ISA == GuestArchitecture::X64 ? CPURegister::X64AX
-                                      : CPURegister::AArch64X0));
+        ISA == GuestArchitecture::X86   ? CPURegister::X86EAX
+        : ISA == GuestArchitecture::X64 ? CPURegister::X64AX
+                                        : CPURegister::AArch64X0));
     EXPECT_EQ(Result[0], DeviceValue);
     EXPECT_EQ(DeviceReads, 1u);
   }

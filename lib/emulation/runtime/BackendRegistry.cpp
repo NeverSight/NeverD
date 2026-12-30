@@ -3,12 +3,13 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "BackendRegistry.h"
+
 #include "../arch/aarch64/CheckedAArch64Backend.h"
 #include "../arch/x86_64/CheckedX64Backend.h"
 #include "../backends/MachineFactories.h"
 #include "HostEnvironment.h"
 
-#include "neverd/emulation/CPU.h"
 #ifdef NEVERD_EMULATION_UNICORN
 #include "../backends/unicorn/UnicornBackend.h"
 #endif
@@ -83,7 +84,8 @@ const char *guestArchitectureName(GuestArchitecture Architecture) {
 llvm::Expected<ExecutionBackendBuild>
 queryExecutionBackendBuild(ExecutionBackendKind Kind, GuestArchitecture ISA) {
   using Availability = BackendAvailability;
-  if (ISA != GuestArchitecture::X64 && ISA != GuestArchitecture::AArch64)
+  if (ISA != GuestArchitecture::X64 && ISA != GuestArchitecture::AArch64 &&
+      ISA != GuestArchitecture::X86)
     return diagnostic::error(diagnostic::Architecture);
   switch (Kind) {
   case ExecutionBackendKind::Unicorn:
@@ -145,7 +147,8 @@ llvm::Expected<std::unique_ptr<ExecutionBackend>>
 createCheckedBackend(ExecutionBackendKind Kind,
                      std::shared_ptr<AddressSpace> Space,
                      GuestArchitecture Architecture, bool UserMode,
-                     const ExecutionCapabilities &Capabilities, bool Parallel) {
+                     const ExecutionCapabilities &Capabilities, bool Parallel,
+                     const std::shared_ptr<const uint64_t> &EL0StackPointer) {
   auto Memory = MemoryProjection::create(Space);
   if (!Memory)
     return Memory.takeError();
@@ -183,7 +186,7 @@ createCheckedBackend(ExecutionBackendKind Kind,
   if (!Machine)
     return Machine.takeError();
   return CheckedAArch64Backend::create(std::move(*Memory), std::move(*Machine),
-                                       UserMode);
+                                       UserMode, EL0StackPointer);
 }
 
 // The availability a test gave the native backends, or -1 for the host's.
@@ -196,7 +199,8 @@ bool nativeKind(ExecutionBackendKind Kind) {
 
 llvm::Expected<BackendSelection>
 createResolvedBackend(ResolvedExecutionConfiguration Resolved,
-                      std::shared_ptr<AddressSpace> Space) {
+                      std::shared_ptr<AddressSpace> Space,
+                      const std::shared_ptr<const uint64_t> &EL0StackPointer) {
   const auto &Config = Resolved.Configuration;
   const auto Kind = Config.Backend;
   if (auto E = checkBackendBuild(Kind, Config.Architecture))
@@ -221,7 +225,8 @@ createResolvedBackend(ResolvedExecutionConfiguration Resolved,
       Kind, std::move(Space), Config.Architecture,
       Config.Privilege == ExecutionPrivilege::User, Resolved.Capabilities,
       (Config.RequiredFeatures & ExecutionFeature::ParallelCPUs) !=
-          ExecutionFeature::None);
+          ExecutionFeature::None,
+      EL0StackPointer);
   if (!CPU)
     return CPU.takeError();
   return BackendSelection{std::move(*CPU), Kind,
@@ -239,11 +244,21 @@ void setNativeBackendUnavailabilityForTesting(
 llvm::Expected<BackendSelection>
 createExecutionBackend(const ExecutionConfiguration &Configuration,
                        std::shared_ptr<AddressSpace> Space) {
+  return createExecutionBackend(Configuration, std::move(Space), {});
+}
+
+llvm::Expected<BackendSelection>
+createExecutionBackend(const ExecutionConfiguration &Configuration,
+                       std::shared_ptr<AddressSpace> Space,
+                       const std::shared_ptr<const uint64_t> &EL0StackPointer) {
+  if (EL0StackPointer &&
+      Configuration.Contract != ExecutionContract::CheckedAArch64)
+    return diagnostic::error(diagnostic::Register);
   auto Resolved = resolveExecutionConfiguration(Configuration);
   if (!Resolved)
     return Resolved.takeError();
   const auto Native = Resolved->Configuration.Backend;
-  auto Selection = createResolvedBackend(*Resolved, Space);
+  auto Selection = createResolvedBackend(*Resolved, Space, EL0StackPointer);
   if (Selection || Configuration.Backend != ExecutionBackendKind::Auto ||
       !nativeKind(Native))
     return Selection;
@@ -271,7 +286,8 @@ createExecutionBackend(const ExecutionConfiguration &Configuration,
       (llvm::Twine(executionBackendName(Native)) + " (" +
        Unavailable->reason() + ") " + execution::HostUnavailableSelection)
           .str();
-  auto Fallback = createResolvedBackend(std::move(*Portable), std::move(Space));
+  auto Fallback = createResolvedBackend(std::move(*Portable), std::move(Space),
+                                        EL0StackPointer);
   if (!Fallback) {
     llvm::consumeError(Fallback.takeError());
     return NativeError();

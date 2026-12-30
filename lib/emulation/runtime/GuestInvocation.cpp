@@ -43,6 +43,8 @@ llvm::Error GuestInvocation::validate(const GuestInvocationRequest &R,
     return ABI.takeError();
   if (ABI->info().Architecture != Architecture)
     return failure("guest invocation ABI does not match the CPU architecture");
+  if (R.Entry > ABI->info().wordMax())
+    return failure("guest invocation entry exceeds the ABI word size");
   uint64_t Total = 0;
   for (const auto &B : R.Buffers) {
     if (B.Size > ByteLimit || B.Input.size() > B.Size)
@@ -52,10 +54,13 @@ llvm::Error GuestInvocation::validate(const GuestInvocationRequest &R,
       return failure("guest invocation payload exceeds the transfer bound");
     Total += Size;
   }
-  for (const auto &A : R.Arguments)
+  for (const auto &A : R.Arguments) {
+    if (A.Value > ABI->info().wordMax())
+      return failure("guest invocation argument exceeds the ABI word size");
     if (A.Buffer &&
         (*A.Buffer >= R.Buffers.size() || A.Value > R.Buffers[*A.Buffer].Size))
       return failure("guest invocation argument refers outside its buffer");
+  }
   return llvm::Error::success();
 }
 
@@ -80,6 +85,7 @@ llvm::Expected<std::unique_ptr<GuestInvocation>> GuestInvocation::prepare(
   if (!ABI)
     return ABI.takeError();
   if (!Entry || !Plan.ReturnPC || Entry == Plan.ReturnPC || !Plan.StackSize ||
+      Entry > ABI->info().wordMax() || Plan.ReturnPC > ABI->info().wordMax() ||
       Plan.StackSize > execution_limit::TransferBytes ||
       Plan.StackSize > UINT64_MAX - Plan.StackBase ||
       contains(Plan.StackBase, Plan.StackSize, Entry) ||

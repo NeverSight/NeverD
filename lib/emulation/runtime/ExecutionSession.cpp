@@ -184,9 +184,7 @@ ExecutionSession::admitDeferredInstruction() {
     return diagnostic::error(runtime::SessionDeferred);
   if (auto E = CPU->validateBacking(0, 0))
     return std::move(E);
-  const auto PCRegister = CPU->architecture() == GuestArchitecture::X64
-                              ? CPURegister::X64PC
-                              : CPURegister::AArch64PC;
+  const auto PCRegister = programCounterRegister(CPU->architecture());
   auto PC = CPU->readRegister(PCRegister);
   if (!PC)
     return PC.takeError();

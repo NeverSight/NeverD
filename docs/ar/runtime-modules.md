@@ -169,7 +169,7 @@ neverd execution E:\lab\execution.json --modules=E:\lab\modules.json
 }
 ```
 
-سياسة الوقت هي `active_work` أو `absolute_deadline`، ولا يُنشئ فكّها ميزانية ولا يعيد ضبطها. ويقبل `executionSupplyFromJSON` الحقلين `token` و`bindings` بالضبط، ويتألف الرمز من `owner` و`version` و`sequence`. ويتطلب `guestInvocationFromJSON` نقطة دخول صريحة وABI قياسية، هي `win64` أو `sysv_amd64` أو `aapcs64`: فـ `instance_id` الفارغ يختار عنوان ضيف مطلقًا، والقيمة غير الفارغة تجعل `entry` عنوانًا نسبيًا RVA، وتستخدم مؤشرات المخازن `buffer` مع `offset` اختياري. وكل المدخلات لا تتجاوز 2 MiB؛ وتفشل الحقول المجهولة أو المكررة والأعداد الكسرية وفيض uint64 صراحةً، وتقبل الحقول غير الموقَّعة أعدادًا صحيحة JSON أو سلاسل عشرية/`0x`. وتعيد المرمِّزات `schema_version: 1` وتكتب كل قيمة uint64 سلسلةً سداسية عشرية.
+سياسة الوقت هي `active_work` أو `absolute_deadline`، ولا يُنشئ فكّها ميزانية ولا يعيد ضبطها. ويقبل `executionSupplyFromJSON` الحقلين `token` و`bindings` بالضبط، ويتألف الرمز من `owner` و`version` و`sequence`. ويتطلب `guestInvocationFromJSON` نقطة دخول صريحة وABI قياسية، هي `win64` أو `linux_kernel_i386`، `sysv_amd64` أو `aapcs64`: فـ `instance_id` الفارغ يختار عنوان ضيف مطلقًا، والقيمة غير الفارغة تجعل `entry` عنوانًا نسبيًا RVA، وتستخدم مؤشرات المخازن `buffer` مع `offset` اختياري. وكل المدخلات لا تتجاوز 2 MiB؛ وتفشل الحقول المجهولة أو المكررة والأعداد الكسرية وفيض uint64 صراحةً، وتقبل الحقول غير الموقَّعة أعدادًا صحيحة JSON أو سلاسل عشرية/`0x`. وتعيد المرمِّزات `schema_version: 1` وتكتب كل قيمة uint64 سلسلةً سداسية عشرية.
 
 ## حمل العمل المستمر والبيئة
 

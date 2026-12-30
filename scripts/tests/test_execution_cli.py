@@ -287,6 +287,58 @@ class ExecutionCLI(unittest.TestCase):
         cli.request("quit", "quit")
         cli.finish()
 
+    def test_i386_buffer_and_regparm_invocations_agree_with_the_sdk(self):
+        config = self.config("4890", 0x10001)  # dec eax in 32-bit mode
+        env = config["environment"]
+        env["cpu"].update(architecture="x86", contract="software-cpu-v1")
+        # Store edx through eax. Return edx + ecx + the fourth argument.
+        env["regions"][0]["bytes_hex"] = "4890".ljust(512, "0") + "891089D001C803442404C3"
+        direct = self.direct(config)
+        cli = self.live(config)
+        call = {"entry": "0x10100", "abi": "linux_kernel_i386",
+                "arguments": [{"buffer": 0}, {"value": "0xfffffffe"}, {"value": 2}, {"value": 42}],
+                "buffers": [{"size": 4, "capture": True}]}
+        for identity, op, fields in (("start", "run", {}), ("queue", "invoke", {"invocation": call}),
+                                     ("call", "run", {}), ("resume", "resume", {}), ("end", "run", {})):
+            expected, error = self.direct_command(direct, identity, op, **fields)
+            self.assertIsNone(error)
+            actual = cli.request(identity, op, **fields)
+            self.assertTrue(actual["ok"], actual)
+            if identity == "call":
+                # These are independent executions. Validate both elapsed
+                # times and compare every deterministic field, including
+                # the instruction and event counts.
+                for reply in (actual, expected):
+                    elapsed = reply["result"]["invocation"].pop("microseconds")
+                    self.assertRegex(elapsed, r"^0x[0-9A-F]{1,16}$")
+            self.assertEqual(actual, expected)
+            if identity == "call":
+                event = actual["result"]
+                self.assertEqual(event["reason"], "invocation_complete")
+                self.assertEqual(event["invocation"]["value"], "0x2A")
+                self.assertEqual(event["invocation"]["buffers"][0]["bytes_hex"], "feffffff")
+        cli.request("quit", "quit")
+        cli.finish()
+
+    def test_i386_buffer_addresses_must_fit_the_guest(self):
+        for field in ("entry", "stop_pc", "stack_pointer", "region", "return_pc"):
+            with self.subTest(field=field):
+                config = self.config()
+                env = config["environment"]
+                env["cpu"].update(architecture="x86", contract="software-cpu-v1")
+                if field == "region":
+                    env["regions"][-1].update(address=0xfffff000, size=8192)
+                elif field == "return_pc":
+                    env["invocation"][field] += 1 << 32
+                else:
+                    env[field] += 1 << 32
+                path = self.write("outside.json", config)
+                run = subprocess.run([self.cli, "execution", path], input=b"", capture_output=True,
+                                     timeout=30)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, b"")
+                self.assertIn(b"buffer", run.stderr)
+
     def test_invocation_captures_exact_binary_output_and_restores_stage(self):
         cli = self.live()
         cli.request("run", "run")

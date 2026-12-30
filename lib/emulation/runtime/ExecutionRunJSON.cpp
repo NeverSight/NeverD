@@ -573,6 +573,8 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
     R.ABI = IntegerCallingConvention::Win64;
   else if (ABI == "sysv_amd64")
     R.ABI = IntegerCallingConvention::SysVAMD64;
+  else if (ABI == "linux_kernel_i386")
+    R.ABI = IntegerCallingConvention::LinuxKernelI386;
   else if (ABI == "aapcs64")
     R.ABI = IntegerCallingConvention::AAPCS64;
   else

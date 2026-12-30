@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+NEVERD_UNICORN_DIAGNOSTIC(X86Address, "x86 guest address exceeds 32 bits")
 NEVERD_UNICORN_DIAGNOSTIC(OperationSeparator, ": ")
 NEVERD_UNICORN_DIAGNOSTIC(RAMBackingRangeIsUnmappedOrOverflowing,
                           "RAM backing range is unmapped or overflowing")

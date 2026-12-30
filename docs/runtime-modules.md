@@ -630,8 +630,10 @@ and an optional `offset`. These representations cannot be mixed in one argument.
 }
 ```
 
-Supported explicit ABIs are `win64`, `sysv_amd64` and `aapcs64`; this codec adds
-no OS adapter or application execution example. The engine still checks the
+The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
+`linux_kernel_i386`.
+Each value, guest address and stack slot in that last ABI is one 32-bit
+word. The engine checks the
 actual architecture, stage, private stack and environment capabilities before
 installation. The codec bounds argument/buffer counts and the ABI-aligned
 aggregate payload against the supplied transfer limit. It decodes only supplied

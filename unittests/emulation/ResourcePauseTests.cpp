@@ -22,6 +22,9 @@ constexpr uint64_t Missing = 0x50000, Output = 0x60000, Stack = 0x80000;
 constexpr uint64_t SP = Stack + Page - 128;
 class ResourceCPU : public testing::TestWithParam<ExecutionContract> {
 protected:
+  explicit ResourceCPU(GuestArchitecture Arch = GuestArchitecture::X64)
+      : ISA(Arch) {}
+  const GuestArchitecture ISA;
   std::shared_ptr<AddressSpace> Space;
   std::shared_ptr<ExecutionBudget> Budget;
   std::unique_ptr<ExecutionSession> Session;
@@ -30,8 +33,8 @@ protected:
   std::function<void(uint64_t)> Observer;
   std::function<bool(const BackendFault &)> Exception;
   void SetUp() override {
-    const auto Available = llvm::cantFail(queryExecutionBackendBuild(
-        ExecutionBackendKind::Unicorn, GuestArchitecture::X64));
+    const auto Available = llvm::cantFail(
+        queryExecutionBackendBuild(ExecutionBackendKind::Unicorn, ISA));
     if (Available.Availability != BackendAvailability::Available)
       GTEST_SKIP() << Available.Reason;
     Space = llvm::cantFail(AddressSpace::create(
@@ -46,9 +49,11 @@ protected:
     ASSERT_EQ(llvm::toString(Space->write(Code, Bytes)), "");
     ASSERT_EQ(llvm::toString(Space->map(Stack, Page, Read | Write)), "");
     auto Selected = createExecutionBackend(ExecutionBackendKind::Unicorn,
-                                           GetParam(), Space);
+                                           GetParam(), Space, ISA);
     ASSERT_TRUE(bool(Selected)) << llvm::toString(Selected.takeError());
-    ASSERT_EQ(llvm::toString(Selected->CPU->setReg(X64Register::SP, SP)), "");
+    ASSERT_EQ(llvm::toString(Selected->CPU->writeRegister(
+                  stackPointerRegister(ISA), {SP, 0})),
+              "");
     auto Created = ExecutionSession::create(
         std::move(Selected->CPU), Budget, Exception,
         [this](uint64_t PC, uint32_t) {
@@ -82,6 +87,98 @@ protected:
     EXPECT_FALSE(Session->cpu().fault());
   }
 };
+class I386ResourceCPU : public ResourceCPU {
+protected:
+  I386ResourceCPU() : ResourceCPU(GuestArchitecture::X86) {}
+  uint64_t reg(CPURegister R) {
+    return llvm::cantFail(Session->cpu().readRegister(R))[0];
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(Unicorn, I386ResourceCPU,
+                         testing::Values(ExecutionContract::Software));
+
+TEST_P(I386ResourceCPU, ScalarLoadResumesAtEIPWithTheOriginalDestination) {
+  // DEC EAX is a separate instruction in i386 mode.
+  const uint8_t Bytes[] = {0x48, 0x8B, 0x03, 0x90};
+  start(Bytes, Code + 3);
+  ASSERT_TRUE(Session);
+  llvm::cantFail(
+      Session->cpu().writeRegister(CPURegister::X86EBX, {Missing, 0}));
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  ASSERT_TRUE(Exit.CPU->Resource);
+  EXPECT_EQ(Exit.CPU->Resource->ResumePC, Code + 1);
+  EXPECT_EQ(Exit.CPU->Resource->Fault.Size, 4u);
+  EXPECT_EQ(reg(CPURegister::X86EAX), UINT32_MAX);
+  EXPECT_EQ(reg(CPURegister::X86ESP), SP);
+  EXPECT_EQ(Budget->instructions(), 2u);
+  EXPECT_NE(llvm::toString(Session->acknowledgeResourcePause()), "");
+  const uint8_t Input[] = {0x78, 0x56, 0x34, 0xF2};
+  map(Missing, Input, Read);
+  resumed(Code + 1);
+  EXPECT_EQ(reg(CPURegister::X86EAX), 0xF2345678u);
+  EXPECT_EQ(reg(CPURegister::X86ESP), SP);
+}
+
+TEST_P(I386ResourceCPU, UnmappedCallTargetDoesNotPushASecondReturnAddress) {
+  const uint8_t Bytes[] = {0xff, 0xd0, 0x90};
+  start(Bytes, Code + 2);
+  ASSERT_TRUE(Session);
+  llvm::cantFail(
+      Session->cpu().writeRegister(CPURegister::X86EAX, {Missing, 0}));
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  ASSERT_TRUE(Exit.CPU->Resource);
+  EXPECT_EQ(Exit.CPU->Resource->ResumePC, Missing);
+  EXPECT_EQ(reg(CPURegister::X86ESP), SP - 4);
+  EXPECT_EQ(llvm::cantFail(Space->readInteger(SP - 4, 4)), Code + 2);
+  const uint8_t Return[] = {0xc3};
+  map(Missing, Return, Read | Execute);
+  resumed(Missing);
+  EXPECT_EQ(reg(CPURegister::X86ESP), SP);
+}
+
+TEST_P(I386ResourceCPU, RepMovsbPreservesCompletedIterations) {
+  const uint8_t Bytes[] = {0xf3, 0xa4, 0x90};
+  start(Bytes, Code + 2);
+  ASSERT_TRUE(Session);
+  map(Data, {});
+  map(Output, {});
+  llvm::cantFail(Space->writeInteger(Data + Page - 2, 0xbbaa, 2));
+  auto &CPU = Session->cpu();
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86ESI, {Data + Page - 2, 0}));
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86EDI, {Output, 0}));
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86ECX, {4, 0}));
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  EXPECT_EQ(reg(CPURegister::X86ESI), Data + Page);
+  EXPECT_EQ(reg(CPURegister::X86EDI), Output + 2);
+  EXPECT_EQ(reg(CPURegister::X86ECX), 2u);
+  llvm::cantFail(Space->writeInteger(Data + Page - 2, 0xeeee, 2));
+  const uint8_t More[] = {0xcc, 0xdd};
+  map(Data + Page, More);
+  resumed(Code);
+  EXPECT_EQ(llvm::cantFail(Space->readInteger(Output, 4)), 0xddccbbaau);
+  EXPECT_EQ(reg(CPURegister::X86ECX), 0u);
+}
+
+TEST_P(I386ResourceCPU, UnsupportedReadModifyWriteRemainsTerminal) {
+  const uint8_t Bytes[] = {0xff, 0x03, 0x90};
+  start(Bytes, Code + 2);
+  ASSERT_TRUE(Session);
+  llvm::cantFail(
+      Session->cpu().writeRegister(CPURegister::X86EBX, {Missing, 0}));
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  EXPECT_EQ(Exit.CPU->Kind, ExecutionExitKind::GuestFault);
+  EXPECT_TRUE(Observed.empty());
+  EXPECT_TRUE(Session->cpu().fault());
+}
+
 TEST_P(ResourceCPU, ScalarReadRetainsStateAndRequiresMappingAndExactPC) {
   const uint8_t Bytes[] = {0x48, 0x8B, 0x03, 0x90};
   start(Bytes, Code + 3);

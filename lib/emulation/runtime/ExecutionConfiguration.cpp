@@ -74,7 +74,8 @@ ExecutionCapabilities profile(ExecutionContract Contract, GuestArchitecture ISA,
   const bool Checked = Model != ExecutionAddressModel::Flat;
   const bool User = Privilege == ExecutionPrivilege::User;
   const unsigned Bits =
-      !Checked ? std::numeric_limits<uint64_t>::digits
+      ISA == GuestArchitecture::X86 ? 32
+      : !Checked                    ? std::numeric_limits<uint64_t>::digits
       : ISA == GuestArchitecture::X64
           ? x64::PageBits + x64::TableBits * x64::TableLevels
           : aarch64::PageBits + aarch64::TableBits * aarch64::TableLevels;
@@ -122,7 +123,8 @@ llvm::Expected<ExecutionCapabilities>
 executionCapabilities(ExecutionContract Contract,
                       GuestArchitecture Architecture) {
   if (Architecture != GuestArchitecture::X64 &&
-      Architecture != GuestArchitecture::AArch64)
+      Architecture != GuestArchitecture::AArch64 &&
+      Architecture != GuestArchitecture::X86)
     return diagnostic::error(diagnostic::Architecture);
 #define NEVERD_EXECUTION_PROFILE(Name, ContractID, ISA, Privilege, Model,      \
                                  Features, Native, Allowlist)                  \

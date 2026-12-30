@@ -163,10 +163,19 @@ struct UnicornBackend::Impl {
     return Memory->mutableMemory();
   }
 
+  bool outsideCPU(uint64_t Address, uint64_t Size) const {
+    return Architecture == GuestArchitecture::X86 &&
+           (Address > UINT32_MAX || Size > (uint64_t{1} << 32) - Address);
+  }
   llvm::Error synchronize() {
     if (ProjectedSpace.lock() == Memory->addressSpace() &&
         Generation == Memory->mappingGeneration())
       return llvm::Error::success();
+    // An address space may also have been populated independently of
+    // this CPU. Reject an out-of-range page before changing the projection.
+    if (!Memory->mappings().empty() &&
+        outsideCPU(Memory->mappings().rbegin()->first, 1))
+      return failure(unicornDiagnostic::X86Address);
     auto Mutation = [&](uc_err Status, const char *Operation) -> llvm::Error {
       if (Status != UC_ERR_OK)
         retain({BackendFaultKind::UnhandledException, InstructionPC});
@@ -598,6 +607,11 @@ UnicornBackend::create(std::shared_ptr<AddressSpace> Space,
   uc_arch Arch;
   uc_mode Mode;
   switch (Architecture) {
+  case GuestArchitecture::X86:
+    Arch = UC_ARCH_X86;
+    Mode = UC_MODE_32;
+    S->PCRegister = UC_X86_REG_EIP;
+    break;
   case GuestArchitecture::X64:
     Arch = UC_ARCH_X86;
     Mode = UC_MODE_64;
@@ -652,6 +666,8 @@ llvm::Error UnicornBackend::map(uint64_t Address, uint64_t Size,
                                 unsigned Permissions) {
   if (auto E = State->mutableState())
     return E;
+  if (State->outsideCPU(Address, Size))
+    return failure(unicornDiagnostic::X86Address);
   // Preserve the legacy RAM-map error category. AddressSpace exposes the
   // typed allocation shortage for new memory clients; MMIO already used it.
   return llvm::handleErrors(
@@ -673,6 +689,10 @@ UnicornBackend::replaceAliases(llvm::ArrayRef<GuestAliasRange> Remove,
                                llvm::ArrayRef<GuestAliasMapping> Add) {
   if (auto E = State->mutableState())
     return E;
+  for (const auto &Range : Add)
+    if (State->outsideCPU(Range.Address, Range.Size) ||
+        State->outsideCPU(Range.Source, Range.Size))
+      return failure(unicornDiagnostic::X86Address);
   return addressSpace()->replaceAliases(Remove, Add);
 }
 llvm::Error UnicornBackend::protect(uint64_t Address, uint64_t Size,
@@ -687,6 +707,8 @@ llvm::Error UnicornBackend::mapMMIO(uint64_t Address, uint64_t Size,
     return failure(unicornDiagnostic::CannotMapMMIODuringGuestExecutionOrA);
   if (auto E = State->mutableState())
     return E;
+  if (State->outsideCPU(Address, Size))
+    return failure(unicornDiagnostic::X86Address);
   return addressSpace()->mapMMIO(Address, Size, std::move(Callbacks));
 }
 llvm::Error UnicornBackend::unmapMMIO(uint64_t Address, uint64_t Size) {
@@ -1007,13 +1029,17 @@ llvm::Error UnicornBackend::setMemoryWriteWatches(
 llvm::Expected<uint32_t> UnicornBackend::instructionSize(uint64_t Address) {
   if (auto E = State->mutableState())
     return std::move(E);
-  if (architecture() != GuestArchitecture::X64)
+  const bool I386 = architecture() == GuestArchitecture::X86;
+  if (!I386 && architecture() != GuestArchitecture::X64)
     return ExecutionBackend::instructionSize(Address);
+  const uint64_t Last = I386 ? UINT32_MAX : UINT64_MAX;
+  if (Address > Last)
+    return failure(unicornDiagnostic::X86Address);
   auto Lock = State->Memory->lock();
   if (!Lock)
     return Lock.takeError();
-  if (!State->Decoder &&
-      cs_open(CS_ARCH_X86, CS_MODE_64, &State->Decoder) != CS_ERR_OK)
+  if (!State->Decoder && cs_open(CS_ARCH_X86, I386 ? CS_MODE_32 : CS_MODE_64,
+                                 &State->Decoder) != CS_ERR_OK)
     return diagnostic::error(diagnostic::Decode);
   if (!State->Decoded)
     State->Decoded = cs_malloc(State->Decoder);
@@ -1021,8 +1047,8 @@ llvm::Expected<uint32_t> UnicornBackend::instructionSize(uint64_t Address) {
     return diagnostic::error(diagnostic::Decode);
   std::array<uint8_t, x64::MaxInstructionBytes> Bytes;
   size_t Count = Bytes.size();
-  if (Count - 1 > UINT64_MAX - Address)
-    Count = UINT64_MAX - Address + 1;
+  if (Count - 1 > Last - Address)
+    Count = Last - Address + 1;
   if (auto Failure = State->Memory->firstAccessFailure(Address, Count, Execute))
     Count = Failure->Address - Address;
   if (!Count)
@@ -1098,6 +1124,8 @@ llvm::Error UnicornBackend::runImpl(uint64_t PC, uint64_t TimeoutMicroseconds,
   if (State->FirstFault || State->CallbackFailed || State->RecoverableFault ||
       State->ResourcePending)
     return failure(unicornDiagnostic::CannotResumeAFaultedCPUInstance);
+  if (State->outsideCPU(PC, 1))
+    return failure(unicornDiagnostic::X86Address);
   if (State->ResourceResumePC && PC != *State->ResourceResumePC)
     return diagnostic::error(diagnostic::ResourceResumePC);
   if (State->Running)

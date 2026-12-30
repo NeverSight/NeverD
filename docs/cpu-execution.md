@@ -21,7 +21,7 @@ select a contract's fixed profile; explicit unsupported values fail.
 |------------|---------|---------|
 | `backend` | `auto` | `auto`, `unicorn`, `kvm`, `whp` or `hvf` |
 | `contract` | `software-cpu-v1` | Versioned execution semantics |
-| `architecture` | `x86_64` | `x86_64` or `aarch64` |
+| `architecture` | `x86_64` | `x86`, `x86_64` or `aarch64` |
 | `privilege` | Contract profile | `flat`, `supervisor` or `user`; must match the chosen contract |
 | `virtual_address_bits` | Contract profile | Checked profiles use 48 bits; flat profiles expose a 64-bit direct mapping namespace |
 | `page_size` | 4096 | Guest mapping granule; other values are rejected |
@@ -31,7 +31,10 @@ The masked x64 instruction descriptions are the portable baseline. KVM/WHP add `
 
 Native x64 KVM/WHP delivers actual `#XM` faults to driver C SEH through `X64SIMDException`. Hardware-fault `CONTEXT` records preserve XMM0–15 and MXCSR. Filters, exception-unwind finally callbacks and selected handlers run with MXCSR `0x1f80` and DF cleared. A negative filter can edit XMM registers and top-level `CONTEXT.MxCsr`, masked by the guest CPU profile, before retrying the original instruction; `FltSave.MxCsr` does not control kernel restoration. Modeled API raises retain integer/control records; x87/AVX context edits remain unsupported.
 
-`driver-strict` accepts x64 with backend-qualified capabilities; `software-cpu-v1` accepts x64 and ARM64.
+`driver-strict` accepts x64 with backend-qualified capabilities; `software-cpu-v1` accepts i386, x64 and ARM64.
+Select `x86` for the 32-bit flat Unicorn profile. It exposes eight general
+registers, EIP and EFLAGS, uses 4 KiB pages and rejects guest addresses
+above `0xffffffff`.
 `checked-x64-v1` and `checked-aarch64-v1` require their named architecture
 and execute at supervisor privilege. `checked-user-x64-v1` and
 `checked-user-aarch64-v1` execute the corresponding bounded instruction inventory
@@ -86,6 +89,8 @@ Native x64 startup validation uses one `5 s` budget, including cold transport pr
 
 `POPFQ` (`9D`) and 16-bit `POPF` (`66 9D`) restore flags in the shared x64 ISA layer for KVM, WHP and checked Unicorn, including `driver-strict`. With the profiles’ fixed IOPL of zero, CPL0 can change IF; CPL3 preserves IF and IOPL. Reserved bits and VM/VIF/VIP are ignored, and RF clears. Effective changes to guest TF, NT, AC, ID or CPL0 IOPL remain unsupported and fail before publication. The complete stack read precedes an atomic FLAGS/RSP/RIP update; full RSP and effective prefix order determine the operand. The stack may be read-only or alias executable memory. Shared completion avoids clearing the transport’s private TF. `X64PopFlagsTests.cpp` includes independent native CPL3 instructions and checks every input bit, faults, observers and subsequent native execution.
 
+In checked x64 supervisor mode, including native `driver-strict`, unprefixed `CLI` (`FA`) clears the guest IF bit and `STI` (`FB`) sets it. `PUSHFQ` sees the new bit immediately. This model delivers no asynchronous interrupts, so the one-instruction interrupt delay after `STI` has no observable effect. Checked user mode and prefixed forms stop as unsupported. [Intel SDM 2A, `CLI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf#page=245) · [Intel SDM 2B, `STI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=647)
+
 Checked x64 admits `CLC/STC/CMC` and `LAHF/SAHF`. The carry instructions use the transport; AH transfers share one ISA transition across KVM, WHP and checked Unicorn, including native `driver-strict`. LAHF writes the five status flags and fixed bits into AH; SAHF changes only CF/PF/AF/ZF/SF. OF/IF/DF and unselected registers remain intact. Ignored prefixes, including every REX value, retain implicit AH. `X64StatusFlagsTests.cpp` checks original host instructions, full state, cancellation and continuation. The pinned Unicorn translator also preserves implicit AH under REX in the portable profile and rejects LOCK for these five instructions before state changes.
 
 Checked x64 executes `SHLD/SHRD` with 16/32/64-bit destinations and imm8 or CL counts through KVM, WHP and Unicorn. Counts use the architectural mask; undefined 16-bit counts above 16 reject before effects. RAM destinations use exact-width read/write admission and the existing transaction: result observers run before publication, and cancellation rolls back CPU and memory. LOCK and device operands remain unsupported.
@@ -104,17 +109,25 @@ KVM, WHP and checked Unicorn admit 16/64-bit `ENTER`, with unsigned 16-bit alloc
 
 Checked x64 admits the two-byte near return `F3 C3`. Compilers emit the repeat prefix before a return that is a branch target, and the processor ignores it, so the instruction is the admitted `C3` transfer with the same stack read. Every other prefixed return, including `F2 C3`, a second prefix, an operand-size override and `F3 C2 iw`, remains outside the contract. `X64ReturnPrefixTests.cpp` checks KVM, WHP and checked Unicorn.
 
+In checked x64 supervisor mode, [`TZCNT`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=683) counts trailing zeros in a 16-, 32- or 64-bit register or RAM source. A zero input returns the operand width and sets CF. ZF is set when the count is zero. CPU transports without BMI1 can decode the same bytes as `BSF`, so the checked layer computes these results after the normal memory checks. Checked user mode retains its current CPUID and instruction set.
+
 `X64UserProcessor.def` describes the processor `checked-user-x64-v1` presents to its guest. The shared ISA layer completes its instructions, so KVM, WHP and checked Unicorn report one processor instead of the host's or Unicorn's model. `CPUID` names the vendor whose branch decoding the instance measured, `GenuineIntel` or `AuthenticAMD` (see `X64BranchModel` below), since a C library reads the feature leaf only of a vendor it knows. It reports no family, model or stepping, highest basic leaf 1 and highest extended leaf `0x80000001`. The x86-64 baseline is reported whole, since every AMD64 processor reports it and a C library checks it before it runs: FPU, TSC, CX8, CMOV, MMX, FXSR, SSE, SSE2, SYSCALL and LM. Its x87 and MMX instructions remain outside the inventory and stop; FXSAVE and FXRSTOR are admitted as described below. Beyond the baseline, a feature bit is set only when the inventory admits the instructions it states, as for CX16 and 64-bit LAHF/SAHF. SSE3 and later families, POPCNT, LZCNT, XSAVE and AVX are absent, so a library that dispatches on CPUID selects its baseline paths. The low 32 bits of EAX select the leaf; every other leaf and subleaf reads as zero. `RDTSC` reads the instruction steps the guest retired before it, the count the instruction budget charges: an instruction, a REP element and a service instruction are one step each. The counter is reproducible on every backend and is not a host time. `RDSSPD/RDSSPQ` leave their destination unchanged, as a processor without enabled CET does. Any prefix other than the `F3` RDSSP requires is rejected before effects. The supervisor profile and `driver-strict` keep CPUID outside their inventory; driver sessions answer it from declared rows. `X64UserProcessorTests.cpp` checks every reported feature against the published inventory, complete register state, the counter and prefix rejection.
 
 Checked user guests also admit `FXSAVE` and `FXRSTOR` without REX.W, the 32-bit pointer layout a dynamic linker's lazy resolver uses when XSAVE is absent. The decoder reports eight bytes; the operand is the whole 512-byte area, which must be 16-byte aligned (#GP otherwise, before any page lookup) and accessible throughout. FXSAVE stores bytes 0–415 and leaves the rest untouched, as hardware does. Hosts save the x87 opcode and pointers by different rules, so FXRSTOR accepts only zero ones, which every transport saves alike; it also refuses an MXCSR the contract does not admit and a control word the state model cannot represent, and raises #GP for reserved MXCSR bits. FXSAVE64, FXRSTOR64 and the supervisor contracts stay excluded. `X64UserStateTests.cpp` compares both instructions on KVM, WHP and checked Unicorn against an independent encoding of the area.
 
 `X64PackedIntegerInstructions.def` admits 45 legacy SSE2 packed integer operations: wrapping and saturating addition/subtraction, comparisons, multiplication, averages, extrema, byte differences, packing and unpacking. XMM and aligned 128-bit RAM sources share the existing checked path on KVM, WHP and Unicorn. FLAGS and MXCSR remain unchanged; faults or observer cancellation preserve state. MMX, VEX/EVEX and device operands remain excluded.
 
+The legacy SSE4.1 XMM form of PCMPEQQ uses the same register, alignment and
+observer rules. It compares two independent 64-bit lanes. This individual
+instruction does not enable the SSE4.1 bit in the fixed CPUID profile.
+
 `X64PackedShiftInstructions.def` admits ten legacy SSE2 packed shifts. Lane shifts accept imm8 or XMM/aligned m128 counts; byte shifts accept imm8 only. Variable counts use the unsigned low 64 bits without scalar count masking; the high 64 bits are ignored. Memory operands still require a complete 16-byte read for zero or oversized counts. FLAGS and MXCSR remain unchanged; MMX, VEX/EVEX and device operands remain excluded.
 
 `X64VectorOperands.def` owns complete operand rules for legacy SSE moves, arithmetic, shifts, conversions and masks. `MOVMSKPS`, `MOVMSKPD` and `PMOVMSKB` extract XMM sign bits into r32/r64 and zero the remaining destination bits. KVM, WHP and checked Unicorn share this admission; FLAGS, MXCSR and source registers are preserved. Mask memory operands, MMX and VEX/EVEX forms remain unsupported.
 
-`X64ShuffleInstructions.def` adds `PSHUFD`, `PSHUFHW`, `PSHUFLW`, `SHUFPS` and `SHUFPD`. `X64VectorOperands.def` requires the complete three-operand form: XMM destination, XMM or aligned m128 source, and imm8. Original instructions select raw lanes without changing FLAGS or MXCSR. Memory forms validate all 16 bytes; alignment faults precede data observations. KVM, WHP and checked Unicorn share these rules. The same inventory admits `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` with exactly two operands. They interleave raw elements from the original destination and source. Hardware may fetch only the selected 64 bits; checked RAM validates the aligned m128 operand.
+`X64ShuffleInstructions.def` adds `PSHUFD`, `PSHUFHW`, `PSHUFLW`, `SHUFPS` and `SHUFPD`. `X64VectorOperands.def` requires the complete three-operand form: XMM destination, XMM or aligned m128 source, and imm8. Original instructions select raw lanes without changing FLAGS or MXCSR. Memory forms validate all 16 bytes; alignment faults precede data observations. KVM, WHP and checked Unicorn share these rules. The same inventory admits `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` with exactly two operands. They interleave raw elements from the original destination and source. Hardware may fetch only the selected 64 bits. Checked RAM validates the aligned m128 operand.
+
+Optimized Android x86-64 file I/O also uses two legacy XMM forms. [`PSHUFB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=414) takes 16 control bytes from XMM or aligned m128. A set high bit produces zero. Otherwise the low four bits select a byte from the original destination. [`PINSRB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=295) inserts the low byte of r32 or exactly one byte of memory at index `imm8 & 15`. Both forms preserve FLAGS and MXCSR. MMX, VEX and EVEX variants remain outside this set. CPUID makes no general SSSE3 or SSE4.1 claim.
 
 `MOVLPS`, `MOVHPS`, `MOVLPD` and `MOVHPD` transfer exactly eight RAM bytes without an alignment requirement. `X64VectorInstructions.def` declares the store half; `X64VectorOperands.def` requires an XMM/m64 pair. Loads preserve the other 64 bits, and high-half store observers receive the upper half. KVM, WHP and checked Unicorn share whole-span permission checks and RAM rollback. Register-only `MOVHLPS`/`MOVLHPS` retain their distinct semantics.
 
@@ -259,8 +272,20 @@ the reason names the hypervisor and why it was unavailable.
 `thread_pointer` covers x64 FS/GS base state and admitted scalar memory operands,
 and ARM64 `TPIDR_EL0` state with its exact `MRS`/`MSR` encodings. Each native
 transport synchronizes that state, and CPU snapshots preserve it independently
-of memory. Exact FPCR/FPSR accesses and `MRS CTR_EL0` are admitted separately; other ARM64
-system-register encodings remain outside the checked inventory. This capability does not create OS threads or allocate TLS blocks.
+of memory. Exact FPCR/FPSR accesses and `MRS CTR_EL0` are admitted separately.
+Checked EL1 admits the exact `MRS Xt, SP_EL0` read only with a supplied
+guest task pointer.
+The fixed value belongs to the guest CPU across context switches. The
+checked ISA retires the read without consulting a transport's own EL0 stack.
+Checked EL1 also admits the exact `MRS Xt, TPIDR_EL1` and `MSR TPIDR_EL1, Xt`
+encodings. This register can hold a guest per-CPU displacement. Its value
+is independent of `TPIDR_EL0` and the transport's host registers. EL0 cannot
+use these EL1 encodings. This capability does not create OS threads or
+allocate TLS blocks.
+
+Checked arm64 EL1 implements `MRS Xt, DAIF`, `MSR DAIF, Xt`, `MSR DAIFSet, #imm4` and `MSR DAIFClr, #imm4` in the guest CPU. Bits 9 through 6 start masked (`0x3c0`), survive context switches and stay separate from host stepping controls. EL0 still rejects these forms. This covers Linux interrupt-mask operations without delivering asynchronous interrupts or emulating a GIC. [Linux arm64 irqflags.h](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
+
+For the [arm64 Linux LL/SC loop](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/atomic_ll_sc.h), the CPU executes the original unsigned-offset `PRFM` hint, including `PSTL1STRM`. Supported targets are L1, L2 and L3 for PLD, PLI and PST with KEEP or STRM. The hint has no guest data transfer. The following load and store still require their own permissions.
 
 Whole-instruction memory preflight is specific to the checked contracts.
 Software engine callbacks can describe split accesses and partial instruction
@@ -381,7 +406,7 @@ Checked ARM64 has one complete state boundary. `Registers.def` defines 39 scalar
 
 ARM64 KVM/WHP/HVF startup executes the private `AArch64MachineProbe.def` program: NOP, FP32 addition rounded toward positive infinity, a two-lane SIMD addition, A/B return-address signing/authentication with the keys disabled, and all four BTI forms on unguarded pages. Each step compares all 39 scalar fields and 32 vectors, including TLS, NZCV, cleared upper destination bits and retained/cumulative FPCR/FPSR state. The probe uses supervisor monitor storage and one overall deadline. The probes establish bounded initialization only. Linux ARM64 KVM and Windows ARM64 WHP workload validation remains pending; native macOS results are recorded in the [HVF guide](macos-hvf.md).
 
-The probe also executes `MRS CTR_EL0` twice, `DC CVAU`, `DSB ISH`, `IC IVAU` and `ISB`, checking stable cache geometry and complete state. Checked EL0/EL1 execution admits the original words, all named baseline DSB options and only ISB SY. CTR comes from the selected virtual CPU and may differ between transports. Cache targets must identify readable ordinary RAM with the current privilege, including unaligned addresses and aliases; other targets fail as unsupported. Maintenance produces no data read/write observer events. The projection keeps instruction execution coherent; it does not model private cache contents or parallel hardware SMP. `NeverDAArch64CacheTests` checks full state, read-only page ends, rejected forms, stops, contexts, budgets and guest code updates through cross-page RW/RX aliases. Unavailable KVM/WHP hosts remain explicit skips.
+The probe also executes `MRS CTR_EL0` twice, `DC CVAU`, `DSB ISH`, `IC IVAU` and `ISB`, checking stable cache geometry and complete state. Checked EL0/EL1 execution admits the original words, all twelve named baseline options for both DMB and DSB, and only ISB SY. CTR comes from the selected virtual CPU and may differ between transports. Cache targets must identify readable ordinary RAM with the current privilege, including unaligned addresses and aliases; other targets fail as unsupported. Maintenance produces no data read/write observer events. The projection keeps instruction execution coherent; it does not model private cache contents or parallel hardware SMP. `NeverDAArch64CacheTests` checks full state, read-only page ends, rejected forms, stops, contexts, budgets and guest code updates through cross-page RW/RX aliases. Unavailable KVM/WHP hosts remain explicit skips.
 
 Native x64 KVM/WHP/HVF initialization executes `X64MachineProbe.def` in private supervisor pages. One deadline covers NOP, rounded FP32 addition, two-lane SIMD addition, FS/GS loads and CS/SS/CR8 reads; every step compares the complete scalar, XMM, physical x87 and control state. x64 and ARM64 probes require the exclusive physical-memory execution lease. `MemoryProjection` owns cache identity (ISA, address space, mapping generation, privilege and monitor variant) and committed root history per ISA. Builders invalidate before rewriting private bytes; failed replacement cannot reuse partially written tables, and callers cannot supply stale roots. The probes establish bounded initialization only. Linux ARM64 KVM and Windows ARM64 WHP workload validation remains pending; native macOS results are recorded in the [HVF guide](macos-hvf.md).
 
@@ -427,8 +452,13 @@ unchanged through the selected transport, preserve registers and memory, and
 consume an ordinary instruction attempt. This follows the architectural
 [disabled-extension compatibility behavior](https://www.kernel.org/doc/html/v6.6/arch/arm64/pointer-authentication.html).
 Native startup checks both return-address keys against the full register
-inventory; a transport that changes LR cannot satisfy this contract. Unknown
-HINTs, strip operations, non-HINT authentication, authenticated branches/loads,
+inventory. A transport that changes LR cannot satisfy this contract.
+The separate `XPACLRI` hint may execute when stripping would leave LR
+unchanged. The checked CPU accepts low 48-bit values at either privilege
+level. At EL1 it also accepts four-byte-aligned return addresses with
+all 16 high bits set. The original word executes on the selected CPU.
+Other LR values stop before the hint. Unknown HINTs, other strip
+operations, non-HINT authentication, authenticated branches/loads,
 key registers and attempts to change `SCTLR_EL1` remain unsupported. Active
 PAuth, signing keys and authenticated guest pointers are not modeled. Linux
 startup continues to advertise no PAuth hardware capability.

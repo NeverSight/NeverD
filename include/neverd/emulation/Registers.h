@@ -30,7 +30,9 @@ enum class X64Register {
   NEVERD_REGISTER_##Arch(Name)
 #define NEVERD_REGISTER_X64(Name) Name,
 #define NEVERD_REGISTER_AArch64(Name)
+#define NEVERD_REGISTER_X86(Name)
 #include "neverd/emulation/Registers.def"
+#undef NEVERD_REGISTER_X86
 #undef NEVERD_REGISTER_AArch64
 #undef NEVERD_REGISTER_X64
 #undef NEVERD_SCALAR_REGISTER
@@ -56,6 +58,8 @@ llvm::ArrayRef<CPURegister>
 architectureRegisters(GuestArchitecture Architecture);
 /// Architecture-local spelling from Registers.def; nullptr for invalid IDs.
 const char *registerName(CPURegister Register);
+CPURegister programCounterRegister(GuestArchitecture Architecture);
+CPURegister stackPointerRegister(GuestArchitecture Architecture);
 CPURegister cpuRegister(X64Register Register);
 CPURegister cpuRegister(AArch64Register Register);
 CPURegister vectorRegister(GuestArchitecture Architecture, unsigned Index);

@@ -20,7 +20,9 @@ constexpr CPURegister Registers[] = {
 #define NEVERD_VECTOR_REGISTER(ISA, Index, Backend) REGISTER_##ISA(V##Index)
 #define REGISTER_X64(Name) CPURegister::X64##Name,
 #define REGISTER_AArch64(Name)
+#define REGISTER_X86(Name)
 #include "neverd/emulation/Registers.def"
+#undef REGISTER_X86
 #undef REGISTER_AArch64
 #undef REGISTER_X64
 #undef NEVERD_VECTOR_REGISTER

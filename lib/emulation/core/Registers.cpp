@@ -31,9 +31,12 @@ llvm::ArrayRef<CPURegister> architectureRegisters(GuestArchitecture Arch) {
         Out.push_back(R);
     return Out;
   };
+  static const auto X86 = Select(GuestArchitecture::X86);
   static const auto X64 = Select(GuestArchitecture::X64);
   static const auto AArch64 = Select(GuestArchitecture::AArch64);
   switch (Arch) {
+  case GuestArchitecture::X86:
+    return X86;
   case GuestArchitecture::X64:
     return X64;
   case GuestArchitecture::AArch64:
@@ -99,6 +102,28 @@ llvm::Expected<RegisterValue>
 ExecutionBackend::supportedControlBits(CPURegister) const {
   return diagnostic::error(diagnostic::Register);
 }
+CPURegister programCounterRegister(GuestArchitecture Arch) {
+  switch (Arch) {
+  case GuestArchitecture::X86:
+    return CPURegister::X86EIP;
+  case GuestArchitecture::X64:
+    return CPURegister::X64PC;
+  case GuestArchitecture::AArch64:
+    return CPURegister::AArch64PC;
+  }
+  return CPURegister::Invalid;
+}
+CPURegister stackPointerRegister(GuestArchitecture Arch) {
+  switch (Arch) {
+  case GuestArchitecture::X86:
+    return CPURegister::X86ESP;
+  case GuestArchitecture::X64:
+    return CPURegister::X64SP;
+  case GuestArchitecture::AArch64:
+    return CPURegister::AArch64SP;
+  }
+  return CPURegister::Invalid;
+}
 CPURegister cpuRegister(X64Register R) {
   switch (R) {
 #define NEVERD_SCALAR_REGISTER(Arch, Name, Width, Backend)                     \
@@ -107,8 +132,10 @@ CPURegister cpuRegister(X64Register R) {
   case X64Register::Name:                                                      \
     return CPURegister::X64##Name;
 #define NEVERD_REGISTER_AArch64(Name)
+#define NEVERD_REGISTER_X86(Name)
 #define NEVERD_EXTENDED_REGISTER NEVERD_SCALAR_REGISTER
 #include "neverd/emulation/Registers.def"
+#undef NEVERD_REGISTER_X86
 #undef NEVERD_EXTENDED_REGISTER
 #undef NEVERD_SCALAR_REGISTER
 #undef NEVERD_REGISTER_X64

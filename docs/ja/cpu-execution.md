@@ -16,13 +16,13 @@ CPU 実行はゲスト OS、イメージローダー、呼び出し規約から�
 |---|---|---|
 | `backend` | `auto` | `auto`、`unicorn`、`kvm`、`whp` |
 | `contract` | `software-cpu-v1` | バージョン付き実行セマンティクス |
-| `architecture` | `x86_64` | `x86_64` または `aarch64` |
+| `architecture` | `x86_64` | `x86`、`x86_64` または `aarch64` |
 | `privilege` | 契約プロファイル | `flat`、`supervisor`、`user`。契約と一致する必要があります |
 | `virtual_address_bits` | 契約プロファイル | checked は48ビット、flat は64ビット直接マッピング空間 |
 | `page_size` | 4096 | ゲストマッピング粒度。ほかの値は拒否 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def) の必須機能名 |
 
-`driver-strict` は x64、`software-cpu-v1` は x64 と ARM64 を受け付けます。`checked-x64-v1` と `checked-aarch64-v1` は指定 ISA と supervisor 権限を要求します。`checked-user-x64-v1` と `checked-user-aarch64-v1` は契約に対応する限定命令群をそれぞれ CPL3/EL0 で実行し、MMU 分離と明示的なサービス要求 exit を提供します。Unicorn とホストに一致する KVM/WHP をサポートし、`auto` は一致するホストのハードウェア仮想化を優先し、それを提供できないホストでは同じ要求を Unicorn で実行します。Unicorn はこれらのプロファイルを同じ権限とアドレス幅で受け付けます。`driver-strict` は Unicorn ではフラットに動作するため、フォールバックしません。`direct-user-x64-v1` は、起動に数十億命令を要するワークロード向けに、x64 user 命令群をシングルステップせずUnicorn またはホストが一致する KVM/WHP のトランスポート上でアーキテクチャイベント間だけ実行します。命令を一切 admit せず、命令もメモリアクセスも観測しません。CPL3 分離はゲストページテーブルだけが担います。サービス境界は `checked-user-x64-v1` と同じで、システムコール拡張は無効のままのため、サービス命令はゲストが要求したアドレスで未定義オペコードイベントとなり、同じ保留サービスとして報告されます。実行は命令予算やクォンタムではなく時間予算に従います。KVM とホスト一致の WHP が実装します。 Unicorn も対応し、HVF は未対応です。Unicorn はサービス命令フックを同じ元の PC 境界へ変換し、中断時には停止地点の CPU 状態を保存します。実行ウォッチは引き続き有効です。対象ページは実行不可にされるため、監視範囲への最初のフェッチは、checked の命令ウォッチが停止するのと同じ境界でフォールトします。観測に基づくアンパックは、明示的な監視境界の間でエントリを復元します。flat プロファイルにユーザー／supervisor の MMU 分離保証はありません。checked ARM64 と x64 は、以下に示す限定的な FP/SIMD 命令群を許可します。supervisor x64 は限定 MMIO と prepared-read の文字列転送を追加し、user profile は device mapping を拒否します。port I/O は未対応です。`service_traps` を通知するのは user プロファイルだけです。
+`driver-strict` は x64、`software-cpu-v1` は i386、x64 と ARM64 を受け付けます。`checked-x64-v1` と `checked-aarch64-v1` は指定 ISA と supervisor 権限を要求します。`checked-user-x64-v1` と `checked-user-aarch64-v1` は契約に対応する限定命令群をそれぞれ CPL3/EL0 で実行し、MMU 分離と明示的なサービス要求 exit を提供します。Unicorn とホストに一致する KVM/WHP をサポートし、`auto` は一致するホストのハードウェア仮想化を優先し、それを提供できないホストでは同じ要求を Unicorn で実行します。Unicorn はこれらのプロファイルを同じ権限とアドレス幅で受け付けます。`driver-strict` は Unicorn ではフラットに動作するため、フォールバックしません。`direct-user-x64-v1` は、起動に数十億命令を要するワークロード向けに、x64 user 命令群をシングルステップせずUnicorn またはホストが一致する KVM/WHP のトランスポート上でアーキテクチャイベント間だけ実行します。命令を一切 admit せず、命令もメモリアクセスも観測しません。CPL3 分離はゲストページテーブルだけが担います。サービス境界は `checked-user-x64-v1` と同じで、システムコール拡張は無効のままのため、サービス命令はゲストが要求したアドレスで未定義オペコードイベントとなり、同じ保留サービスとして報告されます。実行は命令予算やクォンタムではなく時間予算に従います。KVM とホスト一致の WHP が実装します。 Unicorn も対応し、HVF は未対応です。Unicorn はサービス命令フックを同じ元の PC 境界へ変換し、中断時には停止地点の CPU 状態を保存します。実行ウォッチは引き続き有効です。対象ページは実行不可にされるため、監視範囲への最初のフェッチは、checked の命令ウォッチが停止するのと同じ境界でフォールトします。観測に基づくアンパックは、明示的な監視境界の間でエントリを復元します。flat プロファイルにユーザー／supervisor の MMU 分離保証はありません。checked ARM64 と x64 は、以下に示す限定的な FP/SIMD 命令群を許可します。supervisor x64 は限定 MMIO と prepared-read の文字列転送を追加し、user profile は device mapping を拒否します。port I/O は未対応です。`service_traps` を通知するのは user プロファイルだけです。
 
 `ExecutionSession::watchMemoryWrites` は命令効果のコミット後に RAM 記録の無効化を通知します。checked CPU は物理バイト範囲を照合し、x64 direct 実行は同じ物理ページ内の別の書き込みも通知できます。通知はバイトの変更を証明せず、次の命令を課金しません。ゲストフォールトと保留サービスが優先します。監視は現在のマッピングとエイリアスに従い、非対応 CPU は空でない集合を拒否します。`instructionSize` は実行用デコーダーで停止中の命令を検査し、ゲストフォールトを発行しません。
 
@@ -98,6 +98,8 @@ KVM/WHP は非公開の `FXSAVE64` 実行で `MXCSR_MASK` を調べ、符号付�
 
 `POPFQ`（`9D`）と16ビット `POPF`（`66 9D`）は共有 x64 ISA 層でフラグを復元し、KVM、WHP、checked Unicorn、`driver-strict` に適用されます。プロファイルの IOPL はゼロに固定され、CPL0 は IF を変更でき、CPL3 は IF と IOPL を保持します。予約ビットと VM/VIF/VIP は無視され、RF はクリアされます。ゲスト TF、NT、AC、ID、または CPL0 IOPL の有効な変更は未対応で、状態公開前に明示的に失敗します。スタック全体の読み取り後に FLAGS/RSP/RIP を原子的に更新し、完全な RSP と有効なプレフィックス順序からオペランドを決めます。スタックは読み取り専用でも実行メモリの別名でも構いません。共有層で完了するため転送層の内部 TF を消去しません。`X64PopFlagsTests.cpp` は独立したネイティブ CPL3 命令との比較、全入力ビット、障害、オブザーバー、後続のネイティブ実行を検査します。
 
+checked x64 のスーパーバイザーモード（ネイティブの `driver-strict` を含む）では、プレフィックスなしの `CLI`（`FA`）がゲストの IF ビットをクリアし、`STI`（`FB`）がセットします。直後の `PUSHFQ` は新しい値を読み取ります。非同期割り込みを配信しないため、`STI` 後の 1 命令分の割り込み遅延は観測されません。checked ユーザーモードやプレフィックス付きの形式は未対応として停止します。 [Intel SDM 2A, `CLI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf#page=245) · [Intel SDM 2B, `STI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=647)
+
 checked x64 は `CLC/STC/CMC` と `LAHF/SAHF` を受け入れます。キャリー命令は転送層で実行し、AH 転送は KVM、WHP、checked Unicorn、ネイティブ `driver-strict` で共通の ISA 処理を使います。LAHF は5つの状態フラグと固定ビットを AH に書き、SAHF は CF/PF/AF/ZF/SF のみ変更します。OF/IF/DF と他のレジスタは保持します。全 REX 値を含む無視されるプレフィックスでも暗黙の AH を使います。`X64StatusFlagsTests.cpp` は元のホスト命令、全状態、キャンセル、継続を検証します。固定版 Unicorn の変換器も移植可能なプロファイルで REX 下の暗黙の AH を保持し、これら5命令の LOCK 形式を状態変更前に拒否します。
 
 checked x64 は KVM、WHP、Unicorn で `SHLD/SHRD` の16/32/64ビット宛先と imm8/CL カウントを実行します。カウントは ISA のマスクを使い、16ビット形式で16を超える未定義値は副作用前に拒否します。RAM は正確な幅で読み書きを検証し、既存トランザクションで公開前に結果を観測します。キャンセルは CPU とメモリを戻します。LOCK とデバイスオペランドは未対応です。
@@ -147,6 +149,10 @@ checked user ゲストは REX.W なしの `FXSAVE` と `FXRSTOR` も受け入れ
 `X64AlignmentTests.cpp` は、許可された aligned SSE 命令の非整列オペランドがデータ監視、権限検査、デバイスコールバックより前に回復可能または終端の `#GP(0)` を報告することを検証します。障害時は公開 x64 レジスタ全体、PC、RAM を保持します。アドレス幅の折り返し後に FS/GS ベースを加算し、アドレス修復後は元の命令を再試行します。直接の KVM/WHP マシンテストがハードウェア境界を独立に検証します。Windows ring3 は分類済みの `operand_alignment` 障害を配送します。他の原因の `#GP` は未対応です。
 
 thread pointer は x64 FS/GS base と ARM64 `TPIDR_EL0` を正確な `MRS`/`MSR` encoding で扱います。native transport と CPU snapshot は memory とは独立してこの状態を保持しますが、OS thread や TLS block を作るものではありません。supervisor x64 は1/2/4 byte の aligned scalar MMIO と restart boundary ごとに1要素の MOVS を許可します。device read には effect のない prepared preview と最大一度の commit が必要です。user profile は device mapping を拒否し、RMW、wide MMIO、port I/O も未対応です。
+
+arm64 の checked EL1 は `MRS Xt, DAIF`、`MSR DAIF, Xt`、`MSR DAIFSet, #imm4`、`MSR DAIFClr, #imm4` をゲスト CPU で処理します。ビット 9〜6 は初期値 `0x3c0` ですべてマスクされ、コンテキスト切り替えをまたいで保持されます。ホストのシングルステップ制御とは独立しています。EL0 はこれらを拒否します。Linux の割り込みマスク操作に対応し、非同期割り込みの配信や GIC のエミュレーションは行いません。 [Linux arm64 irqflags.h](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
+
+Linux のアトミック操作で使う `PSTL1STRM` など、符号なしオフセット形式の `PRFM` を元の命令のまま実行します。PLD、PLI、PST は L1〜L3 の KEEP と STRM に対応します。プリフェッチ自体はゲストデータを転送せず、後続の読み書きには個別の権限確認が必要です。
 
 KVM/WHP は active native entry を cancel し、実行資源を解放する前に acknowledgement を待ちます。KVM は専用 execution thread と一時的に unblock する realtime signal を使います。entry 中、選択した signal は ignored であってはなりません。caller の signal mask/handler は変更しません。guest の進行が不確かな中断は terminal failure であり、厳密な wall-clock deadline は保証しません。
 

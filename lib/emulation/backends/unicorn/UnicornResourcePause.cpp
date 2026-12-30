@@ -35,9 +35,16 @@ std::optional<ResourcePause> classifyUnicornResourcePause(
     MemoryProjection &Memory, GuestArchitecture Architecture,
     uint64_t InstructionPC, const BackendFault &Fault, bool InstructionWrote,
     bool InstructionTouchedMMIO) {
-  if (Architecture != GuestArchitecture::X64 ||
+  const bool I386 = Architecture == GuestArchitecture::X86;
+  if ((!I386 && Architecture != GuestArchitecture::X64) ||
       Fault.Kind != BackendFaultKind::UnmappedMemory || !Fault.Address ||
       !Fault.Size || !*Fault.Size || !Fault.Access || InstructionTouchedMMIO)
+    return std::nullopt;
+  // A multi-byte access beyond the last i386 byte cannot be repaired by
+  // another 32-bit mapping. Do not publish an impossible resource request.
+  const uint64_t Last = I386 ? UINT32_MAX : UINT64_MAX;
+  if (InstructionPC > Last || Fault.PC > Last || *Fault.Address > Last ||
+      *Fault.Size - 1 > Last - *Fault.Address)
     return std::nullopt;
   if (*Fault.Access == BackendAccessKind::Execute)
     return ResourcePause{Fault,         Fault.PC,
@@ -47,8 +54,8 @@ std::optional<ResourcePause> classifyUnicornResourcePause(
     return std::nullopt;
   std::array<uint8_t, 15> Bytes{};
   size_t Size = Bytes.size();
-  if (Size - 1 > UINT64_MAX - InstructionPC)
-    Size = UINT64_MAX - InstructionPC + 1;
+  if (Size - 1 > Last - InstructionPC)
+    Size = Last - InstructionPC + 1;
   if (auto Missing = Memory.firstAccessFailure(InstructionPC, Size, Execute))
     Size = Missing->Address - InstructionPC;
   if (!Size)
@@ -60,7 +67,8 @@ std::optional<ResourcePause> classifyUnicornResourcePause(
     return std::nullopt;
   }
   csh Decoder = 0;
-  if (cs_open(CS_ARCH_X86, CS_MODE_64, &Decoder) != CS_ERR_OK)
+  if (cs_open(CS_ARCH_X86, I386 ? CS_MODE_32 : CS_MODE_64, &Decoder) !=
+      CS_ERR_OK)
     return std::nullopt;
   auto Close = llvm::scope_exit([&] { cs_close(&Decoder); });
   if (cs_option(Decoder, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK)
@@ -73,7 +81,8 @@ std::optional<ResourcePause> classifyUnicornResourcePause(
   const auto &I = *Instruction;
   const auto &X = I.detail->x86;
   // Byte iterations have no partially written element. RAM reads can be
-  // repeated without a device effect; RCX/RSI/RDI retain completed progress.
+  // repeated without a device effect; the counter and both indices retain
+  // progress.
   if (I.id == X86_INS_MOVSB && I.size == 2 && I.bytes[0] == 0xF3 &&
       I.bytes[1] == 0xA4 && *Fault.Size == 1)
     return ResourcePause{

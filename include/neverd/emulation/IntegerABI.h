@@ -25,6 +25,7 @@ struct IntegerABIInfo {
   CPURegister StackPointer, Result, Link;
   uint64_t WordSize, StackAlignment, ShadowSize, RedZoneSize;
 
+  uint64_t wordMax() const { return WordSize == 4 ? UINT32_MAX : UINT64_MAX; }
   uint64_t returnAddressSize() const {
     return Link == CPURegister::Invalid ? WordSize : 0;
   }
@@ -46,7 +47,7 @@ struct IntegerArgumentLocation {
   uint64_t Address = 0;
 };
 
-/// Non-variadic scalar 64-bit calls. Floating-point, aggregates, narrow-value
+/// Non-variadic word-sized calls. Floating-point, aggregates, narrow-value
 /// extension and variadic classification require separate typed ABI policies.
 /// No guest OS, syscall numbering, exception policy or loader is implied.
 class IntegerABI final {
