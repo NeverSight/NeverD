@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise the KUnit example parameter generator in a linked Android GKI guest.
+"""Exercise a registered KUnit parameter generator in a linked Linux guest.
 
-Use prepare_linux_modules.py with the matching kernel, kunit-example-test.ko
-and its kunit.ko provider. This checks a function in a stopped guest without
+Supply a catalogue from prepare_linux_modules.py with the matching kernel,
+a test module and its providers. This checks a function in a stopped guest without
 starting a KUnit runner or registering modules with the host.
 """
 from __future__ import annotations
@@ -15,26 +15,20 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pluginsdk/python"))
-from neverd_plugin import Execution, NeverDError
+from neverd_plugin import Execution, NeverDError, Session
 from neverd_plugin.ffi import HostAPI
 
 
-def check(condition, detail):
-    if not condition:
-        raise ValueError(detail)
+if __package__:
+    from .linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select
+else:
+    from linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select
 
 
 def exercise(guest, arch, release):
-    def lookup(name):
-        result = guest.command("lookup", instance_id="linux.target", symbol=name)
-        check(result["found"], f"missing {name} in kunit-example-test.ko")
-        return result["address"]
-
-    loaded = guest.command("run")
-    check(loaded.get("stage") == "loaded", loaded)
-    entry = lookup("example_gen_params")
-    array = int(lookup("example_params_array"), 16)
-    abi = {"x86_64": "sysv_amd64", "aarch64": "aapcs64"}[arch]
+    entry = lookup(guest, "example_gen_params")
+    array = int(lookup(guest, "example_params_array"), 16)
+    abi = ABIS[arch]
     count = 3 if release == "6.6" else 4
     previous = 0
     labels = []
@@ -44,23 +38,8 @@ def exercise(guest, arch, release):
     context[16:48] = b"\xa5" * 32
     for index in range(count + 1):
         desc = bytearray(b"\xa5" * 128)
-        arguments = [{"value": hex(previous)}, {"buffer": 0}]
-        buffers = [desc]
-        if release == "6.18":
-            arguments.insert(0, {"buffer": 1})
-            buffers.append(context)
-        invocation = {
-            "abi": abi, "entry": entry, "arguments": arguments,
-            "limits": {"instructions": 100000, "events": 10000,
-                       "timeout_microseconds": 30000000},
-            "buffers": [{"size": len(b), "input_hex": b.hex(), "capture": True}
-                        for b in buffers],
-        }
-        guest.command("invoke", invocation=invocation)
-        event = guest.command("run")
-        check(event.get("reason") == "invocation_complete", event)
-        call = event["invocation"]
-        previous = int(call["value"], 16)
+        buffers = [desc, context] if release == "6.18" else [desc]
+        previous, outputs = invoke(guest, abi, entry, previous, buffers)
         if index < count:
             check(previous == array + 4 * index, f"wrong pointer at index {index}")
             word = guest.command("read", address=hex(previous), size=4)
@@ -73,34 +52,62 @@ def exercise(guest, arch, release):
             check(previous == 0, "parameter generator did not terminate")
         if release == "6.18" and index == 0:
             struct.pack_into("<4Q", context, 16, array, 0, count, 4)
-        for output, expected in zip(call["buffers"], buffers, strict=True):
-            check(bytes.fromhex(output["bytes_hex"]) == expected,
+        for output, expected in zip(outputs, buffers, strict=True):
+            check(output == expected,
                   f"wrong output or guard bytes at index {index}")
     return {"entry": entry, "array": hex(array), "labels": labels, "calls": count + 1}
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", required=True, type=Path, help="CPU-enabled libneverd")
     parser.add_argument("--modules", required=True, type=Path, help="prepared catalogue")
-    parser.add_argument("--arch", required=True, choices=("x86_64", "aarch64"))
-    parser.add_argument("--release", required=True, choices=("6.6", "6.12", "6.18"),
+    parser.add_argument("--case", help="registered case with a local KUnit array generator")
+    parser.add_argument("--suite", help="select this suite if the case name repeats")
+    parser.add_argument("--array", help="require this parameter array symbol")
+    parser.add_argument("--max-params", type=int, help="parameter limit in --case mode (default 256)")
+    parser.add_argument("--arch", choices=("x86_64", "aarch64"))
+    parser.add_argument("--release", choices=("6.6", "6.12", "6.18"),
                         help="KUnit example ABI and expected parameter set")
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "kvm", "hvf", "whp"))
-    args = parser.parse_args()
-    environment = {
-        "kind": "linux-kernel", "cpu": {"backend": args.backend},
-        "module_id": "linux.target", "kernel_id": "linux.core", "resolve_dependencies": True,
-    }
-    if args.arch == "aarch64":
-        environment.update(current_task={"size": 16384}, shadow_call_stack=True)
-    config = {"environment": environment, "run": {
-        "pause_stages": ["loaded"], "limits": {"timeout_microseconds": 120000000},
-    }}
+    args = parser.parse_args(argv)
+    if args.case is not None:
+        if not args.case or args.arch or args.release:
+            parser.error("--case selects the architecture and generator signature from the module")
+        if args.max_params is not None and args.max_params < 1:
+            parser.error("--max-params must be positive")
+    elif not args.arch or not args.release:
+        parser.error("use --case or supply --arch and --release for the KUnit example")
+    elif args.suite is not None or args.array is not None or args.max_params is not None:
+        parser.error("--suite, --array and --max-params require --case")
     try:
         host = HostAPI(ctypes.CDLL(str(args.library.resolve(strict=True))))
-        with Execution(config, modules=args.modules, host=host) as guest:
-            result = exercise(guest, args.arch, args.release)
+        modules = args.modules
+        arch = args.arch
+        if args.case:
+            modules, module, kernel = catalogue(args.modules)
+            with Session.open(host=host) as session:
+                session.set_debug_info(enabled=False)
+                session.load(module)
+                selection = select(session, kernel, args.suite, args.case)
+            arch = selection[0]["arch"]
+
+        environment = {
+            "kind": "linux-kernel", "cpu": {"backend": args.backend},
+            "module_id": "linux.target", "kernel_id": "linux.core", "resolve_dependencies": True,
+        }
+        if arch == "aarch64":
+            environment.update(current_task={"size": 16384}, shadow_call_stack=True)
+        config = {"environment": environment, "run": {
+            "pause_stages": ["loaded"], "limits": {"timeout_microseconds": 120000000},
+        }}
+        with Execution(config, modules=modules, host=host) as guest:
+            loaded = guest.command("run")
+            check(loaded.get("stage") == "loaded", loaded)
+            if args.case:
+                result = probe(guest, selection, array=args.array, limit=args.max_params or 256)
+            else:
+                result = exercise(guest, arch, args.release)
     except (OSError, NeverDError, KeyError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

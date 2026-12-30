@@ -3,12 +3,15 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import struct
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import list_linux_kunit as kunit
+import linux_kunit_params as params
 
 
 class Module:
@@ -218,6 +221,122 @@ class KUnitInventory(unittest.TestCase):
                 self.assertEqual(kunit.main(args), 1)
             self.assertIn("callback", errors.getvalue())
             self.assertEqual(output.getvalue(), "")
+
+
+class ArrayGuest:
+    def __init__(self, addresses=(256, 260, 264, 0), *, context=None):
+        self.addresses = iter(addresses)
+        self.context = context
+        self.calls = []
+        self.labels = iter((b"A\0", b"\xff\0", b"B\0", b""))
+        self.symbols = {"numbers": "0x40", "values": "0x100", "unrelated": "0x200"}
+
+    def command(self, op, **args):
+        if op == "lookup":
+            name = args["symbol"]
+            return {"found": name in self.symbols, "address": self.symbols.get(name)}
+        if op == "invoke":
+            self.calls.append(args["invocation"])
+            return
+        assert op == "run"
+        call = self.calls[-1]
+        buffers = [bytearray.fromhex(b["input_hex"]) for b in call["buffers"]]
+        desc = next(self.labels)
+        buffers[0][:len(desc)] = desc
+        if self.context:
+            off, width = self.context
+            fmt = "<4I" if width == 4 else "<4Q"
+            if len(self.calls) == 1:
+                struct.pack_into(fmt, buffers[1], off, 256, 0, 3, 4)
+            else:
+                assert struct.unpack_from(fmt, buffers[1], off) == (256, 0, 3, 4)
+        result = {"value": hex(next(self.addresses)),
+                  "buffers": [{"bytes_hex": b.hex()} for b in buffers]}
+        return {"reason": "invocation_complete", "invocation": result}
+
+
+class KUnitParameters(unittest.TestCase):
+    def selection(self, arch="x86_64", context=None):
+        return (dict(arch=arch, suite="demo", case="sample", generate_params="numbers"),
+                context, {"values": 12, "unrelated": 12})
+
+    def test_check_both_signatures_and_the_end_of_the_array(self):
+        for arch, abi, width in (("x86", "linux_kernel_i386", 4),
+                                 ("aarch64", "aapcs64", 8), ("x86_64", "sysv_amd64", 8)):
+            for extra in (True, False):
+                with self.subTest(arch=arch, context=extra):
+                    offset = width * 3
+                    guest = ArrayGuest(context=(offset, width) if extra else None)
+                    plan = self.selection(arch, (128, offset) if extra else None)
+                    out = params.probe(guest, plan, limit=3)
+                    self.assertEqual(out, dict(
+                        arch=arch, suite="demo", case="sample", generate_params="numbers",
+                        array="values", count=3, calls=4, element_size=4, parameters=[
+                            {"offset": 0, "description": "A"}, {"offset": 4, "description_hex": "ff"},
+                            {"offset": 8, "description": "B"}]))
+                    self.assertEqual(len(guest.calls), 4)
+                    for call, prev in zip(guest.calls, (0, 256, 260, 264), strict=True):
+                        args = [{"value": hex(prev)}, {"buffer": 0}]
+                        if extra:
+                            args.insert(0, {"buffer": 1})
+                        self.assertEqual((call["abi"], call["entry"]), (abi, "0x40"))
+                        self.assertEqual(call["arguments"], args)
+
+    def test_check_array_symbol_stride_termination_and_limit(self):
+        for addresses in ((0,), (260,), (256, 256), (256, 261), (256, 260, 0),
+                          (256, 260, 264, 268)):
+            with self.subTest(addresses=addresses), self.assertRaises(ValueError):
+                params.probe(ArrayGuest(addresses), self.selection())
+        with self.assertRaisesRegex(ValueError, "array"):
+            params.probe(ArrayGuest(), self.selection(), array="unrelated")
+        with self.assertRaisesRegex(ValueError, "exceeds limit"):
+            params.probe(ArrayGuest(), self.selection(), limit=2)
+        guest = ArrayGuest()
+        guest.labels = iter([b"x" * 128])
+        with self.assertRaisesRegex(ValueError, "unterminated"):
+            params.probe(guest, self.selection())
+
+    def test_check_context_and_live_address_against_the_static_extent(self):
+        for off, size in ((8, 12), (24, 20)):
+            plan = self.selection("aarch64", (128, 24))
+            plan[2]["values"] = size
+            with self.assertRaises(ValueError):
+                params.probe(ArrayGuest(context=(off, 8)), plan)
+        with self.assertRaisesRegex(ValueError, "address"):
+            params.probe(ArrayGuest((256, 0), context=(24, 4)), self.selection("x86", (96, 24)))
+
+    def test_only_registered_local_generators_are_eligible(self):
+        m = Module("x86")
+        with self.assertRaisesRegex(ValueError, "unique registered"):
+            params.select(m, None, "other", "sample")
+        with self.assertRaisesRegex(ValueError, "local array"):
+            params.select(m, None, "demo", "sample")
+        with self.assertRaisesRegex(ValueError, "local array"):
+            params.select(Module("aarch64", params=True), None, None, "sample")
+        m.reloc(".data", 168, ".text", 16)
+        info, context, objects = params.select(m, None, None, "sample")
+        self.assertEqual(info["generate_params"], "tear_down")
+        self.assertIsNone(context)
+        self.assertEqual(objects, {"array": 32, "suite": 40})
+
+    def test_read_one_consistent_catalogue_and_reject_duplicate_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "modules.json"
+            (root / "demo.ko").touch()
+            (root / "Image").touch()
+            entries = [{"id": "linux.target", "image": "demo.ko"},
+                       {"id": "linux.core", "image": "Image"}]
+            path.write_text(json.dumps({"modules": entries}))
+            table, module, kernel = params.catalogue(path)
+            self.assertEqual(module, (root / "demo.ko").resolve())
+            self.assertEqual(kernel, (root / "Image").resolve())
+            self.assertEqual(table["modules"][0]["image"], str(module))
+            for data in ({"modules": entries + entries[:1]}, {"modules": entries[:1]},
+                         {"modules": ["demo.ko"]}, []):
+                path.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    params.catalogue(path)
 
 
 if __name__ == "__main__":

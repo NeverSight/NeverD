@@ -1129,6 +1129,36 @@ The probe checks the returned addresses, values, description buffers,
 registration fields and final NULL. It stays at the loaded stage and
 does not run the module initializer or a complete KUnit suite.
 
+### Check a registered KUnit parameter array
+
+Use the case name from `list_linux_kunit.py`. For example, the ext4 inode
+tests include a table of timestamp boundaries.
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12-gz --module-dir /gki --check-symbols \
+  /gki/ext4-inode-test.ko > ext4-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules ext4-modules.json --case inode_test_xtimestamp_decoding
+```
+
+In this mode the module determines the architecture and BTF supplies the
+generator signature. Add `--suite ext4_inode_test` to disambiguate repeated
+case names or `--array test_data` to require a particular data object.
+The script stops the guest after linking and invokes only the registered
+local generator. It skips module initialization and never calls `run_case`.
+
+The result includes the array symbol, element size, count and each
+description with its byte offset. Non-UTF-8 descriptions use
+`description_hex`. For a [two-argument generator](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/kunit/test.h),
+the first two results and the object size determine the stride.
+For a [three-argument generator](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/kunit/test.h),
+the script checks the array descriptor in the guest's `struct kunit`
+against the linked object. Both paths check that the results visit each
+element in order and terminate with NULL. Only nonempty static arrays
+with no parameter setup or teardown are supported. The default limit is
+256 parameters. Set `--max-params` to change it.
+
 ### Address placement and nested calls
 
 For a flat arm64 Image, analysis keeps the addresses visible in the input.

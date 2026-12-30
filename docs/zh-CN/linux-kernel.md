@@ -4202,6 +4202,22 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 x86-64 构建使用 `--arch x86_64`。默认用 Unicorn，宿主支持时也可指定 `--backend kvm`。`--release` 按 6.6、6.12 或 6.18 选择参数生成器的接口和预期数据。脚本逐个核对元素指针、内容、说明缓冲区和末尾空指针。6.18 还会验证传入的测试上下文中记录的数组地址、长度和元素宽度。测试停在已加载阶段，不执行模块初始化或完整的 KUnit 测试套件。
 
+### 核对已注册的 KUnit 参数数组
+
+从 `list_linux_kunit.py` 的输出中选择用例。例如，下面的命令读取 ext4 inode 测试中的时间戳边界参数。
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12-gz --module-dir /gki --check-symbols \
+  /gki/ext4-inode-test.ko > ext4-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules ext4-modules.json --case inode_test_xtimestamp_decoding
+```
+
+脚本从模块读取架构，按 BTF 选择生成器的参数形式。用例重名时加 `--suite ext4_inode_test`。需要限定数组对象时加 `--array test_data`。来宾在链接完成后暂停，只调用用例登记的本地生成器，不执行模块初始化或 `run_case`。
+
+结果包含数组符号、元素大小、数量、每个元素的字节偏移和说明。说明不是 UTF-8 时使用 `description_hex`。对于[两参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/kunit/test.h)，脚本根据前两次返回值和对象大小推导步长。对于[三参数接口](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/kunit/test.h)，脚本将来宾 `struct kunit` 里的数组描述与链接后的对象核对。两种接口都会检查每个元素的地址和末尾空指针。只支持非空静态数组，用例不能依赖参数初始化或清理回调。默认最多 256 个参数，可以用 `--max-params` 调整。
+
 ## 用本地内核复验
 
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。
