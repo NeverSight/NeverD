@@ -119,9 +119,55 @@ public:
   X86CallScan(const BinaryImage &Img, Decoder &Dec, const Segment &Seg,
               va_t Start, va_t End);
   /// Return the step at Cur. The parallel merge can resume at a new boundary.
-  std::optional<CallScanStep> step(va_t Cur);
+  std::optional<CallScanStep> step(va_t Cur) {
+    // A cached prefix already fits the segment and the scan bound. Most
+    // steps in it need only advance the instruction boundary.
+    if (Cur == Next && !Dec.detailEnabled() && !Dec.textEnabled() &&
+        hasLengthOnlyStep())
+      return takeLengthOnlyStep();
+    return readStep(Cur);
+  }
+
+  /// Visit each boundary in order, up to the first one at or beyond
+  /// Stop. The caller records the evidence without changing the decoder.
+  template <typename Visitor>
+  va_t sweep(va_t Cur, va_t Stop, const Cancellation *Control, Visitor Visit) {
+    while (Cur < Stop) {
+      checkCancellation(Control);
+      const auto Step = step(Cur);
+      if (!Step)
+        break;
+      Visit(*Step);
+      Cur = Step->Next;
+      // A cancellation probe must still see every step. Otherwise all
+      // the lengths before the next operand of interest are ready.
+      if (Control)
+        continue;
+      while (Cur < Stop && hasLengthOnlyStep()) {
+        Visit(takeLengthOnlyStep());
+        Cur = Next;
+      }
+    }
+    return Cur;
+  }
 
 private:
+  // Decoder::classifyX86Prefix packs the length into the low byte.
+  static unsigned id(uint32_t Item) { return Item >> 8; }
+  static unsigned length(uint32_t Item) { return Item & 0xff; }
+  static bool mayNameCode(unsigned Id) {
+    return Id == X86_INS_CALL || Id == X86_INS_LEA;
+  }
+  bool hasLengthOnlyStep() const {
+    return Index < Count && !mayNameCode(id(Instructions[Index]));
+  }
+  CallScanStep takeLengthOnlyStep() {
+    const va_t Addr = Next;
+    Next += length(Instructions[Index++]);
+    return {Addr, Next};
+  }
+  std::optional<CallScanStep> readStep(va_t Cur);
+
   const BinaryImage &Img;
   Decoder &Dec;
   const Segment &Seg;

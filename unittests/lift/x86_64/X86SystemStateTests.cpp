@@ -155,6 +155,46 @@ TEST(X86SystemState, XenPhysicalEntrySwitchesModeOnlyAtMappedFallthrough) {
   EXPECT_EQ(DecodeAt(2), 0);
 }
 
+TEST(X86SystemState, PrefixAndCallScansRespectTheEstablishedCode32Range) {
+  // One byte of long mode, then INC EAX, NOP, MOV EAX, NOP and a far
+  // transfer to the following long-mode instruction. A scan may also
+  // start in the immediate of MOV, which spells a negative rel32 call.
+  const std::vector<uint8_t> Bytes = {0x90, 0x40, 0x90, 0xb8, 0xe8, 0,    0,
+                                      0,    0x90, 0xea, 0x0f, 0x40, 0x02, 0,
+                                      0x18, 0,    0x40, 0x90, 0xc3};
+  auto I = kernelImage(Arch::X64, Bytes);
+  I.Segments[0].Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{I.Entry + 1, 0x24000};
+  Decoder D;
+  ASSERT_TRUE(D.init(I));
+  DecodedInsn Insn;
+  const auto Call = llvm::ArrayRef(Bytes).slice(4, 5);
+  ASSERT_EQ(D.decodeOne(Call.data(), Call.size(), I.Entry + 4, Insn), 5);
+  const va_t Target = D.directCallTarget(Insn);
+  ASSERT_NE(Target, InvalidVA);
+  EXPECT_EQ(D.directX86CallTarget(Call, I.Entry + 4), Target);
+  EXPECT_EQ(D.directX86CallTarget(Call, I.Entry + 12), InvalidVA);
+
+  D.setDetail(false);
+  D.setText(false);
+  for (size_t Start : {0, 1, 4, 16}) {
+    SCOPED_TRACE(Start);
+    uint32_t Words[16];
+    auto Tail = llvm::ArrayRef(Bytes).drop_front(Start);
+    va_t PC = I.Entry + Start;
+    const size_t Count = D.classifyX86Prefix(Tail, PC, Words);
+    // A build without a native batch reader can return an empty prefix.
+    for (size_t J = 0; J < Count; ++J) {
+      ASSERT_GT(D.decodeOneLight(Tail.data(), Tail.size(), PC, Insn), 0);
+      ASSERT_EQ(Words[J] & 0xff, Insn.Size);
+      EXPECT_EQ(Words[J] >> 8, Insn.Id);
+      Tail = Tail.drop_front(Insn.Size);
+      PC += Insn.Size;
+    }
+  }
+}
+
 TEST(X86SystemState, Code32RepUsesAddr32WithLongModeCompletion) {
   const std::vector<uint8_t> Bytes = {0xf3, 0xa5, 0xea, 9, 0x80,
                                       5,    0,    0x20, 0, 0xc3};

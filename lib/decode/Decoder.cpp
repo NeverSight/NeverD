@@ -582,7 +582,7 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;
   uint64_t PC = Addr;
-  if (Addr >= X86Code32Start && Addr < X86Code64Start) {
+  if (inX86Code32(Addr)) {
     Remaining = std::min<uint64_t>(Remaining, X86Code64Start - Addr);
     return cs_disasm_iter(X86Code32->Handle, &Code, &Remaining, &PC, InsnBuf);
   }
@@ -814,9 +814,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     throw UnliftedInstruction(Insn.Addr, aarch64_decode::kInvalidOccurrence,
                               nullptr);
   if (X86) {
-    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
-                        ? X86Code32->X86
-                        : X86;
+    const auto &L = inX86Code32(Insn.Addr) ? X86Code32->X86 : X86;
     L->lift(Insn.Raw, Ops, Relocs, ScalarRelocs, UndefinedEffects,
             PreservedState, Insn.UD0Tail);
   } else if (AArch64) {
@@ -870,9 +868,7 @@ void Decoder::liftWithUndefinedTransfer(
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
     LowUndefinedTransfer &Transfer) {
   if (X86 && !Insn.AArch64Occurrence) {
-    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
-                        ? X86Code32->X86
-                        : X86;
+    const auto &L = inX86Code32(Insn.Addr) ? X86Code32->X86 : X86;
     L->liftWithUndefinedTransfer(Insn.Raw, Ops, Relocs, ScalarRelocs, Transfer,
                                  Insn.UD0Tail);
     return;

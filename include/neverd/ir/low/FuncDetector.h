@@ -82,13 +82,14 @@ private:
   /// or as a case a pointer table among its code names.  A target only an
   /// unconditional jump reaches stays an entry, since the jump may be a tail
   /// call, and so does a frame prologue right after a call that may not
-  /// return.  \p Evidenced holds the entries with other evidence and
-  /// \p TableCases each code address naming code with the code it names.
+  /// return. \p Evidenced holds the entries with independent evidence in
+  /// address order. \p TableCases pairs each code address naming code with
+  /// the code it names.
   /// \p Names, when given, answers which callees never return, as
   /// libc::isNoReturnTarget does. Returns the entries dropped.
   std::set<va_t>
   rejectX86InteriorEntries(const BinaryImage &Img, Decoder &Dec,
-                           const std::set<va_t> &Evidenced,
+                           llvm::ArrayRef<va_t> Evidenced,
                            const std::set<va_t> &Guessed,
                            const std::vector<std::pair<va_t, va_t>> &TableCases,
                            const libc::NoReturnTargetIndex *Names);

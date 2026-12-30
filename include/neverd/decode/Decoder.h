@@ -458,6 +458,10 @@ private:
   /// Configure the x86 platform ABI and x87 ownership, when active.
   void configureX86For(const BinaryImage &Img);
 
+  bool inX86Code32(va_t Addr) const {
+    return Addr >= X86Code32Start && Addr < X86Code64Start;
+  }
+
   void liftAArch64ToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                         llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
                         bool ControlFlowOnly = false);
