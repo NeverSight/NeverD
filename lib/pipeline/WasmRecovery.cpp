@@ -915,6 +915,81 @@ BinaryImage imageOf(const wasm::Module &M, llvm::ArrayRef<uint8_t> File,
   return Img;
 }
 
+// A protected call needs a token-returning path through each selected callee.
+// Expand indirect edges by original signature, never by an initial table slot.
+llvm::Expected<wasm::ExceptionFlow>
+exceptionFlow(const wasm::Module &M, llvm::ArrayRef<uint8_t> File,
+              const std::set<uint32_t> &Selected,
+              const WasmRecoveryOptions &Options, VMInstructionBudget *Budget) {
+  struct Edge {
+    bool Indirect;
+    uint32_t Id;
+  };
+  std::map<uint32_t, std::vector<Edge>> Calls;
+  std::map<uint32_t, std::vector<uint32_t>> ByType;
+  std::vector<Edge> Pending;
+  wasm::ExceptionFlow Flow;
+  if (M.TagTypes.empty() && !M.ImportedFunctions && !M.ImportedTables)
+    return Flow;
+  for (uint32_t F = M.ImportedFunctions; F < M.functionCount(); ++F) {
+    if (!Selected.empty() && !Selected.count(F))
+      continue;
+    if (Options.Cancelled && Options.Cancelled())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "WebAssembly module: recovery cancelled");
+    const auto &Def = M.Functions[F - M.ImportedFunctions];
+    ByType[M.TypeIdentities[Def.TypeIndex]].push_back(F);
+    // Discard each decoded body after recording its edges. Bytes can rule
+    // out a call but cannot identify one, since immediates may contain 0x10.
+    const auto Bytes = File.slice(Def.BodyOffset, Def.BodySize);
+    if (!llvm::is_contained(Bytes, 0x10) && !llvm::is_contained(Bytes, 0x11))
+      continue;
+    auto Code = wasm::readFunctionCode(M, File, F, Budget);
+    if (!Code) {
+      if (Budget && Budget->Exceeded)
+        return Code.takeError();
+      llvm::consumeError(Code.takeError()); // The normal pass reports refusals.
+      continue;
+    }
+    uint32_t ProtectedUntil = 0;
+    for (size_t J = 1; J < Code->Instructions.size(); ++J) {
+      const auto &I = Code->Instructions[J];
+      if (I.Code == 0x06) {
+        ProtectedUntil = std::max(
+            ProtectedUntil, I.Targets.empty() ? I.End : I.Targets.front());
+        continue;
+      }
+      if (I.Dead || (I.Code != 0x10 && I.Code != 0x11))
+        continue;
+      const Edge E{I.Code == 0x11,
+                   I.Code == 0x11 ? M.TypeIdentities[I.Index] : I.Index};
+      Calls[F].push_back(E);
+      if (J < ProtectedUntil)
+        Pending.push_back(E);
+    }
+  }
+  std::set<uint32_t> Expanded;
+  while (!Pending.empty()) {
+    const auto [Indirect, Id] = Pending.back();
+    Pending.pop_back();
+    if (Indirect) {
+      if (Expanded.insert(Id).second)
+        for (auto F : ByType[Id])
+          Pending.push_back({false, F});
+      continue;
+    }
+    if (Id < M.ImportedFunctions ||
+        (!Selected.empty() && !Selected.count(Id)) ||
+        !Flow.Relays.insert(Id).second)
+      continue;
+    Flow.RelayTypes.insert(
+        M.TypeIdentities[M.Functions[Id - M.ImportedFunctions].TypeIndex]);
+    if (auto It = Calls.find(Id); It != Calls.end())
+      Pending.insert(Pending.end(), It->second.begin(), It->second.end());
+  }
+  return Flow;
+}
+
 llvm::Expected<WasmRecoveryResult>
 recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
         const VMDocumentView<wasm::FunctionCode> *View) {
@@ -984,8 +1059,13 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     wasm::FunctionType Type;
     if (H == Helper::TakeException)
       Type.Results = {VT::I64};
-    else if (H == Helper::Resume)
+    else if (H == Helper::Resume || H == Helper::Publish)
       Type.Params = {VT::I64};
+    else if (H == Helper::NewException) {
+      Type.Params = {VT::I32};
+      Type.Results = {VT::I64};
+    } else if (H == Helper::SetPayloadBits)
+      Type.Params = {VT::I64, VT::I32, VT::I64};
     else {
       Type.Params = {VT::I64, VT::I32};
       Type.Results = {H == Helper::PayloadF64   ? VT::F64
@@ -997,6 +1077,14 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     if (!ABI)
       return ABI.takeError();
     Hints.emplace(WasmLayout::helperAddress(H), std::move(*ABI));
+  }
+  auto ScanBudget = View ? std::optional(View->Budget) : std::nullopt;
+  auto Flow = exceptionFlow(*M, File, Selected, Options,
+                            ScanBudget ? &*ScanBudget : nullptr);
+  if (!Flow) {
+    if (View && ScanBudget->Exceeded)
+      View->Budget.Exceeded = true;
+    return Flow.takeError();
   }
   const BinaryImage Img = imageOf(*M, File, N);
   WasmRecoveryResult Result;
@@ -1059,7 +1147,7 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
       RefuseSignature();
       continue;
     }
-    auto Low = wasm::lowerFunction(*M, *Code);
+    auto Low = wasm::lowerFunction(*M, *Code, *Flow);
     if (!Low) {
       Refuse(Low.takeError());
       continue;
@@ -1074,8 +1162,10 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     for (const LowBlock &Block : Low->Blocks)
       for (const LowOp &Op : Block.Ops) {
         if (Op.Opcode == NdOp::CALL &&
-            Op.Inputs[0].Offset ==
-                WasmLayout::helperAddress(Helper::TakeException))
+            (Op.Inputs[0].Offset ==
+                 WasmLayout::helperAddress(Helper::TakeException) ||
+             Op.Inputs[0].Offset ==
+                 WasmLayout::helperAddress(Helper::NewException)))
           UsesExceptionCarrier = true;
         if (Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -1185,11 +1275,12 @@ recover(llvm::ArrayRef<uint8_t> File, const WasmRecoveryOptions &Options,
     };
   llvm::raw_string_ostream OS(Result.Source);
   if (UsesExceptionCarrier)
-    OS << "/* WASM exception analysis ABI: take_exception consumes the "
-          "preceding "
-          "call's token\n"
-          "   (0 on normal return). Traps never return. Resume propagates the "
-          "original exception. */\n";
+    OS << "/* WASM exception analysis ABI: new_exception creates a token, "
+          "set_payload_bits stores each scalar.\n"
+          "   publish returns it to the caller. take_exception consumes it "
+          "before the result is used (0 on success).\n"
+          "   Resume propagates an uncaught exception to the host. Traps never "
+          "return. */\n";
   if (!HighCEmitter().emit(Functions, OS, Emit))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "WebAssembly module: C emission failed");

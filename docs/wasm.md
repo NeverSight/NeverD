@@ -362,8 +362,23 @@ matching payload. Rethrow uses the original token across nested calls.
 Delegation skips the specified handlers. The non-returning
 `__nd_wasm_resume` propagates an unmatched token out of the function.
 
-An explicit throw that escapes the function, uncertain imported tag aliases
-and a rethrow without the original token produce a refusal with a file offset.
+An escaping throw creates a token with `__nd_wasm_new_exception(tag)`.
+`__nd_wasm_set_payload_bits(token, ordinal, bits)` stores each scalar as its
+raw bits, zero-extended to 64 bits. A rethrow preserves the same token.
+The selected definitions reachable from a protected call can relay an
+exception through intermediate frames. Indirect edges use compatible
+module type identities. They do not assume that a table is immutable.
+
+On the exceptional edge `__nd_wasm_publish(token)` hands the token to the
+caller. The normal result register is initialized to zero on this edge
+only for the carrier ABI. The caller must consume the pending token before
+using any result. The host must keep tokens per execution context, clear
+pending state on consumption, and retain the payload through nested calls.
+An unmatched exception at the outer boundary uses `__nd_wasm_resume`.
+For a partial export, any omitted callee is provided by the host under
+this contract. Uncertain imported tag aliases or a missing original token
+produce a refusal with a file offset. Modern `try_table` and `throw_ref`
+are still unsupported.
 
 ## Functions left out
 

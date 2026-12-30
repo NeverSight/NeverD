@@ -244,9 +244,123 @@ TEST(WasmRecovery, LocalThrowsRequireAnUnambiguousHandler) {
   };
   Check({0x06, I32, Const32, 5, 0x08, 1, 0x07, 0, 0x19, Const32, 1, End},
         "may alias");
-  Check({Const32, 5, 0x08, 2}, "escapes");
-  Check({0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End},
-        "original exception");
+  for (const auto &Code : std::vector<Bytes>{
+           {Const32, 5, 0x08, 2},
+           {0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End}}) {
+    auto R = Recover(Code);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    EXPECT_TRUE(R->Functions[0].Refusal.empty()) << R->Functions[0].Refusal;
+    EXPECT_NE(R->Source.find("__nd_wasm_new_exception("), std::string::npos);
+    EXPECT_NE(R->Source.find("__nd_wasm_resume("), std::string::npos);
+  }
+}
+
+TEST(WasmRecovery, ExceptionsCrossAnUnprotectedFrameBeforeReachingTheCaller) {
+  // probe is an import. A raised token must bypass both probe and the
+  // ordinary arithmetic continuation in relay, including on indirect calls.
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32}, {FuncType, 1, I32, 0}})) +
+      section(2, vec({name("env") + name("probe") + Bytes{0, 1}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(4, vec({{0x70, 0, 1}})) +
+      section(13, vec({{0, 1}})) +
+      section(7,
+              vec({name("leaf") + Bytes{0, 1}, name("relay") + Bytes{0, 2},
+                   name("outer") + Bytes{0, 3}, name("via") + Bytes{0, 4}})) +
+      section(9, vec({Bytes{0, Const32, 0, End} + vec({{2}})})) +
+      section(10, vec({body({}, {Get, 0, 0x04, I32, Get, 0, 0x08, 0, 0x05,
+                                 Const32, 5, End, End}),
+                       body({}, {Get, 0, 0x10, 1, Const32, 3, 0x10, 0, Const32,
+                                 1, 0x6a, End}),
+                       body({}, {0x06, I32, Get, 0, 0x10, 2, 0x07, 0, Const32,
+                                 7, 0x6a, End, End}),
+                       body({}, {0x06, I32, Get, 0, Const32, 0, 0x11, 0, 0,
+                                 0x07, 0, Const32, 7, 0x6a, End, End})}));
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <stdlib.h>
+static int64_t token,raised,bits;
+static int probes,publications;
+void probe(int32_t v){probes+=v;}
+int64_t __nd_wasm_new_exception(int32_t tag){if(tag)abort();return token=0x100000007LL;}
+void __nd_wasm_set_payload_bits(int64_t t,int32_t n,int64_t b){if(t!=token||n)abort();bits=b;}
+void __nd_wasm_publish(int64_t t){if(raised||t!=token)abort();raised=t;++publications;}
+int64_t __nd_wasm_take_exception(void){int64_t t=raised;raised=0;return t;}
+int32_t __nd_wasm_matches(int64_t t,int32_t tag){return t==token&&!tag;}
+int32_t __nd_wasm_payload_i32(int64_t t,int32_t n){if(t!=token||n)abort();return (int32_t)bits;}
+_Noreturn void __nd_wasm_resume(int64_t t){abort();}
+int main(void){
+ if(outer(0)!=6||probes!=3||publications)return 1;
+ if(outer(35)!=42||probes!=3||publications!=2||raised)return 2;
+ if(via(-10)!=-3||probes!=3||publications!=4||raised)return 3;
+ if(via(0)!=6||probes!=6||raised)return 4;
+ return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, EscapingPayloadKeepsScalarBitsAndOriginalIdentity) {
+  // (i32, i64, f32, f64) -> void is also the tag's payload signature.
+  const auto Input =
+      header() + section(1, vec({{FuncType, 4, I32, I64, F32, F64, 0}})) +
+      section(3, vec({{0}, {0}})) + section(13, vec({{0, 0}})) +
+      section(7, vec({name("escape_bits") + Bytes{0, 0},
+                      name("again_bits") + Bytes{0, 1}})) +
+      section(10, vec({body({}, {Get, 0, Get, 1, Get, 2, Get, 3, 0x08, 0, End}),
+                       body({}, {0x06, 0x40, Get, 0, Get, 1, Get, 2, Get, 3,
+                                 0x08, 0, 0x19, 0x09, 0, End, End})}));
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <setjmp.h>
+#include <stdlib.h>
+static jmp_buf done;
+static int64_t token;
+static uint64_t bits[4];
+static int parts;
+int64_t __nd_wasm_new_exception(int32_t tag){if(tag || parts)abort();return token=0x1122334455667788LL;}
+void __nd_wasm_set_payload_bits(int64_t t,int32_t n,int64_t b){
+  if(t!=token || n!=parts || n>=4)abort();
+  bits[parts++]=(uint64_t)b;
+}
+_Noreturn void __nd_wasm_resume(int64_t t){if(t!=token || parts!=4)abort();longjmp(done,1);}
+int main(void){
+  for(volatile int i=0;i<2;++i){
+    parts=0;
+    if(!setjmp(done)){
+      (i?again_bits:escape_bits)(-1,0x1234567887654321LL,
+          __builtin_bit_cast(float,(uint32_t)0xffc12345),-0.0);
+      return 1;
+    }
+    if(bits[0]!=0xffffffffu || bits[1]!=0x1234567887654321ULL ||
+       bits[2]!=0xffc12345u || bits[3]!=0x8000000000000000ULL) return 2;
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
 }
 
 TEST(WasmRecovery, ProtectedCallsKeepResultsCleanupAndOriginalException) {

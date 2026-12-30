@@ -31,6 +31,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace neverd::wasm {
 namespace {
@@ -167,8 +168,9 @@ struct Label {
 class Lowering {
 public:
   Lowering(const Module &M, const FunctionCode &Code, const FunctionType &Type,
-           Carrier Signature)
-      : M(M), Code(Code), Type(Type), Signature(std::move(Signature)) {}
+           Carrier Signature, const ExceptionFlow &Flow)
+      : M(M), Code(Code), Type(Type), Signature(std::move(Signature)),
+        Flow(Flow), Relay(Flow.Relays.count(Code.Function)) {}
 
   llvm::Expected<LowFunc> run();
 
@@ -177,6 +179,9 @@ private:
   const FunctionCode &Code;
   const FunctionType &Type;
   Carrier Signature;
+  const ExceptionFlow &Flow;
+  bool Relay;
+  std::set<uint32_t> Rethrown;
   LowFunc F;
   int Current = -1;
   uint64_t Frame = 0;
@@ -478,6 +483,7 @@ private:
   NdVar exceptionValue(WasmLayout::Helper H, uint32_t Index, ValueType T);
   llvm::Error dispatchException(const Label &L);
   llvm::Error localThrow(const Instruction &I);
+  void raiseException(const Instruction &I, llvm::ArrayRef<ValueType> Args);
   llvm::Error instruction(const Instruction &I, uint32_t Index);
   void atomicAccess(const Instruction &I);
   void prune();
@@ -773,6 +779,19 @@ int Lowering::exceptionDestination() {
     const int Saved = Current;
     Current = Resume = sideBlock();
     emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    if (Relay) {
+      // The caller consumes the token before observing the normal result.
+      // The carrier still needs an initialized return register on this edge.
+      emit(NdOp::CALL, {},
+           {NdVar::cst(WasmLayout::helperAddress(Helper::Publish), 8)});
+      for (const auto &Result : Signature.Results)
+        emit(NdOp::COPY, location(Result),
+             {NdVar::scalar(0, Result.ValueBytes)});
+      emit(NdOp::INT_ADD, SP, {SP, NdVar::scalar(Frame, 8)});
+      emit(NdOp::RETURN, {}, {});
+      Current = Saved;
+      return Resume;
+    }
     const va_t Target = WasmLayout::helperAddress(Helper::Resume);
     emit(NdOp::CALL, {}, {NdVar::cst(Target, 8)});
     auto &B = F.Blocks[Current];
@@ -837,6 +856,31 @@ llvm::Error Lowering::dispatchException(const Label &L) {
   return llvm::Error::success();
 }
 
+void Lowering::raiseException(const Instruction &I,
+                              llvm::ArrayRef<ValueType> Args) {
+  const int Target = exceptionDestination();
+  spill();
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0, 4), {NdVar::scalar(I.Index, 4)});
+  emit(NdOp::CALL, {},
+       {NdVar::cst(WasmLayout::helperAddress(Helper::NewException), 8)});
+  emit(NdOp::COPY, *Pending, {NdVar::reg(a64reg::X0, 8)});
+  for (unsigned K = 0; K < Args.size(); ++K) {
+    // Preserve the original bits, including NaN payloads and signed zero.
+    auto Bits = operand(unsigned(Args.size() - 1 - K));
+    if (Bits.Size < 8) {
+      auto Wide = temp(8);
+      emit(NdOp::INT_ZEXT, Wide, {Bits});
+      Bits = Wide;
+    }
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 8, 4), {NdVar::scalar(K, 4)});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 16, 8), {Bits});
+    emit(NdOp::CALL, {},
+         {NdVar::cst(WasmLayout::helperAddress(Helper::SetPayloadBits), 8)});
+  }
+  branchTo(Target);
+}
+
 llvm::Error Lowering::localThrow(const Instruction &I) {
   const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
   if (auto E = numbers(Args, "exception payload"))
@@ -860,8 +904,11 @@ llvm::Error Lowering::localThrow(const Instruction &I) {
           return exceptionFailure(I, "distinct imported tags may alias");
         continue;
       }
-      // A direct local throw transferred only the values, not an opaque
-      // identity. Never reuse a token from another predecessor on rethrow.
+      if (Rethrown.count(H)) {
+        raiseException(I, Args);
+        return llvm::Error::success();
+      }
+      // Local handlers without rethrows need only the scalar payload.
       Caught.emplace(H, std::nullopt);
       const auto Kept = Stack;
       if (Catch.Code == 0x07)
@@ -874,7 +921,8 @@ llvm::Error Lowering::localThrow(const Instruction &I) {
       return llvm::Error::success();
     }
   }
-  return exceptionFailure(I, "exception escapes this function");
+  raiseException(I, Args);
+  return llvm::Error::success();
 }
 
 llvm::Error Lowering::convert(const Instruction &I) {
@@ -1741,7 +1789,9 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
       emit(NdOp::COPY, R, {location(Result)});
       push(Callee->Results.front(), R);
     }
-    if (Protected) {
+    if (Protected || Relay ||
+        (C == 0x10 ? Flow.Relays.count(I.Index)
+                   : Flow.RelayTypes.count(M.TypeIdentities[I.Index]))) {
       // Preserve the ordinary result before the carrier reads the other
       // exit. The handler sees only the prefix below try and its payload.
       spill();
@@ -2039,6 +2089,8 @@ llvm::Expected<LowFunc> Lowering::run() {
   // pointer.
   uint64_t Outgoing = 0;
   for (const Instruction &I : Code.Instructions) {
+    if (I.Code == 0x09)
+      Rethrown.insert(I.Targets.front());
     if (I.Code != 0x10 && I.Code != 0x11)
       continue;
     auto Carried =
@@ -2236,8 +2288,8 @@ carrierSignature(const FunctionType &Type) {
   return ABI;
 }
 
-llvm::Expected<LowFunc> lowerFunction(const Module &M,
-                                      const FunctionCode &Code) {
+llvm::Expected<LowFunc> lowerFunction(const Module &M, const FunctionCode &Code,
+                                      const ExceptionFlow &Flow) {
   const FunctionType *Type = M.functionType(Code.Function);
   if (!Type)
     return fail("function " + llvm::Twine(Code.Function) + " has no type");
@@ -2246,7 +2298,7 @@ llvm::Expected<LowFunc> lowerFunction(const Module &M,
     return Carried.takeError();
   if (auto E = numbers(Code.Locals, "local", true))
     return std::move(E);
-  Lowering L(M, Code, *Type, std::move(*Carried));
+  Lowering L(M, Code, *Type, std::move(*Carried), Flow);
   return L.run();
 }
 
