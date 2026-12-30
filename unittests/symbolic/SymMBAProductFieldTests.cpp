@@ -26,6 +26,31 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, RetainsEveryOverlappingBitOfAProductCover) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3);
+  auto A = C.mkAnd(X, Y);
+  auto P = C.mkOr(C.mkAdd(X, Y), C.mkOne(3));
+  MBAOptions O;
+  O.VerifySamples = 0;
+  O.MaxWork = 128;
+  for (unsigned M = 0; M < 7; ++M) {
+    SCOPED_TRACE(M);
+    auto Mask = C.mkConst(3, M);
+    auto B = C.mkAnd(X, C.mkOr(C.mkNot(Y), Mask));
+    auto E = C.mkAdd(C.mkMul(A, P), C.mkMul(P, B));
+    auto R = simplifyMBADeep(C, E, O);
+    EXPECT_LT(R.Work, O.MaxWork);
+    EXPECT_LT(R.SizeAfter, R.SizeBefore);
+    EXPECT_EQ(R.Expr, C.mkMul(P, C.mkAdd(X, C.mkAnd(A, Mask))));
+    SymEvalPlan Plan(C, R.Expr);
+    for (unsigned U = 0; U < 8; ++U)
+      for (unsigned V = 0; V < 8; ++V)
+        ASSERT_EQ(Plan.evalU64({U, V}),
+                  (((U + V) | 1u) * ((U & V) + (U & (~V | M)))) & 7u);
+  }
+}
+
 TEST(SymMBAProductField, ProjectsOnlyBooleanFactorsOfATwoBitProduct) {
   SymContext C;
   auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3);

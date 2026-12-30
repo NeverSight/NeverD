@@ -5222,6 +5222,59 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
   return Root;
 }
 
+// A shared factor need not be independent of either selector. In the
+// product ring, (X&S) + (X&(~S|M)) = X + (X&S&M): every bit is covered
+// once and the intersection is a second addend, not a bitwise union.
+SymRef joinCoveredProduct(SymContext &Ctx, llvm::ArrayRef<SymRef> L,
+                          llvm::ArrayRef<SymRef> R, WorkBudget &Budget,
+                          size_t Bytes, ProductFold &Status) {
+  auto Shared = [](llvm::ArrayRef<SymRef> A,
+                   llvm::ArrayRef<SymRef> B) -> std::array<SymRef, 3> {
+    for (unsigned I = 0; I < 2; ++I)
+      for (unsigned J = 0; J < 2; ++J)
+        if (A[I] == B[J])
+          return {A[I], A[1 - I], B[1 - J]};
+    return {};
+  };
+  auto [P, A, B] = Shared(L, R);
+  if (!P || Ctx.isConst(P) || Ctx.width(P) == 1 || Ctx.op(A) != SymOp::And ||
+      Ctx.op(B) != SymOp::And || Ctx.numOperands(A) != 2 ||
+      Ctx.numOperands(B) != 2)
+    return {};
+  auto [X, S, T] = Shared(Ctx.operands(A), Ctx.operands(B));
+  if (!X || Ctx.isConst(X) || Ctx.op(X) == SymOp::Mul)
+    return {};
+  SymRef Mask;
+  if (!isDirectComplement(Ctx, S, T)) {
+    if (Ctx.op(S) == SymOp::Or) {
+      std::swap(S, T);
+      std::swap(A, B);
+    }
+    // Keep the correction bounded: no nested union, additive list or
+    // multi-limb literal can be opened by the AND and ADD builders.
+    if (!Ctx.isVar(X) || (!Ctx.isVar(S) && Ctx.op(S) != SymOp::Not) ||
+        Ctx.op(T) != SymOp::Or || Ctx.numOperands(T) != 2)
+      return {};
+    for (unsigned I = 0; I < 2; ++I)
+      if (isDirectComplement(Ctx, S, Ctx.operand(T, I)))
+        Mask = Ctx.operand(T, 1 - I);
+    if (!Mask ||
+        (!Ctx.isVar(Mask) && !(Ctx.isConst(Mask) && Ctx.width(Mask) <= 64)))
+      return {};
+  }
+  // Ten input edges, eight pair comparisons, the complement and final
+  // product. Reserve the optional union, intersection and sum separately.
+  const size_t Work = Mask ? 36 : 24;
+  if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work))
+    return {};
+  Budget.consume(Work);
+  if (Budget.available() / kFactorPasses < limits::kStructuralFactorMaxEdges)
+    Status = ProductFold::Local;
+  if (Mask)
+    X = Ctx.mkAdd(X, Ctx.mkAnd(A, Mask));
+  return Ctx.mkMul(P, X);
+}
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5262,6 +5315,8 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   auto Common = Find(false);
   const bool Correct = !Common;
   if (Correct) {
+    if (auto Covered = joinCoveredProduct(Ctx, A, B, Budget, Bytes, Status))
+      return Covered;
     if (!X[0].Difference && !X[1].Difference && !Y[0].Difference &&
         !Y[1].Difference)
       return joinLowWordViews(Ctx, Root, L, H, Budget, Bytes, Status);
