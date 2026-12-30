@@ -752,6 +752,53 @@ TEST(LibCArity, ByteSearchCanReturnAnInteriorPointer) {
   }
 }
 
+TEST(LibCArity, MultibyteConversionsUseTheTargetSizeAndCharacterTypes) {
+  for (Arch A : {Arch::MIPS32EL, Arch::MIPS64N32, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const unsigned Width = isMIPSN64(A) ? 8 : 4;
+    for (const char *Name :
+         {"mbrtowc", "mbrlen", "wcrtomb", "mbsrtowcs", "wcsrtombs", "mbstowcs",
+          "wcstombs", "btowc", "mbtowc", "wctomb", "mbsinit", "wctob"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuImportPrototype(Name, LibCVariant::GNU, A);
+      ASSERT_TRUE(F);
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Musl, A));
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Bionic, A));
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      const std::string_view N = Name;
+      const bool Integer =
+          N == "mbtowc" || N == "wctomb" || N == "mbsinit" || N == "wctob";
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->Size, Integer || N == "btowc" ? 4 : Width);
+      EXPECT_EQ(F->ReturnType->IsSigned, Integer);
+      for (unsigned I = 0; I < F->Params.size(); ++I) {
+        const auto &T = F->Params[I].second;
+        if (N == "btowc" || N == "wctob" ||
+            (I == 1 && (N == "wctomb" || N == "wcrtomb"))) {
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, 4);
+          EXPECT_EQ(T->IsSigned, N != "wctob");
+        } else if (N != "wcrtomb" && I == (N == "mbrlen" ? 1u : 2u)) {
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, Width);
+          EXPECT_FALSE(T->IsSigned);
+        } else {
+          EXPECT_EQ(T->Kind, NdTypeKind::Ptr);
+          EXPECT_EQ(T->Size, Width);
+          if (I == 1 && (N == "mbsrtowcs" || N == "wcsrtombs")) {
+            ASSERT_TRUE(T->Pointee);
+            EXPECT_EQ(T->Pointee->Kind, NdTypeKind::Ptr);
+            EXPECT_EQ(T->Pointee->Size, Width);
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST(LibCArity, StreamCountsAndOffsetsUseDifferentSignedness) {
   for (uint16_t Bytes : {4, 8}) {
     SCOPED_TRACE(Bytes);

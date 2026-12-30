@@ -130,11 +130,29 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
     }
     if (Lookup.starts_with("dc"))
       Function.Params.emplace_back("category", Integer());
-  } else if (Name == "strlen" || Name == "strnlen" || Name == "mblen") {
+  } else if (Name == "strlen" || Name == "strnlen" || Name == "mblen" ||
+             Name == "mbrlen") {
     Function.ReturnType = Name == "mblen" ? Integer() : Size();
     Function.Params.emplace_back("s", Pointer());
     if (Name != "strlen")
       Function.Params.emplace_back("n", Size());
+    if (Name == "mbrlen")
+      Function.Params.emplace_back("ps", Pointer());
+  } else if (Name == "mbsinit") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("ps", Pointer());
+  } else if (Name == "mbtowc" || Name == "mbrtowc" || Name == "mbstowcs" ||
+             Name == "wcstombs" || Name == "mbsrtowcs" || Name == "wcsrtombs") {
+    Function.ReturnType = Name == "mbtowc" ? Integer() : Size();
+    Function.Params.emplace_back("dest", Pointer());
+    const bool RestartableString = Name == "mbsrtowcs" || Name == "wcsrtombs";
+    auto Source = Pointer();
+    if (RestartableString)
+      Source->Pointee = Pointer();
+    Function.Params.emplace_back("src", std::move(Source));
+    Function.Params.emplace_back("n", Size());
+    if (RestartableString || Name == "mbrtowc")
+      Function.Params.emplace_back("ps", Pointer());
   } else if (Name == "strtol" || Name == "strtoul" || Name == "strtoll" ||
              Name == "strtoull" || Name == "strtoimax" || Name == "strtoumax") {
     const auto Bytes =
@@ -227,6 +245,30 @@ gnuImportPrototype(std::string_view Name, LibCVariant Variant, Arch Target) {
     return std::nullopt;
   if (isGNUThreadStorageAccessor(Name))
     return tablePrototype(Name, BinaryFormat::ELF, Target);
+  // GNU MIPS passes wchar_t as int and wint_t as unsigned int in all
+  // three ABIs. Their signedness cannot be inferred from pointer width.
+  if (isMIPS(Target) && (Name == "wctomb" || Name == "wcrtomb" ||
+                         Name == "btowc" || Name == "wctob")) {
+    const auto Type = [Target](std::string_view Spelling) {
+      return tableType(Spelling, BinaryFormat::ELF, Target);
+    };
+    FunctionSym Function;
+    Function.Name = std::string(Name);
+    Function.CallConv = DebugCallConv::Cdecl;
+    Function.PrototypeFromCLibrary = true;
+    if (Name == "btowc" || Name == "wctob") {
+      Function.ReturnType = Type(Name == "btowc" ? "unsigned int" : "int");
+      Function.Params.emplace_back(
+          "c", Type(Name == "btowc" ? "int" : "unsigned int"));
+    } else {
+      Function.ReturnType = Type(Name == "wcrtomb" ? "size_t" : "int");
+      Function.Params.emplace_back("s", Type("char *"));
+      Function.Params.emplace_back("wc", Type("int"));
+      if (Name == "wcrtomb")
+        Function.Params.emplace_back("ps", Type("mbstate_t *"));
+    }
+    return Function;
+  }
   return gnuScalarPrototype(Name, Variant,
                             getTargetRegInfo(Target).PointerSize);
 }
