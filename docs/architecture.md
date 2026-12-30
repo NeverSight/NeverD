@@ -19655,6 +19655,13 @@ loader only moves with the image. If a call consumes a pointer loaded by
 its predecessors, Fast may retry their base reads using the checked frame
 slots and loop register facts. Binding an import still requires the same
 slot on every edge and no intervening write that could change it.
+A MIPS ELF tail jump through a mutable array of key and callback pairs
+keeps its live pointer load. Fast checks the row count and stride passed
+to `qsort`, the original relocated pairs and their null sentinel, and a
+loop that advances the index and key cursor together. It also requires
+the entry link to survive in its own frame slot and the stack pointer to
+be restored. These checks identify the transfer without fixing the order
+of the records or enumerating a closed set of destinations.
 Every memory access traps on an address
 that is not aligned, and every 32-bit operation of 64-bit code wants words
 widened with their sign; the lifter writes those checks at each instruction,

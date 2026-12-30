@@ -95,6 +95,14 @@ std::optional<uint64_t> initialBytes(const BinaryImage &Image, va_t At,
 /// Empty for any other image.
 std::vector<va_t> relativeAddresses(const BinaryImage &Image);
 
+/// The initial address in a linked ELF slot, accounting for relocation
+/// overlap as in settledAddress(). The slot may be writable. This is evidence
+/// of its initial use only and cannot replace a run-time load.
+std::optional<uint64_t> initialAddress(const BinaryImage &Image,
+                                       llvm::ArrayRef<va_t> RelocatedAt,
+                                       llvm::ArrayRef<va_t> RelativeAt, va_t At,
+                                       unsigned Bytes);
+
 /// The address that the slot of \p Bytes bytes at \p At of a linked ELF
 /// image, or of another that follows its conventions and has no format of its
 /// own here, holds once the image is loaded, where nothing changes it after.

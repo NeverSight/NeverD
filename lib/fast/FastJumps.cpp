@@ -17,6 +17,7 @@
 
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/libc/LibCNoWrite.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -277,6 +278,9 @@ private:
   /// here from every predecessor. Arithmetic that makes an address is what
   /// a jump table does.
   bool isCalleePointer(Value V, uint32_t Block);
+  bool scansRecords(Value Index, uint32_t Block, va_t Table);
+  std::optional<uint64_t> sortedRecordCount(const Statement &Jump, va_t Table);
+  bool sortedCallbacks(const Statement &Jump, Value Destination);
   /// Whether \p V decodes a pointer a program keeps in memory it writes
   /// under a key from there, as C runtimes keep the functions they call
   /// back: nothing else is computed so.
@@ -1804,6 +1808,256 @@ bool Resolver::packedPointer(Value V) {
          !Values.isConstant(Load.A) && !scalesIndex(Load.A, 0);
 }
 
+// Follow a row counter from the dispatch back to its loop header. The
+// cursor there points one row ahead. The edge that continues the loop
+// tests the key at the new row and every path around it advances both
+// induction variables exactly once, including any delay-slot updates.
+bool Resolver::scansRecords(Value Index, uint32_t Block, va_t Table) {
+  const unsigned Word = Registers.AddressBytes;
+  const unsigned Stride = 2 * Word;
+  const auto Row = Values.node(Index);
+  if (Row.Kind != ValueKind::Entry || Row.Size != Word || Row.B != Block)
+    return false;
+  const auto IsEntry = [&](Value V, uint32_t Id, uint32_t Cell) {
+    const auto &N = Values.node(V);
+    return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Id &&
+           N.Size == Word;
+  };
+  const auto Available = [&](uint32_t Id) {
+    const auto &G = Graph.Blocks[Id];
+    return Id != Graph.Entry && G.PredCount && !G.ExceptionEntry && !G.Joined &&
+           !G.LandingPad && Body.Blocks[Id].Evaluated;
+  };
+  unsigned Steps = 0;
+  uint32_t Header = Block;
+  while (Available(Header) && Graph.Blocks[Header].PredCount == 1) {
+    const uint32_t Pred = Graph.preds(Graph.Blocks[Header]).front();
+    if (++Steps > fast::limits::kMaxGuardSteps ||
+        !Body.Blocks[Pred].Evaluated ||
+        !IsEntry(atEnd(Pred, Row.A), Pred, Row.A))
+      return false;
+    Header = Pred;
+  }
+  if (!Available(Header) || Graph.Blocks[Header].PredCount != 2)
+    return false;
+  const auto In = Graph.preds(Graph.Blocks[Header]);
+  uint32_t Start = In[0], Back = In[1];
+  if (!Body.Blocks[Start].Evaluated || !Body.Blocks[Back].Evaluated)
+    return false;
+  if (Values.asConstant(atEnd(Start, Row.A)) != 0)
+    std::swap(Start, Back);
+  if (Values.asConstant(atEnd(Start, Row.A)) != 0 || !Available(Back))
+    return false;
+  const auto &G = Graph.Blocks[Back];
+  const auto Tests = Body.statements(Body.Blocks[Back]);
+  if (G.Taken == G.Next || G.CaseCount || Tests.empty() ||
+      Tests.back().Kind != StatementKind::Branch)
+    return false;
+  const auto Test = Values.node(Tests.back().A);
+  if (Test.Kind != ValueKind::Operation ||
+      !((Test.Opcode == NdOp::INT_EQUAL && G.Next == Header) ||
+        (Test.Opcode == NdOp::INT_NOTEQUAL && G.Taken == Header)) ||
+      Values.asConstant(Test.B) != 0)
+    return false;
+  const auto Key = Values.node(Test.A);
+  if (Key.Kind != ValueKind::Load || Key.Aux || Key.Size != Word)
+    return false;
+  const auto Address = lowPart(Key.A, /*AcrossBlocks=*/false);
+  const auto Cursor = Values.node(Address.Root);
+  if (Address.Bytes != Word || Cursor.Kind != ValueKind::Entry ||
+      Cursor.B != Back || Cursor.Size != Word || Cursor.A == Row.A ||
+      ((Address.Offset + Stride) &
+       llvm::maskTrailingOnes<uint64_t>(8 * Word)) ||
+      Values.asConstant(atEnd(Start, Cursor.A)) != Table + Stride)
+    return false;
+
+  // A word increment on n64 sign-extends its result. The counter starts at
+  // zero and reaches at most the sentinel, which fits in a signed word.
+  const auto Advance = [&](uint32_t Id, uint32_t Cell, unsigned By,
+                           bool &Done) {
+    Value V = atEnd(Id, Cell);
+    if (IsEntry(V, Id, Cell))
+      return true;
+    if (Done)
+      return false;
+    Done = true;
+    const bool Narrow = Cell == Row.A && Word > sizeof(uint32_t) &&
+                        Values.isOperation(V, NdOp::INT_SEXT);
+    if (Values.node(V).Size != Word)
+      return false;
+    if (Narrow)
+      V = Values.node(V).A;
+    const auto &Add = Values.node(V);
+    if (!Values.isOperation(V, NdOp::INT_ADD) ||
+        Add.Size != (Narrow ? sizeof(uint32_t) : Word) ||
+        Values.asConstant(Add.B) != By || Values.node(Add.B).Aux)
+      return false;
+    if (!Narrow)
+      return IsEntry(Add.A, Id, Cell);
+    const auto &Low = Values.node(Add.A);
+    return Values.isOperation(Add.A, NdOp::SUBBYTES) &&
+           Values.asConstant(Low.B) == 0 && Low.Size == sizeof(uint32_t) &&
+           IsEntry(Low.A, Id, Cell);
+  };
+  struct Step {
+    uint32_t Id;
+    bool RowAdvanced, CursorAdvanced;
+    bool operator==(const Step &) const = default;
+  };
+  llvm::SmallVector<Step, 8> Work{{Back, false, false}};
+  for (size_t I = 0; I < Work.size(); ++I) {
+    auto [Id, R, C] = Work[I];
+    if (!Available(Id) || !Advance(Id, Row.A, 1, R) ||
+        !Advance(Id, Cursor.A, Stride, C))
+      return false;
+    if (Id == Header) {
+      if (!R || !C)
+        return false;
+      continue;
+    }
+    for (uint32_t Pred : Graph.preds(Graph.Blocks[Id])) {
+      if (++Steps > fast::limits::kMaxGuardSteps ||
+          Graph.Blocks[Pred].OrderIndex >= Graph.Blocks[Id].OrderIndex)
+        return false;
+      const Step Previous{Pred, R, C};
+      if (!llvm::is_contained(Work, Previous))
+        Work.push_back(Previous);
+    }
+  }
+  return true;
+}
+
+// A tail transfer must restore the incoming link register. Require one
+// whole save, outside each callee's outgoing argument area. Check the
+// array's extent using the actual arguments to qsort, independently of
+// whether the sort runs on each invocation.
+std::optional<uint64_t> Resolver::sortedRecordCount(const Statement &Jump,
+                                                    va_t Table) {
+  const unsigned Word = Registers.AddressBytes, Stride = 2 * Word;
+  const auto Link =
+      Values.node(definition(atEnd(Jump.Block, Registers.LinkRegister)));
+  if (Link.Kind != ValueKind::Load || Link.Aux || Link.Size != Word ||
+      !Values.isStack(Link.A) || Values.stackAfter(Link.A) ||
+      Values.stackOffset(Link.A) > -int64_t(Word))
+    return std::nullopt;
+  const int64_t Offset = Values.stackOffset(Link.A);
+  const auto Mask = llvm::maskTrailingOnes<uint64_t>(8 * Word);
+  bool Saved = false;
+  va_t NextWrite = InvalidVA;
+  uint64_t Count = 0;
+  for (const auto &S : Body.Statements) {
+    if (++ProofSteps > fast::limits::kMaxCaseProofSteps)
+      return std::nullopt;
+    if (S.Kind == StatementKind::Store) {
+      if (S.Space || !S.Size)
+        return std::nullopt;
+      if (!Values.isStack(S.A)) {
+        const auto At = Values.asConstant(S.A);
+        if (!At || *At > Mask - S.Size)
+          return std::nullopt;
+        if (*At + S.Size > Table)
+          NextWrite = std::min(NextWrite, *At);
+        continue;
+      }
+      if (Values.stackAfter(S.A))
+        return std::nullopt;
+      if (!frameSlotsOverlap(Values.stackOffset(S.A), S.Size, Offset, Word))
+        continue;
+      const auto &Source = Values.node(S.B);
+      if (Saved || S.A != Link.A || S.Size != Word || S.Block != Graph.Entry ||
+          Source.Kind != ValueKind::Entry ||
+          Source.A != Registers.LinkRegister || Source.B != Graph.Entry ||
+          Source.Size != Word)
+        return std::nullopt;
+      Saved = true;
+      continue;
+    }
+    if (S.Kind != StatementKind::Call) {
+      if (S.ChangesMemory || S.Kind == StatementKind::Gap)
+        return std::nullopt;
+      continue;
+    }
+    const auto *Name = S.ThroughSlot ? Names.importAt(S.Target) : nullptr;
+    const auto Args = Body.operands(S);
+    if (!Name || S.A || S.StackArguments || Args.empty() ||
+        !Values.isStack(Args.back()) || Values.stackAfter(Args.back()) ||
+        Offset < INT64_MIN + Registers.StackArgumentsFrom ||
+        Values.stackOffset(Args.back()) > Offset - Registers.StackArgumentsFrom)
+      return std::nullopt;
+    if (libc::writesNoMemory(*Name))
+      continue;
+    constexpr unsigned SortArguments = 4;
+    constexpr uint16_t Written =
+        llvm::maskTrailingOnes<uint16_t>(SortArguments);
+    if (*Name != "qsort" || Count || Args.size() <= SortArguments ||
+        (S.ArgumentsWritten & Written) != Written ||
+        Values.asConstant(Args[0]) != Table ||
+        Values.asConstant(Args[2]) != Stride || !Values.isConstant(Args[3]) ||
+        !Names.functionAt(Values.constantBits(Args[3])))
+      return std::nullopt;
+    Count = Values.asConstant(Args[1]).value_or(0);
+    if (Count < fast::limits::kMinUnguardedTableEntries ||
+        Count > fast::limits::kMaxJumpTableEntries)
+      return std::nullopt;
+  }
+  const uint64_t Bytes = Stride * (Count + 1);
+  if (!Saved || !Count || Table > Mask - Bytes || NextWrite < Table + Bytes)
+    return std::nullopt;
+  return Count;
+}
+
+// The initialized key and callback pairs establish the role of a writable
+// table. Keep the actual load and its index. Sorting can change the order.
+bool Resolver::sortedCallbacks(const Statement &Jump, Value Destination) {
+  const unsigned Word = Registers.AddressBytes;
+  const auto Target = Values.node(Destination);
+  if (Target.Kind != ValueKind::Load || Target.Aux || Target.Size != Word ||
+      !isMIPS(Image.Arch) || !Image.isELF() || Image.IsRelocatable || !Word ||
+      Word != Image.getPointerSize() || Registers.LinkRegister == UINT32_MAX ||
+      !Body.Unknowns.empty() || Graph.Blocks[Graph.Entry].PredCount)
+    return false;
+  const unsigned Stride = 2 * Word;
+  Value Index = NoValue;
+  uint64_t Field = 0;
+  if (!matchScaledIndex(Values, Target.A, Word, Stride, Index, Field) ||
+      Field < Word || Field % Word)
+    return false;
+  const va_t Table = Field - Word;
+  const Section *Sec = Image.getSectionFor(Table);
+  if (!Sec || !Sec->isWritable() || !Sec->isReadable() || Sec->isExecutable())
+    return false;
+  const auto Count = sortedRecordCount(Jump, Table);
+  if (!Count || Stride * (*Count + 1) > Sec->Size - (Table - Sec->VA) ||
+      !scansRecords(Index, Jump.Block, Table))
+    return false;
+  const va_t Sentinel = Table + *Count * Stride;
+  const auto End = openTables().codeEnd();
+  const auto Initial = [&](va_t Slot) {
+    return initialAddress(Image, Names.RelocatedAt, Names.RelativeAt, Slot,
+                          Word);
+  };
+  for (va_t At = Table; At != Sentinel; At += Stride) {
+    if (!Image.DataPtrRelocSlots.contains(At) ||
+        !Image.CodePtrRelocSlots.contains(At + Word) ||
+        !llvm::binary_search(Names.RelativeAt, At) ||
+        !llvm::binary_search(Names.RelativeAt, At + Word) ||
+        Names.importAt(At) || Names.importAt(At + Word))
+      return false;
+    const auto Key = Initial(At);
+    const auto Fn = Initial(At + Word);
+    if (!Key || !*Key || !Image.getSegmentFor(*Key) || !Fn ||
+        (End && *Fn >= FunctionEntry && *Fn < *End) ||
+        Function.indexOf(*Fn) != UINT32_MAX || !Names.functionAt(*Fn) ||
+        !Image.isCodeRange(*Fn, 1))
+      return false;
+  }
+  for (va_t At = Sentinel; At != Sentinel + Stride; At += Word)
+    if (Initial(At) != 0 || llvm::binary_search(Names.RelocatedAt, At) ||
+        Names.importAt(At))
+      return false;
+  return true;
+}
+
 bool Resolver::isCalleePointer(Value V, uint32_t Block) {
   // Every way to here has to bring one. What a register held where a block
   // starts is asked once: the way back around a loop, and a second way
@@ -2596,6 +2850,10 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     return;
   }
   if (!isCalleePointer(Destination, S.Block)) {
+    if (!Values.stackAfter(StackPointer) && sortedCallbacks(S, Destination)) {
+      Jump.Kind = JumpKind::Tail;
+      return;
+    }
     if (Win64 && Target.Size == Registers.AddressBytes) {
       // A register can survive a series of joins. Resolve a single
       // reaching load without enumerating the paths through those joins.

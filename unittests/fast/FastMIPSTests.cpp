@@ -22,6 +22,7 @@
 #include "neverd/fast/Limits.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <cstdint>
 #include <iterator>
@@ -1327,6 +1328,172 @@ TEST(FastMIPS, ChecksASavedBaseForAPointerReadBeforeTheJoin) {
           << Text;
       EXPECT_EQ(Text.find("abort();"), std::string::npos) << Text;
       EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+    }
+  }
+}
+
+// Each row holds a key and a callback. The caller sorts the rows in place,
+// walks their keys up to a null sentinel and jumps through the matching row.
+// A tail transfer must still read its destination from the live table.
+TEST(FastMIPS, CallsThroughASortedRecordWithoutFixingItsOrder) {
+  enum class Edit {
+    None,
+    WrongCount,
+    WrongSize,
+    NoSort,
+    MissingRelocation,
+    Overlap,
+    LocalLabel,
+    Key,
+    End,
+    Row,
+    Cursor,
+    Guard,
+    Return,
+    Write,
+    Base,
+    InitialRow,
+    Symbol,
+    Limit,
+    Comparator,
+    Reload
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const unsigned Word = Wide ? 8 : 4, Stride = 2 * Word;
+    const uint32_t Load = Wide ? 0xdc000000 : 0x8c000000;
+    const uint32_t Store = Wide ? 0xfc000000 : 0xac000000;
+    const uint32_t Add = Wide ? 0x64000000 : 0x24000000;
+    for (Edit Change : {Edit::None,
+                        Edit::WrongCount,
+                        Edit::WrongSize,
+                        Edit::NoSort,
+                        Edit::MissingRelocation,
+                        Edit::Overlap,
+                        Edit::LocalLabel,
+                        Edit::Key,
+                        Edit::End,
+                        Edit::Row,
+                        Edit::Cursor,
+                        Edit::Guard,
+                        Edit::Return,
+                        Edit::Write,
+                        Edit::Base,
+                        Edit::InitialRow,
+                        Edit::Symbol,
+                        Edit::Limit,
+                        Edit::Comparator,
+                        Edit::Reload}) {
+      SCOPED_TRACE(int(Change));
+      std::vector<uint32_t> Code{
+          Add | 0x03bdffc0,
+          Store | 0x03bf0038,
+          Store | 0x03b00030,
+          Store | 0x03b10028,
+          Store | 0x03b20020, // save ra and s0-s2
+          0x00809025,
+          0x3c100040,
+          Add | 0x02102000, // s2 = a0, s0 = table
+          0x02002025,
+          Change == Edit::WrongCount ? 0x24050001u
+          : Change == Edit::Limit    ? 0x24057fffu
+                                     : 0x24050002u,
+          0x24060000 | (Change == Edit::WrongSize ? Word : Stride),
+          Add |
+              (Change == Edit::Comparator ? 0x0207f104u
+                                          : 0x0207f100u), // compare at 0x401100
+          Load | 0x02191000,
+          0x0320f809,
+          0, // qsort
+          Change == Edit::InitialRow ? 0x24110001u : 0x00008825u,
+          0x10000004,
+          Add | 0x02100000 | (Change == Edit::Base ? Word : Stride), // i = 0
+          Load | 0x02080000 | (0x10000 - Stride),                    // next key
+          Change == Edit::Guard ? 0x15000010u : 0x11000010u, // null ends search
+          Change == Edit::Row ? 0x26310002u : 0x26310001u,
+          0x1632fffc, // bne s1,s2,next
+          Add | 0x02100000 | (Change == Edit::Cursor ? Word : Stride),
+          Wide ? 0x00118938u : 0x001188c0u, // scale index
+          0x3c100040,
+          Add | 0x02102000,
+          Wide ? 0x0211802du : 0x02118021u,
+          0x02402025, // pass saved a0
+          Change == Edit::Write    ? Store | 0x02040000 | Word
+          : Change == Edit::Reload ? Store | 0x03a40038
+                                   : 0u,
+          Load | 0x02190000 | Word, // t9 = rows[i].callback
+      };
+      const uint32_t Link =
+          Load | (Change == Edit::Return ? 0x03bf0030u : 0x03bf0038u);
+      const auto Leave = [&](uint32_t Jump) {
+        Code.insert(Code.end(), {Link, Load | 0x03b00030, Load | 0x03b10028,
+                                 Load | 0x03b20020, Jump, Add | 0x03bd0040});
+      };
+      Leave(0x03200008);
+      Code.push_back(0x00001025);
+      Leave(0x03e00008);
+      Code.resize(64);
+      for (uint32_t I : {0u, 7u, 9u})
+        Code.insert(Code.end(), {0x03e00008, 0x24820000 | I});
+      auto Image = classicImage(A, Code);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[8] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Change == Edit::NoSort ? "other" : "qsort",
+                           0x403000);
+      std::vector<uint8_t> Data;
+      auto Append = [&](uint64_t X, bool CodePointer) {
+        const va_t At = 0x402000 + Data.size();
+        for (unsigned K = 0; K < Word; ++K)
+          Data.push_back(
+              uint8_t(X >> (8 * (archLittleEndian(A) ? K : Word - K - 1))));
+        RelocationEntry R;
+        R.Address = At;
+        R.Type = llvm::ELF::R_MIPS_REL32;
+        if (Wide)
+          R.Type |= llvm::ELF::R_MIPS_64 << 8;
+        R.ELF.emplace();
+        R.ELF->Source = ELFRelocationSource::ProgramDynamicTable;
+        if (CodePointer)
+          Image.CodePtrRelocSlots.insert(At);
+        else
+          Image.DataPtrRelocSlots.insert(At);
+        if (CodePointer && Change == Edit::Symbol)
+          R.SymbolIndex = 1;
+        if (!(CodePointer && Change == Edit::MissingRelocation))
+          Image.Relocations.push_back(R);
+        if (CodePointer && Change == Edit::Overlap) {
+          ++R.Address;
+          Image.Relocations.push_back(R);
+        }
+      };
+      Append(0x402040, false);
+      Append(0x401108, true);
+      Append(Change == Edit::Key ? 0 : 0x402048, false);
+      Append(Change == Edit::LocalLabel ? 0x401054 : 0x401110, true);
+      Data.resize(80);
+      if (Change == Edit::End)
+        Data[2 * Stride] = 1;
+      fasttest::mapBytes(Image, ".data", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         Data.data(), Data.data() + Data.size());
+      const auto Text =
+          functionText(fasttest::decompile(Image, {{Image.Entry, "scan"},
+                                                   {0x401100, "compare"},
+                                                   {0x401108, "seven"},
+                                                   {0x401110, "nine"}}),
+                       "scan");
+      EXPECT_EQ(Text.find("return (*") != std::string::npos,
+                Change == Edit::None)
+          << Text;
+      EXPECT_EQ(Text.find("runtime target") == std::string::npos,
+                Change == Edit::None)
+          << Text;
+      EXPECT_EQ(Text.find("seven("), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("nine("), std::string::npos) << Text;
     }
   }
 }

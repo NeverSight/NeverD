@@ -230,10 +230,18 @@ bool declaredReadOnly(const BinaryImage &Image, va_t At, unsigned Bytes) {
 std::optional<uint64_t> neverd::fast::settledAddress(
     const BinaryImage &Image, llvm::ArrayRef<va_t> RelocatedAt,
     llvm::ArrayRef<va_t> RelativeAt, va_t At, unsigned Bytes) {
-  if (Image.abiFormat() != BinaryFormat::ELF || Image.IsRelocatable ||
-      Bytes == 0 || Bytes > sizeof(uint64_t) ||
+  if (!Bytes || Bytes > sizeof(uint64_t) || At > UINT64_MAX - Bytes ||
       (!Image.readOnlyAfterRelocations(At, Bytes) &&
        !declaredReadOnly(Image, At, Bytes)))
+    return std::nullopt;
+  return initialAddress(Image, RelocatedAt, RelativeAt, At, Bytes);
+}
+
+std::optional<uint64_t> neverd::fast::initialAddress(
+    const BinaryImage &Image, llvm::ArrayRef<va_t> RelocatedAt,
+    llvm::ArrayRef<va_t> RelativeAt, va_t At, unsigned Bytes) {
+  if (Image.abiFormat() != BinaryFormat::ELF || Image.IsRelocatable || !Bytes ||
+      Bytes > sizeof(uint64_t) || At > UINT64_MAX - Bytes)
     return std::nullopt;
   // What the loader writes in or over the slot: nothing, or one relative
   // relocation of the whole slot. A relative relocation writes an address
