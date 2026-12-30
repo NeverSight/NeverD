@@ -5052,7 +5052,8 @@ SymRef addSurvivors(SymContext &Ctx, SymRef A, SymRef B, WorkBudget &Budget,
 // acts on each bit independently. Never split an arithmetic input.
 struct WeightedColumns {
   const SymContext &Ctx;
-  enum class Join { None, Cancel, Carry, Factor, Opposite, Disjoint };
+  enum class Join { None, Cancel, Carry, Factor, Opposite, Disjoint, Transfer };
+  unsigned Missing = 0;
   SymRef X{}, Y{}, Union{};
   size_t Extra = 0;
 
@@ -5147,6 +5148,10 @@ struct WeightedColumns {
       }
       if (*A == *B)
         return Join::Cancel;
+      if ((*A & *B) == *B) {
+        Missing = *A ^ *B;
+        return Join::Transfer;
+      }
       if ((*A & *B) || Ctx.width(L) > 64)
         continue;
       const auto Cover = *A | *B;
@@ -5863,6 +5868,53 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
   return Root;
 }
 
+// If R is contained in L there is no borrow in L-R. The missing
+// column H=L^R can occur as the factor of another product. Match
+// both full-width minus signs before removing P from that product:
+//     P*L - P*R + (A-P)*H = A*H.
+SymRef transferGate(SymContext &Ctx, SymRef Root, SymRef P, SymRef K,
+                    SymRef Tail, WeightedColumns &Gates, WorkBudget &Budget,
+                    size_t Bytes, ProductFold &Status) {
+  auto Ops = Ctx.operands(Tail);
+  for (unsigned I = 0; I < 2; ++I) {
+    auto Rest = Ops[I], H = Ops[1 - I];
+    if (Ctx.op(Rest) != SymOp::Add || Ctx.numOperands(Rest) != 2)
+      continue;
+    // A full inner walk can find a better spelling for a nested
+    // field before the cancelling products disappear.
+    if (Budget.available() / kFactorPasses / Ctx.constWords(K).size() >=
+            limits::kStructuralFactorMaxEdges &&
+        !directGate(Ctx, H))
+      continue;
+    auto Column = Gates.column(H);
+    if (!Column || *Column != Gates.Missing)
+      continue;
+    for (unsigned J = 0; J < 2; ++J) {
+      auto Negative = Ctx.operand(Rest, J), A = Ctx.operand(Rest, 1 - J);
+      if (!scaledAtom(Ctx, Negative) || Ctx.operand(Negative, 1) != P ||
+          Ctx.operand(Negative, 0) != K || Ctx.isConst(A) ||
+          Ctx.op(A) == SymOp::Mul)
+        continue;
+      const auto Words = Ctx.constWords(K).size();
+      size_t Work = 36 + Gates.Extra;
+      if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work + Words))
+        return Root;
+      Budget.consume(Work + Words);
+      if (!Ctx.isConstOnes(K))
+        return Root;
+      auto Out = Ctx.mkMul(H, A);
+      auto Cost = readingCost(Ctx, Out);
+      if (Cost >= readingCost(Ctx, Root))
+        return Root;
+      if (!Budget.unlimited() && Budget.available() / kFactorPasses / Words <
+                                     limits::kStructuralFactorMaxEdges)
+        Status = ProductFold::Local;
+      return Out;
+    }
+  }
+  return {};
+}
+
 // Equality of the weighted columns is an integer identity at every
 // bit, so multiplying by the same word preserves carries as well.
 SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5902,6 +5954,15 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         if (Form == Join::None ||
             (!Subtract && Terms.size() != 2 && Form != Join::Opposite))
           continue;
+        if (Form == Join::Transfer) {
+          if (Plain.size() == 2 && Terms.size() == 3) {
+            auto Tail = Plain[Plain[0] == Product ? 1 : 0];
+            if (auto D = transferGate(Ctx, Root, Common, Scale, Tail, Gates,
+                                      Budget, Bytes, Status))
+              return D;
+          }
+          continue;
+        }
         if (Form != Join::Carry && Form != Join::Cancel) {
           if (Fallback.Form == Join::None)
             Fallback = {Form, Product, Scaled, Common, L, R, Gates.Union};

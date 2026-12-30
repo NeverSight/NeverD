@@ -3415,6 +3415,107 @@ SymRef refineWords(SymContext &Ctx, const PartitionPowers &Row, SymRef E,
   return Out;
 }
 
+// Keep a lower-degree monomial out of the coefficient row. The two
+// masked words are disjoint, so their *integer sum* is the source.
+// At degree two a correction on AB has already merged into column 1.
+SymRef mixedPower(SymContext &Ctx, SymRef E, PartitionPowers &Row,
+                  WorkBudget &Budget, ProductFold &Status) {
+  auto Terms = Ctx.operands(E);
+  const size_t N = Terms.size();
+  const unsigned W = Ctx.width(E);
+  if (N > MaxDegree + 2 || W < 2)
+    return {};
+  auto Degree = [&](SymRef T) -> size_t {
+    if (Ctx.op(T) != SymOp::Mul || Ctx.op(Ctx.operands(T).back()) != SymOp::And)
+      return 0;
+    return Ctx.numOperands(T) - Ctx.isConst(Ctx.operand(T, 0));
+  };
+  // At most one product is short; a pair always contains a row member.
+  const auto D = std::max(Degree(Terms[0]), Degree(Terms[1]));
+  if (D < 2 || D > MaxDegree || N > D + 2 || (D == 2 && W > 64))
+    return {};
+  llvm::SmallVector<SymRef, MaxDegree + 1> High;
+  SymRef Low;
+  for (auto T : Terms) {
+    auto Size = Degree(T);
+    if (Size == D) {
+      if (High.size() == D + 1)
+        return {};
+      High.push_back(T);
+    } else if (!Low && Size >= 2 && Size < D)
+      Low = T;
+    else
+      return {};
+  }
+  if (D > 2 && !Low)
+    return {};
+  Row = {};
+  if (!Row.collect(Ctx, High, D) || !Row.Mask || Row.Remainder || Row.First ||
+      Row.Last != D || Row.literal(Ctx, 0) || Row.literal(Ctx, D))
+    return {};
+  const auto A = Row.A, B = Row.B;
+  if (Low) {
+    auto Tail = Ctx.operands(Low);
+    const auto K = Ctx.isConst(Tail.front()) ? Tail.front() : SymRef{};
+    Tail = Tail.drop_front(bool(K));
+    if (!llvm::all_of(Tail, [&](SymRef T) { return T == A || T == B; }))
+      return {};
+    // AB is even: the low bit cannot belong to both halves.
+    if (W <= 64 && K && Tail.front() != Tail.back() &&
+        Ctx.constWords(K).front() == (uint64_t{1} << (W - 1)))
+      Low = {};
+  }
+  const auto Blocks =
+      llvm::divideCeil(llvm::APInt::getNumWords(W), PowerWindows::Block);
+  const size_t Work = 2 * N + Row.Edges + 3 * D + 6 + (D - 1) * Blocks;
+  if (!Budget.canConsume(Work))
+    return {};
+  Budget.consume(Work);
+  const auto Mask = llvm::maskTrailingOnes<uint64_t>(std::min(64u, W));
+  if (D == 2) {
+    const auto K = Row.literal(Ctx, 1);
+    const uint64_t Mid = K ? Ctx.constWords(K).front() : bool(Row.Weights[1]);
+    // AB ignores the sign bit of its scale. Prefer a bare product
+    // or a subtraction whenever that bit is the only difference.
+    const auto Diff = (Mid - 2) & (Mask >> 1);
+    if (Diff) {
+      Low = Ctx.mkMul(A, B);
+      if (Diff != 1)
+        Low = Ctx.mkMul(Ctx.mkConst(W, Diff == (Mask >> 1) ? Mask : Diff), Low);
+    }
+  } else {
+    // Absent entries are zero, unscaled products one. Compare at
+    // width W: e.g. the outer mixed terms of (A+B)^4 vanish at i2.
+    uint64_t Choose = 1;
+    for (size_t I = 1; I < D; ++I) {
+      Choose = Choose * (D + 1 - I) / I;
+      const auto Expected = Choose & Mask;
+      if (auto K = Row.literal(Ctx, I)) {
+        auto Digits = Ctx.constWords(K);
+        if (Digits.front() != Expected ||
+            llvm::any_of(Digits.drop_front(),
+                         [](uint64_t V) { return V != 0; }))
+          return {};
+      } else if (Expected != bool(Row.Weights[I]))
+        return {};
+    }
+  }
+  llvm::SmallVector<SymRef, MaxDegree> Factors(D, Row.Inputs.Source);
+  auto Result = Ctx.mkMul(Factors);
+  if (Low)
+    Result = Ctx.mkAdd(Result, Low);
+  if (readingScore(Ctx, Result) >= readingScore(Ctx, E))
+    return {};
+  // Do not expand a freshly introduced cross term back into its
+  // original two squares. A residual on both axes can reopen the
+  // factor search for every use; leave it for a larger request.
+  const auto Reach = Budget.available() / limits::kStructuralFactorMaxEdges;
+  if (!Budget.unlimited() &&
+      (N == 2 || Reach < 2 || (Low && Reach < readingCost(Ctx, Result))))
+    Status = ProductFold::Local;
+  return Result;
+}
+
 SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
                       WorkBudget &Budget, ProductFold &Status) {
   auto E = Input.Root;
@@ -3422,6 +3523,9 @@ SymRef foldPowerTerms(SymContext &Ctx, PowerSum &Input, const MBAOptions &Opts,
   PartitionPowers Row;
   bool Aliases = !Row.collect(Ctx, Input.terms(Ctx));
   if (Aliases) {
+    if (!Input.Offset)
+      if (auto Mixed = mixedPower(Ctx, E, Row, Budget, Status))
+        return Mixed;
     Row = {};
     if (!collectAliases(Ctx, Input, Opts, Budget, Row, &Input.Grouped))
       return Input.Grouped ? Input.Grouped : E;
@@ -4049,6 +4153,32 @@ struct GateIdentity : ProofColumns<true> {
            Ctx.constValue(Ctx.operand(Product, 0)) == 2 && Ctx.isConstOnes(K);
   }
 
+  bool transfer(SymRef P, SymRef L, SymRef K, SymRef R, SymRef Tail,
+                SymRef Out) {
+    if (!product(Tail, 2) || !product(Out, 2))
+      return false;
+    for (unsigned I = 0; I < 2; ++I) {
+      auto H = Ctx.operand(Tail, I), Rest = Ctx.operand(Tail, 1 - I);
+      auto Pair = Ctx.operands(Out);
+      if ((Pair[0] != H && Pair[1] != H) || Ctx.op(Rest) != SymOp::Add ||
+          Ctx.numOperands(Rest) != 2)
+        continue;
+      auto A = Pair[Pair[0] == H ? 1 : 0];
+      auto Terms = Ctx.operands(Rest);
+      if (Terms[0] != A && Terms[1] != A)
+        continue;
+      auto N = Terms[Terms[0] == A ? 1 : 0];
+      if (!product(N, 2) || Ctx.operand(N, 0) != K || Ctx.operand(N, 1) != P ||
+          !Proof.consume(Words) || !Ctx.isConstOnes(K))
+        continue;
+      uint64_t X, Y, Z;
+      if (column(L, X) && column(R, Y) && column(H, Z) && (X & Y) == Y &&
+          (X ^ Y) == Z)
+        return true;
+    }
+    return false;
+  }
+
   // Compare P*L + K*P*R to the proposed sum. Remove the unaffected
   // summands before checking a cancellation. For a carry, recover both
   // source words and prove the two bit planes on all assignments.
@@ -4061,7 +4191,7 @@ struct GateIdentity : ProofColumns<true> {
       Extra = {};
     }
     if (U && !strip(Out, U, V, Extra))
-      return false;
+      return !V && transfer(P, L, K, R, U, Out);
     if (weight(K, Extra, L, P) && equal(L, R))
       return true;
     if (!Extra || !product(Extra, 2))

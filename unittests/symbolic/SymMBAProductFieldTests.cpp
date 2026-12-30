@@ -2257,3 +2257,95 @@ TEST(SymMBAProductField,
     }
   }
 }
+
+TEST(SymMBAProductField, TransfersOnlyTheExactMissingColumnToAResidualProduct) {
+  for (unsigned W : {2u, 8u, 65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W),
+         A = C.mkVar("a", W);
+    auto Or = C.mkOr(X, Y), Parity = C.mkXor(X, Y), Both = C.mkAnd(X, Y);
+    auto Negative = C.mkOnes(W), Wrong = C.mkConst(llvm::APInt::getAllOnes(W) ^
+                                                   llvm::APInt::getSignMask(W));
+    auto Input = [&](SymRef H, SymRef Low, SymRef K, SymRef J) {
+      auto Tail = C.mkMul(H, C.mkAdd(A, C.mkMul(J, P)));
+      return C.mkAdd({C.mkMul(P, Or), C.mkMul({K, P, Low}), Tail});
+    };
+    auto Check = [&](SymRef H, SymRef L) {
+      auto In = Input(H, L, Negative, Negative);
+      auto Expected = C.mkMul(H, A);
+      MBAOptions O;
+      O.MaxWork = 128;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(Out.Expr, Expected);
+      EXPECT_LT(Out.Work, O.MaxWork);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, O));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, Input(L, L, Negative, Negative), Expected, O));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, Input(H, L, Wrong, Negative), Expected, O));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, Input(H, L, Negative, Wrong), Expected, O));
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, In, C.mkMul(H, P), O));
+      detail::WorkBudget Tiny(1);
+      auto Status = detail::ProductFold::Partial;
+      EXPECT_EQ(detail::foldProductSlices(C, In, O, Tiny, Status), In);
+    };
+    Check(Both, Parity);
+    Check(Parity, Both);
+  }
+}
+
+TEST(SymMBAProductField, RecoversPartitionPowerWithALowerDegreeProduct) {
+  for (unsigned W : {2u, 4u, 67u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Word = W <= 64 ? C.mkAdd(X, Y) : X;
+    auto A = C.mkAnd(Word, Z), B = C.mkAnd(Word, C.mkNot(Z));
+    auto Tail = C.mkMul(C.mkNeg(C.mkConst(W, 3)), C.mkMul(A, B));
+    auto Coeff = llvm::APInt(W, 6, false, true);
+    auto Input = [&](const llvm::APInt &K) {
+      return C.mkAdd({C.mkMul({A, A, A, A}),
+                      C.mkMul({C.mkConst(W, 4), A, A, A, B}),
+                      C.mkMul({C.mkConst(K), A, A, B, B}),
+                      C.mkMul({C.mkConst(W, 4), A, B, B, B}),
+                      C.mkMul({B, B, B, B}), Tail});
+    };
+    auto In = Input(Coeff);
+    auto Expected = C.mkAdd(C.mkMul({Word, Word, Word, Word}), Tail);
+    MBAOptions O;
+    O.MaxWork = 128;
+    auto R = simplifyMBADeep(C, In, O);
+    EXPECT_EQ(R.Expr, Expected);
+    EXPECT_LT(R.Work, O.MaxWork);
+    if (W > 64) {
+      auto Off = Input(Coeff ^ llvm::APInt::getOneBitSet(W, 64));
+      EXPECT_TRUE(detail::provePartitionIdentity(C, In, Expected, O));
+      EXPECT_FALSE(detail::provePartitionIdentity(C, Off, Expected, O));
+      detail::WorkBudget Budget(O.MaxWork);
+      auto Status = detail::ProductFold::Partial;
+      EXPECT_NE(detail::foldPartitionPowers(C, Off, O, Budget, Status),
+                Expected);
+    }
+  }
+}
+
+TEST(SymMBAProductField, CollectsAnImplicitMiddleSquareCorrection) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  auto A = C.mkAnd(X, Y), B = C.mkAnd(X, C.mkNot(Y));
+  auto AB = C.mkMul(A, B);
+  auto In = C.mkAdd({C.mkMul(A, A), C.mkMul(B, B), AB});
+  auto Expected = C.mkAdd(C.mkMul(X, X), C.mkNeg(AB));
+  MBAOptions O;
+  O.VerifySamples = 0;
+  O.MaxWork = 128;
+  auto R = simplifyMBADeep(C, In, O);
+  EXPECT_EQ(R.Expr, Expected);
+  EXPECT_LT(R.Work, O.MaxWork);
+  SymEvalPlan Plan(C, R.Expr);
+  for (unsigned U = 0; U < 16; ++U)
+    for (unsigned V = 0; V < 16; ++V)
+      ASSERT_EQ(Plan.evalU64({U, V}), (U * U - (U & V) * (U & ~V)) & 15);
+}

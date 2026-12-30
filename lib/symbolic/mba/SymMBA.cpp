@@ -2253,7 +2253,10 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       const auto Term = Ctx.isConst(First) && Ctx.numOperands(E) > 2
                             ? Ctx.operand(E, 1)
                             : First;
-      if (Ctx.op(Term) == SymOp::Mul && Ctx.numOperands(Term) >= 3)
+      if (Ctx.op(Term) == SymOp::Mul &&
+          (Ctx.numOperands(Term) >= 3 ||
+           (Ctx.op(Ctx.operand(Term, 0)) == SymOp::And &&
+            Ctx.op(Ctx.operand(Term, 1)) == SymOp::And)))
         Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
       Power = Folded != E;
     }
