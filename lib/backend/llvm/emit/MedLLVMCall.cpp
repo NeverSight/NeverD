@@ -1551,7 +1551,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   if (Op.Opcode == NdOp::CALL && CI && Args.size() >= 3) {
     std::string LibNameStr = resolveCalleeName();
     llvm::StringRef LibName = stripLeadingUnderscores(LibNameStr);
-    if (libc::isMemSetName(LibName)) {
+    // A planned Microsoft C++ invoke must keep a call with an exact
+    // source address. This includes calls before the first try if the
+    // language handler must check a cookie while unwinding.
+    const auto Plan = CurMedFunc ? SourceMsvcPlans.find(CurMedFunc->Entry)
+                                 : SourceMsvcPlans.end();
+    if (libc::isMemSetName(LibName) &&
+        (Plan == SourceMsvcPlans.end() || !Plan->second.Calls.count(Op.Addr))) {
       llvm::Value *Dest = Args[0];
       if (Dest->getType()->isIntegerTy()) {
         llvm::Value *Sym =

@@ -227,7 +227,7 @@ void HighCWriter::collectMsvcExceptionReferences(
               auto Known = MsvcThrowInfos.find(*Address);
               if (Known == MsvcThrowInfos.end()) {
                 std::optional<coff_loader::X64ThrowInfo> Info =
-                    coff_loader::readX64ThrowInfo(*Opts.Image, *Address);
+                    coff_loader::readMsvcThrowInfo(*Opts.Image, *Address);
                 auto Nameable = [&](va_t Callback) {
                   return Defines(Callback) ||
                          !imageFunctionSymbol(Callback).empty();

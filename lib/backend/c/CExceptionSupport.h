@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ExceptionPersonality.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -148,10 +149,9 @@ inline const char *cExceptionResumeRoutine(Arch Target, BinaryFormat Format,
 
 /// Whether the support library implements neverd_eh_msvc_invoke and
 /// neverd_eh_msvc_throw_info for C built for \p Target in \p Format: x64 or
-/// ARM64 Windows, whose Microsoft C++ runtime (vcruntime) the C links with.
+/// ARM Windows, whose Microsoft C++ runtime (vcruntime) the C links with.
 inline bool hasMsvcCExceptionSupport(Arch Target, BinaryFormat Format) {
-  return (Target == Arch::X64 || Target == Arch::AArch64) &&
-         Format == BinaryFormat::COFF;
+  return coff_loader::msvcSourceCxxTarget(Target, Format);
 }
 
 /// The files of the support library's Itanium bridge that C calling
@@ -168,8 +168,9 @@ itaniumCExceptionSupportFiles(Arch Target, BinaryFormat Format) {
 /// neverd_eh_msvc_invoke, built for \p Target Windows, links with.
 inline std::set<std::string> msvcCExceptionSupportFiles(Arch Target) {
   return {"neverd_eh_msvc.h", "neverd_eh_msvc.c",
-          Target == Arch::AArch64 ? "neverd_eh_msvc_aarch64.S"
-                                  : "neverd_eh_msvc_x86_64.S"};
+          Target == Arch::ARM       ? "neverd_eh_msvc_arm.S"
+          : Target == Arch::AArch64 ? "neverd_eh_msvc_aarch64.S"
+                                    : "neverd_eh_msvc_x86_64.S"};
 }
 
 /// The support library's files that C translated from Go functions calls

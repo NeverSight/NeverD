@@ -463,6 +463,12 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   }
 
   llvm::Value *RetVal = nullptr;
+  // A Thumb catch returns a mode-tagged address in R0. Its source bridge
+  // dispatches on the numeric continuation proved for this particular
+  // return. A surviving MOVW/MOVT pair must not override that projection.
+  if (TargetArch == Arch::ARM && RetTy->isIntegerTy(32) && Op.NumInputs == 1 &&
+      Op.Inputs[0].isConst() && isSourceMsvcContinuation(Op.Inputs[0].ConstVal))
+    RetVal = llvm::ConstantInt::get(RetTy, Op.Inputs[0].ConstVal);
   if (CurMedFunc && CurMedFunc->FPReturnViaX87 &&
       CurMedFunc->ExplicitX87ReturnValue && Op.NumInputs == 1)
     RetVal = GetInput(0);

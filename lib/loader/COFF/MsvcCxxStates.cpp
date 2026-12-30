@@ -10,6 +10,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -236,6 +237,15 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
 std::optional<int64_t>
 coff_loader::msvcCxxFuncletOffset(const ExceptionFunction &EH,
                                   const BinaryImage *Image) {
+  if (EH.Encoding == ExceptionEncoding::ARM32Unpacked && EH.Cxx && Image) {
+    const auto *Parent =
+        EH.Cxx->IsCatchFunclet ? armFH3Parent(*Image, EH) : &EH;
+    if (!Parent)
+      return {};
+    if (const auto Frame = thumbFH3Frame(*Image, *Parent))
+      return -int64_t(Frame->StackBytes);
+    return {};
+  }
   if (EH.Encoding != ExceptionEncoding::ARM64Unpacked || !EH.Cxx ||
       llvm::none_of(EH.Cxx->UnwindMap, [](const CxxUnwindAction &Action) {
         return Action.Kind == CxxUnwindAction::ActionKind::Direct &&
@@ -263,11 +273,23 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
   const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
-  // ARM32 scope tables can use the target's SEH syntax. Its C++ tables
-  // also need a runtime that enters a funclet with the parent frame and
-  // resumes at its continuation. A readable projection supplies neither.
-  if (Target == Arch::ARM)
-    return "Microsoft C++ exception dispatch requires an ARM32 funclet bridge";
+  if (Target == Arch::ARM) {
+    // A catch inherits its parent's stack base in R7. Keep the refusal
+    // until source conversion has also proved the return paths and guards.
+    constexpr auto Refusal =
+        "Microsoft C++ exception dispatch requires an ARM32 funclet bridge";
+    if (!Image || !ArmCxxLocalBytes || !EH.Cxx ||
+        EH.Encoding != ExceptionEncoding::ARM32Unpacked)
+      return Refusal;
+    const auto *Parent =
+        EH.Cxx->IsCatchFunclet ? armFH3Parent(*Image, EH) : &EH;
+    if (!Parent)
+      return Refusal;
+    const auto Frame = thumbFH3SourceFrame(*Image, *Parent);
+    if (!Frame || ArmCxxLocalBytes != Frame->StackBytes)
+      return Refusal;
+    return {};
+  }
   if (Target == Arch::AArch64) {
     constexpr auto Refusal =
         "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";

@@ -38,7 +38,14 @@ inline constexpr uint32_t MsvcHandlerQualifiers = 0xF;
 /// HT_IsStdDotDot: catch (...), which names no type.
 inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
 
-/// The plain-C bridge owns x64 FH3/FH4 and fixed ARM64 FH3 tables. Their
+/// Targets using image-relative Microsoft C++ tables for the C bridge.
+inline bool msvcSourceCxxTarget(Arch Target, BinaryFormat Format) {
+  return Format == BinaryFormat::COFF &&
+         (Target == Arch::X64 || Target == Arch::AArch64 ||
+          Target == Arch::ARM);
+}
+
+/// The plain-C bridge owns x64 FH3/FH4 and fixed Windows ARM FH3 tables. Their
 /// /GS-wrapped personalities also require a cookie check before C++ dispatch.
 inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
   return isCxxPersonality(Personality) &&
@@ -72,14 +79,14 @@ inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
 
 /// A missing dispatch or frame-protection requirement that must still
 /// prevent compiling the plain-C projection after stripping its comments.
-/// A guarded ARM64 parent additionally needs the source projection's
-/// proof of the cookie storage and the base used by its unwind actions.
+/// Thumb and guarded ARM64 parents also need the source projection's
+/// proof of the callback base and any cookie storage.
 std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
                                  const BinaryImage *Image,
                                  uint32_t ArmCxxLocalBytes = 0);
 
 /// Adjustment from the bridge's frame to the base passed to a direct
-/// unwind action. ARM64 restores the owning parent's X29, including when
+/// unwind action. Restore the parent's R7 or X29, including when
 /// unwinding through a catch that uses the parent's state table.
 std::optional<int64_t> msvcCxxFuncletOffset(const ExceptionFunction &EH,
                                             const BinaryImage *Image);
@@ -146,11 +153,11 @@ MsvcCxxPart msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry);
 /// it was given itself.
 bool callbacksReceiveFrame(const ExceptionFunction &EH);
 
-/// The IP in the C++ state map for a decoded call. ARM64 unwinding
+/// The IP in the C++ state map for a decoded call. Windows ARM unwinding
 /// adjusts the saved PC back to the call instruction. x64 uses the PC
 /// following the call.
 inline va_t msvcCxxCallIP(Arch Target, va_t Call, uint64_t Size) {
-  return Target == Arch::AArch64 ? Call : Call + Size;
+  return Target == Arch::AArch64 || Target == Arch::ARM ? Call : Call + Size;
 }
 
 /// The state the IP map of \p Cxx gives \p Address.

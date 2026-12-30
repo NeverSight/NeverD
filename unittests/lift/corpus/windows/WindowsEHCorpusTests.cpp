@@ -894,10 +894,7 @@ TEST(WindowsEHCorpus, ThumbFH3StateChangesNeedBoundariesInTheirOwnGroup) {
   EXPECT_TRUE(Valid());
 }
 
-// The ARM32 C++ frame has no dispatcher that can invoke its catches yet.
-// Its readable projection must still fail to compile after removing comments.
-// An ordinary SEH scope from the same compiler keeps its guarded C form.
-TEST(WindowsEHCorpus, AnArm32CxxFrameNeedsItsOwnDispatchBridge) {
+TEST(WindowsEHCorpus, ThumbCxxCatchesResumeAtEvenAddressesInTheOwningFrame) {
   const auto Directory = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                          "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe";
   const auto Cxx = Directory / "cxx_eh_probe-msvc-arm-native-gs-o0.exe";
@@ -910,16 +907,117 @@ TEST(WindowsEHCorpus, AnArm32CxxFrameNeedsItsOwnDispatchBridge) {
     const StringRef C(Source);
     EXPECT_TRUE(C.contains("encoding=arm32-unpacked"));
     EXPECT_TRUE(C.contains("cxx.format=fh3, states=8, try_blocks=3"));
-    EXPECT_TRUE(C.contains("neverd.analysis-only"));
-    EXPECT_TRUE(C.contains("#error \"Microsoft C++ exception dispatch requires "
-                           "an ARM32 funclet bridge\""));
-    EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_40122C_"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_402570_"));
+    EXPECT_TRUE(C.contains("return 0x402590;"));
+    EXPECT_FALSE(C.contains("return 0x402591;"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke_gs(sub_401308_"));
+    EXPECT_TRUE(C.contains("sub_40263C, -120}"));
+    EXPECT_TRUE(C.contains("sub_401308(0xD, 0)"));
+    EXPECT_FALSE(C.contains("no recovered"));
     ASSERT_NO_FATAL_FAILURE(
         decompileStrippedCxx(Seh.string(), "0x4010D8", LLVM, Source));
     const StringRef Plain(Source);
     EXPECT_TRUE(Plain.contains("__try {"));
     EXPECT_TRUE(Plain.contains("} __except ("));
     EXPECT_FALSE(Plain.contains("#error"));
+  }
+}
+
+// A restricted projection needs the direct leaf's register effects, even
+// when its definition is outside the requested unit. The constructor is
+// just STR R1,[R0] and BX LR. The caller keeps its first parameter in R2
+// across two calls, then compares it with 7.
+TEST(WindowsEHCorpus, ThumbCxxSelectionChecksAnOmittedLeafBeforeKeepingR2) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  const auto Offset = Image->vaToFileOffset(0x401000);
+  ASSERT_GE(Bytes.size(), 2u);
+  ASSERT_LE(Offset, Bytes.size() - 2);
+  ASSERT_EQ(Bytes[Offset], 1);
+  ASSERT_EQ(Bytes[Offset + 1], 0x60);
+  Bytes[Offset] = 0;
+  Bytes[Offset + 1] = 0x22; // MOVS R2,#0
+  SmallString<128> Changed;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-thumb-leaf", "exe", FD, Changed));
+  FileRemover Remove(Changed);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x401124", LLVM, Source));
+    const auto Comparison = LLVM ? "arg0 == 7" : "arg0 != 7";
+    EXPECT_TRUE(StringRef(Source).contains(Comparison));
+    EXPECT_TRUE(StringRef(Source).contains("return 0x401B64;"));
+    EXPECT_FALSE(StringRef(Source).contains("#error"));
+    EXPECT_FALSE(StringRef(Source).contains("no recovered"));
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Changed.str().str(), "0x401124", LLVM, Source));
+    EXPECT_TRUE(StringRef(Source).contains("return 0x401B64;"));
+    EXPECT_FALSE(StringRef(Source).contains(Comparison));
+  }
+}
+
+TEST(WindowsEHCorpus, ThumbCxxDoesNotAssumeAnUnreadHomeOrAFrameBase) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o0.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  // LDR R2,[R7,#112] now reads the saved R1 at +116. Separately, put
+  // SP in R6 instead of R7 in the prologue, leaving stale unwind data.
+  for (bool ReadHome : {true, false}) {
+    SCOPED_TRACE(ReadHome);
+    auto Bytes = (*File)->getBuffer().str();
+    const auto Offset = Image->vaToFileOffset(ReadHome ? 0x402614 : 0x401318);
+    ASSERT_LT(Offset, Bytes.size());
+    ASSERT_EQ(Bytes[Offset], ReadHome ? 0x3a : 0x6f);
+    Bytes[Offset] ^= ReadHome ? 0x40 : 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-thumb-cxx", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Path.str().str(), {}, LLVM, Source));
+      const StringRef C(Source);
+      if (ReadHome) {
+        EXPECT_FALSE(C.contains("sub_401308(0xD, 0)"));
+        EXPECT_TRUE(C.contains("sub_401308(0xD, (__builtin_trap()"));
+      } else {
+        EXPECT_TRUE(C.contains("neverd.analysis-only"));
+        EXPECT_TRUE(
+            C.contains("#error \"Microsoft C++ exception dispatch requires "
+                       "an ARM32 funclet bridge\""));
+        EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke_gs(sub_401308_"));
+      }
+    }
   }
 }
 

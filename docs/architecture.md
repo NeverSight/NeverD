@@ -11610,11 +11610,11 @@ map, and its catch blocks and unwind actions are funclets the runtime calls
 with its establisher frame. HighC routes protected calls through
 `neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`).
 Both C views use `coff_loader::msvcCxxCallIP` to look up the state. The x64
-runtime uses the return address. ARM64 unwinding adjusts the saved PC back
-to the call itself. The invoke receives the state, the function's tables,
-each funclet as a C function and the location of the original establisher
-frame in C storage. On x64 this storage
-mirrors the original frame, as far below the entry stack pointer as the unwind
+runtime uses the return address. Windows ARM64 and Thumb unwinding adjust
+the saved PC back to the call itself. The invoke receives the state, the
+function's tables, each funclet as a C function and the location of the
+original establisher frame in C storage. On x64 this storage mirrors the
+original frame, as far below the entry stack pointer as the unwind
 codes allocate before the establisher frame (`decodeX64UnwindFrame`). Every
 slot of such a frame is the storage's memory, since a funclet reads the frame
 at any offset, a spill the body never reads back included. The trampoline's
@@ -11653,6 +11653,32 @@ X19 addresses those locals. The bridge checks the slot against the unwind
 frame and the phase bits against the try and unwind tables before allowing
 `neverd_eh_msvc_invoke_gs`. A guarded continuation must also preserve the
 result through the cookie check and restore the saved registers.
+
+On Thumb, `thumbFH3SourceFrame` requires the prologue, unpacked unwind
+codes, FH3 state words and epilogue to describe the same R7 frame. It
+checks each reference slot against local storage, the order of nested
+tries and the instruction boundaries of the shared IP map. A catch can
+receive a reference or catch everything. A by-value catch still needs
+evidence for the object size and copy operation. A guarded parent must
+save and check the same word. Its value is the slot address minus the
+cookie. The guard applies to calls outside a try as well.
+
+The catch argument in R1 is the parent's incoming SP. Subtract the fixed
+frame size to recover R7. A direct cleanup receives R7 itself. The
+projection in `ThumbCxxFrame.cpp` requires a one-to-one match between
+catch returns and their resume sites, including the return instruction
+and sequence number. The returned address must reach R0 from the literal
+load or relocated MOVW/MOVT pair. Only the source copy uses the even
+address in the continuation switch. The machine return still uses the
+link register or saved PC. Selected functions need the same evidence for
+live registers across calls as a complete image. The session can lift an
+omitted leaf for this check without adding it to the exported funclets.
+
+The Thumb invoke in `neverd_eh_msvc_arm.S` protects exactly its BLX.
+The linker tags even local labels in the PE state map. Adding one again
+would move the start past the call. The C bridge and LLVM C tables use
+pointer-sized displacements, state and continuation values. Image-relative
+fields in ThrowInfo remain 32 bits on every supported Windows target.
 
 A continuation with an ordinary predecessor may share its final result
 load and epilogue. `sharedARM64CxxFrame` checks the handler return evidence,

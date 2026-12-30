@@ -32172,6 +32172,29 @@ The harness supplied import thunks and image storage for linking. These
 observations cover the paths taken in the guest. The whole-image files
 still carry analysis-only diagnostics.
 
+`MsvcSourceLinker.ThumbInvokeProtectsExactlyTheIndirectCall` links the
+Thumb support files and reads the final PE state map. The protected PC
+must name the BLX with its Thumb bit set and the next state must begin at
+the following instruction. `CSupport.ThumbWindowsNamesItsOwnCxxTrampoline`
+checks the matching file set. Compare the files written by
+`--support-dir` with `resources/c-support` for both C views.
+
+`WindowsEHCorpus.ThumbFH3*` checks the shared state boundaries and the
+parent frame. `ARM32_SavedRegisters.ThumbCatch*` changes the reaching R0,
+the resume site and the physical return. `WindowsEHCorpus.ThumbCxx*`
+checks nested continuations, the optimized leaf omitted by a function
+selection and the guarded parent. Reading a different argument home
+must retain the unknown input. Changing the frame register must leave
+the dispatch diagnostic in the C even after removing comments.
+
+In a separate Windows ARM64 guest run, all eight MSVC Thumb
+`cxx_eh_probe` builds exercised both comparisons described above.
+The original, HighC and LLVM C programs matched on all three paths
+(72 executions). An independent Thumb caller checked the unwind floor
+of a matching and a different jump destination at both `-O0` and `-O2`.
+Corrupting its saved guard word produced status `0xc0000409` at both
+levels. These checks used the guest's Windows runtime under QEMU.
+
 `COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
 parent and catch from ARM64 instructions. Its negative cases change the
 result load, saved registers, stack adjustment, path to the return,
