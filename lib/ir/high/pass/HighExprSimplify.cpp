@@ -2644,7 +2644,7 @@ class SimplificationEffects {
       const auto *E = Work.pop_back_val();
       if (!TargetNodes.insert(E).second)
         continue;
-      if (high_detail::hasMemoryBoundary(*E)) {
+      if (high_detail::hasOwnMemoryBoundary(*E)) {
         indexGraph();
         return;
       }
@@ -2661,7 +2661,7 @@ public:
     if (E.IndirectTarget && !Ancestors)
       checkTarget(E.IndirectTarget.get());
     if (E.Operands.empty()) {
-      ParentOrdered |= high_detail::hasMemoryBoundary(E);
+      ParentOrdered |= high_detail::hasOwnMemoryBoundary(E);
       return false;
     }
     const auto [It, Added] = Visits.try_emplace(&E, State::Visiting);
@@ -2676,7 +2676,7 @@ public:
   bool finish(const HighExpr &E, bool OrderedChild) {
     const bool Ordered =
         Ancestors ? Ancestors->contains(&E)
-                  : OrderedChild || high_detail::hasMemoryBoundary(E);
+                  : OrderedChild || high_detail::hasOwnMemoryBoundary(E);
     Visits.find(&E)->second = Ordered ? State::Ordered : State::Plain;
     return Ordered;
   }
