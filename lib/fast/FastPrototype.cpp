@@ -13,6 +13,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/MIPSInstructionRelocation.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -266,16 +267,45 @@ fast::statedArguments(const RegisterModel &Registers,
   return Shape;
 }
 
+static std::optional<FunctionSym> scalarImport(const BinaryImage &Image,
+                                               llvm::StringRef Name) {
+  if (!isMIPS(Image.Arch) || !Image.isELF())
+    return std::nullopt;
+  return libc::gnuScalarPrototype(std::string_view(Name.data(), Name.size()),
+                                  libc::libcVariantOf(Image),
+                                  getTargetRegInfo(Image.Arch).PointerSize);
+}
+
+bool fast::typedVoidImport(const BinaryImage &Image, va_t Slot,
+                           llvm::StringRef Name) {
+  const auto Prototype = scalarImport(Image, Name);
+  if (!Prototype || Prototype->ReturnType->Kind != NdTypeKind::Void ||
+      Image.IsRelocatable || Image.hasBytePatchIn(Slot, Image.getPointerSize()))
+    return false;
+  const Import *Bound = Image.findImportAt(Slot);
+  return Bound && Bound->IATAddr == Slot && Bound->Name == Name;
+}
+
+bool fast::isGlobalPointerHigh(const BinaryImage &Image, va_t Entry,
+                               uint64_t Value) {
+  if (!Value || !Image.MIPS || !Image.MIPS->PICGP || !Image.isELF() ||
+      Image.IsRelocatable)
+    return false;
+  const uint64_t Delta = *Image.MIPS->PICGP - Entry;
+  if (!llvm::isInt<32>(int64_t(Delta)))
+    return false;
+  constexpr auto High = extractionOf(MIPSImmediatePart::Hi16);
+  const uint32_t Upper = uint32_t(High.apply(Delta)) << High.Shift;
+  return Value == (isMIPS64(Image.Arch) ? uint64_t(int32_t(Upper)) : Upper);
+}
+
 std::optional<ArgumentShape>
 fast::typedImportArguments(const BinaryImage &Image,
                            const RegisterModel &Registers,
                            llvm::StringRef Name) {
-  if (!isMIPSO32(Image.Arch) || !Image.isELF() ||
-      !Registers.ListsStackArguments)
+  if (!isMIPSO32(Image.Arch) || !Registers.ListsStackArguments)
     return std::nullopt;
-  const auto Prototype = libc::gnuScalarPrototype(
-      std::string_view(Name.data(), Name.size()), libc::libcVariantOf(Image),
-      getTargetRegInfo(Image.Arch).PointerSize);
+  const auto Prototype = scalarImport(Image, Name);
   if (!Prototype)
     return std::nullopt;
   llvm::SmallVector<TypeRef> Types;

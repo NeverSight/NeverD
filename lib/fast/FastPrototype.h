@@ -34,6 +34,14 @@ std::optional<ArgumentShape>
 typedImportArguments(const BinaryImage &Image, const RegisterModel &Registers,
                      llvm::StringRef Name);
 
+/// Whether the linked import at \p Slot has a scalar declaration without
+/// a result. The name the call uses must agree with the original binding.
+bool typedVoidImport(const BinaryImage &Image, va_t Slot, llvm::StringRef Name);
+
+/// A nonzero high part of the MIPS PIC displacement from \p Entry, before
+/// adding the function's own address and the signed low half.
+bool isGlobalPointerHigh(const BinaryImage &Image, va_t Entry, uint64_t Value);
+
 /// What the callers of \p Function go by, or nothing where
 /// statedArguments() gives nothing. The facts refer to \p Function.
 std::optional<CalleeFacts> statedFacts(const RegisterModel &Registers,

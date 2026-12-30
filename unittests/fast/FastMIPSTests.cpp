@@ -600,6 +600,115 @@ TEST(FastMIPS, NamesOnlyTheImportObservedOnAllEdgesBeforeTheCall) {
   }
 }
 
+TEST(FastMIPS, VoidImportLeavesNoResultToForward) {
+  enum class Edit {
+    None,
+    Caller,
+    Slot,
+    Constant,
+    SeparateAddress,
+    Observe,
+    Definition,
+    High,
+    OtherHigh
+  };
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const bool Word = !isMIPSN64(A);
+    const auto Read = [&](const char *Name, bool Conditional, bool Set,
+                          Edit Change = Edit::None) {
+      std::vector<uint32_t> Code{Word ? 0x27bdffe0u : 0x67bdffe0u,
+                                 Wide ? 0xffbf0018u : 0xafbf0018u,
+                                 Wide ? 0xffbc0010u : 0u};
+      if (Change == Edit::High || Change == Edit::OtherHigh) {
+        // The high half of the displacement, before adding t9, stands
+        // alone in the delay slot. Only the call path finishes gp.
+        Code.insert(Code.end(),
+                    {0x10800006, 0x3c020001, Word ? 0x00591021u : 0x0059102du,
+                     Word ? 0x245c9000u : 0x645c9000u});
+      } else if (Change == Edit::Constant || Change == Edit::SeparateAddress) {
+        // A separate register carries the address used by the call. The
+        // value left in v0 is never read for the global pointer.
+        Code.insert(Code.end(),
+                    {0x3c080001, Word ? 0x01194021u : 0x0119402du, 0x10800005,
+                     Change == Edit::Constant ? 0x24020007u : 0x01001025u,
+                     Word ? 0x251c9000u : 0x651c9000u});
+      } else {
+        Code.insert(Code.end(),
+                    {0x3c020001, Conditional ? 0x10800005u : 0u,
+                     Word ? 0x00591021u : 0x0059102du,   // v0 on both paths
+                     Word ? 0x245c9000u : 0x645c9000u}); // gp = t9 + 0x9000
+      }
+      Code.insert(Code.end(),
+                  {Word ? 0x8f998010u : 0xdf998010u, 0x0320f809, 0, // jalr t9
+                   Wide ? 0xdfbc0010u : 0u, Wide ? 0xdfbf0018u : 0x8fbf0018u,
+                   Set ? 0x24020007u : 0u, 0x03e00008,
+                   Word ? 0x27bd0020u : 0x67bd0020u});
+      const size_t Size = Code.size() * sizeof(uint32_t);
+      if (Change == Edit::Definition)
+        Code.insert(Code.end(),
+                    {0x03e00008, 0x24020002}); // local free returns two
+      if (Change == Edit::Observe)
+        Code.insert(Code.end(), {Word ? 0x27bdffe0u : 0x67bdffe0u,
+                                 Wide ? 0xffbf0018u : 0xafbf0018u, 0x0c100400,
+                                 0, // jal release
+                                 Wide ? 0xdfbf0018u : 0x8fbf0018u,
+                                 0x24420001, // use v0
+                                 0x03e00008, Word ? 0x27bd0020u : 0x67bd0020u});
+      auto Image = classicImage(A, Code);
+      const va_t Entry = Image.Entry;
+      Image.Entry = 0;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Name, 0x402010);
+      if (Change == Edit::Slot)
+        Image.BytePatchRanges.emplace_back(0x402010 + (Word ? 3 : 7), 1);
+      if (Change == Edit::Caller)
+        Image.BytePatchRanges.emplace_back(Entry + 4, 1);
+      if (Change == Edit::High || Change == Edit::OtherHigh) {
+        if (!Image.MIPS)
+          Image.MIPS.emplace();
+        Image.MIPS->PICGP = Change == Edit::High ? 0x40a000 : 0x41a000;
+      }
+      std::vector<std::pair<va_t, std::string>> Functions{{Entry, "release"}};
+      if (Change == Edit::Definition)
+        Functions.emplace_back(Entry + Size, "free");
+      if (Change == Edit::Observe)
+        Functions.emplace_back(Entry + Size, "observer");
+      return fasttest::decompile(Image, Functions);
+    };
+    for (bool Conditional : {false, true}) {
+      SCOPED_TRACE(Conditional);
+      const auto Text = Read("free", Conditional, false);
+      EXPECT_NE(Text.find("void release("), std::string::npos) << Text;
+      EXPECT_NE(Text.find("free(a0);"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("return free("), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("= free("), std::string::npos) << Text;
+      const auto Value = Read("free", Conditional, true);
+      EXPECT_NE(Value.find("return 7;"), std::string::npos) << Value;
+    }
+    for (const char *Name : {"strlen", "free_other"}) {
+      const auto Value = Read(Name, false, false);
+      EXPECT_NE(Value.find(std::string("return ") + Name + "("),
+                std::string::npos)
+          << Value;
+    }
+    const auto High = Read("free", true, false, Edit::High);
+    EXPECT_NE(High.find("void release("), std::string::npos) << High;
+    for (Edit Change :
+         {Edit::Caller, Edit::Slot, Edit::Constant, Edit::SeparateAddress,
+          Edit::Observe, Edit::Definition, Edit::OtherHigh}) {
+      SCOPED_TRACE(int(Change));
+      const auto Text = Read("free", true, false, Change);
+      EXPECT_NE(Text.find(" release("), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("void release("), std::string::npos) << Text;
+    }
+  }
+}
+
 TEST(FastMIPS, KeepsANonReturningImportAcrossADisjointDelayStore) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {

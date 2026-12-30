@@ -235,6 +235,9 @@ struct Summary {
   /// as well, which leaves it there.
   bool ResultSet = false;
   bool ResultConstant = false;
+  /// Every value it wrote to return also forms an address on a sibling
+  /// edge. A void call on that edge can explain the write on both paths.
+  bool SharedAddressesOnly = true;
   /// How many bytes the result has by what is written there to return, and
   /// the functions of whose calls it may hand back the result after it read
   /// it.
@@ -3471,6 +3474,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
+  Out.SharedAddressesOnly = true;
   Out.Shape = {};
   Out.ResultAgain.clear();
   Out.ResultPassed.clear();
@@ -3700,6 +3704,24 @@ void Worker::resultEvidence(Summary &Out) {
       else {
         Out.ResultSet = true;
         Out.ResultConstant |= Values.isConstant(Left->V);
+        if (Out.SharedAddressesOnly) {
+          bool Shared = false;
+          // A delay slot can set up an address for one path and leave it
+          // in v0 on the other. Require a read of that very definition.
+          if (isMIPS(Image.Arch) && Values.isConstant(Left->V) &&
+              (Values.node(Left->V).Aux == ValueGraph::IsAddress ||
+               isGlobalPointerHigh(Image, Function.Entry,
+                                   Values.constantBits(Left->V))))
+            Graph.forEachSuccessor(Graph.Blocks[At], [&](uint32_t Next) {
+              const BlockBody &Other = Body.Blocks[Next];
+              if (Other.ResultUses[0] & ResultReadFirst)
+                Shared |=
+                    llvm::any_of(Body.known(Other), [&](const CellValue &C) {
+                      return C.Cell == Result && C.V == Left->V;
+                    });
+            });
+          Out.SharedAddressesOnly = Shared;
+        }
       }
       // Where the function returns something, it returns this, read or not.
       resultShape(Left->V, Out);
@@ -7116,18 +7138,38 @@ llvm::Error run(const BinaryImage &Image,
     {
       const fast::IndexLists Users = From.inverted(Count);
       const uint32_t Cell = Registers.IntegerResult;
-      const auto CanBeNothing = [&](size_t I) {
+      const auto CanBeNothing = [&](size_t I, bool ViaCall) {
         const Summary &S = Summaries[I];
         return S.Read && !S.ResultFloats && !StatesResult(I) &&
                !(ReadBy[I] & SeenRead) && Entries[I] != Image.Entry &&
-               (!S.ResultConstant || Closed(I)) &&
+               (!S.ResultConstant || Closed(I) ||
+                (ViaCall && S.SharedAddressesOnly &&
+                 !Image.functionHasBytePatch(Entries[I]))) &&
                !Facts.PairResults.count(Entries[I]) &&
                !Facts.StackResults.count(Entries[I]);
+      };
+      // As for a local callee, one way out through a void import has no
+      // result to hand back. Keep independent writes and actual reads.
+      const auto ForwardsVoidImport = [&](size_t I) {
+        const Summary &S = Summaries[I];
+        if (S.SlotResultFrom.empty() || !S.SharedAddressesOnly ||
+            !CanBeNothing(I, /*ViaCall=*/true) ||
+            Image.functionHasBytePatch(Entries[I]))
+          return false;
+        return llvm::any_of(S.SlotResultFrom, [&](va_t Slot) {
+          const auto Import = Names.Imports.find(Slot);
+          return Import != Names.Imports.end() && !SlotOwns.count(Slot) &&
+                 !SlotRead.count(Slot) &&
+                 typedVoidImport(Image, Slot, Import->second) &&
+                 !NamedLike(Import->second);
+        });
       };
       std::vector<size_t> Found;
       for (size_t I = 0; I < Count; ++I)
         if (StatedNothing(I) ||
-            (Summaries[I].ResultAsFound && CanBeNothing(I))) {
+            (Summaries[I].ResultAsFound &&
+             CanBeNothing(I, /*ViaCall=*/false)) ||
+            ForwardsVoidImport(I)) {
           Nothing[I] = 1;
           Found.push_back(I);
         }
@@ -7137,7 +7179,7 @@ llvm::Error run(const BinaryImage &Image,
         if (Cell < 64 && !((Writes[Source] >> Cell) & 1))
           continue;
         for (const size_t I : Users[Source])
-          if (!Nothing[I] && CanBeNothing(I)) {
+          if (!Nothing[I] && CanBeNothing(I, /*ViaCall=*/true)) {
             Nothing[I] = 1;
             Found.push_back(I);
           }
