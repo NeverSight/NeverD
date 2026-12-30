@@ -19651,7 +19651,11 @@ registers. A function is called with its own address in `t9`, which it makes
 starts with `t9` holding the entry, an address. The code takes every other
 address from the global offset table: a read of a slot of the section `.got`
 that no import is bound to is the address the file gives the slot, which the
-loader only moves with the image. Every memory access traps on an address
+loader only moves with the image. If a call consumes a pointer loaded by
+its predecessors, Fast may retry their base reads using the checked frame
+slots and loop register facts. Binding an import still requires the same
+slot on every edge and no intervening write that could change it.
+Every memory access traps on an address
 that is not aligned, and every 32-bit operation of 64-bit code wants words
 widened with their sign; the lifter writes those checks at each instruction,
 and the text leaves them out and says so once in its heading, as a model's

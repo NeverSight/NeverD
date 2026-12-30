@@ -961,14 +961,6 @@ static const ValueNode *pointerLoad(const ValueGraph &Values,
   return &Read;
 }
 
-bool BlockEvaluator::mayReadAddressTable(Value Target) const {
-  if (!TableImage)
-    return false;
-  const auto *Read = pointerLoad(Values, Registers, Target);
-  return Read && Values.isOperation(Read->A, NdOp::INT_ADD) &&
-         Values.isConstant(Values.node(Read->A).B);
-}
-
 /// The ELF slot key is the narrow virtual address.
 static std::optional<PointerSlotRead>
 readPointerSlot(const ValueGraph &Values, const RegisterModel &Registers,
@@ -986,6 +978,61 @@ readPointerSlot(const ValueGraph &Values, const RegisterModel &Registers,
     return std::nullopt;
   return PointerSlotRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
                          Read->B, Width};
+}
+
+// A call can use a pointer loaded on the incoming edges. Use the same
+// reaching definitions when requesting a base proof and checking its result.
+template <typename Predicate>
+static bool everyIncomingTarget(const ValueGraph &Values,
+                                const RegisterModel &Registers, Value Target,
+                                const FunctionGraph &Graph,
+                                const FunctionBody &Body, uint32_t BlockId,
+                                Predicate Accept) {
+  const ValueNode &N = Values.node(Target);
+  if (N.Kind != ValueKind::Entry || N.A != Registers.EntryAddress ||
+      N.B != BlockId || N.Size != Registers.AddressBytes)
+    return false;
+  const Block &B = Graph.Blocks[BlockId];
+  if (BlockId == Graph.Entry || B.Joined || B.ExceptionEntry || B.LandingPad ||
+      B.Dominator == NoBlock || !B.PredCount)
+    return false;
+  for (uint32_t Pred : Graph.preds(B)) {
+    const BlockBody &P = Body.Blocks[Pred];
+    if (Pred == BlockId || !P.Evaluated)
+      return false;
+    const auto Outs = Body.outs(P);
+    const auto It = llvm::find_if(
+        Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
+    if (It == Outs.end())
+      return false;
+    if (!Accept(It->V, P))
+      return false;
+  }
+  return true;
+}
+
+bool BlockEvaluator::mayReadAddressTable(const Statement &Call) const {
+  if (!TableImage)
+    return false;
+  const auto NeedsBase = [&](Value V) {
+    const auto *Read = pointerLoad(Values, Registers, V);
+    return Read && Values.isOperation(Read->A, NdOp::INT_ADD) &&
+           Values.isConstant(Values.node(Read->A).B);
+  };
+  if (NeedsBase(Call.A))
+    return true;
+  if (!isMIPS(TableImage->Arch) || !TableImage->isELF())
+    return false;
+  bool Missing = false;
+  return everyIncomingTarget(
+             Values, Registers, Call.A, *Graph, *Body, Call.Block,
+             [&](Value V, const BlockBody &) {
+               if (!NeedsBase(V))
+                 return readPointerSlot(Values, Registers, V).has_value();
+               Missing = true;
+               return true;
+             }) &&
+         Missing;
 }
 
 /// A store in the frame or to disjoint image bytes cannot rebind the
@@ -1028,33 +1075,20 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
   }
   if (!MIPS || Jump.Kind != StatementKind::Call)
     return std::nullopt;
-  const ValueNode &N = Values.node(Target);
-  if (N.Kind != ValueKind::Entry || N.A != Registers.EntryAddress ||
-      N.B != Jump.Block || N.Size != Registers.AddressBytes)
-    return std::nullopt;
-  const Block &B = Graph.Blocks[Jump.Block];
-  if (Jump.Block == Graph.Entry || B.Joined || B.ExceptionEntry ||
-      B.LandingPad || B.Dominator == NoBlock || !B.PredCount)
-    return std::nullopt;
   std::optional<va_t> Slot;
-  for (uint32_t Pred : Graph.preds(B)) {
-    const BlockBody &P = Body.Blocks[Pred];
-    if (Pred == Jump.Block || !P.Evaluated)
-      return std::nullopt;
-    const auto Outs = Body.outs(P);
-    const auto It = llvm::find_if(
-        Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
-    if (It == Outs.end())
-      return std::nullopt;
-    const auto Read = readPointerSlot(Values, Registers, It->V);
-    if (!Read || (Slot && *Slot != Read->Slot) ||
-        (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
-        (Read->Order != P.OrderOut &&
-         !keepsImportRead(Values, Body.statements(P), *Read, Read->Order)))
-      return std::nullopt;
-    Slot = Read->Slot;
-  }
-  return Slot;
+  const bool Same = everyIncomingTarget(
+      Values, Registers, Target, Graph, Body, Jump.Block,
+      [&](Value V, const BlockBody &P) {
+        const auto Read = readPointerSlot(Values, Registers, V);
+        if (!Read || (Slot && *Slot != Read->Slot) ||
+            (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
+            (Read->Order != P.OrderOut &&
+             !keepsImportRead(Values, Body.statements(P), *Read, Read->Order)))
+          return false;
+        Slot = Read->Slot;
+        return true;
+      });
+  return Same ? Slot : std::nullopt;
 }
 
 Value BlockEvaluator::address(Value V) const {

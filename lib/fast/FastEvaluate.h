@@ -777,7 +777,7 @@ public:
 
   /// Whether a target has the form of a pointer read at a fixed offset
   /// from a base still to be proved. This does not bind a slot.
-  bool mayReadAddressTable(Value Target) const;
+  bool mayReadAddressTable(const Statement &Call) const;
 
 private:
   struct CellState {

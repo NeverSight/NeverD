@@ -1276,6 +1276,61 @@ TEST(FastMIPS, ChecksATableCallBeforeTheEpilogue) {
   }
 }
 
+// A restored base may feed a load in each predecessor, with only the
+// indirect call left at the join. A retry must prove the base and keep the
+// original checks on the incoming loads and intervening writes.
+TEST(FastMIPS, ChecksASavedBaseForAPointerReadBeforeTheJoin) {
+  enum class Change { None, SavedWord, OtherSlot, Store, Missing };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Change Edit : {Change::None, Change::SavedWord, Change::OtherSlot,
+                        Change::Store, Change::Missing}) {
+      SCOPED_TRACE(int(Edit));
+      auto Image =
+          classicImage(A, {
+                              0x27bdffe0,
+                              0xafbf0018,
+                              0x273c2000,
+                              0xafbc0010, // save gp
+                              0x8f990018,
+                              0x0320f809,
+                              0, // getppid()
+                              0x10000001,
+                              Edit == Change::SavedWord ? 0xafa20010u : 0u,
+                              0x8fbc0010, // reload gp
+                              0x10400004,
+                              0, // beqz v0,other
+                              0x8f990010,
+                              0x10000002,
+                              Edit == Change::Store ? 0xaf820010u : 0u,
+                              Edit == Change::OtherSlot ? 0x8f99001cu
+                              : Edit == Change::Missing ? 0u
+                                                        : 0x8f990010u,
+                              0x0320f809,
+                              0, // jalr t9
+                              0x8fbf0018,
+                              0x03e00008,
+                              0x27bd0020,
+                          });
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "getppid", 0x403018);
+      fasttest::bindImport(Image, "getpid", 0x403010);
+      fasttest::bindImport(Image, "abort", 0x40301c);
+      const auto Text = fasttest::decompile(Image, {{Image.Entry, "query"}});
+      EXPECT_NE(Text.find("getppid()"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("getpid()") != std::string::npos,
+                Edit == Change::None)
+          << Text;
+      EXPECT_EQ(Text.find("abort();"), std::string::npos) << Text;
+      EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+    }
+  }
+}
+
 TEST(FastMIPS, StartsTheSavedAddressAfterItsStore) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
     SCOPED_TRACE(getArchName(A));

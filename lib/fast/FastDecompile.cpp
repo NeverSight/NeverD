@@ -1549,7 +1549,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
               I + 1 < Body.Statements.size() &&
               Body.Statements[I + 1].Kind == StatementKind::RunsInto &&
               Body.Statements[I + 1].Block == S.Block;
-          if (FallsIntoNext || Evaluator.mayReadAddressTable(S.A))
+          if (FallsIntoNext || Evaluator.mayReadAddressTable(S))
             RecheckCall = RetryTarget(S.A, /*ForCall=*/true);
         }
         continue;
