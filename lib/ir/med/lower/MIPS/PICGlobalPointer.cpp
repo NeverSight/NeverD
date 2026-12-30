@@ -7,8 +7,11 @@
 #include "PICGlobalPointer.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/libc/LibCArityPrototype.h"
+#include "neverd/libc/LibCVariant.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -474,6 +477,28 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
           RecordCall(Function.Blocks[Id].Id, Index, Slot);
     }
   return Projected;
+}
+
+bool returnsMIPSImportedDestination(const BinaryImage &Image, va_t Entry,
+                                    va_t Target,
+                                    const std::map<va_t, va_t> *Sources,
+                                    const std::set<va_t> *Overrides) {
+  if (!Image.isELF() || Image.IsRelocatable ||
+      Image.functionHasBytePatch(Entry) ||
+      importOwnRoutine(Image, Sources, Target))
+    return false;
+  const Import *Bound = Image.findImportAt(Target);
+  if (!Bound)
+    Bound = Image.findImportStubAt(Target);
+  if (!Bound || !Bound->IATAddr ||
+      Image.hasBytePatchIn(Bound->IATAddr, Image.getPointerSize()) ||
+      (Overrides &&
+       (Overrides->contains(Target) || Overrides->contains(Bound->IATAddr))) ||
+      importCalleeName(Image, Target) != Bound->Name)
+    return false;
+  const auto Prototype = libc::gnuScalarPrototype(
+      Bound->Name, libc::libcVariantOf(Image), Image.getPointerSize());
+  return Prototype && Prototype->ReturnedParameter == 0;
 }
 
 } // namespace neverd
