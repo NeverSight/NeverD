@@ -24,7 +24,7 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/StackSizeMain.h"
 
-#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/Function.h"
@@ -42,7 +42,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -562,28 +561,17 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         Result.Sources->Functions[Entry] = Linked->getFunction(Name);
     Phase = "function ordering";
 
-    // Restore the original (address-order) function layout.  Sharding + link
-    // order interleaves definitions by shard, but the serial path emits them in
-    // Funcs order and downstream consumers rely on that — notably the
-    // recompiled object's .text starts with the entry function, which the
-    // round-trip harness executes from offset 0.  Stable-sort the module's
-    // function list by original index; declarations not in Funcs
-    // (imports/stubs) keep their relative order at the end.  This makes the
-    // linked module's layout match the serial path.
-    {
-      std::map<llvm::StringRef, size_t> OrigIdx;
-      for (size_t I = 0; I < Funcs.size(); ++I)
-        if (!Funcs[I].Name.empty())
-          OrigIdx.emplace(llvm::StringRef(Funcs[I].Name), I);
-      auto rank = [&](const llvm::Function &F) -> size_t {
-        auto It = OrigIdx.find(F.getName());
-        return It == OrigIdx.end() ? std::numeric_limits<size_t>::max()
-                                   : It->second;
-      };
-      Linked->getFunctionList().sort(
-          [&](const llvm::Function &A, const llvm::Function &B) {
-            return rank(A) < rank(B);
-          });
+    // Restore input order after sharding. The entry function must still
+    // start .text at offset zero. Prepending in reverse makes the first
+    // occurrence of a repeated name win. Unlisted imports and helpers
+    // retain their relative link order after all the named functions.
+    auto &Functions = Linked->getFunctionList();
+    for (const MedFunc &Input : llvm::reverse(Funcs)) {
+      if (Input.Name.empty())
+        continue;
+      auto *F = Linked->getFunction(Input.Name);
+      if (F && F != &Functions.front())
+        Functions.splice(Functions.begin(), Functions, F->getIterator());
     }
 
     Result.Module = std::move(Linked);

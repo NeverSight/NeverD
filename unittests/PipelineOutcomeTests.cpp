@@ -2471,6 +2471,43 @@ TEST(PipelineOutcome,
   }
 }
 
+TEST(PipelineOutcome,
+     LinkedFunctionOrderUsesFirstOccurrenceAndKeepsUnlistedOrder) {
+  // Match by name, even for repeated or missing entries. Extra definitions
+  // keep link order after the input functions, including across shards.
+  std::vector<MedFunc> Input;
+  for (const auto *Name :
+       {"first", "", "missing", "second", "first", "third"}) {
+    Input.emplace_back();
+    Input.back().Name = Name;
+  }
+  for (unsigned Threads : {1u, 3u}) {
+    SCOPED_TRACE(Threads);
+    llvm::LLVMContext Context;
+    auto Result = PipelineTestPeer::runShards(
+        Input, Context, 3, Threads, /*NoOpt=*/true,
+        [](unsigned Shard, llvm::LLVMContext &C) {
+          const char *const Listed[] = {"third", "second", "first"};
+          const char *const Extra[] = {"other_z", "other_a", "other_m"};
+          PipelineTestPeer::LLVMEmissionResult E;
+          E.Module = shardModule(C, Extra[Shard]);
+          auto *Body = llvm::Function::Create(
+              llvm::FunctionType::get(llvm::Type::getVoidTy(C), false),
+              llvm::GlobalValue::ExternalLinkage, Listed[Shard], *E.Module);
+          llvm::IRBuilder<>(llvm::BasicBlock::Create(C, "entry", Body))
+              .CreateRetVoid();
+          return E;
+        });
+    ASSERT_TRUE(Result.Module) << Result.Error;
+    std::vector<std::string> Actual;
+    for (const auto &F : *Result.Module)
+      Actual.push_back(F.getName().str());
+    EXPECT_EQ(Actual,
+              (std::vector<std::string>{"first", "second", "third", "other_z",
+                                        "other_a", "other_m"}));
+  }
+}
+
 TEST(PipelineOutcome, MissingShardModuleHasAnOwnedDiagnostic) {
   llvm::LLVMContext Context;
   auto Result = PipelineTestPeer::runShards(
