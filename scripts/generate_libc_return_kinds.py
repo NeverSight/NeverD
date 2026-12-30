@@ -17,21 +17,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "lib" / "libc" / "LibCNames.cpp"
-TABLES = ROOT / "include" / "neverd" / "libc"
-OUTPUT = TABLES / "LibCReturnKinds.inc"
+from libc_header_registry import HEADERS, header_groups, require_declarations
+
+OUTPUT = HEADERS / "LibCReturnKinds.inc"
 # Headers that declare routines the tables file under another header: glibc
 # declares the malloc extensions stdlib.h lists in malloc.h.
 EXTRA_HEADERS = ("malloc.h",)
 
-REGISTER = re.compile(
-    r"registerFunctions\(All, ToHeader, (k\w+Functions), (k\w+Header)\);")
-HEADER = re.compile(
-    r"inline constexpr std::string_view (k\w+Header) = \"([^\"]+)\";")
-FUNCTIONS = re.compile(
-    r"inline constexpr std::array (k\w+Functions) = \{(.*?)\};", re.S)
-STRING = re.compile(r"\"([^\"]+)\"")
 # A top-level declaration: `|-FunctionDecl 0x... <range> location name
 # 'type' ...`.  A range spelled through a macro names `<scratch space>`, and
 # no range or location holds a quote, so the name is the word before the
@@ -53,18 +45,10 @@ TYPEDEF = re.compile(
 
 def read_tables():
     """Each C library routine the registry names, with its header."""
-    sources = "".join(
-        path.read_text() for path in sorted(TABLES.rglob("*.h")))
-    headers = dict(HEADER.findall(sources))
-    arrays = {
-        name: STRING.findall(body) for name, body in FUNCTIONS.findall(sources)
-    }
     routines = {}
-    for functions, header in REGISTER.findall(REGISTRY.read_text()):
-        if functions not in arrays or header not in headers:
-            sys.exit(f"cannot read {functions} or {header}")
-        for name in arrays[functions]:
-            routines.setdefault(name, headers[header])
+    for header, functions in header_groups():
+        for name in functions:
+            routines.setdefault(name, header)
     return routines
 
 
@@ -144,6 +128,7 @@ def main():
     arguments = parser.parse_args()
     routines = read_tables()
     types, typedefs = declared_results(arguments.compiler, routines.values())
+    require_declarations(routines, types)
     compiler = subprocess.run([arguments.compiler, "--version"], check=True,
                               capture_output=True,
                               text=True).stdout.splitlines()[0]

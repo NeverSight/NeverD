@@ -19655,6 +19655,20 @@ Run `NeverDI386CallContractTests`,
 `NeverDFPParameterMaskTests` and `NeverDLibCTests` together.
 Runtime stack-probe audits require the exact platform and stated name evidence.
 
+For changes to the C library registry, run
+`python3 scripts/test_generate_libc_tables.py`. All three generators read
+`include/neverd/libc/LibCHeaders.def` in declaration order. To compare
+regenerated tables with the checked-in files, pass `--output` with a
+temporary path to each command. The following commands reproduce the
+tables on x86-64 with glibc 2.43. Clang versions can differ in how they
+expand enum typedefs in the JSON AST.
+
+```sh
+python3 scripts/generate_libc_parameter_shapes.py --clang clang-21
+python3 scripts/generate_libc_pointer_params.py --clang clang-23
+python3 scripts/generate_libc_return_kinds.py --compiler clang-23
+```
+
 `X86_64_DebugRecords.RecordsCCannotSpellKeepMachineTypes` compiles and executes
 the generated C at O0/O2: opaque record pointers retain their names, by-value
 arguments keep their carriers, and the callee returns both words used by its

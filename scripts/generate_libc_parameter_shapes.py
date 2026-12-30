@@ -4,20 +4,20 @@
 The fast route reads a parameter that a function only passes on to a routine
 of the C library as the routine's declaration has it: so many low bytes of
 an integer, a pointer to characters, a pointer to anything.  This script
-takes the functions NeverD declares through their headers (the registry in
-lib/libc/LibCNames.cpp) and asks clang's JSON AST of those headers what each
-parameter is, one letter a parameter.
+takes the functions registered in include/neverd/libc/LibCHeaders.def
+and asks clang's JSON AST of their headers what each parameter is,
+one letter a parameter.
 """
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
-import sys
 import tempfile
 
 import generate_libc_pointer_params as pointers
+from libc_header_registry import HEADERS, header_groups, require_declarations
 
-OUTPUT = pointers.HEADERS / "LibCParameterShapes.inc"
+OUTPUT = HEADERS / "LibCParameterShapes.inc"
 
 # The integer types of the LP64 data model, by their bytes: one, two, four
 # and eight.
@@ -80,14 +80,9 @@ def main():
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
 
-    header_names, function_lists = pointers.header_constants()
-    names = []
-    headers = []
-    for functions, header in pointers.registry_pairs():
-        if functions not in function_lists or header not in header_names:
-            sys.exit(f"cannot read {functions} or {header}")
-        headers.append(header_names[header])
-        names += function_lists[functions]
+    groups = header_groups()
+    headers = [header for header, _ in groups]
+    names = [name for _, functions in groups for name in functions]
 
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
@@ -95,6 +90,7 @@ def main():
                      if pointers.compiles(args.clang, args.target, h, scratch)]
         found = pointers.declarations(args.clang, args.target, available,
                                       scratch)
+    require_declarations(names, found)
 
     # One row a routine, by its name without leading underscores, which is
     # what the lookup searches by.  Two declarations that differ under one
