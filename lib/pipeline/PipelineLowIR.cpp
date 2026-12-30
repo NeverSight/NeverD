@@ -38,6 +38,7 @@
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/ir/low/X86/X64HandlerArguments.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -57,6 +58,7 @@
 #include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -2802,13 +2804,16 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
     }
 
-  // In both table ABIs a catch funclet returns the address its parent
+  // In the table ABIs a catch funclet returns the address its parent
   // continues at: always in FH3, and in FH4 where the handler that names it
   // records no continuation of its own.  Other Windows targets either use
   // registration records or carry explicit continuation metadata handled
   // above.
   const bool ARM64 = Img.Arch == Arch::AArch64 && SourceProjection;
-  if (Img.Arch != Arch::X64 && !ARM64)
+  const bool Thumb =
+      Img.Arch == Arch::ARM && SourceProjection && !Img.IsRelocatable;
+  const bool ArmSource = ARM64 || Thumb;
+  if (Img.Arch != Arch::X64 && !ArmSource)
     return Result;
 
   // An FH4 handler that records its continuations names where the runtime
@@ -2944,7 +2949,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // even when the module has no separated FH3 catch contribution.  Conversely,
   // an FH3 catch with no address candidates must still publish a completed,
   // exact-empty occurrence snapshot rather than looking unanalysed.
-  if (!HasCatchSource && (ARM64 || CandidateTargets.empty()))
+  if (!HasCatchSource && (ArmSource || CandidateTargets.empty()))
     return Result;
 
   ReturnedCodeEvidence Returned;
@@ -2971,7 +2976,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // functions that call the routine.  What one of them names is a fact of its
   // own code: one that cannot be read, or that computes its target, withholds
   // its own continuations and no other function's.
-  if (ARM64) {
+  if (ArmSource) {
     const auto &TRI = getTargetRegInfo(Img.Arch);
     Returned.TargetsByFunction.resize(Funcs.size());
     Returned.OccurrencesByFunction.resize(Funcs.size());
@@ -2987,12 +2992,16 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         for (const LowOp &Op : B.Ops) {
           if (Op.Opcode != NdOp::RETURN)
             continue;
-          auto Targets = arm64CatchTargets(F, B, TRI, Budget);
-          if (&Op != &B.Ops.back() || Op.NumInputs != 1 ||
-              !Op.Inputs[0].isReg() ||
-              !TRI.isLinkRegister(Op.Inputs[0].Offset) ||
-              Op.Inputs[0].Size != TRI.PointerSize || Targets.empty() ||
-              !F.ExceptionMetadata ||
+          std::vector<va_t> Targets;
+          if (Thumb) {
+            if (const auto Target =
+                    thumbCatchTarget(Img, F, B, Budget.Remaining))
+              Targets.push_back(*Target);
+          } else if (Op.NumInputs == 1 && Op.Inputs[0].isReg() &&
+                     TRI.isLinkRegister(Op.Inputs[0].Offset) &&
+                     Op.Inputs[0].Size == TRI.PointerSize)
+            Targets = arm64CatchTargets(F, B, TRI, Budget);
+          if (&Op != &B.Ops.back() || Targets.empty() || !F.ExceptionMetadata ||
               !F.ExceptionMetadata->CodeRange.contains(Op.Addr)) {
             Complete = false;
             break;
@@ -3019,7 +3028,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   }
   std::vector<bool> Unwinders(Funcs.size(), false);
   bool HasUnwinder = false;
-  if (!ARM64) {
+  if (!ArmSource) {
     std::map<va_t, bool> Routines;
     for (size_t I = 0; I < Funcs.size(); ++I)
       for (const LowBlock &Block : Funcs[I].Blocks)
@@ -3206,14 +3215,17 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     size_t Owned = 0;
     for (va_t Target : Returned.TargetsByFunction[FuncIndex]) {
       Target = normalizeCodeAddress(Target, Img.Arch, Img.Mode);
-      // X64 LEA publishes a code reference. ARM64's ADRP and ADD each
-      // carry only part of the address, proven together at RET above.
-      if ((!ARM64 && PublishedBySource.count(Target) == 0) ||
+      // X64 LEA publishes a code reference. The ARM targets can build
+      // the address in pieces, proved together at the return above.
+      if ((!ArmSource && PublishedBySource.count(Target) == 0) ||
           isFunctionEntry(Target) || !Img.hasExecutableCodeOwnerAt(Target))
         continue;
       const ExceptionFunction *Owner =
           uniqueCatchOwner(Target, Source->Cxx->NativeEncoding);
       if (!Owner || !isFunctionEntry(Owner->CodeRange.Begin))
+        continue;
+      if (Thumb &&
+          !coff_loader::thumbFH3Continuation(Img, *Owner, *Source, Target))
         continue;
       // Adding a disconnected continuation without projecting its parent
       // frame would turn the saved X29 into a spurious input of the caller.
@@ -3256,7 +3268,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
       const bool SameGroup =
           Owner->Cxx->NativeFuncInfoVA &&
           Owner->Cxx->NativeFuncInfoVA == Source->Cxx->NativeFuncInfoVA;
-      if (DeclaresSource && (!ARM64 || SameGroup)) {
+      if (DeclaresSource && (!ArmSource || SameGroup)) {
         ++Owned;
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
         // The continuation runs in its owner's frame, which the funclet
@@ -3271,7 +3283,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
                   {Target, SourceLow.Entry, Exit.ReturnAddr, Exit.ReturnSeq});
       }
     }
-    if (ARM64 && Owned != Returned.TargetsByFunction[FuncIndex].size()) {
+    if (ArmSource && Owned != Returned.TargetsByFunction[FuncIndex].size()) {
       Result.CxxContinuationExitAnalysisCompleteByFunction[FuncIndex] = false;
       Result.CxxContinuationExitsByFunction[FuncIndex].clear();
     }

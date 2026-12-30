@@ -3,18 +3,22 @@
 #include "HighCHostExecution.h"
 #include "NeverDLiftFixture.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/LowNoReturn.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/FunctionDiscovery.h"
+#include "neverd/loader/Loader.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -22,9 +26,13 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <regex>
+#include <set>
+#include <vector>
 
 class ARM32_CallAbi : public HighCHostExecutionTest {};
 
@@ -1119,6 +1127,163 @@ TEST(ARM32_SavedRegisters, ACheckedPrologueCallAllocatesOneWord) {
         ASSERT_FALSE(Body.empty()) << C;
         EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
       }
+}
+
+TEST(ARM32_SavedRegisters, ThumbCatchReturnsTheRelocatedR0) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs";
+  for (bool Opt : {false, true}) {
+    SCOPED_TRACE(Opt);
+    const auto Path =
+        Root / (Opt ? "o2/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o2.exe"
+                    : "o0/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o0.exe");
+    auto Reader = Loader::create(Path);
+    ASSERT_TRUE(Reader);
+    auto Img = Reader->load(Path);
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Img));
+    CFGBuilder Builder;
+    const va_t Entry = Opt ? 0x401b28 : 0x402550;
+    auto F = Builder.build(*Img, Dec, Entry);
+    ASSERT_FALSE(F.Blocks.empty());
+    const auto It = llvm::find_if(F.Blocks, [](const auto &B) {
+      return !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN;
+    });
+    ASSERT_NE(It, F.Blocks.end());
+    const auto Target = [&] {
+      size_t Budget = limits::kMaxSEHEstablisherFrameWork;
+      return thumbCatchTarget(*Img, F, *It, Budget);
+    };
+    EXPECT_EQ(Target(), Opt ? 0x401b64u : 0x402590u);
+    size_t NoWork = 0;
+    EXPECT_FALSE(thumbCatchTarget(*Img, F, *It, NoWork));
+    const auto Transfer = It->Ops.back();
+    It->Ops.back().Inputs[0] = NdVar::reg(armreg::R0, 4);
+    EXPECT_FALSE(Target());
+    It->Ops.back() = Transfer;
+    if (Opt) {
+      ASSERT_EQ(It->Preds.size(), 1u);
+      auto &Path = F.Blocks[It->Preds.front()];
+      ASSERT_FALSE(Path.Ops.empty());
+      const auto Last = Path.Ops.back();
+      Path.Ops.back().Opcode = NdOp::CALL;
+      EXPECT_FALSE(Target());
+      Path.Ops.back() = Last;
+      Path.Ops.back().Output = NdVar::reg(armreg::R0, 4);
+      EXPECT_FALSE(Target());
+      Path.Ops.back() = Last;
+      Path.Preds.push_back(It->Id);
+      EXPECT_FALSE(Target());
+      Path.Preds.pop_back();
+      EXPECT_EQ(Target(), 0x401b64u);
+      const auto M = Img->InstructionPageAddressFragments.find(0x401b2e);
+      ASSERT_NE(M, Img->InstructionPageAddressFragments.end());
+      ++M->second.TargetVA;
+    } else {
+      // Two adjacent entries name distinct locations in the same catch.
+      // Only the one selected by this PC-relative operand can authorize it.
+      ASSERT_EQ(Img->CodeAddressRelocOperands.erase(0x402568), 1u);
+      EXPECT_EQ(Target(), 0x402590u);
+      ASSERT_EQ(Img->CodeAddressRelocOperands.erase(0x40256c), 1u);
+    }
+    EXPECT_FALSE(Target());
+  }
+}
+
+TEST(ARM32_SavedRegisters, ThumbCatchResumesOnlyInItsOwnFrame) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs";
+  for (bool Opt : {false, true}) {
+    SCOPED_TRACE(Opt);
+    const auto Input =
+        Root / (Opt ? "o2/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o2.exe"
+                    : "o0/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o0.exe");
+    auto Reader = Loader::create(Input);
+    ASSERT_TRUE(Reader);
+    auto Img = Reader->load(Input);
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.DeferMedIR = true;
+    auto Result = Pipeline().run(*Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Layouts = thumbCxxFrames(*Img, Result.LowFuncs);
+    EXPECT_EQ(Layouts.size(), 12u);
+    if (Opt)
+      EXPECT_TRUE(llvm::any_of(Result.LowFuncs, [](const auto &F) {
+        return F.Entry == 0x4010a0 && F.hasCompleteLiftCoverage();
+      }));
+    std::map<va_t, std::set<va_t>> Resumes;
+    for (const auto &F : Result.LowFuncs) {
+      if (F.ExceptionMetadata && F.ExceptionMetadata->Cxx)
+        EXPECT_TRUE(Layouts.count(F.Entry)) << std::hex << F.Entry;
+      for (const auto &R : F.CxxContinuationEntries)
+        Resumes[F.Entry].insert(R.Target);
+      if (!Opt && F.Entry == 0x401308) {
+        const auto Cookie = seh_local_unwind::arm32CookieSites(*Img, F);
+        EXPECT_TRUE(Cookie);
+        if (Cookie) {
+          EXPECT_EQ(Cookie->Save, 0x401312u);
+          EXPECT_EQ(Cookie->Check, 0x401372u);
+          EXPECT_EQ(Cookie->Offset, -24);
+        }
+      }
+    }
+    if (Opt) {
+      EXPECT_EQ(Resumes[0x401b3e], std::set<va_t>{0x401b64});
+      EXPECT_EQ(Resumes[0x401124],
+                (std::set<va_t>{0x40116c, 0x401176, 0x401182}));
+      EXPECT_EQ(Resumes[0x4010bc], std::set<va_t>{0x40111a});
+      EXPECT_EQ(Resumes[0x4011a0], std::set<va_t>{0x4011c4});
+    } else {
+      EXPECT_EQ(Resumes[0x402570], std::set<va_t>{0x402590});
+      EXPECT_EQ(Resumes[0x40122c],
+                (std::set<va_t>{0x401294, 0x4012a2, 0x4012b6}));
+      EXPECT_EQ(Resumes[0x401308], std::set<va_t>{0x40136a});
+      EXPECT_EQ(Resumes[0x4012d0], std::set<va_t>{0x4012f6});
+    }
+    // The return address and sequence identify the same operation in both
+    // directions. A stale pair disables this group, leaving the other
+    // independent parent available.
+    const va_t Outer = Opt ? 0x401124 : 0x40122c;
+    const va_t Local = Opt ? 0x401b3e : 0x402570;
+    const va_t Source = Opt ? 0x401b28 : 0x402550;
+    const auto Find = [&](va_t Entry) {
+      return llvm::find_if(Result.LowFuncs,
+                           [&](const LowFunc &F) { return F.Entry == Entry; });
+    };
+    const auto Owner = Find(Local);
+    const auto Catch = Find(Source);
+    ASSERT_NE(Owner, Result.LowFuncs.end());
+    ASSERT_NE(Catch, Result.LowFuncs.end());
+    ASSERT_EQ(Owner->CxxContinuationEntries.size(), 1u);
+    ASSERT_EQ(Catch->CxxContinuationExits.size(), 1u);
+    auto &Entry = Owner->CxxContinuationEntries.front();
+    auto &Exit = Catch->CxxContinuationExits.front();
+    ASSERT_EQ(Entry.SourceEntry, Source);
+    ASSERT_EQ(Exit.uniqueTarget(), Entry.Target);
+    ASSERT_EQ(Exit.ReturnAddr, Entry.ReturnAddr);
+    ASSERT_EQ(Exit.ReturnSeq, Entry.ReturnSeq);
+    auto RejectGroup = [&] {
+      const auto Changed = thumbCxxFrames(*Img, Result.LowFuncs);
+      EXPECT_FALSE(Changed.count(Outer));
+      EXPECT_FALSE(Changed.count(Local));
+      EXPECT_FALSE(Changed.count(Source));
+      EXPECT_TRUE(Changed.count(Opt ? 0x4010bc : 0x401308));
+    };
+    ++Entry.ReturnSeq;
+    RejectGroup();
+    ++Exit.ReturnSeq; // agreement between stale records is insufficient
+    RejectGroup();
+    --Entry.ReturnSeq;
+    --Exit.ReturnSeq;
+    Exit.Complete = false;
+    RejectGroup();
+    Exit.Complete = true;
+    EXPECT_EQ(thumbCxxFrames(*Img, Result.LowFuncs).size(), Layouts.size());
+  }
 }
 
 TEST(ARM32_SavedRegisters, OnlyASinglePlainThrownWordHasKnownExtent) {

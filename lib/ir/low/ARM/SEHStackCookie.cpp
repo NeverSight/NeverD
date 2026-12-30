@@ -18,8 +18,10 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/COFFUnwindARM.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/object/COFFThumbMove.h"
@@ -185,6 +187,13 @@ std::optional<GuardFrame> guardFrame(const BinaryImage &I, const LowFunc &F) {
       EH.Encoding != ExceptionEncoding::ARM32Unpacked ||
       EH.CodeRange.size() < 18 || !EH.PrologueSize)
     return {};
+  if (EH.Personality == ExceptionPersonality::GSHandlerCheckEH) {
+    const auto Frame = coff_loader::thumbFH3Frame(I, EH);
+    if (!Frame || !Frame->SaveGuard || !Frame->CheckGuard ||
+        F.Blocks.front().EndAddr < Frame->SaveGuard + BLBytes)
+      return {};
+    return GuardFrame{Frame->SaveGuard, Frame->CheckGuard, Frame->StackBytes};
+  }
   if (EH.Personality != ExceptionPersonality::GSHandlerCheckSEH)
     return {};
   const auto *Pro = I.readVA(F.Entry, 18);
@@ -377,6 +386,15 @@ std::optional<LowFunc> projectArm32StackCookie(const BinaryImage &Image,
     return {};
   LowFunc Projection = Function;
   expandCookiePair(Projection, *Pair, Arch::ARM);
+  if (Function.ExceptionMetadata->Cxx && Pair->Open &&
+      !Function.CxxContinuationEntries.empty()) {
+    const auto Frame =
+        coff_loader::thumbFH3SourceFrame(Image, *Function.ExceptionMetadata);
+    if (!Frame)
+      return {};
+    projectThumbCxxFrame(
+        Projection, {ThumbCxxFrame::Role::Parent, Frame->StackBytes, true});
+  }
   return Projection;
 }
 

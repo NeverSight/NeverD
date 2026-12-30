@@ -137,6 +137,7 @@ add_neverd_component_library(NeverDIRLow
   AArch64/WindowsLse.cpp
   ARM/SEHLocalUnwindARM.cpp
   ARM/SEHStackCookie.cpp
+  ARM/ThumbCxxFrame.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp
   AVR/CFGBuilderAVRPairs.cpp
