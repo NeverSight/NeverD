@@ -215,6 +215,53 @@ enum other { BAD = FIRST };
             self.assertEqual(header_prototypes([header], registers=registers), {})
             self.assertEqual({n: t for n, t in registers.items() if t}, {"update": "jji"})
 
+    def test_included_uapi_enums_only_supply_register_shapes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            include = build / "source/include"
+            api = include / "uapi/linux"
+            api.mkdir(parents=True)
+            kernel = include / "local.h"
+            interface = api / "types.h"
+            interface.write_text("""
+#ifndef _UAPI_LINUX_TYPES_H
+#define _UAPI_LINUX_TYPES_H
+enum event { FIRST, LAST = 32 };
+enum status { OK, ERR = -1 };
+typedef unsigned user_id;
+int user_only(int a);
+#ifndef __KERNEL__
+enum internal { Y };
+#endif
+void local(void) {
+  enum inside { X };
+}
+enum small { A, B } __packed;
+enum mixed { ZERO,
+#ifdef OPTION
+    ONE,
+#endif
+    TWO };
+#endif
+""")
+            prototypes = """
+enum status process(enum event id);
+int no_alias(user_id id);
+int no_local(enum inside input);
+int no_user(enum internal input);
+int no_small(enum small input);
+int no_mixed(enum mixed input);
+"""
+            use = "#include <uapi/linux/types.h>\n"
+            kernel.write_text("// " + use + prototypes)
+            self.assertEqual(list(public_declarations(build, (), True)), [])
+            kernel.write_text(use * 2 + prototypes)
+            self.assertEqual(list(public_declarations(build, ())), [])
+            self.assertEqual(list(public_declarations(build, (), True)),
+                             [("process", 0, "ij", True, "")])
+            kernel.write_text(use + prototypes + "enum event { CONFLICT = -1 };\n")
+            self.assertEqual(list(public_declarations(build, (), True)), [])
+
     def test_enum_literal_type_controls_negation_and_shift_limit(self):
         self.assertEqual(enum_register("A = -0x80000000, B = A"), "j")
         self.assertEqual(enum_register("A = -0xffffffff, B = -1"), "i")

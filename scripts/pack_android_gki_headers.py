@@ -440,7 +440,46 @@ def prototype_groups(text):
     return "\n".join(lines)
 
 
-def header_prototypes(headers, config=(), registers=None, aliases=None):
+def uapi_enums(path, aliases):
+    """Read plain file-scope enum tags behind a conventional include guard."""
+    raw = path.read_text(encoding="utf-8", errors="replace").replace("\\\n", "")
+    text = TRIVIA.sub(" ", raw)
+    guard = re.fullmatch(
+        rf"\s*#\s*ifndef[ \t]+({IDENTIFIER})[ \t]*\n"
+        r"\s*#\s*define[ \t]+\1[ \t]*\n(.*)\n[ \t]*#[ \t]*endif\s*", text, re.DOTALL
+    )
+    if not guard or guard[1] == "__KERNEL__":
+        return
+    # Do not infer a kernel configuration from a userspace interface.
+    # Ignore nested branches and keep directives as declaration boundaries.
+    lines = []
+    depth = 0
+    for line in guard[2].splitlines():
+        if line.lstrip().startswith("#"):
+            directive = line.lstrip()[1:].lstrip()
+            if re.match(r"if(?:n?def)?\b", directive):
+                depth += 1
+            elif re.match(r"endif\b", directive):
+                if not depth:
+                    return
+                depth -= 1
+            elif not depth and re.match(r"(?:else|elif|pragma)\b", directive):
+                return
+            lines.append("#;")
+        elif not depth:
+            lines.append(line)
+    if depth:
+        return
+    tokens = rf"(?m)^[ \t]*enum\s+({IDENTIFIER})\s*\{{([^{{}}]*)\}}\s*;|[{{}}]"
+    for item in re.finditer(tokens, "\n".join(lines)):
+        if item[1]:
+            if not depth:
+                agree(aliases, "enum " + item[1], enum_register(item[2]))
+        else:
+            depth += 1 if item[0] == "{" else -1
+
+
+def header_prototypes(headers, config=(), registers=None, aliases=None, uapi=None):
     """Collect complete prototypes and optionally track register-only agreement."""
     choices, links, pending = {}, {}, []
     if aliases is None:
@@ -449,6 +488,12 @@ def header_prototypes(headers, config=(), registers=None, aliases=None):
         text = path.read_text(encoding="utf-8", errors="replace").replace("\\\n", "")
         text = c_declarations(text)
         if registers is not None:
+            if uapi and "uapi/linux/" in text:
+                for name in re.findall(r"(?m)^[ \t]*#[ \t]*include\s*<(uapi/linux/[^>\n]+)>", text):
+                    # Only paths enumerated under the build's source root.
+                    # No userspace function prototype or typedef is imported.
+                    if interface := uapi.pop(name, None):
+                        uapi_enums(interface, aliases)
             text = prototype_groups(text)
         # Never join fragments on opposite sides of a directive. Skip
         # function bodies and aggregate fields.
@@ -678,7 +723,10 @@ def public_declarations(build, config, full=False, aliases=None, versions=None):
     excluded = {"uapi", "trace", "generated", "config", "asm-generic"}
     headers = (h for h in root.rglob("*.h")
                if not h.is_symlink() and h.relative_to(root).parts[0] not in excluded)
+    uapi = {}
     if full:
+        uapi = {p.relative_to(root).as_posix(): p for p in (root / "uapi/linux").rglob("*.h")
+                if p.is_file() and not p.is_symlink()}
         arch = build / "source/arch/arm64/include"
         headers = [*headers, *(h for h in arch.rglob("*.h")
                               if not h.is_symlink() and h.relative_to(arch).parts[0] not in excluded)]
@@ -686,7 +734,7 @@ def public_declarations(build, config, full=False, aliases=None, versions=None):
         if "CONFIG_LIBFDT=y" in config:
             headers.extend(libfdt_headers(build))
     registers = {} if full else None
-    rows = header_prototypes(headers, config, registers, aliases)
+    rows = header_prototypes(headers, config, registers, aliases, uapi)
     direct = {name: code for name, code in (registers or {}).items()
               if code and name not in rows}
     if versions is None:

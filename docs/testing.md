@@ -7747,6 +7747,10 @@ sequence and flag values written as literal shifts. In particular,
 compare the negation of `0x80000000` with `-2147483648` on arm64.
 Only the hex literal has unsigned type. Reject references outside the
 enum, mixed ranges and shifts that exceed the operand's 32-bit range.
+For an explicit `<uapi/linux/...>` include, check that a guarded enum
+tag can establish a register width for a kernel prototype. Keep
+userspace prototypes, nested tags, conditional members and packed
+layouts out of this evidence. A conflicting kernel tag cancels it.
 To inspect the generated tables,
 use the module XML in the common kernel source tree or the configured
 build directory with its `source` link and matching headers.
