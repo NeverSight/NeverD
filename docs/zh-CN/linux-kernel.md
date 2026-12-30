@@ -4152,6 +4152,17 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 ### 读取 Linux initramfs 和 Android 启动内存盘
 
+使用 `--list-bootconfig` 查看原始 initramfs、Android boot 或 init_boot 内存盘以及 UKI 中保存的 [Linux 启动配置](https://docs.kernel.org/admin-guide/bootconfig.html)。对于 [vendor_boot v4](https://source.android.com/docs/core/architecture/bootloader/implementing-bootconfig)，该命令读取单独的配置区。只有 UKI 查询需要 NeverD 可执行文件。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package /images/vendor_boot.img --list-bootconfig
+python3 scripts/prepare_linux_modules.py --package /images/initrd.img --list-bootconfig
+```
+
+没有配置时 `bootconfig` 为 null。`offset`、`size` 标明配置数据在输入文件中的位置和长度。`text` 去掉了末尾的空字节，数量记录在 `trailing_nuls` 中。非 UTF-8 内容用 `text_hex` 返回。带 Linux 尾部的配置还会给出校验和 `checksum` 和魔数后面的对齐字节数 `padding`。
+
+模块搜索也会核对配置长度（最多 32 KiB）和字节和，验证通过才跳过这段尾部。魔数后允许最多三个空字节。厂商配置区可以只含文本。工具不解释配置语言，也不会补写引导程序的选项。`--list-ramdisks` 会在存在厂商配置区时列出其位置和大小。
+
 如果 UKI 内有一个 `.initrd` 节且没有 `.profile` 节，`linux_boot` 会提供从原文件开始计算的 `initrd_offset`、不含 PE 对齐填充的 `initrd_size` 和整个文件的 `input_sha256`。同一个文件可以同时用作内核和驱动包。根据镜像里的模块目录和文件名调整参数。
 
 ```sh

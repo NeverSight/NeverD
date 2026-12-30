@@ -1155,6 +1155,28 @@ observation and indexes a private copy of the selected bytes. A UKI package
 may be up to 1 GiB. The ramdisk limits below also apply. Profile selection,
 external EFI add-ons and additional ramdisks are outside this operation.
 
+Use `--list-bootconfig` to inspect a stored
+[Linux bootconfig](https://docs.kernel.org/admin-guide/bootconfig.html)
+in a raw initramfs, an Android boot or init_boot ramdisk, or a UKI.
+For [vendor_boot v4](https://source.android.com/docs/core/architecture/bootloader/implementing-bootconfig)
+the command reads the separate configuration section. Only a UKI needs
+the NeverD executable for this query.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package /images/vendor_boot.img --list-bootconfig
+python3 scripts/prepare_linux_modules.py --package /images/initrd.img --list-bootconfig
+```
+
+`bootconfig` is null when absent. Otherwise `offset` and `size` describe
+the payload in the input file. `text` excludes the reported `trailing_nuls`.
+For non-UTF-8 bytes use `text_hex`. A Linux trailer also supplies `checksum`
+and `padding`, the number of alignment bytes after the magic. The reader
+checks the length (up to 32 KiB) and byte sum before excluding this footer
+from module searches. It accepts up to three NUL alignment bytes. A
+vendor section can consist of plain text without a trailer. The query
+does not evaluate the configuration language or add bootloader options.
+`--list-ramdisks` includes the vendor section's coordinates when present.
+
 For a [Linux initramfs](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)
 pass the ramdisk directly as `--package`. Android
 [boot and init_boot](https://source.android.com/docs/core/architecture/partitions/generic-boot)

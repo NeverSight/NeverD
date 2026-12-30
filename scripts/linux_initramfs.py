@@ -22,6 +22,8 @@ LZ4_LEGACY = b"\x02\x21\x4c\x18"
 MEMBER_HEADERS = (*NEWC, GZIP, BZIP2, LZMA, XZ, ZSTD, LZ4_LEGACY)
 MAX_MEMBERS = 128
 MAX_FRAGMENTS = 4096
+BOOTCONFIG_MAGIC = b"#BOOTCONFIG\n"
+MAX_BOOTCONFIG = 32 << 10
 CHUNK = 1 << 16
 
 
@@ -32,6 +34,51 @@ def _read(source, count, end):
     if len(data) != count:
         raise ValueError("truncated ramdisk data")
     return data
+
+
+class BootConfig(NamedTuple):
+    offset: int
+    data: bytes
+    checksum: int | None = None
+    padding: int = 0
+
+    def describe(self, base=0):
+        body = self.data.rstrip(b"\0")
+        result = {"offset": base + self.offset, "size": len(self.data),
+                  "trailing_nuls": len(self.data) - len(body)}
+        if self.checksum is not None:
+            result.update(checksum=self.checksum, padding=self.padding)
+        try:
+            result["text"] = body.decode("utf-8")
+        except UnicodeDecodeError:
+            result["text_hex"] = body.hex()
+        return result
+
+
+def bootconfig_trailer(source, start, size):
+    """Recognize the Linux initrd footer, including up to three bytes of alignment."""
+    if size < len(BOOTCONFIG_MAGIC):
+        return None
+    end = start + size
+    count = min(size, len(BOOTCONFIG_MAGIC) + 3)
+    source.seek(end - count)
+    tail = _read(source, count, end)
+    magic = tail.rstrip(b"\0")
+    if not magic.endswith(BOOTCONFIG_MAGIC):
+        return None
+    padding = len(tail) - len(magic)
+    header = end - padding - len(BOOTCONFIG_MAGIC) - 8
+    if header < start:
+        raise ValueError("truncated bootconfig trailer")
+    source.seek(header)
+    length, checksum = struct.unpack("<II", _read(source, 8, end))
+    if not 0 < length <= min(header - start, MAX_BOOTCONFIG):
+        raise ValueError("invalid bootconfig length")
+    source.seek(header - length)
+    data = _read(source, length, header)
+    if sum(data) != checksum:
+        raise ValueError("bootconfig checksum mismatch")
+    return BootConfig(header - length, data, checksum, padding)
 
 
 def _android_layout(source, length):
@@ -113,7 +160,7 @@ def _vendor_layout(source, length):
     if start + size > length or (dtb_size and dtb + dtb_size > length):
         raise ValueError("truncated vendor ramdisk or DTB")
     if version == 3:
-        return start, size, dtb, dtb_size, None
+        return start, size, dtb, dtb_size, None, None
 
     table_size, count, stride, bootconfig = struct.unpack("<4I", _read(source, 16, length))
     table = dtb + align(dtb_size)
@@ -139,12 +186,13 @@ def _vendor_layout(source, length):
         if part.offset < last:
             raise ValueError("overlapping vendor ramdisk fragments")
         last = part.offset + part.size
-    return start, size, dtb, dtb_size, fragments
+    config = (table + align(table_size), bootconfig) if bootconfig else None
+    return start, size, dtb, dtb_size, fragments, config
 
 
 def vendor_dtb_extent(source, length):
     """A v3/v4 DTB area is independent of the selected ramdisk fragment."""
-    _, _, start, size, _ = _vendor_layout(source, length)
+    _, _, start, size, _, _ = _vendor_layout(source, length)
     if not size:
         raise ValueError("vendor_boot has no DTB")
     return start, size
@@ -153,12 +201,14 @@ def vendor_dtb_extent(source, length):
 def vendor_manifest(source):
     """Describe validated vendor_boot extents in file coordinates, without extraction."""
     length = source.seek(0, 2)
-    start, size, dtb, dtb_size, fragments = _vendor_layout(source, length)
+    start, size, dtb, dtb_size, fragments, config = _vendor_layout(source, length)
     kinds = ("none", "platform", "recovery", "dlkm")
     result = {"version": 3 if fragments is None else 4,
               "ramdisk_offset": start, "ramdisk_size": size, "fragments": []}
     if dtb_size:
         result.update(dtb_offset=dtb, dtb_size=dtb_size)
+    if config:
+        result.update(bootconfig_offset=config[0], bootconfig_size=config[1])
     for index, part in enumerate(fragments or ()):
         result["fragments"].append({
             "index": index, "name": part.name.decode("ascii"), "type": kinds[part.kind],
@@ -167,9 +217,26 @@ def vendor_manifest(source):
     return result
 
 
+def vendor_bootconfig(source, length):
+    """Read the separate v4 section, whether or not a footer has been applied."""
+    _, _, _, _, _, config = _vendor_layout(source, length)
+    if not config:
+        return None
+    start, size = config
+    trailer = bootconfig_trailer(source, start, size)
+    if trailer:
+        if trailer.offset != start:
+            raise ValueError("unexpected data before vendor bootconfig")
+        return trailer
+    if size > MAX_BOOTCONFIG:
+        raise ValueError("oversized vendor bootconfig")
+    source.seek(start)
+    return BootConfig(start, _read(source, size, length))
+
+
 def vendor_extents(source, length, indices):
     """Select a set of fragments explicitly, without guessing the board or boot mode."""
-    start, size, _, _, fragments = _vendor_layout(source, length)
+    start, size, _, _, fragments, _ = _vendor_layout(source, length)
     if fragments is None:
         if indices is not None:
             raise ValueError("--ramdisk-index requires vendor_boot v4")
@@ -336,8 +403,9 @@ def ramdisk_entries(source, extents, stack, max_bytes, max_entries):
             yield from walk(expanded, after)
 
     for start, size in extents:
+        config = bootconfig_trailer(source, start, size)
         source.seek(start)
-        yield from walk(source, start + size)
+        yield from walk(source, config.offset if config else start + size)
 
 
 def write_extent(extent, limit, output):

@@ -57,6 +57,11 @@ def sparse_partition(superblock):
     return data, expanded
 
 
+def with_bootconfig(ramdisk, text, padding=0):
+    tail = text + struct.pack("<II", len(text), sum(text)) + b"#BOOTCONFIG\n"
+    return ramdisk + tail + bytes(padding)
+
+
 def vendor_boot(version, fragments, page=4096, dtb=b"dtb"):
     def padded(data):
         return data + bytes(-len(data) % page)
@@ -575,6 +580,99 @@ class LinuxModulePackageTests(unittest.TestCase):
         self.source.write_bytes(good + newc("TRAILER!!!"))
         with patch.object(package, "MAX_ENTRIES", 1), self.assertRaisesRegex(ValueError, "entries"):
             self.select()
+        self.assertFalse(self.stage.exists())
+
+    def test_bootconfig_checksum_and_grub_padding_preserve_the_module_archive(self):
+        payload = newc("lib/modules/leaf.ko", module("leaf")) + newc("TRAILER!!!")
+        config = b'kernel.printk_devkmsg = on\n# note\n\0\0'
+        for name, body in (("raw", payload), ("gzip", gzip.compress(payload)),
+                           ("xz", lzma.compress(payload))):
+            for padding in range(4):
+                with self.subTest(name=name, padding=padding):
+                    self.stage = self.root / f"stage-{name}-{padding}"
+                    self.source.write_bytes(with_bootconfig(body, config, padding))
+                    data = self.load_command("--list-bootconfig", no_cli=True)
+                    self.assertEqual(data, {"source": "initramfs", "bootconfig": {
+                        "offset": len(body), "size": len(config), "trailing_nuls": 2,
+                        "checksum": sum(config), "padding": padding, "text": config[:-2].decode()}})
+                    self.assertFalse(self.stage.exists())
+                    self.assertEqual(len(self.select()["modules"]), 1)
+
+    def test_corrupt_footer_is_not_a_compressed_member_or_a_partial_catalogue(self):
+        body = newc("lib/modules/leaf.ko", module("leaf"))
+        good = with_bootconfig(body, b"key = value\n")
+        wrong = bytearray(good)
+        wrong[len(body)] ^= 1
+        for data, diagnostic in (
+                (wrong, "checksum"),
+                (good[:-20] + struct.pack("<I", len(good)) + good[-16:], "length"),
+                (with_bootconfig(body, b""), "length"),
+                (with_bootconfig(body, b"x" * 32769), "length")):
+            with self.subTest(diagnostic=diagnostic):
+                self.source.write_bytes(data)
+                self.load_command("--list-bootconfig", failure=diagnostic)
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    self.select()
+                self.assertFalse(self.stage.exists())
+                self.assertFalse(self.read)
+        self.source.write_bytes(body)
+        self.assertIsNone(self.load_command("--list-bootconfig")["bootconfig"])
+
+    def test_vendor_configuration_is_separate_from_the_fragment_table(self):
+        img = vendor_boot(4, [(b"base", 1, newc("lib/modules/leaf.ko", module("leaf")))])
+        base = len(img) - 4096
+        for raw in (b"board = one\n", with_bootconfig(b"", b"board = one\n")):
+            data = bytearray(img[:base] + raw + bytes(127))
+            struct.pack_into("<I", data, 2124, len(raw))
+            self.source.write_bytes(data)
+            layout = self.load_command("--list-ramdisks", no_cli=True)
+            self.assertEqual((layout["bootconfig_offset"], layout["bootconfig_size"]), (base, len(raw)))
+            view = self.load_command("--list-bootconfig", no_cli=True)
+            self.assertEqual(view["source"], "vendor_boot")
+            self.assertEqual(view["bootconfig"]["text"], "board = one\n")
+            self.assertEqual(view["bootconfig"]["offset"], base)
+        data[base] ^= 1
+        self.source.write_bytes(data)
+        self.load_command("--list-bootconfig", failure="checksum")
+        self.source.write_bytes(vendor_boot(3, [(b"", 0, b"none")]))
+        self.assertIsNone(self.load_command("--list-bootconfig")["bootconfig"])
+
+    def test_uki_bootconfig_uses_digest_bound_offsets(self):
+        archive = gzip.compress(newc("TRAILER!!!"))
+        section = with_bootconfig(archive, b"demo = \xff\n")
+        start = 512
+        data = b"MZ".ljust(start, b"\0") + section + with_bootconfig(b"", b"decoy")
+        header = {"unified_kernel_image": True, "initrd_offset": start, "initrd_size": len(section),
+                  "input_sha256": hashlib.sha256(data).hexdigest()}
+
+        def read():
+            return package.package_bootconfig(io.BytesIO(data), lambda: {"linux_boot": header})
+
+        result = read()
+        self.assertEqual(result["source"], "uki")
+        self.assertEqual(result["bootconfig"]["offset"], start + len(archive))
+        self.assertEqual(bytes.fromhex(result["bootconfig"]["text_hex"]), b"demo = \xff\n")
+        header["input_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "digest"):
+            read()
+
+    def test_bootconfig_cannot_consume_bytes_outside_the_init_boot_ramdisk(self):
+        archive = newc("lib/modules/leaf.ko", module("leaf"))
+        section = with_bootconfig(archive, b"androidboot.mode = normal\n")
+        header = bytearray(4096)
+        header[:8] = b"ANDROID!"
+        struct.pack_into("<I", header, 40, 4)
+        struct.pack_into("<I", header, 20, 1584)
+        struct.pack_into("<I", header, 12, len(section))
+        self.source.write_bytes(header + section + with_bootconfig(b"", b"ignored"))
+        config = self.load_command("--list-bootconfig", no_cli=True)
+        self.assertEqual(config["source"], "boot")
+        self.assertEqual(config["bootconfig"]["offset"], len(header) + len(archive))
+        self.assertEqual(config["bootconfig"]["text"], "androidboot.mode = normal\n")
+        corrupt = bytearray(section)
+        struct.pack_into("<I", corrupt, len(corrupt) - 20, len(corrupt))
+        self.source.write_bytes(header + corrupt)
+        self.load_command("--list-bootconfig", failure="length")
         self.assertFalse(self.stage.exists())
 
     def test_boot_uses_only_the_ramdisk_extent_including_v4_init_boot(self):

@@ -29,7 +29,7 @@ if __package__:
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver, select_modalias
     from .linux_module_load import load_lists, load_target
-    from .linux_module_package import module_package
+    from .linux_module_package import module_package, package_bootconfig
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
@@ -38,7 +38,7 @@ else:
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver, select_modalias
     from linux_module_load import load_lists, load_target
-    from linux_module_package import module_package
+    from linux_module_package import module_package, package_bootconfig
     from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
 
@@ -63,6 +63,8 @@ def main():
                          help="show the vendor_boot table in --package and exit without staging")
     listing.add_argument("--list-partitions", action="store_true",
                          help="show the super partition table in --package and exit without staging")
+    listing.add_argument("--list-bootconfig", action="store_true",
+                         help="read stored Linux or Android bootconfig from --package without staging")
     listing.add_argument("--list-loads", action="store_true",
                          help="show modules.load requests in the primary package without staging")
     parser.add_argument("--load-list", help="exact modules.load path relative to --package-root")
@@ -92,7 +94,7 @@ def main():
     if args.load_list is not None and not by_load:
         parser.error("--load-list requires --list-loads or --load-index")
     if args.load_index is not None and (args.load_index < 0 or args.list_loads or
-                                        args.list_ramdisks or args.list_partitions):
+                                        args.list_ramdisks or args.list_partitions or args.list_bootconfig):
         parser.error("use a nonnegative --load-index without a listing option")
     if args.check_symbols and not args.kernel:
         parser.error("--check-symbols requires --kernel")
@@ -103,7 +105,7 @@ def main():
             parser.error("super metadata options require --partition or --list-partitions")
         if args.metadata_slot is not None and args.metadata_slot < 0:
             parser.error("--metadata-slot must be nonnegative")
-    if args.list_ramdisks or args.list_partitions:
+    if args.list_ramdisks or args.list_partitions or args.list_bootconfig:
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
                                     args.dtb, args.dtb_index is not None, args.node, args.modules_alias,
@@ -115,10 +117,18 @@ def main():
             with args.package.open("rb") as source:
                 if args.list_partitions:
                     manifest = SuperImage(source, args.metadata_slot or 0, args.backup_metadata).manifest()
+                elif args.list_bootconfig:
+                    def uki_headers():
+                        cli = shutil.which(args.neverd)
+                        if not cli or args.timeout < 1:
+                            raise ValueError("reading a UKI requires a CLI and a positive timeout")
+                        return image_headers(cli, args.package, args.timeout)
+
+                    manifest = package_bootconfig(source, uki_headers)
                 else:
                     manifest = vendor_manifest(source)
                 print(json.dumps(manifest, indent=2))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             print(error, file=sys.stderr)
             return 1
         return 0

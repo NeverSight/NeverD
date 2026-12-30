@@ -269,6 +269,36 @@ def uki_initrd(source, length, header, stack):
     return snapshot, size
 
 
+def package_bootconfig(source, headers):
+    """Report stored config bytes in file coordinates without unpacking the initrd."""
+    length = source.seek(0, 2)
+    source.seek(0)
+    prefix = source.read(8)
+    base = 0
+    with ExitStack() as stack:
+        if prefix == ramdisk.VENDOR_BOOT:
+            kind = "vendor_boot"
+            config = ramdisk.vendor_bootconfig(source, length)
+        elif prefix == ramdisk.ANDROID_BOOT:
+            kind = "boot"
+            config = ramdisk.bootconfig_trailer(source, *ramdisk.android_extent(source, length))
+        elif prefix.startswith(b"MZ"):
+            if length > 2 * MAX_BYTES:
+                raise ValueError("UKI package exceeds 1 GiB")
+            kind = "uki"
+            header = headers()
+            initrd, size = uki_initrd(source, length, header, stack)
+            base = header["linux_boot"]["initrd_offset"]
+            config = ramdisk.bootconfig_trailer(initrd, 0, size)
+        else:
+            kind = "initramfs"
+            source.seek(0)
+            if not ramdisk.next_member(source, length).startswith(ramdisk.MEMBER_HEADERS):
+                raise ValueError("expected a raw initramfs, Android boot image or UKI")
+            config = ramdisk.bootconfig_trailer(source, 0, length)
+    return {"source": kind, "bootconfig": config.describe(base) if config else None}
+
+
 @contextmanager
 def package_source(path, root, timeout, ramdisk_index, headers, *, filesystem_only=False):
     path = path.resolve(strict=True)
