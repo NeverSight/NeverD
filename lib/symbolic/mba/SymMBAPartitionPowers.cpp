@@ -3845,6 +3845,27 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
       if (Op == SymOp::Mul)
         Op = SymOp::And;
     }
+    // The closed one-bit polynomial reader binds only free inputs.
+    // Its shifts have one-bit counts: a set bit clears a logical
+    // shift, while an arithmetic right shift only copies the sign.
+    if constexpr (LowBit && !Opaque) {
+      assert(Width == 1);
+      if (Op == SymOp::Const) {
+        Bits = Ctx.isConstZero(V) ? 0 : UINT64_MAX;
+        return true;
+      }
+      if (Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) {
+        uint64_t Value, Count;
+        if (!column(Ctx.operand(V, 0), Value, Depth + 1) ||
+            !column(Ctx.operand(V, 1), Count, Depth + 1))
+          return false;
+        Bits = Op == SymOp::AShr ? Value : Value & ~Count;
+        Cache = {V, Bits};
+        return true;
+      }
+      if (Op != SymOp::Var && !isBitwise(Op))
+        return false;
+    }
     // Treat each distinct view as an independent word. Only
     // identical shifts can share a binding across count spellings.
     if ((Opaque && !isBitwise(Op)) || Op == SymOp::Var || Op == SymOp::AShr ||
@@ -3890,6 +3911,85 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
     return true;
   }
 };
+
+// At width one the low-bit column is the complete polynomial.
+// Read the actual row, including mixed degrees and overlapping gates:
+// neither complementary selectors nor binomial weights are required.
+SymRef foldBitPolynomial(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                         WorkBudget &Budget) {
+  using Columns = ProofColumns<false, true>;
+  static_assert(limits::kMaxResidualSynthesisAtoms <= 3,
+                "only use the precomputed Boolean recipes");
+  const auto Cost = readingCost(Ctx, E);
+  if ((Cost == 3 && Ctx.operand(E, 0) != Ctx.operand(E, 1)) ||
+      Cost > limits::kMaxBooleanBoundaryNodes ||
+      Opts.MaxTableBytes < sizeof(Columns) + sizeof(TruthTable) ||
+      !Budget.canConsume(Ctx.numOperands(E) + 1))
+    return E;
+  const auto Limits = resolveLimits(Opts);
+  const auto Max =
+      std::min({limits::kMaxResidualSynthesisAtoms, Limits.MaxSynthesisAtoms,
+                Limits.MaxOptimalSynthesisAtoms});
+  if (!Max)
+    return E;
+  const auto Inputs = std::min(Columns::ColumnAtoms, Limits.MaxSynthesisAtoms);
+  Columns Row{Ctx, Budget, 1, 1, Inputs, {}, {}};
+  Row.Remaining = limits::kMaxBooleanBoundaryNodes;
+  uint64_t Bits;
+  if (!Row.column(E, Bits))
+    return E;
+  if (!Bits || Bits == UINT64_MAX) {
+    if (!Budget.consume())
+      return E;
+    return Ctx.mkConst(1, Bits & 1);
+  }
+  // A whole power can be one original variable. No recipe lookup
+  // is needed when all the other input columns have cancelled.
+  const unsigned Arity = Row.Names.size();
+  const unsigned All = (1u << Arity) - 1;
+  unsigned Live = 0;
+  for (auto [J, V] : llvm::enumerate(Row.Names)) {
+    uint64_t Input;
+    if (!Row.column(V, Input))
+      return E;
+    if (Bits == Input)
+      return V;
+    if (Bits == ~Input)
+      return Budget.consume() ? Ctx.mkNot(V) : E;
+    // A column is live iff its two cofactors differ in some row.
+    // A selector can disappear after adding its two products.
+    if (Arity <= Max || ((Bits ^ (Bits >> (1u << J))) & Input))
+      Live |= 1u << J;
+  }
+  if (Live != All) {
+    if (!Budget.consume(Arity))
+      return E;
+    unsigned Kept = 0;
+    for (unsigned I = 0; I < Arity; ++I)
+      if (Live & (1u << I))
+        Row.Names[Kept++] = Row.Names[I];
+    Row.Names.resize(Kept);
+  }
+  // Only use the precomputed small recipes. Enumerate the subsets
+  // of Live in order. Proof columns start with every input true;
+  // TruthTable starts with every input false.
+  const unsigned N = Row.Names.size();
+  if (N > Max)
+    return E;
+  const auto Work = bitwiseSynthesisWork(N);
+  if (Work > Limits.SynthesisWork || !Budget.canConsume(Work))
+    return E;
+  Budget.consume(Work);
+  auto Table = TruthTable::zero(N);
+  unsigned Pattern = 0;
+  for (size_t I = 0; I < Table.entries(); ++I) {
+    Table.setValue(I, (Bits >> (All ^ Pattern)) & 1);
+    Pattern = (Pattern - Live) & Live;
+  }
+  auto Result =
+      synthesizeBitwise(Ctx, Table, Row.Names, Limits.synthesis(Cost - 1));
+  return Result.value_or(E);
+}
 
 // Distributivity can expose very wide products. Check their coordinates
 // on the actual input and final answer, not on the factors picked by the
@@ -4661,6 +4761,13 @@ SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   const auto N = Ctx.numOperands(E);
   if (N < 2)
     return E;
+  if (Ctx.width(E) == 1) {
+    auto Out = foldBitPolynomial(Ctx, E, Opts, Budget);
+    if (Out != E) {
+      Status = ProductFold::Local;
+      return Out;
+    }
+  }
   if (Ctx.op(E) == SymOp::Mul)
     return foldPowerFactors(Ctx, E, Opts, Budget, Status);
   const auto Bias = Ctx.operand(E, 0);

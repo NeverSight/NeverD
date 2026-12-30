@@ -2241,7 +2241,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
     Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
   else if (Balanced == E && Ctx.op(E) == SymOp::Mul &&
-           Ctx.op(Ctx.operand(E, 0)) == SymOp::Add) {
+           (Ctx.op(Ctx.operand(E, 0)) == SymOp::Add || Ctx.width(E) == 1)) {
     Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
     Power = Folded != E;
   } else if (Balanced == E &&
@@ -2253,10 +2253,14 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       const auto Term = Ctx.isConst(First) && Ctx.numOperands(E) > 2
                             ? Ctx.operand(E, 1)
                             : First;
-      if (Ctx.op(Term) == SymOp::Mul &&
-          (Ctx.numOperands(Term) >= 3 ||
-           (Ctx.op(Ctx.operand(Term, 0)) == SymOp::And &&
-            Ctx.op(Ctx.operand(Term, 1)) == SymOp::And)))
+      if ((Ctx.op(Term) == SymOp::Mul &&
+           (Ctx.numOperands(Term) >= 3 ||
+            (Ctx.op(Ctx.operand(Term, 0)) == SymOp::And &&
+             Ctx.op(Ctx.operand(Term, 1)) == SymOp::And))) ||
+          (Ctx.width(E) == 1 &&
+           Ctx.numOperands(E) <= detail::limits::kMaxBooleanBoundaryNodes &&
+           llvm::any_of(Ctx.operands(E),
+                        [&](SymRef V) { return Ctx.op(V) == SymOp::Mul; })))
         Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
       Power = Folded != E;
     }

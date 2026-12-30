@@ -78,6 +78,97 @@ llvm::APInt oracle(llvm::ArrayRef<llvm::APInt> V, unsigned Degree,
          (X & llvm::APInt::getSignMask(Width));
 }
 
+TEST(SymMBAHigherProduct, DropsOnlyProvenDeadOneBitSelectors) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1), Z = C.mkVar("z", 1);
+  auto A = C.mkVar("a", 1), B = C.mkVar("b", 1), D = C.mkVar("d", 1);
+  auto Split = [&](SymRef Word, SymRef Gate) {
+    return C.mkAdd(C.mkAnd(Word, Gate), C.mkAnd(Word, C.mkNot(Gate)));
+  };
+  auto S = C.mkAdd(X, C.mkNot(C.mkOr(X, C.mkNot(Z))));
+  auto V = Split(Y, A);
+  auto M = Split(X, B), N = Split(Z, D);
+  auto Short = C.mkMul({X, Y, Z});
+  auto Six = C.mkMul({M, V, N});
+  auto Live = C.mkMul({M, V, C.mkAnd(Z, D)});
+  auto Check = [&](SymRef In, SymRef Bound) {
+    SCOPED_TRACE(C.toString(In));
+    MBAOptions O;
+    O.VerifySamples = 0;
+    O.MaxWork = 128;
+    const auto R = simplifyMBADeep(C, In, O);
+    EXPECT_LE(R.Work, O.MaxWork);
+    EXPECT_LE(R.SizeAfter, C.readabilityCost(Bound));
+    SymEvalPlan Before(C, In), After(C, R.Expr);
+    for (unsigned I = 0; I < 64; ++I) {
+      uint64_t Inputs[] = {I & 1u,        (I >> 1) & 1u, (I >> 2) & 1u,
+                           (I >> 3) & 1u, (I >> 4) & 1u, (I >> 5) & 1u};
+      ASSERT_EQ(Before.evalU64(Inputs), After.evalU64(Inputs));
+    }
+  };
+  Check(C.mkMul(S, V), C.mkMul(Y, C.mkOr(X, Z)));
+  Check(Six, Short);
+  Check(Live, Live);
+}
+
+TEST(SymMBAHigherProduct, ReconstructsOneBitRowsWithoutAssumingAPartition) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  auto A = C.mkAnd(X, Y), B = C.mkAnd(X, C.mkNot(Y));
+  auto Check = [&](SymRef Input, SymRef Expected) {
+    SCOPED_TRACE(C.toString(Input));
+    for (size_t Limit : {size_t(128), MBAOptions{}.MaxWork}) {
+      MBAOptions O;
+      O.VerifySamples = 0;
+      O.MaxWork = Limit;
+      auto R = simplifyMBADeep(C, Input, O);
+      EXPECT_TRUE(R.Changed);
+      EXPECT_LT(R.Work, Limit);
+      EXPECT_LE(R.SizeAfter, C.readabilityCost(Expected));
+      SymEvalPlan Before(C, Input), After(C, R.Expr), Goal(C, Expected);
+      for (unsigned I = 0; I < 4; ++I) {
+        const uint64_t V[] = {I & 1u, I >> 1};
+        ASSERT_EQ(Before.evalU64(V), Goal.evalU64(V));
+        ASSERT_EQ(After.evalU64(V), Goal.evalU64(V));
+      }
+    }
+  };
+  auto AA = C.mkMul(A, A), BB = C.mkMul(B, B), AB = C.mkMul(A, B);
+  Check(C.mkAdd({AA, BB, AB}), X);
+  auto Left = C.mkMul({AA, AA, AA}), Right = C.mkMul({BB, BB, BB});
+  auto Mixed = C.mkMul({AA, B});
+  Check(C.mkAdd({Left, Right, Mixed, AB}), X);
+  Check(C.mkAdd({Right, Mixed, AB}), B);
+  // The same degrees on overlapping gates leave a real cross term.
+  Check(C.mkAdd({AA, C.mkMul(X, X), C.mkMul(A, X)}), X);
+  auto Parity = C.mkXor(X, Y);
+  Check(C.mkMul(Parity, Parity), Parity);
+  auto Top = C.mkAdd(C.mkNot(C.mkOr(X, Y)), C.mkMul(Parity, Parity));
+  Check(Top, C.mkNot(A));
+  Check(C.mkAdd(Top, C.mkAnd(C.mkNot(X), C.mkNot(Y))), Parity);
+  auto T = C.mkMul(C.mkLShr(X, Y), C.mkOr(X, C.mkNot(Y)));
+  Check(C.mkAdd(C.mkAShr(C.mkNot(X), Y), T), C.mkNot(A));
+  Check(C.mkAdd(C.mkLShr(C.mkNot(X), Y), T), C.mkNot(Y));
+}
+
+TEST(SymMBAHigherProduct, RefusesUnfundedOneBitPowerReads) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  auto P = C.mkXor(X, Y);
+  auto Input = C.mkMul(P, P);
+  for (bool Tiny : {false, true}) {
+    MBAOptions O;
+    O.MaxWork = Tiny ? 1 : 128;
+    if (!Tiny)
+      O.MaxTableBytes = 1;
+    detail::WorkBudget Budget(O.MaxWork);
+    auto Status = detail::ProductFold::Partial;
+    EXPECT_EQ(detail::foldPartitionPowers(C, Input, O, Budget, Status), Input);
+    EXPECT_EQ(Status, detail::ProductFold::Partial);
+    EXPECT_LE(Budget.used(), O.MaxWork);
+  }
+}
+
 TEST(SymMBAHigherProduct, RecoversPartitionsThroughTwelveFactorsAndWideWords) {
   for (unsigned Width : {8u, 16u, 32u, 64u, 128u, 257u})
     for (unsigned Degree : {4u, 5u, 6u, 8u, 12u}) {
