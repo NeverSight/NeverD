@@ -1288,7 +1288,10 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   }
   Opts.FrameVariables = &FrameVariables;
   Opts.StructuredExceptionSyntax = !PlainC;
-  Opts.AllowMappedImageReferences = Route == Session::SourceRoute::ImageViewC;
+  // Both the C listing and the source dialects read the loaded image.
+  // Standalone export still needs storage of known extent.
+  Opts.AllowMappedImageReferences = Route == Session::SourceRoute::ImageViewC ||
+                                    Route == Session::SourceRoute::HighC;
   applyBufferAccess(Opts, *S, FuncEntry, Route);
   Opts.TheArch = S->Img.Arch;
   Opts.Format = S->Img.abiFormat();

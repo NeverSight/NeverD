@@ -864,6 +864,11 @@ group (`#0`) or metadata node (`!4`) goes to the line that defines it, and an
 address or name in a comment resolves as it reads.
 `neverd export --format ir --func` writes the same module.
 
+F5 and the C image view can refer to a mapped global whose full extent is
+unknown. The declaration carries the comment `original image, unknown extent`.
+The reference uses the address in the loaded image. Standalone C export
+still requires enough information to define the storage.
+
 **Pseudocode** and **IR** windows show pseudocode in the function's
 own language, C, Rust, Go, C through LLVM, LowIR, MedIR, HighIR or LLVM IR of
 the requested function. F5 or Tab pressed while a jump is loading decompiles the

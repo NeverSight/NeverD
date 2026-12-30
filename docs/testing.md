@@ -8923,6 +8923,10 @@ without an initializer, and in a section whose uninitialized tail the loader
 zero-filled, as the PE loader does: the initializer stops at the last
 nonzero byte, and only those bytes count against the bound. A nonzero byte
 past the bound still refuses the address.
+`CxxClassesCAPI.MappedGlobalInDialectDoesNotChangeStandaloneExport`
+builds a PE with a nonzero byte beyond the initializer bound. It checks
+that the C, C++ and automatic source views can refer to the mapped data
+and that standalone C export still diagnoses the missing extent.
 `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked`
 requires a marked render to spell that comparison as the ordinary one does, or
 the map is refused. `PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode`
