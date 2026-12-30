@@ -3265,7 +3265,7 @@ def main():
     parser.add_argument("--tty-termios", action="store_true",
                         help="copy tty_std_termios from the matching kernel with --driver-layouts")
     parser.add_argument("--module-btf", action="store_true",
-                        help="include the module's split BTF in requested layout queries")
+                        help="use standalone module BTF or combine split BTF with the kernel for layouts")
     parser.add_argument("--sk-buff", action="store_true", help="require sk_buff offsets from kernel BTF")
     parser.add_argument("--skb-queue", action="store_true",
                         help="require an LP64 sk_buff_head with a four-byte qspinlock in BTF")
@@ -3350,8 +3350,10 @@ def main():
                 names.extend(("task_struct", "thread_info"))
             if args.driver_layouts:
                 names.extend(driver_names())
-            paired = args.module if args.module_btf else None
-            records = read_kernel_types(cli, args.kernel, args.timeout,
+            standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
+            source = args.module if standalone else args.kernel
+            paired = args.module if args.module_btf and not standalone else None
+            records = read_kernel_types(cli, source, args.timeout,
                                         list(dict.fromkeys(names)), paired)
             extra = []
             for t in records:
@@ -3370,7 +3372,7 @@ def main():
                     if tag not in names:
                         extra.append(tag)
             if extra:
-                records.extend(read_kernel_types(cli, args.kernel, args.timeout, list(dict.fromkeys(extra)), paired))
+                records.extend(read_kernel_types(cli, source, args.timeout, list(dict.fromkeys(extra)), paired))
             return records
 
         def layout():

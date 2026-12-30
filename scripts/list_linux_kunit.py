@@ -77,13 +77,21 @@ def layout(session, name, width):
 def inventory(session, kernel=None):
     """Inspect one loaded module. Resolve split BTF only when a suite is present."""
     arch = session.architecture
-    if arch not in ABSOLUTE or session.format != "ELF" or not session.headers.get("linux_module"):
+    metadata = session.headers.get("linux_module")
+    if arch not in ABSOLUTE or session.format != "ELF" or not metadata:
         raise ValueError("expected an i386, x86-64 or arm64 Linux ELF module")
     sections = session.sections
     markers = [s for s in sections if s["name"] in MARKERS and s["size"]]
     if not markers:
         return {"arch": arch, "suites": []}
-    if kernel is not None:
+    kind = metadata.get("btf_kind")
+    if kind == "split" and kernel is None:
+        # SDK callers may have already paired the module with a base.
+        try:
+            session.local_type("kunit_case")
+        except NeverDError as error:
+            raise ValueError("split module BTF requires --kernel with the matching image") from error
+    if kernel is not None and kind != "standalone":
         session.load_split_btf(kernel)
     return _registered(session, arch, sections, markers)
 

@@ -176,6 +176,7 @@ TEST(BTFTypeImport, InvalidDataSectionsCannotDescribeStorage) {
 TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
   auto Full =
       section({1, 0x01000000, 4, 0x01000020, 5, 0x04000001, 4, 10, 1, 0});
+  EXPECT_EQ(moduleBTFKind(Full), BTFModuleKind::Standalone);
   for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
     TypeLibrary L(Model);
     auto Stats = importModuleBTFTypes(Full, L);
@@ -188,6 +189,7 @@ TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
     for (auto Names : {llvm::StringRef(), llvm::StringRef("module\0", 7)}) {
       TypeLibrary Waiting(Model);
       auto Split = section({5, 0x04000001, 4, 10, 1, 0}, Names);
+      EXPECT_EQ(moduleBTFKind(Split), BTFModuleKind::Split);
       auto Deferred = importModuleBTFTypes(Split, Waiting);
       ASSERT_TRUE(bool(Deferred)) << llvm::toString(Deferred.takeError());
       EXPECT_EQ(Waiting.size(), 0u);
@@ -196,6 +198,7 @@ TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
 
   Full.pop_back();
   TypeLibrary Invalid(DataModel::LP64);
+  EXPECT_EQ(moduleBTFKind(Full), BTFModuleKind::Invalid);
   auto Failed = importModuleBTFTypes(Full, Invalid);
   EXPECT_FALSE(bool(Failed));
   llvm::consumeError(Failed.takeError());

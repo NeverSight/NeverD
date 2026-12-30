@@ -1706,6 +1706,12 @@ llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
   return Reader(**Input, Into).run();
 }
 
+BTFModuleKind moduleBTFKind(Bytes Module) {
+  if (tableAt(Module, true))
+    return BTFModuleKind::Split;
+  return tableAt(Module) ? BTFModuleKind::Standalone : BTFModuleKind::Invalid;
+}
+
 llvm::Expected<BTFTypeImportStats> importModuleBTFTypes(Bytes Module,
                                                         TypeLibrary &Into) {
   // A split table has no string zero of its own. Even its smallest IDs

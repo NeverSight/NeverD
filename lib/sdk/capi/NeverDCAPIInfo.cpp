@@ -56,6 +56,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/CRC.h"
 #include "llvm/Support/ConvertUTF.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -1036,6 +1037,25 @@ llvm::json::Object kernelConfiguration(const LinuxKernelConfig &Config,
   }
   return Row;
 }
+
+llvm::StringRef moduleBTFKind(const BinaryImage &Image) {
+  if (Image.hasSection(".BTF.base"))
+    return "distilled";
+  auto Data = linuxModuleTypeBytes(Image);
+  if (!Data) {
+    llvm::consumeError(Data.takeError());
+    return "invalid";
+  }
+  switch (types::moduleBTFKind(*Data)) {
+  case types::BTFModuleKind::Standalone:
+    return "standalone";
+  case types::BTFModuleKind::Split:
+    return "split";
+  case types::BTFModuleKind::Invalid:
+    return "invalid";
+  }
+  llvm_unreachable("unknown module BTF kind");
+}
 } // namespace
 
 const char *neverd_linux_config_json(neverd_session_t Sess) {
@@ -1389,6 +1409,8 @@ const char *neverd_headers_json(neverd_session_t Sess) {
   }
   if (auto M = linuxModuleInfo(S->Img)) {
     Kernel["vermagic"] = jsonSafeText(M->VersionMagic);
+    if (S->Img.hasSection(".BTF"))
+      Kernel["btf_kind"] = moduleBTFKind(S->Img);
     if (!M->Name.empty())
       Kernel["name"] = jsonSafeText(M->Name);
     if (!M->Description.empty())

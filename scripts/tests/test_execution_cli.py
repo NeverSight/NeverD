@@ -209,12 +209,12 @@ def bitmap_export_image(*, second=2):
     return image
 
 
-def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, standalone=False):
+def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, standalone=False, base_table=None):
     """A raw arm64 kernel and an ET_REL with non-allocated module BTF."""
 
     names = b"\0int\0queue_tag\0count\0"
     count = names.index(b"count")
-    base = btf([1, 1 << 24, 4, 0x01000020, 5, 4 << 24 | 1, 4, count, 1, 0], names)
+    base = base_table or btf([1, 1 << 24, 4, 0x01000020, 5, 4 << 24 | 1, 4, count, 1, 0], names)
     image, _, _ = arm64_config_image(b"CONFIG_ARM64=y\n", b"6.12.0-neverd", btf=base)
     # Type IDs and string offsets in the module can refer back to the base.
     start = len(names)
@@ -2488,6 +2488,7 @@ class ExecutionCLI(unittest.TestCase):
                 kernel.write_bytes(image)
                 module.write_bytes(gzip.compress(data, mtime=0))
                 session.load(module)
+                self.assertEqual(session.headers["linux_module"]["btf_kind"], "standalone")
                 record = session.local_type("queue_tag")
                 self.assertEqual((record["origin"], record["size"]), ("btf", 4))
                 self.assertEqual(record["members"][0]["name"], "count")
@@ -2500,12 +2501,19 @@ class ExecutionCLI(unittest.TestCase):
         session = self.image_session()
         module = self.root / "guest.ko"
         _, data = split_btf_pair(standalone=True)
+        module.write_bytes(data.replace(b".BTF", b".raw"))
+        session.load(module)
+        self.assertNotIn("btf_kind", session.headers["linux_module"])
         for replacement in (data.replace(b".modinfo", b".unknown"),
                             data.replace(b".text\0", b".BTF\0\0"),
                             data.replace(b"\x9f\xeb\x01\0", b"\x9f\xeb\x02\0")):
             self.assertNotEqual(replacement, data)
             module.write_bytes(replacement)
             session.load(module)
+            if b".modinfo" in replacement:
+                self.assertEqual(session.headers["linux_module"]["btf_kind"], "invalid")
+            else:
+                self.assertNotIn("linux_module", session.headers)
             with self.assertRaises(NeverDError):
                 session.local_type("queue_tag")
 
@@ -2518,6 +2526,7 @@ class ExecutionCLI(unittest.TestCase):
         with self.assertRaises(NeverDError):
             session.load_split_btf(kernel)
         session.load(module)
+        self.assertEqual(session.headers["linux_module"]["btf_kind"], "split")
         with self.assertRaises(NeverDError):
             session.local_type("module_queue")
         session.load_split_btf(kernel)
@@ -2547,6 +2556,10 @@ class ExecutionCLI(unittest.TestCase):
                 image, data = split_btf_pair(**options)
                 kernel.write_bytes(image)
                 module.write_bytes(data)
+                session = self.image_session()
+                session.load(module)
+                kind = "distilled" if options.get("distilled") else "split"
+                self.assertEqual(session.headers["linux_module"]["btf_kind"], kind)
                 with self.assertRaisesRegex(ValueError, reason):
                     read_kernel_types(self.cli, kernel, 45, ["module_queue"], module)
 
@@ -3353,6 +3366,24 @@ class ExecutionCLI(unittest.TestCase):
             result = subprocess.run([*cmd, *args], capture_output=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(result.stdout)
+
+    def test_standalone_btf_module_layout_without_kernel_btf(self):
+        _, data = split_btf_pair(standalone=True, base_table=packet_btf())
+        module, kernel = self.root / "driver.ko.gz", self.root / "Image"
+        module.write_bytes(gzip.compress(data, mtime=0))
+        image, _, _ = arm64_config_image(
+            b"CONFIG_ARM64=y\nCONFIG_IKCONFIG=y\nCONFIG_ARM64_4K_PAGES=y\nCONFIG_HZ=250\n", b"6.12.0-neverd")
+        kernel.write_bytes(image)
+        cmd = [sys.executable, ROOT / "scripts/prepare_linux_kernel.py", "--neverd", self.cli,
+               "--kernel", kernel, "--sk-buff", "--module-id", "demo"]
+        result = subprocess.run([*cmd, module], capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+        self.assertIn(b"sk_buff", result.stderr)
+        env = json.loads(subprocess.check_output([*cmd, "--module-btf", module], timeout=60))["environment"]
+        self.assertEqual((env["kernel_page_size"], env["tick_hz"]), (4096, 250))
+        self.assertEqual(env["sk_buff_layout"], {
+            "size": 232, "len": 112, "data_len": 116, "tail": 188, "end": 192, "head": 200, "data": 208})
 
     def test_standalone_module_configuration_uses_image_btf(self):
         if not OPTIONS.kernel_fixtures:

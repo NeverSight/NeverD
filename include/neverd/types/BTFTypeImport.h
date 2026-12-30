@@ -56,6 +56,12 @@ llvm::Expected<BTFTypeImportStats> importBTFTypes(llvm::ArrayRef<uint8_t> Bytes,
                                                   TypeLibrary &Into,
                                                   bool FlatImage);
 
+enum class BTFModuleKind { Standalone, Split, Invalid };
+
+/// Classify a module section by its header and string-table framing. Type
+/// records and any base-kernel references are checked during import.
+BTFModuleKind moduleBTFKind(llvm::ArrayRef<uint8_t> Module);
+
 /// Import a module with its own IDs and strings. A split table leaves the
 /// library unchanged until the caller supplies the matching kernel.
 llvm::Expected<BTFTypeImportStats>

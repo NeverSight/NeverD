@@ -130,7 +130,9 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" --module-btf \
   --driver-layouts --options driver.json "$MODULE"
 ```
 
-`--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。查询会合并两张表的类型编号和字符串偏移。仅使用基础内核字符串的模块可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。含 `.BTF.base` 的[精简基表](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872)需要类型重定位，当前会明确拒绝。
+`--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。用 `neverd headers --json` 查看 `linux_module.btf_kind`。没有 `.BTF` 的模块省略此字段。`standalone` 表示模块自带完整表，布局直接取自模块，内核仍用于读取构建配置。`split` 表示查询时会合并两张表的类型编号和字符串偏移。含 `.BTF.base` 的模块标记为 `distilled`。无法读取节或表头格式错误时标记为 `invalid`。分类只检查节、表头和字符串区边界，导入时还会验证具体的类型记录。
+
+拆分 BTF 仅使用基础内核字符串时可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。含 `.BTF.base` 的[精简基表](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872)需要类型重定位，当前会明确拒绝。
 
 模块载入后可依次调用 `session.load_split_btf(kernel)` 和 `session.local_type("virtio_driver")`。C 接口是 `neverd_local_types_load_split_btf` 和 `neverd_local_type_json`。替换配对失败会保留原类型库，换载镜像会清除配对。关闭仿真的构建也支持这些查询。
 
@@ -4184,7 +4186,7 @@ python3 scripts/list_linux_kunit.py --library build/bin/libneverd.so \
   --kernel /gki/kernel-6.12-gz /gki/kunit-example-test.ko
 ```
 
-模块使用拆分 BTF 时提供配套内核。模块自带完整 BTF 时省略 `--kernel`。保留模块的局部符号和重定位表。共享库可以关闭 CPU 模拟。脚本从 [KUnit 注册表](https://github.com/torvalds/linux/blob/v6.18/include/kunit/test.h)读取普通套件和初始化套件，用 BTF 确定 `kunit_suite` 与 `kunit_case` 字段布局，再按 i386 REL、x86-64 或 arm64 RELA 解析指针。
+模块使用拆分 BTF 时提供配套内核。模块自带完整 BTF 时可以省略 `--kernel`，即使指定了内核也直接从模块读取布局。保留模块的局部符号和重定位表。共享库可以关闭 CPU 模拟。脚本从 [KUnit 注册表](https://github.com/torvalds/linux/blob/v6.18/include/kunit/test.h)读取普通套件和初始化套件，用 BTF 确定 `kunit_suite` 与 `kunit_case` 字段布局，再按 i386 REL、x86-64 或 arm64 RELA 解析指针。
 
 JSON 中的 `arch` 表示架构。`suites` 按注册顺序列出所在节、名称、对象符号、用例数组和回调。每个用例包含名称、`run_case` 和已设置的参数回调。若存在外部回调，`imports` 列出它们的名称，链接时仍需提供对应实现。没有注册表的模块返回空的 `suites`。指针无法解析、符号不唯一或数组不完整时，命令报错退出，不输出部分清单。列举过程不会运行模块。
 

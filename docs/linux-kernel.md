@@ -309,8 +309,17 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" --module-btf \
 ```
 
 For `--module-btf`, request at least one layout using the matching
-kernel and a single module. A compressed module works too. These
-queries use the combined type IDs and string offsets. A module can
+kernel and a single module. A compressed module works too. Use
+`neverd headers --json` to inspect `linux_module.btf_kind`. A module
+without `.BTF` omits the field. For `standalone`, the tool reads layouts
+from the module alone and keeps the kernel for configuration. For
+`split`, it combines the type IDs and string offsets of the two tables.
+The other values are `distilled` for a module with `.BTF.base` and
+`invalid` for an unreadable section or malformed table header. The
+classification checks the section, header and string boundaries.
+Importing the types still validates the records.
+
+A split module can
 [reuse only base strings](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)
 and have a zero-length string section. NeverD checks
 the architecture, the release in `vermagic` against the kernel's UTS
@@ -1089,8 +1098,8 @@ python3 scripts/list_linux_kunit.py --library build/bin/libneverd.so \
   --kernel /gki/kernel-6.12-gz /gki/kunit-example-test.ko
 ```
 
-Supply the matching kernel for split BTF. Omit `--kernel` for a module
-with self-contained BTF. The shared library can be built with CPU emulation
+Supply the matching kernel for split BTF. For self-contained BTF the
+script can read the module alone, even if you supply `--kernel`. The shared library can be built with CPU emulation
 disabled. The script reads the module's [KUnit registration tables](https://github.com/torvalds/linux/blob/v6.18/include/kunit/test.h),
 including the separate initialization suites. It uses the BTF layouts of
 `kunit_suite` and `kunit_case` and follows i386 REL or x86-64 and arm64
