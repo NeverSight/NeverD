@@ -238,6 +238,24 @@ gcc_lookup:
 	.cfi_endproc
 	.size	gcc_lookup, .-gcc_lookup
 
+// GCC can also form the table address first, then read the two words of
+// an element through that one register.
+	.p2align 4
+	.globl	gcc_lookup_split
+	.type	gcc_lookup_split, @function
+gcc_lookup_split:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	leal	table@GOTOFF(%edx), %edx
+	movl	4(%esp), %ecx
+	andl	$3, %ecx
+	movl	(%edx,%ecx,8), %eax
+	addl	4(%edx,%ecx,8), %eax
+	ret
+	.cfi_endproc
+	.size	gcc_lookup_split, .-gcc_lookup_split
+
 	.p2align 4
 	.globl	clang_lookup
 	.type	clang_lookup, @function

@@ -14,6 +14,7 @@
 #include "neverd/ir/med/LowToMed.h"
 
 #include "../ARM/WindowsGuardCheck.h"
+#include "../X86/I386GOTData.h"
 #include "../X86/RegistrationEpilogue.h"
 #include "../X86/RegistrationPhysicalFrame.h"
 #include "../X86/RegistrationPrologue.h"
@@ -5130,6 +5131,9 @@ MedFunc LowToMedConverter::convertFunction(
     // half phis.
     mergeLoopCarriedVectorReads(Func);
     debugVerifyMedFunc(Func, "mergeLoopCarriedVectorReads");
+
+    if (TheArch == Arch::X86 && Image)
+      x86::bindI386GotData(Func, Low, *Image);
 
     // A selection a dominating branch decides takes its arm before ABI
     // discovery, so the arm it never takes reads no register: `bsf` keeps

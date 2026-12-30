@@ -2098,8 +2098,18 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       failAmbiguousAddress("literal-runtime-index");
       return nullptr;
     }
-    if (llvm::Value *Indexed =
-            tryResolveIndexedGlobalPtr(AddrVar, SizeHint, FailClosed, Builder))
+    // An i386 memory operation zero-extends the complete effective address
+    // to the IR address width. Once the audit has proved a single relocated
+    // base, keep the addition at the machine width for the indexed resolver.
+    const MedVar *IndexedAddress = &AddrVar;
+    if (TargetArch == Arch::X86 && AddrVar.Size == 8 && SawSymbolizedBase &&
+        !SawRawOriginalBase && Bases.size() == 1)
+      if (const auto *Extend = lookupDef(AddrVar);
+          Extend && Extend->Opcode == NdOp::INT_ZEXT &&
+          Extend->NumInputs == 1 && Extend->Inputs[0].Size == 4)
+        IndexedAddress = &Extend->Inputs[0];
+    if (llvm::Value *Indexed = tryResolveIndexedGlobalPtr(
+            *IndexedAddress, SizeHint, FailClosed, Builder))
       return Indexed;
     if (FatalDataPointerResolution || FatalCodePointerResolution)
       return nullptr;

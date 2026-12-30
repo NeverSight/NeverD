@@ -16008,6 +16008,17 @@ value and the immediate are scalars, so the target-role and displaced-base
 proofs accept the scalar GOT address besides an address constant, and still
 prove that the register holds it on every path. An object file keeps its
 relocation-authenticated GOT-base model instead.
+
+In a linked i386 ELF library, a get-PC thunk followed by a GOT adjustment
+can feed a separate LEA of a read-only object. Before scalar propagation,
+`bindI386GotData` checks the thunk's exact COPY, the linked GOT value and
+the LEA's SSA operands against a defined ELF object. The resulting address
+can serve as the base of several indexed reads. A literal with the same
+bits as the thunk's PC carries no such evidence. A call/pop sequence may
+instead spill the GOT across a PLT call. The whole LLVM module follows a
+private reload only when every reaching store computes the GOT from the
+authenticated PC. The memory operation then addresses the final object.
+
 HighIR reads a value an authenticated get-PC rooted at data the image holds as
 that data, and one at the exact entry of a function the image authenticates
 (`hasAuthenticatedFunctionEntryAt`) as that function, as an x86-64 PC-relative

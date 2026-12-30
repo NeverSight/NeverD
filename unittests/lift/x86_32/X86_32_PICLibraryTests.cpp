@@ -18,6 +18,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -449,8 +450,9 @@ TEST(X86_32PICLibrary, GOTRelativeTableReadsItsGlobal) {
   const PipelineResult Result = Pipeline().run(*Img, Ctx, Opts);
   ASSERT_TRUE(Result.Success) << Result.Error;
   ASSERT_NE(Result.LlvmModule, nullptr);
-  for (const char *Name : {"gcc_lookup", "clang_lookup"}) {
-    SCOPED_TRACE(Name);
+  for (llvm::StringRef Name :
+       {"gcc_lookup", "clang_lookup", "gcc_lookup_split"}) {
+    SCOPED_TRACE(Name.str());
     const llvm::Function *Lifted = Result.LlvmModule->getFunction(Name);
     ASSERT_NE(Lifted, nullptr);
     unsigned TableLoads = 0;
@@ -466,8 +468,48 @@ TEST(X86_32PICLibrary, GOTRelativeTableReadsItsGlobal) {
         EXPECT_TRUE(Global->isConstant());
         ++TableLoads;
       }
-    EXPECT_EQ(TableLoads, 1u);
+    EXPECT_EQ(TableLoads, Name == "gcc_lookup_split" ? 2u : 1u);
   }
+}
+
+TEST(X86_32PICLibrary, AnEqualImmediateIsNotAGetPCThunk) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Lookup = Img->findSymbol("gcc_lookup_split");
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Lookup, nullptr);
+  ASSERT_NE(Table, nullptr);
+  const auto Check = [&](bool IsAddress) {
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.EmitLiftedLLVM = false;
+    Opts.OnlyFunctionEntries = {Lookup->Addr};
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    bool Found = false;
+    for (const auto &Func : Result.MedFuncs)
+      if (Func.Entry == Lookup->Addr)
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Op : Block.Ops)
+            for (unsigned I = 0; I < Op.NumInputs; ++I) {
+              const auto &V = Op.Inputs[I];
+              if (V.isConst() && V.ConstVal == Table->Addr) {
+                Found = true;
+                EXPECT_EQ(isAddressProvenance(V.Provenance), IsAddress);
+              }
+            }
+    EXPECT_TRUE(Found);
+  };
+  Check(true);
+  // mov $return_address,%edx has the call's length and produces the same
+  // value in this image, independent of where the image is loaded.
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, Lookup->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(Lookup->Addr, Immediate, sizeof(Immediate)));
+  Check(false);
 }
 
 // The object those functions are linked from gives the pop's sum the GOT
