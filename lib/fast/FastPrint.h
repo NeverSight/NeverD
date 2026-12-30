@@ -1021,10 +1021,13 @@ private:
     /// An operation reads the slot, or a value stored whole in it, as a
     /// signed number, used or not.
     bool SignedRead = false;
-    /// The first value read from the slot whole or stored in it whole.
-    Value FirstValue = UINT32_MAX;
     /// What it points to, where the text declares it a pointer.
     Pointee Points = Pointee::None;
+    /// The first value read from the slot whole or stored in it whole.
+    Value FirstValue = UINT32_MAX;
+    /// Position among the frame slots considered by findPointers(), in
+    /// first store order and excluding the register parameters.
+    uint32_t CandidateIndex = UINT32_MAX;
   };
   /// Counts the reads of each slot as a signed and as an unsigned number
   /// that the text can show (SlotUse::SignedReads).

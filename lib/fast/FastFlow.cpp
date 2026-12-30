@@ -2408,9 +2408,9 @@ void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
 
-void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
-                                 const FunctionBody &Body, bool AnyResult,
-                                 uint64_t Sought, uint64_t *Itself) const {
+uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
+                                     const FunctionBody &Body, bool AnyResult,
+                                     uint64_t Sought, uint64_t *Itself) const {
   const size_t Nodes = Values.size();
   const size_t Blocks = Graph.Blocks.size();
   const size_t Cells = Tracked.size();
@@ -2423,32 +2423,58 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
   const unsigned Returned = AnyResult && ReturnsNothing
                                 ? lowResult(Graph, Body, /*AnyResult=*/true)
                                 : ResultBytes;
-  // What is read only grows, so each round takes up what the one before it
-  // found.
-  std::vector<uint64_t> &In = Demanded.In, &Out = Demanded.Out;
-  std::vector<uint64_t> &InCells = Demanded.InCells;
-  std::vector<uint64_t> &OutCells = Demanded.OutCells;
+  // An output a successor reads may itself depend on another block's
+  // output. Follow those dependencies directly: a chain of N additions
+  // in N blocks must not need N walks of the entire graph.
+  std::vector<size_t> &Work = Demanded.Work;
+  std::vector<uint64_t> &Out = Demanded.Out;
   std::vector<uint64_t> &Grown = Demanded.Grown;
   std::vector<uint64_t> &Demand = Demanded.OfValue, &Asked = Demanded.Asked;
-  In.assign(Blocks * Cells, 0);
+  Work.clear();
   Out.assign(Blocks * Cells, 0);
-  InCells.assign(Blocks, 0);
-  OutCells.assign(Blocks, 0);
   Grown.assign(Blocks, 0);
   Demand.assign(Nodes, 0);
   Asked.assign((Nodes + 63) / 64, 0);
-  const auto Operand = [&](Value V, uint64_t Read) {
-    if (V == NoValue)
+  const auto ReadsOut = [&](uint32_t Id, unsigned Index, uint64_t Read) {
+    uint64_t &Now = Out[Id * Cells + Index];
+    if (!(Read & ~Now))
       return;
-    const uint64_t More = Read & byteMask(Values.node(V).Size) & ~Demand[V];
+    Now |= Read;
+    if (!Grown[Id])
+      Work.push_back(Id);
+    Grown[Id] |= uint64_t(1) << Index;
+  };
+  // A read at the start of the entry block reaches the caller as well
+  // as any loop back to that block. Other blocks just pass the read on.
+  uint64_t AtEntry = 0;
+  const auto ReadsEntry = [&](uint32_t Id, unsigned Index, uint64_t Read) {
+    if (Id == EntryBlock)
+      AtEntry |= uint64_t(1) << Index;
+    for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+      if (Graph.Blocks[Pred].OrderIndex != NoBlock)
+        ReadsOut(Pred, Index, Read);
+  };
+  const auto Operand = [&](Value V, uint64_t Read) {
+    // Only dependencies on tracked cells can reach an output or the
+    // caller. NoValue and expressions of constants have no such leaves.
+    if (!Leaves[V])
+      return;
+    const ValueNode &N = Values.node(V);
+    const uint64_t More = Read & byteMask(N.Size) & ~Demand[V];
     if (!More)
       return;
     Demand[V] |= More;
-    Asked[V / 64] |= uint64_t(1) << (V % 64);
-  };
-  const auto ReadsEntry = [&](uint32_t Id, unsigned Index, uint64_t Read) {
-    In[Id * Cells + Index] |= Read;
-    InCells[Id] |= uint64_t(1) << Index;
+    // A cell at block entry has no local operands. Post the new bytes to
+    // its predecessors directly, including backedges into the entry block.
+    if (N.Kind == ValueKind::Entry) {
+      if (const uint8_t Index = CellIndex[N.A]; Index < 64 && N.B < Blocks)
+        ReadsEntry(N.B, Index, More);
+      return;
+    }
+    uint64_t &Word = Asked[V / 64];
+    if (!Word)
+      Work.push_back(Blocks + V / 64);
+    Word |= uint64_t(1) << (V % 64);
   };
   // A call reads the bytes of Mask of what it is passed in Cell, V.
   const auto Passes = [&](Value V, uint32_t Cell, uint64_t Mask) {
@@ -2547,11 +2573,8 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
                               ? WrittenOut[Id]
                               : ~uint64_t(0);
     for (unsigned Bit = 0; Bit < Cells; ++Bit)
-      if ((Live >> Bit) & 1) {
-        Out[Id * Cells + Bit] = byteMask(Registers.cellBytes(Tracked[Bit]));
-        OutCells[Id] |= uint64_t(1) << Bit;
-      }
-    Grown[Id] = OutCells[Id];
+      if ((Live >> Bit) & 1)
+        ReadsOut(Id, Bit, byteMask(Registers.cellBytes(Tracked[Bit])));
   }
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
@@ -2562,13 +2585,12 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
       if (CellIndex[Held.Cell] >= 64 && liveOut(Id, Held.Cell))
         Operand(Held.V, ~uint64_t(0));
   }
-  const auto FoundAll = [&] { return Sought && !(Sought & ~readAtEntry()); };
-  for (bool Changed = true; !FoundAll();) {
-    if (!Changed) {
+  while (!Sought || (Sought & ~AtEntry)) {
+    if (Work.empty()) {
       if (!Deferred)
         break;
       // Everything else is followed: now what later functions are passed.
-      *Itself = readAtEntry();
+      *Itself = AtEntry;
       Deferring = Deferred = false;
       for (uint32_t Id : Graph.Order) {
         const BlockBody &B = Body.Blocks[Id];
@@ -2577,63 +2599,47 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
           if (later(Body.Statements[I]))
             ReadBy(Body.Statements[I], I);
       }
+      continue;
     }
-    for (uint32_t Id : Graph.Order) {
-      const uint64_t More = std::exchange(Grown[Id], 0);
-      if (!More)
-        continue;
-      for (const CellValue &Held : Body.outs(Body.Blocks[Id])) {
-        const uint8_t Index = CellIndex[Held.Cell];
-        if (Index >= 64 || !((More >> Index) & 1))
-          continue;
-        const uint64_t Read = Out[Id * Cells + Index];
-        Operand(Held.V, Read);
-        if (Registers.cellBytes(Held.Cell) <= 8 && (Read >> PassedShift))
-          Passes(Held.V, Held.Cell, Read >> PassedShift);
-      }
-    }
-    // A value's operands were made before it.
-    for (size_t Word = Asked.size(); Word-- > 0;)
+    const size_t Item = Work.back();
+    Work.pop_back();
+    if (Item >= Blocks) {
+      // A value's operands were made before it. Keep its bit set while
+      // they are scheduled so this word is queued only once.
+      const size_t Word = Item - Blocks;
       while (Asked[Word]) {
         const unsigned Bit = 63 - llvm::countl_zero(Asked[Word]);
-        Asked[Word] ^= uint64_t(1) << Bit;
         const Value V = static_cast<Value>(Word * 64 + Bit);
         const ValueNode &N = Values.node(V);
-        if (N.Kind != ValueKind::Entry)
-          takenBytes(Values, N, Demand[V], Operand);
-        else if (const uint8_t Index = CellIndex[N.A];
-                 Index < 64 && N.B < Blocks)
-          ReadsEntry(N.B, Index, Demand[V]);
+        takenBytes(Values, N, Demand[V], Operand);
+        Asked[Word] ^= uint64_t(1) << Bit;
       }
-    if (FoundAll())
-      break;
-    // What a block's successors read of a cell, through those that leave
-    // it as they find it.
-    Changed = false;
-    propagate</*Forward=*/false>(Graph, [&](uint32_t Id) {
-      uint64_t *Now = &Out[Id * Cells];
-      uint64_t More = 0;
-      Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
-        const uint64_t Through = OutCells[To] & ~(Writes[To] | CallWrites[To]);
-        for (uint64_t Left = InCells[To] | Through; Left; Left &= Left - 1) {
-          const unsigned Bit = llvm::countr_zero(Left);
-          uint64_t Read = In[To * Cells + Bit];
-          if ((Through >> Bit) & 1)
-            Read |= Out[To * Cells + Bit];
-          if (Read & ~Now[Bit]) {
-            Now[Bit] |= Read;
-            More |= uint64_t(1) << Bit;
-          }
-        }
-      });
-      OutCells[Id] |= More;
-      Grown[Id] |= More;
-      Changed |= More != 0;
-      return More != 0;
-    });
+      continue;
+    }
+    const auto Id = static_cast<uint32_t>(Item);
+    const uint64_t More = std::exchange(Grown[Id], 0);
+    // A cell the block leaves as it found it is read on every incoming
+    // edge. A write instead demands the bytes of its value.
+    for (uint64_t Through = More & ~(Writes[Id] | CallWrites[Id]); Through;
+         Through &= Through - 1) {
+      const unsigned Bit = llvm::countr_zero(Through);
+      ReadsEntry(Id, Bit, Out[Id * Cells + Bit]);
+    }
+    if (!(More & Writes[Id]))
+      continue;
+    for (const CellValue &Held : Body.outs(Body.Blocks[Id])) {
+      const uint8_t Index = CellIndex[Held.Cell];
+      if (Index >= 64 || !((More >> Index) & 1))
+        continue;
+      const uint64_t Read = Out[Id * Cells + Index];
+      Operand(Held.V, Read);
+      if (Registers.cellBytes(Held.Cell) <= 8 && (Read >> PassedShift))
+        Passes(Held.V, Held.Cell, Read >> PassedShift);
+    }
   }
   if (Deferring)
-    *Itself = readAtEntry();
+    *Itself = AtEntry;
+  return AtEntry;
 }
 
 uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
@@ -2644,10 +2650,11 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
   // them, of more than a byte, that some write of a few of a cell's bytes
   // keeps the rest of: everything else reads what it names.
   uint64_t Kept = 0;
-  for (Value V : Values.pieces()) {
-    while (Values.node(V).Kind == ValueKind::Piece)
-      V = Values.node(V).A;
-    if (const ValueNode &N = Values.node(V);
+  // Every piece is in the list, including the first one made from an
+  // incoming register. Following an entire chain from each later write
+  // would find that same entry once for every byte written.
+  for (const Value V : Values.pieces()) {
+    if (const ValueNode &N = Values.node(Values.node(V).A);
         N.Kind == ValueKind::Entry && CellIndex[N.A] < 64)
       Kept |= uint64_t(1) << CellIndex[N.A];
   }
@@ -2661,18 +2668,11 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
     return 0;
   uint64_t Itself = 0;
   const bool Later = Facts && Facts->Later;
-  demandedBytes(Graph, Body, /*AnyResult=*/false, Candidates,
-                Later ? &Itself : nullptr);
-  const uint64_t Read = readAtEntry();
+  const uint64_t Read = demandedBytes(Graph, Body, /*AnyResult=*/false,
+                                      Candidates, Later ? &Itself : nullptr);
   if (Later)
     ForLater = Candidates & Read & ~Itself;
   return Candidates & ~Read;
-}
-
-uint64_t FunctionFlow::readAtEntry() const {
-  return Demanded.InCells[EntryBlock] |
-         (Demanded.OutCells[EntryBlock] &
-          ~(Writes[EntryBlock] | CallWrites[EntryBlock]));
 }
 
 unsigned FunctionFlow::lowResult(const FunctionGraph &Graph,

@@ -6628,6 +6628,36 @@ TEST(FastDecompile, ALoopWhoseHeadOnlyTestsOpensWithTheTest) {
       << Text;
 }
 
+// The first two uses of the sum can stop at the slot holding the load.
+// Once the slot is overwritten, the last use still needs the original
+// read, even if the output buffer aliases the input.
+TEST(FastDecompile, ASharedSumKeepsItsLoadAcrossAFrameSlotOverwrite) {
+  static constexpr uint8_t Code[] = {
+      0x4c, 0x8b, 0x17,             // mov r10, [rdi]
+      0x4c, 0x89, 0x54, 0x24, 0xf8, // mov [rsp - 8], r10
+      0x49, 0x8d, 0x42, 5,          // lea rax, [r10 + 5]
+      0x48, 0x89, 0x06,             // mov [rsi], rax
+      0x48, 0x89, 0x46, 8,          // mov [rsi + 8], rax
+      0x48, 0x8b, 0x4c, 0x24, 0xf8, // mov rcx, [rsp - 8]
+      0x48, 0x89, 0x4e, 16,         // mov [rsi + 16], rcx
+      0x48, 0x89, 0x54, 0x24, 0xf8, // mov [rsp - 8], rdx
+      0x48, 0x89, 0x46, 24,         // mov [rsi + 24], rax
+      0x48, 0x03, 0x44, 0x24, 0xf8, // add rax, [rsp - 8]
+      0xc3};
+  const auto Image = sourcesImage(Code);
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "keep_sample"}});
+  EXPECT_NE(Text.find("uint64_t v1 = *(uint64_t *)rdi;\n"
+                      "    local_8 = v1;\n"
+                      "    uint64_t v2 = v1 + 5;"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("local_8 = rdx;\n"
+                      "    *(uint64_t *)(rsi + 0x18) = v2;\n"
+                      "    return v2 + local_8;"),
+            std::string::npos)
+      << Text;
+}
+
 // A slot of the frame the text writes as one variable is that variable
 // wherever it is read, and two operands of an operation that gives the same
 // either way round stand in the order the code computed them.

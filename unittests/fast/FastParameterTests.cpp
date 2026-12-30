@@ -13,10 +13,13 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -1992,6 +1995,56 @@ TEST(FastParameters, AnAlignedAddressIsNoNumber) {
   EXPECT_EQ(parameterType(Text, "bits"), "uint8_t *") << Text;
   EXPECT_EQ(parameterType(Text, "scales", 1), "uint8_t *") << Text;
   EXPECT_EQ(parameterType(Text, "aligns", 1), "uint64_t") << Text;
+}
+
+// Each intermediate value is used as an index or address. Equal shifts
+// round the original value, even when that value was itself scaled.
+TEST(FastParameters, RepeatedAlignmentKeepsTheOriginalKindOfTheOperand) {
+  for (bool Scaled : {false, true}) {
+    SCOPED_TRACE(Scaled);
+    std::vector<uint8_t> Code{0x48, 0x8b, 0x07}; // mov rax, [rdi]
+    if (Scaled)
+      Code.insert(Code.end(), {0x48, 0xc1, 0xe8, 4,   // shr rax, 4
+                               0x48, 0xc1, 0xe0, 3}); // shl rax, 3
+    for (unsigned I = 0; I != 137; ++I)
+      Code.insert(Code.end(), {0x48, 0xc1, 0xe8, 4,   // shr rax, 4
+                               0x48, 0xc1, 0xe0, 4,   // shl rax, 4
+                               0xc6, 0x04, 0x30, 0}); // mov byte [rax + rsi], 0
+    Code.push_back(0xc3);
+    const auto Text = decompileCode(Code, {{Base, "round_each"}});
+    EXPECT_EQ(parameterType(Text, "round_each", 1),
+              Scaled ? "uint8_t *" : "uint64_t")
+        << Text;
+  }
+}
+
+// One value reaches three different slots. The first two have their own
+// access widths. The third uses the first slot's type, even when there
+// are enough repeated stores to index the values.
+TEST(FastParameters, ASharedPointerKeepsTheFirstSlotsType) {
+  for (const auto Copies :
+       {size_t{1}, fast::limits::kMaxLinearFrameSlots + 1}) {
+    SCOPED_TRACE(Copies);
+    std::vector<uint8_t> Code{
+        0x48, 0x8b, 0x07,             // mov rax, [rdi]
+        0x48, 0x89, 0x44, 0x24, 0xf0, // mov [rsp - 16], rax
+        0x48, 0x89, 0x44, 0x24, 0xf8, // mov [rsp - 8], rax
+        0x48, 0x89, 0x44, 0x24, 0xe8, // mov [rsp - 24], rax
+    };
+    for (size_t I = 0; I != Copies; ++I)
+      Code.insert(Code.end(), {0x48, 0x89, 0x44, 0x24, 0xf0});
+    Code.insert(Code.end(),
+                {0x4c, 0x8b, 0x54, 0x24, 0xf0,    // mov r10, [rsp - 16]
+                 0x41, 0xc6, 0x02, 1,             // mov byte [r10], 1
+                 0x48, 0x8b, 0x4c, 0x24, 0xf8,    // mov rcx, [rsp - 8]
+                 0xc7, 1,    5,    0,    0,    0, // mov dword [rcx], 5
+                 0x48, 0x8b, 0x44, 0x24, 0xe8,    // mov rax, [rsp - 24]
+                 0xc3});
+    const auto Text = decompileCode(Code, {{Base, "share_address"}});
+    EXPECT_NE(Text.find("uint8_t *local_10;"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint32_t *local_8;"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint8_t *local_18;"), std::string::npos) << Text;
+  }
 }
 
 // An array of bytes, by what the function itself does with it, or a string to

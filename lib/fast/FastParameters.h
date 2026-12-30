@@ -267,7 +267,9 @@ public:
   /// is what a destination it is passed to does with it, as the facts know.
   /// \p Accesses is each address read or written outside the frame with
   /// the bytes accessed there.
+  /// \p Home maps a stack offset to its candidate in \p Slots, if any.
   void slots(llvm::MutableArrayRef<Candidate> Slots,
+             llvm::function_ref<Candidate *(int64_t)> Home,
              llvm::ArrayRef<MemoryAccess> Accesses,
              llvm::ArrayRef<uint32_t> Stores, llvm::ArrayRef<uint8_t> LeftOut);
 
@@ -373,7 +375,10 @@ private:
   /// Whether \p V is made as no address is: a narrower number widened, one
   /// scaled or divided and not brought back, the low bits of a value, or what
   /// a routine of the C library returns that is declared no pointer.
-  bool isCount(Value V) const;
+  bool isCount(Value V);
+  /// The answer from a single operation, absent for a rounding pair
+  /// whose input determines the answer.
+  std::optional<bool> countKind(Value V) const;
   /// What the routine of the C library \p V is the integer result of a call
   /// of is declared to return.
   DeclaredResult declaredResult(Value V) const {

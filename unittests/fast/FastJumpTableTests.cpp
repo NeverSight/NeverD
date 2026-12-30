@@ -350,6 +350,36 @@ TEST(FastJumpTables, ACheckOfTheLowHalfBoundsTheWholeRegister) {
   EXPECT_NE(Checked.find("return 0x16;"), std::string::npos) << Whole;
 }
 
+// One way to the same check sets bit 32. Both values pass the check of
+// %eax, but the load addresses the table with all of %rax.
+TEST(FastJumpTables, ACheckOfTheLowHalfLeavesAnUpperBitUnchecked) {
+  const auto Render = [](BinaryFormat Format, uint8_t Upper) {
+    // movabsq $(Upper << 32), %rax; testq %rsi, %rsi; je 1f; movl $1, %eax
+    std::vector<uint8_t> Body{0x48, 0xb8, 0, 0,    0,    0,    Upper,
+                              0,    0,    0, 0x48, 0x85, 0xf6, 0x74,
+                              0x05, 0xb8, 1, 0,    0,    0};
+    Body.insert(Body.end(), std::begin(CheckedCode) + Body.size(),
+                std::end(CheckedCode));
+    BinaryImage Image = elfImage(Body, CheckedTable);
+    Image.Format = Format;
+    return fasttest::decompile(Image,
+                               {{Text, "checked"}, {Text + 0x40, "other"}});
+  };
+  for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<int>(Format));
+    const std::string Low = functionText(Render(Format, 0), "checked");
+    const size_t Switch = Low.find("switch (");
+    ASSERT_NE(Switch, std::string::npos) << Low;
+    EXPECT_EQ(casesFrom(Low, Switch), (std::vector<unsigned>{0, 1})) << Low;
+
+    const std::string Wide = Render(Format, 1);
+    EXPECT_EQ(Wide.find("switch ("), std::string::npos) << Wide;
+    EXPECT_NE(Wide.find("its jump table would have more than"),
+              std::string::npos)
+        << Wide;
+  }
+}
+
 // So are the distances in a table of an object file, where the loader knows
 // that a relocation writes one to code.
 TEST(FastJumpTables, ATableOfDistancesInAnObjectIsReadThroughItsRelocations) {

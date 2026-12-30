@@ -99,7 +99,8 @@ enum : uint8_t {
   StaleRead = 2,
   InStatements = 4,
   Settled = 8,
-  NamesInside = 16
+  NamesInside = 16,
+  CheckedLoads = 32
 };
 /// What Reads says of a value: that it contains a read of memory; that it
 /// is an address of the frame; and of such an address, once a read of the
@@ -3394,6 +3395,7 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
   // it does not count as a use.
   constexpr uint64_t Again = uint64_t(1) << 32;
   Queue.clear();
+  Work.clear();
   for (uint64_t Entry = Root;;) {
     // The operand to go on with, the last one: the others wait.
     uint64_t Next = NoValue;
@@ -3410,7 +3412,10 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
         Marked.push_back(V);
       }
       Count[V] += !(Entry & Again);
-      if (First || ((Read[V] & ReadsMemory) && Under[V] != Order)) {
+      if (First || ((Read[V] & ReadsMemory) && !(Need[V] & CheckedLoads) &&
+                    Under[V] != Order)) {
+        if (!First)
+          Work.push_back(V);
         Under[V] = Order;
         const uint64_t Flag = First ? 0 : Again;
         const auto Visit = [&](Value Operand) {
@@ -3450,11 +3455,32 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
     }
     if (Next == NoValue) {
       if (Queue.empty())
-        return;
+        break;
       Next = Queue.back();
       Queue.pop_back();
     }
     Entry = Next;
+  }
+  // Once all loads in an expression have names at their original orders,
+  // later stores cannot make any more of its reads stale. Check the values
+  // we revisited, operands first where possible. A held frame value may
+  // have cut the walk short, so a second visit alone is insufficient.
+  const auto Covered = [&](Value V) {
+    return !(Read[V] & ReadsMemory) ||
+           (In[V] == Now && (Need[V] & CheckedLoads));
+  };
+  for (const Value V : llvm::reverse(Work)) {
+    const ValueNode &N = Nodes[V];
+    if (!Covered(N.A))
+      continue;
+    if (N.Kind == ValueKind::Load) {
+      if (!(Need[V] & StaleRead))
+        continue;
+    } else if (!Covered(N.B) ||
+               (N.Kind == ValueKind::Operation && !Covered(N.C))) {
+      continue;
+    }
+    Need[V] |= CheckedLoads;
   }
 }
 
@@ -6776,8 +6802,11 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   // An access relative to a call can alias a saved register.
   if (!Body->Unknowns.empty())
     return;
+  if (SlotBytes.empty() && !Registers.OnlyGivesValue)
+    return;
   // What something reads: a statement, a register a later block reads,
   // or a value that is itself read.
+  enum : uint8_t { ReadValue = 1, Followed = 2 };
   Used.assign(Nodes, 0);
   // Candidate saves: the one store to a slot, of a preserved register's
   // incoming value, and how wide it is: a floating register may be wider
@@ -6824,6 +6853,11 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   llvm::SmallVector<int64_t, 8> Escaping;
   const auto Follow = [&](Value V) {
     while (V != NoValue) {
+      // Whether the address escapes depends only on this value. Several
+      // stores may share the whole chain leading to it.
+      if (Used[V] & Followed)
+        return;
+      Used[V] |= Followed;
       const ValueNode &N = Values.node(V);
       if (N.Kind == ValueKind::Stack) {
         Escaping.push_back(Values.stackOffset(V));
@@ -6984,17 +7018,17 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
         }
         // The address is read as a slot; the value, when it is no save.
         if (!Incoming && !Again)
-          Used[S.B] = 1;
+          Used[S.B] |= ReadValue;
         Follow(S.B);
         continue;
       }
       if (S.Kind == StatementKind::Store) {
-        Flow->forEachUse(*Body, S, [&](Value V) { Used[V] |= 1; });
+        Flow->forEachUse(*Body, S, [&](Value V) { Used[V] |= ReadValue; });
         Follow(S.B);
         continue;
       }
       Flow->forEachUse(*Body, S, [&](Value V) {
-        Used[V] |= 1;
+        Used[V] |= ReadValue;
         Follow(V);
       });
     }
@@ -7008,6 +7042,8 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   llvm::sort(Escaping);
   // What the statements read: each round below adds what the blocks leave
   // live.
+  for (uint8_t &Use : Used)
+    Use &= ReadValue;
   std::vector<uint8_t> ReadByStatements;
   if (!Resaves.empty())
     ReadByStatements = Used;
@@ -7818,32 +7854,35 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   for (const uint32_t I : SlotStores) {
     if (Saves[I])
       continue;
-    const int64_t Offset = Values.stackOffset(Body->Statements[I].A);
+    const Statement &S = Body->Statements[I];
+    const int64_t Offset = Values.stackOffset(S.A);
     const auto Use = SlotBytes.find(Offset);
-    if (Offset < 0 && Use != SlotBytes.end() && !Use->second.Home &&
-        !Use->second.Inside && !Use->second.Array && !Use->second.Overlaps &&
-        Use->second.Bytes == Registers.AddressBytes &&
-        llvm::none_of(
-            llvm::ArrayRef(Candidates).drop_front(Parameters),
-            [&](const Wide &W) { return W.Home == Offset; }))
+    if (Offset >= 0 || Use == SlotBytes.end() || Use->second.Home ||
+        Use->second.Inside || Use->second.Array || Use->second.Overlaps ||
+        Use->second.Bytes != Registers.AddressBytes)
+      continue;
+    uint32_t &Index = Use->second.CandidateIndex;
+    if (Index == UINT32_MAX) {
+      Index = static_cast<uint32_t>(Candidates.size() - Parameters);
       Candidates.push_back({ParameterReads::NoCell, Offset, true, 0});
+    }
+    // A slot given a string of the image holds a pointer to its characters.
+    if (Values.asConstant(S.B) && !stringOf(S.B).empty())
+      Candidates[Parameters + Index].Seen |= String;
   }
-  // A slot given a string of the image, as the text writes one, holds a
-  // pointer to its characters.
-  for (const uint32_t I : SlotStores)
-    if (const Statement &S = Body->Statements[I]; !Saves[I])
-      if (Values.asConstant(S.B) && !stringOf(S.B).empty())
-        for (Wide &W : llvm::MutableArrayRef(Candidates).drop_front(Parameters))
-          if (W.Home == Values.stackOffset(S.A))
-            W.Seen |= String;
   if (Candidates.empty())
     return;
   ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
   // The slots are looked at apart: what the text names as one is a read of
   // it or a value stored in it, which nothing else is.
-  ParameterReader.slots(
-      llvm::MutableArrayRef(Candidates).drop_front(Parameters), Dereferences,
-      SlotStores, Saves);
+  const auto Slots = llvm::MutableArrayRef(Candidates).drop_front(Parameters);
+  const auto Home = [&](int64_t Offset) -> Wide * {
+    const auto At = SlotBytes.find(Offset);
+    if (At == SlotBytes.end() || At->second.CandidateIndex == UINT32_MAX)
+      return nullptr;
+    return &Slots[At->second.CandidateIndex];
+  };
+  ParameterReader.slots(Slots, Home, Dereferences, SlotStores, Saves);
   // An address as wide as the integers C computes with says nothing of
   // what holds it: such code keeps the addresses of devices in integers.
   // Only a wider one that memory is read at is taken for a pointer to a
@@ -7942,7 +7981,7 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
       declarePointer(W, To);
   }
   findPointersToPointers(Candidates, Points);
-  findGivenPointers(llvm::ArrayRef(Candidates).drop_front(Parameters));
+  findGivenPointers(Slots);
 }
 
 void FunctionPrinter::declarePointer(const ParameterReads::Candidate &W,
@@ -8054,29 +8093,29 @@ void FunctionPrinter::findGivenPointers(
   struct Store {
     Value V;
     uint32_t In;
+    bool operator==(const Store &) const = default;
   };
   llvm::SmallVector<Store, 16> Stores;
   for (const uint32_t I : SlotStores)
     if (const Statement &S = Body->Statements[I]; !Saves[I])
-      for (uint32_t K = 0; K != Slots.size(); ++K)
-        if (Slots[K].Home == Values.stackOffset(S.A))
-          Stores.push_back({S.B, K});
-  llvm::sort(Stores, [](const Store &A, const Store &B) {
+      if (const uint32_t K =
+              SlotBytes.find(Values.stackOffset(S.A))->second.CandidateIndex;
+          K != UINT32_MAX)
+        Stores.push_back({S.B, K});
+  const auto Before = [](const Store &A, const Store &B) {
     return std::tie(A.V, A.In) < std::tie(B.V, B.In);
-  });
-  const auto StoredAt = [&](Value V) {
-    const auto First = llvm::lower_bound(
-        Stores, V, [](const Store &S, Value V) { return S.V < V; });
-    return llvm::make_range(
-        First, std::find_if(First, Stores.end(),
-                            [&](const Store &S) { return S.V != V; }));
   };
+  llvm::sort(Stores, Before);
+  Stores.erase(std::unique(Stores.begin(), Stores.end()), Stores.end());
   // What V points to by what else it is than what the slot In holds.
+  llvm::SmallVector<Store, 16> Sources;
   const auto Known = [&](Value V, uint32_t In) {
-    for (const Store &S : StoredAt(V))
-      if (const Pointee To = Points(Slots[S.In]);
-          S.In != In && To != Pointee::None)
-        return To;
+    auto At = llvm::lower_bound(
+        Sources, V, [](const Store &S, Value X) { return S.V < X; });
+    if (At != Sources.end() && At->V == V && At->In == In)
+      ++At;
+    if (At != Sources.end() && At->V == V)
+      return Points(Slots[At->In]);
     return readPointee(V);
   };
   // What the address V stored in the slot In points to: nothing said by the
@@ -8108,8 +8147,7 @@ void FunctionPrinter::findGivenPointers(
       const ValueNode &N = Values.node(Base);
       if ((N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A) &&
            Values.stackOffset(N.A) == Slots[In].Home) ||
-          llvm::any_of(StoredAt(Base),
-                       [&](const Store &S) { return S.In == In; }))
+          llvm::binary_search(Stores, Store{Base, In}, Before))
         return Pointee::None;
       const Pointee To = Known(Base, In);
       if (To == Pointee::None)
@@ -8151,6 +8189,14 @@ void FunctionPrinter::findGivenPointers(
   llvm::SmallVector<Says, 8> Told;
   for (unsigned Moves = 0; Moves != limits::kMaxPointerMoves; ++Moves) {
     Told.assign(Slots.size(), Says());
+    // Each round can name more pointers, but none changes while we ask
+    // what was stored. The first source of each value suffices unless
+    // it is the slot itself, in which case the second is the first other.
+    Sources.clear();
+    for (const Store &S : Stores)
+      if (Points(Slots[S.In]) != Pointee::None &&
+          (Sources.size() < 2 || Sources[Sources.size() - 2].V != S.V))
+        Sources.push_back(S);
     for (const Store &S : Stores) {
       Says &Of = Told[S.In];
       if (Of.Else)

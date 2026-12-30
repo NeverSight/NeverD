@@ -1072,7 +1072,7 @@ ParameterReads::formatUses(const Statement &S,
   return Uses;
 }
 
-bool ParameterReads::isCount(Value V) const {
+std::optional<bool> ParameterReads::countKind(Value V) const {
   const ValueNode &N = Values.node(V);
   if (N.Kind == ValueKind::Result)
     return declaredResult(V) == DeclaredResult::Number;
@@ -1088,11 +1088,13 @@ bool ParameterReads::isCount(Value V) const {
   };
   switch (N.Opcode) {
   case NdOp::INT_MULT:
-    return !RoundedBy(NdOp::INT_DIV, NdOp::INT_SDIV) ||
-           isCount(Values.node(N.A).A);
+    if (RoundedBy(NdOp::INT_DIV, NdOp::INT_SDIV))
+      return std::nullopt;
+    return true;
   case NdOp::INT_LEFT:
-    return !RoundedBy(NdOp::INT_RIGHT, NdOp::INT_ASHR) ||
-           isCount(Values.node(N.A).A);
+    if (RoundedBy(NdOp::INT_RIGHT, NdOp::INT_ASHR))
+      return std::nullopt;
+    return true;
   case NdOp::INT_SEXT:
   case NdOp::INT_ZEXT:
   case NdOp::INT_RIGHT:
@@ -1110,6 +1112,26 @@ bool ParameterReads::isCount(Value V) const {
   default:
     return false;
   }
+}
+
+bool ParameterReads::isCount(Value V) {
+  // An address can be rounded repeatedly and used at each step. For
+  // these pairs alone isNumber has exactly the answer of isCount, so
+  // each can keep it without treating an unscaled address as a number.
+  const auto Before = [&](Value X) { return Values.node(Values.node(X).A).A; };
+  Value At = V;
+  std::optional<bool> Answer = countKind(At);
+  while (!Answer) {
+    if (const auto Known = Numbers.find(At); Known != Numbers.end()) {
+      Answer = Known->second;
+      break;
+    }
+    At = Before(At);
+    Answer = countKind(At);
+  }
+  for (; V != At; V = Before(V))
+    Numbers[V] = *Answer;
+  return *Answer;
 }
 
 void ParameterReads::findFrameStores() {
@@ -1344,20 +1366,12 @@ bool ParameterReads::isImageAddress(Value V) const {
 }
 
 void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
+                           llvm::function_ref<Candidate *(int64_t)> Home,
                            llvm::ArrayRef<MemoryAccess> Accesses,
                            llvm::ArrayRef<uint32_t> Stores,
                            llvm::ArrayRef<uint8_t> LeftOut) {
   if (Slots.empty())
     return;
-  // The values stored whole in a slot, which the text reads as the slot
-  // where they are read after the store. Slots and stores are few: a list
-  // is looked through faster than a table.
-  const auto Home = [&](int64_t Offset) -> Candidate * {
-    for (Candidate &W : Slots)
-      if (W.Home == Offset)
-        return &W;
-    return nullptr;
-  };
   // A value stored in the slot is read as it wherever it is read, for it is
   // the same address there: but a number is no address, and the same
   // number counted or passed elsewhere says nothing of the slot.
@@ -1375,6 +1389,12 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         W->Seen |= givenResult(S.B);
         W->Record = joined(W->Record, givenRecord(S.B));
       }
+  // Keep the first slot for a value stored in several. A long sequence
+  // of distinct stores quickly fills the low-bit filter.
+  const bool IndexStores = StoredIn.size() > limits::kMaxLinearFrameSlots;
+  if (IndexStores &&
+      !std::is_sorted(StoredIn.begin(), StoredIn.end(), llvm::less_first()))
+    llvm::stable_sort(StoredIn, llvm::less_first());
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it, as one read from memory is.
   const auto SlotOf = [&](Value V) -> Candidate * {
@@ -1383,10 +1403,16 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         N.Size == Registers.AddressBytes && Values.isStack(N.A))
       if (Candidate *W = Home(Values.stackOffset(N.A)))
         return W;
-    if (MayBeStored & Bit(V))
-      for (const auto &[Stored, W] : StoredIn)
-        if (Stored == V)
-          return W;
+    if (!(MayBeStored & Bit(V)))
+      return nullptr;
+    if (IndexStores) {
+      const auto I = llvm::lower_bound(
+          StoredIn, V, [](const auto &S, Value X) { return S.first < X; });
+      return I != StoredIn.end() && I->first == V ? I->second : nullptr;
+    }
+    for (const auto &[Stored, W] : StoredIn)
+      if (Stored == V)
+        return W;
     return nullptr;
   };
   reached(Slots, SlotOf, Accesses, LeftOut);

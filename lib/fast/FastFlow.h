@@ -628,16 +628,13 @@ private:
   /// function returns; a later block what it reads of a register; and a
   /// value as much of each operand as its own bytes read take. Demanded gets
   /// them. With \p AnyResult the function is taken to return what every
-  /// return finds in the result cells, whether or not it does. The search
-  /// ends once readAtEntry() has every cell of \p Sought, if any. Where
-  /// \p Itself is given, it gets what readAtEntry() has before what a
-  /// transfer to a later function passes in integer registers is counted.
-  void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
-                     bool AnyResult, uint64_t Sought = 0,
-                     uint64_t *Itself = nullptr) const;
-  /// The cells, by index, of which demandedBytes() found something read that
-  /// they held where the function starts.
-  uint64_t readAtEntry() const;
+  /// return finds in the result cells, whether or not it does. Returns the
+  /// cells read at function entry, stopping when all of \p Sought are
+  /// found, if any. Where \p Itself is given, it gets the cells read before
+  /// counting the integer arguments passed to later functions.
+  uint64_t demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
+                         bool AnyResult, uint64_t Sought = 0,
+                         uint64_t *Itself = nullptr) const;
   /// Above the bytes something reads of a cell of at most eight: those that
   /// only a call reads, of what it is passed in the register.
   static constexpr unsigned PassedShift = 8;
@@ -780,15 +777,14 @@ private:
   std::vector<uint8_t> ArgumentOf;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
-    /// By block and tracked cell, Block * Tracked.size() + index: the bytes
-    /// the block reads of what the cell holds where it starts, and those
-    /// later blocks read of what it holds where the block ends.
-    std::vector<uint64_t> In;
+    /// A block whose outgoing demands grew or, after the block numbers,
+    /// a word of Asked with values whose operands need visiting.
+    std::vector<size_t> Work;
+    /// By block and tracked cell, Block * Tracked.size() + index: the
+    /// bytes later blocks read of what the cell holds where the block ends.
     std::vector<uint64_t> Out;
-    /// By block: the cells In and Out have something of, and those of which
-    /// Out has more than the values the block leaves were asked for.
-    std::vector<uint64_t> InCells;
-    std::vector<uint64_t> OutCells;
+    /// By block: the cells of which Out has more than the values the
+    /// block leaves were asked for.
     std::vector<uint64_t> Grown;
     /// By value, the bytes something reads of it, and a bit for each value
     /// whose operands were not asked for all of what those take.
