@@ -3310,31 +3310,51 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       Start = Words.size();
     }
   }
-  // In the straight tail, a pad reached only by jumps and doing
-  // nothing but jumping forward is another name for its destination.
-  // Do not schedule labels across nested bodies or a protected call:
-  // those can print some of what follows in a different scope.
+  // A detached, jump-only pad can name a later cleanup in this
+  // list. Do not cross another entry in a nested scope, a protected
+  // call or an exit which may absorb a following return.
   std::map<va_t, llvm::SmallVector<const HighStmt *, 1>> CleanupNames;
-  size_t Tail = End;
-  if (FunctionBody && First == 0 && End == Stmts.size() &&
-      !ItaniumInvokes.empty() && !GoLowered) {
-    while (Tail > Start) {
-      const HighStmt &T = Stmts[Tail - 1];
-      if ((T.Kind != StmtKind::Nop && T.Kind != StmtKind::Goto &&
-           T.Kind != StmtKind::Call && T.Kind != StmtKind::Store &&
-           T.Kind != StmtKind::Assign && T.Kind != StmtKind::Return &&
-           !(T.Kind == StmtKind::Block && T.Body.empty())) ||
-          ItaniumInvokes.count(&T))
+  size_t StraightEnd = 0;
+  auto CollectNames = [&](size_t I) {
+    if (I < StraightEnd)
+      return;
+    // Collect a stretch only when its first relay needs it.
+    auto Step = [&](const HighStmt &T) {
+      return !ItaniumInvokes.count(&T) &&
+             (T.Kind == StmtKind::Nop || T.Kind == StmtKind::Goto ||
+              T.Kind == StmtKind::Call || T.Kind == StmtKind::Store ||
+              T.Kind == StmtKind::Assign ||
+              (T.Kind == StmtKind::Block && T.Body.empty()));
+    };
+    CleanupNames.clear();
+    for (StraightEnd = I + 1; StraightEnd < End; ++StraightEnd) {
+      const HighStmt &T = Stmts[StraightEnd];
+      if (Step(T) || (T.Kind == StmtKind::Return && !ItaniumInvokes.count(&T)))
+        continue;
+      // The action stays under its guard. No label can be claimed
+      // by its arm before the outer list prints the destination.
+      if (T.Kind != StmtKind::If || ItaniumInvokes.count(&T) ||
+          !T.ElseBody.empty() ||
+          !llvm::all_of(T.Body, [&](const HighStmt &Child) {
+            return Step(Child) && !isLabelAddress(Child.Addr);
+          }))
         break;
-      --Tail;
+    }
+    // A jump can have an empty marker at the same address. Do not
+    // make either of them the destination of another relocation.
+    for (size_t Next = StraightEnd; Next > I + 1;) {
+      const HighStmt &T = Stmts[--Next];
       if (!T.Addr || !LandingPadLabels.count(T.Addr))
         continue;
       if (T.Kind == StmtKind::Goto)
         CleanupNames.erase(T.Addr);
-      else if (Tail + 1 == End || T.Addr != Stmts[Tail + 1].Addr)
+      else if (Next + 1 == StraightEnd || T.Addr != Stmts[Next + 1].Addr)
         CleanupNames.try_emplace(T.Addr);
     }
-  }
+  };
+  if (FunctionBody && First == 0 && End == Stmts.size() &&
+      !ItaniumInvokes.empty() && !GoLowered)
+    collectItaniumRunTargets();
   bool Closed = false;
   for (size_t I = Start; I < End; ++I) {
     const HighStmt &S = Stmts[I];
@@ -3698,7 +3718,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       // not hold for an edge that jumps here.
       DeferredFlagConstants.clear();
     };
-    if (I >= Tail && !CleanupNames.empty()) {
+    if (I < StraightEnd && !CleanupNames.empty()) {
       if (auto K = CleanupNames.find(S.Addr); K != CleanupNames.end()) {
         for (auto *Name : K->second)
           writeMappedStmt(*Name, [&] { EmitLabel(Name->Addr); });
@@ -3737,9 +3757,10 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
           Closed = Detached;
           continue;
         }
-        if (Detached && I >= Tail && S.GotoTarget != S.Addr &&
+        if (Detached && FunctionBody && First == 0 && S.GotoTarget != S.Addr &&
             Stmts[I + 1].Addr != S.Addr && IsGotoTarget(Stmts[I + 1].Addr) &&
             !EmittedLabels.count(S.GotoTarget)) {
+          CollectNames(I);
           if (auto K = CleanupNames.find(S.GotoTarget);
               K != CleanupNames.end()) {
             K->second.push_back(&S);
@@ -4002,30 +4023,6 @@ void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
   ReachingCatchFields = SavedFields;
   DeferredFlagConstants = SavedProved;
   forgetProvedFlagsWrittenIn(Stmts);
-}
-
-// Only use braces that were actually printed. A guard can put the
-// other arm in the enclosing scope, alongside later call records.
-void HighCWriter::writeBracedBody(const std::vector<HighStmt> &Stmts,
-                                  int Indent) {
-  if (!ItaniumInvokes.empty() && MsvcInvokes.empty()) {
-    const HighStmt *Last = nullptr;
-    for (const auto &S : Stmts) {
-      // A C label must still precede a statement, not a declaration.
-      // The label can be on an empty anchor before the call.
-      if (isLabelAddress(S.Addr)) {
-        Last = nullptr;
-        break;
-      }
-      if (S.Kind != StmtKind::Nop &&
-          (S.Kind != StmtKind::Block || !S.Body.empty()))
-        Last = &S;
-    }
-    if (Last)
-      if (auto I = ItaniumInvokes.find(Last); I != ItaniumInvokes.end())
-        I->second.EndsBlock = true;
-  }
-  writeStmtsIsolated(Stmts, Indent);
 }
 
 void HighCWriter::writeLoopBody(const HighStmt &Loop, int Indent) {

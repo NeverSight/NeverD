@@ -762,6 +762,9 @@ public:
     std::string Thunk;
     std::string Pad;
     va_t Landing = 0;
+    /// Only the grouping of distant failure transfers uses this key.
+    /// Landing and Pad remain the entries for this particular call.
+    va_t RunTarget = 0;
     /// An operand the argument record carries: the call's operand at
     /// \p Index (an indirect target at the operand count), in \p Field of
     /// type \p Type.
@@ -802,6 +805,7 @@ public:
   /// prints a copy of one.
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                   size_t End = static_cast<size_t>(-1), size_t First = 0);
+  void collectItaniumRunTargets();
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
