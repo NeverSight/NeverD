@@ -559,12 +559,20 @@ TEST(WindowsEHModesCorpus, Win32CxxFramesStartAfterThePreviousCatch) {
 TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
   const auto Root =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
-  for (bool Clang : {false, true}) {
-    const auto Input =
-        Root / (Clang ? "clang-cl/x86/native/gs/o2/abi-probe/"
-                        "cxx_eh_probe-clang-cl-x86-native-gs-o2.exe"
-                      : "msvc/vs2019/x86/native/gs/o0/abi-probe/"
-                        "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+  struct Case {
+    const char *Path;
+    StringRef Nested, Rethrow, Buffered;
+  };
+  for (const auto &C : {Case{"msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                             "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
+                             " sub_4011B0(", " sub_401340(", " sub_4013F0("},
+                        Case{"clang-cl/x86/native/gs/o2/abi-probe/"
+                             "cxx_eh_probe-clang-cl-x86-native-gs-o2.exe",
+                             " sub_401080(", " sub_401210(", " sub_4012C0("},
+                        Case{"clang-cl/x86/native/gs/o0/abi-probe/"
+                             "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe",
+                             " sub_4010D0(", " sub_4012D0(", " sub_4013A0("}}) {
+    const auto Input = Root / C.Path;
     SCOPED_TRACE(Input.string());
     for (bool LLVM : {false, true}) {
       SCOPED_TRACE(LLVM);
@@ -577,9 +585,9 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
           S = S.split(Name).second;
         return S.split("\n}\n").first;
       };
-      auto Nested = Body(Clang ? " sub_401080(" : " sub_4011B0(");
-      auto Rethrow = Body(Clang ? " sub_401210(" : " sub_401340(");
-      auto Buffered = Body(Clang ? " sub_4012C0(" : " sub_4013F0(");
+      auto Nested = Body(C.Nested);
+      auto Rethrow = Body(C.Rethrow);
+      auto Buffered = Body(C.Buffered);
       for (auto B : {Nested, Rethrow, Buffered}) {
         EXPECT_FALSE(B.contains("no recovered"));
         EXPECT_FALSE(B.contains("__builtin_trap"));
@@ -595,6 +603,47 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
       EXPECT_TRUE(Buffered.contains("eh_cleanup eh_local_"));
       EXPECT_TRUE(Buffered.contains("volatile uint8_t"));
       EXPECT_TRUE(Buffered.contains("const uint8_t eh_read_"));
+    }
+  }
+}
+
+TEST(WindowsEHModesCorpus, Win32CxxChecksReservedCallWords) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  // Change the constructor argument, the adjustment after ret 4, or the
+  // destination of the descriptor store (overwriting the object address).
+  constexpr StringLiteral Call = StringLiteral::withInnerNUL(
+      "\x89\xE0\xC7\x00\x2A\x00\x00\x00\x8D\x4D\xE0\x89\x4D\xD8"
+      "\xE8\xBE\x01\x00\x00\x83\xEC\x04\x8B\x4D\xD8\xC7\x45\xF0"
+      "\x01\x00\x00\x00\x89\xE0\x89\x08\xC7\x40\x04");
+  const size_t Pos = (*File)->getBuffer().find(Call);
+  ASSERT_NE(Pos, StringRef::npos);
+  ASSERT_EQ((*File)->getBuffer().rfind(Call), Pos);
+  for (auto [Offset, Replacement] :
+       {std::pair{4, 57}, std::pair{21, 8}, std::pair{38, 0}}) {
+    SCOPED_TRACE(Offset);
+    std::string Bytes = (*File)->getBuffer().str();
+    Bytes[Pos + Offset] = char(Replacement);
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-cxx-words", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source =
+          decompileToSource(Path.str().str(), 120, {"--func=0x4012D0"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      StringRef Text(*Source);
+      EXPECT_EQ(Text.contains("throw eh_type_"), Offset == 4);
+      EXPECT_EQ(Text.contains("{57u};"), Offset == 4);
     }
   }
 }

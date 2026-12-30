@@ -35,13 +35,18 @@ struct Frame {
   int Bottom = 0;
   int Top = 0;
   int Bias = 0;
+  // A reserved pair of outgoing arguments starts at ESP and is separate
+  // from the parent locals a handler can address through EBP.
+  int Outgoing = 0;
   bool CheckOnReturn = false;
   bool local(int Offset, int Size) const {
-    return Size > 0 && Offset >= Bottom && Offset <= int64_t(Top) - Size;
+    return Size > 0 && Offset >= Bottom + Outgoing &&
+           Offset <= int64_t(Top) - Size;
   }
 
   static std::optional<Frame> read(const BinaryImage &Image,
-                                   const ExceptionFunction &Function);
+                                   const ExceptionFunction &Function,
+                                   unsigned Arguments);
   bool finish(Code Cursor) const;
   bool enterCatch(Code &Cursor) const;
   bool resume(Code &Cursor) const;

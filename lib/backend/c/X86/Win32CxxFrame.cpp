@@ -51,7 +51,8 @@ va_t Code::target() {
 }
 
 std::optional<Frame> Frame::read(const BinaryImage &Image,
-                                 const ExceptionFunction &Function) {
+                                 const ExceptionFunction &Function,
+                                 unsigned Arguments) {
   const auto &R = *Function.Registration;
   const auto Bias = R.cxxRuntimeFrameOffset();
   if (!Bias || R.RealignedFrame)
@@ -73,8 +74,18 @@ std::optional<Frame> Frame::read(const BinaryImage &Image,
     F.Bottom = -12 - *Size;
     F.Top = -28;
     ++C.PC;
-    if (!C.take({0x89, 0x65, 0xe4, 0xc7, 0x45, 0xf0, 0xff, 0xff, 0xff, 0xff,
-                 0x8d, 0x45, 0xe8, 0xc7, 0x45, 0xec}) ||
+    // Clang can load the incoming argument before copying ESP via EAX.
+    // Both the parent and each catch then have room for two call words.
+    if (Arguments)
+      C.take({0x8b, 0x45, 8});
+    if (C.take({0x89, 0xe0, 0x89, 0x45, 0xe4})) {
+      F.Outgoing = 8;
+      if (F.Bottom + F.Outgoing > F.Top)
+        return std::nullopt;
+    } else if (!C.take({0x89, 0x65, 0xe4}))
+      return std::nullopt;
+    if (!C.take({0xc7, 0x45, 0xf0, 0xff, 0xff, 0xff, 0xff, 0x8d, 0x45, 0xe8,
+                 0xc7, 0x45, 0xec}) ||
         C.word() != R.HandlerVA ||
         !C.take({0x64, 0x8b, 0x0d, 0, 0, 0, 0, 0x89, 0x4d, 0xe8}) ||
         C.PC != R.ChainInstallVA || !C.take({0x64, 0xa3, 0, 0, 0, 0}))
@@ -166,6 +177,27 @@ static bool table(Code &C) {
 
 std::optional<Constructor> constructor(Code C) {
   using K = Constructor;
+  // A clang-cl thiscall can spill ECX, use the outgoing word of its
+  // own frame to call the base, and restore ESP after the callee pop.
+  if (C.take({0x55, 0x89, 0xe5})) {
+    if (C.take({0x50, 0x8b, 0x45, 8, 0x89, 0x4d, 0xfc, 0x8b, 0x45, 0xfc, 0x8b,
+                0x4d, 8,    0x89, 8, 0x83, 0xc4, 4,    0x5d, 0xc2, 4,    0}))
+      return K{K::Word, K::Stack};
+    if (!C.take({0x83, 0xec, 12,   0x8b, 0x45, 8,    0x89, 0x4d,
+                 0xfc, 0x8b, 0x4d, 0xfc, 0x89, 0x4d, 0xf8, 0x8b,
+                 0x45, 8,    0x89, 4,    0x24, 0xe8}))
+      return std::nullopt;
+    Code Base{C.Image, C.target()};
+    if (C.take({0x83, 0xec, 4, 0x8b, 0x45, 0xf8, 0x8d, 0x0d}) && table(C) &&
+        C.take({0x89, 8, 0x83, 0xc4, 12, 0x5d, 0xc2, 4, 0}) &&
+        Base.take({0x55, 0x89, 0xe5, 0x50, 0x8b, 0x45, 8, 0x89, 0x4d, 0xfc,
+                   0x8b, 0x45, 0xfc, 0x8d, 0x0d}) &&
+        table(Base) &&
+        Base.take({0x89, 8, 0x8b, 0x4d, 8, 0x89, 0x48, 4, 0x83, 0xc4, 4, 0x5d,
+                   0xc2, 4, 0}))
+      return K{K::WithBase, K::Stack};
+    return std::nullopt;
+  }
   if (C.take({0x89, 0xc8, 0x89, 0x11, 0xc3}))
     return K{K::Word, K::EDX, 0, true};
   if (C.take({0x8b, 0x44, 0x24, 4, 0x89, 0x01, 0x8b, 0xc1, 0xc2, 4, 0}))
@@ -207,6 +239,13 @@ std::optional<Constructor> constructor(Code C) {
 bool emptyDestructor(Code C) {
   if (C.take({0xc3}) || C.take({0xc2, 0, 0}))
     return true;
+  if (C.take(
+          {0x55, 0x89, 0xe5, 0x50, 0x89, 0x4d, 0xfc, 0x8b, 0x4d, 0xfc, 0xe8})) {
+    Code Base{C.Image, C.target()};
+    return C.take({0x83, 0xc4, 4, 0x5d, 0xc3}) &&
+           Base.take({0x55, 0x89, 0xe5, 0x50, 0x89, 0x4d, 0xfc, 0x83, 0xc4, 4,
+                      0x5d, 0xc3});
+  }
   if (!C.take(
           {0x55, 0x8b, 0xec, 0x51, 0x89, 0x4d, 0xfc, 0x8b, 0x4d, 0xfc, 0xe8}))
     return false;
@@ -218,6 +257,14 @@ bool emptyDestructor(Code C) {
 }
 
 va_t incrementWord(Code C) {
+  if (C.take({0x55, 0x89, 0xe5, 0x50, 0x89, 0x4d, 0xfc, 0x8b, 0x45, 0xfc, 0x8b,
+              8, 0xa1})) {
+    const auto Word = C.word();
+    return C.take({1, 0xc8, 0xa3}) && C.word() == Word &&
+                   C.take({0x83, 0xc4, 4, 0x5d, 0xc3})
+               ? Word
+               : 0;
+  }
   if (C.take({0x8b, 1, 1, 5})) {
     const auto Word = C.word();
     return C.take({0xc3}) ? Word : 0;
