@@ -1096,6 +1096,8 @@ class Session:
         does not identify an executable function. When resolved, per_cpu gives
         the template addr, size and exported variables with BTF byte ranges.
         Check per_cpu_error for a template resolution failure.
+        Exports with a namespace include namespace (UTF-8) or namespace_hex
+        for other byte sequences.
         An optional bitmap_abi.next_bit_args identifies the supported
         _find_next_bit signature in the exported kernel's BTF.
         """
@@ -1112,6 +1114,8 @@ class Session:
 
         The optional exports array uses static analysis addresses. An address
         of zero can name the first symbol in a relocatable module.
+        Nonempty namespaces use the same namespace and namespace_hex fields
+        as linux_kernel_exports.
         """
         return self._json("neverd_linux_module_imports_json", "Linux module imports")
 

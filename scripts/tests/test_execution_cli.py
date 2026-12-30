@@ -2593,6 +2593,38 @@ class ExecutionCLI(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(result.stdout)
 
+    def test_kernel_export_namespace_preserves_empty_and_non_utf8_values(self):
+        path = self.root / "Image"
+        cmd = [self.cli, "headers", "--kernel-exports", "--no-debug"]
+        for namespace in (b"", b"USB_STORAGE", b"bad\xffname"):
+            with self.subTest(namespace=namespace):
+                image, _, table = arm64_text_export_image()
+                # Point the second PREL32 record just past both symbol names.
+                image[table + 48:table + 49 + len(namespace)] = namespace + b"\0"
+                struct.pack_into("<i", image, table + 20, 48 - 20)
+                path.write_bytes(image)
+                session = self.image_session()
+                session.load(path)
+                report = session.linux_kernel_exports
+                first, second = report["exports"]
+                self.assertEqual(set(first), {"name", "addr"})
+                self.assertEqual(second["name"], "step_result")
+                self.assertEqual(json.loads(subprocess.check_output(
+                    [*cmd, "--json", path], timeout=45)), report)
+                text = subprocess.check_output([*cmd, path], text=True, timeout=45)
+                if not namespace:
+                    self.assertEqual(set(second), {"name", "addr"})
+                    self.assertIn("Address\tCRC\tName\n", text)
+                elif namespace.isascii():
+                    self.assertEqual(second["namespace"], namespace.decode())
+                    self.assertNotIn("namespace_hex", second)
+                    self.assertIn("Address\tCRC\tName\tNamespace\n", text)
+                    self.assertIn("\tstep_result\tUSB_STORAGE\n", text)
+                else:
+                    self.assertEqual(second["namespace_hex"], namespace.hex())
+                    self.assertNotIn("namespace", second)
+                    self.assertIn("\tstep_result\t0x" + namespace.hex() + "\n", text)
+
     def test_kernel_export_table_includes_data_and_unsigned_versions(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
@@ -3029,7 +3061,7 @@ class ExecutionCLI(unittest.TestCase):
             self.assertEqual(report["kernel_calls"]["strlen"], "0x2")
             self.assertEqual(len(report["declared_imports"]), 5)
 
-    def test_module_exports_need_both_local_relocations(self):
+    def test_module_exports_validate_name_value_and_namespace_relocations(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures)
@@ -3040,16 +3072,20 @@ class ExecutionCLI(unittest.TestCase):
                 self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
             with self.subTest(isa=isa):
                 session = self.image_session()
+                session.load(directory / (isa + "-shared-user.ko"))
+                self.assertEqual([r["value"] for r in session.linux_modinfo["records"]
+                                  if r.get("key") == "import_ns"], ["GUEST_SHARED"])
                 session.load(path)
                 row = session.linux_module_imports
                 self.assertEqual(row["exports"], [
-                    dict(name="shared_update", addr="0x0", crc=0x13579bdf)])
+                    dict(name="shared_update", addr="0x0", crc=0x13579bdf,
+                         namespace="GUEST_SHARED")])
                 packed = self.root / (path.name + ".gz")
                 packed.write_bytes(gzip.compress(path.read_bytes()))
                 self.assertEqual(json.loads(subprocess.check_output(
                     [*cmd, "--json", packed], timeout=45)), row)
                 table = subprocess.check_output([*cmd, path], text=True, timeout=45)
-                self.assertIn("0x0\t0x13579bdf\tshared_update", table)
+                self.assertIn("0x0\t0x13579bdf\tshared_update\tGUEST_SHARED", table)
 
                 # The first symbol has analysis VA zero. A missing relocation
                 # must not make a zero placeholder identify that symbol.
@@ -3090,7 +3126,7 @@ class ExecutionCLI(unittest.TestCase):
 
                 index, = (i for i, s in enumerate(sections) if name(s) == b"__ksymtab")
                 rel, = (s for s in sections if s[1] in (4, 9) and s[7] == index)
-                for i in (0, 1):
+                for i in range(3):
                     changed = bytearray(elf)
                     info = rel[4] + i * rel[9] + (4 if i386 else 8)
                     struct.pack_into("<I" if i386 else "<Q", changed, info, 0)

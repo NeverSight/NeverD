@@ -171,6 +171,15 @@ storage. Interpret each address in its own image. A per-CPU offset
 needs the corresponding CPU base. The ordinary `exports` view retains
 its existing code checks for flat arm64 kernels.
 
+Both this query and the `exports` array from `headers --module-imports`
+include `namespace` for a named
+[Linux symbol namespace](https://docs.kernel.org/core-api/symbol-namespaces.html).
+For bytes outside UTF-8, `namespace_hex` gives the original bytes in lowercase
+hexadecimal. Empty namespaces omit both fields. The text table adds a
+`Namespace` column only when at least one export uses it. To check a
+consumer, compare the namespace against its `import_ns` records in
+`headers --modinfo`. A matching CRC alone does not establish this.
+
 This query needs consistent table boundaries. A stripped image may
 lack enough information. For versioned imports compare the exact symbol
 name and CRC with `headers --module-imports` before using its data.

@@ -307,13 +307,16 @@ NEVERD_API const char *neverd_linux_modinfo_json(neverd_session_t Sess);
 /// The separate versions array pairs each declared name with its 32-bit CRC,
 /// including version checks without an allocated relocation. A consistent
 /// module export table adds "exports" with "name", analysis-time "addr"
-/// (which can be zero), and "crc" when available.
+/// (which can be zero), and "crc" when available. Nonempty export namespaces
+/// use "namespace" for UTF-8 or "namespace_hex" for other bytes.
 /// Failure returns NULL and sets neverd_last_error().
 NEVERD_API const char *neverd_linux_module_imports_json(neverd_session_t Sess);
 /// Return owned JSON with "arch" and "exports" from a linked Linux kernel.
 /// Each export includes "name", hexadecimal "addr" and, when available,
 /// an unsigned 32-bit "crc". These are link-time identities, including data
 /// and per-CPU offsets. They do not establish function entry points.
+/// A nonempty export namespace adds "namespace" for UTF-8 or "namespace_hex"
+/// for other bytes. The field reports the export, not a module permission.
 /// Optional "per_cpu" gives the template "addr", byte "size" and exported
 /// "variables" with BTF byte offsets and sizes. "per_cpu_error" describes
 /// template errors separately so the ordinary export list remains usable.

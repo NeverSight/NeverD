@@ -301,7 +301,7 @@ struct Tables {
     Seen.reserve(Entries.size());
     size_t NameBytes = 0;
     for (const auto &E : Entries) {
-      NameBytes += E.Name.size();
+      NameBytes += E.Name.size() + E.Namespace.size();
       if (NameBytes > limits::loader::kMaxLinuxKernelNameBytes ||
           !Seen.insert(E.Name).second)
         return {};
@@ -573,13 +573,21 @@ linuxModuleImageExports(const BinaryImage &Image) {
     const auto Address = Owner.VA + Offset;
     if (Field == 0 && Address != Entries[Index].Address)
       return {};
-    if (Field == 1 &&
-        Image.readVA(Address, 1) !=
-            reinterpret_cast<const uint8_t *>(Entries[Index].Name.data()))
+    if (Field) {
+      const auto Text =
+          Field == 1 ? Entries[Index].Name : Entries[Index].Namespace;
+      if (Image.readVA(Address, 1) !=
+          reinterpret_cast<const uint8_t *>(Text.data()))
+        return {};
+    }
+  }
+  for (size_t I = 0; I < Fields.size(); ++I) {
+    // Assembly exports may use a literal zero for the namespace. A name
+    // decoded from an unrelocated addend is not evidence of a namespace.
+    if ((Fields[I] & 3) != 3 ||
+        (!Entries[I].Namespace.empty() && !(Fields[I] & 4)))
       return {};
   }
-  if (llvm::any_of(Fields, [](uint8_t F) { return (F & 3) != 3; }))
-    return {};
   return Entries;
 }
 

@@ -31,6 +31,7 @@ Word shared_update(volatile struct references *user) {
   return *refs.counter;
 }
 section("__ksymtab_strings") const char entry_name[] = "shared_update";
+section("__ksymtab_strings") const char entry_space[] = "GUEST_SHARED";
 #if defined(__i386__)
 section("__kcrctab") const unsigned crc = 0x13579bdf;
 #else
@@ -48,15 +49,16 @@ __asm__(".pushsection .rodata.small,\"a\"\n"
 __asm__(".pushsection __ksymtab,\"a\"\n"
         ".balign 4\n"
 #if defined(__i386__)
-        ".long shared_update, entry_name, 0\n"
+        ".long shared_update, entry_name, entry_space\n"
 #else
-        ".long shared_update - ., entry_name - ., 0\n"
+        ".long shared_update - ., entry_name - ., entry_space - .\n"
 #endif
         ".popsection\n");
 int init_module(void) { return -1; }
 #else
 section(".modinfo") static const char version[] =
-    "vermagic=6.12.0-neverd\0name=guest_user\0depends=guest-provider";
+    "vermagic=6.12.0-neverd\0name=guest_user\0depends=guest-provider\0"
+    "import_ns=GUEST_SHARED";
 section("__versions") static const struct {
   Word version;
   char name[64 - sizeof(Word)];

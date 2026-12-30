@@ -454,6 +454,21 @@ cl::opt<std::string> AnalysisSectionRemove(
 cl::SubCommand SymbolsCmd("symbols", "List all symbols");
 cl::SubCommand RelocsCmd("relocs", "List relocations");
 cl::SubCommand HeadersCmd("headers", "Show comprehensive binary headers");
+cl::opt<bool> HeaderKernelConfig("kernel-config",
+                                 cl::desc("Extract the embedded Linux .config"),
+                                 cl::sub(HeadersCmd));
+cl::opt<bool> HeaderKernelExports(
+    "kernel-exports",
+    cl::desc("List Linux kernel exports with available CRCs and namespaces"),
+    cl::sub(HeadersCmd));
+cl::opt<bool>
+    HeaderModuleInfo("modinfo",
+                     cl::desc("List the Linux module's .modinfo records"),
+                     cl::sub(HeadersCmd));
+cl::opt<bool> HeaderModuleImports(
+    "module-imports",
+    cl::desc("List Linux module imports, versions and local exports"),
+    cl::sub(HeadersCmd));
 cl::SubCommand ObjdumpCmd("objdump", "Inspect on-disk artifact structures");
 cl::SubCommand ObjeditCmd("objedit", "Preview or apply a structured edit plan");
 cl::opt<std::string> ObjectDumpInput(cl::Positional, cl::desc("[file]"),

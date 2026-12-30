@@ -1181,6 +1181,19 @@ kernelExportTypes(llvm::json::OStream &J, const BinaryImage &Image,
   return llvm::Error::success();
 }
 
+static llvm::json::Object linuxExportJSON(const LinuxKernelExport &Entry) {
+  llvm::json::Object Row{{"name", Entry.Name}, {"addr", vaHex(Entry.Address)}};
+  if (Entry.Version)
+    Row["crc"] = *Entry.Version;
+  if (!Entry.Namespace.empty()) {
+    if (llvm::json::isUTF8(Entry.Namespace))
+      Row["namespace"] = Entry.Namespace;
+    else
+      Row["namespace_hex"] = llvm::toHex(Entry.Namespace, true);
+  }
+  return Row;
+}
+
 const char *neverd_linux_kernel_exports_json(neverd_session_t Sess) {
   auto *S = toSession(Sess);
   if (!S)
@@ -1204,12 +1217,7 @@ const char *neverd_linux_kernel_exports_json(neverd_session_t Sess) {
       J.attribute("per_cpu_error", llvm::toString(std::move(E)));
     J.attributeArray("exports", [&] {
       for (const auto &Entry : Entries)
-        J.object([&] {
-          J.attribute("name", jsonSafeText(Entry.Name));
-          J.attribute("addr", vaHex(Entry.Address));
-          if (Entry.Version)
-            J.attribute("crc", *Entry.Version);
-        });
+        J.value(linuxExportJSON(Entry));
     });
   });
   return dupStr(Buffer);
@@ -1268,12 +1276,8 @@ const char *neverd_linux_module_imports_json(neverd_session_t Sess) {
   const auto Exports = linuxModuleImageExports(S->Img);
   if (!Exports.empty()) {
     llvm::json::Array Entries;
-    for (const auto &E : Exports) {
-      llvm::json::Object Row{{"name", E.Name}, {"addr", vaHex(E.Address)}};
-      if (E.Version)
-        Row["crc"] = *E.Version;
-      Entries.push_back(std::move(Row));
-    }
+    for (const auto &E : Exports)
+      Entries.push_back(linuxExportJSON(E));
     Result["exports"] = std::move(Entries);
   }
   return dupStr(jsonToString(std::move(Result)));

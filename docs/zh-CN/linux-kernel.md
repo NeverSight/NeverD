@@ -76,6 +76,8 @@ neverd headers --kernel-exports --no-debug --json "$KERNEL"
 
 [Linux 导出表](https://github.com/torvalds/linux/blob/v6.12/include/linux/export.h)同时包含代码、`tty_std_termios` 等普通数据和每 CPU 数据。请按当前镜像解释地址。每 CPU 偏移还需要对应的 CPU 基址。对 arm64 的裸内核，普通 `exports` 视图仍保留原有的代码检查。
 
+如果符号属于[内核符号命名空间](https://docs.kernel.org/core-api/symbol-namespaces.html)，本查询和 `headers --module-imports` 的 `exports` 项都会给出 `namespace`。字节序列无法按 UTF-8 解码时，`namespace_hex` 以小写十六进制保留原始字节。空命名空间省略这两个字段。只要有一个导出使用命名空间，文本表格就会增加 `Namespace` 列。核对使用该符号的模块时，还要对照 `headers --modinfo` 中的 `import_ns` 记录，单凭 CRC 相同无法确认该声明。
+
 镜像缺少足够的表边界信息时，查询会报错。对声明了[符号版本](https://github.com/torvalds/linux/blob/v6.12/Documentation/kbuild/modules.rst)的模块，使用导出数据前先与 `headers --module-imports` 的名称和 CRC 逐项核对。
 
 当 `_find_next_bit` 只有一个导出，且内核 BTF 含有唯一、受支持的同名定义时，

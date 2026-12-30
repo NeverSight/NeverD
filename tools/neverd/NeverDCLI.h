@@ -349,6 +349,10 @@ extern llvm::cl::opt<std::string> AnalysisSectionRemove;
 extern llvm::cl::SubCommand SymbolsCmd;
 extern llvm::cl::SubCommand RelocsCmd;
 extern llvm::cl::SubCommand HeadersCmd;
+extern llvm::cl::opt<bool> HeaderKernelConfig;
+extern llvm::cl::opt<bool> HeaderKernelExports;
+extern llvm::cl::opt<bool> HeaderModuleInfo;
+extern llvm::cl::opt<bool> HeaderModuleImports;
 extern llvm::cl::SubCommand ObjdumpCmd, ObjeditCmd;
 extern llvm::cl::SubCommand DebugCmd;
 extern llvm::cl::opt<std::string> DebugConnect, DebugBinary, DebugLoadBias,

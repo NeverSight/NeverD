@@ -14,6 +14,7 @@
 #include "../NeverDCLI.h"
 #include "../UnwindQuery.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
@@ -26,21 +27,6 @@ using namespace llvm;
 namespace neverd::cli {
 
 namespace {
-
-cl::opt<bool> KernelConfig("kernel-config",
-                           cl::desc("Extract the embedded Linux .config"),
-                           cl::sub(HeadersCmd));
-cl::opt<bool> KernelExports(
-    "kernel-exports",
-    cl::desc("List Linux kernel code and data exports with available CRCs"),
-    cl::sub(HeadersCmd));
-cl::opt<bool> ModuleInfo("modinfo",
-                         cl::desc("List the Linux module's .modinfo records"),
-                         cl::sub(HeadersCmd));
-cl::opt<bool> ModuleImports(
-    "module-imports",
-    cl::desc("List Linux module imports, versions and local exports"),
-    cl::sub(HeadersCmd));
 
 /// The headers' `language` object as one line: `rust`, `go go1.26.5`,
 /// `c++-itanium (also rust)`.
@@ -286,21 +272,24 @@ int runInfo(neverd_session_t Sess) {
 }
 
 bool headersExtractPayload() {
-  return KernelConfig || KernelExports || ModuleInfo || ModuleImports;
+  return HeaderKernelConfig || HeaderKernelExports || HeaderModuleInfo ||
+         HeaderModuleImports;
 }
 
 int runHeaders(neverd_session_t Sess) {
-  if (KernelConfig + KernelExports + ModuleInfo + ModuleImports > 1) {
+  if (HeaderKernelConfig + HeaderKernelExports + HeaderModuleInfo +
+          HeaderModuleImports >
+      1) {
     errs() << "choose one of --kernel-config, --kernel-exports, --modinfo or "
               "--module-imports\n";
     return 1;
   }
   if (headersExtractPayload()) {
-    const char *Config = KernelConfig ? neverd_linux_config_json(Sess)
-                         : KernelExports
-                             ? neverd_linux_kernel_exports_json(Sess)
-                         : ModuleInfo ? neverd_linux_modinfo_json(Sess)
-                                      : neverd_linux_module_imports_json(Sess);
+    const char *Config =
+        HeaderKernelConfig    ? neverd_linux_config_json(Sess)
+        : HeaderKernelExports ? neverd_linux_kernel_exports_json(Sess)
+        : HeaderModuleInfo    ? neverd_linux_modinfo_json(Sess)
+                              : neverd_linux_module_imports_json(Sess);
     if (!Config) {
       errs() << takeLastError(Sess) << "\n";
       return 1;
@@ -318,17 +307,29 @@ int runHeaders(neverd_session_t Sess) {
     }
     auto *Root = Parsed->getAsObject();
     auto PrintExports = [](const json::Array &Rows) {
-      outs() << "Address\tCRC\tName\n";
+      const bool Namespaced = llvm::any_of(Rows, [](const json::Value &Item) {
+        const auto *Row = Item.getAsObject();
+        return Row->get("namespace") || Row->get("namespace_hex");
+      });
+      outs() << "Address\tCRC\tName" << (Namespaced ? "\tNamespace\n" : "\n");
       for (const auto &Item : Rows) {
         const auto *Row = Item.getAsObject();
         outs() << *Row->getString("addr") << '\t';
         if (auto CRC = Row->getInteger("crc"))
           outs() << format_hex(*CRC, 10);
         outs() << '\t';
-        outs().write_escaped(*Row->getString("name")) << '\n';
+        outs().write_escaped(*Row->getString("name"));
+        if (Namespaced) {
+          outs() << '\t';
+          if (auto Space = Row->getString("namespace"))
+            outs().write_escaped(*Space);
+          else if (auto Bytes = Row->getString("namespace_hex"))
+            outs() << "0x" << *Bytes;
+        }
+        outs() << '\n';
       }
     };
-    if (KernelExports) {
+    if (HeaderKernelExports) {
       const auto *Rows = Root ? Root->getArray("exports") : nullptr;
       if (!Rows) {
         errs() << "Linux kernel export response lacks exports\n";
@@ -337,7 +338,7 @@ int runHeaders(neverd_session_t Sess) {
       PrintExports(*Rows);
       return 0;
     }
-    if (ModuleImports) {
+    if (HeaderModuleImports) {
       auto *Rows = Root ? Root->getArray("imports") : nullptr;
       auto *Versions = Root ? Root->getArray("versions") : nullptr;
       if (!Rows || !Versions) {
@@ -368,7 +369,7 @@ int runHeaders(neverd_session_t Sess) {
       }
       return 0;
     }
-    if (ModuleInfo) {
+    if (HeaderModuleInfo) {
       auto *Records = Root ? Root->getArray("records") : nullptr;
       if (!Records) {
         errs() << "Linux .modinfo response lacks records\n";
