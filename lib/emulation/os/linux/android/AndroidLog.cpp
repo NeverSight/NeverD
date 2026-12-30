@@ -402,11 +402,11 @@ BionicResult Bionic::unsupportedLog(llvm::StringRef Detail) {
 }
 
 llvm::Expected<uint64_t> Bionic::logToken() {
-  auto Token = allocate(PageSize);
+  auto Token = allocate(Layout.PageSize);
   if (!Token || !*Token)
     return Token;
   ProcessServiceEvent Protect{
-      0, 0, {*Token, PageSize, 0, 0, 0, 0}, std::nullopt};
+      0, 0, {*Token, Layout.PageSize, 0, 0, 0, 0}, std::nullopt};
   auto R = kernelService(linux_model::ServiceKind::Mprotect, Protect);
   if (!R)
     return R.takeError();

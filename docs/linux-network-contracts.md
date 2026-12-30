@@ -329,7 +329,8 @@ server or promises that Android's entire networking stack is reproduced.
 ## Poll and epoll waits
 
 The shared Linux descriptor owner implements LP64 `poll`, `ppoll`,
-`epoll_create`/`epoll_create1`, `epoll_ctl`, `epoll_wait` and `epoll_pwait`.
+`epoll_create`/`epoll_create1`, `epoll_ctl`, `epoll_wait`, `epoll_pwait`
+and `epoll_pwait2`.
 AArch64 uses its native `ppoll`/`epoll_pwait` trap numbers; Android's `poll`,
 `ppoll`/`ppoll64` and epoll imports adapt to the same owner. No host socket,
 polling API or wall-clock wait supplies readiness.
@@ -356,6 +357,14 @@ virtual idle time. Raw ppoll updates the remaining timespec after revents;
 Android ppoll preserves its caller's timespec. Output faults retain earlier
 stores, with mixed-access fields refused explicitly. Temporary signal masks
 are unsupported.
+
+[`epoll_pwait2`](https://github.com/torvalds/linux/blob/v6.12/fs/eventpoll.c)
+accepts a null timeout for an indefinite wait or a pointer to a read-only
+LP64 relative timespec. Linux imports the timeout before the mask or file
+descriptor. An unreadable timespec returns `EFAULT`. Negative seconds or
+nanoseconds outside 0 to 999999999 return `EINVAL`. No remaining duration
+is written back. Both raw syscall 441 and Bionic `syscall` use this path.
+The [GKI 5.10 branches](android-gki-kernels.md) lack this syscall.
 
 Epoll owns a shared interest set across dup. Registration identity includes
 both the original fd number and the open description: closing that number

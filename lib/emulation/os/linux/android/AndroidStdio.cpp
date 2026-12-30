@@ -56,7 +56,7 @@ llvm::Expected<Bionic::InputStream *> Bionic::inputStream(uint64_t Handle) {
 llvm::Error Bionic::opaqueHandle(uint64_t Handle, llvm::StringRef Kind) {
   // An opaque token deliberately exposes no readable guest layout. FILE
   // allocations have a separate second page for their fallback byte buffer.
-  auto Mapped = CPU.canAccess(Handle, PageSize, UserAccessible);
+  auto Mapped = CPU.canAccess(Handle, Layout.PageSize, UserAccessible);
   if (!Mapped)
     return Mapped.takeError();
   if (!*Mapped)
@@ -109,7 +109,7 @@ llvm::Expected<bool> Bionic::prepareStreamBuffer(InputStream &Stream) {
   auto Buffer = allocate(**Size);
   if (!Buffer)
     return Buffer.takeError();
-  Stream.Buffer = *Buffer ? *Buffer : Stream.Token + PageSize;
+  Stream.Buffer = *Buffer ? *Buffer : Stream.Token + Layout.PageSize;
   Stream.Capacity = *Buffer ? **Size : 1;
   Stream.OwnBuffer = *Buffer != 0;
   if (!*Buffer)
@@ -175,7 +175,7 @@ BionicResult Bionic::openStream(const NativeCallEvent &Call) {
       return streamError(uint64_t(0) - **Opened, 0);
     FD = **Opened;
   }
-  auto Token = allocate(2 * PageSize);
+  auto Token = allocate(2 * Layout.PageSize);
   if (!Token)
     return Token.takeError();
   if (!*Token) {
@@ -189,7 +189,7 @@ BionicResult Bionic::openStream(const NativeCallEvent &Call) {
     return value(0);
   }
   ProcessServiceEvent Protect{
-      0, 0, {*Token, PageSize, 0, 0, 0, 0}, std::nullopt};
+      0, 0, {*Token, Layout.PageSize, 0, 0, 0, 0}, std::nullopt};
   auto Protected = kernelService(linux_model::ServiceKind::Mprotect, Protect);
   if (!Protected)
     return Protected.takeError();
@@ -406,7 +406,7 @@ BionicResult Bionic::bufferStream(const NativeCallEvent &Call) {
   Stream.BufferMode = Mode;
   Stream.OwnBuffer = Stream.EndOfFile = false;
   Stream.Begin = Stream.End = 0;
-  Stream.Buffer = Stream.Token + PageSize;
+  Stream.Buffer = Stream.Token + Layout.PageSize;
   Stream.Capacity = 1;
   if (Mode == 2)
     return value(0);

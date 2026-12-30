@@ -26647,7 +26647,8 @@ dependencies, signal delivery and thread creation. Those OS semantics remain in
 `os/linux/process/` and `os/linux/kernel/`; the generic CPU/runtime does not infer Linux from KVM or Windows
 from WHP. The Windows driver lifecycle remains independently available.
 
-Android native function workloads use `android-aarch64-api28-v1`; see
+Android native function workloads use `android-aarch64-api28-v1` or
+`android-x86_64-api28-v1`. See
 [the Android contract](android-native-emulation.md). Loader-owned
 `readELFProgramLinking` decodes original dynamic metadata without section-table
 requirements. `os/linux/android/` owns Android linking and Bionic behavior,
@@ -26658,8 +26659,9 @@ existing budget; OS models do not replace CPU hooks to collect traces.
 Selected Android execution observations instead use `ExecutionSession` watches
 to read stopped scalar state and explicit memory. `AndroidObservation` owns
 shared C++/JSON admission and capture, and the runtime owns watch continuation.
-Register-relative observations resolve the captured x0–x30/SP state in that
-same owner, with checked signed offsets and complete readable extents. They
+Register-relative observations resolve the selected guest's scalar registers,
+stack pointer and thread base in that same owner, with checked signed offsets
+and complete readable extents. They
 share fixed-read output reservation, snapshot ordering and fail-stop behavior;
 JSON only translates explicit register names and scalar inputs.
 Checked quantum boundaries precede a watch of the next instruction, so a
@@ -26791,9 +26793,9 @@ Linux's optional `ThreadContext` is the sole identity and thread-exit input
 for named, variadic and raw services; an absent context retains the existing
 single-thread Linux contract. Bionic process state is never copied on a switch.
 Fixed foreign task observations cannot occupy the identity range reserved for
-Android children. `LinuxPIDFD` reads local task membership from the same live
-provider as `/proc`; the fixed catalogue does not freeze child existence.
-Local thread-bound pidfds remain unsupported until exit readiness is modeled.
+Android children. `LinuxPIDFD` reads local task membership from the same
+thread owner as `/proc`. Its lifetime query skips runnability calculations
+because determining whether a thread sleeps can itself poll a pidfd.
 `AndroidAllocation` owns the optional `malloc_fill_byte` input: only explicit
 `malloc` and `realloc` requests use it, before preserving a reallocated prefix.
 `calloc` and internal allocations retain zero initialization. No CPU backend
@@ -30438,6 +30440,11 @@ kernel or a declared configs module and checks the architecture.
 kernel banner and derives optional Android branch and KMI labels.
 Both queries borrow the decoded bytes.
 
+The headers query can supply initial `uname` values to a process client.
+Only an explicit process option exposes the declared identity to Linux
+and the Android Bionic wrappers. The process model never infers runtime
+settings or the active GKI branch from build options.
+
 ## arm64 Linux alternatives
 
 A linked arm64 Linux alternatives record gives the patch site and replacement
@@ -31430,25 +31437,31 @@ admission happen before loading; unlisted and available-but-unmodeled calls
 retain their unsupported boundary.
 
 `LinuxGKIKernels.def` owns released Android GKI branch identifiers and the
-versioned `pidfd_open` flag mask, nonleader error and iovec import policy. JSON and C++ options
+versioned `pidfd_open` flag mask, nonleader error, signal scope constants,
+eventfd write sizes, timerfd iterator support, futex family, duplication query
+and iovec import policy. JSON and C++ options
 select that contract
 explicitly; Android's Bionic API level does not infer it. `LinuxServices`
 dispatches the shared kernel call, and `LinuxFiles` owns process descriptors
-alongside regular files and standard streams. `LinuxWriteBuffers` supplies one
-version-selected vector importer for captured output, regular-file writes and
-the validation before a pidfd's missing write operation. `LinuxOutput` owns
+alongside regular files and standard streams. `LinuxIOVectors` imports
+read and write metadata with the selected release's validation order.
+Blocked transfers own their imported ranges and retain the open description.
+A read cursor tracks progress across page, record and vector boundaries.
+Each provider owns the outcome of a short transfer. `LinuxOutput` owns
 captured stdout/stderr budgets and byte sinks. There
 is no host process lookup or parallel descriptor namespace. `LinuxKernelOptions`
 also owns an optional fixed catalogue of additional live guest tasks. A declared
 closed catalogue supplies lookup absence; an omitted one leaves foreign targets
 unsupported. Shared kernel validation rejects contradictory priority observations
-and cooperative Android thread mode before loading. `LinuxPIDFD` checks target
+and reserved child IDs before loading. `LinuxPIDFD` checks target
 class before reserving a descriptor, with release-specific nonleader errors.
-`LinuxPoll` uses that same descriptor owner for zero-timeout pidfd queries.
+Local pidfd transfers share the existing descriptor owner. Signals enter the
+process or thread queue selected by the pidfd and the release-specific flags.
+`LinuxPoll` uses that same descriptor owner for pidfd queries.
 It imports timeout and descriptor metadata before readiness selection, checks
 the declared descriptor limit, and commits only ordered revents fields through
-the shared user-copy policy. Its fixed live observations do not infer exits,
-blocking waits, temporary masks or other descriptor readiness.
+the shared user-copy policy. The poll, select and epoll paths observe a
+nonleader's kernel exit independently of its user-mode join.
 See
 [released GKI contracts](android-gki-kernels.md) for pinned source evidence and
 the limits of this implemented subset.

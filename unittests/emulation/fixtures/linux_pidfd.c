@@ -11,12 +11,16 @@ enum {
   Mprotect = 226,
   Munmap = 215,
   ClockGetTime = 113,
+  ClockGetRes = 114,
   Nanosleep = 101,
   PPoll = 73,
+  Fcntl = 25,
+  Pending = 136,
   GetPID = 172,
   OpenAt = 56,
   Close = 57,
   Read = 63,
+  ReadV = 65,
   Write = 64,
   WriteV = 66,
   Seek = 62,
@@ -28,12 +32,16 @@ enum {
   Mprotect = 10,
   Munmap = 11,
   ClockGetTime = 228,
+  ClockGetRes = 229,
   Nanosleep = 35,
   PPoll = 271,
+  Fcntl = 72,
+  Pending = 127,
   GetPID = 39,
   OpenAt = 257,
   Close = 3,
   Read = 0,
+  ReadV = 19,
   Write = 1,
   WriteV = 20,
   Seek = 8,
@@ -88,6 +96,40 @@ static void require(int condition, unsigned code) {
 static U64 pidfd(U64 pid, U64 flags) {
   return linux_service(434, pid, flags, 0);
 }
+static U64 send_signal(U64 fd, U64 sig, U64 flags) {
+  return call6(424, fd, sig, 0, flags, 0, 0);
+}
+static void operations(U64 self, char release) {
+  U64 all = (U64)-1;
+  U64 fd = pidfd(self, 0x800);
+  require(fd == 3, 141);
+  require(linux_service(438, all, all, 1) == (U64)-22, 142);
+  require(linux_service(438, all, fd, 0) == (U64)-9, 143);
+  require(linux_service(438, 1, fd, 0) == (U64)-9, 144);
+  require(linux_service(438, fd | (1UL << 32), fd, 1UL << 32) == 4, 145);
+  require(linux_service(Fcntl, 4, 1, 0) == 1, 146);
+  require(linux_service(Fcntl, 4, 3, 0) == 0x802, 147);
+  require(linux_service(438, fd, 0, 0) == (U64)-24, 148);
+  require(linux_service(438, fd, 8, 0) == (U64)-9, 149);
+  require(send_signal(all, 0, 3) == (U64)-22, 150);
+  require(send_signal(0, 0, 0) == (U64)-9, 151);
+  require(send_signal(4, 65, 0) == (U64)-22, 152);
+  require(send_signal(4, 0, 1UL << 32) == 0, 153);
+  require(send_signal(4, 0, 1) == (release == '0' ? (U64)-22 : 0), 154);
+  require(send_signal(4, 0, 2) == (release == '0' ? (U64)-22 : 0), 155);
+  require(send_signal(-10000, 0, 0) == (release == '0' ? (U64)-9 : 0), 156);
+  require(send_signal(-20000, 0, 0) == (release == '1' ? 0 : (U64)-9), 157);
+  require(send_signal(-10001, 0, 0) == (release == '2' ? 0 : (U64)-9), 158);
+  require(linux_service(438, -10000, 0, 0) == (U64)-9, 159);
+  require(linux_service(Close, 3, 0, 0) == 0, 160);
+  require(send_signal(3, 10, 0) == (U64)-9, 161);
+  U64 pending = all;
+  require(linux_service(Pending, (U64)&pending, 8, 0) == 0 && !pending, 162);
+  require(send_signal(4, 10UL | (1UL << 32), 0) == 0, 163);
+  require(linux_service(Pending, (U64)&pending, 8, 0) == 0 &&
+              pending == (1UL << 9),
+          164);
+}
 void process_main(U64 *stack) {
   require(stack[0] == 3, 90);
   const char **arguments = (const char **)(stack + 1);
@@ -100,6 +142,21 @@ void process_main(U64 *stack) {
     finish(0);
   }
   U64 self = linux_service(GetPID, 0, 0, 0);
+  if (mode == 's') {
+    operations(self, arguments[2][0]);
+    finish(0);
+  }
+  if (mode == 'x' || mode == 'y' || mode == 'i') {
+    U64 fd = pidfd(mode == 'i' ? self : 2000, 0);
+    require(fd == 3, 165);
+    if (mode == 'x')
+      send_signal(fd, 0, 0);
+    else if (mode == 'y')
+      linux_service(438, fd, 0, 0);
+    else
+      call6(424, fd, 10, (U64)&self, 0, 0, 0);
+    finish(166);
+  }
   if (mode == 'o' || mode == 'h' || mode == 'j' || mode == 'k' || mode == 'r') {
     struct time_value {
       long seconds, nanoseconds;
@@ -215,6 +272,44 @@ void process_main(U64 *stack) {
     }
     finish(0);
   }
+  if (mode == 'a') {
+    struct {
+      U64 seconds, nanoseconds;
+    } value;
+    static const int ids[] = {0,  1,     2,     3,     4,     5,      6,     7,
+                              8,  9,     11,    -2,    -3,    -4,     -6,    -7,
+                              -8, -8002, -8003, -8004, -8006, -16006, -16007};
+    for (unsigned i = 0; i != sizeof(ids) / sizeof(ids[0]); ++i) {
+      const int id = ids[i];
+      const U64 encoded = 0x8765432100000000UL | (unsigned)id;
+      const U64 expected = id == 5 || id == 6             ? 3333333
+                           : id < 0 && (id & 3) != 2      ? 3333334
+                           : id == 2 || id == 3 || id < 0 ? 1
+                                                          : 700;
+      value.seconds = ~0UL;
+      value.nanoseconds = ~0UL;
+      require(linux_service(ClockGetRes, encoded, 0, 0) == 0, 131 + i);
+      require(linux_service(ClockGetRes, encoded, (U64)&value, 0) == 0 &&
+                  !value.seconds && value.nanoseconds == expected,
+              155 + i);
+    }
+    require(linux_service(ClockGetRes, 10, 1, 0) == (U64)-22, 180);
+    require(linux_service(ClockGetRes, 1, 1, 0) == (U64)-14, 181);
+    require(linux_service(ClockGetRes, (U64)-1, 0, 0) == (U64)-22, 182);
+    require(linux_service(ClockGetRes, (U64)-24006, 0, 0) == (U64)-22, 183);
+    require(linux_service(ClockGetRes, (U64)-16002, 1, 0) == (U64)-22, 184);
+    require(linux_service(ClockGetTime, (U64)-16002, 1, 0) == (U64)-22, 185);
+    require(linux_service(ClockGetTime, (U64)-8004, (U64)&value, 0) == 0 &&
+                value.seconds == 12 && value.nanoseconds == 13,
+            186);
+    require(linux_service(ClockGetTime, (U64)-3, (U64)&value, 0) == 0 &&
+                value.seconds == 14 && value.nanoseconds == 15,
+            187);
+    require(linux_service(ClockGetTime, 3, (U64)&value, 0) == 0 &&
+                value.seconds == 16 && value.nanoseconds == 17,
+            188);
+    finish(0);
+  }
   if (mode == 'q' || mode == 'z' || mode == 'w') {
     U64 id = mode == 'q' ? (U64)-16006 : mode == 'z' ? (U64)-29 : (U64)-2;
     linux_service(ClockGetTime, id, ~0UL, 0);
@@ -289,7 +384,8 @@ void process_main(U64 *stack) {
     finish(0);
   }
   if (mode == 'v') {
-    int single_buffer = arguments[2][0] == '1';
+    int single_buffer = (arguments[2][0] - '0') & 1;
+    int mode_first = (arguments[2][0] - '0') & 2;
     U64 fd = pidfd(self, 0);
     require(fd == 3, 51);
     U64 region = call6(Mmap, 0, 8192, 3, 0x22, ~0UL, 0);
@@ -304,7 +400,17 @@ void process_main(U64 *stack) {
     require(linux_service(WriteV, 2, (U64)tail, 2) == expected, 56);
     require(linux_service(WriteV, fd, (U64)&capped, 1) == expected, 57);
     const Vector multiple[] = {capped, {(void *)1, 0}};
-    require(linux_service(WriteV, fd, (U64)multiple, 2) == (U64)-14, 58);
+    require(linux_service(WriteV, fd, (U64)multiple, 2) ==
+                (mode_first ? (U64)-22 : (U64)-14),
+            58);
+    require(linux_service(ReadV, fd, (U64)multiple, 2) ==
+                (mode_first ? (U64)-22 : (U64)-14),
+            164);
+    require(linux_service(ReadV, fd, (U64)tail, 2) == expected, 165);
+    require(linux_service(ReadV, 1, (U64)multiple, 2) ==
+                (mode_first ? (U64)-9 : (U64)-14),
+            166);
+    require(linux_service(ReadV, 100, (U64)multiple, 2) == (U64)-9, 167);
     require(linux_service(Close, fd, 0, 0) == 0, 59);
     require(linux_service(Munmap, region, 8192, 0) == 0, 60);
     finish(0);
@@ -349,7 +455,13 @@ void process_main(U64 *stack) {
   require(linux_service(Write, first, ~0UL, 1) == (U64)-22, 18);
   require(linux_service(Seek, first, 0, 0) == (U64)-29, 19);
   require(linux_service(WriteV, first, ~0UL, 0) == (U64)-22, 33);
-  require(linux_service(WriteV, first, ~0UL, 1) == (U64)-14, 34);
+  U64 bad_array = arguments[2][0] == '1' ? (U64)-22 : (U64)-14;
+  require(linux_service(WriteV, first, ~0UL, 1) == bad_array, 34);
+  require(linux_service(ReadV, first, ~0UL, 1) == bad_array, 168);
+  require(linux_service(ReadV, first, ~0UL, 0) == (U64)-22, 169);
+  require(linux_service(WriteV, file, ~0UL, 1) ==
+              (arguments[2][0] == '1' ? (U64)-9 : (U64)-14),
+          170);
   const struct {
     const void *base;
     U64 length;
@@ -366,7 +478,8 @@ void process_main(U64 *stack) {
     const void *base;
     U64 length;
   } invalid_range = {(void *)~0UL, 1};
-  require(linux_service(WriteV, first, (U64)&invalid_range, 1) == (U64)-14, 38);
+  require(linux_service(WriteV, first, (U64)&invalid_range, 1) == bad_array,
+          38);
   const struct {
     const void *base;
     U64 length;

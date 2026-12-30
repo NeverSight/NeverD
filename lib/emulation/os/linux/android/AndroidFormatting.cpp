@@ -8,10 +8,13 @@
 #include "AndroidThreads.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
 #include <limits>
 
 namespace neverd::emulation::android_model {
-// Android 9 LP64 and AAPCS64 policies live together here. In particular, host
+// Android 9 LP64 and guest ABI policies live together here. In particular, host
 // va_list, long, wchar_t, printf and the Windows DbgPrint model are not used.
 class Bionic::StringFormatter {
 public:
@@ -181,14 +184,16 @@ llvm::Error Bionic::StringFormatter::render(llvm::StringRef Format) {
         return E;
       }
     }
-    enum { Default, Byte, Short, Long } Length = Default;
+    enum { Default, Byte, Short, Long, OtherWide } Length = Default;
     if (Format.consume_front("hh"))
       Length = Byte;
     else if (Format.consume_front("h"))
       Length = Short;
-    else if (Format.consume_front("ll") || Format.consume_front("l") ||
-             Format.consume_front("j") || Format.consume_front("z") ||
-             Format.consume_front("t") || Format.consume_front("q"))
+    else if (Format.consume_front("ll") || Format.consume_front("j") ||
+             Format.consume_front("z") || Format.consume_front("t") ||
+             Format.consume_front("q"))
+      Length = OtherWide;
+    else if (Format.consume_front("l"))
       Length = Long;
     if (Format.empty())
       return unsupported(diagnostic::FormatIncompleteConversion);
@@ -199,7 +204,7 @@ llvm::Error Bionic::StringFormatter::render(llvm::StringRef Format) {
       Conversion += 'a' - 'A';
     }
     std::string Digits, Prefix;
-    uint64_t Zeros = 0;
+    uint64_t Zeros = 0, TrailingZeros = 0;
     if (Conversion == 's' || Conversion == 'c' || Conversion == '%') {
       if (Length != Default)
         return unsupported(diagnostic::FormatTextLength);
@@ -222,16 +227,57 @@ llvm::Error Bionic::StringFormatter::render(llvm::StringRef Format) {
           Digits = std::move(*S);
         }
       }
+    } else if (Conversion == 'f' || Conversion == 'F') {
+      if (Length != Default && Length != Long)
+        return unsupported(diagnostic::FormatConversion);
+      auto V = Arguments.nextFloating();
+      if (!V)
+        return V.takeError();
+      if (*V >> 63)
+        Prefix = "-";
+      else if (Plus)
+        Prefix = "+";
+      else if (Space)
+        Prefix = " ";
+      const uint64_t Magnitude = *V & (UINT64_MAX >> 1);
+      constexpr uint64_t Infinity = UINT64_C(0x7ff0000000000000);
+      if (Magnitude >= Infinity) {
+        Zero = false;
+        if (Magnitude == Infinity)
+          Digits = Conversion == 'F' ? "INF" : "inf";
+        else
+          Digits = Conversion == 'F' ? "NAN" : "nan";
+      } else {
+        // All finite binary64 fractions terminate within 1074 decimal places.
+        // Limit the locale-independent conversion to that exact expansion.
+        // Count any additional zeros through the bounded output sink.
+        static_assert(std::numeric_limits<double>::is_iec559 &&
+                      std::numeric_limits<double>::digits == 53);
+        constexpr unsigned Places = 1074;
+        std::array<char, 309 + 1 + Places> Buffer;
+        const auto Requested = HasPrecision ? Precision : 6;
+        const auto Used = std::min<uint64_t>(Requested, Places);
+        auto Converted =
+            std::to_chars(Buffer.data(), Buffer.data() + Buffer.size(),
+                          std::bit_cast<double>(Magnitude),
+                          std::chars_format::fixed, int(Used));
+        if (Converted.ec != std::errc())
+          return failure(diagnostic::FormatResultLimit);
+        Digits.assign(Buffer.data(), Converted.ptr);
+        if (Alternate && !Used)
+          Digits.push_back('.');
+        TrailingZeros = Requested - Used;
+      }
     } else if (Conversion == 'd' || Conversion == 'i' || Conversion == 'u' ||
                Conversion == 'o' || Conversion == 'x' || Conversion == 'X' ||
                Conversion == 'p') {
       const bool Pointer = Conversion == 'p';
       if (Pointer && Length != Default)
         return unsupported(diagnostic::FormatPointerLength);
-      unsigned Bits = Pointer || Length == Long ? 64
-                      : Length == Byte          ? 8
-                      : Length == Short         ? 16
-                                                : 32;
+      unsigned Bits = Pointer || Length == Long || Length == OtherWide ? 64
+                      : Length == Byte                                 ? 8
+                      : Length == Short                                ? 16
+                                                                       : 32;
       auto V = Arguments.next(Bits == 64 ? 8 : 4);
       if (!V)
         return V.takeError();
@@ -271,7 +317,7 @@ llvm::Error Bionic::StringFormatter::render(llvm::StringRef Format) {
     } else {
       return unsupported(diagnostic::FormatConversion);
     }
-    uint64_t Size = Prefix.size() + Zeros + Digits.size();
+    uint64_t Size = Prefix.size() + Zeros + Digits.size() + TrailingZeros;
     uint64_t Padding = Width > Size ? Width - Size : 0;
     if (!Left && !Zero)
       if (auto E = emit(Padding, {}, ' '))
@@ -284,6 +330,8 @@ llvm::Error Bionic::StringFormatter::render(llvm::StringRef Format) {
     if (auto E = emit(Zeros, {}, '0'))
       return E;
     if (auto E = emit(Digits.size(), Digits))
+      return E;
+    if (auto E = emit(TrailingZeros, {}, '0'))
       return E;
     if (Left)
       if (auto E = emit(Padding, {}, ' '))

@@ -360,3 +360,180 @@ the fragment boundary or EOF. The selected fragments share limits of
 ordinary single-link files qualify as modules. The reader checks CRC-format
 regular files, skips non-files, rejects truncated members and stages
 no device nodes.
+
+### Kernel identity
+
+Use `headers --json` or Python's `Session.headers` to read `linux_identity`.
+The loader checks the [linked build banner and UTS namespace](https://github.com/torvalds/linux/blob/v6.12/init/version-timestamp.c)
+against each other and the image architecture. Repeated identical records
+count once. A missing or ambiguous match omits the object. The initial
+hostname and domain can change after boot.
+
+The `uname` object can be copied into the [process options](process-emulation.md#linux-profile-semantics)
+for a matching guest architecture. For example, with a loaded arm64 image
+and an Android arm64 library on disk, use the following Python snippet.
+
+```python
+import json
+
+build = session.headers["linux_identity"]
+assert build["machine"] == "aarch64"
+options = {"linux_kernel": {"uname": build["uname"]},
+           "android": {"entry_symbol": "check_platform", "initialize": False}}
+report = session.emulate_process("libcheck.so", "android-aarch64-api28-v1",
+                                 json.dumps(options))
+```
+
+For an [Android release string with a KMI generation](https://source.android.com/docs/core/architecture/kernel/gki-versioning)
+like `6.6.42-android15-3-example`, `android_branch` is `android15-6.6` and
+`kmi_version` is `6.6-android15-3`. The labels describe the string. They do
+not establish binary compatibility or select a [GKI contract](android-gki-kernels.md).
+
+### Prepare process options from the image
+
+Use the linked kernel and the user ELF as separate inputs. For example,
+to run a Linux executable with its initial kernel identity, use
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/vmlinuz \
+  --uts-files guest.elf > options.json
+neverd emulate guest.elf --profile=linux-elf64-v1 --options=- < options.json
+```
+
+For Android native workloads, keep the entry and library options in a
+separate file. This example explicitly selects the GKI label in a matching
+arm64 image. The process parser checks that it names a released contract.
+
+```sh
+echo '{"android":{"entry_symbol":"check_platform","initialize":false}}' > base.json
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --gki-from-image libcheck.so > options.json
+neverd emulate libcheck.so --profile=android-aarch64-api28-v1 \
+  --options=- < options.json
+```
+
+The script checks the two architectures, requires an unambiguous
+`linux_identity` and copies `uname`. When available, the embedded
+`CONFIG_HZ` supplies `linux_time.tick_hz`. Missing configuration leaves
+that setting alone. On x86-64 the only valid `linux_kernel.page_size` is
+4096. On arm64 the script uses an explicit Image granule or a matching embedded
+`CONFIG_ARM64_*K_PAGES` setting. When both are absent it leaves this
+option alone. Big-endian arm64 input, invalid configuration and conflicting
+observations stop preparation. The ELF still has to load at the selected
+[guest page size](process-emulation.md). An API level alone never selects
+a kernel. A matching branch label cannot attest to image provenance.
+
+Runtime placement and memory usage cannot be inferred from an Image.
+To replay `getcpu`, `sched_getaffinity`, `sched_setaffinity`, `sysinfo` and Bionic processor and
+memory queries, include [`linux_kernel.cpu` and `linux_kernel.sysinfo`](process-emulation.md)
+in the base options as needed. Android `sysconf(_SC_CLK_TCK)` reads the
+user ABI's `AT_CLKTCK` from `android.auxiliary_vector`, independently of
+the kernel's `CONFIG_HZ`.
+
+To supply placement and [CPU sysfs files](https://github.com/torvalds/linux/blob/v6.12/drivers/base/cpu.c)
+together, pass `--cpu-topology topology.json`. For example, the following
+observation describes seven possible CPUs, six present, four online and
+two in the initial task mask. It assumes a kernel built for up to 64 CPUs.
+
+```json
+{"current":6,"node":1,"nr_cpu_ids":8,"mask_bytes":8,
+ "configured":7,"affinity":[2,6],"possible":"0-4,6-7",
+ "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},{"cpu":6,"node":1}],
+ "present":"0-3,6-7","online":"0,2-3,6","kernel_max":63}
+```
+
+The script writes `linux_kernel.cpu` and five newline-terminated files
+under `/sys/devices/system/cpu/`. The three input lists use ordered CPU
+IDs or inclusive ranges. `offline` is `possible` minus `online`, here
+`1,4,7`. If the architecture reports additional offline CPUs, include
+the observed `total_cpus`. When this exceeds `nr_cpu_ids`, the kernel
+appends a comma and the extra range, even when the first list is empty.
+`kernel_max` is `CONFIG_NR_CPUS` minus one. Supply it when the image lacks
+that setting and does not explicitly disable SMP. The script checks for
+contradictions, including a disabled sysfs or nonmatching base options.
+
+`configured` is the observed configured count. `online` in the process
+options is the number of online IDs. The affinity list must contain
+`current` and only online CPUs. To change affinity at run time, supply
+the optional `allowed_cpus` list. Each CPU must be online and have a
+node. In this example, a one-byte `sched_setaffinity` mask of `0x08`
+moves the thread to CPU 3 on node 0. System CPU lists stay fixed and
+`getcpu` follows the new placement. No host CPU data, per-core directory
+enumeration or hotplug behavior is implied.
+
+A kernel built with `CONFIG_RSEQ=n` automatically adds `rseq` to
+`linux_kernel.unavailable_syscalls`. The guest then receives `ENOSYS`
+even for an invalid registration pointer. A missing configuration leaves
+availability unknown. For an enabled target, supply the [registration
+ABI and CPU observations](process-emulation.md) in the base options.
+The script checks for contradictory absence, debug, concurrency ID and
+time-slice settings. Neither the GKI label nor the CPU snapshot proves
+that the syscall is enabled.
+
+`--uts-files` opts into the [closed file catalogue](process-emulation.md).
+It adds the initial [UTS sysctl](https://github.com/torvalds/linux/blob/v6.12/kernel/utsname_sysctl.c)
+strings for `ostype`, `osrelease`, `version`, `hostname` and `domainname`
+under `/proc/sys/kernel`. Each file contains the value and a newline.
+Existing paths are preserved and a name collision is an error.
+This supplies static bytes only. It provides no file metadata or sysctl
+writes. Selecting the option when the kernel configuration is absent
+asserts that these paths exist.
+
+Two more flags request individual files from the same image.
+
+* `--proc-version` adds the initial [`/proc/version`](https://github.com/torvalds/linux/blob/v6.12/fs/proc/version.c)
+  line, available in `linux_identity.proc_version`. It requires a recognized
+  [`linux_proc_banner` format](https://github.com/torvalds/linux/blob/v6.12/init/version.c)
+  and matching release, compiler and UTS version. A distribution suffix
+  present only in the boot banner is omitted.
+* `--proc-config` adds [`/proc/config.gz`](https://github.com/torvalds/linux/blob/v6.12/kernel/configs.c)
+  when `CONFIG_IKCONFIG_PROC=y`. The script checks the original gzip stream
+  against the header digest and copies the bytes without recompressing them.
+
+Both flags reject missing evidence or a disabled procfs. For example,
+to read all seven files from a GKI with these options enabled, run
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --gki-from-image --uts-files --proc-version \
+  --proc-config libcheck.so > options.json
+neverd emulate libcheck.so --profile=android-aarch64-api28-v1 --options=- < options.json
+```
+
+`--options=-` reads a single JSON object from standard input up to EOF.
+It avoids an operating system's command-line size limit. The same SDK
+byte and metadata limits apply to both forms.
+
+### Read selected device tree properties
+
+A board image can supply property bytes for a Linux ELF or Android native
+library. Choose the board explicitly. For example, to read two files
+from the second tree in `vendor_boot`, run
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model \
+  --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
+```
+
+The reader accepts [flattened device trees](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)
+with version 17 and compatibility version 16, [concatenated DTBs and Android DT tables](https://source.android.com/docs/core/architecture/bootloader/dtb-images),
+the DTB section of [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header)
+and [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions).
+[Table v0 and v1](https://android.googlesource.com/platform/system/libufdt/+/refs/heads/main/utils/src/mkdtboimg.py)
+entries may share an identical extent. Version 1 also supports zlib and
+gzip entries. A tree has a 16 MiB limit before and after decompression.
+A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
+multiple entries. The vendor ramdisk index is independent. The reader
+does not search the kernel for appended trees or apply overlays.
+
+Each `--dt-property` adds one literal catalogue path. Use the
+[Linux device tree paths](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw)
+the program opens. These entries expose selected property bytes without
+recreating the procfs symlink or enumerating a complete sysfs tree.
+Binary cells retain big-endian order. String lists retain NUL separators
+and a zero-length flag creates an empty file. Files marked `security-`,
+missing properties, conflicting paths and an explicitly disabled kernel
+interface are rejected. Use a final tree if bootloader fixups matter.
+No model, CPU count or device access is inferred from the file.

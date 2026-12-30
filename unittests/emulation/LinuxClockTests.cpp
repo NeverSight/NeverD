@@ -6,6 +6,8 @@
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxTime.h"
 
+#include "neverd/emulation/ProcessReport.h"
+
 namespace neverd::emulation {
 namespace {
 TEST(LinuxClock, IdleAdvancementSharesElapsedTimeWithoutOverflowingEpochs) {
@@ -115,6 +117,50 @@ TEST(LinuxClock, ProcessCPUObservationsShareAliasesAndRemainFixedWhileIdle) {
   auto E = linux_model::validateTimeOptions(*Options);
   ASSERT_TRUE(bool(E));
   EXPECT_EQ(llvm::toString(std::move(E)), linux_model::TimeClockOption);
+}
+TEST(LinuxClock, GranularityAndAlarmStateAreIndependentOfClockSamples) {
+  auto Inputs = processOptionsFromJSON(
+      R"({"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":41,"alarm_rtc":false}})");
+  ASSERT_TRUE(bool(Inputs)) << llvm::toString(Inputs.takeError());
+  ASSERT_TRUE(Inputs->LinuxTime);
+  EXPECT_EQ(Inputs->LinuxTime->TickHz, 300u);
+  EXPECT_EQ(Inputs->LinuxTime->HRTimerResolutionNS, 41u);
+  EXPECT_EQ(Inputs->LinuxTime->AlarmRTC, false);
+  for (
+      const char *Fields :
+      {R"("tick_hz":11)", R"("tick_hz":12288)", R"("tick_hz":4294967596)",
+       R"("hrtimer_resolution_ns":0)", R"("hrtimer_resolution_ns":1000000000)",
+       R"("hrtimer_resolution_ns":true)", R"("alarm_rtc":0)",
+       R"("alarm_rtc":false,"clocks":[{"id":8,"seconds":0,"nanoseconds":1}])"}) {
+    auto Bad = processOptionsFromJSON(std::string("{\"linux_time\":{") +
+                                      Fields + "}}");
+    EXPECT_FALSE(bool(Bad)) << Fields;
+    if (!Bad)
+      llvm::consumeError(Bad.takeError());
+  }
+}
+TEST(LinuxClock, ThreadCPUObservationsResolveAliasesWithoutWallTimeBilling) {
+  std::optional<LinuxTimeOptions> Options{std::in_place};
+  Options->AdvanceOnIdle = true;
+  Options->NanosecondsPerInstruction = 53;
+  Options->Clocks = {
+      {-2, {2, 7}}, {-8003, {4, 6}}, {-4, {5, 1}}, {-8010, {9, 6}}};
+  ASSERT_FALSE(bool(linux_model::validateTimeOptions(*Options)));
+  linux_model::LinuxClock Clock(Options);
+  ProcessResult R{ProcessProfile::LinuxELF64,
+                  GuestArchitecture::X64,
+                  ExecutionBackendKind::Unicorn,
+                  {}};
+  ASSERT_TRUE(Clock.accountInstructions(2, R));
+  ASSERT_TRUE(Clock.advanceTo(1000000002, R));
+  for (int ID : {3, -2, -8002}) {
+    ASSERT_TRUE(Clock.read(ID, R));
+    EXPECT_EQ(Clock.read(ID, R)->Seconds, 2);
+    EXPECT_EQ(Clock.read(ID, R)->Nanoseconds, 7);
+  }
+  EXPECT_EQ(Clock.read(-3, R)->Seconds, 4);
+  EXPECT_EQ(Clock.read(-8004, R)->Seconds, 5);
+  EXPECT_EQ(Clock.read(-8010, R)->Seconds, 9);
 }
 TEST(LinuxClock, RawMonotonicSharesElapsedTimeButKeepsItsIndependentEpoch) {
   std::optional<LinuxTimeOptions> Options{std::in_place};
@@ -234,7 +280,7 @@ TEST(LinuxClock, BootTimeRequiresAnIndependentEpochAndKeepsItsSuspendOffset) {
 }
 
 TEST(LinuxClock, RawMonotonicAdmissionDoesNotEnableOtherClockPolicies) {
-  for (int ID : {3, 5, 6, 8, 9, 11}) {
+  for (int ID : {5, 6, 8, 9, 11}) {
     SCOPED_TRACE(ID);
     LinuxTimeOptions Options;
     Options.Clocks[ID] = {3, 4};

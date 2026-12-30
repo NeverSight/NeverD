@@ -1,12 +1,13 @@
-//===- LinuxTaskState.cpp - Addresses a task registers for exit ----------===//
+//===- LinuxTaskState.cpp - Per-thread Linux task state ------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// set_tid_address and set_robust_list, following kernel/fork.c and
-/// kernel/futex/syscalls.c, and the mm_release effects of a task's exit.
+/// Per-thread names, placement, clear_child_tid and robust futex list heads,
+/// following kernel/sys.c, kernel/sched/syscalls.c, kernel/fork.c and
+/// kernel/futex/syscalls.c.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -32,6 +33,101 @@ uint64_t LinuxTaskState::setRobustList(uint64_t Task, uint64_t Head,
     return uint64_t(0) - InvalidArgument;
   RobustList[Task] = Head;
   return 0;
+}
+
+uint64_t LinuxTaskState::robustHead(uint64_t Task) const {
+  auto It = RobustList.find(Task);
+  return It == RobustList.end() ? 0 : It->second;
+}
+
+std::optional<llvm::StringRef>
+LinuxTaskState::name(uint64_t Task,
+                     const std::optional<LinuxFileOptions> &Files) const {
+  if (auto It = Names.find(Task); It != Names.end())
+    return It->second;
+  if (Files && Files->DynamicProc)
+    return Files->DynamicProc->Name;
+  return std::nullopt;
+}
+
+const LinuxTaskState::Placement *
+LinuxTaskState::placement(uint64_t Task) const {
+  auto It = Placements.find(Task);
+  return It == Placements.end() ? nullptr : &It->second;
+}
+
+std::array<uint32_t, 2>
+LinuxTaskState::cpuAndNode(uint64_t Task,
+                           const LinuxCPUObservation &Initial) const {
+  if (const auto *P = placement(Task))
+    return {P->Current, P->Node};
+  return {Initial.Current, Initial.Node};
+}
+
+uint64_t LinuxTaskState::setAffinity(uint64_t Task,
+                                     const LinuxCPUObservation &Initial,
+                                     llvm::ArrayRef<uint8_t> Requested) {
+  const uint32_t Current = cpuAndNode(Task, Initial)[0];
+  Placement Next{Initial.NRCPUIds, 0, std::vector<uint8_t>(Initial.MaskBytes)};
+  // Model a stable active cpuset. Retain a permitted current CPU and
+  // otherwise use the lowest permitted ID, without consulting the host.
+  for (auto [ID, Node] : Initial.AllowedCPUs) {
+    const uint8_t Bit = 1U << (ID % 8);
+    if (ID / 8 >= Requested.size() || !(Requested[ID / 8] & Bit))
+      continue;
+    Next.Mask[ID / 8] |= Bit;
+    if (Next.Current == Initial.NRCPUIds || ID == Current) {
+      Next.Current = ID;
+      Next.Node = Node;
+    }
+  }
+  if (Next.Current == Initial.NRCPUIds)
+    return uint64_t(0) - InvalidArgument;
+  Placements.insert_or_assign(Task, std::move(Next));
+  return 0;
+}
+
+void LinuxTaskState::inherit(uint64_t Parent, uint64_t Child) {
+  if (auto It = Names.find(Parent); It != Names.end())
+    Names[Child] = It->second;
+  else
+    Names.erase(Child);
+  if (const auto *P = placement(Parent))
+    Placements.insert_or_assign(Child, *P);
+  else
+    Placements.erase(Child);
+}
+
+void LinuxTaskState::reap(uint64_t Task) {
+  Names.erase(Task);
+  Placements.erase(Task);
+  RseqAreas.erase(Task);
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxTaskState::setName(ExecutionBackend &CPU, const MemoryLayout &Layout,
+                        uint64_t Task, uint64_t Address) {
+  // PR_SET_NAME copies at most TASK_COMM_LEN - 1 bytes. Never require the
+  // next page to be accessible after a terminator or the last copied byte.
+  std::string Name;
+  for (unsigned I = 0; I < TaskCommLength - 1; ++I) {
+    if (!Layout.containsUserRange(Address, 1))
+      return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+    auto Readable = CPU.canAccess(Address, 1, Read | UserAccessible);
+    if (!Readable)
+      return Readable.takeError();
+    if (!*Readable)
+      return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+    uint8_t Byte;
+    if (auto E = CPU.read(Address, {&Byte, 1}))
+      return std::move(E);
+    if (!Byte)
+      break;
+    Name.push_back(char(Byte));
+    ++Address;
+  }
+  Names[Task] = std::move(Name);
+  return std::optional<uint64_t>(0);
 }
 
 llvm::Expected<bool> LinuxTaskState::exit(ExecutionBackend &CPU,

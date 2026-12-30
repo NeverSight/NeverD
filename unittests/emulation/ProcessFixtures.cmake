@@ -128,18 +128,29 @@ foreach(_process_arch X64 AArch64)
     VERBATIM)
   list(APPEND _process_outputs "${_process_base}-output.elf")
   foreach(_optimization O0 O2)
-    foreach(_file_kind time files signals residency priority kernel pidfd devices
-        startup)
+    foreach(_file_kind time files signals residency priority kernel pidfd eventfd timerfd pipe futex vectors
+        devices startup pages range statx system rseq task xattrs positioned)
       set(_service_base "${_process_base}-${_file_kind}-${_optimization}")
+      set(_page_flags -z max-page-size=4096)
+      if(_file_kind MATCHES "^(pages|system|rseq|task|xattrs|positioned)$" AND _process_arch STREQUAL "AArch64")
+        set(_page_flags -z max-page-size=65536 -z common-page-size=65536)
+      endif()
+      set(_service_sources "fixtures/linux_${_file_kind}.c")
+      if(_file_kind STREQUAL "futex")
+        list(APPEND _service_sources fixtures/linux_futex.h)
+      endif()
+      if(_file_kind MATCHES "^(futex|pages|range|statx|system|rseq|task|xattrs|positioned)$")
+        list(APPEND _service_sources fixtures/linux_syscall.h)
+      endif()
       add_custom_command(OUTPUT "${_service_base}.elf" "${_service_base}.o"
         COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"
           -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
           -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
           -fno-asynchronous-unwind-tables "-${_optimization}" -c
           "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_${_file_kind}.c" -o "${_service_base}.o"
-        COMMAND "${NEVERD_PROCESS_LLD}" -static -e _start -z max-page-size=4096
+        COMMAND "${NEVERD_PROCESS_LLD}" -static -e _start ${_page_flags}
           --build-id=none "${_service_base}.o" "${_process_base}-entry.o" -o "${_service_base}.elf"
-        DEPENDS "${_process_base}.elf" "fixtures/linux_${_file_kind}.c" VERBATIM)
+        DEPENDS "${_process_base}.elf" ${_service_sources} VERBATIM)
       list(APPEND _process_outputs "${_service_base}.elf")
     endforeach()
   endforeach()

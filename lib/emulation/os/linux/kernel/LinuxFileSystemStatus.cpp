@@ -13,9 +13,10 @@ LinuxFiles::fileSystemStatus(uint64_t Address, ProcessResult &Result) {
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Path = resolvePath(std::get<std::string>(*Imported), AtCurrentDirectory);
+  auto [Path, Error] =
+      walkPath(std::get<std::string>(*Imported), AtCurrentDirectory, Result);
   if (!Path)
-    return unsupported(Result, FilePathForm);
+    return Error;
   switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
   case PathKind::SymbolicLink:
   case PathKind::LinkTraversal:

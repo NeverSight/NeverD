@@ -293,6 +293,20 @@ TEST_P(AndroidFileStatusAt, ParentWalkCallsMatchNativeTransport) {
     GTEST_SKIP() << "native AArch64 transports unavailable";
 }
 
+TEST_P(AndroidFileStatusAt, DirectoryDescriptorQueriesPreserveErrnoAndData) {
+  Options.LinuxFiles->DescriptorLimit = 4;
+  Options.LinuxFiles->SymbolicLinks["/links/raw"] = {'/', 'x', 0xff, 'y'};
+  for (const char *Entry : {"files_walk_at", "files_walk_at_bionic"}) {
+    SCOPED_TRACE(Entry);
+    auto R = run(Entry);
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    ASSERT_EQ(R.MemorySnapshots.size(), 1u);
+    EXPECT_EQ(R.MemorySnapshots.front().Bytes,
+              Options.Android->Memory.front().Bytes);
+  }
+}
+
 TEST_P(AndroidFileStatusAt, AbsoluteAndEmptyPathsPreserveStatusAndOpenCursors) {
   Options.LinuxFiles->DescriptorLimit = 4;
   for (const char *Entry : {"files_status_at", "files_status_at_bionic"}) {
@@ -314,6 +328,9 @@ TEST_P(AndroidFileStatusAt,
                         {1, Output, 0, 14, "/fixture/data"},
                         {Name, 1, 0, 2, "/absent"},
                         {Name, 1, 0, 2, "/./absent"},
+                        {Name, Output, 0, 2, "/fixture/../data"},
+                        {Name, Output, 0, 2, "/absent/../fixture/data"},
+                        {Name, Output, 0, 9, "fixture/data"},
                         {Name, 1, 0, 20, "/fixture/data/child"},
                         {Name, 1, 0, 20, "/fixture/data/./child"},
                         {Name, Output, 0, 20, "/fixture/data/"},
@@ -444,7 +461,6 @@ TEST_P(AndroidFileStatusAt,
       {"////", uint64_t(-100), Name, Output, 0, true, true},
       {"/fixture///", uint64_t(-100), Name, Output, 0, true, true},
       {"fixture/data", uint64_t(-100), Name, Output, 0, true, true},
-      {"/fixture/../data", uint64_t(-100), Name, Output, 0, true, true},
       {"", uint64_t(-100), Name, Output, 0x1000, true, true},
       {"", 1, Name, Output, 0x1000, true, true},
       {"", 1, 0, Output, 0x1000, true, true},
@@ -508,9 +524,11 @@ TEST_P(AndroidFileStatusAt, NativeTransportMatchesCompleteReports) {
     if (Probe->Availability != BackendAvailability::Available)
       continue;
     Options.LinuxFiles->DescriptorLimit = 4;
+    Options.LinuxFiles->SymbolicLinks["/links/raw"] = {'/', 'x', 0xff, 'y'};
     for (const char *Entry :
          {"files_status_at", "files_status_at_bionic", "files_trailing_paths",
-          "files_trailing_paths_bionic"}) {
+          "files_trailing_paths_bionic", "files_walk_at",
+          "files_walk_at_bionic"}) {
       Options.Backend = ExecutionBackendKind::Unicorn;
       auto Software = run(Entry);
       ASSERT_EQ(Software.Stop, ProcessStopReason::Returned)

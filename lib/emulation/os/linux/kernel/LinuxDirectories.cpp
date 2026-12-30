@@ -44,6 +44,10 @@ std::optional<std::string> LinuxFiles::descriptorPath(uint32_t FD) const {
         return Path;
   if (std::holds_alternative<ProcessDescriptor>(*I->second))
     return "anon_inode:[pidfd]";
+  if (std::holds_alternative<EventCounter>(*I->second))
+    return "anon_inode:[eventfd]";
+  if (std::holds_alternative<TimerCounter>(*I->second))
+    return "anon_inode:[timerfd]";
   // Captured stdout/stderr do not establish a tty, pipe inode or pathname.
   return std::nullopt;
 }

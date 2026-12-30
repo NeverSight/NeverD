@@ -16,6 +16,8 @@
 
 namespace neverd::emulation::linux_model {
 
+struct FutexWaiter;
+
 /// One workload's kernel state, shared by raw traps and libc wrappers.
 /// Thread identity is supplied separately at each service boundary.
 class LinuxServices {
@@ -28,10 +30,10 @@ public:
                 std::optional<LinuxRandom::Seed> RandomSeed = std::nullopt)
       : CPU(CPU), Layout(Layout), Options(Options), Result(Result),
         Memory(*CPU.addressSpace(), Layout, InitialBreak, Options),
-        Clock(Options.LinuxTime),
-        Files(CPU, Layout, Options.LinuxFiles, &Memory, &Clock),
-        Signals(Options.LinuxSignals), Priority(Options.LinuxPriority),
-        Random(RandomSeed) {
+        Clock(Options.LinuxTime), Signals(Options.LinuxSignals),
+        Files(CPU, Layout, Options.LinuxFiles, TaskState, &Memory, &Clock,
+              &Signals),
+        Priority(Options.LinuxPriority), Random(RandomSeed) {
     Result.IoctlTraceEnabled =
         Options.LinuxFiles && Options.LinuxFiles->IoctlTrace;
   }
@@ -47,13 +49,25 @@ public:
   writeBuffers(uint32_t FD, llvm::ArrayRef<llvm::StringRef> Buffers,
                ThreadContext *Thread = nullptr);
   llvm::Error initializeProc() { return Memory.initializeProc(); }
-  void setTaskProvider(std::function<std::vector<ProcTask>()> Provider) {
+  void setTaskProvider(std::function<std::vector<ProcTask>()> Provider,
+                       LocalTaskLookup Lookup = {}) {
     Tasks = Provider;
     Signals.setTaskProvider(Provider);
-    Files.setTaskProvider(std::move(Provider));
+    Files.setTaskProvider(std::move(Provider), std::move(Lookup));
   }
+  void inheritTaskState(uint64_t Parent, uint64_t Child) {
+    TaskState.inherit(Parent, Child);
+  }
+  void reapTask(uint64_t Task) { TaskState.reap(Task); }
+  std::optional<uint32_t> currentCPU(uint64_t Task) const;
   LinuxSignals &signals() { return Signals; }
   llvm::Expected<bool> deliverSignals(uint64_t TID = ThreadID) {
+    if (Options.LinuxKernel && Options.LinuxKernel->Rseq) {
+      auto Ready = TaskState.resumeRseq(CPU, Layout, TID, *Options.LinuxKernel,
+                                        Signals.ready(TID), Result);
+      if (!Ready || !*Ready)
+        return Ready;
+    }
     return Signals.deliver(CPU, Layout, Memory, TID, Result);
   }
   /// rt_sigreturn restores a continuation; it has no ordinary call result.
@@ -93,14 +107,21 @@ public:
   }
 
 private:
-  /// futex(2) while the caller is the only task.
   llvm::Expected<std::optional<uint64_t>>
-  futex(const ProcessServiceEvent &Event, ProcessResult &Result);
+  futex(ServiceKind Kind, const ProcessServiceEvent &Event,
+        ThreadContext *Thread, ProcessResult &Result);
   /// newuname with the declared identity.
   llvm::Expected<std::optional<uint64_t>>
   uname(const ProcessServiceEvent &Event, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
+  systemQuery(ServiceKind Kind, const ProcessServiceEvent &Event,
+              ThreadContext *Thread);
+  llvm::Expected<std::optional<uint64_t>>
+  affinity(ServiceKind Kind, const ProcessServiceEvent &Event,
+           uint32_t Current);
+  llvm::Expected<std::optional<uint64_t>>
   write(ServiceKind Kind, const ProcessServiceEvent &Event,
+        ThreadContext *Thread,
         std::optional<llvm::ArrayRef<llvm::StringRef>> Buffers = std::nullopt);
   ExecutionBackend &CPU;
   const MemoryLayout &Layout;
@@ -108,11 +129,13 @@ private:
   ProcessResult &Result;
   LinuxMemory Memory;
   LinuxClock Clock;
-  LinuxFiles Files;
   LinuxSignals Signals;
-  LinuxPriority Priority;
   LinuxTaskState TaskState;
+  LinuxFiles Files;
+  LinuxPriority Priority;
   LinuxRandom Random;
+  /// A suspended thread owns its place. Dropping its wait cancels the key.
+  std::vector<std::weak_ptr<FutexWaiter>> FutexQueue;
   // The workload's live tasks; without a provider, only the leader exists.
   std::function<std::vector<ProcTask>()> Tasks;
   bool SignalRestored = false;

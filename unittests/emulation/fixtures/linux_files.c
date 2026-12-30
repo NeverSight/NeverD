@@ -1036,6 +1036,28 @@ U64 files_filesystem_status(void) {
   return 0;
 }
 
+U64 files_walk_at(void) {
+  struct FileStatus Status;
+  U64 Dir = raw(OpenAt, (U64)-100, (U64) "/fixture", DirectoryOnly, 0);
+  CHECK(Dir, 3);
+  CHECK(raw(FstatAt, Dir | 0xa500000000000000UL, (U64) "../fixture/./data",
+            (U64)&Status, 0),
+        0);
+  CHECK(verify_status(&Status), 0);
+  CHECK(raw(FaccessAt, Dir, (U64) "data", 0, 0), 0);
+  CHECK(raw(FaccessAt, Dir, (U64) "../missing/../fixture/data", 0, 0), (U64)-2);
+  CHECK(raw(FstatAt, Dir, (U64) "data/../data", (U64)&Status, 0), (U64)-20);
+  CHECK(verify_status(&Status), 0);
+  CHECK(raw(ReadlinkAt, Dir, (U64) "../links/./raw", (U64)Pages, 3), 3);
+  CHECK(Pages[0], '/');
+  CHECK(Pages[1], 'x');
+  CHECK(Pages[2], 0xff);
+  CHECK(raw(Close, Dir, 0, 0, 0), 0);
+  CHECK(raw(FstatAt, Dir, (U64) "data", 1, 0), (U64)-9);
+  CHECK(raw(FaccessAt, Dir, (U64)Path, 0, 0), 0);
+  return 0;
+}
+
 U64 files_status_at(void) {
   struct {
     U64 Before;
@@ -1752,6 +1774,34 @@ U64 files_path_status_call(U64 Alias, U64 Name, U64 Output, U64 ObservedErrno,
   return Result;
 }
 
+U64 files_walk_at_bionic(void) {
+  struct FileStatus Status;
+  U64 ObservedErrno;
+  int Dir = open("/fixture", DirectoryOnly);
+  CHECK(Dir, 3);
+  for (U64 Route = 0; Route < 4; ++Route) {
+    CHECK(files_status_at_call(Route, Dir, (U64) "../fixture/./data",
+                               (U64)&Status, 0, (U64)&ObservedErrno),
+          0);
+    CHECK(ObservedErrno, 83);
+    CHECK(verify_status(&Status), 0);
+    CHECK(files_status_at_call(Route, Dir, (U64) "data/../data", (U64)&Status,
+                               0, (U64)&ObservedErrno),
+          Route == 3 ? (U64)-20 : (U64)-1);
+    CHECK(ObservedErrno, Route == 3 ? 83 : 20);
+    CHECK(verify_status(&Status), 0);
+  }
+  CHECK(faccessat(Dir, "data", 0, 0), 0);
+  CHECK(faccessat(Dir, "missing/../data", 0, 0), -1);
+  CHECK(*__errno(), 2);
+  CHECK(readlinkat(Dir, "../links/raw", Pages, 4), 4);
+  CHECK(Pages[2], 0xff);
+  CHECK(close(Dir), 0);
+  CHECK(readlinkat(Dir, "../links/raw", Pages, 4), -1);
+  CHECK(*__errno(), 9);
+  return 0;
+}
+
 U64 files_status_at_bionic(void) {
   struct FileStatus Status;
   U64 ObservedErrno;
@@ -2182,6 +2232,7 @@ void process_main(U64 *Stack) {
                : Mode == 'c' ? files_capacity()
                : Mode == 't' ? files_status()
                : Mode == 'n' ? files_status_at()
+               : Mode == 'j' ? files_walk_at()
                : Mode == 'a' ? files_access()
                : Mode == 'p' ? files_access_faults()
                : Mode == 'd' ? files_directory_errors()

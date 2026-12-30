@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "../LinuxTicks.h"
 #include "LinuxTime.h"
 
 #include "llvm/Support/FormatVariadic.h"
@@ -16,6 +17,11 @@ constexpr uint64_t NanosecondsPerSecond = 1000000000;
 bool advancingClock(int32_t ID) {
   return ID == ClockRealtime || ID == ClockMonotonic ||
          ID == ClockMonotonicRaw || ID == ClockBootTime;
+}
+
+bool hasAlarmSample(const LinuxTimeOptions &Options) {
+  return Options.Clocks.count(ClockRealtimeAlarm) ||
+         Options.Clocks.count(ClockBootTimeAlarm);
 }
 
 std::optional<LinuxTimespec> shifted(LinuxTimespec Value, uint64_t Elapsed) {
@@ -55,19 +61,25 @@ bool isNormalizedTimespec(const LinuxTimespec &Value) {
 llvm::Error validateTimeOptions(const LinuxTimeOptions &Options) {
   if (Options.Clocks.size() > TimeClockLimit)
     return failure(TimeClockOption);
+  if ((Options.TickHz && !validTickHz(*Options.TickHz)) ||
+      (Options.HRTimerResolutionNS &&
+       (!*Options.HRTimerResolutionNS ||
+        *Options.HRTimerResolutionNS >= NanosecondsPerSecond)) ||
+      (Options.AlarmRTC == false && hasAlarmSample(Options)))
+    return failure(TimeResolutionOption);
   std::set<int32_t> Identities;
   for (const auto &[ID, Value] : Options.Clocks) {
-    const auto CPU = processCPUClock(ID);
+    const auto CPU = cpuClock(ID);
     if ((!isKnownClock(ID) && !CPU) ||
         !Identities.insert(canonicalClockID(ID)).second)
       return failure(TimeClockOption);
     if (!isNormalizedTimespec(Value))
       return failure(TimeNanoseconds);
-    if ((CPU || ID == ClockProcessCPU || ID == ClockThreadCPU) &&
-        Value.Seconds < 0)
+    const bool IsCPU = CPU || ID == ClockProcessCPU || ID == ClockThreadCPU;
+    if (IsCPU && Value.Seconds < 0)
       return failure(TimeCPUObservation);
     if ((Options.AdvanceOnIdle || Options.NanosecondsPerInstruction) &&
-        !advancingClock(ID) && ID != ClockProcessCPU && !CPU)
+        !advancingClock(ID) && !IsCPU)
       return failure(TimeAdvanceClock);
   }
   return llvm::Error::success();
@@ -79,13 +91,15 @@ std::optional<LinuxTimespec> LinuxClock::read(int32_t ID,
     ID = canonicalClockID(ID);
     auto I = Options->Clocks.find(ID);
     if (I == Options->Clocks.end()) {
-      if (ID == ClockProcessCPU) {
-        I = Options->Clocks.find(processCPUClockID(0, CPUClockScheduled));
+      if (ID == ClockProcessCPU || ID == ClockThreadCPU) {
+        const bool Thread = ID == ClockThreadCPU;
+        I = Options->Clocks.find(cpuClockID(0, CPUClockScheduled, Thread));
         if (I == Options->Clocks.end())
-          I = Options->Clocks.find(
-              processCPUClockID(ProcessID, CPUClockScheduled));
-      } else if (auto CPU = processCPUClock(ID); CPU && CPU->PID == ProcessID) {
-        I = Options->Clocks.find(processCPUClockID(0, CPU->Kind));
+          I = Options->Clocks.find(cpuClockID(Thread ? ThreadID : ProcessID,
+                                              CPUClockScheduled, Thread));
+      } else if (auto CPU = cpuClock(ID);
+                 CPU && CPU->PID == (CPU->PerThread ? ThreadID : ProcessID)) {
+        I = Options->Clocks.find(cpuClockID(0, CPU->Kind, CPU->PerThread));
       }
     }
     if (I != Options->Clocks.end()) {
@@ -98,6 +112,36 @@ std::optional<LinuxTimespec> LinuxClock::read(int32_t ID,
   }
   unsupported(Result, llvm::formatv(TimeClockMissing, ID).str());
   return std::nullopt;
+}
+
+std::optional<bool> LinuxClock::alarmRTC() const {
+  if (Options && hasAlarmSample(*Options))
+    return true;
+  return Options ? Options->AlarmRTC : std::nullopt;
+}
+
+std::optional<LinuxTimespec>
+LinuxClock::resolution(int32_t ID, ProcessResult &Result) const {
+  const auto CPU = cpuClock(ID);
+  if (ID == ClockProcessCPU || ID == ClockThreadCPU ||
+      (CPU && CPU->Kind == CPUClockScheduled))
+    return LinuxTimespec{0, 1};
+  if (CPU || ID == ClockRealtimeCoarse || ID == ClockMonotonicCoarse) {
+    if (!Options || !Options->TickHz) {
+      unsupported(Result, TimeTickHz);
+      return std::nullopt;
+    }
+    // PROF and VIRT round up. The coarse wall clocks use TICK_NSEC,
+    // rounded to the nearest nanosecond, including on CONFIG_HZ_300.
+    const uint64_t HZ = *Options->TickHz;
+    return LinuxTimespec{0, int64_t(CPU ? (NanosecondsPerSecond + HZ - 1) / HZ
+                                        : tickNanoseconds(HZ))};
+  }
+  if (!Options || !Options->HRTimerResolutionNS) {
+    unsupported(Result, TimeHRTimerResolution);
+    return std::nullopt;
+  }
+  return LinuxTimespec{0, *Options->HRTimerResolutionNS};
 }
 
 std::optional<uint64_t> LinuxClock::deadline(const LinuxTimespec &Duration,

@@ -259,14 +259,12 @@ TEST_P(AndroidThread, ForeignTasksCoexistWithLiveAndExitedChildren) {
       if (GKI == AndroidGKIKernel::Android17_6_18)
         for (unsigned Mode : {1, 2}) {
           R = run("threads_task_catalogue", Mode);
-          EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService)
-              << R.Diagnostic;
-          EXPECT_NE(R.Diagnostic.find("guest-thread descriptor lifetime"),
-                    std::string::npos);
-          ASSERT_FALSE(R.Services.empty());
-          EXPECT_EQ(R.Services.back().Number, 434u);
-          EXPECT_FALSE(R.Services.back().Result);
-          EXPECT_EQ(word(R, 6), 0u);
+          returned(R, 0);
+          EXPECT_EQ(word(R, 31), 3u);
+          EXPECT_EQ(word(R, 6), 1u);
+          EXPECT_EQ(word(R, 8), uint64_t(0) - 3);
+          EXPECT_EQ(word(R, 9), 4u);
+          EXPECT_EQ(word(R, 11), 4u);
         }
     }
   }

@@ -1,8 +1,10 @@
 # Android native emulation
 
-`android-aarch64-api28-v1` runs one native function in an Android 9 / API 28
-AArch64 shared library using NeverD's CPU, address space, AAPCS64 call frames,
-execution sessions, and Linux syscall models. This is a bounded native analysis
+`android-aarch64-api28-v1` and `android-x86_64-api28-v1` run one native
+function in a matching Android 9 / API 28 shared library. They share the
+execution session, address space, Bionic models and Linux syscall owner.
+The arm64 profile uses AAPCS64. The x86-64 profile uses System V AMD64.
+JNI, Java library calls and DEX images require the arm64 profile. This is a bounded native analysis
 environment, with explicit inputs and observable failures. It does not boot an
 Android system or supply arbitrary system-service peers, a general filesystem,
 or a host network. Managed execution, JNI, Binder and standard signal delivery
@@ -31,7 +33,11 @@ neverd emulate example.so --profile=android-aarch64-api28-v1 --options='{
 
 The same request works with `neverd_emulate_process_json` and the Python
 `emulate_process` wrapper. C++ callers use `ProcessOptions::Android` and
-`emulateProcess(..., ProcessProfile::AndroidNativeAArch64, ...)`.
+`emulateProcess` with `ProcessProfile::AndroidNativeAArch64` or
+`ProcessProfile::AndroidNativeX64`. When decoding a request in C++, pass
+the selected profile to `processOptionsFromJSON` so the register names
+and instruction alignment match the library. The one-argument decoder
+retains arm64 Android defaults.
 
 ## Native input contract
 
@@ -41,8 +47,11 @@ load bias defaults to `0x40000000`; it must satisfy the ELF load alignment.
 Addresses and scalar arguments accept unsigned JSON integers or decimal/`0x`
 strings. Results use hexadecimal strings without a prefix, like Linux reports.
 
-Arguments are non-variadic 64-bit scalar AAPCS64 values. Values beyond x0–x7
-are placed on the guest stack by `IntegerABI`. Floating-point arguments,
+Entry arguments are non-variadic 64-bit scalar values. `IntegerABI` places
+arguments beyond x0–x7 on arm64 or rdi, rsi, rdx, rcx, r8 and r9 on x86-64
+on the guest stack. A System V call keeps its return PC at `[rsp]` and
+the seventh argument at `[rsp+8]`. Bionic LP64 TLS uses `TPIDR_EL0` or
+`FS.base` with errno at offset 16 and the stack guard at offset 40. Floating-point arguments,
 aggregates, and variadic classification are not inferred. Callers explicitly
 supply extension of narrow values. Top-level Linux `arguments` and
 `environment` are invalid for this profile.
@@ -148,10 +157,12 @@ guest PCs, without patching code or supplying call results:
  "read_memory":[{"address":"0x20000000","size":64}]}
 ```
 
-The object requires 1–64 unique, four-byte-aligned `pcs` and a positive `limit`.
-Each retained record contains `pc`, `thread_id`, the admitted instruction count
-before that point, `registers` in x0–x30 order, `sp`, `nzcv`, and the requested
-memory bytes. These are scalar observations, not complete CPU/OS checkpoints.
+The object requires 1–64 unique `pcs` and a positive `limit`. Instruction
+addresses require four-byte alignment on arm64 and byte alignment on x86-64.
+Each record contains `pc`, `thread_id`, the prior admitted instruction count,
+`registers`, `sp` and requested memory bytes. Arm64 reports x0–x30 and
+`nzcv`. X86-64 reports rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8 through
+r15 in order and `rflags`. These are scalar observations, not complete CPU/OS checkpoints.
 Addresses and register bits use hexadecimal strings in reports. Fixed
 `read_memory` ranges are copied at every point. `require_mapped_at_entry: false`
 allows a range created during execution; it must be readable at every captured
@@ -159,8 +170,9 @@ point. An unreadable range fails before executing that watched instruction.
 
 `read_register_memory` adds bounded reads from pointers that change during
 execution, for example `[{"register":"x1","offset":-8,"size":32}]`.
-The register is one of `x0`–`x30`, `sp` or `tpidr_el0`.
-Use `tpidr_el0` to read thread-local storage relative to the current guest
+Use `x0`–`x30`, `sp` or `tpidr_el0` on arm64. X86-64 accepts the
+lowercase register names above plus `fs_base` and `gs_base`.
+Use `tpidr_el0` or `fs_base` to read thread-local storage relative to the current guest
 thread pointer at that instruction or at the final stop. `offset` is an optional
 signed 64-bit JSON integer that defaults to zero. `size` is a positive byte count.
 Each address is resolved from that record's stopped register state, with
@@ -194,8 +206,8 @@ provider's memory, IPC or external effects.
 The loader reads original PT_LOAD/PT_DYNAMIC file bytes, independently of
 section tables and analysis patches. It decodes ordinary RELA, Android APS2
 RELA and RELR records, including dynamic symbols bounded by SysV or GNU hash
-tables. The Android model handles AArch64 RELATIVE, ABS64, GLOB_DAT and JUMP_SLOT,
-then applies segment permissions and GNU RELRO. Unsupported relocations,
+tables. The Android model handles AArch64 RELATIVE, ABS64, GLOB_DAT and JUMP_SLOT
+and x86-64 RELATIVE, 64, GLOB_DAT and JUMP_SLOT, then applies segment permissions and GNU RELRO. Unsupported relocations,
 IFUNC/TLS symbols, ELF TLS templates, text relocations, interpreters, malformed
 tables and unmodeled data imports are errors. Sectionless shared libraries are
 supported.
@@ -318,7 +330,7 @@ The supported Bionic subset is:
   exhausted scan/deadline bounds stop explicitly. No host tokenizer or hidden
   process cursor supplies state; `strtok` remains unsupported.
 - `snprintf`, `vsnprintf`, `sprintf`, `vsprintf` and their four `__*_chk`
-  fortify forms, for the bounded integer and byte-string formatting subset
+  fortify forms, for bounded integer, fixed-decimal and byte-string formatting
   described below.
 - `sscanf`, `vsscanf`, for bounded integer and narrow byte scanning as described below.
 
@@ -364,12 +376,23 @@ The supported Bionic subset is:
   `calloc`, internal model allocations and anonymous `mmap` remain zeroed;
   page padding is excluded. This input neither models a real allocator history
   nor establishes the validity of uninitialized reads.
-- `__errno`, `getpid`, `gettid`, `getuid`, `geteuid`, `getgid`, `getegid`.
-  Identity queries share the Linux
-  process model: PID/TID and real/effective UID/GID are 1000, including raw
-  `svc #0` and calls resolved through the explicit dynamic catalogue. They
-  preserve errno and never query host credentials. Credential changes such
-  as `setuid` remain unsupported.
+- `__errno`, `getpid`, `getppid`, `gettid`, `getuid`, `geteuid`, `getgid`, `getegid`.
+  PID, initial TID and real/effective UID/GID are 1000. Each new guest
+  thread receives its own TID. `getppid` requires the parent supplied in
+  `linux_files.dynamic_proc`. Successful calls preserve errno.
+- `getresuid` and `getresgid` write the real, effective and saved 32-bit
+  identities in that order. `getgroups`, `getpgid`, `getpgrp` and `getsid` use
+  the optional [group and session observations](linux-live-proc.md#groups-and-job-control).
+  A missing observation stops the query. The [Bionic calls](https://github.com/aosp-mirror/platform_bionic/blob/android-16.0.0_r1/libc/SYSCALLS.TXT)
+  and raw Linux traps share the guest values and memory writes. Bionic maps
+  failures to `-1` and thread-local errno.
+- `prctl(PR_GET_NAME, buffer)` and `prctl(PR_SET_NAME, name)` share the
+  [thread name](linux-live-proc.md#parent-and-thread-names) with procfs.
+  A child inherits its creator's name and can change it independently.
+  Use raw traps or Bionic `syscall` for `get_robust_list`. Each new
+  thread starts with its own empty robust-list head. The model keeps
+  identities local to the workload. Credential changes such as `setuid`
+  remain unsupported.
 - `android_get_device_api_level`, reading the explicitly supplied
   `android.properties["ro.build.version.sdk"]`. Missing, empty, nonnumeric or
   nonpositive values return signed `int` -1; positive decimal prefixes use the
@@ -380,7 +403,8 @@ The supported Bionic subset is:
   does not change the profile's pinned API 28 Bionic structures, supported
   services or selected kernel contract. See the
   [Bionic query](https://android.googlesource.com/platform/bionic/+/android-13.0.0_r1/libc/include/bits/get_device_api_level_inlines.h).
-- `getpagesize`, returning the Android profile's 4096-byte guest page size
+- `getpagesize`, returning the configured [guest page size](process-emulation.md)
+  (4096 by default, also 16384 and 65536 on AArch64)
   without changing errno. It uses the same layout as guest mappings,
   independently of the host page size. Direct imports and explicit dynamic
   catalogue entries share this behavior; provider lifetime rules still apply.
@@ -447,8 +471,13 @@ The supported Bionic subset is:
   strings, including hexadecimal values, are accepted. At most 128 unique,
   nonzero types are admitted; the `AT_NULL` terminator is implicit. For example,
   `[{"type":16,"value":0},{"type":26,"value":0}]` explicitly advertises zero
-  HWCAP/HWCAP2 for this workload, not the host's capabilities. Omitting the
-  vector stops the query as unknown; `[]` is an explicitly empty vector.
+  HWCAP/HWCAP2 for this workload. With no vector, an explicit
+  `linux_kernel.page_size` enables `AT_PAGESZ` (type 6). An
+  [extended or v2 `linux_kernel.rseq` layout](process-emulation.md)
+  enables `AT_RSEQ_FEATURE_SIZE` (27) and `AT_RSEQ_ALIGN` (28).
+  Other queries without a vector stop as unsupported. An explicit `[]` is
+  empty. Supplied entries must agree with the declared page size, rseq
+  layout or explicit absence of rseq.
   A missing key returns zero and sets the calling thread's errno to `ENOENT`;
   a present zero leaves errno unchanged, matching
   [API 28 Bionic](https://raw.githubusercontent.com/aosp-mirror/platform_bionic/android-9.0.0_r1/libc/bionic/getauxval.cpp).
@@ -459,11 +488,36 @@ The supported Bionic subset is:
 - `sysconf`, for Android's `_SC_PAGESIZE` (`0x27`) and `_SC_PAGE_SIZE` (`0x28`)
   selectors. Both return the same guest page size as `getpagesize`, mappings
   and allocation rounding, without changing errno. The selector uses its
-  declared 32-bit `int` width. Other selectors stop as unsupported, including
-  invalid names; the model does not substitute host limits or invent errno
-  responses. Direct and dynamic calls share provider lifetime checks. Android
-  9 defines [distinct selector numbers](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r61/libc/include/bits/sysconf.h)
-  and [one page-size result](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r61/libc/bionic/sysconf.cpp).
+  declared 32-bit `int` width. Android 9's [`_SC_CLK_TCK`](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/sysconf.cpp)
+  (`6`) queries `AT_CLKTCK` (17) through `getauxval`. The
+  [processor and page selectors](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/include/bits/sysconf.h)
+  below use the same observations as their named functions.
+  Other selectors stop as unsupported. Direct and dynamic calls share
+  provider lifetime checks.
+- The [LP64 Bionic calls](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT)
+  `getrlimit` and `getrlimit64` share the same output layout. `prlimit`
+  and `prlimit64` support read-only queries. `sched_get_priority_min`
+  and `sched_get_priority_max` use the [selected kernel's policy rules](android-gki-kernels.md).
+  Named calls and `syscall` return -1 and set the calling thread's errno
+  on kernel errors. Successful queries preserve errno.
+- `sysinfo` and `sched_getaffinity` use the [Linux kernel observations](process-emulation.md).
+  On success [Bionic](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/sched_getaffinity.cpp)
+  zeroes the unused mask tail and returns zero. `syscall` retains the
+  kernel byte count and leaves the tail unchanged. `sched_getcpu` reads the
+  calling thread's current CPU. `get_nprocs_conf` and `get_nprocs` (also
+  `sysconf` `0x60` and `0x61`) read `configured` and `online`, independently
+  of how many CPUs are in the task mask.
+- [Bionic `sched_setaffinity`](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT)
+  and `syscall` use the same per-thread mask and placement as raw traps.
+  Supply `linux_kernel.cpu.allowed_cpus` to allow changes. `pthread_create`
+  inherits the creator's mask. A later change by either thread leaves
+  the other thread's mask intact unless explicitly targeted.
+- `get_phys_pages` and `get_avphys_pages` (also `sysconf` `0x62` and `0x63`)
+  use `totalram` and `freeram + bufferram` respectively, following
+  [Android 9](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/sysinfo.cpp).
+  Each count is multiplied by `mem_unit` and divided by the configured
+  guest page size. Missing observations or byte counts outside the signed
+  64-bit range stop as unsupported.
 - `__system_property_get`, `__system_property_find`,
   `__system_property_find_nth`, `__system_property_read`,
   `__system_property_serial`, `__system_property_read_callback` and
@@ -490,11 +544,11 @@ The supported Bionic subset is:
   const snapshot storage. No host property or callback is used. Property
   mutation/waits, long values, SELinux property contexts and property-service
   IPC remain unsupported.
-- `time`, `gettimeofday`, and `clock_gettime`, using the shared explicit
+- `time`, `gettimeofday`, `clock_gettime` and `clock_getres` use the shared explicit
   [`linux_time` inputs](process-emulation.md#explicit-guest-clocks). Imports,
-  named dynamic calls and raw ARM64 services share the same observations.
-  A closed task catalogue can admit encoded process CPU clocks independently
-  of GKI; CPU samples remain fixed. Explicit monotonic-raw observations share
+  named dynamic calls and raw x64 and ARM64 services share the same observations.
+  A closed task catalogue can admit encoded process and local thread clocks
+  independently of GKI. Each thread has its own fixed CPU samples. Explicit monotonic-raw observations share
   virtual idle/instruction advancement while retaining their own epoch.
   Successful calls preserve errno; kernel errors become `-1` and errno in
   Bionic alone. API 28's `time` fallback stores through the caller's `time_t*`
@@ -534,11 +588,28 @@ The supported Bionic subset is:
 - `dlopen`, `dlsym`, `dlclose`, `dlerror`, using an explicit local catalogue
   described below. Function availability and implementation are separate:
   an available symbol whose call is unmodeled still stops explicitly.
-- `write`, `writev`, `mmap`/`mmap64`, `mprotect`, `munmap`, `madvise`, delegated to the shared Linux
+- `uname`, [`gethostname`](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/gethostname.cpp)
+  and [`getdomainname`](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/getdomainname.cpp)
+  use the declared `linux_kernel.uname`. A [kernel image](linux-kernel.md#kernel-identity)
+  can supply the initial values. All three stop when this input is absent.
+  A short hostname buffer returns `ENAMETOOLONG`. A short domain buffer
+  returns `EINVAL`. Both leave the destination unchanged. A successful
+  copy writes through the NUL, with padding to capacity only for the domain.
+- [`getxattr`, `lgetxattr`, `fgetxattr`, `listxattr`, `llistxattr` and `flistxattr`](https://android.googlesource.com/platform/bionic/+/main/libc/include/sys/xattr.h)
+  share [regular file observations](android-gki-kernels.md#read-and-list-extended-attributes)
+  with `syscall` and raw traps. A failed lookup returns -1 with the calling
+  thread's errno. A successful size query preserves errno.
+- `pread`, `pwrite`, `preadv`, `pwritev` and their `64` aliases operate at an
+  explicit offset on declared memory files. The shared cursor stays in
+  place on short transfers too. The [Linux model](process-emulation.md)
+  also handles `syscall` for `preadv2` and `pwritev2` with zero flags.
+- `readv`, `write`, `writev`, `mmap`/`mmap64`, `mprotect`, `munmap`, `madvise`, delegated to the shared Linux
   service implementation. Bionic wrappers translate negative kernel error
-  values to -1 and thread-local errno; raw `svc #0` preserves negative errno
-  bits and does not update TLS errno.
-  `madvise` supports the shared [KSM eligibility contract](process-emulation.md#linux-elf64-profile)
+  values to -1 and thread-local errno. Raw `svc #0` and x86-64 `syscall`
+  preserve negative errno bits and leave TLS errno unchanged.
+  Blocked [vectored reads](android-gki-kernels.md#vectored-reads-and-writes)
+  keep the original descriptor and a private copy of the argument table.
+  `madvise` supports the shared [KSM eligibility contract](process-emulation.md#linux-profile-semantics)
   for `MADV_MERGEABLE` and `MADV_UNMERGEABLE`; other advice stops explicitly.
 - `open`/`open64`, `openat`/`openat64`, `read`, `close`, `lseek`/`lseek64`,
   `fstat`/`fstat64`, `fstatat`/`fstatat64`, `stat`/`stat64` and `lstat`/`lstat64`
@@ -560,12 +631,21 @@ The supported Bionic subset is:
   without changing memory or errno; they do not simulate a guest abort handler.
 - `syscall(number, ...)` uses the same Linux service table and effects. The
   AArch64 wrapper takes the number from x0 and six arguments from x1–x6;
-  x7 is unused. It preserves full-width results and applies Bionic's -1/errno
+  x7 is unused. The x86-64 wrapper takes the low 32 bits of rdi as the
+  number, then uses rsi, rdx, rcx, r8, r9 and the first stack argument.
+  Both preserve full-width results and apply Bionic's -1/errno
   conversion only to kernel errors. Successful calls preserve errno, and
   exit services terminate the workload without returning to the caller.
   Unknown numbers and unsupported memory or networking services stop explicitly.
-  Static and dynamic calls retain their native import event; only an actual
-  `svc #0` produces a raw service event.
+  Static and dynamic calls retain their native import event. A raw guest
+  `svc #0` or `syscall` instruction produces a kernel service event.
+- `pipe`, `pipe2`, `fcntl`, `eventfd`, `eventfd_read`, `eventfd_write` and
+  the three `timerfd_*` calls use [shared guest descriptors](process-emulation.md#futex-and-descriptor-waits).
+  The eventfd convenience functions return zero after a complete transfer.
+  Errors set the calling thread's errno. Raw and Bionic `syscall` callers
+  share private futex queues, masked wakes, requeue and atomic wake operations.
+  The [GKI release](android-gki-kernels.md#counter-sizes-descriptor-identity-and-private-waits)
+  determines which vector and separate futex calls are available.
 - `nanosleep` shares the explicit
   [idle clock advancement policy](process-emulation.md#explicit-guest-clocks)
   with raw and variadic calls. It retains the thread's original continuation
@@ -619,18 +699,28 @@ The model is independently implemented; these sources specify the ABI.
 ### String formatting
 
 The eight string formatting imports share one Android implementation. It reads
-ordinary GP arguments from x0–x7 and then the guest stack. The `v` forms consume
-the caller's actual 32-byte AAPCS64 `va_list`, including its GP save area and
-overflow stack; they never use the host's variadic ABI. The caller's list is
+ordinary arguments from the selected guest's registers and overflow stack.
+The `v` forms consume the caller's 32-byte AAPCS64 `va_list` or the 24-byte
+System V AMD64 structure with its GP/FP offsets, register save area and
+overflow argument pointer. Direct x86-64 variadic calls use the vector count
+in AL for the XMM argument bank. The caller's list is
 not modified. Narrow integer arguments undergo the guest's integer promotions;
 `long`, `long long`, `intmax_t`, `size_t`, pointers and `ptrdiff_t` have LP64 widths.
 
-Supported conversions are `d i u o x X p s c %`, with `hh h l ll j z t` integer
+Supported conversions are `d i u o x X p s c f F %`, with `hh h l ll j z t` integer
 lengths, signs, alternate form, left/zero padding, and fixed or `*` width and
 precision. Android's `q D O U` integer aliases and ignored grouping flag are
 accepted. `%s` operates on bytes; precision bounds its memory reads. NULL strings
 use `(null)`. Pointer output includes `0x`, including NULL; API 28's zero-value
 `%#.0o` emits no digits. Embedded NUL from `%c` counts toward the result.
+
+`%f` and `%F` accept a binary64 argument with or without the `l` modifier.
+The FP and GP banks advance independently, then share the overflow stack.
+The formatter uses a decimal point, six fractional digits by default and
+round-to-nearest with ties to even. It preserves signed zero and handles
+infinities and NaNs. At most 1074 fractional digits are converted. Further
+zeros count toward the required length and are retained only when they fit.
+Guest rounding-mode changes and locale-specific output are outside this model.
 
 Successful calls preserve errno, write a terminating NUL when capacity is
 nonzero, and return the complete required length excluding that terminator.
@@ -659,11 +749,11 @@ boundary, including explicit refusal of an unknown SIZE_MAX object size. API 28
 maps that unknown size to SSIZE_MAX, whose version-specific formatting behavior
 is outside this model. No smaller capacity or successful result is guessed.
 
-Floating-point, wide text, positional arguments, `%n`, unknown conversions,
+Other floating conversions, long double, wide text, positional arguments, `%n`, unknown conversions,
 `snprintf` capacities above INT_MAX, and lengths exceeding INT_MAX stop as
 `unsupported_service` before publishing output. This boundary does not simulate
 Bionic's version-specific arithmetic-overflow side effects. Invalid guest
-memory or malformed GP `va_list` state fails explicitly. Guest strings are never
+memory or malformed argument state needed by a conversion fails explicitly. Guest strings are never
 passed to host printf functions. Resolving these names with `dlsym` uses the
 same implementation and provider lifetime checks as direct imports.
 
@@ -1016,7 +1106,7 @@ and [`semaphore.h`](https://android.googlesource.com/platform/bionic/+/android-9
 and `scope` operate on guest LP64 storage. The 56-byte, eight-byte-aligned
 object keeps its padding and reserved bytes during initialization: only its
 six fields are assigned. Defaults include a 1 MiB minus 16 KiB stack and a
-4 KiB guard. Destruction fills all 56 bytes with `0x42`.
+guard of one guest page. Destruction fills all 56 bytes with `0x42`.
 
 Getters write four-byte integers or eight-byte pointers/sizes as declared.
 Inheritance flags take precedence over API 28's historical scheduling-policy
@@ -1054,11 +1144,25 @@ share the imported and dynamically resolved call paths.
 Threads have separate saved CPU contexts, stacks, TPIDR_EL0, errno, linker
 errors and callback continuations. They share guest memory, allocations,
 library handles and the process destructor registry. Scheduling rotates at
-`instruction_quantum`, a blocking join, or thread completion. Native calls
-consume the current quantum instead of restarting it. The shared execution
+`instruction_quantum`, a blocking join, thread completion or an explicit
+[`sched_yield`](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT).
+A raw trap, `syscall` and the named import each return zero before the next
+runnable guest thread runs. If no peer is ready, execution continues in
+the caller. Other native calls consume the current quantum. The shared execution
 budget is never replenished. This is cooperative single-core execution, not
 SMP or a host pthread implementation. Normal, raw and variadic `gettid` and
 mutex ownership use the same current identity; `getpid` remains process-wide.
+
+The [Linux process options](process-emulation.md#linux-profile-semantics)
+supply fixed `linux_kernel.resource_usage` counters and per-task
+`linux_kernel.scheduling` observations. The API 28 Bionic entry points
+`getrusage`, `times`, `sched_getscheduler`, `sched_getparam` and
+[`sched_rr_get_interval`](https://android.googlesource.com/platform/bionic/+/main/libc/include/sched.h) use the same
+observations as raw calls and `syscall`. Use the latter two paths for
+`sched_getattr`. A thread ID in the observations becomes local only while
+that thread is alive. For normal scheduling its nice value follows
+`linux_priority`. A new thread copies its creator's current value, then
+the two can change independently.
 
 Creation admits normal scheduling and a model-allocated stack. Inherited and
 historical API 28 flags retain their policy interpretation. Explicit stacks,

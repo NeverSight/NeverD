@@ -101,11 +101,19 @@ TEST_P(AndroidFiles,
     }
   }
 }
-TEST_P(AndroidFiles, RenameKeepsUnknownProvidersAndOtherPathCasesPending) {
+TEST_P(AndroidFiles, RenameChecksDirectoryFDBeforeUnsupportedPathCases) {
   Options.LinuxFiles = fileRenameTestInput();
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
   for (unsigned mode = 0; mode != 6; ++mode) {
+    SCOPED_TRACE(mode);
     auto r = run("files_rename_pending", {mode});
+    if (mode == 1) {
+      returned(r, uint64_t(-9));
+      ASSERT_FALSE(r.Services.empty());
+      EXPECT_EQ(r.Services.back().Number, 38u);
+      EXPECT_EQ(r.Services.back().Result, uint64_t(-9));
+      continue;
+    }
     EXPECT_EQ(r.Stop, ProcessStopReason::UnsupportedService) << r.Diagnostic;
     ASSERT_FALSE(r.Services.empty());
     EXPECT_FALSE(r.Services.back().Result);
@@ -166,6 +174,13 @@ TEST_P(AndroidFiles,
   Options.LinuxFiles->SymbolicLinks["/links/raw"] = {'/', 'x'};
   for (unsigned mode = 0; mode != 6; ++mode) {
     auto r = run("files_unlink_pending", {mode});
+    if (mode == 2 || mode == 5) {
+      const auto Error = mode == 2 ? uint64_t(-9) : uint64_t(-2);
+      returned(r, Error);
+      ASSERT_FALSE(r.Services.empty());
+      EXPECT_EQ(r.Services.back().Result, Error);
+      continue;
+    }
     EXPECT_EQ(r.Stop, ProcessStopReason::UnsupportedService) << r.Diagnostic;
     ASSERT_FALSE(r.Services.empty());
     EXPECT_FALSE(r.Services.back().Result);
@@ -400,9 +415,14 @@ TEST_P(AndroidFiles,
   for (uint64_t Mode = 0; Mode != 13; ++Mode) {
     SCOPED_TRACE(Mode);
     auto R = run("files_links_pending", {Mode, Buffer});
-    EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
     ASSERT_FALSE(R.Services.empty());
-    EXPECT_FALSE(R.Services.back().Result);
+    if (Mode == 2) {
+      returned(R, uint64_t(-9));
+      EXPECT_EQ(R.Services.back().Result, uint64_t(-9));
+    } else {
+      EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
+      EXPECT_FALSE(R.Services.back().Result);
+    }
     ASSERT_EQ(R.MemorySnapshots.size(), 1u);
     EXPECT_EQ(R.MemorySnapshots[0].Bytes, std::vector<uint8_t>(4096, 0xa5));
   }
@@ -634,10 +654,11 @@ TEST_P(AndroidFiles, TrailingSeparatorsDoNotInventDirectoryStateOrPermissions) {
       EXPECT_EQ(R.Services.front().Result, 3u);
       continue;
     }
-    if (Mode == 4) {
-      returned(R, uint64_t(-20));
+    if (Mode == 4 || Mode == 5 || Mode == 9) {
+      const auto Error = Mode == 9 ? uint64_t(-2) : uint64_t(-20);
+      returned(R, Error);
       EXPECT_EQ(R.Services.front().Number, 48u);
-      EXPECT_EQ(R.Services.front().Result, uint64_t(-20));
+      EXPECT_EQ(R.Services.front().Result, Error);
       continue;
     }
     EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
@@ -652,9 +673,7 @@ TEST_P(AndroidFiles, TrailingSeparatorsDoNotInventDirectoryStateOrPermissions) {
       EXPECT_NE(R.Diagnostic.find("directory creation"), std::string::npos);
     } else {
       EXPECT_EQ(R.Services.back().Number, 48u);
-      EXPECT_NE(
-          R.Diagnostic.find(Mode == 3 ? "permission checks" : "path form"),
-          std::string::npos);
+      EXPECT_NE(R.Diagnostic.find("permission checks"), std::string::npos);
     }
   }
 }
@@ -685,6 +704,14 @@ TEST_P(AndroidFiles, AccessRequiresExplicitInputsAndDoesNotInferPermissions) {
       Options.LinuxFiles->Metadata["/fixture/data"] = fileTestMetadata();
     }
     auto R = run("files_access_unsupported", {Mode});
+    if (Mode == 3) {
+      // Resolve /fixture/../data component by component. /data is absent.
+      returned(R, uint64_t(-2));
+      ASSERT_EQ(R.Services.size(), 1u);
+      EXPECT_EQ(R.Services.front().Number, 48u);
+      EXPECT_EQ(R.Services.front().Result, uint64_t(-2));
+      continue;
+    }
     if (Mode == 2) {
       returned(R);
       ASSERT_EQ(R.Services.size(), 1u);
@@ -761,6 +788,12 @@ TEST_P(AndroidFiles, DirectoryCreationRequiresMoreThanAnExistingParent) {
       Options.LinuxFiles->Files["/fixture/data"] = {};
     }
     auto R = run("files_directory_unsupported", {Mode});
+    if (Mode == 3) {
+      returned(R, uint64_t(-9));
+      ASSERT_FALSE(R.Services.empty());
+      EXPECT_EQ(R.Services.back().Result, uint64_t(-9));
+      continue;
+    }
     EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
     EXPECT_FALSE(R.ReturnValue);
     ASSERT_FALSE(R.Services.empty());

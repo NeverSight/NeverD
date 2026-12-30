@@ -5843,8 +5843,20 @@ status. Instruction semantics follow the [Arm instruction reference](https://doc
 
 `AndroidThread.ForeignTasks*` checks foreign pidfds and CPU-clock observations
 while children live and after they exit, raw and Bionic errno results, identity
-reservation conflicts, invalid flags and refusal of unsupported local thread
-pidfd lifetimes. `LinuxPIDFD.*` retains the fixed-catalogue kernel matrix.
+reservation conflicts and invalid flags. `AndroidPoll.ThreadPidfd*` exercises
+local descriptor transfers, pending thread signals and exit readiness across
+poll, epoll and select on both Android architectures. `LinuxPIDFDProcess`
+checks the signal-scope constants and duplication errors across all eight
+releases. `LinuxPIDFD.*` retains the fixed-catalogue kernel matrix.
+
+`LinuxPIDFDProcess.ReadV*` checks copied metadata, packet boundaries, short
+copies, shared cursors, proc output and versioned timerfd delivery. The
+`linux_vectors.c` general mode and `linux_timerfd.c` iterator mode also run
+as freestanding programs on current LP64 Linux. The GKI matrix exercises
+both VFS mode orders with invalid vector metadata. `AndroidPoll.ReadV*` and
+`AndroidPoll.VectorSockets*` cover direct and syscall imports on both ABIs,
+including descriptor reuse during suspension, table mutation, TCP short
+reads, UDP truncation and the following packet.
 
 `AndroidAllocation.*` checks explicit heap-fill inputs with cross-page copies,
 `calloc` zeros, `realloc` growth/shrinkage, failed allocation ownership and
@@ -11881,9 +11893,10 @@ registers, ignored REX.W, two-byte memory reads, page faults and retry,
 observer cancellation, unchanged FLAGS/MXCSR and register preservation.
 The [Intel instruction reference](https://cdrdv2-public.intel.com/825760/325383-sdm-vol-2abcd.pdf)
 specifies these SSE2 forms separately from the SSE4.1 extraction encoding.
-Register and page-end memory cases for `PINSRB` check all 256 controls,
-one-byte reads and preservation of the other 15 bytes. Independent
-encodings check `PINSRD`, `PINSRQ`, `PEXTRD`,
+The Android x86-64 positioned I/O probe uses `PINSRB`. The register and
+page-end memory cases check all 256 controls, one-byte reads and preservation
+of the other 15 bytes. The device and Binder probes also exercise legacy SSE4.1
+lane transfers. Independent encodings check `PINSRD`, `PINSRQ`, `PEXTRD`,
 `PEXTRQ` and `EXTRACTPS`. Literal results cover full-width pointers,
 zero-extended dwords and unchanged signaling NaN bits. The memory cases
 check unaligned access, page-end bounds, lane-specific store previews,
@@ -11891,7 +11904,8 @@ cancellation and retry after a cross-page protection fault. MMX,
 VEX/EVEX, `PEXTRB` and the SSE4.1 `PEXTRW` encoding remain negative
 controls.
 
-The packed integer tests for legacy `PTEST` check all four combinations
+The optimized Android system query probe tests a zeroed mask with
+legacy SSE4.1 `PTEST`. The packed integer tests check all four combinations
 of ZF and CF, cleared OF/SF/AF/PF, unchanged vector registers and MXCSR,
 and a single aligned 16-byte read for the memory form. An unaligned
 source traps before any observer fires. LOCK and VEX forms are rejected.
@@ -23343,6 +23357,8 @@ counterexample has a fresh CPU because a refused instruction terminates executio
 Run the FP/SIMD, state, register-snapshot and execution-session targets after
 changing this admission boundary. The original O2 Binder policy/token fixture
 also exercises compiler-generated UMINV during independent wire-byte checking.
+The O2 Linux and Bionic statx fixtures exercise scalar ADDP and vector UMAXP
+while comparing returned metadata.
 The semantic reference is Arm's [instruction guide](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab),
 sections D5.4, D6.5–6, D6.15–16, D6.245–246 and D6.279–281.
 
@@ -23552,8 +23568,14 @@ catalogue bounds remain authoritative.
 `AndroidNativeTests.cpp` compares both Android `sysconf` page-size selectors
 with `getpagesize`, page-aligned allocation and its final valid byte. Compiled
 callers check selector width, errno, dynamic provider lifetime and explicit
-refusal of other configuration queries. Host page sizes and limits are not
-used as an oracle.
+refusal of queries without observations. `linux_system.c` independently
+checks the LP64 `sysinfo` layout, partial `getcpu` failures and mask word
+boundaries. `LinuxPIDFDTests.cpp` covers both Linux ISAs, task lookup,
+invalid samples and arm64 guest pages. `AndroidPollTests.cpp` compares
+raw, variadic and named calls, including buffer tails, errno, processor
+counts, `AT_CLKTCK` and page conversion. `ProcessPublicTests.cpp` compares
+the C and CLI reports for both ISAs. Host page sizes and limits are excluded
+from expected values.
 
 `AndroidScanningTests.cpp` uses independently compiled O0/O2 callers with
 ordinary, APS2 and RELR relocations. It checks integer widths, register/stack
@@ -23563,6 +23585,12 @@ destination aliases, thread errno and dynamic provider lifetime. Full memory
 comparisons cover canaries and refusals. Formatting regressions exercise the
 same GP argument reader. These tests establish the bounded Android model;
 they do not establish behavior on an Android device.
+
+`AndroidPoll.FixedFormattingUsesBothArgumentBanksAndTheSharedStack` exercises
+direct and `va_list` calls on arm64 and x86-64 at O0/O2 with ordinary, APS2 and
+RELR relocations. The caller exceeds both register banks and interleaves stack
+arguments. It checks ties, signed zero, infinity, NaN and a million-digit
+precision with a five-byte destination.
 
 `AndroidFormattingTests.cpp` covers ordinary and fortify formatting at O0/O2
 with ordinary, APS2 and RELR relocations on available checked ARM64 transports.
@@ -23631,6 +23659,11 @@ observations, low-32-bit arguments, target errors before pointer faults and
 unchanged canaries. The cooperative syscall fixture checks that the current
 nonleader TID still names its group's CPU sample. Linux raw callers verify that
 idle advancement changes wall clocks while leaving CPU samples fixed.
+The x64 and ARM64 clock fixtures compare 300 Hz coarse and PROF/VIRT
+rounding, null probes, RTC availability, scheduler resolution and output
+faults. Cooperative Android threads test child-specific samples, group
+lookup, the different nonleader rules for time and resolution, and TID
+lifetime before creation and after exit.
 These are deterministic model checks, not an Android device or native Linux
 clock comparison. Unsupported native transports remain explicit skips.
 
@@ -23660,7 +23693,7 @@ Identity fixtures compare Bionic imports, named dynamic calls and raw ARM64
 services, retain errno, and reject calls after the provider closes. Linux
 x64/ARM64 fixtures compare real/effective UID/GID queries with startup auxv;
 credential mutation must still stop as unsupported.
-Page-size fixtures check the fixed 4096-byte guest layout, unchanged errno,
+Page-size fixtures check the default 4096-byte guest layout, unchanged errno,
 direct and named dynamic calls, explicit catalogue membership, closed-provider
 rejection and resident-provider calls after close across all three relocation
 packings. The result does not depend on the host's page size.

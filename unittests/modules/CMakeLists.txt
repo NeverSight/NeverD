@@ -2,6 +2,12 @@ add_neverd_unittest(NeverDModuleTests
   ModuleSetTests.cpp
   LINK_COMPONENTS Modules)
 
+add_test(NAME NeverDLinuxModulePackageTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_linux_module_package.py")
+set_tests_properties(NeverDLinuxModulePackageTests PROPERTIES
+  LABELS "NeverDLinuxModulePackageTests;Modules;Linux" TIMEOUT 30)
+
 find_program(NEVERD_MODULE_LLD_LINK NAMES lld-link
   HINTS "${LLVM_TOOLS_BINARY_DIR}")
 if(NEVERD_TEST_CLANG_EXECUTABLE AND NEVERD_MODULE_LLD_LINK)

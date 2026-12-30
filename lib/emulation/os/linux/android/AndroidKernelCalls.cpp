@@ -6,6 +6,10 @@
 #include "AndroidInternal.h"
 #include "AndroidThreads.h"
 
+#include "neverd/emulation/CPU.h"
+
+#include "llvm/Support/Endian.h"
+
 #include <algorithm>
 
 namespace neverd::emulation::android_model {
@@ -27,8 +31,9 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
   }
   ProcessServiceEvent Event{Call.PC, IsSyscall ? A[0] : 0, {}, std::nullopt};
   Event.ReturnAddress = Call.ReturnAddress;
-  // AArch64 Bionic syscall(number, ...) shifts x1..x6 into the six
-  // kernel argument registers. The shared Linux table owns the number.
+  // syscall.S copies %edi into %eax on x86-64, while AArch64 moves x0.
+  if (IsSyscall && CPU.architecture() == GuestArchitecture::X64)
+    Event.Number = uint32_t(A[0]);
   std::copy_n(A.begin() + (IsSyscall ? 1 : 0), Event.Arguments.size(),
               Event.Arguments.begin());
   // Raw Linux service semantics are shared. Bionic alone owns errno/-1.
@@ -37,13 +42,26 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
       Kind ? kernelService(*Kind, Event) : Kernel.handle(Event, Thread);
   if (!Returned)
     return Returned.takeError();
+  // API 28 sched_getaffinity returns zero and clears the tail. A raw
+  // syscall retains Linux's byte count and never clears the unused bytes.
+  if (Kind == linux_model::ServiceKind::SchedGetAffinity && *Returned &&
+      **Returned < uint64_t(0) - 4095) {
+    const uint64_t Used = **Returned;
+    if (Used < A[1]) {
+      NativeCallEvent Clear = Call;
+      Clear.Arguments = {A[2] + Used, 0, A[1] - Used};
+      auto R = setMemory(Clear);
+      if (!R || !*R)
+        return R;
+    }
+    return value(0);
+  }
   return kernelResult(*Returned);
 }
 
-BionicResult
-Bionic::kernelResult(std::optional<uint64_t> Returned,
-                     const std::optional<SleepContinuation> &Sleep) {
-  if (!Returned && Threads && Threads->waitKernel(Sleep))
+BionicResult Bionic::kernelResult(std::optional<uint64_t> Returned,
+                                  const KernelContinuation &Continuation) {
+  if (!Returned && Threads && Threads->waitKernel(Continuation))
     return std::optional<BionicValue>(GuestThreadWait{});
   if (!Returned)
     return std::optional<BionicValue>();
@@ -52,9 +70,60 @@ Bionic::kernelResult(std::optional<uint64_t> Returned,
       return std::move(E);
     Returned = UINT64_MAX;
   }
-  if (Sleep)
+  if (auto *Sleep = std::get_if<SleepContinuation>(&Continuation))
     return sleepResult(*Returned, *Sleep);
+  if (std::holds_alternative<EventFDContinuation>(Continuation))
+    return value(*Returned == sizeof(uint64_t) ? 0 : UINT64_MAX);
   return value(*Returned);
+}
+
+BionicResult Bionic::eventFDTransfer(const NativeCallEvent &Call) {
+  const auto &A = Call.Arguments;
+  if (Call.Name == symbol::EventFDRead) {
+    ProcessServiceEvent Event{
+        Call.PC, 0, {A[0], A[1], sizeof(uint64_t)}, Call.ReturnAddress};
+    auto Read = kernelService(linux_model::ServiceKind::Read, Event);
+    if (!Read)
+      return Read.takeError();
+    return kernelResult(*Read, EventFDContinuation{});
+  }
+  // Bionic passes a local copy to write(2). Keep these bytes in the model
+  // and let the kernel owner capture the value before a possible wait.
+  uint8_t Bytes[sizeof(uint64_t)];
+  llvm::support::endian::write64le(Bytes, A[1]);
+  llvm::StringRef Buffer(reinterpret_cast<const char *>(Bytes), sizeof(Bytes));
+  auto Written =
+      Kernel.writeBuffers(A[0], Buffer, Threads ? Threads->kernel() : nullptr);
+  if (!Written)
+    return Written.takeError();
+  return kernelResult(*Written, EventFDContinuation{});
+}
+
+BionicResult Bionic::utsName(const NativeCallEvent &Call) {
+  // Both API 28 wrappers call uname into a local temporary before looking at
+  // the caller's capacity. No temporary guest memory or host UTS data.
+  if (!Options.LinuxKernel || !Options.LinuxKernel->Identity) {
+    Result.Stop = ProcessStopReason::UnsupportedService;
+    Result.Diagnostic = linux_model::UnameIdentity;
+    return std::optional<BionicValue>();
+  }
+  const auto &Identity = *Options.LinuxKernel->Identity;
+  const bool Host = Call.Name == symbol::GetHostName;
+  const auto &Text = Host ? Identity.NodeName : Identity.DomainName;
+  const auto Address = Call.Arguments[0], Capacity = Call.Arguments[1];
+  if (Capacity <= Text.size())
+    return kernelResult(uint64_t(0) - (Host ? linux_model::NameTooLong
+                                            : linux_model::InvalidArgument));
+  // gethostname uses memcpy through the terminator. getdomainname uses
+  // strncpy, so its successful write includes padding to the full extent.
+  const uint64_t Size = Host ? Text.size() + 1 : Capacity;
+  if (auto E = access(Address, Size, Write))
+    return std::move(E);
+  std::vector<uint8_t> Bytes(Size, 0);
+  std::copy(Text.begin(), Text.end(), Bytes.begin());
+  if (auto E = CPU.write(Address, Bytes))
+    return std::move(E);
+  return value(0);
 }
 
 BionicResult Bionic::checkedRead(const NativeCallEvent &Call) {

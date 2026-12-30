@@ -13,6 +13,10 @@ class raw_ostream;
 
 namespace neverd::emulation {
 llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text);
+/// Select register names and instruction alignment for Android observations.
+/// The original single-argument parser retains its arm64 vocabulary.
+llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text,
+                                                      ProcessProfile Profile);
 /// Write compact JSON with object keys in lexical order.
 /// Binary streams use lowercase hexadecimal. Addresses, service numbers,
 /// argument registers and raw results use hexadecimal strings to preserve all

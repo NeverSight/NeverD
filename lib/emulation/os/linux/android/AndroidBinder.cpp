@@ -46,7 +46,7 @@ Bionic::binderIdentity(mobile::dalvik::BinderIdentityOperation Operation,
               {},
               "Android Binder opaque identity storage budget exhausted"};
     auto Protected = kernelService(linux_model::ServiceKind::Mprotect,
-                                   {0, 0, {*Storage, PageSize, 0}, {}});
+                                   {0, 0, {*Storage, Layout.PageSize, 0}, {}});
     if (!Protected)
       return {
           ExecutionStop::Invalid, 0, {}, llvm::toString(Protected.takeError())};

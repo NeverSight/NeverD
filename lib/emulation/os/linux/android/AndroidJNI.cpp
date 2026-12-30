@@ -17,7 +17,8 @@ bool isJNIEntry(const LinkedImage &Linked, uint64_t PC) {
          (PC - Linked.JNIThunkBegin) % 8 == 0;
 }
 } // namespace
-llvm::Error initializeJNI(AddressSpace &Space, LinkedImage &Linked) {
+llvm::Error initializeJNI(AddressSpace &Space, LinkedImage &Linked,
+                          uint64_t ThunkBase) {
   auto &Bytes = Linked.JNIImage;
   Linked.JNIThunkBegin = ThunkBase + (Linked.Imports.size() + 1) * 8;
   Bytes.resize(jni_abi::ArenaSize);

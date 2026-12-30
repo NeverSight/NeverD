@@ -9,11 +9,12 @@
 
 namespace neverd::emulation::android_model {
 using namespace thread_attribute_abi;
-std::array<uint8_t, ObjectBytes> GuestThreads::defaultAttributes() {
+std::array<uint8_t, ObjectBytes> GuestThreads::defaultAttributes() const {
   std::array<uint8_t, ObjectBytes> Bytes{};
   llvm::support::endian::write64le(Bytes.data() + StackSizeOffset,
                                    DefaultStackSize);
-  llvm::support::endian::write64le(Bytes.data() + GuardSizeOffset, PageSize);
+  llvm::support::endian::write64le(Bytes.data() + GuardSizeOffset,
+                                   linux_model::processPageSize(Options));
   return Bytes;
 }
 void GuestThreads::stackAttributes(std::array<uint8_t, ObjectBytes> &Bytes,
@@ -48,7 +49,8 @@ llvm::Error GuestThreads::put64(uint64_t Address, uint64_t Value) {
 llvm::Error GuestThreads::initialize(uint64_t StackBase) {
   Thread Main;
   Main.Report = {linux_model::ThreadID,
-                 thread_model::ArenaBase - PageSize,
+                 thread_model::ArenaBase -
+                     linux_model::processPageSize(Options),
                  TLSAddress,
                  StackBase,
                  Options.StackSize,
@@ -68,7 +70,7 @@ BionicResult GuestThreads::unsupported(llvm::StringRef Reason) {
   return std::optional<BionicValue>();
 }
 llvm::Error GuestThreads::validateTLS() {
-  auto Register = CPU.readRegister(CPURegister::AArch64TPIDR_EL0);
+  auto Register = CPU.readRegister(threadPointer(CPU.architecture()));
   if (!Register)
     return Register.takeError();
   if ((*Register)[0] != tls())
@@ -108,8 +110,10 @@ llvm::Error GuestThreads::finish(uint64_t Value, uint32_t ExitStatus) {
   Signals.retire(id());
   // A joinable userspace handle can survive the nonleader kernel task.
   // Keep the entry/leader record consistent with the retained proc zombie.
-  if (!isEntry())
+  if (!isEntry()) {
     PriorityState.exit(id());
+    Kernel.reapTask(id());
+  }
   if (current().Report.Detached)
     return retire(Current);
   return llvm::Error::success();
@@ -205,6 +209,18 @@ llvm::Expected<bool> GuestThreads::schedule(Bionic &LibC) {
   }
   return false;
 }
+linux_model::LocalTaskState GuestThreads::localTask(uint32_t ID) const {
+  using State = linux_model::LocalTaskState;
+  // Creation assigns consecutive TIDs. Neither join nor detach reuses a
+  // slot. A finished nonleader has no kernel task even before pthread_join.
+  const uint64_t Index = ID - linux_model::ThreadID;
+  if (Index >= Threads.size())
+    return State::Unknown;
+  if (!Threads[Index].Report.Finished)
+    return State::Live;
+  return Index ? State::Reaped : State::ExitedLeader;
+}
+
 std::vector<linux_model::ProcTask> GuestThreads::procTasks() const {
   std::vector<linux_model::ProcTask> Tasks;
   for (size_t I = 0; I < Threads.size(); ++I) {

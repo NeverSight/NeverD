@@ -7,8 +7,11 @@
 /// Record buffering belongs to the open description. Refill observes current
 /// owners; retained bytes do not change underneath a short read or dup.
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
 #include "LinuxMemory.h"
+#include "LinuxTaskState.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
@@ -54,6 +57,11 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
   };
   std::string Text;
   llvm::raw_string_ostream OS(Text);
+  if (Tail == "/comm") {
+    OS << *TaskState.name(ID, Options) << '\n';
+    Records.emplace_back(0, std::move(Text));
+    return Records;
+  }
   if (Tail == "/status") {
     uint64_t Size = 0;
     auto Maps = Memory->procMappings();
@@ -62,7 +70,18 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
     for (const auto &M : *Maps)
       Size += M.Size;
     const auto State = Task->State;
-    OS << "Name:\t" << Options->DynamicProc->Name << "\nState:\t" << State
+    OS << "Name:\t";
+    // proc_task_name() escapes only newline and backslash in status.
+    const auto Name = TaskState.name(ID, Options);
+    for (char C : *Name) {
+      if (C == '\n')
+        OS << "\\n";
+      else if (C == '\\')
+        OS << "\\\\";
+      else
+        OS << C;
+    }
+    OS << "\nState:\t" << State
        << (State == 'R'   ? " (running)"
            : State == 'S' ? " (sleeping)"
                           : " (zombie)")
@@ -71,8 +90,13 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
        << '\t' << UserID << '\t' << UserID << '\t' << UserID << "\nGid:\t"
        << GroupID << '\t' << GroupID << '\t' << GroupID << '\t' << GroupID
        << "\nFDSize:\t"
-       << ((uint64_t(Options->DescriptorLimit) + 63) & ~uint64_t(63))
-       << "\nVmSize:\t"
+       << ((uint64_t(Options->DescriptorLimit) + 63) & ~uint64_t(63));
+    if (const auto &Groups = Options->DynamicProc->Groups) {
+      OS << "\nGroups:\t";
+      llvm::interleave(*Groups, OS, " ");
+      OS << ' ';
+    }
+    OS << "\nVmSize:\t"
        << llvm::format("%8llu", (unsigned long long)(Size / 1024))
        << " kB\nThreads:\t" << Tasks.size() << '\n';
     Records.emplace_back(0, std::move(Text));
@@ -110,9 +134,7 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
     if (!Name)
       return Unsupported("fdinfo descriptor has no live catalogue identity");
     const auto &Path = *Name;
-    Flags &= ~(OpenCreate | OpenExclusive | OpenTruncate | OpenCloseOnExec);
-    Flags |= CPU.architecture() == GuestArchitecture::X64 ? OpenLargeFileX64
-                                                          : OpenLargeFileARM64;
+    Flags = inodeStatusFlags(Flags);
     if (CloseOnExec.contains(FD))
       Flags |= OpenCloseOnExec;
     auto Number = inode(Path);
@@ -177,11 +199,11 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::readProc(OpenProcFile &File, uint64_t Address, uint64_t Size,
+LinuxFiles::readProc(OpenProcFile &File, const GuestBuffers &Output,
                      ProcessResult &Result) {
   using Reply = std::optional<uint64_t>;
-  if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
-    return Reply(uint64_t(0) - BadAddress);
+  ReadCursor Cursor(Output);
+  auto Size = Output.Size;
   if (Size > MaxSignedIOSize - File.Offset)
     return Reply(uint64_t(0) - InvalidArgument);
   Size = std::min(Size, Layout.maxReadWriteCount());
@@ -195,22 +217,18 @@ LinuxFiles::readProc(OpenProcFile &File, uint64_t Address, uint64_t Size,
   uint64_t Done = 0;
   auto Copy = [&]() -> llvm::Expected<bool> {
     while (Done < Size && File.From < File.Buffer.size()) {
-      const auto At = Address + Done;
       const auto N =
-          std::min({Size - Done, uint64_t(File.Buffer.size() - File.From),
-                    Layout.PageSize - At % Layout.PageSize});
-      auto Accessible = CPU.canAccess(At, N, Write | UserAccessible);
-      if (!Accessible)
-        return Accessible.takeError();
-      if (!*Accessible)
-        return false;
+          std::min(Size - Done, uint64_t(File.Buffer.size() - File.From));
       auto Bytes = llvm::ArrayRef<uint8_t>(
           reinterpret_cast<const uint8_t *>(File.Buffer.data()) + File.From, N);
-      if (auto E = CPU.write(At, Bytes))
-        return std::move(E);
-      File.From += N;
-      File.Offset += N;
-      Done += N;
+      auto Copied = Cursor.store(CPU, Layout, Bytes);
+      if (!Copied)
+        return Copied.takeError();
+      File.From += *Copied;
+      File.Offset += *Copied;
+      Done += *Copied;
+      if (*Copied < N)
+        return false;
     }
     return true;
   };
@@ -268,7 +286,7 @@ LinuxFiles::seekProc(OpenProcFile &File, uint64_t Offset, uint32_t Whence,
   File.Index = File.From = 0;
   File.Buffer.clear();
   bool Committed = false;
-  auto ResetOnError = llvm::make_scope_exit([&] {
+  auto ResetOnError = llvm::scope_exit([&] {
     if (!Committed) {
       File.Offset = File.Index = File.From = 0;
       File.Buffer.clear();

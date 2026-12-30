@@ -32,6 +32,10 @@ enum class ProcessProfile {
 #include "neverd/emulation/ProcessProfile.def"
 #undef NEVERD_PROCESS_PROFILE
 };
+constexpr bool isAndroidNativeProfile(ProcessProfile Profile) {
+  return Profile == ProcessProfile::AndroidNativeAArch64 ||
+         Profile == ProcessProfile::AndroidNativeX64;
+}
 enum class ProcessStopReason {
 #define NEVERD_PROCESS_STOP(Name, Text) Name,
 #include "neverd/emulation/ProcessProfile.def"

@@ -69,7 +69,8 @@ TEST_F(LinuxMemory, NegativePrctlOptionsNarrowToIntAndPreserveAllMemory) {
   }
 }
 TEST_F(LinuxMemory, PositiveUnmodeledPrctlDoesNotInventInvalidArgument) {
-  for (uint64_t Option : {0ULL, 15ULL, 0x7fffffffULL, 0x800000000000000fULL}) {
+  for (uint64_t Option :
+       {0ULL, 0x7ffffffeULL, 0x7fffffffULL, 0x800000007ffffffeULL}) {
     SCOPED_TRACE(Option);
     EXPECT_FALSE(call(ServiceKind::Prctl, Option, UINT64_MAX, UINT64_MAX,
                       UINT64_MAX, UINT64_MAX));

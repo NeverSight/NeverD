@@ -23,6 +23,70 @@ llvm::Error invalid(llvm::StringRef Name) {
                                  field::LinuxFilesOptions + Name);
 }
 
+llvm::Expected<LinuxExtendedAttributes>
+extendedAttributes(const llvm::json::Value &Value, uint64_t &PayloadBytes) {
+  const auto *Object = Value.getAsObject();
+  if (!Object || Object->empty())
+    return invalid(field::ExtendedAttributes);
+  LinuxExtendedAttributes Out;
+  // Limit decoded bytes before allocating. Catalogue validation also checks
+  // these budgets for typed callers and checks the resulting observations.
+  auto Charge = [&](size_t Cost) {
+    if (Cost > linux_model::FileByteLimit - PayloadBytes)
+      return false;
+    PayloadBytes += Cost;
+    return true;
+  };
+  for (const auto &[Key, V] : *Object) {
+    if (Key == field::XAttrListErrno) {
+      auto Error = process_json::integer<uint32_t>(V);
+      if (!Error || Object->get(field::XAttrList))
+        return invalid(Key);
+      Out.List = *Error;
+      continue;
+    }
+    const auto *Items = V.getAsArray();
+    if (!Items || Items->size() > linux_model::XAttrListLimit / 2)
+      return invalid(Key);
+    if (Key == field::XAttrList) {
+      auto &Names = Out.List.emplace<std::vector<std::string>>();
+      for (const auto &Entry : *Items) {
+        auto Name = Entry.getAsString();
+        if (!Name || !Charge(Name->size() + 1))
+          return invalid(Key);
+        Names.push_back(Name->str());
+      }
+      continue;
+    }
+    if (Key != field::XAttrQueries || Items->empty())
+      return invalid(Key);
+    for (const auto &Entry : *Items) {
+      const auto *Row = Entry.getAsObject();
+      auto Name = Row ? Row->getString(field::Name) : std::nullopt;
+      if (!Name || Row->size() != 2 || !Charge(Name->size() + 1))
+        return invalid(Key);
+      auto [It, Added] = Out.Queries.try_emplace(Name->str());
+      if (!Added)
+        return invalid(Key);
+      if (const auto *N = Row->get(field::XAttrErrno)) {
+        auto Error = process_json::integer<uint32_t>(*N);
+        if (!Error)
+          return invalid(Key);
+        It->second = *Error;
+      } else {
+        auto Hex = Row->getString(field::Bytes);
+        if (!Hex || Hex->size() % 2 ||
+            Hex->size() / 2 > linux_model::XAttrValueLimit ||
+            !Charge(Hex->size() / 2) || !llvm::all_of(*Hex, llvm::isHexDigit))
+          return invalid(Key);
+        auto Data = llvm::fromHex(*Hex);
+        It->second = std::vector<uint8_t>(Data.begin(), Data.end());
+      }
+    }
+  }
+  return Out;
+}
+
 llvm::Expected<LinuxIoctlTraceOptions>
 ioctlTrace(const llvm::json::Value &Value) {
   const auto *O = Value.getAsObject();
@@ -162,11 +226,37 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
       const auto *Parent = P ? P->get(field::ProcParentPID) : nullptr;
       auto PID =
           Parent ? process_json::integer<uint32_t>(*Parent) : std::nullopt;
-      if (!P ||
-          P->size() != 2 + unsigned(P->get(field::ProcMappings) != nullptr) ||
-          !Comm || !PID)
+      if (!P || !Comm || !PID)
         return invalid(Name);
       Out.DynamicProc = LinuxProcOptions{Comm->str(), *PID};
+      auto &Proc = *Out.DynamicProc;
+      for (const auto &[Key, Value] : *P) {
+        if (Key == field::Name || Key == field::ProcParentPID ||
+            Key == field::ProcMappings)
+          continue;
+        if (Key == field::CredentialGroups) {
+          const auto *Array = Value.getAsArray();
+          if (!Array || Array->size() > linux_model::SupplementaryGroupLimit)
+            return invalid(Key);
+          auto &Groups = Proc.Groups.emplace();
+          for (const auto &Entry : *Array) {
+            auto ID = process_json::integer<uint32_t>(Entry);
+            if (!ID)
+              return invalid(Key);
+            Groups.push_back(*ID);
+          }
+          continue;
+        }
+        auto ID = process_json::integer<uint32_t>(Value);
+        if (!ID)
+          return invalid(Key);
+        if (Key == field::SystemProcessGroupID)
+          Proc.ProcessGroupID = *ID;
+        else if (Key == field::SystemSessionID)
+          Proc.SessionID = *ID;
+        else
+          return invalid(Key);
+      }
       if (const auto *Rows = P->get(field::ProcMappings)) {
         const auto *Array = Rows->getAsArray();
         if (!Array || Array->size() > linux_model::FileCountLimit)
@@ -404,6 +494,7 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
       const auto *F = File.getAsObject();
       if (!F || F->size() !=
                     2 + unsigned(F->get(field::FileMetadata) != nullptr) +
+                        unsigned(F->get(field::ExtendedAttributes) != nullptr) +
                         unsigned(F->get(field::FileWriteLimit) != nullptr) +
                         unsigned(F->get(field::TrackWriteMetadata) != nullptr))
         return invalid(Name);
@@ -418,6 +509,12 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
                         std::vector<uint8_t>(Data.begin(), Data.end()))
                .second)
         return invalid(field::Path);
+      if (const auto *X = F->get(field::ExtendedAttributes)) {
+        auto Parsed = extendedAttributes(*X, PayloadBytes);
+        if (!Parsed)
+          return Parsed.takeError();
+        Out.ExtendedAttributes.emplace(Path->str(), std::move(*Parsed));
+      }
       if (const auto *Track = F->get(field::TrackWriteMetadata)) {
         auto Enabled = Track->getAsBoolean();
         if (!Enabled)

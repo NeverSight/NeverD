@@ -59,6 +59,14 @@ void LinuxFiles::forEachFilePath(
   }
 }
 
+bool LinuxFiles::hasDirectoryCursor(llvm::StringRef Parent) const {
+  for (const auto &[FD, Description] : Descriptors)
+    if (const auto *D = std::get_if<OpenDirectory>(Description.get());
+        D && D->Offset && D->Path == Parent)
+      return true;
+  return false;
+}
+
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
                        ProcessResult &Result) {
@@ -69,9 +77,10 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Path = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
+  auto [Path, Error] =
+      walkPath(std::get<std::string>(*Imported), DirectoryFD, Result);
   if (!Path)
-    return unsupported(Result, FilePathForm);
+    return Error;
   Path->Name = procPath(Path->Name);
   // Resolve the live namespace, including directories created by the guest.
   // An initial catalogue miss alone never licenses a fabricated ENOENT.
@@ -103,8 +112,7 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
       Directory->Size < 3 * TmpfsDirectoryEntryBytes)
     return unsupported(Result, "Linux file unlink requires coherent tracked "
                                "single-link file and directory metadata");
-  if (!canSearchPath(Path->Name) ||
-      (metadataPermissions(*Directory) & 3) != 3 ||
+  if ((metadataPermissions(*Directory) & 3) != 3 ||
       ((Directory->Mode & 01000) && Directory->UID != UserID &&
        File->UID != UserID))
     return unsupported(Result,
@@ -114,11 +122,10 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
         Open && Open->Path == Key)
       return unsupported(Result,
                          "Linux file unlink with an open file is unmodeled");
-    if (const auto *Open = std::get_if<OpenDirectory>(Description.get());
-        Open && Open->Path == Parent)
-      return unsupported(Result,
-                         "Linux file unlink with an open parent is unmodeled");
   }
+  if (hasDirectoryCursor(Parent))
+    return unsupported(Result, "Linux file unlink with an advanced parent "
+                               "directory cursor is unmodeled");
   if (Options->DynamicProc)
     for (const auto &Mapping : Options->DynamicProc->Mappings)
       if (Mapping.Path == Path->Name || Mapping.Path == Key)
@@ -168,13 +175,19 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
   auto NewImported = readPath(NewAddress);
   if (!NewImported)
     return NewImported.takeError();
-  // This provider admits a positive move only. Unmodeled pathname error
-  // precedence must not be replaced by a convenient guest errno.
+  // As with filename_parentat, check the old parent before the new one.
+  // Only a same-parent positive move can reach the commit below.
   const auto *OldText = std::get_if<std::string>(&*OldImported);
   const auto *NewText = std::get_if<std::string>(&*NewImported);
-  auto Old = OldText ? resolvePath(*OldText, OldDirectoryFD) : std::nullopt;
-  auto New = NewText ? resolvePath(*NewText, NewDirectoryFD) : std::nullopt;
-  if (!Old || !New || Old->RequiresDirectory || New->RequiresDirectory)
+  if (!OldText || !NewText)
+    return unsupported(Result, "Linux file rename pathname case is unmodeled");
+  auto [Old, OldError] = walkPath(*OldText, OldDirectoryFD, Result);
+  if (!Old)
+    return OldError;
+  auto [New, NewError] = walkPath(*NewText, NewDirectoryFD, Result);
+  if (!New)
+    return NewError;
+  if (Old->RequiresDirectory || New->RequiresDirectory)
     return unsupported(Result, "Linux file rename pathname case is unmodeled");
   const auto ParentOf = [](const std::string &Name) {
     const auto Slash = Name.rfind('/');
@@ -196,17 +209,14 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
       File->Device != Directory->Device || File->BlockSize != 4096)
     return unsupported(Result, "Linux file rename requires coherent tracked "
                                "file and directory metadata");
-  if (!canSearchPath(Old->Name) || (metadataPermissions(*Directory) & 3) != 3 ||
+  if ((metadataPermissions(*Directory) & 3) != 3 ||
       ((Directory->Mode & 01000) && Directory->UID != UserID &&
        File->UID != UserID))
     return unsupported(Result,
                        "Linux file rename permission case is unmodeled");
-  for (const auto &[FD, Description] : Descriptors)
-    if (const auto *D = std::get_if<OpenDirectory>(Description.get());
-        D && D->Path == Parent)
-      return unsupported(
-          Result,
-          "Linux file rename with an open parent directory is unmodeled");
+  if (hasDirectoryCursor(Parent))
+    return unsupported(Result, "Linux file rename with an advanced parent "
+                               "directory cursor is unmodeled");
   if (Options->DynamicProc)
     for (const auto &M : Options->DynamicProc->Mappings)
       if (M.Path == Old->Name || M.Path == Key || M.Path == New->Name)

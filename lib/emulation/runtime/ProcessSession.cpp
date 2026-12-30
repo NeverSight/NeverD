@@ -90,9 +90,10 @@ llvm::Expected<ProcessResult> runProfile(const std::filesystem::path &Path,
     if (auto E = darwin_model::validateFileOptions(*Options.DarwinFiles))
       return std::move(E);
   }
+  const bool Linux =
+      Profile == ProcessProfile::LinuxELF64 || isAndroidNativeProfile(Profile);
   if (Options.LinuxKernel) {
-    if (Profile != ProcessProfile::LinuxELF64 &&
-        Profile != ProcessProfile::AndroidNativeAArch64)
+    if (!Linux)
       return diagnostic::error(process_report::LinuxKernelProfile);
     if (auto E = linux_model::validateKernelOptions(*Options.LinuxKernel))
       return std::move(E);
@@ -100,9 +101,7 @@ llvm::Expected<ProcessResult> runProfile(const std::filesystem::path &Path,
       return std::move(E);
   }
   if (Options.LinuxNetwork) {
-    if ((Profile != ProcessProfile::LinuxELF64 &&
-         Profile != ProcessProfile::AndroidNativeAArch64) ||
-        !Options.LinuxFiles)
+    if (!Linux || !Options.LinuxFiles)
       return diagnostic::error(
           "linux_network requires a Linux profile and linux_files");
     if (auto E = linux_model::validateNetworkOptions(*Options.LinuxNetwork))
@@ -113,15 +112,13 @@ llvm::Expected<ProcessResult> runProfile(const std::filesystem::path &Path,
           "timed network input requires linux_time.advance_on_idle");
   }
   if (Options.LinuxPriority) {
-    if (Profile != ProcessProfile::LinuxELF64 &&
-        Profile != ProcessProfile::AndroidNativeAArch64)
+    if (!Linux)
       return diagnostic::error(process_report::LinuxPriorityProfile);
     if (auto E = linux_model::validatePriorityOptions(*Options.LinuxPriority))
       return std::move(E);
   }
   if (Options.LinuxSignals) {
-    if (Profile != ProcessProfile::LinuxELF64 &&
-        Profile != ProcessProfile::AndroidNativeAArch64)
+    if (!Linux)
       return diagnostic::error(process_report::LinuxSignalsProfile);
     if (auto E = linux_model::validateSignalOptions(*Options.LinuxSignals))
       return std::move(E);
@@ -130,26 +127,27 @@ llvm::Expected<ProcessResult> runProfile(const std::filesystem::path &Path,
   if (Observer && Profile != ProcessProfile::WindowsPE64)
     return diagnostic::error(process_report::ObserverProfile);
   if (Options.LinuxFiles) {
-    if (Profile != ProcessProfile::LinuxELF64 &&
-        Profile != ProcessProfile::AndroidNativeAArch64)
+    if (!Linux)
       return diagnostic::error(process_report::LinuxFilesProfile);
     if (auto E = linux_model::validateFileOptions(*Options.LinuxFiles))
       return std::move(E);
   }
   if (Options.LinuxTime) {
-    if (Profile != ProcessProfile::LinuxELF64 &&
-        Profile != ProcessProfile::AndroidNativeAArch64)
+    if (!Linux)
       return diagnostic::error(process_report::LinuxTimeProfile);
     if (auto E = linux_model::validateTimeOptions(*Options.LinuxTime))
       return std::move(E);
     if (auto E = linux_model::validateCPUClockInputs(Options))
       return std::move(E);
   }
+  if (auto E = linux_model::validateKernelPageInputs(Options))
+    return std::move(E);
   switch (Profile) {
   case ProcessProfile::LinuxELF64:
     return linux_model::runProcess(Path, Options);
   case ProcessProfile::AndroidNativeAArch64:
-    return android_model::runNative(Path, Options);
+  case ProcessProfile::AndroidNativeX64:
+    return android_model::runNative(Path, Profile, Options);
   case ProcessProfile::WindowsPE64:
     return windows_process::runProcess(Path, Options, Observer);
   case ProcessProfile::MacOSMachO64:

@@ -77,6 +77,12 @@ Static PIE は少なくとも `0x40000000` の決定的 load bias を使い、�
 
 `set_tid_address`、`set_robust_list`、`prlimit64`、`getrandom` も実装しています。`set_tid_address` はワードを記録して呼出し元の TID を返し、`set_robust_list` は 24 byte の LP64 ヘッドのみを受理し、それ以外は `EINVAL` を返します。マルチスレッドのワークロードで 1 つのタスクが終了すると、その `clear_child_tid` ワードを 0 にし、Linux と同様にフォルトを無視します。robust リストがまだ futex や保留中のロックを保持している場合は、owner-died の走査が未モデルのためワークロードを停止します。`prlimit64` は ID でタスクを探し（なければ `ESRCH`）、リソースを検査し（16 以上は `EINVAL`）、古い制限をコピーします。`RLIMIT_STACK` は伸長しない固定の `stack_size` マッピング、`RLIMIT_NOFILE` は `linux_files.descriptor_limit` です。他のリソースと制限の書込みはすべて停止します。`getrandom` は Linux と同じくフラグを検証し、転送上限で長さを切り詰め、コピー前に範囲全体を検査します。コピー済み部分の後のフォルトはその前半部分を返します。バイトは決定的なモデルストリームから来ます。ブロック N は、入力の SHA-256 に N を 64 ビットのリトルエンディアン整数として続けたものの SHA-256 です。`AT_RANDOM` と同様、これは明示的に再現可能なモデルの entropy であり暗号学的な乱数ではなく、要求がブロックすることもありません。Linux の [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)、[robust リスト](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)の実装を参照してください。
 
+Linux と Android の `getppid` は `linux_files.dynamic_proc.parent_pid` を返します。`prctl` の `PR_SET_NAME` はスレッド名を最大 15 バイトまでコピーし、`PR_GET_NAME` は末尾をゼロで埋めた 16 バイトを書き込みます。初期名は `dynamic_proc.name` で指定し、新しいスレッドは作成元の現在の名前を引き継ぎます。`/proc/thread-self/comm` で呼び出し元の名前を確認できます。`get_robust_list` はローカル TID（0 は現在のスレッド）を受け取り、長さ 24 とリスト先頭へのポインターをこの順で 64 ビットずつ書き込みます。
+
+`getresuid` と `getresgid` は実 ID、実効 ID、保存 ID の順に 32 ビットずつ書き込みます。値はいずれも 1000 です。途中で失敗しても、それまでの書き込みは残ります。`linux_files.dynamic_proc` の `groups`、`process_group_id`、`session_id` は、それぞれ `getgroups`、`getpgid`/`getpgrp`、`getsid` に対応します。空の配列は補助グループがないことを示します。必要な値が未指定の場合、ローカルの照会は停止します。arm64 では `getpgid(0)` で自身のプロセスグループを取得します。Bionic は両アーキテクチャで `getpgrp()` を提供します。
+
+パスの探索はルート、作業ディレクトリ、または対応する呼び出しではディレクトリ記述子から始まります。通過するディレクトリのメタデータがある場合、所有者、所属グループ（補助グループを含む）、その他の順で最初に該当する権限を使います。探索権限がなければ、次の要素が存在しなくても `EACCES` を返します。相対パスでは開始地点の祖先を再確認しません。
+
 Static TLS template `PT_TLS` は loader fact として検証されます。template は1つ、file/memory extent は bounded、alignment は congruent、初期 byte は readable でなければなりません。guest startup が各 TLS block を allocate/init し thread pointer を設定します。Linux model は libc 固有の TCB/DTV を作りません。これにより freestanding program の compiler-generated local-exec TLS を許可します。dynamic TLS は読み込まれた interpreter 自身が設定し、OS thread は別の範囲です。
 
 x64 の `arch_prctl` は `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARCH_GET_GS` をサポートします。Set は未mapの user-range base も受け入れますが、後の dereference では権限を検査します。kernel-range base は guest `EPERM`、無効な Get destination は CPU fault なしで guest `EFAULT`。その他の操作は明示的に失敗します。ARM64 startup は `MSR` で `TPIDR_EL0` を設定します。`MRS`、FS/GS memory access、context restore は quantum/backend entry 間で thread pointer を維持します。thread scheduler は実装しません。
@@ -93,17 +99,79 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 
 通常ファイルと匿名メモリの共有マッピング、下方拡張、巨大ページ、メモリ固定、保護キー、実行専用／書き込み専用方針、その他のフラグは明示的に未対応です。効果の公開や戻り値の生成前に停止します。対応範囲内の通常の範囲・長さ・整列エラーはゲストエラーを返して実行を続けます。ゲストポインタやマッピング要求をホスト OS に転送することはありません。
 
+Linux LP64 と Android ネイティブプロセスのゲストページサイズは既定で 4096 バイトです。AArch64 では 16384 と 65536 も選べます。ELF セグメント、デバイスのマッピング、ページ常駐の観測値は選択したサイズに合わせてください。KGSL は 4096 バイトのみ対応します。
+
+```json
+{"linux_kernel":{"page_size":16384}}
+```
+
+`sched_yield` は 0 を返します。Linux のゲストタスクが 1 つだけなら、そのまま再開します。Android API 28 では、生のシステムコール、`syscall`、同名の Bionic 関数のいずれも、結果を書き戻してから次の実行可能なゲストスレッドに切り替えます。他に実行可能なスレッドがなければ呼び出し元が続行します。総命令数の予算はリセットされません。
+
+省略可能な `linux_kernel.cpu` と `linux_kernel.sysinfo` は、`getcpu`、`sched_getaffinity`、`sysinfo`、Bionic にゲストの観測値を提供します。例では 6 個の CPU がオンラインで、初期マスクは CPU 2 と 3 を許可します。`sched_setaffinity` を使うには、`allowed_cpus` に使用可能な各 CPU と NUMA ノードの組を指定します。新しいスレッドは作成元のマスクを継承し、その後は個別に変更できます。現在の CPU が対象から外れると、許可された中で ID が最小の CPU に移動します。ホストの状態は参照しません。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":3,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},
+                         {"cpu":5,"node":1}]},
+  "sysinfo":{"uptime":2700,"loads":[32768,65536,98304],
+             "totalram":8589934592,"freeram":1073741824,
+             "sharedram":4194304,"bufferram":67108864,
+             "totalswap":2147483648,"freeswap":1073741824,
+             "procs":143,"totalhigh":0,"freehigh":0,"mem_unit":1}
+}}
+```
+
+`rseq`（x86-64 は 334、arm64 は 293）について、`prepare_linux_process.py` は `CONFIG_RSEQ=n` の場合に呼び出しを利用不可と記録します。設定が不明な場合は判定しません。登録はスレッドごとに行います。有効にするには `linux_kernel.cpu` と、`abi` および `clear_on_register` を含む `linux_kernel.rseq` を指定します。GKI は 6.1 までが `cpu_id`、6.6 以降が `extended` です。`extended` と `v2` では許可された CPU ごとに `mm_cids` の値が必要です。CPU の移動時に登録領域を更新します。クリティカルセクションの中断が必要な場合は `unsupported_service` で停止します。[設定例とアラインメント](../process-emulation.md)。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":2,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0}]},
+  "rseq":{"abi":"extended","clear_on_register":true,
+          "mm_cids":[{"cpu":2,"mm_cid":1},{"cpu":3,"mm_cid":0}]}
+}}
+```
+
 任意の `linux_kernel` 入力は、明確に観測したカーネルインターフェースの欠如を記録します。例えば `pidfd_open` 実装がない fixture は次を使用します。
 
 ```json
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-選択した生の呼出しは、カーネル入口がない場合と同様に引数検査前に -ENOSYS を返し、記述子を作らずゲストメモリも変更しません。Bionic の `syscall` wrapper は通常の -1/errno 変換を保ちます。入力の省略と空リストでは、このインターフェースは従来の未対応境界に留まり、他の未知の呼出しを ENOSYS に変換しません。`pidfd_open` と `rseq` を受理し、未知の名前、重複、誤った型を拒否します。C ライブラリは起動時に rseq を登録し、ENOSYS の後はそれなしで続行します。`CONFIG_RSEQ` なしでビルドされたカーネルと同じです。入力からカーネル版、ホストの可用性、動作する pidfd 実装を推定しません。[カーネルの欠落呼出し実装](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)を参照してください。
+選択した生の呼出しは、カーネル入口がない場合と同様に引数検査前に -ENOSYS を返し、記述子を作らずゲストメモリも変更しません。Bionic の `syscall` wrapper は通常の -1/errno 変換を保ちます。入力の省略と空リストでは、このインターフェースは従来の未対応境界に留まり、他の未知の呼出しを ENOSYS に変換しません。`pidfd_open`、`rseq`、`close_range`、`epoll_pwait2`、`statx` と `faccessat2` を受理し、未知の名前、重複、誤った型を拒否します。C ライブラリは起動時に rseq を登録し、ENOSYS の後はそれなしで続行します。`CONFIG_RSEQ` なしでビルドされたカーネルと同じです。入力からカーネル版、ホストの可用性、動作する pidfd 実装を推定しません。[カーネルの欠落呼出し実装](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)を参照してください。
 
 任意の `linux_kernel.uname` オブジェクトは `uname` が報告する識別情報を宣言します。`nodename`、`release`、`version`、`domainname` のちょうど 4 つで、それぞれ NUL を含まず最大 64 バイト（カーネルの `__NEW_UTS_LEN`）です。システム名は `Linux`、マシン名はゲストのアーキテクチャ（`x86_64` または `aarch64`）に従います。`uname` は NUL で埋めた utsname 全体をコピーし、書き込めないバッファは `EFAULT`、一部だけ書き込めるバッファは停止します。ホストの識別情報は決して読まないため、宣言がなければ呼び出しは停止します。C ライブラリは release をサポートする最古のカーネルと比べます。[newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) を参照してください。
 
 明示した `linux_kernel.gki` は、5.10～6.18 の公開済み Android common カーネル系列を選びます。実装範囲は、生存するモデルプロセスと明示したゲストタスクに対する `pidfd_open`、および版別のベクトル取り込みです。`linux_files` と記述子表を共有し、Bionic と生のトラップは所有権とエラー順序を共有します。GKI と `pidfd_open` 不在観測は同時に指定できません。任意の `linux_kernel.tasks` 配列は、他の生存タスクの固定された閉じた一覧を宣言します。項目例は `{ "id": 2000, "group_leader": true }` です。配列省略時は他の対象の検索が未対応、空配列では現在のグループリーダーだけが既知です。宣言した一覧外の PID は ESRCH になります。一覧と優先度観測は整合が必要で、協調型 Android ゲストスレッドとは併用できません。Android API レベルはカーネルを選びません。8 個のソース版、記述子動作、テストと残る範囲は[公開済み GKI 契約](android-gki-kernels.md)を参照してください。
+
+Linux ELF64 と Android API 28 は 2 種類の任意のタスク観測値を共有します。例では自プロセスと子プロセスのカウンター、最初のスレッドのスケジューリング情報を設定します。観測値はシナリオから読み取り、呼び出しの間も固定されます。
+
+```json
+{"linux_priority":{"tasks":[{"id":1000,"nice":2}]},
+ "linux_kernel":{
+   "resource_usage":{
+     "elapsed_ticks":9001,
+     "self":{"user_ns":22999000,"system_ns":4000000,"maxrss_kib":8192,
+             "minflt":42,"majflt":0,"inblock":2,"oublock":0,"nvcsw":6,"nivcsw":1},
+     "children":{"user_ns":0,"system_ns":0,"maxrss_kib":0,
+                 "minflt":0,"majflt":0,"inblock":0,"oublock":0,"nvcsw":0,"nivcsw":0}},
+   "scheduling":[{"id":1000,"policy":0,"priority":0,"reset_on_fork":false,
+     "rr_interval_ns":0,
+     "attributes":{"runtime_ns":4000000,"deadline_ns":0,"period_ns":0,
+                   "util_min":0,"util_max":1024,"deadline_flags":0}}]}}
+```
+
+- [`getrusage`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1694-L1788) は `linux_kernel.resource_usage.self`、`children` または `threads` の呼び出し元スレッドの行を読み取ります。各行には 9 個の値、スレッドにはさらに `id` が必要です。144 バイトの結果では CPU 時間のマイクロ秒未満を切り捨て、未使用フィールドをゼロにします。`maxrss_kib` はゲストページ単位の大きさを KiB で表し、スレッドとプロセスで同じ値です。
+- [`times`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L970-L992) は `elapsed_ticks` を返します。ポインターが非 null なら `self` と `children` も必要です。両者のユーザー時間とシステム時間を `linux_time.tick_hz` とは独立した 100 Hz 単位で 32 バイトに書き込みます。例では `[2,0,0,0]` です。
+- [`sched_getscheduler`、`sched_getparam`、`sched_getattr`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L958-L1091) はタスク ID で `linux_kernel.scheduling` を検索します。0 は呼び出し元、それ以外は生存するローカルスレッドまたは `linux_kernel.tasks` のタスクを指します。観測値だけではスレッドは作成されません。優先度は FIFO と RR で 1～99、ほかは 0 です。`reset_on_fork` はポリシーの `0x40000000` と属性フラグのビット 0 を設定します。
+- `sched_getattr` には `attributes` の 6 フィールドが必要です。通常、バッチ、アイドルおよび対応する拡張ポリシーでは `linux_priority` の現在の nice 値を使い、`setpriority` の変更を反映します。利用率の条件は `0 ≤ util_min ≤ util_max ≤ 1024` です。`deadline_ns`、`period_ns`、`deadline_flags`（マスク `0x6`）は期限指定ポリシーだけで使います。呼び出しフラグは 0、長さは 48 バイトからゲストの 1 ページまでです。最大 56 バイトを書き込み、実際の長さを `size` に記録して残りを保持します。
+
+観測値が不足すると該当サービスは停止します。タスク一覧を明示した場合、存在しない ID は `ESRCH` になります。Android では最初の 4 つに [Bionic の関数](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT) も使えます。`sched_getattr` には直接のシステムコールまたは `syscall` を使います。
+
+[`sched_rr_get_interval`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1475-L1526) は `linux_kernel.scheduling` の対象タスクから `rr_interval_ns` を読み取ります。ゼロは有効な値です。省略するとこの問い合わせは停止します。LP64 の `timespec` に秒と残りのナノ秒を書き込みます。Android では Bionic の同名関数も使えます。
 
 任意の `linux_priority` 入力は、呼び出し元と同じ UID を持つテスト用タスクの nice 状態を宣言します。Linux ELF64 と Android の生の `setpriority` / `getpriority` はこの状態を共有し、ホストの優先度は変更しません。
 
@@ -112,7 +180,7 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
                    "cap_sys_nice":false,"rlimit_nice":0}}
 ```
 
-タスク ID は重複しない正の符号付き 32 ビット値で、初期 nice は -20..19、`rlimit_nice` は 0..40 です。`cap_sys_nice` と `rlimit_nice` の既定値は false と 0 ですが、タスク状態は常に明示します。入力やタスクが未宣言の場合、新規スレッドの状態が未宣言の場合、および PRIO_PGRP / PRIO_USER は未対応として停止し、継承や所有者を推測しません。PRIO_PROCESS の who=0 は現在のゲストタスク、それ以外は指定タスクを選びます。不正な選択値は生の -EINVAL を返します。設定要求は符号付き 32 ビットの nice を -20..19 に制限します。nice 値を小さくするには CAP_SYS_NICE または十分な RLIMIT_NICE が必要で、拒否時は状態を変えず生の -EACCES を返します。生の取得値は `20 - nice`、つまりカーネルの 40..1 符号化であり、libc が変換した結果ではありません。
+タスク ID は重複しない正の符号付き 32 ビット値で、初期 nice は -20..19、`rlimit_nice` は 0..40 です。`cap_sys_nice` と `rlimit_nice` の既定値は false と 0 です。Android では新しいスレッドが作成元の現在の nice 値をコピーし、以降の変更は各スレッドにのみ反映されます。終了したスレッドへの問い合わせは `ESRCH` を返します。nice 値が不明な場合や PRIO_PGRP / PRIO_USER を選んだ場合は未対応として停止します。PRIO_PROCESS の who=0 は現在のゲストタスク、それ以外は指定タスクを選びます。不正な選択値は生の -EINVAL を返します。設定要求は符号付き 32 ビットの nice を -20..19 に制限します。nice 値を小さくするには CAP_SYS_NICE または十分な RLIMIT_NICE が必要で、拒否時は状態を変えず生の -EACCES を返します。生の取得値は `20 - nice`、つまりカーネルの 40..1 符号化であり、libc が変換した結果ではありません。
 
 [Linux setpriority/getpriority](https://man7.org/linux/man-pages/man2/setpriority.2.html).
 
@@ -147,19 +215,31 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 
 静的クロック ID 0–9 と 11 に加え、選択済み GKI の負のプロセス CPU ID を受け付けます。重複識別子、未知 ID、16384 を超える標本は拒否します。秒は符号付き 64 ビット、CPU 秒は非負、ナノ秒は `[0, 1000000000)` です。JSON 整数は `±9007199254740991` 内で、10 進文字列は全範囲を保持します。タイムゾーンは符号付き 32 ビットです。C++ は `ProcessOptions::LinuxTime` を使い、他の OS プロファイルは拒否します。
 
-`-16006` は PID 2000 の SCHED です。PROF と VIRT は独立した観測です。現在の SCHED ID 2、-6（PID ゼロ）、-8006（PID 1000）は同じ標本を共有し、PROF の別名は -8／-8008、VIRT は -7／-8007 です。値が同じでも重複する別名は拒否します。CPU 秒は非負、ナノ秒は正規化が必要です。アイドル進行は壁時計 ID 0、1、7 だけを進め、プロセス CPU 標本は固定します。命令実行から CPU 使用量は推定しません。
+`-16006` は PID 2000 の SCHED です。PROF と VIRT は独立した観測です。現在の SCHED ID 2、-6（PID ゼロ）、-8006（PID 1000）は同じ標本を共有し、PROF の別名は -8／-8008、VIRT は -7／-8007 です。値が同じでも重複する別名は拒否します。CPU 秒は非負、ナノ秒は正規化が必要です。アイドル進行は壁時計 ID 0、1、4、7 だけを進め、プロセス CPU 標本は固定します。命令実行から CPU 使用量は推定しません。
 
-`advance_on_idle: true` は x64／ARM64 の相対 `nanosleep` と Android の名前付き／variadic ラッパーを有効にします。壁時計 0、1、7 と固定 CPU 標本を共存させられ、他の種類はこの方針で拒否します。実行可能なスレッドが先に進み、全スレッドが停止すると最初の期限まで時刻を進めます。単一スレッドは直接進みます。FD／動的／符号化スレッドクロックは未対応です。
+`advance_on_idle: true` は x64／ARM64 の相対 `nanosleep` と Android の名前付き／variadic ラッパーを有効にします。壁時計 0、1、4、7 と固定 CPU 標本を共存させられ、他の種類はこの方針で拒否します。実行可能なスレッドが先に進み、全スレッドが停止すると最初の期限まで時刻を進めます。単一スレッドは直接進みます。FD／動的／符号化スレッドクロックは未対応です。
 
 生の `clock_nanosleep`（x64 230、ARM64 115）はまずクロックを検査します。未知のクロックは `EINVAL` を、スレッド CPU 時間・monotonic raw・coarse クロックは `EOPNOTSUPP` を返します。realtime、monotonic、boottime、TAI の相対スリープは `nanosleep` の方針に従い、その他のクロックと有効な `TIMER_ABSTIME` 要求は停止します。x64 の `alarm` と x64／ARM64 の `getitimer`／`setitimer` は、経過した仮想時間を数える一つの `ITIMER_REAL` を共有します。報告値はマイクロ秒に切り捨て、`alarm` は Linux と同様に切り上げます。設定済みの期限に達する時間進行は、SIGALRM の配送がモデル化されていないため、どのクロックも動かす前に停止します。`ITIMER_VIRTUAL` と `ITIMER_PROF` は停止します。
 
 現在のタスク自身の TID はそのプロセスグループも指定します。外部一覧を持たない Android 協調スレッドでも同じです。閉じた一覧にない外部 PID と存続中の非リーダーは、出力先に触れる前に `EINVAL` になります。一覧省略時の外部検索と、既知グループの標本欠落は出力前に未対応として停止します。無効な種類は `EINVAL`、有効な標本のユーザーコピーは `EFAULT` を返す場合があります。raw トラップは負のエラーを保持し、Bionic だけが errno を更新して -1 を返します。 [GKI](android-gki-kernels.md).
+
+FD クロックは未対応です。符号化されたスレッド別 CPU クロックはローカルスレッドの生存期間に従います。ID 3 は呼び出し元のスレッドを指します。
+
+`clock_getres` は出力先が NULL の場合もクロックの有効性を確認します。分解能の出力には、システムクロックでは `hrtimer_resolution_ns`、粗いクロックと PROF、VIRT では `tick_hz` を使います。SCHED は 1 ナノ秒です。アラームには RTC の状態が必要です。
+
+```json
+{"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":1,"alarm_rtc":false}}
+```
 
 <a id="explicit-memory-files"></a>
 
 <!-- i18n-section: linux-files -->
 
 ## 明示的なメモリファイル
+
+通常のファイルでは `extended_attributes` に[名前ごとの取得結果と列挙順のリスト](android-gki-kernels.md)を別々に指定できます。
+
+属性値の各バイトを表す 2 桁の 16 進数と、照会および一覧に含まれる名前の UTF-8 バイトは Linux ファイルのデータ枠を使います。引用符、エスケープによる増分、空白は 64 KiB のメタデータ枠に含まれます。
 
 `linux_files` は Linux ELF64 と Android に閉じた読み取り専用ファイル一覧を提供します。必須の `files` は空でもよく、各要素は正規の絶対パス `path` とバイナリの `bytes_hex` が必須です。ホストファイルや暗黙の `/proc` 内容は読みません。未指定なら停止し、一覧にないパスは `ENOENT` を返します。
 
@@ -180,7 +260,7 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容は `stdin_hex` で宣言したものだけです。相対名は宣言した `working_directory` から始まり、`open`/`openat` はディレクトリ FD からと同じく `.` と `..` を含めてたどり、他のパスサービスは `..` を含まない名前をそこに連結します。宣言がなければ停止します。ディレクトリ、書き込み、リンクには明示的な宣言が必要です。
+各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容は `stdin_hex` で宣言したものだけです。絶対パスではディレクトリ FD を無視します。相対パスの起点は開いたディレクトリで、`AT_FDCWD` では `working_directory` の指定が必要です。オープン、アクセス確認、状態取得、リンクの読み取り、拡張属性、ディレクトリ作成、名前変更、削除は `.` と `..` を順にたどるため、`missing/../data` は `ENOENT` を返します。通常ファイルの作成、名前変更、削除の際は、親ディレクトリの各カーソルが先頭にある必要があります。`dup` で共有したカーソルは `lseek(fd, 0, SEEK_SET)` で先頭に戻せます。ディレクトリ、書き込み、リンクには明示的な宣言が必要です。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON メタデータ ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

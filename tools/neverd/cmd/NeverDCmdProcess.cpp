@@ -11,14 +11,41 @@
 #include "neverd/emulation/ProcessSession.h"
 
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <array>
+#include <cstdio>
 #include <memory>
 
 namespace neverd::cli {
+namespace {
+// Hex-encoded Linux file catalogues can exceed a host's argv limit.
+// Bound the bytes before passing the NUL-terminated options to the SDK.
+llvm::Expected<std::string> readProcessOptions() {
+  if (auto EC = llvm::sys::ChangeStdinToBinary())
+    return llvm::createStringError(EC, "cannot open process options on stdin");
+  std::array<char, 8192> Buffer;
+  std::string Body;
+  while (const auto N = std::fread(Buffer.data(), 1, Buffer.size(), stdin)) {
+    if (N > emulation::process_report::JSONLimit - Body.size())
+      return llvm::createStringError("process options exceed the JSON limit");
+    if (llvm::StringRef(Buffer.data(), N).contains('\0'))
+      return llvm::createStringError("process options contain a NUL byte");
+    Body.append(Buffer.data(), N);
+  }
+  if (std::ferror(stdin))
+    return llvm::createStringError("cannot read process options from stdin");
+  if (Body.empty())
+    return llvm::createStringError("empty process options on stdin");
+  return Body;
+}
+} // namespace
+
 int runEmulateProcess() {
   namespace field = emulation::process_report;
+  std::string Input;
   const char *Options = ProcessOptions.c_str();
   std::unique_ptr<llvm::MemoryBuffer> File;
   if (ProcessOptionsFile.getNumOccurrences()) {
@@ -43,6 +70,14 @@ int runEmulateProcess() {
       return process_cli::Error;
     }
     Options = File->getBufferStart();
+  } else if (ProcessOptions.getValue() == "-") {
+    auto Read = readProcessOptions();
+    if (!Read) {
+      llvm::WithColor::error() << llvm::toString(Read.takeError()) << '\n';
+      return process_cli::Error;
+    }
+    Input = std::move(*Read);
+    Options = Input.c_str();
   }
   auto Session = neverd_session_create();
   if (!Session) {

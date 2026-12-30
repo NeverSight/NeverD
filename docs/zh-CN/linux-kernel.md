@@ -143,3 +143,84 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 多个片段至少要选一个。读取器检查整张表的范围，分别解压所选片段，只在这些片段里查找模块。未选取的 recovery 片段不参与查找。重复编号或同名候选无法确定时会报错。v3 只有一个内存盘，不接受编号。
 
 支持 [Linux 初始内存盘](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)开头的零填充、早期未压缩 CPIO 与后续压缩归档的组合。gzip、bzip2、旧式 LZMA 和 XZ 使用标准库，Zstd 需要 Python 3.14 或 `backports.zstd`，旧式 LZ4 需要 Python `lz4` 包且须位于片段末尾。所选片段合计最多占 512 MiB，解压后合计最多 512 MiB，最多包含 128 个压缩成员与 65,536 个 CPIO 条目。只提取普通单链接文件，遇到校验不符或截断时停止。
+
+### 把镜像里的版本信息用于进程仿真
+
+`headers --json` 和 Python 的 `Session.headers` 都能读取 `linux_identity`。查询会交叉检查启动横幅、[初始 UTS 命名空间](https://github.com/torvalds/linux/blob/v6.12/init/version-timestamp.c)和文件架构。内容相同的记录合并，证据缺失或存在冲突时省略结果。主机名和域名在真实系统启动后可能改变。
+
+选择相同架构的来宾后，可以把 `linux_identity.uname` 直接传给 `linux_kernel.uname`。例如，当前会话加载了 arm64 内核，待测库导出了 `check_platform`，可以这样调用。
+
+```python
+import json
+
+build = session.headers["linux_identity"]
+assert build["machine"] == "aarch64"
+options = {"linux_kernel": {"uname": build["uname"]},
+           "android": {"entry_symbol": "check_platform", "initialize": False}}
+report = session.emulate_process("libcheck.so", "android-aarch64-api28-v1",
+                                 json.dumps(options))
+```
+
+当版本字符串包含 [Android KMI 代次](https://source.android.com/docs/core/architecture/kernel/gki-versioning)时，查询还会给出分支名和 KMI 版本。例如 `6.6.42-android15-3-example` 对应 `android15-6.6` 和 `6.6-android15-3`。这两个值只描述构建标记，不能证明模块兼容性。GKI 系统调用规则仍由调用者显式选择。
+
+也可以通过脚本把内核镜像中的初始身份和 `CONFIG_HZ` 转成进程参数。先检查内核和用户 ELF 的架构是否一致，再合并已有的观测。x86-64 的 `linux_kernel.page_size` 取 4096，arm64 使用 Image 页大小标志或内嵌的 `CONFIG_ARM64_*K_PAGES`。这两处都未声明页大小时保留原设置。镜像没有内嵌配置时保留原来的频率设置。大端 arm64、配置损坏或观测冲突会报错。用户 ELF 的装载段仍需适应[来宾页大小](process-emulation.md)。
+
+镜像不能给出运行时的 CPU 分配和内存用量。要重放 `getcpu`、`sched_getaffinity`、`sched_setaffinity`、`sysinfo` 和 Bionic 查询，可在基础选项中加入 [`linux_kernel.cpu` 和 `linux_kernel.sysinfo`](process-emulation.md)。Android 的 `sysconf(_SC_CLK_TCK)` 从 `android.auxiliary_vector` 读取用户 ABI 的 `AT_CLKTCK`，与内核的 `CONFIG_HZ` 分开。
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/vmlinuz \
+  --uts-files guest.elf > options.json
+neverd emulate guest.elf --profile=linux-elf64-v1 --options=- < options.json
+
+echo '{"android":{"entry_symbol":"check_platform","initialize":false}}' > base.json
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --gki-from-image libcheck.so > options.json
+neverd emulate libcheck.so --profile=android-aarch64-api28-v1 \
+  --options=- < options.json
+```
+
+使用 `--cpu-topology topology.json` 可以同时生成 `linux_kernel.cpu` 和[内核 CPU 文件](https://github.com/torvalds/linux/blob/v6.12/drivers/base/cpu.c)。下例中，内核最多支持 64 个 CPU，可能出现的有 7 个，实际存在 6 个，在线 4 个，任务初始掩码包含 2 个。
+
+```json
+{"current":6,"node":1,"nr_cpu_ids":8,"mask_bytes":8,
+ "configured":7,"affinity":[2,6],"possible":"0-4,6-7",
+ "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},{"cpu":6,"node":1}],
+ "present":"0-3,6-7","online":"0,2-3,6","kernel_max":63}
+```
+
+脚本会在 `/sys/devices/system/cpu/` 下生成 `possible`、`present`、`online`、`offline` 和 `kernel_max` 五个带换行符的文件。前三项按编号递增，支持闭区间。`offline` 为可能集合减去在线集合，本例为 `1,4,7`。架构额外报告离线 CPU 时可提供 `total_cpus`。当它大于 `nr_cpu_ids` 时，即使第一段为空，内核也会追加逗号和额外编号范围。
+
+`kernel_max` 为 `CONFIG_NR_CPUS` 减一。镜像缺少该配置且没有明确禁用 SMP 时，必须提供观察值。`configured` 是观测到的配置数量。进程选项中的 `online` 根据在线编号计数。任务亲和性只能包含在线 CPU，并且必须包含 `current`。可选字段 `allowed_cpus` 列出允许改绑的在线 CPU 及其 NUMA 节点。例如用 `sched_setaffinity` 提交单字节掩码 `0x08` 后，目标线程迁移到节点 0 的 CPU 3。`getcpu` 随之更新，系统的 CPU 文件保持不变。脚本会检查基础选项冲突及 sysfs 禁用状态。快照不读取宿主 CPU，也不模拟逐核目录枚举和热插拔。
+
+若内核明确给出 `CONFIG_RSEQ=n`，脚本会自动将 `rseq` 加入 `linux_kernel.unavailable_syscalls`，即使传入无效指针，来宾也先收到 `ENOSYS`。缺少配置时保留未知状态。对已启用的内核，在基础选项中提供[注册区 ABI 与 CPU 观测](process-emulation.md)。工具会检查缺失声明、调试、并发编号和时间片设置是否冲突。GKI 标签和 CPU 快照本身都不能证明调用可用。
+
+`--uts-files` 会在封闭的文件目录中加入 `/proc/sys/kernel/` 下的 `ostype`、`osrelease`、`version`、`hostname`、`domainname`。内容为初始 UTS 值和换行符，只提供静态字节，路径冲突时报错。没有配置证据时，使用此选项表示调用者确认这些路径存在。`--gki-from-image` 显式采用版本串中的 Android 分支标签，进程入口负责检查支持的版本范围。
+
+还可以分别指定两个选项，或与 `--uts-files` 一起使用。若缺少对应证据或明确关闭了 procfs，工具会报错。
+
+- `--proc-version` 使用内核的 [`linux_proc_banner` 格式](https://github.com/torvalds/linux/blob/v6.12/init/version.c)和初始 UTS 记录生成 [`/proc/version`](https://github.com/torvalds/linux/blob/v6.12/fs/proc/version.c)。在 `linux_identity.proc_version` 中也能查看这一行。若包版本后缀仅出现在启动横幅中，则不会加到这一行里。
+- `--proc-config` 需要 `CONFIG_IKCONFIG_PROC=y`，将镜像内原始 gzip 数据写入来宾的 [`/proc/config.gz`](https://github.com/torvalds/linux/blob/v6.12/kernel/configs.c)。`headers --kernel-config --json` 包含 `gzip_hex` 和 `gzip_sha256`。工具会比对两次查询的长度和摘要。
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --gki-from-image --uts-files --proc-version \
+  --proc-config libcheck.so > options.json
+neverd emulate libcheck.so --profile=android-aarch64-api28-v1 --options=- < options.json
+```
+
+`--options=-` 从标准输入读取一份完整的 JSON 对象，读到文件结束。这样可以避免超出宿主命令行长度上限。SDK 的输入和元数据大小限制仍然有效。
+
+### 读取指定的设备树属性
+
+Linux ELF 和 Android 原生库可直接读取所选板级文件中的属性。下面从 `vendor_boot` 的第二份设备树中选取两个文件。
+
+```sh
+python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
+  --options base.json --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model \
+  --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
+```
+
+输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部或应用覆盖层。
+
+`--dt-property` 每次只加入一个明确的文件路径。按程序打开的 [Linux 设备树路径](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw) 指定。仅读取属性原始字节，保留大端数值、字符串列表中的 NUL 和空属性。未重建 procfs 符号链接或完整的 sysfs 目录。`security-` 前缀、缺失的属性、路径冲突和已明确禁用的接口都会报错。若启动加载器会修改属性，请提供修改后的树。文件内容不用于推断 CPU 数量或授予设备访问权。

@@ -13,6 +13,7 @@ namespace neverd::emulation::android_model {
 BionicResult GuestThreads::create(const NativeCallEvent &Call) {
   using namespace thread_attribute_abi;
   const auto &A = Call.Arguments;
+  const uint64_t Page = linux_model::processPageSize(Options);
   Thread Child;
   Child.Attributes = defaultAttributes();
   if (A[1]) {
@@ -38,21 +39,21 @@ BionicResult GuestThreads::create(const NativeCallEvent &Call) {
       (SetPolicy && (Policy != NormalPolicy || Priority)))
     return unsupported(diagnostic::ThreadAttributes);
   if (Threads.size() >= Options.Android->ThreadLimit ||
-      Size < MinimumStackSize ||
-      Size > thread_model::ArenaStride - 3 * PageSize ||
-      Guard > thread_model::ArenaStride - Size - 3 * PageSize)
+      Size < MinimumStackSize || Size > thread_model::ArenaStride - 3 * Page ||
+      Guard > thread_model::ArenaStride - Size - 3 * Page)
     return value(linux_model::TryAgain);
-  Size = (Size + PageSize - 1) & ~(PageSize - 1);
-  Guard = (Guard + PageSize - 1) & ~(PageSize - 1);
+  Size = (Size + Page - 1) & ~(Page - 1);
+  Guard = (Guard + Page - 1) & ~(Page - 1);
   auto &Space = *CPU.addressSpace();
-  const uint64_t MappingSize = Guard + Size + PageSize;
+  const uint64_t MappingSize = Guard + Size + Page;
   if (MappingSize > Options.MemoryLimit - Space.mappedBytes())
     return value(linux_model::TryAgain);
   if (auto E = access(A[0], 8, Write))
     return std::move(E);
-  if (A[2] % 4)
+  const auto Width = entryAlignment(CPU.architecture());
+  if (A[2] % Width)
     return failure(diagnostic::ThreadEntry);
-  if (auto E = access(A[2], 4, Execute, 4))
+  if (auto E = access(A[2], Width, Execute, Width))
     return std::move(E);
 
   // The first page in each slot is an unmapped opaque handle, not a guessed
@@ -60,7 +61,7 @@ BionicResult GuestThreads::create(const NativeCallEvent &Call) {
   // the stack in this documented model placement.
   const uint64_t Handle = thread_model::ArenaBase +
                           (Threads.size() - 1) * thread_model::ArenaStride;
-  const uint64_t MappingBase = Handle + PageSize;
+  const uint64_t MappingBase = Handle + Page;
   if (auto E =
           Space.map(MappingBase, MappingSize, Read | Write | UserAccessible)) {
     if (!E.isA<GuestMemoryLimitError>())
@@ -97,14 +98,15 @@ BionicResult GuestThreads::create(const NativeCallEvent &Call) {
   if (!Parent)
     return Parent.takeError();
   auto Prepare = [&]() -> llvm::Error {
-    auto Frame =
-        Calls.prepareCall(CPU, MappingBase + Guard, Size, ReturnPC, {A[3]});
+    auto Frame = Calls.prepareCall(CPU, MappingBase + Guard, Size,
+                                   returnPC(Options), {A[3]});
     if (!Frame)
       return Frame.takeError();
-    if (auto E = CPU.writeRegister(CPURegister::AArch64TPIDR_EL0,
+    if (auto E = CPU.writeRegister(threadPointer(CPU.architecture()),
                                    {Child.Report.TLS, 0}))
       return E;
-    if (auto E = CPU.writeRegister(CPURegister::AArch64PC, {A[2], 0}))
+    if (auto E = CPU.writeRegister(
+            linux_model::serviceABI(CPU.architecture()).PC, {A[2], 0}))
       return E;
     auto Context = CPU.saveContext();
     if (!Context)
@@ -126,6 +128,7 @@ BionicResult GuestThreads::create(const NativeCallEvent &Call) {
     return std::move(E);
   Threads.push_back(std::move(Child));
   Signals.inherit(id(), ChildID);
+  Kernel.inheritTaskState(id(), ChildID);
   CancelPriority.release();
   Rollback.release();
   return value(0);

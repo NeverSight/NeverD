@@ -586,6 +586,104 @@ TEST_P(LinuxPoll, PollAdmissionAndOrderedCopiesPreserveEarlierFields) {
   EXPECT_EQ(word(Base + 4088), (uint64_t(0x20) << 48) | 99);
   EXPECT_EQ(word(Base + 4096), 99u);
 }
+TEST_P(LinuxPoll, CloseRangePreservesAliasesAndSkipsUnusedNumbers) {
+  auto Range = [&](uint64_t First, uint64_t Last, uint64_t Flags) {
+    return require(Kernel->handle({0, 436, {First, Last, Flags}, {}}));
+  };
+  ASSERT_EQ(call(ServiceKind::EventFD2, 1), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup3, 3, 7), 7u);
+  ASSERT_EQ(call(ServiceKind::Dup3, 3, 9), 9u);
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);
+  registration(1, 0x4321);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 4, 1, 7, Base + 128), 0u);
+  EXPECT_EQ(Range(8, 7, 0), uint64_t(-22));
+  EXPECT_EQ(Range(0, UINT32_MAX, 1), uint64_t(-22));
+  EXPECT_EQ(Range(UINT32_MAX, UINT32_MAX, 0), 0u);
+  EXPECT_EQ(Range(5, UINT64_MAX, 6), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 7, 1), 1u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 1u);
+  // Marking an empty slot must not leak to a newly opened descriptor.
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 5u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 1), 0u);
+  EXPECT_EQ(Range(5, 7, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 7, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 1u);
+  // The registration is owned by the still-live open description.
+  EXPECT_EQ(epoll(4), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 0x4321u);
+  EXPECT_EQ(Range(3, 3, 2), 0u);
+  EXPECT_EQ(epoll(4), 1u);
+  EXPECT_EQ(Range(9, UINT32_MAX, 0), 0u);
+  EXPECT_EQ(epoll(4), 0u);
+  EXPECT_EQ(call(ServiceKind::Dup3, 4, 9), 9u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 0u);
+}
+
+TEST_P(LinuxPoll, CloseRangeStopsBeforeUnsharingALiveThreadGroup) {
+  Kernel->setTaskProvider(
+      [] { return std::vector<linux_model::ProcTask>{{41, 'R'}, {42, 'S'}}; });
+  ASSERT_EQ(call(ServiceKind::EventFD2), 3u);
+  EXPECT_FALSE(call(ServiceKind::CloseRange, 3, 3, 2));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1), 0u);
+}
+
+TEST_P(LinuxPoll, EpollPwait2ReadsNanosecondsBeforeMaskAndDoesNotWriteBack) {
+  constexpr uint64_t Time = Base + 4096;
+  auto Wait = [&](uint64_t FD, uint64_t Address, uint64_t Mask = 0,
+                  uint64_t Size = 0) {
+    return require(
+        Kernel->handle({0, 441, {FD, Base + 512, 1, Address, Mask, Size}, {}}));
+  };
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 3u);
+  word(Base + 512, UINT64_MAX);
+  EXPECT_EQ(Wait(99, 1, 1, 4), uint64_t(-14));
+  word(Time, UINT64_MAX);
+  EXPECT_EQ(Wait(99, Time), uint64_t(-22));
+  word(Time, 0);
+  word(Time + 8, 1000000000);
+  EXPECT_EQ(Wait(3, Time, 1, 8), uint64_t(-22));
+  word(Time + 8, 0);
+  EXPECT_EQ(Wait(3, Time, 1, 4), uint64_t(-22));
+  EXPECT_EQ(Wait(3, Time, 1, 8), uint64_t(-14));
+  EXPECT_EQ(Wait(3, Time), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 0u);
+  word(Time, 1);
+  word(Time + 8, 17);
+  require(cpu().addressSpace()->protect(Time, 4096, Read | UserAccessible));
+  EXPECT_EQ(Wait(3, Time), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1000000017u);
+  EXPECT_EQ(word(Time), 1u);
+  EXPECT_EQ(word(Time + 8), 17u);
+  EXPECT_EQ(word(Base + 512), UINT64_MAX);
+  ASSERT_EQ(call(ServiceKind::EventFD2, 1), 4u);
+  registration(1, 77);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 3, 1, 4, Base + 128), 0u);
+  EXPECT_EQ(Wait(3, 0), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 77u);
+  EXPECT_EQ(Wait(3, Time), 1u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1000000017u);
+}
+
+TEST_P(LinuxPoll, AbsentDescriptorCallsPrecedeAllGuestArgumentChecks) {
+  auto &K = Options.LinuxKernel.emplace();
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::CloseRange);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::EpollPwait2);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::Statx);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::FaccessAt2);
+  EXPECT_EQ(call(ServiceKind::CloseRange, 1, 0, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::Statx, 99, 1, 0x6000, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, 99, 1, 8, 0), uint64_t(-38));
+  K.UnavailableSyscalls.clear();
+  K.GKI = AndroidGKIKernel::Android13_5_10;
+  EXPECT_EQ(call(ServiceKind::CloseRange, 1, 0, 1), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-38));
+  K.GKI = AndroidGKIKernel::Android13_5_15;
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-14));
+}
+
 TEST_P(LinuxPoll, EpollLevelOneShotModifyAndOpaqueDataRoundTrip) {
   ASSERT_EQ(socket(), 3u);
   EXPECT_EQ(call(ServiceKind::EpollCreate, 0), uint64_t(-22));

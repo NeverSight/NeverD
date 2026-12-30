@@ -7,8 +7,9 @@
 /// Mutable contents are inode state; cursors and append/access flags belong to
 /// shared open descriptions. Captured stat observations are invalidated by IO.
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
+#include "LinuxKernelAvailability.h"
 #include "LinuxTime.h"
-#include "LinuxWriteBuffers.h"
 
 #include <algorithm>
 #include <cassert>
@@ -77,9 +78,16 @@ void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
   File.Metadata->Size = File.Bytes.size();
   File.Metadata->Blocks = File.AllocatedPages.size() * 8;
 }
-bool LinuxFiles::isRegularFile(uint32_t FD) const {
+bool LinuxFiles::handlesWrite(uint32_t FD) const {
   auto I = Descriptors.find(FD);
-  return I != Descriptors.end() && std::holds_alternative<OpenFile>(*I->second);
+  if (I == Descriptors.end())
+    return false;
+  const auto &D = *I->second;
+  return std::holds_alternative<OpenFile>(D) ||
+         std::holds_alternative<OpenDevice>(D) ||
+         std::holds_alternative<OpenSocket>(D) ||
+         std::holds_alternative<OpenPipe>(D) ||
+         std::holds_alternative<EventCounter>(D);
 }
 llvm::ArrayRef<uint8_t> LinuxFiles::fileBytes(const OpenFile &File) const {
   auto I = MutableFiles.find(File.Path);
@@ -89,6 +97,7 @@ llvm::ArrayRef<uint8_t> LinuxFiles::fileBytes(const OpenFile &File) const {
 llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     ServiceKind Kind, const ProcessServiceEvent &Event,
     const std::optional<LinuxKernelOptions> &Kernel, ProcessResult &Result,
+    ThreadContext *Thread,
     std::optional<llvm::ArrayRef<llvm::StringRef>> Materialized) {
   using Reply = std::optional<uint64_t>;
   if (!Options)
@@ -99,22 +108,41 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   if (auto *Socket = std::get_if<OpenSocket>(I->second.get())) {
-    if (Kind != ServiceKind::Write)
-      return unsupported(Result, "vectored TCP writes are unmodeled");
+    if (Materialized)
+      return unsupported(Result, "model-owned socket writes are unmodeled");
+    if (Kind == ServiceKind::WriteV) {
+      GuestBuffers Input;
+      auto Total =
+          importGuestBuffers(CPU, Address, Size, Layout, Kernel, Input);
+      if (!Total)
+        return Total.takeError();
+      if (*Total <= 0)
+        return Reply(*Total);
+      return transferSocket(*Socket, true, Input, Result);
+    }
     if (!Layout.containsUserRange(Address, Size))
       return Reply(uint64_t(0) - BadAddress);
-    return transferSocket(*Socket, true, Address,
-                          std::min(Size, Layout.maxReadWriteCount()), Result);
+    return transferSocket(*Socket, true,
+                          {Address, std::min(Size, Layout.maxReadWriteCount())},
+                          Result);
   }
   auto *F = std::get_if<OpenFile>(I->second.get());
-  if (!F)
+  const auto *Pipe = std::get_if<OpenPipe>(I->second.get());
+  if (!F && !Pipe && !std::holds_alternative<EventCounter>(*I->second))
     return unsupported(Result, DeviceOperation);
+  const bool ReadOnly = (F && !(F->Flags & 3)) || (Pipe && Pipe->reader());
+  const auto *Rules = Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
+  if (ReadOnly &&
+      (Kind == ServiceKind::Write || (Rules && Rules->IOVectorModeFirst)))
+    return Reply(uint64_t(0) - BadDescriptor);
   if (Kind == ServiceKind::Write) {
-    if (!(F->Flags & 3))
-      return Reply(uint64_t(0) - BadDescriptor);
     if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
       return Reply(uint64_t(0) - BadAddress);
     const WriteBuffer Buffer{Address, Size};
+    if (Pipe)
+      return writePipe(I->second, Buffer, Result, Thread);
+    if (!F)
+      return writeEventFD(I->second, Buffer, Kernel, Result, Thread);
     return writeFile(*F, Buffer, Result);
   }
   assert(Kind == ServiceKind::WriteV);
@@ -129,10 +157,15 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     if (*Total < 0)
       return Reply(*Total);
   }
-  // Unlike scalar write, writev imports the complete vector before testing
-  // FMODE_WRITE. Invalid descriptors were rejected before the import above.
-  if (!(F->Flags & 3))
+  if (ReadOnly)
     return Reply(uint64_t(0) - BadDescriptor);
+  if (Pipe)
+    return writePipe(I->second, Buffers, Result, Thread);
+  if (!F) {
+    if (llvm::all_of(Buffers, [](const auto &B) { return !B.Size; }))
+      return Reply(0);
+    return writeEventFD(I->second, Buffers, Kernel, Result, Thread);
+  }
   return writeFile(*F, Buffers, Result);
 }
 

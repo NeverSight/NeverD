@@ -23,7 +23,9 @@ struct ProcessLayout {
   /// The PT_INTERP path, empty for a program entered directly.
   std::string Interpreter = {};
 };
-llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image);
+llvm::Expected<ProcessLayout>
+processLayout(const BinaryImage &Image,
+              uint64_t PageSize = LinuxKernelOptions::DefaultPageSize);
 /// InterpreterBase is AT_BASE: where the interpreter is loaded, or zero.
 llvm::Expected<uint64_t>
 prepareStack(GuestMemory &Memory, const BinaryImage &Image,

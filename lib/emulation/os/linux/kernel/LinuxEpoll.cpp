@@ -150,8 +150,8 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
     const auto FD = nextDescriptor();
     if (FD == Options->DescriptorLimit)
       return Reply(uint64_t(0) - TooManyFiles);
-    Descriptors.emplace(
-        FD, std::make_shared<Descriptor>(std::make_shared<EpollState>()));
+    Descriptors.emplace(FD, std::make_shared<Descriptor>(
+                                OpenEpoll{std::make_shared<EpollState>()}));
     opened(FD, Flags);
     return Reply(FD);
   }
@@ -163,6 +163,7 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
     return CPU.canAccess(Address, Bytes, Read | UserAccessible);
   };
   uint8_t Bytes[16]{};
+  std::optional<LinuxTimespec> Duration;
   if (Kind == ServiceKind::EpollCtl) {
     // The syscall imports ADD/MOD events before descriptor validation; DEL
     // ignores its pointer. Unknown operations still import an event in Linux.
@@ -177,7 +178,19 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
         return std::move(E);
     }
   } else {
-    if (Kind == ServiceKind::EpollPwait && A[4]) {
+    // Linux imports the timeout before the signal mask and epoll descriptor.
+    if (Kind == ServiceKind::EpollPwait2) {
+      if (A[3]) {
+        auto Error = readWaitTimespec(A[3], Duration.emplace());
+        if (!Error)
+          return Error.takeError();
+        if (*Error)
+          return Reply(uint64_t(0) - *Error);
+      }
+    } else if (const int32_t MS = int32_t(A[3]); MS >= 0)
+      Duration = LinuxTimespec{MS / 1000, (MS % 1000) * 1000000};
+    if ((Kind == ServiceKind::EpollPwait || Kind == ServiceKind::EpollPwait2) &&
+        A[4]) {
       if (A[5] != SignalMaskSize)
         return Reply(uint64_t(0) - InvalidArgument);
       auto Access = Readable(A[4], SignalMaskSize);
@@ -197,7 +210,7 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
   auto Found = Descriptors.find(uint32_t(A[0]));
   if (Found == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
-  auto *Owner = std::get_if<std::shared_ptr<EpollState>>(Found->second.get());
+  auto *Owner = std::get_if<OpenEpoll>(Found->second.get());
   if (Kind == ServiceKind::EpollCtl) {
     const auto Target = Descriptors.find(uint32_t(A[2]));
     if (Target == Descriptors.end())
@@ -210,10 +223,13 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
     if (!Owner || Found->second == Target->second)
       return Reply(uint64_t(0) - InvalidArgument);
     if (!std::holds_alternative<OpenSocket>(Description) &&
+        !std::holds_alternative<OpenPipe>(Description) &&
+        !std::holds_alternative<EventCounter>(Description) &&
+        !std::holds_alternative<TimerCounter>(Description) &&
         !std::holds_alternative<ProcessDescriptor>(Description))
       return unsupported(Result,
                          "epoll registration for this descriptor is unmodeled");
-    auto &State = **Owner;
+    auto &State = *Owner->State;
     std::erase_if(State.Entries,
                   [](const auto &E) { return E.Owner.expired(); });
     auto I = std::find_if(
@@ -250,17 +266,15 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
   }
   if (!Owner)
     return Reply(uint64_t(0) - InvalidArgument);
-  auto Pending = std::make_unique<EpollWait>(*this, *Owner);
+  auto Pending = std::make_unique<EpollWait>(*this, Owner->State);
   Pending->Output = A[1];
   Pending->Maximum = uint32_t(A[2]);
-  const int32_t MS = int32_t(A[3]);
-  Pending->Immediate = MS == 0;
-  if (MS > 0) {
+  Pending->Immediate = Duration && !Duration->Seconds && !Duration->Nanoseconds;
+  if (Duration && !Pending->Immediate) {
     if (!Clock || !Clock->advancesOnIdle())
       return unsupported(Result,
                          "positive epoll timeout requires virtual idle time");
-    Pending->Deadline =
-        Clock->deadline({MS / 1000, (MS % 1000) * 1000000}, Result);
+    Pending->Deadline = Clock->deadline(*Duration, Result);
     if (!Pending->Deadline)
       return Reply();
   }

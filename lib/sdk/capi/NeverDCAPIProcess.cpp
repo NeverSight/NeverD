@@ -58,7 +58,7 @@ bool neverd::sdk::withProcessReport(
         return false;
       }
       auto Parsed = emulation::processOptionsFromJSON(
-          llvm::StringRef(OptionsJSON, Length));
+          llvm::StringRef(OptionsJSON, Length), *Guest);
       if (!Parsed) {
         S->setError(llvm::toString(Parsed.takeError()));
         return false;

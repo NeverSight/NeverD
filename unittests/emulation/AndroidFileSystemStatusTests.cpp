@@ -81,6 +81,8 @@ TEST_P(AndroidFileSystemStatus, LookupErrorsPrecedeOutputAndPreserveAllBytes) {
   };
   const Case Cases[] = {{false, Name, 2, "/absent"},
                         {false, Name, 2, "/absent/child///"},
+                        {false, Name, 2, "/fixture/../data"},
+                        {false, Name, 20, "/fixture/data/../data"},
                         {false, Name, 2, ""},
                         {false, Name, 20, "/fixture/data/"},
                         {false, Name, 20, "/fixture/data////"},
@@ -124,9 +126,8 @@ TEST_P(AndroidFileSystemStatus, PathLengthLimitPrecedesOutputAndPathParsing) {
 TEST_P(AndroidFileSystemStatus, MissingObservationsDoNotInventFilesystemData) {
   auto Files = Options.LinuxFiles;
   for (uint64_t Route : {0u, 1u, 2u, 3u}) {
-    for (const char *Text :
-         {"/fixture/data", "/fixture", "/", "////", "/fixture///", "relative",
-          "/fixture/../data", "/fixture//data"}) {
+    for (const char *Text : {"/fixture/data", "/fixture", "/", "////",
+                             "/fixture///", "relative", "/fixture//data"}) {
       SCOPED_TRACE(testing::Message() << Route << ':' << Text);
       setPath(Text);
       auto R = call(Route, false, Name, 1);

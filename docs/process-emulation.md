@@ -13,12 +13,11 @@ the initial stack, resumes instruction quanta and handles explicit Linux
 system-call requests. It is a freestanding process model, not a full Linux
 distribution or a promise to run arbitrary libc binaries. Dynamic linking,
 unsupported signal delivery, Linux process threads, general file systems and unsupported services fail
-explicitly. The [Android native profile](android-native-emulation.md),
-`android-aarch64-api28-v1`, separately supports bounded API 28 ARM64 shared-library
-function calls and Bionic models. The Windows PE64 process profile is described
+explicitly. The [Android native profiles](android-native-emulation.md),
+`android-aarch64-api28-v1` and `android-x86_64-api28-v1`, support bounded
+API 28 shared-library function calls and Bionic models. The Windows PE64 process profile is described
 below. The [Darwin profiles](darwin-emulation.md) add bounded macOS, iOS device
-and iOS Simulator Mach-O processes. Android managed runtimes and guest kernel
-workloads remain separate work.
+and iOS Simulator Mach-O processes.
 
 <!-- i18n-section: cli-sdk -->
 
@@ -86,7 +85,8 @@ output = bytes.fromhex(report["stdout_hex"])
 Options are a JSON object with at most 64 KiB of metadata. This excludes two
 hexadecimal characters per validated payload byte in `android.dex_images`,
 Android event and text log writes, `linux_files.files[].bytes_hex`,
-`linux_files.stdin_hex` and [offline TCP/UDP data](linux-network-contracts.md).
+`linux_files.stdin_hex`, extended attribute values and [offline TCP/UDP data](linux-network-contracts.md).
+For queries and lists the UTF-8 bytes of extended attribute names are also excluded.
 The entire request must fit in 34880 KiB. The decoded limits of 1 MiB for
 DEX and 1 MiB for TCP and UDP combined do not increase this ceiling. Paths,
 directories, links, devices and write reservations still count toward the
@@ -114,7 +114,7 @@ invalid types, embedded NULs in strings and nonpositive limits are rejected.
 | `linux_files` | Absent | Explicit guest file catalogue, bounded write grants and optional live FD links |
 | `linux_signals` | Absent | Explicit dispositions, initial thread mask and disabled alternate-stack state; bounded AArch64 handlers |
 | `linux_priority` | Absent | Explicit per-task nice values and caller authority for raw Linux priority services |
-| `linux_kernel` | Absent | Explicit released GKI branch, fixed guest task catalogue, declared uname identity or observed absent guest kernel interfaces |
+| `linux_kernel` | Absent | Guest page size, CPU and system observations, released GKI branch, fixed task catalogue, uname identity or observed absent kernel interfaces |
 
 `schema_version` is 1. Results include profile, architecture, selected backend
 and its selection reason, `stop_reason`, nullable `exit_status`, diagnostic,
@@ -129,6 +129,37 @@ request; it is distinct from a successful zero return.
 <!-- i18n-section: linux-semantics -->
 
 ## Linux profile semantics
+
+`readv` (x86-64 number 19, arm64 number 65) scatters bytes into a validated
+LP64 vector. It uses the same file positions, proc records, input streams,
+pipe queues, event counters, timer descriptors and offline socket connections
+as `read`. A zero total returns without consuming a record. A short regular
+file read advances a shared offset by the delivered prefix. A packet pipe
+discards the tail only after a complete transfer of the requested prefix.
+Overwriting the vector table during the call cannot redirect later segments.
+
+On a declared regular file, `pread64` and `pwrite64` transfer a single
+buffer. `preadv` and `pwritev` use the same vector importer as `readv` and
+`writev`. The explicit byte offset leaves the shared cursor unchanged,
+even after a partial copy. Linux `O_APPEND` still directs a positioned
+write to EOF. Writes require a `write_limit`. A negative offset returns
+`EINVAL` before descriptor lookup. Pipes return `ESPIPE`.
+
+For [`preadv2` and `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156),
+use zero flags. Offset `-1` selects ordinary `readv` or `writev` and
+advances the shared cursor on a regular file. On both LP64 targets the
+fourth syscall argument holds the full offset. The fifth is ignored and
+the sixth supplies the low 32 flag bits. Nonzero flags stop as
+`unsupported_service`. [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
+provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
+`64` suffix. Use a direct trap or `syscall` for the v2 variants.
+
+Offline TCP and connected UDP support guest-backed `readv` and `writev`.
+One vector consumes one bounded stream transfer or one datagram. Only the
+transferred prefix requires mapped pages. A payload fault stops the offline
+transport before publication. Partially accessible declared stdin, multiple
+blocking legacy timerfd records and model-owned socket writes are outside
+this contract. See [GKI vector ordering](android-gki-kernels.md#vectored-reads-and-writes).
 
 `writev` shares those sinks on x64/ARM64 and through Android Bionic. It imports up to 1024 guest `iovec` entries before output, rejects negative lengths with `EINVAL`, validates user ranges, and applies Linux’s page-aligned transfer cap. An invalid descriptor returns `EBADF` before vector access; inaccessible metadata returns `EFAULT` without output. A later payload fault preserves the copied prefix. The output budget covers the whole vector before publication, across both streams. `write` and `writev` use the low 32 descriptor bits; vector count also follows Linux’s 32-bit import. Bionic alone converts raw negative errors to `-1` and `errno`. `LinuxOutputNativeTests` runs ten original cases on host Linux with regular-file redirects; modeled x64/ARM64 cases also check budgets. Explicit GKI selection retains its released version's metadata and transfer-cap order; see [released GKI contracts](android-gki-kernels.md). See the [Linux vector import contract](https://github.com/torvalds/linux/blob/v6.12/lib/iov_iter.c).
 
@@ -173,30 +204,59 @@ as Linux reports it; `AT_HWCAP2` and the AArch64 values are zero. There is no
 vDSO. Startup conventions follow the
 [Linux ELF loader](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
-Implemented calls are `write`, `writev`, `exit`, `exit_group`, `getpid`, `gettid`,
-`getuid`, `geteuid`, `getgid`, `getegid`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`,
-`set_tid_address`, `set_robust_list`, `prlimit64`, `getrandom` and
+Implemented calls include `write`, `writev`, `readv`, `pread64`, `pwrite64`,
+`preadv`, `pwritev`, zero-flag `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
+`getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`, `getgroups`,
+`getpgid`, `getsid`, x64 `getpgrp`,
+`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
+`set_tid_address`, `set_robust_list`, `get_robust_list`, `getrlimit`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
 and [asm-generic ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)
 numbers. Returning x64 SYSCALL applies its RCX/R11 clobbers as well as RAX and
 the next PC. ARM64 uses x8 for the number and x0 for the result. Unknown calls
 stop as `unsupported_service`; they never execute host syscalls.
-Real/effective identity queries agree with the corresponding auxv entries.
-They use the deterministic model identity above; credential-changing services
+Real and effective IDs agree with auxv. [`getresuid` and `getresgid`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)
+write the real, effective and saved IDs in order as three 32-bit words.
+All three values are 1000. A fault preserves earlier writes. Credential changes
 such as `setuid` remain unsupported.
+
+The optional [live proc observations](linux-live-proc.md#groups-and-job-control)
+`groups`, `process_group_id` and `session_id` supply `getgroups`,
+`getpgid`/`getpgrp` and `getsid`. Each missing observation stops the
+corresponding local query. Linux arm64 uses `getpgid(0)` for `getpgrp()`.
+Android supports the same named Bionic calls on both architectures.
 
 `set_tid_address` records the word and returns the caller's TID;
 `set_robust_list` accepts only the 24-byte LP64 head and otherwise returns
 `EINVAL`. When one task of a multithreaded workload exits, its
 `clear_child_tid` word is zeroed, ignoring a fault as Linux does; a robust list
 that still holds a futex or a pending lock stops the workload, because the
-owner-died walk is unmodeled. `prlimit64` finds the task by ID (`ESRCH`
-otherwise), checks the resource (`EINVAL` at 16 or above), then copies the old
-limit: `RLIMIT_STACK` is the fixed `stack_size` mapping, which never grows, and
-`RLIMIT_NOFILE` is `linux_files.descriptor_limit`. Other resources and every
-limit write stop as unsupported. `getrandom` validates its flags as Linux does,
+owner-died walk is unmodeled.
+
+`getppid` reads `linux_files.dynamic_proc.parent_pid`. Thread names use
+`prctl(PR_SET_NAME)` and `prctl(PR_GET_NAME)`. The
+[live proc contract](linux-live-proc.md#parent-and-thread-names) explains
+name inheritance and the matching `comm` and `status` files.
+
+[`get_robust_list`](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/syscalls.c#L43-L75)
+takes a TID, an output pointer for the head and an output pointer for its
+size. TID 0 selects the caller. For a live local task, the query stores
+the 64-bit size (24) before the 64-bit pointer (initially null). A fault
+on the second store preserves the first. An unknown TID returns `ESRCH`.
+An explicitly listed foreign process stops as unsupported. No list is
+traversed by this query.
+
+`getrlimit` queries the caller. `prlimit64` looks up the local task by ID
+(`ESRCH` if absent). Both check the low 32 bits of the resource number
+(`EINVAL` at 16 or above). Each returns two little-endian 64-bit words,
+the current and maximum limits, with the same value in both.
+`RLIMIT_STACK` uses the fixed `stack_size` mapping. `RLIMIT_NOFILE` uses
+`linux_files.descriptor_limit`. A null output pointer for a modeled limit
+returns `EFAULT` with `getrlimit`. A `prlimit64` query may omit that output.
+Reading other limit values or setting limits stops as unsupported.
+
+`getrandom` validates its flags as Linux does,
 clamps the count to the transfer cap and checks the whole range before copying;
 a fault after copied bytes returns that prefix. Its bytes come from a
 deterministic model stream: block N is the SHA-256 of the input's SHA-256
@@ -208,6 +268,148 @@ request blocks. See the Linux
 [robust list](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)
 implementations.
 
+For Linux LP64 and Android native processes, the optional
+`linux_kernel.page_size` selects the guest page size in bytes. The default
+is 4096. AArch64 also accepts 16384 and 65536. For example,
+
+```json
+{"linux_kernel":{"page_size":16384}}
+```
+
+The executable and interpreter need compatible `PT_LOAD` offsets and
+virtual addresses modulo this size. The initial Linux `AT_PAGESZ`,
+memory mappings, protection changes, `mincore`, pipe buffers and device
+mapping offsets all use the selected size. Android native queries, thread
+guard pages and Binder receive arenas share it. An explicit
+`android.auxiliary_vector` remains a closed list. An entry for `AT_PAGESZ`
+must agree with an explicit `page_size`. KGSL requires 4096.
+[prepare_linux_process.py](../scripts/prepare_linux_process.py) can read
+the layout from a matching arm64 [kernel image](linux-kernel.md).
+
+[`sched_yield`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c)
+returns zero. The sole Linux task resumes immediately. On Android API 28
+the raw service, `syscall` and Bionic's `sched_yield` commit the return
+value before the next runnable guest thread takes its turn. The caller
+continues if no peer is ready. Yielding does not advance an idle clock
+or reset the process instruction budget.
+
+`sched_get_priority_min` and `sched_get_priority_max` query a policy
+independently of the caller's nice value and CPU mask. The range is 1–99
+for `SCHED_FIFO` and `SCHED_RR`. Both bounds are zero for normal, batch,
+idle and deadline policies. Check the [GKI contract](android-gki-kernels.md)
+for policy 7 (`SCHED_EXT`). Without a selected branch this query stops
+because support differs across kernels. Unknown policies return `EINVAL`.
+
+Two independent `linux_kernel` objects describe a sampled machine.
+The example supplies all required fields for a task that starts on
+CPU 3 and can run on CPUs 2 and 3. The optional `allowed_cpus` list
+also permits a later move to CPU 5.
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":3,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},
+                         {"cpu":5,"node":1}]},
+  "sysinfo":{"uptime":2700,"loads":[32768,65536,98304],
+             "totalram":8589934592,"freeram":1073741824,
+             "sharedram":4194304,"bufferram":67108864,
+             "totalswap":2147483648,"freeswap":1073741824,
+             "procs":143,"totalhigh":0,"freehigh":0,"mem_unit":1}
+}}
+```
+
+- `cpu` supplies the initial CPU ID and NUMA node for `getcpu` and the
+  initial `sched_getaffinity` mask. Each guest thread inherits its
+  creator's current placement and mask at creation.
+  Either `getcpu` pointer may be null. With both null it needs no sample.
+  `nr_cpu_ids` is the exclusive bound on IDs (at most 8192). The kernel's
+  `mask_bytes` is an observed multiple of eight, large enough to cover
+  those IDs and at most 1024. `affinity` contains unique IDs including
+  `current`. The number of entries cannot exceed `online`, which cannot
+  exceed `configured` or the ID bound. Configured CPUs also fit that bound.
+  The [raw call](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c)
+  returns the number of bytes written and leaves a longer buffer's tail
+  intact. An invalid length returns `-EINVAL`. An absent task in a closed
+  catalogue returns `-ESRCH`. A foreign task's mask remains unsupported.
+- To enable `sched_setaffinity`, supply `allowed_cpus`. Each entry maps a
+  unique active CPU in the task's cpuset to a NUMA node. The list covers
+  `affinity`, agrees with the node of `current` and has at most `online`
+  entries. Without it, reads still work and a local set request stops as
+  `unsupported_service`. All local threads use this same stable cpuset.
+  A zero TID selects the caller. A positive local TID selects just that
+  thread. The [kernel import](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1216-L1248)
+  reads at most `mask_bytes` before task lookup and zero-extends a short
+  input. An inaccessible source returns `-EFAULT`. Only CPUs in the
+  intersection with `allowed_cpus` survive. An empty intersection returns
+  `-EINVAL` and keeps the old mask. Success returns zero. The guest keeps
+  the current CPU when possible and otherwise moves deterministically to
+  the lowest permitted ID in the new mask. A later call can widen the
+  mask again. This model assumes ordinary same-process permissions and
+  no concurrent cpuset changes. Admission for an observed `SCHED_DEADLINE`
+  task remains unsupported.
+- `sysinfo` supplies the returned [Linux LP64 structure](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/sysinfo.h).
+  It occupies 112 bytes, including zero padding. `uptime` is in whole
+  seconds, `loads` holds the three unsigned fixed-point averages scaled
+  by 65536 and `procs` is a 16-bit count. Memory fields count units of
+  `mem_unit` bytes, a power of two up to the guest page size. Provide
+  the values as [reported by the syscall](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)
+  after any kernel unit conversion.
+
+Virtual time alone does not change these values. A required missing
+observation stops the call as `unsupported_service`. No host CPU, clock,
+sysfs or memory statistics supply defaults. The [Android native profile](android-native-emulation.md)
+also exposes Bionic wrappers and `sysconf` selectors for these observations.
+
+**Restartable sequences.** A process can register a per-thread `rseq`
+area with syscall 334 on x86-64 or 293 on arm64. To model an enabled
+kernel, supply the observed CPU placement, ABI and registration behavior
+together. This example assumes two eligible CPUs and an idle registration
+area.
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":2,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0}]},
+  "rseq":{"abi":"extended","clear_on_register":true,
+          "mm_cids":[{"cpu":2,"mm_cid":1},{"cpu":3,"mm_cid":0}]}
+}}
+```
+
+| `abi` | Accepted registration | Kernel fields updated | `AT_RSEQ_FEATURE_SIZE` / `AT_RSEQ_ALIGN` |
+|---|---|---|---|
+| [`cpu_id`](https://github.com/torvalds/linux/blob/v5.10/kernel/rseq.c) | 32 bytes, aligned to 32 | `cpu_id_start`, `cpu_id` | Absent |
+| [`extended`](https://github.com/torvalds/linux/blob/v6.12/kernel/rseq.c) | At least 32 bytes, aligned to 32 | Also `node_id`, `mm_cid` | 28 / 32 |
+| [`v2`](https://github.com/gregkh/linux/blob/linux-7.0.y/kernel/rseq.c) | Original 32-byte registration or at least 33 bytes aligned to 64 | Same CPU, node and concurrency fields as `extended` | 33 / 64 |
+
+- `clear_on_register` selects the backport that clears a stale `rseq_cs`
+  on registration. It is independent of the ABI on older kernels.
+  `v2` requires `true` and models the stable layout with
+  `CONFIG_RSEQ_SLICE_EXTENSION=n`. It clears flags on registration and
+  accepts the default-on flag without enabling time-slice extensions.
+- Omit `mm_cids` for `cpu_id`. The other layouts require one observed
+  memory-context concurrency ID per allowed CPU, or just `current`
+  when `allowed_cpus` is absent. Each value must be below `nr_cpu_ids`.
+  IDs remain fixed for this replay. An explicit `CONFIG_SCHED_MM_CID=n`
+  in the image requires the CPU ID itself.
+- The Linux initial stack publishes the indicated auxiliary vector
+  entries. Android `getauxval` supplies them when no complete vector was
+  provided. An explicit list controls presence and must agree on values.
+- Each thread registers separately. The model checks the address, size
+  and signature on unregister, resets the CPU ID to `UINT32_MAX` and
+  refreshes a registered area when the thread resumes after migration.
+  It stops with `unsupported_service` if a critical section needs
+  instruction-pointer recovery or a delivery fault requires a signal.
+  Debug validation, asynchronous preemption and slice extension are
+  outside this model.
+
+The [image preparation script](linux-kernel.md#prepare-process-options-from-the-image)
+records `rseq` as unavailable when `CONFIG_RSEQ=n`. An enabled or
+unspecified build setting alone supplies no placement or ABI. Without
+observations a call stops with `unsupported_service`. An explicit absence
+and an enabled observation cannot be combined.
+
 The optional `linux_kernel` input records explicitly observed absent kernel
 interfaces. For example, a fixture with no `pidfd_open` implementation uses:
 
@@ -217,16 +419,28 @@ interfaces. For example, a fixture with no `pidfd_open` implementation uses:
 
 The selected raw call returns -ENOSYS before argument validation, as a missing
 kernel entry does, and creates no descriptor or guest-memory effect. Bionic's
-`syscall` wrapper retains its normal -1/errno translation. Missing input and an
-empty list retain the existing unsupported boundary for this interface;
-other unknown calls are not converted to ENOSYS. `pidfd_open` and `rseq` are
-admitted; unknown names, duplicates and wrong types are rejected. A C library
+`syscall` wrapper retains its normal -1/errno translation. The list accepts
+`pidfd_open`, `rseq`, `close_range`, `epoll_pwait2`, `statx` and
+`faccessat2`. Unknown names,
+duplicates, wrong types and conflicts with a selected GKI branch are
+rejected. Omitting a name leaves its normal handling in place. A C library
 registers rseq during startup and continues without it after ENOSYS, as on a
 kernel built without `CONFIG_RSEQ`. This
 input does not infer a kernel version, host availability or a working pidfd
 implementation. See the [kernel missing-call implementation](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
 
-An optional `linux_kernel.uname` object declares the identity `uname` reports:
+The [image preparation script](linux-kernel.md#prepare-process-options-from-the-image)
+checks an ELF against a local kernel, combines the initial UTS fields and
+available tick rate with an options file, and optionally selects a GKI
+label or adds five static UTS file observations. The optional `--proc-version`
+and `--proc-config` flags supply the initial `/proc/version` and the original
+gzip bytes for `/proc/config.gz` with matching kernel evidence. Use
+`--options=- < options.json` with `emulate` to pass a large catalogue through
+standard input. The CLI rejects empty input, embedded NULs and oversized JSON.
+
+An optional `linux_kernel.uname` object declares the identity `uname` reports.
+Use the [initial identity from a matching image](linux-kernel.md#kernel-identity)
+or supply the four fields directly. The object contains
 exactly `nodename`, `release`, `version` and `domainname`, each at most 64 bytes
 without NUL, the kernel's `__NEW_UTS_LEN`. The system name is `Linux` and the
 machine follows the guest architecture, `x86_64` or `aarch64`. `uname` copies
@@ -237,9 +451,9 @@ it supports. See
 [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c).
 
 An explicit `linux_kernel.gki` selects a released Android common kernel branch
-from 5.10 through 6.18. Its current implemented subset includes `pidfd_open`
-for the live model process and explicitly catalogued guest tasks, versioned
-vector import, observed process CPU clocks and extended-attribute name/target
+from 5.10 through 6.18. Its current implemented subset includes `pidfd_open`,
+local `pidfd_getfd` and `pidfd_send_signal`, versioned
+vector import, observed process and thread CPU clocks and extended-attribute name/target
 errors, with the same descriptor table used by
 `linux_files`; Bionic and raw traps share ownership and error ordering.
 Selecting GKI together with an absent `pidfd_open` observation is rejected.
@@ -251,10 +465,10 @@ local task owner returns ESRCH.
 Entries and priority observations must be consistent. With cooperative Android
 threads the fixed catalogue describes foreign tasks; it must not occupy any
 identity reserved for child creation. Live local children come from the shared
-thread owner and are rejected as nonleaders according to the selected GKI.
-Exited children are absent from an explicit closed catalogue. Thread-bound
-pidfds for local cooperative threads remain unsupported, including their exit
-readiness; static foreign observations do not establish that lifetime.
+thread owner. On the 6.12 and 6.18 profiles, `PIDFD_THREAD` opens a local
+child. Its descriptor becomes readable with hangup when the child exits,
+even before the user-mode thread handle is joined. A fresh open sees
+`ESRCH`. Static foreign observations establish no exit time.
 Android API levels do not select a kernel. See the
 [released GKI contracts](android-gki-kernels.md) for all eight source pins,
 descriptor behavior, tests and the remaining kernel coverage.
@@ -265,6 +479,57 @@ readiness; finite waits use virtual idle time. Observed live pidfds remain
 unready, with no invented exit notification, and a closed descriptor reports
 `POLLNVAL`. See [poll/epoll](linux-network-contracts.md#poll-and-epoll-waits)
 for timeout, signal-mask, one-shot and unsupported-mode boundaries.
+
+Linux ELF64 and Android API 28 share two optional sets of task
+observations. The example supplies process and child counters plus the
+initial thread's scheduling parameters. NeverD reads these values from
+the scenario. They stay fixed across guest calls.
+
+```json
+{"linux_priority":{"tasks":[{"id":1000,"nice":2}]},
+ "linux_kernel":{
+   "resource_usage":{
+     "elapsed_ticks":9001,
+     "self":{"user_ns":22999000,"system_ns":4000000,"maxrss_kib":8192,
+             "minflt":42,"majflt":0,"inblock":2,"oublock":0,"nvcsw":6,"nivcsw":1},
+     "children":{"user_ns":0,"system_ns":0,"maxrss_kib":0,
+                 "minflt":0,"majflt":0,"inblock":0,"oublock":0,"nvcsw":0,"nivcsw":0}},
+   "scheduling":[{"id":1000,"policy":0,"priority":0,"reset_on_fork":false,
+     "rr_interval_ns":0,
+     "attributes":{"runtime_ns":4000000,"deadline_ns":0,"period_ns":0,
+                   "util_min":0,"util_max":1024,"deadline_flags":0}}]}}
+```
+
+- [`getrusage`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1694-L1788) reads `linux_kernel.resource_usage.self`,
+  `children` or a row in `threads` with the calling thread's additional
+  `id`. Supply all nine counters per row. CPU times truncate to microseconds
+  in the 144-byte result. `maxrss_kib` counts whole guest pages in KiB and
+  matches the process value for its threads. Unused fields are zero.
+- [`times`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L970-L992) returns `elapsed_ticks`. A non-null pointer also
+  requires `self` and `children`. The 32-byte result counts user and system
+  time for each in 100 Hz ticks, independent of `linux_time.tick_hz`.
+  The example gives `[2,0,0,0]`.
+- [`sched_getscheduler`, `sched_getparam` and `sched_getattr`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L958-L1091)
+  look up `linux_kernel.scheduling` by task ID. Zero selects the caller.
+  Other IDs must be live local threads or entries in `linux_kernel.tasks`.
+  A configured sample alone never creates a thread. FIFO and RR use
+  priorities 1–99. Other policies use zero. `reset_on_fork` sets bit
+  `0x40000000` in the policy result and bit 0 of the attribute flags.
+- `sched_getattr` requires the six fields in `attributes`. Normal,
+  batch, idle and supported extended policies read the task's current nice
+  value from `linux_priority`, including changes made by `setpriority`.
+  Utilization limits satisfy `0 ≤ util_min ≤ util_max ≤ 1024`.
+  Only the deadline policy uses `deadline_ns`, `period_ns` and
+  `deadline_flags` (mask `0x6`). Pass zero call flags and a size from
+  48 bytes through one guest page. The call fills at most 56 bytes,
+  records the number written in `size` and preserves any remaining bytes.
+
+Missing observations stop the corresponding service. For a closed task
+catalogue, a missing ID returns `ESRCH`. Android also provides the
+[Bionic wrappers](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT) for the first four calls. Use a raw system call
+or `syscall` for `sched_getattr`.
+
+[`sched_rr_get_interval`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1475-L1526) reads `rr_interval_ns` from the selected row of `linux_kernel.scheduling`. A value of zero is valid. Omitting it leaves this query unsupported. The call writes seconds and remaining nanoseconds to an LP64 `timespec`. Android also accepts the named Bionic function.
 
 The optional `linux_priority` input declares nice state for fixture-owned tasks
 with the caller's UID. Raw `setpriority` and `getpriority` share this state across
@@ -277,10 +542,10 @@ Linux ELF64 and Android native workloads; they never change host priorities.
 
 Task IDs are distinct positive signed 32-bit values, initial nice values are
 -20 through 19, and `rlimit_nice` is 0 through 40. `cap_sys_nice` and
-`rlimit_nice` default to false and zero; task state is always explicit. Missing
-input, unlisted tasks, and PRIO_PGRP/PRIO_USER selection stop with an unsupported
-service. This includes newly created threads whose nice state was not declared;
-the model does not guess inheritance or another task's ownership. PRIO_PROCESS
+`rlimit_nice` default to false and zero. A new Android thread copies its
+creator's current nice value. Later changes stay local to the affected task.
+Querying an exited thread returns `ESRCH`. Unknown nice values and
+PRIO_PGRP/PRIO_USER selection stop with an unsupported service. PRIO_PROCESS
 with who zero selects the current guest task, otherwise the named task.
 Invalid selectors return raw -EINVAL. Set requests clamp their signed 32-bit
 nice argument to -20..19. Lowering nice requires CAP_SYS_NICE or a sufficient
@@ -425,7 +690,7 @@ An optional `linux_kernel.residency_observations` array supplies ordered
 `{ "address": "4294967296", "pages": [0, 1, 0] }` records. Addresses use the
 shared unsigned decimal integer wire contract. Records describe query-time page
 states, not initial RAM contents: the start and entire rounded query length must
-match exactly. The bounded LP64 contract uses 4 KiB pages and admits 1,024
+match exactly. The LP64 contract uses guest pages and admits 1,024
 records, 65,536 pages per record and 1,048,576 observation bytes in total. Shared
 JSON metadata limits still apply. Missing, exhausted or mismatched input stops
 explicitly; neither host residency nor allocated NeverD RAM supplies a default.
@@ -531,19 +796,80 @@ unmodeled, so delivering it a signal other than SIGKILL stops. Other ptrace
 requests stop. See the Linux [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) and [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c)
 implementations.
 
-`futex` is answered while the caller is its process's only task, as every raw
-Linux process here is, following
-[`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex). A
-timeout is copied and validated first for the commands that take one (`EFAULT`,
-`EINVAL`); `FUTEX_CLOCK_REALTIME` with a command that measures no timeout on
-that clock, or an unknown command, is `ENOSYS`; an empty bitset or an unaligned
-word is `EINVAL`, and a word past the user range `EFAULT`. A wake then finds no
-waiter and returns 0; a shared wake first needs its page present (`EFAULT`),
-which a private one does not. A wait reads the word (`EFAULT`) and returns
-`EAGAIN` when it differs; when it matches, the caller would sleep with no other
-task to wake it, so the run stops, as it does for a timed wait. Requeue, wake-op
-and priority-inheritance commands, which act on other tasks, stop, and so does
-any futex while an Android guest has more than one task.
+<a id="futex-and-descriptor-waits"></a>
+
+**Futex and descriptor waits**
+
+The [classic futex ABI](https://github.com/torvalds/linux/tree/v6.12/kernel/futex)
+supports `FUTEX_WAIT`, `FUTEX_WAKE` and their `_BITSET` forms. The model
+checks the timeout, operation, bitset, alignment and user range, then compares
+the guest word for waits. A mismatch returns `EAGAIN`. A private wake needs
+no backing page. A shared wake needs a readable mapping. A single task can
+time out under explicit idle advancement. An unbounded wait with no other
+task or readiness source stops the run.
+
+Android cooperative threads can wait on private, address-keyed words. Bit
+masks must intersect. Each wait completes once through wake, expiry, signal
+interruption or thread teardown. A plain wait takes a relative interval.
+`WAIT_BITSET` takes an absolute monotonic deadline or a realtime deadline
+with `FUTEX_CLOCK_REALTIME`. Supply the relevant clock and enable
+`linux_time.advance_on_idle` for future timeouts.
+
+`FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE` wake up to the first count and
+move up to the second count to the destination address. A failed comparison
+leaves both queues intact. A moved entry retains its deadline, mask and
+original vector index. `FUTEX_WAKE_OP` updates the second word and compares
+its old signed value before waking a second queue. The operation and both
+wakes run without an intervening guest instruction. A bad comparison code
+returns `ENOSYS` after the store. A bad update code leaves the word intact.
+
+The [GKI release table](android-gki-kernels.md#counter-sizes-descriptor-identity-and-private-waits)
+selects the newer syscall entries. `futex_waitv` copies 1–128 LP64 records
+of 24 bytes apiece. All records and keys are validated before comparing
+the words. A successful wait returns a zero-based index in the original
+array. The separate `futex_wait` and `futex_wake` calls require a nonzero
+32-bit mask. `futex_requeue` compares the first of two records. Timed waits
+on these new interfaces use an absolute realtime or monotonic deadline.
+Without a selected GKI the common 32-bit operations are available, but a
+wide `futex_waitv` comparison needs a release to resolve the import rule.
+Shared keys across multiple tasks, priority inheritance and NUMA placement
+remain outside the model. Bionic mutex internals have their own queues.
+
+The following services require `linux_files`, which may contain an empty
+`files` array. The descriptor limit includes the three initial streams.
+
+| Service | Guest behavior |
+|---|---|
+| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` |
+| `eventfd2` and x64 `eventfd` | Shared 64-bit counters, semaphore reads, saturation waits, nonblocking errors and versioned write sizes |
+| `timerfd_create/gettime/settime` | Relative or absolute realtime, monotonic and boottime timers, disarm, periodic expiry counts and virtual wakeups |
+| `close_range` | Inclusive range over existing descriptors. Supports `CLOSE_RANGE_CLOEXEC` and single-threaded `CLOSE_RANGE_UNSHARE`. |
+| `epoll_pwait2` | LP64 relative timespec with nanosecond precision. See [descriptor waits](linux-network-contracts.md#poll-and-epoll-waits). |
+| `pipe2` and x64 `pipe` | A pair of guest descriptors, 16 slots of one guest page each, page merging, optional packet mode, `FIONREAD` and `F_GETPIPE_SZ` |
+
+`close_range` accepts `UINT_MAX` as its upper bound and skips holes. Marking
+close-on-exec affects only the open numbers in the range. A close checks all
+aliases before retiring a device's last reference. Pending device work that
+prevents release stops the call without closing any descriptor. Unsharing a
+descriptor table across live threads remains unsupported.
+
+Linux counter and pipe operations use the same open descriptions as `dup`,
+`poll`, `pselect6` and `epoll`. A blocked read or write retains its original
+open description across a close and reuse of the number. An eventfd write
+copies its 64-bit value before suspending. A blocked pipe write retains the
+vector metadata and reads guest payload bytes when space becomes available.
+A final pipe writer close yields hangup and EOF after the remaining data.
+A final reader close makes subsequent nonempty writes queue `SIGPIPE` for
+the guest writer. Supply a signal disposition and initial mask to distinguish
+termination, blocked delivery and `EPIPE`. The model stops explicitly for
+watch-queue pipes, blocking writes requiring multiple fills, unsupported
+partial faults and alarm-clock timers. It does not observe host time,
+signals, descriptors, quotas or network traffic.
+
+See [released GKI differences](android-gki-kernels.md) for oversized counter
+writes, query availability and pinned kernel sources.
+
+**Memory advice**
 
 `madvise` admits `MADV_MERGEABLE` and `MADV_UNMERGEABLE`. It records KSM
 eligibility over guest RAM, including read-only and `PROT_NONE` pages. The
@@ -656,9 +982,9 @@ Clock IDs include Linux's static IDs 0–9 and 11: realtime, monotonic, process 
 thread CPU, monotonic raw, realtime coarse, monotonic coarse, boottime,
 realtime alarm, boottime alarm and TAI. Each is independent; absent clocks are
 unknown, including coarse variants. A selected released GKI contract or an
-explicit `linux_kernel.tasks` catalogue also admits negative encoded process
-CPU clock IDs with explicit live group observations;
-see [released GKI clocks](android-gki-kernels.md#implemented-process-cpu-clock-subset).
+explicit `linux_kernel.tasks` catalogue also admits negative encoded CPU
+clock IDs for local threads and observed process groups.
+See [released GKI clocks](android-gki-kernels.md#implemented-process-cpu-clock-subset).
 PROF, VIRT and SCHED retain independent observations; aliases of the current
 process share one observation. Duplicate identities,
 unknown input IDs and more than 16384 clock observations are errors.
@@ -673,8 +999,8 @@ profiles reject this option.
 ARM64, including Android's named and variadic wrappers and scalar `usleep`.
 Clock IDs 0, 1, 4 and 7 advance from their independent initial values by elapsed
 virtual time. Monotonic raw (4) never borrows the epoch of monotonic (1).
-Process CPU clock
-observations may coexist with this policy and stay fixed during idle advancement.
+Both process and thread CPU samples may coexist with this policy. They remain
+fixed during idle and instruction advancement.
 Other clock inputs remain excluded from this policy.
 A sleeping Android thread retains its original pending service;
 other runnable threads execute first. When all threads are blocked, time advances
@@ -737,10 +1063,31 @@ clock moves, since SIGALRM delivery is unmodeled. `ITIMER_VIRTUAL` and
 `ITIMER_PROF` count CPU time and stop, and so does a deadline past the modeled
 range, where Linux saturates.
 
-`clock_gettime` consumes the low signed 32 bits of its clock ID, returns
-`EINVAL` for invalid positive IDs before accessing the destination. Admitted
-process CPU clocks validate their target before the destination; other encoded
-and dynamic clocks stop explicitly. A known clock without input stops as
+`clock_getres` (x64 229, ARM64 114) accepts a null output for a validity
+probe. Writing a timespec needs the target's resolution, independently of
+any timestamp. For example, the following guest has a 300 Hz tick, a 1 ns
+runtime high-resolution timer granularity and no alarm RTC.
+
+```json
+{"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":1,"alarm_rtc":false}}
+```
+
+| Clock | Resolution in nanoseconds |
+| --- | --- |
+| Realtime, monotonic, monotonic raw, boottime, TAI and available alarms | `hrtimer_resolution_ns`, an integer from 1 through 999999999 |
+| Coarse realtime or monotonic | Nearest integer to 1,000,000,000 divided by `tick_hz` |
+| PROF and VIRT | 1,000,000,000 divided by `tick_hz`, rounded up |
+| SCHED, including named process and thread CPU clocks | 1 |
+
+`tick_hz` accepts the Linux `SHIFT_HZ` range 12 through 12287.
+Both alarm clocks require an RTC. A supplied alarm sample establishes
+availability. Setting `alarm_rtc` to false conflicts with those samples and
+makes both alarm queries return `EINVAL`, including a null resolution probe.
+Missing required inputs stop the operation without filling the buffer.
+
+`clock_gettime` and `clock_getres` consume the low signed 32 bits of the ID.
+They validate clock kind and target before accessing the destination.
+FD-backed clocks stop explicitly. A known clock without input stops as
 `unsupported_service`. `gettimeofday` writes seconds and truncated microseconds
 as two ordered 64-bit fields, followed by the optional pair of 32-bit timezone
 fields. `gettimeofday(NULL, NULL)` needs no input. Missing timezone input stops
@@ -761,6 +1108,8 @@ sleep and real device clocks remain unsupported.
 
 ## Explicit memory files
 
+A regular file may include `extended_attributes`. Supply [lookup results and the ordered name list](android-gki-kernels.md) separately.
+
 `linux_files` supplies initial file bytes to Linux ELF64 and Android native
 workloads. C++ uses `ProcessOptions::LinuxFiles`; C, Python and CLI share this
 strict JSON contract:
@@ -779,9 +1128,9 @@ copy the observed target prefix without adding NUL. Absolute queries ignore
 `dirfd`; the kernel's signed low-32-bit size check precedes pathname access.
 Link queries preserve file cursors and do not resolve the target, including
 relative or dangling targets. Traversal through links, link metadata,
-relative queries outside a declared working directory and unknown
-descriptor-backed links stop explicitly; other
-file operations cannot silently treat these links as missing regular files.
+relative queries with no declared starting point and unknown
+descriptor-backed links stop explicitly. Other file operations cannot
+silently treat these links as missing regular files.
 Mixed-permission output copies remain unsupported before any bytes are written.
 The error ordering follows the [Linux readlink contract](https://github.com/torvalds/linux/blob/v6.12/fs/stat.c#L491-L540).
 
@@ -793,15 +1142,15 @@ The error ordering follows the [Linux readlink contract](https://github.com/torv
 
 `stdin_hex` declares the bytes a pipe on descriptor 0 holds; once they are
 read, the pipe reports end of file. A read checks the whole user range first,
-returns zero for an empty request and transfers at most the 64 KiB default
-pipe capacity. A wholly inaccessible buffer returns `EFAULT`; a buffer
+returns zero for an empty request and transfers at most 16 guest pages
+(64 KiB with the default page size). A wholly inaccessible buffer returns `EFAULT`; a buffer
 accessible only in part stops, because Linux counts such a copy per pipe
 buffer, which the declared input does not fix. Descriptor 0 then seeks with `ESPIPE`, like the output streams.
 Without `stdin_hex`, reading descriptor 0 stops instead of inventing data or
 end of file. Optional `stream_metadata` observations for `stdin`, `stdout` and
 `stderr` use the `metadata` object form and must describe a pipefs FIFO: mode
-`S_IFIFO` with permission bits, zero size and blocks, and a 4096-byte block
-size. `fstat` and empty-path `newfstatat` report them; an undeclared stream
+`S_IFIFO` with permission bits, zero size and blocks, and a block size
+equal to the guest page size. `fstat` and empty-path `newfstatat` report them; an undeclared stream
 still stops. A declared pipe answers `TCGETS`, `TIOCGPGRP` and `TIOCGWINSZ`
 with `ENOTTY`, as Linux's pipe ioctl does; other stream ioctls stop. Input
 bytes count against the catalogue byte budget. See the
@@ -844,14 +1193,13 @@ the catalogue does not infer its backing filesystem's direct-I/O support.
 ARM64's directory/direct bits are `0x4000`/`0x10000`, while x64 uses
 `0x10000`/`0x4000`. These stable source-pinned rules do not require GKI selection.
 Unlisted flags, symlink traversal and unsupported descriptor-control operations
-stop explicitly. A cwd-relative name starts at a declared `working_directory`:
-`open` and `openat` walk it as from a directory FD, including `.` and `..`, and
-the other path services join it to a name without a `..` component. Without a
-working directory, cwd-relative names stop. Repeated separators and
-interior `.` components use the live namespace. `openat` also walks `.` and
-`..` and resolves relative names from a live directory FD; file creation needs
-the separate policy below. Exec is unmodeled, so close-on-exec flags have
-no observable transition in this subset.
+stop explicitly. Absolute names ignore the directory FD. Relative names
+start at a live directory descriptor or, for `AT_FDCWD`, at the explicitly
+declared `working_directory`. A missing cwd observation stops execution.
+An invalid descriptor returns `EBADF` and a non-directory returns `ENOTDIR`.
+Repeated separators and interior `.` components preserve the same namespace.
+File creation needs the separate policy below. Exec is unmodeled, so
+close-on-exec flags have no observable transition in this subset.
 
 Guest queries accept canonical absolute names followed by one or more `/`
 characters. Trailing separators require the final object to be a directory:
@@ -866,9 +1214,17 @@ directory requirement follows Linux
 Existence queries use the same pathname import and closed catalogue. Raw x64
 `access` (21), x64/ARM64 `faccessat` (269/48), and Android `access`/`faccessat`
 support `F_OK`: files, their ancestor directories and `/` exist; missing paths
-return `ENOENT`, and a file used as an ancestor returns `ENOTDIR`. The explicit
-catalogue admits traversal of its directory prefixes; it supplies no general
-directory permission model. Queries allocate no descriptor and preserve all
+return `ENOENT`, and a file used as an ancestor returns `ENOTDIR`. Search starts
+at the root for absolute names and at the working directory or a supported
+directory FD for relative names. Ancestors above that starting point are
+not checked again. For each directory traversed with known metadata, the
+first applicable class supplies the search bit (owner, primary or observed
+supplementary group, then other). A missing search bit returns `EACCES`
+even when the next name is absent. The catalogue admits traversal of
+prefixes without metadata. This follows the [Linux directory search
+order](https://man7.org/linux/man-pages/man7/path_resolution.7.html).
+
+Queries allocate no descriptor and preserve all
 cursors, including when the descriptor table is full. Invalid low 32-bit mode
 bits return `EINVAL` before pathname access. `R_OK`, `W_OK` and `X_OK` on an
 existing entry remain unsupported: observed metadata does not establish
@@ -966,23 +1322,32 @@ Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh
 object and inode. Status, directory enumeration, proc FD links and fdinfo use
 the same live namespace. Successful operations update the file and parent
-metadata using the supplied clock. An open parent-directory description,
-captured mapping identity, replacement destination, cross-directory rename,
-hard-link removal or exhausted grant stops explicitly before mutation.
+metadata using the supplied clock. Creation of regular files, rename and
+unlink require all open descriptions of the parent to have offset zero.
+Reading entries advances a shared cursor, and `lseek(fd, 0, SEEK_SET)`
+through any duplicate rewinds it. An independent open has its own cursor.
+This avoids reassigning directory cookies partway through a listing.
+An open target of unlink, captured mapping identity, replacement destination,
+cross-directory rename, hard-link removal or exhausted grant stops explicitly
+before mutation.
 
 Raw x64/AArch64 calls, Bionic `rename`/`renameat` and `unlink`/`unlinkat`, and
 variadic `syscall` share this owner. Bionic alone translates negative Linux
-results into `-1` and thread errno. Absolute unlink with zero flags also models
-known missing/non-directory paths and shared pathname-import errors without a
-mutation grant. A relative rename or unlink needs a declared working
-directory; symlink traversal and other unlink flags remain unsupported.
+results into `-1` and thread errno. Unlink with zero flags also models
+missing and non-directory components and shared pathname-import errors
+without a mutation grant. Symlink traversal and other unlink flags remain
+unsupported.
 
-Interior `.` components preserve the same live pathname. Open also resolves
-`.` and `..` one visited directory at a time, including relative paths from an
-open directory FD. Missing, non-directory and known search-denied components
-cannot disappear through lexical normalization. A directory FD starts the
-walk at that object, and a declared working directory starts it for a relative
-`AT_FDCWD` path; general link traversal remains unsupported. Final-dot handling outside open keeps its prior boundary.
+Open, access, file and filesystem status, readlink, extended attributes,
+mkdir, rename and unlink share a component walk. Where the syscall takes a
+directory FD, the walk starts there without rechecking ancestors. It visits
+each component before applying `.` or `..`, including a final dot, and `..`
+at the root stays at the root. For example, `missing/../data` returns
+`ENOENT` even when `data` exists, and `file/..` returns `ENOTDIR` for a
+regular file. A known search denial returns `EACCES` before inspecting the
+next name. For `renameat` the old parent is checked before the new parent.
+See the Linux [pathname walk](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L2291)
+and [rename lookup](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4784-L4794).
 
 Without its explicit provider, directory creation supports failures already
 determined by pathname lookup. Raw x64 `mkdir` (83), x64/ARM64 `mkdirat` (258/34), and Android
@@ -1067,10 +1432,30 @@ The directory and flags arguments use their low 32 bits. Invalid flag bits
 return `EINVAL` before path errors; the complete pathname is imported before
 status output, so input and output may overlap.
 
-Relative paths outside a declared working directory, directory metadata, the
-current working directory itself, NULL with `AT_EMPTY_PATH`, and stat
-synchronization flags remain unsupported. The last two
-have changed across kernel releases; the model does not infer a kernel version.
+The raw x86-64 `stat` (4) and `lstat` (6) entries share the same pathname
+and metadata checks. `statx` (332 on x86-64, 291 on arm64) and Bionic's
+variadic `syscall` can query them in the [256-byte statx layout](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/stat.h).
+Both guests receive `STATX_BASIC_STATS` with separate device major and
+minor numbers. An empty request mask still returns these fields. The
+attribute mask, birth time, mount identity, alignment fields and padding
+stay zero. Requesting an extra field does not create an observation.
+`STATX__RESERVED` and conflicting synchronization modes give `EINVAL`.
+`AT_STATX_DONT_SYNC` uses the captured values. A forced refresh stops as
+unsupported. See [GKI descriptor status](android-gki-kernels.md#descriptor-status-and-presence)
+for the release-specific handling of a null path.
+
+`faccessat2` (439 on both guests) checks existence with `F_OK`, accepting
+`AT_EACCESS`, `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH` on supported
+targets. An empty string and `AT_EMPTY_PATH` check an open descriptor.
+Permission checks that require credentials, ACLs or mount policy remain
+unsupported. Both interfaces use the process's declared file namespace.
+
+Directory queries require explicit directory metadata. A directory that is
+known only as a path prefix has no observed attributes. With `AT_EMPTY_PATH`
+and an empty string, `AT_FDCWD` selects the declared working directory and
+requires its metadata. A live descriptor selects its object. `newfstatat`
+stops on synchronization flags. A NULL pointer uses the selected GKI
+release's [status rules](https://github.com/torvalds/linux/blob/v6.12/fs/stat.c#L491-L524).
 Path queries use the same fixed-copy policy and explicit metadata requirement
 as descriptor queries. Contracts were checked against Linux
 [v4.9](https://github.com/torvalds/linux/blob/v4.9/fs/stat.c) and

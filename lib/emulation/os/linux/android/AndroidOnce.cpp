@@ -35,9 +35,9 @@ BionicResult Bionic::once(const NativeCallEvent &Call) {
   }
   if (auto E = access(A[0], once_abi::ControlBytes, Write))
     return std::move(E);
-  if (A[1] % 4)
+  if (A[1] % entryAlignment(CPU.architecture()))
     return failure(diagnostic::OnceInitializerAlignment);
-  if (auto E = access(A[1], 4, Execute))
+  if (auto E = access(A[1], entryAlignment(CPU.architecture()), Execute))
     return std::move(E);
   llvm::support::endian::write32le(Bytes, once_abi::Running);
   if (auto E = CPU.write(A[0], Bytes))

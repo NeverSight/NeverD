@@ -753,6 +753,39 @@ TEST_P(AndroidObservation, DynamicAddressFailuresStopBeforeTheInstruction) {
   EXPECT_FALSE(bool(Rejected));
   llvm::consumeError(Rejected.takeError());
 }
+TEST(AndroidObservationOptions, RegistersAndPCAlignmentFollowTheSelectedABI) {
+  auto Parse = [](llvm::StringRef Register, ProcessProfile Profile, int PC) {
+    const auto Text =
+        (llvm::Twine(R"({"android":{"observe_execution":{"limit":1,"pcs":[)") +
+         llvm::Twine(PC) + R"(],"read_register_memory":[{"register":")" +
+         Register + R"(","size":8}]}}})")
+            .str();
+    return processOptionsFromJSON(Text, Profile);
+  };
+  const auto X64 = ProcessProfile::AndroidNativeX64;
+  const auto Arm = ProcessProfile::AndroidNativeAArch64;
+  for (auto [Name, Reg] :
+       {std::pair{"rdi", X64Register::DI}, std::pair{"rsp", X64Register::SP},
+        std::pair{"r15", X64Register::R15},
+        std::pair{"fs_base", X64Register::FSBase},
+        std::pair{"gs_base", X64Register::GSBase}}) {
+    auto X = Parse(Name, X64, 4097);
+    ASSERT_TRUE(bool(X)) << llvm::toString(X.takeError());
+    EXPECT_EQ(X->Android->ObserveExecution->ReadRegisterMemory[0].Register,
+              unsigned(Reg));
+    auto A = Parse(Name, Arm, 4096);
+    EXPECT_FALSE(bool(A));
+    llvm::consumeError(A.takeError());
+  }
+  for (const auto *Name : {"x0", "sp", "tpidr_el0", "r16", "rip", "eax"}) {
+    auto X = Parse(Name, X64, 4096);
+    EXPECT_FALSE(bool(X));
+    llvm::consumeError(X.takeError());
+  }
+  auto Unaligned = Parse("x0", Arm, 4097);
+  EXPECT_FALSE(bool(Unaligned));
+  llvm::consumeError(Unaligned.takeError());
+}
 TEST(AndroidObservationOptions, RegisterMemoryIsExplicitAndStrict) {
   auto Parse = [](const std::string &Reads) {
     return processOptionsFromJSON(

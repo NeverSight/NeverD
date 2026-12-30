@@ -24,9 +24,10 @@ BionicResult Bionic::finalize(uint64_t DSO) {
     const auto Callback = ExitCallbacks[I - 1];
     if (!Callback.Entry || (DSO && Callback.DSO != DSO))
       continue;
-    if (Callback.Entry % 4)
+    if (Callback.Entry % entryAlignment(CPU.architecture()))
       return failure(diagnostic::ExitCallbackAlignment);
-    if (auto E = access(Callback.Entry, 4, Execute))
+    if (auto E =
+            access(Callback.Entry, entryAlignment(CPU.architecture()), Execute))
       return std::move(E);
     // Retire before entering guest code so a recursive finalize cannot invoke
     // this registration again. Do not retain an iterator across that code.

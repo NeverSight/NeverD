@@ -106,7 +106,7 @@ void process_main(U64 *Stack) {
   } else if (((const char **)(Stack + 1))[1][0] == 'P') {
     // High bits outside the int argument must not turn a valid operation
     // into the negative-operation rejection path.
-    linux_service(Prctl, 0x800000000000000fUL, ~0UL, ~0UL);
+    linux_service(Prctl, 0x800000007ffffffeUL, ~0UL, ~0UL);
   } else if (((const char **)(Stack + 1))[1][0] == 'd') {
     U64 Address = anonymous_pages();
     if (Address != 0x60000000UL)

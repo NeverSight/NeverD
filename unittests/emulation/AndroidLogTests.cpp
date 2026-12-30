@@ -381,7 +381,7 @@ TEST_P(AndroidLog, FormattedPrecisionDoesNotReadPastTheGuestPage) {
 
 TEST_P(AndroidLog, FormattedUnsupportedConversionsPrecedeTagAndLogReads) {
   for (unsigned Form = 0; Form != 3; ++Form)
-    for (const char *Format : {"%n", "%f", "%ls", "bad%", "%c%n"}) {
+    for (const char *Format : {"%n", "%a", "%Lf", "%ls", "bad%", "%c%n"}) {
       SCOPED_TRACE(Form);
       SCOPED_TRACE(Format);
       prepareFormatted(Form, 3, Format, "");

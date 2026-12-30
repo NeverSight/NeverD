@@ -12,7 +12,7 @@ their current modeled state:
 }
 ```
 
-The name is an explicit 1–15 byte task name without control characters or
+The initial name is an explicit 1–15 byte task name without control characters or
 backslashes. The parent PID is an explicit nonnegative signed 32-bit identity.
 PID/TGID and UID/GID remain the profile's existing 1000 identities. This option
 also enables live FD links; the older `dynamic_proc_fds` option retains its
@@ -27,12 +27,13 @@ explicit catalogue inputs. No host process, device or filesystem is consulted.
 | `/proc/self/maps` | Current AddressSpace ranges and permissions, Linux mapping identities |
 | `/proc/self/task` | Live cooperative guest threads; finished children disappear before join |
 | `/proc/self/status`, `task/TID/status` | Current thread state, model identity, FD capacity and mapped size |
+| `/proc/self/comm`, `task/TID/comm` | Current name of the leader or the specified thread followed by a newline |
 | `/proc/self/fdinfo/FD` | Current shared open-description offset, status flags and per-FD CLOEXEC |
 | `/proc/self/fd/FD` | Current descriptor membership and its catalogue pathname |
 
 `/proc/1000` names the same process. `/proc/thread-self` resolves to the calling
 thread's task directory at open time. Task subdirectories expose maps, status,
-fd and fdinfo over the same process owners. Directory cursors and buffered
+comm, fd and fdinfo over the same process owners. Directory cursors and buffered
 records belong to shared open descriptions; dup does not create an independent
 cursor. Seeking a task directory resets its saved next-thread identity when
 the position changes. Closing/reusing a numbered FD changes later fdinfo
@@ -54,6 +55,73 @@ outside that contract. Opaque captured streams and pidfds stop on fdinfo because
 their complete file-operation observations are not supplied. Dup clears CLOEXEC
 on the new FD; dup3 uses its explicit flag. Creation/truncation request flags
 do not become persistent open-description flags.
+
+## Groups and job control
+
+A process can declare supplementary groups and job control IDs independently
+of each other in `linux_files.dynamic_proc`. These observations apply to the
+leader and all live threads.
+
+```json
+{
+  "linux_files": {
+    "files": [],
+    "dynamic_proc": {
+      "name": "worker",
+      "parent_pid": 12,
+      "groups": [7, 70001, 70001],
+      "process_group_id": 42,
+      "session_id": 23
+    }
+  }
+}
+```
+
+- [`getgroups`](https://github.com/torvalds/linux/blob/v6.12/kernel/groups.c#L152-L173)
+  with size zero returns the list length. A negative size or a short nonzero
+  buffer returns `EINVAL`. Each GID occupies four bytes. An inaccessible
+  element returns `EFAULT` and preserves prior elements. A partially writable
+  word stops as an unsupported transfer.
+- Supply up to 65,536 visible GIDs in observed order. Each must lie between
+  0 and 4,294,967,294. Repeated values are retained. The
+  [`Groups:` status line](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c#L189-L196)
+  includes the trailing space, even for `[]`. Omitting `groups` leaves out
+  that line and stops a query that needs the count. Directory permission
+  checks use owner bits first, then the primary and declared supplementary
+  groups, then other bits.
+- [`getpgid` and `getsid`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1096-L1159)
+  accept zero, the leader PID or a live guest TID. `getpgrp` queries the
+  caller's group. IDs fit a nonnegative signed 32-bit value. A declared
+  session leader has its own process group. A missing local value or a
+  declared foreign target stops the query. An unknown target returns `ESRCH`.
+
+## Parent and thread names
+
+`getppid` returns `parent_pid`, including zero when explicitly supplied.
+Without `dynamic_proc` the query stops because the parent is unknown.
+Linux x86-64 and arm64 callers and Android's [Bionic entry](https://github.com/aosp-mirror/platform_bionic/blob/main/libc/SYSCALLS.TXT#L65)
+observe the same value.
+
+[`prctl`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L2376-L2388)
+uses the low 32 bits of its option.
+
+- `PR_SET_NAME` (15) copies the calling thread's name from the second
+  argument. The first NUL or 15 bytes end the copy. An unreadable byte
+  before that point returns `EFAULT` and preserves the old name.
+  An empty name is valid.
+- `PR_GET_NAME` (16) writes exactly 16 bytes with zero padding, including
+  a terminator. An inaccessible output returns `EFAULT`. Partly writable
+  outputs stop as unsupported. The initial value comes from `dynamic_proc.name`.
+  Without an initial value a successful set must precede a get.
+- New Android threads inherit the creator's current name. A later rename
+  affects only the caller. `/proc/thread-self/comm` reads that caller's
+  name. The [comm file](https://github.com/torvalds/linux/blob/v6.12/fs/proc/base.c#L1641-L1654)
+  preserves embedded newlines and backslashes. The [status file](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c#L96-L114)
+  escapes them as `\n` and `\\` in the `Name` field.
+  Rewind a buffered file to sample the new name.
+- The name operations are available even without procfs. They leave
+  `linux_files.dynamic_proc` and anonymous VMA names unchanged. Writing to
+  the proc file itself remains unsupported.
 
 ## Mapping identities and reads
 
@@ -111,7 +179,8 @@ remain outside the model.
 model RAM. The raw x64 and ARM64 syscalls, Bionic `prctl` and Bionic `syscall`
 all use LinuxMemory's shared implementation. The option is independent of
 Android API level, GKI and whether the live proc namespace is enabled. Missing
-selection and other nonnegative outer `prctl` operations stop as unsupported.
+selection for this operation stops as unsupported. The thread-name operations
+above have their own inputs. Other nonnegative options stop as unsupported.
 
 The shared Linux owner narrows the outer option to a signed 32-bit kernel
 `int`. Negative options return EINVAL before reading the remaining arguments

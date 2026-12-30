@@ -6,7 +6,7 @@ NeverD 优先支持已发布的 Android GKI 5.10–6.18 分支，再扩展其他
 {"linux_kernel":{"gki":"android17-6.18"},"linux_files":{"files":[],"descriptor_limit":16}}
 ```
 
-Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版本。GKI 选择目前控制已实现的 `pidfd_open`、向量输出和编码进程 CPU 时钟语义；它不认证完整内核、不加载内核映像，也不推断设备、命名空间、凭据或进程清单。未支持的服务仍明确停止。参见官方 [GKI 发布策略](https://source.android.com/docs/core/architecture/kernel/gki-releases)。
+Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版本。选择 GKI 会影响进程描述符、向量导入、编码的进程 CPU 时钟、扩展属性查询、事件计数器写入长度和 `F_DUPFD_QUERY`。该选择不会加载镜像或推断设备、凭据及任务清单。需要读取镜像或调用内核函数时，参见[内核镜像与模块](linux-kernel.md)。发布背景见官方 [GKI 发布策略](https://source.android.com/docs/core/architecture/kernel/gki-releases)。
 
 ## 固定源码版本
 
@@ -25,9 +25,54 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 这些固定版本定义当前契约；后续发布或回移必须先核对源码并补充回归。选择 GKI 却同时声明 `pidfd_open` 缺失属于矛盾配置，在加载映像前拒绝。
 
+## CPU 位置和系统统计
+
+八个固定版本的 LP64 系统调用号一致。Linux 原始调用和 Android 的
+`syscall` 入口共用[客户机观测值](process-emulation.md)。
+
+| 调用 | x86-64 | arm64 | 成功结果 |
+| --- | --- | --- | --- |
+| `sysinfo` | 99 | 179 | 返回零，写入含填充的 112 字节结构 |
+| `getcpu` | 309 | 168 | 返回零，按请求最多写入两个 32 位值 |
+| `sched_setaffinity` | 203 | 122 | 设置目标线程掩码，成功返回零 |
+| `rseq` | 334 | 293 | 启用后按线程注册或注销可重启序列区域 |
+| `sched_getaffinity` | 204 | 123 | 返回实际复制的掩码字节数 |
+| `sched_yield` | 24 | 124 | 返回零，有其他就绪的来宾线程时交出执行权 |
+| `getrlimit` | 97 | 163 | 返回零，写入两个 64 位资源上限 |
+| `prlimit64` | 302 | 261 | 成功查询时返回零，输出可省略 |
+| `sched_get_priority_max` | 146 | 125 | FIFO 和 RR 返回 99，其他受支持策略返回零 |
+| `sched_get_priority_min` | 147 | 126 | FIFO 和 RR 返回 1，其他受支持策略返回零 |
+
+资源查询遵循 `kernel/sys.c` 和 `include/uapi/asm-generic/resource.h`。arm64 在早期分支通过 `__ARCH_WANT_SET_GET_RLIMIT` 启用 `getrlimit`，较新分支通过 `arch/arm64/kernel/Makefile.syscalls` 的 `rlimit` 项启用。支持读取固定的栈大小和文件描述符上限，不支持修改。
+
+策略编号 7 在 5.10 到 6.6 的分支返回 `EINVAL`。6.12 和 6.18 识别 `SCHED_EXT`，上下限均为零。只有查询这一策略时需要选择 GKI 分支。这些查询不会修改调度策略或运行调度扩展。
+
+各版本的 `include/uapi/linux/sysinfo.h` 定义字段次序，`kernel/sys.c`
+先将结构清零再填值。同一文件中的 `getcpu` 即使第一次写入失败也会尝试第二次。
+`sched_getaffinity` 先检查无符号长度再查找任务，最多复制 `cpumask_size()` 字节。
+到 6.6 为止实现位于 `kernel/sched/core.c`，6.12 和 6.18 位于
+`kernel/sched/syscalls.c`。[Bionic 封装](../android-native-emulation.md)成功时将缓冲区余下的字节清零并返回零。
+`sched_setaffinity` 按字节读取有上限的掩码后再查找线程。`linux_kernel.cpu.allowed_cpus`、新线程继承和迁移规则见[进程模型](process-emulation.md)。
+
+先核实 `CONFIG_RSEQ`。明确启用后，6.1 及更早的 GKI 分支使用 `cpu_id`，6.6、6.12 和 6.18 使用 `extended`。注册时是否清理旧指针可以单独回移，需按同一构建的 `kernel/rseq.c` 设置 `clear_on_register`。CPU、并发编号和关闭调用时的行为见[进程模型](process-emulation.md)。
+
+[CPU 文件准备](linux-kernel.md)遵循八个分支的 `drivers/base/cpu.c`。可能、存在和在线集合各自独立。离线列表会从可能集合中减去在线集合，再追加体系结构报告的额外编号范围。内核上限取 `NR_CPUS - 1`，与任务亲和性无关。
+
+## 按偏移读写文件
+
+8 个分支的[定点读写](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c)使用下列 LP64 调用号。
+
+| 调用 | x86-64 | arm64 |
+|---|---:|---:|
+| `pread64` / `pwrite64` | 17 / 18 | 67 / 68 |
+| `preadv` / `pwritev` | 295 / 296 | 69 / 70 |
+| `preadv2` / `pwritev2` | 327 / 328 | 286 / 287 |
+
+对有效的普通文件描述符和偏移，5.10 到 6.6 先读取向量，6.12 和 6.18 先检查读写权限。v2 支持零标志，偏移 `-1` 选择共享游标。其他负偏移在描述符查询前返回 `EINVAL`。详见[进程模型](process-emulation.md#显式内存文件)。
+
 ## 已实现的进程描述符子集
 
-x64／AArch64 原始陷阱与 Bionic `syscall` 共用 `LinuxServices` 和工作负载所有的描述符表。PID／标志取低 32 位；未知标志或非正有符号 PID 在分配描述符前返回 `EINVAL`。当前进程是已知存活的线程组首领；其他目标须由可选 `tasks` 数组显式提供，该数组是来宾 PID 命名空间内固定且封闭的存活任务清单：
+x86-64 和 arm64 上的原始系统调用与 Bionic 的 `syscall` 共用 `LinuxServices` 和来宾描述符表。PID 和标志只取低 32 位。未知标志或非正的有符号 PID 在分配描述符前返回 `EINVAL`。进程自身和协作式线程由来宾线程模型提供。外部任务可通过 `tasks` 声明为来宾 PID 命名空间内固定且封闭的存活任务清单。
 
 ```json
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true},{"id":3000,"group_leader":false}]},"linux_files":{"files":[],"descriptor_limit":16}}
@@ -35,7 +80,7 @@ x64／AArch64 原始陷阱与 Bionic `syscall` 共用 `LinuxServices` 和工作�
 
 当前进程 PID 1000 隐式存在，空数组也包含它。未提供清单时，外部目标查找仍不支持；显式清单之外的有效正 PID 在分配描述符前返回 `ESRCH`。未带 `PIDFD_THREAD` 的存活非首领，在固定的 5.10–6.12 版本返回 `EINVAL`，在 [6.18 的 `pidfd_prepare`](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/fork.c) 返回 `ENOENT`。6.12／6.18 接受线程标志时可打开已声明的非首领；标志校验始终先于目标查找。
 
-每项必须含 1..2147483647 的整数 `id` 和布尔 `group_leader`，最多 4096 项。重复 ID、额外字段、把 PID 1000 声明为非首领、未选择 GKI 的任务清单均拒绝。优先级观察值只能引用清单任务或当前进程。固定清单不能与 Android 协作式线程模式（`thread_limit > 1`）组合；创建、回收、凭据及命名空间转换等生命周期行为需要各自的所有权实现。
+每项须含 1 到 2147483647 的整数 `id` 和布尔值 `group_leader`，最多 4096 项。重复 ID、额外字段、把 PID 1000 声明为非组首领等情况都会被拒绝。优先级观察值只能引用清单中的任务或当前进程。清单可以与 Android 协作式线程（`thread_limit > 1`）共存，但不能占用为子线程预留的 ID。
 
 请求须声明 `linux_files`，使普通文件和进程描述符共用限额及所有权。分配最低空闲编号；耗尽返回 `EMFILE`，`close` 释放编号，再次关闭返回 `EBADF`。关闭标准流后其编号可复用。不会调用宿主 pidfd、文件系统或进程查询。
 
@@ -43,11 +88,17 @@ x64／AArch64 原始陷阱与 Bionic `syscall` 共用 `LinuxServices` 和工作�
 
 固定 5.10／5.15／6.1 先复制整个 iovec 数组，再检查负长度；较早的负长度遇到后续不可访问元数据返回 `EFAULT`，且单向量也在截断长度前校验原始范围。6.6／6.12／6.18 逐项读取和校验，此组合返回 `EINVAL`；单缓冲区先限长再验用户范围，多向量仍检查全部原始范围。这些规则来自固定源码的 `copy_iovec_from_user`、`__import_iovec`、`import_ubuf`。未选择 GKI 时保留现有单缓冲区策略，不推断内核版本。
 
-Bionic 将原始负错误转换为 `-1` 和线程局部 `errno`；成功保留 `errno`。本子集缺少 `fstat` 所需元数据。退出通知、pidfd 信号投递、`pidfd_getfd`、`fcntl`、pidfs ioctl 和未观察任务查找仍不支持；不会从 pidfd 推断调度或进程生命周期。
+Bionic 将原始负错误转换为 `-1` 和线程局部 `errno`，成功时保留原值。描述符标志和复制由共享的 `fcntl` 实现处理。`fstat` 所需的额外文件元数据、pidfs ioctl 和外部任务生命周期仍不在支持范围内。
+
+`pidfd_getfd` 只访问同一来宾进程内存活任务的共享描述符表。标志须为零。复制得到的描述符带有 `FD_CLOEXEC`，并与原描述符共享打开文件对象。来源无效时，即使表已满也返回 `EBADF`。
+
+`pidfd_send_signal` 支持空的 siginfo 指针。信号编号为零时检查目标，普通信号进入来宾进程或线程的待处理队列。6.12 和 6.18 支持显式选择线程或线程组，两者都用 `-10000` 表示当前线程。当前线程组的值在 [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/uapi/linux/pidfd.h) 为 `-20000`，在 [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/linux/fcntl.h) 为 `-10001`。这些特殊值只用于信号调用。指定进程组、传入自定义 siginfo 或请求外部任务的信号与描述符都会明确停止。
 
 ## 进程描述符轮询
 
 原始 x64／AArch64 `ppoll`、x64 `poll` 与 Bionic 命名/variadic 包装共用描述符所有者，轮询本身不要求选择 GKI；pidfd 的创建仍遵循所选内核契约。`linux_files.descriptor_limit` 提供来宾 RLIMIT_NOFILE 上限，`nfds` 的低 32 位无符号值不能超过它。存活 pidfd 无就绪状态，负描述符被忽略，已关闭描述符返回 `POLLNVAL`（`0x20`）；重复条目分别计数。
+
+6.12 和 6.18 允许用 `PIDFD_THREAD` 打开协作式子线程。非组首领线程退出后，即使尚未 `pthread_join`，轮询也会返回请求的 `POLLIN` 和 `POLLRDNORM` 以及 `POLLHUP`。事件掩码为空时也会收到挂断事件。`epoll` 和 `pselect6` 读取相同的生命周期状态。再次打开该线程、向它发信号或从它复制描述符均返回 `ESRCH`。
 
 普通文件、定时 TCP/UDP 输入、有限等待、raw ppoll 剩余时间回写与 Bionic 超时保留，见[共享 poll/epoll 契约](../linux-network-contracts.md#poll-and-epoll-waits)。缺少输入及未支持的描述符类型仍明确停止。
 
@@ -59,17 +110,37 @@ Bionic 将原始负错误转换为 `-1` 和线程局部 `errno`；成功保留 `
 
 版本间退出与回收通知不同，均不属于固定存活任务子集。临时掩码和信号投递仍需独立契约。有限等待可以通过共享虚拟时钟超时，不据此推断进程退出。
 
+## 读取和列举扩展属性
+
+`getxattr`、`lgetxattr`、`fgetxattr` 使用 `linux_kernel.gki` 或 `linux_kernel.xattr_query_import` 确定检查顺序。5.10 至 6.12 的固定版本先检查路径或描述符，6.18 先读属性名。`listxattr`、`llistxattr`、`flistxattr` 无需这个顺序。x86-64 与 arm64 支持原始系统调用、Bionic `syscall` 和六个同名函数。
+
+在 `linux_files.files` 的普通文件里加入 `extended_attributes`。`queries` 每项给出 `bytes_hex` 或正数 `errno`（1 至 4095）。`list` 按指定顺序列出可见名称，每个名称后附一个 NUL。列举失败时改用 `list_errno`。示例中读取 `user.kind` 返回 3 字节，列举返回 22 字节。`user.hidden` 虽然可见，但没有声明读取结果，读取时会停止。
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+大小为零时返回所需长度。缓冲区不足时返回 `ERANGE`，保留原字节。空值或空列表返回零。属性名长度为 1 至 255 字节，同一组中不可重名或内含 NUL。单值和含终止符的列表各自上限为 65536 字节。改名保留观测，读取不会移动文件游标。其他对象、符号链接遍历、`getxattrat` 和修改操作仍不支持。
+
 ## 已实现的进程 CPU 时钟子集
 
-显式选择 GKI 后，`clock_gettime` 接受 PROF、VIRT、SCHED 的负数编码进程 CPU 时钟 ID，取参数的低 32 位有符号值。编码 PID 与时钟类别标识 `linux_time` 中的显式样本。当前进程隐式存在；提供其他进程的样本前，必须在封闭任务清单中将其声明为存活线程组首领：
+显式选择 GKI 或提供封闭任务清单后，`clock_gettime` 与 `clock_getres` 接受 PROF、VIRT、SCHED 的负数编码进程与本地线程 CPU 时钟 ID，取参数的低 32 位有符号值。编码 PID 与时钟类别标识 `linux_time` 中的显式样本。当前进程隐式存在；提供其他进程的样本前，必须在封闭任务清单中将其声明为存活线程组首领：
 
 ```json
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006` 表示 PID 2000 的 SCHED 时钟；PROF 与 VIRT 是独立观察值。当前进程的 SCHED ID 2、-6（编码 PID 零）与 -8006（PID 1000）共用一个样本，对应 PROF 别名为 -8／-8008，VIRT 别名为 -7／-8007。重复别名即使数值相同也拒绝。CPU 秒数须非负，纳秒须规范化。空闲推进仅改变墙钟 ID 0、1、7，所有进程 CPU 样本保持固定；指令执行不推断 CPU 用量。
+`-16006` 表示 PID 2000 的 SCHED 时钟；PROF 与 VIRT 是独立观察值。当前进程的 SCHED ID 2、-6（编码 PID 零）与 -8006（PID 1000）共用一个样本，对应 PROF 别名为 -8／-8008，VIRT 别名为 -7／-8007。重复别名即使数值相同也拒绝。CPU 秒数须非负，纳秒须规范化。空闲推进仅改变墙钟 ID 0、1、4、7，所有 CPU 样本保持固定。指令执行不推断 CPU 用量。
 
-当前任务自身 TID 也标识其进程组，包括未声明外部任务清单的 Android 协作式线程模式。外部目标在封闭清单中缺失或为存活非首领时，在访问目标缓冲区前返回 `EINVAL`；省略清单仍不支持此查找。已知组缺少显式样本时也在访问目标前停止为不支持。非法 CPU 时钟类别返回 `EINVAL`；有效样本进入共享用户复制，可以返回 `EFAULT`。原始陷阱保留负错误，只有 Bionic 更新 errno 并返回 -1。
+`clock_gettime` 允许非首领线程用自己的 TID 查询本进程样本。`clock_getres` 的进程时钟只接受组首领或零目标。外部目标在封闭清单中缺失或为存活非首领时，在访问目标缓冲区前返回 `EINVAL`；省略清单仍不支持此查找。已知组缺少显式样本时也在访问目标前停止为不支持。非法 CPU 时钟类别返回 `EINVAL`；有效样本进入共享用户复制，可以返回 `EFAULT`。原始陷阱保留负错误，只有 Bionic 更新 errno 并返回 -1。
 
 目标与类别规则依据各固定发布版本的 `pid_for_clock`、`posix_cpu_clock_get`、时钟分派器及 ID 定义：
 
@@ -86,7 +157,13 @@ Bionic 将原始负错误转换为 `-1` 和线程局部 `errno`；成功保留 `
 
 固定版本的 `init/Kconfig` 默认启用 POSIX 定时器，其 GKI defconfig 未禁用；参见 [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-FD 时钟判别与 CPU 路由还依据固定的 [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)和[时钟 ID 定义](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)。基于 FD 的时钟与编码的逐线程 CPU 时钟仍不支持。任务清单是固定来宾观察值；权限、命名空间、进程生命周期及 CPU 用量计量的扩展需要各自明确的支持契约。
+FD 时钟判别与 CPU 路由还依据固定的 [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)和[时钟 ID 定义](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)。基于 FD 的时钟仍不支持。
+
+### 线程时钟与分辨率
+
+在输入中，主线程 SCHED 的三个别名为 3、-2 和 -8002，VIRT 为 -3 和 -8003，PROF 为 -4 和 -8004。调用时 ID 3 和编码目标零总是指向调用线程。Android 的第二个线程 TID 为 1001，对应 SCHED、VIRT、PROF 的样本为 -8010、-8011、-8012。`android.thread_limit` 预留线程名额，实际查询还要检查任务的生命周期。未创建、已回收或跨进程的线程查询均返回 `EINVAL`，不会借用主线程样本。线程组仍存在时，已退出的组首领保留身份。
+
+`clock_getres` 无需提供时间戳。以 300 Hz 为例，粗粒度墙钟的分辨率为 3333333 纳秒，PROF 和 VIRT 为 3333334 纳秒，SCHED 为 1 纳秒。普通墙钟与闹钟的[分辨率输入](process-emulation.md)由调用方提供。
 
 ## 验证与后续覆盖
 

@@ -216,7 +216,7 @@ LinuxMemory::mapDevice(const ProcessServiceEvent &Event,
   if (!Size || *Size > Limit)
     return std::optional<uint64_t>(uint64_t(0) - NoMemory);
   if (Device && Device->Binder && Owner) {
-    if (Offset || PageSize != DeviceMappingPageSize ||
+    if (Offset ||
         *Size >
             ::neverd::limits::emulation::kLinuxDeviceMappingsBinderArenaLimit ||
         (Flags != 2 && Flags != (2 | 0x4000)) || Protection != ProtRead)
@@ -242,12 +242,12 @@ LinuxMemory::mapDevice(const ProcessServiceEvent &Event,
     return std::optional<uint64_t>(*Mapped ? **Address
                                            : uint64_t(0) - NoMemory);
   }
-  if (!Device || Flags != MapShared || PageSize != DeviceMappingPageSize ||
+  if (!Device || Flags != MapShared ||
       (Protection & ~(ProtRead | ProtWrite | ProtExecute)))
     return Unsupported();
   const LinuxDeviceMapping *Backing = nullptr;
   for (const auto &Mapping : Device->ReadOnlyMappings)
-    if (Offset >= Mapping.Offset &&
+    if (!(Mapping.Offset % PageSize) && Offset >= Mapping.Offset &&
         Offset - Mapping.Offset <= Mapping.Bytes.size() &&
         *Size <= Mapping.Bytes.size() - (Offset - Mapping.Offset)) {
       Backing = &Mapping;

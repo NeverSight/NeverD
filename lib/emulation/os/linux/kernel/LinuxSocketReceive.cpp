@@ -7,21 +7,22 @@
 /// Direct socket waits share arrival cursors and the kernel wait scheduler.
 
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
 #include "LinuxTime.h"
 
 namespace neverd::emulation::linux_model {
 class LinuxFiles::ReceiveWait final : public KernelWait {
 public:
   ReceiveWait(LinuxFiles &Files, std::shared_ptr<Descriptor> Owner,
-              uint64_t Address, uint64_t Size, uint32_t Flags,
-              uint64_t PeerAddress, uint64_t PeerLength)
-      : Files(Files), Owner(std::move(Owner)), Address(Address), Size(Size),
+              GuestBuffers Output, uint32_t Flags, uint64_t PeerAddress,
+              uint64_t PeerLength)
+      : Files(Files), Owner(std::move(Owner)), Output(std::move(Output)),
         Flags(Flags), PeerAddress(PeerAddress), PeerLength(PeerLength) {}
   LinuxFiles &Files;
   // Linux retains the open description during blocking I/O, independently of
   // close/dup2 and reuse of the original descriptor number in another thread.
   std::shared_ptr<Descriptor> Owner;
-  uint64_t Address, Size;
+  GuestBuffers Output;
   uint32_t Flags;
   uint64_t PeerAddress, PeerLength;
   std::optional<uint64_t> Deadline;
@@ -79,15 +80,15 @@ public:
     // The existing transfer owner rechecks guest output memory now, including
     // UDP addrlen. Neither readiness queries nor suspension consume bytes.
     if (S.Datagram)
-      return Files.transferDatagram(S, false, Address, Size, Result, Flags,
+      return Files.transferDatagram(S, false, Output, Result, Flags,
                                     PeerAddress, PeerLength);
-    return Files.transferSocket(S, false, Address, Size, Result, Flags);
+    return Files.transferSocket(S, false, Output, Result, Flags);
   }
 };
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::receiveSocket(std::shared_ptr<Descriptor> Owner, uint64_t Address,
-                          uint64_t Size, ProcessResult &Result,
+LinuxFiles::receiveSocket(std::shared_ptr<Descriptor> Owner,
+                          GuestBuffers Output, ProcessResult &Result,
                           ThreadContext *Thread, uint32_t Flags,
                           uint64_t PeerAddress, uint64_t PeerLength) {
   using Reply = std::optional<uint64_t>;
@@ -103,13 +104,14 @@ LinuxFiles::receiveSocket(std::shared_ptr<Descriptor> Owner, uint64_t Address,
   if (Datagram ? !S.Datagram : !S.Connection)
     return unsupported(Result,
                        "receive requires a completed offline connection");
-  if (!Datagram && !Size)
+  if (!Datagram && !Output.Size)
     return Reply(0);
 
   const bool Nonblocking = (Flags & 0x40) || (S.Flags & OpenNonBlock);
   const auto Seconds = S.ReceiveTimeoutSeconds;
-  auto Pending = std::make_unique<ReceiveWait>(
-      *this, std::move(Owner), Address, Size, Flags, PeerAddress, PeerLength);
+  auto Pending =
+      std::make_unique<ReceiveWait>(*this, std::move(Owner), std::move(Output),
+                                    Flags, PeerAddress, PeerLength);
   Pending->MayReturnAgain = Nonblocking || Seconds;
   if (Pending->ready())
     return Pending->resume(Result);

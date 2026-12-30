@@ -5664,6 +5664,24 @@ TEST(ProcessReport, LinuxClockInputIsLosslessAndRestrictedToLinuxProfiles) {
   ASSERT_FALSE(bool(R));
   EXPECT_NE(llvm::toString(R.takeError()).find("clock ID"), std::string::npos);
 }
+TEST(ProcessReport, CPUClockSamplesCoexistWithAdvancingWallTime) {
+  auto O = processOptionsFromJSON(R"({"linux_time":{
+    "advance_on_idle":true,"nanoseconds_per_instruction":1,
+    "clocks":[{"id":3,"seconds":1,"nanoseconds":2},
+              {"id":-3,"seconds":3,"nanoseconds":4}]}})");
+  ASSERT_TRUE(bool(O)) << llvm::toString(O.takeError());
+  ASSERT_TRUE(O->LinuxTime);
+  EXPECT_TRUE(O->LinuxTime->AdvanceOnIdle);
+  EXPECT_EQ(O->LinuxTime->NanosecondsPerInstruction, 1u);
+  EXPECT_EQ(O->LinuxTime->Clocks.at(3).Seconds, 1);
+  EXPECT_EQ(O->LinuxTime->Clocks.at(-3).Nanoseconds, 4);
+  // The encoded thread clock needs a task observation at session entry.
+  auto R = emulateProcess("missing.elf", ProcessProfile::LinuxELF64, *O);
+  ASSERT_FALSE(bool(R));
+  EXPECT_NE(llvm::toString(R.takeError()).find("task observations"),
+            std::string::npos);
+}
+
 TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
   for (
       const char *Bad :
@@ -5671,10 +5689,10 @@ TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
        R"({"nanoseconds_per_instruction":true})",
        R"({"nanoseconds_per_instruction":-1})",
        R"({"nanoseconds_per_instruction":"18446744073709551616"})",
-       R"({"nanoseconds_per_instruction":1,"clocks":[{"id":3,"seconds":0,"nanoseconds":0}]})",
+       R"({"nanoseconds_per_instruction":1,"clocks":[{"id":5,"seconds":0,"nanoseconds":0}]})",
        R"({"advance_on_idle":"true"})",
        R"({"advance_on_idle":null})",
-       R"({"advance_on_idle":true,"clocks":[{"id":3,"seconds":0,"nanoseconds":0}]})",
+       R"({"advance_on_idle":true,"clocks":[{"id":5,"seconds":0,"nanoseconds":0}]})",
        "null",
        "[]",
        "true",
@@ -5684,7 +5702,9 @@ TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":0,"extra":0}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":0},{"id":0,"seconds":1,"nanoseconds":1}]})",
        R"({"clocks":[{"id":10,"seconds":0,"nanoseconds":0}]})",
-       R"({"clocks":[{"id":-3,"seconds":0,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":-1,"seconds":0,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":-3,"seconds":-1,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":3,"seconds":0,"nanoseconds":0},{"id":-2,"seconds":0,"nanoseconds":0}]})",
        R"({"clocks":[{"id":4294967296,"seconds":0,"nanoseconds":0}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":-1}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":1000000000}]})",

@@ -46,9 +46,18 @@ public:
       Readiness R;
       if (const auto *Socket = std::get_if<OpenSocket>(Owner.get()))
         R = Files.socketReadiness(*Socket, Wanted);
-      else if (std::holds_alternative<OpenFile>(*Owner))
+      else if (std::holds_alternative<OpenPipe>(*Owner) ||
+               std::holds_alternative<ProcessDescriptor>(*Owner) ||
+               std::holds_alternative<EventCounter>(*Owner) ||
+               std::holds_alternative<TimerCounter>(*Owner)) {
+        R = Files.descriptorReadiness(*Owner,
+                                      (Wanted & 1) | ((Wanted & 2) << 1));
+        // POLLHUP satisfies a read set and POLLERR satisfies either set.
+        R.Available = Wanted & ((R.Available & (1 | 8 | 16) ? 1 : 0) |
+                                (R.Available & (4 | 8) ? 2 : 0));
+      } else if (std::holds_alternative<OpenFile>(*Owner))
         R.Available = Wanted & 3;
-      else if (!std::holds_alternative<ProcessDescriptor>(*Owner))
+      else
         R.Unknown = {"select readiness for this descriptor is unmodeled"};
       if (R.Unknown) {
         O.Unknown = R.Unknown;
@@ -161,22 +170,17 @@ LinuxFiles::select(const ProcessServiceEvent &Event, ProcessResult &Result,
     MaskAddress = llvm::support::endian::read64le(Wrapper);
     MaskSize = llvm::support::endian::read64le(Wrapper + 8);
   }
-  uint8_t TimeBytes[16]{};
   auto Pending = std::make_unique<SelectWait>(*this);
   Pending->Timeout = A[4];
   for (unsigned I = 0; I != 3; ++I)
     Pending->Addresses[I] = A[I + 1];
   if (A[4]) {
-    auto Readable = ReadBytes(A[4], TimeBytes);
-    if (!Readable)
-      return Readable.takeError();
-    if (!*Readable)
-      return Reply(uint64_t(0) - BadAddress);
-    const LinuxTimespec Duration{
-        int64_t(llvm::support::endian::read64le(TimeBytes)),
-        int64_t(llvm::support::endian::read64le(TimeBytes + 8))};
-    if (Duration.Seconds < 0 || !isNormalizedTimespec(Duration))
-      return Reply(uint64_t(0) - InvalidArgument);
+    LinuxTimespec Duration;
+    auto Error = readWaitTimespec(A[4], Duration);
+    if (!Error)
+      return Error.takeError();
+    if (*Error)
+      return Reply(uint64_t(0) - *Error);
     const bool Positive = Duration.Seconds || Duration.Nanoseconds;
     Pending->Immediate = !Positive;
     if (Positive) {

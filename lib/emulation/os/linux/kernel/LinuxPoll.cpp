@@ -12,6 +12,27 @@
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_model {
+// ppoll, pselect6 and epoll_pwait2 import the same LP64 relative duration.
+// Only ppoll and pselect6 can write the remaining time back to the caller.
+llvm::Expected<unsigned> LinuxFiles::readWaitTimespec(uint64_t Address,
+                                                      LinuxTimespec &Duration) {
+  uint8_t Bytes[16];
+  if (Address > Layout.UserLimit || sizeof(Bytes) > Layout.UserLimit - Address)
+    return BadAddress;
+  auto Access = CPU.canAccess(Address, sizeof(Bytes), Read | UserAccessible);
+  if (!Access)
+    return Access.takeError();
+  if (!*Access)
+    return BadAddress;
+  if (auto E = CPU.read(Address, Bytes))
+    return std::move(E);
+  Duration = {int64_t(llvm::support::endian::read64le(Bytes)),
+              int64_t(llvm::support::endian::read64le(Bytes + 8))};
+  if (Duration.Seconds < 0 || !isNormalizedTimespec(Duration))
+    return InvalidArgument;
+  return 0;
+}
+
 class LinuxFiles::PollWait final : public KernelWait {
 public:
   explicit PollWait(LinuxFiles &Files) : Files(Files) {}
@@ -183,19 +204,11 @@ LinuxFiles::poll(ServiceKind Kind, const ProcessServiceEvent &Event,
     if (MS >= 0)
       Duration = LinuxTimespec{MS / 1000, (MS % 1000) * 1000000};
   } else if (A[2]) {
-    auto Access = Readable(A[2], 16);
-    if (!Access)
-      return Access.takeError();
-    if (!*Access)
-      return Reply(uint64_t(0) - BadAddress);
-    uint8_t Bytes[16];
-    if (auto E = CPU.read(A[2], Bytes))
-      return std::move(E);
-    Duration =
-        LinuxTimespec{int64_t(llvm::support::endian::read64le(Bytes)),
-                      int64_t(llvm::support::endian::read64le(Bytes + 8))};
-    if (Duration->Seconds < 0 || !isNormalizedTimespec(*Duration))
-      return Reply(uint64_t(0) - InvalidArgument);
+    auto Error = readWaitTimespec(A[2], Duration.emplace());
+    if (!Error)
+      return Error.takeError();
+    if (*Error)
+      return Reply(uint64_t(0) - *Error);
     Pending->Timeout = PreserveTimeout ? 0 : A[2];
   }
   if (Kind == ServiceKind::PPoll && A[3]) {

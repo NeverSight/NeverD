@@ -51,8 +51,28 @@ LinuxFiles::descriptorReadiness(const Descriptor &Description,
       std::holds_alternative<OpenProcFile>(Description) ||
       std::holds_alternative<OpenDirectory>(Description))
     return {Events & (ReadEvents | WriteEvents), {}, {}};
-  if (std::holds_alternative<ProcessDescriptor>(Description))
-    return {}; // Admitted live-task observation; no invented exit event.
+  if (const auto *Task = std::get_if<ProcessDescriptor>(&Description)) {
+    // Both GKI branches admitting PIDFD_THREAD use pidfs. Once the kernel
+    // task is gone, HUP is returned even with no requested events.
+    if ((Task->Flags & PidFDThread) &&
+        localTask(Task->PID) == LocalTaskState::Reaped)
+      return {(Events & ReadEvents) | 0x010u, {}, {}};
+    return {};
+  }
+  if (const auto *Pipe = std::get_if<OpenPipe>(&Description))
+    return pipeReadiness(*Pipe, Events);
+  if (const auto *Timer = std::get_if<TimerCounter>(&Description)) {
+    if (!(Events & 1) || !Timer->Deadline)
+      return {};
+    if (*Timer->Deadline <= int64_t(Clock->elapsed()))
+      return {1, {}, {}};
+    return {0, uint64_t(*Timer->Deadline), {}};
+  }
+  if (const auto *Counter = std::get_if<EventCounter>(&Description)) {
+    const unsigned Mask =
+        (Counter->readable() ? 1 : 0) | (Counter->canAdd(1) ? 4 : 0);
+    return {Events & Mask, {}, {}};
+  }
   const auto *Socket = std::get_if<OpenSocket>(&Description);
   if (!Socket)
     return {0, {}, {PollDescriptorUnsupported}};

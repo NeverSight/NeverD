@@ -135,6 +135,27 @@ protected:
     return Bytes;
   }
 };
+TEST_P(LinuxBinder, CloseRangePreservesEveryAliasUntilPendingWorkIsRead) {
+  const auto Idle = open(), Client = open();
+  const auto Alias = call(ServiceKind::Dup, Client).value();
+  ASSERT_LT(Idle, Client);
+  ASSERT_LT(Client, Alias);
+  // There is no context manager. BR_DEAD_REPLY is queued on the client.
+  ASSERT_EQ(tx(Client, false, 0), 0u);
+  ASSERT_FALSE(call(ServiceKind::CloseRange, Idle, Alias));
+  EXPECT_NE(Report.Diagnostic.find("pending work"), std::string::npos);
+  EXPECT_TRUE(Kernel->binderConnection(Idle));
+  EXPECT_TRUE(Kernel->binderConnection(Client));
+  EXPECT_EQ(Kernel->binderConnection(Client), Kernel->binderConnection(Alias));
+  ASSERT_EQ(call(ServiceKind::CloseRange, Idle, Client), 0u);
+  EXPECT_FALSE(Kernel->binderConnection(Idle));
+  EXPECT_FALSE(Kernel->binderConnection(Client));
+  auto Dead = receive(Alias);
+  ASSERT_EQ(Dead.size(), 8u);
+  EXPECT_EQ(llvm::support::endian::read32le(Dead.data() + 4), 0x7205u);
+  EXPECT_EQ(call(ServiceKind::CloseRange, Alias, Alias), 0u);
+  EXPECT_FALSE(Kernel->binderConnection(Alias));
+}
 TEST_P(LinuxBinder, LargeArenasKeepReadOnlyBoundsAndOpenLifetime) {
   const auto FD = open();
   const auto Alias = call(ServiceKind::Dup, FD).value();

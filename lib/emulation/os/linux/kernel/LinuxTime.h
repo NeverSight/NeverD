@@ -7,6 +7,8 @@
 #define NEVERD_EMULATION_OS_LINUX_LINUXTIME_H
 #include "LinuxKernel.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <variant>
 
 namespace neverd::emulation::linux_model {
@@ -16,19 +18,21 @@ namespace neverd::emulation::linux_model {
 bool isNormalizedTimespec(const LinuxTimespec &Value);
 llvm::Error validateTimeOptions(const LinuxTimeOptions &Options);
 bool isKnownClock(int32_t ID);
-struct ProcessCPUClock {
+struct CPUClock {
   uint32_t PID, Kind;
+  bool PerThread;
 };
-std::optional<ProcessCPUClock> processCPUClock(int32_t ID);
-int32_t processCPUClockID(uint32_t PID, uint32_t Kind);
+std::optional<CPUClock> cpuClock(int32_t ID);
+int32_t cpuClockID(uint32_t PID, uint32_t Kind, bool PerThread);
 int32_t canonicalClockID(int32_t ID);
 llvm::Error validateCPUClockInputs(const ProcessOptions &Options);
-/// Select an observed process clock. Zero admits the query, an errno rejects
+using TaskStateReader = llvm::function_ref<LocalTaskState(uint32_t)>;
+/// Select an observed CPU clock. Zero admits the query, an errno rejects
 /// it, and an absent result preserves an unsupported observation boundary.
-std::optional<uint64_t> selectProcessCPUClock(int32_t ID, uint64_t CurrentTask,
-                                              const ProcessOptions &Options,
-                                              ProcessResult &Result,
-                                              int32_t &SelectedID);
+std::optional<uint64_t> selectCPUClock(int32_t &ID, uint32_t CurrentTask,
+                                       TaskStateReader LocalTask, bool GetTime,
+                                       const ProcessOptions &Options,
+                                       ProcessResult &Result);
 
 /// One workload's clock observations and elapsed virtual nanoseconds. Sleep
 /// admission and idle advancement share this owner across every service ABI.
@@ -37,9 +41,15 @@ public:
   explicit LinuxClock(const std::optional<LinuxTimeOptions> &Options)
       : Options(Options) {}
   bool advancesOnIdle() const { return Options && Options->AdvanceOnIdle; }
+  bool advances() const {
+    return advancesOnIdle() || (Options && Options->NanosecondsPerInstruction);
+  }
   uint64_t elapsed() const { return Elapsed; }
   /// Missing input stops the workload without inventing a timestamp.
   std::optional<LinuxTimespec> read(int32_t ID, ProcessResult &Result) const;
+  std::optional<LinuxTimespec> resolution(int32_t ID,
+                                          ProcessResult &Result) const;
+  std::optional<bool> alarmRTC() const;
   std::optional<uint64_t> deadline(const LinuxTimespec &Duration,
                                    ProcessResult &Result) const;
   /// Validate all supplied clocks before committing any elapsed time.
@@ -71,7 +81,8 @@ llvm::Expected<std::optional<uint64_t>>
 timeService(ExecutionBackend &CPU, ServiceKind Kind,
             const ProcessServiceEvent &Event, const MemoryLayout &Layout,
             const ProcessOptions &Options, LinuxClock &Clock,
-            ProcessResult &Result, uint64_t CurrentTask = ThreadID);
+            ProcessResult &Result, uint32_t CurrentTask,
+            TaskStateReader LocalTask);
 llvm::Expected<std::optional<uint64_t>>
 sleepService(ExecutionBackend &CPU, const ProcessServiceEvent &Event,
              const MemoryLayout &Layout, LinuxClock &Clock,

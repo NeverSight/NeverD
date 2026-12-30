@@ -1,4 +1,5 @@
-//===- AndroidImage.cpp - Bounded AArch64 shared library linking ---------===//
+//===- AndroidImage.cpp - Bounded Android ELF64 shared library linking
+//---------===//
 //
 // NeverD Decompiler
 //
@@ -31,16 +32,21 @@ llvm::Expected<uint64_t> get64(GuestMemory &Memory, uint64_t Address) {
 } // namespace
 llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
                                       const BinaryImage &Image,
-                                      const ProcessOptions &Options) {
+                                      const ProcessOptions &Options,
+                                      GuestArchitecture ISA) {
+  const bool X64 = ISA == GuestArchitecture::X64;
   const auto &Native = *Options.Android;
+  const uint64_t Page = linux_model::processPageSize(Options);
+  const uint64_t StdioAddress = TLSAddress - Page;
+  const uint64_t ThunkBase = returnPC(Options);
   if (Native.JavaLibrary && (!Native.JNI || !Native.Initialize ||
                              !validJavaLibraryName(*Native.JavaLibrary)))
     return failure(
         "Java library requires JNI, initialized ELF and a logical name");
-  if (!Image.isELF() || Image.Arch != Arch::AArch64 ||
+  if (!Image.isELF() || Image.Arch != (X64 ? Arch::X64 : Arch::AArch64) ||
       Image.Bits != Bitness::Bits64 || !Image.ELFMetadata ||
       Image.ELFMetadata->Type != ET_DYN)
-    return failure(diagnostic::Image);
+    return failure(X64 ? diagnostic::ImageX64 : diagnostic::Image);
   for (const auto &P : Image.ELFMetadata->ProgramHeaders) {
     if (P.Type == PT_INTERP || (P.Type == PT_TLS && P.MemorySize))
       return failure(diagnostic::ImageTLS);
@@ -49,7 +55,7 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
     if (P.Type == PT_LOAD) {
       if (P.FileSize > P.MemorySize || P.FileOffset > Image.Raw.size() ||
           P.FileSize > Image.Raw.size() - P.FileOffset ||
-          P.VirtualAddress % PageSize != P.FileOffset % PageSize ||
+          P.VirtualAddress % Page != P.FileOffset % Page ||
           (P.Flags & ~(PF_R | PF_W | PF_X)))
         return failure(diagnostic::LoadExtent);
       if (P.Alignment > 1 &&
@@ -66,13 +72,13 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
     if (D.Tag == DT_TEXTREL || (D.Tag == DT_FLAGS && (D.Value & DF_TEXTREL)))
       return failure(diagnostic::TextRelocation);
   auto Plan = ImageMappingPlan::create(
-      Image, Native.LoadBias, PageSize, Options.MemoryLimit - Options.StackSize,
+      Image, Native.LoadBias, Page, Options.MemoryLimit - Options.StackSize,
       true, ImagePagePadding::FilePages, ImageByteSource::OriginalFile);
   if (!Plan)
     return Plan.takeError();
   LinkedImage Out{};
   auto Address = [&](uint64_t VA) -> llvm::Expected<uint64_t> {
-    if (VA > linux_model::UserLimitARM64 - Native.LoadBias)
+    if (VA > userLimit(ISA) - Native.LoadBias)
       return failure(diagnostic::ImageAddressOverflow);
     return Native.LoadBias + VA;
   };
@@ -87,12 +93,20 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
       return std::move(E);
   }
   std::map<std::string, uint64_t> Imported;
+  const uint32_t JumpSlot =
+      X64 ? uint32_t(R_X86_64_JUMP_SLOT) : uint32_t(R_AARCH64_JUMP_SLOT);
+  const uint32_t Absolute =
+      X64 ? uint32_t(R_X86_64_64) : uint32_t(R_AARCH64_ABS64);
+  const uint32_t Global =
+      X64 ? uint32_t(R_X86_64_GLOB_DAT) : uint32_t(R_AARCH64_GLOB_DAT);
+  const uint32_t Relative =
+      X64 ? uint32_t(R_X86_64_RELATIVE) : uint32_t(R_AARCH64_RELATIVE);
   // A JUMP_SLOT binds a NOTYPE import as a function for this entire image.
   // Its GOT/address relocations must use the same thunk even when processed
   // first. A name alone or an unrelated symbol's call slot is not evidence.
   llvm::SmallDenseSet<uint32_t> FunctionImports;
   for (const auto &Rel : Facts->Relocations)
-    if (Rel.Type == R_AARCH64_JUMP_SLOT)
+    if (Rel.Type == JumpSlot)
       FunctionImports.insert(Rel.Symbol);
   bool NeedsStdio = false;
   auto Symbol = [&](uint32_t Index) -> llvm::Expected<uint64_t> {
@@ -122,15 +136,17 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
     return I->second;
   };
   for (const auto &Rel : Facts->Relocations) {
-    if (Rel.Type == R_AARCH64_NONE)
+    if (Rel.Type == 0)
       continue;
-    if (Rel.Type != R_AARCH64_RELATIVE && Rel.Type != R_AARCH64_ABS64 &&
-        Rel.Type != R_AARCH64_GLOB_DAT && Rel.Type != R_AARCH64_JUMP_SLOT)
-      return failure(diagnostic::RelocationKindPrefix + llvm::Twine(Rel.Type));
+    if (Rel.Type != Relative && Rel.Type != Absolute && Rel.Type != Global &&
+        Rel.Type != JumpSlot)
+      return failure((X64 ? diagnostic::X64RelocationKindPrefix
+                          : diagnostic::RelocationKindPrefix) +
+                     llvm::Twine(Rel.Type));
     auto Dest = Address(Rel.Address);
     if (!Dest)
       return Dest.takeError();
-    if (Rel.Type == R_AARCH64_RELATIVE && Rel.Symbol)
+    if (Rel.Type == Relative && Rel.Symbol)
       return failure(diagnostic::RelativeSymbol);
     uint64_t Addend = static_cast<uint64_t>(Rel.Addend);
     if (!Rel.ExplicitAddend) {
@@ -139,9 +155,8 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
         return Value.takeError();
       Addend = *Value;
     }
-    auto Base = Rel.Type == R_AARCH64_RELATIVE
-                    ? llvm::Expected<uint64_t>(Native.LoadBias)
-                    : Symbol(Rel.Symbol);
+    auto Base = Rel.Type == Relative ? llvm::Expected<uint64_t>(Native.LoadBias)
+                                     : Symbol(Rel.Symbol);
     if (!Base)
       return Base.takeError();
     if (auto E = put64(Space, *Dest, *Base + Addend))
@@ -159,7 +174,7 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
     }
   }
   if (Native.JNI)
-    if (auto E = initializeJNI(Space, Out))
+    if (auto E = initializeJNI(Space, Out, ThunkBase))
       return std::move(E);
   if (auto E = initializeCalendar(Space, Native, Out))
     return std::move(E);
@@ -174,7 +189,7 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
   // FILE storage is deliberately opaque. Address identity is available, but
   // an attempted field access faults instead of observing fabricated bytes.
   if (NeedsStdio)
-    if (auto E = Space.map(StdioAddress, PageSize, UserAccessible))
+    if (auto E = Space.map(StdioAddress, Page, UserAccessible))
       return std::move(E);
   for (const auto &P : Image.ELFMetadata->ProgramHeaders) {
     if (P.Type != PT_GNU_RELRO || !P.MemorySize)
@@ -184,25 +199,33 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
       return Begin.takeError();
     if (*Begin >= TLSAddress || P.MemorySize > TLSAddress - *Begin)
       return failure(diagnostic::RELROExtent);
-    uint64_t Start = *Begin & ~(PageSize - 1);
-    uint64_t End = (*Begin + P.MemorySize + PageSize - 1) & ~(PageSize - 1);
+    uint64_t Start = *Begin & ~(Page - 1);
+    uint64_t End = (*Begin + P.MemorySize + Page - 1) & ~(Page - 1);
     if (auto E = Space.protect(Start, End - Start, Read | UserAccessible))
       return std::move(E);
   }
-  if (auto E = Space.map(TLSAddress, PageSize, Read | Write | UserAccessible))
+  if (auto E = Space.map(TLSAddress, Page, Read | Write | UserAccessible))
     return std::move(E);
   if (auto E = put64(Space, TLSAddress, TLSAddress))
     return std::move(E);
   if (auto E = put64(Space, GuardAddress, StackGuard))
     return std::move(E);
-  uint64_t ThunkSize =
-      ((Out.Imports.size() + 1) * 8 + PageSize - 1) & ~(PageSize - 1);
+  uint64_t ThunkSize = ((Out.Imports.size() + 1) * 8 + Page - 1) & ~(Page - 1);
   if (ThunkSize > property_abi::Base - ThunkBase)
     return failure(diagnostic::PropertyArena);
   if (auto E = Space.map(ThunkBase, ThunkSize, Read | Write))
     return std::move(E);
   std::vector<uint8_t> Bytes(ThunkSize, 0);
   for (size_t I = 0; I <= Out.Imports.size(); ++I) {
+    if (X64) {
+      // Only a service request originating at a published thunk address
+      // names an import. Its ordinary RET consumes the SysV return slot.
+      auto *At = Bytes.data() + I * 8;
+      At[0] = 0x0f;
+      At[1] = 0x05; // syscall
+      At[2] = 0xc3; // ret
+      continue;
+    }
     llvm::support::endian::write32le(Bytes.data() + I * 8,
                                      0xd4000001 | (uint32_t(ModelTrap) << 5));
     llvm::support::endian::write32le(Bytes.data() + I * 8 + 4,
@@ -235,10 +258,11 @@ llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
       return failure(diagnostic::EntryAbsentPrefix + Native.EntrySymbol);
   }
   auto Executable = [&](uint64_t PC) -> llvm::Error {
-    auto Access = Space.canAccess(PC, 4, Execute | UserAccessible);
+    const unsigned Width = entryAlignment(ISA);
+    auto Access = Space.canAccess(PC, Width, Execute | UserAccessible);
     if (!Access)
       return Access.takeError();
-    if (PC % 4 || !*Access)
+    if (PC % Width || !*Access)
       return failure(diagnostic::EntryPermission);
     return llvm::Error::success();
   };

@@ -13,6 +13,49 @@
 #include <set>
 
 namespace neverd::emulation::linux_model {
+namespace {
+bool validAttributes(const LinuxExtendedAttributes &Attrs, uint64_t &Total) {
+  auto Charge = [&](size_t Bytes) {
+    if (Bytes > FileByteLimit - Total)
+      return false;
+    Total += Bytes;
+    return true;
+  };
+  auto AddName = [&](llvm::StringRef Name, uint64_t &Size) {
+    if (Name.empty() || Name.size() >= XAttrNameLimit || Name.contains('\0') ||
+        Name.size() + 1 > XAttrListLimit - Size)
+      return false;
+    Size += Name.size() + 1;
+    return Charge(Name.size() + 1);
+  };
+  auto ValidError = [](uint32_t Error) { return Error && Error <= 4095; };
+  uint64_t Size = 0;
+  for (const auto &[Name, Value] : Attrs.Queries) {
+    if (!AddName(Name, Size))
+      return false;
+    if (const auto *Error = std::get_if<uint32_t>(&Value)) {
+      if (!ValidError(*Error))
+        return false;
+    } else {
+      const auto &Bytes = std::get<std::vector<uint8_t>>(Value);
+      if (Bytes.size() > XAttrValueLimit || !Charge(Bytes.size()))
+        return false;
+    }
+  }
+  if (const auto *Error = std::get_if<uint32_t>(&Attrs.List))
+    return ValidError(*Error);
+  if (const auto *List = std::get_if<std::vector<std::string>>(&Attrs.List)) {
+    Size = 0;
+    std::set<llvm::StringRef> Seen;
+    for (const auto &Name : *List)
+      if (!AddName(Name, Size) || !Seen.insert(Name).second)
+        return false;
+    return true;
+  }
+  return !Attrs.Queries.empty();
+}
+} // namespace
+
 bool isDeclaredDirectory(const LinuxFileOptions &Options,
                          llvm::StringRef Path) {
   return Path == "/" ||
@@ -108,8 +151,14 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
         llvm::any_of(
             P.Name,
             [](unsigned char C) { return C < 32 || C == 127 || C == '\\'; }) ||
-        P.ParentPID > INT32_MAX)
+        P.ParentPID > INT32_MAX || P.ProcessGroupID > INT32_MAX ||
+        P.SessionID > INT32_MAX ||
+        (P.SessionID == ProcessID && P.ProcessGroupID &&
+         *P.ProcessGroupID != ProcessID))
       return failure("invalid live proc identity");
+    if (P.Groups && (P.Groups->size() > SupplementaryGroupLimit ||
+                     llvm::is_contained(*P.Groups, UINT32_MAX)))
+      return failure("invalid live proc supplementary groups");
     auto Reserved = [](llvm::StringRef Path, llvm::StringRef Prefix) {
       return Path == Prefix ||
              (Path.consume_front(Prefix) && Path.starts_with('/'));
@@ -165,6 +214,10 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
         return failure(FileLinkTarget);
     }
   }
+  for (const auto &[Path, Attrs] : Options.ExtendedAttributes) {
+    if (!Options.Files.contains(Path) || !validAttributes(Attrs, Total))
+      return failure(XAttrInvalid);
+  }
   uint64_t Transactions = 0;
   for (const auto &[Path, Device] : Options.Devices) {
     if (Path.size() + 1 > FileByteLimit - Total)
@@ -194,7 +247,7 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
     if (FD > StandardError ||
         (Metadata.Mode & ~FilePermissionMask) != FileFIFOMode ||
         Metadata.Size || Metadata.Blocks ||
-        Metadata.BlockSize != PipeBlockSize ||
+        !validPageSize(Metadata.BlockSize, GuestArchitecture::AArch64) ||
         !isNormalizedTimespec(Metadata.AccessTime) ||
         !isNormalizedTimespec(Metadata.ModificationTime) ||
         !isNormalizedTimespec(Metadata.ChangeTime))

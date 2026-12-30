@@ -71,7 +71,7 @@ LinuxFiles::procKind(const std::string &Path, bool Directory) const {
   }
   if (Tail == "/fd" || Tail == "/fdinfo")
     return PathKind::Directory;
-  if (Tail == "/maps" || Tail == "/status")
+  if (Tail == "/maps" || Tail == "/status" || Tail == "/comm")
     return Directory ? PathKind::NotDirectory : PathKind::ProcFile;
   for (const auto Prefix :
        {llvm::StringRef("/fd/"), llvm::StringRef("/fdinfo/")}) {
@@ -88,7 +88,8 @@ LinuxFiles::procKind(const std::string &Path, bool Directory) const {
     return Directory || !Rest.empty() ? PathKind::NotDirectory
                                       : PathKind::ProcFile;
   }
-  if (Tail.starts_with("/maps/") || Tail.starts_with("/status/"))
+  if (Tail.starts_with("/maps/") || Tail.starts_with("/status/") ||
+      Tail.starts_with("/comm/"))
     return PathKind::NotDirectory;
   return PathKind::UnmodeledProc;
 }
@@ -150,6 +151,7 @@ LinuxFiles::procEntries(const std::string &Path) const {
     Add("fdinfo", 4);
     Add("status", 8);
     Add("maps", 8);
+    Add("comm", 8);
   } else if (llvm::StringRef(P).ends_with("/fd") ||
              llvm::StringRef(P).ends_with("/fdinfo")) {
     if (!llvm::StringRef(P).starts_with(Root + "/"))

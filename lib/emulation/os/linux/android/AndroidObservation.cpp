@@ -18,9 +18,18 @@
 
 namespace neverd::emulation::android_model {
 namespace {
-bool isMemoryBaseRegister(uint32_t Register) {
+bool isMemoryBaseRegister(GuestArchitecture ISA, uint32_t Register) {
+  if (ISA == GuestArchitecture::X64)
+    return Register <= unsigned(X64Register::R15) ||
+           Register == unsigned(X64Register::FSBase) ||
+           Register == unsigned(X64Register::GSBase);
   return Register <= unsigned(AArch64Register::SP) ||
          Register == unsigned(AArch64Register::TPIDR_EL0);
+}
+
+CPURegister baseRegister(GuestArchitecture ISA, uint32_t Index) {
+  return ISA == GuestArchitecture::X64 ? cpuRegister(X64Register(Index))
+                                       : cpuRegister(AArch64Register(Index));
 }
 
 std::optional<uint64_t> registerAddress(uint64_t Base, int64_t Offset) {
@@ -48,7 +57,7 @@ void recordSnapshotError(NativeMemorySnapshot &Snapshot, llvm::Error E) {
 
 llvm::Expected<uint64_t>
 finalMemorySnapshotBytes(const AndroidNativeOptions &Options,
-                         uint64_t Available) {
+                         uint64_t Available, GuestArchitecture ISA) {
   uint64_t Remaining = Available;
   auto Reserve = [&](uint64_t Size, bool WithDiagnostic) {
     const uint64_t Extra =
@@ -66,7 +75,7 @@ finalMemorySnapshotBytes(const AndroidNativeOptions &Options,
                  Options.ObserveMemoryOnFailure || Options.ObserveMemoryAtStop))
       return failure(diagnostic::SnapshotLimits);
   for (const auto &Read : Options.ReadRegisterMemory)
-    if (Read.PC || !isMemoryBaseRegister(Read.Register) ||
+    if (Read.PC || !isMemoryBaseRegister(ISA, Read.Register) ||
         !Reserve(Read.Size, true))
       return failure(diagnostic::SnapshotLimits);
   return Available - Remaining;
@@ -85,7 +94,8 @@ void captureStoppedMemory(ExecutionBackend &CPU,
     for (const auto &Read : Options.ReadMemory)
       Capture(Read.Address, Read.Size);
   for (const auto &Read : Options.ReadRegisterMemory) {
-    auto Base = CPU.readRegister(cpuRegister(AArch64Register(Read.Register)));
+    auto Base =
+        CPU.readRegister(baseRegister(CPU.architecture(), Read.Register));
     auto Address =
         Base ? registerAddress((*Base)[0], Read.Offset) : std::nullopt;
     if (Address) {
@@ -100,7 +110,8 @@ void captureStoppedMemory(ExecutionBackend &CPU,
 }
 
 llvm::Error
-validateExecutionObservation(const NativeExecutionObservationOptions &Options) {
+validateExecutionObservation(const NativeExecutionObservationOptions &Options,
+                             GuestArchitecture ISA) {
   if (Options.PCs.empty() ||
       Options.PCs.size() >
           ::neverd::limits::emulation::
@@ -109,21 +120,21 @@ validateExecutionObservation(const NativeExecutionObservationOptions &Options) {
     return failure(diagnostic::ObservationOptions);
   std::set<uint64_t> Unique;
   for (uint64_t PC : Options.PCs)
-    if (PC % 4 || !Unique.insert(PC).second)
+    if (PC % entryAlignment(ISA) || !Unique.insert(PC).second)
       return failure(diagnostic::ObservationOptions);
   for (const auto &Read : Options.ReadMemory)
     if (!Read.Size || Read.Address > UINT64_MAX - Read.Size)
       return failure(diagnostic::SnapshotLimits);
   for (const auto &Read : Options.ReadRegisterMemory)
-    if (!Read.Size || !isMemoryBaseRegister(Read.Register) ||
+    if (!Read.Size || !isMemoryBaseRegister(ISA, Read.Register) ||
         (Read.PC && !Unique.contains(*Read.PC)))
       return failure(diagnostic::ObservationOptions);
   return llvm::Error::success();
 }
 llvm::Expected<uint64_t>
 executionObservationBytes(const NativeExecutionObservationOptions &Options,
-                          uint64_t Available) {
-  if (auto E = validateExecutionObservation(Options))
+                          uint64_t Available, GuestArchitecture ISA) {
+  if (auto E = validateExecutionObservation(Options, ISA))
     return std::move(E);
   // Every retained record could come from the PC with the largest payload.
   uint64_t Common = 36 * sizeof(uint64_t);
@@ -161,21 +172,28 @@ llvm::Expected<NativeExecutionObservation> captureExecutionObservation(
   Out.PC = PC;
   Out.ThreadID = ThreadID;
   Out.Instructions = Instructions;
-  for (unsigned I = 0; I < Out.Registers.size(); ++I) {
-    auto R =
-        CPU.readRegister(CPURegister(unsigned(CPURegister::AArch64X0) + I));
+  const auto ISA = CPU.architecture();
+  const bool X64 = ISA == GuestArchitecture::X64;
+  const auto Count =
+      X64 ? unsigned(X64Register::R15) + 1 : Out.Registers.size();
+  for (unsigned I = 0; I < Count; ++I) {
+    auto R = CPU.readRegister(baseRegister(ISA, I));
     if (!R)
       return R.takeError();
     Out.Registers[I] = (*R)[0];
   }
-  auto SP = CPU.readRegister(CPURegister::AArch64SP);
+  auto SP = CPU.readRegister(linux_model::serviceABI(ISA).StackPointer);
   if (!SP)
     return SP.takeError();
   Out.SP = (*SP)[0];
-  auto NZCV = CPU.readRegister(CPURegister::AArch64NZCV);
-  if (!NZCV)
-    return NZCV.takeError();
-  Out.NZCV = (*NZCV)[0];
+  auto Flags =
+      CPU.readRegister(X64 ? CPURegister::X64FLAGS : CPURegister::AArch64NZCV);
+  if (!Flags)
+    return Flags.takeError();
+  if (X64)
+    Out.RFlags = (*Flags)[0];
+  else
+    Out.NZCV = (*Flags)[0];
   auto Capture = [&](uint64_t Address, uint64_t Size) -> llvm::Error {
     if (Address > UINT64_MAX - Size)
       return failure(diagnostic::ObservationMemory);
@@ -197,14 +215,13 @@ llvm::Expected<NativeExecutionObservation> captureExecutionObservation(
   for (const auto &Read : Options.ReadRegisterMemory) {
     if (Read.PC && *Read.PC != PC)
       continue;
-    const auto Reg = AArch64Register(Read.Register);
     uint64_t Base;
-    if (Read.Register < Out.Registers.size())
+    if (Read.Register < Count)
       Base = Out.Registers[Read.Register];
-    else if (Reg == AArch64Register::SP)
+    else if (!X64 && Read.Register == unsigned(AArch64Register::SP))
       Base = Out.SP;
     else {
-      auto Value = CPU.readRegister(cpuRegister(Reg));
+      auto Value = CPU.readRegister(baseRegister(ISA, Read.Register));
       if (!Value)
         return Value.takeError();
       Base = (*Value)[0];

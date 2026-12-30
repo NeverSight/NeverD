@@ -8,13 +8,11 @@ Linux kernel variants. Select a branch explicitly in a process request:
 ```
 
 The Android native profile's API 28 contract describes Bionic imports and does
-not select a Linux kernel version. GKI selection currently controls only the
-implemented `pidfd_open`, vectored-output, encoded process CPU clock and
-extended-attribute query error contracts. Descriptor polling uses the shared
-Linux owner independently of GKI selection.
-It does not certify an
-entire kernel, load a kernel image, or infer device, namespace, credentials or
-process inventory.
+not select a Linux kernel version. GKI selection controls the implemented
+process-descriptor, vectored I/O, encoded CPU clock, extended-attribute
+query, eventfd write, timerfd read, futex, `epoll_pwait2` and `F_DUPFD_QUERY` contracts. Descriptor polling uses
+the shared Linux owner. The profile supplies no device, namespace, credentials
+or process inventory.
 Existing unsupported services still stop explicitly. See the official
 [GKI release policy](https://source.android.com/docs/core/architecture/kernel/gki-releases).
 
@@ -45,15 +43,112 @@ verification and regression coverage before changing it. A selected released
 GKI branch and an explicit absent `pidfd_open` observation contradict each
 other and are rejected before image loading.
 
+## CPU placement and system statistics
+
+All eight pinned syscall tables agree on these LP64 numbers. Each row
+uses the same [guest observations](process-emulation.md) for Linux traps
+and Android's raw `syscall` entry.
+
+| Call | x86-64 | arm64 | Result on success |
+| --- | --- | --- | --- |
+| `sysinfo` | 99 | 179 | Zero and a 112-byte structure, including padding |
+| `getcpu` | 309 | 168 | Zero and up to two 32-bit stores |
+| `sched_setaffinity` | 203 | 122 | Zero after applying the allowed mask to the selected thread |
+| `rseq` | 334 | 293 | Register or unregister a per-thread area if explicitly enabled |
+| `sched_getaffinity` | 204 | 123 | Number of mask bytes copied |
+| `sched_yield` | 24 | 124 | Zero, with a handoff if another guest thread is ready |
+| `getrlimit` | 97 | 163 | Zero and two LP64 resource limits |
+| `prlimit64` | 302 | 261 | Zero for a supported query, with optional output |
+| `sched_get_priority_max` | 146 | 125 | 99 for FIFO and RR, zero for other supported policies |
+| `sched_get_priority_min` | 147 | 126 | 1 for FIFO and RR, zero for other supported policies |
+
+The resource numbers and the two native words follow
+[resource.h](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/resource.h)
+and [kernel/sys.c](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c).
+arm64 enables the older call through
+[`__ARCH_WANT_SET_GET_RLIMIT`](https://github.com/torvalds/linux/blob/v6.6/arch/arm64/include/uapi/asm/unistd.h)
+on the earlier branches, then the
+[`rlimit` ABI](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kernel/Makefile.syscalls).
+The modeled resource values are the fixed guest stack and file descriptor
+limits. Limit changes are unsupported.
+
+For policy 7, the [6.6 priority queries](https://github.com/torvalds/linux/blob/v6.6/kernel/sched/core.c)
+return `EINVAL`, as do the 5.10, 5.15 and 6.1 pins.
+[6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c)
+and 6.18 recognize `SCHED_EXT` and return zero for both bounds.
+Only this policy needs a selected GKI branch. The queries do not set
+scheduling policy or run a scheduler extension.
+
+At each pin, `include/uapi/linux/sysinfo.h` gives the field order and
+`kernel/sys.c` clears the structure before populating it. The same source
+attempts both requested `getcpu` stores even when the first faults.
+`sched_getaffinity` validates the unsigned length before task lookup and
+copies at most `cpumask_size()` bytes. See `kernel/sched/core.c` through
+6.6 and `kernel/sched/syscalls.c` starting at 6.12. The [Bionic wrapper](android-native-emulation.md)
+clears the remaining buffer on success and returns zero.
+`sched_setaffinity` first reads a bounded, byte-sized mask, then checks
+the task. See [per-thread CPU placement](process-emulation.md) for
+`linux_kernel.cpu.allowed_cpus`, inheritance and migration.
+
+Check `CONFIG_RSEQ` before selecting a registration layout. When
+enabled, GKI branches through 6.1 use `cpu_id`, and 6.6, 6.12 and 6.18
+use `extended`. A backport may independently change how `kernel/rseq.c`
+clears a stale pointer on registration. Specify `clear_on_register`
+from the matching source. The [process model](process-emulation.md)
+also describes placement, concurrency IDs and the disabled case.
+
+The [CPU file preparation](linux-kernel.md#prepare-process-options-from-the-image)
+follows `drivers/base/cpu.c` in all eight releases. The possible, present
+and online sets are distinct. The offline formatter subtracts online from
+possible and appends any architecture-supplied range above `nr_cpu_ids - 1`.
+The kernel maximum comes from `NR_CPUS - 1`, independent of the task mask.
+
+## Counter sizes, descriptor identity and private waits
+
+Both x86-64 and arm64 process profiles use the same released-branch table.
+The kernel source for these differences is `fs/eventfd.c` and `fs/fcntl.c`
+at each commit above.
+
+| Selected GKI release | eventfd write larger than 8 bytes | `F_DUPFD_QUERY` |
+|---|---|---|
+| Android 12/13 on 5.10, Android 13/14 on 5.15, Android 14 on 6.1, Android 15 on 6.6 | Consume 8 bytes and return 8 | `EINVAL` |
+| Android 16 on 6.12, Android 17 on 6.18 | `EINVAL` before reading the value | Return 1 for the same open description, 0 for a different one, `EBADF` for an invalid descriptor |
+
+A short eventfd write is invalid across the matrix. Outside the table an
+oversized write needs `linux_kernel.eventfd_exact_write` set to a Boolean.
+Combining that observation with `gki` is an input error. Descriptor identity
+queries require a selected branch. A read consumes the counter before the
+user copy, including a failing copy. Semaphore mode consumes one unit.
+
+The same release pins supply `fs/pipe.c`, `fs/file.c`, `fs/timerfd.c`,
+`fs/eventpoll.c`, `fs/read_write.c` and the classic futex implementation
+in `kernel/futex/`. A classic private wake tests its signed count after
+selecting a matching waiter, so a zero count can still wake one. This
+behavior belongs to the classic syscall. The separate `futex_wake` honors a
+zero count after validating the key.
+
+| Selected GKI release | `futex_waitv` (449) | `futex_wake`, `futex_wait`, `futex_requeue` (454–456) |
+|---|---|---|
+| Android 12/13 on 5.10, Android 13/14 on 5.15 | `ENOSYS` | `ENOSYS` |
+| Android 14 on 6.1, Android 15 on 6.6 | Compare low 32 bits of each value | `ENOSYS` |
+| Android 16 on 6.12, Android 17 on 6.18 | Reject values above `UINT32_MAX` | 32-bit words with explicit masks or paired requeue descriptors |
+
+The x86-64 tables and arm64 syscall lists at the pins above determine
+availability. See the [6.1 wait queue](https://github.com/torvalds/linux/blob/v6.1/kernel/futex/waitwake.c),
+[6.12 argument import](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/futex/syscalls.c)
+and [6.18 flags](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/futex/futex.h).
+NUMA placement requests stop as unsupported when a kernel recognizes the
+flags. Earlier branches reject them. See [descriptor and futex waits](process-emulation.md#futex-and-descriptor-waits)
+for the clock, signal and task boundaries.
+
 ## Implemented process-descriptor subset
 
 Raw x64/AArch64 traps and Android Bionic's `syscall` share `LinuxServices` and
 one workload-owned descriptor table. The model consumes the low 32 PID/flag
 bits and rejects unknown flag bits or nonpositive signed PIDs with `EINVAL`
-before reserving a descriptor. The current process is a known live group
-leader; it can open a pidfd with the selected flags. Other positive PIDs require
-an explicit guest task observation. An omitted catalogue retains the unsupported
-lookup boundary, without inferring absence from missing host information.
+before reserving a descriptor. The current process and its cooperative threads
+come from the guest thread owner. Other positive PIDs require an explicit
+guest task observation. An omitted catalogue leaves foreign lookup unsupported.
 
 The optional `tasks` array is a closed, fixed catalogue of additional live tasks
 in this workload's guest PID namespace:
@@ -72,12 +167,11 @@ live nonleader. Flag validation still precedes all target lookup.
 
 Every entry requires an integer `id` in 1..2147483647 and a Boolean
 `group_leader`. At most 4096 entries are admitted. Duplicate IDs, extra fields,
-an observed nonleader PID 1000, and a catalogue without GKI selection are
-rejected. Explicit priority observations must name tasks present in this
-catalogue or the running process. This fixed catalogue cannot be combined with
-Android's cooperative thread mode (`thread_limit > 1`); creation, reaping,
-credentials, namespace translation and other task lifetime changes need their
-own supported ownership before that combination can be admitted.
+an observed nonleader PID 1000 and identities reserved for future Android
+children are rejected. Explicit priority observations must name tasks present
+in this catalogue or the running process. The fixed catalogue can coexist
+with cooperative threads (`thread_limit > 1`). Selecting a GKI release
+enables pidfd operations.
 
 A request must declare `linux_files` so the same descriptor limit and ownership
 apply to regular files and process descriptors. Allocation uses the lowest
@@ -86,12 +180,38 @@ close returns `EBADF`. Closing a standard stream permits that number to be
 reused. No host pidfd, filesystem or process lookup runs.
 
 On a valid pidfd, scalar `read` and `write` return `EINVAL` before payload
-access, and `lseek` returns `ESPIPE` after validating the seek origin. `writev`
-imports and validates its vector first, so invalid metadata or user extents
-can return `EFAULT` before the missing write operation's `EINVAL`. It does not
-read payload mappings or capture output for a pidfd. The shared importer applies
-the selected version to pidfds and captured stdout/stderr alike. This follows the
-pinned pidfd/pidfs operations and [VFS read/write ordering](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c).
+access, and `lseek` returns `ESPIPE` after validating the seek origin.
+
+### Vectored reads and writes
+
+The [positioned calls](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c)
+use these LP64 syscall numbers across all eight pins.
+
+| Calls | x86-64 | arm64 |
+|---|---:|---:|
+| `pread64` / `pwrite64` | 17 / 18 | 67 / 68 |
+| `preadv` / `pwritev` | 295 / 296 | 69 / 70 |
+| `preadv2` / `pwritev2` | 327 / 328 | 286 / 287 |
+
+With a valid regular file and offset, positioned vectors apply the same
+mode and import order below. Only zero v2 flags are supported. Offset
+`-1` on v2 selects the shared cursor. Other negative offsets return
+`EINVAL` before looking up the descriptor.
+
+Descriptor lookup precedes guest memory access. For an open descriptor the
+order then depends on the pinned [VFS implementation](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c).
+
+| Release | `readv` and `writev` with invalid array and no supported operation | `timerfd` with two 4-byte destinations |
+|---|---|---|
+| 5.10, 5.15, 6.1, 6.6 | Import first. A bad table address can precede a mode error. | The first destination is too small. `EINVAL` preserves pending ticks. |
+| 6.12, 6.18 | Mode first. A pidfd returns `EINVAL` and a wrong-direction pipe returns `EBADF`. | One 8-byte count spans both destinations. |
+
+All pins use the iterator interface for eventfd reads. A copy fault consumes
+the count and returns `EFAULT` even after a successful prefix. The newer
+[timerfd read iterator](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/timerfd.c)
+can instead return the nonempty prefix. Multiple blocking records in a
+legacy timerfd vector stop explicitly. Unversioned reads use iterator
+delivery and import vector metadata before checking the descriptor mode.
 
 The pinned 5.10, 5.15 and 6.1 branches copy the entire iovec array before
 rejecting negative lengths. An earlier negative length followed by inaccessible
@@ -104,11 +224,65 @@ These are `copy_iovec_from_user`, `__import_iovec` and `import_ubuf` observation
 from the linked immutable source pins. Missing GKI selection keeps the existing
 single-buffer policy; it does not infer a kernel release.
 
+### Descriptor results and lifetime
+
 Bionic translates raw negative errors to `-1` and thread-local `errno`; a
-successful call preserves `errno`. `fstat` needs file metadata not supplied by
-this subset. Exit notifications, signal delivery through pidfds,
-`pidfd_getfd`, `fcntl`, pidfs ioctls and unobserved task lookup remain unsupported.
-Scheduling and process lifetime are not inferred from a pidfd.
+successful call preserves `errno`. Descriptor flags and duplicates use the
+same `fcntl` implementation as other files. `fstat` needs additional file
+metadata. Pidfs ioctls and the lifetimes of foreign tasks remain unmodeled.
+
+With a live local task, [`pidfd_getfd`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/pid.c)
+uses the guest's shared file table. Flags must be zero. The new descriptor
+has `FD_CLOEXEC` and shares the original open description. An invalid
+source returns `EBADF` even when the table is full. No host descriptor
+lookup or cross-process access is available.
+
+[`pidfd_send_signal`](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/signal.c)
+accepts a null siginfo pointer. A signal number of zero checks the local
+target. Ordinary signals enter the shared guest signal queues. A real pidfd
+uses its thread or thread-group scope by default. A modeled process directory
+from dynamic procfs selects the current group. The last two branches also
+support an explicit thread or thread-group override and these special values.
+
+| Release | Current thread | Current thread group |
+|---|---|---|
+| 5.10 through 6.6 | unavailable | unavailable |
+| [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/uapi/linux/pidfd.h) | `-10000` | `-20000` |
+| [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/linux/fcntl.h) | `-10000` | `-10001` |
+
+Process-group targeting, supplied siginfo, access to foreign tasks and
+thread-specific operations on an exited leader stop explicitly.
+
+## Descriptor ranges and nanosecond epoll waits
+
+Each pinned branch provides `close_range` (436) on x86-64 and arm64,
+including [close-on-exec marking on 5.10](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/file.c).
+The [5.10 syscall table](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/arch/x86/entry/syscalls/syscall_64.tbl)
+lacks `epoll_pwait2` (441). Both 5.10 profiles return `ENOSYS` before
+examining the timeout. The pinned [5.15 implementation](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/fs/eventpoll.c)
+and all later profiles support the [relative timespec](linux-network-contracts.md#poll-and-epoll-waits).
+An explicit absent-call observation that contradicts the selected release
+fails process preparation. These are raw calls, also available through
+the API 28 `syscall` import.
+
+## Descriptor status and presence
+
+All eight pins provide `statx` (332 on x86-64, 291 on arm64) and
+`faccessat2` (439 on both). Declaring either unavailable alongside a GKI
+selection is a configuration error. The process owner uses the same
+metadata for the raw calls and Bionic's `syscall`.
+
+With `AT_EMPTY_PATH` and an open descriptor, an empty string works on
+every pin. A null path gives `EFAULT` for `statx` and `newfstatat` through 6.6.
+[Android 16 on 6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/stat.c)
+accepts a null path for a nonnegative descriptor and `AT_EMPTY_PATH` alone.
+`statx` first masks out the automount and synchronization bits. For
+`newfstatat`, adding `AT_NO_AUTOMOUNT` gives `EFAULT`. Adding
+`AT_SYMLINK_NOFOLLOW` bypasses the fast path in both calls.
+[Android 17 on 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/stat.c)
+uses `getname_maybe_null` and accepts both combinations. Without a selected
+release the null-path case stays unsupported. `faccessat2` reads the
+pathname even with `AT_EMPTY_PATH` and a null pointer gives `EFAULT`.
 
 ## Process-descriptor polling
 
@@ -119,6 +293,14 @@ supplies the guest RLIMIT_NOFILE bound. The low unsigned 32-bit `nfds` count
 may not exceed it. Observed live pidfds have no readiness, negative descriptors
 are ignored, and closed descriptors report `POLLNVAL` (`0x20`). Every nonzero
 entry is counted separately, including repeated descriptors.
+
+On 6.12 and 6.18 a cooperative nonleader opened with `PIDFD_THREAD` becomes
+readable when its kernel task exits. Poll returns the requested `POLLIN` and
+`POLLRDNORM` plus `POLLHUP`, even before the guest calls `pthread_join`.
+An empty event mask receives the hangup. Epoll and `pselect6` use the same
+lifetime. A fresh open, signal or descriptor transfer targeting the reaped
+thread returns `ESRCH`. The leader remains poll-inactive while other threads
+can still run. The cooperative scheduler never reuses a thread ID.
 
 Regular-file readiness, scheduled TCP/UDP input, finite waits, raw ppoll timeout
 copyback and Bionic timeout preservation are documented with the
@@ -209,16 +391,40 @@ Known absent paths return ENOENT and a regular file used as a directory returns
 ENOTDIR in the selected order. Closed descriptors return EBADF after consuming
 their low 32 bits. These failures do not access the value buffer or change file
 cursors. Bionic alone converts raw negative errors to `-1` and `errno`.
-For an existing object and valid name, the catalogue does not supply attributes,
-credentials, security policy or filesystem capability; execution stops explicitly.
-New `getxattrat` entry points, symlinks, listing and attribute mutations require
-additional contracts.
+
+### Read and list extended attributes
+
+Use `linux_kernel.gki` or `linux_kernel.xattr_query_import` for `getxattr`, `lgetxattr` and `fgetxattr`. The path, link and descriptor forms of `listxattr`, `llistxattr` and `flistxattr` take no name and need no import order. Both families support raw x86-64 and arm64 calls, Bionic `syscall` and the six named Bionic functions.
+
+Add `extended_attributes` to a regular file in `linux_files.files`. Each `queries` entry supplies either `bytes_hex` or a positive `errno` (1–4095). `list` gives visible names in exact order, each followed by NUL. Use `list_errno` instead for a failed listing. In the example, reading `user.kind` returns three bytes. Listing returns 22 bytes. A read of `user.hidden` stops because no result was supplied.
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+Size zero returns the required length. A short buffer returns `ERANGE` without changing guest bytes. An observed empty value or empty list returns zero. Renaming a file preserves its observations and readers keep their offsets. Other objects, link traversal, `getxattrat` and mutations remain unsupported.
+
+Names have 1 to 255 bytes and contain no NUL. Each query set and list
+has unique names and a 65,536-byte limit including terminators. Each value
+is at most 65,536 bytes. Names and values count against the 16 MiB file
+budget. These limits use the [Linux UAPI](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/limits.h).
+See the [kernel list operation](https://github.com/torvalds/linux/blob/v6.12/fs/xattr.c#L777-L840)
+for size queries and copies.
 
 ## Implemented process CPU clock subset
 
 With explicit GKI selection or an explicit `linux_kernel.tasks` catalogue,
-`clock_gettime` admits negative encoded process CPU clock IDs for PROF, VIRT and SCHED. It uses the low signed 32-bit argument;
-the encoded PID and clock kind identify an explicit sample in `linux_time`.
+`clock_gettime` and `clock_getres` accept negative process and thread clock
+IDs for PROF, VIRT and SCHED. The low signed 32 bits select a target and
+kind. Only `clock_gettime` needs an explicit timestamp in `linux_time`.
 The current process is implicit. Other processes must be declared live group
 leaders in the closed task catalogue before a clock sample can be supplied:
 
@@ -236,12 +442,12 @@ observations. For the current process, SCHED IDs 2, -6 (encoded PID zero) and
 -8006 (PID 1000) share one sample. The corresponding PROF aliases are -8 and
 -8008, and VIRT aliases are -7 and -8007. Duplicate aliases are rejected even
 when their values agree. CPU seconds must be nonnegative and nanoseconds
-normalized. Idle advancement leaves every process CPU sample fixed while
+normalized. Idle advancement leaves every CPU sample fixed while
 advancing only declared wall clock IDs 0, 1, 4 and 7 from their own epochs. Instruction execution does not infer
 CPU usage.
 
-The current task's own TID also identifies its process group, including in
-cooperative Android thread mode without a foreign task catalogue. For foreign
+A process `clock_gettime` call can use the current nonleader TID to locate
+its group. A process `clock_getres` call requires a leader or target zero. For foreign
 targets, a closed catalogue's missing PID or live nonleader returns `EINVAL`
 before destination access. An omitted catalogue leaves the lookup unsupported.
 A known group without an explicit clock sample also stops unsupported before
@@ -270,11 +476,34 @@ and [clock-ID definitions](https://android.googlesource.com/kernel/common/+/bab5
 The pins' `init/Kconfig` enables POSIX timers by default, and their GKI
 defconfigs do not disable it; see the pinned
 [6.18 configuration default](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
-FD-backed clocks and encoded per-thread CPU clocks remain unsupported. The
-catalogue is a fixed guest observation; permission, namespace, process lifetime
-and CPU-time accounting extensions require their own supported contracts.
+### Thread clocks and resolution
+
+Thread SCHED input IDs 3, -2 and -8002 share the initial thread's sample.
+Its PROF aliases are -4 and -8004. VIRT uses -3 and -8003. On a guest
+query, ID 3 and encoded target zero always select the calling thread. A
+second Android thread (TID 1001) uses -8010, -8011 and -8012 for SCHED,
+VIRT and PROF. Reserve its slot with `android.thread_limit`. A slot alone
+does not create a thread or copy the initial sample. A target outside the
+local thread group, a future TID or a reaped TID fails with `EINVAL`.
+The exited leader retains its identity while the thread group exists.
+
+A valid `clock_getres` probe with a null output needs no timestamp.
+The [resolution inputs](process-emulation.md#explicit-guest-clocks)
+follow [coarse clocks](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/vdso/ktime.h),
+[tick rounding](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/vdso/jiffies.h)
+and [alarm RTC availability](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/alarmtimer.c).
+FD-backed clocks, foreign thread observations and automatic CPU-time
+accounting remain unsupported.
 
 ## Validation and next coverage
+
+`LinuxPIDFDTests.cpp` also covers independent counter, timer and pipe
+workloads, compare-before-sleep behavior, the futex syscall matrix, duplicate descriptor lifetime
+and branch-specific write lengths. `AndroidPollTests.cpp` runs the two
+LP64 calling conventions at O0/O2 with ordinary RELA, APS2 and RELR
+fixtures. It checks direct and wrapper calls, TLS, stack arguments,
+callbacks, suspended reads and writes, private futex masks, timeouts
+and readiness after the last peer closes.
 
 `LinuxPIDFDTests.cpp` executes independent x64/AArch64 ELF fixtures at O0/O2
 across the available transports, for all eight branches. It checks versioned
@@ -301,8 +530,9 @@ cursors on all eight branches. Android repeats raw and all four named open
 imports with independent errno checks, and retains existing-file boundaries.
 Extended-attribute fixtures check all eight import orders, empty and overlong
 names, name and pathname faults, page-edge terminators, low descriptor bits,
-unchanged cursors and value-buffer canaries. Raw/Bionic callers retain unknown
-kernel and existing-object boundaries across all packing profiles.
+unchanged cursors and value-buffer canaries. The shared `linux_xattrs.c` fixture covers
+binary values, zero-length queries, list order, reported errors and
+unobserved names across both architectures and the Android packing profiles.
 
 Source pins and these model executions are evidence for the specified syscall
 subset. Native tests booting every pinned GKI image are not yet available.

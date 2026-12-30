@@ -21,8 +21,8 @@ struct NativeCallEvent {
   std::string Name;
   std::array<uint64_t, process_call::MaxArguments> Arguments{};
   std::optional<uint64_t> Result;
-  /// Explicit provider/argument count for Windows named imports. Android's
-  /// existing Bionic report keeps its compatible register-bank representation.
+  /// Windows records the provider and argument count. Android captures the
+  /// integer register bank and any additional syscall argument on the stack.
   std::string Module;
   unsigned ArgumentCount = 0;
   /// Android resolver request, or the explicit provider of a dynamically

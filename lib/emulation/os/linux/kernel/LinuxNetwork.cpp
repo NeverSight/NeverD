@@ -9,6 +9,7 @@
 #include "LinuxNetwork.h"
 
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
 #include "LinuxTime.h"
 
 #include "neverd/emulation/Limits.h"
@@ -193,12 +194,6 @@ llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options,
   return llvm::Error::success();
 }
 
-bool LinuxFiles::isSocket(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
-  return I != Descriptors.end() &&
-         std::holds_alternative<OpenSocket>(*I->second);
-}
-
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::network(ServiceKind Kind, const ProcessServiceEvent &Event,
                     const std::optional<LinuxNetworkOptions> &Network,
@@ -303,7 +298,7 @@ LinuxFiles::network(ServiceKind Kind, const ProcessServiceEvent &Event,
     return Reply(0);
   }
   if (Kind == ServiceKind::ReceiveFrom)
-    return receiveSocket(I->second, A[1], TransferSize, Result, Thread,
+    return receiveSocket(I->second, {A[1], TransferSize}, Result, Thread,
                          uint32_t(A[3]), A[4], A[5]);
   // Linux sendto reads addrlen only when a destination address is supplied.
   if (A[4])
@@ -313,12 +308,12 @@ LinuxFiles::network(ServiceKind Kind, const ProcessServiceEvent &Event,
                  : "TCP explicit peer output or send destination is unmodeled");
   const uint32_t Flags = A[3];
   if (Datagram)
-    return transferDatagram(*Socket, true, A[1], TransferSize, Result, Flags);
+    return transferDatagram(*Socket, true, {A[1], TransferSize}, Result, Flags);
   // Admitted sends use the supplied byte contract. MSG_NOSIGNAL only affects
   // signal delivery on EPIPE.
   if (Flags & ~uint32_t(0x4000 | 0x40))
     return unsupported(Result, "unmodeled TCP transfer flags");
-  return transferSocket(*Socket, true, A[1], TransferSize, Result, Flags);
+  return transferSocket(*Socket, true, {A[1], TransferSize}, Result, Flags);
 }
 
 llvm::Expected<std::optional<uint64_t>>
@@ -459,12 +454,13 @@ LinuxFiles::receiveSocketError(OpenSocket &Socket,
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::transferSocket(OpenSocket &Socket, bool Send, uint64_t Address,
-                           uint64_t Size, ProcessResult &Result,
+LinuxFiles::transferSocket(OpenSocket &Socket, bool Send,
+                           const GuestBuffers &Buffers, ProcessResult &Result,
                            uint32_t Flags) {
   using Reply = std::optional<uint64_t>;
   if ((Socket.Flags & 0xf) == 2)
-    return transferDatagram(Socket, Send, Address, Size, Result, Flags);
+    return transferDatagram(Socket, Send, Buffers, Result, Flags);
+  const auto Size = Buffers.Size;
   if (!Socket.Connection)
     return unsupported(Result,
                        "TCP transfer requires a completed offline connection");
@@ -500,8 +496,7 @@ LinuxFiles::transferSocket(OpenSocket &Socket, bool Send, uint64_t Address,
     return unsupported(Result, Reason.c_str());
   }
   const auto Transfer = std::min(Count, Remaining);
-  auto Accessible =
-      CPU.canAccess(Address, Transfer, (Send ? Read : Write) | UserAccessible);
+  auto Accessible = Buffers.accessible(CPU, Transfer, Send ? Read : Write);
   if (!Accessible)
     return Accessible.takeError();
   // Cross-page partial socket transfers are not covered by this atomic
@@ -512,7 +507,7 @@ LinuxFiles::transferSocket(OpenSocket &Socket, bool Send, uint64_t Address,
   const auto Expected = llvm::ArrayRef(Bytes).slice(Position, Transfer);
   if (Send) {
     std::vector<uint8_t> Actual(Transfer);
-    if (auto E = CPU.read(Address, Actual))
+    if (auto E = Buffers.gather(CPU, Actual))
       return std::move(E);
     // Skip equal words without reading past either buffer. The byte scan
     // then stops in the first differing word or in the final partial word.
@@ -535,7 +530,7 @@ LinuxFiles::transferSocket(OpenSocket &Socket, bool Send, uint64_t Address,
               .str();
       return unsupported(Result, Reason.c_str());
     }
-  } else if (auto E = CPU.write(Address, Expected))
+  } else if (auto E = Buffers.scatter(CPU, Expected))
     return std::move(E);
   Position += Transfer;
   if (Event && Position == Bytes.size()) {

@@ -77,6 +77,12 @@ OS 政策重用既有 ELF 載入器解碼的 program headers。它驗證 ABI 標
 
 另外實作了 `set_tid_address`、`set_robust_list`、`prlimit64` 與 `getrandom`。`set_tid_address` 記錄該字並回傳呼叫者的 TID；`set_robust_list` 只接受 24 位元組的 LP64 串列頭，否則回傳 `EINVAL`。多執行緒工作負載中某個任務結束時，其 `clear_child_tid` 字會被清零，並像 Linux 一樣忽略故障；若穩健串列仍持有 futex 或待處理的鎖，工作負載會停止，因為 owner-died 走訪尚未建模。`prlimit64` 依 ID 尋找任務（否則回傳 `ESRCH`），檢查資源（16 以上回傳 `EINVAL`），再複製舊限制：`RLIMIT_STACK` 是固定且不會成長的 `stack_size` 對映，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他資源與所有寫入限制的請求都會停止。`getrandom` 依 Linux 的方式驗證旗標，將長度限制在傳輸上限內，並在複製前檢查整個範圍；已複製部分之後的故障回傳該前綴。其位元組來自確定性的模型串流：第 N 區塊是對輸入的 SHA-256 加上以 64 位元小端整數表示的 N 計算出的 SHA-256。與 `AT_RANDOM` 一樣，這是明確可重現的模型熵，不是密碼學隨機數，請求也從不阻塞。參見 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 與[穩健串列](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)實作。
 
+在 Linux 和 Android 上，`getppid` 傳回 `linux_files.dynamic_proc.parent_pid`。`prctl` 的 `PR_SET_NAME` 最多複製 15 位元組的執行緒名稱，`PR_GET_NAME` 會寫出 16 位元組並在尾端補零。初始名稱來自 `dynamic_proc.name`，子執行緒繼承建立者當時的名稱。可用 `/proc/thread-self/comm` 檢查目前執行緒的名稱。`get_robust_list` 依本機 TID 查詢，0 代表目前執行緒。它先寫入長度 24，再寫入串列頭指標，兩者各佔 64 位元。
+
+`getresuid` 和 `getresgid` 依實際、有效、已儲存的順序寫入 3 個 32 位元 ID，值皆為 1000。後續寫入失敗時會保留已寫入的資料。`linux_files.dynamic_proc` 可分別提供 `groups`、`process_group_id` 和 `session_id`，供 `getgroups`、`getpgid`/`getpgrp` 和 `getsid` 查詢。`[]` 表示沒有附加群組。若缺少對應的觀測值，本機查詢會停止。arm64 透過 `getpgid(0)` 查詢呼叫端的行程群組。兩種架構的 Bionic 都支援 `getpgrp()`。
+
+查找路徑時，從根目錄、目前工作目錄或支援的目錄描述元開始。對沿途有中繼資料的每個目錄，依序選取擁有者、相符的主要或附加群組、其他使用者的權限位元。若所選類別沒有搜尋權限，即使下一項不存在也傳回 `EACCES`。相對路徑不會重新檢查起點以上的目錄。
+
 靜態 `PT_TLS` 樣板會視為 loader 提供的事實加以驗證：單一樣板、有限的檔案／記憶體範圍、相符對齊及可讀的初始化位元組。客體啟動會配置並初始化 TLS 區塊、安裝 thread pointer；Linux 模型不會虛構 libc 專用 TCB/DTV。這讓 freestanding 程式支援 compiler-generated local-exec TLS。Dynamic TLS 由載入的 interpreter 自行設定；OS 執行緒仍是獨立工作。
 
 x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARCH_GET_GS`。Set 可接受尚未對映的 user-range 基底，後續解參照仍會檢查權限。kernel-range 基底回傳客體 `EPERM`；無效 Get 目標回傳 `EFAULT`，不觸發 CPU fault。其他操作明確失敗。ARM64 啟動以 `MSR` 安裝 `TPIDR_EL0`；`MRS`、FS/GS 記憶體存取與內容還原會跨執行量和 backend 入口保留 thread pointer。這本身不實作 thread scheduler。
@@ -93,17 +99,79 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 
 一般檔案與匿名記憶體的共享映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
 
+Linux LP64 和 Android 原生行程的客體分頁大小預設為 4096 位元組。AArch64 也接受 16384 和 65536。ELF 區段、裝置記憶體映射和分頁駐留觀測值須符合指定大小。KGSL 僅支援 4096 位元組。
+
+```json
+{"linux_kernel":{"page_size":16384}}
+```
+
+`sched_yield` 傳回 0。Linux 只有一個客體工作時會立即繼續。Android API 28 的原始系統呼叫、`syscall` 與同名 Bionic 函式都會先寫回結果，再讓下一個可執行的客體執行緒執行。若沒有其他執行緒就緒，呼叫端會立即繼續。總指令預算不會重設。
+
+選用的 `linux_kernel.cpu` 和 `linux_kernel.sysinfo` 為 `getcpu`、`sched_getaffinity`、`sysinfo` 和 Bionic 提供客體觀測值。範例中有 6 個 CPU 上線，初始遮罩允許 CPU 2、3。使用 `sched_setaffinity` 前，請在 `allowed_cpus` 中逐一列出允許使用的上線 CPU 及其 NUMA 節點。新執行緒繼承建立者當時的遮罩，之後可各自調整。若遮罩排除了目前的 CPU，執行緒會移至允許範圍內編號最小的 CPU。查詢不讀取主機狀態。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":3,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},
+                         {"cpu":5,"node":1}]},
+  "sysinfo":{"uptime":2700,"loads":[32768,65536,98304],
+             "totalram":8589934592,"freeram":1073741824,
+             "sharedram":4194304,"bufferram":67108864,
+             "totalswap":2147483648,"freeswap":1073741824,
+             "procs":143,"totalhigh":0,"freehigh":0,"mem_unit":1}
+}}
+```
+
+`rseq` 在 x86-64 和 arm64 的系統呼叫號碼分別為 334 和 293。`prepare_linux_process.py` 只在 `CONFIG_RSEQ=n` 時自動標記為不可用，缺少設定則保留未知狀態。啟用時請提供 `linux_kernel.cpu`，並在 `linux_kernel.rseq` 指定 `abi` 與 `clear_on_register`。GKI 到 6.1 使用 `cpu_id`，從 6.6 起使用 `extended`。`extended` 和 `v2` 都要為每個允許的 CPU 提供 `mm_cids` 項目。執行緒各自註冊，遷移後更新註冊區。若需中斷臨界區，則以 `unsupported_service` 停止。[範例與對齊要求](../process-emulation.md)。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":2,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0}]},
+  "rseq":{"abi":"extended","clear_on_register":true,
+          "mm_cids":[{"cpu":2,"mm_cid":1},{"cpu":3,"mm_cid":0}]}
+}}
+```
+
 選用的 `linux_kernel` 輸入記錄明確觀測到的核心介面缺失。例如，沒有 `pidfd_open` 實作的測試夾具使用：
 
 ```json
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-選定的原始呼叫在引數檢查前回傳 -ENOSYS，與核心入口缺失一致，不建立描述符，也不修改客體記憶體。Bionic 的 `syscall` 包裝器保留通常的 -1/errno 轉換。省略輸入或使用空清單時，此介面仍停在原有的未支援邊界；其他未知呼叫不會變成 ENOSYS。接受 `pidfd_open` 與 `rseq`，未知名稱、重複項目和錯誤型別皆被拒絕。C 函式庫在啟動時註冊 rseq，收到 ENOSYS 後不使用它繼續執行，與未啟用 `CONFIG_RSEQ` 的核心上一樣。輸入不推導核心版本、主機可用性或可運作的 pidfd 實作。參見[核心缺失呼叫實作](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+選定的原始呼叫在引數檢查前回傳 -ENOSYS，與核心入口缺失一致，不建立描述符，也不修改客體記憶體。Bionic 的 `syscall` 包裝器保留通常的 -1/errno 轉換。省略輸入或使用空清單時，此介面仍停在原有的未支援邊界；其他未知呼叫不會變成 ENOSYS。接受 `pidfd_open`、`rseq`、`close_range`、`epoll_pwait2`、`statx` 與 `faccessat2`，未知名稱、重複項目和錯誤型別皆被拒絕。C 函式庫在啟動時註冊 rseq，收到 ENOSYS 後不使用它繼續執行，與未啟用 `CONFIG_RSEQ` 的核心上一樣。輸入不推導核心版本、主機可用性或可運作的 pidfd 實作。參見[核心缺失呼叫實作](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
 
 選用的 `linux_kernel.uname` 物件宣告 `uname` 回報的身分：恰好包含 `nodename`、`release`、`version` 與 `domainname`，每項最多 64 位元組（核心的 `__NEW_UTS_LEN`）且不含 NUL。系統名稱為 `Linux`，機器名稱取決於客體架構（`x86_64` 或 `aarch64`）。`uname` 複製整個以 NUL 填充的 utsname；不可寫的緩衝區回傳 `EFAULT`，部分可寫的會停止。沒有該宣告時呼叫會停止，因為從不讀取主機身分。C 函式庫會將 release 與其支援的最舊核心比較。參見 [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)。
 
 明確的 `linux_kernel.gki` 選擇 5.10 至 6.18 的已發布 Android common 核心分支。實作子集包含存活模型行程及明確目錄內客體任務的 `pidfd_open`，以及依版本選取的向量匯入；它與 `linux_files` 共用描述元表，Bionic 與原始陷阱共用所有權及錯誤順序。GKI 不得與 `pidfd_open` 缺失觀測同時選擇。選用的 `linux_kernel.tasks` 陣列宣告其他存活任務的封閉固定目錄，例如 `{ "id": 2000, "group_leader": true }`。省略陣列時，其他目標查詢仍不支援；空陣列只確認目前執行的群組首領。PID 不在已宣告目錄時回傳 ESRCH。目錄與優先權觀測必須一致，且不能搭配協作式 Android 客體執行緒。Android API 等級不選擇核心。請參閱[已發布 GKI 契約](android-gki-kernels.md)，包含八個固定原始碼版本、描述元行為、測試及剩餘範圍。
+
+Linux ELF64 與 Android API 28 共用兩組選用的工作觀測值。下例提供本行程與子行程的資源計數及主執行緒的排程參數。這些值由情境提供，在多次查詢間維持不變。
+
+```json
+{"linux_priority":{"tasks":[{"id":1000,"nice":2}]},
+ "linux_kernel":{
+   "resource_usage":{
+     "elapsed_ticks":9001,
+     "self":{"user_ns":22999000,"system_ns":4000000,"maxrss_kib":8192,
+             "minflt":42,"majflt":0,"inblock":2,"oublock":0,"nvcsw":6,"nivcsw":1},
+     "children":{"user_ns":0,"system_ns":0,"maxrss_kib":0,
+                 "minflt":0,"majflt":0,"inblock":0,"oublock":0,"nvcsw":0,"nivcsw":0}},
+   "scheduling":[{"id":1000,"policy":0,"priority":0,"reset_on_fork":false,
+     "rr_interval_ns":0,
+     "attributes":{"runtime_ns":4000000,"deadline_ns":0,"period_ns":0,
+                   "util_min":0,"util_max":1024,"deadline_flags":0}}]}}
+```
+
+- [`getrusage`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1694-L1788) 讀取 `linux_kernel.resource_usage.self`、`children` 或 `threads` 中呼叫執行緒的記錄。每筆需填九個計數，執行緒另有 `id`。144 位元組的結果中，CPU 時間截斷至微秒，未使用的欄位為零。`maxrss_kib` 以完整的來賓分頁計算，單位為 KiB，執行緒與行程的值相同。
+- [`times`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L970-L992) 傳回 `elapsed_ticks`。指標非空時也需要 `self` 和 `children`，以 100 Hz 計算兩者的使用者與核心時間，寫入 32 位元組，與 `linux_time.tick_hz` 無關。範例結果為 `[2,0,0,0]`。
+- [`sched_getscheduler`、`sched_getparam` 和 `sched_getattr`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L958-L1091) 按工作 ID 查詢 `linux_kernel.scheduling`。0 指呼叫者，其他 ID 必須是存活的本機執行緒或 `linux_kernel.tasks` 中的工作。事先提供的觀測值不會建立執行緒。FIFO 和 RR 優先順序為 1 至 99，其他為 0。`reset_on_fork` 設定策略結果的 `0x40000000` 位元與屬性旗標的第 0 位元。
+- `sched_getattr` 需要 `attributes` 的六個欄位。一般、批次、閒置與支援的擴充策略採用 `linux_priority` 中的當前 nice 值，會反映 `setpriority` 的變更。使用率須滿足 `0 ≤ util_min ≤ util_max ≤ 1024`。只有期限排程使用 `deadline_ns`、`period_ns` 與 `deadline_flags`（遮罩 `0x6`）。呼叫旗標須為零，長度為 48 位元組到一個來賓分頁，最多寫入 56 位元組，`size` 表示寫入的長度，尾端維持原值。
+
+缺少觀測值時該服務會停止。使用封閉的工作目錄時，查無 ID 會傳回 `ESRCH`。Android 的前四個呼叫也能使用 [Bionic 同名函式](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT)。`sched_getattr` 使用原始系統呼叫或 `syscall`。
+
+[`sched_rr_get_interval`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1475-L1526) 從 `linux_kernel.scheduling` 讀取目標工作的 `rr_interval_ns`。零是有效值，省略此欄位時查詢會停止。LP64 的 `timespec` 依序記錄整秒與剩餘奈秒。Android 也支援 Bionic 同名函式。
 
 選用的 `linux_priority` 宣告與呼叫者 UID 相同的測試工作之 nice 狀態。Linux ELF64 與 Android 的原始 `setpriority` / `getpriority` 共用此狀態，不改變宿主優先權。
 
@@ -112,7 +180,7 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
                    "cap_sys_nice":false,"rlimit_nice":0}}
 ```
 
-工作 ID 是互不重複的正有號 32 位元值；初始 nice 為 -20..19，`rlimit_nice` 為 0..40。`cap_sys_nice` 與 `rlimit_nice` 預設 false 與 0，但工作狀態必須明確宣告。缺少輸入、未列出的工作（包括未宣告狀態的新執行緒）及 PRIO_PGRP / PRIO_USER 都以不支援的服務停止，不猜測繼承或所有權。PRIO_PROCESS 的 who=0 選擇目前客體工作，否則選擇指定工作。無效選擇器回傳原始 -EINVAL；設定要求將有號 32 位元 nice 限制於 -20..19。降低 nice 值需要 CAP_SYS_NICE 或足夠的 RLIMIT_NICE；拒絕時回傳原始 -EACCES 且不修改狀態。原始查詢回傳 `20 - nice`，保留核心 40..1 編碼，並非 libc 轉換後的結果。
+工作 ID 是互不重複的正有號 32 位元值；初始 nice 為 -20..19，`rlimit_nice` 為 0..40。`cap_sys_nice` 與 `rlimit_nice` 預設分別為 false 與 0。新的 Android 執行緒會複製建立者當前的 nice 值，之後各自變更，互不影響。查詢已結束的執行緒會傳回 `ESRCH`。若 nice 不明或選擇 PRIO_PGRP / PRIO_USER，則以不支援的服務停止。PRIO_PROCESS 的 who=0 選擇目前客體工作，否則選擇指定工作。無效選擇器回傳原始 -EINVAL；設定要求將有號 32 位元 nice 限制於 -20..19。降低 nice 值需要 CAP_SYS_NICE 或足夠的 RLIMIT_NICE；拒絕時回傳原始 -EACCES 且不修改狀態。原始查詢回傳 `20 - nice`，保留核心 40..1 編碼，並非 libc 轉換後的結果。
 
 [Linux setpriority/getpriority](https://man7.org/linux/man-pages/man2/setpriority.2.html).
 
@@ -147,17 +215,29 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 
 時鐘輸入包括靜態 ID 0–9、11，以及顯式 GKI 支援的負數編碼程序 CPU 時鐘。PROF、VIRT、SCHED 獨立，當前程序別名共用樣本；重複身份、未知 ID 或超過 16384 個觀察值均拒絕。外部程序須在固定清單中宣告為存活組首領。秒數為有符號 64 位，CPU 時鐘須非負，納秒範圍為 `[0, 1000000000)`；JSON 整數限於 `±9007199254740991`，十進位制字串保留完整範圍，時區為有符號 32 位。C++ 使用 `ProcessOptions::LinuxTime`；其他 OS 配置拒絕此選項。
 
-`advance_on_idle: true` 顯式啟用 x64／ARM64 的相對 `nanosleep`，包括 Android 命名及 variadic 包裝。牆鍾 ID 0、1、7 隨虛擬空閒時間推進，程序 CPU 樣本可同時存在且保持固定；其他時鐘不接受此策略。已阻塞執行緒保留原服務，其他可執行執行緒先執行；全部阻塞時推進至最早期限，單執行緒直接推進。指令執行不增加時間或 CPU 用量。
+`advance_on_idle: true` 顯式啟用 x64／ARM64 的相對 `nanosleep`，包括 Android 命名及 variadic 包裝。牆鍾 ID 0、1、4、7 隨虛擬空閒時間推進，程序 CPU 樣本可同時存在且保持固定；其他時鐘不接受此策略。已阻塞執行緒保留原服務，其他可執行執行緒先執行；全部阻塞時推進至最早期限，單執行緒直接推進。指令執行不增加時間或 CPU 用量。
 
 原始 `clock_nanosleep`（x64 230、ARM64 115）先檢查時鐘：未知時鐘回傳 `EINVAL`，執行緒 CPU 時間、monotonic raw 與 coarse 時鐘回傳 `EOPNOTSUPP`。realtime、monotonic、boottime 或 TAI 上的相對睡眠遵循 `nanosleep` 策略；其他時鐘及有效的 `TIMER_ABSTIME` 請求明確停止。x64 `alarm` 與 x64／ARM64 `getitimer`／`setitimer` 共用一個依已流逝虛擬時間計時的 `ITIMER_REAL`；回報值截斷至微秒，`alarm` 依 Linux 規則向上取整。會到達已設定期限的時間推進在任何時鐘變動前停止，因為 SIGALRM 投遞尚未建模；`ITIMER_VIRTUAL` 與 `ITIMER_PROF` 停止。
 
-`clock_gettime` 取 ID 的低 32 位有符號值，在目標複製前檢查類別、任務及觀察值；非法類別／外部目標可返回 `EINVAL`，有效樣本的目標複製可返回 `EFAULT`。缺少觀察值和未支援的動態／FD／編碼執行緒時鐘明確停止。原始陷阱保留負錯誤，Bionic 單獨轉換 errno。已有 `gettimeofday` 與 `time` 的有序寫入及部分故障規則仍適用；參見[已釋出 GKI 時鐘契約](android-gki-kernels.md)與[完整時鐘規則](../process-emulation.md#explicit-guest-clocks)。
+`clock_gettime` 取 ID 的低 32 位有符號值，在目標複製前檢查類別、任務及觀察值；非法類別／外部目標可返回 `EINVAL`，有效樣本的目標複製可返回 `EFAULT`。缺少觀察值或遇到基於 FD 的動態時鐘時明確停止。原始陷阱保留負錯誤，Bionic 單獨轉換 errno。已有 `gettimeofday` 與 `time` 的有序寫入及部分故障規則仍適用；參見[已釋出 GKI 時鐘契約](android-gki-kernels.md)與[完整時鐘規則](../process-emulation.md#explicit-guest-clocks)。
+
+基於 FD 的時鐘仍不支援。編碼的執行緒 CPU 時鐘會檢查本機執行緒的生命週期。ID 3 指向呼叫該函式的執行緒。
+
+`clock_getres` 在輸出指標為空時仍會檢查時鐘是否有效。一般系統時鐘的解析度由 `hrtimer_resolution_ns` 指定，低解析度時鐘、PROF 和 VIRT 使用 `tick_hz` 計算。SCHED 固定為 1 奈秒。鬧鐘需要已知的 RTC 狀態。
+
+```json
+{"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":1,"alarm_rtc":false}}
+```
 
 <a id="explicit-memory-files"></a>
 
 <!-- i18n-section: linux-files -->
 
 ## 明確的記憶體檔案
+
+一般檔案可設定 `extended_attributes`，分別指定[依名稱讀取的結果與有序名稱清單](android-gki-kernels.md)。
+
+屬性值每個位元組對應的兩個十六進位字元，以及查詢和清單中名稱的 UTF-8 位元組，歸入 Linux 檔案資料預算。引號、跳脫開銷與空白仍計入 64 KiB 的中繼資料上限。
 
 `linux_files` 為 Linux ELF64 與 Android 提供封閉的唯讀檔案目錄。`files` 必填且可為空，每項必填標準絕對路徑 `path` 與二進位 `bytes_hex`。不讀取主機檔案或推斷 `/proc` 內容。沒有此選項便停止檔案服務；目錄中的缺失路徑回傳 `ENOENT`。
 
@@ -178,7 +258,7 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。相對名稱從已宣告的 `working_directory` 起算：`open`/`openat` 像從目錄 FD 出發一樣逐段走訪，包括 `.` 與 `..`；其他路徑服務把不含 `..` 的名稱接在其後；沒有該宣告時停止。目錄、寫入與連結需要各自的明確宣告。
+各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。絕對路徑忽略目錄描述元。相對路徑可從已開啟的目錄出發，`AT_FDCWD` 需要明確宣告 `working_directory`。開啟、存取檢查、狀態查詢、讀取連結、延伸屬性、建立目錄、重新命名和刪除都會逐段處理 `.` 與 `..`，所以 `missing/../data` 會傳回 `ENOENT`。建立一般檔案、重新命名和刪除時，父目錄的所有游標須位於起點。`dup` 副本共用游標，可用 `lseek(fd, 0, SEEK_SET)` 回到起點。目錄、寫入與連結需要各自的明確宣告。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON 中繼資料 ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

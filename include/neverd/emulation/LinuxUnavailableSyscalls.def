@@ -4,8 +4,13 @@
 //
 //===----------------------------------------------------------------------===//
 // Name, input label, x64 number, AArch64 number, fixed arity.
-// These entries declare known interfaces, not an implementation or availability.
+// These entries declare known interfaces, not an implementation or
+// availability.
 #ifdef NEVERD_LINUX_UNAVAILABLE_SYSCALL
 NEVERD_LINUX_UNAVAILABLE_SYSCALL(PidFDOpen, "pidfd_open", 434, 434, 2)
 NEVERD_LINUX_UNAVAILABLE_SYSCALL(Rseq, "rseq", 334, 293, 4)
+NEVERD_LINUX_UNAVAILABLE_SYSCALL(CloseRange, "close_range", 436, 436, 3)
+NEVERD_LINUX_UNAVAILABLE_SYSCALL(EpollPwait2, "epoll_pwait2", 441, 441, 6)
+NEVERD_LINUX_UNAVAILABLE_SYSCALL(Statx, "statx", 332, 291, 5)
+NEVERD_LINUX_UNAVAILABLE_SYSCALL(FaccessAt2, "faccessat2", 439, 439, 4)
 #endif

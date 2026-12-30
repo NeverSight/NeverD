@@ -114,7 +114,7 @@ BionicResult Bionic::getErrno(const NativeCallEvent &) {
 }
 
 BionicResult Bionic::getPageSize(const NativeCallEvent &) {
-  return value(PageSize);
+  return value(Layout.PageSize);
 }
 
 BionicResult Bionic::getAPILevel(const NativeCallEvent &) {
@@ -140,12 +140,58 @@ BionicResult Bionic::getAPILevel(const NativeCallEvent &) {
 }
 
 BionicResult Bionic::queryConfiguration(const NativeCallEvent &Call) {
-  const auto &A = Call.Arguments;
-  // sysconf takes int, independent of unspecified upper GP argument bits.
-  switch (static_cast<SysconfName>(static_cast<uint32_t>(A[0]))) {
+  const auto &K = Options.LinuxKernel;
+  if (Call.Name == symbol::SchedGetCPU) {
+    if (auto ID = Kernel.currentCPU(threadID()))
+      return value(*ID);
+    Result.Stop = ProcessStopReason::UnsupportedService;
+    Result.Diagnostic = linux_model::CPUObservation;
+    return std::optional<BionicValue>();
+  }
+  // API 28 sysconf calls the same helpers as the named exports. Its
+  // selector is an int, independent of unspecified upper argument bits.
+  auto Name = static_cast<SysconfName>(uint32_t(Call.Arguments[0]));
+  if (Call.Name == symbol::GetNProcsConf)
+    Name = SysconfName::ConfiguredProcessors;
+  else if (Call.Name == symbol::GetNProcs)
+    Name = SysconfName::OnlineProcessors;
+  else if (Call.Name == symbol::GetPhysPages)
+    Name = SysconfName::PhysicalPages;
+  else if (Call.Name == symbol::GetAvPhysPages)
+    Name = SysconfName::AvailablePages;
+  switch (Name) {
   case SysconfName::PageSize:
   case SysconfName::PageSizeAlias:
-    return value(PageSize);
+    return value(Layout.PageSize);
+  case SysconfName::ClockTicks: {
+    NativeCallEvent Query = Call;
+    Query.Arguments[0] = linux_model::AuxClockTicks;
+    return queryAuxiliaryVector(Query);
+  }
+  case SysconfName::ConfiguredProcessors:
+  case SysconfName::OnlineProcessors:
+    if (K && K->CPU)
+      return value(Name == SysconfName::ConfiguredProcessors
+                       ? K->CPU->Configured
+                       : K->CPU->Online);
+    break;
+  case SysconfName::PhysicalPages:
+  case SysconfName::AvailablePages: {
+    if (!K || !K->Sysinfo)
+      break;
+    const auto &S = *K->Sysinfo;
+    // Android 9 includes buffer RAM in its available-page count.
+    const uint64_t Limit = INT64_MAX / S.MemUnit;
+    uint64_t Count = S.TotalRAM;
+    if (Name == SysconfName::AvailablePages) {
+      if (S.FreeRAM > Limit || S.BufferRAM > Limit - S.FreeRAM)
+        break;
+      Count = S.FreeRAM + S.BufferRAM;
+    }
+    if (Count <= Limit)
+      return value(Count * S.MemUnit / Layout.PageSize);
+    break;
+  }
   }
   Result.Stop = ProcessStopReason::UnsupportedService;
   Result.Diagnostic = diagnostic::SysconfSelector;

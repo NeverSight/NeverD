@@ -60,8 +60,9 @@ protected:
         cpu(), Layout, Base + 8192, Options, Report);
   }
   std::optional<uint64_t> call(ServiceKind K, uint64_t A = 0, uint64_t B = 0,
-                               uint64_t C = 0, uint64_t D = 0) {
-    return llvm::cantFail(Kernel->handle(K, {0, 0, {A, B, C, D, 0, 0}, {}}));
+                               uint64_t C = 0, uint64_t D = 0, uint64_t E = 0,
+                               uint64_t F = 0) {
+    return llvm::cantFail(Kernel->handle(K, {0, 0, {A, B, C, D, E, F}, {}}));
   }
   std::optional<uint64_t> openResult(const char *Name, unsigned Flags = 0) {
     path(Name);
@@ -140,6 +141,37 @@ void enableFileRename(ProcessOptions &Options) {
   F.FileRenames.emplace().Parents.insert("/files");
   F.FileRenames->Limit = 2;
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+}
+
+TEST_P(LinuxFileNamespace, StatxImportsTheWholeNameBeforeWritingTheResult) {
+  const auto FD = open("/files/data");
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 2, 0), 2u);
+  ASSERT_EQ(call(ServiceKind::Statx, 999, Base, 0, 0xfff, Base), 0u);
+  const auto First = bytes(Base, 256);
+  EXPECT_EQ(llvm::support::endian::read32le(First.data()), 0x7ffu);
+  EXPECT_EQ(llvm::support::endian::read64le(First.data() + 32), 42u);
+  EXPECT_EQ(llvm::support::endian::read64le(First.data() + 40), 3u);
+  path("");
+  ASSERT_EQ(call(ServiceKind::Statx, FD, Base, 0x1000, 0, Base + 512), 0u);
+  EXPECT_EQ(bytes(Base + 512, 256), First);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 2u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, FD, Base, 0, 0x1200), 0u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, FD, Base, 0, 0x4000), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Statx, FD, 1, 0x6000, 0, Base + 512),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Statx, FD, 1, 0, 0x80000000, Base + 512),
+            uint64_t(-22));
+  EXPECT_FALSE(call(ServiceKind::Statx, FD, 0, 0x1000, 0, Base + 512));
+  EXPECT_FALSE(call(ServiceKind::Statx, FD, Base, 0x3000, 0, Base + 512));
+  EXPECT_EQ(bytes(Base + 512, 256), First);
+}
+
+TEST_P(LinuxFileNamespace, StatxRejectsMixedPermissionsWithoutWritingAPrefix) {
+  path("/files/data");
+  auto Before = bytes(Base + 8192 - 128, 128);
+  EXPECT_FALSE(call(ServiceKind::Statx, uint64_t(-100), Base, 0, 0x7ff,
+                    Base + 8192 - 128));
+  EXPECT_EQ(bytes(Base + 8192 - 128, 128), Before);
 }
 
 TEST_P(LinuxFileNamespace, RenamePreservesOpenObjectIdentityAndLiveNamespace) {
@@ -278,7 +310,7 @@ TEST_P(LinuxFileNamespace, RenameRefusalsPreserveBothNamesAndGuestBytes) {
     if (mode == 8)
       F.Metadata.at(source).LinkCount = 2;
     if (mode == 9)
-      F.DirectoryCreation->Parents.at("/files").Mode = 0040600;
+      F.DirectoryCreation->Parents.at("/files").Mode = 0040500;
     if (mode == 10)
       F.DirectoryCreation->Parents.at("/files").Device = 8;
     auto Valid = linux_model::validateFileOptions(F);
@@ -289,6 +321,7 @@ TEST_P(LinuxFileNamespace, RenameRefusalsPreserveBothNamesAndGuestBytes) {
       const unsigned directoryFlag =
           GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000;
       ASSERT_EQ(open("/files", directoryFlag), 3u);
+      ASSERT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 24), 24u);
     }
     path("/files/data");
     ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1024, 0),
@@ -344,6 +377,95 @@ void enableFileUnlink(ProcessOptions &Options) {
   enableFileRename(Options);
   Options.LinuxFiles->FileUnlinks.emplace().Parents.insert("/files");
   Options.LinuxFiles->FileUnlinks->Limit = 1;
+}
+
+TEST_P(LinuxFileNamespace, SearchDeniedPreservesNamesAndMutationGrants) {
+  enableFileUnlink(Options);
+  auto &F = *Options.LinuxFiles;
+  F.FileRenames->Limit = 1;
+  auto &Parent = F.DirectoryCreation->Parents.at("/files");
+  llvm::cantFail(linux_model::validateFileOptions(F));
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  path("/files/data");
+  llvm::StringRef Target("/files/moved");
+  std::vector<uint8_t> V(Target.begin(), Target.end());
+  V.push_back(0);
+  llvm::cantFail(cpu().write(Base + 128, V));
+  ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1024, 0),
+            0u);
+  const auto Size = GetParam() == GuestArchitecture::X64 ? 144 : 128;
+  auto Metadata = bytes(Base + 1024, Size);
+  auto Before = bytes(Base, 8192);
+  const auto Mode = Parent.Mode;
+  for (auto Denied : {0040600u, 0040666u}) {
+    Parent.Mode = Denied;
+    EXPECT_EQ(call(ServiceKind::Rename, Base, Base + 128), uint64_t(-13));
+    EXPECT_EQ(call(ServiceKind::Unlink, Base), uint64_t(-13));
+    EXPECT_EQ(call(ServiceKind::Unlink, Base + 128), uint64_t(-13));
+    EXPECT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1536, 0),
+              uint64_t(-13));
+    EXPECT_EQ(bytes(Base, 8192), Before);
+  }
+  Parent.Mode = Mode;
+  ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1536, 0),
+            0u);
+  EXPECT_EQ(bytes(Base + 1536, Size), Metadata);
+  EXPECT_EQ(call(ServiceKind::Access, Base + 128, 0), uint64_t(-2));
+  ASSERT_EQ(call(ServiceKind::Rename, Base, Base + 128), 0u);
+  ASSERT_EQ(call(ServiceKind::Unlink, Base + 128), 0u);
+}
+
+TEST_P(LinuxFileNamespace, ExtendedAttributesFollowFileIdentityAcrossRename) {
+  enableFileUnlink(Options);
+  Options.LinuxKernel.emplace().XAttrQueryImport =
+      LinuxXAttrQueryImport::NameBeforeTarget;
+  auto &A = Options.LinuxFiles->ExtendedAttributes["/files/data"];
+  A.Queries["user.v"] = std::vector<uint8_t>{1, 0, 3};
+  A.List = std::vector<std::string>{"user.v"};
+  llvm::cantFail(linux_model::validateFileOptions(*Options.LinuxFiles));
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  const auto FD = open("/files/data");
+  ASSERT_EQ(FD, 3u);
+  auto Put = [&](uint64_t At, llvm::StringRef S) {
+    std::vector<uint8_t> V(S.begin(), S.end());
+    V.push_back(0);
+    llvm::cantFail(cpu().write(At, V));
+  };
+  Put(Base + 128, "/files/moved");
+  Put(Base + 256, "user.v");
+  ASSERT_EQ(call(ServiceKind::Rename, Base, Base + 128), 0u);
+  EXPECT_EQ(call(ServiceKind::ListXAttr, Base), uint64_t(-2));
+  EXPECT_EQ(call(ServiceKind::ListXAttr, Base + 128), 7u);
+  EXPECT_EQ(call(ServiceKind::FListXAttr, FD), 7u);
+  EXPECT_EQ(call(ServiceKind::GetXAttr, Base + 128, Base + 256, Base + 256, 3),
+            3u);
+  EXPECT_EQ(bytes(Base + 256, 3), (std::vector<uint8_t>{1, 0, 3}));
+  Put(Base + 256, "user.v");
+  EXPECT_EQ(call(ServiceKind::FGetXAttr, FD, Base + 256, Base + 512, 8), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{1, 0, 3}));
+  ASSERT_EQ(call(ServiceKind::Close, FD), 0u);
+  ASSERT_EQ(call(ServiceKind::Unlink, Base + 128), 0u);
+  EXPECT_EQ(call(ServiceKind::ListXAttr, Base + 128), uint64_t(-2));
+}
+
+TEST_P(LinuxFileNamespace, ExtendedAttributeWritesNeverInventPartialCopies) {
+  Options.LinuxKernel.emplace().XAttrQueryImport =
+      LinuxXAttrQueryImport::TargetBeforeName;
+  auto &A = Options.LinuxFiles->ExtendedAttributes["/files/data"];
+  A.Queries["user.v"] = std::vector<uint8_t>{1, 0, 3};
+  A.List = std::vector<std::string>{"user.v"};
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  const auto FD = open("/files/data");
+  path("user.v");
+  const auto End = Base + 8190;
+  const auto Before = bytes(End, 2);
+  EXPECT_FALSE(call(ServiceKind::FGetXAttr, FD, Base, End, 3));
+  EXPECT_EQ(bytes(End, 2), Before);
+  EXPECT_FALSE(call(ServiceKind::FListXAttr, FD, End, 7));
+  EXPECT_EQ(bytes(End, 2), Before);
 }
 
 TEST_P(LinuxFileNamespace, UnlinkClosedFileRetiresNameAndUpdatesParent) {
@@ -442,8 +564,10 @@ TEST_P(LinuxFileNamespace, UnlinkRefusalsPreserveNamesMetadataAndGuestBytes) {
       D.UID = 1001;
       M.UID = 1002;
     }
-    if (mode == 7)
-      D.Mode = 0040666;
+    if (mode == 7) {
+      D.UID = 1001;
+      D.Mode = 0040775;
+    }
     if (mode == 8)
       M.BlockSize = 16384;
     if (mode == 11) {
@@ -463,10 +587,12 @@ TEST_P(LinuxFileNamespace, UnlinkRefusalsPreserveNamesMetadataAndGuestBytes) {
       ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
       ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
     }
-    if (mode == 10)
+    if (mode == 10) {
       ASSERT_EQ(open("/files",
                      GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000),
                 3u);
+      ASSERT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 24), 24u);
+    }
     path("/files");
     ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1024, 0),
               0u);
@@ -560,6 +686,98 @@ void enableFileCreation(ProcessOptions &Options, const std::string &Path,
   Options.LinuxFiles->DirectoryCreation->Parents["/empty"] = Empty;
 }
 
+TEST_P(LinuxFileNamespace, DirectoryFDQueriesShareTheOpenPathWalk) {
+  auto &F = *Options.LinuxFiles;
+  F.SymbolicLinks["/files/link"] = {'d', 'a', 't', 'a'};
+  F.WorkingDirectory = "/empty";
+  const auto Dir = open("/files");
+  const auto File = open("/files/data");
+  auto Copy = call(ServiceKind::Dup, Dir);
+  ASSERT_TRUE(Copy);
+  ASSERT_EQ(call(ServiceKind::Close, Dir), 0u);
+
+  for (auto Name : {"data", "./data", "../files/data",
+                    "../empty//../files/data", "../../../files/./data"}) {
+    SCOPED_TRACE(Name);
+    path(Name);
+    EXPECT_EQ(call(ServiceKind::FaccessAt, *Copy, Base, 0), 0u);
+    EXPECT_EQ(call(ServiceKind::FaccessAt2, *Copy, Base, 0, 0x200), 0u);
+    ASSERT_EQ(call(ServiceKind::Statx, *Copy, Base, 0, 0x7ff, Base + 1024), 0u);
+    EXPECT_EQ(llvm::support::endian::read64le(bytes(Base + 1056, 8).data()),
+              42u);
+    ASSERT_EQ(call(ServiceKind::FstatAt, *Copy, Base, Base + 1536, 0), 0u);
+    EXPECT_EQ(call(ServiceKind::ReadlinkAt, *Copy, Base, Base + 512, 10),
+              uint64_t(-22));
+  }
+  path("../files/./link");
+  EXPECT_EQ(call(ServiceKind::ReadlinkAt, *Copy, Base, Base + 512, 3), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{'d', 'a', 't'}));
+  path("/files/data");
+  EXPECT_EQ(call(ServiceKind::FaccessAt, Dir, Base, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::FstatAt, File, Base, Base + 1536, 0), 0u);
+  path("/files/link");
+  EXPECT_EQ(call(ServiceKind::ReadlinkAt, Dir, Base, Base + 512, 8), 4u);
+  path("");
+  EXPECT_EQ(call(ServiceKind::ReadlinkAt, *Copy, Base, Base + 512, 1),
+            uint64_t(-2));
+}
+
+TEST_P(LinuxFileNamespace, AtLookupsPreserveTheFirstTraversalFailure) {
+  auto &F = *Options.LinuxFiles;
+  auto Denied = directorySnapshot();
+  Denied.Mode = 0040700;
+  Denied.UID = Denied.GID = 1001;
+  F.DirectoryCreation.emplace().Parents["/private"] = Denied;
+  F.Directories.push_back("/private");
+  const auto Dir = open("/files");
+  const auto File = open("/files/data");
+  const std::vector<uint8_t> Initial(256, 0xac);
+  llvm::cantFail(cpu().write(Base + 1024, Initial));
+  auto Check = [&](uint64_t FD, const char *Name, int Error) {
+    SCOPED_TRACE(Name);
+    SCOPED_TRACE(FD);
+    path(Name);
+    const uint64_t Expected = uint64_t(-Error);
+    EXPECT_EQ(call(ServiceKind::FaccessAt, FD, Base, 0), Expected);
+    EXPECT_EQ(call(ServiceKind::FaccessAt2, FD, Base, 0, 0), Expected);
+    EXPECT_EQ(call(ServiceKind::FstatAt, FD, Base, Base + 1024, 0), Expected);
+    EXPECT_EQ(call(ServiceKind::Statx, FD, Base, 0, 0x7ff, Base + 1024),
+              Expected);
+    EXPECT_EQ(call(ServiceKind::ReadlinkAt, FD, Base, Base + 1024, 20),
+              Expected);
+    EXPECT_EQ(call(ServiceKind::MkdirAt, FD, Base, 0700), Expected);
+    EXPECT_EQ(call(ServiceKind::UnlinkAt, FD, Base), Expected);
+    EXPECT_EQ(bytes(Base + 1024, 256), Initial);
+  };
+  Check(999, "data", 9);
+  Check(File, "../files/data", 20);
+  Check(Dir, "data/../data", 20);
+  Check(Dir, "data/.", 20);
+  Check(Dir, "absent/../data", 2);
+  Check(Dir, "../private/../files/data", 13);
+  Check(Dir, "../private/.", 13);
+  Check(Dir, "../absent/../private/.", 2);
+  Check(999, "/files/data/../empty", 20);
+}
+
+TEST_P(LinuxFileNamespace, EmptyPathUsesTheObservedWorkingDirectory) {
+  auto &F = *Options.LinuxFiles;
+  F.WorkingDirectory = "/files";
+  F.DirectoryCreation.emplace().Parents["/files"] = directorySnapshot();
+  const uint64_t Cwd = uint64_t(-100);
+  path("");
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, Cwd, Base, 0, 0x1000), 0u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, Cwd, Base, 0, 0), uint64_t(-2));
+  ASSERT_EQ(call(ServiceKind::FstatAt, Cwd, Base, Base + 512, 0x1000), 0u);
+  ASSERT_EQ(call(ServiceKind::Statx, Cwd, Base, 0x1000, 0x7ff, Base + 1024),
+            0u);
+  EXPECT_EQ(llvm::support::endian::read64le(bytes(Base + 1056, 8).data()), 91u);
+  path(".");
+  ASSERT_EQ(call(ServiceKind::FstatAt, Cwd, Base, Base + 1536, 0), 0u);
+  const auto Size = GetParam() == GuestArchitecture::X64 ? 144u : 128u;
+  EXPECT_EQ(bytes(Base + 1536, Size), bytes(Base + 512, Size));
+}
+
 TEST_P(LinuxFileNamespace, ParentWalkRetainsDirectoryFDAndFileIdentity) {
   ASSERT_EQ(openResult("/empty"), 3u);
   path("../files/data");
@@ -606,6 +824,41 @@ TEST_P(LinuxFileNamespace, ParentWalkPreservesVisitedErrorsAndBoundaries) {
   ASSERT_EQ(openResult("/proc/self/../self/maps"), 4u);
 }
 
+TEST_P(LinuxFileNamespace, GuestGroupsApplyAfterOwnerBitsToPathSearch) {
+  auto &F = *Options.LinuxFiles;
+  F.DynamicProc = LinuxProcOptions{"fixture", 12};
+  F.Files["/private/data"] = {'x'};
+  auto &M = F.DirectoryCreation.emplace().Parents["/private"];
+  M = directorySnapshot();
+  M.UID = 1001;
+  M.GID = 70001;
+  M.Mode = 0040010;
+  for (const char *Name : {"/private/data", "/private/./data",
+                           "/private/missing", "/private/../empty"}) {
+    SCOPED_TRACE(Name);
+    EXPECT_EQ(openResult(Name), uint64_t(-13));
+  }
+  path("/private/./data");
+  EXPECT_EQ(call(ServiceKind::FaccessAt, uint64_t(-100), Base, 0),
+            uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1024, 0),
+            uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::ReadlinkAt, uint64_t(-100), Base, Base + 512, 64),
+            uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::StatFS, Base, Base + 512), uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::ListXAttr, Base), uint64_t(-13));
+  F.DynamicProc->Groups = std::vector<uint32_t>{7, 70001};
+  EXPECT_EQ(call(ServiceKind::FaccessAt, uint64_t(-100), Base, 0), 0u);
+  EXPECT_EQ(openResult("/private/./data"), 3u);
+  M.UID = 1000;
+  EXPECT_EQ(openResult("/private/./data"), uint64_t(-13));
+  M.UID = 1001;
+  M.Mode = 0040001;
+  EXPECT_EQ(openResult("/private/./data"), uint64_t(-13));
+  F.DynamicProc->Groups->clear();
+  EXPECT_EQ(openResult("/private/./data"), 4u);
+}
+
 TEST_P(LinuxFileNamespace, ParentWalkSearchStartsAtTheSuppliedDirectoryFD) {
   auto &F = *Options.LinuxFiles;
   F.Files["/private/child/data"] = {'x'};
@@ -614,7 +867,14 @@ TEST_P(LinuxFileNamespace, ParentWalkSearchStartsAtTheSuppliedDirectoryFD) {
   M.UID = M.GID = 1001;
   M.Mode = 0040700;
   F.DirectoryCreation.emplace().Parents["/private"] = M;
-  ASSERT_EQ(openResult("/private/child/deep"), 3u);
+  F.WorkingDirectory = "/private/child";
+  EXPECT_EQ(openResult("/private/child/deep"), uint64_t(-13));
+  ASSERT_EQ(openResult("deep"), 3u);
+  path("./data");
+  EXPECT_EQ(call(ServiceKind::FaccessAt, uint64_t(-100), Base, 0), 0u);
+  path("/private/child/data");
+  EXPECT_EQ(call(ServiceKind::FaccessAt, uint64_t(-100), Base, 0),
+            uint64_t(-13));
   path("../data");
   ASSERT_EQ(call(ServiceKind::OpenAt, 3, Base), 4u);
   EXPECT_EQ(call(ServiceKind::Read, 4, Base + 512, 1), 1u);
@@ -662,9 +922,11 @@ TEST_P(LinuxFileNamespace, RelativeCreationDoesNotRevisitDirectoryFDAncestors) {
   Reservations["/locked/inner/work/new"] = {3};
   Reservations["/locked/inner/anchor/child/new"] = {3};
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  F.WorkingDirectory = "/locked/inner";
   auto Valid = linux_model::validateFileOptions(F);
   ASSERT_FALSE(bool(Valid)) << llvm::toString(std::move(Valid));
-  ASSERT_EQ(openResult("/locked/inner/anchor"), 3u);
+  EXPECT_EQ(openResult("/locked/inner/anchor"), uint64_t(-13));
+  ASSERT_EQ(openResult("anchor"), 3u);
   path("/locked/inner/work/new");
   EXPECT_EQ(call(ServiceKind::OpenAt, uint64_t(-100), Base, 0x42, 0600),
             uint64_t(-13));
@@ -736,6 +998,48 @@ TEST_P(LinuxFileNamespace, InteriorDotAliasesPreservePathRefusalsAndFDs) {
   EXPECT_EQ(call(ServiceKind::OpenAt, 4, Base), 5u);
   path("./data");
   EXPECT_EQ(call(ServiceKind::OpenAt, 4, Base), uint64_t(-2));
+}
+
+TEST_P(LinuxFileNamespace, RewoundDirectoryFDsCanCreateRenameAndUnlink) {
+  enableFileCreation(Options, "/empty/new", 3);
+  Options.LinuxFiles->FileRenames->Parents.insert("/empty");
+  Options.LinuxFiles->FileUnlinks->Parents.insert("/empty");
+  auto Valid = linux_model::validateFileOptions(*Options.LinuxFiles);
+  ASSERT_FALSE(bool(Valid)) << llvm::toString(std::move(Valid));
+  ASSERT_EQ(open("/empty"), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  ASSERT_EQ(open("/empty"), 5u);
+  ASSERT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 64), 48u);
+  path("./new");
+  EXPECT_FALSE(call(ServiceKind::OpenAt, 5, Base, 0x42, 0600));
+  EXPECT_EQ(call(ServiceKind::FaccessAt, 4, Base), uint64_t(-2));
+  ASSERT_EQ(call(ServiceKind::Lseek, 4, 0, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::OpenAt, 3, Base, 0x42, 0600), 6u);
+  llvm::cantFail(cpu().write(Base + 512, {'x'}));
+  ASSERT_EQ(call(ServiceKind::Write, 6, Base + 512, 1), 1u);
+  const char Target[] = "../empty/moved";
+  llvm::cantFail(cpu().write(
+      Base + 128,
+      llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(Target),
+                              sizeof(Target))));
+  EXPECT_EQ(call(ServiceKind::RenameAt, 6, Base, 99, Base + 128),
+            uint64_t(-20));
+  EXPECT_EQ(call(ServiceKind::RenameAt, 3, Base, 99, Base + 128), uint64_t(-9));
+  ASSERT_EQ(call(ServiceKind::RenameAt, 4, Base, 5, Base + 128), 0u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt, 3, Base), uint64_t(-2));
+  EXPECT_EQ(call(ServiceKind::FaccessAt, 4, Base + 128), 0u);
+  ASSERT_EQ(call(ServiceKind::Lseek, 6, 0, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::Read, 6, Base + 513, 1), 1u);
+  EXPECT_EQ(bytes(Base + 513, 1), (std::vector<uint8_t>{'x'}));
+  ASSERT_EQ(call(ServiceKind::Close, 6), 0u);
+  ASSERT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 128), 80u);
+  EXPECT_EQ(bytes(Base + 2048 + 48 + 19, 6),
+            (std::vector<uint8_t>{'m', 'o', 'v', 'e', 'd', 0}));
+  EXPECT_FALSE(call(ServiceKind::UnlinkAt, 5, Base + 128));
+  ASSERT_EQ(call(ServiceKind::Lseek, 4, 0, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::UnlinkAt, 5, Base + 128), 0u);
+  EXPECT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 128), 48u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt, 4, Base + 128), uint64_t(-2));
 }
 
 TEST_P(LinuxFileNamespace, InteriorDotAliasesShareNamespaceMutationGrants) {
@@ -936,10 +1240,12 @@ TEST_P(LinuxFileNamespace, FileCreationRefusalsKeepNamesMetadataBytesAndGrant) {
     ASSERT_FALSE(bool(Valid)) << llvm::toString(std::move(Valid));
     Kernel = std::make_unique<linux_model::LinuxServices>(
         cpu(), Layout, Base + 8192, Options, Report);
-    if (Case == 4)
+    if (Case == 4) {
       ASSERT_EQ(open("/empty",
                      GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000),
                 3u);
+      ASSERT_EQ(call(ServiceKind::Getdents64, 3, Base + 2048, 24), 24u);
+    }
     path("/empty");
     ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 1024, 0),
               0u);
@@ -1168,14 +1474,16 @@ TEST_P(LinuxFileNamespace, UnlinkErrorsPreserveNamespaceBytesAndOpenCursors) {
   EXPECT_EQ(call(ServiceKind::Close, fd), 0u);
   EXPECT_EQ(open("/files/data"), 3u);
 }
-TEST_P(LinuxFileNamespace, UnlinkDoesNotInventRemovalOrRelativeWalks) {
+TEST_P(LinuxFileNamespace, UnlinkResolvesTheParentBeforeCheckingRemovalPolicy) {
+  path("files/missing");
+  EXPECT_EQ(call(ServiceKind::UnlinkAt, UINT64_MAX, Base), uint64_t(-9));
+  path("/files/../missing");
+  EXPECT_EQ(call(ServiceKind::UnlinkAt, UINT64_MAX, Base), uint64_t(-2));
   Options.LinuxFiles->SymbolicLinks["/link"] = {'/', 'x'};
   for (auto [text, flags] : {std::pair{"/files/data", 0u},
                              {"/empty", 0u},
                              {"/link", 0u},
                              {"/link/child", 0u},
-                             {"files/missing", 0u},
-                             {"/files/../missing", 0u},
                              {"/absent", 512u},
                              {"/absent", 0x80000000u}}) {
     Kernel = std::make_unique<linux_model::LinuxServices>(
@@ -1711,6 +2019,81 @@ TEST_P(LinuxFileNamespace, AppendValidatesOriginalCursorBeforeSelectingEOF) {
   EXPECT_EQ(call(ServiceKind::Read, Reader, Base + 512, 8), 1u);
   EXPECT_EQ(bytes(Base + 512, 1), (std::vector<uint8_t>{'Z'}));
 }
+TEST_P(LinuxFileNamespace, PositionedIOCommitsOnlyAccessiblePrefixes) {
+  const auto FD = open("/files/data", 2);
+  const auto Alias = *call(ServiceKind::Dup, FD);
+  ASSERT_EQ(call(ServiceKind::Lseek, Alias, 2, 0), 2u);
+  llvm::cantFail(cpu().write(Base + 8190, {'P', 'Q'}));
+  EXPECT_EQ(call(ServiceKind::PWrite, FD, Base + 8190, 4, 5), 2u);
+  vectors({{Base + 8190, 2}, {Base + 8192, 3}});
+  const auto Table = bytes(Base + 256, 32);
+  EXPECT_EQ(call(ServiceKind::PWriteV, Alias, Base + 256, 2, 0, UINT64_MAX),
+            2u);
+  EXPECT_EQ(call(ServiceKind::PRead, FD, Base + 1024, 12, 0), 7u);
+  EXPECT_EQ(bytes(Base + 1024, 7),
+            (std::vector<uint8_t>{'P', 'Q', 'c', 0, 0, 'P', 'Q'}));
+  EXPECT_EQ(call(ServiceKind::PReadV, FD, Base + 256, 2, 2), 2u);
+  EXPECT_EQ(bytes(Base + 8190, 2), (std::vector<uint8_t>{'c', 0}));
+  EXPECT_EQ(bytes(Base + 256, 32), Table);
+  EXPECT_EQ(call(ServiceKind::Lseek, Alias, 0, 1), 2u);
+  EXPECT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 2, UINT64_MAX), 2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Alias, 0, 1), 4u);
+  EXPECT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 2, UINT64_MAX), 2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Alias, 0, 1), 6u);
+}
+
+TEST_P(LinuxFileNamespace, PositionedIOChecksOffsetProviderAndModeInOrder) {
+  const auto ReadOnly = open("/files/data");
+  const auto WriteOnly = open("/files/data", 1);
+  const auto Dir = open("/empty");
+  for (auto Kind : {ServiceKind::PRead, ServiceKind::PWrite,
+                    ServiceKind::PReadV, ServiceKind::PWriteV}) {
+    EXPECT_EQ(call(Kind, 99, UINT64_MAX, 1, UINT64_MAX), uint64_t(-22));
+    EXPECT_EQ(call(Kind, 99, UINT64_MAX, 1, 0), uint64_t(-9));
+    EXPECT_EQ(call(Kind, 1, UINT64_MAX, 1, 0), uint64_t(-29));
+  }
+  vectors({{Base + 512, 1}});
+  EXPECT_EQ(call(ServiceKind::PReadV, Dir, Base + 256, 1), uint64_t(-21));
+  EXPECT_EQ(call(ServiceKind::PReadV, Dir, UINT64_MAX, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::PWriteV, Dir, Base + 256, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::PWrite, ReadOnly, UINT64_MAX, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::PRead, WriteOnly, UINT64_MAX, 1), uint64_t(-9));
+  for (auto K :
+       {AndroidGKIKernel::Android15_6_6, AndroidGKIKernel::Android16_6_12}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    auto Expected =
+        K == AndroidGKIKernel::Android16_6_12 ? uint64_t(-9) : uint64_t(-14);
+    EXPECT_EQ(call(ServiceKind::PReadV, WriteOnly, UINT64_MAX, 1), Expected);
+    EXPECT_EQ(call(ServiceKind::PWriteV, ReadOnly, UINT64_MAX, 1), Expected);
+    EXPECT_EQ(call(ServiceKind::PReadV, ReadOnly, UINT64_MAX, 0), 0u);
+    EXPECT_EQ(call(ServiceKind::PWriteV, WriteOnly, UINT64_MAX, 0), 0u);
+  }
+}
+
+TEST_P(LinuxFileNamespace, PositionedIORespectsBoundsAndV2Flags) {
+  const auto FD = open("/files/data", 2);
+  const auto Append = open("/files/data", 2 | 02000);
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 1, 0), 1u);
+  const auto Before = stat(FD);
+  vectors({{Base, 2}});
+  EXPECT_EQ(call(ServiceKind::PReadV, FD, Base + 256, 1, INT64_MAX),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::PWrite, Append, Base, 1, INT64_MAX),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::PWriteV, Append, Base + 256, 1, INT64_MAX),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, 0, UINT64_MAX,
+                 uint64_t(1) << 32),
+            2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 1u);
+  EXPECT_FALSE(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 1));
+  EXPECT_NE(Report.Diagnostic.find("flags"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::PWriteV, FD, Base + 256, 1, 8191));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  EXPECT_EQ(stat(FD), Before);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 1u);
+}
+
 TEST_P(LinuxFileNamespace, VectoredWritesShareObjectBytesAndAppendCursors) {
   const auto FD = open("/files/data", 2), Alias = *call(ServiceKind::Dup, FD),
              Reader = open("/files/data"),
@@ -1814,6 +2197,9 @@ TEST_P(LinuxFileNamespace, VectoredFilesReuseEachSelectedKernelImporter) {
         cpu().addressSpace()->protect(Base + 4096, 4096, UserAccessible));
     EXPECT_EQ(call(ServiceKind::WriteV, FD, Base + 4080, 2),
               Policy.CopyAll ? uint64_t(-14) : uint64_t(-22));
+    for (auto Kind : {ServiceKind::PReadV, ServiceKind::PWriteV})
+      EXPECT_EQ(call(Kind, FD, Base + 4080, 2, 1),
+                Policy.CopyAll ? uint64_t(-14) : uint64_t(-22));
     // A newer single-vector import caps before checking its original extent.
     // The explicit file reservation then refuses the large admitted write.
     vectors({{Base, Layout.UserLimit}});

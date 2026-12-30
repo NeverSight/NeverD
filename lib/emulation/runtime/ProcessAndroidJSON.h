@@ -10,7 +10,7 @@
 #include "llvm/Support/JSON.h"
 namespace neverd::emulation {
 llvm::Expected<AndroidNativeOptions>
-androidOptionsFromJSON(const llvm::json::Value &Value);
+androidOptionsFromJSON(const llvm::json::Value &Value, GuestArchitecture ISA);
 void writeAndroidResultFields(llvm::json::OStream &J,
                               const ProcessResult &Result);
 } // namespace neverd::emulation
