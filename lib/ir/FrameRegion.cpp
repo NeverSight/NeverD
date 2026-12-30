@@ -47,14 +47,14 @@ bool isFrameSlotName(llvm::StringRef Name) {
 
 uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
                               bool AsStack) {
-  if (Region.KeepsLowBits)
-    return kSyntheticStackAlignment;
   const auto Size = static_cast<uint64_t>(Region.End - Region.Begin);
   const uint64_t Begin = EntryOffset + static_cast<uint64_t>(Region.Begin);
   uint64_t Alignment = AsStack ? kSyntheticStackAlignment : sizeof(uint64_t);
   while (Alignment > 1 && (0 - Begin) % Alignment + Alignment > Size)
     Alignment /= 2;
-  return Alignment;
+  // An observed address may need more low bits than the object itself.
+  // Conversely a known aligned access can require more than the entry ABI.
+  return std::max(Alignment, Region.BorrowAlignment);
 }
 
 FrameStorage layOutFrameStorage(std::vector<FramePiece> Pieces,

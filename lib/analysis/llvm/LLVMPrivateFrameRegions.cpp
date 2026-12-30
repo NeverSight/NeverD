@@ -37,7 +37,7 @@ constexpr llvm::StringLiteral kSlotAttachment("neverd.frame.slot");
 
 /// The bits of the regions' first number.
 constexpr uint64_t kReturnsAgain = 1, kIndexed = 2, kByNumber = 4,
-                   kHasLowBits = 8;
+                   kHasBorrowAlignment = 8;
 
 llvm::MDNode *numbers(llvm::LLVMContext &Context,
                       llvm::ArrayRef<uint64_t> Values) {
@@ -65,8 +65,8 @@ FrameRegions frameRegionsOf(const llvm::AllocaInst &Frame) {
   const auto Values = numbers(Frame.getMetadata(kRegionsAttachment));
   if (!Values || Values->empty())
     return std::nullopt;
-  const bool HasLowBits = Values->front() & kHasLowBits;
-  const size_t Stride = HasLowBits ? 3 : 2;
+  const bool HasAlignment = Values->front() & kHasBorrowAlignment;
+  const size_t Stride = HasAlignment ? 3 : 2;
   if ((Values->size() - 1) % Stride)
     return std::nullopt;
   FrameObjects Objects;
@@ -76,8 +76,13 @@ FrameRegions frameRegionsOf(const llvm::AllocaInst &Frame) {
   for (size_t I = 1; I < Values->size(); I += Stride) {
     const FrameRegion Region{static_cast<int64_t>((*Values)[I]),
                              static_cast<int64_t>((*Values)[I + 1]),
-                             HasLowBits && (*Values)[I + 2]};
-    if ((HasLowBits && (*Values)[I + 2] > 1) || Region.Begin >= Region.End ||
+                             HasAlignment ? (*Values)[I + 2] : 0};
+    if (Region.BorrowAlignment &&
+        (Region.BorrowAlignment == 1 ||
+         !llvm::isPowerOf2_64(Region.BorrowAlignment) ||
+         Region.BorrowAlignment > kSyntheticStackAlignment))
+      return std::nullopt;
+    if (Region.Begin >= Region.End ||
         (!Objects.Regions.empty() && Region.Begin < Objects.Regions.back().End))
       return std::nullopt;
     Objects.Regions.push_back(Region);
@@ -700,17 +705,18 @@ bool FrameSplitter::run() {
 } // namespace
 
 void setFrameRegions(llvm::AllocaInst &Frame, const FrameObjects &Objects) {
-  const bool HasLowBits = llvm::any_of(
-      Objects.Regions, [](const FrameRegion &R) { return R.KeepsLowBits; });
+  const bool HasAlignment =
+      llvm::any_of(Objects.Regions,
+                   [](const FrameRegion &R) { return R.BorrowAlignment != 0; });
   std::vector<uint64_t> Values{(Objects.ReturnsAgain ? kReturnsAgain : 0) |
                                (Objects.Indexed ? kIndexed : 0) |
                                (Objects.ByNumber ? kByNumber : 0) |
-                               (HasLowBits ? kHasLowBits : 0)};
+                               (HasAlignment ? kHasBorrowAlignment : 0)};
   for (const FrameRegion &Region : Objects.Regions) {
     Values.insert(Values.end(), {static_cast<uint64_t>(Region.Begin),
                                  static_cast<uint64_t>(Region.End)});
-    if (HasLowBits)
-      Values.push_back(Region.KeepsLowBits);
+    if (HasAlignment)
+      Values.push_back(Region.BorrowAlignment);
   }
   Frame.setMetadata(kRegionsAttachment, numbers(Frame.getContext(), Values));
 }

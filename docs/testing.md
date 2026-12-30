@@ -28441,7 +28441,12 @@ argument reaches through memory. The Win64 and SysV call-contract suites
 exercise the resulting C in both views. Include a callee that both reads
 before an interior pointer and masks the pointer itself; run with and
 without optimization. A naturally aligned field need not have its original
-low bits. For stack comparisons compile each
+low bits. Check the same address with four-, eight- and sixteen-byte entry
+guarantees (`MedFrameRegions.BorrowedAddressesKeepTheEntryABIsLowBits`).
+Keep the guaranteed residue in both views without requiring the synthetic
+buffer's stronger alignment. Verify that explicit aligned accesses still
+take precedence and invalid LLVM region alignments prevent splitting.
+For stack comparisons compile each
 export separately with the original target ABI. Check the static stack
 usage against the prologue and unwind information; local object sizes alone
 do not count register saves, outgoing arguments or alignment.

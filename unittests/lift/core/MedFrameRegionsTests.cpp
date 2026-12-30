@@ -33,6 +33,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -274,6 +275,28 @@ TEST(MedFrameRegions, TheAddressPastAnObjectIsStillItsOwn) {
   F.pass({F.place(-0x40), F.place(-0x20)});
   F.pass({F.place(-0x10)});
   EXPECT_EQ(regions(F), "[-72,-32)[-16,0)");
+}
+
+TEST(MedFrameRegions, BorrowedAddressesKeepTheEntryABIsLowBits) {
+  // The same synthetic stack buffer backs all three targets. An unbound
+  // reader of its last byte can rely only on the incoming ABI's residue.
+  for (const auto [A, Bytes] :
+       {std::pair{Arch::X86, 4}, std::pair{Arch::ARM, 8},
+        std::pair{Arch::AArch64, 16}}) {
+    SCOPED_TRACE(Bytes);
+    Frame F;
+    F.SP = stackPointer(A);
+    F.Func.CC = CallingConv::Unknown;
+    F.moveStack(-Bytes);
+    F.pass({F.place(-1)});
+    const auto Objects = settled(F, importing("observe", A));
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    const FrameRegion &Region = Objects->Regions.front();
+    EXPECT_EQ(Region.BorrowAlignment, static_cast<uint64_t>(Bytes));
+    EXPECT_EQ(frameRegionAlignment(Region, 0, false),
+              static_cast<uint64_t>(Bytes));
+  }
 }
 
 TEST(MedFrameRegions, TheCallersPartOfTheFrameIsNotTheFunctions) {
@@ -880,8 +903,9 @@ TEST(MedFrameRegions, ATransferBoundsBothBuffersButNotAnotherBorrow) {
     EXPECT_FALSE(Objects->ByNumber);
     EXPECT_EQ(text(Objects->Regions), Expected);
     ASSERT_EQ(Objects->Regions.size(), 1u);
-    EXPECT_EQ(Objects->Regions.front().KeepsLowBits,
-              Which != Copy && Which != Reversed && Which != LaterStore);
+    EXPECT_EQ(Objects->Regions.front().BorrowAlignment,
+              Which == Copy || Which == Reversed || Which == LaterStore ? 0u
+                                                                        : 16u);
   }
 }
 
@@ -1042,7 +1066,7 @@ TEST(MedFrameRegions, TheSameOperandHasOnlyOneBorrow) {
     ASSERT_EQ(Objects->Regions.size(), 1u);
     const bool OnlyForward = K == List || K == Both;
     EXPECT_EQ(Objects->Regions.front().Begin, OnlyForward ? -0x30 : -0x48);
-    EXPECT_EQ(Objects->Regions.front().KeepsLowBits, !OnlyForward);
+    EXPECT_EQ(Objects->Regions.front().BorrowAlignment, OnlyForward ? 0u : 16u);
     EXPECT_EQ(F.Func.Blocks.front().Ops[Store].PrologueSave, OnlyForward);
   }
 }
@@ -1820,7 +1844,11 @@ TEST(FrameStorage, AnAlignmentMattersWhereAnObjectOfItFits) {
   EXPECT_EQ(frameRegionAlignment({-0xC, -2}, 0x48, true), 4u);
   EXPECT_EQ(frameRegionAlignment({-0xE, -0xB}, 0x48, true), 2u);
   EXPECT_EQ(frameRegionAlignment({-0xD, -0xC}, 0x48, true), 1u);
-  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, true}, 0x48, false), 16u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 16}, 0x48, false), 16u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 8}, 0x48, false), 8u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 4}, 0x48, false), 4u);
+  // A weaker entry guarantee cannot authorize weakening an aligned access.
+  EXPECT_EQ(frameRegionAlignment({-0x18, -8, 8}, 0x48, true), 16u);
 }
 
 /// Each region's place in the storage of \p Regions, its size and the entry
@@ -1969,7 +1997,7 @@ TEST(SourceFrameAlignment, RejectsEscapesUnboundCallsAndMisalignedViews) {
   Bad.Caller.Func.ObjectRegions->Indexed = true;
   EXPECT_FALSE(alignment(Bad, image()));
   Bad = F;
-  Bad.Caller.Func.ObjectRegions->Regions.front().KeepsLowBits = true;
+  Bad.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 16;
   EXPECT_FALSE(alignment(Bad, image()));
   Bad = F;
   Bad.Caller.Func.CallInfos[0].IsIndirect = true;
@@ -2291,12 +2319,12 @@ TEST(SourceFrameObjects, RecheckEveryUseOfAnImportedBorrow) {
     // A generic import may observe an address. These complete bindings
     // establish a more specific contract for this reading view only.
     auto &Region = B.F.Func.ObjectRegions->Regions.front();
-    Region.KeepsLowBits = true;
+    Region.BorrowAlignment = 16;
     EXPECT_EQ(B.objects().size(), 4u);
-    EXPECT_TRUE(Region.KeepsLowBits);
+    EXPECT_EQ(Region.BorrowAlignment, 16u);
     B.F.add(NdOp::INT_AND, B.F.value(), {B.Buffer, number(15)});
     EXPECT_TRUE(B.objects().empty());
-    EXPECT_TRUE(Region.KeepsLowBits);
+    EXPECT_EQ(Region.BorrowAlignment, 16u);
   }
 }
 
@@ -2359,9 +2387,9 @@ TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
   F.Caller.Func.ObjectRegions->ByNumber = true;
   EXPECT_FALSE(F.proof());
   F.Caller.Func.ObjectRegions->ByNumber = false;
-  F.Caller.Func.ObjectRegions->Regions.front().KeepsLowBits = true;
+  F.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 16;
   EXPECT_FALSE(F.proof());
-  F.Caller.Func.ObjectRegions->Regions.front().KeepsLowBits = false;
+  F.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 0;
   ASSERT_TRUE(F.proof());
   F.Caller.load(F.Caller.place(-92), 4);
   EXPECT_FALSE(F.proof());

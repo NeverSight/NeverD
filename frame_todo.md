@@ -22,6 +22,13 @@
 - 若两端直接读写的字段都比整次复制短，保留同一记录中的字段及其余被复制的字节。不能把字段拆成独立变量，也不能退化为只显示整个栈的字节数组。复验 `CDisplayFrameRecord.OnlyConfinedImportedTransfersCanUseScalarLocals`。
 - 已验证的字节复制只证明本次使用不观察地址数值。若直接被调方又把字段交给有界的无返回值复制，按寄存器和栈形参逐一核实用途。它不能授权删除实参槽，也不能抵消同一指针的其他读者。复验 `MedFrameRegions.ATransferBoundsBothBuffersButNotAnotherBorrow` 与 `SourceFrameAlignment.ATransferThroughABorrowerCanStillBeMemoryOnly`，另查默认视图有没有退回不必要的强对齐。
 
+### 接入独立对象显示后的对照
+
+- `ddc8540fa8` 对 `b9bc5b80d9`：默认 CLI、普通 F5 和完整布局都重新核对 47 个入口的两路输出。默认与完整各 94 份独立 C，只有 `0x12D30` 的两路从 120 变为 104；没有增栈。这里是相邻版本比较，不代表所有函数都等于原始 PE。
+- `0x12480` 的两个句柄、两个描述符和共享宽字符缓冲区是新主线已经有的拆分。共 84 个宽字符，第二段相对起点偏移 40 个元素（80 字节）。第二个地址不是新数组。默认 HighC / LLVMC 为 296 / 296，完整为 312 / 296。整文件默认仍保留共享记录，不能拿它代替单函数输出。
+- `frame_views.zeros` 必须绑定当前原始字节。上例的两句柄清零可以展开；`0x12AE0` 嵌套字段上的 16 字节清零不能套用这条改写。复验全选还原原文、两种方言和开关布局后的行映射。
+- 交叉回编发现：若一律按合成栈的 16 字节对齐，ARMv7 的 8 份异常处理输出会多用栈。借用地址的低位约束应来自 `guaranteedEntryStackAlignment`，不是合成缓冲区或字段大小。由 MedIR 在 `FrameRegion::BorrowAlignment` 记录，LLVM 元数据传递，两路仍取实际访问和借用所需对齐的较大值。检查 `MedFrameRegions.BorrowedAddressesKeepTheEntryABIsLowBits`，再对照 `HighCFrameStorage.AnObservedByteNeedsOnlyTheBorrowedResidue` 和 `LLVMFrameRegions.TheBorrowedResidueSurvivesTheMetadata`。
+
 ### 共享显示接入后的逐函数对照
 
 以下是 `93a87ee5ca` 的改动相对 `67040ea1fc` 的独立 Release 试编。47 个入口 × HighC / LLVMC × 普通 CLI / 完整布局共 188 份 C。每份都用 Windows x64 GNU 目标的 Clang 22.1.6、`-O2` 和两种汇编方言分别编译。各路只有 `0x12D30` 的栈发生变化：120 → 104 字节，其余 46 个入口不变。这不是相对最初驱动的差值。

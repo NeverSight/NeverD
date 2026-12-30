@@ -1874,10 +1874,11 @@ FrameRegions RegionFinder::settle() {
     // At a shared boundary the address belongs to the following region.
     const bool IncludesEnd = I + 1 == Objects.Regions.size() ||
                              Objects.Regions[I + 1].Begin > Region.End;
-    Region.KeepsLowBits =
-        MovingLowBits ||
+    if (MovingLowBits ||
         (First != LowBits.end() &&
-         (*First < Region.End || (*First == Region.End && IncludesEnd)));
+         (*First < Region.End || (*First == Region.End && IncludesEnd))))
+      Region.BorrowAlignment =
+          guaranteedEntryStackAlignment(Image.Arch, Format, Func.EntryKind);
   }
   Objects.Indexed = Indexed;
   Objects.ByNumber = ByNumber;

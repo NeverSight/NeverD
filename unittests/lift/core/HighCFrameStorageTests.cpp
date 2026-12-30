@@ -713,7 +713,7 @@ TEST(HighCFrameStorage, AnObjectIsAsAlignedAsItsUsesNeed) {
 }
 
 TEST(HighCFrameStorage, ACallCanObserveTheLowBitsOfASmallObject) {
-  Printed C({{-16, -8, true}});
+  Printed C({{-16, -8, 16}});
   C.store(P::at(-16), P::parameter(0))
       .call("change", {P::at(-16)})
       .returns(word(-16));
@@ -726,6 +726,25 @@ TEST(HighCFrameStorage, ACallCanObserveTheLowBitsOfASmallObject) {
       return 0;
     }
     int main(void) { return f(5, 7) != 13; }
+  )");
+}
+
+TEST(HighCFrameStorage, AnObservedByteNeedsOnlyTheBorrowedResidue) {
+  Printed C({{-13, -12, 8}});
+  C.store(P::at(-13), number(7, 1))
+      .call("change", {P::at(-13)})
+      .returns(word(-13, 1));
+  // The entry is eight past a multiple of sixteen. The byte lies three
+  // past a multiple of eight, not necessarily eleven past one of sixteen.
+  const std::string Decl = C.declares();
+  EXPECT_NE(Decl.find("_Alignas(8)"), std::string::npos) << Decl;
+  EXPECT_NE(Decl.find("gap0[3]"), std::string::npos) << Decl;
+  C.runs(R"(
+    int change(uintptr_t p) {
+      *(uint8_t *)p += p & 7;
+      return 0;
+    }
+    int main(void) { return f(0, 0) != 10; }
   )");
 }
 

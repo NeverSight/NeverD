@@ -16426,10 +16426,14 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   within the record, never as a separate allocation.
 - A pointer passed to another function can tell it the low bits of a
   stack address. Even a single byte or an unaligned field can do so.
-  `FrameRegion::KeepsLowBits` preserves the region's original displacement
-  modulo stack alignment in both views, including after the LLVM frame
-  split. This is a property of the **address**, not a requirement that
-  the field itself be aligned. A verified byte transfer reads or writes
+  `FrameRegion::BorrowAlignment` preserves the region's original displacement
+  modulo the alignment guaranteed by the entry ABI in both views, including
+  after the LLVM frame split. Zero means no such observation. The alignment
+  of the synthetic buffer is not an entry guarantee: an AAPCS32 borrow
+  preserves the residue modulo eight, not sixteen. A stronger alignment
+  required by an actual access still wins. This is a property of the
+  **address**, not a requirement that the field itself be aligned.
+  A verified byte transfer reads or writes
   contents, not an address value. This exemption belongs to that operand:
   another use of the very same address can still require its low bits.
   A direct Win64 borrower may itself pass a field to a verified void byte
@@ -16697,9 +16701,9 @@ alignment. Otherwise omit the qualifier if the element type suffices, or
 show just the proved minimum. A raw byte array used only by direct element
 loads and stores needs no stronger alignment either.
 
-A region marked `KeepsLowBits` permits neither a suffix split nor a weaker
-alignment on the intact object. Even a byte access can be accompanied by
-an observation of the address itself.
+A region with nonzero `BorrowAlignment` permits neither a suffix split nor
+a weaker alignment on the intact object. Even a byte access can be
+accompanied by an observation of the address itself.
 
 For an intact Win64 object, `sourceFrameAlignment` can instead provide
 `frame_alignment` (`bytes`, `alignment` and optional `element_bytes`).

@@ -10760,7 +10760,7 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries,
         const auto &Actual = Caller->ObjectRegions->Regions.front();
         EXPECT_EQ(Actual.Begin, Object->Begin);
         EXPECT_EQ(Actual.End, Object->End);
-        EXPECT_EQ(Actual.KeepsLowBits, Object->KeepsLowBits);
+        EXPECT_EQ(Actual.BorrowAlignment, Object->BorrowAlignment);
       }
     }
     std::string Source;
@@ -10888,7 +10888,7 @@ TEST(Win64CallContract, FrameStorageIsIndependentOfListingAnImportStub) {
     if (!Whole)
       Entries.insert(Text);
     for (const auto &[Route, Source] :
-         bothViews(Image, Entries, FrameRegion{-16, 0, true}))
+         bothViews(Image, Entries, FrameRegion{-16, 0, 16}))
       EXPECT_NE(body(Source, "wrap").find("__getmainargs("), std::string::npos)
           << Route << "\n"
           << Source;
@@ -10923,8 +10923,11 @@ TEST(Win64CallContract, AByteTransferCanEndBeforeTheTopOfTheFrame) {
     // the import. The name alone is not a callable storage identity.
     ASSERT_TRUE(Image.recordImportStorageSlot(
         slot(0), "memmove", 0, ImportStorageEvidence::ImportDirectory));
+    // Both operands bind to the byte transfer, its return is dead and
+    // neither address has another reader. Preserve the entire copy but
+    // don't impose an address-value constraint on either operand.
     for (const auto &[Route, Source] :
-         bothViews(Image, {Text}, FrameRegion{-88, -44, true})) {
+         bothViews(Image, {Text}, FrameRegion{-88, -44, 0})) {
       SCOPED_TRACE(Route);
       // A pointer to the source is not a pointer-sized memory access.
       // An eight-byte member would round the 44-byte record up to 48.
@@ -11049,7 +11052,7 @@ TEST(Win64CallContract, FrameStorageKeepsInteriorPointersAndObservedHomes) {
     auto Image =
         makeImage(Code, {{Text, "use_record"}, {Reader, "read_record"}}, {});
     describeSavedFrame(Image, Text + Caller.size(), 0x50);
-    const FrameRegion Object{First - 0x58, -8, true};
+    const FrameRegion Object{First - 0x58, -8, 16};
     for (const auto &[Route, Source] :
          bothViews(Image, {Text, Reader}, Object)) {
       SCOPED_TRACE(Route);

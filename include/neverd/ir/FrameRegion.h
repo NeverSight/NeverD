@@ -32,10 +32,10 @@ namespace neverd {
 struct FrameRegion {
   int64_t Begin = 0;
   int64_t End = 0;
-  /// A callee may observe the low bits of an address in this region.
-  /// They are fixed by the stack even for a single byte or an interior
-  /// pointer whose own natural alignment is smaller.
-  bool KeepsLowBits = false;
+  /// When a callee can observe an address, keep its displacement modulo
+  /// the entry ABI's guaranteed stack alignment, even for a single byte.
+  /// Zero means that no borrow imposes this constraint.
+  uint64_t BorrowAlignment = 0;
 
   bool operator==(const FrameRegion &) const = default;
 };
