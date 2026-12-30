@@ -342,7 +342,6 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   struct Input {
     Registers GPRs;
     size_t Predecessors = 0;
-    bool Scanned = false;
     BlockProof Proof;
   };
   llvm::SmallDenseMap<int, Input, 2> Inputs;
@@ -367,8 +366,6 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   while (!Ready.empty()) {
     const int Id = Ready.pop_back_val();
     auto &In = Inputs.find(Id)->second;
-    const bool First = !In.Scanned;
-    In.Scanned = true;
     EntryValues Values(In.GPRs, WordPointers);
     const LowBlock &Block = Function.Blocks[Id];
     BlockProof Proof;
@@ -400,8 +397,6 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
         // A branch to its own resume address still has two machine paths.
         if (Skip && Execute)
           Changed |= intersect(State.GPRs, Skipped->Before);
-        if (First)
-          ++State.Predecessors;
         if (Changed)
           Ready.insert(Succ);
         Proof.Edges.emplace_back(Succ,
@@ -410,6 +405,13 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
     }
     Inputs.find(Id)->second.Proof = std::move(Proof);
   }
+
+  // Count the final edges. A loop may initially carry an entry-relative
+  // register through a call, then lose it when the back edge arrives.
+  // Its earlier continuation must no longer justify a successor.
+  for (const auto &[Id, State] : Inputs)
+    for (const auto &[Succ, Words] : State.Proof.Edges)
+      ++Inputs.find(Succ)->second.Predecessors;
 
   // An opaque predecessor (for example a separate entry) can
   // arrive with every entry-derived register clobbered. No descendant can

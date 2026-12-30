@@ -772,6 +772,30 @@ TEST(MIPSEntryGP, LoopProjectionsHoldOnEveryVisit) {
         }
 }
 
+TEST(MIPSEntryGP, ASecondVisitCanLoseTheLastCarrierAcrossACall) {
+  for (bool N32 : {false, true})
+    for (bool Little : {false, true})
+      for (bool Clobber : {false, true}) {
+        SCOPED_TRACE(testing::Message() << N32 << Little << Clobber);
+        const uint32_t Words[] = {0x03e08825, // or s1,ra,zero
+                                  0x03208025, // or s0,t9,zero
+                                  0x0c004054, // loop: jal 0x10150
+                                  0,
+                                  0x10400003, // beq v0,zero,exit
+                                  0,
+                                  0x1000fffb,                 // b loop
+                                  Clobber ? 0x00408025u : 0u, // or s0,v0,zero
+                                  0x3c080001,                 // exit: lui $8,1
+                                  0x25088000, // addiu $8,$8,-0x8000
+                                  0x01104000u | (N32 ? 0x21u : 0x2du),
+                                  0x65028070, // daddiu v0,$8,-0x7f90
+                                  0x0220f825, // or ra,s1,zero
+                                  0x03e00008,
+                                  0};
+        expectPICAddress(N32, Little, Words, !Clobber, 4);
+      }
+}
+
 TEST(MIPSEntryGP, BranchLikelyToItsResumeMergesBothSlotStates) {
   for (bool N32 : {false, true})
     for (bool Little : {false, true})
