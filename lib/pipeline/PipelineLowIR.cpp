@@ -7883,7 +7883,7 @@ void Pipeline::buildLowIR(
     }
     // A `bsr` the code reaches only with a nonzero source writes its result:
     // the kept destination is no read of it.
-    foldGuardedZeroSelects(Low);
+    foldGuardedZeroSelects(Low, &Img);
 
     Result.LowFuncs.push_back(std::move(Low));
     if (AuditIt != Result.FunctionAudits.end())

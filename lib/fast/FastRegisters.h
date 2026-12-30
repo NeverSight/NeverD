@@ -353,6 +353,10 @@ struct RegisterModel {
   /// keeps the others, and a cell whose incoming bytes nothing reads is no
   /// argument (FunctionFlow::undemandedArguments).
   bool WritesArgumentBytes = false;
+  /// Leaf functions may preserve an otherwise unused integer argument
+  /// register by saving an entire word in their own frame and restoring
+  /// it before returning. Any exposed frame address keeps such a save.
+  bool PreservesArgumentWords = false;
   /// Where the stack lies in a window of the address space that pointers
   /// narrower than an address reach: the AVR's 16-bit data pointers reach
   /// its data space, at 0x800000 in the image. A frame address cut to such

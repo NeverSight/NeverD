@@ -910,6 +910,30 @@ def check_raw_kernel_platform(neverd, folder):
     assert "Platform: darwin" in info(bad_index=True)
 
 
+def check_patchable_entries(neverd, folder):
+    # No call sites. A symbol and two ftrace NOPs precede each prologue.
+    # In the first function the argument copy also precedes PACIASP.
+    path = folder / "patchable.Image"
+    at, base = 0x400, 0x530000
+    labels = [(at, "tpatchable_add"), (at + 32, "Tpatchable_next")]
+    data = bytearray(make_image(0x1000, extra_symbols=labels))
+    struct.pack_into("<7I", data, at, NOP, NOP, 0xAA0003E2, PACIASP,
+                     0x91001C40, AUTIASP, RET)  # mov x2,x0; add x0,x2,#7
+    struct.pack_into("<6I", data, at + 32, NOP, NOP, PACIASP,
+                     0xD2800240, AUTIASP, RET)
+    path.write_bytes(data)
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    entry = base + at
+    funcs = json.loads(subprocess.check_output([neverd, "funcs", "--json", *opts]))
+    starts = {int(f["addr"], 16) for f in funcs}
+    assert {x for x in starts if entry <= x < entry + 56} == {entry, entry + 32}
+    for route in (["decompile"], ["decompile", "--llvm"],
+                  ["decompile", "--llvm", "--llvm-opt=O0"], ["fast-decompile"]):
+        source = subprocess.check_output([neverd, *route, *opts, f"--func={entry:#x}"],
+                                         text=True)
+        assert re.search(r"\breturn\b[^;]*\+ 7\b", source), (route, source)
+
+
 def check_kernel_signature_entries(neverd, folder):
     # This leaf is not called and has no entry marker. A text label alone
     # does not make it a function, and the PAT must prove every byte and
@@ -3003,6 +3027,7 @@ def main():
     if args.group in (None, "Kallsyms"):
         with tempfile.TemporaryDirectory() as directory:
             check_raw_kernel_platform(args.neverd, Path(directory))
+            check_patchable_entries(args.neverd, Path(directory))
             check_kernel_signature_entries(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))

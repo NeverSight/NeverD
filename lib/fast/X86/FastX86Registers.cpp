@@ -50,6 +50,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
     Model.listStackArgumentsByLayout();
     Model.PushesUnreadArguments = !Model.CallerHomesArguments;
     Model.PopsRoom = Model.PushesUnreadArguments;
+    // Linux helpers may preserve caller-saved registers for inline callers.
+    Model.PreservesArgumentWords = bool(Image.X86LinuxSites);
     // A Windows program's imports take what the Windows user-mode headers
     // declare.
     if (Model.CallerHomesArguments && windowsUserImage(Image))

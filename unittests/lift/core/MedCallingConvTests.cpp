@@ -13398,6 +13398,88 @@ TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
   LowFunc Rewritten = Build(/*OnNonzeroEdge=*/true, /*WriteRdiFirst=*/true);
   EXPECT_EQ(foldGuardedZeroSelects(Rewritten), 0u);
 
+  // CMP/JAE excludes zero only on the unsigned lower-bound arm. The same
+  // inequality inside the successor does not become an exact zero test.
+  auto Compared = [&](NdOp Opcode, uint64_t Bound, bool Taken) {
+    LowFunc F = Build(!Taken, false);
+    auto &Ops = F.Blocks[0].Ops;
+    Ops[1].Opcode = Opcode;
+    Ops[1].Inputs[0] = Rdi;
+    Ops[1].Inputs[1] = NdVar::cst(Bound, 8);
+    return F;
+  };
+  auto Above = Compared(NdOp::INT_LESS, 2, false);
+  EXPECT_EQ(foldGuardedZeroSelects(Above), 1u);
+  auto Below = Compared(NdOp::INT_LESS, 2, true);
+  EXPECT_EQ(foldGuardedZeroSelects(Below), 0u);
+  auto IncludesZero = Compared(NdOp::INT_LESS, 0, false);
+  EXPECT_EQ(foldGuardedZeroSelects(IncludesZero), 0u);
+  auto Signed = Compared(NdOp::INT_SLESS, UINT64_MAX, false);
+  EXPECT_EQ(foldGuardedZeroSelects(Signed), 0u);
+  auto Inexact = Compared(NdOp::INT_LESS, 2, false);
+  Inexact.Blocks[1].Ops[0].Opcode = NdOp::INT_LESS;
+  Inexact.Blocks[1].Ops[0].Inputs[1] = NdVar::cst(7, 8);
+  EXPECT_EQ(foldGuardedZeroSelects(Inexact), 0u);
+  auto Clobbered = Compared(NdOp::INT_LESS, 2, false);
+  LowOp Partial;
+  Partial.Opcode = NdOp::COPY;
+  Partial.Output = NdVar::reg(x86reg::RDI, 1);
+  Partial.addInput(NdVar::cst(0, 1));
+  auto &BeforeBranch = Clobbered.Blocks[0].Ops;
+  BeforeBranch.insert(BeforeBranch.end() - 1, Partial);
+  EXPECT_EQ(foldGuardedZeroSelects(Clobbered), 0u);
+
+  // A scan through memory must read the exact word just spilled, with
+  // ordinary frame addressing and no unobserved store or call between.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  const auto SP = NdVar::reg(x86reg::RSP, 8);
+  const auto Word = NdVar::tmp(32, 8);
+  auto Spill = Compared(NdOp::INT_LESS, 2, false);
+  auto &Scan = Spill.Blocks[1].Ops;
+  Scan[0].Inputs[0] = Scan[1].Inputs[0] = Word;
+  Scan.insert(Scan.begin(), {LowOp{.Opcode = NdOp::INT_SUB,
+                                   .Output = SP,
+                                   .Inputs = {SP, NdVar::scalar(8, 8)},
+                                   .NumInputs = 2,
+                                   .Addr = 0x1005},
+                             LowOp{.Opcode = NdOp::STORE,
+                                   .Inputs = {SP, Rdi},
+                                   .NumInputs = 2,
+                                   .Addr = 0x1006},
+                             LowOp{.Opcode = NdOp::LOAD,
+                                   .Output = Word,
+                                   .Inputs = {SP},
+                                   .NumInputs = 1,
+                                   .Addr = 0x1008}});
+  EXPECT_EQ(foldGuardedZeroSelects(Spill), 0u);
+  auto ChangedSpill = [&](auto Change) {
+    auto Other = Spill;
+    Change(Other.Blocks[1].Ops);
+    EXPECT_EQ(foldGuardedZeroSelects(Other, &Image), 0u);
+  };
+  ChangedSpill([&](auto &Ops) { Ops[1].Inputs[1] = R8; });
+  ChangedSpill([](auto &Ops) { Ops[1].Inputs[1].Size = 4; });
+  ChangedSpill(
+      [](auto &Ops) { Ops[2].MemoryOrdering = NdMemoryOrdering::Acquire; });
+  ChangedSpill([](auto &Ops) {
+    Ops[1].MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  });
+  ChangedSpill([](auto &Ops) {
+    Ops.insert(Ops.begin() + 2, LowOp{.Opcode = NdOp::CALL,
+                                      .Inputs = {NdVar::cst(0x2000, 8)},
+                                      .NumInputs = 1,
+                                      .Addr = 0x1007});
+  });
+  ChangedSpill([&](auto &Ops) {
+    Ops.insert(Ops.begin() + 2, LowOp{.Opcode = NdOp::STORE,
+                                      .Inputs = {SP, R8},
+                                      .NumInputs = 2,
+                                      .Addr = 0x1007});
+  });
+  EXPECT_EQ(foldGuardedZeroSelects(Spill, &Image), 1u);
+
   // A loop checks the initial count on one edge and its current value on
   // the back edge. A test on just one of those edges is insufficient.
   auto Loop = [&](bool EnterNonzero, bool RepeatNonzero) {

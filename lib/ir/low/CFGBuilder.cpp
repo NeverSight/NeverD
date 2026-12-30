@@ -1116,7 +1116,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
         continue;
     }
     if (OwnInteriorCallSites.empty()) {
-      foldGuardedZeroSelects(Func);
+      foldGuardedZeroSelects(Func, &Img);
       fuseAVRPairs(Img, Dec, Func);
       return Func;
     }
@@ -1149,7 +1149,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
                               *Verdict.Unproven))
         Func.UnsupportedInstructionAddresses.push_back(*Verdict.Unproven);
     }
-    foldGuardedZeroSelects(Func);
+    foldGuardedZeroSelects(Func, &Img);
     fuseAVRPairs(Img, Dec, Func);
     return Func;
   }

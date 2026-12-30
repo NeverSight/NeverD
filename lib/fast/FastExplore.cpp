@@ -33,6 +33,7 @@
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -1207,10 +1208,12 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
       if (Templates.enabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
-        // A direct call to a PC thunk lifts to a register copy. Check
-        // this occurrence's target even when another call filled the slot.
+        // A direct call to a PC thunk or a jump to a Linux return thunk
+        // needs a site-specific lift even if the opcode has a template.
         uint64_t Register = 0;
         if (Control.ready() &&
+            !(Image.X86LinuxSites && BytesHere[0] == 0xe9 &&
+              Control.Target == Image.X86LinuxSites->ReturnThunk) &&
             !(ReturnsCallAddress &&
               Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
@@ -1507,6 +1510,19 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           return Refuse(std::string(Failure.what()) +
                         ", relocation extends past the decoded instruction");
         return Refuse(Failure.what());
+      }
+      // A Linux return thunk pops the caller's PC without writing a
+      // result. Preserve the caller's accumulator exactly as a RET does.
+      if (Image.X86LinuxSites && Ops.size() == Insn.First + 1) {
+        auto &Op = Ops.back();
+        if (Op.Opcode == NdOp::BRANCH && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst() &&
+            Image.X86LinuxSites->isReturnThunkJump(Image, Cur, Size,
+                                                   Op.Inputs[0].Offset)) {
+          const auto &TRI = getTargetRegInfo(Image.Arch);
+          Op.Opcode = NdOp::RETURN;
+          Op.Inputs[0] = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+        }
       }
       // A call or a jump through a slot that always holds one of the
       // image's own functions goes to that function.

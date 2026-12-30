@@ -947,11 +947,14 @@ void CFGBuilder::rewriteOwnInteriorTailReturn(const BinaryImage &Img,
   // ordinary tail-call conversion, on both passes of the slot proof.
   const unsigned StoreSize = Img.Arch == Arch::X64 ? 4 : 3;
   const bool ViaThunk =
-      !OwnInteriorCallSites.empty() && Rec.IsBranch && !Rec.IsIndirect &&
-      !Rec.IsCond && Rec.Size == 5 && Rec.Addr >= StoreSize &&
-      OwnInteriorCallSites.count(Rec.Addr - StoreSize) && Rec.Ops.size() == 1 &&
+      Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCond && Rec.Ops.size() == 1 &&
       Rec.Ops.front().Opcode == NdOp::BRANCH &&
-      isX86LinuxPlainReturn(Img, Rec.Addr);
+      ((Img.X86LinuxSites && Img.X86LinuxSites->isReturnThunkJump(
+                                 Img, Rec.Addr, Rec.Size, Rec.BranchTarget)) ||
+       (Rec.Size == 5 && !OwnInteriorCallSites.empty() &&
+        Rec.Addr >= StoreSize &&
+        OwnInteriorCallSites.count(Rec.Addr - StoreSize) &&
+        isX86LinuxPlainReturn(Img, Rec.Addr)));
   if (ViaThunk) {
     const auto &TRI = getTargetRegInfo(Img.Arch);
     auto &Ret = Rec.Ops.front();

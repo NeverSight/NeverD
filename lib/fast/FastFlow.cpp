@@ -1947,6 +1947,12 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     const unsigned All = lowWords(Registers.IntegerArguments.size());
     return All && (listed(S) & All) == All;
   };
+  const bool PrivateWords =
+      Registers.PreservesArgumentWords &&
+      llvm::none_of(Body.Statements, [](const Statement &S) {
+        return S.Kind == StatementKind::Call ||
+               S.Kind == StatementKind::TailCall;
+      });
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     uint32_t SinceCall = B.FirstStatement;
@@ -2016,7 +2022,15 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       // Only a push is there for the room: code no compiler improved also
       // moves each argument to its place in the frame. What a landing pad
       // starts with is no argument, however it is stored.
-      if (!S.Pushes && !(Stored->Kind == ValueKind::Entry && PadValue(*Stored)))
+      // An x86-64 Linux leaf may save a whole argument register in its
+      // private frame without a push. The caller can see incoming slots.
+      const bool PrivateSave =
+          PrivateWords && !S.Pushes && S.Size == Word && At <= -int64_t(Word) &&
+          Stored->Kind == ValueKind::Entry &&
+          llvm::is_contained(Registers.IntegerArguments, Stored->A) &&
+          !writtenOnEntry(Id, Stored->A);
+      if (!S.Pushes && !PrivateSave &&
+          !(Stored->Kind == ValueKind::Entry && PadValue(*Stored)))
         continue;
       // What a call left undefined, and a register no call keeps as the
       // function was entered with it, are nobody's values.
@@ -2047,7 +2061,9 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           (!Whole || S.Size == Registers.cellBytes(Stored->A)) &&
           IsArgument(Stored->A) &&
           (Registers.PopsRoom || !writtenOnEntry(Id, Stored->A)))
-        Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
+        Candidates.push_back({At, S.Size, I,
+                              PrivateSave ? Holds::ShownWord : Holds::Nothing,
+                              true});
     }
   }
   if (Candidates.empty())

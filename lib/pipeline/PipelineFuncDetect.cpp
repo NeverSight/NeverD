@@ -22,6 +22,7 @@
 #include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ExceptionInfo.h"
+#include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -342,6 +343,12 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
         Name = *DF;
     }
   }
+  // Only the requested entry, never a discovered neighbour or an
+  // automatically added unwind handler, may use an explicit-only export.
+  if (Img.AArch64LinuxKernel && Opts.OnlyFunctionEntries.size() == 1)
+    for (auto &[Addr, Name] : FuncEntries)
+      if (Addr == *Opts.OnlyFunctionEntries.begin())
+        nameSelectedKernelFunction(Img, Addr, Name);
   if (Dbg && Dbg->hasInfo() && Opts.OnlyFunctionEntries.empty()) {
     const size_t Detected = FuncEntries.size();
     mergeDebugSymbols(FuncEntries, *Dbg);

@@ -21,10 +21,12 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -50,6 +52,46 @@ using namespace neverd::fast;
 namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+// A bit scan keeps its old destination only on zero. Test the evaluated
+// source: a private spill and reload can still name the exact incoming
+// value, while a partial write or an intervening call can change it.
+bool excludesScanZero(const ExploredFunction &F, const FunctionGraph &G,
+                      const RegisterModel &Registers, const ValueGraph &Values,
+                      uint32_t Current, Value Condition) {
+  const Block &B = G.Blocks[Current];
+  if (Current == G.Entry || B.ExceptionEntry || B.PredCount != 1 ||
+      !Values.isOperation(Condition, NdOp::INT_EQUAL))
+    return false;
+  const auto &Test = Values.node(Condition);
+  const Value Tested = Values.asConstant(Test.B) == 0   ? Test.A
+                       : Values.asConstant(Test.A) == 0 ? Test.B
+                                                        : NoValue;
+  if (Tested == NoValue)
+    return false;
+  const auto &Source = Values.node(Tested);
+  if (Source.Kind != ValueKind::Entry || Source.B != Current)
+    return false;
+  const Block &Pred = G.Blocks[G.preds(B).front()];
+  if (Pred.Count < 2 || Pred.Taken == Pred.Next || Pred.CaseCount)
+    return false;
+  const auto &Jump = F.Instructions[Pred.First + Pred.Count - 1];
+  const auto &Compare = F.Instructions[Pred.First + Pred.Count - 2];
+  if (Jump.Leaves != Transfer::ConditionalJump || Jump.Gap || Compare.Gap)
+    return false;
+  // Replay only the comparison and branch. Bind their occurrence operands
+  // without editing shared instruction templates.
+  std::vector<LowOp> Ops;
+  Ops.reserve(Compare.Count + Jump.Count);
+  for (const auto *I : {&Compare, &Jump})
+    for (const auto &Op : F.Ops[*I])
+      Ops.push_back(F.Ops.expand(*I, Op));
+  const auto Reg = guardedNonzeroRegister(Ops, Pred.Taken == Current);
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  return Reg && Registers.locate(Reg->Offset, Cell, Within) &&
+         Cell == Source.A && Within + Reg->Size <= Source.Size;
+}
 
 /// Whether an operation only computes a value from its inputs.
 constexpr bool computesValue(NdOp Opcode) {
@@ -2712,6 +2754,21 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                                                                           : 0);
         else if (Op.NumInputs && (A = read(Op.Inputs[0])) == NoValue)
           return false;
+        if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+            Op.Output.isReg() && Op.Inputs[1] == Op.Output &&
+            Op.Inputs[2].Size == Op.Output.Size &&
+            llvm::any_of(Ops.take_front(Index),
+                         [](const WalkOp &Prev) {
+                           return Prev.Opcode == NdOp::LZCOUNT;
+                         }) &&
+            excludesScanZero(*Function, *Graph, Registers, Values, Current,
+                             A)) {
+          // Do not mark the old destination as an incoming parameter.
+          const Value V = read(Op.Inputs[2]);
+          if (V == NoValue || !write(Op.Output, V))
+            return false;
+          continue;
+        }
         if (Op.NumInputs >= 2 && (B = read(Op.Inputs[1])) == NoValue)
           return false;
         if (Op.NumInputs == 3 && (C = read(Op.Inputs[2])) == NoValue)
@@ -2768,6 +2825,33 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       const Value V = read(Op.Inputs[1]);
       if (Address == NoValue || V == NoValue)
         return false;
+      // A compiler may reserve a word with PUSH of an incoming register
+      // and immediately replace the whole word. The stack adjustment stays.
+      // No intervening instruction or memory read can have seen the store.
+      if (FixedImage && FixedImage->Arch == Arch::X64 &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Values.isStack(Address) && Values.stackOffset(Address) <= -8 &&
+          Values.node(V).Size == 8 &&
+          Body->Statements.size() > Body->Blocks[Current].FirstStatement &&
+          Instruction > Graph->Blocks[Current].First + 1) {
+        const Statement &Last = Body->Statements.back();
+        const auto &Prior = Function->Instructions[Instruction - 2];
+        if (Last.Kind == StatementKind::Store &&
+            Last.Address == Prior.Address && !Last.Space && Last.Size == 8 &&
+            Values.isStack(Last.A) &&
+            Values.stackOffset(Last.A) == Values.stackOffset(Address) &&
+            Values.node(Last.B).Kind == ValueKind::Entry && !Prior.Gap &&
+            Prior.Count == 2 &&
+            llvm::all_of(Ops.take_front(Index),
+                         [](const WalkOp &P) { return isPure(P.Opcode); })) {
+          const auto Push = Function->Ops[Prior];
+          if (Push[0].Opcode == NdOp::INT_SUB &&
+              Push[1].Opcode == NdOp::STORE &&
+              Push[1].MemoryOrdering == NdMemoryOrdering::None)
+            Body->Statements.pop_back();
+        }
+      }
       const size_t Before = Body->Statements.size();
       storeAt(Address, V, static_cast<uint8_t>(Op.MemoryAddressSpace),
               Insn.Address);
@@ -3194,6 +3278,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
           Written &= ~(uint64_t(1) << Registers.ModuleRegister);
+        // Keep the instrumentation call visible. A checked, inactive
+        // __fentry__ returns with the argument registers untouched even
+        // when the selected function is the only body being read.
+        const bool PreservesRegisters =
+            FixedImage && FixedImage->X86LinuxSites && Named &&
+            Op.Opcode == NdOp::CALL &&
+            FixedImage->X86LinuxSites->isPreservingProbe(
+                *FixedImage, Function->Entry, Insn.Address, *Named);
+        if (PreservesRegisters)
+          Written = 0;
         SinceCall = {};
         LeftSome |= ByWalk && (Written & OnlyArguments) != OnlyArguments;
         const uint32_t Now = ++Tick;
@@ -3203,14 +3297,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           LostTick[Cell] = Now;
           LostBy[Cell] = Id;
         }
-        WideLostTick = Now;
-        WideLostBy = Id;
+        if (!PreservesRegisters) {
+          WideLostTick = Now;
+          WideLostBy = Id;
+        }
         for (unsigned K = 0; K < 3; ++K) {
           const uint32_t Cell = resultCell(K);
           if (Cell == UINT32_MAX)
             continue;
           if (Cell < 64 ? (Written >> Cell) & 1
-                        : !Registers.CallPreserved[Cell])
+                        : !PreservesRegisters && !Registers.CallPreserved[Cell])
             ResultUses[K] =
                 (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
           else if (!Checks)

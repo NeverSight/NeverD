@@ -43,6 +43,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
+#include "neverd/decode/X86/X86LinuxHweight.h"
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
@@ -4399,6 +4400,8 @@ struct NativeFunctionIndex {
   /// Names which identify floating environment operations, independent of
   /// the entry being read and of any facts inferred from its instructions.
   std::vector<va_t> FloatingEnvironment;
+  /// A unique spelling is a candidate only. Check the code for each read.
+  std::optional<va_t> I386HweightEntry;
   CodeLabels Labels;
   /// What is stated of functions of the image, by entry, where the places
   /// it puts their arguments in are ones the route names.
@@ -4441,9 +4444,13 @@ NativeFunctionIndex::NativeFunctionIndex(
     indexListedNames(Functions, Lifetime, &Image.ObjectExternFunctionEntries);
     if (Ready)
       Ready(Listed);
-    for (size_t I = 0; I < Listed.size(); ++I)
-      if (isFloatingEnvironmentRoutine(*Names.Spellings[I]))
+    for (size_t I = 0; I < Listed.size(); ++I) {
+      const llvm::StringRef Name = *Names.Spellings[I];
+      if (isFloatingEnvironmentRoutine(Name))
         FloatingEnvironment.push_back(Listed[I]);
+      if (Image.Arch == Arch::X86 && Name == kI386LinuxHweight32)
+        I386HweightEntry = I386HweightEntry ? InvalidVA : Listed[I];
+    }
   };
   const auto Statements = [&] {
     if (!Prototypes || Prototypes->empty())
@@ -5066,6 +5073,22 @@ llvm::Error run(const BinaryImage &Image,
   }
   Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
                                    Prepared->FloatingEnvironment.end());
+  const auto HweightEntry = Prepared->I386HweightEntry;
+  // Only inspect one unambiguous definition. The caller keeps the high
+  // input in EDX across the first call and the low count in ECX across
+  // the second. Neither register is an input to the helper.
+  uint64_t HweightPreserved = 0;
+  if (HweightEntry && *HweightEntry != InvalidVA &&
+      !Facts.stated(*HweightEntry))
+    if (const Symbol *S = Image.functionNameSymbolAt(*HweightEntry);
+        S && isI386LinuxHweight32(Image, *S)) {
+      HweightPreserved = (uint64_t(1) << Registers.IntegerArguments[1]) |
+                         (uint64_t(1) << Registers.IntegerArguments[2]);
+      CalleeFacts &Known = Facts.Functions[*HweightEntry];
+      Known.Arguments.Integers = 1;
+      Known.WritesKnown = true;
+      Known.Writes = ~HweightPreserved;
+    }
   // Where a callee may take its arguments off the stack: what each import
   // takes off, through its slot or a call of its stub. A stub of an import
   // nothing says it of may take off anything.
@@ -5434,6 +5457,15 @@ llvm::Error run(const BinaryImage &Image,
   // The register cells below 64 each function or what it calls may write.
   std::vector<uint64_t> Writes(Count);
   const auto ResolveWrites = [&] {
+    // The i386 hweight helper restores the input registers it saves.
+    // In particular its temporary EDX is not a high result on return.
+    if (HweightPreserved)
+      if (const auto It = IndexOf.find(*HweightEntry); It != IndexOf.end()) {
+        const size_t I = It->second;
+        Summaries[I].Writes &= ~HweightPreserved;
+        if (!High.empty())
+          High[I].HighSet = false;
+      }
     // A callee that never returns cannot change the registers the caller
     // sees on return. Keep the edge for argument and reachability analysis
     // but exclude it from the transitive write set. The caller's code may

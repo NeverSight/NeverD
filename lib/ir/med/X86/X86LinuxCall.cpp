@@ -16,6 +16,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/X86/X86LinuxHweight.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -410,6 +411,8 @@ std::optional<X86LinuxCall> userStore(const BinaryImage &Image,
 // scratch inside the helper. A later DL/EDX read is not a second result.
 std::optional<X86LinuxCall> hweightCall(const BinaryImage &Image,
                                         const Symbol &S) {
+  if (!S.Size && isI386LinuxHweight32(Image, S))
+    return registers({RAX}, RAX, family(RAX));
   const bool Wide = S.Name == "__sw_hweight64";
   if ((!Wide && S.Name != "__sw_hweight32") || !S.IsFunc || !S.Size ||
       !Image.isCodeRange(S.Addr, S.Size))
