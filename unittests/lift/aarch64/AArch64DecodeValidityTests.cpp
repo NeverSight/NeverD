@@ -160,6 +160,55 @@ TEST(AArch64DecodeValidity, ControlFlowProbeRefusesInvalidInstructions) {
   }
 }
 
+TEST(AArch64DecodeValidity, AddSubSaveOperandsOnlyForFlagConsumers) {
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::AArch64));
+  for (uint32_t Base : {0x11001042u, 0x0b030042u, 0x0b020062u}) {
+    // add w2, w2, #4; add w2, w2, w3; add w2, w3, w2. Include
+    // the X forms, subtractions and the corresponding flag writes.
+    for (unsigned Bits = 0; Bits < 8; ++Bits) {
+      const uint32_t Word = Base | (Bits << 29);
+      SCOPED_TRACE(Word);
+      uint8_t Bytes[4];
+      writeLE<uint32_t>(Bytes, Word);
+      DecodedInsn I;
+      ASSERT_EQ(D.decodeOneForLift(Bytes, sizeof(Bytes), 0x1000, I), 4);
+      std::vector<LowOp> Ops;
+      D.liftToLow(I, Ops);
+      const auto Find = [&](NdOp Kind) {
+        return std::find_if(Ops.begin(), Ops.end(), [Kind](const LowOp &Op) {
+          return Op.Opcode == Kind;
+        });
+      };
+      const bool Sub = Bits & 2;
+      const auto Result = Find(Sub ? NdOp::INT_SUB : NdOp::INT_ADD);
+      ASSERT_NE(Result, Ops.end());
+      const auto Carry = Find(Sub ? NdOp::INT_LESS : NdOp::INT_CARRY);
+      const auto Overflow = Find(Sub ? NdOp::INT_SBOR : NdOp::INT_SOVF);
+      if (!(Bits & 1)) {
+        EXPECT_EQ(Carry, Ops.end());
+        EXPECT_EQ(Overflow, Ops.end());
+        EXPECT_TRUE(std::none_of(Ops.begin(), Result, [](const LowOp &Op) {
+          return Op.Opcode == NdOp::COPY && Op.Output.isTemp();
+        }));
+        continue;
+      }
+      ASSERT_NE(Carry, Ops.end());
+      ASSERT_NE(Overflow, Ops.end());
+      ASSERT_LT(Result, Carry);
+      ASSERT_LT(Result, Overflow);
+      for (unsigned K = 0; K != 2; ++K) {
+        EXPECT_EQ(Carry->Inputs[K], Overflow->Inputs[K]);
+        EXPECT_TRUE(Carry->Inputs[K].isTemp());
+        EXPECT_TRUE(std::any_of(Ops.begin(), Result, [&](const LowOp &Op) {
+          return Op.Opcode == NdOp::COPY && Op.Output == Carry->Inputs[K] &&
+                 Op.Inputs[0] == Result->Inputs[K];
+        }));
+      }
+    }
+  }
+}
+
 TEST(AArch64DecodeValidity, ExtendsRepeatedWordWritesOnlyOnce) {
   constexpr uint32_t MnegW8W10W1 = 0x1b01fd48u;
   uint8_t Bytes[sizeof(MnegW8W10W1)];
