@@ -2033,8 +2033,9 @@ bool HighCWriter::isOwnFunctionName(llvm::StringRef Name,
          Names->count(("_" + Clean).str());
 }
 
-void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
-                                llvm::ArrayRef<TypeRef> FramePointers) {
+std::set<std::string>
+HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
+                           llvm::ArrayRef<TypeRef> FramePointers) {
   // Block copy/dispose helpers can carry the runtime's opaque
   // _Block_object pointer in debug types. Block.h does not declare this
   // private type, so provide only the incomplete name needed for pointer
@@ -2061,19 +2062,16 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
           : 0;
   bool NeedsAArch64ResultStorage = false;
   const auto CheckType = [&](const TypeRef &Type) {
-    TypeRef Current = Type;
+    const auto *Current = Type.get();
     while (Current && Current->Kind == NdTypeKind::Ptr)
-      Current = Current->Pointee;
+      Current = Current->Pointee.get();
     NeedsBool |= Current && Current->SourceName == "bool";
     NeedsBlockObject |=
         Current && Current->Kind == NdTypeKind::Struct && !Current->IsEnum &&
         cNamedTypeSpelling(Current->SourceName) == "_Block_object";
   };
   c_detail::CallWrappers<HighFunc> Wrappers;
-  HighExprSet Seen;
-  std::function<void(const ExprPtr &)> CheckExpr = [&](const ExprPtr &Expr) {
-    if (!Expr || !Seen.insert(Expr.get()).second)
-      return;
+  const auto CheckExpr = [&](const HighExpr *Expr) {
     if (Opts.Format == BinaryFormat::COFF && isPlatformRegisterEntry(*Expr))
       NeedsMsvcIntrinsics = true;
     CheckType(Expr->Type);
@@ -2130,8 +2128,22 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
            I < Expr->Operands.size() && I < debugCallArgLimit(*Expr); ++I)
         CheckType(displayCallArgType(*Expr, I));
     }
-    for (const auto &Operand : Expr->Operands)
-      CheckExpr(Operand);
+  };
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 16> Work;
+  const auto CheckTree = [&](const ExprPtr &Root) {
+    Work.push_back(Root.get());
+    while (!Work.empty()) {
+      const auto *Expr = Work.pop_back_val();
+      if (!Expr || !Seen.insert(Expr).second)
+        continue;
+      CheckExpr(Expr);
+      // An indirect callee can itself compute a value that needs headers.
+      if (Expr->IndirectTarget)
+        Work.push_back(Expr->IndirectTarget.get());
+      for (const auto &Operand : llvm::reverse(Expr->Operands))
+        Work.push_back(Operand.get());
+    }
   };
   for (const auto &Function : Funcs) {
     if (HasMicroModes) {
@@ -2152,17 +2164,19 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Function.AArch64SVEContextRestore)
       continue;
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
-      forEachExprAndFilter(Statement, CheckExpr);
+      forEachExprAndFilter(Statement, CheckTree);
     });
   }
   // Compiler helpers belong to the emitted unit even when its caller
   // supplies the headers. Collect dependencies before the header-only exit.
-  std::set<std::string> CallTargets;
+  // An analysis-only function also needs headers and prototypes. Physical
+  // dispatch transfers have no ordinary C call signature.
+  std::set<std::string> Called;
   for (const auto &Function : Funcs)
     if (!Function.AArch64SVEContextRestore &&
         (!Opts.Image || Function.SourceTypeHint ||
          !x64DispatchFrame(*Opts.Image, Function.Entry)))
-      collectCallTargets(Function.Body, CallTargets);
+      collectCallTargets(Function.Body, Called);
   // External declarations can retain a source type that the lowered call
   // expresses only as a machine word, including a pointer to C bool.
   for (const auto &[Name, Signature] : DebugExternSigs) {
@@ -2210,7 +2224,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Has512BitInteger)
       OS << "typedef unsigned _BitInt(512) uint512_t;\n"
             "typedef _BitInt(512) int512_t;\n\n";
-    return;
+    return Called;
   }
 
   std::set<std::string> Headers;
@@ -2250,7 +2264,10 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Backing.Header)
       Headers.insert(ImageObjects.at(Backing.Base).Header);
 
-  writeSourceRecordDeclarations(Funcs, CallTargets, FramePointers);
+  writeSourceRecordDeclarations(Funcs, Called, FramePointers);
+  // Header selection also sees functions used only as addresses. Keep
+  // their names separate until the prototype pass can choose an alias.
+  auto CallTargets = Called;
   // A function whose address the code takes is declared as a callee is.
   for (const std::string &Symbol : AddressTakenFunctions) {
     const std::string Identifier = functionIdentifier(Symbol);
@@ -2402,9 +2419,11 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   }
   if (Typedefs)
     OS << "\n";
+  return Called;
 }
 
-void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
+void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
+                                    std::set<std::string> CallTargets) {
   const auto WriteDefinitionAttributes = [&](const HighFunc &Function) {
     if (isLocalWin64Definition(Function.Entry))
       OS << "static ";
@@ -2431,15 +2450,6 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       DefinedFuncs[Name.str()] = &F;
   }
 
-  std::set<std::string> CallTargets;
-  // An analysis-only function prints as ordinary C too, so its callees need
-  // the same headers and prototypes.
-  for (auto &F : Funcs)
-    // A physical dispatch transfer has no ordinary C call signature.
-    if (!F.AArch64SVEContextRestore &&
-        (!Opts.Image || F.SourceTypeHint ||
-         !x64DispatchFrame(*Opts.Image, F.Entry)))
-      collectCallTargets(F.Body, CallTargets);
   // How many bytes of each callee's result the code reads: a call a
   // statement assigns, its destination's; a call inside an expression, its
   // own type's, or all of it.  A function whose address the code only takes
@@ -2690,7 +2700,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     CallTargets.insert(Identifier);
     ExternalCallSources[Identifier].insert(Symbol);
   }
-  UnitCallTargets = CallTargets;
+  UnitCallTargets = std::move(CallTargets);
 
   for (const auto &[Name, Identifier] : SourceRuntimeDataIdentifiers) {
     if (ConflictingSourceRuntimeDataIdentities.count(Name))
@@ -2884,7 +2894,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   // function whose address the code takes is named before its body the same
   // way.
   for (const auto &[Name, Function] : DefinedFunctionsByIdentifier) {
-    if ((!CallTargets.count(Name) &&
+    if ((!UnitCallTargets.count(Name) &&
          !AddressTakenDefinitions.count(Function)) ||
         !Prototyped.insert(Function).second)
       continue;
@@ -2933,7 +2943,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   CurrentFunc = nullptr;
   Analysis = {};
 
-  for (auto &Name : CallTargets) {
+  for (const auto &Name : UnitCallTargets) {
     if (HiddenCxxCtorIdentifiers.count(Name))
       continue;
     // A stub that steps aside from a routine the C library's headers declare
@@ -6852,7 +6862,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   collectGoExceptionReferences(Funcs);
   const auto FramePointers = collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
-  writeIncludes(Funcs, FramePointers);
+  auto Called = writeIncludes(Funcs, FramePointers);
   NeedsAArch64ShadowStack = Opts.TheArch == Arch::AArch64 &&
                             llvm::any_of(Funcs, [](const HighFunc &Func) {
                               return !Func.Name.empty() &&
@@ -6989,7 +6999,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeLinuxSyscallHelpers();
   writeDarwinThreadLocalHelper();
   writeRegistrationEntryDeclarations(Funcs);
-  writeForwardDecls(Funcs);
+  writeForwardDecls(Funcs, std::move(Called));
   writeImageObjects();
   writeGoStaticClosures();
   WindowsConstants.writeBegin(OS);

@@ -364,8 +364,9 @@ public:
   std::string memoryTypeName(const TypeRef &Ty) const;
   /// The type an ordinary access to \p Ty names through a pointer.
   std::string accessTypeName(const TypeRef &Ty) const;
-  void writeIncludes(const std::vector<HighFunc> &Funcs,
-                     llvm::ArrayRef<TypeRef> FramePointers);
+  /// Collect the unit's call dependencies once, including without headers.
+  std::set<std::string> writeIncludes(const std::vector<HighFunc> &Funcs,
+                                      llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
   void writeX87ContextHelpers(const std::vector<HighFunc> &Funcs);
   std::string renderX87ContextCall(const HighExpr &E);
@@ -442,7 +443,8 @@ public:
                                         NdMemoryOrdering MemoryOrdering,
                                         NdMemoryAddressSpace MemoryAddressSpace,
                                         bool SuccessOnly) const;
-  void writeForwardDecls(const std::vector<HighFunc> &Funcs);
+  void writeForwardDecls(const std::vector<HighFunc> &Funcs,
+                         std::set<std::string> CallTargets);
   void collectCallTargets(const std::vector<HighStmt> &Stmts,
                           std::set<std::string> &Targets);
   void collectCallTargetsExpr(const HighExpr &Expr,

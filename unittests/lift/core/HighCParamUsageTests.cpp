@@ -57,6 +57,7 @@ void addCall(HighFunc &F, const HighFunc &Callee, bool ReadParameters) {
 
 TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
   CEmitterOptions Options;
+  Options.EmitIncludes = false;
   Options.TheArch = Arch::X64;
   Options.Format = BinaryFormat::ELF;
   std::string Text;
@@ -80,8 +81,61 @@ TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
   std::set<std::string> Targets;
   Writer.collectCallTargetsExpr(*Chain.back(), Targets);
   EXPECT_EQ(Targets, (std::set<std::string>{"argument", "lookup"}));
+  HighFunc F = makeFunction(0);
+  F.Body.front().RetVal = Chain.back();
+  EXPECT_EQ(Writer.writeIncludes({F}, {}), Targets);
+  F.Body.clear();
   while (!Chain.empty())
     Chain.pop_back();
+}
+
+TEST(HighCParamUsage, IncludeDependenciesReachTheIndirectTarget) {
+  HighFunc F = makeFunction(0);
+  auto Flag = makeParam(0);
+  Flag->Var.Size = 1;
+  Flag->Type = NdType::makeInt(1);
+  Flag->Type->SourceName = "bool";
+  F.Params.front().Type = NdType::makeInt(1);
+  auto Callee = HighExpr::makeCall("indirect", InvalidVA, {});
+  Callee->IsIndirectCall = true;
+  Callee->IndirectTarget = HighExpr::makeBinop(
+      NdOp::INT_ADD, makeParam(1),
+      HighExpr::makeBinop(NdOp::INT_LEFT, Flag, HighExpr::makeConst(3, 1)));
+  F.Body.back().RetVal = Callee;
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.EmitIncludes = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+  Writer.writeIncludes({F}, {});
+  EXPECT_NE(Text.find("#include <stdbool.h>"), std::string::npos) << Text;
+}
+
+TEST(HighCParamUsage, DeclaringCallsKeepsAddressOnlyNamesSeparate) {
+  for (bool Includes : {false, true}) {
+    SCOPED_TRACE(Includes);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.EmitIncludes = Includes;
+    HighFunc F = makeFunction(0);
+    F.Body.back().RetVal = HighExpr::makeCall("read_clock", 0x401300, {});
+    const std::vector<HighFunc> Functions{F};
+
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.AddressTakenFunctions.insert("reserved_hook");
+    auto Calls = Writer.writeIncludes(Functions, {});
+    EXPECT_EQ(Calls, (std::set<std::string>{"read_clock"}));
+    Writer.writeForwardDecls(Functions, std::move(Calls));
+    EXPECT_EQ(Writer.UnitCallTargets, (std::set<std::string>{"read_clock"}));
+    EXPECT_TRUE(Writer.FunctionAddressAliases.count("reserved_hook")) << Text;
+    EXPECT_NE(Text.find("read_clock("), std::string::npos) << Text;
+  }
 }
 
 TEST(HighCParamUsage, OnlyTheWin32EntryFrameIsTheSavedCallerWord) {
