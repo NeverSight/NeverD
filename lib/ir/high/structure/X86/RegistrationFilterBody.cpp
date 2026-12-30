@@ -115,6 +115,13 @@ public:
     if (TargetArch != Arch::X86)
       return nullptr;
     noteLabels(Body, {});
+    Rest Start{&Body, 0, {}};
+    if (Frame.Entry) {
+      const auto It = Labels.find(*Frame.Entry);
+      if (It == Labels.end())
+        return nullptr;
+      Start = It->second;
+    }
     walkStmts(Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
         Assigned.insert(varKey(S.Dst->Var));
@@ -133,7 +140,7 @@ public:
       Jumped.clear();
       Budget = Frame.Budget;
       StartOver = false;
-      ExprPtr Value = foldList(Body, 0, {});
+      ExprPtr Value = foldList(*Start.List, Start.From, Start.After);
       if (!StartOver && !Memory.mustRepeat())
         return Value;
     }

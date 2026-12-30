@@ -623,13 +623,23 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
   for (const ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
     if (!F.Registration)
       continue;
-    const auto First = llvm::upper_bound(Guesses, F.CodeRange.Begin);
-    if (First == Guesses.end() || *First >= F.CodeRange.End)
-      continue;
-    const std::set<va_t> Body = getX86RegistrationBodyInstructions(Img, F);
-    for (auto It = First; It != Guesses.end() && *It < F.CodeRange.End; ++It)
-      if (Body.count(*It))
-        Interior.insert(*It);
+    // An out-of-line filter can branch over padding to a return path
+    // shared with a second frame. Leaving a guessed symbol in its fragment
+    // would turn the second branch into a call to a nonexistent function.
+    std::optional<std::set<va_t>> Body;
+    const auto Collect = [&](ExceptionAddressRange Range) {
+      auto It = llvm::upper_bound(Guesses, Range.Begin);
+      if (It == Guesses.end() || *It >= Range.End)
+        return;
+      if (!Body)
+        Body = getX86RegistrationBodyInstructions(Img, F);
+      for (; It != Guesses.end() && *It < Range.End; ++It)
+        if (Body->count(*It))
+          Interior.insert(*It);
+    };
+    Collect(F.CodeRange);
+    for (const auto &Fragment : F.FragmentRanges)
+      Collect(Fragment);
   }
   if (!Interior.empty())
     llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {

@@ -3594,6 +3594,29 @@ TEST(WindowsEHModesCorpus, ClangClX86SehProbePrintsItsTries) {
   }
 }
 
+// Two outlined filters branch to the same comparison. One jumps forwards
+// over alignment bytes, the other backwards from a different frame.
+TEST(WindowsEHModesCorpus, TwoFiltersShareAComparisonAcrossPadding) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o2/abi-probe/"
+                     "seh_probe-clang-cl-x86-native-gs-o2.exe";
+  auto ImageLoader = Loader::create(Input);
+  ASSERT_NE(ImageLoader, nullptr);
+  auto Image = ImageLoader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  EXPECT_FALSE(Image->hasFunctionSymbolAt(0x401260));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 120, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_FALSE(Text.contains("sub_401260("));
+    EXPECT_EQ(Text.count(LLVM ? "== (unsigned)-532541439"
+                              : "GetExceptionCode() == 0xE0421001"),
+              2u);
+  }
+}
+
 // The startup code's own frames, which /O2 builds with `__SEH_prolog4`: the
 // image entry beside them is no part of them.
 TEST(WindowsEHModesCorpus, X86StartupFramesPrintTheirTries) {

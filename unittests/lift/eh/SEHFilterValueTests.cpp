@@ -859,6 +859,31 @@ ExprPtr decision(const Function &F,
   return seh_filter::foldRegistrationFilterBody(F.F.Body, Frame);
 }
 
+TEST(RegistrationFilterFolding, TheEntryCanFollowTheCommonReturn) {
+  auto Frame = frame();
+  Frame.Entry = 0x120;
+  HighStmt Result;
+  Result.Kind = StmtKind::Return;
+  Result.Addr = 0x100;
+  const auto Value = variable(MedVar::Reg, 1);
+  Result.RetVal = Value;
+  HighStmt Set;
+  Set.Kind = StmtKind::Assign;
+  Set.Addr = *Frame.Entry;
+  Set.Dst = Value;
+  Set.Val = number(1, 4);
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Result.Addr;
+  const std::vector<HighStmt> Body{Result, Set, Jump};
+  const auto Folded = seh_filter::foldRegistrationFilterBody(Body, Frame);
+  ASSERT_TRUE(Folded);
+  Machine M;
+  EXPECT_EQ(M.value(Folded), 1u);
+  Frame.Entry = 0x124;
+  EXPECT_FALSE(seh_filter::foldRegistrationFilterBody(Body, Frame));
+}
+
 TEST(RegistrationFilterFolding, TheExpressionDoesWhatTheFilterDoes) {
   const std::map<VarKey, int64_t> Frames = {
       {varKey(FramePointer->Var), FramePointerAt}};

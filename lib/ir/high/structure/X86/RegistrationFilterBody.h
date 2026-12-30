@@ -34,6 +34,9 @@ struct FilterStack {
 };
 
 struct RegistrationFilterFrame : FilterFrame {
+  /// The table supplies the entry even if a shared return precedes it.
+  /// A standalone list without a table starts at its first statement.
+  std::optional<va_t> Entry;
   /// Whether a callee or a store through another address can reach the frame
   /// word at a distance from the entry stack pointer.  Unset, one can reach any
   /// word that is not private.

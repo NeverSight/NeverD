@@ -819,6 +819,7 @@ RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body, va_t Root,
                                  std::optional<int64_t> FreeBelow) const {
   std::set<int64_t> Codes;
   seh_filter::RegistrationFilterFrame Frame;
+  Frame.Entry = Root;
   Frame.TargetArch = Arch::X86;
   Frame.Frames = &Frames;
   Frame.PointersSlot = exceptionPointersSlot();
