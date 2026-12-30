@@ -147,6 +147,10 @@ struct HighExpr {
   /// the transaction but address the compiled function's actual return slot.
   std::optional<uint16_t> SourceReturnSlotOffset;
   Intrinsic IntrinsicId = Intrinsic::None;
+  /// Extent from the constant base of this exact AArch64 indexed load.
+  /// The switch resolver bounded its slot and proved the complete table.
+  /// This gives no other read of that base an index bound.
+  uint32_t AArch64DispatchBytes = 0;
 
   /// For BinOp / UnaryOp
   std::vector<std::shared_ptr<HighExpr>> Operands;

@@ -16,6 +16,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/RelocationProvenance.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
@@ -58,6 +59,41 @@ aarch64OriginalMemoryStorage(const BinaryImage &Image, va_t Base) {
       Bytes > limits::kMaxSingleGlobalEmbedLen - Pad ||
       Pointer == Image.CodePtrRelocSlots.end() || *Pointer - Base >= Bytes ||
       Image.hasMachOAuthenticatedPointerIn(Base, Bytes))
+    return std::nullopt;
+  return AArch64OriginalMemoryStorage{
+      Base,
+      llvm::ArrayRef<uint8_t>(Segment->Data).slice(Base - Segment->VA, Bytes),
+      Pad};
+}
+
+/// An indexed instruction can remain in a PE termination handler after the
+/// switch has taken all uses of its result. Back only the proved table bytes
+/// in a single immutable, file-backed code section. Nothing here authorizes
+/// redirecting a second load at the same address.
+inline std::optional<AArch64OriginalMemoryStorage>
+aarch64OriginalDispatchStorage(const BinaryImage &Image, va_t Base,
+                               uint32_t Bytes,
+                               const RelocationProvenanceIndex *Relocations) {
+  const uint64_t Pad = Base % limits::kMaxEmbeddedDataAlignment;
+  if (Image.Arch != Arch::AArch64 || !Image.isCOFF() || Image.IsRelocatable ||
+      !Bytes || Bytes > InvalidVA - Base ||
+      Bytes > limits::kMaxSingleGlobalEmbedLen - Pad)
+    return std::nullopt;
+  const auto Covers = [&](const auto *Region) {
+    return Region && Region->isReadable() && Region->isExecutable() &&
+           !Region->isWritable() && Base >= Region->VA &&
+           Base - Region->VA + Bytes <= std::min(Region->Size, Region->FileSz);
+  };
+  const auto *Segment = Image.getSegmentFor(Base);
+  const auto *Section = Image.getSectionFor(Base);
+  if (!Covers(Segment) || !Covers(Section) ||
+      Base - Segment->VA + Bytes > Segment->Data.size())
+    return std::nullopt;
+  const auto Width = Image.getPointerSize();
+  if (!Width || Image.hasBytePatchIn(Base, Bytes) ||
+      overlapsRuntimeCallablePointerSlot(Image, Base, Bytes, Relocations) ||
+      hasRelocationProvenanceIn(Image, Base >= Width ? Base - (Width - 1) : 0,
+                                Base + Bytes, Relocations))
     return std::nullopt;
   return AArch64OriginalMemoryStorage{
       Base,

@@ -1703,6 +1703,131 @@ TEST(AArch64AddressMemory, ConstantStoreDataCannotBecomeAnImageStringAddress) {
 #endif
 }
 
+TEST(AArch64AddressMemory, LinkedDispatchKeepsOnlyItsOwnBoundedRead) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Segment Text;
+  Text.Name = kStorageTextName;
+  Text.VA = kStorageBase;
+  Text.Size = Text.FileSz = 2 * kScalarBytes;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  Section Code;
+  Code.Name = Text.Name;
+  Code.VA = Text.VA;
+  Code.Size = Code.FileSz = Text.Size;
+  Code.Flags = Text.Flags;
+
+  auto Function = memoryFunction(kAliasedIndex);
+  Function.ReturnType = NdType::makeVoid();
+  Function.ReturnsNoValue = true;
+  Function.ReturnValueEvidence = MedReturnValueEvidence::ReturnsNoValue;
+  auto &Block = Function.Blocks.front();
+  auto &Load = Block.Ops.front();
+  Load.Addr = kEntry;
+  Load.OriginSeq = 0;
+  Load.Inputs[1 + kAddressMemoryBaseOperand] =
+      MedVar::makeConst(Text.VA, kScalarBytes);
+  auto &Branch = Block.Ops.back();
+  Branch.Addr = kEntry + kWordBytes;
+  Branch.Opcode = NdOp::INDIR_BR;
+  Branch.addInput(Load.Output);
+  JumpTable Table;
+  Table.InsnAddr = Branch.Addr;
+  Table.BaseAddr = Text.VA;
+  Table.EntrySize = Table.EntryStride = kScalarBytes;
+  Table.HasBaseAddr = Table.HasDispatchSlotMap = true;
+  Table.IndexDomainAuthenticated = true;
+  Table.AuthenticatedTableLoads = {
+      {Load.Addr, Load.OriginSeq, Load.Output.Size}};
+  Table.SlotIndices = {0, 1};
+  Block.Succs = {1, 2};
+  for (uint32_t Slot : Table.SlotIndices) {
+    const va_t Offset = Slot * kScalarBytes;
+    MedBlock Exit;
+    Exit.Id = Function.Blocks.size();
+    Exit.Preds = {0};
+    Exit.StartAddr = kEntry + kScalarBytes + Offset;
+    Exit.Ops.emplace_back();
+    Exit.Ops.front().Opcode = NdOp::RETURN;
+    Exit.Ops.front().Addr = Exit.StartAddr;
+    Table.Targets.push_back(Exit.StartAddr);
+    Table.StorageRanges.push_back(
+        {Text.VA + Offset, kScalarBytes, kScalarBytes, 1});
+    writeLE<uint64_t>(Text.Data.data() + Offset, Exit.StartAddr);
+    Function.Blocks.push_back(std::move(Exit));
+  }
+  Image.Segments.push_back(Text);
+  Image.Sections.push_back(Code);
+  Function.JumpTables.push_back(Table);
+
+  const auto Lower = [&] {
+    MedToHighConverter Converter;
+    Converter.setBinaryImage(&Image);
+    return Converter.convert(Function, Image.Arch);
+  };
+  const auto Backed = [&](const HighFunc &High) {
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_TRUE(HighCEmitter().emit({High}, Out, Options));
+    const auto Pos = Source.find(kOriginalStoragePrefix);
+    return Pos != std::string::npos &&
+           Source.find(kOriginalStoragePrefix, Pos + 1) != std::string::npos;
+  };
+  auto High = Lower();
+  EXPECT_TRUE(Backed(High));
+  ExprPtr Read;
+  walkStmts(High.Body, [&](const HighStmt &S) {
+    const auto &Expr = S.Kind == StmtKind::Call ? S.CallExpr : S.Val;
+    if (Expr && Expr->AArch64DispatchBytes)
+      Read = Expr;
+  });
+  ASSERT_TRUE(Read);
+  EXPECT_EQ(Read->AArch64DispatchBytes, Text.Size);
+  // Another use of this very call observes its value.
+  auto Used = High;
+  Used.ReturnType = Read->Type;
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = Read;
+  Used.Body.push_back(Return);
+  EXPECT_FALSE(Backed(Used));
+
+  auto &JT = Function.JumpTables.front();
+  JT.IndexDomainAuthenticated = false;
+  EXPECT_FALSE(Backed(Lower()));
+  JT = Table;
+  JT.StorageRanges.pop_back();
+  EXPECT_FALSE(Backed(Lower()));
+  JT = Table;
+  ++JT.AuthenticatedTableLoads.front().Seq;
+  EXPECT_FALSE(Backed(Lower()));
+  JT = Table;
+  JT.SlotIndices.back()++;
+  EXPECT_FALSE(Backed(Lower()));
+  JT = Table;
+  Function.JumpTables.push_back(Table);
+  EXPECT_FALSE(Backed(Lower()));
+
+  Image.Segments.front().Flags = Text.Flags | SegmentFlags::Writable;
+  EXPECT_FALSE(Backed(High));
+  Image.Segments.front() = Text;
+  --Image.Sections.front().FileSz;
+  EXPECT_FALSE(Backed(High));
+  Image.Sections.front() = Code;
+  Image.CodePtrRelocSlots.insert(Text.VA - 1);
+  EXPECT_FALSE(Backed(High));
+  Image.CodePtrRelocSlots.clear();
+  Image.BytePatchRanges.emplace_back(Text.VA + Text.Size - 1, 1);
+  EXPECT_FALSE(Backed(High));
+}
+
 TEST(AArch64AddressMemory, UnobservedStorageCannotCaptureAnObservedRead) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;

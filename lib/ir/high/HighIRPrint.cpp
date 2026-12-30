@@ -214,7 +214,8 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
     return false;
   if (MemoryAddressSpace != Other.MemoryAddressSpace)
     return false;
-  if (SourceReturnSlotOffset != Other.SourceReturnSlotOffset)
+  if (SourceReturnSlotOffset != Other.SourceReturnSlotOffset ||
+      AArch64DispatchBytes != Other.AArch64DispatchBytes)
     return false;
   if ((Kind == ExprKind::Record || Kind == ExprKind::Field ||
        (Type && Type->Kind == NdTypeKind::Struct)) &&

@@ -4487,7 +4487,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     const VarKeyMap<va_t> Bases = ConstAddressVars(Func);
     Reading = &Func;
     ReadDefinitions();
-    if (Opts.TheArch == Arch::AArch64 && !Func.ExceptionMetadata) {
+    const bool LinkedDispatch =
+        Opts.Image->isCOFF() && !Opts.Image->IsRelocatable;
+    if (Opts.TheArch == Arch::AArch64 &&
+        (LinkedDispatch ||
+         (Opts.Image->IsRelocatable && !Func.ExceptionMetadata))) {
       std::set<HighSourceLocalIdentity> Used;
       std::map<const HighExpr *, size_t> ReadUses;
       HighExprSet Seen;
@@ -4516,6 +4520,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         const HighExpr *Value = nullptr;
         if (Statement.Kind == StmtKind::Call && Statement.CallExpr)
           Value = Statement.CallExpr.get();
+        else if (LinkedDispatch && Statement.Kind == StmtKind::ExprStmt)
+          Value = Statement.Val.get();
         else if (Statement.Kind == StmtKind::Assign && Statement.Dst &&
                  Statement.Val &&
                  (Statement.Dst->Kind == ExprKind::Var ||
@@ -4530,37 +4536,61 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             Read->Operands[kAddressMemoryWordOperand]->ConstVal);
         if (!Instruction.isLoad() || Instruction.stackBase())
           return;
+        if (LinkedDispatch && !Read->AArch64DispatchBytes)
+          return;
         Reads.push_back(Read);
         Queries.push_back(
             {&Statement, Read->Operands[kAddressMemoryIndexOperand]});
       });
-      const auto Bounds = Queries.empty()
+      const auto Bounds = Queries.empty() || LinkedDispatch
                               ? std::vector<std::optional<uint64_t>>{}
                               : highSourceUnsignedUpperBounds(Func, Queries);
       std::map<const HighExpr *,
                std::pair<AArch64OriginalMemoryStorage, size_t>>
           Unobserved;
-      if (Bounds.size() == Reads.size())
-        for (size_t I = 0; I < Reads.size(); ++I) {
-          if (!Bounds[I])
-            continue;
-          const auto &Read = *Reads[I];
-          const auto Instruction = *aarch64AddressMemoryInstruction(
-              Read.Operands[kAddressMemoryWordOperand]->ConstVal);
-          const auto Base =
-              AddressOf(*Read.Operands[kAddressMemoryBaseOperand], Bases);
-          const auto Span =
-              Base ? Instruction.controlIndependentSpan(*Base, *Bounds[I])
-                   : std::nullopt;
-          const auto Storage =
-              Span ? aarch64OriginalMemoryStorage(*Opts.Image, Span->Begin)
-                   : std::nullopt;
-          if (!Storage || Span->Bytes > Storage->Bytes.size())
-            continue;
-          const auto It =
-              Unobserved.emplace(&Read, std::make_pair(*Storage, 0)).first;
-          ++It->second.second;
+      auto StorageFor =
+          [&](size_t I) -> std::optional<AArch64OriginalMemoryStorage> {
+        const auto &Read = *Reads[I];
+        const auto Instruction = *aarch64AddressMemoryInstruction(
+            Read.Operands[kAddressMemoryWordOperand]->ConstVal);
+        const auto Base =
+            AddressOf(*Read.Operands[kAddressMemoryBaseOperand], Bases);
+        if (!Base)
+          return std::nullopt;
+        if (LinkedDispatch) {
+          const auto Bytes = Read.AArch64DispatchBytes;
+          if (Read.Operands[kAddressMemoryBaseOperand]->Kind !=
+                  ExprKind::Const ||
+              !Instruction.hasRegisterIndex() || Instruction.isVector() ||
+              Bytes % Instruction.accessBytes() ||
+              (uint64_t(1) << Instruction.indexShift()) !=
+                  Instruction.accessBytes())
+            return std::nullopt;
+          const auto Span = Instruction.controlIndependentSpan(
+              *Base, Bytes / Instruction.accessBytes() - 1);
+          if (!Span || Span->Begin != *Base || Span->Bytes != Bytes)
+            return std::nullopt;
+          return aarch64OriginalDispatchStorage(*Opts.Image, *Base, Bytes,
+                                                SharedRelocations);
         }
+        if (Bounds.size() != Reads.size() || !Bounds[I])
+          return std::nullopt;
+        const auto Span = Instruction.controlIndependentSpan(*Base, *Bounds[I]);
+        const auto Storage =
+            Span ? aarch64OriginalMemoryStorage(*Opts.Image, Span->Begin)
+                 : std::nullopt;
+        if (!Storage || Span->Bytes > Storage->Bytes.size())
+          return std::nullopt;
+        return Storage;
+      };
+      for (size_t I = 0; I < Reads.size(); ++I) {
+        const auto Storage = StorageFor(I);
+        if (!Storage)
+          continue;
+        const auto It =
+            Unobserved.emplace(Reads[I], std::make_pair(*Storage, 0)).first;
+        ++It->second.second;
+      }
       for (const auto &[Read, Observation] : Unobserved) {
         if (Observation.second != ReadUses[Read])
           continue;
@@ -4572,7 +4602,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           It = OriginalMemoryObjects
                    .emplace(Storage.Base, std::make_pair(Storage, Name))
                    .first;
-        }
+        } else if (Storage.Bytes.size() > It->second.first.Bytes.size())
+          It->second.first = Storage;
         OriginalMemoryBases.emplace(
             std::make_pair(&Func, Read),
             llvm::formatv(

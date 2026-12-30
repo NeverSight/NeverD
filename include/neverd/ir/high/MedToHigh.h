@@ -648,7 +648,7 @@ private:
   void lowerStore(HighFunc &Func, const MedOp &CurOp);
   void lowerCall(HighFunc &Func, const MedBlock &CurBlock, const MedOp &CurOp);
   void lowerIntrinsic(HighFunc &Func, const MedBlock &CurBlock,
-                      const MedOp &CurOp, size_t OpIdx);
+                      const MedOp &CurOp, size_t OpIdx, uint32_t DispatchBytes);
   void lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
                     const MedOp &CurOp);
   void lowerCBranch(HighFunc &Func, const MedOp &CurOp);
