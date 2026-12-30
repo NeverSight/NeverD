@@ -207,7 +207,12 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
       IC == Intrinsic::A64_ShadowCallStackPush ||
       IC == Intrinsic::A64_WindowsLseProbe || IC == Intrinsic::A64_LsuiAtomic ||
       IC == Intrinsic::A64_SveVectorCount) {
-    // Void machine operations use the same validation as value operations.
+    // A probe or atomic can have both an effect and a result. Leave the
+    // result to the value emitter; the side-effect path discards it and
+    // supplies zero to the output register. Void forms still need the same
+    // validation as the value forms.
+    if (Op.Output.Size)
+      return false;
     (void)emitAArch64IntrinsicValue(Op, IC, Builder);
     return true;
   }

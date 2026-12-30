@@ -2155,9 +2155,21 @@ TEST(WindowsEHModesCorpus, Arm64InterlockedRetriesOnlyTheProvedFeatureRead) {
       if (RVA)
         continue;
       EXPECT_TRUE(StringRef(*Source).contains("neverd_abi_aarch64.S"));
-      EXPECT_EQ(Body.count(LLVM ? "__atomic_store("
-                                : "neverd_mem_store_relaxed_i32("),
-                2u);
+      // Publish the in-progress bit before probing. The second store must
+      // include the actual feature word, not just the same bit again.
+      const auto [Before, After] =
+          Body.split(" = neverd_aarch64_windows_lse();");
+      const auto Feature = Before.rsplit('\n').second.trim();
+      ASSERT_FALSE(Feature.empty()) << Body.str();
+      const auto Stores = [LLVM](StringRef Code) {
+        return LLVM ? Code.count("__atomic_store(")
+                    : Code.count("neverd_mem_store_relaxed_i32(") +
+                          Code.count("neverd_mem_store_relaxed_u32(");
+      };
+      EXPECT_EQ(Stores(Before), 1u);
+      EXPECT_EQ(Stores(After), 1u);
+      EXPECT_TRUE(After.split(';').first.contains((Feature + " | ").str()))
+          << Body.str();
       EXPECT_GE(
           Body.count(LLVM ? "__atomic_load(" : "neverd_mem_load_relaxed_i32("),
           1u);
@@ -2300,9 +2312,18 @@ TEST(WindowsEHModesCorpus, Arm64GuardedDestructorsUseTheParentsLocalBase) {
   ASSERT_TRUE(Changed);
   EXPECT_FALSE(seh_local_unwind::arm64CxxGuardFrame(*Image, Low));
 
+  // The source view chooses C++ for this image. The C ABI bridge belongs
+  // to the explicit C view, which can be compiled without native C++ EH.
+  auto Cxx = decompileToSource(Input, 240);
+  ASSERT_TRUE(static_cast<bool>(Cxx)) << toString(Cxx.takeError());
+  const auto Guarded =
+      StringRef(*Cxx).split(" sub_140004450(void) {").second.split("\n}").first;
+  EXPECT_EQ(Guarded.count("catch (...)"), 2u);
+  EXPECT_TRUE(Guarded.contains("unwind cleanup(state=0)"));
+  EXPECT_TRUE(Guarded.contains("unwind cleanup(state=1)"));
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
-    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM, "c");
     ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
     const StringRef C(*Source);
     EXPECT_FALSE(C.contains("requires an ARM64 funclet bridge"));

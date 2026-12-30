@@ -980,6 +980,16 @@ TEST(AArch64AddressMemory, UnprivilegedAtomicProjectionsKeepTiesAndDiscards) {
       EXPECT_NE(Source.find("\"memory\""), std::string::npos) << Source;
       if (llvm::StringRef(Assembly).starts_with("cas"))
         EXPECT_NE(Source.find("\"0\"("), std::string::npos) << Source;
+      if (Route && !llvm::StringRef(Assembly).starts_with("st")) {
+        // Executing the atomic alone is insufficient. The leaf returns the
+        // old value, extended from W0 on the word form.
+        const llvm::StringRef Code(Source);
+        const auto Old = Code.split("\"=r\"(").second.split(')').first;
+        ASSERT_FALSE(Old.empty()) << Source;
+        EXPECT_TRUE(
+            Code.rsplit("return ").second.split(';').first.contains(Old))
+            << Source;
+      }
     }
   }
 }
