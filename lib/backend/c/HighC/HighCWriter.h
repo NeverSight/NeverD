@@ -296,8 +296,12 @@ public:
   TypeRef keptDefinitionResult(const HighExpr &Call,
                                const FunctionSym &Callee) const;
   void prepareFunctionReturns(std::vector<HighFunc> &Funcs) const;
-  void prepareFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
-  void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
+  void prepareFunctionIdentifiers(
+      const std::vector<HighFunc> &Funcs,
+      llvm::SmallVectorImpl<const HighExpr *> &ExternalCalls);
+  void prepareExternalFunctionIdentifiers(
+      const std::vector<HighFunc> &Funcs,
+      llvm::ArrayRef<const HighExpr *> ExternalCalls);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
   /// The name \p Identifier has without the number that tells the overloads

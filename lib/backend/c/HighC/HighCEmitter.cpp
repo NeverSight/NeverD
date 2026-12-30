@@ -418,8 +418,55 @@ static bool namesWin32Import(const CEmitterOptions &Opts, const HighFunc &Func,
          c_library::win32ImportBytes(*Opts.Image, *Imp, Debug);
 }
 
+namespace {
+
+// Each unit-wide inventory sees the statement's filters and computed callee.
+// A child call can claim a symbol before its enclosing call, so allow the
+// name inventory to visit children first without recursing on the C++ stack.
+class UnitExpressions {
+  struct Pending {
+    const ExprPtr *Owner;
+    bool Expanded = false;
+  };
+  HighExprSet Seen;
+  llvm::SmallVector<Pending, 16> Work;
+
+public:
+  enum class Order { ParentFirst, ChildrenFirst };
+
+  template <class F>
+  void visit(const HighStmt &Stmt, F &&Check,
+             Order VisitOrder = Order::ParentFirst) {
+    forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
+      Work.push_back({&Root});
+      while (!Work.empty()) {
+        const auto [Owner, Expanded] = Work.pop_back_val();
+        const auto &Expr = *Owner;
+        if (Expanded) {
+          Check(Expr.get());
+          continue;
+        }
+        if (!Expr || !Seen.insert(Expr.get()).second)
+          continue;
+        if (VisitOrder == Order::ChildrenFirst &&
+            (!Expr->Operands.empty() || Expr->IndirectTarget))
+          Work.push_back({Owner, true});
+        else
+          Check(Expr.get());
+        if (Expr->IndirectTarget)
+          Work.push_back({&Expr->IndirectTarget});
+        for (const auto &Operand : llvm::reverse(Expr->Operands))
+          Work.push_back({&Operand});
+      }
+    });
+  }
+};
+
+} // namespace
+
 void HighCWriter::prepareFunctionIdentifiers(
-    const std::vector<HighFunc> &Funcs) {
+    const std::vector<HighFunc> &Funcs,
+    llvm::SmallVectorImpl<const HighExpr *> &ExternalCalls) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
   // A function or an object steps around the names the definitions give
   // storage and values of their own, which would hide it.
@@ -454,13 +501,12 @@ void HighCWriter::prepareFunctionIdentifiers(
   std::set<std::string> LinkedRuntimeNames;
   std::set<std::string> DarwinLinkNames;
   MayHaveCursorBase = false;
-  HighExprSet Seen;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &Expr) {
-    if (!Expr || !Seen.insert(Expr.get()).second)
-      return;
-    // Reuse this unit-wide walk. An indirect target is the one child
-    // this name inventory does not visit; leave it to the full proof.
-    MayHaveCursorBase |= Expr->IndirectTarget || isImageCursorBase(*Expr);
+  UnitExpressions Expressions;
+  const auto Visit = [&](const HighExpr *Expr) {
+    MayHaveCursorBase |= isImageCursorBase(*Expr);
+    if (Expr->Kind == ExprKind::Call && !Expr->SourceCallHint &&
+        Expr->IntrinsicId == Intrinsic::None && !Expr->IsIndirectCall)
+      ExternalCalls.push_back(Expr);
     if (Expr->SourceCallHint) {
       const auto &Hint = *Expr->SourceCallHint;
       using Kind = SourceCallTypeHint::Kind;
@@ -484,12 +530,11 @@ void HighCWriter::prepareFunctionIdentifiers(
       if (!Name.empty())
         LinkedRuntimeNames.insert(std::move(Name));
     }
-    for (const auto &Child : Expr->Operands)
-      Visit(Child);
   };
   for (const auto &Func : Funcs)
-    walkStmts(Func.Body,
-              [&](const HighStmt &Stmt) { forEachExprAndFilter(Stmt, Visit); });
+    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      Expressions.visit(Stmt, Visit, UnitExpressions::Order::ChildrenFirst);
+    });
   for (const auto &Name : LinkedRuntimeNames) {
     llvm::StringRef RenderedName(Name);
     // Darwin's underscored C runtime APIs already carry their source-level
@@ -579,7 +624,8 @@ void HighCWriter::prepareFunctionIdentifiers(
 }
 
 void HighCWriter::prepareExternalFunctionIdentifiers(
-    const std::vector<HighFunc> &Funcs) {
+    const std::vector<HighFunc> &Funcs,
+    llvm::ArrayRef<const HighExpr *> ExternalCalls) {
   // Distinct external callees stay distinct.  Symbols whose identifiers are
   // spelled from them can share a stem: Itanium C++ overloads and constructor
   // variants (`_ZN12QDomNodeListC1Ev` and `...C2EP19...` are both
@@ -592,20 +638,12 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   std::map<std::string, std::set<std::string>> SourcesBySymbol;
   ImageHeaderSymbols.clear();
   NumberedStems.clear();
-  HighExprSet Calls;
-  std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
-    if (!Expr || !Calls.insert(Expr.get()).second)
-      return;
-    for (const auto &Child : Expr->Operands)
-      VisitCall(Child);
-    if (Expr->Kind != ExprKind::Call || Expr->SourceCallHint ||
-        Expr->IntrinsicId != Intrinsic::None || Expr->IsIndirectCall)
-      return;
+  for (const HighExpr *Expr : ExternalCalls) {
     const std::string SourceName = resolvedCallTarget(*Expr);
     if (SourceName.empty() ||
         FunctionIdentifiersBySourceName.count(SourceName) ||
         ExternalFunctionIdentifiers.count(SourceName))
-      return;
+      continue;
     const std::string Symbol =
         cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch).str();
     std::string Stem = canonicalizeCProjectionIdentifier(Symbol, "nd_function");
@@ -635,11 +673,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     if (!llvm::is_contained(Symbols, Symbol))
       Symbols.push_back(Symbol);
     SourcesBySymbol[Symbol].insert(SourceName);
-  };
-  for (const auto &Func : Funcs)
-    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-      forEachExprAndFilter(Stmt, VisitCall);
-    });
+  }
   // A vtable may take the address of other instances of the function a
   // direct call reaches. Include those symbols when assigning the called
   // stem, so neither their slots nor the call bind to a different instance.
@@ -2033,35 +2067,6 @@ bool HighCWriter::isOwnFunctionName(llvm::StringRef Name,
          Names->count({Clean.data(), Clean.size()}) ||
          Names->count(("_" + Clean).str());
 }
-
-namespace {
-
-// Header requirements and helper definitions depend on the whole expression,
-// including an indirect callee and any filter evaluated with its statement.
-// Keep one visited set per pass and process operands in their original order.
-class UnitExpressions {
-  HighExprSet Seen;
-  llvm::SmallVector<const ExprPtr *, 16> Work;
-
-public:
-  template <class F> void visit(const HighStmt &Stmt, F &&Check) {
-    forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
-      Work.push_back(&Root);
-      while (!Work.empty()) {
-        const auto &Expr = *Work.pop_back_val();
-        if (!Expr || !Seen.insert(Expr.get()).second)
-          continue;
-        Check(Expr.get());
-        if (Expr->IndirectTarget)
-          Work.push_back(&Expr->IndirectTarget);
-        for (const auto &Operand : llvm::reverse(Expr->Operands))
-          Work.push_back(&Operand);
-      }
-    });
-  }
-};
-
-} // namespace
 
 std::set<std::string>
 HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
@@ -6870,9 +6875,14 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
       SEHCallbackUnit, &Funcs);
   collectVirtualCallees(Funcs);
   prepareRecordDefinitions(Funcs);
-  prepareFunctionIdentifiers(Funcs);
-  collectImageObjects(Funcs);
-  prepareExternalFunctionIdentifiers(Funcs);
+  {
+    // External names depend on object names, but their calls can be
+    // collected while reserving the names of runtime functions.
+    llvm::SmallVector<const HighExpr *, 16> ExternalCalls;
+    prepareFunctionIdentifiers(Funcs, ExternalCalls);
+    collectImageObjects(Funcs);
+    prepareExternalFunctionIdentifiers(Funcs, ExternalCalls);
+  }
   collectGoStaticClosures(Funcs);
   collectGoExceptionReferences(Funcs);
   const auto FramePointers = collectMemoryTypes(Funcs);

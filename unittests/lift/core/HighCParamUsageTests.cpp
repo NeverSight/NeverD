@@ -84,6 +84,15 @@ TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
   HighFunc F = makeFunction(0);
   F.Body.front().RetVal = Chain.back();
   EXPECT_EQ(Writer.writeIncludes({F}, {}), Targets);
+  F.Body.front().RetVal = HighExpr::makeCall("consume", 0x1030, {Chain.back()});
+  llvm::SmallVector<const HighExpr *, 4> ExternalCalls;
+  Writer.prepareFunctionIdentifiers({F}, ExternalCalls);
+  EXPECT_EQ(ExternalCalls.size(), 3u);
+  if (ExternalCalls.size() == 3) {
+    EXPECT_EQ(ExternalCalls[0], Arg.get());
+    EXPECT_EQ(ExternalCalls[1], Lookup.get());
+    EXPECT_EQ(ExternalCalls[2], F.Body.front().RetVal.get());
+  }
   F.Body.clear();
   while (!Chain.empty())
     Chain.pop_back();
@@ -153,6 +162,47 @@ int main(void) {
             << Text;
       }
     }
+}
+
+TEST(HighCParamUsage, ComputedCalleesPreserveDistinctExternalSymbols) {
+  auto Wrapper = [](size_t Index, const char *Name) {
+    HighFunc F = makeFunction(Index);
+    auto Lookup = HighExpr::makeCall(Name, 0x501000 + Index * 0x100, {});
+    Lookup->Type = NdType::makeInt(8);
+    auto Call = HighExpr::makeCall("indirect", InvalidVA, {});
+    Call->IsIndirectCall = true;
+    Call->IndirectTarget = Lookup;
+    Call->Type = F.ReturnType;
+    F.Body.front().RetVal = Call;
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.EmitIncludes = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+  Writer.writeAll({Wrapper(0, "factory.pick"), Wrapper(1, "factory_pick")});
+  auto First = Writer.functionIdentifier("factory.pick");
+  auto Second = Writer.functionIdentifier("factory_pick");
+  ASSERT_NE(First, Second) << Text;
+  EXPECT_NE(Text.find("factory.pick"), std::string::npos) << Text;
+  EXPECT_EQ(Second, "factory_pick") << Text;
+  EXPECT_NE(Text.find(First + "("), std::string::npos) << Text;
+  EXPECT_NE(Text.find(Second + "("), std::string::npos) << Text;
+  const std::string Source = Text + R"c(
+static int64_t left(void) { return 17; }
+static int64_t right(void) { return 42; }
+int64_t lookup_left(void) __asm__("factory.pick");
+int64_t lookup_left(void) { return (int64_t)(uintptr_t)&left; }
+int64_t factory_pick(void) { return (int64_t)(uintptr_t)&right; }
+int main(void) {
+  return fan_0(0, 0, 0, 0, 0, 0) != 17 || fan_1(0, 0, 0, 0, 0, 0) != 42;
+}
+)c";
+  for (const char *Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source, {Level});
 }
 
 TEST(HighCParamUsage, IncludeDependenciesReachTheIndirectTarget) {
