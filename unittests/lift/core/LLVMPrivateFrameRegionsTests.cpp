@@ -524,6 +524,21 @@ out:
   L.runs("\nvoid use(void *p) {}\nint main(void) { return f(2) != 54; }\n");
 }
 
+TEST(LLVMFrameRegions, ACallCanObserveTheLowBitsOfASmallObject) {
+  // The entry stack pointer is eight past a multiple of sixteen. Passing
+  // the same pointer to a memory-only use needs no extra alignment.
+  for (const bool Observed : {true, false}) {
+    Lifted L("i64 @f()", at("p", -16) + R"(
+  %v = call i64 @use(ptr %p)
+  ret i64 %v
+)",
+             "declare i64 @use(ptr)");
+    ASSERT_TRUE(L.split(objects({{-16, -8, Observed}})));
+    EXPECT_EQ(L.allocations(), Observed ? "frame:[16 x i8]/16{-16,-8@8}"
+                                        : "frame:[8 x i8]/8{-16,-8@0}");
+  }
+}
+
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {
   // `and rsp, -16` where the frame's bytes are.
   Lifted L("i64 @f(i64 %a)", R"(
