@@ -20,6 +20,10 @@
 #include <map>
 
 namespace neverd {
+/// Materialize repeated source-only pointer views of the same unchanged
+/// zero-extended scalar. Run after binding views, before rendering.
+void nameRepeatedRecordViews(HighFunc &Func);
+
 using HighPointerTypeFacts = std::map<HighSourceLocalIdentity, TypeRef>;
 using HighPointerTypeOrigins = std::map<const HighExpr *, TypeRef>;
 

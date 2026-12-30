@@ -831,6 +831,7 @@ void CodeText::clear() {
   selectedAddress_.reset();
   placeAfterLoad_.reset();
   keptPlaces_.clear();
+  clearHelperHistory();
   source_.clear();
   sourceBytes_ = renderedChars_ = renderedRows_ = widestLine_ = 0;
   interrupted_ = false;
@@ -964,6 +965,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
                             std::optional<QJsonObject> options, bool here,
                             bool refresh) {
   ++DocumentVersion;
+  clearHelperHistory();
   firstDisplayedLine_ = 1;
   const bool same = function_ == function && representation_ == representation;
   const auto nextOptions = options.value_or(
@@ -1608,7 +1610,6 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
     prelude_ = payload.value("prelude").toObject();
     epilogue_ = payload.value("epilogue").toObject();
     references_.clear();
-    declarations_.reset();
     byteOffset_ = std::max<qint64>(0, pageOffset);
     sourceNames_.clear();
     sourceNameIndex_.clear();
@@ -1632,6 +1633,8 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
     lineStarts_.clear();
   }
   const int pageCharBase = source_.size();
+  // Hovering an earlier page may already have indexed its declarations.
+  declarations_.reset();
   source_ += text;
   // A name's bytes are in the page that holds its line.
   const PageBytes bytes(text);
@@ -2226,7 +2229,7 @@ bool CodeText::event(QEvent *event) {
         QToolTip::showText(help->globalPos(), text, this);
         return true;
       }
-    // A type or macro the code declares shows its declaration.
+    // A type, macro or inline helper shows its declaration.
     if (const int line = lineAt(local.y()); line >= 0 && line < lines_.size())
       if (const QString token = tokenAt(line, columnAt(line, local.x()));
           !token.isEmpty())
@@ -2965,6 +2968,8 @@ int CodeText::shownLine(int sourceLine) const {
 }
 
 void CodeText::keepPlace(Address address) {
+  // An explicit address jump supersedes this document's local stops.
+  clearHelperHistory();
   if (!function_ || loading_ || interrupted_ || cursorLine_ >= lines_.size())
     return;
   keptPlaces_.removeIf(
@@ -3005,16 +3010,42 @@ bool CodeText::returnToPlace(Address address) {
   }
   if (lines_.isEmpty())
     return false;
-  const auto place = kept->place;
-  {
-    const QScopedValueRollback<bool> following(following_, true);
-    moveCursor(shownLine(place.cursorLine),
-               library_.projectedColumn(place.cursorLine, place.cursorColumn),
-               false);
-  }
-  verticalScrollBar()->setValue(shownLine(place.topLine));
+  restorePlace(kept->place);
   if (lines_[cursorLine_].addresses.contains(address))
     selectedAddress_ = address;
+  return true;
+}
+
+void CodeText::restorePlace(SourcePlace place) {
+  const QScopedValueRollback<bool> following(following_, true);
+  moveCursor(shownLine(place.cursorLine),
+             library_.projectedColumn(place.cursorLine, place.cursorColumn),
+             false);
+  verticalScrollBar()->setValue(shownLine(place.topLine));
+}
+
+CodeText::HelperPlace CodeText::currentHelperPlace() const {
+  return {currentPlace(), horizontalScrollBar()->value(), preludeFolded()};
+}
+
+void CodeText::clearHelperHistory() {
+  helperBack_.clear();
+  helperForward_.clear();
+}
+
+bool CodeText::navigateHelper(bool forward) {
+  auto &from = forward ? helperForward_ : helperBack_;
+  if (from.isEmpty())
+    return false;
+  // Capture the view before changing the fold, in either direction.
+  auto &to = forward ? helperBack_ : helperForward_;
+  to.append(currentHelperPlace());
+  const auto target = from.takeLast();
+  setRegionFolded(QLatin1String(PreludeRegion), target.folded);
+  restorePlace(target.source);
+  horizontalScrollBar()->setValue(target.horizontal);
+  highlight_ = currentToken();
+  updateView();
   return true;
 }
 
@@ -3457,11 +3488,16 @@ bool CodeText::selectSearchRange(int begin, int length) {
   const QScopedValueRollback<bool> following(following_, true);
   moveCursor(first.first, first.second, false);
   moveCursor(last.first, last.second, true);
-  auto &layout = lines_[first.first].styled.layout(Theme::instance().codeFont(),
-                                                   styleStamp_, codeColor);
+  revealColumns(first.first, first.second, last.second);
+  return true;
+}
+
+void CodeText::revealColumns(int line, int begin, int end) {
+  auto &layout = lines_[line].styled.layout(Theme::instance().codeFont(),
+                                            styleStamp_, codeColor);
   if (layout.lineCount()) {
-    const qreal left = textLeft() + layout.lineAt(0).cursorToX(first.second);
-    const qreal right = textLeft() + layout.lineAt(0).cursorToX(last.second);
+    const qreal left = textLeft() + layout.lineAt(0).cursorToX(begin);
+    const qreal right = textLeft() + layout.lineAt(0).cursorToX(end);
     const qreal gutter = textLeft() + horizontalScrollBar()->value();
     if (left < gutter || right - left > viewport()->width() - gutter)
       horizontalScrollBar()->setValue(horizontalScrollBar()->value() +
@@ -3470,7 +3506,6 @@ bool CodeText::selectSearchRange(int begin, int length) {
       horizontalScrollBar()->setValue(horizontalScrollBar()->value() +
                                       int(right - viewport()->width()));
   }
-  return true;
 }
 
 void CodeText::keyPressEvent(QKeyEvent *event) {
@@ -3684,7 +3719,7 @@ void CodeText::mouseDoubleClickEvent(QMouseEvent *event) {
     emit labelActivated(*frame);
     return;
   }
-  // A type or macro this code declares opens at its declaration; the
+  // A type, macro or inline helper opens at its declaration; the
   // language's own words name nothing in the binary.
   const auto &words = vocabularyOf(dialectOf(representation_, pageLanguage_));
   if (token.isEmpty() || goToDeclaration(token) ||
@@ -3859,6 +3894,10 @@ const CodeText::Declarations &CodeText::declarations() const {
       R"(^\s*(?:typedef\s+)?(?:struct|union|enum)\s+([A-Za-z_]\w*)\s*\{)"));
   static const QRegularExpression Define(
       QStringLiteral(R"(^\s*#\s*define\s+([A-Za-z_]\w*))"));
+  // Attributes and _BitInt widths can both precede the helper's name.
+  // An extern with the same prefix still names a symbol in the image.
+  static const QRegularExpression Helper(QStringLiteral(
+      R"(^\s*static\s+inline\s+[^;{=]*?\b((?:__)?neverd_\w+)\s*\()"));
   static const QRegularExpression Labeled(QStringLiteral(
       R"re(\b([A-Za-z_]\w*)\s*\([^;]*\)\s*__asm__\s*\(\s*"([^"\\]+)"\s*\))re"));
   // A global's address: in the comment above its declaration (decompiled C)
@@ -3901,6 +3940,9 @@ const CodeText::Declarations &CodeText::declarations() const {
             found.types.insert(match.captured(1), line);
           break;
         }
+    } else if (head.startsWith(u"static inline ")) {
+      if (const auto match = Helper.matchView(head); match.hasMatch())
+        found.helpers.tryEmplace(match.captured(1), line);
     } else if (text.contains(u"__asm__")) {
       if (const auto match = Labeled.matchView(text);
           match.hasMatch() && !found.linked.contains(match.captured(1)))
@@ -3912,9 +3954,10 @@ const CodeText::Declarations &CodeText::declarations() const {
 }
 
 std::optional<int> CodeText::declarationLine(const QString &name) const {
-  const auto &types = declarations().types;
-  if (const auto found = types.constFind(name); found != types.cend())
-    return *found;
+  const auto &declared = declarations();
+  for (const auto *lines : {&declared.types, &declared.helpers})
+    if (const auto found = lines->constFind(name); found != lines->cend())
+      return *found;
   return std::nullopt;
 }
 
@@ -4072,6 +4115,12 @@ bool CodeText::goToDeclaration(const QString &name) {
   const auto source = declarationLine(name);
   if (!source || loading_)
     return false;
+  // Keep the call in source coordinates before opening the prelude changes
+  // every displayed line below it. A click on the definition is not a jump.
+  std::optional<HelperPlace> origin;
+  if (function_ && declarations().helpers.contains(name) &&
+      lines_[cursorLine_].sourceLine != *source)
+    origin = currentHelperPlace();
   if (hasPrelude() && preludeFolded() &&
       *source < prelude_.value("lines").toInteger(0))
     setPreludeFolded(false);
@@ -4081,9 +4130,17 @@ bool CodeText::goToDeclaration(const QString &name) {
       library_.hasProjection() ? library_.displayLine(*source) : *source;
   if (line < 0 || line >= lines_.size())
     return false;
+  if (origin) {
+    helperForward_.clear();
+    if (helperBack_.size() ==
+        qsizetype(::neverd::limits::gui::kDisassemblyViewMaxHistory))
+      helperBack_.removeFirst();
+    helperBack_.append(*origin);
+  }
   highlight_ = name;
-  moveCursor(line, std::max(0, int(lines_[line].styled.text.indexOf(name))),
-             false);
+  const int column = std::max(0, int(lines_[line].styled.text.indexOf(name)));
+  moveCursor(line, column, false);
+  revealColumns(line, column, column + int(name.size()));
   return true;
 }
 

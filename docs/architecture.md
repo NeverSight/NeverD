@@ -1876,8 +1876,42 @@ and names no instruction.
 
 Once LLVM C has laid out the SEH scopes, a final unconditional jump can
 fall through to the next block if no enclosing try ends on the way.
-This removes only the transfer. PHI copies and normal-exit bookkeeping
-stay on their edges, and any other jump keeps its destination label.
+If one arm of a conditional contains only that transfer, print a guard
+for the other arm. Test the original condition once, inverting it when
+the true arm falls through. If the arm assigns an incoming PHI value,
+keep the assignment in that arm and drop just the final transfer.
+A branch arm can end a protected range with a marker that has no
+other entry or work. For a single shared filter or straight-line
+cleanup, keep the marker's source anchors and the normal destination's
+PHI copies on that arm. Keep a cleanup with a nested try, local resume
+or exits to the enclosing function on its original path.
+If both markers lead to the same destination, print the transfer once
+after the choice. When both incoming copies set a single flag to
+opposite bits, print one conditional assignment instead of two arms.
+A shared marker retains its own block.
+Preserve the normal-exit flag on edges that leave a finally scope.
+If a single straight-line finally closes before the next block, the
+last transfer to that block can fall through. The flag is still set
+inside the try, so normal completion skips the exceptional cleanup.
+The entry can fall through to the first protected block without losing
+its reset. After the last closing clause, the normal exit can continue
+at the next label. An exception handler can do the same only if no
+other continuation intervenes. A range handler is already outside
+the protected body. Its last unconditional branch can fall through
+to the continuation printed just after the clause, even when that
+block moved out of the try. The handler still makes its own edge
+copies before the closing brace.
+In a switch in a protected body, adjacent cases with the same
+successor share their edge copies and transfer. When that
+successor prints immediately after the switch in the same try,
+a break skips the remaining cases without a jump to a label.
+
+A conditional arm can also finish a single `__try` with an
+`__except`. On success it skips the handler and reaches the block
+just after the clause. Drop the jump only when nothing else runs
+on the way there. Keep edge copies, state resets and any label
+the handler still needs to retry the protected work.
+
 HighIR adds this recovery for positional register/stack conventions. Independent
 register banks retain their source variadic and floating-return preparation.
 
@@ -25202,6 +25236,11 @@ After recovering the original loop tests, a saved choice that guards a
 final unconditional loop can double as its pretest. Keep the prefix and
 its edge transfers on entry only. Neither the prefix nor any retry may
 change the choice or leave a declaration out of scope.
+A saved choice can also select an inner retry or a short outer latch.
+When the inner loop has one final exit test and cannot observe the
+choice, that test can set the choice for the next trip. Keep the latch
+under the opposite guard only if it will still be strictly shallower
+than the retry. A guarded read keeps its original control flow.
 A long guard chain can use early exits from one block. A nested switch
 still owns its own breaks. When cases retry the switch or share a private
 latch that returns to the switch, a retry can continue the enclosing loop
@@ -25265,7 +25304,11 @@ Keep the casts in the output.
 
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.
-If the test is itself an unbraced `else if`, keep both arms inside it.
+Compare the exit with the work and its immediate children, not just
+the top-level statements. A single test can already print as an
+`else if` at the same depth. Split a longer exit there only if the
+child can also put a guard before nested work. If the test is itself
+an unbraced `else if`, keep both arms inside it.
 
 An optional operation and its bypass can each end in the same bit test.
 The LLVM image writer can use a single test after the operation if both
@@ -25298,9 +25341,12 @@ shortcut from the prologue on the first trip from a retry. If a final
 jump skips the retry work and the header is unlabelled, the new body can
 start at the target. Do the retry work before the next iteration. This
 keeps initialization outside the loop. A handler that can enter the old
-header prevents this rotation. A separate post-test stays at the latch
-even when no edge goes through the empty, unlabelled entrance of a
-do-while loop.
+header prevents this rotation. If the prologue still has jumps, rebuild
+the graph before structuring it separately. Its only continuation may
+be the loop itself. A handler entering the prologue keeps that entry
+explicit even if the loop was recovered. A separate post-test stays at
+the latch even when no edge goes through the empty, unlabelled entrance
+of a do-while loop.
 
 In the region graph only, copies of a return tail can share a target if
 the operations, addresses, expression identities and store observations
@@ -25345,13 +25391,43 @@ arm uses that arm's braces for its argument record. Empty anchors and
 copies that save landing-pad values before the record is declared need
 no extra scope. Work after the call stays outside the record's lifetime.
 The same rule applies inside a recovered Itanium try. A guarded call
-can leave an existing group for that try's pad. If normal flow already
+can leave an existing group for that try's pad. Several call-site rows
+may name adjacent empty entries in either order. Check every target
+against the same fallthrough before sharing a break. If normal flow already
 jumps over the adjacent pad, keep that jump and any single-entry guard
 to the same continuation. Only the failure edges turn into breaks.
 Even a single call can leave the try this way when its result feeds
 more work in the same scope. The group does not cross a different pad,
 another entry, an unrelated conditional or a loop or switch that would
 take ownership of the break.
+
+If normal flow also reaches the pad, keep the normal edge copies
+before the end of the group. Only a failing bridge saves the
+exception and selector. Consecutive empty entries can name the
+same cleanup, but the first entry cannot run any separate work.
+Leave a statement after a label at the first call rather than
+placing a declaration there.
+
+If success returns before the pad, only failures can reach the
+end of the group. Test each bridge directly and break on failure.
+The saved exception and selector need no extra status variable
+or guard. Keep an invoke that supplies the return value separate.
+
+When a pad is not adjacent, three or more straight calls to it can
+share one failure edge. A pair can do the same if both landing values
+are needed and at most `kHighCItaniumPairGap` statements separate
+the calls. This limits extra indentation to the number of operations
+saved: two assignments and a jump. After the first unconditional
+call, a guard around one call to the same pad can stay in the group.
+If the guard skips the call, the last bridge already reported success.
+When all calls name the same pad and the next entry cannot reach it
+by falling through, the last call can share the jump too. Keep a
+suffix that might still reach a different pad on its own.
+Give each call its own record but use one set of bridge outputs.
+Test the bridge's return before reading each result. On the first
+failure, leave the sequence, save the exception and selector once
+and jump to the pad. A second entry, a different pad or a
+non-returning call ends the sequence.
 
 A continuation taken from the function body remains a top-level sequence
 for source addresses, even when printed inside a success arm or try.
@@ -31341,8 +31417,8 @@ one byte into the call behind, and that call is not in the `__try`.
 records where the guarded code ends. The range the image encodes stays as it
 is, for native output and for display. ARM64 looks up the call itself. A
 handler block that ordinary code also reaches is a jump target of its
-`__except` arm, which prints a `goto` to it, so no pass takes its label for
-unused.
+`__except` arm. Keep its label as long as any explicit jump needs it,
+even when another edge falls through.
 
 `setjmp` on x64, ARM and ARM64 Windows takes its caller's EstablisherFrame after
 the jump buffer, and `longjmp` unwinds to the frame it finds in the buffer. The

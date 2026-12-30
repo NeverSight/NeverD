@@ -183,6 +183,42 @@ def vm_documents(executable, root):
             assert page["language"] == language
             method = next(row[0] for row in page["rows"] if row[1] == name)
             assert method == (0x0600000F if language == "cil" else 1)
+            if language == "wasm":
+                assert {"list_wasm_module", "read_wasm_source"} <= names
+                summary = json.loads(tool(client, "list_wasm_module", {"part": "summary"}))
+                assert summary["imported_functions"] == 1 and summary["defined_functions"] == 2
+                query = {"part": "instructions", "function_index": method, "limit": 2}
+                first = json.loads(tool(client, "list_wasm_module", query))
+                assert first["next_offset"] == 2 and first["items"][0]["pc"] == 0
+                second = json.loads(tool(client, "list_wasm_module", dict(query, offset=2)))
+                assert second["complete"] and second["items"][0]["opcode"] == "i32.add"
+                assert second["items"][0]["offset"] == first["code_offset"] + 4
+                flow = json.loads(tool(client, "list_wasm_module",
+                                       {"part": "flow", "function_index": method}))
+                assert flow["analysis_complete"]
+                assert flow["items"][-1]["kind"] == "return"
+                assert flow["items"][-1]["origin"]["opcode"] == "i32.add"
+                assert flow["summaries_built"] == 1 and flow["summary_hits"] == 0
+                fresh = json.loads(tool(client, "list_wasm_module",
+                                        {"part": "flow", "function_index": method,
+                                         "reuse_summaries": False}))
+                assert fresh["items"] == flow["items"]
+                route = json.loads(tool(client, "list_wasm_module",
+                                        {"part": "path", "function_index": method,
+                                         "target_index": 0, "max_depth": 1}))
+                assert route["analysis_complete"] and not route["found"]
+                rejected(client, "list_wasm_module", {"part": "data", "target_index": 0})
+                rejected(client, "list_wasm_module", {"max_depth": 1})
+                rejected(client, "list_wasm_module", {"reuse_summaries": False})
+                by_id = json.loads(tool(client, "read_wasm_source",
+                                        {"function_index": method, "format": "json"}))
+                assert source in by_id["text"] and by_id["function_index"] == method
+                rejected(client, "list_wasm_module", dict(query, function_index=0))
+                rejected(client, "list_wasm_module", dict(query, path=str(path)))
+                rejected(client, "read_wasm_source", {"function": "sub", "function_index": 1})
+                rejected(client, "read_wasm_source", {"function_index": 0})
+            else:
+                assert not {"list_wasm_module", "read_wasm_source"} & names
             args = {"function": method, "format": "json"}
             code = json.loads(tool(client, "read_script_code", args))
             assert source in code["text"] and "neverd.entry:" not in code["text"], code
@@ -199,6 +235,22 @@ def vm_documents(executable, root):
                 guarded = next(row[0] for row in page["rows"] if row[1] == "L::Guarded")
                 rejected(client, "read_script_code", {"function": guarded, "view": "source"})
                 assert "ret" in tool(client, "read_script_code", {"function": guarded})
+
+
+    # The two representations of the same function must never share a page.
+    path = root / "views.wasm"
+    path.write_bytes(bytes.fromhex(
+        "0061736d01000000 01060160017f017f 03020100 0503010001"
+        "07080104706169720000 0a10010e002000412a36020420002802080b"))
+    with Client(executable) as client:
+        open_file(client, path)
+        args = {"function_index": 0, "format": "json"}
+        raw = json.loads(tool(client, "read_wasm_source", args))["text"]
+        viewed = json.loads(tool(client, "read_wasm_source",
+                                 dict(args, infer_fields=True)))["text"]
+        assert "->field_" not in raw and "->field_4 = 42" in viewed
+        assert "->field_8" in viewed
+        assert raw == json.loads(tool(client, "read_wasm_source", args))["text"]
 
 
 def invalid_documents(executable, root):
@@ -219,10 +271,11 @@ def invalid_documents(executable, root):
 
 
 def originals(executable, root):
-    for name, content in [("a.py", "print('example')\n"), ("a.lua", "return 7\n"),
+    for name, content in [("a.py", "print('example')\n"), ("a.lua", "return 7\r\n"),
                           ("Demo.java", "class Demo {}\n")]:
         path = root / name
-        path.write_text(content, encoding="utf-8")
+        # The reader preserves source bytes. Test both line endings on every host.
+        path.write_bytes(content.encode("utf-8"))
         with Client(executable) as client:
             open_file(client, path)
             page = json.loads(tool(client, "read_script_code", {"format": "json"}))

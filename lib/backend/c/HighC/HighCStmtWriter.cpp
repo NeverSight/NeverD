@@ -1909,6 +1909,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << *Member << " = " << exprStr(*Stmt.StoreVal->Operands[0]) << ";\n";
         break;
       }
+    if (Stmt.StoreAddr->SourcePointerType &&
+        Stmt.StoreAddr->Kind == ExprKind::BinOp &&
+        Stmt.StoreAddr->Op == NdOp::INT_ADD && Stmt.StoreVal &&
+        Stmt.StoreVal->Type && Stmt.StoreVal->Type->Kind == NdTypeKind::Int &&
+        Stmt.MemoryOrdering == NdMemoryOrdering::None &&
+        Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+      if (auto Index =
+              typedIndexAccess(*Stmt.StoreAddr, Stmt.StoreVal->Type->Size,
+                               NdAccessClass::Integer)) {
+        emitIndent(Indent);
+        OS << Index->text() << " = " << exprStr(*Stmt.StoreVal) << ";\n";
+        break;
+      }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (auto Member = renderMemberAccess(*Stmt.StoreAddr,
@@ -2394,7 +2407,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // else-if cannot release the work into its parent's continuation.
     auto Guards = [&](llvm::ArrayRef<HighStmt> Exit,
                       llvm::ArrayRef<HighStmt> Work) {
-      if (Exit.empty() || Exit.size() > Work.size())
+      if (Exit.empty() || Work.empty())
         return false;
       const auto &Last = Exit.back();
       switch (Last.Kind) {
@@ -2415,24 +2428,42 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           isLabelAddress(Last.Addr) || BitFieldStatements.count(&Last) ||
           stmtHiddenFromC(Last) || stmtSuppressedAsDead(Last))
         return false;
-      return llvm::all_of(Exit.drop_back(),
-                          [&](const HighStmt &S) {
-                            return (S.Kind == StmtKind::Assign ||
-                                    S.Kind == StmtKind::Store) &&
-                                   !isLabelAddress(S.Addr) &&
-                                   !ItaniumInvokes.count(&S);
-                          }) &&
-             llvm::any_of(Work, [](const HighStmt &S) {
-               return !S.Body.empty() || !S.Cases.empty();
-             });
+      if (!llvm::all_of(Exit.drop_back(), [&](const HighStmt &S) {
+            return (S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store) &&
+                   !isLabelAddress(S.Addr) && !ItaniumInvokes.count(&S);
+          }))
+        return false;
+      // An arm with one nested choice can contain more work than a
+      // few edge copies. Count its immediate children, not the whole tree.
+      size_t Size = Work.size();
+      for (const auto &S : Work) {
+        if (S.Body.empty() && S.Cases.empty())
+          continue;
+        Size += S.Body.size() + S.ElseBody.size() + S.Cases.size();
+        if (Size >= Exit.size())
+          return true;
+      }
+      return false;
     };
     const bool CanGuard = HasBody && Other && ElseIf != &Stmt && !GoLowered &&
                           !FinallyTest && !InCxxCleanupBody &&
                           !InEHClauseBody && MsvcInvokes.empty() &&
                           SEHLandings.empty() && SEHLandingsBehind.empty() &&
                           LeaveTargets.empty();
-    const bool Reverse = CanGuard && Guards(*Other, *Then);
-    const bool Guard = Reverse || (CanGuard && Guards(*Then, *Other));
+    auto PreferGuard = [&](const auto &Exit, const auto &Work) {
+      if (!Guards(Exit, Work))
+        return false;
+      // A lone nested test would print as an else-if at the same
+      // depth. Split a longer exit only if the child can in turn
+      // release an arm. This lookahead never descends another level.
+      if (Exit.size() <= Work.size() || !CanJoin(Work))
+        return true;
+      const auto &Child = Work.front();
+      return Guards(Child.Body, Child.ElseBody) ||
+             Guards(Child.ElseBody, Child.Body);
+    };
+    const bool Reverse = CanGuard && PreferGuard(*Other, *Then);
+    const bool Guard = Reverse || (CanGuard && PreferGuard(*Then, *Other));
     if (Guard) {
       if (Reverse) {
         Condition = invertCondStr(*Stmt.Cond);
@@ -3716,8 +3747,18 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Stmts[I + 1].Kind == StmtKind::Store &&
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
-    if (ItaniumInvokes.empty() || !FunctionBody ||
-        !tryWriteItaniumExit(I, End, Indent, NextItaniumGroup))
+    bool Printed = false;
+    if (!ItaniumInvokes.empty()) {
+      if (FunctionBody)
+        Printed = tryWriteItaniumExit(I, End, Indent, NextItaniumGroup);
+      // Don't consume the start of a group that may already be able
+      // to fall through to its landing pad.
+      if (!Printed && (!FunctionBody || I < NextItaniumGroup))
+        Printed = tryWriteItaniumRun(
+            Stmts, I, FunctionBody ? std::min(End, NextItaniumGroup) : End,
+            Indent);
+    }
+    if (!Printed)
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))
       c_stub::writeSEHStateReset(OS, Indent);

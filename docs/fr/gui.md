@@ -86,6 +86,8 @@ Sous Windows, la taille minimale est de 13 pixels logiques. L’interface utilis
 
 Un double-clic sur un nom de fonction dans une vue de code la suit dans la même fenêtre. Précédent et suivant restent dans la fenêtre de code active et reviennent là où elle se trouvait : chaque saut ajoute une étape à l’historique, les clics et touches qui suivent un saut n’en ajoutent aucune, et la flèche à côté du bouton de la barre d’outils énumère les étapes qu’elle atteint. Un double-clic sur une étiquette goto passe au bloc qu’elle désigne, et Précédent revient au goto.
 
+Dans le pseudo-code, double-cliquez sur le nom d’une fonction auxiliaire intégrée à NeverD, comme `neverd_x86_write_mxcsr`. Les déclarations se déplient et la vue affiche la définition dans le même volet. Appuyez sur **Esc** pour revenir à l’emplacement exact de l’appel. La vue retrouve sa position de défilement et les déclarations leur état initial, replié ou déplié. Pour revoir la définition, choisissez **Aller à la position suivante** dans la barre d’outils ou appuyez sur **Ctrl+Enter**.
+
 ## Disposition
 
 Un démarrage sans fichier n’affiche que le démarrage rapide, et **Afficher au démarrage** décide si le démarrage suivant l’affiche encore ; **Fichier → Démarrage rapide** l’affiche à tout moment. Chaque fichier récent montre son format (ELF, PE, Mach-O, base de données NeverD ou binaire brut), son nom, son dossier et sa dernière ouverture. La position, la taille et l’état agrandi de la fenêtre ne sont restaurés qu’une fois au démarrage, le plein écran F11 dure le temps de l’exécution en cours, et **Fenêtres → Charger le bureau** restaure aussi la géométrie de fenêtre enregistrée. Le bureau par défaut contient :

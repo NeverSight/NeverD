@@ -973,8 +973,15 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyInsideFinally) {
                   .second.split("\n}\n")
                   .first;
           ASSERT_TRUE(Filter.contains("sub_401270_seh_filter_"));
-          // The function has a `__finally`, so its frame is aligned by hand.
-          EXPECT_TRUE(Filter.contains(", &frame0->var_m30))"));
+          // This manually aligned frame is a pointer. Even with compact
+          // names the filter must take the address of the parent's store.
+          const auto Store = Filter.split("->var_m30 = arg0;");
+          ASSERT_FALSE(Store.second.empty());
+          const auto Frame = Store.first.rsplit(' ').second;
+          ASSERT_FALSE(Frame.empty());
+          EXPECT_TRUE(Store.first.contains(("*const " + Frame + " = ").str()));
+          EXPECT_TRUE(
+              Store.second.contains((", &" + Frame + "->var_m30))").str()));
           EXPECT_FALSE(Filter.contains(", &var_m30))"));
         }
         if (Optimized && !GS) {
@@ -2019,10 +2026,11 @@ TEST(WindowsEHModesCorpus, Arm64ExceptSeesFrameBeforeClosingPairLoad) {
     OS << Changed;
     OS.close();
     ASSERT_FALSE(OS.has_error());
+    // Check the generated frame offsets before compact stack rendering.
     for (bool LLVMC : {false, true}) {
       SCOPED_TRACE(LLVMC);
       auto Source = decompileToSource(Path.str().str(), 120,
-                                      {"--func=0x1400033C0"}, LLVMC);
+                                      {"--func=0x1400033C0", "--exact"}, LLVMC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       const StringRef Text(*Source);
       // Behind a scope that goes on after the load, nothing proves the frame
@@ -2619,9 +2627,10 @@ TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
     OS << Patched;
     OS.close();
     ASSERT_FALSE(OS.has_error());
+    // Check the generated frame offsets before compact stack rendering.
     for (bool LLVM : {false, true}) {
       auto Source = decompileToSource(Path.str().str(), 120,
-                                      {"--func=0x140001198"}, LLVM);
+                                      {"--func=0x140001198", "--exact"}, LLVM);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       if (!Offset || Offset == 0x1578) {
         auto Failure = decompileToSource(Path.str().str(), 120,
@@ -2746,9 +2755,11 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
   for (bool LLVMC : {false, true}) {
     SCOPED_TRACE(LLVMC);
-    auto Source = decompileToSource(Input, 240, {}, LLVMC);
+    // The assertion below checks the byte offset from the original frame.
+    auto Source = decompileToSource(Input, 240, {"--exact"}, LLVMC);
     ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
-    auto Parent = decompileToSource(Input, 240, {"--func=0x140001650"}, LLVMC);
+    auto Parent =
+        decompileToSource(Input, 240, {"--func=0x140001650", "--exact"}, LLVMC);
     ASSERT_TRUE(static_cast<bool>(Parent)) << toString(Parent.takeError());
     for (StringRef Address :
          {"1400058C4", "14000592C", "140005948", "140005964", "1400059E0",
@@ -4010,7 +4021,8 @@ TEST(WindowsEHModesCorpus, SetjmpNamesTheFrameALongjmpUnwindsTo) {
       SmallVector<StringRef, 0> Lines;
       StringRef(Source).split(Lines, '\n');
       unsigned Declared = 0, Calls = 0;
-      for (StringRef Line : Lines) {
+      for (size_t I = 0; I < Lines.size(); ++I) {
+        const StringRef Line = Lines[I];
         if (!Line.contains("__intrinsic_setjmpex(") ||
             Line.contains("return ")) // The import thunk only passes it on.
           continue;
@@ -4021,13 +4033,23 @@ TEST(WindowsEHModesCorpus, SetjmpNamesTheFrameALongjmpUnwindsTo) {
           continue;
         }
         ++Calls;
-        EXPECT_TRUE(
-            Line.contains(
-                LLVMC ? StringRef(", establisher")
-                : X64 ? StringRef(", (uint64_t)__builtin_frame_address(0)))")
-                      : StringRef("__builtin_sponentry())")) ||
-            Line.contains("(uint32_t)(uintptr_t)(&frame0."))
-            << Line.str();
+        if (!LLVMC) {
+          EXPECT_TRUE(
+              Line.contains(X64 ? ", (uint64_t)__builtin_frame_address(0)))"
+                                : "__builtin_sponentry())"))
+              << Line.str();
+        } else if (!Line.contains(", establisher")) {
+          // An ARM call passes entry SP through a temporary. The name of
+          // the buffer's frame in the first argument says nothing about it.
+          ASSERT_EQ(Architecture, "arm");
+          ASSERT_GT(I, 0u);
+          const auto [Value, Read] = Lines[I - 1].trim().split(" = ");
+          ASSERT_TRUE(Read.starts_with("llvm_entry_sp") &&
+                      Read.ends_with("();"))
+              << Lines[I - 1].str();
+          EXPECT_TRUE(Line.ends_with((", (uint32_t)" + Value + ");").str()))
+              << Line.str();
+        }
       }
       EXPECT_EQ(Declared, 1u);
       EXPECT_GE(Calls, 7u);
@@ -4204,7 +4226,19 @@ TEST(WindowsEHModesCorpus, LLVMCSeparatesScopesThatShareAQuietByte) {
                                       /*LLVMC=*/true);
     const StringRef Source(Text);
     EXPECT_FALSE(Source.contains("neverd.seh: not lowered"));
-    EXPECT_GT(Source.count("__try {"), 8u);
+    // Several pieces of the same scope may now share one handler.
+    // In the wrapped probe the inner finally covers the raise. Its normal
+    // call belongs to the outer filter alone, despite the shared byte.
+    const auto Wrapped = functionIn(Source, X64 ? "1400010B0" : "1400010CC");
+    EXPECT_EQ(Wrapped.count("__try {"), 2u) << Wrapped.str();
+    EXPECT_TRUE(holdsInOrder(
+        Wrapped,
+        {"    __try {\n", "        __try {\n", "            RaiseException(",
+         "        } __finally {\n", "if (AbnormalTermination()) {",
+         X64 ? "sub_140001130(1, " : "sub_140001170(1, ",
+         X64 ? "\n        }\n        sub_1400011E0(0, "
+             : "\n        }\n        sub_140001220(0, ",
+         "    } __except (", "GetExceptionInformation()"}));
   }
 }
 

@@ -86,6 +86,8 @@ Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans 
 
 Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selben Fenster. Zurück und Vor bleiben im aktiven Codefenster und kehren dorthin zurück, wo es zuvor stand: Jeder Sprung fügt dem Verlauf einen Verlaufspunkt hinzu, Klicks und Tasten nach einem Sprung fügen keinen hinzu, und der Pfeil neben der Symbolleistenschaltfläche listet die erreichbaren Verlaufspunkte auf. Ein Doppelklick auf ein goto-Label springt zu dem Block, den es benennt, und Zurück führt zum goto zurück.
 
+Doppelklicken Sie im Pseudocode auf den Namen einer integrierten NeverD-Hilfsfunktion wie `neverd_x86_write_mxcsr`. Die Ansicht klappt die Deklarationen auf und springt im selben Bereich zur Definition. Mit **Esc** kehren Sie genau zur Aufrufstelle zurück. Die Scrollposition wird wiederhergestellt, und zuvor eingeklappte Deklarationen werden wieder eingeklappt. Wählen Sie in der Symbolleiste **Zur nächsten Position springen** oder drücken Sie **Ctrl+Enter**, um die Definition erneut aufzurufen.
+
 ## Layout
 
 Ein Start ohne Datei zeigt nur den Schnellstart, und **Beim Start anzeigen** entscheidet, ob der nächste Start ihn wieder zeigt; **Datei → Schnellstart** zeigt ihn jederzeit. Jede zuletzt verwendete Datei zeigt ihr Format (ELF, PE, Mach-O, NeverD-Datenbank oder reine Binärdatei), ihren Namen, ihren Ordner und den Zeitpunkt der letzten Öffnung. Position, Größe und Maximierungszustand des Fensters werden beim Start einmal wiederhergestellt, der F11-Vollbildmodus gilt für den aktuellen Lauf, und **Fenster → Desktop laden** stellt zusätzlich die gespeicherte Fenstergeometrie wieder her. Der Standard-Desktop enthält:

@@ -67,7 +67,8 @@ static bool hasStandaloneTextOutput() {
       OptimizeIRJson)
     return false;
   return IdentifyCmd || NECmd || (PluginsCmd && PluginRun.empty()) ||
-         ((WasmCmd || CILCmd) && !WasmInventory) ||
+         ((WasmCmd || CILCmd) && !WasmInventory &&
+          !WasmInspect.getNumOccurrences()) ||
          (JavaCmd && !JavaInventory) || LuaCmd ||
          (PythonCmd && !PythonNative.getNumOccurrences()) ||
          (MobileCmd && !MobileInternalIOSWorker &&

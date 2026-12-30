@@ -371,8 +371,12 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     }
     return std::string(Buffer, End);
   };
-  if (V.RenameTag >= 0)
+  if (V.RenameTag >= 0) {
+    if (auto It = RecordViewNames.find(V.RenameTag);
+        It != RecordViewNames.end())
+      return It->second;
     return LocalName('v', valueNumbers().variable(V.RenameTag));
+  }
   switch (V.Kind) {
   case MedVar::Stack:
     // After frame-slot collection, use the displacement's resolved name.
@@ -7828,6 +7832,8 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
   const bool IsParam =
       (Base.Kind == ExprKind::Var || Base.Kind == ExprKind::Phi) &&
       Base.Var.Kind == MedVar::Param && Base.Var.RenameTag < 0;
+  if (Base.Kind == ExprKind::Cast && Base.SourcePointerType)
+    return RecordFrom(Base.SourcePointerType);
   if (TypeRef Global = RecordFrom(globalPointerType(Base)))
     return Global;
   if (Opts.VariableTypes && Base.Kind == ExprKind::Load && Base.Type &&
@@ -7956,11 +7962,18 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
 
 std::optional<std::pair<const HighExpr *, uint64_t>>
 HighCWriter::typedPointerOffset(const HighExpr &Addr) const {
-  const HighExpr *Cur = unwrapIntegerView(&Addr);
+  // A use-specific view of a widened address must retain the extension.
+  // Peeling to the narrow integer can change both the value and the type.
+  auto peel = [&](const HighExpr *E) {
+    return E && E->Kind == ExprKind::Cast && E->SourcePointerType
+               ? E
+               : unwrapIntegerView(E);
+  };
+  const HighExpr *Cur = peel(&Addr);
   int64_t Acc = 0;
   unsigned Depth = 0;
   while (Cur && Depth++ < limits::kMaxFrameDisplacementDepth) {
-    Cur = unwrapIntegerView(Cur);
+    Cur = peel(Cur);
     if (!Cur)
       return std::nullopt;
     if (Cur->Kind == ExprKind::Var || Cur->Kind == ExprKind::Phi) {
@@ -8007,8 +8020,8 @@ HighCWriter::typedPointerOffset(const HighExpr &Addr) const {
         !Cur->Operands[0] || !Cur->Operands[1] ||
         (Cur->Op != NdOp::INT_ADD && Cur->Op != NdOp::INT_SUB))
       break;
-    const HighExpr *LHS = unwrapIntegerView(Cur->Operands[0].get());
-    const HighExpr *RHS = unwrapIntegerView(Cur->Operands[1].get());
+    const HighExpr *LHS = peel(Cur->Operands[0].get());
+    const HighExpr *RHS = peel(Cur->Operands[1].get());
     if (!LHS || !RHS)
       return std::nullopt;
     const bool Subtract = Cur->Op == NdOp::INT_SUB;
@@ -8035,7 +8048,7 @@ HighCWriter::typedPointerOffset(const HighExpr &Addr) const {
     }
     break;
   }
-  Cur = unwrapIntegerView(Cur);
+  Cur = peel(Cur);
   if (!Cur || Acc < 0)
     return std::nullopt;
   return std::make_pair(Cur, static_cast<uint64_t>(Acc));
@@ -8044,6 +8057,54 @@ HighCWriter::typedPointerOffset(const HighExpr &Addr) const {
 std::optional<HighCWriter::TypedIndexAccess>
 HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
                               NdAccessClass Class) {
+  // A producer can certify the complete, widened element calculation.
+  // Preserve the index mask and a separately proved member displacement.
+  if (const auto &T = Addr.SourcePointerType;
+      T && T->Kind == NdTypeKind::Ptr && T->Pointee &&
+      Addr.Kind == ExprKind::BinOp && Addr.Op == NdOp::INT_ADD &&
+      Addr.Operands.size() == 2) {
+    const auto &Element = T->Pointee;
+    const HighExpr *Sum = &Addr;
+    uint64_t MemberOffset = 0;
+    if (Addr.Operands[1]->Kind == ExprKind::Const) {
+      MemberOffset = Addr.Operands[1]->ConstVal;
+      Sum = Addr.Operands[0].get();
+    }
+    if (Sum->Op != NdOp::INT_ADD || Sum->Operands.size() != 2 ||
+        Sum->Operands[0]->Kind != ExprKind::Const)
+      return std::nullopt;
+    const auto &Scale = Sum->Operands[1];
+    if (Scale->Op != NdOp::INT_MULT || Scale->Operands.size() != 2 ||
+        Scale->Operands[1]->Kind != ExprKind::Const ||
+        Scale->Operands[1]->ConstVal != Element->Size ||
+        Scale->Operands[0]->Op != NdOp::INT_ZEXT)
+      return std::nullopt;
+    TypedIndexAccess Result;
+    if (Element->Kind == NdTypeKind::Struct) {
+      if (!definesRecord(Element)) {
+        wantRecord(Element);
+        return std::nullopt;
+      }
+      const auto Member = Element->displayFieldPathAt(MemberOffset, AccessSize,
+                                                      true, true, Class);
+      if (!Member)
+        return std::nullopt;
+      auto Path = canonicalizeDisplayPath(*Member);
+      if (!Path)
+        return std::nullopt;
+      Result.Member = std::move(*Path);
+      Result.ElemType =
+          Element->displayFieldTypeAt(MemberOffset, AccessSize, true, Class);
+    } else if (!MemberOffset && Element->Kind == NdTypeKind::Int &&
+               Element->Size == AccessSize)
+      Result.ElemType = Element;
+    if (!Result.ElemType)
+      return std::nullopt;
+    Result.Base =
+        "((" + typeToC(T) + ")(uintptr_t)" + exprStr(*Sum->Operands[0]) + ")";
+    Result.Index = exprStr(*Scale->Operands[0]->Operands[0]);
+    return Result;
+  }
   const HighExpr *Add = unwrapIntegerView(&Addr);
   if (!Add || Add->Kind != ExprKind::BinOp || Add->Op != NdOp::INT_ADD ||
       Add->Operands.size() != 2 || !Add->Operands[0] || !Add->Operands[1])
@@ -8596,6 +8657,25 @@ static std::string recordBaseText(const std::string &Type, std::string Value,
 // their pointer type in C. Keep the machine view for computed addresses.
 std::optional<std::string>
 HighCWriter::recordChoiceText(const HighExpr &Choice, const TypeRef &Pointer) {
+  // A view of a zero-extended scalar needs the unsigned source width,
+  // then uintptr_t. Do not sign-extend a negative i32 address.
+  if (Choice.SourcePointerType && Choice.SourcePointerType == Pointer) {
+    const auto *Wide = &Choice;
+    if (Wide->Kind == ExprKind::Cast && Wide->Operands.size() == 1)
+      Wide = Wide->Operands[0].get();
+    if (Wide->Kind == ExprKind::UnaryOp && Wide->Op == NdOp::INT_ZEXT &&
+        Wide->Operands.size() == 1 && Wide->Operands[0]->Type &&
+        Wide->Operands[0]->Type->Kind == NdTypeKind::Int) {
+      const auto &Input = *Wide->Operands[0];
+      const auto Unsigned = NdType::makeInt(Input.Type->Size, false);
+      auto Text = exprStr(Input);
+      const auto Member =
+          Input.Kind == ExprKind::Load ? loadedMemberType(Input) : nullptr;
+      if (!Member || !sameDeclaredType(Member, Unsigned))
+        Text = "(" + typeToC(Unsigned) + ")" + castOperand(Text);
+      return "(" + typeToC(Pointer) + ")(uintptr_t)" + castOperand(Text);
+    }
+  }
   if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT)
     return std::nullopt;
   const auto *Location = recordPointerLocation(Choice);
@@ -8688,6 +8768,8 @@ std::optional<std::string> HighCWriter::typedMemberAccess(
   if (!Path)
     return std::nullopt;
   auto Access = recordMemberAccess(*Base, *Path);
+  if (RenderChoice && Base->Kind == ExprKind::Cast && Base->SourcePointerType)
+    Access = RenderChoice(*Base, {Base->SourcePointerType, 0}) + "->" + *Path;
   if (RenderChoice && Base->Kind == ExprKind::BinOp && Base->Op == NdOp::SELECT)
     if (const auto *Location = recordPointerLocation(*Base))
       Access = RenderChoice(*Base, *Location) + "->" + *Path;

@@ -229,9 +229,11 @@ input in the request (`solve_constraints`, `simplify_expression` and
 `optimize_llvm_ir`). Image tools and the functions resource are omitted;
 direct image queries still answer `not_loaded` with that reason. A
 WebAssembly module, whose metadata says `format: WebAssembly`, also lists
-`list_wasm_module` (its functions or its data segments, each segment's
-memory address and file offset) and `read_wasm_source`, the C NeverD
-recovers from the whole module or from one function by name
+`list_wasm_module` (inventory, initial slots, signatures, instructions,
+calls, exceptions, direct callers and paths, argument and return flow,
+and fixed-width memory accesses) and `read_wasm_source`, the C NeverD
+recovers from the whole module or from one function by name or module index.
+Set `infer_fields` for optional offset-based record views
 ([WebAssembly decompilation](../../docs/wasm.md)). Python bytecode, which the
 object inspector names `python`, lists `list_python_code` (its code objects by
 name and id, with how far NeverD reads each) and `read_python_code`, each code

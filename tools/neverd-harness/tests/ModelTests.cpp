@@ -1936,6 +1936,40 @@ private slots:
     QVERIFY2(said.contains("0x400") && said.contains("6b6579") &&
                  !said.contains("\"error\""),
              qPrintable(said.left(800)));
+    server.respond(4, response({toolCall("list_wasm_module", "ops",
+                                         {{"part", "instructions"},
+                                          {"function_index", 0},
+                                          {"offset", 2},
+                                          {"limit", 1}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 6, 120000);
+    said = output(5, "ops");
+    QVERIFY2(said.contains("i32.add") && said.contains("next_offset") &&
+                 !said.contains("\"error\""),
+             qPrintable(said.left(800)));
+    server.respond(5, response({toolCall("read_wasm_source", "byid",
+                                         {{"function_index", 0}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 7, 120000);
+    said = output(6, "byid");
+    QVERIFY2(said.contains("int32_t add(") && said.contains("function_index"),
+             qPrintable(said.left(800)));
+    server.respond(
+        6, response({toolCall(
+               "list_wasm_module", "flow",
+               {{"part", "flow"}, {"function_index", 0}, {"max_depth", 1}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 8, 120000);
+    said = output(7, "flow");
+    QVERIFY2(said.contains("analysis_complete") && said.contains("i32.add") &&
+                 said.contains("origin") && !said.contains("\"error\""),
+             qPrintable(said.left(800)));
+    QVERIFY(said.contains("summary_hits"));
+    server.respond(
+        7,
+        response({toolCall("read_wasm_source", "views",
+                           {{"function_index", 0}, {"infer_fields", true}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 9, 120000);
+    said = output(8, "views");
+    QVERIFY2(said.contains("int32_t add(") && !said.contains("\"error\""),
+             qPrintable(said.left(800)));
     runtime.cancel();
   }
 

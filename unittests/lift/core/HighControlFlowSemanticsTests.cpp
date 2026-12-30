@@ -1492,6 +1492,33 @@ TEST(HighControlFlowSemantics, ALoopRetriesBeforeItsLandingPads) {
   // The retry skips both pads and must not replay the initializer.
   EXPECT_EQ(execute(G, 256), 29u);
 
+  // Both paths initialize the loop. A retry must not repeat either
+  // initialization, and no path may fall through to a handler.
+  HighFunc Init = F;
+  Init.Body = {assign(0x1000, 1, 7), conditional(0x1001, 0x1003),
+               assign(0x1002, 1, 11), assign(0x1003, 2, 1), Loop};
+  Init.Body.back().Body[2].Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), local(2));
+  auto Separate = Init;
+  ASSERT_TRUE(Run(Separate));
+  EXPECT_TRUE(gotoTargets(Separate.Body).empty());
+  EXPECT_EQ(execute(Separate, 0), 11u);
+  EXPECT_EQ(execute(Separate, 256), 8u);
+
+  // A handler entering the prologue prevents the second rewrite,
+  // but does not block recovery of the independent loop.
+  Init.Body.back().Body.back() = jump(0x2010, 0x1002);
+  ASSERT_TRUE(Run(Init));
+  EXPECT_EQ(gotoTargets(Init.Body), (std::set<va_t>{0x1002, 0x1003}));
+  ASSERT_TRUE(buildHighRegionGraph(Init).Diagnostics.Complete);
+  ASSERT_FALSE(Init.Body.back().Body.empty());
+  const auto Handler = Init.Body.back().Body.back();
+  ASSERT_EQ(Handler.Addr, 0x2010u);
+  ASSERT_EQ(Handler.Kind, StmtKind::Goto);
+  // Start the interpreter at the handler, whose target is at top level.
+  Init.Body.insert(Init.Body.begin(), Handler);
+  EXPECT_EQ(execute(Init, 0, true), 11u);
+
   auto Reject = [&](auto Edit) {
     HighFunc H = F;
     Edit(H);

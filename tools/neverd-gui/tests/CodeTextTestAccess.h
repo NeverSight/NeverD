@@ -21,6 +21,13 @@
 namespace neverd::gui {
 // The workbench never includes this test header.
 struct CodeTextTestAccess {
+  /// Load a complete pseudocode page through the normal folding path.
+  static void showSourcePage(CodeText &view, const QJsonObject &page) {
+    view.beginLoad(0x1000, CodeView::pseudocodeRepresentation(), std::nullopt,
+                   true);
+    view.takePage(page, 0);
+  }
+
   /// Highlights \p word without telling the view that what it shows
   /// changed, as none of the view's own code does: a change the view has to
   /// find by itself.

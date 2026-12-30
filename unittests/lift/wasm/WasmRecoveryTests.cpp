@@ -244,9 +244,123 @@ TEST(WasmRecovery, LocalThrowsRequireAnUnambiguousHandler) {
   };
   Check({0x06, I32, Const32, 5, 0x08, 1, 0x07, 0, 0x19, Const32, 1, End},
         "may alias");
-  Check({Const32, 5, 0x08, 2}, "escapes");
-  Check({0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End},
-        "original exception");
+  for (const auto &Code : std::vector<Bytes>{
+           {Const32, 5, 0x08, 2},
+           {0x06, I32, Const32, 5, 0x08, 2, 0x19, 0x09, 0, End}}) {
+    auto R = Recover(Code);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    EXPECT_TRUE(R->Functions[0].Refusal.empty()) << R->Functions[0].Refusal;
+    EXPECT_NE(R->Source.find("__nd_wasm_new_exception("), std::string::npos);
+    EXPECT_NE(R->Source.find("__nd_wasm_resume("), std::string::npos);
+  }
+}
+
+TEST(WasmRecovery, ExceptionsCrossAnUnprotectedFrameBeforeReachingTheCaller) {
+  // probe is an import. A raised token must bypass both probe and the
+  // ordinary arithmetic continuation in relay, including on indirect calls.
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32}, {FuncType, 1, I32, 0}})) +
+      section(2, vec({name("env") + name("probe") + Bytes{0, 1}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(4, vec({{0x70, 0, 1}})) +
+      section(13, vec({{0, 1}})) +
+      section(7,
+              vec({name("leaf") + Bytes{0, 1}, name("relay") + Bytes{0, 2},
+                   name("outer") + Bytes{0, 3}, name("via") + Bytes{0, 4}})) +
+      section(9, vec({Bytes{0, Const32, 0, End} + vec({{2}})})) +
+      section(10, vec({body({}, {Get, 0, 0x04, I32, Get, 0, 0x08, 0, 0x05,
+                                 Const32, 5, End, End}),
+                       body({}, {Get, 0, 0x10, 1, Const32, 3, 0x10, 0, Const32,
+                                 1, 0x6a, End}),
+                       body({}, {0x06, I32, Get, 0, 0x10, 2, 0x07, 0, Const32,
+                                 7, 0x6a, End, End}),
+                       body({}, {0x06, I32, Get, 0, Const32, 0, 0x11, 0, 0,
+                                 0x07, 0, Const32, 7, 0x6a, End, End})}));
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <stdlib.h>
+static int64_t token,raised,bits;
+static int probes,publications;
+void probe(int32_t v){probes+=v;}
+int64_t __nd_wasm_new_exception(int32_t tag){if(tag)abort();return token=0x100000007LL;}
+void __nd_wasm_set_payload_bits(int64_t t,int32_t n,int64_t b){if(t!=token||n)abort();bits=b;}
+void __nd_wasm_publish(int64_t t){if(raised||t!=token)abort();raised=t;++publications;}
+int64_t __nd_wasm_take_exception(void){int64_t t=raised;raised=0;return t;}
+int32_t __nd_wasm_matches(int64_t t,int32_t tag){return t==token&&!tag;}
+int32_t __nd_wasm_payload_i32(int64_t t,int32_t n){if(t!=token||n)abort();return (int32_t)bits;}
+_Noreturn void __nd_wasm_resume(int64_t t){abort();}
+int main(void){
+ if(outer(0)!=6||probes!=3||publications)return 1;
+ if(outer(35)!=42||probes!=3||publications!=2||raised)return 2;
+ if(via(-10)!=-3||probes!=3||publications!=4||raised)return 3;
+ if(via(0)!=6||probes!=6||raised)return 4;
+ return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, EscapingPayloadKeepsScalarBitsAndOriginalIdentity) {
+  // (i32, i64, f32, f64) -> void is also the tag's payload signature.
+  const auto Input =
+      header() + section(1, vec({{FuncType, 4, I32, I64, F32, F64, 0}})) +
+      section(3, vec({{0}, {0}})) + section(13, vec({{0, 0}})) +
+      section(7, vec({name("escape_bits") + Bytes{0, 0},
+                      name("again_bits") + Bytes{0, 1}})) +
+      section(10, vec({body({}, {Get, 0, Get, 1, Get, 2, Get, 3, 0x08, 0, End}),
+                       body({}, {0x06, 0x40, Get, 0, Get, 1, Get, 2, Get, 3,
+                                 0x08, 0, 0x19, 0x09, 0, End, End})}));
+  auto Result = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <setjmp.h>
+#include <stdlib.h>
+static jmp_buf done;
+static int64_t token;
+static uint64_t bits[4];
+static int parts;
+int64_t __nd_wasm_new_exception(int32_t tag){if(tag || parts)abort();return token=0x1122334455667788LL;}
+void __nd_wasm_set_payload_bits(int64_t t,int32_t n,int64_t b){
+  if(t!=token || n!=parts || n>=4)abort();
+  bits[parts++]=(uint64_t)b;
+}
+_Noreturn void __nd_wasm_resume(int64_t t){if(t!=token || parts!=4)abort();longjmp(done,1);}
+int main(void){
+  for(volatile int i=0;i<2;++i){
+    parts=0;
+    if(!setjmp(done)){
+      (i?again_bits:escape_bits)(-1,0x1234567887654321LL,
+          __builtin_bit_cast(float,(uint32_t)0xffc12345),-0.0);
+      return 1;
+    }
+    if(bits[0]!=0xffffffffu || bits[1]!=0x1234567887654321ULL ||
+       bits[2]!=0xffc12345u || bits[3]!=0x8000000000000000ULL) return 2;
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
 }
 
 TEST(WasmRecovery, ProtectedCallsKeepResultsCleanupAndOriginalException) {
@@ -436,6 +550,301 @@ int main(void) {
   }
 }
 
+TEST(WasmRecovery, VectorMasksAndConversionsUseTheWholeLane) {
+  const Bytes A{Get, 0, 0xFD, 0x11}, B{Get, 1, 0xFD, 0x11};
+  const Bytes First{0xFD, 0x1B, 0, End};
+  const auto File = module(
+      {{0, NoLocals, A + B + Bytes{0xFD, 0x4F, 0xFD, 0x4D} + First},
+       {0, NoLocals, A + B + Bytes{0xFD, 0x43, 0xFD, 0xA4, 1, End}},
+       {0, NoLocals, A + B + Bytes{0xFD, 0x44} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xE1, 1} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xF8, 1} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xF9, 1} + First},
+       {0, NoLocals, A + Bytes{Get, 1, 0xFD, 0x1C, 2, 0xFD, 0xA4, 1, End}}},
+      {"inverted", "below", "above", "flip", "tosigned", "tounsigned",
+       "signs"});
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (inverted(0x55,0x13) != ~(0x55 & ~0x13)) return 1;
+  if (below(0xbf800000,0) != 15 || below(0x7fc00000,0) != 0 ||
+      above(0x3f800000,0) != -1 || above(0,0x7fc00000)) return 2;
+  if ((uint32_t)flip(0x7fc12345) != 0xffc12345u || flip(0x80000000) != 0) return 3;
+  if (tosigned(0x7fc00000) || tosigned(0x7f800000)!=INT32_MAX ||
+      tosigned(0xff800000)!=INT32_MIN || tosigned(0xc0300000)!=-2) return 4;
+  if (tounsigned(0x7fc12345) || tounsigned(0xbf800000) ||
+      tounsigned(0x7f800000)!=-1 || tounsigned(0x40300000)!=2) return 5;
+  if (signs(0,-1)!=4 || signs(-1,0)!=11) return 6;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, WideningKeepsLaneOrderAndSignAndSqrtKeepsNegativeZero) {
+  const Bytes A{Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 3};
+  const Bytes Last{0xfd, 0x1b, 3, End};
+  const auto File =
+      module({{0, NoLocals, A + Bytes{0xfd, 0x87, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0x8a, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0x88, 1, 0xfd, 0xa8, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xa7, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xaa, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xe3, 1} + Last}},
+             {"signedPair", "unsignedPair", "widenTwice", "lowWord", "highWord",
+              "sqrtLast"});
+  auto R = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (signedPair(0x7f800000,0)!=0x007fff80) return 1;
+  if (unsignedPair(0,0xff810000)!=0x00ff0081) return 2;
+  if (widenTwice(0,0x80000000)!=-128) return 3;
+  if (lowWord(0x80010000,0)!=-32767 || highWord(0,0xff810000)!=0xff81) return 4;
+  if (sqrtLast(0,0x41100000)!=0x40400000 ||
+      (uint32_t)sqrtLast(0,0x80000000)!=0x80000000u) return 5;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
+TEST(WasmRecovery, WideVectorLanesPreserveBothHalves) {
+  const Bytes Types = section(1, vec({{FuncType, 2, I32, I32, 1, I64}}));
+  const Bytes V{Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 3};
+  const auto Input =
+      header() + Types + section(3, vec({{0}, {0}, {0}})) +
+      section(7,
+              vec({name("pairbits") + Bytes{0, 0}, name("paired") + Bytes{0, 1},
+                   name("promoted") + Bytes{0, 2}})) +
+      section(10, vec({body({}, V + Bytes{0xfd, 0x1d, 1, End}),
+                       body({}, V + Bytes{Get, 0, 0xfd, 0x11, 0xfd, 0xd6, 1,
+                                          0xfd, 0x1d, 1, End}),
+                       body({}, {Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 1,
+                                 0xfd, 0x5f, 0xfd, 0x1d, 1, End})}));
+  auto R = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void){
+  if ((uint64_t)pairbits(0x89abcdef,0x01234567)!=0x0123456789abcdefULL) return 1;
+  if (paired(0x1234,0x1235)!=0 || paired(-1,-1)!=-1) return 2;
+  if ((uint64_t)promoted(0,0x3fc00000)!=0x3ff8000000000000ULL) return 3;
+  if ((uint64_t)promoted(0,0x80000000)!=0x8000000000000000ULL) return 4;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
+TEST(WasmRecovery, FieldViewsPreserveIntegerAddressesCallsAndAmbiguity) {
+  const auto File =
+      header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(5, vec({{0, 1}})) +
+      section(
+          7,
+          vec({name("link") + Bytes{0, 0}, name("difference") + Bytes{0, 1},
+               name("update") + Bytes{0, 2}, name("overlap") + Bytes{0, 3}})) +
+      section(10, vec({body({}, {Get, 0, 0x28, 2, 8, End}),
+                       body({{1, I32}}, {Get, 0, 0x10, 0, 0x22, 1, 0x28, 2, 16,
+                                         Get, 1, 0x28, 2, 24, 0x6b, End}),
+                       body({}, {Get, 0, Const32, 42, 0x36, 2, 4, Get, 0, 0x28,
+                                 2, 8, End}),
+                       body({}, {Get, 0, 0x28, 2, 8, Get, 0, 0x2f, 1, 10, 0x6a,
+                                 End})}));
+  auto Original = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Original)) << llvm::toString(Original.takeError());
+  EXPECT_EQ(Original->Source.find("->field_"), std::string::npos);
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto &C = R->Source;
+  EXPECT_NE(C.find("int32_t difference(int32_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_16"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_24"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_4 = 42"), std::string::npos) << C;
+  // Only one pointer conversion at the definition, no repeated casts at
+  // the two reads of the returned object.
+  EXPECT_NE(C.find("nd_record_f1_p0_at8* record"), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_record_f3_"), std::string::npos) << C;
+  auto Raw = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Raw)) << llvm::toString(Raw.takeError());
+  EXPECT_EQ(Original->Source, Raw->Source);
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+  EXPECT_TRUE(P.build(C, "-O2", false)) << P.Error << C;
+}
+
+TEST(WasmRecovery, FieldLayoutsShareOnlyUniqueDirectBindings) {
+  // Three definitions read the same incoming object at 8, 16 and 24.
+  // A fourth reads either of two objects and must retain its own view.
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {1}})) + section(5, vec({{0, 1}})) +
+      section(10, vec({body({}, {Get, 0, 0x28, 2, 8, End}),
+                       body({}, {Get, 0, 0x28, 2, 16, End}),
+                       body({}, {Get, 0, 0x10, 0, Get, 0, 0x10, 1, 0x6a, Get, 0,
+                                 0x28, 2, 24, 0x6a, End}),
+                       body({}, {Get, 0, 0x28, 2, 4, End}),
+                       body({}, {Get,  0,    0x10, 3,    Get,  1,  0x10, 3,
+                                 0x6a, Get,  0,    0x28, 2,    8,  0x6a, Get,
+                                 1,    0x28, 2,    12,   0x6a, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  const auto &C = R->Source;
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  EXPECT_EQ(C.find("nd_record_f0_"), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_record_f1_"), std::string::npos) << C;
+  for (const auto *Name :
+       {"nd_record_f2_p0", "nd_record_f3_p0", "nd_record_f4_p0",
+        "nd_record_f4_p1", "->field_8", "->field_16", "->field_24"})
+    EXPECT_NE(C.find(Name), std::string::npos) << C;
+  Options.Functions = {0};
+  auto Alone = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(Alone)) << llvm::toString(Alone.takeError());
+  EXPECT_NE(Alone->Source.find("nd_record_f0_p0"), std::string::npos);
+  EXPECT_EQ(Alone->Source.find("field_24"), std::string::npos);
+}
+
+TEST(WasmRecovery, IndexedMemoryRetainsWasm32WrapAndAccessWidth) {
+  // The address is evaluated modulo 2^32 before applying the memarg.
+  const Bytes Scale{Get, 0, Const32, 2, 0x74};
+  const Bytes Read = Bytes{0x28, 2} + unsignedLEB(0x20000) + Bytes{End};
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {1}})) + section(5, vec({{0, 3}})) +
+      section(10, vec({body({}, Scale + Read),
+                       body({}, Bytes{Get, 0, Const32, 3, 0x74} + Read),
+                       body({}, Scale + Bytes{Get, 1, 0x6a} + Read)}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  for (unsigned N = 0; N < 3; ++N) {
+    Options.Functions = {N};
+    auto R = neverd::recoverWasmSource(File, Options);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    ASSERT_TRUE(R->Functions[N].Refusal.empty());
+    const auto &C = R->Source;
+    if (!N)
+      EXPECT_NE(C.find("[a0 & 0x3FFFFFFF]"), std::string::npos) << C;
+    else
+      EXPECT_EQ(C.find(")["), std::string::npos) << C;
+  }
+}
+
+TEST(WasmRecovery, GuardedRecordArrayRetainsStrideAndMemberWidths) {
+  // Two stores share one scaled address, with the higher field first.
+  // The element contains a 64-bit word, a byte and three bytes of padding.
+  const auto File =
+      header() + section(1, vec({{FuncType, 1, I32, 0}})) +
+      section(3, vec({{0}, {0}})) + section(5, vec({{0, 1}})) +
+      section(10,
+              vec({body({{1, I32}},
+                        {Get,  0,       Const32, 32,   0x49, 0x04, 0x40,    Get,
+                         0,    Const32, 12,      0x6c, 0x22, 1,    Const32, 1,
+                         0x3a, 0,       0x88,    8,    Get,  1,    0x42,    2,
+                         0x37, 3,       0x80,    8,    End,  End}),
+                   // Same stride without the unsigned guard. Multiplication can
+                   // wrap.
+                   body({}, {Get, 0, Const32, 12, 0x6c, Const32, 1, 0x3a, 0,
+                             0x88, 8, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  const auto &C = R->Source;
+  EXPECT_NE(C.find("uint64_t field_0;"), std::string::npos) << C;
+  EXPECT_NE(C.find("uint8_t field_8;"), std::string::npos) << C;
+  EXPECT_NE(C.find("_gap_9[3]"), std::string::npos) << C;
+  EXPECT_NE(C.find("].field_8 ="), std::string::npos) << C;
+  EXPECT_NE(C.find("].field_0 ="), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_element_f1_"), std::string::npos) << C;
+  auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+  EXPECT_TRUE(P.build(C, "-O2", false)) << P.Error << C;
+}
+
+TEST(WasmRecovery, VectorResultsSurviveBothKindsOfCall) {
+  const Bytes Args{Get, 0, Get, 1, Get, 2, Get, 3};
+  const Bytes V{Get, 0,    0xfd, 0x11, Get, 1, 0xfd, 0x1c, 1, Get,
+                2,   0xfd, 0x1c, 2,    Get, 3, 0xfd, 0x1c, 3, End};
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 4, I32, I32, I32, I32, 1, 0x7b},
+                      {FuncType, 4, I32, I32, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {1}})) + section(4, vec({{0x70, 0, 2}})) +
+      section(7, vec({name("four") + Bytes{0, 0}, name("relay") + Bytes{0, 1},
+                      name("viaTable") + Bytes{0, 2},
+                      name("lastWord") + Bytes{0, 3}})) +
+      section(9, vec({{0, Const32, 1, End, 1, 0}})) +
+      section(10, vec({body({}, V), body({}, Args + Bytes{0x10, 0, End}),
+                       body({}, Args + Bytes{Const32, 1, 0x11, 0, 0, End}),
+                       body({}, Args + Bytes{0x10, 1, 0xfd, 0x1b, 3, End})}));
+  auto R = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  unsigned __int128 expected = ((unsigned __int128)0x89abcdef01234567ULL << 64)
+                               | 0x800000007fc12345ULL;
+  if (relay(0x7fc12345,0x80000000,0x01234567,0x89abcdef)!=expected) return 1;
+  if (viaTable(0x7fc12345,0x80000000,0x01234567,0x89abcdef)!=expected) return 2;
+  if (lastWord(1,2,3,-4)!=-4) return 3;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
 TEST(WasmRecovery, VectorArgumentsCrossTheRegisterLimitWithTheirType) {
   // The last word of the second vector and the final scalar live on the
   // stack. A function with ten plain i32s has the same C shape but must
@@ -502,17 +911,17 @@ TEST(WasmRecovery, ZeroLoadsReadOnlyTheirLowWordsAndTrapBeforeStores) {
                      0x28, 0, Offset, End});
   };
   const Bytes Module =
-      header() + Types + section(3, vec({{0}, {0}, {0}})) +
+      header() + Types + section(3, vec({{0}, {0}, {0}, {0}})) +
       section(5, vec({{0, 2}})) +
-      section(7,
-              vec({name("zero32") + Bytes{0, 0}, name("zero64") + Bytes{0, 1},
-                   name("high") + Bytes{0, 2}})) +
-      section(10,
-              vec({copy(0x5C, 0), copy(0x5D, 4),
-                   body({}, {Get, 1, 0xFD, 0x5D, 0, 1, 0xFD, 0x1B, 3, End})}));
+      section(
+          7, vec({name("zero32") + Bytes{0, 0}, name("zero64") + Bytes{0, 1},
+                  name("high") + Bytes{0, 2}, name("splat32") + Bytes{0, 3}})) +
+      section(10, vec({copy(0x5C, 0), copy(0x5D, 4),
+                       body({}, {Get, 1, 0xFD, 0x5D, 0, 1, 0xFD, 0x1B, 3, End}),
+                       copy(0x09, 12)}));
   auto Result = neverd::recoverWasmSource(Module);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Functions.size(), 3u);
+  ASSERT_EQ(Result->Functions.size(), 4u);
   for (const auto &F : Result->Functions)
     ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
   const std::string Compiler = clang();
@@ -536,6 +945,7 @@ int main(int argc, char **argv) {
   case 1: return zero32(0, 0x20000 - 4);
   case 2: return zero64(0, 0x20000 - 8);
   case 3: return high(0, -1);
+  case 4: return splat32(0, 0x20000 - 4);
   }
 #if defined(__linux__) || defined(_WIN32)
   unsigned char *m = 0;
@@ -557,6 +967,8 @@ int main(int argc, char **argv) {
   if (zero32(base, base + 0xfffb) != 0x08070605) return 2;
   if (zero64(base + 16, base + 0xfff7) != 0x08070605) return 3;
   if (high(0, base + 0xfff7)) return 4;
+  if (splat32(base+32,base+0xfffb)!=0x08070605) return 9;
+  for(int i=0;i<16;++i) if(m[32+i]!=5+i%4) return 10;
   for (int i = 0; i < 16; ++i) {
     if (m[i] != (i < 4 ? i + 5 : 0)) return 5;
     if (m[16 + i] != (i < 8 ? i + 1 : 0)) return 6;
@@ -575,7 +987,7 @@ int main(int argc, char **argv) {
     ASSERT_TRUE(P.build(Result->Source + Driver, Level))
         << P.Error << Result->Source;
     EXPECT_EQ(P.run("0"), 0) << P.Error << Result->Source;
-    for (auto Bad : {"1", "2", "3"})
+    for (auto Bad : {"1", "2", "3", "4"})
       EXPECT_EQ(P.run(Bad), 99) << Bad << Result->Source;
   }
 }
@@ -1017,21 +1429,27 @@ TEST(WasmRecovery, AtomicAccessesObserveOldBitsAndTrapBeforeWriting) {
                                       {FuncType, 2, I32, I64, 1, I64}}));
   const Bytes Pair{Get, 0, Get, 1};
   const Bytes Input =
-      header() + Types + section(3, vec({{0}, {1}, {0}, {0}, {2}})) +
+      header() + Types +
+      section(3, vec({{0}, {1}, {0}, {0}, {2}, {0}, {0}, {2}})) +
       section(5, vec({{3, 2, 2}})) +
       section(
-          7, vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
-                  name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
-                  name("swapword") + Bytes{0, 4}})) +
+          7,
+          vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
+               name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
+               name("swapword") + Bytes{0, 4}, name("bitsor") + Bytes{0, 5},
+               name("bitsand") + Bytes{0, 6}, name("bitsxor") + Bytes{0, 7}})) +
       section(10, vec({body({}, Pair + Bytes{0xFE, 0x20, 0, 1, End}),
                        body({}, Pair + Bytes{Get, 2, 0xFE, 0x4A, 0, 1, End}),
                        body({}, Pair + Bytes{0xFE, 0x1A, 1, 2, Get, 0, 0xFE,
                                              0x13, 1, 2, End}),
                        body({}, Pair + Bytes{0xFE, 0x25, 2, 4, End}),
-                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End})}));
+                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End}),
+                       body({}, Pair + Bytes{0xFE, 0x33, 2, 4, End}),
+                       body({}, Pair + Bytes{0xFE, 0x2E, 0, 1, End}),
+                       body({}, Pair + Bytes{0xFE, 0x3F, 1, 2, End})}));
   auto Result = neverd::recoverWasmSource(Input);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Functions.size(), 5u);
+  ASSERT_EQ(Result->Functions.size(), 8u);
   for (const auto &F : Result->Functions)
     ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
   const auto &C = Result->Source;
@@ -1059,6 +1477,7 @@ int main(int argc, char **argv) {
   case 1: return subword(0x10001, 1);
   case 2: return halfword(0x1fffe, 0);
   case 3: return addbyte(-1, 1);
+  case 4: return bitsor(0x10001, 1);
   }
 #if defined(__linux__) || defined(_WIN32)
   unsigned char *m = 0;
@@ -1083,6 +1502,9 @@ int main(int argc, char **argv) {
   if (subword(base, 1)!=0 || subword(base, -3)!=-1 || m[4]!=2) return 6;
   if (swapword(base, -1)!=0 || swapword(base, 0x1000000a5LL)!=0xffffffffLL ||
       m[8]!=0xa5 || m[9]!=0 || m[12]!=0) return 7;
+  if (bitsor(base,0x105)!=2 || m[4]!=7 || m[5]!=1) return 8;
+  if (bitsand(base,0x1f1)!=170 || m[1]!=160 || m[0]!=0) return 9;
+  if (bitsxor(base,0x100ff)!=0xfeed || m[2]!=0x12 || m[3]!=0xfe || m[4]!=7) return 10;
 #endif
   return 0;
 }
@@ -1091,7 +1513,7 @@ int main(int argc, char **argv) {
     Program P(Compiler);
     ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
     EXPECT_EQ(P.run("0"), 0) << P.Error << C;
-    for (auto Arg : {"1", "2", "3"})
+    for (auto Arg : {"1", "2", "3", "4"})
       EXPECT_EQ(P.run(Arg), 99) << Arg << C;
   }
 }

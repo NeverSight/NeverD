@@ -16593,11 +16593,35 @@ a closed prefix separately: enter each pad directly and reject ordinary
 edges in either direction across the boundary. Trace a retry in the
 enclosing loop, including a first trip that skips part of the body.
 Check that a retry can use a value that does not exist on that first
-trip and that initialization stays outside the rotated loop.
+trip and that initialization stays outside the rotated loop. Trace
+both ways to initialize a loop through a branching prologue, then add
+a handler that re-enters one side and must keep its jump.
 In `ItaniumHandlerBodies`, check both source spans when adjacent pads
 share a jump, with and without a no-op at each entry. Keep both jumps
-for different destinations and for cleanup work on just one path. A
-missing argument should identify the call rather than the outer test.
+for different destinations and for cleanup work on just one path.
+Inside a try, give a conditional call either of two adjacent landing
+labels, then separate the labels with real cleanup work. Only the
+adjacent entries may share a break. With a pad farther away, check
+that three straight calls still test each bridge result but save the
+landing values and transfer only once. A jump into the second call
+must prevent that grouping. For a pair, check both sides of the gap
+limit and keep separate jumps when only the exception object is
+needed. Guard the middle call with a test that must run exactly
+once after the first success. Change its landing and require separate
+transfers. Change the pad in the middle of a leading branch, then
+return to the first pad. The branch must keep its own
+transfers without splitting the straight calls after it. A missing
+argument should identify the call rather than the outer test.
+Let normal flow perform its edge copies and reach a pair of
+adjacent landing labels. Check both label orders. Only failure
+may save the exception and selector. Separate the entries with
+a return to require the jump again, and put a label at the
+first call to check that it still labels a statement. When success
+returns before the pad, require one direct test per call and a
+single copy of the exception after the last break, with no saved
+status. Put a different cleanup between the calls and their pad.
+The final pair should share one jump over that cleanup. Change only
+the last call to use the nearer cleanup and keep its own edge.
 
 In `HighControlFlowSemantics`, jump over a return to the original test
 of a nested loop. Drop the intervening store but keep the branch that
@@ -16617,6 +16641,8 @@ branch. Trace an explicit bypass and a use supplied by either of two
 guarded reads. Compare the order of the transfers as well as the chosen
 body. Count saved decisions across adjacent choices, check the depth of
 a retry after a known exit and keep a final post-test in the ladder.
+For a retry selected by a saved decision, trace the copy on its self
+edge and check both the loop count and the depth of its short latch.
 When one successor has already been printed, check both paths through
 the last choice, including each arm's PHI inputs and the fallthrough.
 Repeat with a call on one edge, both before a local return and before
@@ -16644,6 +16670,9 @@ its work. Keep both addresses on a shared line. An intervening call or
 an entry at the second test must prevent the join. In HighC check both
 orders of a short exit, the location of the following test, a store
 before a jump and a nested `else if` that must keep its continuation.
+Give the exit a second write. Check both writes and the jump before
+the nested work. Distinguish a child that already fits on an
+`else if` line from one that could release another nested arm.
 `CSourcePresentation.AtomicRetryTestsOnlyTheOriginalExpectedWord` runs both
 outcomes of a strong exchange, distinguishes a test of the original expected
 word from a comparison with another value and checks the resulting memory.
@@ -26013,8 +26042,33 @@ its own `__except` clause opens a try of its own, that a split leaves no other
 jump inside a try it is not in, and that the normal-exit flag is set only by
 the jumps and the return that leave a `__finally` try and cleared only where a
 block can be reached with it set. Consecutive calls in the same nested
-tries need no intervening jump or private label. On retry, check that
-the back edge still sets the flag and the entry still clears it. With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
+tries need no intervening jump or private label. Check that a branch
+can fall through on one outcome, but not at the cost of its incoming
+PHI assignment. On retry, the back edge must still set the flag and the
+entry must clear it, even without an entry jump. Check the case in
+which both exits continue at the next label and the case in which
+only the handler does. The latter must skip the normal exit's jump.
+Give two end markers distinct incoming values for one join. A private
+marker belongs with its branch arm, even with a source anchor. Keep
+a shared marker after both paths and test that two private markers
+can share a transfer without sharing their assignments. For a single
+flag with opposite constant inputs, check that the conditional
+assignment keeps the right value on each path, inside the try.
+With a straight-line finally, check the normal-exit flag after both copies
+and the single reset before the first protected call. Only the early
+exit should need a jump if the join follows the clause. Give a
+range handler its own value at the join. Keep the copy inside the
+handler and require a jump only when another continuation would
+otherwise run first. Give two adjacent switch cases the same
+incoming value and a later predecessor a different value. Keep
+the shared copy before a single break, and require the later
+predecessor to keep its own copy and jump back.
+
+Let a handler resume at the next protected call. A conditional
+arm in the preceding try needs no jump to that call. Require
+the early arm to keep its PHI value and jump past the call,
+and the second handler to keep the jump back to it.
+With `NEVERD_SEH_LAYOUT_OUTPUT` set to a
 directory the suite also writes each function as IR and as printed C, and
 `scripts/check_llvmc_seh_layout_runtime.py` builds both for Windows x64 beside
 `fixtures/seh_layout_runtime.c`, which raises from every subset of the calls

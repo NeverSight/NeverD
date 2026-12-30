@@ -11,6 +11,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/UnsignedBounds.h"
 #include "neverd/libc/LibCNames.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -1218,31 +1219,9 @@ class SourceFlow {
       if (Value->Operands[1]->Kind != ExprKind::Const ||
           *Right >= Value->Type->Size * 8U)
         return std::nullopt;
-      if (Value->Op == NdOp::INT_RIGHT)
-        return *Left >> *Right;
-      return *Left <= (Mask >> *Right) ? *Left << *Right : Mask;
-    }
-    if (Value->Operands[1]->Type->Size != Value->Type->Size)
+    } else if (Value->Operands[1]->Type->Size != Value->Type->Size)
       return std::nullopt;
-    switch (Value->Op) {
-    case NdOp::INT_AND:
-      return std::min(*Left, *Right);
-    case NdOp::INT_ADD:
-      return *Left <= Mask - *Right ? *Left + *Right : Mask;
-    case NdOp::INT_MULT:
-      return !*Right || *Left <= Mask / *Right ? *Left * *Right : Mask;
-    case NdOp::INT_SUB:
-      return Mask;
-    case NdOp::INT_OR:
-    case NdOp::INT_XOR: {
-      // Upper bounds do not describe known-one bits. Cover every bit either
-      // interval can contain, rather than ORing the two upper endpoints.
-      const uint64_t Bits = *Left | *Right;
-      return Bits ? UINT64_MAX >> llvm::countl_zero(Bits) : 0;
-    }
-    default:
-      return std::nullopt;
-    }
+    return unsignedBinaryUpperBound(Value->Op, *Left, *Right, Mask);
   }
 
   bool purePredicate(const ExprPtr &Test, unsigned Depth = 0) {

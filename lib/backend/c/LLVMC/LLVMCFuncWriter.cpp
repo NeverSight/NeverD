@@ -6687,8 +6687,18 @@ bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
   // same LLVM block in the C listing. Its incoming edge must leave the scope
   // explicitly, including a handler that resumes at a later continuation.
   if (EHMovedContinuationBlocks.count(Printed) &&
-      !EHMovedContinuationBlocks.count(From))
-    return false;
+      !EHMovedContinuationBlocks.count(From)) {
+    // A range handler is already outside the try. Its last branch
+    // can reach the continuation that prints right after the clause.
+    const auto Place = EHClausePlaces.find(From);
+    const auto *Branch =
+        llvm::dyn_cast<llvm::UncondBrInst>(From->getTerminator());
+    if (Place == EHClausePlaces.end() || !Branch ||
+        Branch->getSuccessor(0) != Printed || Join != Printed ||
+        Place->second.first->Kind != EHWrapClause::Kind::SEHExcept ||
+        Place->second.first->Follower != Printed)
+      return false;
+  }
   const llvm::Function *Fn = From->getParent();
   auto Prints = [&](const llvm::BasicBlock &BB) {
     if (&BB != &Fn->getEntryBlock() && llvm::pred_empty(&BB))
@@ -10221,6 +10231,9 @@ void LLVMCWriter::writeGoto(const llvm::BasicBlock *From,
   }
   if (CurTo)
     writePhiCopies(CurFrom, CurTo, Indent);
+  if (!EmitGoto && !EHClausePlaces.empty() && EHClausePlaces.count(From) &&
+      EHMovedContinuationBlocks.count(CurTo))
+    EHFallthroughLabelCandidates.insert(CurTo);
   if (EmitGoto && CurTo && CurTo->size() == 1 &&
       CurTo->getSinglePredecessor() == CurFrom && !CurTo->hasAddressTaken() &&
       !isReservedEHNormalTarget(CurTo)) {
@@ -13810,6 +13823,26 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Body.substr(At + Length) == ";\n";
       }
     };
+    // Keep PHI copies in their own arm. Only an arm made entirely
+    // of the normal-edge transfer can go away with that transfer.
+    struct PrintedBranch {
+      size_t TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
+
+      void fallThrough(const JumpSite &Site, std::string &Text) const {
+        const size_t First = Site.FlagLength ? Site.FlagAt : Site.LineAt;
+        if (First == ElseAt) {
+          Text.erase(ThenEnd, ElseEnd - ThenEnd);
+        } else if (First == ThenAt) {
+          // Keep the other edge, evaluating the original test just once.
+          Text.erase(ThenAt, ElseAt - ThenAt);
+          Text.insert(TestEnd, ")");
+          Text.insert(TestAt, "!(");
+        } else {
+          const size_t End = First < ThenEnd ? ThenEnd : ElseEnd;
+          Text.erase(First, End - First);
+        }
+      }
+    };
     struct PrintedBlock {
       const llvm::BasicBlock *BB = nullptr;
       const SEHBlockScopes::Scope *Scopes = nullptr;
@@ -13819,6 +13852,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       /// print.
       std::string Body;
       std::vector<JumpSite> BodyJumps;
+      std::optional<PrintedBranch> Branch;
       /// Where the body jumps when it prints nothing else.
       const llvm::BasicBlock *OnlyJump = nullptr;
     };
@@ -13827,6 +13861,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // was printed before it.
     std::vector<JumpSite> *PartJumps = nullptr;
     size_t PartBase = 0;
+    auto Position = [&] {
+      return PartBase + static_cast<size_t>(OS.stream().tell());
+    };
     auto PrintApart = [&](llvm::function_ref<void()> Print) {
       std::string Text;
       llvm::raw_string_ostream TextOS(Text);
@@ -13839,28 +13876,67 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Print();
       return Text;
     };
+    auto PlainFinally = [](const SEHBlockClause &Clause) {
+      return Clause.Cleanup && Clause.LinearCleanup && !Clause.NestedBegin &&
+             !Clause.ResumeTo && Clause.Exits.empty();
+    };
+    // An end marker with just one incoming branch arm can carry the
+    // PHI copies for its normal exit. Keep them on that arm, under
+    // the same clause. The edge still owns its normal-exit flag.
+    auto ArmEnd = [&](llvm::BasicBlock &BB) -> llvm::InvokeInst * {
+      if (!SehRangeInvoke(BB, llvm::Intrinsic::seh_try_end) ||
+          BB.hasAddressTaken())
+        return nullptr;
+      auto *End = llvm::cast<llvm::InvokeInst>(BB.getTerminator());
+      const auto *Pred = BB.getSinglePredecessor();
+      if (!Pred || !llvm::isa<llvm::CondBrInst>(Pred->getTerminator()) ||
+          End->getNormalDest()->phis().empty())
+        return nullptr;
+      const auto &Scopes = BlockScopes->Protected;
+      const auto Here = Scopes.find(&BB), Before = Scopes.find(Pred);
+      if (Here == Scopes.end() || Before == Scopes.end() ||
+          Here->second.size() != 1 || Here->second != Before->second)
+        return nullptr;
+      const auto &Clause = BlockScopes->Clauses.at(Here->second.front());
+      // Keep a termination handler with its own transfer on its original path.
+      if (!Clause.Dispatch && !PlainFinally(Clause))
+        return nullptr;
+      // A source anchor is part of the marker, not work to move.
+      for (auto &Inst : BB) {
+        if (&Inst == End)
+          continue;
+        const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+        if (!Call || Call->getIntrinsicID() != llvm::Intrinsic::sideeffect)
+          return nullptr;
+      }
+      return End;
+    };
     bool InCleanup = false;
-    auto Edge = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
-                    int Indent) {
-      writePhiCopies(From, To, Indent);
-      KnownImmediates.clear();
+    constexpr llvm::StringLiteral JumpWord("goto ");
+    auto Jump = [&](const llvm::BasicBlock *To, int Indent) {
       JumpSite Site;
       Site.To = To;
       if (InCleanup) {
-        Site.FlagAt = PartBase + static_cast<size_t>(OS.stream().tell());
+        Site.FlagAt = Position();
         emitIndent(Indent);
         OS << NormalExit << " = 1;\n";
-        Site.FlagLength =
-            PartBase + static_cast<size_t>(OS.stream().tell()) - Site.FlagAt;
+        Site.FlagLength = Position() - Site.FlagAt;
       }
-      Site.LineAt = PartBase + static_cast<size_t>(OS.stream().tell());
+      Site.LineAt = Position();
       emitIndent(Indent);
-      OS << "goto ";
+      OS << JumpWord;
       const std::string Label = blockLabel(To);
-      Site.At = PartBase + static_cast<size_t>(OS.stream().tell());
+      Site.At = Position();
       Site.Length = Label.size();
       PartJumps->push_back(Site);
       OS << Label << ";\n";
+    };
+    auto Edge = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
+                    int Indent, bool Shared = false) {
+      writePhiCopies(From, To, Indent);
+      KnownImmediates.clear();
+      if (!Shared)
+        Jump(To, Indent);
     };
     // The clause that closes the `__try` at \p Level, the outermost being 1.
     // An `__except` leaves for its handler at \p Landing, and \p Leaves says
@@ -13880,10 +13956,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return {};
       return Clause.Exits;
     };
-    auto WriteClause = [&](auto &&Self, const llvm::BasicBlock *Entry,
-                           int Level, const llvm::BasicBlock *Landing,
-                           bool Leaves, ExitJumpFn ExitJump,
-                           const std::string &Completed) -> void {
+    auto WriteClause =
+        [&](auto &&Self, const llvm::BasicBlock *Entry, int Level,
+            const llvm::BasicBlock *Landing, bool Leaves, ExitJumpFn ExitJump,
+            const std::string &Completed, bool FallThrough = false) -> void {
       const int Indent = Level;
       const auto &Clause = BlockScopes->Clauses.at(Entry);
       KnownImmediates.clear();
@@ -14098,8 +14174,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           emitIndent(Indent + 1);
           OS << NormalExit << " = 1;\n";
         }
-        emitIndent(Indent + 1);
-        OS << "goto " << blockLabel(Landing) << ";\n";
+        if (!FallThrough) {
+          emitIndent(Indent + 1);
+          OS << "goto " << blockLabel(Landing) << ";\n";
+        }
       }
       emitIndent(Indent);
       OS << "}\n";
@@ -14108,7 +14186,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     };
     for (auto &BB : Fn) {
       const auto Scope = BlockScopes->Protected.find(&BB);
-      if (Scope == BlockScopes->Protected.end())
+      if (Scope == BlockScopes->Protected.end() || ArmEnd(BB))
         continue;
       KnownImmediates.clear();
       AllocaImmediates.clear();
@@ -14146,25 +14224,112 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           Edge(&BB, Branch->getSuccessor(0), Indent);
         } else if (const auto *Branch =
                        llvm::dyn_cast<llvm::CondBrInst>(Term)) {
+          auto *Yes = ArmEnd(*Branch->getSuccessor(0));
+          auto *No = ArmEnd(*Branch->getSuccessor(1));
+          const bool Shared =
+              Yes && No && Yes->getNormalDest() == No->getNormalDest();
+          auto Marker = [&](llvm::InvokeInst &End) {
+            for (auto &Inst : *End.getParent())
+              if (&Inst != &End)
+                writeInstruction(Inst, Indent + 1);
+            llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
+                EmittingInstruction, &End);
+            writeInvokedCall(End, Indent + 1);
+          };
+          // Two normal edges may supply opposite values of one flag.
+          // Keep the test and the PHI's source span on a single assignment.
+          auto FlagChoice = [&]() -> llvm::PHINode * {
+            if (!Shared)
+              return nullptr;
+            auto Phis = Yes->getNormalDest()->phis();
+            if (!llvm::hasSingleElement(Phis))
+              return nullptr;
+            auto &Phi = *Phis.begin();
+            if (DeferredUnknownFlags.count(&Phi) || ValueTexts.count(&Phi))
+              return nullptr;
+            auto *A = llvm::dyn_cast<llvm::ConstantInt>(
+                Phi.getIncomingValueForBlock(Yes->getParent()));
+            auto *B = llvm::dyn_cast<llvm::ConstantInt>(
+                Phi.getIncomingValueForBlock(No->getParent()));
+            if (!A || !B ||
+                !((A->isOne() && B->isZero()) || (A->isZero() && B->isOne())) ||
+                !phiIncomingIsPrinted(&Phi, A, /*ForceMaterialized=*/true) ||
+                !phiIncomingIsPrinted(&Phi, B, /*ForceMaterialized=*/true))
+              return nullptr;
+            return &Phi;
+          };
+          if (auto *Phi = FlagChoice()) {
+            auto Bit = [&](llvm::InvokeInst &End) {
+              Marker(End);
+              OS << mergeOperandStr(
+                  *Phi, Phi->getIncomingValueForBlock(End.getParent()));
+            };
+            const auto Event = SourceRecorder
+                                   ? SourceRecorder->instruction(*Phi)
+                                   : std::nullopt;
+            if (Event)
+              OS << SourceRecorder->begin(*Event);
+            emitIndent(Indent);
+            OS << getName(Phi) << " = (" << valueStr(Branch->getCondition())
+               << ") ? ";
+            Bit(*Yes);
+            OS << " : ";
+            Bit(*No);
+            OS << ";\n";
+            if (Event)
+              OS << SourceRecorder->end(*Event);
+            KnownImmediates.clear();
+            return Jump(Yes->getNormalDest(), Indent);
+          }
+          auto Arm = [&](unsigned Side, llvm::InvokeInst *End) {
+            if (!End)
+              return Edge(&BB, Branch->getSuccessor(Side), Indent + 1);
+            Marker(*End);
+            Edge(End->getParent(), End->getNormalDest(), Indent + 1, Shared);
+          };
           emitIndent(Indent);
-          OS << "if (" << valueStr(Branch->getCondition()) << ") {\n";
-          Edge(&BB, Branch->getSuccessor(0), Indent + 1);
+          OS << "if (";
+          auto &Arms = Block.Branch.emplace();
+          Arms.TestAt = Position();
+          OS << valueStr(Branch->getCondition());
+          Arms.TestEnd = Position();
+          OS << ") {\n";
+          Arms.ThenAt = Position();
+          Arm(0, Yes);
+          Arms.ThenEnd = Position();
           emitIndent(Indent);
           OS << "} else {\n";
-          Edge(&BB, Branch->getSuccessor(1), Indent + 1);
+          Arms.ElseAt = Position();
+          Arm(1, No);
+          Arms.ElseEnd = Position();
           emitIndent(Indent);
           OS << "}\n";
+          // The assignments differ, but a common transfer belongs after
+          // the choice. The layout can now let it fall through as usual.
+          if (Shared) {
+            Block.Branch.reset();
+            Jump(Yes->getNormalDest(), Indent);
+          }
         } else if (const auto *Switch =
                        llvm::dyn_cast<llvm::SwitchInst>(Term)) {
           emitIndent(Indent);
           OS << "switch (" << valueStr(Switch->getCondition()) << ") {\n";
+          // Adjacent cases entering the same block also have the same
+          // incoming PHI values. Keep all labels, but print the edge once.
+          const llvm::BasicBlock *Pending = nullptr;
+          auto Finish = [&](const llvm::BasicBlock *Next) {
+            if (Pending && Pending != Next)
+              Edge(&BB, Pending, Indent + 1);
+            Pending = Next;
+          };
           for (const auto &Case : Switch->cases()) {
+            Finish(Case.getCaseSuccessor());
             emitIndent(Indent);
             OS << "case "
                << switchLabel(*Switch, Case.getCaseValue(), /*Normalize=*/false)
                << ":\n";
-            Edge(&BB, Case.getCaseSuccessor(), Indent + 1);
           }
+          Finish(Switch->getDefaultDest());
           emitIndent(Indent);
           OS << "default:\n";
           Edge(&BB, Switch->getDefaultDest(), Indent + 1);
@@ -14451,9 +14616,18 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (ResetAt.count(Place))
         c_stub::writeSEHStateReset(OS.stream(),
                                    1 + static_cast<int>(OpenAt(Place)));
+      const llvm::BasicBlock *Following =
+          EveryJumpLands && Place + 1 < Layout.size() ? Layout[Place + 1]->BB
+                                                      : nullptr;
       if (Block.OnlyJump) {
-        emitIndent(1);
-        OS << "goto " << blockLabel(LandsAt(Block.OnlyJump)) << ";\n";
+        const auto *To = LandsAt(Block.OnlyJump);
+        if (To == Following) {
+          EHFallthroughLabelCandidates.insert(Block.BB);
+          EHFallthroughLabelCandidates.insert(To);
+        } else {
+          emitIndent(1);
+          OS << "goto " << blockLabel(To) << ";\n";
+        }
         continue;
       }
       const auto &Chain = *Block.Scopes;
@@ -14475,16 +14649,40 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
+      const auto *Next = Stay == Chain.size() ? Following : nullptr;
+      const auto *Closing = Stay == 0 && Chain.size() == 1
+                                ? &BlockScopes->Clauses.at(Chain.front())
+                                : nullptr;
+      const PrintedBranch *Arms = Block.Branch ? &*Block.Branch : nullptr;
       std::string Text = Block.Body;
       // From the last jump back, so that the places before it still hold.
       for (const JumpSite &Site : llvm::reverse(Block.BodyJumps)) {
         const llvm::BasicBlock *To = LandsAt(Site.To);
-        // After layout, the normal edge may lead straight to the next
-        // label without leaving any try. Keep its PHI copies and the
-        // state analysis above. Only the transfer itself is redundant.
-        if (EveryJumpLands && Stay == Chain.size() &&
-            Place + 1 < Layout.size() && Layout[Place + 1]->BB == To &&
-            Site.endsBody(Block.Body)) {
+        // A normal arm can also finish a try with an except. It skips
+        // the handler and reaches the next block if no transfer follows
+        // the clause. Keep the arm's PHI copies and the state resets.
+        const bool PastExcept = Arms && To == Following && Closing &&
+                                Closing->Dispatch && !Site.FlagLength &&
+                                BehindTry[Place] == InBody &&
+                                LeavesFor(*Closing).empty();
+        if (Arms && (To == Next || PastExcept)) {
+          Arms->fallThrough(Site, Text);
+          Arms = nullptr;
+          EHFallthroughLabelCandidates.insert(To);
+          continue;
+        }
+        // Finishing a single try also runs its finally. A normal
+        // exit must still set the flag before reaching the clause.
+        const bool FinishesTry = To == Following && Closing &&
+                                 Site.FlagLength && PlainFinally(*Closing);
+        if (To == Next &&
+            llvm::isa<llvm::SwitchInst>(Block.BB->getTerminator())) {
+          // A switch arm must still skip the remaining cases. Replace
+          // only its transfer; the arm keeps its edge copies.
+          Text.replace(Site.At - JumpWord.size(), JumpWord.size() + Site.Length,
+                       "break");
+          EHFallthroughLabelCandidates.insert(To);
+        } else if ((To == Next || FinishesTry) && Site.endsBody(Block.Body)) {
           Text.resize(Site.LineAt);
           EHFallthroughLabelCandidates.insert(To);
         } else if (&Site == &Block.BodyJumps.back() &&
@@ -14517,13 +14715,27 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                 "LLVMC cannot leave one __finally scope and stay in another");
           return std::make_pair(blockLabel(Lands), Again);
         };
+        // Only the last closing clause adjoins the next label. Decide
+        // its normal exit first: a handler must still jump over a
+        // different normal continuation, even if its own label is next.
+        const auto *After = Level - 1 == Stay ? Following : nullptr;
+        const auto *Normal = BehindTry[Place] == Level - 1
+                                 ? LandsAt(Block.BodyJumps.back().To)
+                                 : nullptr;
+        if (Normal && Normal == After) {
+          EHFallthroughLabelCandidates.insert(Normal);
+          Normal = nullptr;
+        }
+        const bool Falls =
+            Landing && Landing == After && !Normal && LeavesFor(Clause).empty();
+        if (Falls)
+          EHFallthroughLabelCandidates.insert(Landing);
         WriteClause(WriteClause, Entry, static_cast<int>(Level), Landing,
                     Landing && LeavesFinally(Place, Level - 1, Landing),
-                    ExitJump, NormalExit);
-        if (BehindTry[Place] == Level - 1) {
+                    ExitJump, NormalExit, Falls);
+        if (Normal) {
           emitIndent(static_cast<int>(Level));
-          OS << "goto " << blockLabel(LandsAt(Block.BodyJumps.back().To))
-             << ";\n";
+          OS << "goto " << blockLabel(Normal) << ";\n";
         }
       }
     }
