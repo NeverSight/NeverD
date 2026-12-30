@@ -1196,6 +1196,43 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
   const ValueNode &C = Values.node(Test.Condition);
   if (C.Kind != ValueKind::Operation)
     return false;
+  // A checked unsigned bound below the sign bit proves the index is
+  // nonnegative. A signed comparison with a nonnegative constant can then
+  // repeat or tighten it. On n32 the guard and the table address can sign
+  // extend the very same byte to different widths.
+  if (Best && Best->Checked &&
+      (C.Opcode == NdOp::INT_SLESS || C.Opcode == NdOp::INT_SLESSEQUAL)) {
+    const auto TestsIndex = [&](Value V) {
+      if (V == Index)
+        return true;
+      if (!Values.isOperation(V, NdOp::INT_SEXT) ||
+          !Values.isOperation(Index, NdOp::INT_SEXT))
+        return false;
+      const Value Source = Values.node(Index).A;
+      return Values.node(V).A == Source &&
+             Values.node(Source).Size < Values.node(Index).Size &&
+             Values.node(Source).Size < Values.node(V).Size;
+    };
+    const bool IndexLeft = TestsIndex(C.A);
+    if (IndexLeft || TestsIndex(C.B)) {
+      const Value Limit = IndexLeft ? C.B : C.A;
+      const auto K = Values.asConstant(Limit);
+      const unsigned Bytes = Values.node(Index).Size;
+      const unsigned Tested = Values.node(IndexLeft ? C.A : C.B).Size;
+      if (!K || !Bytes || Bytes > sizeof(uint64_t) || !Tested ||
+          Tested > sizeof(uint64_t) || Values.node(Limit).Size != Tested ||
+          !llvm::isUIntN(8 * Bytes - 1, Best->Most) ||
+          !llvm::isUIntN(8 * Tested - 1, *K))
+        return false;
+      const bool Inclusive = (C.Opcode == NdOp::INT_SLESSEQUAL) == Test.Holds;
+      // A stricter lower bound would remove cases at the start of the table.
+      if (IndexLeft != Test.Holds)
+        return Inclusive && *K == 0;
+      if (!Inclusive && !*K)
+        return false;
+      return Tighten(*K - !Inclusive);
+    }
+  }
   // A test of order between values neither of which is a number, as a
   // check of an index against a length: a table's bound is a number.
   if (C.Opcode == NdOp::INT_LESS || C.Opcode == NdOp::INT_LESSEQUAL ||

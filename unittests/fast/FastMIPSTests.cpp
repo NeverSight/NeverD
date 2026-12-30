@@ -1604,6 +1604,66 @@ TEST(FastMIPS, ChecksTheSpilledBaseBeforeTracingDistantIndexSources) {
   }
 }
 
+// lb supplies a signed index. The unsigned check of its low byte leaves
+// only nonnegative inputs, on which signed checks can tighten its limit.
+TEST(FastMIPS, IntersectsSignedChecksWithAProvenUnsignedIndexRange) {
+  for (Arch A : ClassicProfiles) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPSN64(A);
+    const auto Read = [&](uint16_t Limit, uint16_t Mask, uint32_t Lower) {
+      const uint32_t Words[] = {
+          0x80840000,
+          0x28820000u | Limit, // lb a0,0(a0); slti v0,a0,Limit
+          0x10400012,
+          0x30880000u | Mask,
+          Lower | 0x10,
+          0x2d020004, // signed lower test; sltiu v0,t0,4
+          0x1040000e,
+          Wide ? 0x67291000u : 0x27291000u,
+          Wide ? 0x000410f8u : 0x00041080u,
+          Wide ? 0x0122102du : 0x01221021u,
+          Wide ? 0xdc420000u : 0x8c420000u,
+          0x00400008,
+          0,
+          0x03e00008,
+          0x2402000a,
+          0x03e00008,
+          0x2402000b,
+          0x03e00008,
+          0x2402000c,
+          0x03e00008,
+          0x2402000d,
+          0x03e00008,
+          0x2402ffff,
+      };
+      auto Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const unsigned Width = Image.getPointerSize();
+      std::vector<uint8_t> Table;
+      for (uint64_t Address : {0x401034, 0x40103c, 0x401044, 0x40104c})
+        for (unsigned K = 0; K < Width; ++K)
+          Table.push_back(uint8_t(
+              Address >> (8 * (archLittleEndian(A) ? K : Width - K - 1))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+    };
+    const auto All = Read(4, 0xff, 0x04800000); // bltz a0
+    EXPECT_NE(All.find("case 3:"), std::string::npos) << All;
+    EXPECT_EQ(All.find("runtime target"), std::string::npos) << All;
+    const auto Two = Read(2, 0xff, 0x04800000);
+    EXPECT_NE(Two.find("case 1:"), std::string::npos) << Two;
+    EXPECT_EQ(Two.find("case 2:"), std::string::npos) << Two;
+    // Masking away the sign bit admits negative indices if a different
+    // register is checked. Excluding zero also changes the case set.
+    for (const auto &Open : {Read(4, 0x7f, 0x04a00000),    // bltz a1
+                             Read(4, 0xff, 0x18800000)}) { // blez a0
+      EXPECT_EQ(Open.find("switch ("), std::string::npos) << Open;
+      EXPECT_NE(Open.find("runtime target"), std::string::npos) << Open;
+    }
+  }
+}
+
 // The call and the computed jump use different slots. A partial
 // overwrite of the jump base rules out that assumption only.
 TEST(FastMIPS, RechecksAStoredBaseAfterAnotherSlotFails) {
