@@ -42,6 +42,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
+#include "neverd/loader/SymbolDecoration.h"
 #include "neverd/support/IntegerLiterals.h"
 
 #include "llvm/ADT/MapVector.h"
@@ -870,9 +871,34 @@ std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
   // Go code calls through its own closure words (sourceGoFuncValue).
   if (!Img || !CurMod || Img->ExceptionMetadata.GoModule)
     return {};
-  return originalImageCodeSlotsNote(*Img, Dbg,
-                                    storageAddressesTaken(Storage, Base),
-                                    CurMod->getDataLayout().getPointerSize());
+  const auto Taken = storageAddressesTaken(Storage, Base);
+  if (Taken.empty() || Img->CodePtrRelocSlots.empty())
+    return {};
+  // A stripped PE can name just one of several initializers reached by
+  // _initterm. A definition's recorded address identifies it even without
+  // a symbol. The provider needs the i386 link name, including its prefix.
+  std::map<va_t, std::string> Definitions;
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+      !OnlyFunction && !Img->IsRelocatable)
+    for (const auto &[Fn, Identifier] : FunctionIdentifiers) {
+      if (Fn->isDeclaration())
+        continue;
+      const auto Address = functionAddress(Fn);
+      if (!Address)
+        continue;
+      auto [It, Unique] = Definitions.try_emplace(*Address);
+      if (!Unique) {
+        It->second.clear();
+        continue;
+      }
+      if (Fn->hasExternalLinkage() &&
+          Fn->getCallingConv() == llvm::CallingConv::C &&
+          definitionConvention(*Fn).empty() && Identifier == Fn->getName() &&
+          !HeaderRoutineCopies.contains(Fn))
+        It->second = symbolOfCName(Identifier, Opts.Format, Opts.TheArch);
+    }
+  return originalImageCodeSlotsNote(
+      *Img, Dbg, Taken, CurMod->getDataLayout().getPointerSize(), Definitions);
 }
 
 std::string LLVMCWriter::imageDataSlotsNote(const llvm::GlobalVariable &Storage,

@@ -28,14 +28,21 @@
 
 namespace neverd {
 
-inline std::string originalImageCodeSlotsNote(const BinaryImage &Image,
-                                              const DebugContext *Dbg,
-                                              const std::set<va_t> &Taken,
-                                              unsigned Word) {
+inline std::string originalImageCodeSlotsNote(
+    const BinaryImage &Image, const DebugContext *Dbg,
+    const std::set<va_t> &Taken, unsigned Word,
+    const std::map<va_t, std::string> &Definitions = {}) {
   std::string Pairs;
+  // Taken is ordered. Overlapping ranges of an object must describe each
+  // slot once. A partial word at the end may still fit in the next range.
+  auto Slot = Image.CodePtrRelocSlots.begin();
   // Where the image's symbols start, in order, found once.
   std::vector<va_t> SymbolStarts;
   for (const va_t Address : Taken) {
+    if (Slot != Image.CodePtrRelocSlots.end() && *Slot < Address)
+      Slot = Image.CodePtrRelocSlots.lower_bound(Address);
+    if (Slot == Image.CodePtrRelocSlots.end())
+      break;
     // An object the debug information sizes, starting there. An object it
     // does not size reaches the next symbol of its section, at most
     // kLLVMCImageObjectCodeSlotWords words: Rust's vtables are anonymous
@@ -62,14 +69,22 @@ inline std::string originalImageCodeSlotsNote(const BinaryImage &Image,
           Next != SymbolStarts.end() && *Next < End)
         End = *Next;
     }
-    for (auto Slot = Image.CodePtrRelocSlots.lower_bound(Address);
-         Slot != Image.CodePtrRelocSlots.end() && *Slot + Word <= End; ++Slot) {
+    for (; Slot != Image.CodePtrRelocSlots.end() && *Slot < End &&
+           Word <= End - *Slot;
+         ++Slot) {
       const auto Target = normalizedRelocatedCodeTarget(Image, *Slot);
-      const Symbol *Function = Target ? Image.findSymbolAt(*Target) : nullptr;
-      if (!Function || !Function->IsFunc || Function->Name.empty() ||
-          Function->Name.find_first_of(" */") != std::string::npos)
+      if (!Target)
         continue;
-      Pairs += " 0x" + llvm::utohexstr(*Slot) + "=" + Function->Name;
+      const std::string *Name = nullptr;
+      if (const auto It = Definitions.find(*Target); It != Definitions.end())
+        Name = &It->second;
+      else if (const Symbol *Function = Image.findSymbolAt(*Target);
+               Function && Function->IsFunc)
+        Name = &Function->Name;
+      if (!Name || Name->empty() ||
+          Name->find_first_of(" */") != std::string::npos)
+        continue;
+      Pairs += " 0x" + llvm::utohexstr(*Slot) + "=" + *Name;
     }
   }
   return Pairs.empty() ? std::string()

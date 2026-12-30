@@ -190,7 +190,8 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
         return std::nullopt;
       }
       const uint64_t Slot = COFF->getImageBase() + RVA;
-      if (Type == llvm::COFF::IMAGE_REL_BASED_DIR64)
+      if ((Width == 4 && Type == llvm::COFF::IMAGE_REL_BASED_HIGHLOW) ||
+          (Width == 8 && Type == llvm::COFF::IMAGE_REL_BASED_DIR64))
         if (const auto Value = Stored(Slot))
           Note(Slot, *Value);
     }
@@ -329,19 +330,22 @@ inline std::string originalImageRelocation(
     const std::string Function = "neverd_function_" + std::to_string(Count++);
     Externs += "extern char " + Function + "[] __asm__(\"" + Symbol.str() +
                "\")" + (Weak ? " __attribute__((weak))" : "") + ";\n";
-    Stores += "  *(" + Word + " *)(" + Name + " + " + std::to_string(Slot) +
-              "u) = (" + Word + ")((uintptr_t)" + Function + Addend + ");\n";
+    Stores += "  neverd_store(" + std::to_string(Slot) + "u, (" + Word +
+              ")((uintptr_t)" + Function + Addend + "));\n";
   }
+  // A HIGHLOW field can be an unaligned immediate in the image bytes.
   return "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
-         "[];\n" + Externs +
+         "[];\n" + Externs + "static void neverd_store(size_t offset, " + Word +
+         " value) {\n"
+         "  __builtin_memcpy(" +
+         Name + " + offset, &value, sizeof value);\n}\n" +
          "static const uint64_t neverd_pointers[][2] = {\n" + Table +
          "    {0u, 0u}};\n__attribute__((constructor)) static void "
          "neverd_relocate(void) {\n  for (size_t i = 0; i + 1 < "
          "sizeof neverd_pointers / sizeof neverd_pointers[0]; ++i)\n"
-         "    *(" +
-         Word + " *)(" + Name + " + neverd_pointers[i][0]) = (" + Word +
-         ")(uintptr_t)(" + Name + " + neverd_pointers[i][1]);\n" + Stores +
-         "}\n";
+         "    neverd_store(neverd_pointers[i][0], (" +
+         Word + ")(uintptr_t)(" + Name + " + neverd_pointers[i][1]));\n" +
+         Stores + "}\n";
 }
 
 } // namespace neverd::test

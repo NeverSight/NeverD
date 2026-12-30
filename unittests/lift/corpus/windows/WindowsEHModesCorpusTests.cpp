@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../eh/OriginalImageStorage.h"
 #include "WindowsEHCorpusManifest.h"
 #include "gtest/gtest.h"
 
@@ -24,8 +25,10 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
@@ -40,6 +43,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <regex>
 #include <set>
@@ -3944,6 +3948,37 @@ TEST(WindowsEHModesCorpus, ThumbExclusiveAddOfZeroStillRetries) {
     EXPECT_EQ(After.count("__dmb("), 1u) << Body.str();
     EXPECT_TRUE(Body.contains("while (")) << Body.str();
   }
+}
+
+TEST(WindowsEHModesCorpus, Win32InitializerSlotsLinkToTheTranslatedCode) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/x86/native/gs/o2/abi-probe/"
+                     "seh_probe-msvc-x86-native-gs-o2.exe";
+  // The C and C++ initializer ranges contain three non-null pointers.
+  // Their HIGHLOW records identify the address of each translated routine.
+  constexpr uint64_t Base = 0x400000;
+  constexpr uint64_t End = 0x30ec;
+  const auto Bytes = originalImageBytes(Input.string(), Base, End);
+  ASSERT_TRUE(Bytes);
+  const auto Slots = originalImagePointers(Input.string(), Base, End, *Bytes);
+  ASSERT_TRUE(Slots);
+  auto Source = decompileToSource(Input, 120, {}, /*LLVMC=*/true, "c");
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  std::map<uint64_t, std::string> Functions;
+  originalImageCodeSlots(*Source, Functions);
+  for (const auto &[Slot, Target] : std::map<uint64_t, uint64_t>{
+           {0x30d8, 0x1340}, {0x30e4, 0x128d}, {0x30e8, 0x1338}}) {
+    SCOPED_TRACE(Slot);
+    EXPECT_TRUE(llvm::is_contained(*Slots, std::make_pair(Slot, Target)));
+    EXPECT_EQ(Functions[Base + Slot], "_sub_" + utohexstr(Base + Target));
+    EXPECT_EQ(StringRef(*Source).count("0x" + utohexstr(Base + Slot) + "="),
+              1u);
+  }
+  const auto Cut = originalImagePointers(Input.string(), Base, End - 1,
+                                         Bytes->substr(0, End - 1));
+  ASSERT_TRUE(Cut);
+  for (const auto &Pointer : *Cut)
+    EXPECT_NE(Pointer.first, 0x30e8u);
 }
 
 TEST(WindowsEHModesCorpus, ThumbEmptyFinallyKeepsOnlyItsParentContinuation) {

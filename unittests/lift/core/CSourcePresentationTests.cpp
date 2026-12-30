@@ -3355,6 +3355,10 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
       "define void @raise() {\n"
       "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
       "i64 8256))\n"
+      // A second reference starts inside the same vtable. It reaches both
+      // methods again and must not duplicate their slot bindings.
+      "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
+      "i64 8280))\n"
       "  ret void\n}\n",
       Diagnostic, Context);
   ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
@@ -3432,6 +3436,71 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("0x100002080="), std::string::npos) << Source;
+}
+
+TEST(CSourcePresentation, PE32ImageSlotsOnlyNameUniqueLinkedDefinitions) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:32:32"
+    @__nd_data_400000 = external global [8192 x i8]
+    declare void @use_table(ptr)
+    define void @visit() {
+      call void @use_table(ptr getelementptr (i8, ptr @__nd_data_400000, i32 4096))
+      ret void
+    }
+    define void @ready() { ret void }
+    define void @first() { ret void }
+    define void @other() { ret void }
+    define internal void @local() { ret void }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  llvm_original_image::mark(*Module->getGlobalVariable("__nd_data_400000"));
+  rewrite_source::setOriginalVA(*Module->getFunction("visit"), 0x400800);
+  rewrite_source::setOriginalVA(*Module->getFunction("ready"), 0x400810);
+  rewrite_source::setOriginalVA(*Module->getFunction("first"), 0x400820);
+  rewrite_source::setOriginalVA(*Module->getFunction("other"), 0x400820);
+  rewrite_source::setOriginalVA(*Module->getFunction("local"), 0x400830);
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Bits = Bitness::Bits32;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x400000;
+  Segment Text;
+  Text.VA = Img.Base;
+  Text.Size = Text.FileSz = 0x1000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  Img.Segments.push_back(std::move(Text));
+  Segment Data;
+  Data.VA = 0x401000;
+  Data.Size = Data.FileSz = 12;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data = {0x10, 0x08, 0x40, 0, 0x20, 0x08, 0x40, 0, 0x30, 0x08, 0x40, 0};
+  Img.Segments.push_back(std::move(Data));
+  Section SectionData;
+  SectionData.VA = 0x401000;
+  SectionData.Size = SectionData.FileSz = 12;
+  SectionData.Flags = SegmentFlags::Readable;
+  Img.Sections.push_back(std::move(SectionData));
+  Img.CodePtrRelocSlots = {0x401000, 0x401004, 0x401008};
+  // A guessed label cannot disambiguate two bodies at the same address.
+  Symbol Guess = Symbol::makeFunc(0x400820, 0);
+  Guess.Name = "sub_400820";
+  Img.Symbols.push_back(std::move(Guess));
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options, nullptr, &Img));
+  EXPECT_NE(Source.find("/* neverd.image-code: 0x401000=_ready */"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("0x401004="), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("0x401008="), std::string::npos) << Source;
 }
 
 TEST(CSourcePresentation, DebugGlobalPointerKeepsItsRecordMembers) {
