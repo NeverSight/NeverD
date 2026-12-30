@@ -56,6 +56,11 @@ llvm::Expected<BTFTypeImportStats> importBTFTypes(llvm::ArrayRef<uint8_t> Bytes,
                                                   TypeLibrary &Into,
                                                   bool FlatImage);
 
+/// Import a module with its own IDs and strings. A split table leaves the
+/// library unchanged until the caller supplies the matching kernel.
+llvm::Expected<BTFTypeImportStats>
+importModuleBTFTypes(llvm::ArrayRef<uint8_t> Module, TypeLibrary &Into);
+
 /// Import a kernel and one matching module's split BTF into a fresh library.
 /// The base contributes the initial IDs and string offsets. The caller checks
 /// image identity and supplies a full base, not a distilled .BTF.base section.

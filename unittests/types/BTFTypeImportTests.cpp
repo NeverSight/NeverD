@@ -173,6 +173,34 @@ TEST(BTFTypeImport, InvalidDataSectionsCannotDescribeStorage) {
           2, 4, 4, 2, 2, 4});
 }
 
+TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
+  auto Full =
+      section({1, 0x01000000, 4, 0x01000020, 5, 0x04000001, 4, 10, 1, 0});
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    TypeLibrary L(Model);
+    auto Stats = importModuleBTFTypes(Full, L);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    ASSERT_EQ(Stats->Structs, 1u);
+    ASSERT_NE(L.find("node"), nullptr);
+    EXPECT_EQ(L.find("node")->Origin, TypeOrigin::BTF);
+
+    // Split tables can use only kernel strings or start with a local name.
+    for (auto Names : {llvm::StringRef(), llvm::StringRef("module\0", 7)}) {
+      TypeLibrary Waiting(Model);
+      auto Split = section({5, 0x04000001, 4, 10, 1, 0}, Names);
+      auto Deferred = importModuleBTFTypes(Split, Waiting);
+      ASSERT_TRUE(bool(Deferred)) << llvm::toString(Deferred.takeError());
+      EXPECT_EQ(Waiting.size(), 0u);
+    }
+  }
+
+  Full.pop_back();
+  TypeLibrary Invalid(DataModel::LP64);
+  auto Failed = importModuleBTFTypes(Full, Invalid);
+  EXPECT_FALSE(bool(Failed));
+  llvm::consumeError(Failed.takeError());
+}
+
 TEST(BTFTypeImport, SplitTypesUseBothStringTablesAndOneIDSpace) {
   constexpr uint32_t Start = sizeof(Names);
   constexpr char Extra[] = "device\0owner\0state\0on\0notify\0target";

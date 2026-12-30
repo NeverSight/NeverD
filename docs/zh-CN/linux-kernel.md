@@ -117,7 +117,9 @@ neverd headers --module-imports --json /images/drivers/example.ko.xz
 
 可选的 `exports` 数组列出模块自身经验证的导出项。每项含 `name`、链接时地址 `addr` 和可选的 `crc`。可重定位目标中的首个函数地址可以为零，加载器会同时检查值和名称的重定位。版本值可以直接存储，也可以像 [arm64 Linux 5.15](https://github.com/torvalds/linux/blob/v5.15/arch/arm64/kernel/module.c#L280-L291) 那样来自绝对符号。缺少导出表时无法据此确认导出。最终的来宾地址需从运行时清单中查询。
 
-### 读取模块的拆分 BTF
+### 读取模块的 BTF
+
+模块自带完整 `.BTF` 表时，直接使用 `neverd types --no-debug --layout --json --type=queue_tag "$MODULE"`，把 `queue_tag` 换成实际类型名。局部类型接口也可以直接查询，支持未映射到内存的节和压缩模块。拆分 BTF 需要按下文配对。
 
 如果 virtio 编译为模块，`struct virtio_driver` 可能只出现在模块类型表中。把 `KERNEL` 指向编译模块时[提供基表](https://github.com/torvalds/linux/blob/v6.1/scripts/Makefile.modfinal#L40-L46)的同一份内核。可以使用带 BTF 的 arm64 Image 或已链接的 vmlinux。`MODULE` 指向配套模块。第一条命令查询类型，第二条根据 `driver.json` 中的注册记录准备来宾布局。
 

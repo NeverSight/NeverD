@@ -209,7 +209,7 @@ def bitmap_export_image(*, second=2):
     return image
 
 
-def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False):
+def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, standalone=False):
     """A raw arm64 kernel and an ET_REL with non-allocated module BTF."""
 
     names = b"\0int\0queue_tag\0count\0"
@@ -224,7 +224,7 @@ def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False):
         (".text", 6, bytes.fromhex("c0035fd6") if machine == 183 else b"\xc3"),
         (".gnu.linkonce.this_module", 3, bytes(64)),
         (".modinfo", 2, b"name=guest\0vermagic=" + release + b" SMP\0"),
-        (".BTF", 0, split),
+        (".BTF", 0, base if standalone else split),
     ]
     if distilled:
         sections.append((".BTF.base", 0, base))
@@ -2477,6 +2477,37 @@ class ExecutionCLI(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         return stack.enter_context(Session.open(host=self.api))
+
+    def test_module_btf_without_a_base_uses_the_nonallocated_section(self):
+        session = self.image_session()
+        session.set_debug_info(enabled=False)
+        for machine in (62, 183):
+            with self.subTest(machine=machine):
+                image, data = split_btf_pair(machine=machine, standalone=True)
+                kernel, module = self.root / "Image", self.root / "standalone.ko.gz"
+                kernel.write_bytes(image)
+                module.write_bytes(gzip.compress(data, mtime=0))
+                session.load(module)
+                record = session.local_type("queue_tag")
+                self.assertEqual((record["origin"], record["size"]), ("btf", 4))
+                self.assertEqual(record["members"][0]["name"], "count")
+                self.assertEqual(read_kernel_types(self.cli, module, 45, ["queue_tag"]), [record])
+                with self.assertRaises(NeverDError):
+                    session.load_split_btf(kernel)
+                self.assertEqual(session.local_type("queue_tag"), record)
+
+    def test_module_btf_requires_one_valid_table_in_a_linux_module(self):
+        session = self.image_session()
+        module = self.root / "guest.ko"
+        _, data = split_btf_pair(standalone=True)
+        for replacement in (data.replace(b".modinfo", b".unknown"),
+                            data.replace(b".text\0", b".BTF\0\0"),
+                            data.replace(b"\x9f\xeb\x01\0", b"\x9f\xeb\x02\0")):
+            self.assertNotEqual(replacement, data)
+            module.write_bytes(replacement)
+            session.load(module)
+            with self.assertRaises(NeverDError):
+                session.local_type("queue_tag")
 
     def test_split_btf_pairing_is_explicit_and_follows_the_image(self):
         image, data = split_btf_pair()

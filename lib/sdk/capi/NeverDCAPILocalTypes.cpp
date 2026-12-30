@@ -603,12 +603,15 @@ void recordBTFStats(Session &S, types::BTFTypeImportStats Stats) {
 }
 
 llvm::Error readKernelTypes(Session &S, types::TypeLibrary &Library) {
-  auto Data = linuxKernelTypeBytes(S.Img);
+  auto Data = S.Img.IsRelocatable ? linuxModuleTypeBytes(S.Img)
+                                  : linuxKernelTypeBytes(S.Img);
   if (!Data)
     return Data.takeError();
   if (Data->empty())
     return llvm::Error::success();
-  auto Read = types::importBTFTypes(*Data, Library, !S.Img.isELF());
+  auto Read = S.Img.IsRelocatable
+                  ? types::importModuleBTFTypes(*Data, Library)
+                  : types::importBTFTypes(*Data, Library, !S.Img.isELF());
   if (!Read)
     return Read.takeError();
   if (Library.size())
@@ -701,7 +704,9 @@ types::TypeLibrary *localTypes(Session &S) {
     } else {
       auto Library = libraryFor(S.Img);
       S.LocalTypesSource = "none";
-      if (isLinuxKernelTypeImage(S.Img))
+      if (isLinuxKernelTypeImage(S.Img) ||
+          (S.Img.IsRelocatable && S.Img.hasSection(".BTF") &&
+           !S.Img.hasSection(".BTF.base") && linuxModuleInfo(S.Img)))
         if (llvm::Error Err = readKernelTypes(S, *Library)) {
           S.setError("cannot read kernel BTF: " +
                      llvm::toString(std::move(Err)));

@@ -80,13 +80,7 @@ linuxKernelTypeBytes(const BinaryImage &Image) {
 }
 
 llvm::Expected<llvm::ArrayRef<uint8_t>>
-linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel) {
-  auto Info = linuxModuleInfo(Module);
-  if (!Info)
-    return llvm::createStringError("split BTF requires a Linux module");
-  if (!isLinuxKernelTypeImage(Kernel) || Module.Arch != Kernel.Arch)
-    return llvm::createStringError(
-        "expected a matching base kernel architecture");
+linuxModuleTypeBytes(const BinaryImage &Module) {
   llvm::ArrayRef<uint8_t> Data;
   for (const auto &S : Module.Sections) {
     if (S.Name == ".BTF.base")
@@ -103,7 +97,21 @@ linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel) {
           "ambiguous or invalid module .BTF section");
     Data = llvm::ArrayRef<uint8_t>(Module.Raw).slice(S.FileOff, S.Size);
   }
-  if (Data.empty())
+  return Data;
+}
+
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel) {
+  auto Info = linuxModuleInfo(Module);
+  if (!Info)
+    return llvm::createStringError("split BTF requires a Linux module");
+  if (!isLinuxKernelTypeImage(Kernel) || Module.Arch != Kernel.Arch)
+    return llvm::createStringError(
+        "expected a matching base kernel architecture");
+  auto Data = linuxModuleTypeBytes(Module);
+  if (!Data)
+    return Data.takeError();
+  if (Data->empty())
     return llvm::createStringError("module has no split .BTF section");
   auto Build = readLinuxKernelBuild(Kernel);
   if (!Build || Info->VersionMagic.split(' ').first != Build->Release)

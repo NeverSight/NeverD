@@ -1706,6 +1706,15 @@ llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
   return Reader(**Input, Into).run();
 }
 
+llvm::Expected<BTFTypeImportStats> importModuleBTFTypes(Bytes Module,
+                                                        TypeLibrary &Into) {
+  // A split table has no string zero of its own. Even its smallest IDs
+  // can belong to the kernel, so never interpret it as a local graph.
+  if (tableAt(Module, true))
+    return BTFTypeImportStats{};
+  return importBTFTypes(Module, Into, false);
+}
+
 llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,
                                                        TypeLibrary &Into,
                                                        bool FlatImage) {

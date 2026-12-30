@@ -286,7 +286,13 @@ or come from an absolute symbol, as in [arm64 Linux 5.15](https://github.com/tor
 A missing table gives no export evidence. Use the execution catalogue to
 look up the final guest address.
 
-### Read split BTF from a module
+### Read BTF from a module
+
+If the module contains a complete `.BTF` table, use
+`neverd types --no-debug --layout --json --type=queue_tag "$MODULE"` with
+a type defined by that module. The local type APIs also read the module
+directly, including non-allocated sections and compressed modules. The
+following pairing step is specific to split BTF.
 
 A type such as `struct virtio_driver` can live in the module when the
 kernel builds virtio as a module. Set `KERNEL` to the exact kernel that
