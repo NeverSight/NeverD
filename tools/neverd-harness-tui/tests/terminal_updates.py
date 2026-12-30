@@ -1,6 +1,6 @@
 """Check the packaged updater against a loopback manifest and cancel installation."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import threading
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import Workspace, run_fixture, terminal
+from terminal_session import LoopbackServer, Workspace, run_fixture, terminal
 from terminal_workspace import command, ESC
 
 
@@ -52,7 +52,7 @@ def exercise(tui, cli, root, server):
     settings = root / "config/NeverSight/NeverD.conf"
     settings.parent.mkdir(exist_ok=True, parents=True)
     settings.write_text("[updates]\nchannel=stable\nautoCheck=false\n", encoding="utf-8")
-    with ThreadingHTTPServer(("127.0.0.1", 0), Manifest) as updates:
+    with LoopbackServer(Manifest) as updates:
         thread = threading.Thread(target=updates.serve_forever, daemon=True)
         thread.start()
         origin = f"http://127.0.0.1:{updates.server_port}"

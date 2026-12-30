@@ -1,6 +1,6 @@
 """Use two existing chats, explicit sharing and a loopback-only project channel."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import sys
@@ -8,7 +8,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, Workspace, run_fixture, stream, terminal
+from terminal_session import F5, LoopbackServer, Workspace, run_fixture, stream, terminal
 from terminal_workspace import CTRL_K, CTRL_P, CTRL_S, ESC, command
 
 F6, F9, DOWN = b"\x1b[17~", b"\x1b[20~", b"\x1b[B"
@@ -296,7 +296,7 @@ def exercise(tui, cli, root, server):
     finally:
         ws.close()
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Board) as board:
+    with LoopbackServer(Board) as board:
         board.reads, board.posts, board.rejected = [], [], []
         board.agent_reads, board.tasks = [], []
         worker = Thread(target=board.serve_forever, daemon=True)

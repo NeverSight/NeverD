@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+from socketserver import TCPServer
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,18 @@ F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
 DEFAULT_SEND_HINT = "Enter Send" if os.name == "nt" else "F5 Send"
 CTRL_L = b"\x0c"
 SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    """Keep the test servers on a numeric address, independent of reverse DNS."""
+
+    def __init__(self, handler):
+        super().__init__(("127.0.0.1", 0), handler)
+
+    def server_bind(self):
+        # HTTPServer normally looks up a name. All our clients use the bound IP.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 class PosixPty:
@@ -218,12 +231,14 @@ def prepare(cli, server, root):
 
 
 def exercise(tui, cli, root, server):
+    print("Loopback model ready. Checking non-interactive launch.", flush=True)
     noninteractive = subprocess.run(
         [tui, "--language", "en", "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
         capture_output=True, timeout=10,
     )
     assert noninteractive.returncode == 2 and b"interactive terminal" in noninteractive.stderr
     assert not (root / "noninteractive").exists()
+    print("Preparing a saved conversation and worker evidence.", flush=True)
     server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
     session_id, evidence_id = prepare(cli, server, root)
     # The picker must locate the structured attachment even when the model
@@ -399,10 +414,7 @@ def run_fixture(exercise_scenario, description):
     parser.add_argument("tui", type=lambda p: Path(p).resolve())
     parser.add_argument("cli", type=lambda p: Path(p).resolve())
     args = parser.parse_args()
-    with (
-        tempfile.TemporaryDirectory() as temp,
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
-    ):
+    with tempfile.TemporaryDirectory() as temp, LoopbackServer(Handler) as server:
         root = Path(temp)
         home = root / "user"
         home.mkdir()
@@ -429,4 +441,5 @@ def run_fixture(exercise_scenario, description):
 
 
 if __name__ == "__main__":
+    print("Starting the loopback model.", flush=True)
     run_fixture(exercise, __doc__)

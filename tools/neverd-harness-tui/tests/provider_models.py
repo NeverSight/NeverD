@@ -1,6 +1,6 @@
 """Browse a provider catalog with a real Harness runtime and a terminal."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, Workspace, terminal
+from terminal_session import F5, LoopbackServer, Workspace, terminal
 
 F2, F3, F6 = b"\x1bOQ", b"\x1bOR", b"\x1b[17~"
 
@@ -171,7 +171,7 @@ def run(tui, cli, root, server):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
+    with tempfile.TemporaryDirectory() as tmp, LoopbackServer(Catalog) as server:
         server.paths, server.auth = [], []
         server.requested, server.release = threading.Event(), threading.Event()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
