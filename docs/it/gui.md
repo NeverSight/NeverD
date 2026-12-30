@@ -170,6 +170,13 @@ Il centro comandi mostra «Riquadro comandi» finché non si apre un file, poi n
 
 Un binario senza progetto mostra prima **Carica un nuovo file**, come IDA. L’elenco riporta ogni modo in cui il motore può leggere il file, come `ELF64 for x86-64 (Shared object) [elf]` e `Portable executable for AMD64 (PE) [pe]`, con `Binary file` per ultimo. Una riga che NeverD non può caricare è disattivata, con il motivo nel suggerimento, e viene scelta la prima riga caricabile. **Binary file** legge qualsiasi file come codice di un solo processore, come servono a firmware e dump di memoria: NeverD deduce il processore dai byte con modelli statistici di 28 set di istruzioni, dice che cosa hanno mostrato i byte e lascia la scelta all’utente quando non chiariscono nulla. **Base dell’immagine**, **Offset nel file**, **Dimensione da caricare** e **Punto di ingresso** sono esadecimali, e **Piattaforma**, per impostazione predefinita **Rileva dal codice**, seleziona le convenzioni di chiamata e le dimensioni dei tipi C. La scelta è conservata in `load.json`; la CLI la riceve come `--loader binary --processor aarch64 --load-base 0x80000` (più `--load-offset`, `--load-size`, `--load-entry` e `--platform`) e `neverd identify <input>` elenca le stesse righe. **File → Carica file → Ricarica il file di input** rilegge l’input con un worker nuovo e conserva le annotazioni salvate.
 
+In **Plugin → Gestore plugin… → Registra processore…**, scegli un
+[plugin di architettura](architecture-plugins.md) Python attendibile. Lo script può essere eseguito
+con i tuoi privilegi nel processo di analisi già durante il riconoscimento del file. Se il contenuto
+non viene riconosciuto, scegli il processore a mano. L’ingresso è un PC logico, non un offset di file.
+Nel disassemblato, **Spazio** mostra il grafo e **F5** lo pseudocodice, salvo per i semplici
+disassemblatori. Il progetto ricorda la scelta ma non installa lo script.
+
 Le informazioni di debug vengono proposte prima del caricamento del file, solo per un input appena aperto, e il progetto conserva ogni risposta:
 
 - Un PE che indica un PDB nel suo record CodeView chiede **Carica file PDB**. **Sì** carica una copia corrispondente o la scarica dal primo server di simboli del percorso di ricerca (`_NT_ALT_SYMBOL_PATH` e `_NT_SYMBOL_PATH`, per impostazione predefinita il server pubblico di Microsoft), inviando solo il nome e l’identità di build del PDB; la CLI usa `--symbol-path` e `--download-symbols`.

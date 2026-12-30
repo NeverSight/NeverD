@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | 簽章模式（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | 工作階段標註 |
 | `export` | 匯出結果 |
+| `arch` | [使用 Python 處理器外掛查看反組譯、控制流程圖或虛擬碼（Tiny8 與 Zenella 範例）](architecture-plugins.md) |
 | `plugins` | 列出或執行外掛 |
 
 多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇](signature-selection.md)）。`sigs --fetch` 將簽章庫下載到程式或 `.app` 旁的 `signature/`。只有以憑證簽署的 macOS 發行版才寫入使用者的 Application Support。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。

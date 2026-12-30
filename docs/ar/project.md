@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center" dir="rtl">
 
@@ -311,6 +311,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | أنماط التواقيع (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | تعليقات الجلسة وعلاماتها |
 | `export` | تصدير النتائج |
+| `arch` | [عرض التفكيك أو مخطط تدفق التحكم أو الشيفرة شبه البرمجية باستخدام إضافة معالج مكتوبة بلغة Python (مثالا Tiny8 وZenella)](architecture-plugins.md) |
 | `plugins` | عرض الإضافات أو تشغيلها |
 
 تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.

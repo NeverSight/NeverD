@@ -416,6 +416,9 @@ cl::SubCommand ImportsCmd("imports", "List imported symbols");
 cl::SubCommand ExportsCmd("exports", "List exported symbols");
 cl::SubCommand SegmentsCmd("segments", "List binary segments");
 cl::SubCommand PluginsCmd("plugins", "List or run loaded plugins");
+cl::SubCommand ArchitectureCmd(
+    "arch",
+    "Inspect or decompile raw input with a trusted architecture plugin");
 cl::SubCommand ExportCmd("export", "Export analysis results to file");
 cl::SubCommand BookmarksCmd("bookmarks", "Manage address bookmarks");
 cl::SubCommand AnnotateCmd("annotate", "Manage per-address annotations");
@@ -599,7 +602,8 @@ cl::opt<std::string>
                cl::sub(JavaCmd), cl::desc("Output file"), cl::init(""),
                cl::sub(PatchBytesCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
                cl::sub(PatchCmd), cl::sub(ScanCmd), cl::sub(MobileCmd),
-               cl::sub(TypesCmd), cl::sub(FastDecompileCmd));
+               cl::sub(TypesCmd), cl::sub(ArchitectureCmd),
+               cl::sub(FastDecompileCmd));
 
 cl::opt<bool>
     Verbose("v", cl::desc("Verbose output"), cl::sub(LiftCmd),
@@ -1933,11 +1937,43 @@ cl::opt<bool> JsonOutput(
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(DecompileCmd),
     cl::sub(TypesCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
-    cl::sub(AnalysisSectionsCmd));
+    cl::sub(AnalysisSectionsCmd), cl::sub(ArchitectureCmd));
 
 //===----------------------------------------------------------------------===//
 // Plugins-specific options
 //===----------------------------------------------------------------------===//
+
+cl::opt<std::string> ArchitectureFile(cl::Positional, cl::desc("[input]"),
+                                      cl::sub(ArchitectureCmd));
+cl::opt<std::string>
+    ArchitecturePlugin("plugin", cl::desc("Trusted processor plugin (.py)"),
+                       cl::Required, cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitectureName(
+    "arch",
+    cl::desc("Select a registered architecture (default: plugin detection)"),
+    cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitectureView(
+    "view",
+    cl::desc(
+        "info, disasm, lowir, cfg, xrefs, check, pseudocode (default), highc, "
+        "llvmc or report (combined JSON)"),
+    cl::init("pseudocode"), cl::sub(ArchitectureCmd));
+cl::opt<bool>
+    ArchitectureList("list",
+                     cl::desc("List architectures without opening an input"),
+                     cl::sub(ArchitectureCmd));
+cl::opt<bool>
+    ArchitectureOptimize("optimize",
+                         cl::desc("Optimize LLVM before --view llvmc"),
+                         cl::sub(ArchitectureCmd));
+AddressOption
+    ArchitectureOffset("offset",
+                       cl::desc("Container file offset (decimal or 0x hex)"),
+                       cl::sub(ArchitectureCmd));
+AddressOption
+    ArchitectureEntry("entry",
+                      cl::desc("Logical entry address (decimal or 0x hex)"),
+                      cl::sub(ArchitectureCmd));
 
 cl::opt<bool> PluginList("list", cl::desc("List loaded plugins"),
                          cl::sub(PluginsCmd));

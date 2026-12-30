@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `sigs` | Patrones de firmas (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Anotaciones de sesión |
 | `export` | Exportar resultados |
+| `arch` | [Mostrar el desensamblado, el grafo de flujo de control o el pseudocódigo con un plugin de procesador en Python (ejemplos de Tiny8 y Zenella)](architecture-plugins.md) |
 | `plugins` | Listar o ejecutar plugins |
 
 La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas](signature-selection.md)). `sigs --fetch` instala la biblioteca en `signature/` junto al programa o la `.app`. Solo los paquetes de macOS firmados con certificado usan Application Support del usuario. Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.

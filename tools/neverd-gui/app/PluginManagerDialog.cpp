@@ -9,6 +9,7 @@
 
 #include "PluginManagerDialog.h"
 
+#include "../ProcessorRegistry.h"
 #include "../ResourceLimits.h"
 #include "BidiText.h"
 #include "DialogReturnKey.h"
@@ -25,14 +26,21 @@
 #include <QAbstractItemView>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStringList>
@@ -106,6 +114,28 @@ QString matchingAlias(const QString &Text, const QString &Id,
   return Path.mid(Start, End < 0 ? -1 : End - Start);
 }
 
+std::optional<QJsonArray> readProcessors(const QString &Path) {
+  QFile File(Path);
+  if (!File.exists())
+    return QJsonArray{};
+  if (!File.open(QIODevice::ReadOnly) ||
+      File.size() > limits::gui::kEngineClientMaxFrame)
+    return std::nullopt;
+  const auto Registry = QJsonDocument::fromJson(File.readAll()).object();
+  if (Registry.value("version").toInt() != 1 ||
+      !Registry.value("plugins").isArray())
+    return std::nullopt;
+  const auto Entries = Registry.value("plugins").toArray();
+  for (const auto &Value : Entries) {
+    const auto Entry = Value.toObject();
+    const auto Name = Entry.value("path").toString();
+    if (!QDir::isAbsolutePath(Name) || !Name.endsWith(QLatin1String(".py")) ||
+        !Entry.value("enabled").isBool())
+      return std::nullopt;
+  }
+  return Entries;
+}
+
 QString activationText(PluginJobs &Jobs, const QString &Id) {
   using neverd::plugin::OwnerPhase;
   if (Jobs.retiring(Id))
@@ -141,6 +171,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   auto *Buttons = new FlowLayout(Commands);
   auto *Import = new QPushButton(tr("Import plugin…"), Commands);
   Import->setObjectName(QStringLiteral("pluginManagerImport"));
+  auto *Processor = new QPushButton(tr("Register processor…"), Commands);
+  Processor->setObjectName(QStringLiteral("pluginManagerProcessor"));
   Toggle = new QPushButton(icon(QStringLiteral("undefine")), tr("Disable"),
                            Commands);
   Toggle->setObjectName(QStringLiteral("pluginManagerToggle"));
@@ -156,6 +188,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
                              Commands);
   Location->setObjectName(QStringLiteral("pluginManagerLocation"));
   Buttons->addWidget(Import);
+  Buttons->addWidget(Processor);
   for (auto *Button : {Toggle, Retry, Uninstall, Location}) {
     Button->setFlat(true);
     Buttons->addWidget(Button);
@@ -213,8 +246,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Status->setTextFormat(Qt::PlainText);
   Status->setProperty("statusLine", true);
   Status->setWordWrap(true);
-  Status->setText(tr("Import a plugin manifest to add workbench commands or "
-                     "views."));
+  Status->setText(tr("Import a workbench manifest or register a trusted "
+                     "Python processor for Open file."));
   auto *Footer = new QHBoxLayout;
   Footer->addWidget(Status, 1);
   auto *Close = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -226,6 +259,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   leaveWithoutDefaultButton(*this);
   showAsMainAction(*Import);
 
+  connect(Processor, &QPushButton::clicked, this,
+          &PluginManagerDialog::registerProcessor);
   connect(Import, &QPushButton::clicked, this, [this] {
     const auto Path = QFileDialog::getOpenFileName(
         this, tr("Import plugin"), {}, tr("Plugin manifests (*.json)"));
@@ -238,6 +273,11 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
       Status->setText(tr("Plugin imported: %1").arg(Path));
   });
   connect(Toggle, &QPushButton::clicked, this, [this] {
+    if (const auto Path = processorPath(); !Path.isEmpty()) {
+      changeProcessor(
+          Path, !Plugins->currentItem()->data(0, Qt::UserRole + 3).toBool());
+      return;
+    }
     const auto Id = selectedId();
     for (const auto &Installation : this->Services.pluginInstallations())
       if (Installation.Id == Id) {
@@ -247,6 +287,10 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   });
   connect(Retry, &QPushButton::clicked, this, [this] { changeEnabled(true); });
   connect(Uninstall, &QPushButton::clicked, this, [this] {
+    if (const auto Path = processorPath(); !Path.isEmpty()) {
+      changeProcessor(Path, false, true);
+      return;
+    }
     const auto Id = selectedId();
     if (Id.isEmpty())
       return;
@@ -257,6 +301,12 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
                              "artifacts are kept."));
   });
   connect(Location, &QPushButton::clicked, this, [this] {
+    if (const auto Path = processorPath(); !Path.isEmpty()) {
+      if (!QDesktopServices::openUrl(
+              QUrl::fromLocalFile(QFileInfo(Path).absolutePath())))
+        Status->setText(tr("Could not open the plugin folder."));
+      return;
+    }
     const auto Id = selectedId();
     for (const auto &Installation : this->Services.pluginInstallations())
       if (Installation.Id == Id &&
@@ -278,6 +328,73 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
 QString PluginManagerDialog::selectedId() const {
   const auto *Item = Plugins->currentItem();
   return Item ? Item->data(0, Qt::UserRole).toString() : QString();
+}
+
+QString PluginManagerDialog::processorPath() const {
+  const auto *Item = Plugins->currentItem();
+  return Item ? Item->data(0, Qt::UserRole + 2).toString() : QString();
+}
+
+void PluginManagerDialog::registerProcessor() {
+  const auto Picked = QFileDialog::getOpenFileName(
+      this, tr("Register processor"), {}, tr("Python processors (*.py)"));
+  if (Picked.isEmpty())
+    return;
+  const auto Path = QFileInfo(Picked).canonicalFilePath();
+  if (!QFileInfo(Path).isFile() || !Path.endsWith(QLatin1String(".py"))) {
+    Status->setText(tr("Choose an existing Python processor file."));
+    return;
+  }
+  QMessageBox Trust(QMessageBox::Warning, tr("Trust this processor?"),
+                    tr("NeverD will run this Python file in analysis workers "
+                       "when identifying and opening files. It can read and "
+                       "write files with your permissions. Only register "
+                       "code and locations you trust."),
+                    QMessageBox::Yes | QMessageBox::Cancel, this);
+  Trust.setInformativeText(Path);
+  Trust.setDefaultButton(QMessageBox::Cancel);
+  if (Trust.exec() == QMessageBox::Yes) {
+    Filter->clear();
+    changeProcessor(Path, true);
+  }
+}
+
+void PluginManagerDialog::changeProcessor(const QString &Path, bool Enabled,
+                                          bool Remove) {
+  const auto File = processorRegistryFile();
+  // Another window may have changed the list. Never replace unreadable
+  // settings or a newer registry format with an empty list.
+  const auto Processors = readProcessors(File);
+  if (!Processors) {
+    Status->setText(tr("Cannot read processor settings: %1").arg(File));
+    return;
+  }
+  const auto Dir = QFileInfo(File).absolutePath();
+  QSaveFile Output(File);
+  if (!QDir::isAbsolutePath(File) || !QDir().mkpath(Dir) ||
+      !Output.open(QIODevice::WriteOnly)) {
+    Status->setText(tr("Cannot write processor settings: %1").arg(File));
+    return;
+  }
+  QJsonArray Updated;
+  for (const auto &Item : *Processors)
+    if (Item.toObject().value("path").toString() != Path)
+      Updated.append(Item);
+  if (!Remove)
+    Updated.append(QJsonObject{{"path", Path}, {"enabled", Enabled}});
+  const auto Bytes =
+      QJsonDocument(QJsonObject{{"version", 1}, {"plugins", Updated}})
+          .toJson(QJsonDocument::Indented);
+  if (Bytes.size() > limits::gui::kEngineClientMaxFrame ||
+      Output.write(Bytes) != Bytes.size() || !Output.commit()) {
+    Status->setText(tr("Cannot write processor settings: %1").arg(File));
+    return;
+  }
+  if (!Remove)
+    LastVisibleId = Path;
+  refresh();
+  Status->setText(tr(
+      "Processor settings saved. They apply the next time you open a file."));
 }
 
 void PluginManagerDialog::refresh() {
@@ -305,6 +422,32 @@ void PluginManagerDialog::refresh() {
     Item->setToolTip(0, Qt::convertFromPlainText(Source));
     Item->setToolTip(1, Qt::convertFromPlainText(Version));
     Item->setData(0, Qt::AccessibleDescriptionRole, Source);
+  }
+  const auto File = processorRegistryFile();
+  const auto Processors = readProcessors(File);
+  if (!Processors)
+    Status->setText(tr("Cannot read processor settings: %1").arg(File));
+  for (const auto &Value : Processors.value_or(QJsonArray{})) {
+    const auto Row = Value.toObject();
+    const auto Path = Row.value("path").toString();
+    const auto Enabled = Row.value("enabled").toBool();
+    auto *Item = new QTreeWidgetItem(Plugins, {QFileInfo(Path).fileName(),
+                                               {},
+                                               Enabled ? tr("Yes") : tr("No"),
+                                               !QFileInfo::exists(Path)
+                                                   ? tr("Unavailable")
+                                               : Enabled ? tr("On file open")
+                                                         : tr("Inactive")});
+    Item->setData(0, Qt::UserRole, Path);
+    Item->setData(0, Qt::UserRole + 1, Path);
+    Item->setData(0, Qt::UserRole + 2, Path);
+    Item->setData(0, Qt::UserRole + 3, Enabled);
+    Item->setTextAlignment(2, Qt::AlignCenter);
+    Item->setIcon(0, QFileInfo::exists(Path)
+                         ? rowIcon(QStringLiteral("extensions"))
+                         : icon(QStringLiteral("message_warning")));
+    Item->setToolTip(0, Qt::convertFromPlainText(leftToRight(Path)));
+    Item->setData(0, Qt::AccessibleDescriptionRole, leftToRight(Path));
   }
   // Filtering to zero must not move the field while the user types.
   const bool HasPlugins = Plugins->topLevelItemCount() != 0;
@@ -361,6 +504,23 @@ void PluginManagerDialog::selectPlugin() {
     return;
   }
   LastVisibleId = Id;
+  if (const auto Path = processorPath(); !Path.isEmpty()) {
+    const bool Enabled =
+        Plugins->currentItem()->data(0, Qt::UserRole + 3).toBool();
+    Toggle->setEnabled(true);
+    Toggle->setIcon(
+        icon(Enabled ? QStringLiteral("undefine") : QStringLiteral("entry")));
+    Toggle->setText(Enabled ? tr("Disable") : tr("Enable"));
+    Details->setRecord(tr("Plugin: %1").arg(QFileInfo(Path).fileName()), {},
+                       QLatin1Char('\n') +
+                           tr("Type: Python processor\nFile: %1\n"
+                              "Registered architectures appear in Open file. "
+                              "The processor supplies disassembly and, when "
+                              "supported, the graph and F5 pseudocode.")
+                               .arg(leftToRight(Path)),
+                       {});
+    return;
+  }
   for (const auto &Installation : Services.pluginInstallations()) {
     if (Installation.Id != Id)
       continue;

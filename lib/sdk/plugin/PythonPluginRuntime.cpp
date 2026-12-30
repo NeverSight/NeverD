@@ -1,6 +1,7 @@
 //===- PythonPluginRuntime.cpp - Embedded Python plugin adapter -*- C++ -*-===//
 
 #include "PythonPluginRuntime.h"
+
 #include "PythonPluginRuntimeDetail.h"
 
 #include "neverd/sdk/NeverDPlugin.h"
@@ -14,6 +15,54 @@
 using namespace neverd::sdk::python_plugin;
 
 namespace {
+
+class PythonProcessorMapping final : public ProcessorMapping {
+public:
+  explicit PythonProcessorMapping(PyObject *Object)
+      : Image(Py_NewRef(Object)) {}
+  ~PythonProcessorMapping() override {
+    if (Py_IsInitialized()) {
+      GILGuard Guard;
+      Py_DECREF(Image);
+    }
+  }
+
+  bool decode(std::string_view Bytes, uint64_t PC, bool Lift, Instruction &Out,
+              std::string &Error) override {
+    GILGuard Guard;
+    PyRef Result(PyObject_CallMethod(
+        Image, "_session_decode", "y#KO", Bytes.data(),
+        static_cast<Py_ssize_t>(Bytes.size()),
+        static_cast<unsigned long long>(PC), Lift ? Py_True : Py_False));
+    const char *Text, *Reason, *Encoding;
+    if (!Result || !PyArg_ParseTuple(Result.get(), "Isss", &Out.Size, &Text,
+                                     &Reason, &Encoding)) {
+      Error = formatPythonException(PyExc_ValueError);
+      return false;
+    }
+    Out.Text = Text;
+    Out.Unsupported = Reason;
+    Out.Encoding = Encoding;
+    return true;
+  }
+
+  std::string request(uint64_t Entry, const char *Output,
+                      std::string &Error) override {
+    GILGuard Guard;
+    PyRef Result(PyObject_CallMethod(Image, "_session_request", "Ks",
+                                     static_cast<unsigned long long>(Entry),
+                                     Output));
+    const char *Text = Result ? PyUnicode_AsUTF8(Result.get()) : nullptr;
+    if (!Text) {
+      Error = formatPythonException(PyExc_ValueError);
+      return {};
+    }
+    return Text;
+  }
+
+private:
+  PyObject *Image;
+};
 
 class PythonPluginRuntime final : public PluginRuntime {
 public:
@@ -85,6 +134,41 @@ public:
                     : pythonFailure("on_run");
   }
 
+  std::string architecture(std::string_view Data,
+                           std::string_view Request) override {
+    GILGuard Guard;
+    clearLastError();
+    PyRef Result(callProcessor("_architecture_request", Data, Request));
+    Py_ssize_t Length = 0;
+    const char *Text =
+        Result ? PyUnicode_AsUTF8AndSize(Result.get(), &Length) : nullptr;
+    if (!Text) {
+      pythonFailure("architecture");
+      return {};
+    }
+    return {Text, static_cast<size_t>(Length)};
+  }
+
+  std::unique_ptr<ProcessorMapping>
+  openProcessor(std::string_view Data, std::string_view Request) override {
+    GILGuard Guard;
+    clearLastError();
+    PyRef Result(callProcessor("_open_processor", Data, Request));
+    const char *Code, *Description;
+    Py_ssize_t Length;
+    PyObject *Image;
+    if (!Result || !PyArg_ParseTuple(Result.get(), "y#sO", &Code, &Length,
+                                     &Description, &Image)) {
+      setLastError("Cannot open processor image: " +
+                   formatPythonException(PyExc_ValueError));
+      return {};
+    }
+    auto Mapping = std::make_unique<PythonProcessorMapping>(Image);
+    Mapping->Code.assign(Code, static_cast<size_t>(Length));
+    Mapping->Description = Description;
+    return Mapping;
+  }
+
   int event(const neverd_event_t &Event) override {
     GILGuard Guard;
     clearLastError();
@@ -102,6 +186,16 @@ public:
   }
 
 private:
+  PyObject *callProcessor(const char *Name, std::string_view Data,
+                          std::string_view Request) {
+    PyRef Handler(PyObject_GetAttrString(APIModule, Name));
+    return Handler ? PyObject_CallFunction(
+                         Handler.get(), "Oy#y#", Instance, Data.data(),
+                         static_cast<Py_ssize_t>(Data.size()), Request.data(),
+                         static_cast<Py_ssize_t>(Request.size()))
+                   : nullptr;
+  }
+
   bool ensureSession(neverd_session_t Session) {
     if (!Session) {
       PyErr_SetString(PyExc_RuntimeError,

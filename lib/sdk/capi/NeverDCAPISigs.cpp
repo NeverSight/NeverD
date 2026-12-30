@@ -33,7 +33,8 @@ using namespace neverd::sdk;
 
 std::optional<va_t> Session::programMain() {
   if (!ProgramMainFound)
-    ProgramMainFound = Loaded ? findProgramMain(Img) : std::nullopt;
+    ProgramMainFound =
+        Loaded && !Processor ? findProgramMain(Img) : std::nullopt;
   return *ProgramMainFound;
 }
 

@@ -4263,7 +4263,8 @@ void MainWindow::openAskingForDebugInfo(const QString &path,
   }
   asksBeforeShowing_ = !isVisible();
   // IDA asks as it makes a database, so a project keeps the answers.
-  if (!asksForDebugInfo_ || ProjectDatabase::hasState(path)) {
+  if (!asksForDebugInfo_ || options.loader == QLatin1String("plugin") ||
+      ProjectDatabase::hasState(path)) {
     openNow(path, options);
     return;
   }
@@ -4557,6 +4558,7 @@ void MainWindow::chooseLoader(const QString &path) {
         QSettings().setValue(AnalysisIndicatorKey, dialog.indicator());
         // The processor the user picked, not one the bytes named.
         if (const auto processor = dialog.options().processor;
+            dialog.options().loader == QLatin1String("binary") &&
             !processor.isEmpty() && processor != QLatin1String("auto"))
           QSettings().setValue(BinaryProcessorKey, processor);
         applyIndicator();
@@ -4578,6 +4580,7 @@ void MainWindow::reloadInput() {
   // starting from the choice the file was loaded with.
   const QJsonObject load = session_.loadOptionsJson();
   if ((load.value("loader").toString() != QLatin1String("binary") &&
+       load.value("loader").toString() != QLatin1String("plugin") &&
        session_.architecture() != QLatin1String("arm")) ||
       !session_.identifiesFiles()) {
     session_.reload();
@@ -5214,7 +5217,8 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
   auto *origin = mode == CodeOpen::Generate ? focusedCodeView() : nullptr;
   // A jump still loading decides the function, as it does for the graph:
   // decompile once it lands, not the function the cursor is leaving.
-  if (!origin && disassembly_ && disassembly_->listing()->jumpPending()) {
+  if (!origin && disassembly_ &&
+      (initialAddress_ || disassembly_->listing()->jumpPending())) {
     if (!pseudocodeAfterJump_)
       connect(
           disassembly_->listing(), &ListingView::jumpSettled, this,
@@ -5329,6 +5333,12 @@ void MainWindow::openCodeDock(Dock *dock) {
 }
 
 void MainWindow::toggleGraph() {
+  // The initial jump waits for the address space. An immediate Space or
+  // startup command belongs to that location, not the empty listing.
+  if (initialAddress_) {
+    restoreGraph_ = !restoreGraph_;
+    return;
+  }
   disassembly_->setGraphMode(!disassembly_->graphMode());
 }
 

@@ -13,7 +13,7 @@
 #ifndef NEVERD_PIPELINE_LIMITS_H
 #define NEVERD_PIPELINE_LIMITS_H
 
-#include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/analysis/Limits.h"
 
 #include <cstddef>
 #include <cstdint>

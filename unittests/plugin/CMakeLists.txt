@@ -137,8 +137,31 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
   target_compile_definitions(NeverDPythonPluginTests PRIVATE
     NEVERD_PYTHON_LIFECYCLE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/Inputs/LifecyclePlugin.py"
     NEVERD_PYTHON_BYTECODE_FIXTURE="${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/external_bytecode.py"
+    NEVERD_PYTHON_ARCH_FIXTURE="$<TARGET_FILE_DIR:neverd_shared>/sdk/python/examples/tiny_arch.py"
     NEVERD_PYTHON_RAISING_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/Inputs/RaisingPlugin.py"
   )
+
+  add_test(NAME NeverDArchitecturePluginSDK
+    COMMAND "${CMAKE_COMMAND}" -E env
+            "NEVERD_TEST_LIBNEVERD=$<TARGET_FILE:neverd_shared>"
+            "PYTHONPATH=${CMAKE_SOURCE_DIR}/pluginsdk/python"
+            "${Python3_EXECUTABLE}" -B -m unittest discover
+            -s "${CMAKE_SOURCE_DIR}/pluginsdk/python/tests"
+            -p test_architecture_integration.py -v)
+  set_tests_properties(NeverDArchitecturePluginSDK PROPERTIES
+    LABELS "NeverDArchitecturePluginSDK;NeverDPythonPluginTests" TIMEOUT 60)
+
+  if(TARGET neverd)
+    add_test(NAME NeverDArchitecturePluginCLI
+      COMMAND "${CMAKE_COMMAND}" -E env
+              "NEVERD_TEST_CLI=$<TARGET_FILE:neverd>"
+              "NEVERD_TEST_PYTHON_SDK=$<TARGET_FILE_DIR:neverd_shared>/sdk/python"
+              "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test_architecture_cli.py" -v)
+    set_tests_properties(NeverDArchitecturePluginCLI PROPERTIES
+      LABELS "NeverDArchitecturePluginCLI;NeverDPythonPluginTests" TIMEOUT 120)
+    add_dependencies(NeverDPythonPluginTests neverd)
+  endif()
 
   # A focused adapter test remains link-independent from the decompiler core.
   # This makes GIL/lifetime/traceback regressions cheap to isolate.

@@ -100,6 +100,7 @@ struct SourceFunctionView;
 struct FastFunctionsView;
 struct FastPrototypes;
 struct CallReferenceGraph;
+struct ProcessorImage;
 
 struct FuncInfo {
   va_t Entry;
@@ -775,6 +776,7 @@ struct Session {
   sigs::SignatureDB SigDB;
 
   PluginManager PM;
+  std::shared_ptr<ProcessorImage> Processor;
 
   std::string LastError;
 
@@ -1282,6 +1284,11 @@ struct Session {
   }
 
   bool ensurePipeline(PipelineDepth Depth) {
+    if (Processor) {
+      setError("processor images use per-function analysis, not the native "
+               "pipeline");
+      return false;
+    }
     if (!Loaded) {
       setError("no binary loaded");
       return false;

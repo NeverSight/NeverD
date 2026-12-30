@@ -72,6 +72,10 @@ private:
   QCheckBox *analysis_, *indicator_, *debugInfo_;
   QPushButton *ok_;
   QString binaryProcessor_;
+  // The raw loader's inferred alignment and entry have no meaning to a
+  // plugin. Preserve both sets of edits while switching loader rows.
+  bool pluginPlacement_ = false;
+  QString alternateOffset_ = QStringLiteral("0x0"), alternateEntry_;
   /// The processor the engine reads the bytes as unasked, which the user
   /// keeps by not choosing another.
   QString detectedProcessor_;

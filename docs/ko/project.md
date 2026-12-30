@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | 시그니처 패턴(`--auto`) |
 | `rename` / `annotate` / `bookmarks` | 세션 주석 |
 | `export` | 결과 내보내기 |
+| `arch` | [Python 프로세서 플러그인으로 디스어셈블리, 제어 흐름 그래프 또는 의사 코드 보기(Tiny8 및 Zenella 예제)](architecture-plugins.md) |
 | `plugins` | 플러그인 목록 보기 또는 실행 |
 
 대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). `sigs --fetch`는 프로그램 또는 `.app` 옆의 `signature/`에 저장합니다. 인증서로 서명된 macOS 패키지만 사용자의 Application Support를 사용합니다. 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.

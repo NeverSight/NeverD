@@ -117,6 +117,9 @@ NEVERD_API int neverd_read_bytes(neverd_session_t Sess, neverd_va_t Addr,
 // Disassembly (returns JSON array)
 // ===--------------------------------------------------------------------===//
 
+/// For a processor plugin, an unknown instruction width stops the listing
+/// at the decoded prefix and sets neverd_last_error. A known width without
+/// semantics can still produce a row with an "unsupported" reason.
 NEVERD_API const char *neverd_disasm_json(neverd_session_t Sess,
                                           neverd_va_t Addr, int MaxInsns);
 
@@ -155,7 +158,7 @@ NEVERD_API const char *neverd_disasm_json_ex(neverd_session_t Sess,
                                              neverd_va_t Addr, int MaxInsns,
                                              unsigned Options);
 
-/// Native instructions recovered for one function, in address order, starting
+/// Instructions recovered for one function, in address order, starting
 /// at FirstAddress. Uses the same CFG and recovery checks as the decompiler;
 /// skipped bytes are absent, even inside a sized function. Prepares the low
 /// function view on demand. Options select the same additive fields as raw
@@ -164,7 +167,9 @@ NEVERD_API const char *neverd_disasm_json_ex(neverd_session_t Sess,
 /// Returns {"instructions":[...],"next_address":"0x..."|null,
 /// "lift_complete":bool}. Completeness describes reachable instruction lifting,
 /// not proof that every indirect target is known. MaxInsns is clamped to
-/// 1..4096. NULL with an error for non-native images or unavailable analysis.
+/// 1..4096. Processor plugins publish checked reachable instructions and
+/// direct flow, not native stack or operand evidence. NULL with an error for
+/// EVM, SBF or unavailable analysis (including disassembly-only processors).
 NEVERD_API const char *neverd_function_disasm_json(neverd_session_t Sess,
                                                    neverd_va_t Entry,
                                                    neverd_va_t FirstAddress,

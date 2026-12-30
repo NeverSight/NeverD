@@ -6,6 +6,10 @@
 
 NeverD는 Python 파일을 일급 플러그인으로 로드할 수 있습니다. Python 플러그인은 네이티브 플러그인과 동일한 메타데이터, 수명 주기, 순서, 이름 중복 규칙, 이벤트 스트림 및 세션 C ABI를 공유합니다. 지원되는 작성 패키지는 `neverd-plugin`입니다. 비공개 `_neverd_plugin` 브리지를 직접 import하지 마십시오.
 
+파일 형식, 레지스터, 명령어 의미를 직접 정의하고 의사 코드를 생성하려면
+[아키텍처 플러그인 안내서](architecture-plugins.md)를 참고하세요.
+`neverd arch`로 Tiny8과 Zenella 예제를 실행할 수 있습니다.
+
 ## 빌드 및 런타임 요구 사항
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)`는 로드된 이미지와 독립적인 [CPU 구성 보고서](cpu-execution.md)를 제공합니다. 선택적 JSON 구성은 native API가 파싱합니다. 정적 지원과 실제 호스트 가용성은 구분되며 probe는 초기화만 확인합니다. 호스트 빌드에서 CPU 또는 드라이버 에뮬레이션을 활성화해야 합니다.

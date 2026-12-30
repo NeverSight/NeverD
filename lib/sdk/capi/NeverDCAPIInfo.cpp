@@ -16,6 +16,7 @@
 #include "JSONText.h"
 #include "KernelTextExport.h"
 #include "LibraryPresentation.h"
+#include "ProcessorImage.h"
 #include "SessionImpl.h"
 #include "UnwindSigningJSON.h"
 
@@ -1315,9 +1316,15 @@ const char *neverd_headers_json(neverd_session_t Sess) {
   llvm::json::Object Root;
   Root["entry"] = vaHex(S->Img.Entry);
   Root["base"] = vaHex(S->Img.Base);
-  Root["arch"] = getArchName(S->Img.Arch);
+  Root["arch"] =
+      S->Processor ? S->LoadedChoice.Processor : getArchName(S->Img.Arch);
   Root["instruction_mode"] = getInstructionModeName(S->Img.Mode);
-  Root["format"] = S->Img.getFormatName();
+  Root["format"] = S->Processor ? "Plugin" : S->Img.getFormatName();
+  if (S->Processor) {
+    Root["processor_plugin"] = S->LoadedChoice.ProcessorPlugin;
+    Root["processor_lift"] = S->Processor->Lift;
+    Root["endian"] = S->Processor->BigEndian ? "BE" : "LE";
+  }
   if (const auto Subsystem = S->Img.DynInfo.PESubsystem) {
     llvm::json::Object PE{{"subsystem", *Subsystem},
                           {"subsystem_source", "pe_optional_header"}};
@@ -1442,7 +1449,7 @@ const char *neverd_headers_json(neverd_session_t Sess) {
         int64_t(Selection->AvailableFiles - Selection->SelectedFiles);
     Root["signature_selection"] = std::move(Statistics);
   }
-  Root["bits"] = S->Img.is64Bit() ? 64 : 32;
+  Root["bits"] = S->Processor ? 0 : S->Img.is64Bit() ? 64 : 32;
   Root["file_path"] = jsonSafeText(pathToUTF8(S->FilePath));
   if (S->Img.MachOSharedCache) {
     using namespace macho_loader::cache_load;
@@ -1772,10 +1779,10 @@ const char *neverd_function_presentation_json(neverd_session_t Sess,
       (Img.DynInfo.PECharacteristics & llvm::COFF::IMAGE_FILE_DLL))
     Row["suggested_name"] = "DllEntryPoint";
   // Inspect only an unconditional transfer, not an adjusted-argument wrapper.
-  // No target is made into a function by this presentation query. An EVM or
-  // SBF function has no native instruction to decode.
+  // No target is made into a function by this presentation query. A plugin,
+  // EVM or SBF function has no native instruction to decode.
   InstructionFlowScratch Scratch;
-  if (Img.Arch != Arch::EVM && Img.Arch != Arch::SBF)
+  if (!S->Processor && Img.Arch != Arch::EVM && Img.Arch != Arch::SBF)
     decodeNativeRange(
         Img, S->Dec, Entry, 0, 1, [&](const auto &I, const auto *, int) {
           const auto Flow = Scratch.summarize(Img, S->Dec, I);
@@ -1800,7 +1807,7 @@ const char *neverd_function_presentation_json(neverd_session_t Sess,
   if (const auto User = S->FunctionAttributeEdits.find(Entry);
       User != S->FunctionAttributeEdits.end() && User->second.Type) {
     Row["prototype"] = *User->second.Type;
-  } else {
+  } else if (!S->Processor) {
     // A nameless DLL routine has no catalog prototype to resolve. The
     // platform entry text is already owned here; showing it does not require
     // importing all compiler headers. Explicit type inputs retain the full
@@ -1876,13 +1883,14 @@ const char *neverd_dashboard_json(neverd_session_t Sess) {
   llvm::json::Object File;
   File["path"] = jsonSafeText(pathToUTF8(S->FilePath));
   File["name"] = jsonSafeText(pathToUTF8(S->FilePath.filename()));
-  File["format"] = S->Img.getFormatName();
-  File["arch"] = getArchName(S->Img.Arch);
+  File["format"] = S->Processor ? "Plugin" : S->Img.getFormatName();
+  File["arch"] =
+      S->Processor ? S->LoadedChoice.Processor : getArchName(S->Img.Arch);
   File["instruction_mode"] = getInstructionModeName(S->Img.Mode);
-  File["bits"] = S->Img.is64Bit() ? 64 : 32;
+  File["bits"] = S->Processor ? 0 : S->Img.is64Bit() ? 64 : 32;
   File["entry"] = vaHex(S->Img.Entry);
   File["base"] = vaHex(S->Img.Base);
-  File["endian"] = "LE";
+  File["endian"] = S->Processor && S->Processor->BigEndian ? "BE" : "LE";
   File["size"] = static_cast<int64_t>(S->inputFileSize());
   Root["file"] = std::move(File);
 

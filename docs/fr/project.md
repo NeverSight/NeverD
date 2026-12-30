@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ Une déclaration en conflit avec les métadonnées vérifiées du binaire fait �
 | `sigs` | Motifs de signatures (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Annotations de session |
 | `export` | Exporter les résultats |
+| `arch` | [Afficher le désassemblage, le graphe de contrôle ou le pseudocode avec un plugin de processeur Python (exemples Tiny8 et Zenella)](architecture-plugins.md) |
 | `plugins` | Lister ou exécuter des plugins |
 
 La plupart des commandes d’analyse acceptent `--json`. `sigs --auto` choisit le jeu de signatures fourni qui correspond au format, à l’architecture et à la largeur en bits (voir la [sélection des signatures](signature-selection.md)). `sigs --fetch` installe la bibliothèque dans `signature/` à côté du programme ou de l’`.app`. Seuls les paquets macOS signés avec un certificat utilisent le dossier Application Support de l’utilisateur. Les grandes bibliothèques analysées sont mises en cache dans le répertoire de cache de l’utilisateur ; `NEVERD_SIGNATURE_CACHE` désigne un autre répertoire, et `off` désactive le cache.

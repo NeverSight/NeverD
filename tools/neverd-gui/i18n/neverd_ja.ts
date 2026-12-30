@@ -8377,6 +8377,26 @@ Original target: %1</source>
         <source>Choose a format to load this file.</source>
         <translation>このファイルを読み込む形式を選択してください。</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [逆アセンブルのみ]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [プロセッサープラグイン]</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>プロセッサーの既定値</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>プロセッサープラグイン：Space で制御フローグラフ、F5 で疑似コードを表示します。</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>このプロセッサーは逆アセンブルのみを提供します。グラフと疑似コードには対応していません。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -15861,10 +15881,6 @@ Your previous graph is still available.</source>
         <translation>外部プロセス</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>プラグインマニフェストをインポートしてワークベンチにコマンドやビューを追加します。</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>インストール済みプラグイン</translation>
     </message>
@@ -15887,6 +15903,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>不明</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>プロセッサー設定を読み込めません：%1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>プロセッサー設定を書き込めません：%1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>既存の Python プロセッサーファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>ワークベンチのマニフェストをインポートするか、「ファイルを開く」で使う信頼できる Python プロセッサーを登録します。</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>NeverD はファイルの識別時と読み込み時に、この Python ファイルを解析ワーカーで実行します。現在のユーザー権限でファイルを読み書きできます。コードと保存場所の両方を信頼できる場合にのみ登録してください。</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>ファイルを開くとき</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>プロセッサー設定を保存しました。次回ファイルを開くときに適用されます。</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Python プロセッサー (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>プロセッサーを登録</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>プロセッサーを登録…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>このプロセッサーを信頼しますか？</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>種類：Python プロセッサー
+ファイル：%1
+登録したアーキテクチャは「ファイルを開く」に表示されます。逆アセンブルに加え、対応していればグラフと F5 の疑似コードも表示できます。</translation>
     </message>
 </context>
 <context>

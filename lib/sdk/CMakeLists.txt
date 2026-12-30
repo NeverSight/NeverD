@@ -42,6 +42,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPISwift.cpp
     capi/BytecodeOperands.cpp
     capi/NeverDCAPIDisasm.cpp
+    capi/ProcessorImage.cpp
     capi/NeverDCAPIEmbeddedObjects.cpp
     capi/InstructionFlow.cpp
     capi/BinaryComparison.cpp
@@ -725,6 +726,7 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/_limits.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/abi.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/api.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/architecture.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/bytecode.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/execution.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/ffi.py"
@@ -734,7 +736,9 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/analysis_report.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/external_bytecode.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/minimal.py"
-    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py")
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/tiny_arch.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/zenella.py")
   add_custom_target(neverd-python-plugin-sdk
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${NEVERD_STAGED_SDK_DIRECTORY}/python"
@@ -742,6 +746,11 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         "${NEVERD_STAGED_SDK_DIRECTORY}/python/neverd_plugin"
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${NEVERD_STAGED_SDK_DIRECTORY}/python/examples"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${NEVERD_STAGED_SDK_DIRECTORY}/python/fixtures"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/pluginsdk/python/fixtures/architecture_demo.py"
+        "${NEVERD_STAGED_SDK_DIRECTORY}/python/fixtures"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${NEVERD_PYTHON_SDK_ROOT_FILES}
         "${NEVERD_STAGED_SDK_DIRECTORY}/python"

@@ -268,6 +268,10 @@ NEVERD_API const char *neverd_symbol_table_reference_json(const char *Path);
 /// prologues preserve, the thread block and system calls the code reaches --
 /// and assumes System V when the code shows too little.  {"loader":"evm"}
 /// reads a file as EVM bytecode.
+/// {"loader":"plugin","plugin":"Name","processor":"isa_id","offset"?,
+/// "entry"?} selects an initialized processor registered in this session.
+/// Offset is a file position, entry a logical PC. Neither the request nor
+/// a project sidecar imports code; register the plugin before loading.
 /// {"loader":"dyld-cache","cache_image":"/usr/lib/X.dylib"} selects an exact
 /// install name from neverd_dyld_cache_images_json; auto with cache_image makes
 /// the same selection. Cache inputs retain main/subcache hashes and isolate

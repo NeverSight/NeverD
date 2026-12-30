@@ -118,6 +118,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runModelScan();
   if (PluginsCmd)
     return runPlugins(Argv[0]);
+  if (ArchitectureCmd)
+    return runArchitecture();
   if (WasmCmd || CILCmd)
     return runModuleRecovery();
   if (BytecodeCmd)

@@ -8384,6 +8384,26 @@ Ursprüngliches Ziel: %1</translation>
         <source>Choose a format to load this file.</source>
         <translation>Wählen Sie ein Format zum Laden dieser Datei.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [nur Disassemblierung]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [Prozessor-Plug-in]</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>Prozessorvorgabe</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>Prozessor-Plug-in: Leertaste für den Kontrollflussgraphen, F5 für Pseudocode.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>Dieser Prozessor bietet nur Disassemblierung, keinen Graphen oder Pseudocode.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -15898,10 +15918,6 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
         <translation>Externer Prozess</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>Importieren Sie ein Plugin-Manifest, um Befehle oder Ansichten zur Arbeitsumgebung hinzuzufügen.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>Installierte Plugins</translation>
     </message>
@@ -15924,6 +15940,58 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>Unknown</source>
         <translation>Unbekannt</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>Prozessoreinstellungen können nicht gelesen werden: %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>Prozessoreinstellungen können nicht geschrieben werden: %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>Wählen Sie eine vorhandene Python-Prozessordatei.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>Importieren Sie ein Werkbank-Manifest oder registrieren Sie einen vertrauenswürdigen Python-Prozessor zum Öffnen von Dateien.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>NeverD führt diese Python-Datei beim Erkennen und Öffnen von Dateien in den Analyseprozessen aus. Sie kann mit Ihren Berechtigungen Dateien lesen und schreiben. Registrieren Sie nur Code aus vertrauenswürdigen Quellen und Speicherorten.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>Beim Öffnen</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>Prozessoreinstellungen gespeichert. Sie gelten ab dem nächsten Öffnen einer Datei.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Python-Prozessoren (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>Prozessor registrieren</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>Prozessor registrieren…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>Diesem Prozessor vertrauen?</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>Typ: Python-Prozessor
+Datei: %1
+Registrierte Architekturen erscheinen unter „Datei öffnen“. Der Prozessor liefert die Disassemblierung und, sofern unterstützt, den Graphen und Pseudocode mit F5.</translation>
     </message>
 </context>
 <context>

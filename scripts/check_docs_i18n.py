@@ -1160,6 +1160,8 @@ def localized_paths(locale: str) -> tuple[Path, ...]:
 
 LOCALIZED_DOCS = tuple(path for locale in LOCALES for path in localized_paths(locale))
 MARKDOWN_DOCS = ENGLISH_DOCS + LOCALIZED_DOCS + (
+    Path("docs/architecture-plugins.md"),
+    *(Path(f"docs/{locale}/architecture-plugins.md") for locale in LOCALES),
     Path("docs/source-patching-details.md"),
     Path("docs/driver-scheduling.md"),
     *(Path(f"docs/{locale}/driver-scheduling.md") for locale in LOCALES),
@@ -3177,9 +3179,22 @@ README_SECTION_MARKER = re.compile(r'^<!-- i18n-section: ([a-z0-9-]+) -->$', re.
 README_SOURCE_REVISION = re.compile(r'^<!-- i18n-source: ([0-9a-f]{64}) -->$', re.MULTILINE)
 SYNCHRONIZED_GUIDES = (
     "process-emulation", "memory-safety", "solver", "interpreter-recovery",
-    "source-patching",
+    "source-patching", "architecture-plugins",
 )
 GUIDE_SECTION_CONTRACTS = {
+    ("architecture-plugins", "workbench"): (
+        "sdk/python/examples/zenella.py", "zen2-demo.bin", "uc_1fc0", "0x3a4", "tiny8.bin",
+    ),
+    ("architecture-plugins", "authoring"): (
+        "ArchitecturePlugin", "probe(data)", "load(data, architecture)", "decode(window, pc)",
+    ),
+    ("architecture-plugins", "interfaces"): (
+        "--view cfg", "--view pseudocode", "neverd_session_set_load_options",
+        "neverd_function_disasm_json", "neverd_cfg_json", "neverd_decompile",
+    ),
+    ("architecture-plugins", "zenella"): (
+        "amd_zen1_ucode", "amd_zen2_ucode", "amd_zen5_ucode", "amd_prezen_ucode",
+    ),
     ("source-patching", "compiler"): (
         "--compiler=clang", "--compiler=gcc", "--compiler=neverc", "object",
         'artifact="object"', "--language=c++", 'extern "C"', "--entry", "--func",
@@ -3740,6 +3755,12 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
 
     validate_readme_parity(errors, view)
     validate_contributing_parity(errors, view)
+    for locale in (None, *LOCALES):
+        folder = Path("docs") if locale is None else Path(f"docs/{locale}")
+        guide = folder / "architecture-plugins.md"
+        validate_language_selector(guide, guide.stem, locale, errors, view)
+        for entry in ("README.md", "python-plugins.md"):
+            require_tokens(folder / entry, (f"({guide.name})",), errors, view)
     validate_emulation_overview(errors, view)
     validate_synced_guide_examples(errors, view)
     validate_source_patch_guides(errors, view)

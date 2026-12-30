@@ -173,6 +173,32 @@ Runnable host examples live under `examples/`: `minimal.py`,
 proof-gated synthesis and the transactional LLVM pipeline through the same API
 available to third-party plugins.
 
+## Custom processors
+
+Start with `examples/tiny_arch.py` to define an ISA, register bank, file
+mapping, disassembly and scalar instruction semantics in a standalone Python
+file. `examples/zenella.py` implements an AMD research example. Use the
+matching Python-enabled NeverD CLI; only load trusted Python files.
+
+```sh
+python3 fixtures/architecture_demo.py zen2-demo.bin
+neverd arch --plugin examples/zenella.py --list
+neverd arch --plugin examples/zenella.py zen2-demo.bin
+neverd arch --plugin examples/zenella.py --view report --json zen2-demo.bin
+```
+
+For the same workflow in NeverD, use **Plugins → Plugin manager… → Register
+processor…** to register `examples/zenella.py`, then **File → Open** the
+sample. Press **Space** for the CFG and **F5** for pseudocode. Registering
+`examples/tiny_arch.py` adds `tiny8` as a manual loader for headerless input.
+The synthetic fixture is not a CPU update. See the
+[architecture plugin guide](https://github.com/NeverSight/NeverD/blob/dev/docs/architecture-plugins.md)
+for the supported instruction subset, file offsets, individual views and
+workbench integration. The examples and fixture ship beside the host SDK,
+not inside the standalone Python wheel.
+
+## Requirements and license
+
 Python 3.10 or newer is supported. This package and NeverD are licensed under
 the [GNU Affero General Public License, version 3 only](LICENSE).
 When sharing copied or adapted NeverD material, preserve its author credit,

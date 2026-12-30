@@ -15,6 +15,12 @@ reachable coverage and optional state-ABI C. See the
 [bytecode API contract](bytecode-profiles.md#c-and-python-plugin-api) and the
 `examples/external_bytecode.py` plugin staged with the SDK.
 
+For a processor that also owns its file format, disassembly and named
+registers, see [architecture plugins](architecture-plugins.md).
+Register Tiny8 or Zenella from **Plugins → Plugin manager… → Register
+processor…**, open the file, then use **Space** for the CFG and **F5**
+for pseudocode. The `neverd arch` command also runs either example.
+
 ## Build and runtime requirements
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` exposes the

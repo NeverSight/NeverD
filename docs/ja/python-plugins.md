@@ -6,6 +6,10 @@
 
 NeverD は Python ファイルを第一級のプラグインとして読み込めます。Python プラグインは、ネイティブプラグインと同じメタデータ、ライフサイクル、順序、名前重複規則、イベントストリーム、セッション C ABI を共有します。サポート対象の開発パッケージは `neverd-plugin` です。非公開の `_neverd_plugin` ブリッジを直接 import しないでください。
 
+独自のファイル形式、レジスタ、命令の意味を定義して疑似コードを生成するには、
+[アーキテクチャプラグイン](architecture-plugins.md)を参照してください。
+Tiny8 と Zenella のサンプルは `neverd arch` で実行できます。
+
 ## ビルドと実行環境の要件
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` はロード済み image とは独立した [CPU 構成レポート](cpu-execution.md)を公開します。任意の JSON 構成は native API が解析します。静的 support と live host availability は区別され、probe が確認するのは初期化だけです。host build では CPU または driver emulation を有効にする必要があります。

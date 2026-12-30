@@ -279,6 +279,7 @@ extern llvm::cl::SubCommand ImportsCmd;
 extern llvm::cl::SubCommand ExportsCmd;
 extern llvm::cl::SubCommand SegmentsCmd;
 extern llvm::cl::SubCommand PluginsCmd;
+extern llvm::cl::SubCommand ArchitectureCmd;
 extern llvm::cl::SubCommand ExportCmd;
 extern llvm::cl::SubCommand BookmarksCmd;
 extern llvm::cl::SubCommand AnnotateCmd;
@@ -635,6 +636,16 @@ extern ConcolicStringList ConcolicSolverWatchVisits;
 extern ConcolicStringList ConcolicSolverGates;
 
 // Plugins.
+extern llvm::cl::opt<std::string> ArchitectureFile;
+extern llvm::cl::opt<std::string> ArchitecturePlugin;
+extern llvm::cl::opt<std::string> ArchitectureName;
+extern llvm::cl::opt<std::string> ArchitectureView;
+extern llvm::cl::opt<bool> ArchitectureList;
+extern llvm::cl::opt<bool> ArchitectureOptimize;
+using AddressOption =
+    llvm::cl::opt<uint64_t, false, NumericInputParser<uint64_t>>;
+extern AddressOption ArchitectureOffset;
+extern AddressOption ArchitectureEntry;
 extern llvm::cl::opt<bool> PluginList;
 extern llvm::cl::opt<std::string> PluginRun;
 extern llvm::cl::opt<std::string> PluginBinary;
@@ -1033,6 +1044,7 @@ int runUnpack();
 // NeverDCmdPipeline.cpp — engine-driven operations.
 bool configureAnalysisSession(neverd_session_t Sess);
 int runPlugins(const char *Argv0);
+int runArchitecture();
 int runLift(neverd_session_t Sess);
 /// Ordinary C text is both a reading view and a possible compiler input.
 bool decompileCToStdout();

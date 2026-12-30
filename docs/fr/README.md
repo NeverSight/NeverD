@@ -1,6 +1,6 @@
 **Langues**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: ac3830305e25f37029296b00ec337f40ae98bbeb90343f11ad89e8d575e557d4 -->
+<!-- i18n-source: 520bc659738c1349723eabfe724fa226420c6ad70bd1954b15238f83382fb540 -->
 
 [← Projet NeverD](project.md)
 
@@ -56,6 +56,7 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [Récupération des artefacts Java](jvm-recovery.md) | Versions des fichiers de classe, sélection dans les JAR, IR typée et reconstruction des méthodes Java |
 | [Récupération des artefacts Python](python-recovery.md) | Versions de CPython, composants PyInstaller, analyse native et validation du code source |
 | [Plugins Python](python-plugins.md) | Création, API de session et d’événements, isolation, tests et publication |
+| [Plugins d’architecture](architecture-plugins.md) | Enregistrer un processeur et ouvrir Tiny8 ou Zenella pour voir le désassemblage, le graphe de contrôle et le pseudo-code avec F5 |
 | [Vue d’ensemble mobile](mobile.md) | CLI expérimentale Android/iOS, entrées, sorties, rapports et limites |
 | [Reconstruction Java pour Android](android.md) | APK (y compris multidex), DEX, fichiers/répertoires smali → Java ; CLI, rapport JSON, dépannage, limites et vérification |
 | [Récupération des sources iOS](ios.md) | IPA/.app/Mach-O (arm64/x86_64) → C natif et sources Objective-C/Swift prises en charge ; dispositions, CLI/export, couverture JSON, limites et tests exécutés |

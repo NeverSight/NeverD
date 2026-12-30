@@ -170,6 +170,13 @@ Le centre de commandes affiche « Palette de commandes » puis le nom du fichi
 
 Un binaire sans projet affiche d’abord **Charger un nouveau fichier**, comme IDA. La liste nomme chaque manière dont le moteur peut lire le fichier, par exemple `ELF64 for x86-64 (Shared object) [elf]` et `Portable executable for AMD64 (PE) [pe]`, avec `Binary file` en dernier. Une ligne que NeverD ne peut pas charger est grisée, avec la raison dans son infobulle, et la première ligne chargeable est sélectionnée. **Binary file** lit n’importe quel fichier comme le code d’un seul processeur, ce dont les firmwares et les vidages mémoire ont besoin : NeverD déduit le processeur des octets à l’aide de modèles statistiques de 28 jeux d’instructions, indique ce que les octets ont montré et vous laisse le choix quand ils ne tranchent rien. **Base de l’image**, **Offset dans le fichier**, **Taille à charger** et **Point d’entrée** sont en hexadécimal, et **Plate-forme**, par défaut **Détecter d’après le code**, sélectionne les conventions d’appel et les tailles des types C. Le choix est conservé dans `load.json` ; la CLI le reçoit sous la forme `--loader binary --processor aarch64 --load-base 0x80000` (plus `--load-offset`, `--load-size`, `--load-entry` et `--platform`), et `neverd identify <input>` liste les mêmes lignes. **Fichier → Charger un fichier → Recharger le fichier d’entrée** relit l’entrée avec un nouveau worker et conserve les annotations enregistrées.
 
+Dans **Plugins → Gestionnaire de plugins… → Enregistrer un processeur…**, choisissez un
+[plugin d’architecture](architecture-plugins.md) Python de confiance. Le script peut s’exécuter
+avec vos droits dès l’identification du fichier dans le processus d’analyse. Si le contenu ne
+permet pas de choisir, sélectionnez le processeur à la main. L’entrée est un PC logique, pas un
+décalage de fichier. Dans le désassemblage, **Espace** affiche le graphe et **F5** le pseudo-code,
+sauf pour les processeurs limités au désassemblage. Le projet retient le choix sans installer de script.
+
 Les informations de débogage sont proposées avant le chargement du fichier, uniquement pour une entrée nouvellement ouverte, et le projet conserve chaque réponse :
 
 - Un PE qui nomme un PDB dans son enregistrement CodeView demande **Charger un fichier PDB**. **Oui** charge une copie correspondante ou la télécharge depuis le premier serveur de symboles du chemin de recherche (`_NT_ALT_SYMBOL_PATH` et `_NT_SYMBOL_PATH`, par défaut le serveur public de Microsoft), en n’envoyant que le nom et l’identité de build du PDB ; la CLI utilise `--symbol-path` et `--download-symbols`.

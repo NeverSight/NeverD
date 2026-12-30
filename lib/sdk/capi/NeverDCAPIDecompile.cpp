@@ -18,6 +18,7 @@
 #include "LLVMFunctionView.h"
 #include "LibraryPresentation.h"
 #include "PartialSource.h"
+#include "ProcessorImage.h"
 #include "SessionImpl.h"
 #include "SourceDefinitionNotes.h"
 #include "SourceEdits.h"
@@ -121,8 +122,19 @@ auto deferredAccessWidths(Session &S,
 using IRRowOrigin = IRFunctionView::Origin;
 using IRRowSink = std::function<void(llvm::StringRef, const IRRowOrigin &)>;
 
-std::set<std::pair<va_t, int>> instructionOrigins(const LowFunc &F) {
+std::set<std::pair<va_t, int>>
+instructionOrigins(const LowFunc &F,
+                   const ProcessorImage *Processor = nullptr) {
   std::set<std::pair<va_t, int>> Origins;
+  if (Processor) {
+    // A processor's original operation PCs have a separate authority:
+    // successful bounded bytecode recovery, not native instruction evidence.
+    for (const auto &B : F.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Seq >= 0 && Processor->Instructions.contains(Op.Addr))
+          Origins.emplace(Op.Addr, Op.Seq);
+    return Origins;
+  }
   for (const auto &B : F.Blocks)
     for (const auto &Boundary : B.InstructionBoundaries) {
       const auto Ops = checkedInstructionOperations(B, Boundary);
@@ -146,9 +158,10 @@ std::string rowId(llvm::StringRef Stage, va_t Entry, int Block,
 // operand containing a newline is split into physical rows by the page sink,
 // rather than guessed from a parallel line-count model.
 void emitLowView(const LowFunc &F, const IRRowSink &Sink,
-                 bool CollectAnchors = false) {
-  const auto Origins =
-      CollectAnchors ? instructionOrigins(F) : std::set<std::pair<va_t, int>>();
+                 bool CollectAnchors = false,
+                 const ProcessorImage *Processor = nullptr) {
+  const auto Origins = CollectAnchors ? instructionOrigins(F, Processor)
+                                      : std::set<std::pair<va_t, int>>();
   auto Emit = [&](const IRRowOrigin &Origin, auto Write) {
     std::string Text;
     llvm::raw_string_ostream OS(Text);
@@ -474,6 +487,10 @@ static int prepareFunction(neverd_session_t Sess, neverd_va_t &FuncEntry,
   try {
     if (!S->Loaded) {
       S->setError("no binary loaded");
+      return 0;
+    }
+    if (S->Processor) {
+      S->setError("this analysis requires a native instruction set");
       return 0;
     }
     FuncEntry = S->Img.ppc64GlobalEntry(FuncEntry);
@@ -957,6 +974,8 @@ const char *neverd_prefill_callees_json(neverd_session_t Sess, int First,
 }
 
 int neverd_prepare_function(neverd_session_t Sess, neverd_va_t FuncEntry) {
+  if (auto *S = toSession(Sess); S && S->Processor)
+    return prepareProcessorView(*S, FuncEntry, "source");
   return prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/true);
 }
 
@@ -1002,6 +1021,8 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   if (!S)
     return 0;
   const llvm::StringRef Stage = Representation ? Representation : "";
+  if (S->Processor)
+    return prepareProcessorView(*S, FuncEntry, Stage);
   // The fast reader owns its interprocedural facts and page preparation.
   if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
     return 1;
@@ -1043,6 +1064,12 @@ static void applyBufferAccess(CEmitterOptions &Opts, const Session &S,
 static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
                                   CSourceMap *SourceMap,
                                   Session::SourceRoute Route) {
+  if (auto *S = toSession(Sess); S && S->Processor) {
+    if (!prepareProcessorView(*S, FuncEntry, "c"))
+      return dupStr(std::string());
+    return cachedSource(*S, FuncEntry, Session::SourceRoute::ImageViewC,
+                        SourceMap);
+  }
   if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/true))
     return dupStr(std::string());
   auto *S = toSession(Sess);
@@ -1434,6 +1461,11 @@ const char *neverd_decompile_llvm(neverd_session_t Sess,
 
 static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
                                   int NoOpt, CSourceMap *SourceMap) {
+  if (auto *S = toSession(Sess); S && S->Processor) {
+    if (!prepareProcessorView(*S, FuncEntry, "llvmc"))
+      return dupStr(std::string());
+    return cachedSource(*S, FuncEntry, Session::SourceRoute::LLVMC, SourceMap);
+  }
   if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/false))
     return dupStr(std::string());
   auto *S = toSession(Sess);
@@ -1878,8 +1910,8 @@ sourceFunctionView(Session &S, va_t Entry,
   // Neither a HighStmt address nor a surviving LLVM handle alone proves that
   // the address is an original instruction boundary in this function.
   const LowFunc *Low = S.findLowFunc(Entry);
-  const auto Canonical =
-      Low ? instructionOrigins(*Low) : std::set<std::pair<va_t, int>>();
+  const auto Canonical = Low ? instructionOrigins(*Low, S.Processor.get())
+                             : std::set<std::pair<va_t, int>>();
   std::vector<const CSourceAnchor *> Anchors;
   for (const auto &Anchor : Map.Anchors)
     if (Anchor.Function == Entry && Anchor.Span.Begin < Anchor.Span.End &&
@@ -2148,7 +2180,8 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
                      size_t Limit, std::optional<SourceDialect> Dialect) {
   auto &S = *toSession(Sess);
   assert((Stage == "llvmc" || Dialect) && "an unoffered view reached a page");
-  if (!prepareFunction(Sess, Entry, viewDepth(Stage)))
+  if (!(S.Processor ? prepareProcessorView(S, Entry, Stage)
+                    : prepareFunction(Sess, Entry, viewDepth(Stage))))
     throw std::runtime_error(S.LastError);
   (void)S.synchronizeFunctions();
   const Session::FunctionSource *Source = nullptr;
@@ -2302,7 +2335,8 @@ const char *neverd_ir_low(neverd_session_t Sess, neverd_va_t FuncEntry) {
   auto *S = toSession(Sess);
   S->clearError();
 
-  if (!prepareFunction(Sess, FuncEntry, viewDepth("low")))
+  if (!(S->Processor ? prepareProcessorView(*S, FuncEntry, "low")
+                     : prepareFunction(Sess, FuncEntry, viewDepth("low"))))
     return dupStr(std::string());
 
   if (S->PipeResult.EVM)
@@ -2753,6 +2787,12 @@ const char *neverd_ir_view_ex_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       throw std::invalid_argument("invalid source view or paging bounds");
     const auto Options =
         readSourceOptions(OptionsJSON ? OptionsJSON : "{}", Stage);
+    if (S->Processor) {
+      if (Options == SourceViewOptions{})
+        return neverd_ir_view_json(Sess, FuncEntry, Representation, Offset,
+                                   Limit);
+      throw std::invalid_argument("source transformations require native code");
+    }
     if (Options.PrecallMemory != Win64PrecallMemory::None)
       requirePrecallImage(S->Img);
     const bool OriginalMIPSCalls =
@@ -2792,6 +2832,12 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       S->setError("IR view representation is not valid UTF-8");
       return nullptr;
     }
+    if (S->Processor && Stage != "low" && Stage != "source" && Stage != "c" &&
+        Stage != "llvmc") {
+      S->setError("processor image does not provide the " + Stage.str() +
+                  " view");
+      return nullptr;
+    }
     llvm::json::Object Result;
     Result["schema_version"] = 1;
     Result["address"] = vaHex(FuncEntry);
@@ -2827,7 +2873,8 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       // Rust and Go are offered for programs written in them.
       std::optional<SourceDialect> Dialect;
       if (Stage != "llvmc")
-        Dialect = viewDialect(*S, FuncEntry, Stage);
+        Dialect = S->Processor ? std::optional{SourceDialect::C}
+                               : viewDialect(*S, FuncEntry, Stage);
       if (Stage != "llvmc" && !Dialect) {
         Result["mapping_status"] = "unsupported_representation";
         Result["reason"] = unofferedDialectReason(
@@ -2859,7 +2906,8 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       Result["mapping_status"] = "unsupported_representation";
       return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
     }
-    if (!prepareFunction(Sess, FuncEntry, viewDepth(Stage)))
+    if (!(S->Processor ? prepareProcessorView(*S, FuncEntry, Stage)
+                       : prepareFunction(Sess, FuncEntry, viewDepth(Stage))))
       return nullptr;
     if (S->PipeResult.EVM || S->PipeResult.SBF) {
       Result["mapping_status"] = "unsupported_architecture";
@@ -2905,7 +2953,7 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
         View->Text.append(Chunk.data(), Chunk.size());
       };
       if (Stage == "low")
-        emitLowView(*Low, Sink, true);
+        emitLowView(*Low, Sink, true, S->Processor.get());
       else if (Stage == "med")
         emitMedView(*Med, Low, Sink);
       else

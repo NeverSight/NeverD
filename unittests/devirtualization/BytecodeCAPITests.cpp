@@ -388,6 +388,76 @@ TEST_F(BytecodeCAPI, CheckReportsReachableCoverageWithoutPartialSource) {
   EXPECT_EQ(Result.getAsObject()->getString("scope"), "cfg");
 }
 
+TEST_F(BytecodeCAPI, PseudocodeNamesExactStateViewsAndReportsOriginalBlocks) {
+  auto R = request();
+  auto &Options = *R.getAsObject();
+  Options["output"] = "pseudocode";
+  Options["include_cfg"] = true;
+  Options["registers"] = llvm::json::Array{
+      llvm::json::Object{{"name", "counter"}, {"offset", 0}, {"size", 4}}};
+  auto Reply = run(R, Code);
+  const auto *Report = Reply.getAsObject();
+  ASSERT_NE(Report, nullptr);
+  ASSERT_TRUE(Report->getBoolean("ok").value_or(false))
+      << Report->getString("error").value_or("").str();
+  EXPECT_EQ(Report->getString("scope").value_or(""), "pseudocode");
+  const auto Text = Report->getString("source").value_or("");
+  EXPECT_TRUE(Text.contains("api_sum(")) << Text.str();
+  EXPECT_TRUE(Text.contains("state->counter")) << Text.str();
+  EXPECT_FALSE(Text.contains("#include"));
+  const auto *Blocks = Report->getArray("cfg");
+  ASSERT_NE(Blocks, nullptr);
+  ASSERT_EQ(Blocks->size(), 1u);
+  const auto *Block = (*Blocks)[0].getAsObject();
+  ASSERT_NE(Block, nullptr);
+  EXPECT_EQ(Block->getInteger("function"), 16);
+  EXPECT_EQ(Block->getInteger("start"), 16);
+  EXPECT_EQ(Block->getInteger("end"), 20);
+  ASSERT_NE(Block->getArray("successors"), nullptr);
+  EXPECT_TRUE(Block->getArray("successors")->empty());
+
+  // A four-byte write must not appear to replace an eight-byte field.
+  (*(*Options.getArray("registers"))[0].getAsObject())["size"] = 8;
+  auto Narrow = run(R, Code);
+  const auto *View = Narrow.getAsObject();
+  ASSERT_TRUE(View && View->getBoolean("ok").value_or(false));
+  EXPECT_FALSE(View->getString("source")->contains("state->counter ="));
+}
+
+TEST_F(BytecodeCAPI, RejectsInvalidDisplayNamesBeforeDecoding) {
+  auto R = externalRequest();
+  auto &Options = *R.getAsObject();
+  Options["output"] = "pseudocode";
+  DecoderContext Context;
+  for (
+      auto Fields :
+      {R"([{"name":"if","offset":0,"size":4}])",
+       R"([{"name":"x+y","offset":0,"size":4}])",
+       R"([{"name":"x","offset":0,"size":3}])",
+       R"([{"name":"x","offset":-1,"size":1}])",
+       R"([{"name":"x","offset":11,"size":8}])",
+       R"([{"name":"x","offset":0,"size":1},{"name":"x","offset":1,"size":1}])",
+       R"([{"name":"x","offset":0,"size":4},{"name":"y","offset":3,"size":1}])"}) {
+    auto Parsed = llvm::json::parse(Fields);
+    ASSERT_TRUE(bool(Parsed));
+    Options["registers"] = std::move(*Parsed);
+    auto Reply = run(R, Code, &Context);
+    ASSERT_TRUE(Reply.getAsObject());
+    EXPECT_FALSE(Reply.getAsObject()->getBoolean("ok").value_or(true));
+    EXPECT_FALSE(Reply.getAsObject()->get("source"));
+  }
+  Options["registers"] = llvm::json::Array{
+      llvm::json::Object{{"name", "x"}, {"offset", 0}, {"size", 1}}};
+  Options["output"] = "highc";
+  auto NotDisplay = run(R, Code, &Context);
+  EXPECT_FALSE(NotDisplay.getAsObject()->getBoolean("ok").value_or(true));
+  Options.erase("registers");
+  Options["include_cfg"] = 1;
+  auto NotBoolean = run(R, Code, &Context);
+  EXPECT_FALSE(NotBoolean.getAsObject()->getBoolean("ok").value_or(true));
+  EXPECT_TRUE(Context.Windows.empty());
+}
+
 TEST_F(BytecodeCAPI, InvalidRulesAndUnknownInstructionsFailWithoutSource) {
   for (unsigned Case = 0; Case != 8; ++Case) {
     auto Request = request();

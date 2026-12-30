@@ -146,6 +146,9 @@ Error checkLoadedOptions(const BinaryImage &Img,
 Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
                                  const BinaryLoadOptions &Opts) try {
   Opts.Progress.report("identify", 0, 1);
+  if (!Opts.Choice.ProcessorPlugin.empty())
+    return createStringError(inconvertibleErrorCode(),
+                             "processor plugins require a registered session");
   std::unique_ptr<Loader> TheLoader;
   if (!Opts.Choice.MachOSharedCacheImage.empty()) {
     // A cache's image is no slice of a universal file.
@@ -215,7 +218,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   if (!Opts.Choice.MachOSharedCacheImage.empty())
     return createStringError(inconvertibleErrorCode(),
                              macho_loader::cache_load::kBufferUnavailable);
-  if (Opts.Choice.Format != BinaryFormat::Unknown)
+  if (Opts.Choice.Format != BinaryFormat::Unknown ||
+      !Opts.Choice.ProcessorPlugin.empty())
     return make_error<StringError>(
         "native buffer does not accept a loader choice",
         inconvertibleErrorCode());

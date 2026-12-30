@@ -13,6 +13,7 @@
 #include "OperandFormat.h"
 #include "PageCodec.h"
 #include "PageDelta.h"
+#include "ProcessorPlugins.h"
 #include "ProjectHistory.h"
 #include "ResourceLimits.h"
 #include "TablePage.h"
@@ -3851,9 +3852,9 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
     if (actual.contains(::neverd::coff_loader::kHybridViewKey))
       options[::neverd::coff_loader::kHybridViewKey] =
           actual.at(::neverd::coff_loader::kHybridViewKey);
-    if (loader == "binary" || loader == "evm")
-      for (const char *key : {"loader", "processor", "base", "offset", "size",
-                              "entry", "platform"})
+    if (loader == "binary" || loader == "evm" || loader == "plugin")
+      for (const char *key : {"loader", "plugin", "processor", "base", "offset",
+                              "size", "entry", "platform"})
         if (actual.contains(key))
           options[key] = actual.at(key);
   }
@@ -4158,7 +4159,8 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
     if (const auto answer = snapshot.value(input, Json());
         answer.is_object() && answer.value("mode", Json("")) == "none")
       options[input] = answer;
-  execute("open", options);
+  const bool processorImage =
+      execute("open", options).value("format", "") == "Plugin";
   if (inputHash() != snapshot.at("input_sha256").get<std::string>())
     throw Error("input_changed",
                 "The analysis input differs from the open project");
@@ -4256,13 +4258,18 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
   restoredSnapshot_.erase("render_store");
   restoredSnapshot_.erase("prepare_views");
   restoredSnapshot_.erase("defer_view_preparation");
-  summaryJob_ = snapshot.value("call_summaries", false);
-  renderAheadRequested_ = snapshot.value("render_ahead", false);
-  renderStoreMode_ = snapshot.value("render_store", std::string());
+  // A processor supplies neither native call summaries nor an identity for
+  // on-disk native render caches. Its file may change between registrations.
+  summaryJob_ = !processorImage && snapshot.value("call_summaries", false);
+  renderAheadRequested_ =
+      !processorImage && snapshot.value("render_ahead", false);
+  renderStoreMode_ = processorImage
+                         ? std::string()
+                         : snapshot.value("render_store", std::string());
   openRenderStore(renderStoreMode_);
   restartSummaries();
   restartRenderAhead();
-  if (snapshot.value("prepare_views", false)) {
+  if (!processorImage && snapshot.value("prepare_views", false)) {
     openingViewWarmup_ =
         summariesDeferred_ && snapshot.value("defer_view_preparation", false);
     if (!openingViewWarmup_)
@@ -5596,6 +5603,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       if (!displayName.empty())
         row["format_display"] = std::move(displayName);
     }
+    identifyProcessors(utf8Path(path), result["rows"]);
     return result;
   }
   if (operation == "pdb_reference") {
@@ -5785,6 +5793,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         stringField(p, "signature_directory", {},
                     ::neverd::limits::worker::
                         kEngineExecuteImplSignaturesLoadPathPathStringFieldMax);
+    if (p.contains("plugin_path"))
+      throw Error("invalid_request",
+                  "choose a registered processor by name, not by path");
     std::error_code ec;
     const auto path = fs::canonical(utf8Path(pathText), ec);
     if (ec || !fs::is_regular_file(path, ec))
@@ -5846,12 +5857,26 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       const std::string loader = stringField(
           p, "loader", {},
           ::neverd::limits::worker::kEngineExecuteImplOpenLoaderStringFieldMax);
-      if (loader != "binary" && loader != "evm")
+      if (loader != "binary" && loader != "evm" && loader != "plugin")
         throw Error("invalid_request",
-                    "loader is \"binary\", \"evm\" or absent");
+                    "loader is \"binary\", \"evm\", \"plugin\" or absent");
       if (!loadOptions())
         throw Error("unsupported", "This engine cannot choose a file's loader");
       Json options{{"loader", loader}};
+      if (loader == "plugin") {
+        options["plugin"] = stringField(p, "plugin", {});
+        options["processor"] = stringField(p, "processor", {});
+        for (const char *field : {"offset", "entry"})
+          if (p.contains(field))
+            options[field] = hexAddress(parseAddress(stringField(
+                p, field, {},
+                ::neverd::limits::worker::
+                    kEngineExecuteImplOpenOptionsFieldStringFieldMax)));
+        for (const char *field : {"base", "size", "platform"})
+          if (p.contains(field))
+            throw Error("invalid_request",
+                        "processor plugins own their image layout");
+      }
       if (loader == "binary") {
         options["processor"] = stringField(
             p, "processor", {},
@@ -5999,10 +6024,29 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     "table");
       read(next.get(), 0);
     }
+    bool loadProcessors = p.value("loader", "") == "plugin";
+    if (chosenLoader.empty()) {
+      const auto settings =
+          project_files::path(path, project_files::File::Load);
+      if (path.extension() == ".nddb")
+        loadProcessors = true; // The engine reads the packed selection.
+      else if (fs::exists(settings, ec))
+        loadProcessors = hasProcessorSelection(settings);
+      else if (identifyFunction() && loadOptions()) {
+        chosenLoader = automaticProcessor(path, [&] {
+          return backendJson(identifyFunction()(loadPath.c_str())).at("rows");
+        });
+        loadProcessors = !chosenLoader.empty();
+      }
+    }
     if (!chosenLoader.empty() &&
         loadOptions().set(next.get(), chosenLoader.c_str()) != 0)
       throw Error("invalid_request",
                   ownedString(neverd_last_error(next.get())));
+    // A persisted choice only names an ID. It cannot supply a path. Analysis
+    // replicas open through this same path, using their own plugin instance.
+    if (loadProcessors)
+      registerProcessors(next.get());
     Json openingPdb;
     if (p.contains("pdb") && !pdbDeclined && p.value("debug_info", true) &&
         p.value("step_discovery", false)) {
@@ -6026,7 +6070,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     // Read the file headers before the input stamp check so the label belongs
     // to the same image as this session.
     std::string efiDisplay;
-    if (ownedString(neverd_session_format_name(next.get())) == "PE")
+    const auto format = ownedString(neverd_session_format_name(next.get()));
+    const bool processorImage = format == "Plugin";
+    if (format == "PE")
       efiDisplay = efiImageDisplayName(
           ownedString(neverd_session_arch_name(next.get())), path);
     if (fs::file_size(path) != fileSize ||
@@ -6034,7 +6080,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error(
           "input_changed",
           "Input changed while loading; retry after the writer finishes");
-    loadAnalysisSections(next.get(), path);
+    if (!processorImage)
+      loadAnalysisSections(next.get(), path);
     auto nextCodeEdits =
         readCodeEdits(ownedString(neverd_session_file_path(next.get())));
     neverd_session_destroy(session_);
@@ -6051,7 +6098,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!reuseLock)
       lock_ = std::move(nextLock);
     readOnly_ = readOnly;
-    browseCacheEnabled_ = p.value("browse_cache", true);
+    browseCacheEnabled_ = !processorImage && p.value("browse_cache", true);
     openOptions_ = p;
     for (const char *input :
          {"pdb", "dwarf", "map", "symbols", "initial_render_snapshot",
@@ -6063,7 +6110,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     mapInput_ = mapDeclined ? Json{{"mode", "none"}} : Json(nullptr);
     symbolsInput_ = symbolsDeclined ? Json{{"mode", "none"}} : Json(nullptr);
     pdbDisplayNames_ = Json::array();
-    backgroundAnalysis_ = p.value("analysis", true);
+    backgroundAnalysis_ = !processorImage && p.value("analysis", true);
     writeBehind_ = p.value("write_behind", false);
     checkViewChanges_ = p.value("check_view_changes", false);
     steppedDiscovery_ = backgroundAnalysis_ && p.value("step_discovery", false);
@@ -6173,7 +6220,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                            signatureDirectory + ": " + failure.what());
       }
     }
-    if (p.value("prepare_views", false))
+    if (!processorImage && p.value("prepare_views", false))
       prepareViews();
     auto result = metadata();
     if (!signatures.is_null())

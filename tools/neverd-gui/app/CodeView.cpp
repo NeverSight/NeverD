@@ -968,8 +968,11 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
   clearHelperHistory();
   firstDisplayedLine_ = 1;
   const bool same = function_ == function && representation_ == representation;
-  const auto nextOptions = options.value_or(
-      same ? sourceOptions_ : SourceDefaults::options(representation));
+  const auto nextOptions =
+      options.value_or(same ? sourceOptions_
+                       : session_.format() == QLatin1String("Plugin")
+                           ? QJsonObject()
+                           : SourceDefaults::options(representation));
   // Pages that are here are those of the text as a whole, whatever changed.
   const bool displayRefresh =
       !here && !refresh && ((complete_ && !interrupted_) || refreshPages_) &&
@@ -1145,6 +1148,8 @@ void CodeText::setSourceOptions(const QJsonObject &options) {
 }
 
 QJsonObject CodeText::defaultSourceOptions() const {
+  if (session_.format() == QLatin1String("Plugin"))
+    return {};
   return SourceDefaults::options(representation_);
 }
 
@@ -4192,8 +4197,9 @@ bool CodeView::offersFast(const QString &representation) {
 
 QString CodeView::shownRepresentation() const {
   const QString chosen = representation();
-  if (!offersFast(chosen) || !SourceDefaults::instance().fast() ||
-      !fastReads_ || (fastLeftOut_ && text_->function() == fastLeftOut_))
+  if (session_.format() == QLatin1String("Plugin") || !offersFast(chosen) ||
+      !SourceDefaults::instance().fast() || !fastReads_ ||
+      (fastLeftOut_ && text_->function() == fastLeftOut_))
     return chosen;
   return fastRepresentation();
 }
@@ -4566,6 +4572,11 @@ void CodeView::updateRepresentations() {
       !pseudocode.isArray() || pseudocode.toArray().size() > 1;
   // Fast pseudocode is the Fast toggle's, not a choice of its own.
   const auto offered = [&](const Representation &entry) {
+    if (session_.format() == QLatin1String("Plugin")) {
+      const auto stage = QLatin1String(entry.name);
+      return stage == QLatin1String("source") ||
+             stage == QLatin1String("low") || stage == QLatin1String("llvmc");
+    }
     return QLatin1String(entry.name) != fastRepresentation() &&
            (otherLanguage || QLatin1String(entry.name) != QLatin1String("c"));
   };
@@ -4631,8 +4642,9 @@ void CodeView::updateStatus() {
     status_->setText(text_->status());
     return;
   }
-  fast_->setVisible(offersFast(representation()));
-  stackLayout_->setVisible(text_->offersStackLayout());
+  const bool processor = session_.format() == QLatin1String("Plugin");
+  fast_->setVisible(!processor && offersFast(representation()));
+  stackLayout_->setVisible(!processor && text_->offersStackLayout());
   stackLayout_->setChecked(text_->stackLayoutVisible());
   fast_->setEnabled(fastReads_);
   {
@@ -4655,7 +4667,7 @@ void CodeView::updateStatus() {
                    : status.isEmpty() ? note
                                       : note + QStringLiteral(" · ") + status);
   // The transformations work on the full decompilation.
-  optimize_->setVisible(isSource(shownRepresentation()));
+  optimize_->setVisible(!processor && isSource(shownRepresentation()));
   optimize_->setEnabled(text_->function().has_value());
 }
 

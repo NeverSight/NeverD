@@ -795,7 +795,7 @@ struct Listing::Impl {
   bool discoveryListingPending = false;
   OperandDialect dialect = OperandDialect::Generic;
   bool wide = true, elf = false, macho = false;
-  bool native = false;
+  bool processorImage = false, functionRecovery = false;
   unsigned addressDigits = 16, pointerSize = 8;
   std::uint64_t imageEntry = 0;
   /// Code the loader runs on its own besides the entry (DT_INIT, DT_FINI).
@@ -1090,13 +1090,14 @@ struct Listing::Impl {
     builtFunctionCount = count;
     ++generation;
     const auto arch = takeString(neverd_session_arch_name(session));
-    native = arch != "evm" && arch != "sbf";
-    dialect = operandDialect(arch);
+    const auto format = takeString(neverd_session_format_name(session));
+    processorImage = format == "Plugin";
+    functionRecovery = processorImage || (arch != "evm" && arch != "sbf");
+    dialect = processorImage ? OperandDialect::Generic : operandDialect(arch);
     const int bits = neverd_session_bitness(session);
     wide = bits != 32 && bits != 16;
     addressDigits = wide ? 16 : 8;
     pointerSize = wide ? 8 : 4;
-    const auto format = takeString(neverd_session_format_name(session));
     elf = format.find("ELF") != std::string::npos;
     macho = format.find("Mach") != std::string::npos;
     buildRegions();
@@ -2637,8 +2638,9 @@ struct Listing::Impl {
   /// the instruction's own lift and the entry's reference scan. If either
   /// has evidence, keep the normal owner/CFG path to resolve it.
   bool entryWithoutInstructionRefs(std::uint64_t address, bool reuse) {
-    if (!native || !disasmEx || !codeRefs || !functionDisasm ||
-        discoveryFailed || decoded.contains(address))
+    // A processor's linear listing need not have flow until CFG recovery.
+    if (processorImage || !functionRecovery || !disasmEx || !codeRefs ||
+        !functionDisasm || discoveryFailed || decoded.contains(address))
       return false;
     auto *function = functionAtEntry(address);
     // A discovered entry can have no recorded body size. Only consume
@@ -3035,7 +3037,7 @@ struct Listing::Impl {
     // callee's CFG just to trim it back to this instruction delays browsing
     // and cannot contribute a frame to the forwarding entry.
     const bool forwarding = function.thunk && !function.chunkOf;
-    bool recovered = functionDisasm && native && !forwarding;
+    bool recovered = functionDisasm && functionRecovery && !forwarding;
     bool complete = true;
     RecoveredReferences recoveredRows;
     if (recovered) {
@@ -3199,7 +3201,8 @@ struct Listing::Impl {
     if (!function.size)
       function.end =
           std::max(function.entry + 1, std::min(function.end, body.end));
-    else if (body.instructionIndex.size() <= body.instructions.size() &&
+    else if (!processorImage &&
+             body.instructionIndex.size() <= body.instructions.size() &&
              trimPadding(body)) {
       function.end = body.end;
       const auto padding = [&](std::uint64_t address) {
@@ -4257,6 +4260,15 @@ struct Listing::Impl {
     access.append(permissions.empty() ? "None" : permissions,
                   ListingRole::AutoComment);
     addLine(out, item, item.start, "comment", std::move(access));
+    // A registered ISA has logical PCs and a code region, not a native
+    // segment model, pointer width or assembler calling convention.
+    if (processorImage) {
+      StyledText processor;
+      processor.append("; Processor: ", ListingRole::AutoComment);
+      processor.append(region.name, ListingRole::SegmentName);
+      addLine(out, item, item.start, "comment", std::move(processor));
+      return;
+    }
     StyledText directive;
     directive.append(segmentDirectiveName(region), ListingRole::SegmentName);
     directive.padTo(::neverd::limits::worker_config::kListingNameColumnWidth);
@@ -4593,8 +4605,9 @@ struct Listing::Impl {
         addLine(out, item, item.start, "comment", std::move(line));
       }
       // The entry point is public like every export.
-      if (function.exported || function.entry == imageEntry ||
-          runtimeEntries.contains(function.entry)) {
+      if (!processorImage &&
+          (function.exported || function.entry == imageEntry ||
+           runtimeEntries.contains(function.entry))) {
         StyledText publicLine = lead(base);
         publicLine.append("public ", ListingRole::Directive);
         publicLine.append(function.name, ListingRole::CodeName, function.entry);
@@ -4606,8 +4619,12 @@ struct Listing::Impl {
                   function.library ? ListingRole::LibraryName
                                    : ListingRole::CodeName,
                   function.entry);
-      head.padTo(base);
-      head.append("proc near", ListingRole::Directive);
+      if (processorImage)
+        head.append(":", ListingRole::Punctuation);
+      else {
+        head.padTo(base);
+        head.append("proc near", ListingRole::Directive);
+      }
       addNamedLine(out, item,
                    base -
                        ::neverd::limits::worker_config::kListingNameColumnWidth,
@@ -4755,7 +4772,7 @@ struct Listing::Impl {
         end.append(ChunkEndLead, ListingRole::AutoComment);
         end.append(owner.name, ListingRole::CodeName, owner.entry);
         addLine(out, item, item.start, "footer", std::move(end));
-      } else {
+      } else if (!processorImage) {
         end.append(function.name, ListingRole::CodeName, function.entry);
         end.padTo(base);
         end.append("endp", ListingRole::Directive);
@@ -5124,7 +5141,7 @@ struct Listing::Impl {
       instructionLines(lines, item, base);
     else
       dataLines(lines, item, base);
-    if (item.start + item.size >= regions[item.region].end) {
+    if (!processorImage && item.start + item.size >= regions[item.region].end) {
       StyledText ends =
           lead(base - ::neverd::limits::worker_config::kListingNameColumnWidth);
       ends.append(segmentDirectiveName(regions[item.region]),
@@ -5949,7 +5966,7 @@ Listing::factsToKeep(std::uint64_t entry,
   if (!function || function->chunkOf)
     return facts;
   d.readPresentation(*function);
-  if (d.functionDisasm && d.native && !function->thunk &&
+  if (d.functionDisasm && d.functionRecovery && !function->thunk &&
       wanted(Impl::disasmFactsKey(entry))) {
     std::vector<std::string> pages;
     std::uint64_t cursor = 0;
@@ -6617,7 +6634,8 @@ bool Listing::pageWindow(const Json &payload, PageWindow &window) {
     throw Error("invalid_address", "Address is outside the mapped image");
   // A jump or an invalidated cursor may be in an unvisited fragment, or
   // inside a decoy instruction. Paging stays a presentation-only query.
-  if (payload.contains("recover_address") && d.native && d.functionDisasm) {
+  if (payload.contains("recover_address") && d.functionRecovery &&
+      d.functionDisasm) {
     const auto target = parseAddress(stringField(payload, "recover_address"));
     const auto item = target == address ? anchor : d.itemAt(target);
     // A saved code item fixes its instruction bytes, not its function owner.
@@ -6874,7 +6892,7 @@ Json Listing::references(std::uint64_t address, const Json &payload,
     // A computed target can be queried before its function was ever displayed.
     // Decode that owner first, so its recovered references supersede the raw
     // background scan regardless of navigation order.
-    if (!indexed && d.functionDisasm && d.native)
+    if (!indexed && d.functionDisasm && d.functionRecovery)
       (void)d.functionIndex(address);
     // An explicit request finishes the background index now; it is a
     // parallel decode of every function and completes quickly.
@@ -7182,10 +7200,10 @@ std::optional<std::uint64_t> Listing::chunkOwner(std::uint64_t address) {
         return *found >= 0 ? std::optional(d.ownerOf(*found).entry)
                            : std::nullopt;
     // Bytecode and older engines retain their ordinary extent lookup.
-    if (!d.functionDisasm || !d.native)
+    if (!d.functionDisasm || !d.functionRecovery)
       return d.ownerOf(f).entry;
   }
-  if (!d.functionDisasm || !d.native || d.regionIndex(address) < 0)
+  if (!d.functionDisasm || !d.functionRecovery || d.regionIndex(address) < 0)
     return std::nullopt;
   const auto middle = std::lower_bound(
       d.functions.begin(), d.functions.end(), address,
@@ -7326,7 +7344,10 @@ Json Listing::blockLines(std::uint64_t start, std::uint64_t end) {
                 function.library ? ListingRole::LibraryName
                                  : ListingRole::CodeName,
                 function.entry);
-    head.append(" proc near", ListingRole::Directive);
+    if (d.processorImage)
+      head.append(":", ListingRole::Punctuation);
+    else
+      head.append(" proc near", ListingRole::Directive);
     emit(start, head, "header");
   } else if (body.labels.contains(start) || start == function.entry) {
     StyledText label;

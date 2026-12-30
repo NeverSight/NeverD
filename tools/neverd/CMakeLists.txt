@@ -83,6 +83,7 @@ add_neverd_tool(${_neverd_cli}
   cmd/NeverDCmdObjectInspector.cpp
   cmd/NeverDCmdTables.cpp
   cmd/NeverDCmdAnalysisSections.cpp
+  cmd/NeverDCmdArchitecture.cpp
   cmd/NeverDCmdTypes.cpp
   cmd/NeverDCmdTypeFit.cpp
   cmd/NeverDCmdStrings.cpp

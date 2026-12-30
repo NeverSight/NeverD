@@ -884,6 +884,33 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 | `contribution_unregister` | `{namespace}`. Removes that namespace and returns the new listing. The built-in `neverd` namespace is reserved. |
 | `contribution_execute` | `{id,address?:hex}`. Executes that registered, whitelisted read-only query, replacing its exact `${address}` token with the supplied address or image entry. Returns `{contribution_id,operation,result}`. Arbitrary query/payload overrides are not supported. |
 
+### Registered processor images
+
+With a Python-enabled engine, `identify` can add `loader:"plugin"` rows.
+Loadable rows include `plugin`, `processor` (an ISA ID), `description`,
+`lift` and `manual`. A positive file probe sets `manual:false`. Disabled or
+broken registrations do not prevent native loading. Only local startup
+configuration can authorize plugins: `NEVERD_PROCESSOR_REGISTRY` names an
+absolute JSON file, e.g.
+`{"version":1,"plugins":[{"path":"/trusted/zenella.py","enabled":true}]}`.
+The desktop application supplies this file. Python runs with the user's
+privileges, including on `identify`; do not register untrusted scripts.
+
+Use `open` with `path`, `loader:"plugin"`, `plugin:"Zenella"` and
+`processor:"amd_zen2_ucode"`. Optional `offset` names the first byte of the
+container; `entry` is a logical PC. Both are hex strings. The processor
+determines placement; `base`, `size` and `platform` do not apply. A saved
+selection is reused without accepting executable paths from a project or
+request. With no selection, a single content match can open automatically
+unless a native loader recognized the contents.
+
+The normal metadata has `format:"Plugin"` and the selected `architecture`.
+Use `functions`, `listing`, `disasm`, `cfg`, the CFG viewport and `decompile`
+(`low`, `source`, `c` or `llvmc`) at logical addresses. Reachable operations
+must pass shared decoder validation before graph or source publication.
+`lift:false` permits linear disassembly only. Replicas resolve the same
+plugin and ISA IDs against their own trusted registration.
+
 ## Object Inspector
 
 `object_inspect` takes a UTF-8 local `path` and an `options` object using

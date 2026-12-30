@@ -8377,6 +8377,26 @@ Original target: %1</source>
         <source>Choose a format to load this file.</source>
         <translation>請選擇載入此檔案的格式。</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [僅反組譯]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [處理器外掛程式]</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>使用處理器預設值</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>處理器外掛程式：按空白鍵查看控制流程圖，按 F5 查看虛擬碼。</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>此處理器僅提供反組譯，不支援控制流程圖或虛擬碼。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -15861,10 +15881,6 @@ Your previous graph is still available.</source>
         <translation>外部處理程序</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>匯入外掛資訊清單以新增工作台命令或檢視。</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>已安裝外掛</translation>
     </message>
@@ -15887,6 +15903,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>未知</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>無法讀取處理器設定：%1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>無法寫入處理器設定：%1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>請選取現有的 Python 處理器檔案。</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>匯入工作台外掛程式資訊清單，或註冊可信任的 Python 處理器，以便在「開啟檔案」時使用。</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>識別和開啟檔案時，NeverD 會在分析程序中執行這個 Python 檔案。它能以您的權限讀寫檔案。請只註冊來源和存放位置都可信任的程式碼。</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>開啟檔案時</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>已儲存處理器設定，下次開啟檔案時生效。</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Python 處理器 (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>註冊處理器</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>註冊處理器…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>要信任這個處理器嗎？</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>類型：Python 處理器
+檔案：%1
+註冊的架構會出現在「開啟檔案」對話方塊中。處理器提供反組譯，若支援指令語意，還可查看控制流程圖與 F5 虛擬碼。</translation>
     </message>
 </context>
 <context>

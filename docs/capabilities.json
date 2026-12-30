@@ -16240,6 +16240,111 @@
       }
     },
     {
+      "id": "analysis.processor-plugins",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "user-defined instruction sets and processor images"
+      ],
+      "docs": [
+        "docs/architecture-plugins.md",
+        "docs/python-plugins.md",
+        "docs/gui.md"
+      ],
+      "limitations": [
+        "Requires a Python-enabled host and a trusted processor plugin. Enabled local scripts can run during file identification. Saved projects select an installed processor by name and ISA; they cannot supply a script path.",
+        "The plugin defines mapping, instruction boundaries and semantics. Only processors with checked LowIR operations support reachable graphs and pseudocode. Unknown semantics stop recovery rather than inventing a result.",
+        "The state ABI does not imply a native calling convention, native fast decompilation or assembly patching. The Zenella example is a read-only subset tested with synthetic inputs, not a hardware conformance claim."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ArchitectureQueriesUseOneInitializedProcessor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ProcessorImageIsTransactionalAndSessionScoped",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ArchitectureQueryRejectsInvalidBuffersAndRequests",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytecodeCAPITests",
+          "source": "unittests/devirtualization/BytecodeCAPITests.cpp",
+          "filter": "BytecodeCAPI.PseudocodeNamesExactStateViewsAndReportsOriginalBlocks",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytecodeCAPITests",
+          "source": "unittests/devirtualization/BytecodeCAPITests.cpp",
+          "filter": "BytecodeCAPI.RejectsInvalidDisplayNamesBeforeDecoding",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_plugins_architecture_json_v1"
+        ],
+        "python": [
+          "Architecture.register_bytes",
+          "ArchitectureImage.end",
+          "ArchitecturePlugin.analyze",
+          "ArchitecturePlugin.load",
+          "ArchitecturePlugin.probe",
+          "Operation.as_dict",
+          "Register.view"
+        ],
+        "cli": [
+          "neverd arch",
+          "neverd arch --arch",
+          "neverd arch --entry",
+          "neverd arch --json",
+          "neverd arch --list",
+          "neverd arch --o",
+          "neverd arch --offset",
+          "neverd arch --optimize",
+          "neverd arch --plugin",
+          "neverd arch --view"
+        ],
+        "json": [
+          "neverd_plugins_architecture_json_v1"
+        ]
+      }
+    },
+    {
       "id": "analysis.wasm-source-recovery",
       "kind": "analysis",
       "status": "experimental",

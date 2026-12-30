@@ -7,6 +7,8 @@
 #ifndef NEVERD_ANALYSIS_LLVMPRIVATEFRAMEACCESSES_H
 #define NEVERD_ANALYSIS_LLVMPRIVATEFRAMEACCESSES_H
 
+#include "neverd/analysis/Limits.h"
+
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -21,7 +23,6 @@ class PtrToIntInst;
 } // namespace llvm
 namespace neverd {
 namespace frame_access {
-#define LLVM_FRAME_VALUE(Name, Value) inline constexpr unsigned Name = Value;
 #define LLVM_FRAME_NAME(Name, Text)                                            \
   inline constexpr llvm::StringLiteral Name(Text);
 #include "neverd/analysis/LLVMPrivateFrameAccesses.def"

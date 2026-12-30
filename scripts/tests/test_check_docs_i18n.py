@@ -730,6 +730,13 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         i18n.validate_synced_guide_examples(errors, i18n.RepositoryView(use_index=False))
         self.assertEqual(errors, [])
 
+    def test_architecture_plugin_exercise_preserves_the_operation(self) -> None:
+        path = Path("docs/zh-CN/architecture-plugins.md")
+        text = path.read_text(encoding="utf-8").replace('op("INT_SUB"', 'op("INT_ADD"')
+        errors: list[str] = []
+        i18n.validate_synced_guide_examples(errors, _OverlayView({path: text}))
+        self.assertTrue(any("examples differ in authoring" in error for error in errors), errors)
+
     def test_guide_json_examples_cannot_replace_each_other(self) -> None:
         import re
 

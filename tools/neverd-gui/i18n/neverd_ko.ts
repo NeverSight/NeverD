@@ -8377,6 +8377,26 @@ Original target: %1</source>
         <source>Choose a format to load this file.</source>
         <translation>이 파일을 불러올 형식을 선택하세요.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [디스어셈블리만]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [프로세서 플러그인]</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>프로세서 기본값</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>프로세서 플러그인: 스페이스바로 제어 흐름 그래프를, F5로 의사 코드를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>이 프로세서는 디스어셈블리만 제공하며 그래프와 의사 코드는 지원하지 않습니다.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -15861,10 +15881,6 @@ Your previous graph is still available.</source>
         <translation>외부 프로세스</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>플러그인 매니페스트를 가져와 워크벤치 명령이나 뷰를 추가합니다.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>설치된 플러그인</translation>
     </message>
@@ -15887,6 +15903,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>알 수 없음</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>프로세서 설정을 읽을 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>프로세서 설정을 쓸 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>기존 Python 프로세서 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>워크벤치 매니페스트를 가져오거나 파일 열기에 사용할 신뢰할 수 있는 Python 프로세서를 등록하세요.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>NeverD는 파일을 식별하고 열 때 분석 작업 프로세스에서 이 Python 파일을 실행합니다. 사용자 권한으로 파일을 읽고 쓸 수 있습니다. 코드와 저장 위치를 모두 신뢰할 수 있는 경우에만 등록하세요.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>파일을 열 때</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>프로세서 설정을 저장했습니다. 다음에 파일을 열 때 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Python 프로세서 (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>프로세서 등록</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>프로세서 등록…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>이 프로세서를 신뢰하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>유형: Python 프로세서
+파일: %1
+등록한 아키텍처는 파일 열기에 표시됩니다. 프로세서는 디스어셈블리를 제공하며, 지원하는 경우 그래프와 F5 의사 코드도 제공합니다.</translation>
     </message>
 </context>
 <context>

@@ -170,6 +170,13 @@ Die Titelleiste zeigt zunächst „Befehlspalette“, nach dem Öffnen einer Dat
 
 Eine Binärdatei ohne Projekt zeigt zuerst **Neue Datei laden**, wie IDA. Die Liste nennt jede Art, wie die Engine die Datei lesen kann, etwa `ELF64 for x86-64 (Shared object) [elf]` und `Portable executable for AMD64 (PE) [pe]`, mit `Binary file` zuletzt. Eine Zeile, die NeverD nicht laden kann, ist ausgegraut, mit dem Grund im Tooltip, und die erste ladbare Zeile ist ausgewählt. **Binary file** liest jede Datei als Code eines einzelnen Prozessors, wie Firmware und Speicherabbilder es brauchen: NeverD liest den Prozessor aus den Bytes mit statistischen Modellen von 28 Befehlssätzen, sagt, was die Bytes gezeigt haben, und überlässt Ihnen die Wahl, wenn sie nichts klären. **Imagebasis**, **Datei-Offset**, **Ladegröße** und **Einsprungpunkt** sind hexadezimal, und **Plattform**, standardmäßig **Aus dem Code erkennen**, wählt die Aufrufkonventionen und C-Typgrößen. Die Wahl wird in `load.json` gespeichert; die CLI übernimmt sie als `--loader binary --processor aarch64 --load-base 0x80000` (plus `--load-offset`, `--load-size`, `--load-entry` und `--platform`), und `neverd identify <input>` listet dieselben Zeilen auf. **Datei → Datei laden → Eingabedatei neu laden** liest die Eingabe über einen frischen Worker erneut und behält die gespeicherten Annotationen.
 
+Wählen Sie unter **Plugins → Pluginmanager… → Prozessor registrieren…** ein vertrauenswürdiges
+[Architektur-Plugin](architecture-plugins.md) in Python. Das Skript kann bereits bei der Dateierkennung
+im Analyseprozess mit Ihren Rechten laufen. Ohne Erkennung wählen Sie den Prozessor manuell.
+Der Einstieg ist ein logischer PC, kein Dateioffset. In der Disassemblierung zeigt die **Leertaste**
+den Graphen und **F5** den Pseudocode. Beides entfällt bei reinen Disassemblern.
+Das Projekt merkt sich die Auswahl, installiert aber kein Skript.
+
 Debuginformationen werden vor dem Laden der Datei angeboten, nur für eine neu geöffnete Eingabe, und das Projekt behält jede Antwort:
 
 - Ein PE, der in seinem CodeView-Eintrag ein PDB nennt, fragt **PDB-Datei laden**. **Ja** lädt eine passende Kopie oder lädt sie vom ersten Symbolserver des Suchpfads herunter (`_NT_ALT_SYMBOL_PATH` und `_NT_SYMBOL_PATH`, standardmäßig der öffentliche Server von Microsoft) und sendet dabei nur Name und Build-Identität des PDB; die CLI verwendet `--symbol-path` und `--download-symbols`.

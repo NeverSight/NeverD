@@ -49,6 +49,10 @@ struct LoaderChoice {
   /// for its x64 code; empty for its ARM64 and ARM64EC code. Any other file
   /// is refused with one.
   std::string HybridView;
+  /// A session-registered processor, never a path or import name. Raw.Offset
+  /// and Raw.Entry are the only optional overrides for a processor mapping.
+  std::string ProcessorPlugin;
+  std::string Processor;
 };
 
 /// Load-time work-set for a single-function CLI/C-API request.  Empty keeps

@@ -935,6 +935,13 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("archive_member"), options.archiveMember);
   if (!options.hybridView.isEmpty())
     payload.insert(QStringLiteral("hybrid_view"), options.hybridView);
+  if (options.loader == QLatin1String("plugin")) {
+    payload.insert(QStringLiteral("plugin"), options.plugin);
+    payload.insert(QStringLiteral("processor"), options.processor);
+    payload.insert(QStringLiteral("offset"), hexAddress(options.offset));
+    if (options.entry)
+      payload.insert(QStringLiteral("entry"), hexAddress(*options.entry));
+  }
   if (options.loader == QLatin1String("binary")) {
     payload.insert(QStringLiteral("processor"), options.processor);
     payload.insert(QStringLiteral("base"), hexAddress(options.base));
@@ -952,6 +959,11 @@ void Session::sendOpen(const QString &requested, const QString &path,
         resetState();
         loadOptions_ = options;
         metadata_ = payload;
+        if (format() == QLatin1String("Plugin")) {
+          // A saved load.json can select a processor without a new dialog.
+          loadOptions_.analysis = false;
+          loadOptions_.debugInfo = false;
+        }
         const auto openingSnapshot =
             metadata_.take(QStringLiteral("initial_render_snapshot"))
                 .toObject();
@@ -1057,9 +1069,10 @@ void Session::sendOpen(const QString &requested, const QString &path,
         // discover in place. Otherwise wait until its SDK image copy retires.
         const auto arch = architecture();
         const bool native =
-            arch == QLatin1String("x86") || arch == QLatin1String("x86_64") ||
-            arch == QLatin1String("arm") || arch == QLatin1String("arm64") ||
-            arch == QLatin1String("aarch64");
+            format() != QLatin1String("Plugin") &&
+            (arch == QLatin1String("x86") || arch == QLatin1String("x86_64") ||
+             arch == QLatin1String("arm") || arch == QLatin1String("arm64") ||
+             arch == QLatin1String("aarch64"));
         const auto imageBytes = QFileInfo(filePath_).size();
         const bool large =
             functionCount_ > ::neverd::limits::gui::
@@ -1075,11 +1088,12 @@ void Session::sendOpen(const QString &requested, const QString &path,
             prepareLarge ? earlySnapshot : QJsonObject{});
         // Idle-time work, which a file opened without idle analysis asks for
         // none of.
-        analysis_.setRendersAhead(options.analysis);
+        analysis_.setRendersAhead(idleAnalysis());
         analysis_.setOwnerReadsKept(
+            format() != QLatin1String("Plugin") &&
             capabilities_.contains(QStringLiteral("kept_renders")));
         analysis_.setFastViews(
-            fastViews_ &&
+            format() != QLatin1String("Plugin") && fastViews_ &&
             capabilities_.contains(QStringLiteral("prepare_fast_view")));
         const bool prefetchEntry =
             functionCount_ >=

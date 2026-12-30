@@ -44,7 +44,7 @@ target_link_libraries(neverd_worker_format PUBLIC neverd_worker_protocol)
 target_include_directories(neverd_worker_format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_link_libraries(neverd_worker_graph PUBLIC neverd_worker_protocol)
 # The engine the worker serves, which neverd-mcp also runs in its own process.
-set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp LinuxGuest.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
+set(_worker_engine_sources Engine.cpp ProcessorPlugins.cpp EngineAnalysis.cpp LinuxGuest.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
   PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
   LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
   ProjectHistory.cpp Contributions.cpp ToolQueries.cpp InputBytes.cpp WasmSource.cpp PythonCode.cpp
@@ -356,6 +356,13 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/real_engine_test.py"
                 "$<TARGET_FILE:neverd-worker>")
       set_tests_properties(NeverDWorkerRealEngine PROPERTIES TIMEOUT 60)
+      if(TARGET neverd-python-plugin-sdk)
+        add_test(NAME NeverDWorkerProcessorPlugins
+          COMMAND "${Python3_EXECUTABLE}" -B
+                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/processor_plugins_test.py"
+                  "$<TARGET_FILE:neverd-worker>" "$<TARGET_FILE_DIR:neverd_shared>/sdk/python")
+        set_tests_properties(NeverDWorkerProcessorPlugins PROPERTIES TIMEOUT 240)
+      endif()
       add_test(NAME NeverDWorkerLargeFunctionIndex
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/large_function_index_test.py"
                 "$<TARGET_FILE:neverd-worker>")

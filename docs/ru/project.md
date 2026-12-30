@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | Шаблоны сигнатур (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Аннотации сеанса |
 | `export` | Экспорт результатов |
+| `arch` | [Показать дизассемблированный код, граф потока управления или псевдокод с помощью плагина процессора на Python (примеры Tiny8 и Zenella)](architecture-plugins.md) |
 | `plugins` | Список или запуск плагинов |
 
 Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур](signature-selection.md)). `sigs --fetch` устанавливает библиотеку в `signature/` рядом с программой или пакетом `.app`. Только подписанные сертификатом пакеты macOS используют папку Application Support пользователя. Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.

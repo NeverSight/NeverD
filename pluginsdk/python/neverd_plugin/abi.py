@@ -2724,6 +2724,13 @@ _declare(
 _declare("neverd_plugins_init", "void", ["neverd_session_t"])
 _declare("neverd_plugins_term", "void", ["neverd_session_t"])
 _declare("neverd_plugins_run", "int", ["neverd_session_t", "const char *", "int"])
+_declare(
+    "neverd_plugins_architecture_json_v1",
+    "const char *",
+    ["neverd_session_t", "const char *", "const unsigned char *", "size_t",
+     "const char *", "size_t"],
+    ownership=Ownership.OWNED_STRING,
+)
 _declare("neverd_plugins_count", "int", ["neverd_session_t"])
 _declare("neverd_plugins_dispatch_event", "void", ["neverd_session_t", "const void *"])
 _declare(

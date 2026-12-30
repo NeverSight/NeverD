@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
+<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
 
 <div align="center">
 
@@ -311,6 +311,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | シグネチャパターン（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | セッションの注釈 |
 | `export` | 結果のエクスポート |
+| `arch` | [Python プロセッサープラグインで逆アセンブル結果、制御フローグラフ、擬似コードを表示（Tiny8 と Zenella の例）](architecture-plugins.md) |
 | `plugins` | プラグインの一覧表示と実行 |
 
 ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。`sigs --fetch` はプログラムまたは `.app` と同じ階層の `signature/` に保存します。証明書で署名された macOS 版のみユーザーの Application Support を使います。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。

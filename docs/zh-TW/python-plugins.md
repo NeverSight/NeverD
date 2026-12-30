@@ -6,6 +6,9 @@
 
 NeverD 可以將 Python 檔案作為第一級外掛載入。Python 外掛與原生外掛共用相同的中繼資料、生命週期、排序、重名規則、事件串流和工作階段 C ABI。受支援的開發套件是 `neverd-plugin`；請勿直接匯入私有的 `_neverd_plugin` 橋接模組。
 
+如要自訂檔案格式、暫存器與指令語意並產生虛擬碼，請參閱[架構外掛程式](architecture-plugins.md)。
+使用 `neverd arch` 即可執行 Tiny8 與 Zenella 範例。
+
 ## 建置與執行需求
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` 可獨立於已載入映像提供 [CPU 組態報告](cpu-execution.md)。選用 JSON 組態由 native API 解析。靜態支援能力與即時主機可用性保持區分；probe 僅檢查初始化。主機建置必須啟用 CPU 或驅動程式模擬。

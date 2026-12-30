@@ -170,6 +170,13 @@ El centro de comandos muestra «Paleta de comandos» hasta que se abre un archiv
 
 Un binario sin proyecto muestra primero **Cargar un archivo nuevo**, como IDA. La lista nombra cada forma en que el motor puede leer el archivo, como `ELF64 for x86-64 (Shared object) [elf]` y `Portable executable for AMD64 (PE) [pe]`, con `Binary file` al final. Una fila que NeverD no puede cargar aparece atenuada, con el motivo en su información sobre herramientas, y se elige la primera fila cargable. **Binary file** lee cualquier archivo como código de un solo procesador, como necesitan el firmware y los volcados de memoria: NeverD deduce el procesador a partir de los bytes con modelos estadísticos de 28 conjuntos de instrucciones, dice lo que mostraron los bytes y le deja la elección cuando no resuelven nada. **Base de la imagen**, **Desplazamiento en el archivo**, **Tamaño de carga** y **Punto de entrada** son hexadecimales, y **Plataforma**, por defecto **Detectar a partir del código**, selecciona las convenciones de llamada y los tamaños de los tipos C. La elección se conserva en `load.json`; la CLI la recibe como `--loader binary --processor aarch64 --load-base 0x80000` (más `--load-offset`, `--load-size`, `--load-entry` y `--platform`), y `neverd identify <input>` lista las mismas filas. **Archivo → Cargar archivo → Recargar el archivo de entrada** vuelve a leer la entrada con un worker nuevo y conserva las anotaciones guardadas.
 
+En **Plugins → Administrador de plugins… → Registrar procesador…**, elija un
+[plugin de arquitectura](architecture-plugins.md) de Python de confianza. El script puede ejecutarse
+con sus permisos en el proceso de análisis desde la identificación del archivo. Si no se reconoce el
+contenido, seleccione el procesador a mano. La entrada es un PC lógico, no un desplazamiento de archivo.
+En el desensamblado, **Espacio** muestra el grafo y **F5** el pseudocódigo, salvo si el procesador solo
+desensambla. El proyecto guarda la elección sin instalar el script.
+
 La información de depuración se ofrece antes de cargar el archivo, solo para una entrada recién abierta, y el proyecto conserva cada respuesta:
 
 - Un PE que nombra un PDB en su registro CodeView pregunta **Cargar archivo PDB**. **Sí** carga una copia coincidente o la descarga del primer servidor de símbolos de la ruta de búsqueda (`_NT_ALT_SYMBOL_PATH` y `_NT_SYMBOL_PATH`, por defecto el servidor público de Microsoft), enviando solo el nombre y la identidad de compilación del PDB; la CLI usa `--symbol-path` y `--download-symbols`.

@@ -26,6 +26,15 @@ DEFAULT_SOURCE_PATCH_TIMEOUT_SECONDS: Final[int] = 30
 # include/neverd/pipeline/Limits.h: BytecodeRecoveryInputLimit
 MAX_BYTECODE_RECOVERY_INPUT_BYTES: Final[int] = 67108864
 
+# include/neverd/analysis/Limits.h: BytecodeInstructionByteLimit
+MAX_BYTECODE_INSTRUCTION_BYTES: Final[int] = 4096
+
+# include/neverd/analysis/Limits.h: kMaxBytecodeRegisterBankBytes
+MAX_BYTECODE_REGISTER_BYTES: Final[int] = 65536
+
+# include/neverd/analysis/BytecodeDecoder.h: BytecodeDecodeLimits::MaxInstructions
+MAX_BYTECODE_INSTRUCTIONS: Final[int] = 100000
+
 # include/neverd/sdk/NeverDCAPISymbolic.h: NEVERD_LOWIR_CONCOLIC_MAX_REGISTER_SEEDS_V1
 LOWIR_CONCOLIC_MAX_REGISTER_SEEDS_V1: Final[int] = 4096
 

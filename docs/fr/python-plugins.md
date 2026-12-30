@@ -6,6 +6,11 @@
 
 NeverD peut charger un fichier Python comme un plugin de premier ordre. Les plugins Python partagent avec les plugins natifs les mêmes métadonnées, le même cycle de vie, le même ordre, les mêmes règles de noms dupliqués, le même flux d’événements et la même ABI C de session. Le paquet de développement pris en charge est `neverd-plugin` ; n’importez pas directement le pont privé `_neverd_plugin`.
 
+Pour définir vos propres formats de fichiers, registres et sémantiques
+d’instructions et générer du pseudo-code, consultez le
+[guide des plugins d’architecture](architecture-plugins.md).
+Lancez les exemples Tiny8 et Zenella avec `neverd arch`.
+
 ## Prérequis de compilation et d’exécution
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` expose le [rapport de configuration CPU](cpu-execution.md) indépendamment d’une image chargée. La configuration JSON facultative est analysée par l’API native. Le support statique et la disponibilité réelle de l’hôte restent distincts ; la sonde vérifie uniquement l’initialisation. Le build hôte doit activer l’émulation CPU ou pilote.

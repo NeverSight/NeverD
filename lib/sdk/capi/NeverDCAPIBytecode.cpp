@@ -85,7 +85,7 @@ const char *recover(const unsigned char *Code, size_t CodeSize,
         std::move(Decode));
     if (!Result)
       return failure(llvm::toString(Result.takeError()));
-    return ownedJSON(llvm::json::Object{
+    llvm::json::Object Report{
         {"schemaVersion", 1},
         {"ok", true},
         {"functions", Result->Functions},
@@ -93,14 +93,31 @@ const char *recover(const unsigned char *Code, size_t CodeSize,
         {"decoded_instructions", Result->DecodedInstructions},
         {"decoded_bytes", Result->DecodedBytes},
         {"input_bytes", uint64_t(CodeSize)},
-        {"scope", Result->CheckedOnly ? "cfg" : "state-c"},
+        {"scope", Result->CheckedOnly  ? "cfg"
+                  : Result->Pseudocode ? "pseudocode"
+                                       : "state-c"},
         {"with_context", Result->WithContext},
         {"mapped_observations", Result->MappedObservations},
         {"unmapped_observations", Result->UnmappedObservations},
         {"reconstructed_calls", Result->ReconstructedCalls},
         {"guarded_contract_calls", Result->GuardedContractCalls},
         {"unresolved_contract_calls", Result->UnresolvedContractCalls},
-        {"source", std::move(Result->Source)}});
+        {"source", std::move(Result->Source)}};
+    if (!Result->CFG.empty()) {
+      llvm::json::Array Blocks;
+      for (const auto &Block : Result->CFG) {
+        llvm::json::Array Successors;
+        for (auto Target : Block.Successors)
+          Successors.push_back(Target);
+        Blocks.push_back(
+            llvm::json::Object{{"function", Block.Function},
+                               {"start", Block.Start},
+                               {"end", Block.End},
+                               {"successors", std::move(Successors)}});
+      }
+      Report["cfg"] = std::move(Blocks);
+    }
+    return ownedJSON(std::move(Report));
   } catch (const std::exception &Error) {
     // Do not let an allocation failure while reporting another exception
     // cross the pure C boundary either.

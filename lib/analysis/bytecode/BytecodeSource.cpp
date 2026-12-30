@@ -37,7 +37,8 @@ llvm::Error invalid(const llvm::Twine &Message) {
 
 llvm::Expected<BytecodeStateFunction> neverd::analysis::lowerBytecodeState(
     const LowFunc &Function, uint32_t RegisterBytes, Arch SourceArch,
-    uint64_t MaxOperations, llvm::ArrayRef<va_t> BoundCalls, bool WithContext) {
+    uint64_t MaxOperations, llvm::ArrayRef<va_t> BoundCalls, bool WithContext,
+    bool RecordSequences) {
   if ((SourceArch != Arch::X64 && SourceArch != Arch::AArch64) ||
       !RegisterBytes ||
       RegisterBytes >
@@ -78,6 +79,8 @@ llvm::Expected<BytecodeStateFunction> neverd::analysis::lowerBytecodeState(
     return invalid("entry must be the first block");
   for (auto &Block : Result.Function.Blocks) {
     std::vector<LowOp> Ops;
+    auto *Sequences =
+        RecordSequences ? &Result.OriginalSequences.emplace_back() : nullptr;
     // Source registers live in ordinary memory. Reuse an exact view only
     // inside this block, until a possibly aliasing guest write or overlapping
     // state write invalidates it. Values use fresh lexical temporaries, so
@@ -154,6 +157,8 @@ llvm::Expected<BytecodeStateFunction> neverd::analysis::lowerBytecodeState(
         Emit(NdOp::COND_BR, {}, {NdVar::scalar(FailureAddress, 8), Failed},
              O.Addr);
         Block.Succs.insert(Block.Succs.begin(), FailureID);
+        if (Sequences)
+          Sequences->resize(Ops.size(), Original.Seq);
         if (Ops.size() > MaxOperations - Count)
           return invalid("lowering operation budget exhausted");
         continue;
@@ -243,6 +248,8 @@ llvm::Expected<BytecodeStateFunction> neverd::analysis::lowerBytecodeState(
         RegisterValues.emplace(std::make_pair(Output.Offset, Output.Size),
                                O.Output);
       }
+      if (Sequences)
+        Sequences->resize(Ops.size(), Original.Seq);
       if (Ops.size() > MaxOperations - Count)
         return invalid("lowering operation budget exhausted");
     }
@@ -252,11 +259,15 @@ llvm::Expected<BytecodeStateFunction> neverd::analysis::lowerBytecodeState(
       for (size_t I = 0; I != Ops.size(); ++I)
         if (!SupersededWrites.count(I)) {
           Ops[I].Seq = Retained.size();
+          if (Sequences)
+            (*Sequences)[Retained.size()] = (*Sequences)[I];
           if (auto At = StoreOrigins.find(I); At != StoreOrigins.end())
             At->second.LoweredSequence = Ops[I].Seq;
           Retained.push_back(std::move(Ops[I]));
         }
       Ops = std::move(Retained);
+      if (Sequences)
+        Sequences->resize(Ops.size());
     }
     Count += Ops.size();
     for (const auto &[Index, Origin] : StoreOrigins) {

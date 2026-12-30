@@ -1906,7 +1906,8 @@ folder. Hover over the name to see the complete path. The **Load as** list
 names every way the engine can read the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
 `Portable executable for AMD64 (PE) [pe]` (listed first), `Mach-O file
 (EXECUTE). ARM64 [macho]`, a row per slice of a universal Mach-O file, `EVM
-bytecode [evm]`, and `Binary file` last. A row NeverD cannot load is shown greyed
+bytecode [evm]`, and `Binary file` last among the built-in loaders.
+A row NeverD cannot load is shown greyed
 with the reason in its tooltip: a processor NeverD has no lifter for (`NeverD has
 no MIPS processor`), a big-endian ELF file, the other slices of a universal file
 (NeverD loads the host's slice, else the first). The first row loadable for
@@ -1922,6 +1923,16 @@ values typed into the fields. The optional ARM/Thumb modes field still
 appears for a 32-bit ARM image. If a value is invalid, the dialog marks
 the first field to fix and explains why **OK** is unavailable. Correcting
 the field clears the mark or moves it to the next error.
+
+**Plugins → Plugin manager… → Register processor…** adds a trusted Python
+[processor plugin](architecture-plugins.md#open-the-sample-in-the-workbench)
+to this list. A successful content probe can select a processor ahead of a
+filename guess; a raw ISA can be selected by hand. The plugin owns the
+logical address map. Its optional entry is a logical PC, not a file offset.
+The same Functions, disassembly, **Space** graph and **F5** views apply.
+Listing-only processors cannot supply a graph or pseudocode. Scripts run
+with the user's privileges in the analysis process, including during
+identification. A project remembers the choice but cannot install a script.
 
 ARM64 and RISC-V Linux boot images with EFI stubs appear as
 `Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,

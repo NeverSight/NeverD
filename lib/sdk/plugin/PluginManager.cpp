@@ -366,3 +366,40 @@ int PluginManager::runPlugin(const std::string &Name, neverd_session_t Session,
   setError("plugin not found: " + Name);
   return -1;
 }
+
+PluginRuntime *PluginManager::processor(const char *Name) {
+  LastError.clear();
+  if (!Name) {
+    if (Plugins.size() != 1) {
+      setError("select one loaded architecture plugin by name");
+      return {};
+    }
+    Name = Plugins.front().descriptor().Name;
+  }
+  for (auto &P : Plugins) {
+    if (std::string_view(Name) != P.descriptor().Name)
+      continue;
+    if (!P.Initialized || P.Terminated ||
+        P.descriptor().Type != NEVERD_PLUGIN_PROCESSOR) {
+      setError("architecture queries require an initialized processor plugin");
+      return {};
+    }
+    return P.Runtime.get();
+  }
+  setError(std::string("plugin not found: ") + Name);
+  return {};
+}
+
+std::string PluginManager::architecture(const char *Name, std::string_view Data,
+                                        std::string_view Request) {
+  auto *Runtime = processor(Name);
+  if (!Runtime)
+    return {};
+  auto Response = Runtime->architecture(Data, Request);
+  if (Response.empty()) {
+    auto Detail = Runtime->lastError();
+    setError(Detail.empty() ? "plugin does not provide architectures"
+                            : std::move(Detail));
+  }
+  return Response;
+}

@@ -36,8 +36,10 @@ struct LoadOptions {
   bool analysis = true;
   /// The loader the user chose for a file that names no format itself:
   /// "evm" for EVM bytecode, or "binary" as the fields below place it; empty
-  /// reads the file as its header or contents say.
+  /// reads the file as its header or contents say. "plugin" identifies a
+  /// registered processor by plugin name and ISA, never by an import path.
   QString loader;
+  QString plugin;
   /// A binary file: the processor its code is read as ("x86_64", "thumb",
   /// ...), the address its bytes map at, the bytes from offset on (size 0
   /// for the rest of the file), and where execution starts (the base when

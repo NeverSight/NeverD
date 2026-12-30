@@ -133,6 +133,10 @@ bool ready(Session *S) {
   if (!S)
     return false;
   S->clearError();
+  if (S->Processor) {
+    S->setError("byte patches are unavailable on processor plugin images");
+    return false;
+  }
   if (!S->Loaded || !S->requireFileBacked()) {
     S->setError("byte patches require a loaded file-backed session");
     return false;

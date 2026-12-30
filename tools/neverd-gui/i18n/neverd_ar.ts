@@ -8412,6 +8412,26 @@ Original target: %1</source>
         <source>Choose a format to load this file.</source>
         <translation>اختر صيغة لتحميل هذا الملف.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [تفكيك فقط]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [إضافة معالج]</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>إعداد المعالج الافتراضي</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>إضافة معالج: اضغط على مفتاح المسافة لعرض مخطط تدفق التحكم وعلى F5 لعرض الشفرة الزائفة.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>يدعم هذا المعالج التفكيك فقط، من دون مخطط أو شفرة زائفة.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -16046,10 +16066,6 @@ Your previous graph is still available.</source>
         <translation>عملية خارجية</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>استورد ملف تعريف إضافة لإضافة أوامر أو عروض إلى مساحة العمل.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>الإضافات المثبتة</translation>
     </message>
@@ -16072,6 +16088,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>غير معروف</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>تعذّرت قراءة إعدادات المعالج: %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>تعذّرت كتابة إعدادات المعالج: %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>اختر ملف معالج Python موجودًا.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>استورد ملف تعريف لبيئة العمل أو سجّل معالج Python موثوقًا لاستخدامه عند فتح الملفات.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>سيشغّل NeverD ملف Python هذا في عمليات التحليل عند التعرّف على الملفات وفتحها. يمكنه قراءة الملفات وكتابتها بصلاحياتك. لا تسجّل إلا الشفرة والمواقع التي تثق بها.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>عند فتح ملف</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>حُفظت إعدادات المعالج. ستُطبَّق عند فتح الملف التالي.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>معالجات Python (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>تسجيل معالج</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>تسجيل معالج…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>هل تثق بهذا المعالج؟</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>النوع: معالج Python
+الملف: %1
+تظهر المعماريات المسجّلة في نافذة فتح الملف. يوفّر المعالج التفكيك، وكذلك المخطط والشفرة الزائفة عبر F5 عند توفر الدعم.</translation>
     </message>
 </context>
 <context>

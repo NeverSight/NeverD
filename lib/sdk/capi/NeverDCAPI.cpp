@@ -29,6 +29,7 @@
 #include "NativeMobileSession.h"
 #include "NativePhaseTrace.h"
 #include "NativeSnapshotSession.h"
+#include "ProcessorImage.h"
 #include "SessionImpl.h"
 
 #include "neverd/ArchSupport.h"
@@ -49,6 +50,7 @@
 #include "neverd/loader/ObjectFileUtils.h"
 #include "neverd/loader/StaticSymbolTable.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/pipeline/Limits.h"
 #include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/analysis/SBFFunctionBody.h"
 #include "neverd/sdk/Limits.h"
@@ -493,7 +495,8 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
                       std::string NativeProvenance = {},
                       const LoadProgress *ProgressOverride = nullptr,
                       std::shared_ptr<ProjectInput> PackedProject = {},
-                      const ProjectLoadSettings *ProjectSettings = nullptr) {
+                      const ProjectLoadSettings *ProjectSettings = nullptr,
+                      std::shared_ptr<ProcessorImage> Processor = {}) {
   const auto &Progress =
       ProgressOverride ? *ProgressOverride : S.LoadProgressCb;
   // Prepare the complete replacement before changing the current image, its
@@ -501,7 +504,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
   // leave a previously loaded session usable.
   Progress.report("image", 1, 1, "binary parsed");
   DebugInfoResult Found;
-  if (!MemoryBytes)
+  if (!MemoryBytes && !Processor)
     Found = loadDebugInfo(
         Path, Image, ProjectSettings ? ProjectSettings->Debug : S.DbgRequest,
         Progress);
@@ -523,12 +526,13 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
     ProjectState = std::make_unique<Session>();
     auto &Next = *ProjectState;
     Next.Img = std::move(Image);
+    Next.Processor = Processor;
     Next.Dbg = std::move(Found.Context);
     Next.FilePath = Path;
     Next.Loaded = true;
     Next.resetFunctionsFromImage();
-    if (Next.Img.Arch != Arch::EVM && Next.Img.Arch != Arch::SBF &&
-        !Next.Dec.init(Next.Img)) {
+    if (!Processor && Next.Img.Arch != Arch::EVM &&
+        Next.Img.Arch != Arch::SBF && !Next.Dec.init(Next.Img)) {
       S.setError("failed to init decoder for project input");
       return 0;
     }
@@ -562,6 +566,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
   if (!MemoryBytes && !ProjectState) {
     PatchState = std::make_unique<Session>();
     PatchState->Img = std::move(Image);
+    PatchState->Processor = Processor;
     PatchState->FilePath = Path;
     PatchState->Loaded = true;
     if (neverd_byte_patches_load(PatchState.get()) != 0) {
@@ -574,7 +579,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
 
   // Decoder::init retains its existing state on failure, so it is the final
   // preparation step before publishing the replacement.
-  if (Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
+  if (!Processor && Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
       !S.Dec.init(Image)) {
     S.setError("failed to init decoder for arch");
     return 0;
@@ -587,6 +592,9 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
   S.OnlyFunctionEntries = S.RestrictedFunctionEntries;
   auto PreviousProject = std::move(S.PackedProject);
   S.Img = std::move(Image);
+  S.Processor = std::move(Processor);
+  if (S.Processor)
+    S.Dec.reset();
   auto *SavedPatches = ProjectState ? ProjectState.get() : PatchState.get();
   S.BytePatches = SavedPatches ? std::move(SavedPatches->BytePatches)
                                : patch::PatchOverlay();
@@ -971,7 +979,10 @@ int neverd_session_load_cancellable(neverd_session_t Sess, const char *Path,
       Trace.finish(false);
       return 0;
     }
-    auto ImgOrErr = loadBinary(P, LoadOpts);
+    std::shared_ptr<ProcessorImage> Processor;
+    auto ImgOrErr = Choice->ProcessorPlugin.empty()
+                        ? loadBinary(P, LoadOpts)
+                        : loadProcessorImage(*S, P, *Choice, Processor);
     if (!ImgOrErr) {
       std::string Err;
       llvm::raw_string_ostream OS(Err);
@@ -984,11 +995,11 @@ int neverd_session_load_cancellable(neverd_session_t Sess, const char *Path,
     Progress.report("platform", 0, 1);
     settleBinaryFilePlatform(*ImgOrErr, LoadOpts.Choice);
     Progress.report("platform", 1, 1);
-    const int Result =
-        finishSessionLoad(Sess, *S, std::move(*ImgOrErr), std::move(P),
-                          std::move(SanitizeSourcePath), std::nullopt, {},
-                          &Progress, std::move(PackedProject),
-                          ProjectSettings ? &*ProjectSettings : nullptr);
+    const int Result = finishSessionLoad(
+        Sess, *S, std::move(*ImgOrErr), std::move(P),
+        std::move(SanitizeSourcePath), std::nullopt, {}, &Progress,
+        std::move(PackedProject), ProjectSettings ? &*ProjectSettings : nullptr,
+        std::move(Processor));
     if (Result) {
       S->LoadedChoice = LoadOpts.Choice;
       // A member chosen by its position or id, or the only object read
@@ -1476,6 +1487,8 @@ int neverd_session_discover_functions_step(neverd_session_t Sess) {
 
 int neverd_session_analyze(neverd_session_t Sess) {
   auto *S = toSession(Sess);
+  if (S && S->Processor)
+    return prepareProcessorView(*S, S->Img.Entry, "cfg") ? 1 : 0;
   return (S->ensurePipeline() && S->synchronizeFunctions()) ? 1 : 0;
 }
 
@@ -1486,11 +1499,15 @@ const char *neverd_session_file_path(neverd_session_t Sess) {
 
 const char *neverd_session_arch_name(neverd_session_t Sess) {
   auto *S = toSession(Sess);
+  if (S->Processor)
+    return dupStr(S->LoadedChoice.Processor);
   return dupStr(S->Loaded ? getArchName(S->Img.Arch) : "unknown");
 }
 
 const char *neverd_session_format_name(neverd_session_t Sess) {
   auto *S = toSession(Sess);
+  if (S->Processor)
+    return dupStr("Plugin");
   return dupStr(S->Loaded ? S->Img.getFormatName() : "unknown");
 }
 
@@ -1747,6 +1764,33 @@ int neverd_plugins_run(neverd_session_t Sess, const char *Name, int Arg) {
   if (Result == -1 && !S->PM.lastError().empty())
     S->setError(S->PM.lastError());
   return Result;
+}
+
+const char *neverd_plugins_architecture_json_v1(
+    neverd_session_t Sess, const char *Name, const unsigned char *Data,
+    size_t Size, const char *RequestJSON, size_t RequestSize) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return nullptr;
+  try {
+    S->clearError();
+    if ((!Data && Size) || !RequestJSON || !RequestSize ||
+        Size > BytecodeRecoveryInputLimit ||
+        RequestSize > BytecodeRecoveryInputLimit) {
+      S->setError("invalid or oversized architecture query buffer");
+      return nullptr;
+    }
+    const auto Result = S->PM.architecture(
+        Name, {Data ? reinterpret_cast<const char *>(Data) : "", Size},
+        {RequestJSON, RequestSize});
+    if (Result.empty()) {
+      S->setError(S->PM.lastError());
+      return nullptr;
+    }
+    return dupStr(Result);
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 int neverd_plugins_count(neverd_session_t Sess) {

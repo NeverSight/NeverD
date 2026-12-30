@@ -574,6 +574,19 @@ if(BUILD_TESTING)
     add_test(NAME NeverDGuiSourceVariableTypes COMMAND neverd-gui-source-types-tests)
     set_tests_properties(NeverDGuiSourceVariableTypes PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+    if(TARGET neverd-python-plugin-sdk)
+      qt_add_executable(neverd-gui-processor-tests tests/ProcessorPluginTests.cpp)
+      target_link_libraries(neverd-gui-processor-tests PRIVATE neverd_gui_app Qt6::Test)
+      target_compile_definitions(neverd-gui-processor-tests PRIVATE
+        TEST_REAL_WORKER="$<TARGET_FILE:neverd-worker>"
+        TEST_PROCESSOR_PYTHON="${Python3_EXECUTABLE}"
+        TEST_PROCESSOR_SDK="$<TARGET_FILE_DIR:neverd_shared>/sdk/python")
+      add_dependencies(neverd-gui-processor-tests neverd-worker neverd-python-plugin-sdk)
+      set_target_properties(neverd-gui-processor-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+      add_test(NAME NeverDGuiProcessorPlugin COMMAND neverd-gui-processor-tests)
+      set_tests_properties(NeverDGuiProcessorPlugin PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+    endif()
   endif()
   # The window system interface sets the application's active state, which
   # the progress bar's animation follows.

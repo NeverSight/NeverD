@@ -6,6 +6,11 @@
 
 NeverD 可以把 Python 文件作为一等插件加载。Python 插件与原生插件共享相同的元数据、生命周期、排序、重名规则、事件流和会话 C ABI。受支持的编写包是 `neverd-plugin`；请勿直接导入私有的 `_neverd_plugin` 桥接模块。
 
+要用 Python 定义自己的架构、文件格式和寄存器，并生成反汇编、控制流图与伪代码，
+请看[自定义架构插件](architecture-plugins.md)。在 **插件 → 插件管理器… → 注册处理器…**
+中注册 Tiny8 或 Zenella，打开文件后按 **空格** 看图、按 **F5** 看伪代码。
+也可以用 `neverd arch` 运行这两个示例。
+
 ## 构建与运行要求
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` 可独立于已加载映像提供 [CPU 配置报告](cpu-execution.md)。可选 JSON 配置由 native API 解析。静态支持能力与实时主机可用性保持区分；probe 仅检查初始化。宿主构建必须启用 CPU 或驱动模拟。
