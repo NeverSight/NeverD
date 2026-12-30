@@ -30763,6 +30763,11 @@ its installing frame instead of acquiring an extra ordinary definition. Explicit
 requests and independently authenticated entries remain selected. The query
 reparses the current selected graph; stale metadata grants no suppression, and
 table-driven out-of-line funclet discovery on other architectures is unchanged.
+When deciding whether code names one of its own labels, PE32 discovery
+also uses the starts of checked C++ callbacks outside the installing
+range. A catch can return an address in the parent even though the catch
+itself has no ordinary callable entry. This boundary alone admits
+neither address as a function. SafeSEH tables supply no such boundary.
 Whole-image PE32 discovery also reuses that pointer-role owner for the exact
 handler operand of a C++ registration prefix. Fixed and realigned frame decoders
 return the chain read, handler source and publication together; shared prologue

@@ -94,6 +94,8 @@ getCheckedX86RegistrationPointerRoles(const BinaryImage &Img) {
       if (!New && It->second != Target)
         return std::nullopt;
       Roles.RuntimeOnlyPointerTargets.insert(Target);
+      if (Function.CodeRange.isValid() && !Function.CodeRange.contains(Target))
+        Roles.OutOfLineCallbacks.insert(Target);
     }
     if (const auto Handler =
             getCheckedX86CxxHandlerPointerSource(Img, Function)) {

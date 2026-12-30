@@ -121,6 +121,9 @@ getCheckedX86CxxHandlerPointerSource(const BinaryImage &Img,
 struct X86RegistrationPointerRoles {
   std::map<va_t, va_t> Sources;
   std::set<va_t> RuntimeOnlyPointerTargets;
+  /// Checked C++ callbacks outside the installing code range. They bound
+  /// local labels even when the runtime is their only caller.
+  std::set<va_t> OutOfLineCallbacks;
 };
 std::optional<X86RegistrationPointerRoles>
 getCheckedX86RegistrationPointerRoles(const BinaryImage &Img);

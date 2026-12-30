@@ -5585,6 +5585,9 @@ TEST(RegistrationTryLevel, OrdinaryRootRolesRefreshAfterImageChanges) {
     SCOPED_TRACE(Complete);
     EH.ParseStatus = Complete ? ExceptionParseStatus::Complete
                               : ExceptionParseStatus::Partial;
+    const auto Roles = coff_loader::getCheckedX86RegistrationPointerRoles(Img);
+    ASSERT_TRUE(Roles);
+    EXPECT_EQ(Roles->OutOfLineCallbacks.count(Callback), Complete);
     const auto Low = Builder.build(Img, Dec, Entry);
     ASSERT_TRUE(Low.hasCompleteLiftCoverage());
     EXPECT_EQ(Low.OrdinaryModuleAnalysisRoots.count(Callback), !Complete);
@@ -5619,6 +5622,7 @@ TEST(RegistrationTryLevel, CxxCallbackRolesSurviveModuleFunctionDiscovery) {
               (std::map<va_t, va_t>{{kRData + 0x6c, kText + 0xa0}}));
     EXPECT_EQ(Roles->RuntimeOnlyPointerTargets.count(kText + 0xa0),
               OrdinarySource != 1);
+    EXPECT_TRUE(Roles->OutOfLineCallbacks.empty());
     Decoder Dec;
     ASSERT_TRUE(Dec.init(Img));
     const auto Entries = FuncDetector().detect(Img, Dec);

@@ -974,6 +974,16 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     for (va_t Entry : Entries)
       if (!X64BoundaryGuesses.count(Entry))
         Starts.push_back(Entry);
+    // A catch can return the address of a separate entry back in the
+    // parent. Omitting the runtime callback from the ordinary functions
+    // must not make that reference look like a jump to its own label.
+    if (RegistrationPointerRoles &&
+        !RegistrationPointerRoles->OutOfLineCallbacks.empty()) {
+      for (va_t Callback : RegistrationPointerRoles->OutOfLineCallbacks)
+        if (!Entries.count(Callback))
+          Starts.push_back(Callback);
+      llvm::sort(Starts);
+    }
     // The function an address lies in: the entry before it, and the next.
     auto functionOf = [&](va_t Addr) -> std::optional<std::pair<va_t, va_t>> {
       const auto Next = std::upper_bound(Starts.begin(), Starts.end(), Addr);
