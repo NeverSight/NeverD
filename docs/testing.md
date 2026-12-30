@@ -28162,6 +28162,327 @@ iterative word enumeration. A missing candidate requires the ordinary finite
 proof instead. It replays several selectors and compares charged solver
 queries.
 
+## Linux and Android kernel workloads
+
+Use a CPU-enabled build with Clang and ld.lld for the two guest architectures.
+The [kernel guide](linux-kernel.md) contains a complete three-image call.
+
+The `linux_pages.c` fixture checks Linux startup or Bionic page queries,
+two-page residency, protections, pipe capacity and a full read-only device
+mapping at a nonzero offset. The same tests cover 4 KiB x86-64 and
+4, 16 and 64 KiB AArch64. Android builds include ordinary, packed and
+RELR relocations at O0 and O2. Additional cases reject conflicting
+auxiliary vectors, stream metadata, device mappings and KGSL page sizes.
+Loader tests exercise a UKI containing a bzImage or arm64 EFI zboot,
+outer file ranges, architecture conflicts and malformed compression
+trailers. Single-profile UKI tests distinguish the `.initrd` extent from
+file padding, overlays and nested kernel data on both architectures.
+The CLI checks the outer hash and compares the selected module and
+provider with the original files. The CLI smoke test also removes a clock conversion name from
+each linked fixture to exercise the microsecond measurement path.
+
+`DriverRegistrationSocketAnd9PTransportIdentities` verifies family-number
+removal and transport-name checks. `DriverRegistrationBinaryFileChecksReadsAndRemoval`
+covers both LP64 sysfs layouts, a nonzero read offset, an empty read at
+EOF, a changed callback, the destination bounds and access after removal.
+The execution CLI and SDK tests replay these examples and the character
+device and 6LoWPAN examples from the kernel guide.
+
+`LinuxI386Execution` exercises 32-bit Unicorn on linked `-O0` and `-O2`
+kernels and ELF32 modules. It checks the three register arguments, stack
+words, a paused call with a captured buffer, REL code and data references,
+version checks, and rejected calls. `IntegerCallLayout.KernelI386*` checks
+word bounds and verifies that a rejected call leaves the stack intact.
+`UnicornI386` distinguishes DEC from a REX prefix at the last guest byte.
+
+```sh
+python3 scripts/build.py build --target neverd neverd_shared NeverDNativeBufferTests NeverDLinuxKernelExecutionTests NeverDExecutionCAPITests NeverDLinuxProcessTests NeverDAndroidNativeTests NeverDProcessPublicTests
+ctest --test-dir build -C Release -L '^(NeverDNativeBufferTests|NeverDLinuxKernelExecutionTests|NeverDExecutionCAPITests|NeverDExecutionCLITests|NeverDLinuxProcessTests|NeverDAndroidNativeTests|NeverDProcessPublicTests)$' --output-on-failure
+```
+
+`LinuxBoot.*` and `LinuxKernelExports.*` cover file/buffer identity, offsets,
+compression, bounds, damaged streams, cancellation, address encodings,
+ordered exports and CRC evidence. Optional codecs depend on the configured
+static libraries. The IKCONFIG checks use an independent stored deflate
+block with literal markers in its text. They cover CRC and trailer failures,
+conflicting options, architecture evidence, an extra record outside the
+boot payload, and plain and compressed configs modules. The CLI checks the
+same inputs through Python, C and text/JSON queries, including a bounded
+decompression failure and a following image without configuration.
+The identity tests pair the kernel banner with the initial six UTS fields,
+including duplicate or provisional records, malformed padding and mismatched
+machines. Android identity fixtures on both architectures verify raw and
+Bionic `uname`, hostname and domain output lengths, padding and errno.
+The supervisor tests build x86-64 and arm64 ELF kernels
+and relocatable modules with object and function imports. They exercise
+version rejection, nested calls, heap accounting, stack arguments,
+formatting, stages and instruction limits. Arm64 fixtures read SP_EL0
+into a register and XZR, check private X18 shadow stacks across nested
+calls and fail on underflow or unbalanced returns. The parameter fixtures
+check integer range and syntax errors, exact output widths, page boundaries
+and the boolean prefix sets of all eight GKI contracts.
+The regmap fixture checks ordered scalar, bulk and raw I/O and the seventh
+argument of `regmap_update_bits_base` on both architectures. It also
+checks errno, output widths, cursor position on failure and rejection of
+asynchronous updates. A CLI test reads the documented configuration and
+compares all eight bytes at the output address.
+The import fixture uses typed and untyped ELF symbols, repeated pointer
+relocations, direct and indirect calls and an unimplemented callback.
+It checks the reported addresses against the actual guest tables and
+rejects a read through an opaque pointer. The declaration tests include
+misspelled names, explicit ELF kinds and a real provider conflict.
+The CLI and Python SDK compare `headers --module-imports` with module
+fixtures that have repeated relocations, weak names, both version table
+formats and references in non-allocated sections. The i386 loader fixture
+also checks unaligned REL sites, rel32 opcode bytes, signed adjustments
+and absolute memory operands. `ModuleImageTests` in
+`scripts/tests/test_prepare_linux_process.py` exercises the standalone
+module configuration script with kernel settings and BTF member offsets.
+The CLI test generates an Image with BTF packet and queue layouts, including
+anonymous links and the lock typedef chain. It checks cursor and queue
+settings separately and together against a compressed module. A mismatched
+kernel release, debug lock or missing type must fail without emitting JSON.
+`LinuxKernelExecution.PacketCursor*` checks the LP64 `sk_buff` helpers
+through linked guest calls. Compare pointer results, the changed bytes
+and the untouched payload for pushes, pulls, puts and trims. The tests
+include nonlinear buffers, insufficient room, malformed offsets, and
+backing storage crossing a page boundary.
+`LinuxKernelExecution.PacketQueue*` checks double-ended queues, unlink,
+reuse, interrupt masks and sentinel restoration at O0 and O2. Failure
+cases check busy locks, invalid links, queue membership, overflow and
+read-only storage before writes. The CLI and Python SDK run the same
+documented queue example for both architectures.
+`LinuxKernelExecution.WaitQueue*` checks the eight GKI contracts and
+an explicit upstream profile. It verifies priority order, exclusive
+conflicts, detached entries, invalid backlinks, split-page writes,
+empty wakes and the stop before a callback. The public test also runs
+the [wait queue example](linux-kernel.md#manage-a-wait-queue).
+`LinuxKernelExecution.Completion*` checks signal counts, saturation,
+broadcast, the full LP64 timeout, interrupt masks and scheduling refusals.
+The CLI and Python SDK run the [completion example](linux-kernel.md#signal-and-consume-a-completion).
+The preparation tests check the counter and simple wait queue in BTF.
+They also locate arm64 `thread_info.preempt_count` at multiple offsets,
+preserve existing task bytes and reject conflicting fields.
+`LinuxArmTaskExecution.PerCPUOffsetSelectsLinkedData` compares positive,
+negative and zero displacements across nested and main invocations.
+`LinuxKernelExecution.DriverRegistration*` checks the five bus conventions
+at O0 and O2. It injects an error at each registration, checks the module's
+own reverse unwind and verifies the owner and object identities. The
+CLI and SDK compare the same [registration report](linux-kernel.md#replay-driver-registration).
+`LinuxPerCPUExecution.StaticCallTailKeyPreservesItsFlag` computes the
+relocated x86-64 static call key in the guest. The import query and
+`LinuxBoot.StaticCallTailFlagIsConfinedToTheTrampolineKey` check the ELF
+record, including counterexamples in the wrong field or section.
+`--import-addresses` is checked against a compressed module and one
+with references requiring explicit external bytes.
+The mutex fixture compares the live LP64 owner at O0 and O2, including
+an arm64 task block, repeated invocations, guard bytes, busy trylocks and
+balanced releases. Invalid addresses, read-only storage, the wait flags,
+blocking acquisitions and unlocks by a foreign caller have negative tests.
+The CLI and Python SDK run the documented mutex probe on both ISAs.
+Dynamic debug probes preserve the original descriptor and device
+identities, level 7, a prefix-like sequence inside the body and arguments
+passed on the stack. Invalid call-site identities stop execution.
+The OF alias tests check name and type matching, compatible fallbacks,
+disabled nodes, multiple providers and rollback on a stale index. A
+public CLI test compares plain and compressed modules before selecting
+a driver from a directory and rechecking its .modinfo records.
+The data fixture reads an interior pointer and verifies zero fill,
+read-only permissions, guard pages, report addresses and the private
+memory budget. The import table tests signed relative pointers and
+rejects code or interior references that lack backing bytes.
+The seq_file fixture checks the four LP64 header fields, binary NULs,
+formatted arguments on the stack, partial writes, exact fits and full
+buffers. The CLI and Python SDK execute both examples in the kernel guide.
+The device tree fixture compares unaligned guest writes, fixed and
+variable array returns, missing and empty properties, both index widths,
+aliasing typed handles and failed cross-page stores. The process and
+package suites also cover version 17 DTBs, Android boot v2, vendor_boot
+v3/v4, shared DT table entries, stale padding and compressed bounds.
+The delay fixture tracks seven calls, both sleep states, five clocks,
+64-bit tick wrap and the live read-only word across nested calls. All
+GKI selections check the millisecond timeout floor. Negative cases cover
+argument and state mismatches, exhaustion and cumulative clock overflow.
+The CLI and Python SDK compare reports from the documented probe.
+The SMBus fixture checks all ten scalar and block wrappers on x86-64 and
+arm64, including short reads, the 32-byte limit, adapter errors, invalid
+buffers and the cursor after a failed comparison. The CLI and Python SDK
+both run the sensor example in [the kernel guide](linux-kernel.md).
+The device fixture mixes managed and ordinary allocations, attempts a
+release through the wrong owner and checks zero-size and failed requests.
+It compares typed device logs with explicit level prefixes and arguments
+that cross the register boundary at both optimization levels.
+The sysfs fixture checks page-aligned buffers, offsets, trailing NULs,
+truncation and the optional final newline in `sysfs_streq`. It runs
+with 4 KiB pages on x86-64 and 4, 16 and 64 KiB pages on arm64.
+
+The Linux and Android native process suites run the same freestanding
+page, descriptor and wait probes on both architectures at O0 and O2.
+Compare guest page sizes in the initial stack or Bionic, the memory
+syscalls and the default pipe capacity. The range probe checks inclusive
+ends, descriptor reuse, flags, errors and a nanosecond `epoll_pwait2`
+timeout. The Binder suite tests an attempted range close of two aliases
+with a pending reply. It must preserve even the idle descriptor that
+precedes them. The GKI tests distinguish the 5.10 backport of the
+close-on-exec flag from the later wait syscall. The file-status probe
+compares all 256 bytes of `statx`, checks the sentinels on each side
+and exercises `faccessat2`. It checks raw negative errors and Bionic's
+`errno` translation, including GKI-specific NULL pathname handling.
+
+The CLI test reads the documented
+example, compresses its primary module and compares the resulting report
+with a separate public C execution. The same call with
+`resolve_dependencies` checks the declared dependency name, ordering and
+an unrelated missing lazy file. `LinuxModuleDependencies.*` covers shared
+prerequisites, cycles, limits, invalid names and conflicts. The disabled CLI also checks that a
+kernel request fails before source resolution.
+
+The x64 indirect thunk workload verifies register transfers, carry, stack
+balance, a tail branch and an unknown register name. O0/O2 cache allocation
+workloads on both ISAs verify declared slot identity, zeroing, fill, reuse,
+the null return on exhaustion, the read-only table and invalid requests.
+
+`AndroidBinder`, `AndroidDevices`, `AndroidPoll` and `AndroidTime` use a
+shared LP64 fixture matrix for arm64 and x86-64. The caller, checked CPU
+and API 28 process profile follow the same architecture parameter.
+Each transport sees both optimization levels and all three relocation
+packings. The Binder cases include looper ownership, synchronous guest
+requests, replies, queue bounds and errors. The device cases include
+raw calls, Bionic wrappers, mappings and scheduled I/O.
+
+The `test_x86_linux_*` CLI cases use linked i386 and x86-64 fixtures.
+They exercise ordinary and prefixed return-site jumps after a local jump,
+a direct call, a changed return instruction, renamed labels, a non-kernel
+image and a listed `__fentry__` with and without a live register write.
+The i386 fixture without table boundaries distinguishes an entry call
+from a later one. `test_x86_kernel_scan_*` covers unsigned lower bounds
+before BSR, a zero-possible edge, partial writes and a frame spill of
+either the tested value or an unrelated one. Check normal output, LLVM
+at the default level and O0, and Fast. `GuardedZeroSelect.*` also tests
+signed and zero bounds, other select conditions, an intervening call,
+a shorter store, segment overrides and ordered loads.
+
+`test_arm64_kernel_inspection_accepts_only_verified_text_exports`
+uses an unlisted PREL32 export, an adjacent unexported leaf and a data
+export. It checks that the name works in the graph, hex, register,
+instruction and disassembly views without growing the function list.
+Normal, LLVM and Fast output retain a unique export name. Two names at
+the same address leave the synthetic name intact.
+`verify_linux_kernel.py --decompile` compares control-flow graphs
+requested by export name and exact address. It checks that normal, LLVM
+and Fast output each define `int_sqrt` with a single parameter and a
+return value. This includes the two linked kernel fixtures.
+With `--mount-options --backend unicorn` the script checks the kernel's
+own token table and substring conversions, including the 23 and 24 byte
+boundaries and untouched output after allocation failure.
+
+The `*StringHelpers*` kernel tests check pointer results, byte case
+conversion, token cursors, allocation lifetimes and embedded NULs in
+both optimization levels. `*StringSearch*` checks spanning a page and
+stopping at its last byte. It also covers `memscan` argument width on all
+eight GKI branches and the ambiguous case without a branch.
+`*StringFailures*` checks for inaccessible
+ranges, overlap and size overflow without modifying guard bytes.
+
+The `*Positioned*` tests run `linux_positioned.c` through direct LP64
+traps, Android `syscall` and Bionic aliases. They check shared and private
+offsets, append, holes, negative and 64-bit positions, v2 flags and
+partial copies. `LinuxFileNamespace` also checks directory and stream
+errors and the selected GKI mode and vector import order.
+
+The `*ResourceAndPolicy*` cases check the two native resource limit
+words, caller-supplied canaries, null output rules, missing tasks, and
+all eight GKI policy tables. Android additionally covers Bionic's LP64
+aliases and errno through direct and variadic calls.
+
+The `*SchedYield*` cases run x86-64 and arm64 Linux calls and an Android
+pthread handshake. One quantum spans the entire handshake, so only an
+explicit yield can pass control back before the join. Check raw traps,
+`syscall` and the named Bionic function, followed by a yield with no peer.
+
+The `--edge-cases` option checks 19 unsigned 64-bit inputs against
+`math.isqrt` using the same linked fixtures and CLI as distribution
+kernels. The final call still checks `int_sqrt(1764)` after resuming.
+The public `--ticks` check exercises independently compiled 250 Hz
+fixtures on both ISAs and compares the measured rate with any IKCONFIG
+value on distribution inputs. The loader tests cover all arm64 Image
+page codes, including the unspecified case. A boot v4 fixture uses a
+16 KiB Image inside a 4 KiB aligned container. The CLI checks the Image
+flags and the execution report. `verify_linux_kernel.py` compares those
+values with any embedded arm64 page size setting.
+
+Standalone x64 GS tests exercise writable state across nested calls,
+fresh copies across sessions and conflicts with a linked provider.
+Time fixtures check the LP64 alias between jiffies and jiffies_64, a
+counter wrap, missing inputs, guest writes to a read-only page, five
+independent nanosecond clocks, signed timespec returns and 300 Hz
+rounding. Run `NeverDLinuxProcessImageTests` or
+`python3 scripts/tests/test_prepare_linux_process.py -v` for image
+identity, frequency, UTS files and conflict checks on both architectures.
+
+The detailed module record test compares C-backed Python and CLI output
+to original x64 and arm64 ELF bytes before and after gzip wrapping.
+It covers a repeated firmware key, a parameter containing an equals sign,
+non-UTF-8 data, padding, empty values and decoded offsets. The signature
+selection tests check that the detailed record cap is independent of the
+classification byte budget.
+
+`NeverDLinuxModulePackageTests` checks DLKM tar selection, external
+providers, duplicate names, entry and size bounds, directory isolation,
+links and the ext4 and EROFS listing parsers. Sparse v1 tests cover
+extended headers, every chunk kind, cumulative checksums, trailing holes
+and removal of the private partition on exit. Ramdisk cases include
+leading NUL padding, early CPIO followed by compressed archives, mixed
+bzip2 and LZMA members, CRC failures, expanded byte limits, invalid
+file extents, a mismatched UKI digest, Android boot v0–4, v4 init_boot
+and v3/v4 vendor_boot.
+A multi-fragment sample checks table order, board IDs and offsets. A driver
+in one fragment resolves a provider in another while a recovery fragment
+with the same provider name stays out of the selected set. The reader
+shares byte and record limits across those fragments. Run it directly with
+`python3 scripts/tests/test_linux_module_package.py -v`. The execution CLI
+suite also stages a compressed consumer and its provider from an Android
+archive layout on each architecture and compares execution to a manual
+catalogue. A second run takes the target from a CPIO ramdisk and its
+provider from another package. Python tests check transitive dependencies,
+ambiguous names across partitions, local target selection and rollback
+when the shared staging budget runs out.
+
+For local kernels that export `int_sqrt`, run the
+[distribution image check](linux-kernel.md#verification). It isolates each
+input from companion files, compares any embedded config summary against
+the full configuration, checks export counts and compares the inspected
+address with the execution entry after any arm64 load displacement. The CLI
+suite runs the same script on both freestanding kernels and checks a flat
+arm64 Android boot fixture that spans the CPU's low reserved pages.
+On a distribution kernel with the requisite symbols, `--parameters` also
+checks real integer conversions, output sentinels and version-dependent
+boolean prefixes with one persistent execution session.
+
+The Linux and Android process suites cover event counters, descriptor flags,
+timer expiry, private futex queues, pipe capacity and last-close readiness.
+The futex fixtures check all eight release profiles, requeue of a vector
+entry, raw and Bionic errors, masked wakes and an atomic update that wakes
+two queues. On an x86-64 Linux host with the 32-bit futex2 APIs available,
+run the classic and modern checks directly.
+
+```sh
+build/unittests/emulation/process-fixtures/X64-futex-O2.elf g 0
+build/unittests/emulation/process-fixtures/X64-futex-O2.elf v 2
+```
+
+The Android fixtures include both LP64 ABIs at O0/O2 and three relocation
+encodings per build. Compare the x86-64 ELF pipe fixture against a 4 KiB
+Linux host with a 64 KiB default pipe using a five-descriptor limit.
+
+```sh
+prlimit --nofile=5:5 -- build/unittests/emulation/process-fixtures/X64-pipe-O2.elf g 0
+```
+
+These original fixtures have no binary dependencies on a host kernel tree,
+an Android device or installed third-party drivers. An unavailable native
+CPU backend is reported separately from software execution.
+
 ## Runtime module resources and persistent buffers
 
 The [runtime module reference](runtime-modules.md#verification) lists the focused

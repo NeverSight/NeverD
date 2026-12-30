@@ -25,7 +25,7 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 这些固定版本定义当前契约；后续发布或回移必须先核对源码并补充回归。选择 GKI 却同时声明 `pidfd_open` 缺失属于矛盾配置，在加载映像前拒绝。
 
-## CPU 位置和系统统计
+## CPU 位置、系统统计和互斥锁所有者
 
 八个固定版本的 LP64 系统调用号一致。Linux 原始调用和 Android 的
 `syscall` 入口共用[客户机观测值](process-emulation.md)。
@@ -56,7 +56,53 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 先核实 `CONFIG_RSEQ`。明确启用后，6.1 及更早的 GKI 分支使用 `cpu_id`，6.6、6.12 和 6.18 使用 `extended`。注册时是否清理旧指针可以单独回移，需按同一构建的 `kernel/rseq.c` 设置 `clear_on_register`。CPU、并发编号和关闭调用时的行为见[进程模型](process-emulation.md)。
 
+[独立模块模型](linux-kernel.md)使用普通非 RT 互斥锁在偏移零处的所有者字。
+到 6.6 为止可查阅 `include/linux/mutex.h` 和 `kernel/locking/mutex.c`，
+6.12 和 6.18 对应 `include/linux/mutex_types.h` 和 `kernel/locking/mutex.h`。
+各版本都以低三位表示等待者、交接和接收。`mutex_is_locked` 查询所有者时会屏蔽这三位。
+修改锁时若发现这些标志，模型会停止，因为这需要额外的调度或等待队列状态。
+
 [CPU 文件准备](linux-kernel.md)遵循八个分支的 `drivers/base/cpu.c`。可能、存在和在线集合各自独立。离线列表会从可能集合中减去在线集合，再追加体系结构报告的额外编号范围。内核上限取 `NR_CPUS - 1`，与任务亲和性无关。
+
+## 等待队列助手
+
+[独立模块](linux-kernel.md#管理等待队列)按所选分支的 `include/linux/wait.h` 和 `kernel/sched/wait.c` 处理优先入队和空队列唤醒。锁布局另行指定。下表列出 `add_wait_queue_priority` 对独占位的影响。仅当 `__wake_up` 的返回类型为计数时，空队列才返回零。
+
+| Android 分支 | 优先位 | 普通优先入队 | 单设优先独占入口 | `__wake_up` |
+|---|---|---|---|---|
+| 12 和 13 的 5.10 | 无 | 不支持 | 否 | void |
+| 13 和 14 的 5.15 | `0x20` | 设置独占位 | 否 | void |
+| [14 的 6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/kernel/sched/wait.c) 和 15 的 6.6 | `0x20` | 设置独占位 | 否 | 计数 |
+| 16 的 6.12 | `0x10` | 设置独占位 | 否 | 计数 |
+| [17 的 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/sched/wait.c) | `0x10` | 保留独占位 | 是 | 计数 |
+
+## 完成量助手
+
+采用支持的锁布局时，8 个分支的[完成通知和立即等待](linux-kernel.md#发送和领取完成通知)具有相同的 LP64 计数器和简单等待队列布局。5.10 和 [5.15](https://android.googlesource.com/kernel/common/+/9938d39e2fe99593abe347df3b82ea2f85c83d1d/kernel/sched/completion.c) 没有 `wait_for_completion_state`，从 [Android 14 的 6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/kernel/sched/completion.c) 开始可以使用。独立模块仍须声明 qspinlock 布局。
+
+## 驱动输出缓冲区
+
+8 个分支中 `include/linux/seq_file.h` 定义的 `struct seq_file` 前四个字段顺序相同。`fs/seq_file.c` 中 `seq_putc` 可用完最后一个字节，`seq_write` 则把恰好填满视为溢出。到 6.6 为止模块可以直接导入 `seq_puts`。6.12 和 6.18 的内联包装按参数选择 `__seq_puts`、`seq_putc` 或 `seq_write`。[驱动示例](linux-kernel.md#写入-seq_file-记录) 直接检验各入口。
+
+## 设备树数值
+
+8 个分支中的 `drivers/of/property.c` 和 `drivers/base/property.c` 都按大端读取 8、16、32 和 64 位数值。
+设备和固件节点接口固定长度读取成功时返回零，输出指针为空时查询元素个数。OF 变长接口返回复制的元素数。
+[设备树示例](linux-kernel.md#读取设备树数值)保留原始字节，让调用者选择宽度。文件视图中自动生成的节点名称和属性访问限制分别见 `drivers/of/fdt.c` 和 `drivers/of/kobj.c`。
+
+展开设备树后，零字节标志仍有值指针。固定的 5.10 和 5.15 分支中，`of_property_read_string` 检查指针后找不到终止符，返回 `-EILSEQ`。6.1 及后续分支会先检查长度，返回 `-ENODATA`，也是默认行为。数组辅助函数、设备和固件节点字符串接口在八个分支上都对零字节标志返回 `-ENODATA`。单字节 `00` 在八个分支上都是有效的空字符串。
+
+[设备树驱动匹配](linux-kernel.md#按设备树节点查找驱动模块) 使用的别名生成逻辑见 `drivers/of/device.c` 或 `drivers/of/module.c`。这些版本的 `lib/vsprintf.c` 在格式化节点名时都去掉单元地址，`scripts/mod/file2alias.c` 同时生成基本别名和以 `C*` 结尾的变体，后者用于匹配还有后续条目的兼容字符串列表。
+
+## 模块参数
+
+独立模块可以在 `environment.gki` 中明确选择上表的固定发布版。这个字段只影响模拟的内核辅助函数，与进程模型的 `linux_kernel.gki` 分开。已绑定的导出执行来宾代码。
+
+[`memscan` 导入](linux-kernel.md#解析驱动字符串)依据各固定版本的 `lib/string.c`。在 `"ab"` 的前两个字节中查找 `0x161` 时，两个 5.10 分支比较整个 `int`，返回末尾之后的地址。5.15 及以上分支比较低字节，返回起始地址。
+
+此选择还决定[等待回放](linux-kernel.md#回放驱动等待)中 `msleep` 所需的最少节拍数。到 6.6 为止，超时值为 `msecs_to_jiffies(msecs) + 1`。6.12 和 6.18 直接使用转换结果。到 6.12 为止实现在 `kernel/time/timer.c`，6.18 则在 `kernel/time/sleep_timeout.c`。范围等待使用 `include/linux/sched.h` 中的状态和 `include/linux/delay.h` 中的封装。
+
+各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。
 
 ## 按偏移读写文件
 

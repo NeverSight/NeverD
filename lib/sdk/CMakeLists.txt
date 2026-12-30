@@ -286,7 +286,8 @@ target_link_libraries(neverd_shared PRIVATE
     ${NEVERD_COMMON_LIBS})
 
 if(NEVERD_ENABLE_CPU_EMULATION OR NEVERD_ENABLE_DRIVER_EMULATION)
-    target_link_libraries(neverd_shared PRIVATE NeverDEmulationCPU NeverDEmulationProcess NeverDEmulationWorkload)
+    target_link_libraries(neverd_shared PRIVATE NeverDEmulationCPU NeverDEmulationProcess
+        NeverDEmulationWorkload NeverDEmulationLinuxSupervisor)
     target_compile_definitions(neverd_shared PRIVATE
         NEVERD_ENABLE_CPU_EMULATION=1)
 endif()

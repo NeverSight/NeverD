@@ -1,6 +1,6 @@
 **Sprachen**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← Dokumentationsindex](README.md)
 
@@ -15,6 +15,8 @@ Die CPU-Ausführung trennt ISA-Zulassung, Gastspeicher, Backend-Transport und Ga
 Bei unterstützten nativen Verträgen wählt `auto` KVM unter Linux, WHP unter Windows oder [HVF unter macOS](macos-hvf.md), wenn Gast und Host dieselbe ISA haben. Unterschiedliche ISAs nutzen Unicorn; `software-cpu-v1` und die ursprüngliche V1-API bleiben softwarebasiert. Ein ausdrücklich gewähltes, nicht verfügbares Backend scheitert ohne Rückfall. Native Ausführung prüft zugelassene Instruktionen, Adressen und Effekte vor dem Eintritt. Host-Virtualisierung bestimmt kein Gast-OS: Die [Darwin-Profile](darwin-emulation.md) modellieren macOS, iOS und iOS Simulator separat. HVF benötigt die Berechtigung `com.apple.security.hypervisor`.
 
 `driver-strict` / `checked-x64-v1` umfasst begrenzte x64-Ausführung; Windows-Treiber bleiben auf x64 beschränkt. `checked-aarch64-v1` und `checked-user-aarch64-v1` enthalten begrenztes ARM64 FP32/FP64, SIMD fester Breite und vollständigen FPCR/FPSR/Vektorzustand. Die native ARM64-HVF-Abnahme ist im Mac-Leitfaden dokumentiert; ARM64-KVM/WHP-Workload-Prüfungen und die vollständige Intel-HVF-Abnahme stehen noch aus. CPU-Unterstützung belegt keine allgemeine Treiber- oder Anwendungskompatibilität.
+
+Für [Linux- und Android-Kernel](../linux-kernel.md) gelten beim Aufruf einzelner Funktionen auf x86-64 und arm64 die geprüften Ausführungsregeln des Supervisor-Modus. Der Adapter bindet die angegebene Modulgruppe im Gastspeicher und hält die Ergebnisse im Ausführungsbericht fest. [Native Android-Bibliotheken](../android-native-emulation.md) verwenden auf diesen Architekturen eigene Profile im Benutzermodus. Für skalare Funktionsaufrufe und ELF32-Module verwendet der i386-Kerneladapter das flache 32-Bit-Adressmodell von Unicorn.
 
 <!-- i18n-section: windows-processes -->
 

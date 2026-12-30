@@ -26310,7 +26310,55 @@ while preserving opaque thunk/data checks, write protections and recovery
 dependencies. It neither infers ownership from an observed address nor extends
 provider identity to aliases.
 
-`os/linux/process/` and `os/darwin/process/` own image loading, initial stacks and execution continuations. `os/linux/kernel/` and `os/darwin/kernel/` own system-call ABI, services and memory policy, built as `NeverDEmulationLinuxKernel` and `NeverDEmulationDarwinKernel` with only the core memory/CPU boundary and LLVM Support. Their `MemoryLayout` contracts contain address policy, not executable images or startup ABIs. Android depends directly on the Linux kernel model; macOS and iOS retain separate platform profiles. Dependencies run from processes/platforms to kernel services. These kernel directories do not imply Linux/Darwin kernel-image or driver loading support. Shared OS vocabulary remains in the OS-level `.def` files.
+`os/linux/process/` and `os/darwin/process/` own image loading, initial stacks and execution continuations. `os/linux/kernel/` and `os/darwin/kernel/` own system-call ABI, services and memory policy, built as `NeverDEmulationLinuxKernel` and `NeverDEmulationDarwinKernel` with only the core memory/CPU boundary and LLVM Support. Their `MemoryLayout` contracts contain address policy, not executable images or startup ABIs. Android depends directly on the Linux kernel model; macOS and iOS retain separate platform profiles. Dependencies run from processes/platforms to kernel services. The [Linux supervisor adapter](linux-kernel.md) lives separately in `os/linux/supervisor/`. It consumes the loader, explicit module transaction and checked execution owner. Its ELF relocation and export policies stay outside the user syscall model. The boot loader retains outer file identity while using the validated payload for analysis and guest RAM. Shared OS vocabulary remains in the OS-level `.def` files.
+
+`os/linux/supervisor/` owns the separate `linux-kernel` execution environment.
+`LinuxModuleDependencies` walks the declared model's `.modinfo` graph through
+the caller's module catalogue. It orders providers before consumers and
+checks the selected IDs against the loaded names. The execution adapter
+uses a single module mapping transaction for both explicit and derived
+orders. Only a completed transaction publishes relocated exports for calls.
+Guest CPU, invocation and stop accounting remain with `ExecutionRun`.
+The i386 path uses Unicorn in 32-bit mode under `software-cpu-v1`.
+The resource pause classifier checks EIP and decodes restartable loads
+in 32-bit mode. `IntegerABI` checks the guest word width before
+touching a call frame. `LinuxModuleELF` shares section layout and symbol
+resolution across little-endian ELF32 and ELF64. The i386 relocation reader
+takes the addend from the unmodified field before writing the low 32 bits.
+The x86-64 and arm64 paths use explicit RELA addends and checked CPUs.
+The supervisor can supply a fixed guest SP_EL0 at CPU construction.
+The checked arm64 backend owns the exact register read, while task bytes,
+X18 shadow stacks and return balance belong to the workload. `LinuxGKI.h`
+shares the branch catalogue between process JSON and the supervisor.
+`LinuxKernelNumbers` and `LinuxKernelStrings` share page-bounded guest
+reads. Resolved provider exports take precedence over service gates.
+
+`LinuxKernelExports` reads the image's link-time export table for
+`neverd_linux_kernel_exports_json`, including data and available version
+CRCs. An entry can name a per-CPU offset. The supervisor and loader keep
+code classification separate from that query. `LinuxKernelImports`
+validates the explicit import kinds and page sizes. Each execution maps
+its own data pages with write access only on individually declared objects.
+For per-CPU imports the linker retains offsets. The report resolves
+writable slices against the guest's GS or TPIDR_EL1 base. The SDK
+combines BTF data sections with the kernel's link-time exports. For
+relocatable modules it follows ELF `sh_info` to report which section
+contains each relocation site.
+
+`LinuxKernelDrivers` binds module symbols after relocation. At a registration
+gate, the guest call must match the next declared object, bus and callback
+where applicable. A mismatch leaves the pending record in place. A failed
+registration consumes that record and returns the selected error. The
+guest executes its own unwind path. `LinuxKernelTTY` and `LinuxKernelUSB`
+use the same records and guest heap to check object ownership, nested
+drivers and release order. CPU hotplug and bus notifications record
+callbacks without dispatching events. The [module preparation script](../scripts/prepare_linux_kernel.py)
+checks the selected kernel or split BTF layouts and can pair a module's
+`tty_std_termios` import with the kernel's exported bytes.
+`LinuxKernelCharacter` checks device ranges against TTY registrations
+and tracks the lifetime of created classes. Legacy 6LoWPAN registration
+suspends its service call for guest ID setup. The execution loop restores
+the calling context and consumes the record on callback return.
 
 The Linux kernel component also owns validation and lookup of explicit
 clock observations in `LinuxTimeOptions`, plus time-service output ordering.
@@ -27206,10 +27254,10 @@ incompatible MSVC/Unicorn combination fails explicitly rather than selecting
 an incorrect JIT architecture.
 
 The Windows ARM64 driver loader, ABI/unwinding and OS environment are not yet
-implemented. Windows ring3, Linux kernel, Android managed/kernel workloads,
-and Darwin user/kernel workloads need their own loaders, ABI and OS models.
-The bounded Android native profile described above supports a specified API 28
-subset. CPU transport availability does not imply arbitrary OS compatibility.
+implemented. Windows Ring3, Linux supervisor, Android and Darwin workloads
+have separate loaders and ABI contracts. The Android native profiles above
+cover an API 28 subset. Linux kernel calls use an explicit image catalogue
+and expose their own stage inventory. CPU transport availability does not imply arbitrary OS compatibility.
 
 `driver-strict` supports KVM on matching Linux x64 hosts and WHP on matching Windows x64 hosts; `auto` selects that native transport, and cross-ISA execution selects Unicorn. Explicit Unicorn and the original V1 API retain the portable software profile. Native execution checks canonical addresses and instruction effects before entry; unavailable hardware fails without fallback. Unsupported instructions and OS behavior remain explicit errors. Native Windows x64 CI with Unicorn disabled passes all 359 required checks: 131 CPU checks, 224 driver outcomes from 26 built-in images, 46 WDK images and 40 scenario cases at both preferred and relocated bases, plus four SEH boundary checks ([`9d4c130c`](https://github.com/NeverSight/NeverD/actions/runs/36981864458)). Native ARM64 runtime evidence is still pending, and this does not establish arbitrary-driver or Android/Darwin compatibility.
 

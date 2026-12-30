@@ -1,6 +1,6 @@
 **語言**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: ac3830305e25f37029296b00ec337f40ae98bbeb90343f11ad89e8d575e557d4 -->
 
 [← NeverD 專案](project.md)
 
@@ -42,6 +42,7 @@
 | [CPU 執行與客體環境](emulation.md) | 後端選擇、來賓環境、原生驗證與目前限制 |
 | [CPU 執行](cpu-execution.md) | 組態、能力查詢、後端可用性與型別化結果 |
 | [Bitvector 證明後端](solver.md) | 選用 Z3 證明、門控合成、獨立檢查與查詢匯出 |
+| [Linux 與 Android 核心映像檔和模組](../linux-kernel.md) | 解析開機映像檔、還原符號、讀取核心匯出表、連結模組，在 x86-64 與 arm64 上依預算呼叫函式 |
 | [客體程序模擬](process-emulation.md) | Linux ELF 設定檔、程序啟動、服務、限制與測試 |
 | [macOS/iOS 行程環境](darwin-emulation.md) | Mach-O 啟動、裝置與模擬器平台、Darwin 服務及分頁規則 |
 | [macOS HVF](macos-hvf.md) | 主機同架構硬體執行、簽章權限、封裝與驗證 |

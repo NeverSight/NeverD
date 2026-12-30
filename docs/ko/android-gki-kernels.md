@@ -59,6 +59,26 @@ GKI를 선택하면 원시 x64／AArch64 `ppoll`과 Bionic 가변 인수 `syscal
 
 버전마다 다른 종료 및 회수 알림은 고정 생존 태스크 범위 밖입니다. 블로킹 대기, 임시 마스크, 신호 전달, 이름 있는 Bionic `ppoll` 래퍼에는 별도 계약이 필요합니다.
 
+## 확장 속성 읽기와 목록 조회
+
+`getxattr`, `lgetxattr`, `fgetxattr`의 검사 순서는 `linux_kernel.gki` 또는 `linux_kernel.xattr_query_import`로 지정합니다. `listxattr`, `llistxattr`, `flistxattr`에는 순서가 필요 없습니다. x86-64와 arm64에서 직접 시스템 호출, Bionic `syscall`과 같은 이름의 함수 6개를 지원합니다.
+
+`linux_files.files`의 일반 파일에 `extended_attributes`를 추가합니다. `queries`의 각 항목에는 `bytes_hex` 또는 양의 `errno`(1~4095)를 지정합니다. `list`는 표시할 이름을 순서대로 나열하며 각 이름 끝에 NUL을 붙입니다. 목록 조회 오류는 대신 `list_errno`로 지정합니다. 예제의 `user.kind`는 3바이트, 목록은 22바이트입니다. `user.hidden`은 읽기 결과가 없어 읽을 때 중단됩니다.
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+크기가 0이면 필요한 길이를 반환합니다. 공간이 부족하면 쓰지 않고 `ERANGE`를 반환하며 빈 값과 빈 목록은 0을 반환합니다. 이름을 바꿔도 관측값이 유지되고 읽어도 파일 위치가 바뀌지 않습니다. 다른 객체, 심볼릭 링크 탐색, `getxattrat` 및 변경 작업은 지원하지 않습니다.
+
 ## 구현된 프로세스 CPU 시계 범위
 
 GKI를 명시적으로 선택하면 `clock_gettime`은 PROF, VIRT, SCHED의 음수 인코딩 프로세스 CPU 시계 ID를 허용하며 인자의 하위 32비트를 부호 있게 해석합니다. PID와 종류가 `linux_time`의 명시적 표본을 식별합니다. 현재 프로세스는 암묵적으로 존재하며 외부 프로세스 표본을 제공하려면 닫힌 작업 목록에 살아 있는 그룹 리더로 선언해야 합니다.
@@ -67,7 +87,7 @@ GKI를 명시적으로 선택하면 `clock_gettime`은 PROF, VIRT, SCHED의 음�
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006`은 PID 2000의 SCHED입니다. PROF와 VIRT는 독립 관측입니다. 현재 프로세스의 SCHED ID 2, -6(PID 0), -8006(PID 1000)은 같은 표본을 공유합니다. PROF 별칭은 -8/-8008, VIRT는 -7/-8007입니다. 값이 같아도 중복 별칭은 거부합니다. CPU 초는 음수가 아니어야 하고 나노초는 정규화해야 합니다. 유휴 진행은 벽시계 ID 0, 1, 7만 바꾸며 CPU 표본은 고정됩니다. 명령 실행으로 CPU 사용량을 추론하지 않습니다.
+`-16006`은 PID 2000의 SCHED입니다. PROF와 VIRT는 독립 관측입니다. 현재 프로세스의 SCHED ID 2, -6(PID 0), -8006(PID 1000)은 같은 표본을 공유합니다. PROF 별칭은 -8/-8008, VIRT는 -7/-8007입니다. 값이 같아도 중복 별칭은 거부합니다. CPU 초는 음수가 아니어야 하고 나노초는 정규화해야 합니다. 유휴 진행은 벽시계 ID 0, 1, 4, 7만 바꾸며 CPU 표본은 고정됩니다. 명령 실행으로 CPU 사용량을 추론하지 않습니다.
 
 현재 작업의 TID도 해당 프로세스 그룹을 식별하며 외부 목록이 없는 Android 협력 스레드에도 적용됩니다. 닫힌 목록에 없는 외부 PID나 살아 있는 비리더는 출력 접근 전에 `EINVAL`을 반환합니다. 목록 생략 시 외부 조회와 알려진 그룹의 표본 누락은 출력 전에 미지원으로 중단합니다. 잘못된 종류는 `EINVAL`, 유효한 표본의 사용자 복사는 `EFAULT`를 반환할 수 있습니다. 원시 트랩은 음수 오류를 유지하며 Bionic만 errno를 갱신하고 -1을 반환합니다.
 
@@ -86,7 +106,7 @@ GKI를 명시적으로 선택하면 `clock_gettime`은 PROF, VIRT, SCHED의 음�
 
 고정 버전의 `init/Kconfig`는 POSIX 타이머를 기본 활성화하며 GKI defconfig는 이를 비활성화하지 않습니다. 참고: [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-FD 시계 판별과 CPU 라우팅도 고정된 [6.18 분배기](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) 및 [시계 ID 정의](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)를 따릅니다. FD 기반 시계와 인코딩된 스레드별 CPU 시계는 미지원입니다. 목록은 고정 게스트 관측이며 권한, 네임스페이스, 프로세스 수명과 CPU 계측 확장은 각자의 명시적 계약이 필요합니다.
+FD 시계 판별과 CPU 라우팅도 고정된 [6.18 분배기](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) 및 [시계 ID 정의](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)를 따릅니다. FD 기반 시계는 지원하지 않습니다. 인코딩된 스레드 CPU 시계는 로컬 스레드 수명을 따릅니다. ID 3은 호출한 스레드를 가리킵니다. 목록은 고정 게스트 관측이며 권한, 네임스페이스, 프로세스 수명과 CPU 계측 확장은 각자의 명시적 계약이 필요합니다.
 
 ## 검증 및 남은 범위
 

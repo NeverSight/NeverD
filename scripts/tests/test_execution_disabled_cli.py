@@ -41,6 +41,10 @@ class DisabledExecutionCLI(unittest.TestCase):
     def test_buffer_startup_reports_disabled_execution(self) -> None:
         self.check_environment({"kind": "buffer"})
 
+    def test_kernel_startup_reports_disabled_before_resolving_providers(self) -> None:
+        self.check_environment({"kind": "linux-kernel", "module_id": "missing",
+                                "kernel_id": "gki", "dependency_ids": ["transport"]})
+
     def test_android_boot_configuration_is_available_without_execution(self) -> None:
         config = (b"CONFIG_ARM64=y\nCONFIG_IKCONFIG=y\nCONFIG_USB=m\n"
                   b"# CONFIG_KALLSYMS_ALL is not set\n")

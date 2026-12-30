@@ -1,6 +1,6 @@
 **言語**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← ドキュメント索引](README.md)
 
@@ -15,6 +15,8 @@ CPU 実行は ISA 検証、ゲストメモリー、バックエンド転送、�
 対応するネイティブ契約では、ゲストとホストの ISA が一致する場合、`auto` は Linux の KVM、Windows の WHP、[macOS の HVF](macos-hvf.md) を選びます。異なる ISA では Unicorn を使い、`software-cpu-v1` と従来の V1 API はソフトウェア実行を維持します。明示したバックエンドが利用できない場合はフォールバックせず失敗します。ネイティブ実行は入場前に命令、アドレス、効果を検査します。ホスト仮想化はゲスト OS を決めず、[Darwin プロファイル](darwin-emulation.md) が macOS、iOS、iOS Simulator を個別にモデル化します。HVF には `com.apple.security.hypervisor` エンタイトルメントが必要です。
 
 `driver-strict` / `checked-x64-v1` は限定された x64 実行を対象とし、Windows ドライバーのロードも x64 に限定されます。`checked-aarch64-v1` と `checked-user-aarch64-v1` は限定された ARM64 FP32/FP64、固定幅 SIMD、完全な FPCR/FPSR/ベクトル状態を含みます。ARM64 HVF のネイティブ受け入れ結果は Mac ガイドに記録済みです。ARM64 KVM/WHP のワークロード検証と Intel HVF の完全な受け入れは未完了です。CPU 対応は任意のドライバーやアプリの互換性を意味しません。
+
+[Linux と Android のカーネル](../linux-kernel.md)では、x86-64 と arm64 の関数を個別に呼び出す際に、スーパーバイザーモードの実行契約を検証します。アダプターは指定されたモジュール群をゲスト RAM 内でリンクし、呼び出し結果を実行レポートに記録します。[Android のネイティブライブラリ](../android-native-emulation.md)は、各アーキテクチャ専用のユーザーモードプロファイルを使用します。i386 カーネルのアダプターでは、スカラー引数の関数呼び出しと ELF32 モジュールに Unicorn の 32 ビットフラットアドレス空間を使います。
 
 <!-- i18n-section: windows-processes -->
 

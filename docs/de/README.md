@@ -1,6 +1,6 @@
 **Sprachen**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: ac3830305e25f37029296b00ec337f40ae98bbeb90343f11ad89e8d575e557d4 -->
 
 [← NeverD-Projekt](project.md)
 
@@ -42,6 +42,7 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [CPU-Ausführung und Gastumgebungen](emulation.md) | Backend-Auswahl, Gastumgebungen, native Validierung und aktuelle Grenzen |
 | [CPU-Ausführung](cpu-execution.md) | Konfiguration, Fähigkeitsabfragen, Backend-Verfügbarkeit und typisierte CPU-Ergebnisse |
 | [Bitvektor-Beweisbackends](solver.md) | Optionale Z3-Beweise, abgesicherte Synthese, unabhängige Tests und Query-Export |
+| [Kernel-Images und -Module für Linux und Android](../linux-kernel.md) | Bootformate, Symbolwiederherstellung, Kernel-Exporte, Modullinkung und begrenzte Aufrufe auf x86-64 und arm64 |
 | [Gastprozess-Emulation](process-emulation.md) | Linux-ELF-Profil, Prozessstart, Dienste, Grenzen und Tests |
 | [macOS/iOS-Prozessumgebungen](darwin-emulation.md) | Mach-O-Start, Geräte- und Simulatorplattformen, Darwin-Dienste und Seitenregeln |
 | [macOS HVF](macos-hvf.md) | Hardwareausführung mit der Host-ISA, Signaturrechte, Paketierung und Prüfung |

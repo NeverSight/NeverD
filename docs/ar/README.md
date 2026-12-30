@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: ac3830305e25f37029296b00ec337f40ae98bbeb90343f11ad89e8d575e557d4 -->
 
 [← مشروع NeverD](project.md)
 
@@ -42,6 +42,7 @@
 | [تنفيذ المعالج وبيئات الضيف](emulation.md) | اختيار المحرك وبيئات الضيف والتحقق الأصلي والقيود الحالية |
 | [تنفيذ CPU](cpu-execution.md) | إعدادات CPU واستعلامات القدرات ونتائج التنفيذ وحدودها |
 | [براهين bitvector](solver.md) | Z3 الاختياري، وتوليف مشروط بالإثبات، وفحوص مستقلة وتصدير الاستعلامات |
+| [صور نواة Linux وAndroid ووحداتها](../linux-kernel.md) | تنسيقات الإقلاع واستعادة الرموز وتوفير الرموز من النواة وربط الوحدات واستدعاءات محدودة على x86-64 وarm64 |
 | [محاكاة عمليات الضيف](process-emulation.md) | ملف Linux ELF، وتهيئة العملية والخدمات والحدود والاختبارات |
 | [بيئات عمليات macOS/iOS](darwin-emulation.md) | بدء Mach-O ومنصات الأجهزة والمحاكي وخدمات Darwin وقواعد الصفحات |
 | [macOS HVF](macos-hvf.md) | تنفيذ عتادي بمعمارية المضيف وصلاحيات التوقيع والتحزيم والتحقق |

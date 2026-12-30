@@ -59,6 +59,26 @@ GKI を選択すると、生の x64／AArch64 `ppoll` と Bionic の可変引数
 
 版ごとに異なる終了・回収通知は固定生存タスクの範囲外です。ブロッキング待機、一時マスク、シグナル配信、名前付き Bionic `ppoll` ラッパーには別の契約が必要です。
 
+## 拡張属性の読み取りと列挙
+
+`getxattr`、`lgetxattr`、`fgetxattr` の検査順序は `linux_kernel.gki` または `linux_kernel.xattr_query_import` で指定します。`listxattr`、`llistxattr`、`flistxattr` には不要です。x86-64 と arm64 で直接のシステムコール、Bionic の `syscall`、同名の 6 関数を使えます。
+
+`linux_files.files` の通常ファイルに `extended_attributes` を追加します。`queries` の各項目には `bytes_hex` または正の `errno`（1～4095）を設定します。`list` は見える名前を順に並べ、各名前に NUL を付けます。列挙失敗時には代わりに `list_errno` を使います。例の `user.kind` は 3 バイト、一覧は 22 バイトです。`user.hidden` は取得結果がないため読み取り時に停止します。
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+サイズ 0 で必要な長さを返します。容量不足では書き込まずに `ERANGE`、空値や空の一覧では 0 を返します。改名後も観測値は残り、読み取りでファイル位置は変わりません。他の対象、シンボリックリンクの追跡、`getxattrat` と変更操作は未対応です。
+
 ## 実装済みプロセス CPU クロックの範囲
 
 GKI を明示的に選ぶと、`clock_gettime` は PROF、VIRT、SCHED の負の符号化プロセス CPU クロック ID を受け付け、引数の下位 32 ビットを符号付きで解釈します。PID と種類が `linux_time` の明示的な標本を特定します。現在のプロセスは暗黙に存在し、他のプロセスは標本を与える前に閉じたタスク一覧で存続中のグループリーダーとして宣言する必要があります。
@@ -67,7 +87,7 @@ GKI を明示的に選ぶと、`clock_gettime` は PROF、VIRT、SCHED の負の
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006` は PID 2000 の SCHED です。PROF と VIRT は独立した観測です。現在の SCHED ID 2、-6（PID ゼロ）、-8006（PID 1000）は同じ標本を共有し、PROF の別名は -8／-8008、VIRT は -7／-8007 です。値が同じでも重複する別名は拒否します。CPU 秒は非負、ナノ秒は正規化が必要です。アイドル進行は壁時計 ID 0、1、7 だけを進め、プロセス CPU 標本は固定します。命令実行から CPU 使用量は推定しません。
+`-16006` は PID 2000 の SCHED です。PROF と VIRT は独立した観測です。現在の SCHED ID 2、-6（PID ゼロ）、-8006（PID 1000）は同じ標本を共有し、PROF の別名は -8／-8008、VIRT は -7／-8007 です。値が同じでも重複する別名は拒否します。CPU 秒は非負、ナノ秒は正規化が必要です。アイドル進行は壁時計 ID 0、1、4、7 だけを進め、プロセス CPU 標本は固定します。命令実行から CPU 使用量は推定しません。
 
 現在のタスク自身の TID はそのプロセスグループも指定します。外部一覧を持たない Android 協調スレッドでも同じです。閉じた一覧にない外部 PID と存続中の非リーダーは、出力先に触れる前に `EINVAL` になります。一覧省略時の外部検索と、既知グループの標本欠落は出力前に未対応として停止します。無効な種類は `EINVAL`、有効な標本のユーザーコピーは `EFAULT` を返す場合があります。raw トラップは負のエラーを保持し、Bionic だけが errno を更新して -1 を返します。
 
@@ -86,7 +106,7 @@ GKI を明示的に選ぶと、`clock_gettime` は PROF、VIRT、SCHED の負の
 
 固定版の `init/Kconfig` は POSIX タイマーを既定で有効にし、GKI defconfig は無効化しません。参照： [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-FD クロックの識別と CPU 分派は固定の [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)と[クロック ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)にも基づきます。FD クロックと符号化されたスレッド別 CPU クロックは未対応です。一覧は固定のゲスト観測であり、権限、名前空間、プロセス寿命、CPU 計量の拡張には個別の契約が必要です。
+FD クロックの識別と CPU 分派は固定の [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)と[クロック ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)にも基づきます。FD クロックは未対応です。符号化されたスレッド別 CPU クロックはローカルスレッドの生存期間に従います。ID 3 は呼び出し元のスレッドを指します。一覧は固定のゲスト観測であり、権限、名前空間、プロセス寿命、CPU 計量の拡張には個別の契約が必要です。
 
 ## 検証と今後の対象
 

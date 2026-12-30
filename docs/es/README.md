@@ -1,6 +1,6 @@
 **Idiomas**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: ac3830305e25f37029296b00ec337f40ae98bbeb90343f11ad89e8d575e557d4 -->
 
 [← Proyecto NeverD](project.md)
 
@@ -42,6 +42,7 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [Ejecución CPU y entornos invitados](emulation.md) | Selección del backend, entornos invitados, validación nativa y límites actuales |
 | [Ejecución de CPU](cpu-execution.md) | Configuración, capacidades, disponibilidad de backends y resultados tipados |
 | [Pruebas de bitvectors](solver.md) | Pruebas Z3 opcionales, síntesis condicionada, tests independientes y exportación |
+| [Imágenes y módulos del núcleo de Linux y Android](../linux-kernel.md) | Formatos de arranque, recuperación de símbolos, exportaciones del núcleo, enlace de módulos y llamadas acotadas en x86-64 y arm64 |
 | [Emulación de procesos invitados](process-emulation.md) | Perfil Linux ELF, inicio, servicios, límites y pruebas |
 | [Entornos de procesos macOS/iOS](darwin-emulation.md) | Inicio Mach-O, plataformas de dispositivo y simulador, servicios Darwin y reglas de páginas |
 | [macOS HVF](macos-hvf.md) | Ejecución por hardware con la ISA del host, permisos de firma, empaquetado y validación |

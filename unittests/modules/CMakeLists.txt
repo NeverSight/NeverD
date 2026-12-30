@@ -95,11 +95,20 @@ if(TARGET neverd_shared)
         COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_cli.py"
           --neverd "$<TARGET_FILE:neverd>"
+          --kernel-fixtures "${CMAKE_CURRENT_BINARY_DIR}/../emulation/kernel-fixtures"
           --library "$<TARGET_FILE:neverd_shared>")
       set_tests_properties(NeverDExecutionCLITests PROPERTIES
         LABELS "NeverDExecutionCLITests;Execution;CLI"
         TIMEOUT 90)
     else()
+      add_test(NAME NeverDLinuxSplitBTFCLI
+        COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_cli.py"
+          --neverd "$<TARGET_FILE:neverd>"
+          --library "$<TARGET_FILE:neverd_shared>" -k test_split_btf)
+      set_tests_properties(NeverDLinuxSplitBTFCLI PROPERTIES
+        LABELS "NeverDLinuxSplitBTFCLI;CLI"
+        TIMEOUT 90)
       add_test(NAME NeverDExecutionSDKDisabledCLITests
         COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_disabled_cli.py"

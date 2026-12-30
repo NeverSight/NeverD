@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Check Linux kernel helpers through the installed NeverD CLI.
+
+The image is copied into an otherwise empty directory. No companion files,
+kernel build, symbol server, Python packages or host module loader are needed.
+Only --backend requests execution of guest code.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+KERNEL_ABI = {"x86": "linux_kernel_i386", "x86_64": "sysv_amd64", "aarch64": "aapcs64"}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def check_parameters(request, arch):
+    """Exercise exported helpers without declaring a GKI branch in advance."""
+    abi = KERNEL_ABI[arch]
+    entries = {}
+    for name in ("kstrtoull", "kstrtoint", "kstrtobool"):
+        result = request("lookup", instance_id="core", symbol=name)
+        require(result["found"], f"missing {name}")
+        entries[name] = result["address"]
+
+    def convert(name, text, width, value, allowed=(0,)):
+        data = text.encode("ascii") + b"\0"
+        output = b"\xa5" * 16
+        args = [{"buffer": 0}]
+        if name != "kstrtobool":
+            args.append({"value": 0})
+        args.append({"buffer": 1})
+        buffers = [{"size": len(data), "input_hex": data.hex(), "capture": False},
+                   {"size": len(output), "input_hex": output.hex(), "capture": True}]
+        request("invoke", invocation={"entry": entries[name], "abi": abi,
+                                      "arguments": args, "buffers": buffers})
+        event = request("run")
+        require(event.get("reason") == "invocation_complete", event)
+        call = event["invocation"]
+        code = int(call["value"], 16) & 0xffffffff
+        if code >= 1 << 31:
+            code -= 1 << 32
+        require(code in allowed, f"{name}({text!r}) returned {code}")
+        if code == 0:
+            output = value.to_bytes(width, "little", signed=value < 0) + output[width:]
+        require(len(call["buffers"]) == 2 and not call["buffers"][0]["bytes_hex"] and
+                bytes.fromhex(call["buffers"][1]["bytes_hex"]) == output,
+                f"{name}({text!r}) output or sentinel differs")
+        return code
+
+    convert("kstrtoull", "+0x2a\n", 8, 42)
+    convert("kstrtoull", "09", 8, 0, (-22,))
+    convert("kstrtoull", "18446744073709551616", 8, 0, (-34,))
+    convert("kstrtoint", "-42\n", 4, -42)
+    convert("kstrtoint", "2147483648", 4, 0, (-34,))
+    convert("kstrtobool", "ON", 1, 1)
+    convert("kstrtobool", "of", 1, 0)
+    accepted = {}
+    for word, value in (("true", 1), ("false", 0), ("enable", 1), ("disable", 0)):
+        accepted[word] = convert("kstrtobool", word, 1, value, (0, -22)) == 0
+    return {"entries": entries, "boolean_inputs": accepted}
+
+
+def invoke_words(request, arch, entry, *numbers):
+    """Carry unsigned guest words, including values above INT64_MAX."""
+    arguments = [{"value": hex(n)} for n in numbers]
+    request("invoke", invocation={"entry": entry, "abi": KERNEL_ABI[arch],
+                                  "arguments": arguments})
+    event = request("run")
+    require(event.get("reason") == "invocation_complete", event)
+    return int(event["invocation"]["value"], 16)
+
+
+def check_mount_options(request, arch):
+    """Call the image's parser on a private option table and guest substrings."""
+    entries = {}
+    for name in ("match_token", "match_int"):
+        found = request("lookup", instance_id="core", symbol=name)
+        require(found["found"], f"missing {name}")
+        entries[name] = found["address"]
+
+    heap = request("inspect")["environment_report"]["heap"]
+    base = int(heap["base"], 16)
+    width = 4 if arch == "x86" else 8
+
+    def word(x):
+        return x.to_bytes(width, "little")
+
+    def invoke(name, *args):
+        code = invoke_words(request, arch, entries[name], *args) & 0xffffffff
+        return code - (1 << 32) if code >= 1 << 31 else code
+
+    def write(address, data):
+        request("write", address=hex(address), bytes_hex=data.hex())
+
+    def verify(address, expected, context):
+        data = request("read", address=hex(address), size=len(expected))
+        require(bytes.fromhex(data["bytes_hex"]) == expected,
+                f"{context} changed an unexpected byte or returned a wrong range")
+
+    # A match table stores an int followed by an aligned guest pointer.
+    # Output has room for three pairs of pointers and a trailing sentinel.
+    table, patterns, text, out = base, base + 64, base + 128, base + 192
+    strings = bytearray()
+    records = bytearray()
+    for token, pattern in enumerate((b"privport", b"port=%u", b"rfd=%u:%o:%x"), 11):
+        records.extend(word(token) + word(patterns + len(strings)))
+        strings.extend(pattern + b"\0")
+    records.extend(word(0xffffffb9) + word(0))  # Default token -71.
+    write(table, records)
+    write(patterns, strings)
+    sentinel = b"\xa5" * 64
+    tests = ((b"privport", 11, ()),
+             (b"port=0x2a", 12, (5, 9)),
+             (b"rfd=42:010:fa", 13, (4, 6, 7, 10, 11, 13)),
+             (b"port=-23", -71, (5, 5)),  # Failed scan still stores its range.
+             (b"unknown", -71, ()))
+    for value, token, offsets in tests:
+        write(text, value + b"\0")
+        write(out, sentinel)
+        result = invoke("match_token", text, table, out)
+        require(result == token, f"match_token({value!r}) returned {result}, expected {token}")
+        pairs = b"".join(word(text + offset) for offset in offsets)
+        verify(out, pairs + sentinel[len(pairs):], f"match_token({value!r})")
+
+    # Older kernels can fail every allocation in an isolated image. Record
+    # this separately and never count an unchanged output as a conversion.
+    statuses = {}
+    for label, value, expected in (("negative", b"-42", -42), ("prefix", b"31wrong", 31),
+                                   ("invalid", b"x", None), ("bytes_23", b"0" * 22 + b"1", 1),
+                                   ("bytes_24", b"0" * 23 + b"1", 1)):
+        write(text, value + b"7\0")  # The extra digit lies outside the substring.
+        write(table, word(text) + word(text + len(value)))
+        write(out, sentinel)
+        code = invoke("match_int", table, out)
+        if label == "negative":
+            allowed = (0, -12)
+        elif statuses["negative"] == -12:
+            allowed = (-12,)
+        elif label == "bytes_24":
+            allowed = (0, -34)
+        else:
+            allowed = (-22,) if expected is None else (0,)
+        require(code in allowed, f"match_int({value!r}) returned {code}, expected {allowed}")
+        result = sentinel if code else expected.to_bytes(4, "little", signed=True) + sentinel[4:]
+        verify(out, result, f"match_int({value!r})")
+        statuses[label] = code
+    return {"entries": entries, "token_cases": len(tests), "match_int": statuses}
+
+
+def check_roots(request, arch):
+    """Check exact squares and adjacent values around the guest sign bit."""
+    found = request("lookup", instance_id="core", symbol="int_sqrt")
+    require(found["found"], "missing int_sqrt")
+    bits = 32 if arch == "x86" else 64
+    root = 1 << (bits // 2)
+    inputs = [(1 << bits) - 1]
+    for boundary in (1, 42**2, root, 1 << (bits - 2), 1 << (bits - 1), (root - 1)**2):
+        inputs.extend((boundary - 1, boundary, boundary + 1))
+    for x in inputs:
+        actual = invoke_words(request, arch, found["address"], x)
+        expected = math.isqrt(x)
+        require(actual == expected, f"int_sqrt({x:#x}) returned {actual}, expected {expected}")
+    return len(inputs)
+
+
+def check_bit_counts(request, arch):
+    """Check every available software population count against the input bits."""
+    cases = {}
+    for width in (32, 8, 16, 64):
+        name = f"__sw_hweight{width}"
+        found = request("lookup", instance_id="core", symbol=name)
+        if not found["found"]:
+            require(width != 32, f"missing {name}")
+            continue
+        mask = (1 << width) - 1
+        inputs = [0, mask, mask - 1, mask // 3, mask // 3 * 2]
+        inputs.extend(1 << bit for bit in range(width))
+        if width == 64:
+            inputs.extend((0xffffffff, 1 << 32 | 1, 0xfedcba9876543210))
+        for x in inputs:
+            # Linux i386 passes the low and high halves in EAX and EDX.
+            words = (x & 0xffffffff, x >> 32) if arch == "x86" and width == 64 else (x,)
+            actual = invoke_words(request, arch, found["address"], *words)
+            expected = bin(x).count("1")
+            require(actual == expected, f"{name}({x:#x}) returned {actual}, expected {expected}")
+        cases[name] = len(inputs)
+    return cases
+
+
+def check_ticks(request, arch, configured):
+    """Check the running guest's conversions against USER_HZ and any IKCONFIG."""
+    entries = {}
+
+    def convert(name, number):
+        if name not in entries:
+            found = request("lookup", instance_id="core", symbol=name)
+            require(found["found"], f"missing {name}")
+            entries[name] = found["address"]
+        return invoke_words(request, arch, entries[name], number)
+
+    # Some GKI builds retain clock_t_to_jiffies in kallsyms but omit it
+    # from the public export table. Only invoke a resolved guest entry.
+    source = "clock_t_to_jiffies"
+    found = request("lookup", instance_id="core", symbol=source)
+    if found["found"]:
+        entries[source] = found["address"]
+        hz = convert(source, 100)
+    else:
+        # Two subsecond intervals avoid both MAX_JIFFY_OFFSET saturation
+        # in millisecond conversions and fixed-point error at a whole
+        # second. Each interval rounds up, so their sum is HZ + 1.
+        source = "__usecs_to_jiffies"
+        before = convert(source, 499999)
+        after = convert(source, 500001)
+        hz = before + after - 1
+        require((before, after) == ((hz + 1) // 2, hz // 2 + 1),
+                "kernel disagrees on ticks per second")
+    require(12 <= hz < 12288, f"unexpected kernel tick frequency {hz}")
+    if configured is not None:
+        require(str(hz) == configured, f"measured {hz} Hz differs from CONFIG_HZ={configured}")
+    max_offset = (1 << (30 if arch == "x86" else 62)) - 2
+    max_ms = (1 << 31) - 1
+    if hz > 1000:
+        max_ms = min(max_ms, convert("jiffies_to_msecs", max_offset) & 0xffffffff)
+    for value in (0, 1, 7, 999, 1000, 1001, 0x80000000):
+        expected = max_offset if value > max_ms else (value * hz + 999) // 1000
+        require(convert("__msecs_to_jiffies", value) == expected,
+                f"millisecond conversion differs for {value} at {hz} Hz")
+    for value in (0, 1, 1000, 3334):
+        require(convert("__usecs_to_jiffies", value) == (value * hz + 999999) // 1000000,
+                f"microsecond conversion differs for {value} at {hz} Hz")
+    return {"entries": entries, "tick_hz": hz, "source": source}
+
+
+def call(cli, directory, options, arch, configured_hz):
+    modules = {"modules": [{"id": "core", "image": str(directory / "payload")}]}
+    config = {
+        "environment": {"kind": "linux-kernel", "module_id": "core",
+                        "cpu": {"backend": options.backend}, "symbol": "int_sqrt",
+                        "arguments": [1764]},
+        "run": {"limits": {"instructions": 100000}},
+    }
+    if options.mount_options:
+        config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
+    paused = (options.parameters or options.ticks or options.edge_cases or
+              options.bit_counts or options.mount_options)
+    if paused:
+        config["run"]["pause_stages"] = ["loaded"]
+        if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options):
+            config["environment"].update(current_task={"size": 16384},
+                                         shadow_call_stack=True)
+    for name, value in (("modules", modules), ("call", config)):
+        (directory / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
+    command = [cli, "execution", "call.json", "--modules=modules.json"]
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        command, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=errors,
+    ) as process:
+        # A run completes asynchronously. Closing stdin or pipelining quit
+        # while the CPU is active requests a pause.
+        timer = threading.Timer(options.timeout, process.kill)
+        timer.start()
+
+        def receive():
+            line = process.stdout.readline()
+            if not line:
+                errors.seek(0)
+                detail = errors.read(2048).decode(errors="replace").strip()
+                raise ValueError(detail or "execution ended early or timed out")
+            return json.loads(line)
+
+        counter = 0
+
+        def request(op, **fields):
+            nonlocal counter
+            counter += 1
+            identifier = str(counter)
+            line = json.dumps({"id": identifier, "op": op, **fields}) + "\n"
+            process.stdin.write(line.encode())
+            process.stdin.flush()
+            reply = receive()
+            require(reply.get("id") == identifier and reply.get("ok"), reply)
+            return reply["result"]
+
+        try:
+            ready = receive()
+            require(ready.get("type") == "created", ready)
+            event = request("run")
+            checks = {}
+            if paused:
+                require(event.get("stage") == "loaded", event)
+                if options.edge_cases:
+                    checks["sqrt_cases"] = check_roots(request, arch)
+                if options.bit_counts:
+                    checks["bit_counts"] = check_bit_counts(request, arch)
+                if options.parameters:
+                    checks["parameters"] = check_parameters(request, arch)
+                if options.mount_options:
+                    checks["mount_options"] = check_mount_options(request, arch)
+                if options.ticks:
+                    checks["ticks"] = check_ticks(request, arch, configured_hz)
+                request("resume")
+                event = request("run")
+            require(event.get("state") == "completed", event)
+            report = request("inspect")["environment_report"]
+            request("quit")
+            require(process.wait() == 0, "execution CLI failed")
+            return report, checks
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+
+
+def check_unary_source(mode, code, name):
+    # Both decompilers can emit helper declarations and definitions first.
+    pattern = rb"\b" + re.escape(name.encode()) + rb"\s*\(([^()]*)\)\s*\{"
+    definition = re.search(pattern, code)
+    require(definition, f"{mode} did not define {name}")
+    params = definition[1].strip()
+    require(params not in (b"", b"void", b"...") and b"," not in params,
+            f"{mode} expected one {name} parameter, got {params!r}")
+    require(re.search(rb"\breturn\b\s*[^;\s]", code[definition.end():]),
+            f"{mode} produced no {name} return value")
+
+
+def check_image(cli, path, options):
+    with tempfile.TemporaryDirectory(prefix="neverd-kernel-") as scratch:
+        root = Path(scratch).resolve()
+        digest = hashlib.sha256()
+        with path.open("rb") as source, (root / "payload").open("wb") as copy:
+            while chunk := source.read(1 << 20):
+                digest.update(chunk)
+                copy.write(chunk)
+
+        def run(*args):
+            result = subprocess.run([cli, *args, "payload"], cwd=root,
+                                    capture_output=True, timeout=options.timeout)
+            require(result.returncode == 0,
+                    result.stderr[-2048:].decode(errors="replace") or args[0])
+            return result.stdout
+
+        header = json.loads(run("headers", "--json"))
+        require(header["target_profile"]["domain"] == "kernel" and
+                "linux_module" not in header, "expected a linked Linux kernel")
+        exports = json.loads(run("exports", "--json"))
+        require(len(exports) == header["export_count"], "export count differs")
+        entries = {int(e["addr"], 16) for e in exports if e["name"] == "int_sqrt"}
+        require(len(entries) == 1, "expected one exported int_sqrt address")
+        entry = entries.pop()
+        result = {"image": str(path), "sha256": digest.hexdigest(),
+                  "arch": header["arch"], "exports": len(exports),
+                  "int_sqrt": hex(entry)}
+        if "linux_boot" in header:
+            boot = header["linux_boot"]
+            offset, size = boot["payload_offset"], boot["payload_size"]
+            require(0 <= offset and 0 < size <= (root / "payload").stat().st_size - offset
+                    and boot["kernel_size"] > 0, "invalid Linux kernel payload extent")
+            if boot["compression"] == "none":
+                require(size == boot["kernel_size"], "inconsistent uncompressed size")
+                with (root / "payload").open("rb") as f:
+                    f.seek(offset)
+                    inner = hashlib.sha256()
+                    remaining = size
+                    while remaining:
+                        chunk = f.read(min(1 << 20, remaining))
+                        require(chunk, "truncated uncompressed kernel")
+                        inner.update(chunk)
+                        remaining -= len(chunk)
+                require(inner.hexdigest() == boot["kernel_sha256"],
+                        "decoded kernel digest differs from the stored bytes")
+            if boot.get("efi_zboot"):
+                require(header["arch"] == "aarch64" and boot["compression"] != "none",
+                        "invalid EFI zboot metadata")
+            if "initrd_offset" in boot or "initrd_size" in boot:
+                start, length = boot["initrd_offset"], boot["initrd_size"]
+                require(boot.get("unified_kernel_image") and
+                        boot.get("input_sha256") == digest.hexdigest() and
+                        0 < start and 0 < length <= (root / "payload").stat().st_size - start and
+                        (start + length <= offset or offset + size <= start),
+                        "invalid UKI initrd metadata")
+            result["linux_boot"] = boot
+        if "linux_arm64_image" in header:
+            arm = header["linux_arm64_image"]
+            require(header["arch"] == "aarch64" and arm["image_size"] > 0,
+                    "invalid arm64 Image description")
+            result["linux_arm64_image"] = arm
+        if "linux_identity" in header:
+            identity = header["linux_identity"]
+            require(identity["sysname"] == "Linux" and
+                    set(identity["uname"]) == {"nodename", "release", "version", "domainname"} and
+                    all(len(value.encode()) <= 64 and "\0" not in value
+                        for value in identity["uname"].values()),
+                    "invalid kernel UTS identity")
+            result["linux_identity"] = identity
+        if "linux_config" in header:
+            summary = header["linux_config"]
+            require("error" not in summary, summary.get("error", "invalid IKCONFIG"))
+            config = json.loads(run("headers", "--kernel-config", "--json"))
+            text = config["text"].encode("utf-8")
+            packed = bytes.fromhex(config["gzip_hex"])
+            require(len(packed) == summary["gzip_size"] and
+                    hashlib.sha256(packed).hexdigest() == summary["gzip_sha256"] and
+                    gzip.decompress(packed) == text,
+                    "embedded gzip member differs from the reported kernel configuration")
+            require(len(text) == summary["size"] and
+                    hashlib.sha256(text).hexdigest() == summary["sha256"] and
+                    len(config["options"]) == summary["option_count"] and
+                    all(config["options"].get(k) == v
+                        for k, v in summary["features"].items()),
+                    "embedded configuration differs from header summary")
+            result["linux_config"] = summary
+            page = header.get("linux_arm64_image", {}).get("page_size")
+            if page:
+                for size in (4, 16, 64):
+                    if config["options"].get(f"CONFIG_ARM64_{size}K_PAGES") == "y":
+                        require(page == size * 1024, "arm64 page size differs from IKCONFIG")
+        if options.decompile:
+            graph = json.loads(run("cfg", "--func", "int_sqrt", "--json"))
+            require(graph.get("nodes") and int(graph["entry"], 16) == entry,
+                    "named graph does not start at the exported int_sqrt entry")
+            by_address = json.loads(run("cfg", "--func", hex(entry), "--json"))
+            require(graph == by_address, "int_sqrt graphs differ by name and address")
+            result["cfg_blocks"] = len(graph["nodes"])
+            for mode, args in (("decompile", ("decompile",)),
+                               ("llvm", ("decompile", "--llvm")),
+                               ("fast-decompile", ("fast-decompile",))):
+                code = run(*args, "--func", "int_sqrt")
+                check_unary_source(mode, code, "int_sqrt")
+                result[mode + "_bytes"] = len(code)
+                if options.bit_counts:
+                    code = run(*args, "--func", "__sw_hweight32")
+                    check_unary_source(mode, code, "__sw_hweight32")
+                    result["hweight32_" + mode + "_bytes"] = len(code)
+        if options.backend:
+            require(header["arch"] in KERNEL_ABI, "execution requires i386, x86-64 or arm64")
+            if header["arch"] == "x86":
+                require(options.backend == "unicorn", "i386 execution requires --backend unicorn")
+            hz = header.get("linux_config", {}).get("features", {}).get("CONFIG_HZ")
+            report, checks = call(cli, root, options, header["arch"], hz)
+            require(report["image_sha256"].lower() == digest.hexdigest(),
+                    "execution input changed")
+            guest = entry
+            if "analysis_base" in report:
+                guest += int(report["base"], 16) - int(report["analysis_base"], 16)
+                result["guest_entry"] = hex(guest)
+            require(int(report["entry"], 16) == guest, "execution entry differs")
+            require(int(report["return_value"], 16) == 42, "int_sqrt(1764) != 42")
+            result.update(backend=options.backend, return_value=42)
+            if "per_cpu_base" in report:
+                result["per_cpu_base"] = report["per_cpu_base"]
+            page = header.get("linux_arm64_image", {}).get("page_size")
+            if page:
+                require(int(report["kernel_page_size"], 16) == page,
+                        "guest kernel page size differs from arm64 header")
+            result.update(checks)
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--neverd", default="neverd", help="CLI path")
+    parser.add_argument("--decompile", action="store_true",
+                        help="check int_sqrt graphs by name and address, then normal, LLVM and Fast output")
+    parser.add_argument("--backend", choices=("unicorn", "kvm", "hvf", "whp"),
+                        help="also call int_sqrt in the guest (i386 requires unicorn)")
+    parser.add_argument("--edge-cases", action="store_true",
+                        help="check guest word boundaries for int_sqrt against Python math.isqrt")
+    parser.add_argument("--bit-counts", action="store_true",
+                        help="call __sw_hweight32 and any available 8/16/64-bit helpers. "
+                             "With --decompile also check the 32-bit function signature")
+    parser.add_argument("--parameters", action="store_true",
+                        help="also check kstrtoull, kstrtoint and kstrtobool. "
+                             "On arm64 supply a 16 KiB zero task and private X18 stacks")
+    parser.add_argument("--mount-options", action="store_true",
+                        help="check guest match_token captures and match_int substring bounds")
+    parser.add_argument("--ticks", action="store_true",
+                        help="measure guest tick frequency and check millisecond "
+                             "and microsecond conversions against it")
+    parser.add_argument("--timeout", type=int, default=240, help="seconds per CLI process")
+    parser.add_argument("images", type=Path, nargs="+")
+    args = parser.parse_args()
+    if args.edge_cases and not args.backend:
+        parser.error("--edge-cases requires --backend")
+    if args.bit_counts and not args.backend:
+        parser.error("--bit-counts requires --backend")
+    if args.parameters and not args.backend:
+        parser.error("--parameters requires --backend")
+    if args.mount_options and not args.backend:
+        parser.error("--mount-options requires --backend")
+    if args.ticks and not args.backend:
+        parser.error("--ticks requires --backend")
+    cli = shutil.which(args.neverd)
+    if not cli or args.timeout < 1:
+        parser.error("provide an executable CLI and a positive timeout")
+    failed = False
+    for path in args.images:
+        try:
+            result = check_image(str(Path(cli).resolve()), path, args)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+            result = {"image": str(path), "error": str(error)}
+            failed = True
+        print(json.dumps(result), flush=True)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

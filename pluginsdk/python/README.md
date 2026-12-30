@@ -146,7 +146,7 @@ To read split BTF, call `session.load_split_btf(kernel_path)` on the module
 session and then `session.local_type("struct_name")` with the exact type
 name. Use the base kernel from the same build. The
 [Linux guide](https://github.com/NeverSight/NeverD/blob/dev/docs/linux-kernel.md)
-covers the corresponding CLI queries.
+covers the corresponding CLI queries and the bounded execution environment.
 
 Runnable host examples live under `examples/`: `minimal.py`,
 `analysis_report.py`, and `semantic_optimizer.py`. The last one exercises both

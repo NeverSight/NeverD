@@ -12,7 +12,8 @@ not select a Linux kernel version. GKI selection controls the implemented
 process-descriptor, vectored I/O, encoded CPU clock, extended-attribute
 query, eventfd write, timerfd read, futex, `epoll_pwait2` and `F_DUPFD_QUERY` contracts. Descriptor polling uses
 the shared Linux owner. The profile supplies no device, namespace, credentials
-or process inventory.
+or process inventory. See [kernel images and modules](linux-kernel.md) for
+the separate guest supervisor entry point.
 Existing unsupported services still stop explicitly. See the official
 [GKI release policy](https://source.android.com/docs/core/architecture/kernel/gki-releases).
 
@@ -43,7 +44,7 @@ verification and regression coverage before changing it. A selected released
 GKI branch and an explicit absent `pidfd_open` observation contradict each
 other and are rejected before image loading.
 
-## CPU placement and system statistics
+## CPU placement, system statistics and lock ownership
 
 All eight pinned syscall tables agree on these LP64 numbers. Each row
 uses the same [guest observations](process-emulation.md) for Linux traps
@@ -97,11 +98,115 @@ clears a stale pointer on registration. Specify `clear_on_register`
 from the matching source. The [process model](process-emulation.md)
 also describes placement, concurrency IDs and the disabled case.
 
+The [standalone module model](linux-kernel.md) uses the ordinary non-RT
+mutex owner word at offset zero. Check `include/linux/mutex.h` and
+`kernel/locking/mutex.c` through 6.6, then `include/linux/mutex_types.h`
+and `kernel/locking/mutex.h` in 6.12 and 6.18. All reserve the low three
+bits for waiters, handoff and pickup. `mutex_is_locked` masks them
+when checking for an owner. A mutation stops on any of these flags
+because it would need scheduler or wait-list state.
+
 The [CPU file preparation](linux-kernel.md#prepare-process-options-from-the-image)
 follows `drivers/base/cpu.c` in all eight releases. The possible, present
 and online sets are distinct. The offline formatter subtracts online from
 possible and appends any architecture-supplied range above `nr_cpu_ids - 1`.
 The kernel maximum comes from `NR_CPUS - 1`, independent of the task mask.
+
+## Wait queue helpers
+
+The [standalone module](linux-kernel.md#manage-a-wait-queue) uses the
+selected branch's `include/linux/wait.h` and `kernel/sched/wait.c` for
+priority insertion and empty wakes. The lock layout is a separate input.
+The table describes changes to `WQ_FLAG_EXCLUSIVE` by `add_wait_queue_priority`.
+An empty `__wake_up` returns zero only when the function returns a count.
+
+| Android branch | Priority bit | Ordinary priority insertion | Separate exclusive helper | `__wake_up` |
+|---|---|---|---|---|
+| 12 and 13 on 5.10 | none | unavailable | no | void |
+| 13 and 14 on 5.15 | `0x20` | set exclusive | no | void |
+| [14 on 6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/kernel/sched/wait.c) and 15 on 6.6 | `0x20` | set exclusive | no | count |
+| 16 on 6.12 | `0x10` | set exclusive | no | count |
+| [17 on 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/sched/wait.c) | `0x10` | preserve exclusive | yes | count |
+
+## Completion helpers
+
+[Immediate waits](linux-kernel.md#signal-and-consume-a-completion) use
+the same LP64 counter and simple wait queue on all eight branches with
+the supported lock layout. `wait_for_completion_state` is absent through
+[Android 14 on 5.15](https://android.googlesource.com/kernel/common/+/9938d39e2fe99593abe347df3b82ea2f85c83d1d/kernel/sched/completion.c)
+and available from
+[Android 14 on 6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/kernel/sched/completion.c).
+The module must still declare the qspinlock layout.
+
+## Driver output buffers
+
+The first four fields of `struct seq_file` in `include/linux/seq_file.h`
+have the same order on all eight branches. In `fs/seq_file.c` a single
+`seq_putc` can consume the last byte while `seq_write` treats an exact
+fit as overflow. Through 6.6 a module can import `seq_puts` directly.
+In 6.12 and 6.18 the inline wrapper selects `__seq_puts`, `seq_putc` or
+`seq_write`. The [driver example](linux-kernel.md#write-a-seq_file-record)
+checks the leaf functions directly.
+
+## Device tree cells
+
+Across the eight branches, `drivers/of/property.c` and `drivers/base/property.c`
+read the same big-endian cells for 8, 16, 32 and 64-bit values. A successful
+fixed-size device or firmware-node read returns zero. The variable-size
+OF helpers return the number copied. A null output on the device or
+firmware-node array helpers queries the count. The
+[device tree example](linux-kernel.md#read-device-tree-cells) keeps the
+original bytes so the caller can choose the appropriate width. For the
+file view, check `drivers/of/fdt.c` for synthesized names and
+`drivers/of/kobj.c` for restricted properties.
+
+A flattened zero-byte flag has a value pointer. On the pinned 5.10 and
+5.15 releases `of_property_read_string` checks that pointer, then fails
+to find a terminator and returns `-EILSEQ`. The pinned 6.1 and later
+releases check the length and return `-ENODATA`. The default follows the
+latter behavior. The array helper and the device and firmware-node
+string calls return `-ENODATA` for an empty flag on all eight releases.
+A one-byte value of `00` is a valid empty string on every release.
+
+For the [OF driver match](linux-kernel.md#match-a-device-tree-node-to-driver-modules),
+the modalias builder is in `drivers/of/device.c` or `drivers/of/module.c`.
+Across these releases `lib/vsprintf.c` formats the node name without a
+unit address. `scripts/mod/file2alias.c` emits both the base alias and
+a variant ending in `C*` to match compatible fallback lists.
+
+## Module parameters
+
+The [supervisor model](linux-kernel.md#standalone-module-helpers) uses
+`environment.gki` to select the `kstrtobool` prefixes in `lib/kstrtox.c`
+at the pins above. This setting is separate from the process model's
+`linux_kernel.gki`. A resolved export runs in the guest.
+
+The [`memscan` import](linux-kernel.md#parse-driver-strings) follows
+`lib/string.c` at these pins. Both 5.10 branches compare the complete
+`int` to each unsigned byte. Starting with 5.15 the search uses the
+low byte of the argument. For example, searching for `0x161` in
+`"ab"` over two bytes returns the end on 5.10 and the start on 5.15.
+
+The same selection sets the minimum tick count for a [recorded
+`msleep`](linux-kernel.md#replay-driver-delays). Through 6.6 the timeout
+is `msecs_to_jiffies(msecs) + 1`. In 6.12 and 6.18 it is the converted
+value alone. Check `kernel/time/timer.c` through 6.12 and
+`kernel/time/sleep_timeout.c` in 6.18. The range helpers use the states
+in `include/linux/sched.h` and the wrappers in `include/linux/delay.h`.
+
+| GKI series | Accepted prefixes, case-insensitive |
+|---|---|
+| 5.10, 5.15 | `y/n`, `1/0`, `on/of` |
+| 6.1, 6.6, 6.12 | The above plus `t/f` |
+| 6.18 | The above plus `e/d` |
+
+The helper looks at the second byte only for an initial `o`. No branch
+selection is needed for a prefix that has the same result on every
+supported branch. A version-dependent input without a selection stops
+with a diagnostic. An independently observed
+[`kstrtobool` mode](linux-kernel.md#standalone-module-helpers) can describe
+a kernel whose prefix handling differs from the release pins. A workload
+can select either that mode or the release contract.
 
 ## Counter sizes, descriptor identity and private waits
 

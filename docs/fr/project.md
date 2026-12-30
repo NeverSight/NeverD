@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD est un moteur d’analyse et de décompilation pour le code natif et les 
 - **Un pipeline, plusieurs sorties** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → PE / ELF / Mach-O réécrit (trampolines de section ou écrasement sur place).
 - **Conçu pour l’IA et les intégrateurs** — la CLI, les intégrateurs et les agents partagent un seul moteur, **`libneverd`**, via une API C pure aux erreurs déterministes, avec des sorties structurées en C, LLVM IR et JSON. Aucun d’eux n’est lié directement à Capstone, à LLVM ni au C++ interne.
 - **Boîte à outils d’analyse** — informations de débogage, signatures, plugins et passes d’obfuscation optionnelles.
-- **Exécution invitée** — des processus bornés, des bibliothèques natives Android et des pilotes Windows x64 s’exécutent sur Unicorn (exécution logicielle x64/ARM64) ou, sur les hôtes compatibles, sur KVM (Linux), WHP (Windows) ou HVF (macOS). Voir [Exécution CPU et environnements invités](emulation.md).
+- **Exécution invitée** — des processus bornés, des bibliothèques natives Android, [des fonctions et des modules du noyau Linux et Android](../linux-kernel.md) et des pilotes Windows x64 s’exécutent sur Unicorn (exécution logicielle x64/ARM64) ou, sur les hôtes compatibles, sur KVM (Linux), WHP (Windows) ou HVF (macOS). Voir [Exécution CPU et environnements invités](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

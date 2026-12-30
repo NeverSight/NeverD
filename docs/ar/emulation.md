@@ -1,6 +1,6 @@
 **اللغات**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← فهرس التوثيق](README.md)
 
@@ -15,6 +15,8 @@
 للعقود الأصلية المدعومة يختار `auto` خلفية KVM على Linux أو WHP على Windows أو [HVF على macOS](macos-hvf.md) عندما تتطابق ISA للضيف والمضيف. يستخدم التنفيذ عبر ISA مختلفة Unicorn؛ ويحتفظ `software-cpu-v1` وAPI V1 الأصلي بالتنفيذ البرمجي. تفشل الخلفية المحددة صراحةً إذا تعذر استخدامها دون رجوع تلقائي. يفحص التنفيذ الأصلي التعليمات المقبولة والعناوين والآثار قبل الدخول. لا تحدد افتراضية المضيف نظام الضيف؛ إذ تنمذج [ملفات Darwin](darwin-emulation.md) أنظمة macOS وiOS وiOS Simulator منفصلة. يتطلب HVF إذن `com.apple.security.hypervisor`.
 
 يغطي `driver-strict` / `checked-x64-v1` تنفيذ x64 المحدود؛ ويبقى تحميل برامج تشغيل Windows محصورًا في x64. يتضمن `checked-aarch64-v1` و`checked-user-aarch64-v1` عمليات ARM64 FP32/FP64 المحدودة وSIMD ثابت العرض وحالة FPCR/FPSR والمتجهات الكاملة. يسجل دليل Mac اجتياز ARM64 HVF للتحقق الأصلي؛ ولا يزال تحقق أحمال ARM64 KVM/WHP والقبول الكامل لـ Intel HVF قيد الإنجاز. دعم CPU لا يعني توافق كل برامج التشغيل أو التطبيقات.
+
+تستخدم [نواتا Linux وAndroid](../linux-kernel.md) عقود تنفيذ تخضع للتحقق في الوضع المميّز لاستدعاء دالة واحدة على x86-64 أو arm64. يربط المهايئ مجموعة الوحدات المعلنة في ذاكرة الضيف ويسجل النتائج في تقرير التنفيذ. تستخدم [مكتبات Android الأصلية](../android-native-emulation.md) ملفات تعريف مستقلة لوضع المستخدم على هاتين المعماريتين. يستخدم مهايئ نواة i386 نمط العنونة المسطحة بعرض 32 بت في Unicorn لاستدعاء الدوال ذات الوسائط العددية وتشغيل وحدات ELF32.
 
 <!-- i18n-section: windows-processes -->
 

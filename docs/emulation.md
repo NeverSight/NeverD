@@ -14,6 +14,14 @@ For supported native contracts, `auto` selects KVM on Linux, WHP on Windows or [
 
 `driver-strict` / `checked-x64-v1` covers bounded x64 execution; Windows driver loading remains x64. `checked-aarch64-v1` and `checked-user-aarch64-v1` include bounded ARM64 FP32/FP64, fixed-width SIMD and complete FPCR/FPSR/vector state. Native ARM64 HVF acceptance is recorded in the Mac guide; ARM64 KVM/WHP workload validation and complete Intel HVF acceptance remain pending. Supported CPU execution does not imply arbitrary driver or application compatibility.
 
+[Linux and Android kernels](linux-kernel.md) use the checked supervisor
+contracts for individual x86-64 and arm64 calls. The adapter resolves a
+declared module group into guest RAM and records call results in the
+execution report. [Android native libraries](android-native-emulation.md)
+use separate user-mode profiles for these architectures. The i386 kernel
+adapter uses the 32-bit flat Unicorn profile for scalar functions and
+ELF32 modules.
+
 <!-- i18n-section: windows-processes -->
 
 ## Windows processes and modules

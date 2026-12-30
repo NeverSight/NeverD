@@ -1,6 +1,6 @@
 **Lingue**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← Indice della documentazione](README.md)
 
@@ -15,6 +15,8 @@ L’esecuzione CPU separa ammissione ISA, memoria guest, trasporto del backend e
 Per i contratti nativi supportati, `auto` sceglie KVM su Linux, WHP su Windows o [HVF su macOS](macos-hvf.md), con la stessa ISA per ospite e host. ISA diverse usano Unicorn; `software-cpu-v1` e l’API V1 originale mantengono l’esecuzione software. Un backend esplicitamente scelto ma indisponibile fallisce senza ripiego. L’esecuzione nativa verifica istruzioni ammesse, indirizzi ed effetti prima dell’ingresso. La virtualizzazione dell’host non determina il sistema ospite: i [profili Darwin](darwin-emulation.md) modellano separatamente macOS, iOS e iOS Simulator. HVF richiede il diritto `com.apple.security.hypervisor`.
 
 `driver-strict` / `checked-x64-v1` copre esecuzione x64 limitata; il caricamento dei driver Windows resta x64. `checked-aarch64-v1` e `checked-user-aarch64-v1` includono ARM64 FP32/FP64 limitato, SIMD fisso e stato completo FPCR/FPSR/vettoriale. La guida Mac documenta l’accettazione nativa ARM64 HVF; restano da completare la verifica dei carichi ARM64 KVM/WHP e l’accettazione completa Intel HVF. Il supporto CPU non implica compatibilità con qualsiasi driver o applicazione.
+
+I [kernel Linux e Android](../linux-kernel.md) utilizzano contratti verificati in modalità supervisore per singole chiamate su x86-64 e arm64. L’adattatore collega il gruppo di moduli dichiarato nella RAM del guest e registra i risultati nel rapporto di esecuzione. Le [librerie native Android](../android-native-emulation.md) utilizzano profili distinti in modalità utente per queste architetture. Per le chiamate con argomenti scalari e i moduli ELF32, il componente per il kernel i386 usa lo spazio di indirizzamento lineare a 32 bit di Unicorn.
 
 <!-- i18n-section: windows-processes -->
 

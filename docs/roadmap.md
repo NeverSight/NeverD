@@ -184,11 +184,15 @@ Cross-cutting work that unblocks the items above and improves today’s native e
 | Docs / matrix | Update README support tables only after tests land |
 | Linux kernel contracts | Prioritize formal Android GKI 5.10–6.18 releases, then general Linux variants; verify each service against pinned source and keep unsupported semantics explicit |
 
-The [released GKI contract matrix](android-gki-kernels.md) currently implements
-the live-process `pidfd_open` subset across eight branches, including the
-6.12/6.18 thread flag distinction and shared descriptor ownership. Full kernel
-image/device execution, pidfd lifetime notifications and the remaining syscall
-surface are ongoing coverage, not implied by selecting a branch.
+The [released GKI contract matrix](android-gki-kernels.md) covers eight
+branches. The process model includes local pidfd transfers, signals and
+thread exit events, shared descriptors, vectored reads and writes, pipes,
+event counters, timer descriptors and cooperative private futex queues.
+[Kernel images and modules](linux-kernel.md) support x86-64 and arm64
+function calls with explicit providers, plus 32-bit scalar calls on i386.
+Kernel metadata queries can recover
+the embedded build configuration. Full boot, device execution, foreign
+task lifetime notifications and broader syscall coverage remain open.
 
 ---
 

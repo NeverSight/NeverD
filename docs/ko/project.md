@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 - **하나의 파이프라인, 다양한 출력** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 재작성된 PE / ELF / Mach-O(섹션 트램폴린 또는 제자리 덮어쓰기).
 - **AI와 통합 개발자를 위한 설계** — CLI, 통합 개발자, 에이전트는 순수 C API를 통해 하나의 엔진 **`libneverd`**를 공유합니다. 오류는 결정적이며, 구조화된 C, LLVM IR, JSON 출력을 제공합니다. 어느 쪽도 Capstone, LLVM, 내부 C++에 직접 링크하지 않습니다.
 - **분석 도구 모음** — 디버그 정보, 시그니처, 플러그인, 선택형 난독화 패스.
-- **게스트 실행** — 제한된 프로세스, Android 네이티브 라이브러리, x64 Windows 드라이버는 Unicorn(x64/ARM64 소프트웨어 실행) 위에서 실행되며, 지원되는 호스트에서는 KVM(Linux), WHP(Windows), HVF(macOS)도 사용할 수 있습니다. [CPU 실행과 게스트 환경](emulation.md)을 참고하세요.
+- **게스트 실행** — 제한된 프로세스, Android 네이티브 라이브러리, [Linux 및 Android 커널 함수와 모듈](../linux-kernel.md), x64 Windows 드라이버는 Unicorn(x64/ARM64 소프트웨어 실행) 위에서 실행되며, 지원되는 호스트에서는 KVM(Linux), WHP(Windows), HVF(macOS)도 사용할 수 있습니다. [CPU 실행과 게스트 환경](emulation.md)을 참고하세요.
 
 <!-- i18n-section: supported-targets -->
 

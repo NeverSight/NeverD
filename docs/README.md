@@ -44,6 +44,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [CPU execution and guest workloads](emulation.md) | Backend selection, guest environments, native validation and current limits |
 | [CPU execution](cpu-execution.md) | Validated configuration, capability queries, backend availability and typed CPU outcomes, independent of guest OS |
 | [Bitvector proof backends](solver.md) | Optional Z3 proofs, fail-closed synthesis, independent solver tests and query export |
+| [Linux and Android kernel images and modules](linux-kernel.md) | Boot wrappers, stripped symbols, kernel providers, module linking and bounded x86-64/arm64 calls |
 | [Guest process emulation](process-emulation.md) | Explicit Linux ELF64 process profile, startup stack, system calls, bounded output, CLI/C/Python and current limits |
 | [macOS/iOS process environments](darwin-emulation.md) | Mach-O startup, explicit device/simulator platforms, Darwin BSD services and page rules |
 | [macOS HVF](macos-hvf.md) | Host-native hardware execution, entitlements, packaging and validation |

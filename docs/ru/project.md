@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD — движок анализа и декомпиляции нативн
 - **Один конвейер, несколько результатов** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → перезаписанный PE / ELF / Mach-O (трамплины в секциях или перезапись на месте).
 - **Создан для ИИ и интеграторов** — CLI, интеграторы и агенты используют один движок, **`libneverd`**, через чистый C API с детерминированными ошибками и структурированным выводом в C, LLVM IR и JSON. Никто из них не линкуется напрямую с Capstone, LLVM или внутренним C++.
 - **Набор инструментов анализа** — отладочная информация, сигнатуры, плагины и необязательные проходы обфускации.
-- **Гостевое выполнение** — ограниченные процессы, нативные библиотеки Android и драйверы Windows x64 работают на Unicorn (программное выполнение x64/ARM64) или, на подходящих хостах, на KVM (Linux), WHP (Windows) либо HVF (macOS). См. [Выполнение CPU и гостевые среды](emulation.md).
+- **Гостевое выполнение** — ограниченные процессы, нативные библиотеки Android, [функции и модули ядра Linux и Android](../linux-kernel.md) и драйверы Windows x64 работают на Unicorn (программное выполнение x64/ARM64) или, на подходящих хостах, на KVM (Linux), WHP (Windows) либо HVF (macOS). См. [Выполнение CPU и гостевые среды](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

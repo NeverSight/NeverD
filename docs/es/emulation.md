@@ -1,6 +1,6 @@
 **Idiomas**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← Índice de documentación](README.md)
 
@@ -15,6 +15,8 @@ La ejecución CPU separa admisión ISA, memoria invitada, transporte del motor y
 Para los contratos nativos admitidos, `auto` elige KVM en Linux, WHP en Windows o [HVF en macOS](macos-hvf.md), con la misma ISA en huésped y host. Las ISA diferentes usan Unicorn; `software-cpu-v1` y la API V1 original conservan la ejecución por software. Si el backend elegido explícitamente no está disponible, falla sin alternativa automática. La ejecución nativa comprueba instrucciones admitidas, direcciones y efectos antes de entrar. La virtualización del host no determina el SO invitado: los [perfiles Darwin](darwin-emulation.md) modelan por separado macOS, iOS e iOS Simulator. HVF requiere el permiso `com.apple.security.hypervisor`.
 
 `driver-strict` / `checked-x64-v1` cubre ejecución x64 acotada; la carga de controladores Windows sigue limitada a x64. `checked-aarch64-v1` y `checked-user-aarch64-v1` incluyen ARM64 FP32/FP64 acotado, SIMD fijo y estado FPCR/FPSR/vectorial completo. La guía Mac registra la aceptación nativa ARM64 HVF; quedan pendientes la validación de cargas ARM64 KVM/WHP y la aceptación completa Intel HVF. El soporte de CPU no implica compatibilidad con cualquier controlador o aplicación.
+
+Los [núcleos de Linux y Android](../linux-kernel.md) usan contratos de ejecución supervisada con comprobaciones para llamadas individuales en x86-64 y arm64. El adaptador enlaza el grupo de módulos declarado en la RAM del invitado y registra los resultados en el informe de ejecución. Las [bibliotecas nativas de Android](../android-native-emulation.md) usan perfiles independientes en modo usuario para estas arquitecturas. El adaptador del núcleo i386 usa el espacio de direcciones plano de 32 bits de Unicorn para las llamadas con argumentos escalares y los módulos ELF32.
 
 <!-- i18n-section: windows-processes -->
 

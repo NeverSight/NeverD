@@ -424,7 +424,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd_execution_command_json",
           "neverd_execution_create_v1",
@@ -1755,7 +1755,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd execution",
           "neverd execution --modules",
@@ -2073,7 +2073,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd_execution_command_json",
           "neverd_execution_declare_binding_json",
@@ -9245,6 +9245,633 @@
         "cli": [
           "neverd types --btf-base"
         ],
+        "json": []
+      }
+    },
+    {
+      "id": "emulation.linux-kernel",
+      "kind": "execution",
+      "status": "experimental",
+      "owner": "emulation",
+      "targets": [
+        "x86",
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md",
+        "docs/runtime-modules.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "The linux-kernel environment invokes selected routines from linked i386, x86-64 or arm64 kernels and relocatable ELF modules in bounded guest memory. The i386 profile requires Unicorn and supports fixed 32-bit regparm(3) calls and a subset of byte and string helpers. Hardware boot, device initialization and loading code into the host kernel are outside this model.",
+        "Applications choose the kernel and module catalogue. Explicit provider order and .modinfo dependency resolution both check available version records and supported relocations. Module signature authentication and kernel admission policy are outside the model. Unsupported helper calls stop with diagnostics.",
+        "Standalone wait queues support one caller with an explicit four-byte qspinlock. Priority operations and the __wake_up return type need gki or waitqueue_abi. A non-empty wake stops before callbacks or scheduling.",
+        "Ordered bus, filesystem, transport and CPU hotplug registrations check object or callback identities. Resource lifetimes are observable without probing hardware, executing workers or invoking hotplug callbacks. Empty XArray and ID allocator cleanup require a verified layout and mark shift.",
+        "Standalone completions accept a four-byte qspinlock and an LP64 counter layout. A signal requires an empty wait list. Blocking paths stop without scheduling or advancing time.",
+        "Standalone packet cursors require explicit LP64 sk_buff offsets. Packet queues require an unlocked four-byte qspinlock at offset 20 and one caller. These helpers cannot transfer fragment data or send packets.",
+        "Standalone byte and string helpers use guest RAM and kernel character classes. String duplication requires a guest heap. Reads, writes and comparisons consume a shared service budget.",
+        "Standalone module function declarations supply call gates for known pointers. Opaque external objects have distinct unmapped addresses. Neither declaration supplies code or data, replaces a provider or satisfies an unmodeled call.",
+        "Typed Open Firmware nodes supply fixed and variable integer arrays from big-endian cells. Inline pointer dereferences require guest memory. These observations do not enumerate live devices.",
+        "Imported data pages are private and read-only unless individually marked writable. Named per-CPU slices share the declared writable GS or TPIDR_EL1 block. A caller-supplied byte stream can feed random helpers without reading host entropy.",
+        "Protocol registrations check the supplied objects and selectors. Legacy 6LoWPAN initialization runs a one-byte ID callback on the guest CPU. Packet delivery, network traffic and socket operations are outside the model.",
+        "Each character device range must fit within one major. Character devices and TTY drivers share the number space. Created classes use a guest heap and opaque identities. No host device or sysfs entry is created.",
+        "Explicitly empty PCI searches, ACPI bus types and a single notifier per imported bus support module startup and teardown. The environment does not enumerate devices or deliver bus events.",
+        "TTY allocation and USB serial registration require explicit LP64 layouts, guest objects and registration order. The model does not open ports or perform transfers.",
+        "Explicit delay records advance supplied clocks and guest jiffies for matching standalone module calls. No host sleep, interruptible wait or scheduler is involved.",
+        "Uncontended non-RT mutex helpers use a single explicit owner and the initialized guest owner word. Waiting, handoff, debug locks and signals are outside the model.",
+        "An arm64 environment can supply task bytes, an initial TPIDR_EL1 displacement and private X18 shadow stacks. Their layout and the behavior of version-specific module helpers require explicit input. There is no kernel task scheduler.",
+        "Execution uses the shared persistent execution interface. Its transport and module inventory are qualified separately in docs/runtime-modules.md."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxBootTests.cpp",
+          "filter": "LinuxBoot.AndroidVersionsUseOnlyTheirDeclaredKernel",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.FlatArm64UsesExactBoundariesAndParallelVersions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.InitializationInvocationAndCleanupShareOneInstance/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ModuleUsesOnlyTheDeclaredKernelsVersionedExports/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ExplicitDependenciesResolveAfterRelocation/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxArmTaskExecution.TaskPersistsAcrossSeparateShadowStacks/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.IntegerHelpersRetainWidthAndErrnoPrecedence/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.LinkedImageUsesLinkAddressesAndExplicitEntry/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.PrintkRetainsTextLevelAndStackArguments/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ArenaAlignmentZeroFillReuseAndLifetime/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDExecutionCAPITests",
+          "source": "unittests/ExecutionCAPITests.cpp",
+          "filter": "ExecutionCAPI.LinkedLinuxKernelExecutesAtHighX86Addresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DeclaredImportsShareExactGuestAddresses/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ImportedDataUsesReadOnlyGuestPages/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.SeqFileAppendsGuestBytesAndMarksOverflow/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DynamicDebugPreservesSiteAndDeviceIdentities/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.UncontendedMutexUsesGuestOwnerWord/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DeviceTreeSharesRawCellsAcrossTypedHelpers/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DelaysAdvanceObservedClocksAndReadOnlyTicks/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksMultiInstanceCPUStates/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialDriverLifetime/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialDriverRejectsInvalidUse/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialInitialSpeeds/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialArray/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialCore/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialOwnership/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialDetach/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ImportedDataWritesArePrivateAndOptIn/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationBindsBusNotifierToFunction/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationValidatesBusNotifierBeforeRun/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksACPIBusType/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyRequiresExplicitEmptyPCIInventory/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicySharesExplicitRandomBytesAcrossHelpers/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyRejectsInvalidBootstrapInput/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.PerCPUImportsShareDeclaredBytes/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.RejectsInvalidPerCPUImportRanges/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCharacterNumbersAndRollback/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCharacterIdentityAndRange/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCreatesAndDestroysClass/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationClassOwnershipFailures/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationRejectsInvalidCharacterLayouts/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationExecutesLegacyHeaderSetup/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationResumesInsideGuestCallback/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCallbackDuringInvocation/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationIncompleteCallbackStaysPending/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationChecksProtocolSelectors/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationRejectsInvalidProtocolLayouts/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationOnlyDestroysEmptyIDRs/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksTransportsAndFilesystem/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationDistinguishesUSBDeviceDriver/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationMatchesSASHandlesOnRelease/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationOnlyCleansEmptyXArrays/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyOnlyAnswersExplicitRescheduleCheck/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.SMBusChecksFramesShortReadsAndAdapterErrors/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
         "json": []
       }
     },

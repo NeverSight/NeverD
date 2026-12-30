@@ -369,6 +369,14 @@ cmake --build build-cpu --target NeverDParallelExecutionTests NeverDMMIOAtomicTe
 ctest --test-dir build-cpu/unittests/emulation -L '^NeverD(ParallelExecution|MMIOAtomic|RunControl)Tests$' --output-on-failure
 ```
 
+## 内核模块注册和读取测试
+
+`DriverRegistrationSocketAnd9PTransportIdentities` 验证按协议族编号注销，以及传输名称和回调身份。`DriverRegistrationBinaryFileChecksReadsAndRemoval` 测试两种 LP64 sysfs 布局、非零偏移、文件末尾、回调变更、目标缓冲区边界和注销后的访问。执行接口测试通过 CLI 和 SDK 运行内核指南中与这些功能、字符设备和 6LoWPAN 相关的示例。
+
+## i386 内核调用测试
+
+`LinuxI386Execution` 在 32 位 Unicorn 上执行 `-O0` 和 `-O2` 编译的链接镜像和 ELF32 模块，检查寄存器和栈参数、暂停后的缓冲区调用、代码与数据的 REL 重定位、版本和拒绝路径。`IntegerCallLayout.KernelI386*` 核对字长越界与失败后栈内容不变。`UnicornI386` 在来宾地址上限区分 DEC 与 REX 前缀。
+
 ## Linux 进程配置测试
 
 独立的[进程测试套件](process-emulation.md#验证)编译真实 x64/AArch64 ELF fixture。`NeverDLinuxProcessTests` 检查启动、program-header 策略、服务续接、二进制输出、来宾故障和资源停止。`NeverDProcessPublicTests` 通过 C API/CLI 验证且不修改分析映像。`NeverDExecutionSessionTests` 检查两个 CPU 共享内存／预算以及请求／故障恰好消费一次。`NeverDX64MemoryUpdateTests` 检查内存算术、SETcc、BT、XMM/MXCSR、写入观察器、REP 边界和预备设备读取。`DriverBackendParityTests.cpp` 运行原始与重定位 WDK fixture，并将完整可观察报告与 Unicorn 比较；缺失镜像／后端会明确跳过。

@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD ist eine Analyse- und Dekompilierungs-Engine für nativen Code und Smart 
 - **Eine Pipeline, mehrere Ausgaben** – `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → umgeschriebene PE- / ELF- / Mach-O-Datei (Abschnitts-Trampoline oder direktes Überschreiben).
 - **Für KI und Integratoren entwickelt** – CLI, Integratoren und Agenten teilen sich eine Engine, **`libneverd`**, über eine reine C-API mit deterministischen Fehlern und strukturierter Ausgabe in C, LLVM IR und JSON. Keiner von ihnen linkt Capstone, LLVM oder internes C++ direkt.
 - **Analyse-Toolkit** – Debug-Informationen, Signaturen, Plugins und optionale Obfuskations-Passes.
-- **Gastausführung** – Eingeschränkte Prozesse, native Android-Bibliotheken und x64-Windows-Treiber laufen auf Unicorn (x64/ARM64-Softwareausführung) oder, auf passenden Hosts, auf KVM (Linux), WHP (Windows) oder HVF (macOS). Siehe [CPU-Ausführung und Gastumgebungen](emulation.md).
+- **Gastausführung** – Eingeschränkte Prozesse, native Android-Bibliotheken, [Kernelfunktionen und -module für Linux und Android](../linux-kernel.md) und x64-Windows-Treiber laufen auf Unicorn (x64/ARM64-Softwareausführung) oder, auf passenden Hosts, auf KVM (Linux), WHP (Windows) oder HVF (macOS). Siehe [CPU-Ausführung und Gastumgebungen](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

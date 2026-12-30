@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD è un motore di analisi e decompilazione per codice nativo e smart contra
 - **Una pipeline, più output** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → PE / ELF / Mach-O riscritto (trampolini di sezione o sovrascrittura sul posto).
 - **Pensato per l’IA e per gli integratori** — CLI, integratori e agenti condividono un unico motore, **`libneverd`**, tramite un’API C pura con errori deterministici e output strutturato in C, LLVM IR e JSON. Nessuno di loro si collega direttamente a Capstone, LLVM o al C++ interno.
 - **Strumenti di analisi** — informazioni di debug, firme, plugin e passaggi di offuscamento opzionali.
-- **Esecuzione guest** — processi limitati, librerie native Android e driver Windows x64 vengono eseguiti su Unicorn (esecuzione software x64/ARM64) oppure, su host compatibili, su KVM (Linux), WHP (Windows) o HVF (macOS). Vedi [Esecuzione CPU e ambienti guest](emulation.md).
+- **Esecuzione guest** — processi limitati, librerie native Android, [funzioni e moduli del kernel Linux e Android](../linux-kernel.md) e driver Windows x64 vengono eseguiti su Unicorn (esecuzione software x64/ARM64) oppure, su host compatibili, su KVM (Linux), WHP (Windows) o HVF (macOS). Vedi [Esecuzione CPU e ambienti guest](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

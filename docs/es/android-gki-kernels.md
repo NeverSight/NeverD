@@ -59,6 +59,26 @@ Las reglas se comprobaron en las ocho versiones inmutables de `fs/select.c`: `pp
 
 Las notificaciones de salida y recolección varían por versión y quedan fuera del subconjunto de tareas vivas fijas. Las esperas bloqueantes, máscaras temporales, señales y wrappers Bionic `ppoll` con nombre requieren contratos propios.
 
+## Lectura y listado de atributos extendidos
+
+`linux_kernel.gki` o `linux_kernel.xattr_query_import` fija el orden de comprobación para `getxattr`, `lgetxattr` y `fgetxattr`. `listxattr`, `llistxattr` y `flistxattr` no lo requieren. En x86-64 y arm64 se admiten llamadas directas, `syscall` y las seis funciones homónimas de Bionic.
+
+Añada `extended_attributes` a un archivo normal en `linux_files.files`. Cada entrada de `queries` contiene `bytes_hex` o un `errno` positivo (1–4095). `list` devuelve los nombres visibles en orden, cada uno terminado en NUL. Para un error de listado use `list_errno` en su lugar. En el ejemplo, `user.kind` devuelve tres bytes y la lista 22. Leer `user.hidden` detiene la ejecución porque falta el resultado.
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+El tamaño cero devuelve la longitud necesaria. Si falta espacio se devuelve `ERANGE` sin modificar el búfer. Un valor o una lista vacíos devuelven cero. Cambiar el nombre conserva las observaciones y leer no altera la posición del archivo. Quedan fuera otros objetos, el seguimiento de enlaces simbólicos, `getxattrat` y las modificaciones.
+
 ## Subconjunto de relojes CPU de proceso
 
 Con GKI explícito, `clock_gettime` admite ID negativos codificados de proceso PROF, VIRT y SCHED e interpreta los 32 bits bajos con signo. PID y tipo identifican una muestra explícita de `linux_time`. El proceso actual es implícito; los demás deben declararse líderes de grupo vivos en el catálogo cerrado antes de proporcionar su muestra.
@@ -67,7 +87,7 @@ Con GKI explícito, `clock_gettime` admite ID negativos codificados de proceso P
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006` es SCHED del PID 2000. PROF y VIRT son independientes. Los ID actuales SCHED 2, -6 (PID cero) y -8006 (PID 1000) comparten muestra; los alias PROF son -8/-8008 y VIRT -7/-8007. Se rechazan alias duplicados incluso con valores iguales. Los segundos CPU son no negativos y los nanosegundos normalizados. El avance inactivo solo cambia los relojes de pared 0, 1 y 7; las muestras CPU quedan fijas. La ejecución no deduce consumo CPU.
+`-16006` es SCHED del PID 2000. PROF y VIRT son independientes. Los ID actuales SCHED 2, -6 (PID cero) y -8006 (PID 1000) comparten muestra; los alias PROF son -8/-8008 y VIRT -7/-8007. Se rechazan alias duplicados incluso con valores iguales. Los segundos CPU son no negativos y los nanosegundos normalizados. El avance inactivo solo cambia los relojes de pared 0, 1, 4 y 7; las muestras CPU quedan fijas. La ejecución no deduce consumo CPU.
 
 El TID propio de la tarea actual también identifica su grupo, incluidos los hilos cooperativos Android sin catálogo externo. Un PID externo ausente del catálogo cerrado o vivo sin ser líder devuelve `EINVAL` antes de acceder al destino. Omitir el catálogo o la muestra de un grupo conocido deja la operación sin soporte antes de copiar. Un tipo inválido devuelve `EINVAL`; una muestra válida puede producir `EFAULT` en la copia de usuario. Los traps conservan errores negativos; solo Bionic actualiza errno y devuelve -1.
 
@@ -86,7 +106,7 @@ Las reglas siguen `pid_for_clock`, `posix_cpu_clock_get`, el despachador y las d
 
 `init/Kconfig` de las versiones fijadas activa los temporizadores POSIX por defecto; los defconfig GKI no los desactivan. Véase [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-La distinción FD y el enrutamiento CPU siguen también el [despachador 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) y las [definiciones de ID](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) fijados. Los relojes FD y CPU codificados por hilo siguen sin soporte. El catálogo es una observación invitada fija; permisos, espacios de nombres, vida del proceso y contabilidad CPU requieren sus propios contratos.
+La distinción FD y el enrutamiento CPU siguen también el [despachador 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) y las [definiciones de ID](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) fijados. Los relojes FD siguen sin soporte. Los relojes de CPU codificados por hilo siguen la vida de cada hilo local. El ID 3 identifica al hilo que llama. El catálogo es una observación invitada fija; permisos, espacios de nombres, vida del proceso y contabilidad CPU requieren sus propios contratos.
 
 ## Validación y cobertura pendiente
 

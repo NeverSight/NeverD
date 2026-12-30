@@ -6,9 +6,10 @@
 and debug files. System files and privately built modules use the same interface.
 The resource layer supports eager/lazy preparation, strict debug identity,
 transactional guest mappings and resource repair at validated CPU stops.
-The C SDK, Python binding and JSON-lines CLI expose the same persistent raw-buffer
-execution owner. Its only registered environment is `buffer`; other environment
-kinds fail explicitly. Windows driver and Ring3 adapters are separate consumers.
+The C SDK, Python binding and JSON-lines CLI share a persistent execution
+owner. Registered environments include `buffer` and
+[`linux-kernel`](linux-kernel.md). Windows driver and Ring3 adapters are
+separate consumers.
 
 ## Declare and prepare inputs
 
@@ -184,7 +185,9 @@ prepared image, byte accounting or revision. Replacing an already declared
 debug input is unsupported.
 
 `lookupSymbol()` returns an original image address and symbol kind, not an
-implicitly chosen guest address. Equal-name observations at different addresses
+implicitly chosen guest address. For a flat arm64 Linux kernel with no native
+export directory it also uses [verified code exports](linux-kernel.md#inspect-the-input).
+Equal-name observations at different addresses
 or with incompatible kinds fail as ambiguous. Symbol names and debug presence
 do not authorize native execution or make runtime global values known.
 
@@ -424,8 +427,14 @@ handle, or using a released handle, fails explicitly.
 
 The configuration has an explicit `environment` object, optional `run` controls
 and optional `bindings`. The `buffer` kind accepts explicitly supplied CPU
-instruction/data bytes without an OS loader; other environment kinds fail with an
-unsupported-environment error; they never select a fallback. Ring3 execution remains a reserved integration point.
+instruction/data bytes without an OS loader. The [`linux-kernel` kind](linux-kernel.md)
+takes a module catalogue, a primary binary and optional ordered providers.
+For a 32-bit x86 buffer, select `"architecture":"x86"`,
+`"contract":"software-cpu-v1"` and `"backend":"unicorn"` in `cpu`.
+In that mode the CPU can pause on instruction fetches, selected integer
+loads and byte iterations of `REP MOVSB`. The environment and resource
+policy must also accept the request. Unsupported faults are terminal.
+Unknown kinds fail explicitly. Ring3 execution remains a reserved integration point.
 
 ```json
 {
@@ -489,7 +498,7 @@ through `ImageMappingPlan` and the common module transaction, preserving segment
 permissions; a nonzero entry in nonexecutable RAM is rejected. OS relocation/import/model policy belongs to each separately registered adapter.
 Mapped symbols do not imply modeled API behavior. Python `HostAPI` has matching
 ctypes handles, structure, owned-string and byte-buffer signatures.
-The [Python Execution context manager](../pluginsdk/python/README.md)
+The [Python Execution context manager](linux-kernel.md#call-a-kernel-from-python)
 creates and releases the catalogue and execution handles. Its `command`
 method assigns request IDs and returns the native result object. Use
 `command("state")` or `command("pause")` from a second thread during a run.
@@ -637,7 +646,7 @@ and an optional `offset`. These representations cannot be mixed in one argument.
 ```
 
 The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
-`linux_kernel_i386`.
+[`linux_kernel_i386`](linux-kernel.md#run-an-i386-kernel-function).
 Each value, guest address and stack slot in that last ABI is one 32-bit
 word. The engine checks the
 actual architecture, stage, private stack and environment capabilities before
@@ -678,8 +687,8 @@ The run validates an environment's stage inventory and the caller's requested
 `PauseStages` at creation. A `StageBoundary` pauses only when selected. The
 inventory supports future application environments without requiring kernel
 names, `DriverEntry`, Windows or a particular loader. Raw-buffer environments
-exercise the generic layer. Future OS adapters can publish their stage inventory
-through this same boundary; this change registers only the buffer environment.
+exercise the generic layer. The Linux supervisor adapter publishes `loaded`,
+`returned` and optional `cleaned` boundaries through the same interface.
 
 `ExecutionRun::create` optionally adopts a shared budget with matching limits and
 time policy. Existing instruction/event usage and active/deadline time are not

@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 - **1 本のパイプライン、複数の出力先** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 書き換え済みの PE / ELF / Mach-O（セクショントランポリンまたはインプレース上書き）。
 - **AI とインテグレーター向け** — CLI、インテグレーター、エージェントは、純粋な C API を通じて同じエンジン **`libneverd`** を共有します。エラーは決定的で、構造化された C、LLVM IR、JSON を出力できます。いずれも Capstone、LLVM、内部 C++ に直接リンクしません。
 - **解析ツールキット** — デバッグ情報、シグネチャ、プラグイン、オプションの難読化パス。
-- **ゲスト実行** — 制限付きプロセス、Android のネイティブライブラリ、x64 Windows ドライバーは Unicorn（x64/ARM64 のソフトウェア実行）上で動作し、対応するホストでは KVM（Linux）、WHP（Windows）、HVF（macOS）も使えます。[CPU 実行とゲスト環境](emulation.md)を参照してください。
+- **ゲスト実行** — 制限付きプロセス、Android のネイティブライブラリ、[Linux と Android のカーネル関数およびモジュール](../linux-kernel.md)、x64 Windows ドライバーは Unicorn（x64/ARM64 のソフトウェア実行）上で動作し、対応するホストでは KVM（Linux）、WHP（Windows）、HVF（macOS）も使えます。[CPU 実行とゲスト環境](emulation.md)を参照してください。
 
 <!-- i18n-section: supported-targets -->
 

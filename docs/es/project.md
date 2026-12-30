@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD es un motor de análisis y descompilación de código nativo y contratos 
 - **Un pipeline, varias salidas** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → PE / ELF / Mach-O reescrito (trampolines de sección o sobrescritura in situ).
 - **Pensado para la IA y los integradores** — la CLI, los integradores y los agentes comparten un único motor, **`libneverd`**, mediante una API C pura con errores deterministas y salida estructurada en C, LLVM IR y JSON. Ninguno se enlaza directamente con Capstone, LLVM ni el C++ interno.
 - **Conjunto de herramientas de análisis** — información de depuración, firmas, plugins y pasadas de ofuscación opcionales.
-- **Ejecución de invitados** — procesos acotados, bibliotecas nativas de Android y controladores x64 de Windows se ejecutan sobre Unicorn (ejecución por software x64/ARM64) o, en hosts compatibles, sobre KVM (Linux), WHP (Windows) o HVF (macOS). Consulta [Ejecución CPU y entornos invitados](emulation.md).
+- **Ejecución de invitados** — procesos acotados, bibliotecas nativas de Android, [funciones y módulos del núcleo de Linux y Android](../linux-kernel.md) y controladores x64 de Windows se ejecutan sobre Unicorn (ejecución por software x64/ARM64) o, en hosts compatibles, sobre KVM (Linux), WHP (Windows) o HVF (macOS). Consulta [Ejecución CPU y entornos invitados](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

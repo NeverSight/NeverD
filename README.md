@@ -44,7 +44,7 @@ NeverD is a native and smart-contract analysis and decompilation engine built on
 - **One pipeline, several exits** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → rewritten PE / ELF / Mach-O (section trampolines or in-place overwrite).
 - **Built for AI and integrators** — the CLI, integrators and agents share one engine, **`libneverd`**, through a pure C API with deterministic errors and structured C, LLVM IR and JSON output. None of them links Capstone, LLVM or internal C++ directly.
 - **Analysis toolkit** — debug info, signatures, plugins and optional obfuscation passes.
-- **Guest execution** — bounded processes, Android native libraries and x64 Windows drivers run on Unicorn (x64/ARM64 software execution) or, on matching hosts, KVM (Linux), WHP (Windows) or HVF (macOS). See [CPU execution and guest workloads](docs/emulation.md).
+- **Guest execution** — bounded processes, Android native libraries, [Linux and Android kernel functions and modules](docs/linux-kernel.md) and x64 Windows drivers run on Unicorn (x64/ARM64 software execution) or, on matching hosts, KVM (Linux), WHP (Windows) or HVF (macOS). See [CPU execution and guest workloads](docs/emulation.md).
 
 <!-- i18n-section: supported-targets -->
 

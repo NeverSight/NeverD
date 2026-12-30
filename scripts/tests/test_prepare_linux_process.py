@@ -11,6 +11,11 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_linux_process import process_options, unique_object
+from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
+from linux_module_providers import provider_paths
+from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_layouts, driver_types,
+                                  module_options, per_cpu_template, queue_layout, socket_buffer_layout,
+                                  driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
 from linux_module_catalogue import DriverAliases, of_node
 
@@ -310,6 +315,4020 @@ class CPUTopologyTests(unittest.TestCase):
         kernel["linux_arm64_image"] = {"page_size": 16384}
         result = process_options(kernel, guest, {}, topology=snapshot)
         self.assertEqual(self.files(result)["/sys/devices/system/cpu/online"], (ids + "\n").encode())
+
+
+class XArrayInitializerTests(unittest.TestCase):
+    def setUp(self):
+        self.symbols = [dict(name="ids", addr="0x110", size=16),
+                        dict(name="ports", addr="0x120", size=24)]
+        self.sections = [dict(name=".data", va="0x100", size=56, file_sz=56, flags="RW-"),
+                         dict(name=".symtab", va="0x0", size=500, file_sz=500, flags="---")]
+        self.relocs = [dict(addr="0x10", section=".rela.data", target_section=".text")]
+        self.data = {
+            0x110: struct.pack("<IIQ", 0, 5 | 1 << 27, 0),
+            0x120: struct.pack("<IIQII", 0, 4 | 1 << 27, 0, 7, 0),
+        }
+
+    def resolve(self, *roots):
+        return xarray_roots(roots, self.symbols, self.sections, self.relocs,
+                            lambda address, size: self.data[address][:size])
+
+    def test_i386_static_roots_use_a_four_byte_head_and_rel_span(self):
+        symbols = [dict(name="numbers", addr="0x104", size=12),
+                   dict(name="ports", addr="0x114", size=20)]
+        roots = {0x104: struct.pack("<III", 0, 5 | 1 << 25, 0),
+                 0x114: struct.pack("<IIIII", 0, 4 | 1 << 25, 0, 9, 0)}
+
+        def read(offset=0):
+            row = dict(target_section=".data", addr=hex(offset))
+            return xarray_roots(["numbers", "ports"], symbols, self.sections, [row],
+                                lambda a, n: roots[a][:n], arch="x86")
+
+        self.assertEqual(read(), (25, True))
+        self.assertEqual(read(16), (25, True))
+        for offset in (1, 8, 15, 17, 39):
+            with self.assertRaisesRegex(ValueError, "relocation"):
+                read(offset)
+        for addr, fields in ((0x104, (0, 8)), (0x114, (0, 8, 16))):
+            data = roots[addr]
+            for field in fields:
+                roots[addr] = data[:field] + b"\1" + data[field + 1:]
+                with self.assertRaisesRegex(ValueError, "empty"):
+                    read()
+            roots[addr] = data
+        symbols[0].update(size=16)
+        with self.assertRaisesRegex(ValueError, "extent"):
+            read()
+
+    def test_static_ida_idr_and_array_roots_must_agree(self):
+        self.assertEqual(self.resolve("ids"), (27, False))
+        self.assertEqual(self.resolve("ports"), (27, True))
+        self.assertEqual(self.resolve("ports", "ids"), (27, True))
+        for mark in (6, 25, 26, 28, 29):
+            for policy in (4, 5, 6):
+                self.data[0x110] = struct.pack("<IIQ", 0, policy | 1 << mark, 0)
+                self.assertEqual(self.resolve("ids"), (mark, False))
+                with self.assertRaisesRegex(ValueError, "disagree"):
+                    self.resolve("ids", "ports")
+
+    def test_relocations_use_the_destination_and_section_relative_offset(self):
+        for addr in (9, 16, 20, 31):
+            self.relocs = [dict(addr=hex(addr), section=".rela.text", target_section=".data")]
+            with self.assertRaisesRegex(ValueError, "relocation in"):
+                self.resolve("ids")
+        self.relocs = [dict(addr="0x20", target_section=".data")]
+        self.assertEqual(self.resolve("ids"), (27, False))
+        self.relocs = [dict(addr="0x24", section=".rela.data")]
+        with self.assertRaisesRegex(ValueError, "target_section"):
+            self.resolve("ports")
+
+    def test_duplicate_names_and_non_storage_cannot_supply_roots(self):
+        for names in ((), ("",), ("missing",), ("ids", "ids")):
+            with self.assertRaises(ValueError):
+                self.resolve(*names)
+        self.symbols.append(self.symbols[0])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            self.resolve("ids")
+        self.symbols.pop()
+        for prop in (dict(addr="0x102"), dict(size=8), dict(size=16.0), dict(addr="-0x8")):
+            self.symbols[0] = dict(dict(name="ids", addr="0x110", size=16), **prop)
+            with self.assertRaisesRegex(ValueError, "extent"):
+                self.resolve("ids")
+        mapping = self.sections[0]
+        for prop in (dict(flags="R--"), dict(flags="RWX"), dict(file_sz=55), dict(size=55)):
+            self.sections[0] = dict(mapping, **prop)
+            with self.assertRaisesRegex(ValueError, "storage"):
+                self.resolve("ports")
+        self.sections[0] = mapping
+        self.sections.append(dict(mapping, va="0x200"))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.resolve("ports")
+
+    def test_empty_root_and_single_free_mark_are_required(self):
+        for flags in (0, 4, 12, 36, 1 << 27, 4 | 3 << 27, 5 | 1 << 30, 7 | 1 << 27):
+            self.data[0x110] = struct.pack("<IIQ", 0, flags, 0)
+            with self.assertRaisesRegex(ValueError, "free mark"):
+                self.resolve("ids")
+        for i in (0, 3, 8, 15, 20, 23):
+            data = bytearray(struct.pack("<IIQII", 0, 4 | 1 << 27, 0, 17, 0))
+            data[i] = 1
+            self.data[0x120] = data
+            with self.assertRaisesRegex(ValueError, "empty"):
+                self.resolve("ports")
+        self.data[0x120] = bytes(23)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            self.resolve("ports")
+
+
+class StaticDriverCallbackTests(unittest.TestCase):
+    def setUp(self):
+        self.obj = dict(name="family", addr="0x1080", size=24)
+        self.create = dict(name="create", offset=8, size=8)
+        self.symbols = [self.obj, dict(name="open", addr="0x4190", size=48)]
+        self.sections = [dict(name=".init", flags="---", va="0x1000", size=256, file_sz=256),
+                         dict(name=".data", flags="RW-", va="0x1000", size=256, file_sz=256),
+                         dict(name=".text", flags="R-X", va="0x4000", size=512, file_sz=512)]
+        self.reloc = dict(addr="0x88", type=257, section=".rela.unrelated", target_section=".data",
+                          symbol="", symbol_type=3, symbol_section=".text", symbol_value="0x0",
+                          addend=0x190)
+
+    def resolve(self, *rows, arch="aarch64"):
+        return pointer_symbol(arch, self.obj, self.create, self.symbols, self.sections, rows,
+                               simple_reader=False)
+
+    def test_runtime_initialized_work_requires_an_explicit_callback(self):
+        item = dict(work="task")
+        table = dict(symbols=[dict(name="task", addr="0x1010", size=16)],
+                     sections=[dict(self.sections[1], name=".bss", file_sz=0)], relocs=[])
+
+        def prepare():
+            prepare_driver_objects(dict(deferred_work=[item]), "x86", {}, table.__getitem__,
+                                   import_addresses=False)
+
+        with self.assertRaisesRegex(ValueError, "INIT_WORK.*deferred_work.function"):
+            prepare()
+        self.assertNotIn("function", item)
+        item["function"] = "start"
+        prepare()
+        self.assertEqual(item["function"], "start")
+
+    def test_i386_work_uses_the_fourth_guest_word_and_implicit_addend(self):
+        obj = dict(self.obj, size=16)
+        row = dict(self.reloc, addr="0x8c", type=1, addend=0, implicit_addend=0x190)
+        table = dict(sections=self.sections, symbols=[obj, self.symbols[1]], relocs=[row])
+
+        def resolve():
+            env = dict(deferred_work=[dict(work="family")])
+            prepare_driver_objects(env, "x86", {}, table.__getitem__, import_addresses=False)
+            return env["deferred_work"][0]["function"]
+
+        self.assertEqual(resolve(), "open")
+        row.update(addr="0x88")
+        with self.assertRaisesRegex(ValueError, "relocation"):
+            resolve()
+        obj.update(size=32)
+        with self.assertRaisesRegex(ValueError, "work_struct size"):
+            resolve()
+
+    def test_platform_selection_checks_probe_name_and_initialized_storage(self):
+        obj = dict(self.obj, size=208, addr="0x1010")
+        state = dict(name="state", addr="0x1008", size=8)
+        data = dict(self.sections[1], file_sz=224)
+        strings = dict(name=".rodata", flags="R--", va="0x7000", file_sz=24, size=48)
+        symbols = [state, obj, self.symbols[1]]
+        probe = dict(self.reloc, addr="0x10")
+        name = dict(self.reloc, addr="0x40", symbol_section=".rodata", addend=8)
+        table = dict(symbols=symbols, sections=[data, self.sections[2], strings], relocs=[probe, name])
+        fields = [dict(name="probe", offset=0, bitOffset=0, kind="field", size=8,
+                       type="int32_t (*)(struct platform_device *)"),
+                  dict(name="driver", offset=48, bitOffset=384, kind="field", size=144,
+                       type="struct device_driver")]
+        types = {"platform_driver": dict(name="platform_driver", size=208, members=fields)}
+
+        def prepare(arch="aarch64", raw=b"device\0", **options):
+            def read(addr, count):
+                self.assertEqual((addr, count), (0x7008, 16))
+                return raw.ljust(count, b"\0")
+            item = dict(bus="platform", errno=0, **options)
+            prepare_driver_objects(dict(driver_registrations=[item]), arch, types,
+                                   table.__getitem__, import_addresses=False, read_bytes=read)
+            return item["driver"]
+
+        for arch, absolute in (("x86_64", 1), ("aarch64", 257)):
+            probe["type"] = name["type"] = absolute
+            self.assertEqual(prepare(arch), "family")
+        with self.assertRaisesRegex(ValueError, "found 8"):
+            prepare(driver="state")
+        for row, key, bad in ((probe, "addend", 0x194), (name, "addr", "0x41"),
+                              (name, "addend", 24), (name, "symbol_type", 2),
+                              (strings, "flags", "RW-"), (data, "file_sz", 223),
+                              (data, "flags", "R--"), (obj, "size", 192),
+                              (fields[0], "type", "void (*)(void)")):
+            old, row[key] = row[key], bad
+            with self.assertRaises(ValueError):
+                prepare()
+            row[key] = old
+        symbols.append(dict(obj, name="another"))
+        with self.assertRaisesRegex(ValueError, "specify driver explicitly"):
+            prepare()
+        self.assertEqual(prepare(driver="family"), "family")
+        symbols.pop()
+        for invalid in (b"", b"bad/name", b"bad\n", b"X" * 16):
+            with self.assertRaisesRegex(ValueError, "platform_driver name"):
+                prepare(raw=invalid)
+
+    def test_net_device_transmitter_must_match_the_ops_relocation(self):
+        fields = [dict(name="ndo_start_xmit", offset=32, size=8)]
+        types = {"net_device_ops": dict(name="net_device_ops", size=96, members=fields)}
+        row = dict(self.reloc, addr="0xa0")
+        ops = dict(self.obj, size=96)
+        table = dict(symbols=[ops, self.symbols[1]], sections=self.sections, relocs=[row])
+
+        def prepare(**options):
+            item = dict(net_device="nd%d", ops="family", **options)
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types,
+                                   table.__getitem__, import_addresses=False)
+            return item["start_xmit"]
+
+        self.assertEqual(prepare(), "open")
+        self.assertEqual(prepare(start_xmit="open"), "open")
+        with self.assertRaisesRegex(ValueError, "conflicts with module relocation"):
+            prepare(start_xmit="other")
+        for obj, field, bad in ((ops, "size", 88), (row, "addend", 0x194), (row, "type", 1),
+                                (row, "addr", "0x98"), (fields[0], "name", "ndo_init")):
+            old, obj[field] = obj[field], bad
+            with self.assertRaises(ValueError):
+                prepare()
+            obj[field] = old
+
+    def test_genl_identity_checks_group_extent_owner_and_stored_values(self):
+        fields = [dict(name=k, offset=o, size=n) for k, o, n in (
+            ("name", 4, 16), ("version", 20, 4), ("n_mcgrps", 32, 1), ("mcgrps", 88, 8),
+            ("module", 96, 8), ("id", 104, 4), ("mcgrp_offset", 108, 4))]
+        types = dict(genl_family=dict(name="genl_family", size=120, members=fields),
+                     genl_multicast_group=dict(size=18))
+        label = dict(name="groups", addr="0x1020", size=36)
+        symbols = [dict(self.obj, size=120), label, dict(name="__this_module", addr="0x1000", size=8)]
+        rows = [dict(self.reloc, addr="0xd8", symbol_section=".data", addend=32),
+                dict(self.reloc, addr="0xe0", symbol_section=".data", addend=0,
+                     symbol_type=1, symbol="__this_module")]
+        raw = bytearray(120)
+        raw[4:10] = b"sensor"
+        raw[20] = 7
+        raw[32] = 2
+        data = {0x1080: raw, 0x1020: struct.pack("<16sH16sH", b"first", 1, b"second", 0)}
+
+        def prepare(**settings):
+            item = dict(genl_family="family", id=40, mcgrp_offset=60, errno=0, **settings)
+            table = dict(symbols=symbols, sections=self.sections, relocs=rows)
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types, table.__getitem__,
+                                   import_addresses=False, read_bytes=lambda addr, n: data[addr][:n])
+            return item
+
+        self.assertEqual(prepare(), dict(genl_family="family", name="sensor", version=7, module_offset=96,
+                                         id=40, mcgrp_offset=60, groups=["first", "second"], group_size=18,
+                                         errno=0))
+        self.assertEqual(prepare(version="0x7")["version"], "0x7")
+        for bad in (dict(name="other"), dict(version=True), dict(version=8), dict(module_offset=88),
+                    dict(group_size=17), dict(groups=["second", "first"])):
+            with self.assertRaisesRegex(ValueError, "conflicts with module data"):
+                prepare(**bad)
+        for offset, count in ((104, 1), (108, 1), (32, 0), (32, 65), (32, 3)):
+            old = raw[offset]
+            raw[offset] = count
+            with self.assertRaises(ValueError):
+                prepare()
+            raw[offset] = old
+        for bad in (dict(self.reloc, addr="0x84"), dict(self.reloc, addr="0x20")):
+            rows.append(bad)
+            with self.assertRaisesRegex(ValueError, "unexpected relocation"):
+                prepare()
+            rows.pop()
+        label["size"] = 34
+        with self.assertRaisesRegex(ValueError, "group array size"):
+            prepare()
+        label["size"] = 36
+        rows[1] = dict(rows[0], addr="0xe0")
+        with self.assertRaisesRegex(ValueError, "owner must be"):
+            prepare()
+
+    def test_pernet_requires_static_callbacks_and_writable_id_in_bss(self):
+        fields = [dict(name=key, offset=off, size=8) for key, off in (("init", 16), ("exit", 32), ("id", 56))]
+        types = {"pernet_operations": dict(name="pernet_operations", size=72, members=fields)}
+        ops = dict(self.obj, size=72)
+        slot = dict(name="ns_id", addr="0x8004", size=4)
+        bss = dict(name=".bss", flags="RW-", va="0x8000", size=16, file_sz=0)
+        symbols = [ops, self.symbols[1], dict(name="close", addr="0x4110", size=48), slot]
+        rows = [dict(self.reloc, addr="0x90"), dict(self.reloc, addr="0xa0", addend=0x110),
+                dict(self.reloc, addr="0xb8", symbol_section=".bss", addend=4)]
+
+        def prepare(**options):
+            item = dict(pernet_device="family", **options)
+            table = dict(symbols=symbols, sections=[*self.sections, bss], relocs=rows)
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types, table.__getitem__,
+                                   import_addresses=False)
+            return item
+
+        self.assertEqual(prepare(), dict(pernet_device="family", init="open", exit="close", id_symbol="ns_id"))
+        for key in ("init", "exit", "id_symbol"):
+            with self.assertRaisesRegex(ValueError, "conflicts with module relocation"):
+                prepare(**{key: "wrong"})
+        # Do not infer an init callback or an ID from an exit relocation.
+        saved = rows[:]
+        rows[:] = saved[1:2]
+        self.assertEqual(prepare(), dict(pernet_device="family", exit="close"))
+        with self.assertRaisesRegex(ValueError, "missing module relocation"):
+            prepare(init="open")
+        rows.append(dict(self.reloc, addr="0x98"))
+        with self.assertRaisesRegex(ValueError, "unexpected relocation"):
+            prepare()
+        rows.pop()
+        table = dict(symbols=symbols, sections=[*self.sections, bss], relocs=rows)
+        with self.assertRaisesRegex(ValueError, "unexpected fields"):
+            prepare_driver_objects({"driver_registrations": [dict(pernet_device="family")]},
+                                   "aarch64", types, table.__getitem__, import_addresses=False,
+                                   read_bytes=lambda a, n: bytes(n - 1) + b"X")
+        rows[:] = saved[:2]
+        self.assertEqual(prepare(), dict(pernet_device="family", init="open", exit="close"))
+        rows[:] = saved[1:]
+        with self.assertRaisesRegex(ValueError, "ID requires an init"):
+            prepare()
+        rows[:] = saved
+        for obj, field, bad in ((ops, "size", 64), (slot, "size", 8), (bss, "flags", "R--"),
+                                (bss, "size", 6), (rows[2], "addend", 2), (rows[1], "type", 1)):
+            old, obj[field] = obj[field], bad
+            with self.assertRaises(ValueError):
+                prepare()
+            obj[field] = old
+
+    def test_i386_network_notifier_uses_the_first_32_bit_pointer(self):
+        obj = dict(self.obj, size=12)
+        row = dict(self.reloc, addr="0x80", type=1, addend=0, implicit_addend=0x190)
+        reg = dict(netdevice_notifier="family")
+        table = dict(sections=self.sections, symbols=[obj, self.symbols[1]], relocs=[row])
+        prepare_driver_objects({"driver_registrations": [reg]}, "x86", {}, table.__getitem__,
+                               import_addresses=False)
+        link = dict(netlink_notifier="family")
+        prepare_driver_objects({"driver_registrations": [link]}, "x86", {}, table.__getitem__,
+                               import_addresses=False)
+        self.assertEqual(link["callback"], "open")
+        self.assertEqual(reg["callback"], "open")
+        bus = dict(bus_notifier="family")
+        prepare_driver_objects({"driver_registrations": [bus]}, "x86", {}, table.__getitem__,
+                               import_addresses=False)
+        self.assertEqual(bus["callback"], "open")
+        obj.update(size=24)
+        with self.assertRaisesRegex(ValueError, "notifier_block size"):
+            prepare_driver_objects({"driver_registrations": [reg]}, "x86", {}, table.__getitem__,
+                                   import_addresses=False)
+
+    def test_i386_textsearch_uses_original_rel_fields_and_guest_words(self):
+        obj = dict(self.obj, addr="0x1084", size=36)
+        fields = ("init", "find", None, "get_pattern", "get_pattern_len")
+        symbols, relocs = [obj], []
+        for i, key in enumerate(fields):
+            if key:
+                symbols.append(dict(name="bm_" + key, addr=hex(0x4000 + 16 * i), size=8))
+                relocs.append(dict(self.reloc, addr=hex(0x88 + 4 * i), type=1, addend=0,
+                                   implicit_addend=16 * i))
+
+        def resolve(entries, objects=symbols):
+            env = {"driver_registrations": [{"textsearch": "family"}]}
+            table = dict(sections=self.sections, symbols=objects, relocs=entries)
+            prepare_driver_objects(env, "x86", {}, table.__getitem__, import_addresses=False)
+            return env["driver_registrations"][0]
+
+        self.assertEqual(resolve(relocs),
+                         dict(textsearch="family", init="bm_init", find="bm_find",
+                              get_pattern="bm_get_pattern", get_pattern_len="bm_get_pattern_len"))
+        with self.assertRaisesRegex(ValueError, "ts_ops size"):
+            resolve(relocs, [dict(obj, size=72), *symbols[1:]])
+        missing = dict(relocs[0])
+        del missing["implicit_addend"]
+        for first in (missing, dict(relocs[0], implicit_addend=-1), dict(relocs[0], type=2),
+                      dict(relocs[0], addr="0x89"), dict(relocs[0], implicit_addend=7)):
+            with self.subTest(first=first), self.assertRaises(ValueError):
+                resolve([first, *relocs[1:]])
+        with self.assertRaisesRegex(ValueError, "absolute callback"):
+            resolve(relocs + [dict(relocs[0], addr="0x87")])
+
+    def test_textsearch_callbacks_preserve_null_destructor_and_explicit_names(self):
+        keys = ("init", "find", "destroy", "get_pattern", "get_pattern_len")
+        fields = [dict(name=k, offset=i * 8, size=8) for i, k in enumerate(keys, 1)]
+        types = {"ts_ops": dict(name="ts_ops", size=72, members=fields)}
+        symbols = [dict(self.obj, size=72)]
+        rows = []
+        for i, field in enumerate(fields):
+            symbols.append(dict(name="my_" + field["name"], addr=hex(0x4000 + i * 32), size=32))
+            rows.append(dict(self.reloc, addr=hex(0x80 + field["offset"]), addend=i * 32))
+
+        def resolve(entries, **options):
+            table = dict(sections=self.sections, symbols=symbols, relocs=entries)
+            item = dict(textsearch="family", **options)
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types,
+                                   table.__getitem__, import_addresses=False)
+            return item
+
+        for key in keys:
+            self.assertEqual(resolve(rows)[key], "my_" + key)
+        self.assertNotIn("destroy", resolve(rows[:2] + rows[3:]))
+        self.assertEqual(resolve(rows[1:], init="dynamic")["init"], "dynamic")
+        for entries in (rows[1:], rows[:-1], rows + [rows[2]],
+                        rows[:2] + [dict(rows[2], type=258)] + rows[3:]):
+            with self.assertRaisesRegex(ValueError, "absolute callback"):
+                resolve(entries)
+
+    def test_can_data_references_are_distinct_from_executable_callbacks(self):
+        types = {"can_proto": dict(name="can_proto", size=24, members=[
+                     dict(name="ops", offset=8, size=8), dict(name="prot", offset=16, size=8)]),
+                 "proto_ops": dict(name="proto_ops", size=224),
+                 "proto": dict(name="proto", size=448)}
+        sections = self.sections + [
+            dict(name=".rodata", flags="R--", va="0x2000", size=400, file_sz=400),
+            dict(name=".read_mostly", flags="RW-", va="0x3000", size=512, file_sz=512)]
+        symbols = self.symbols + [dict(name="raw_ops", addr="0x2010", size=224),
+                                  dict(name="raw_proto", addr="0x3020", size=448)]
+        ops = dict(self.reloc, symbol_section=".rodata", addend=16)
+        prot = dict(self.reloc, addr="0x90", symbol_section=".read_mostly", symbol_type=1,
+                    symbol="raw_proto", symbol_value="0x20", addend=0)
+
+        def resolve(first, second, entries=symbols, **explicit):
+            table = dict(sections=sections, symbols=entries, relocs=[first, second])
+            item = dict(can_proto="family", **explicit)
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types,
+                                   table.__getitem__, import_addresses=False)
+            return item["ops"], item["prot"]
+
+        self.assertEqual(resolve(ops, prot), ("raw_ops", "raw_proto"))
+        self.assertEqual(resolve(self.reloc, prot, ops="raw_ops"), ("raw_ops", "raw_proto"))
+        for first, second in ((self.reloc, prot), (dict(ops, addend=17), prot),
+                              (ops, dict(prot, symbol_type=2)), (ops, dict(prot, addend=1)),
+                              (ops, dict(prot, symbol="other")), (ops, dict(prot, addr="0x98"))):
+            with self.subTest(first=first, second=second), self.assertRaises(ValueError):
+                resolve(first, second)
+        aliases = symbols + [dict(symbols[-1], name="alias")]
+        self.assertEqual(resolve(ops, prot, aliases), ("raw_ops", "raw_proto"))
+        with self.assertRaisesRegex(ValueError, "unique object"):
+            resolve(ops, dict(prot, symbol="", symbol_type=3, symbol_value="0x0", addend=32), aliases)
+        with self.assertRaisesRegex(ValueError, "proto_ops size"):
+            resolve(ops, prot, ops="raw_proto")
+
+    def test_partial_can_identity_requires_consistent_protocol_tables(self):
+        types = {"can_proto": dict(name="can_proto", size=24, members=[
+                     dict(name="type", offset=0, size=4), dict(name="protocol", offset=4, size=4),
+                     dict(name="ops", offset=8, size=8), dict(name="prot", offset=16, size=8)]),
+                 "proto_ops": dict(name="proto_ops", size=224, members=[dict(name="family", offset=0, size=4)]),
+                 "proto": dict(name="proto", size=448, members=[
+                     dict(name="obj_size", offset=336, size=4), dict(name="owner", offset=384, size=8),
+                     dict(name="name", offset=392, size=32)])}
+        symbols = [self.obj, dict(name="__this_module", addr="0x1000", size=8),
+                   dict(name="ops", addr="0x1100", size=224), dict(name="socket", addr="0x1200", size=448)]
+        rows = [dict(self.reloc, addr=hex(off), symbol_section=".data", addend=delta)
+                for off, delta in ((0x88, 256), (0x90, 512), (512 + 384, 0))]
+        table = dict(symbols=symbols, sections=[dict(self.sections[1], size=1024, file_sz=1024)], relocs=rows)
+
+        def prepare(kind=3, number=1, family=29, size=512, label=b"CAN_RAW", **given):
+            data = {0x1080: struct.pack("<II16x", kind, number), 0x1100: struct.pack("<I220x", family),
+                    0x1200: struct.pack("<336xI52x32s24x", size, label)}
+            item = dict(can_proto="family", **given)
+            prepare_driver_objects(dict(driver_registrations=[item]), "aarch64", types, table.__getitem__,
+                                   import_addresses=False, read_bytes=lambda addr, n: data[addr])
+            return item
+
+        self.assertEqual(prepare(protocol="0x1"), dict(can_proto="family", ops="ops", prot="socket",
+                                                        protocol="0x1", name="CAN_RAW", socket_type=3))
+        for change in (dict(ops="other"), dict(prot="other"), dict(kind=4), dict(number=8),
+                       dict(family=24), dict(size=0), dict(label=b""), dict(label=b"x" * 32),
+                       dict(label=b"\xff"), dict(name="wrong"), dict(socket_type=2),
+                       dict(protocol=True), dict(protocol=2)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                prepare(**change)
+
+    def test_socket_and_packet_identity_reject_unverifiable_static_bytes(self):
+        fields = [dict(name="family", offset=0, size=4), self.create, dict(name="owner", offset=16, size=8)]
+        packet = [dict(name="type", offset=0, size=2), dict(name="dev", offset=8, size=8),
+                  dict(name="func", offset=16, size=8)]
+        types = dict(net_proto_family=dict(name="net_proto_family", size=24, members=fields),
+                     packet_type=dict(name="packet_type", size=72, members=packet))
+        owner = dict(self.reloc, addr="0x90", symbol_section=".data", addend=0)
+        receive = dict(self.reloc, addr="0x90")
+
+        def prepare(item, raw, rows, module="__this_module"):
+            size = 72 if "packet_type" in item else 24
+            symbols = [dict(self.obj, size=size), self.symbols[1], dict(name=module, addr="0x1000", size=8)]
+            table = dict(symbols=symbols, sections=self.sections, relocs=rows)
+            prepare_driver_objects(dict(driver_registrations=[item]), "aarch64", types, table.__getitem__,
+                                   import_addresses=False, read_bytes=lambda addr, n: raw)
+            return item
+
+        sock = dict(sock_family="family")
+        raw = struct.pack("<I20x", 36)
+        rows = [self.reloc, owner]
+        for value, relocs in ((raw[:-1], rows), (bytes([46]) + raw[1:], rows),
+                              (raw, [self.reloc]), (raw, rows + [dict(self.reloc, addr="0x7c")])):
+            with self.assertRaises(ValueError):
+                prepare(sock.copy(), value, relocs)
+        with self.assertRaisesRegex(ValueError, "owner"):
+            prepare(sock.copy(), raw, rows, module="other")
+        with self.assertRaisesRegex(ValueError, "create conflicts"):
+            prepare(dict(sock, create="other"), raw, rows)
+        frame = b"\0\xf6" + bytes(70)
+        packet = dict(packet_type="family")
+        for value, relocs in ((frame[:8] + b"\1" + frame[9:], [receive]),
+                              (frame, [receive, self.reloc])):
+            with self.assertRaises(ValueError):
+                prepare(packet.copy(), value, relocs)
+        with self.assertRaisesRegex(ValueError, "receive conflicts"):
+            prepare(dict(packet, receive="other"), frame, [receive])
+        # A fully specified initializer may be written by module code at run time.
+        dynamic = dict(sock, create="open", family=36)
+        self.assertEqual(prepare(dynamic.copy(), None, []), dynamic)
+
+    def test_notifier_and_packet_callbacks_use_their_own_slots(self):
+        for key, tag, field, option, size, offset in (
+                ("netdevice_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("inetaddr_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("inet6addr_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("pm_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("netlink_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("cpu_pm_notifier", "notifier_block", "notifier_call", "callback", 24, 0),
+                ("packet_type", "packet_type", "func", "receive", 104, 16)):
+            types = {tag: dict(name=tag, size=size, members=[dict(name=field, offset=offset, size=8)])}
+            item = {key: "family"}
+            tables = dict(symbols=[dict(self.obj, size=size), self.symbols[1]], sections=self.sections,
+                          relocs=[dict(self.reloc, addr=hex(0x80 + offset))])
+            prepare_driver_objects({"driver_registrations": [item]}, "aarch64", types,
+                                   tables.__getitem__, import_addresses=False)
+            self.assertEqual(item[option], "open")
+
+    def test_section_addends_and_function_symbols_have_separate_bases(self):
+        for arch, kind in (("x86_64", 1), ("aarch64", 257)):
+            data = dict(self.reloc, type=kind)
+            other = dict(data, target_section=".init")
+            self.assertEqual(self.resolve(other, data, arch=arch), "open")
+            named = dict(data, symbol_type=2, symbol="open", symbol_value="0x190", addend=0)
+            self.assertEqual(self.resolve(named, arch=arch), "open")
+            with self.assertRaises(ValueError):
+                self.resolve(dict(named, symbol="other"), arch=arch)
+        self.symbols.append(dict(name="open.123.cfi_jt", addr="0x4118", size=4))
+        entry = dict(self.reloc, symbol="open.123.cfi_jt", symbol_type=2,
+                     symbol_value="0x118", addend=0)
+        self.assertEqual(self.resolve(entry), "open.123.cfi_jt")
+
+    def test_reject_ambiguous_overlapping_or_unmapped_callbacks(self):
+        for patch in (dict(addend=-1), dict(addend=0x200), dict(addend=0x191),
+                      dict(symbol_section=".data"), dict(symbol_type=1), dict(type=258),
+                      dict(target_section=".init"), dict(addr="0x89")):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.resolve(dict(self.reloc, **patch))
+        for relocs in ([], [self.reloc, self.reloc], [self.reloc, dict(self.reloc, addr="0x87")]):
+            with self.assertRaisesRegex(ValueError, "absolute"):
+                self.resolve(*relocs)
+        self.symbols.append(dict(name="alias", addr="0x4190", size=48))
+        with self.assertRaisesRegex(ValueError, "unique callback"):
+            self.resolve(self.reloc)
+        self.sections.append(self.sections[1])
+        with self.assertRaisesRegex(ValueError, "one initialized"):
+            self.resolve(self.reloc)
+
+    def test_only_verified_import_can_supply_a_simple_reader(self):
+        types = {"bin_attribute": dict(name="bin_attribute", size=72,
+                                       members=[dict(name="read", offset=40, size=8)])}
+        func = "sysfs_bin_attr_simple_read"
+        reloc = dict(addr="0xa8", type=1, target_section=".data", symbol=func, symbol_type=0, addend=0)
+        tables = dict(symbols=[dict(self.obj, size=72)], sections=self.sections, relocs=[reloc])
+
+        def fill(automatic=False, **options):
+            env = dict(driver_registrations=[dict(sysfs_bin="family")], **options)
+            prepare_driver_objects(env, "x86_64", types, tables.__getitem__, import_addresses=automatic)
+            return env
+
+        with self.assertRaisesRegex(ValueError, "--import-addresses"):
+            fill()
+        with self.assertRaisesRegex(ValueError, "function"):
+            fill(True, import_kinds={func: "opaque"})
+        env = fill(True)
+        self.assertEqual(env["import_kinds"], {func: "function"})
+        self.assertEqual(env["driver_registrations"][0]["read"], func)
+        self.assertEqual(fill(import_kinds={func: "function"}), env)
+        for invalid in (dict(symbol="other"), dict(symbol_type=1), dict(addend=1)):
+            tables["relocs"] = [dict(reloc, **invalid)]
+            with self.assertRaisesRegex(ValueError, "local callback"):
+                fill(True)
+
+    def test_prepare_missing_fields_once_and_preserve_input(self):
+        kernel, _ = images()
+        module = {"arch": "aarch64", "linux_module": {"vermagic": "6.6.42-android15-3-test SMP"}}
+        types = {"net_proto_family": dict(name="net_proto_family", size=24, members=[self.create]),
+                 "work_struct": dict(name="work_struct", size=32,
+                                     members=[dict(name="func", offset=24, size=8)])}
+        rows = [dict(sock_family="family", family=24, errno=0)]
+        work = [dict(work="item")]
+        options = dict(environment=dict(driver_registrations=rows, deferred_work=work))
+        tables = dict(symbols=self.symbols + [dict(name="item", addr="0x1020", size=32)],
+                      sections=self.sections, relocs=[self.reloc, dict(self.reloc, addr="0x38")])
+        calls = []
+
+        def read(key):
+            calls.append(key)
+            return tables[key]
+
+        def fill(env):
+            prepare_driver_objects(env, "aarch64", types, read, import_addresses=False)
+
+        output = module_options(kernel, module, options, driver_reader=dict, driver_objects=fill)
+        self.assertCountEqual(calls, ["symbols", "sections", "relocs"])
+        self.assertNotIn("create", rows[0])
+        self.assertNotIn("function", work[0])
+        self.assertEqual(output["environment"]["driver_registrations"][0]["create"], "open")
+        self.assertEqual(output["environment"]["deferred_work"][0]["function"], "open")
+        calls.clear()
+        self.assertEqual(module_options(kernel, module, output, driver_reader=dict,
+                                        driver_objects=fill), output)
+        self.assertEqual(calls, ["symbols"])
+
+
+class ModuleImageTests(unittest.TestCase):
+    def setUp(self):
+        self.kernel, _ = images()
+        self.module = {"arch": "aarch64", "linux_module": {
+            "vermagic": "6.6.42-android15-3-test SMP preempt modversions aarch64"}}
+        self.fields = {"len": 112, "data_len": 116, "tail": 200, "end": 204,
+                       "head": 208, "data": 216}
+        self.record = dict(name="sk_buff", origin="btf", kind="struct", defined=True,
+                           size=240, members=[
+                               dict(name=k, offset=v, bitOffset=v * 8, kind="field",
+                                    size=8 if k in ("head", "data") else 4,
+                                    type="uint8_t *" if k in ("head", "data") else "uint32_t")
+                               for k, v in self.fields.items()])
+
+    def test_import_provider_order_and_shared_types(self):
+        def row(name, kind="unspecified", calls=0, addresses=1, other=0):
+            return dict(name=name, kind=kind, branches=calls, addresses=addresses, other=other)
+
+        reader = dict(arch="aarch64", imports=[row("dispatch", calls=1, addresses=0),
+                                              row("first"), row("common"), row("bytes", other=1)],
+                      exports=[dict(name="read", addr="0x0", crc=0)])
+        front = dict(arch="aarch64", imports=[row("read", calls=1, addresses=0), row("second")],
+                     exports=[dict(name="invoke", addr="0x100", crc=3)],
+                     versions=[dict(name="read", crc=0)])
+        table = dict(arch="aarch64", imports=[row("invoke"), row("dispatch"), row("common")],
+                     versions=[dict(name="invoke", crc=3)])
+        providers = {"io": (self.module, reader), "front": (self.module, front)}
+        data = dict(bytes={"size": 4096, "writable": True})
+
+        def options(inputs=providers, primary=table, **kwargs):
+            env = dict(import_data=data, **kwargs)
+            return module_options(self.kernel, self.module, {"environment": env},
+                                  provider_reader=lambda: inputs,
+                                  import_reader=lambda: primary)["environment"]
+
+        env = options()
+        self.assertEqual(env["dependency_ids"], ["io", "front"])
+        self.assertIs(env["share_imports"], True)
+        self.assertEqual(env["import_kinds"], dict(dispatch="function", first="opaque",
+                                                   second="opaque", common="opaque"))
+        self.assertEqual(env["import_data"], data)
+        self.assertEqual(reader["imports"][0]["addresses"], 0)
+        self.assertEqual(options(dependency_ids=["io", "front"]), env)
+        for bad in (dict(reversed(list(providers.items()))),
+                    dict(providers, other=providers["io"]),
+                    {"linux.target": providers["io"]}, {},
+                    {"io": (dict(self.module, arch="x86"), reader)},
+                    {"io": (dict(self.module, linux_module={"vermagic": "6.0"}), reader)},
+                    {"io": (self.module, dict(reader, exports=[]))},
+                    {"io": (self.module, dict(reader, arch="x86_64"))},
+                    {"io": (self.module, reader),
+                     "front": (self.module, dict(front, versions=[dict(name="read", crc=1)]))}):
+            with self.assertRaises(ValueError):
+                options(bad)
+        for bad in (dict(share_imports=False), dict(resolve_dependencies=True),
+                    dict(dependency_ids=["front", "io"]), dict(import_kinds={"read": "function"})):
+            with self.assertRaises(ValueError):
+                options(**bad)
+        for primary in (dict(table, versions=[dict(name="invoke", crc=4)]),
+                        dict(table, imports=[row("invoke", addresses=0)]),
+                        dict(table, imports=[row("dispatch", "object")]),
+                        dict(table, imports=[row("invoke"), row("invoke")])):
+            with self.assertRaises(ValueError):
+                options(primary=primary)
+        with self.assertRaisesRegex(ValueError, "import-addresses"):
+            module_options(self.kernel, self.module, {}, provider_reader=lambda: providers)
+
+    def test_shared_data_and_bitmap_lookups_use_all_external_references(self):
+        def ref(name, *, code=False):
+            return dict(name=name, kind="unspecified", branches=int(code),
+                        addresses=0, other=int(not code))
+
+        # The primary references only one variable from the CPU template.
+        # The dependency also needs a second variable and a bitmap helper.
+        primary = dict(arch="aarch64", imports=[ref("entry", code=True), ref("counter")],
+                       versions=[dict(name="entry", crc=7), dict(name="counter", crc=0)])
+        provider = dict(arch="aarch64", imports=[ref("counter"), ref("task"),
+                                                 ref("_find_next_bit", code=True)],
+                        exports=[dict(name="entry", crc=7)],
+                        versions=[dict(name="counter", crc=0), dict(name="task", crc=1),
+                                  dict(name="_find_next_bit", crc=2)])
+        kernel = dict(arch="aarch64", bitmap_abi={"next_bit_args": 6},
+                      exports=[dict(name="counter", addr="0x1000", crc=0),
+                               dict(name="task", addr="0x1008", crc=1),
+                               dict(name="_find_next_bit", addr="0x2000", crc=2)],
+                      per_cpu=dict(addr="0x1000", size=16, variables=[
+                          dict(name="counter", offset=0, size=4),
+                          dict(name="task", offset=8, size=8)]))
+        data = bytes(range(16))
+
+        def prepare(source=provider, user=primary, base=None):
+            def template(table):
+                return per_cpu_template("aarch64", table, kernel,
+                                        lambda a, n: data if (a, n) == (4096, 16) else self.fail())
+
+            return module_options(self.kernel, self.module, base or {},
+                                  import_reader=lambda: user,
+                                  provider_reader=lambda: {"lib": (self.module, source)},
+                                  per_cpu_reader=template,
+                                  bitmap_reader=lambda table: bitmap_arguments("aarch64", table, kernel))
+
+        result = prepare()
+        env = result["environment"]
+        self.assertEqual(env["dependency_ids"], ["lib"])
+        self.assertIs(env["share_imports"], True)
+        self.assertEqual(env["per_cpu"], dict(size=4096, bytes_hex=data.hex()))
+        self.assertEqual(env["import_data"], {"counter": dict(size=4, per_cpu_offset=0),
+                                               "task": dict(size=8, per_cpu_offset=8)})
+        self.assertEqual(env["bitmap_abi"], {"next_bit_args": 6})
+        self.assertNotIn("entry", env.get("import_kinds", {}))
+        self.assertEqual(prepare(base=result), result)
+        self.assertEqual(prepare(user=dict(primary, versions=[])), result)
+        self.assertEqual(prepare(source=dict(provider, versions=[])), result)
+        self.assertEqual(primary["imports"][1]["other"], 1)
+        for name in ("counter", "task", "_find_next_bit"):
+            changed = [dict(r, crc=8) if r["name"] == name else r for r in provider["versions"]]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "version"):
+                prepare(source=dict(provider, versions=changed))
+        with self.assertRaisesRegex(ValueError, "version"):
+            prepare(source=dict(provider, versions=provider["versions"] * 2))
+        with self.assertRaisesRegex(ValueError, "per_cpu"):
+            prepare(base={"environment": {"import_data": {"task": {"size": 4096}}}})
+
+        # A symbol satisfied by an earlier module is never inferred from
+        # a same-named kernel export, even if its prototype is compatible.
+        local = dict(provider, imports=provider["imports"][:2],
+                     exports=[*provider["exports"], dict(name="_find_next_bit", crc=2)])
+        with self.assertRaisesRegex(ValueError, "direct"):
+            prepare(source=local, user=dict(primary, imports=[*primary["imports"],
+                                                              ref("_find_next_bit", code=True)]))
+
+    def test_external_declarations_are_explicitly_scoped(self):
+        self.assertEqual(provider_paths(["bus=/a=b.ko", "lib=b.ko.zst"]),
+                         {"bus": Path("/a=b.ko"), "lib": Path("b.ko.zst")})
+        for args in (["input"], ["=driver"], ["id="], ["a=x", "a=y"], ["a\0b=x"],
+                     ["x" * 129 + "=y"], [str(i) + "=y" for i in range(65)]):
+            with self.assertRaises(ValueError):
+                provider_paths(args)
+        for fields in (dict(share_imports="true"), dict(share_imports=True, dependency_ids=["io"]),
+                       dict(share_imports=True, import_kinds={"a": "opaque"})):
+            with self.assertRaisesRegex(ValueError, "share_imports"):
+                module_options(self.kernel, self.module, {"environment": fields})
+        table = dict(arch="aarch64", imports=[dict(name="f", kind="function",
+                                                  branches=1, addresses=0, other=0)])
+        base = dict(arch="aarch64", imports=[], exports=[dict(name="f", addr="0x0")])
+        env = module_options(self.kernel, self.module, {}, import_reader=lambda: table,
+                             provider_reader=lambda: {"io": (self.module, base)})["environment"]
+        self.assertEqual(env["dependency_ids"], ["io"])
+        self.assertNotIn("share_imports", env)
+        self.assertNotIn("import_kinds", env)
+
+    def test_dependency_lifecycle_follows_explicit_or_resolved_order(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            base = dict(cleanup=True, symbol="init_module", dependency_lifecycle=["a", "b"])
+
+            def prepare(env):
+                return module_options(kernel, module, {"environment": env})["environment"]
+            valid = dict(base, dependency_ids=["a", "ignored", "b"])
+            for env in (valid, dict(base, resolve_dependencies=True)):
+                self.assertEqual(prepare(env)["dependency_lifecycle"], ["a", "b"])
+            for bad in (base, dict(valid, cleanup=False), dict(valid, symbol="other"),
+                        dict(valid, arguments=[1]), dict(valid, dependency_ids=["b", "a"]),
+                        dict(valid, dependency_ids=["a"]), dict(valid, dependency_ids=["a", "b", "a"]),
+                        dict(valid, resolve_dependencies=True), dict(valid, dependency_lifecycle=[]),
+                        dict(valid, dependency_lifecycle=["a", "a"]),
+                        dict(valid, dependency_lifecycle=["a", "b", "unknown"])):
+                with self.subTest(arch=arch, values=bad), self.assertRaisesRegex(ValueError, "dependency_lifecycle"):
+                    prepare(bad)
+
+    def test_driver_objects_belong_to_initialized_providers(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            width = 4 if arch == "x86" else 8
+            bus = dict(dependency_id="library", bus_type="local_bus")
+            child = dict(dependency_id="library", device_driver="child", name="demo",
+                         driver_offset=width, bus_symbol="local_bus")
+            work = dict(dependency_id="library", work="idle", function="callback")
+            env = dict(symbol="init_module", cleanup=True, dependency_ids=["unused", "library"],
+                       dependency_lifecycle=["library"], driver_registrations=[bus, child],
+                       deferred_work=[work], driver_policy=dict(cxl_einj="off", debugfs="off"))
+
+            def prepare(**kw):
+                return module_options(kernel, module, dict(environment=dict(env, **kw)))["environment"]
+
+            prepared = prepare()
+            self.assertEqual(prepared["driver_registrations"], [bus, child])
+            self.assertEqual(prepared["deferred_work"], [work])
+            self.assertEqual(list(driver_object_groups(env, arch)), ["library"])
+            for wrong in (dict(deferred_work=[dict(work, dependency_id="unused")]),
+                          dict(driver_registrations=[child, bus]),
+                          dict(driver_registrations=[bus, dict(child, dependency_id="unused")]),
+                          dict(driver_registrations=[bus, dict(child, driver_offset=1)]),
+                          dict(driver_registrations=[bus, dict(child, bus_symbol="missing")]),
+                          dict(driver_registrations=[bus, dict(child, errno=4096)]),
+                          dict(driver_policy={"cxl_einj": "on"})):
+                with self.subTest(arch=arch, wrong=wrong), self.assertRaises(ValueError):
+                    prepare(**wrong)
+
+            calls = [dict(name=name, branches=1, addresses=0, other=0, kind="function")
+                     for name in ("driver_register", "bus_register")]
+            table = dict(arch=arch, imports=calls)
+            names = scoped_driver_types(env, arch, self.fail, lambda: {"library": ({}, table)})
+            self.assertIn("work_struct", names)
+            if arch != "x86":
+                self.assertIn("device_driver", names)
+            with self.assertRaisesRegex(ValueError, "import-provider"):
+                scoped_driver_types(env, arch, self.fail, lambda: {})
+            # An import in the primary module must not satisfy a provider.
+            with self.assertRaisesRegex(ValueError, "driver_register"):
+                scoped_driver_types(env, arch, lambda: table,
+                                    lambda: {"library": ({}, dict(table, imports=calls[1:]))})
+
+    def test_import_addresses_preserve_providers_and_explicit_types(self):
+        def row(name, kind="unspecified", calls=0, addresses=1, other=0):
+            return dict(name=name, kind=kind, branches=calls, addresses=addresses, other=other)
+
+        rows = [row("direct", calls=1, addresses=0), row("both", calls=1),
+                row("ops", "object"), row("identity"), row("callback", "function"),
+                row("declared"), row("bytes", other=1), row("jiffies", other=2),
+                row("kmalloc_caches", other=1)]
+        table = dict(arch="aarch64", imports=rows)
+        base = {"environment": {"import_kinds": {"declared": "function"},
+                                "import_data": {"bytes": {"size": 4096}},
+                                "jiffies": 0, "heap": {"size": 4096, "fill": 0,
+                                                       "kmalloc_caches": [{"offset": 8, "size": 16}]}}}
+        result = module_options(self.kernel, self.module, base, import_reader=lambda: table)
+        self.assertEqual(result["environment"]["import_kinds"], {
+            "both": "function", "ops": "opaque", "identity": "opaque",
+            "callback": "function", "declared": "function"})
+        self.assertEqual(base["environment"]["import_kinds"], {"declared": "function"})
+        self.assertEqual(module_options(self.kernel, self.module, result,
+                                        import_reader=lambda: table), result)
+        with self.assertRaisesRegex(ValueError, "bytes.*jiffies.*kmalloc_caches"):
+            module_options(self.kernel, self.module, {}, import_reader=lambda: table)
+        for env in ({"import_kinds": {"both": "opaque"}}, {"import_data": {"direct": {}}},
+                    {"import_kinds": {"ops": "function"}}, {"import_kinds": {"bad": "opaque"}},
+                    {"import_kinds": {"jiffies": "opaque"}}, {"import_data": {"ops": {}},
+                     "import_kinds": {"ops": "opaque"}}):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                module_options(self.kernel, self.module, {"environment": dict(base["environment"], **env)},
+                               import_reader=lambda: table)
+        with self.assertRaisesRegex(ValueError, "module"):
+            module_options(self.kernel, None, {}, import_reader=lambda: self.fail())
+        for bad in (dict(table, arch="x86_64"), dict(table, imports=rows * 2),
+                    dict(table, imports=[row("a", addresses=-1)])):
+            with self.assertRaises(ValueError):
+                module_options(self.kernel, self.module, base, import_reader=lambda: bad)
+
+    def test_driver_layouts_use_the_imported_registration_abi(self):
+        env = {"driver_registrations": [
+            {"bus": bus, "driver": "panel", "errno": 0} for bus in ("acpi", "virtio", "sdio")]}
+        names = ("acpi_bus_register_driver", "register_virtio_driver", "sdio_register_driver")
+        rows = [dict(name=name, branches=1, kind="unspecified") for name in names]
+
+        def plan(table, options=env):
+            return driver_types(options, "aarch64", lambda: dict(arch="aarch64", imports=table))
+
+        self.assertEqual(set(plan(rows)), {"acpi_driver", "virtio_driver", "sdio_driver",
+                                           "device_driver"})
+        modern = [dict(r, name="__" + r["name"]) for r in rows]
+        self.assertEqual(plan(modern), [])
+        self.assertEqual(plan(rows[:1] + modern[1:]), ["acpi_driver"])
+        for bad in (rows[1:], rows + modern[:1], rows + rows,
+                    [dict(rows[0], branches=0)] + rows[1:],
+                    [dict(rows[0], kind="object")] + rows[1:]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "registration import"):
+                plan(bad)
+        with self.assertRaisesRegex(ValueError, "owner_offset"):
+            plan(modern, {"driver_registrations": [dict(env["driver_registrations"][0],
+                                                         owner_offset=344)]})
+        empty = dict(env["driver_registrations"][2], owner_is_null=True)
+        self.assertEqual(plan(rows, {"driver_registrations": [empty]}),
+                         ["sdio_driver", "device_driver"])
+        with self.assertRaisesRegex(ValueError, "owner_is_null"):
+            plan(modern, {"driver_registrations": [empty]})
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            plan(rows, {"driver_registrations": [dict(empty, owner_is_null=1)]})
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            driver_types(env, "x86_64", lambda: dict(arch="aarch64", imports=rows))
+        with self.assertRaisesRegex(ValueError, "driver-layouts"):
+            driver_types({}, "aarch64", self.fail)
+        with self.assertRaisesRegex(ValueError, "standalone"):
+            module_options(self.kernel, None, {}, driver_reader=self.fail)
+
+    def test_bus_notifier_layout_uses_the_module_import_and_kernel_fields(self):
+        env = dict(driver_registrations=[dict(bus_notifier="observer", bus_symbol="pci_bus_type",
+                                              callback="changed", errno=0)])
+        call = dict(name="bus_register_notifier", kind="unspecified", branches=1)
+
+        def plan(calls):
+            return driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=calls))
+
+        names = plan([call])
+        self.assertEqual(names, ["notifier_block"])
+        for calls in ([], [dict(call, branches=0)], [dict(call, kind="object")]):
+            with self.assertRaisesRegex(ValueError, "bus notifier import"):
+                plan(calls)
+        fields = [
+            dict(kind="field", name="notifier_call", type="notifier_fn_t", offset=0, bitOffset=0, size=8),
+            dict(kind="field", name="next", type="struct notifier_block *", offset=8, bitOffset=64, size=8),
+            dict(kind="field", name="priority", type="int32_t", offset=16, bitOffset=128, size=4),
+        ]
+        block = dict(kind="struct", name="notifier_block", origin="btf",
+                     size=24, defined=True, members=fields)
+        self.assertEqual(driver_layouts([block], names), {})
+        for bad in [dict(block, size=32), dict(block, members=fields[1:]),
+                    dict(block, members=fields + [fields[1]]),
+                    dict(block, members=[*fields[:2], dict(fields[2], offset=20)])]:
+            with self.assertRaises(ValueError):
+                driver_layouts([bad], names)
+
+    def test_driver_layouts_resolve_hotplug_enums_per_kernel(self):
+        dynamic = dict(cpuhp="demo:online", state="CPUHP_AP_ONLINE_DYN",
+                       assigned_offset=2, startup="online", errno=0)
+        static = dict(cpuhp="demo:dead", state="CPUHP_VIRT_NET_DEAD",
+                      teardown="offline", errno=0)
+        env = {"driver_registrations": [dynamic, static]}
+        call = dict(name="__cpuhp_setup_state", branches=2, kind="function")
+
+        def plan(imports):
+            return driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=imports))
+
+        names = plan([call])
+        self.assertEqual(names, ["cpuhp_state"])
+        for calls in ([], [call, call], [dict(call, branches=0)], [dict(call, kind="object")]):
+            with self.subTest(calls=calls), self.assertRaisesRegex(ValueError, "hotplug setup"):
+                plan(calls)
+        for base, end, dead in ((201, 231, 10), (193, 233, 9)):
+            values = dict(CPUHP_OFFLINE=0, CPUHP_INVALID=0xffffffff,
+                          CPUHP_AP_ONLINE_DYN=base, CPUHP_AP_ONLINE_DYN_END=end,
+                          CPUHP_VIRT_NET_DEAD=dead, CPUHP_ONLINE=end + 4)
+            enum = dict(name="cpuhp_state", kind="enum", origin="btf", size=4,
+                        values=[dict(name=k, value=v) for k, v in values.items()])
+
+            def prepare(records, source=enum):
+                config = {"environment": {"driver_registrations": records}}
+                return module_options(self.kernel, self.module, config,
+                                      driver_reader=lambda: driver_layouts([source], names))[
+                                          "environment"]["driver_registrations"]
+
+            rows = prepare(env["driver_registrations"])
+            self.assertEqual(rows[0], dict(cpuhp="demo:online", state=base, dynamic_end=end,
+                                           assigned_state=base + 2, startup="online", errno=0))
+            self.assertEqual(rows[1], dict(static, state=dead))
+            for multi in (True, False):
+                self.assertEqual(prepare([dict(dynamic, multi_instance=multi)]),
+                                 [dict(rows[0], multi_instance=multi)])
+            single = dict(dynamic, multi_instance=False, online_cpu=0)
+            self.assertEqual(prepare([single]), [dict(rows[0], multi_instance=False, online_cpu=0)])
+            for bad in (dict(dynamic, online_cpu=0), dict(single, multi_instance=True),
+                        dict(single, online_cpu=1), dict(single, online_cpu=False), dict(single, online_cpu=None)):
+                with self.assertRaisesRegex(ValueError, "online_cpu"):
+                    prepare([bad])
+            for bad in (0, "false", None):
+                with self.assertRaisesRegex(ValueError, "multi_instance"):
+                    prepare([dict(static, multi_instance=bad)])
+            self.assertEqual(prepare(rows), rows)
+            self.assertEqual(dynamic["state"], "CPUHP_AP_ONLINE_DYN")
+            for index in (0, end - base):
+                row, = prepare([dict(dynamic, assigned_offset=index)])
+                self.assertEqual(row["assigned_state"], base + index)
+            failed = dict(dynamic, errno=28)
+            del failed["assigned_offset"]
+            self.assertNotIn("assigned_state", prepare([failed])[0])
+            for bad in (dict(dynamic, assigned_offset=-1), dict(dynamic, assigned_offset=True),
+                        dict(dynamic, assigned_offset=end - base + 1), dict(dynamic, errno=28),
+                        dict(dynamic, assigned_state=base), dict(dynamic, dynamic_end=end + 1),
+                        dict(failed, errno=0), dict(static, assigned_offset=0),
+                        dict(static, state="CPUHP_UNKNOWN"), dict(static, state="CPUHP_INVALID"),
+                        dict(static, state=True), dict(static, state=dead + 1),
+                        dict(static, state="CPUHP_ONLINE"), dict(static, state=0)):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    prepare([bad])
+            entries = enum["values"]
+            for bad in (dict(enum, size=8), dict(enum, kind="struct"),
+                        dict(enum, values=entries * 2), dict(enum, values=entries[:-1]),
+                        dict(enum, values=[r for r in entries if not r["name"].endswith("_END")])):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    prepare([dynamic], bad)
+
+    def test_usb_serial_layouts_check_both_embedded_drivers(self):
+        def record(name, size, *fields):
+            return dict(kind="struct", origin="btf", name=name, size=size, defined=True, members=[
+                dict(kind="field", name=key, type=t, offset=off, bitOffset=off * 8, size=n)
+                for key, t, off, n in fields])
+
+        parent = dict(usb_heap="usbserial_generic", module_name="usbserial",
+                      attach_empty=True, errno=0)
+        child = dict(usb_serial_driver="generic", bus_type="serial_bus", errno=0)
+        env = dict(driver_registrations=[parent, child])
+        calls = [dict(name=n, kind="unspecified", branches=1)
+                 for n in ("usb_register_driver", "driver_register")]
+
+        def names(items, options=env):
+            return driver_types(options, "aarch64", lambda: dict(arch="aarch64", imports=items))
+
+        required = names(calls)
+        self.assertEqual(required, ["usb_driver", "device_driver", "usb_serial_driver"])
+        with self.assertRaisesRegex(ValueError, "driver_register"):
+            names(calls[:1])
+        with self.assertRaisesRegex(ValueError, "usb_heap"):
+            names(calls, dict(driver_registrations=[child]))
+        for legacy in (True, False):
+            n = 144 if legacy else 152
+            device = record("device_driver", n, ("name", "const char *", 0, 8),
+                            ("bus", "struct bus_type *" if legacy else "const struct bus_type *", 8, 8),
+                            ("owner", "struct module *", 16, 8))
+            driver = record("usb_driver", 272, ("name", "const char *", 0, 8),
+                            ("drvwrap", "struct usbdrv_wrap", 112, 152) if legacy else
+                            ("driver", "struct device_driver", 112, n))
+            serial = record("usb_serial_driver", 528, ("driver", "struct device_driver", 32, n),
+                            ("usb_driver", "struct usb_driver *", 32 + n, 8))
+            records = [device, driver, serial]
+            if legacy:
+                with self.assertRaisesRegex(ValueError, "usbdrv_wrap"):
+                    driver_layouts(records, required)
+                records.append(record("usbdrv_wrap", 152, ("driver", "struct device_driver", 0, n)))
+
+            def prepare(data):
+                result = module_options(self.kernel, self.module, {"environment": data},
+                                        driver_reader=lambda: driver_layouts(records, required))
+                return result["environment"]["driver_registrations"]
+
+            self.assertEqual(prepare(env), [dict(parent, size=272, driver_offset=112),
+                                            dict(child, driver_offset=32, usb_driver_offset=32+n)])
+            self.assertNotIn("size", parent)
+            self.assertEqual(prepare(dict(driver_registrations=[dict(parent, driver_offset="0x70")]))[
+                0]["driver_offset"], "0x70")
+            for wrong in (dict(parent, size=512), dict(parent, driver_offset=104),
+                          dict(child, usb_driver_offset=176 if not legacy else 184),
+                          dict(child, driver_offset=24)):
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    prepare(dict(driver_registrations=[wrong]))
+            for target in records:
+                for field in target["members"]:
+                    with self.subTest(legacy=legacy, field=field["name"]):
+                        field["bitOffset"] += 1
+                        with self.assertRaises(ValueError):
+                            prepare(env)
+                        field["bitOffset"] -= 1
+
+    def test_tty_layouts_check_every_accessed_field(self):
+        def record(name, size, *fields):
+            return dict(kind="struct", origin="btf", name=name, size=size, defined=True, members=[
+                dict(kind="field", name=key, type=t, offset=off, bitOffset=off * 8, size=n)
+                for key, t, off, n in fields])
+
+        ref = record("kref", 4, ("refcount", "refcount_t", 0, 4))
+        term = record("ktermios", 44, ("c_iflag", "tcflag_t", 0, 4), ("c_oflag", "tcflag_t", 4, 4),
+                      ("c_cflag", "tcflag_t", 8, 4), ("c_lflag", "tcflag_t", 12, 4),
+                      ("c_line", "cc_t", 16, 1), ("c_cc", "cc_t [19]", 17, 19),
+                      ("c_ispeed", "speed_t", 36, 4), ("c_ospeed", "speed_t", 40, 4))
+        names = ["tty_driver", "kref", "ktermios"]
+        for layout in ("lp64-magic", "lp64-short", "lp64-enum"):
+            magic, wide = layout == "lp64-magic", layout == "lp64-enum"
+            delta = 8 if wide else 0
+            fields = [("magic", "int32_t", 0, 4)] if magic else []
+            fields += [("kref", "struct kref", 4 if magic else 0, 4),
+                       ("cdevs", "struct cdev **", 8, 8), ("owner", "struct module *", 16, 8),
+                       ("driver_name", "const char *", 24, 8), ("name", "const char *", 32, 8),
+                       ("name_base", "int32_t", 40, 4), ("major", "int32_t", 44, 4),
+                       ("minor_start", "int32_t", 48, 4), ("num", "uint32_t", 52, 4),
+                       ("type", "enum tty_driver_type" if wide else "int16_t", 56, 4 if wide else 2),
+                       ("subtype", "enum tty_driver_subtype" if wide else "int16_t",
+                        60 if wide else 58, 4 if wide else 2),
+                       ("init_termios", "struct ktermios", 64 if wide else 60, 44),
+                       ("flags", "uint64_t", 104 + delta, 8),
+                       ("ttys", "struct tty_struct **", 128 + delta, 8),
+                       ("ports", "struct tty_port **", 136 + delta, 8),
+                       ("termios", "struct ktermios **", 144 + delta, 8),
+                       ("ops", "const struct tty_operations *", 160 + delta, 8),
+                       ("tty_drivers", "struct list_head", 168 + delta, 16)]
+            driver = record("tty_driver", 200 + delta, *fields)
+            records = [driver, ref, term]
+            if wide:
+                for key, label, value in (("type", "TTY_DRIVER_TYPE_SERIAL", 2),
+                                          ("subtype", "SERIAL_TYPE_NORMAL", 1)):
+                    records.append(dict(name="tty_driver_" + key, kind="enum", origin="btf", size=4,
+                                        values=[dict(name=label, value=value)]))
+                with self.assertRaisesRegex(ValueError, "SERIAL_TYPE_NORMAL"):
+                    driver_layouts(records[:-1], names)
+            self.assertEqual(driver_layouts(records, names), {"tty_driver": layout})
+            for item in records[:3]:
+                for field in item["members"]:
+                    with self.subTest(layout=layout, field=field["name"]):
+                        field["offset"] += 1
+                        with self.assertRaises(ValueError):
+                            driver_layouts(records, names)
+                        field["offset"] -= 1
+            for size in (176, 264):
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(driver, size=size), *records[1:]], names)
+        idr = record("idr", 24, ("idr_rt", "struct xarray", 0, 16),
+                     ("idr_base", "uint32_t", 16, 4), ("idr_next", "uint32_t", 20, 4))
+        self.assertEqual(driver_layouts([idr], ["idr"]), {})
+        with self.assertRaisesRegex(ValueError, "24-byte IDR"):
+            driver_layouts([dict(idr, size=88)], ["idr"])
+
+    def test_protocol_and_sysfs_registration_imports_and_objects(self):
+        registrations = [{"sock_family": "family", "create": "socket_open"},
+                         {"p9_transport": "tcp", "create": "tcp_connect"},
+                         {"p9_transport": "fd", "create": "fd_open"},
+                         {"sysfs_bin": "headers", "read": "read_data"}]
+        imports = [dict(name=api, branches=1, kind="unspecified")
+                   for api in ("sock_register", "v9fs_register_trans", "sysfs_create_bin_file")]
+
+        def names(rows):
+            return driver_types({"driver_registrations": registrations}, "x86_64",
+                                lambda: dict(arch="x86_64", imports=rows))
+
+        self.assertEqual(names(imports),
+                         ["net_proto_family", "p9_trans_module", "attribute", "bin_attribute"])
+        for i, api in enumerate(imports):
+            for invalid in (dict(branches=0), dict(kind="object")):
+                rows = imports.copy()
+                rows[i] = dict(api, **invalid)
+                with self.assertRaisesRegex(ValueError, api["name"]):
+                    names(rows)
+        types = {"net_proto_family": dict(size=24), "p9_trans_module": dict(size=96),
+                 "bin_attribute": dict(size=64)}
+        syms = [dict(name=key, size=value) for key, value in
+                (("family", 24), ("tcp", 96), ("fd", 96), ("headers", 64))]
+        def check(rows):
+            def read(key):
+                self.assertEqual(key, "symbols")
+                return rows
+            prepare_driver_objects(dict(driver_registrations=registrations), "x86_64",
+                                   {k: dict(v, name=k) for k, v in types.items()}, read,
+                                   import_addresses=False)
+        check(syms)
+        for bad in (syms[1:], syms + syms[:1], syms[:2] + [dict(name="fd", size=104)] + syms[3:],
+                    syms[:-1] + [dict(name="headers", size=72)]):
+            with self.assertRaises(ValueError):
+                check(bad)
+
+    @staticmethod
+    def table(name, size, fields):
+        return dict(name=name, origin="btf", kind="struct", defined=True, size=size,
+                    members=[dict(name=k, offset=off, bitOffset=off * 8, kind="field",
+                                  size=width, type=spelling) for k, off, width, spelling in fields])
+
+    def test_power_notifiers_and_bus_owners_match_the_imports(self):
+        records = [dict(pm_notifier="suspend_nb", errno=0), dict(cpu_pm_notifier="cpu_nb", errno=0),
+                   dict(bus="amba", driver="monitor", errno=0),
+                   dict(bus="pnp", driver="pnp_driver", owner_is_null=True, errno=0),
+                   dict(bus="dp_aux", driver="panel_aux", errno=0)]
+        names = ["register_pm_notifier", "cpu_pm_register_notifier",
+                 "amba_driver_register", "pnp_register_driver", "__dp_aux_dp_driver_register"]
+
+        def plan(entries, arch="aarch64", registrations=records):
+            rows = [dict(name=s, branches=1, kind="function") for s in entries]
+            return driver_types({"driver_registrations": registrations}, arch,
+                                lambda: dict(arch=arch, imports=rows))
+
+        self.assertEqual(plan(names), ["notifier_block", "amba_driver", "device_driver", "pnp_driver"])
+        modern = names[:2] + ["__amba_driver_register"] + names[3:]
+        self.assertEqual(plan(modern), ["notifier_block", "pnp_driver", "device_driver"])
+        for i in range(4):
+            with self.subTest(name=names[i]), self.assertRaises(ValueError):
+                plan(names[:i] + ["__" + names[i]] + names[i + 1:] if i == 3 else names[:i] + names[i + 1:])
+        with self.assertRaisesRegex(ValueError, "amba registration import"):
+            plan([*names, "__amba_driver_register"])
+        i386 = [*records[:2], dict(records[2], owner_offset=12),
+                dict(records[3], owner_offset=12), records[4]]
+        self.assertEqual(plan(names, "x86", i386), ["notifier_block"])
+        with self.assertRaisesRegex(ValueError, "direct dp_aux"):
+            plan(names[:-1], "x86", i386)
+        with self.assertRaisesRegex(ValueError, "owner_offset"):
+            plan(modern, "x86", i386)
+        with self.assertRaisesRegex(ValueError, "i386"):
+            plan(names, "x86", records)
+
+    def test_network_registration_types_require_direct_calls(self):
+        calls = ["register_netdevice_notifier", "register_inetaddr_notifier",
+                 "register_inet6addr_notifier", "can_proto_register", "proto_register", "dev_add_pack"]
+        names = ["netdevice_notifier", "inetaddr_notifier", "inet6addr_notifier",
+                 "can_proto", "proto", "packet_type"]
+        rows = [dict(name=s, kind="function", branches=1) for s in calls]
+        env = {"driver_registrations": [{k: "table"} for k in names]}
+
+        def required(entries):
+            return driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=entries))
+
+        self.assertEqual(required(rows), ["notifier_block", "proto_ops", "proto",
+                                          "can_proto", "packet_type"])
+        for i, name in enumerate(calls):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                required(rows[:i] + [dict(rows[i], branches=0)] + rows[i + 1:])
+
+    def test_textsearch_requires_registration_and_the_complete_ops_abi(self):
+        cfg = {"driver_registrations": [{"textsearch": "kmp_ops"}]}
+        entry = dict(name="textsearch_register", kind="function", branches=1)
+        for arch in ("aarch64", "x86_64"):
+            self.assertEqual(driver_types(cfg, arch, lambda: dict(arch=arch, imports=[entry])),
+                             ["ts_ops"])
+            with self.assertRaisesRegex(ValueError, "textsearch_register"):
+                driver_types(cfg, arch, lambda: dict(arch=arch, imports=[]))
+        record = self.table("ts_ops", 72, [
+            ("name", 0, 8, "const char *"),
+            ("init", 8, 8, "struct ts_config *(*)(const void *, uint32_t, gfp_t, int32_t)"),
+            ("find", 16, 8, "uint32_t (*)(struct ts_config *, struct ts_state *)"),
+            ("destroy", 24, 8, "void (*)(struct ts_config *)"),
+            ("get_pattern", 32, 8, "void *(*)(struct ts_config *)"),
+            ("get_pattern_len", 40, 8, "uint32_t (*)(struct ts_config *)"),
+            ("owner", 48, 8, "struct module *"), ("list", 56, 16, "struct list_head")])
+        self.assertEqual(driver_layouts([record], ["ts_ops"]), {})
+        for m in record["members"]:
+            for k, v in (("size", 4), ("offset", m["offset"] + 4), ("type", "void *")):
+                old, m[k] = m[k], v
+                with self.subTest(field=m["name"], key=k), self.assertRaises(ValueError):
+                    driver_layouts([record], ["ts_ops"])
+                m[k] = old
+        with self.assertRaisesRegex(ValueError, "ts_ops size"):
+            driver_layouts([dict(record, size=80)], ["ts_ops"])
+
+    def test_can_socket_and_packet_layouts_check_every_accessed_field(self):
+        ops = self.table("proto_ops", 256, [("family", 0, 4, "int32_t")])
+        can = self.table("can_proto", 24, [
+            ("type", 0, 4, "int32_t"), ("protocol", 4, 4, "int32_t"),
+            ("ops", 8, 8, "const struct proto_ops *"), ("prot", 16, 8, "struct proto__btf_17 *")])
+        can["members"][3]["refers"] = "proto__btf_17"
+        receive = ("int32_t (*)(struct sk_buff *, struct net_device *, struct packet_type *, "
+                   "struct net_device *)")
+        packet = self.table("packet_type", 104, [
+            ("type", 0, 2, "uint16_t"), ("dev", 8, 8, "struct net_device *"),
+            ("func", 16, 8, receive)])
+        keys = ["proto", "proto_ops", "can_proto", "packet_type"]
+        for size, obj_size in ((416, 304), (432, 320), (448, 336), (456, 336), (464, 352)):
+            proto = self.table("proto", size, [
+                ("obj_size", obj_size, 4, "uint32_t"), ("owner", size - 64, 8, "struct module *"),
+                ("name", size - 56, 32, "char [32]")])
+            records = [proto, ops, can, packet]
+            self.assertEqual(driver_layouts(records, keys), {})
+            for record in records:
+                for field in record["members"]:
+                    old = field["offset"]
+                    field["offset"] = old + 8
+                    with self.subTest(size=size, type=record["name"], member=field["name"]), \
+                            self.assertRaises(ValueError):
+                        driver_layouts(records, keys)
+                    field["offset"] = old
+        can["members"][3]["refers"] = "socket__btf_17"
+        with self.assertRaisesRegex(ValueError, "prot pointer"):
+            driver_layouts(records, keys)
+
+    def test_socket_and_transport_prototypes_and_owners(self):
+        family = self.table("net_proto_family", 24, [
+            ("family", 0, 4, "int32_t"),
+            ("create", 8, 8, "int32_t (*)(struct net *, struct socket *, int32_t, int32_t)"),
+            ("owner", 16, 8, "struct module__btf_42 *")])
+        family["members"][2]["refers"] = "module__btf_42"
+        names = ["net_proto_family", "p9_trans_module"]
+        legacy = "int32_t (*)(struct p9_client *, const char *, char *)"
+        context = "int32_t (*)(struct p9_client *, struct fs_context *)"
+        for size, owner, create in ((104, 40, legacy), (96, 32, legacy), (96, 32, context)):
+            table = self.table("p9_trans_module", size, [
+                ("name", 16, 8, "char *"), ("owner", owner, 8, "struct module *"),
+                ("create", owner + 8, 8, create)])
+            self.assertEqual(driver_layouts([family, table], names), {})
+            for obj, index, field, value in ((family, 0, "size", 8), (family, 2, "offset", 8),
+                                             (table, 2, "type", "void *"), (table, 1, "offset", 24),
+                                             (table, 0, "bitOffset", 1)):
+                m = obj["members"][index]
+                original, m[field] = m[field], value
+                with self.assertRaises(ValueError):
+                    driver_layouts([family, table], names)
+                m[field] = original
+
+    def test_driver_attribute_layout_and_active_pci_object(self):
+        row = dict(driver_file="status", name="status", pci_driver="controller",
+                   mode=0o444, show="show_status", errno=0)
+        env = dict(driver_registrations=[row])
+        names = ["attribute", "pci_driver", "device_driver", "driver_attribute"]
+        register = dict(name="driver_create_file", kind="function", branches=2)
+        for arch in ("aarch64", "x86_64"):
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=[register])),
+                             names)
+            with self.assertRaisesRegex(ValueError, "driver_create_file"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+        for prefix in (16, 40):
+            types = [
+                self.table("attribute", prefix, [("name", 0, 8, "const char *"),
+                                                 ("mode", 8, 2, "umode_t")]),
+                self.table("pci_driver", 296, [("driver", 120, 144, "struct device_driver")]),
+                self.table("device_driver", 144, []),
+                self.table("driver_attribute", prefix+16, [
+                    ("attr", 0, prefix, "struct attribute"),
+                    ("show", prefix, 8, "ssize_t (*)(struct device_driver *, char *)"),
+                    ("store", prefix+8, 8,
+                     "ssize_t (*)(struct device_driver *, const char *, size_t)")])]
+            layout = driver_layouts(types, names)
+            self.assertEqual(layout, {"driver_file": {"device_driver_offset": 120}})
+            kernel, _ = images("aarch64")
+            result = module_options(kernel, self.module, {"environment": env},
+                                    driver_reader=lambda: layout)
+            resolved = result["environment"]["driver_registrations"][0]
+            self.assertEqual(resolved["device_driver_offset"], 120)
+            conflict = dict(driver_registrations=[dict(row, device_driver_offset=128)])
+            with self.assertRaisesRegex(ValueError, "device_driver_offset"):
+                module_options(kernel, self.module, {"environment": conflict},
+                               driver_reader=lambda: layout)
+            symbols = [dict(name="controller", size=296), dict(name="status", size=prefix+16)]
+            lookup = {r["name"]: r for r in types}
+            prepare_driver_objects(env, "aarch64", lookup, lambda k: symbols, import_addresses=False)
+            for bad in (dict(row, store="bad"), dict(row, mode=0o755),
+                        dict(row, pci_driver="other")):
+                with self.assertRaises(ValueError):
+                    prepare_driver_objects(dict(driver_registrations=[bad]), "aarch64", lookup,
+                                           lambda k: symbols, import_addresses=False)
+            types[1]["members"][0].update(offset=288, bitOffset=288*8)
+            with self.assertRaisesRegex(ValueError, "offset"):
+                driver_layouts(types, names)
+        fixed = dict(driver_registrations=[dict(row, device_driver_offset=16)])
+        self.assertEqual(driver_types(fixed, "x86", lambda: dict(arch="x86", imports=[register])),
+                         ["driver_attribute"])
+        with self.assertRaisesRegex(ValueError, "i386 driver"):
+            driver_types(env, "x86", self.fail)
+
+    def test_sysfs_binary_reader_and_debug_attribute_layouts(self):
+        names = ["attribute", "bin_attribute"]
+        for size, prefix, read in ((56, 16, 32), (64, 16, 40), (72, 16, 40),
+                                   (88, 40, 64), (96, 40, 64)):
+            attr = self.table("attribute", prefix, [
+                ("name", 0, 8, "const char *"), ("mode", 8, 2, "umode_t")])
+            const = "const " if size in (72, 96) else ""
+            signature = (f"ssize_t (*)(struct file *, struct kobject *, {const}struct bin_attribute *, "
+                         "char *, loff_t, size_t)")
+            binary = self.table("bin_attribute", size, [
+                ("attr", 0, prefix, "struct attribute"), ("size", prefix, 8, "size_t"),
+                ("private", prefix + 8, 8, "void *"), ("read", read, 8, signature)])
+            self.assertEqual(driver_layouts([attr, binary], names), {})
+            for obj in (attr, binary):
+                for m in obj["members"]:
+                    m["offset"] += 8
+                    m["bitOffset"] += 64
+                    with self.assertRaises(ValueError):
+                        driver_layouts([attr, binary], names)
+                    m["offset"] -= 8
+                    m["bitOffset"] -= 64
+            with self.assertRaisesRegex(ValueError, "size"):
+                driver_layouts([attr, dict(binary, size=80)], names)
+            binary["members"][-1]["type"] = "ssize_t (*)(void)"
+            with self.assertRaisesRegex(ValueError, "read"):
+                driver_layouts([attr, binary], names)
+
+    def test_device_class_layout_and_character_owner(self):
+        opts = {"driver_registrations": [
+            {"class_create": "demo", "class_release": 0x38100000, "errno": 0},
+            {"chrdev": "ports", "major": 0, "minor_start": 0, "count": 16,
+             "ops": "operations", "assigned_major": 240, "errno": 0}]}
+
+        def plan(names):
+            imports = [dict(name=name, branches=1, kind="function") for name in names]
+            return driver_types(opts, "aarch64", lambda: dict(arch="aarch64", imports=imports))
+
+        names = plan(["class_create", "__register_chrdev"])
+        self.assertEqual(names, ["class", "file_operations"])
+        self.assertEqual(plan(["__class_create", "__register_chrdev"]), names)
+        for imports in (["class_create"], ["__register_chrdev"],
+                        ["class_create", "__class_create", "__register_chrdev"]):
+            with self.assertRaisesRegex(ValueError, "import"):
+                plan(imports)
+
+        def record(name, size, fields):
+            return dict(name=name, origin="btf", kind="struct", defined=True, size=size,
+                        members=[dict(name=k, offset=off, bitOffset=off * 8, kind="field",
+                                      size=8, type=spelling) for k, off, spelling in fields])
+
+        operations = record("file_operations", 272, [("owner", 0, "struct module *")])
+        for size in (96, 120, 128, 152):
+            legacy = size in (120, 152)
+            fields = [("name", 0, "const char *"),
+                      ("dev_groups", 24 if legacy else 16, "const struct attribute_group **")]
+            if legacy:
+                fields.extend([("owner", 8, "struct module *"), ("dev_kobj", 32, "struct kobject *"),
+                               ("p", 112, "struct subsys_private *"),
+                               ("class_release", 56, "void (*)(struct class *)")])
+            else:
+                fields.append(("class_release", 40, "void (*)(const struct class *)"))
+            device = record("class", size, fields)
+            layout = driver_layouts([device, operations], names)
+            self.assertEqual(layout, {"class_create": {"class_size": size}})
+            config = {"environment": opts}
+            output = module_options(self.kernel, self.module, config, driver_reader=lambda: layout)
+            creation = output["environment"]["driver_registrations"][0]
+            self.assertEqual(creation["class_size"], size)
+            self.assertNotIn("class_size", opts["driver_registrations"][0])
+            creation["class_size"] += 8
+            with self.assertRaisesRegex(ValueError, "class_size"):
+                module_options(self.kernel, self.module, output, driver_reader=lambda: layout)
+            for item in (device, operations):
+                for field in item["members"]:
+                    field["bitOffset"] += 8
+                    with self.subTest(size=size, field=field["name"]), self.assertRaises(ValueError):
+                        driver_layouts([device, operations], names)
+                    field["bitOffset"] -= 8
+
+    def test_per_cpu_bindings_match_the_template_and_export_version(self):
+        name = "ticks"
+        row = dict(name=name, kind="unspecified", branches=0, addresses=0, other=2)
+        imp = dict(arch="aarch64", imports=[row], versions=[dict(name=name, crc=0xf1234567)])
+        export = dict(name=name, addr="0x1018", crc=0xf1234567)
+        var = dict(name=name, btf_name="counter", offset=24, size=8)
+        info = dict(addr="0x1000", size=32, variables=[var])
+        table = dict(arch="aarch64", exports=[export], per_cpu=info)
+        original = bytes(range(32))
+
+        def read(address, count):
+            self.assertEqual((address, count), (4096, 32))
+            return original
+
+        def initial(imports):
+            return per_cpu_template("aarch64", imports, table, read)
+
+        def prepare(options):
+            return module_options(self.kernel, self.module, options,
+                                  per_cpu_reader=initial, import_reader=lambda: imp)
+
+        result = prepare({})
+        env = result["environment"]
+        self.assertEqual(env["per_cpu"], {"size": 4096, "bytes_hex": original.hex()})
+        self.assertEqual(env["import_data"], {name: {"size": 8, "per_cpu_offset": 24}})
+        self.assertEqual(prepare(result), result)
+        for bad in (dict(per_cpu_offset=0), dict(per_cpu={"size": 8192}),
+                    dict(import_data={name: {"size": 4096}}), dict(import_kinds={name: "opaque"})):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "per_cpu"):
+                prepare({"environment": bad})
+        with self.assertRaisesRegex(ValueError, "require a module"):
+            module_options(self.kernel, None, {}, per_cpu_reader=self.fail)
+        for bad in (dict(table, arch="x86_64"), dict(table, exports=[]),
+                    dict(table, exports=[dict(export, crc=1)]),
+                    dict(table, exports=[dict(export, addr="0x1020")]),
+                    dict(table, per_cpu_error="invalid DATASEC"), dict(table, per_cpu=None)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                per_cpu_template("aarch64", imp, bad, self.fail)
+        for bad in (dict(size=0), dict(size=(1 << 20) + 1), dict(addr="0xfffffffffffffff0"),
+                    dict(variables=[]), dict(variables=[var, var]),
+                    dict(variables=[dict(var, offset=-1)]), dict(variables=[dict(var, size=9)]),
+                    dict(variables=[dict(var, size=True)]), dict(variables=[dict(var, size=0)])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                per_cpu_template("aarch64", imp, dict(table, per_cpu=dict(info, **bad)), self.fail)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            per_cpu_template("aarch64", imp, table, lambda a, n: original[:-1])
+        # Older x86-64 templates can start at address zero. A direct GS
+        # access needs the template even if no named symbol was imported.
+        info = dict(addr="0x0", size=4097, variables=[])
+        block, slots = per_cpu_template("x86_64", dict(arch="x86_64", imports=[]),
+                                        dict(arch="x86_64", exports=[], per_cpu=info),
+                                        lambda a, n: bytes(n) if a == 0 else self.fail())
+        self.assertEqual(block["size"], 8192)
+        self.assertEqual(slots, {})
+
+    def test_tty_data_is_paired_with_the_selected_image(self):
+        name = "tty_std_termios"
+        data = bytes(range(44))
+        row = dict(name=name, kind="unspecified", branches=0, addresses=1, other=0)
+        alloc = dict(name="__tty_alloc_driver", kind="function", branches=1, addresses=0, other=0)
+        imp = dict(arch="aarch64", imports=[row, alloc], versions=[dict(name=name, crc=0xf1234567)])
+        export = dict(name=name, addr="0x1000", crc=0xf1234567)
+        table = dict(arch="aarch64", exports=[export])
+
+        def read(address, count):
+            self.assertEqual((address, count), (4096, 44))
+            return data
+
+        def initial(imports=imp):
+            return tty_termios("aarch64", imports, table, read)
+
+        self.assertEqual(initial(), {"size": 4096, "bytes_hex": data.hex()})
+        self.assertEqual(tty_termios("aarch64", dict(imp, versions=[]), table, read), initial())
+        for invalid in (dict(table, arch="x86_64"), dict(table, exports=[]),
+                        dict(table, exports=[export, export]), dict(table, exports=[dict(export, crc=1)]),
+                        dict(table, exports=[dict(export, addr="0x1001")]),
+                        dict(table, exports=[dict(name=name, addr="0x1000")])):
+            with self.assertRaises(ValueError):
+                tty_termios("aarch64", imp, invalid, self.fail)
+        for invalid in ([], [row, row], [dict(row, kind="function")], [dict(row, branches=1)],
+                        [dict(row, addresses=0)]):
+            with self.assertRaises(ValueError):
+                tty_termios("aarch64", dict(imp, imports=invalid), table, self.fail)
+        with self.assertRaisesRegex(ValueError, "44 bytes"):
+            tty_termios("aarch64", imp, table, lambda a, n: data[:-1])
+        record = dict(tty_alloc=256, flags=12, errno=0)
+        env = dict(driver_registrations=[record])
+        self.assertEqual(driver_types(env, "aarch64", lambda: imp), ["tty_driver", "kref", "ktermios"])
+        with self.assertRaisesRegex(ValueError, "TTY allocation"):
+            driver_types(env, "aarch64", lambda: dict(imp, imports=[row]))
+        idr = dict(imp, imports=[*imp["imports"], dict(name="idr_destroy")])
+        self.assertIn("idr", driver_types(dict(env, xarray_mark_shift=27), "aarch64", lambda: idr))
+
+        def prepare(options, driver=lambda: {"tty_driver": "lp64-short"}):
+            return module_options(self.kernel, self.module, {"environment": options},
+                                  import_reader=lambda: imp, driver_reader=driver,
+                                  termios_reader=initial)["environment"]
+
+        result = prepare(env)
+        self.assertEqual(result["driver_registrations"][0], dict(record, layout="lp64-short"))
+        self.assertEqual(result["import_data"], {name: initial()})
+        self.assertNotIn("layout", record)
+        self.assertEqual(prepare(result), result)
+        for bad in (dict(env, import_kinds={name: "opaque"}),
+                    dict(env, import_data={name: {"size": 4096}}),
+                    dict(env, driver_registrations=[dict(record, layout="lp64-magic")])):
+            with self.assertRaises(ValueError):
+                prepare(bad)
+        with self.assertRaisesRegex(ValueError, "driver-layouts"):
+            prepare(env, None)
+
+    def test_driver_layouts_follow_nested_owners_and_work_prefix(self):
+        def field(name, spelling, offset, width):
+            return dict(kind="field", name=name, type=spelling, size=width, offset=offset,
+                        bitOffset=offset * 8)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf",
+                        members=list(members))
+
+        work = record("work_struct", 48, field("data", "atomic_long_t", 0, 8),
+                      field("entry", "struct list_head", 8, 16),
+                      field("func", "work_func_t", 24, 8))
+        links = record("list_head", 16, field("next", "struct list_head *", 0, 8),
+                       field("prev", "struct list_head *", 8, 8))
+        bus_type = record("bus_type", 168)
+        for kind in ("struct bus_type *", "const struct bus_type *"):
+            embedded = record("device_driver", 152, field("name", "const char *", 0, 8),
+                              field("bus", kind, 8, 8), field("owner", "struct module *", 16, 8))
+            names = ["bus_type", "device_driver"]
+            self.assertEqual(driver_layouts([bus_type, embedded], names), {})
+            embedded["members"][2] = field("owner", "struct module *", 24, 8)
+            with self.assertRaisesRegex(ValueError, "owner"):
+                driver_layouts([bus_type, embedded], names)
+        entry = dict(device_driver="child", driver_offset=32, name="guest", bus_symbol="local_bus")
+        slots = [dict(name="local_bus", size=168), dict(name="child", size=184)]
+        for arch in ("x86_64", "aarch64"):
+            for size in (184, 183):
+                slots[1]["size"] = size
+
+                def check():
+                    prepare_driver_objects({"driver_registrations": [entry]}, arch,
+                                           dict(device_driver=dict(size=152), bus_type=bus_type),
+                                           lambda key: slots, import_addresses=False)
+
+                if size == 184:
+                    check()
+                else:
+                    with self.assertRaisesRegex(ValueError, "driver_offset"):
+                        check()
+
+        device = record("device_driver", 144, field("owner", "struct module *", 16, 8))
+        virtio = record("virtio_driver", 240, field("driver", "struct device_driver", 0, 144))
+        sdio = record("sdio_driver", 176, field("drv", "struct device_driver", 32, 144))
+        acpi = record("acpi_driver", 352, field("owner", "struct module *", 344, 8))
+        records = [work, links, device, virtio, sdio, acpi]
+        names = [r["name"] for r in records]
+        self.assertEqual(driver_types({"deferred_work": [{"work": "task"}]}, "aarch64", self.fail),
+                         ["work_struct", "list_head"])
+        offsets = driver_layouts(records, names)
+        self.assertEqual(offsets, {"virtio": 16, "sdio": 48, "acpi": 344})
+        owner = dict(field("owner", "struct module__btf_24421 *", 376, 8),
+                     refers="module__btf_24421")
+        scoped = record("acpi_driver", 384, owner)
+        self.assertEqual(driver_layouts([scoped], ["acpi_driver"]), {"acpi": 376})
+        for changed in [dict(owner, refers="module__btf_24420"), dict(owner, size=4),
+                        dict(owner, refers="unrelated", type="struct unrelated *")]:
+            with self.assertRaisesRegex(ValueError, "owner"):
+                driver_layouts([dict(scoped, members=[changed])], ["acpi_driver"])
+        larger = record("sdio_driver", 184, field("drv", "struct device_driver", 40, 144))
+        self.assertEqual(driver_layouts([device, larger], ["device_driver", "sdio_driver"]),
+                         {"sdio": 56})
+        for bad in [dict(device, origin="dwarf"), dict(work, size=24), dict(links, defined=False),
+                    dict(work, members=work["members"][:-1]),
+                    dict(work, members=work["members"] + [work["members"][1]]),
+                    dict(device, members=[field("owner", "void *", 16, 8)]),
+                    dict(virtio, members=[field("driver", "struct device_driver", 7, 144)]),
+                    dict(sdio, members=[field("drv", "struct device_driver", 40, 144)]),
+                    dict(acpi, members=[field("owner", "struct module *", 352, 8)]),
+                    dict(acpi, members=[dict(acpi["members"][0], bitOffset=1)])]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                driver_layouts([bad if r["name"] == bad["name"] else r for r in records], names)
+
+        config = {"environment": {"driver_registrations": [
+            {"bus": "virtio", "driver": "guest", "errno": 0},
+            {"class": "panel", "errno": 0}]}}
+        prepared = module_options(self.kernel, self.module, config, driver_reader=lambda: offsets)
+        self.assertNotIn("owner_offset", config["environment"]["driver_registrations"][0])
+        first, second = prepared["environment"]["driver_registrations"]
+        self.assertEqual(first["owner_offset"], 16)
+        self.assertNotIn("owner_offset", second)
+        self.assertEqual(module_options(self.kernel, self.module, prepared,
+                                        driver_reader=lambda: offsets), prepared)
+        first["owner_offset"] = 24
+        with self.assertRaisesRegex(ValueError, "owner_offset"):
+            module_options(self.kernel, self.module, prepared, driver_reader=lambda: offsets)
+
+    def test_linked_bus_preserves_provider_and_rejects_standalone_inputs(self):
+        sensor = dict(bus="platform", driver="sensor", errno=0)
+        base = {"environment": {"driver_registrations": [sensor], "symbol": "init_module",
+                                "dependency_ids": ["phy"]}}
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            if arch == "aarch64":
+                kernel["linux_arm64_image"] = {"page_size": 16384}
+            options = module_options(kernel, module, base, kernel_id="core")
+            env = options["environment"]
+            self.assertEqual(env["kernel_id"], "core")
+            self.assertEqual(env["driver_registrations"], [sensor])
+            self.assertEqual(env["tick_hz"], 300)
+            self.assertNotIn("kernel_page_size", env)
+            self.assertNotIn("kernel_id", base["environment"])
+            self.assertEqual(module_options(kernel, module, options, kernel_id="core"), options)
+            row = dict(name="__platform_driver_register", kind="unspecified", branches=1,
+                       addresses=0, other=0)
+            table = dict(arch=arch, imports=[row])
+            self.assertEqual(driver_types(env, arch, lambda: table, linked=True), [])
+            for change in ({"branches": 0}, {"addresses": 1}, {"other": 1}, {"kind": "data"}):
+                table["imports"] = [dict(row, **change)]
+                with self.subTest(arch=arch, change=change), self.assertRaisesRegex(ValueError,
+                                                                                    "direct"):
+                    driver_types(env, arch, lambda: table, linked=True)
+            for name in ("", " ", "linux.target", "phy", False):
+                with self.assertRaisesRegex(ValueError, "kernel_id"):
+                    module_options(kernel, module, base, kernel_id=name)
+        with self.assertRaisesRegex(ValueError, "explicitly"):
+            module_options(self.kernel, self.module, options)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            module_options(self.kernel, self.module, options, kernel_id="wrong")
+        with self.assertRaisesRegex(ValueError, "requires a module"):
+            module_options(self.kernel, None, {}, kernel_id="core")
+        for bad in ({"driver_policy": {}}, {"per_cpu": {}}, {"kernel_page_size": 4096}, {"memory_pages": {}},
+                    {"bitmap_abi": {"next_bit_args": 3}}, {"import_data": {}}, {"import_kinds": {}}, {"deferred_work": []},
+                    {"spinlock_layout": "qspinlock"}, {"share_imports": True},
+                    {"heap": {"size": 4096, "fill": 0, "kmalloc_caches": [{"offset": 8, "size": 64}]}},
+                    {"driver_registrations": []}, {"driver_registrations": [dict(misc="dev")]},
+                    {"driver_registrations": [dict(sensor, block=1)]}):
+            with self.subTest(fields=bad), self.assertRaises(ValueError):
+                module_options(self.kernel, self.module, {"environment": bad}, kernel_id="core")
+        for key in ("layout_reader", "queue_reader", "per_cpu_reader", "import_reader"):
+            with self.assertRaisesRegex(ValueError, "standalone"):
+                module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
+
+    def test_driver_environment_requires_a_standalone_module(self):
+        settings = {
+            "driver_policy": {"usb_disabled": False, "drm_debug": 0, "debugfs": "off",
+                              "pci_devices": "none"},
+            "random_bytes_hex": "12345678",
+            "module_requests": [{"name": "nhc_udp", "wait": False, "result": -2}],
+            "deferred_work": [{"work": "task", "function": "worker",
+                               "queue": "0x4B000000", "cpu": 32}],
+            "driver_registrations": [{"bus": "hid", "driver": "panel", "errno": 0,
+                                      "module_name": "panel"}],
+            "dmi": {"board_name": "K1"},
+        }
+        result = module_options(self.kernel, self.module, {"environment": settings})
+        for key, value in settings.items():
+            with self.subTest(key=key):
+                self.assertEqual(result["environment"][key], value)
+                with self.assertRaisesRegex(ValueError, key):
+                    module_options(self.kernel, None, {"environment": {key: value}})
+
+    def test_standalone_layout_preserves_existing_execution_settings(self):
+        self.kernel["linux_arm64_image"] = {"page_size": 16384}
+        layout = socket_buffer_layout([self.record])
+        options = {"environment": {"module_id": "driver", "heap": {"size": 65536, "fill": 0}},
+                   "run": {"pause_stages": ["loaded"]}}
+        result = module_options(self.kernel, self.module, options,
+                                gki_from_image=True, layout_reader=lambda: layout)
+        self.assertEqual(layout, dict(self.fields, size=240))
+        self.assertEqual(result["environment"],
+                         dict(kind="linux-kernel", module_id="driver", heap={"size": 65536, "fill": 0},
+                              gki="android15-6.6", kernel_page_size=16384, tick_hz=300,
+                              sk_buff_layout=layout))
+        self.assertEqual(result["run"], options["run"])
+        self.assertNotIn("tick_hz", options["environment"])
+        self.assertEqual(module_options(self.kernel, self.module, result,
+                                        layout_reader=lambda: layout), result)
+
+    def test_x64_requires_no_guessed_ticks_or_android_branch(self):
+        kernel, _ = images("x86_64")
+        del kernel["linux_config"]
+        del kernel["linux_identity"]["android_branch"]
+        module = dict(self.module, arch="x86_64")
+        self.assertEqual(module_options(kernel, module, {}), {"environment": {
+            "kind": "linux-kernel", "module_id": "linux.target", "kernel_page_size": 4096}})
+        with self.assertRaisesRegex(ValueError, "no Android branch"):
+            module_options(kernel, module, {}, gki_from_image=True)
+
+    def test_i386_image_options_do_not_assume_a_64_bit_driver(self):
+        kernel, _ = images("x86")
+        options = {"environment": {"arguments": [42], "symbol": "int_sqrt"}}
+        for enable in (False, True):
+            run = {"enable_resource_pauses": enable, "pause_stages": ["loaded"]}
+            self.assertEqual(module_options(kernel, None, dict(options, run=run))["run"], run)
+        env = module_options(kernel, None, options)["environment"]
+        self.assertEqual(env, dict(options["environment"], kind="linux-kernel",
+                                   module_id="linux.target"))
+        with self.assertRaisesRegex(ValueError, "i386"):
+            module_options(kernel, None, {"environment": {"current_task": {"size": 4096}}})
+        module = dict(self.module, arch="x86")
+        self.assertEqual(module_options(kernel, module, options)["environment"],
+                         dict(env, kernel_page_size=4096, tick_hz=300))
+        heap = dict(size=4096, fill=165, kmalloc_caches=[dict(offset=4092, size=64)])
+        opts = {"environment": dict(options["environment"], heap=heap)}
+        self.assertEqual(module_options(kernel, module, opts)["environment"]["heap"], heap)
+        requests = [{"name": "nhc_udp", "wait": False, "result": -2}]
+        opts = {"environment": {"module_requests": requests}}
+        self.assertEqual(module_options(kernel, module, opts)["environment"]["module_requests"],
+                         requests)
+        tables = [dict(textsearch="kmp_ops", name="kmp", init="kmp_init", find="kmp_find",
+                       get_pattern="kmp_get_pattern", get_pattern_len="kmp_get_pattern_len", errno=0)]
+        opts = {"environment": {"driver_registrations": tables}}
+        self.assertEqual(module_options(kernel, module, opts)["environment"]["driver_registrations"],
+                         tables)
+        notify = dict(netdevice_notifier="observer", callback="network_event", errno=0)
+        env = {"driver_registrations": [notify], "driver_policy": {"network_devices": "none"}}
+        self.assertEqual(module_options(kernel, module, {"environment": env})
+                         ["environment"]["driver_registrations"], [notify])
+        with self.assertRaisesRegex(ValueError, "driver_policy"):
+            module_options(kernel, module,
+                           {"environment": {"driver_policy": {"pci_devices": "some"}}})
+        for other in ([dict(proto="test")], [*tables, dict(misc="misc")], "ops", [None]):
+            with self.assertRaisesRegex(ValueError, "i386"):
+                module_options(kernel, module, {"environment": {"driver_registrations": other}})
+        with self.assertRaisesRegex(ValueError, "i386"):
+            module_options(kernel, module, {}, driver_reader=lambda: self.fail("unexpected read"))
+
+    def test_uart_driver_and_idle_usb_requests_use_matching_abi(self):
+        serial = dict(uart_driver="sample", driver_name="uart-demo", dev_name="ttyTest",
+                      major=0, minor=0, nr=32, state=0x35000000, tty_driver=0x35100000, errno=0)
+        env = dict(usb_urb_size="btf", heap={"size": 4096, "fill": 165}, driver_registrations=[serial])
+        imports = [dict(name=name, kind="function", branches=1)
+                   for name in ("usb_alloc_urb", "uart_register_driver")]
+
+        def plan(table):
+            return driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=table))
+
+        names = plan(imports)
+        self.assertEqual(set(names), {"urb", "usb_iso_packet_descriptor", "kref", "uart_driver"})
+        for missing in (imports[:1], imports[1:]):
+            with self.assertRaisesRegex(ValueError, "direct"):
+                plan(missing)
+
+        def field(key, pos, size, spelling):
+            return dict(kind="field", name=key, offset=pos, bitOffset=pos * 8,
+                        size=size, type=spelling)
+
+        def record(name, size, *fields):
+            return dict(origin="btf", name=name, defined=True, kind="struct", size=size,
+                        members=list(fields))
+
+        uart = record("uart_driver", 64,
+                      field("owner", 0, 8, "struct module *"),
+                      field("driver_name", 8, 8, "const char *"),
+                      field("dev_name", 16, 8, "const char *"),
+                      field("major", 24, 4, "int32_t"), field("minor", 28, 4, "int32_t"),
+                      field("nr", 32, 4, "int32_t"), field("cons", 40, 8, "struct console *"),
+                      field("state", 48, 8, "struct uart_state *"),
+                      field("tty_driver", 56, 8, "struct tty_driver *"))
+        ref = record("kref", 4, field("refcount", 0, 4, "refcount_t"))
+        packet = record("usb_iso_packet_descriptor", 16)
+        for size in (184, 192, 216, 224):
+            urb = record("urb", size,
+                         field("kref", 0, 4, "struct kref"),
+                         field("urb_list", 24, 16, "struct list_head"),
+                         field("anchor_list", 40, 16, "struct list_head"),
+                         field("iso_frame_desc", size, 0, "struct usb_iso_packet_descriptor [0]"))
+            records = [urb, uart, ref, packet]
+            layout = driver_layouts(records, names)
+            self.assertEqual(layout, {"usb_urb_size": size})
+            opts = module_options(self.kernel, self.module, {"environment": env},
+                                  driver_reader=lambda: layout)
+            self.assertEqual(opts["environment"]["usb_urb_size"], size)
+            self.assertEqual(env["usb_urb_size"], "btf")
+            for entry in (urb, uart, ref):
+                for item in entry["members"]:
+                    item["offset"] += 1
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records, names)
+                    item["offset"] -= 1
+            with self.assertRaises(ValueError):
+                driver_layouts(records[:-1] + [dict(packet, size=32)], names)
+        with self.assertRaisesRegex(ValueError, "usb_urb_size"):
+            module_options(self.kernel, self.module, {"environment": env})
+        for bad in (dict(env, usb_urb_size=208), dict(usb_urb_size=184)):
+            with self.assertRaisesRegex(ValueError, "usb_urb_size"):
+                module_options(self.kernel, self.module, {"environment": bad})
+
+    def test_serial_registration_matches_guest_word_width(self):
+        row = dict(uart_driver="serial", driver_name="uart", dev_name="ttyDemo",
+                   major=240, minor=12, nr=2, state=0x35000000, tty_driver=0x35100000, errno=0)
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(entry):
+                env = {"driver_registrations": [entry]}
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": env})["environment"]
+            self.assertEqual(prepare(row)["driver_registrations"], [row])
+            failed = {k: v for k, v in row.items() if k not in ("state", "tty_driver")}
+            failed["errno"] = 12
+            self.assertEqual(prepare(failed)["driver_registrations"], [failed])
+            for bad in (dict(row, errno=12), dict(row, tty_driver=row["state"]),
+                        dict(row, nr=0), dict(row, minor=(1 << 20) - 1), dict(row, major=512),
+                        dict(row, state=3), dict(row, driver_name="")):
+                with self.subTest(arch=arch, row=bad), self.assertRaises(ValueError):
+                    prepare(bad)
+            if arch == "x86":
+                with self.assertRaises(ValueError):
+                    prepare(dict(row, state=1 << 32))
+
+    def test_kernel_thread_requires_explicit_task_identity_and_schedule(self):
+        thread = dict(function="threadfn", name="worker", data="arg", node=-1, errno=0,
+                      stop_check=2, task={"size": 4096})
+        env = dict(current_task={"size": 4096}, kernel_thread=thread)
+
+        def prepare(spec):
+            return module_options(self.kernel, self.module,
+                                  {"environment": dict(env, kernel_thread=spec)})["environment"]
+
+        self.assertEqual(prepare(thread)["kernel_thread"], thread)
+        bound = dict(thread, name="work/0", name_format="work/%u", bind_cpu=0, nice=-20)
+        self.assertEqual(prepare(bound)["kernel_thread"], bound)
+        for key, value in (("name_format", "work/%s"), ("name_format", "work/%u%u"),
+                           ("name_format", "other/%d"), ("bind_cpu", True), ("bind_cpu", 1),
+                           ("nice", -21), ("nice", 20), ("nice", False)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "kernel_thread"):
+                prepare(dict(bound, **{key: value}))
+        failed = dict(function="fn", data=0, node=0, errno=12, name="worker")
+        self.assertEqual(prepare(failed)["kernel_thread"], failed)
+        for key, value in (("name", "%s"), ("function", ""), ("data", False),
+                           ("data", 42), ("node", -2), ("node", True), ("errno", 12),
+                           ("stop_check", 0), ("wake_queue", "ready"), ("unknown", 1),
+                           ("task", {"size": 8192}), ("task", {"size": 4096, "bytes_hex": "z0"})):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "kernel_thread"):
+                prepare(dict(thread, **{key: value}))
+        with self.assertRaisesRegex(ValueError, "kernel_thread"):
+            module_options(self.kernel, None, {"environment": env})
+        with self.assertRaisesRegex(ValueError, "kernel_thread"):
+            module_options(self.kernel, self.module, {"environment": env}, kernel_id="host")
+
+        for arch in ("x86_64", "x86"):
+            kernel = images(arch)[0]
+            child = dict(failed, errno=0)
+            config = module_options(kernel, dict(self.module, arch=arch),
+                                    {"environment": {"kernel_thread": child}})
+            self.assertEqual(config["environment"]["kernel_thread"], child)
+
+    def test_heap_class_layout_supplies_only_the_observed_size(self):
+        row = dict(heap_class="demo", class_release="driver_release", errno=0)
+        env = dict(driver_registrations=[row])
+        table = dict(arch="aarch64", imports=[dict(name="__class_register", branches=1, kind="function")])
+        self.assertEqual(driver_types(env, "aarch64", lambda: table), ["class"])
+        with self.assertRaisesRegex(ValueError, "class registration"):
+            driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=[]))
+
+        def prepare(entry, **args):
+            config = {"environment": {"driver_registrations": [entry]}}
+            return module_options(self.kernel, self.module, config, **args)["environment"]
+
+        layout = {"class_create": {"class_size": 120}}
+        prepared = prepare(row, driver_reader=lambda: layout)
+        self.assertEqual(prepared["driver_registrations"], [dict(row, class_size=120)])
+        self.assertNotIn("class_size", row)
+        for bad in (dict(row, class_size=96), dict(row, class_release=""),
+                    dict(row, dev_release="driver_release"), dict(row, extra=1)):
+            with self.subTest(row=bad), self.assertRaisesRegex(ValueError, "heap_class"):
+                prepare(bad, driver_reader=lambda: layout)
+        with self.assertRaisesRegex(ValueError, "class_size"):
+            prepare(row)
+
+    def test_cpuid_queries_match_width_and_guest_pv_callback(self):
+        row = dict(op="cpuid", leaf=5, subleaf=0, eax=64, ebx=128, ecx=3, edx="0x20")
+        pv = dict(row, op="pv_cpuid")
+        env = dict(x86_cpuid=dict(queries=[pv]), import_data=dict(pv_ops=dict(size=4096)))
+        data = dict(name="pv_ops", kind="unspecified", branches=0, other=3, addresses=0)
+        kernel = images("x86_64")[0]
+        module = dict(self.module, arch="x86_64")
+
+        def prepare(cpu, **options):
+            return module_options(kernel, module, {"environment": dict(env, x86_cpuid=cpu)}, **options)
+
+        def types(call):
+            return driver_types(env, "x86_64", lambda: dict(arch="x86_64", imports=[call]))
+
+        names = types(data)
+        self.assertEqual(names, ["paravirt_patch_template", "pv_cpu_ops"])
+        for bad in (dict(data, branches=1), dict(data, kind="function"), dict(data, other=0),
+                    dict(data, other=-1), dict(data, name="other")):
+            with self.assertRaisesRegex(ValueError, "pv_ops"):
+                types(bad)
+        signature = "void (*)(uint32_t *, uint32_t *, uint32_t *, uint32_t *)"
+        for off, size in ((168, 232), (176, 240)):
+            outer = self.table(names[0], 672, [("cpu", 0, size, "struct pv_cpu_ops")])
+            inner = self.table(names[1], size, [("cpuid", off, 8, signature)])
+            derived = driver_layouts([outer, inner], names)
+            output = prepare(env["x86_cpuid"], driver_reader=lambda: derived)
+            self.assertEqual(output["environment"]["x86_cpuid"]["pv_ops_offset"], off)
+            self.assertNotIn("pv_ops_offset", env["x86_cpuid"])
+            with self.assertRaisesRegex(ValueError, "pv_ops_offset"):
+                prepare(dict(queries=[pv], pv_ops_offset=off + 8), driver_reader=lambda: derived)
+            for field in (("cpuid", off, 8, "void (*)(void)"), ("cpuid", off + 1, 8, signature),
+                          ("cpuid", size, 8, signature)):
+                with self.assertRaises(ValueError):
+                    driver_layouts([outer, self.table(names[1], size, [field])], names)
+        prepare(dict(queries=[row, pv], pv_ops_offset=168))
+        for bad in ([], [row] * 4097, [False], [dict(row, op="other")], [dict(row, eax=True)],
+                    [dict(row, edx=1 << 32)], [dict(row, leaf=-1)], [dict(row, extra=0)], [pv]):
+            with self.assertRaises(ValueError):
+                prepare(dict(queries=bad))
+        for slot in (0, 4096, 167, True):
+            with self.assertRaises(ValueError):
+                prepare(dict(queries=[pv], pv_ops_offset=slot))
+        for page in (None, dict(size=1), dict(size=4096, writable=True),
+                     dict(size=4096, bytes_hex="00" * 169 + "01")):
+            invalid = dict(env, x86_cpuid=dict(queries=[pv], pv_ops_offset=168),
+                           import_data=dict(pv_ops=page))
+            with self.assertRaisesRegex(ValueError, "pv_cpuid"):
+                module_options(kernel, module, {"environment": invalid})
+        for arch in ("x86", "aarch64"):
+            target = images(arch)[0], dict(self.module, arch=arch)
+            native = {"environment": dict(x86_cpuid=dict(queries=[row]))}
+            if arch == "x86":
+                module_options(*target, native)
+            else:
+                with self.assertRaisesRegex(ValueError, "x86_cpuid"):
+                    module_options(*target, native)
+            with self.assertRaises(ValueError):
+                module_options(*target, {"environment": dict(env, x86_cpuid=dict(queries=[pv], pv_ops_offset=168))})
+
+    def test_net_device_fields_are_taken_from_the_selected_kernel(self):
+        record = dict(net_device="nd%d", unit=3, ifindex=7, errno=0, setup="configure",
+                      ops="methods", start_xmit="transmit", header_ops="0x4d00e000")
+        env = dict(driver_registrations=[record], heap=dict(size=4096, fill=165),
+                   import_data=dict(init_net=dict(size=4096)),
+                   import_kinds=dict(eth_mac_addr="opaque", eth_validate_addr="opaque"))
+
+        def imports():
+            return dict(arch="aarch64", imports=[dict(name="alloc_netdev_mqs", kind="function", branches=1)])
+        names = driver_types(env, "aarch64", imports)
+        self.assertEqual(names, ["net_device", "net_device_ops", "possible_net_t"])
+        dev = self.table("net_device", 512, [
+            ("name", 0, 16, "char [16]"),
+            ("flags", 16, 4, "uint32_t"),
+            ("priv_flags", 24, 8, "uint64_t"),
+            ("netdev_ops", 32, 8, "const struct net_device_ops *"),
+            ("ifindex", 40, 4, "int32_t"),
+            ("hard_header_len", 44, 2, "uint16_t"),
+            ("mtu", 20, 4, "uint32_t"),
+            ("min_mtu", 48, 4, "uint32_t"),
+            ("max_mtu", 52, 4, "uint32_t"),
+            ("type", 46, 2, "uint16_t"),
+            ("min_header_len", 56, 1, "uint8_t"),
+            ("name_assign_type", 57, 1, "uint8_t"),
+            ("header_ops", 64, 8, "const struct header_ops *"),
+            ("addr_len", 58, 1, "uint8_t"),
+            ("dev_addr", 72, 8, "const uint8_t *"),
+            ("broadcast", 80, 32, "uint8_t [32]"),
+            ("num_tx_queues", 112, 4, "uint32_t"),
+            ("real_num_tx_queues", 116, 4, "uint32_t"),
+            ("num_rx_queues", 120, 4, "uint32_t"),
+            ("real_num_rx_queues", 124, 4, "uint32_t"),
+            ("tx_queue_len", 128, 4, "uint32_t"),
+            ("reg_state", 59, 1, "u8"),
+            ("needs_free_netdev", 60, 1, "bool"),
+            ("priv_destructor", 136, 8, "void (*)(struct net_device *)"),
+            ("nd_net", 144, 8, "struct possible_net_t"),
+            ("dev_addr_shadow", 152, 32, "u8 [32]"),
+        ])
+        ops = self.table("net_device_ops", 96, [
+            ("ndo_init", 0, 8, "int32_t (*)(struct net_device *)"),
+            ("ndo_uninit", 8, 8, "void (*)(struct net_device *)"),
+            ("ndo_start_xmit", 32, 8, "netdev_tx_t (*)(struct sk_buff *, struct net_device *)"),
+            ("ndo_set_mac_address", 72, 8, "int32_t (*)(struct net_device *, void *)"),
+            ("ndo_validate_addr", 80, 8, "int32_t (*)(struct net_device *)"),
+        ])
+        net = self.table("possible_net_t", 8, [("net", 0, 8, "struct net *")])
+        records = [dev, ops, net]
+        layouts = driver_layouts(records, names)
+        expected = dict(size=512, ops_size=96, **{m["name"]: m["offset"] for m in dev["members"]})
+        self.assertEqual(layouts["net_device"], expected)
+
+        def prepare(config=env, kernel=self.kernel, module=self.module):
+            return module_options(kernel, module, {"environment": config}, driver_reader=lambda: layouts)
+        out = prepare()["environment"]
+        self.assertEqual(out["driver_registrations"], [dict(record, layout=expected)])
+        self.assertNotIn("layout", record)
+        for row in records:
+            for field in row["members"]:
+                field["bitOffset"] += 1
+                with self.assertRaises(ValueError):
+                    driver_layouts(records, names)
+                field["bitOffset"] -= 1
+        for bad in (dict(layout=dict(expected, name=184)), dict(net_device="eth%d%d"),
+                    dict(net_device="longlonglong%d", unit=32767), dict(unit=32768),
+                    dict(errno=1), dict(ifindex=0), dict(start_xmit="configure"),
+                    dict(header_ops=0), dict(header_ops=9)):
+            with self.assertRaisesRegex(ValueError, "net_device"):
+                prepare(dict(env, driver_registrations=[dict(record, **bad)]))
+        for bad in (dict(driver_registrations=[record, record]), dict(import_data={}),
+                    dict(import_kinds={}), dict(driver_policy=dict(network_devices=[]))):
+            with self.assertRaisesRegex(ValueError, "net_device"):
+                prepare(dict(env, **bad))
+        with self.assertRaisesRegex(ValueError, "i386 layout queries"):
+            prepare(env, dict(self.kernel, arch="x86"), dict(self.module, arch="x86"))
+
+        # Older kernels store reg_state in the low byte of an enum.
+        fields = {m["name"]: m for m in dev["members"]}
+        state = fields["reg_state"]
+        state.update(kind="bitfield", type="enum /* anonymous */", size=4, offset=188,
+                     bitOffset=188 * 8, storageOffset=188, bitWidth=8)
+        self.assertEqual(driver_layouts(records, names)["net_device"]["reg_state"], 188)
+        state["bitWidth"] = 7
+        with self.assertRaisesRegex(ValueError, "reg_state"):
+            driver_layouts(records, names)
+        state["bitWidth"] = 8
+
+        # Newer kernels can place priv_flags in an anonymous union at byte zero.
+        fields["name"].update(offset=192, bitOffset=192 * 8)
+        flags = fields["priv_flags"]
+        dev["members"].remove(flags)
+        flags.update(kind="bitfield", offset=0, bitOffset=0, bitWidth=32, storageOffset=0)
+        inner = dict(kind="struct", name="", offset=0, bitOffset=0, size=8, members=[flags])
+        dev["members"].append(dict(inner, kind="union", members=[inner]))
+        layout = driver_layouts(records, names)["net_device"]
+        self.assertEqual((layout["name"], layout["priv_flags"]), (192, 0))
+        flags["bitWidth"] = 31
+        with self.assertRaisesRegex(ValueError, "priv_flags"):
+            driver_layouts(records, names)
+
+    def test_network_proc_files_require_the_callback_owner_and_live_parent(self):
+        ops = dict(pernet_subsys="spaces", init="start", exit="stop", dependency_id="can",
+                   net_size=4480, proc_net_offset=248)
+        root = dict(proc_net_mkdir="demo", parent="0x48001000", directory="0x48002000")
+        stats = dict(proc_create_net_single="stats", parent=root["directory"], file="0x48003000",
+                     show="show_stats", mode=420, data=0)
+        reset = dict(stats, proc_create_net_single="reset", file=0, mode="0x124", data=3)
+        env = dict(symbol="init_module", cleanup=True, dependency_ids=["can"], dependency_lifecycle=["can"],
+                   driver_registrations=[ops, root, stats, reset])
+        self.assertEqual(driver_object_groups(env, "aarch64"), {"can": dict(driver_registrations=env["driver_registrations"])})
+        calls = [dict(name=k, branches=1, kind="function") for k in ("register_pernet_subsys", "_proc_mkdir")]
+        tables = {"can": (self.module, dict(arch="aarch64", imports=calls))}
+        with self.assertRaisesRegex(ValueError, "proc_create_net_single"):
+            scoped_driver_types(env, "aarch64", self.fail, lambda: tables)
+        calls.append(dict(name="proc_create_net_single", branches=8, kind="function"))
+        names = scoped_driver_types(env, "aarch64", self.fail, lambda: tables)
+        self.assertEqual(names, ["pernet_operations", "net", "list_head"])
+
+        def check(records):
+            options = {"environment": dict(env, driver_registrations=records)}
+            return module_options(self.kernel, self.module, options)["environment"]["driver_registrations"]
+
+        self.assertEqual(check(env["driver_registrations"]), env["driver_registrations"])
+        for fields in (dict(mode=0o1000), dict(mode=True), dict(show=""), dict(data=-1),
+                       dict(proc_create_net_single="a/b"), dict(parent=0), dict(parent=root["parent"]),
+                       dict(parent=stats["file"]), dict(directory=0), dict(file=3), dict(file=stats["file"]),
+                       dict(file="0x30002000"), dict(data=1 << 64), dict(dependency_id="can")):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                check([ops, root, stats, dict(reset, **fields)])
+        for rows in ([ops, stats, root], [ops, dict(root, directory=0), stats],
+                     [ops, root, dict(misc="other", errno=0), stats]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                check(rows)
+
+    def test_pernet_timer_uses_checked_nested_btf_fields(self):
+        ops = self.table("pernet_operations", 64, [
+            ("list", 0, 16, "struct list_head"), ("init", 16, 8, "int32_t (*)(struct net *)"),
+            ("pre_exit", 24, 8, "void (*)(struct net *)"), ("exit", 32, 8, "void (*)(struct net *)"),
+            ("exit_batch", 40, 8, "void (*)(struct list_head *)"),
+            ("id", 48, 8, "uint32_t *"), ("size", 56, 8, "size_t")])
+        links = self.table("list_head", 16, [("next", 0, 8, "struct list_head *"),
+                                             ("prev", 8, 8, "struct list_head *")])
+        hlist = self.table("hlist_node", 16, [("next", 0, 8, "struct hlist_node *"),
+                                              ("pprev", 8, 8, "struct hlist_node **")])
+        timer = self.table("timer_list", 40, [
+            ("entry", 0, 16, "struct hlist_node"), ("expires", 16, 8, "uint64_t"),
+            ("function", 24, 8, "void (*)(struct timer_list *)"), ("flags", 32, 4, "u32")])
+        net = self.table("net", 4480, [("proc_net", 248, 8, "struct proc_dir_entry *"),
+                                       ("can", 4232, 168, "struct netns_can"),
+                                       ("expiry", 4080, 40, "struct timer_list")])
+        net["members"][1]["refers"] = "netns_can"
+        can = self.table("netns_can", 168, [("stattimer", 96, 40, "struct timer_list")])
+        core = [ops, links, hlist, timer, net]
+        names = [r["name"] for r in core]
+        item = dict(pernet_member="can.stattimer", function="update", initial="zero")
+        layouts = driver_layouts(core + [can], names, pernet_member=item["pernet_member"])
+        self.assertEqual(layouts["pernet_timers"], {"can.stattimer": 4328})
+        self.assertEqual(driver_layouts(core, names, pernet_member="expiry")["pernet_timers"], {"expiry": 4080})
+        for entry in (net["members"][1], can["members"][0]):
+            old = dict(entry)
+            for change in (dict(kind="union"), dict(type="void *"), dict(size=8),
+                           dict(offset=4480, bitOffset=35840), dict(bitOffset=0)):
+                entry.update(change)
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    driver_layouts(core + [can], names, pernet_member="can.stattimer")
+                entry.update(old)
+
+        def check(items, reader=lambda: layouts):
+            rows = [dict(pernet_device="devices", init="start", exit="stop", net_size=4480, proc_net_offset=248),
+                    dict(proc_net_mkdir="demo", parent="0x48001000", directory="0x48002000")]
+            env = dict(driver_registrations=rows, jiffies=1003, module_timers=dict(items=items, poison_delta=0))
+            out = module_options(self.kernel, self.module, {"environment": env}, driver_reader=reader)
+            return out["environment"]["module_timers"]["items"]
+
+        expected = dict(pernet_offset=4328, function="update", initial="zero")
+        self.assertEqual(check([item]), [expected])
+        self.assertEqual(check([dict(item, pernet_offset="0x10e8")]), [expected])
+        self.assertIn("pernet_member", item)
+        self.assertEqual(check([expected], None), [expected])
+        with self.assertRaisesRegex(ValueError, "pernet_member"):
+            check([item], None)
+        for fields in (dict(pernet_offset=4320), dict(initial="static"), dict(timer="test"),
+                       dict(pernet_member="can.stattimer.next"), dict(pernet_member="can[0]")):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "pernet"):
+                check([dict(item, **fields)])
+        for bad in (0, 1, 216, 248, 4448, 1 << 64):
+            with self.subTest(offset=bad), self.assertRaisesRegex(ValueError, "pernet timer"):
+                check([dict(expected, pernet_offset=bad)])
+        with self.assertRaisesRegex(ValueError, "duplicate pernet timer"):
+            check([expected, dict(expected, pernet_offset=4240)])
+
+    def test_pernet_checks_operations_and_net_generic_before_assigning_offset(self):
+        record = dict(pernet_device="devices", init="start", exit="stop", id_symbol="counter",
+                      private_size=8, id=3)
+        data = dict(init_net=dict(size=4096, writable=True))
+        env = dict(driver_registrations=[record], import_data=data)
+
+        def imports(name):
+            return dict(arch="aarch64", imports=[dict(name=name, kind="function", branches=1)])
+        names = driver_types(env, "aarch64", lambda: imports("register_pernet_device"))
+        self.assertEqual(names, ["pernet_operations", "net", "net_generic", "list_head"])
+        with self.assertRaisesRegex(ValueError, "register_pernet_device"):
+            driver_types(env, "aarch64", lambda: imports("register_pernet_subsys"))
+
+        def nested(kind, name, size, fields):
+            return dict(kind=kind, name=name, size=size, members=fields, offset=0, bitOffset=0)
+
+        header = self.table("s", 24, [("len", 0, 4, "uint32_t"), ("rcu", 8, 16, "struct callback_head")])
+        slot = self.table("slots", 8, [("ptr", 0, 0, "void *[0]")])
+        union = nested("union", "", 24, [nested("struct", "s", 24, header["members"]),
+                                         nested("struct", "", 0, slot["members"])])
+        generic = dict(self.table("net_generic", 24, []), members=[union])
+        links = self.table("list_head", 16, [("next", 0, 8, "struct list_head *"),
+                                             ("prev", 8, 8, "struct list_head *")])
+        for size, gen, const in ((64, 2784, False), (72, 3144, False), (72, 3680, True)):
+            fields = [("list", 0, 16, "struct list_head"), ("init", 16, 8, "int32_t (*)(struct net *)"),
+                      ("pre_exit", 24, 8, "void (*)(struct net *)"), ("exit", 32, 8, "void (*)(struct net *)"),
+                      ("exit_batch", 40, 8, "void (*)(struct list_head *)"),
+                      ("id", size - 16, 8, "uint32_t *const" if const else "uint32_t *"),
+                      ("size", size - 8, 8, "const size_t" if const else "size_t")]
+            if size == 72:
+                fields.append(("exit_rtnl", 48, 8, "void (*)(struct net *, struct list_head *)") if const else
+                              ("exit_batch_rtnl", 48, 8, "void (*)(struct list_head *, struct list_head *)"))
+            ops = self.table("pernet_operations", size, fields)
+            net = self.table("net", 4480, [("gen", gen, 8, "struct net_generic *")])
+            records = [ops, net, generic, links]
+            layouts = driver_layouts(records, names)
+            opts = module_options(self.kernel, self.module, {"environment": env}, driver_reader=lambda: layouts)
+            self.assertEqual(opts["environment"]["driver_registrations"], [dict(record, gen_offset=gen)])
+            self.assertNotIn("gen_offset", record)
+
+            exit_only = dict(pernet_device="devices", exit="stop", dependency_id="mac")
+            base = dict(symbol="init_module", cleanup=True, dependency_ids=["mac"],
+                        dependency_lifecycle=["mac"], import_data=data,
+                        driver_registrations=[exit_only])
+            tables = {"mac": (self.module, imports("register_pernet_device"))}
+            selected = scoped_driver_types(base, "aarch64", self.fail, lambda: tables)
+            self.assertEqual(selected, ["pernet_operations", "list_head"])
+            lean = driver_layouts([ops, links], selected)
+            self.assertNotIn("gen_offset", lean.get("pernet_operations", {}))
+            result = module_options(self.kernel, self.module, {"environment": base},
+                                    driver_reader=lambda: lean)
+            self.assertEqual(result["environment"]["driver_registrations"], [exit_only])
+            for fields in (dict(id=3), dict(private_size=8), dict(id_symbol="counter"),
+                           dict(init="stop"), dict(gen_offset=gen), dict(exit=""),
+                           dict(dependency_id="other")):
+                other = dict(base, driver_registrations=[dict(exit_only, **fields)])
+                with self.subTest(fields=fields), self.assertRaises(ValueError):
+                    module_options(self.kernel, self.module, {"environment": other},
+                                   driver_reader=lambda: lean)
+
+            paired = dict(exit_only, init="start")
+            invoked = dict(base, driver_registrations=[paired])
+            result = module_options(self.kernel, self.module, {"environment": invoked},
+                                    driver_reader=lambda: lean)
+            self.assertEqual(result["environment"]["driver_registrations"], [paired])
+
+            root = dict(proc_net_mkdir="demo", parent="0x48001000", directory="0x48002000")
+            scoped = dict(invoked, driver_registrations=[paired, root])
+            del scoped["import_data"]
+            with self.assertRaisesRegex(ValueError, "_proc_mkdir"):
+                scoped_driver_types(scoped, "aarch64", self.fail, lambda: tables)
+            tables["mac"][1]["imports"].extend(imports("_proc_mkdir")["imports"])
+            selected = scoped_driver_types(scoped, "aarch64", self.fail, lambda: tables)
+            self.assertEqual(selected, ["pernet_operations", "net", "list_head"])
+            prefix = self.table("net", 4480, [("proc_net", 248, 8, "struct proc_dir_entry *")])
+            layout = driver_layouts([ops, prefix, links], selected)
+            result = module_options(self.kernel, self.module, {"environment": scoped},
+                                    driver_reader=lambda: layout)
+            self.assertEqual(result["environment"]["driver_registrations"],
+                             [dict(paired, net_size=4480, proc_net_offset=248), root])
+            for change in (dict(import_data=data), dict(driver_registrations=[root, paired]),
+                           dict(driver_registrations=[exit_only, root]),
+                           dict(driver_registrations=[dict(paired, net_size=4096), root]),
+                           dict(driver_registrations=[dict(paired, proc_net_offset=160), root]),
+                           dict(driver_registrations=[paired, dict(root, parent=0)])):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    module_options(self.kernel, self.module, {"environment": dict(scoped, **change)},
+                                   driver_reader=lambda: layout)
+            for member in (dict(offset=3), dict(offset=4480), dict(type="void *"), dict(size=4)):
+                bad = dict(prefix, members=[dict(prefix["members"][0], **member)])
+                with self.assertRaises(ValueError):
+                    driver_layouts([ops, bad, links], selected)
+
+            for rec in (ops, net, header, slot, links):
+                for field in rec["members"]:
+                    field["offset"] += 8
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records, names)
+                    field["offset"] -= 8
+
+        for bad in ([dict(record, id=2)], [dict(record, private_size=0)], [record, record],
+                    [dict(record, gen_offset=96)], [dict(record, exit="start")]):
+            with self.assertRaisesRegex(ValueError, "pernet"):
+                module_options(self.kernel, self.module, {"environment": dict(env, driver_registrations=bad)},
+                               driver_reader=lambda: layouts)
+        with self.assertRaisesRegex(ValueError, "init_net"):
+            module_options(self.kernel, self.module, {"environment": dict(env, import_data={})},
+                           driver_reader=lambda: layouts)
+
+    def test_empty_rhashtable_checks_nested_layouts_and_callback_identities(self):
+        entry = dict(rhashtable="cells", params="fixed", hash_function="0x4D003000",
+                     resize_function="0x4D004000", work_shift=5)
+        env = dict(driver_registrations=[entry])
+        call = dict(name="rhashtable_init", kind="function", branches=1)
+        names = driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=[call]))
+        self.assertEqual(names, ["rhashtable", "rhashtable_params", "bucket_table", "work_struct",
+                                 "mutex", "list_head"])
+        with self.assertRaisesRegex(ValueError, "rhashtable_init"):
+            driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=[]))
+        with self.assertRaisesRegex(ValueError, "i386"):
+            driver_types(env, "x86", lambda: dict(arch="x86", imports=[call]))
+        for w, m in ((32, 32), (32, 48), (48, 48)):
+            records = [
+                self.table("rhashtable", 72 + w + m, [
+                    ("tbl", 0, 8, "struct bucket_table *"), ("key_len", 8, 4, "uint32_t"),
+                    ("max_elems", 12, 4, "uint32_t"), ("p", 16, 40, "struct rhashtable_params"),
+                    ("rhlist", 56, 1, "bool"), ("run_work", 64, w, "struct work_struct"),
+                    ("mutex", 64 + w, m, "struct mutex"), ("lock", 64 + w + m, 4, "spinlock_t"),
+                    ("nelems", 68 + w + m, 4, "struct atomic_t")]),
+                self.table("rhashtable_params", 40, [
+                    ("nelem_hint", 0, 2, "u16"), ("key_len", 2, 2, "u16"),
+                    ("key_offset", 4, 2, "u16"), ("head_offset", 6, 2, "u16"),
+                    ("max_size", 8, 4, "uint32_t"), ("min_size", 12, 2, "u16"),
+                    ("automatic_shrinking", 14, 1, "bool"), ("hashfn", 16, 8, "rht_hashfn_t"),
+                    ("obj_hashfn", 24, 8, "rht_obj_hashfn_t"), ("obj_cmpfn", 32, 8, "rht_obj_cmpfn_t")]),
+                self.table("bucket_table", 64, [
+                    ("size", 0, 4, "uint32_t"), ("nest", 4, 4, "uint32_t"),
+                    ("hash_rnd", 8, 4, "u32"), ("walkers", 16, 16, "struct list_head"),
+                    ("future_tbl", 48, 8, "struct bucket_table *"),
+                    ("buckets", 64, 0, "struct rhash_lock_head *[0]")]),
+                self.table("work_struct", w, [("data", 0, 8, "atomic_long_t"),
+                                              ("entry", 8, 16, "struct list_head"),
+                                              ("func", 24, 8, "work_func_t")]),
+                self.table("mutex", m, [("wait_list", 16, 16, "struct list_head")]),
+                self.table("list_head", 16, [("next", 0, 8, "struct list_head *"),
+                                              ("prev", 8, 8, "struct list_head *")])]
+            layouts = driver_layouts(records, names)
+            self.assertEqual(layouts, {"rhashtable": {"work_size": w}})
+            opts = module_options(self.kernel, self.module, {"environment": env}, driver_reader=lambda: layouts)
+            self.assertEqual(opts["environment"]["driver_registrations"], [dict(entry, work_size=w)])
+            self.assertNotIn("work_size", entry)
+            for rec in records:
+                for field in rec["members"]:
+                    field["offset"] += 1
+                    with self.assertRaises(ValueError, msg=field["name"]):
+                        driver_layouts(records, names)
+                    field["offset"] -= 1
+            records[0]["members"].append(dict(name="alloc_tag"))
+            with self.assertRaisesRegex(ValueError, "allocation tag"):
+                driver_layouts(records, names)
+            with self.assertRaisesRegex(ValueError, "kernel BTF"):
+                module_options(self.kernel, self.module, {"environment": dict(
+                    driver_registrations=[dict(entry, work_size=80 - w)])}, driver_reader=lambda: layouts)
+        good = dict(entry, work_size=32)
+        for rows in ([entry], [good, good], [dict(good, work_shift=7)], [dict(good, work_size=33)],
+                     [dict(good, params="cells")], [dict(good, hash_function=0)],
+                     [dict(good, resize_function=entry["hash_function"])]):
+            with self.assertRaisesRegex(ValueError, "rhashtable"):
+                module_options(self.kernel, self.module, {"environment": dict(driver_registrations=rows)})
+
+    def test_generic_netlink_layouts_and_assigned_ranges(self):
+        entry = dict(genl_family="events", name="sensor", version=1, groups=["sample", "change"],
+                     errno=0, id=33, mcgrp_offset=40)
+        env = dict(driver_registrations=[entry])
+        call = dict(name="genl_register_family", kind="function", branches=1)
+        names = driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=[call]))
+        self.assertEqual(names, ["genl_family", "genl_multicast_group"])
+        with self.assertRaisesRegex(ValueError, "genl_register_family"):
+            driver_types(env, "aarch64", lambda: dict(arch="aarch64", imports=[]))
+        for size, owner, first, ident, step in ((104, 88, 8, 0, 16), (104, 96, 8, 0, 17),
+                                                (112, 96, 8, 0, 17), (120, 96, 4, 104, 18),
+                                                (160, 112, 4, 144, 17), (168, 112, 4, 144, 17)):
+            fields = [("module", owner, 8, "struct module *"), ("name", first, 16, "char [16]"),
+                      ("mcgrps", owner - 8, 8, "const struct genl_multicast_group *"),
+                      ("version", first + 16, 4, "uint32_t"), ("id", ident, 4, "int32_t"),
+                      ("mcgrp_offset", ident + 4 if ident else 32, 4, "uint32_t"),
+                      ("n_mcgrps", 39 if first == 8 else 32, 1, "u8")]
+            if owner == 112:
+                fields.append(("sock_priv_size", 120, 8, "size_t"))
+            rec = self.table(names[0], size, fields)
+            group = self.table(names[1], step, [("name", 0, 16, "char [16]")])
+            layouts = driver_layouts([rec, group], names)
+            base = module_options(self.kernel, self.module, {"environment": env}, driver_reader=lambda: layouts)
+            row, = base["environment"]["driver_registrations"]
+            self.assertEqual(row, dict(entry, module_offset=owner, group_size=step))
+            self.assertNotIn("module_offset", entry)
+            for bad in (dict(entry, module_offset=64), dict(entry, group_size=20)):
+                with self.assertRaisesRegex(ValueError, "kernel BTF"):
+                    module_options(self.kernel, self.module, {"environment": dict(driver_registrations=[bad])},
+                                   driver_reader=lambda: layouts)
+            for field in rec["members"]:
+                field["offset"] += 1
+                with self.assertRaises(ValueError):
+                    driver_layouts([rec, group], names)
+                field["offset"] -= 1
+        fixed = dict(entry, name="pmcraid", id=18, groups=["events"], mcgrp_offset=18, group_size=17)
+        for arch in ("x86", "x86_64", "aarch64"):
+            target = images(arch)[0], dict(self.module, arch=arch)
+            row = dict(fixed, module_offset=68 if arch == "x86" else 96)
+            module_options(*target, {"environment": dict(driver_registrations=[row])})
+            for bad in (dict(row, id=19), dict(row, version=256), dict(row, errno=17),
+                        dict(row, name="a" * 16), dict(row, name="nlctrl"),
+                        dict(row, groups=["a", "a"]), dict(row, mcgrp_offset=19),
+                        dict(row, name="test", id=31, mcgrp_offset=16),
+                        dict(row, name="test", id=31, mcgrp_offset=0x7fffffff, groups=["a", "b"])):
+                with self.assertRaises(ValueError):
+                    module_options(*target, {"environment": dict(driver_registrations=[bad])})
+
+    def test_scalar_ports_and_region_width_match_declared_imports(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(**settings):
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": settings})
+
+            read = dict(op="inb", port=0x2f, value=0xe9)
+            write = dict(op="outw", port="0xfffe", value="0xffff")
+            table = [read, write, dict(op="inl", port=0, value=0xffffffff)]
+            self.assertEqual(prepare(port_io=table)["environment"]["port_io"], table)
+            for bad in ([], [None], [read] * 4097, [dict(read, op="insb")], [dict(read, value=256)],
+                        [dict(write, port=0xffff)], [dict(read, value=False)], [dict(read, extra=1)]):
+                with self.assertRaisesRegex(ValueError, "port_io"):
+                    prepare(port_io=bad)
+            bits = 32 if arch == "x86" else 64
+            region = dict(io_region="sensor", start=46, length=2, flags=0x400000, region="0x4a000000",
+                          address_bits=bits)
+            kinds = {"ioport_resource": "opaque"}
+            env = prepare(driver_registrations=[region], import_kinds=kinds)["environment"]
+            row = dict(name="__request_region", kind="function", branches=1)
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=[row])), [])
+            with self.assertRaisesRegex(ValueError, "__request_region"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            with self.assertRaisesRegex(ValueError, "ioport_resource"):
+                prepare(driver_registrations=[region])
+            for bad in (dict(region, length=0), dict(region, start=65535), dict(region, flags=1),
+                        dict(region, region=3), dict(region, address_bits=16)):
+                with self.assertRaises(ValueError):
+                    prepare(driver_registrations=[bad], import_kinds=kinds)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                prepare(driver_registrations=[region, region], import_kinds=kinds)
+            with self.assertRaisesRegex(ValueError, "address_bits"):
+                prepare(driver_registrations=[region], import_kinds=kinds,
+                        io_mappings=dict(address_bits=64 if bits == 32 else 32,
+                                         requests=[dict(op="ioremap", physical=0, size=1, fail=True)]),
+                        kernel_page_size=4096)
+            if arch == "x86":
+                default = {k: v for k, v in region.items() if k != "address_bits"}
+                with self.assertRaisesRegex(ValueError, "address_bits"):
+                    prepare(driver_registrations=[default], import_kinds=kinds)
+                prepare(driver_registrations=[default], import_kinds=kinds,
+                        io_mappings=dict(address_bits=64, requests=[
+                            dict(op="ioremap", physical=0, size=1, fail=True)]))
+
+    def test_platform_ports_and_data_require_checked_inputs(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(entry, **policy):
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": {"driver_registrations": [entry],
+                                                       "driver_policy": dict(acpi_resource_checks="off",
+                                                                             **policy)}})
+            ports = [dict(start=768, length=8, name="ctrl"), dict(start=776, length=2)]
+            dev = dict(platform_device="guest", id=7, device="0x4b000000", io_resources=ports,
+                       resource_size=32 if arch == "x86" else 64, data_hex="0001ff03")
+            env = prepare(dev)["environment"]
+            self.assertEqual(env["driver_registrations"], [dev])
+            calls = [dict(name=s, kind="function", branches=1) for s in
+                     ("platform_device_alloc", "platform_device_add_resources", "platform_device_add_data")]
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=calls)), [])
+            with self.assertRaisesRegex(ValueError, "platform_device_add_data"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=calls[:-1]))
+            with self.assertRaisesRegex(ValueError, "acpi_resource_checks"):
+                prepare(dev, acpi_resources_enforced=True)
+            for bad in (dict(dev, io_resources=[]), dict(dev, io_resources=[dict(start=-1, length=2)]),
+                        dict(dev, resources="fixed"), dict(dev, data_hex="a"), dict(dev, data_hex="zz"),
+                        dict(dev, data_errno=13), dict(dev, add_errno=19, data_errno=12),
+                        dict(dev, resource_size=48), dict(dev, resource_count=1)):
+                with self.assertRaises(ValueError):
+                    prepare(bad)
+
+    def test_io_mappings_follow_the_module_abi_and_kernel_page_size(self):
+        def prepare(arch, table, page=None, **opts):
+            kernel = images(arch)[0]
+            if page:
+                kernel["linux_arm64_image"] = {"page_size": page}
+            module = dict(self.module, arch=arch)
+            result = module_options(kernel, module, {"environment": {"io_mappings": table}}, **opts)
+            self.assertEqual(result["environment"]["io_mappings"], table)
+
+        read = dict(op="ioremap", physical="0x1fff", size=2, bytes_hex="a5" * 8192)
+        failed = dict(op="ioremap_prot", physical="0xfffffff0", size=16, prot="0x102", fail=True)
+        table = dict(address_bits=32, requests=[read, failed])
+        prepare("x86", table)
+        prepare("x86_64", dict(requests=[read, failed]))
+        prepare("x86", dict(address_bits="64", requests=[dict(failed, physical="0x101234567")]))
+        for size in (4096, 16384, 65536):
+            row = dict(read, op="__ioremap_prot", prot=0, physical=size - 1,
+                       bytes_hex="ab" * (size * 2))
+            prepare("aarch64", dict(requests=[row]), size)
+        with self.assertRaisesRegex(ValueError, "kernel_page_size"):
+            prepare("aarch64", dict(requests=[failed]))
+        with self.assertRaisesRegex(ValueError, "bytes_hex"):
+            prepare("aarch64", dict(requests=[read]), 16384)
+        with self.assertRaisesRegex(ValueError, "without kernel_id"):
+            prepare("x86_64", dict(requests=[failed]), kernel_id="vmlinux")
+        with self.assertRaisesRegex(ValueError, "address_bits"):
+            prepare("x86_64", table)
+        for bad in (None, {}, dict(requests=[read]), dict(table, requests=[]), dict(table, extra=1),
+                    dict(table, requests=[failed] * 65), dict(table, address_bits=True)):
+            with self.assertRaisesRegex(ValueError, "io_mappings"):
+                prepare("x86", bad)
+        for bad in (None, dict(read, op="__ioremap_prot", prot=2), dict(read, bytes_hex="ff"),
+                    dict(read, bytes_hex="xx" * 8192), dict(read, prot=0), dict(read, size=0),
+                    dict(read, fail=True), dict(failed, size=17), dict(failed, fail=1),
+                    dict(failed, prot="0x100000000"), dict(failed, physical=-1),
+                    dict(failed, size=(16 << 20) + 1, physical=0)):
+            with self.assertRaisesRegex(ValueError, "io_mappings"):
+                prepare("x86", dict(table, requests=[bad]))
+
+    def test_i386_direct_pages_require_consistent_explicit_offsets(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+
+        def prepare(**data):
+            return module_options(kernel, module, {"environment": dict(import_data=data)})
+
+        page = dict(size=4096, i386_page_offset="0xc0000000")
+        for start in (0x40000000, 0x78000000, 0x80000000, 0xb0000000, 0xc0000000):
+            obj = dict(page, i386_page_offset=start)
+            self.assertEqual(prepare(first=obj)["environment"]["import_data"]["first"], obj)
+        for start in (0, 1, 0xc0002000, "0x100000000", "0xG", None, False):
+            with self.assertRaisesRegex(ValueError, "i386_page_offset"):
+                prepare(first=dict(page, i386_page_offset=start))
+        with self.assertRaisesRegex(ValueError, "i386_page_offset"):
+            prepare(first=page, second=dict(page, i386_page_offset=0x80000000))
+        with self.assertRaisesRegex(ValueError, "i386_page_offset"):
+            prepare(first=dict(page, per_cpu_offset=0))
+        for arch in ("aarch64", "x86_64"):
+            with self.assertRaisesRegex(ValueError, "i386_page_offset"):
+                module_options(images(arch)[0], dict(module, arch=arch),
+                               {"environment": dict(import_data=dict(first=page))})
+        kernel["linux_config"]["features"]["CONFIG_PAGE_OFFSET"] = "0xC0000000"
+        self.assertEqual(prepare(first=page)["environment"]["import_data"]["first"], page)
+        with self.assertRaisesRegex(ValueError, "CONFIG_PAGE_OFFSET"):
+            prepare(first=dict(page, i386_page_offset=0xb0000000))
+
+    def test_bitmap_btf_selection_checks_import_export_and_version(self):
+        name = "_find_next_bit"
+        api = dict(name=name, kind="unspecified", branches=1)
+        symbol = dict(name=name, crc=0)
+        imports = dict(arch="aarch64", imports=[api], versions=[dict(name=name, crc=0)])
+        exports = dict(arch="aarch64", exports=[symbol], bitmap_abi=dict(next_bit_args=3))
+
+        def select(table=None):
+            return bitmap_arguments("aarch64", imports if table is None else table, exports)
+
+        base = dict(environment=dict(bitmap_abi=dict(clamp_nth=False)))
+        for count in (3, 6):
+            exports["bitmap_abi"]["next_bit_args"] = count
+            self.assertEqual(select(), count)
+            out = module_options(self.kernel, self.module, base, bitmap_reader=select)
+            self.assertEqual(out["environment"]["bitmap_abi"], dict(next_bit_args=count, clamp_nth=False))
+            self.assertNotIn("next_bit_args", base["environment"]["bitmap_abi"])
+            with self.assertRaisesRegex(ValueError, "conflicts with bitmap_abi"):
+                conflict = dict(environment=dict(bitmap_abi=dict(next_bit_args=9 - count)))
+                module_options(self.kernel, self.module, conflict, bitmap_reader=select)
+        for table, key, value in (
+                (imports, "arch", "x86_64"), (exports, "arch", "x86_64"),
+                (imports, "imports", []), (imports, "imports", [api, api]),
+                (api, "kind", "object"), (api, "branches", True), (api, "branches", 0),
+                (exports, "exports", []), (exports, "exports", [symbol, symbol]),
+                (symbol, "crc", 1), (symbol, "crc", False),
+                (exports, "bitmap_abi", None), (exports, "bitmap_abi", dict(next_bit_args=4)),
+                (exports, "bitmap_abi", dict(next_bit_args="3"))):
+            old, table[key] = table[key], value
+            with self.assertRaises(ValueError):
+                select()
+            table[key] = old
+        del symbol["crc"]
+        with self.assertRaisesRegex(ValueError, "version"):
+            select()
+        imports["versions"].clear()
+        self.assertEqual(select(), 6)
+
+    def test_bitmap_btf_selection_is_only_for_standalone_helpers(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            out = module_options(kernel, module, {}, bitmap_reader=lambda table: 3)
+            self.assertEqual(out["environment"]["bitmap_abi"], dict(next_bit_args=3))
+
+        def unexpected():
+            self.fail("conflicting sources must fail before reading the export table")
+
+        with self.assertRaisesRegex(ValueError, "choose gki"):
+            module_options(self.kernel, self.module, {}, gki_from_image=True, bitmap_reader=unexpected)
+        with self.assertRaisesRegex(ValueError, "standalone"):
+            module_options(self.kernel, self.module, {}, kernel_id="image", bitmap_reader=unexpected)
+        with self.assertRaisesRegex(ValueError, "standalone"):
+            module_options(self.kernel, None, {}, bitmap_reader=unexpected)
+
+    def test_bitmap_search_contract_is_explicit_or_from_gki(self):
+        for abi in ({"next_bit_args": 3}, {"next_bit_args": 6}, {"clamp_nth": True},
+                    {"next_bit_args": 3, "clamp_nth": False}):
+            options = {"environment": {"bitmap_abi": abi}}
+            prepared = module_options(self.kernel, self.module, options)
+            self.assertEqual(prepared["environment"]["bitmap_abi"], abi)
+            with self.assertRaisesRegex(ValueError, "choose gki or bitmap_abi"):
+                module_options(self.kernel, self.module, options, gki_from_image=True)
+        for abi in (None, [], {}, {"next_bit_args": 0}, {"next_bit_args": "6"},
+                    {"next_bit_args": True}, {"clamp_nth": 0}, {"clamp_nth": "true"},
+                    {"next_bit_args": 6, "swap": False}):
+            with self.subTest(abi=abi), self.assertRaisesRegex(ValueError, "bitmap_abi"):
+                module_options(self.kernel, self.module, {"environment": {"bitmap_abi": abi}})
+
+    def test_i386_character_numbers_and_device_classes(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        cls = {"class": "port_class", "errno": 0}
+        device = dict(device_create="ttyN7", class_record=0, major=240, minor=7,
+                      device="0x4b100000", errno=0)
+        region = dict(chrdev_region="demo", major=0, assigned_major=240,
+                      minor_start=7, count=5, devt="first", errno=0)
+        ports = dict(chrdev="ports", major=0, assigned_major=511, minor_start=3,
+                     count=16, ops="operations", errno=0)
+        records = [cls, device, region, ports]
+        imports = [dict(name=n, branches=1, kind="function")
+                   for n in ("class_register", "device_create", "alloc_chrdev_region", "__register_chrdev")]
+
+        def plan(rows):
+            return driver_types(dict(driver_registrations=records), "x86",
+                                lambda: dict(arch="x86", imports=rows))
+
+        def prepare(rows):
+            opts = {"environment": dict(driver_registrations=rows)}
+            return module_options(kernel, module, opts)["environment"]["driver_registrations"]
+
+        self.assertEqual(plan(imports), [])
+        self.assertEqual(prepare(records), records)
+        for missing in range(len(imports)):
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "direct"):
+                plan(imports[:missing] + imports[missing + 1:])
+        error = dict(device, errno=19)
+        del error["device"]
+        self.assertEqual(prepare([cls, error]), [cls, error])
+        for rows in ([device, cls], [region, device], [cls, dict(device, class_record=2)],
+                     [cls, dict(device, class_record=True)]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "class_record"):
+                prepare(rows)
+        for bad in (dict(cls, errno=-1), dict(device, major=4096), dict(device, minor=1 << 20),
+                    dict(device, device=0), dict(device, device="0x100000000"), dict(device, errno=19),
+                    dict(region, count=0), dict(region, minor_start=1 << 20), dict(region, major=241),
+                    dict(ports, assigned_major=256), dict(ports, owner_is_null=1), dict(ports, ops="")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "i386"):
+                prepare([cls, bad])
+
+    def test_idle_kernel_subsystems_require_explicit_empty_inputs(self):
+        for arch in ("x86", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            for key in ("rcu_callbacks", "mmu_notifier_callbacks", "vga_switcheroo"):
+                policy = {key: "none"}
+                opts = {"environment": {"driver_policy": policy}}
+                prepared = module_options(kernel, module, opts)
+                self.assertEqual(prepared["environment"]["driver_policy"], policy)
+                for bad in (None, False, [], "pending"):
+                    policy[key] = bad
+                    with self.subTest(key=key, value=bad), self.assertRaisesRegex(ValueError, key):
+                        module_options(kernel, module, opts)
+
+    def test_module_boolean_prefixes_apply_to_user_buffer_conversions(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            for mode in ("basic", "true-false", "enable-disable"):
+                env = dict(kstrtobool=mode, user_buffer=dict(size=4096, bytes_hex="6f6e"))
+                result = module_options(kernel, module, {"environment": env})
+                self.assertEqual(result["environment"]["kstrtobool"], mode)
+            for mode in (None, False, [], "BASIC", "on"):
+                with self.subTest(arch=arch, mode=mode), self.assertRaisesRegex(ValueError, "kstrtobool"):
+                    module_options(kernel, module, {"environment": dict(kstrtobool=mode)})
+
+    def test_match_number_needs_a_stack_or_heap_contract_distinct_from_gki(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            for mode in ("stack", "heap"):
+                options = {"environment": {"match_number": mode}}
+                ready = module_options(kernel, module, options)
+                self.assertEqual(ready["environment"]["match_number"], mode)
+                if arch != "x86":
+                    with self.assertRaisesRegex(ValueError, "choose gki or match_number"):
+                        module_options(kernel, module, options, gki_from_image=True)
+            for bad in (None, 24, False, [], "automatic", "STACK"):
+                with self.subTest(arch=arch, mode=bad), self.assertRaisesRegex(ValueError, "match_number"):
+                    module_options(kernel, module, {"environment": {"match_number": bad}})
+
+    def test_user_buffer_needs_bounded_pages_for_a_standalone_module(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            for size in (4096, "0x4000", 64 << 20):
+                config = dict(size=size, bytes_hex="002a")
+                ready = module_options(kernel, module, {"environment": {"user_buffer": config}})
+                self.assertEqual(ready["environment"]["user_buffer"], config)
+            for config in (None, [], {}, dict(size=True), dict(size=0), dict(size=4100),
+                           dict(size=(64 << 20) + 4096), dict(size=4096, bytes_hex="g0"),
+                           dict(size=4096, bytes_hex="a"), dict(size=4096, writable=False),
+                           dict(size=4096, bytes_hex="00" * 4097)):
+                with self.assertRaisesRegex(ValueError, "user_buffer"):
+                    module_options(kernel, module, {"environment": {"user_buffer": config}})
+            env = {"user_buffer": {"size": 4096}}
+            with self.assertRaisesRegex(ValueError, "user_buffer"):
+                module_options(kernel, None, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "user_buffer"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
+    def test_module_transfer_handles_follow_guest_pointer_width(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            top = 1 << (32 if arch == "x86" else 64)
+            for name, key, fields in (
+                    ("regmap", "map", dict(op="read", reg=1, value=42)),
+                    ("smbus", "client", dict(op="read_byte", value=42)),
+                    ("i2c", "adapter", dict(op="transfer", messages=[
+                        dict(address=74, flags=1, length=1, bytes_hex="2a")])),
+                    ("i2c", "client", dict(op="buffer_flags", flags=0, length=1, bytes_hex="e1")),
+                    ("usb_control", "device", dict(op="recv", endpoint=0, memflags=0, request=1,
+                                                   request_type=128, value=0, index=0, length=1,
+                                                   timeout_ms=1, bytes_hex="2a"))):
+                with self.subTest(arch=arch, field=name):
+                    rows = [{**fields, key: h} for h in (3, hex(top - 4096))]
+                    ready = module_options(kernel, module, {"environment": {name: rows}})
+                    self.assertEqual(ready["environment"][name], rows)
+                    for bad in (None, [], {}, [None], rows * 2049):
+                        with self.assertRaisesRegex(ValueError, name):
+                            module_options(kernel, module, {"environment": {name: bad}})
+                    for h in (True, 0, -1, hex(top - 4095), hex(top - 1), hex(top + 8)):
+                        with self.assertRaisesRegex(ValueError, name + r"\[2\]\." + key):
+                            module_options(kernel, module, {"environment": {name: [*rows, {**fields, key: h}]}})
+
+    def test_i386_module_services_have_explicit_policy_and_layouts(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        policy = dict(pci_devices="none", acpi_devices="none", idle_workqueues=["0x41234000"],
+                      hyperv_initialized=False,
+                      usb_disabled=False, firmware_drivers_only=True,
+                      need_resched=False, debugfs="off", network_devices="none", drm_debug="0x80000000")
+        env = dict(driver_policy=policy, dmi={}, spinlock_layout="qspinlock", xarray_mark_shift=25,
+                   random_bytes_hex="01020304", bitmap_abi={"next_bit_args": 6},
+                   memory_pages=dict(totalram=1024, freeram=512, sharedram=6,
+                                     bufferram=12, totalhigh=128, freehigh=64),
+                   firmware=[dict(op="request_firmware", name="fw.bin", device=0, errno=2)])
+        self.assertEqual(driver_types(env, "x86", lambda: self.fail()), [])
+        result = module_options(kernel, module, {"environment": env},
+                                driver_reader=lambda: {}, driver_objects=lambda e: None)
+        self.assertEqual(result["environment"]["driver_policy"], policy)
+        self.assertEqual(result["environment"]["random_bytes_hex"], "01020304")
+        self.assertEqual(result["environment"]["memory_pages"], env["memory_pages"])
+        self.assertEqual(result["environment"]["bitmap_abi"], env["bitmap_abi"])
+        for bad in (dict(need_resched=0), dict(usb_disabled=1), dict(firmware_drivers_only=None),
+                    dict(hyperv_initialized=1), dict(hyperv_initialized="false"),
+                    dict(drm_debug=1 << 32), dict(drm_debug=True), {}, dict(debugfs="on"), [],
+                    dict(acpi_devices="some"),
+                    dict(idle_workqueues=[]), dict(idle_workqueues=[0]),
+                    dict(idle_workqueues=[8, "0x8"]), dict(idle_workqueues=["0x100000000"])):
+            with self.assertRaisesRegex(ValueError, "driver_policy"):
+                module_options(kernel, module, {"environment": dict(env, driver_policy=bad)})
+        with self.assertRaisesRegex(ValueError, "qspinlock"):
+            driver_types(dict(xarray_mark_shift=25), "x86", lambda: self.fail())
+        records = [dict(bus_type="bus", errno=0), dict(acpi_bus_type="acpi", errno=0),
+                   dict(kmem_cache="packets", object_size=62, alignment=4, cache="0x4b000000"),
+                   dict(bus_notifier="block", bus_symbol="bus", errno=0)]
+        rows = [dict(name=name, branches=1, kind="function")
+                for name in ("bus_register", "bus_register_notifier", "register_acpi_bus_type",
+                             "__kmem_cache_create")]
+        options = {"driver_registrations": records}
+        self.assertEqual(driver_types(options, "x86", lambda: dict(arch="x86", imports=rows)),
+                         ["notifier_block"])
+        for row in rows:
+            partial = [entry for entry in rows if entry != row]
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(options, "x86", lambda: dict(arch="x86", imports=partial))
+        with self.assertRaisesRegex(ValueError, "idle_workqueues"):
+            module_options(kernel, module, {"environment": dict(
+                options, driver_policy=dict(idle_workqueues=[0x4b000000]))})
+
+    def test_managed_misc_and_led_registrations_use_provider_imports(self):
+        registrations = [dict(misc="device", errno=0, dependency_id="support"),
+                         dict(led_trigger="indicator", errno=12, dependency_id="support")]
+        env = dict(dependency_lifecycle=["support"], driver_registrations=registrations)
+        for arch in ("x86", "x86_64", "aarch64"):
+            calls = [dict(name=n, kind="function", branches=1)
+                     for n in ("misc_register", "led_trigger_register")]
+
+            def query(imports):
+                table = dict(arch=arch, imports=imports)
+                return scoped_driver_types(env, arch, lambda: dict(arch=arch, imports=calls),
+                                           lambda: {"support": ({}, table)})
+
+            self.assertEqual(query(calls), [])
+            for index, call in enumerate(calls):
+                with self.assertRaisesRegex(ValueError, call["name"]):
+                    query([calls[1 - index]])
+
+    def test_rwlock_layout_checks_aliases_nested_counters_and_wait_lock(self):
+        outer = self.table("rwlock_t", 8, [("raw_lock", 0, 8, "arch_rwlock_t")])
+        lock = self.table("qrwlock", 8, [("wait_lock", 4, 4, "arch_spinlock_t")])
+        bits = self.table("bits", 4, [("cnts", 0, 4, "struct atomic_t"), ("wlocked", 0, 1, "u8")])
+        lock["members"].append(dict(name="", kind="union", offset=0, bitOffset=0, size=4,
+                                    members=bits["members"]))
+        wait = self.table("qspinlock", 4, [("locked", 0, 1, "u8"), ("pending", 1, 1, "u8"),
+                                           ("tail", 2, 2, "u16")])
+        counter = self.table("atomic_t", 4, [("counter", 0, 4, "int32_t")])
+
+        def alias(name, base, size):
+            return dict(name=name, kind="typedef", origin="btf", size=size, target="struct " + base)
+
+        inner = [lock, wait, counter, alias("arch_rwlock_t", "qrwlock", 8),
+                 alias("arch_spinlock_t", "qspinlock", 4)]
+        setting = dict(rwlock_layout="qrwlock")
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            names = driver_types(setting, arch, lambda: self.fail("layout query should not read imports"))
+            if arch == "x86":
+                self.assertEqual(names, [])
+                result = {}
+            else:
+                self.assertCountEqual(names, [t["name"] for t in [outer, *inner]])
+                result = driver_layouts([outer, *inner], names)
+                self.assertEqual(result, setting)
+                wrapped = [alias("rwlock_t", "rwlock", 8), dict(outer, name="rwlock"), *inner]
+                self.assertEqual(driver_layouts(wrapped, names), result)
+                for bad in ([dict(outer, size=64), *inner], wrapped[0:1] + inner,
+                            [outer, *inner[:-1], alias("arch_spinlock_t", "debug_lock", 4)]):
+                    with self.assertRaises(ValueError):
+                        driver_layouts(bad, names)
+                for field in [*outer["members"], *lock["members"], *bits["members"],
+                              *counter["members"], *wait["members"]]:
+                    field["bitOffset"] += 1
+                    with self.assertRaises(ValueError):
+                        driver_layouts([outer, *inner], names)
+                    field["bitOffset"] -= 1
+                with self.assertRaisesRegex(ValueError, "conflicts with rwlock_layout"):
+                    module_options(kernel, module, {"environment": setting}, driver_reader=lambda: {})
+            config = module_options(kernel, module, {"environment": setting}, driver_reader=lambda: result,
+                                    driver_objects=lambda env: None)
+            self.assertEqual(config["environment"]["rwlock_layout"], "qrwlock")
+            self.assertNotIn("spinlock_layout", config["environment"])
+            with self.assertRaisesRegex(ValueError, "requires qrwlock"):
+                module_options(kernel, module, {"environment": dict(rwlock_layout="qspinlock")})
+
+    def test_rwsem_operations_validate_owner_and_reader_release(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def check(env):
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            base = dict(rwsem_layout="list-osq", mutex_owner="0x12345000")
+            for mode in ("retain", "clear"):
+                env = dict(base, rwsem_reader_release=mode)
+                self.assertEqual(check(env)["rwsem_reader_release"], mode)
+            for mode in ("", "off", [], 1):
+                with self.assertRaisesRegex(ValueError, "rwsem_reader_release"):
+                    check(dict(base, rwsem_reader_release=mode))
+            with self.assertRaisesRegex(ValueError, "mutex_owner"):
+                check(dict(rwsem_layout="list-osq", rwsem_reader_release="clear"))
+            with self.assertRaisesRegex(ValueError, "rwsem_layout"):
+                check(dict(mutex_owner=8, rwsem_reader_release="retain"))
+            invalid = [0, 3, "current_task", False, None]
+            if arch == "x86":
+                invalid.append("0x100000000")
+            for owner in invalid:
+                with self.subTest(arch=arch, owner=owner), self.assertRaisesRegex(ValueError, "mutex_owner"):
+                    check(dict(base, mutex_owner=owner))
+            if arch == "aarch64":
+                env = dict(base, mutex_owner="current_task", current_task=dict(size=8192))
+                self.assertEqual(check(env)["mutex_owner"], "current_task")
+
+    def test_rwsem_initializer_checks_the_abi_and_preserves_explicit_clear_policy(self):
+        base = [("count", 0, 8, "atomic_long_t"), ("owner", 8, 8, "atomic_long_t"),
+                ("osq", 16, 4, "struct optimistic_spin_queue"), ("wait_lock", 20, 4, "raw_spinlock_t"),
+                ("wait_list", 24, 16, "struct list_head")]
+        extra = [("android_vendor_data1", 40, 8, "u64"), ("android_oem_data1", 48, 16, "u64 [2]")]
+        helpers = [self.table("optimistic_spin_queue", 4, [("tail", 0, 4, "struct atomic_t")]),
+                   self.table("raw_spinlock", 4, [("raw_lock", 0, 4, "arch_spinlock_t")]),
+                   self.table("list_head", 16, [("next", 0, 8, "struct list_head *"),
+                                               ("prev", 8, 8, "struct list_head *")])]
+        layouts = ("list-osq", "list-osq-clear-android")
+        row = dict(name="__init_rwsem", kind="function", branches=1)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(value, btf=None):
+                readers = {} if btf is None else dict(driver_reader=lambda: btf, driver_objects=lambda e: None)
+                return module_options(kernel, module, {"environment": dict(rwsem_layout=value)},
+                                      **readers)["environment"]["rwsem_layout"]
+
+            def query(calls):
+                return driver_types(dict(rwsem_layout=layouts[0]), arch,
+                                    lambda: dict(arch=arch, imports=calls))
+
+            with self.assertRaisesRegex(ValueError, "direct __init_rwsem"):
+                query([dict(row, branches=0)])
+            calls = [dict(row, name=name) for name in ("down_write", "up_write")]
+            self.assertEqual(query(calls), query([row]))
+            with self.assertRaisesRegex(ValueError, "direct down_write"):
+                query([dict(calls[0], branches=0), calls[1]])
+            with self.assertRaisesRegex(ValueError, "direct __init_rwsem"):
+                query([dict(row, name="unknown")])
+            for bad in (None, "debug", True):
+                with self.assertRaisesRegex(ValueError, "rwsem_layout"):
+                    prepare(bad)
+            if arch == "x86":
+                self.assertEqual(query([row]), [])
+                self.assertEqual(prepare(layouts[0], {}), layouts[0])
+                with self.assertRaisesRegex(ValueError, "rwsem_layout"):
+                    prepare(layouts[1])
+                continue
+            names = query([row])
+            self.assertEqual(names, ["rw_semaphore", "optimistic_spin_queue", "raw_spinlock", "list_head"])
+            for size, fields in ((40, base), (64, base + extra)):
+                sem = self.table("rw_semaphore", size, fields)
+                btf = driver_layouts([sem] + helpers, names)
+                self.assertEqual(btf["rw_semaphore"], size)
+                self.assertEqual(prepare(layouts[0], btf), layouts[0])
+                if size == 64:
+                    self.assertEqual(prepare(layouts[1], btf), layouts[1])
+                else:
+                    with self.assertRaisesRegex(ValueError, "conflicts with rwsem_layout"):
+                        prepare(layouts[1], btf)
+                for i, field in enumerate(fields):
+                    bad = self.table("rw_semaphore", size, fields)
+                    bad["members"][i]["offset"] += 4
+                    with self.subTest(arch=arch, field=field), self.assertRaises(ValueError):
+                        driver_layouts([bad] + helpers, names)
+            for size in (32, 48, 64, 176):
+                with self.assertRaises(ValueError):
+                    driver_layouts([self.table("rw_semaphore", size, base)] + helpers, names)
+
+    def test_directories_use_matching_parent_handles_and_imports(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(rows, **extra):
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": dict(driver_registrations=rows, **extra)})
+            root = dict(proc_mkdir="driver", parent="0x41000000", directory="0x42000000")
+            child = dict(proc_mkdir="stats", parent=0x42000000, directory=0x43000000)
+            obj = dict(kobject_create_and_add="demo", parent=0, directory=0)
+            good = [root, child, obj]
+            env = prepare(good)["environment"]
+            self.assertEqual(env["driver_registrations"], good)
+            imports = [dict(name=name, branches=1, kind="function")
+                       for name in ("proc_mkdir", "kobject_create_and_add")]
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=imports)), [])
+            with self.assertRaisesRegex(ValueError, "direct kobject_create_and_add"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=imports[:1]))
+            for bad in ([child, root], [root, root], [root, dict(obj, parent=0x42000000)],
+                        [dict(obj, parent=8, directory=8)], [dict(child, parent=False)],
+                        [dict(obj, parent=0x30002000)], [dict(obj, directory=1 << 64)],
+                        [dict(root, proc_mkdir="1", parent=0)], [dict(root, proc_mkdir="../driver")],
+                        [dict(root, proc_mkdir="")], [dict(root, proc_mkdir="ä" * 128)],
+                        [dict(root, proc_mkdir="bad\x00name")], [dict(root, errno=12)]):
+                with self.assertRaisesRegex(ValueError, "directory"):
+                    prepare(bad)
+            with self.assertRaisesRegex(ValueError, "directory parent"):
+                prepare([root], driver_policy=dict(idle_workqueues=[0x41000000]))
+            if arch == "x86":
+                with self.assertRaisesRegex(ValueError, "directory"):
+                    prepare([dict(root, parent=1 << 32)])
+
+    def test_heap_checks_node_abi_flags_and_arena_bounds(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(heap):
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": {"heap": heap}})["environment"]["heap"]
+            good = dict(size="0x1000", fill="165", slab_buckets=True, kvmalloc_align_arg=False)
+            self.assertEqual(prepare(good), good)
+            self.assertEqual(prepare(dict(size=64 << 20, fill=255)), dict(size=64 << 20, fill=255))
+            for bad in (None, [], {}, dict(good, size=True), dict(good, size=1024),
+                        dict(good, size=12288), dict(good, size=128 << 20),
+                        dict(good, fill="256"), dict(good, fill=-1), dict(good, fill="9" * 5000),
+                        dict(good, slab_buckets=1), dict(good, kvmalloc_align_arg=None),
+                        dict(good, alignment=0)):
+                with self.assertRaisesRegex(ValueError, "heap"):
+                    prepare(bad)
+
+    def test_acpi_platform_policy_and_idle_queue_aliases(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(**policy):
+                out = module_options(images(arch)[0], dict(self.module, arch=arch),
+                                     {"environment": {"driver_policy": policy}})
+                return out["environment"]["driver_policy"]
+            for name in ("none", "video", "vendor", "native", "nvidia-wmi-ec",
+                         "apple-gmux", "dell-uart"):
+                valid = dict(acpi_backlight=dict(type=name, auto_detect=False),
+                             acpi_resources_enforced=True, acpi_tables="none",
+                             idle_workqueues=["0X41000000"], cxl_bus_wq=0x41000000)
+                self.assertEqual(prepare(**valid), valid)
+            q = (1 << (32 if arch == "x86" else 64)) - 4096
+            good = dict(idle_workqueues=[hex(q)], cxl_bus_wq=str(q))
+            self.assertEqual(prepare(**good), good)
+            for value in (None, "native", {}, dict(type="undef"), dict(type="none", native=True),
+                          dict(type="vendor", auto_detect=1)):
+                with self.assertRaisesRegex(ValueError, "acpi_backlight"):
+                    prepare(acpi_backlight=value)
+            for bad in (dict(acpi_tables=False), dict(acpi_resources_enforced=1),
+                        dict(cxl_bus_wq=8), dict(idle_workqueues=[8], cxl_bus_wq=16),
+                        dict(idle_workqueues=[q], cxl_bus_wq=True)):
+                with self.assertRaisesRegex(ValueError, "acpi_tables|acpi_resources_enforced|cxl_bus_wq"):
+                    prepare(**bad)
+            for queues in (None, [], {}, [0], [7], [0x30002000], [8, "0x8"], [q + 8],
+                           [q + 4096], list(range(8, 4098 * 8, 8))):
+                with self.assertRaisesRegex(ValueError, "idle_workqueues"):
+                    prepare(idle_workqueues=queues)
+
+    def test_wmi_guid_inventory_is_explicit_and_case_insensitive(self):
+        guid = "1a2b3c4d-5e6f-4123-9abc-defabcdefab1"
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(guids):
+                opts = {"environment": {"driver_policy": {"wmi_guids": guids}}}
+                return module_options(images(arch)[0], dict(self.module, arch=arch), opts)
+            for valid in ([], [guid], [guid.upper()]):
+                self.assertEqual(prepare(valid)["environment"]["driver_policy"]["wmi_guids"], valid)
+            for bad in ("none", None, [False], [guid, guid.upper()], [guid + "0"],
+                        [guid.replace("-", "_")], [guid[:-1] + "g"],
+                        [f"{i:08x}" + guid[8:] for i in range(257)]):
+                with self.assertRaisesRegex(ValueError, "wmi_guids"):
+                    prepare(bad)
+
+    def test_cpu_match_layouts_follow_btf_and_explicit_guest_features(self):
+        kernel, _ = images("x86_64")
+        module = dict(self.module, arch="x86_64")
+        base = dict(vendor=5, family=6, model=15, stepping=2, features=[17, 63])
+        entry = dict(name="x86_match_cpu", branches=1, kind="function")
+        options = {"environment": {"x86_cpu": base}}
+
+        def names(arch, rows):
+            return driver_types(options["environment"], arch,
+                                lambda: dict(arch=arch, imports=rows))
+
+        self.assertEqual(names("x86", [entry]), [])
+        types = names("x86_64", [entry])
+        self.assertEqual(types, ["x86_cpu_id"])
+        for rows in ([], [entry, entry], [dict(entry, branches=0)], [dict(entry, kind="object")]):
+            with self.assertRaisesRegex(ValueError, "direct x86_match_cpu"):
+                names("x86_64", rows)
+        with self.assertRaisesRegex(ValueError, "x86_cpu"):
+            names("aarch64", [entry])
+        header = [(name, 2 * i, 2, "uint16_t")
+                  for i, name in enumerate(("vendor", "family", "model", "steppings", "feature"))]
+        flags = [("flags", 10, 2, "uint16_t")]
+
+        def read(extra):
+            fields = header + extra + [("driver_data", 16, 8, "kernel_ulong_t")]
+            return driver_layouts([self.table("x86_cpu_id", 24, fields)], types)
+
+        for layout, extra in (
+                ("legacy", []), ("flags", flags), ("typed", flags + [("type", 12, 1, "uint8_t")]),
+                ("platform", flags + [("platform_mask", 12, 1, "uint8_t"),
+                                      ("type", 13, 1, "uint8_t")])):
+            layouts = read(extra)
+            self.assertEqual(layouts, {"x86_cpu_id": layout})
+            cpu = dict(base)
+            if layout in ("typed", "platform"):
+                cpu.update(cpu_type=2, hybrid=False)
+            if layout == "platform":
+                cpu.update(platform_id=3)
+            result = module_options(kernel, module, {"environment": {"x86_cpu": cpu}},
+                                    driver_reader=lambda: layouts)
+            self.assertEqual(result["environment"]["x86_cpu"], dict(cpu, id_layout=layout))
+            self.assertNotIn("id_layout", cpu)
+            cpu["id_layout"] = "legacy" if layout != "legacy" else "flags"
+            with self.assertRaisesRegex(ValueError, "conflicts with x86_cpu"):
+                module_options(kernel, module, {"environment": {"x86_cpu": cpu}},
+                               driver_reader=lambda: layouts)
+        for fields in ([("type", 12, 1, "uint8_t")], flags + flags, [("flags", 8, 2, "uint16_t")],
+                       flags + [("type", 13, 1, "uint8_t")], flags + [("unknown", 12, 1, "uint8_t")]):
+            with self.assertRaises(ValueError):
+                read(fields)
+        flags_cpu = dict(base, id_layout="flags")
+        for arch in ("x86", "x86_64", "aarch64"):
+            def prepare(cpu):
+                return module_options(images(arch)[0], dict(self.module, arch=arch),
+                                      {"environment": {"x86_cpu": cpu}})["environment"]
+            if arch == "aarch64":
+                with self.assertRaisesRegex(ValueError, "x86_cpu"):
+                    prepare(flags_cpu)
+                continue
+            self.assertEqual(prepare(flags_cpu)["x86_cpu"], flags_cpu)
+            for bad in (None, base, dict(flags_cpu, id_layout="auto"), dict(flags_cpu, vendor=True),
+                        dict(flags_cpu, stepping=16), dict(flags_cpu, family=-1), dict(flags_cpu, model=256),
+                        dict(flags_cpu, hybrid=False), dict(flags_cpu, id_layout="typed", cpu_type=0),
+                        dict(flags_cpu, id_layout="platform", cpu_type=0, hybrid=False, platform_id=8),
+                        *(dict(flags_cpu, features=f) for f in ([0], [1, 1], [65536], [False], {}))):
+                with self.subTest(arch=arch, cpu=bad), self.assertRaisesRegex(ValueError, "x86_cpu"):
+                    prepare(bad)
+
+    def test_cache_flags_and_structured_arguments(self):
+        row = dict(kmem_cache="items", alignment=8, object_size=24, cache=0x4b000000)
+        legacy = dict(name="kmem_cache_create", branches=1, kind="function")
+        args = dict(name="__kmem_cache_create_args", branches=2, kind="function")
+        tables = ["kmem_cache_args"]
+
+        def check(arch, records, imports):
+            return driver_types(dict(driver_registrations=records), arch,
+                                lambda: dict(arch=arch, imports=imports))
+
+        for flag in (0, 0x10, 0x2000, "0x120000"):
+            call = dict(legacy, name="__kmem_cache_create") if flag == 0x10 else legacy
+            self.assertEqual(check("x86", [dict(row, flags=flag)], [call]), [])
+        for entry in (dict(row, flags=1), dict(row, flags=True), dict(row, flags=1 << 32),
+                      dict(row, args_size=32), dict(row, args_size=0)):
+            with self.assertRaisesRegex(ValueError, "i386 driver"):
+                check("x86", [entry], [legacy, args])
+        decl = dict(row, args_size="btf", flags=16)
+        for arch in ("x86_64", "aarch64"):
+            self.assertEqual(check(arch, [decl], [args]), tables)
+            self.assertEqual(check(arch, [row, decl], [legacy, args]), tables)
+            self.assertEqual(check(arch, [dict(row, args_size=0, alignment=0)], [args]), [])
+            for missing in ([legacy], [args], [legacy, dict(args, branches=0)]):
+                with self.assertRaisesRegex(ValueError, "direct"):
+                    check(arch, [row, decl], missing)
+        fields = [("align", 0, 4, "uint32_t"), ("useroffset", 4, 4, "uint32_t"),
+                  ("usersize", 8, 4, "uint32_t"), ("freeptr_offset", 12, 4, "uint32_t"),
+                  ("use_freeptr_offset", 16, 1, "bool"), ("ctor", 24, 8, "void (*)(void *)")]
+        kernel, _ = images("aarch64")
+        for size in (32, 40):
+            extra = [("sheaf_capacity", 32, 4, "uint32_t")] if size == 40 else []
+            record = self.table("kmem_cache_args", size, fields + extra)
+            layouts = driver_layouts([record], tables)
+            self.assertEqual(layouts["kmem_cache_args"], size)
+
+            def prepare(value):
+                env = dict(driver_registrations=[dict(decl, args_size=value)])
+                result = module_options(kernel, self.module, {"environment": env},
+                                        driver_reader=lambda: layouts)
+                return result["environment"]["driver_registrations"][0]["args_size"]
+
+            self.assertEqual(prepare("btf"), size)
+            self.assertEqual(prepare(hex(size)), size)
+            for bad in (72 - size, False, "auto", None):
+                with self.assertRaisesRegex(ValueError, "kmem_cache.args_size"):
+                    prepare(bad)
+            for member in record["members"]:
+                member["offset"] += 1
+                with self.assertRaisesRegex(ValueError, member["name"]):
+                    driver_layouts([record], tables)
+                member["offset"] -= 1
+
+    def test_scsi_templates_match_imports_and_guest_handles(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        records = [{key: "table" + str(i), "transport": i * 8}
+                   for i, key in enumerate(("sas", "sas_domain", "fc_transport", "spi_transport",
+                                            "iscsi_transport"))]
+        env = dict(driver_registrations=records)
+        calls = [dict(name=name, branches=1, kind="function") for name in
+                 ("sas_attach_transport", "sas_domain_attach_transport", "fc_attach_transport",
+                  "spi_attach_transport", "iscsi_register_transport")]
+        for arch in ("x86", "x86_64", "aarch64"):
+            def imports():
+                return dict(arch=arch, imports=calls)
+            self.assertEqual(driver_types(env, arch, imports), [])
+            for call in calls:
+                call["branches"] = 0
+                with self.assertRaisesRegex(ValueError, "direct " + call["name"]):
+                    driver_types(env, arch, imports)
+                call["branches"] = 1
+        module_options(kernel, module, {"environment": env})
+        for handle in (7, 0xfffff008, 1 << 32, None):
+            with self.subTest(handle=handle), self.assertRaisesRegex(ValueError, "i386 driver"):
+                module_options(kernel, module, {"environment": dict(driver_registrations=[
+                    dict(fc_transport="table", transport=handle)])})
+        with self.assertRaisesRegex(ValueError, "duplicate i386 driver"):
+            module_options(kernel, module, {"environment": dict(driver_registrations=[
+                dict(fc_transport="a", transport=8), dict(spi_transport="b", transport="0x8")])})
+
+    def test_platform_name_pointer_replaces_the_opaque_handle(self):
+        entry = dict(platform_device="sensor", id=-1, name_pointer=True)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def options(row):
+                return {"environment": dict(driver_registrations=[row])}
+
+            view = dict(platform_device="sensor", id=1, added_prefix_hex="a10000002b000000")
+            for row in (entry, dict(entry, add_errno=19), dict(entry, data_hex="0102"), view,
+                        dict(view, data_hex="aa")):
+                with self.subTest(arch=arch, row=row):
+                    module_options(kernel, module, options(row))
+            for row in (dict(view, name_pointer=True), dict(view, device=1), dict(view, add_errno=1),
+                        dict(view, data_hex="01", data_errno=12), dict(view, added_prefix_hex=""),
+                        dict(view, added_prefix_hex="xy"*8), dict(view, added_prefix_hex="00"*4097),
+                        dict(view, added_prefix_hex="00"*3),
+                        dict(entry, name_pointer=False), dict(entry, name_pointer=1),
+                        dict(entry, device=0), dict(entry, device="0x4b000000"),
+                        dict(platform_device_full="sensor", id=-1, name_pointer=True, errno=0)):
+                with self.subTest(arch=arch, row=row), self.assertRaises(ValueError):
+                    module_options(kernel, module, options(row))
+
+    def test_platform_device_imports_and_i386_resources(self):
+        device = dict(platform_device="sensor", id=-1, device="0x4b000000")
+        full = dict(device, resources="guest_resources", resource_count=2)
+        for arch in ("x86", "x86_64", "aarch64"):
+            env = dict(driver_registrations=[full])
+            row = dict(name="platform_device_alloc", branches=1, kind="function")
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=[row])), [])
+            with self.assertRaisesRegex(ValueError, "direct platform_device_alloc"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[dict(row, branches=0)]))
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        for entry in (device, dict(device, device=0), dict(full, id=-2, resource_errno=12),
+                      dict(full, id=0, add_errno=16), dict(full, resource_size=40)):
+            module_options(kernel, module, {"environment": dict(driver_registrations=[entry])})
+        for entry in (dict(device, id=False), dict(device, id=-3), dict(device, id=0x80000000),
+                      dict(device, device=3), dict(device, device=0x100000000),
+                      dict(device, resource_count=1), dict(device, errno=12),
+                      dict(full, device=0), dict(full, resource_count=0),
+                      dict(full, resource_errno=5), dict(full, resource_errno=12, add_errno=5),
+                      dict(full, resource_size=64), dict(full, add_errno=4096)):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "i386 driver"):
+                module_options(kernel, module, {"environment": dict(driver_registrations=[entry])})
+        with self.assertRaisesRegex(ValueError, "duplicate i386 driver"):
+            module_options(kernel, module, {"environment": dict(driver_registrations=[device, full])})
+
+    def test_simple_led_trigger_slots(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                return module_options(kernel, module, dict(environment=dict(driver_registrations=[row])))
+
+            record = dict(led_trigger_simple="slot", name="indicator", trigger=0x32000000)
+            prepare(record)
+            prepare(dict(record, trigger=0))
+            for bad in (dict(trigger=0x32000001), dict(trigger=-8), dict(name=""),
+                        dict(led_trigger_simple=""), dict(errno=12)):
+                with self.subTest(arch=arch, bad=bad), self.assertRaises(ValueError):
+                    prepare(dict(record, **bad))
+
+    def test_module_parameters_follow_guest_word_size_and_require_opaque_ops(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            width = 32 if arch == "x86" else 64
+
+            def prepare(rows, **options):
+                base = dict(environment=dict(module_parameters=rows, **options))
+                return module_options(kernel, module, base)
+
+            ports = dict(name="port", type="ulong", values=[768, hex((1 << width) - 1)], count="used")
+            quiet = dict(name="quiet", type="bool", value=True)
+            limit = dict(name="limit", storage="threshold", type="short", value=-32768)
+            env = prepare([ports, quiet, limit])["environment"]
+            self.assertEqual(env["import_kinds"], dict.fromkeys(
+                ("param_array_ops", "param_ops_ulong", "param_ops_bool", "param_ops_short"), "opaque"))
+            for rows in ([], [ports] * 2, [dict(ports, values=[])], [dict(ports, values=[0] * 257)],
+                         [dict(quiet, count="n")], [dict(quiet, value=1)], [dict(limit, value=-32769)],
+                         [dict(ports, value=1)], [dict(ports, values=[1 << width])],
+                         [dict(ports, values=[-1])], [dict(ports, count="port")],
+                         [dict(quiet, type="custom")], [limit, dict(quiet, storage="threshold")]):
+                with self.subTest(arch=arch, rows=rows), self.assertRaisesRegex(ValueError, "module_parameters"):
+                    prepare(rows)
+            for opts in (dict(import_kinds={"param_ops_ulong": "function"}),
+                         dict(import_data={"param_array_ops": {"size": 8}})):
+                with self.subTest(arch=arch, opts=opts), self.assertRaisesRegex(ValueError, "param"):
+                    prepare([ports], **opts)
+
+    def test_lockdown_observations_are_explicit_guest_results(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            policy = dict(lockdown=dict(dev_mem=-1, module_parameters=0))
+            options = dict(environment=dict(driver_policy=policy))
+            module_options(kernel, module, options)
+            for bad in (None, {}, [], {"dev_mem": True}, {"dev_mem": 1},
+                        {"unknown": 0}, {"module_parameters": -4096}):
+                policy["lockdown"] = bad
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "lockdown"):
+                    module_options(kernel, module, options)
+
+    def test_target_fabric_requires_bounded_names_and_template(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                return module_options(kernel, module, dict(environment=dict(driver_registrations=[row])))
+
+            record = dict(target_fabric="ops", name="demo", errno=0)
+            prepare(record)
+            prepare(dict(record, alias="alt", errno=12))
+            for bad in (dict(name=""), dict(name="n" * 32), dict(alias=""), dict(alias="x" * 32),
+                        dict(target_fabric=""), dict(extra=0), dict(errno=4096)):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "target_fabric"):
+                    prepare(dict(record, **bad))
+
+    def test_observed_empty_driver_walk_and_warning(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                return module_options(kernel, module, dict(environment=dict(driver_registrations=[row])))
+
+            offset = 4 if arch == "x86" else 8
+            walk = dict(devices="none", callback="visit", device_driver_offset=offset)
+            row = dict(bus="pci", driver="sample", module_name="sensor", errno=0, device_walk=walk)
+            prepare(row)
+            for bad in (None, {}, dict(walk, callback=""), dict(walk, devices="all"),
+                        dict(walk, device_driver_offset=offset // 2), dict(walk, extra=True)):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "device_walk"):
+                    prepare(dict(row, device_walk=bad))
+            with self.assertRaisesRegex(ValueError, "device_walk"):
+                prepare(dict(row, errno=19))
+            row.pop("device_walk")
+            prepare(dict(row, errno=19, unregister_after_error="warn"))
+            for bus, err, policy in (("pci", 0, "warn"), ("usb", 19, "warn"), ("pci", 19, "ignore")):
+                with self.subTest(arch=arch, bus=bus, err=err), self.assertRaisesRegex(ValueError, "unregister"):
+                    prepare(dict(row, bus=bus, errno=err, unregister_after_error=policy))
+
+    def test_missing_symbol_observations(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            options = dict(environment=dict(driver_policy=dict(missing_symbols=["absent", "demo"])))
+            module_options(kernel, module, options)
+            for bad in ([], ["a", "a"], ["x" * 256], ["a\x00b"], "absent", [{}], list(map(str, range(65)))):
+                options["environment"]["driver_policy"]["missing_symbols"] = bad
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "missing_symbols"):
+                    module_options(kernel, module, options)
+
+    def test_pending_pointer_ids_require_an_explicit_observation(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            options = dict(environment=dict(driver_policy={"pointer_ids": "pending"}))
+            module_options(kernel, module, options)
+            for invalid in (False, "available", "", 1, None):
+                options["environment"]["driver_policy"]["pointer_ids"] = invalid
+                with self.subTest(arch=arch, invalid=invalid), self.assertRaisesRegex(ValueError, "pointer_ids"):
+                    module_options(kernel, module, options)
+
+    def test_idle_completion_and_named_sysfs_links(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            row = dict(parent="pci_bus_type", name="sample", present=False)
+
+            def options(links):
+                env = dict(driver_policy=dict(sysfs_links=links),
+                           import_kinds=dict(pci_bus_type="opaque"))
+                return dict(environment=env)
+
+            module_options(kernel, module, options([row]))
+            for invalid in ([], [row, row], [dict(row, parent="bad")], [dict(row, name="..")],
+                            [dict(row, name="a/b")], [dict(row, present=0)], [dict(row, more=True)]):
+                with self.subTest(arch=arch, invalid=invalid), self.assertRaisesRegex(ValueError, "sysfs_links"):
+                    module_options(kernel, module, options(invalid))
+            args = dict(environment=dict(driver_policy=dict(completion_timeouts="expire")))
+            with self.assertRaisesRegex(ValueError, "completion_timeouts"):
+                module_options(kernel, module, args)
+            if arch != "x86":
+                args["environment"]["spinlock_layout"] = "qspinlock"
+                module_options(kernel, module, args)
+
+    def test_trace_array_checks_both_signatures_and_handle_lifetime(self):
+        first = dict(system="guest", enable=True, errno=0)
+        second = dict(system="guest", event="idle", enable=False, errno=2)
+        row = dict(trace_array="demo", instance="0x4d001000", events=[first, second])
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(items):
+                return module_options(kernel, module, {"environment": {"driver_registrations": items}})
+            for item in (row, dict(row, systems="guest"), dict(row, systems=None),
+                         dict(trace_array="absent", instance=0)):
+                self.assertEqual(prepare([item])["environment"]["driver_registrations"], [item])
+            env = dict(driver_registrations=[dict(row, systems="guest")])
+            calls = [dict(name=name, branches=1, kind="function")
+                     for name in ("trace_array_get_by_name", "trace_array_set_clr_event")]
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=calls)), [])
+            for i, call in enumerate(calls):
+                with self.assertRaisesRegex(ValueError, call["name"]):
+                    driver_types(env, arch, lambda: dict(arch=arch, imports=calls[:i] + calls[i+1:]))
+            for change in (dict(systems=""), dict(events=[]), dict(instance=0), dict(instance=8.5),
+                           dict(trace_array=""), dict(instance=0x30002000), dict(unknown=True),
+                           dict(events=[dict(first, enable=0)]), dict(events=[dict(first, errno=4096)]),
+                           dict(events=[dict(first, event="")]), dict(events=[second] * 65)):
+                with self.subTest(arch=arch, change=change), self.assertRaisesRegex(ValueError, "trace_array"):
+                    prepare([dict(row, **change)])
+            for other in (dict(row, trace_array="other"), dict(row, instance=0x4d002000),
+                          dict(irq_fwnode="node", node=row["instance"])):
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    prepare([row, other])
+
+    def test_irq_domain_uses_an_earlier_named_node_and_live_driver_data(self):
+        node = dict(irq_fwnode="vector", node="0x4d001000")
+        domain = dict(acpi_irq_domain="vector_ops", node=node["node"], domain="0x4d002000",
+                      size=96, host_size=64, alloc="give_irq", free="drop_irq", activate="enable_irq_line")
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            records = [node, domain]
+            env = dict(driver_registrations=records, heap=dict(size=4096, fill=165))
+
+            def prepare(rows):
+                return module_options(kernel, module, {"environment": dict(env, driver_registrations=rows)})
+            prepare(records)
+            prepare([dict(node, node=0)])
+            prepare([node, dict(domain, domain=0)])
+            imports = [dict(name=n, kind="function", branches=1)
+                       for n in ("__irq_domain_alloc_fwnode", "acpi_irq_create_hierarchy")]
+
+            def check(items):
+                return driver_types(env, arch, lambda: {"arch": arch, "imports": items})
+            self.assertEqual(check(imports), ["irq_domain_ops"])
+            with self.assertRaisesRegex(ValueError, "acpi_irq_create_hierarchy"):
+                check(imports[:1])
+            for bad in ([domain, node], [dict(node, node=0), domain], [node, node],
+                        [node, dict(domain, size=0)], [node, dict(domain, domain=node["node"])],
+                        [node, dict(domain, host_size=-1)], [node, dict(domain, alloc="")],
+                        [node, dict(domain, extra=0)], [dict(node, node=0x30002000)],
+                        [node, domain, dict(workqueue="demo", queue=domain["domain"], flags=0, max_active=0)]):
+                with self.subTest(arch=arch, rows=bad), self.assertRaisesRegex(ValueError, "IRQ|irq_"):
+                    prepare(bad)
+
+    def test_irq_domain_ops_supports_the_extra_fwspec_slot(self):
+        fields = [("alloc", 40, 8, "int32_t (*)(struct irq_domain *, uint32_t, uint32_t, void *)"),
+                  ("free", 48, 8, "void (*)(struct irq_domain *, uint32_t, uint32_t)"),
+                  ("activate", 56, 8, "int32_t (*)(struct irq_domain *, struct irq_data *, bool)")]
+        trailing = [("get_fwspec_info", 80, 8,
+                     "int32_t (*)(struct irq_fwspec *, struct irq_fwspec_info *)")]
+        for size, slots in ((80, fields), (88, fields + trailing)):
+            ops = self.table("irq_domain_ops", size, slots)
+            self.assertEqual(driver_layouts([ops], ["irq_domain_ops"]), {"irq_domain_ops": size})
+            for member in ops["members"]:
+                member["offset"] += 8
+                with self.assertRaisesRegex(ValueError, "member"):
+                    driver_layouts([ops], ["irq_domain_ops"])
+                member["offset"] -= 8
+        with self.assertRaisesRegex(ValueError, "get_fwspec_info"):
+            driver_layouts([self.table("irq_domain_ops", 88, fields)], ["irq_domain_ops"])
+
+    def test_module_timers_check_frozen_time_and_guest_word_size(self):
+        item = dict(timer="watchdog", function="fire", initial="zero")
+        peer = dict(timer="periodic", function="fire", initial="static")
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            width = 4 if arch == "x86" else 8
+            valid = dict(items=[item, peer], poison_delta=0)
+            env = dict(module_timers=valid, jiffies="0xfffffffffffffff8")
+
+            def check(e, **kwargs):
+                return module_options(kernel, module, {"environment": e}, **kwargs)["environment"]
+            self.assertEqual(check(env)["module_timers"], valid)
+            names = driver_types(env, arch, self.fail)
+            self.assertEqual(names, ["timer_list", "hlist_node"])
+            selected = check(env, driver_reader=lambda: {"timer_list": 5 * width},
+                             driver_objects=lambda cfg: None)
+            self.assertEqual(selected["module_timers"]["size"], 5 * width)
+            self.assertNotIn("size", valid)
+            if arch == "x86":
+                with self.assertRaisesRegex(ValueError, "poison_delta"):
+                    check(dict(env, module_timers=dict(valid, poison_delta="0xdead000000000000")))
+            for bad in (None, {}, dict(valid, unknown=4), dict(valid, items=[]),
+                        dict(valid, items=[item, item]), dict(valid, items=[item] * 65),
+                        dict(valid, poison_delta=1), dict(valid, size=0), dict(valid, size=6*width),
+                        dict(valid, items=[dict(item, timer="")]), dict(valid, items=[{}]),
+                        dict(valid, items=[dict(item, function=None)]),
+                        dict(valid, items=[dict(item, initial="pending")])):
+                with self.subTest(arch=arch, timers=bad), self.assertRaisesRegex(ValueError, "module_timers"):
+                    check(dict(env, module_timers=bad))
+            for bad_env in ({"module_timers": valid}, dict(env, jiffies=-1), dict(env, delays=[]),
+                            dict(env, driver_policy=dict(idle_timers=[
+                                dict(symbol="watchdog", offset=0, size=5*width)]))):
+                with self.assertRaisesRegex(ValueError, "module_timers|delays"):
+                    check(bad_env)
+
+    def test_delayed_timer_is_matched_to_one_work_item_and_guest_queue(self):
+        record = dict(delayed_work="poll", initial="static")
+        item = dict(work="poll", function="update", queue=8, cpu=32)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            kernel["linux_config"]["features"].update(CONFIG_NR_CPUS="32", CONFIG_NO_HZ_COMMON="n")
+            module = dict(self.module, arch=arch)
+
+            def prepare(timer=record, work=item, **extra):
+                env = dict(jiffies=0, deferred_work=[work],
+                           module_timers=dict(poison_delta=0, items=[timer]), **extra)
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            with self.subTest(arch=arch):
+                result = prepare()
+                self.assertEqual(result["import_kinds"], {"delayed_work_timer_fn": "function"})
+                for bad in (dict(record, delayed_work="other"), dict(record, deferrable=1),
+                            dict(record, deferrable=True), dict(record, dependency_id="missing"),
+                            dict(record, initial="initialized"), dict(record, timer="duplicate")):
+                    with self.assertRaisesRegex(ValueError, "delayed_work|deferrable"):
+                        prepare(bad)
+                for bad in (dict(item, cpu=0), dict(item, cpu=4), dict(item, queue=7)):
+                    with self.assertRaisesRegex(ValueError, "WORK_CPU_UNBOUND|i386 deferred work"):
+                        prepare(work=bad)
+                with self.assertRaisesRegex(ValueError, "delayed_work_timer_fn"):
+                    prepare(import_kinds={"delayed_work_timer_fn": "opaque"})
+
+    def test_embedded_work_uses_the_exact_member_and_android_reserves(self):
+        def reserved(start, prefix="android_kabi"):
+            return [(f"{prefix}_reserved{i+1}", start + i*8, 8, "u64") for i in range(2)]
+
+        container = dict(type="radio", pool_shift=21)
+        item = dict(work="poll_work", function="poll", container=container)
+        timer = dict(delayed_work="poll_work", initial="initialized")
+        env = dict(jiffies=250, deferred_work=[item], module_timers=dict(poison_delta=0, items=[timer]))
+        names = driver_types(env, "aarch64", self.fail)
+        self.assertEqual(set(names), {"work_struct", "timer_list", "hlist_node", "delayed_work",
+                                      "list_head", "radio"})
+        for w, t, size in ((32, 40, 88), (32, 40, 104), (48, 56, 136)):
+            with self.subTest(member_size=size):
+                work = [("data", 0, 8, "atomic_long_t"), ("entry", 8, 16, "struct list_head"),
+                        ("func", 24, 8, "work_func_t")]
+                fields = [("entry", 0, 16, "struct hlist_node"), ("expires", 16, 8, "uint64_t"),
+                          ("function", 24, 8, "void (*)(struct timer_list *)"), ("flags", 32, 4, "u32")]
+                dw = [("work", 0, w, "struct work_struct"), ("timer", w, t, "struct timer_list"),
+                      ("wq", w + t, 8, "struct workqueue_struct *"), ("cpu", w + t + 8, 4, "int32_t")]
+                if size == 136:
+                    work.extend(reserved(32))
+                    fields.extend(reserved(40))
+                    dw.extend(reserved(120))
+                if size == 104:
+                    dw.extend(reserved(88, "__kabi"))
+                types = [
+                    self.table("work_struct", w, work), self.table("timer_list", t, fields),
+                    self.table("list_head", 16, [("next", 0, 8, "struct list_head *"),
+                                                 ("prev", 8, 8, "struct list_head *")]),
+                    self.table("hlist_node", 16, [("next", 0, 8, "struct hlist_node *"),
+                                                  ("pprev", 8, 8, "struct hlist_node **")]),
+                    self.table("delayed_work", size, dw),
+                    self.table("radio", 256, [("poll_work", 64, size, "struct delayed_work")])]
+                layouts = driver_layouts(types, names, work_members=[("radio", "poll_work")])
+
+                def prepare(obj):
+                    base = dict(env, deferred_work=[dict(item, container=obj)])
+                    result = module_options(self.kernel, self.module, {"environment": base},
+                                            driver_reader=lambda: layouts)
+                    return result["environment"]["deferred_work"][0]["container"]
+
+                self.assertEqual(prepare(container), dict(offset=64, size=256, member_size=size, pool_shift=21))
+                for bad in (dict(container, type="other"), dict(container, offset=32),
+                            dict(container, size=512), dict(container, member_size=80),
+                            dict(container, pool_shift=15)):
+                    with self.assertRaisesRegex(ValueError, "delayed_work"):
+                        prepare(bad)
+                self.assertNotIn("offset", container)
+                for name in ("timer", "work", "cpu", "wq"):
+                    field = next(m for m in types[-2]["members"] if m["name"] == name)
+                    field["bitOffset"] += 8
+                    with self.assertRaisesRegex(ValueError, "layout"):
+                        driver_layouts(types, names, work_members=[("radio", "poll_work")])
+                    field["bitOffset"] -= 8
+
+    def test_module_timers_validate_android_reserves_and_hlist_layout(self):
+        links = self.table("hlist_node", 16, [("next", 0, 8, "struct hlist_node *"),
+                                              ("pprev", 8, 8, "struct hlist_node **")])
+        fields = [("entry", 0, 16, "struct hlist_node"), ("expires", 16, 8, "uint64_t"),
+                  ("function", 24, 8, "void (*)(struct timer_list *)"), ("flags", 32, 4, "u32")]
+        tail = [("android_kabi_reserved1", 40, 8, "u64"), ("android_kabi_reserved2", 48, 8, "u64")]
+        names = ["timer_list", "hlist_node"]
+        for size in (40, 56):
+            timer = self.table("timer_list", size, fields + (tail if size == 56 else []))
+            result = driver_layouts([timer, links], names)
+            self.assertEqual(result, {"timer_list": size})
+            for member in timer["members"] + links["members"]:
+                member["offset"] += 1
+                with self.assertRaisesRegex(ValueError, "member"):
+                    driver_layouts([timer, links], names)
+                member["offset"] -= 1
+        with self.assertRaisesRegex(ValueError, "reserved1"):
+            driver_layouts([self.table("timer_list", 56, fields), links], names)
+        kernel, _ = images("aarch64")
+        item = dict(timer="timeout", function="fire", initial="static")
+        env = dict(jiffies=0, module_timers=dict(items=[item], poison_delta="0xdead000000000000"))
+        out = module_options(kernel, self.module, {"environment": env}, driver_reader=lambda: result)
+        self.assertEqual(out["environment"]["module_timers"]["size"], 56)
+        env["module_timers"]["size"] = 40
+        with self.assertRaisesRegex(ValueError, "module_timers size"):
+            module_options(kernel, self.module, {"environment": env}, driver_reader=lambda: result)
+
+    def test_kernel_warnings_require_exact_sites_and_taint_policy(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(data, policy=True):
+                env = dict(kernel_warnings=data)
+                if policy:
+                    env["driver_policy"] = dict(taint=dict(initial=0, panic_on_taint=0))
+                return module_options(kernel, module, {"environment": env})
+
+            site = dict(offset="0x60", line=42, file="guest.c", message="No device\n")
+            valid = dict(layout="absolute" if arch == "x86" else "relative",
+                         panic_on_warn=False, sites=[site])
+            self.assertEqual(prepare(valid)["environment"]["kernel_warnings"], valid)
+            with self.assertRaisesRegex(ValueError, "driver_policy.taint"):
+                prepare(valid, False)
+            static = dict(valid, layout="relative-format", panic_on_warn=True)
+            if arch == "x86_64":
+                self.assertEqual(prepare(static)["environment"]["kernel_warnings"], static)
+                with self.assertRaisesRegex(ValueError, "kernel_warnings"):
+                    prepare(dict(static, sites=[dict(site, offset=12)]))
+            else:
+                with self.assertRaisesRegex(ValueError, "kernel_warnings layout"):
+                    prepare(static)
+            for bad in ([], [site, dict(site, offset=96)], [site] * 65, [dict(site, line=0)],
+                        [dict(site, line=65536)], [dict(site, offset=2)], [dict(site, offset=-1)],
+                        [dict(site, message="bad %s")], [dict(site, file="a\0b")],
+                        [dict(site, message="例" * 171)], [dict(site, unknown=True)]):
+                with self.subTest(arch=arch, sites=bad), self.assertRaisesRegex(ValueError, "kernel_warnings"):
+                    prepare(dict(valid, sites=bad))
+            for bad in (dict(valid, layout="auto"), dict(valid, panic_on_warn=0), None):
+                with self.assertRaisesRegex(ValueError, "kernel_warnings"):
+                    prepare(bad)
+
+    def test_taint_masks_require_observed_guest_policy(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(value):
+                return module_options(kernel, module,
+                                      {"environment": {"driver_policy": {"taint": value}}})
+            valid = dict(initial="0x1000", panic_on_taint=4)
+            self.assertEqual(prepare(valid)["environment"]["driver_policy"]["taint"], valid)
+            for bad in (None, {}, dict(initial=0), dict(valid, initial=True), dict(valid, flag=1),
+                        dict(valid, panic_on_taint=1 << 19), dict(valid, initial=-1)):
+                with self.subTest(arch=arch, value=bad), self.assertRaisesRegex(ValueError, "taint"):
+                    prepare(bad)
+
+    def test_idle_timers_require_complete_nonoverlapping_ranges(self):
+        for arch, width, size in (("x86", 4, 20), ("x86_64", 8, 40),
+                                  ("aarch64", 8, 40), ("aarch64", 8, 56)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            item = dict(symbol="timeouts", offset=width, size=size)
+
+            def options(entries):
+                return {"environment": dict(driver_policy=dict(idle_timers=entries))}
+
+            module_options(kernel, module, options([item, dict(item, offset=width+size)]))
+            for bad in ([], [dict(item, offset=1)], [dict(item, size=size+width)],
+                        [item, dict(item, offset=2*width)], [dict(item, symbol="")],
+                        [dict(item, flags=0)], [dict(item, size=None)], [item] * 65):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "idle_timers"):
+                    module_options(kernel, module, options(bad))
+
+    def test_automatic_platform_selection_requires_a_single_direct_registration(self):
+        api = dict(name="__platform_driver_register", branches=1, kind="function")
+        record = dict(bus="platform", errno=0)
+        env = dict(driver_registrations=[record])
+
+        def names(config=env, **options):
+            return driver_types(config, "aarch64", lambda: dict(arch="aarch64", imports=[api]), **options)
+        self.assertEqual(names(), ["platform_driver", "device_driver"])
+        with self.assertRaisesRegex(ValueError, "specify driver explicitly"):
+            names(linked=True)
+        for other in (record, dict(record, driver="another"),
+                      dict(platform_drivers=["other"], array="drivers", errno=0)):
+            with self.assertRaisesRegex(ValueError, "specify driver explicitly"):
+                names(dict(driver_registrations=[record, other]))
+        api["branches"] = 2
+        with self.assertRaisesRegex(ValueError, "one registration call"):
+            names()
+        with self.assertRaisesRegex(ValueError, "specify the platform driver"):
+            module_options(self.kernel, self.module, {"environment": env})
+
+    def test_platform_driver_size_excludes_a_shared_pointer_variable(self):
+        def field(name, offset, size, spelling):
+            return dict(name=name, offset=offset, bitOffset=offset * 8, size=size,
+                        type=spelling, kind="field")
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, members=list(members),
+                        kind="struct", defined=True, origin="btf")
+
+        item = dict(bus="platform", driver="controller", errno=0)
+        group = dict(platform_drivers=["controller", "other"], array="fleet", errno=0)
+        rows = [dict(name=s, branches=1, kind="function") for s in (
+            "__platform_driver_register", "__platform_register_drivers")]
+        sizes = {"controller": 208, "other": 208, "state": 8, "fleet": 16}
+        symbols = [dict(name=k, size=v) for k, v in sizes.items()]
+        for arch, start, width in (("aarch64", 48, 144), ("x86_64", 40, 152)):
+            table = dict(arch=arch, imports=rows)
+            env = dict(driver_registrations=[item, group])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(names, ["platform_driver", "device_driver"])
+            driver = record("platform_driver", 208, field("driver", start, width, "struct device_driver"))
+            device = record("device_driver", width, field("name", 0, 8, "const char *"),
+                            field("owner", 16, 8, "struct module *"))
+            types = {t["name"]: t for t in (driver, device)}
+            self.assertEqual(driver_layouts([driver, device], names), {})
+            with self.assertRaisesRegex(ValueError, "invalid driver offset"):
+                driver_layouts([dict(driver, size=160), device], names)
+            with self.assertRaisesRegex(ValueError, "direct platform"):
+                driver_types(env, arch, lambda: dict(table, imports=rows[1:]))
+
+            def check(registrations):
+                prepare_driver_objects(dict(driver_registrations=registrations), arch, types,
+                                       {"symbols": symbols}.__getitem__, import_addresses=False)
+            check([item, group])
+            for invalid in (dict(item, driver="state"), dict(group, array="state"),
+                            dict(group, platform_drivers=["controller", "state"])):
+                with self.assertRaisesRegex(ValueError, "state conflicts with platform_driver size|"
+                                                       "state conflicts with platform_driver array size"):
+                    check([invalid])
+            with self.assertRaisesRegex(ValueError, "expected one"):
+                check([dict(item, driver="missing")])
+
+    def test_static_and_full_platform_calls_use_the_declared_registration_api(self):
+        one = dict(platform_devices=["standalone"], errno=0)
+        pair = dict(platform_devices=["left", "right"], array="panels", errno=0)
+        drivers = dict(platform_drivers=["hub", "sensor"], array="drivers", errno=0)
+        full = dict(platform_device_full="lcd", device="0x4B000000", id=-1, errno=0)
+        names = ("platform_device_register", "platform_add_devices",
+                 "__platform_register_drivers", "platform_device_register_full")
+        rows = [dict(name=n, kind="function", branches=1) for n in names]
+        env = dict(driver_registrations=[one, pair, drivers, full])
+        for arch in ("x86", "aarch64", "x86_64"):
+            expected = [] if arch == "x86" else ["platform_driver", "device_driver"]
+            self.assertEqual(driver_types(env, arch, lambda: dict(arch=arch, imports=rows)), expected)
+            for i, name in enumerate(names):
+                partial = rows[:i] + rows[i+1:]
+                with self.assertRaisesRegex(ValueError, name):
+                    driver_types(env, arch, lambda: dict(arch=arch, imports=partial))
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        for bad in (dict(one, platform_devices=[]), dict(pair, array=0),
+                    dict(pair, platform_devices=["left", "left"]),
+                    dict(platform_drivers=["sensor"], errno=0), dict(drivers, errno=4096),
+                    dict(full, errno=12), dict(full, device=0), dict(full, add_errno=1),
+                    dict(full, resources="mem", resource_count=2, resource_errno=0)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "i386 driver"):
+                module_options(kernel, module, {"environment": dict(driver_registrations=[bad])})
+
+    def test_i386_queues_and_block_devices_require_matching_calls_and_live_handles(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        queue = dict(workqueue="guest-storage-7", flags=4, max_active=1, queue="0x4b000000")
+        block = dict(block="guestblk", major=0, assigned_major=252, errno=0)
+        env = dict(driver_registrations=[queue, block])
+        for name in ("alloc_workqueue", "alloc_workqueue_noprof"):
+            rows = [dict(name=n, branches=1, kind="function") for n in (name, "__register_blkdev")]
+            table = dict(arch="x86", imports=rows)
+            self.assertEqual(driver_types(env, "x86", lambda: table), [])
+            for row in rows:
+                with self.assertRaisesRegex(ValueError, "direct"):
+                    driver_types(env, "x86", lambda: dict(table, imports=[row]))
+        for q, b in ((queue, block), (dict(queue, queue=0), dict(block="d", major=511, errno=16))):
+            options = dict(driver_registrations=[q, b])
+            result = module_options(kernel, module, {"environment": options})
+            self.assertEqual(result["environment"]["driver_registrations"], [q, b])
+        for bad in (dict(queue, queue=0xfffffff8), dict(queue, queue=2**32),
+                    dict(queue, flags=-1), dict(queue, max_active=2**31),
+                    dict(block, major=1), dict(block, assigned_major=255), dict(block, errno=2)):
+            with self.assertRaisesRegex(ValueError, "unsupported i386"):
+                module_options(kernel, module, {"environment": dict(driver_registrations=[bad])})
+        with self.assertRaisesRegex(ValueError, "idle_workqueues"):
+            module_options(kernel, module, {"environment": dict(
+                env, driver_policy=dict(idle_workqueues=[0x4b000000]))})
+        with self.assertRaisesRegex(ValueError, "duplicate i386"):
+            module_options(kernel, module, {"environment": dict(
+                driver_registrations=[queue, dict(queue, queue=0x4b000000)])})
+
+    def test_i386_work_can_use_driver_layouts_without_bus_records(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        env = dict(deferred_work=[dict(work="ready", queue="0x4b000000", cpu=32)])
+        self.assertEqual(driver_types(env, "x86", self.fail), ["work_struct", "list_head"])
+
+        def resolve(options):
+            options["deferred_work"][0]["function"] = "worker"
+        result = module_options(kernel, module, {"environment": env},
+                                driver_reader=lambda: {}, driver_objects=resolve)
+        self.assertEqual(result["environment"]["deferred_work"][0]["function"], "worker")
+        for queue in (None, 0, 3, "0xfffffff8", 1 << 32):
+            with self.assertRaisesRegex(ValueError, "deferred work"):
+                module_options(kernel, module, {"environment": dict(
+                    deferred_work=[dict(work="ready", queue=queue, cpu=32)])})
+        for item in ({}, dict(work="ready", cpu=1), dict(work="ready", queue=8),
+                     dict(work="ready", queue=8, cpu=-1), dict(work="ready", queue=8, cpu=2**31)):
+            with self.assertRaisesRegex(ValueError, "deferred work"):
+                module_options(kernel, module, {"environment": dict(deferred_work=[item])})
+
+    def test_i386_bus_drivers_use_register_or_embedded_owners(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        pci = dict(bus="pci", driver="driver", module_name="pci_example", errno=0)
+        spi = dict(bus="spi", driver="spi", driver_offset=16, errno=0)
+        sdio = dict(bus="sdio", driver="card", owner_offset=12, errno=19)
+        records = [pci, spi, sdio]
+        symbols = ["__pci_register_driver", "__spi_register_driver", "sdio_register_driver"]
+
+        def plan(items, imports=symbols):
+            env = {"driver_registrations": items}
+            rows = [dict(name=name, branches=1, kind="unspecified") for name in imports]
+            return driver_types(env, "x86", lambda: dict(arch="x86", imports=rows))
+
+        self.assertEqual(plan(records), [])
+        opts = {"environment": {"driver_registrations": records}}
+        prepared = module_options(kernel, module, opts, driver_reader=lambda: plan(records),
+                                  driver_objects=lambda env: None)
+        self.assertEqual(prepared["environment"]["driver_registrations"], records)
+        with self.assertRaisesRegex(ValueError, "direct pci"):
+            plan(records, symbols[1:])
+        with self.assertRaisesRegex(ValueError, "owner_offset"):
+            plan(records, [*symbols[:2], "__sdio_register_driver"])
+        modern = dict(bus="sdio", driver="card", errno=19)
+        self.assertEqual(plan([modern], ["__sdio_register_driver"]), [])
+        with self.assertRaisesRegex(ValueError, "owner_offset"):
+            plan([modern])
+        for bad in (dict(spi, driver_offset=6), dict(spi, driver_offset=0),
+                    dict(spi, driver_offset=True), dict(pci, bus="unknown"),
+                    dict(pci, driver_offset=4), dict(sdio, owner_offset="0x100000000"),
+                    dict(sdio, textsearch="bad"), dict(pci, owner_is_null=True)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "i386"):
+                module_options(kernel, module, {"environment": {"driver_registrations": [bad]}})
+
+    def test_module_configuration_rejects_conflicting_evidence(self):
+        for fields in ({"kernel_id": "linux.core"}, {"kind": "android"}, {"tick_hz": 100},
+                       {"gki": "android12-5.10"}, {"kstrtobool": "basic"},
+                       {"sk_buff_layout": dict(self.fields, size=248)}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                module_options(self.kernel, self.module, {"environment": fields},
+                               gki_from_image=True,
+                               layout_reader=lambda: dict(self.fields, size=240))
+        with self.assertRaisesRegex(ValueError, "vermagic"):
+            module_options(self.kernel, dict(self.module, linux_module={"vermagic": "6.6.42"}), {})
+        with self.assertRaisesRegex(ValueError, "matching"):
+            module_options(self.kernel, dict(self.module, arch="x86_64"), {},
+                           layout_reader=lambda: self.fail("BTF read before checking architecture"))
+        self.kernel["linux_arm64_image"] = {"page_size": 16384}
+        self.kernel["linux_config"]["features"]["CONFIG_ARM64_4K_PAGES"] = "y"
+        with self.assertRaisesRegex(ValueError, "conflicting kernel page"):
+            module_options(self.kernel, self.module, {})
+
+    def test_kernel_clock_uses_shift_hz_bounds(self):
+        for value in (11, 12, 12287, 12288):
+            with self.subTest(hz=value):
+                self.kernel["linux_config"]["features"]["CONFIG_HZ"] = str(value)
+                if value in (11, 12288):
+                    with self.assertRaisesRegex(ValueError, "CONFIG_HZ"):
+                        module_options(self.kernel, self.module, {})
+                else:
+                    result = module_options(self.kernel, self.module, {})
+                    self.assertEqual(result["environment"]["tick_hz"], value)
+
+    def test_queue_requires_links_and_a_complete_qspinlock_chain(self):
+        def field(name, spelling, offset, width):
+            return dict(kind="field", name=name, type=spelling, size=width, offset=offset,
+                        bitOffset=offset * 8)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf",
+                        members=list(members))
+
+        def alias(name, target):
+            return dict(name=name, kind="typedef", origin="btf", target="struct " + target, size=4)
+
+        links = [field("next", "struct sk_buff *", 0, 8), field("prev", "struct sk_buff *", 8, 8)]
+        packet = record("sk_buff", 232, *links)
+        head = record("sk_buff_head", 24, *links, field("qlen", "uint32_t", 16, 4),
+                      field("lock", "spinlock_t", 20, 4))
+        lock = record("qspinlock", 4, field("locked", "u8", 0, 1), field("pending", "u8", 1, 1),
+                      field("tail", "u16", 2, 2))
+        types = [head, packet, alias("spinlock_t", "spinlock"),
+                 record("spinlock", 4, field("rlock", "struct raw_spinlock", 0, 4)),
+                 record("raw_spinlock", 4, field("raw_lock", "arch_spinlock_t", 0, 4)),
+                 alias("arch_spinlock_t", "qspinlock"), lock]
+
+        array = record("xarray", 16, field("xa_lock", "spinlock_t", 0, 4),
+                       field("xa_flags", "gfp_t", 4, 4), field("xa_head", "void *", 8, 8))
+        ida = record("ida", 16, field("xa", "struct xarray", 0, 16))
+        env = {"xarray_mark_shift": 27}
+        names = driver_types(env, "aarch64", self.fail)
+        driver = driver_layouts(types[2:] + [array, ida], names)
+        self.assertEqual(driver, {"spinlock_layout": "qspinlock"})
+        base = {"environment": env}
+        prepared = module_options(self.kernel, self.module, base, driver_reader=lambda: driver)
+        self.assertEqual(prepared["environment"]["xarray_mark_shift"], 27)
+        self.assertEqual(prepared["environment"]["spinlock_layout"], "qspinlock")
+        with self.assertRaisesRegex(ValueError, "spinlock_layout"):
+            module_options(self.kernel, self.module, base)
+        with self.assertRaisesRegex(ValueError, "standalone"):
+            module_options(self.kernel, None, base)
+        for shift in (True, 4, 30, "27"):
+            with self.assertRaisesRegex(ValueError, "xarray_mark_shift"):
+                module_options(self.kernel, self.module, {"environment": {"xarray_mark_shift": shift}},
+                               driver_reader=self.fail)
+        for bad in (dict(ida, size=24), dict(array, size=24),
+                    dict(array, members=array["members"][:-1]), dict(lock, size=8)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                driver_layouts([bad if r["name"] == bad["name"] else r
+                                for r in types[2:] + [array, ida]], names)
+
+        def read():
+            return queue_layout(types, skb=True)
+
+        options = module_options(self.kernel, self.module, {}, queue_reader=read)
+        self.assertEqual(options["environment"]["spinlock_layout"], "qspinlock")
+        self.assertNotIn("sk_buff_layout", options["environment"])
+        with self.assertRaisesRegex(ValueError, "spinlock_layout"):
+            module_options(self.kernel, self.module,
+                           {"environment": {"spinlock_layout": "custom"}}, queue_reader=read)
+        for bad in (types[1:], types + [head],
+                    [dict(head, size=88)] + types[1:],
+                    [dict(head, members=head["members"][:-1] +
+                          [field("lock", "spinlock_t", 16, 4)])] + types[1:],
+                    [head, dict(packet, origin="dwarf")] + types[2:],
+                    [head, dict(packet, members=links[:1])] + types[2:],
+                    types[:-2] + [alias("arch_spinlock_t", "other"), lock],
+                    types[:-1] + [dict(lock, members=lock["members"][:-1])]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                queue_layout(bad, skb=True)
+
+        wait = [
+            record("wait_queue_head", 24, field("lock", "spinlock_t", 0, 4),
+                   field("head", "struct list_head", 8, 16)),
+            record("swait_queue_head", 24, field("lock", "raw_spinlock_t", 0, 4),
+                   field("task_list", "struct list_head", 8, 16)),
+            record("wait_queue_entry", 40, field("flags", "uint32_t", 0, 4),
+                   field("private", "void *", 8, 8), field("func", "wait_queue_func_t", 16, 8),
+                   field("entry", "struct list_head", 24, 16)),
+            record("list_head", 16, field("next", "struct list_head *", 0, 8),
+                   field("prev", "struct list_head *", 8, 8)),
+            alias("raw_spinlock_t", "raw_spinlock")]
+        self.assertEqual(queue_layout(types + wait, skb=True, wait=True), "qspinlock")
+        self.assertEqual(queue_layout(types[2:] + wait, wait=True), "qspinlock")
+        completion = record("completion", 32, field("done", "uint32_t", 0, 4),
+                            field("wait", "struct swait_queue_head", 8, 24))
+        swait = types[2:] + [wait[1], wait[3], wait[4]]
+        self.assertEqual(queue_layout(swait + [completion], completion=True), "qspinlock")
+        with self.assertRaisesRegex(ValueError, "completion"):
+            queue_layout(swait + [dict(completion, size=88)], completion=True)
+        with self.assertRaisesRegex(ValueError, "wait"):
+            queue_layout(swait + [dict(completion, members=completion["members"][:-1])],
+                         completion=True)
+        for index, invalid in ((0, dict(wait[0], size=80)), (1, dict(wait[1], size=80)),
+                               (2, dict(wait[2], members=wait[2]["members"][:-1] +
+                                        [field("entry", "struct list_head", 16, 16)])),
+                               (3, dict(wait[3], size=8)),
+                               (4, alias("raw_spinlock_t", "spinlock"))):
+            bad = wait.copy()
+            bad[index] = invalid
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                queue_layout(types[2:] + bad, wait=True)
+
+        abi = {"priority_flag": 32, "wake_returns_count": False, "separate_exclusive": False}
+        options = {"environment": {"waitqueue_abi": abi}}
+        with self.assertRaisesRegex(ValueError, "spinlock_layout"):
+            module_options(self.kernel, self.module, options)
+        with self.assertRaisesRegex(ValueError, "choose gki or waitqueue_abi"):
+            module_options(self.kernel, self.module, options, gki_from_image=True)
+        prepared = module_options(self.kernel, self.module, options,
+                                  queue_reader=lambda: queue_layout(types[2:] + wait, wait=True))
+        self.assertEqual(prepared["environment"]["waitqueue_abi"], abi)
+        self.assertEqual(prepared["environment"]["spinlock_layout"], "qspinlock")
+
+    def test_softirqs_require_an_aligned_x64_preemption_counter(self):
+        kernel, _ = images("x86_64")
+        module = dict(self.module, arch="x86_64")
+        slot = dict(per_cpu_offset=8, size=4)
+        policy = dict(need_resched=False, softirqs=dict(pending=0))
+        env = dict(driver_policy=policy, per_cpu=dict(size=4096),
+                   import_data=dict(__preempt_count=slot))
+        result = module_options(kernel, module, {"environment": env})
+        self.assertEqual(result["environment"]["driver_policy"], policy)
+        for bad in (dict(softirqs={}), dict(softirqs=dict(pending=True)),
+                    dict(softirqs=dict(pending=1)), dict(need_resched=True),
+                    dict(softirqs=dict(pending=0, preempt_count_offset=8))):
+            with self.assertRaisesRegex(ValueError, "softirqs"):
+                module_options(kernel, module, {"environment": dict(env, driver_policy=dict(policy, **bad))})
+        for obj in (dict(slot, per_cpu_offset=1), dict(slot, per_cpu_offset=4096),
+                    dict(slot, size=8), dict(size=4)):
+            with self.assertRaisesRegex(ValueError, "__preempt_count"):
+                module_options(kernel, module, {"environment": dict(env, import_data=dict(__preempt_count=obj))})
+
+    def test_current_task_follows_arm64_preemption_layout(self):
+        def layout(offset):
+            def item(name, spelling, pos, width, *, kind="field", members=()):
+                return dict(name=name, type=spelling, kind=kind, offset=pos,
+                            bitOffset=pos * 8, size=width, members=list(members))
+
+            parts = item("preempt", "struct", offset, 8, kind="struct", members=[
+                item("count", "u32", offset, 4), item("need_resched", "u32", offset + 4, 4)])
+            union = item("", "union", offset, 8, kind="union", members=[
+                item("preempt_count", "u64", offset, 8), parts])
+            return [dict(name="thread_info", size=48, kind="struct", origin="btf",
+                         defined=True, members=[union]),
+                    dict(name="task_struct", size=4768, kind="struct", origin="btf",
+                         defined=True, members=[item("thread_info", "struct thread_info", 0, 48)])]
+
+        for offset in (8, 16, 24):
+            with self.subTest(offset=offset):
+                types = layout(offset)
+                task = arm64_task(types, {})
+                self.assertEqual(task, {"size": 8192, "bytes_hex": "00" * (offset + 4) + "01000000"})
+                self.assertEqual(arm64_task(types, task), task)
+                if offset in (8, 16):
+                    policy = dict(need_resched=False, softirqs=dict(pending=0))
+                    scene = dict(environment=dict(driver_policy=policy))
+                    config = module_options(self.kernel, self.module, scene, task_reader=lambda: types)
+                    self.assertEqual(config["environment"]["driver_policy"]["softirqs"],
+                                     dict(pending=0, preempt_count_offset=offset))
+                    self.assertNotIn("preempt_count_offset", policy["softirqs"])
+                    policy["softirqs"]["preempt_count_offset"] = 24 - offset
+                    with self.assertRaisesRegex(ValueError, "kernel BTF conflicts"):
+                        module_options(self.kernel, self.module, scene, task_reader=lambda: types)
+
+                base = {"environment": {"current_task": {"size": 16384, "bytes_hex": "ABCD"}}}
+                expected = {"size": 16384, "bytes_hex": "ABCD" + task["bytes_hex"][4:]}
+                for module in (None, self.module):
+                    result = module_options(self.kernel, module, base, task_reader=lambda: types)
+                    self.assertEqual(result["environment"]["current_task"], expected)
+                worker = dict(function="start", name="guest", data=0, node=-1, errno=0)
+                both = {"environment": dict(base["environment"], kernel_thread=worker)}
+                scene = module_options(self.kernel, self.module, both, task_reader=lambda: types)
+                self.assertEqual(scene["environment"]["kernel_thread"]["task"],
+                                 dict(task, size=16384))
+                self.assertEqual(scene["environment"]["current_task"], expected)
+                self.assertNotIn("task", worker)
+                self.assertEqual(base["environment"]["current_task"]["bytes_hex"], "ABCD")
+                extended = dict(task, bytes_hex=task["bytes_hex"] + "2aff")
+                self.assertEqual(arm64_task(types, extended), extended)
+
+        for current in (None, {"size": 4096}, {"size": 65537}, {"bytes_hex": "aa "},
+                        {"bytes_hex": "00" * 32}, {"bytes_hex": "00" * 8 + "01"}):
+            with self.subTest(current=current), self.assertRaises(ValueError):
+                arm64_task(layout(8), current)
+        for offset in (-8, 4, 48):
+            with self.assertRaises(ValueError):
+                arm64_task(layout(offset), {})
+        invalid = layout(8)
+        parts = invalid[0]["members"][0]["members"][1]["members"]
+        parts[1]["offset"] = 8
+        with self.assertRaisesRegex(ValueError, "need_resched"):
+            arm64_task(invalid, {})
+        with self.assertRaisesRegex(ValueError, "arm64"):
+            module_options(images("x86_64")[0], None, {}, task_reader=lambda: self.fail())
+        with self.assertRaisesRegex(ValueError, "module"):
+            module_options(self.kernel, None, {}, gki_from_image=True)
+
+    def test_no_layout_from_ambiguous_incomplete_or_wrong_width_types(self):
+        fields = self.record["members"]
+        for items in ([], [self.record] * 2, [dict(self.record, origin="user")],
+                      [dict(self.record, defined=False)], [dict(self.record, size=208)],
+                      [dict(self.record, members=fields[:-1])],
+                      [dict(self.record, members=fields + fields[:1])]):
+            with self.assertRaises(ValueError):
+                socket_buffer_layout(items)
+        for change in ({"kind": "bitfield"}, {"size": 4}, {"type": "uint64_t"},
+                       {"bitOffset": 1}, {"offset": 208, "bitOffset": 1664}):
+            members = fields[:-1] + [dict(fields[-1], **change)]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                socket_buffer_layout([dict(self.record, members=members)])
 
 
 class ProcessImageTests(unittest.TestCase):

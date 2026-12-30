@@ -816,6 +816,12 @@ CPU 执行独立于来宾 OS 和映像。OS 策略与进程入口同传输层、
 
 `os/linux/process/` 和 `os/darwin/process/` 负责映像装载、初始栈及执行续接。`os/linux/kernel/` 和 `os/darwin/kernel/` 负责系统调用 ABI、服务及内存策略，分别构建为 `NeverDEmulationLinuxKernel` 和 `NeverDEmulationDarwinKernel`，仅依赖核心内存/CPU 边界与 LLVM Support。其 `MemoryLayout` 契约只含地址策略，不包含可执行映像或启动 ABI。Android 直接依赖 Linux 内核模型；macOS 和 iOS 保留独立平台配置。依赖方向从进程/平台指向内核服务。这些内核目录不代表已支持 Linux/Darwin 内核映像或驱动加载。共享 OS 词汇保留在 OS 层 `.def` 文件中。
 
+[Linux 内核执行环境](linux-kernel.md)位于 `os/linux/supervisor/`。i386 使用 Unicorn 的 32 位模式和 `software-cpu-v1`。资源暂停逻辑检查 EIP，按 32 位模式解码可重试的取数指令。`IntegerABI` 在写入调用帧之前检查字长。`LinuxModuleELF` 共用小端 ELF32 和 ELF64 的节布局与符号解析。i386 从未修改的字段读取 REL 加数后写入结果的低 32 位。x86-64 和 arm64 使用 RELA 中的显式加数和受检 CPU。
+
+`LinuxModuleDependencies` 在调用方给出的模块目录中解析 `.modinfo` 的依赖顺序。映射和重定位全部完成后才能发布提供方导出。`LinuxKernelExports` 也可通过 `neverd_linux_kernel_exports_json` 返回链接地址及可用的版本 CRC。该表同时包含函数、数据和可能的每 CPU 偏移，代码入口还需要独立核实。`LinuxKernelImports` 校验调用方声明的类型和页大小。每个执行实例映射独立的数据页，只有明确指定的对象可写。每 CPU 导入在链接时保留偏移。报告按来宾 GS 或 TPIDR_EL1 基址计算可写区域的地址。SDK 结合 BTF 数据节和内核导出表确定模板。对于可重定位模块，SDK 根据 ELF `sh_info` 记录每个重定位位置所在的节。
+
+`LinuxKernelDrivers` 在重定位后绑定模块符号。注册时按顺序核对对象、总线及相关回调。参数不匹配时保留待处理记录，注入注册失败则消耗相应的记录并把错误码返回给来宾。回退代码由来宾执行。`LinuxKernelTTY` 和 `LinuxKernelUSB` 通过同一组记录和来宾堆检查所有权、内嵌驱动和释放顺序。CPU 热插拔和总线通知器只记录回调，不投递事件。[准备脚本](../../scripts/prepare_linux_kernel.py)检查选定的内核或拆分 BTF 布局，并可从配套内核读出模块导入的 `tty_std_termios`。`LinuxKernelCharacter` 检查设备号和 TTY 注册范围是否重叠，并跟踪所创建类的生命周期。旧版 6LoWPAN 注册会暂停服务调用，让来宾执行 ID 初始化。回调返回后，执行循环恢复调用现场并消耗记录。
+
 | 组件 | 职责 |
 |---|---|
 | `NeverDEmulationCore` | 内存、故障、寄存器与共享执行循环 |

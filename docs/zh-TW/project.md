@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 - **一條管線，多種輸出**：`lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 重寫後的 PE / ELF / Mach-O（區段跳板或原地覆寫）。
 - **專為 AI 與整合方設計**：CLI、整合方與 AI 代理透過純 C API 共用同一個引擎 **`libneverd`**，錯誤行為確定，並提供結構化的 C、LLVM IR 與 JSON 輸出。它們都不會直接連結 Capstone、LLVM 或內部 C++ 程式碼。
 - **分析工具組**：偵錯資訊、簽章、外掛與選用的混淆轉換。
-- **客體執行**：受限行程、Android 原生程式庫與 x64 Windows 驅動程式執行於 Unicorn（x64/ARM64 軟體執行）之上；在相符的主機上也可使用 KVM（Linux）、WHP（Windows）或 HVF（macOS）。請參閱 [CPU 執行與客體環境](emulation.md)。
+- **客體執行**：受限行程、Android 原生程式庫、[Linux 與 Android 核心函式和模組](../linux-kernel.md)與 x64 Windows 驅動程式執行於 Unicorn（x64/ARM64 軟體執行）之上；在相符的主機上也可使用 KVM（Linux）、WHP（Windows）或 HVF（macOS）。請參閱 [CPU 執行與客體環境](emulation.md)。
 
 <!-- i18n-section: supported-targets -->
 

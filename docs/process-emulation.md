@@ -17,7 +17,8 @@ explicitly. The [Android native profiles](android-native-emulation.md),
 `android-aarch64-api28-v1` and `android-x86_64-api28-v1`, support bounded
 API 28 shared-library function calls and Bionic models. The Windows PE64 process profile is described
 below. The [Darwin profiles](darwin-emulation.md) add bounded macOS, iOS device
-and iOS Simulator Mach-O processes.
+and iOS Simulator Mach-O processes. For a linked kernel or a `.ko` workload,
+use the separate [Linux supervisor environment](linux-kernel.md).
 
 <!-- i18n-section: cli-sdk -->
 

@@ -34,7 +34,8 @@ Native x64 KVM/WHP delivers actual `#XM` faults to driver C SEH through `X64SIMD
 `driver-strict` accepts x64 with backend-qualified capabilities; `software-cpu-v1` accepts i386, x64 and ARM64.
 Select `x86` for the 32-bit flat Unicorn profile. It exposes eight general
 registers, EIP and EFLAGS, uses 4 KiB pages and rejects guest addresses
-above `0xffffffff`.
+above `0xffffffff`. [Linux i386 kernel calls](linux-kernel.md#run-an-i386-kernel-function)
+use the same CPU.
 `checked-x64-v1` and `checked-aarch64-v1` require their named architecture
 and execute at supervisor privilege. `checked-user-x64-v1` and
 `checked-user-aarch64-v1` execute the corresponding bounded instruction inventory
@@ -274,11 +275,12 @@ and ARM64 `TPIDR_EL0` state with its exact `MRS`/`MSR` encodings. Each native
 transport synchronizes that state, and CPU snapshots preserve it independently
 of memory. Exact FPCR/FPSR accesses and `MRS CTR_EL0` are admitted separately.
 Checked EL1 admits the exact `MRS Xt, SP_EL0` read only with a supplied
-guest task pointer.
+[guest task pointer](linux-kernel.md#address-placement-and-nested-calls).
 The fixed value belongs to the guest CPU across context switches. The
 checked ISA retires the read without consulting a transport's own EL0 stack.
 Checked EL1 also admits the exact `MRS Xt, TPIDR_EL1` and `MSR TPIDR_EL1, Xt`
-encodings. This register can hold a guest per-CPU displacement. Its value
+encodings. A [Linux kernel call](linux-kernel.md#address-placement-and-nested-calls)
+can initialize this register to a guest per-CPU displacement. Its value
 is independent of `TPIDR_EL0` and the transport's host registers. EL0 cannot
 use these EL1 encodings. This capability does not create OS threads or
 allocate TLS blocks.

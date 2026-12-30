@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: d06e60f587364beb963643fc281e072cea1f3a955e41937f09a0cb618e89cda4 -->
+<!-- i18n-source: 87221b663a190a213dacce70d9d8ef68301257de3652d8359d1f0ce0e2f1a884 -->
 
 <div align="center" dir="rtl">
 
@@ -46,7 +46,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 - **خط أنابيب واحد ومخرجات متعددة** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → PE / ELF / Mach-O معاد كتابته (trampolines في الأقسام أو كتابة فوق الشيفرة في موضعها).
 - **مصمم للذكاء الاصطناعي وللمطورين الذين يدمجون المحرك** — يشترك سطر الأوامر (CLI) والمطورون الذين يدمجون المحرك ووكلاء الذكاء الاصطناعي في محرك واحد هو **`libneverd`**، عبر واجهة C خالصة بأخطاء حتمية ومخرجات منظمة بصيغ C وLLVM IR وJSON. ولا يرتبط أي منهم مباشرةً بـCapstone أو LLVM أو شيفرة C++ الداخلية.
 - **أدوات تحليل** — معلومات التصحيح والتواقيع والإضافات ومراحل تعتيم اختيارية.
-- **تنفيذ الضيف** — تعمل العمليات المحدودة ومكتبات Android الأصلية وبرامج تشغيل Windows x64 على Unicorn (تنفيذ برمجي لمعماريتي x64/ARM64)، أو على KVM (Linux) أو WHP (Windows) أو HVF (macOS) في المضيفات المتوافقة. راجع [تنفيذ المعالج وبيئات الضيف](emulation.md).
+- **تنفيذ الضيف** — تعمل العمليات المحدودة ومكتبات Android الأصلية و[دوال نواة Linux وAndroid ووحداتها](../linux-kernel.md) وبرامج تشغيل Windows x64 على Unicorn (تنفيذ برمجي لمعماريتي x64/ARM64)، أو على KVM (Linux) أو WHP (Windows) أو HVF (macOS) في المضيفات المتوافقة. راجع [تنفيذ المعالج وبيئات الضيف](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 
