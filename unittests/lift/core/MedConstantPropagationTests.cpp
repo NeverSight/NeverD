@@ -15,6 +15,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -22,6 +23,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -420,6 +422,265 @@ const MedOp *sumOf(const MedFunc &Func, MedVar Address) {
     Address = Found->Inputs[0];
   }
   return nullptr;
+}
+
+void addAnchorOp(LowBlock &Block, NdOp Opcode, NdVar Result,
+                 std::initializer_list<NdVar> Inputs) {
+  auto &Op = Block.Ops.emplace_back();
+  Op.Opcode = Opcode;
+  Op.Output = Result;
+  Op.Seq = int(Block.Ops.size()) - 1;
+  Op.Addr = Block.StartAddr + Op.Seq * 4;
+  for (const auto &Value : Inputs)
+    Op.addInput(Value);
+}
+
+TEST(MedConstantPropagation, AnIndexedSectionAnchorNamesTheAccessedObject) {
+  constexpr va_t Base = 0x402000, Array = Base + 4;
+  enum class Case {
+    Plain,
+    Swapped,
+    Shifted,
+    Scalar,
+    FixedScalar,
+    DisplacedAddress,
+    Code,
+    Outside,
+    Unbounded,
+    OtherSection,
+    Dispatch,
+    LaterSlot,
+    Straddle,
+    Virtual,
+    Object,
+    MissingOwner,
+    WrongOwner
+  };
+  for (Case C : {Case::Plain, Case::Swapped, Case::Shifted, Case::Scalar,
+                 Case::FixedScalar, Case::DisplacedAddress, Case::Code,
+                 Case::Outside, Case::Unbounded, Case::OtherSection,
+                 Case::Dispatch, Case::LaterSlot, Case::Straddle, Case::Virtual,
+                 Case::Object, Case::MissingOwner, Case::WrongOwner}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.IsRelocatable = C == Case::Object || C == Case::MissingOwner;
+    Image.LoadsAtLinkAddress = C == Case::FixedScalar;
+    Segment Data;
+    Data.VA = Base;
+    Data.Size = 24;
+    Data.Flags =
+        SegmentFlags::Readable |
+        (C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    if (C != Case::Virtual)
+      Data.Data.resize(Data.Size);
+    Image.Segments.push_back(Data);
+    Section Storage;
+    Storage.Name = C == Case::Virtual ? ".bss" : ".data";
+    Storage.Type =
+        C == Case::Virtual ? llvm::ELF::SHT_NOBITS : llvm::ELF::SHT_PROGBITS;
+    Storage.VA = Base;
+    Storage.Size = C == Case::OtherSection ? 4 : Data.Size;
+    Storage.Flags = Data.Flags;
+    Image.Sections.push_back(Storage);
+    if (C == Case::OtherSection) {
+      Storage.Name = ".data.next";
+      Storage.VA = Array;
+      Storage.Size = Data.Size - 4;
+      Image.Sections.push_back(Storage);
+    }
+    Image.Symbols.push_back({"counter", Base, 4});
+    Image.Symbols.push_back({"values", Array, C == Case::Straddle ? 15U : 16U});
+
+    LowFunc Low;
+    Low.Name = "indexed_update";
+    Low.Entry = 0x401000;
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 0x30;
+    auto Arg = NdVar::reg(x86reg::RDI, 8);
+    auto Index = NdVar::tmp(0x100, 8), Bytes = NdVar::tmp(0x108, 8);
+    auto Inner = NdVar::reg(x86reg::RDX, 8);
+    auto Addr = NdVar::tmp(0x110, 8);
+    auto Read = NdVar::reg(x86reg::RAX, 4);
+    addAnchorOp(Block, NdOp::INT_AND, Index,
+                {Arg, NdVar::scalar(C == Case::Outside ? 7 : 3, 8)});
+    const auto Count = C == Case::Unbounded ? Arg : Index;
+    if (C == Case::Shifted)
+      addAnchorOp(Block, NdOp::INT_LEFT, Bytes, {Count, NdVar::scalar(2, 8)});
+    else
+      addAnchorOp(Block, NdOp::INT_MULT, Bytes, {Count, NdVar::scalar(4, 8)});
+    const bool Scalar = C == Case::Scalar || C == Case::FixedScalar;
+    auto Anchor = Scalar ? NdVar::scalar(Base, 8) : NdVar::address(Base, 8);
+    if (C == Case::Object)
+      Anchor = NdVar::dataAddress(Base, 8, Base);
+    if (C == Case::WrongOwner)
+      Anchor.AddressOwnerVA = Base + 24;
+    auto Delta = C == Case::DisplacedAddress ? NdVar::address(4, 8)
+                                             : NdVar::scalar(4, 8);
+    if (C == Case::Swapped) {
+      addAnchorOp(Block, NdOp::INT_ADD, Inner, {Bytes, Anchor});
+      addAnchorOp(Block, NdOp::INT_ADD, Addr, {Delta, Inner});
+    } else {
+      addAnchorOp(Block, NdOp::INT_ADD, Inner, {Anchor, Bytes});
+      addAnchorOp(Block, NdOp::INT_ADD, Addr, {Inner, Delta});
+    }
+    addAnchorOp(Block, NdOp::LOAD, Read, {Addr});
+    addAnchorOp(Block, NdOp::STORE, {}, {Addr, Read});
+    // The unadjusted sum can be observed independently.
+    addAnchorOp(Block, NdOp::STORE, {}, {Inner, Read});
+    addAnchorOp(Block, NdOp::RETURN, {}, {Read});
+    if (C == Case::Dispatch || C == Case::LaterSlot) {
+      JumpTable Table;
+      Table.InsnAddr = Low.Entry;
+      Table.AnalysisOnly = true;
+      Table.HasBaseAddr = true;
+      Table.BaseAddr = C == Case::LaterSlot ? Array + 8 : Array;
+      Table.EntrySize = Table.EntryStride = 4;
+      Table.StorageRanges.push_back({Table.BaseAddr, 4, 4, 1});
+      Low.JumpTables.push_back(std::move(Table));
+    }
+
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "section-anchor"));
+    const auto BasedAt = [&](const MedVar &Pointer, va_t Address) {
+      const auto *Sum = sumOf(Med, Pointer);
+      return Sum && Sum->Opcode == NdOp::INT_ADD &&
+             llvm::any_of(llvm::ArrayRef(Sum->Inputs).take_front(2),
+                          [&](const MedVar &V) {
+                            return V.isConst() && V.ConstVal == Address &&
+                                   isExactAddressProvenance(V.Provenance);
+                          });
+    };
+    unsigned Checked = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode == NdOp::LOAD ||
+            (Op.Opcode == NdOp::STORE && Checked == 1)) {
+          EXPECT_EQ(BasedAt(Op.Inputs[0], Array),
+                    C == Case::Plain || C == Case::Swapped ||
+                        C == Case::Shifted || C == Case::Virtual ||
+                        C == Case::Object || C == Case::FixedScalar);
+          ++Checked;
+        } else if (Op.Opcode == NdOp::STORE) {
+          EXPECT_EQ(BasedAt(Op.Inputs[0], Base), !Scalar);
+          ++Checked;
+        }
+      }
+    EXPECT_EQ(Checked, 3U);
+  }
+}
+
+TEST(MedConstantPropagation, AnArmPoolWordRebasesOnlyTheAddressItSupplies) {
+  constexpr va_t Pool = 0x20100, Base = 0x30000;
+  enum class Case { Fixed, Movable, Mutable, Code };
+  for (Case C : {Case::Fixed, Case::Movable, Case::Mutable, Case::Code}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    Image.LoadsAtLinkAddress = C != Case::Movable;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = Pool;
+    Text.Data = {0, 0, 3, 0};
+    Text.Size = Text.FileSz = Text.Data.size();
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    if (C == Case::Mutable)
+      Text.Flags = Text.Flags | SegmentFlags::Writable;
+    Image.ARMCodeRegions.push_back(
+        {Pool, Pool + 4,
+         C == Case::Code ? ARMCodeRegionKind::ARM : ARMCodeRegionKind::Data});
+    auto &Data = Image.Segments.emplace_back();
+    Data.VA = Base;
+    Data.Size = 24;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    auto &Storage = Image.Sections.emplace_back();
+    Storage.Name = ".bss";
+    Storage.Type = llvm::ELF::SHT_NOBITS;
+    Storage.VA = Base;
+    Storage.Size = Data.Size;
+    Storage.Flags = Data.Flags;
+    Image.Symbols.push_back({"counter", Base, 4});
+    Image.Symbols.push_back({"values", Base + 4, 16});
+    Image.Symbols.push_back({"bits", Base + 20, 4});
+
+    LowFunc Low;
+    Low.Name = "pool";
+    Low.Entry = Pool - 0x40;
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Pool;
+    const auto Arg = NdVar::reg(armreg::R0, 4);
+    const auto Anchor = NdVar::reg(armreg::R2, 4);
+    addAnchorOp(Block, NdOp::LOAD, Anchor, {NdVar::address(Pool, 4)});
+    addAnchorOp(Block, NdOp::INT_AND, NdVar::tmp(0, 4),
+                {Arg, NdVar::scalar(3, 4)});
+    addAnchorOp(Block, NdOp::INT_LEFT, NdVar::tmp(4, 4),
+                {NdVar::tmp(0, 4), NdVar::scalar(2, 4)});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(8, 4),
+                {Anchor, NdVar::tmp(4, 4)});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(12, 4),
+                {NdVar::tmp(8, 4), NdVar::scalar(4, 4)});
+    addAnchorOp(Block, NdOp::STORE, {}, {NdVar::tmp(12, 4), Arg});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(16, 4),
+                {Anchor, NdVar::scalar(20, 4)});
+    addAnchorOp(Block, NdOp::STORE, {}, {NdVar::tmp(16, 4), Anchor});
+    addAnchorOp(Block, NdOp::LOAD, Arg, {Anchor});
+    addAnchorOp(Block, NdOp::RETURN, {}, {NdVar::reg(armreg::LR, 4)});
+
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "literal-anchor"));
+    unsigned Checked = 0;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::STORE && !Checked) {
+          const auto *Sum = sumOf(Med, Op.Inputs[0]);
+          ASSERT_TRUE(Sum);
+          EXPECT_EQ(Sum->Inputs[0] ==
+                        MedVar::makeConst(
+                            Base + 4, 4, ConstantAddressProvenance::DataAddress,
+                            Base),
+                    C == Case::Fixed);
+          ++Checked;
+        } else if (Op.Opcode == NdOp::STORE) {
+          EXPECT_EQ(Op.Inputs[0] == MedVar::makeConst(
+                                        Base + 20, 4,
+                                        ConstantAddressProvenance::DataAddress,
+                                        Base),
+                    C == Case::Fixed);
+          // The stored word retains the original bits. In a movable
+          // image the unrelocated pool word is already a known scalar.
+          if (C == Case::Movable) {
+            EXPECT_EQ(
+                Op.Inputs[1],
+                MedVar::makeConst(Base, 4, ConstantAddressProvenance::Scalar));
+          } else {
+            const auto *Source = sumOf(Med, Op.Inputs[1]);
+            ASSERT_TRUE(Source);
+            EXPECT_EQ(Source->Opcode, NdOp::LOAD);
+          }
+          ++Checked;
+        } else if (Op.Opcode == NdOp::LOAD && Checked == 2) {
+          EXPECT_EQ(Op.Inputs[0] == MedVar::makeConst(
+                                        Base, 4,
+                                        ConstantAddressProvenance::DataAddress,
+                                        Base),
+                    C == Case::Fixed);
+          ++Checked;
+        }
+      }
+    EXPECT_EQ(Checked, 3U);
+  }
 }
 
 TEST(MedConstantPropagation, ATableAtADistanceFromTheImageBaseIsItsAddress) {

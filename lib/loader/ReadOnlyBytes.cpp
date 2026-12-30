@@ -592,9 +592,47 @@ std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
 std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
                                                   uint64_t Size) const {
   const auto Owner = linkedELFReadOnlyDataOwner(Image, Address, Size);
-  if (!Owner)
+  if (!Owner || crossesObjectBoundary(Address, Size))
     return std::nullopt;
-  // Adjacent symbols in one .rodata section can become independent C
+  return Owner;
+}
+
+std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
+                                                       va_t Address,
+                                                       uint64_t Size,
+                                                       va_t OwnerVA) const {
+  if (!Image.isELF() ||
+      (Image.IsRelocatable ? OwnerVA == InvalidVA : !Anchor) ||
+      Address < Anchor || !Size || Size > InvalidVA - Address)
+    return std::nullopt;
+  const Section *Sec = Image.getSectionFor(Anchor);
+  const Segment *Seg = Image.getSegmentFor(Anchor);
+  if (!Sec || !Seg || (OwnerVA != InvalidVA && Sec->VA != OwnerVA) ||
+      !Sec->isReadable() || !Seg->isReadable() || Sec->isExecutable() ||
+      Seg->isExecutable() || Sec->isDebugInfo() || Sec->IsImageHeader ||
+      Sec->Size > InvalidVA - Sec->VA || Seg->Size > InvalidVA - Seg->VA ||
+      !rangeInBounds(Address - Sec->VA, Size, Sec->Size) ||
+      !rangeInBounds(Address - Seg->VA, Size, Seg->Size) ||
+      (Sec->Type != llvm::ELF::SHT_NOBITS &&
+       !rangeInBounds(Address - Seg->VA, Size, Seg->Data.size())) ||
+      Image.isELFHeaderByte(*Seg, Anchor) ||
+      Image.isELFHeaderByte(*Seg, Address))
+    return std::nullopt;
+  const auto Extent = Address - Anchor + Size;
+  for (const Section &Other : Image.Sections)
+    if (&Other != Sec && Other.Flags != SegmentFlags::None &&
+        overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  for (const Segment &Other : Image.Segments)
+    if (&Other != Seg && overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  if (crossesObjectBoundary(Address, Size))
+    return std::nullopt;
+  return Sec->VA;
+}
+
+bool ELFIndexedData::crossesObjectBoundary(va_t Address, uint64_t Size) const {
+  // Adjacent symbols in one section can become independent C
   // objects. Strip leaves the physical mapping as the remaining evidence.
   std::call_once(Init, [&] {
     auto Record = [&](va_t Base, uint64_t Bytes) {
@@ -610,9 +648,7 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
     llvm::sort(Boundaries);
   });
   const auto Next = llvm::upper_bound(Boundaries, Address);
-  if (Next != Boundaries.end() && *Next - Address < Size)
-    return std::nullopt;
-  return Owner;
+  return Next != Boundaries.end() && *Next - Address < Size;
 }
 
 bool supportsImmutableImageReads(const BinaryImage &Image) {

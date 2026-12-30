@@ -22723,6 +22723,16 @@ full-width BP store and the same SSA stack pointer that pushed the incoming
 BP. HighC and LLVMC then use the compiler's current frame address. Keep
 the incoming frame link (depth one) and addresses of locals distinct.
 
+A compiler can place a counter before an array and compute both addresses
+from the counter. For an ELF load or store of the form
+`(anchor + index) + displacement`, MedIR applies the displacement to the
+anchor at the memory operand. The other uses of both sums keep their original
+bits. `unsignedScalarUpperBounds` bounds the byte index. `ELFIndexedData` checks
+that the complete access stays in the anchor's data section and crosses no
+known object boundary. Dispatch table storage is excluded. An unlinked
+object needs the relocation's section owner. Only at a fixed link address
+may a plain integer or an immutable ARM pool word supply a displaced anchor.
+
 An increment before an indexed load can leave the encoded displacement in
 the previous symbol. Use the old index and the next object's base only for
 a zero-based feedback loop with an exact stride, bound and declared object

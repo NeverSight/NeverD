@@ -10,7 +10,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../lower/RISCV/IndexedLoads.h"
+#include "../lower/IndexedMemory.h"
 #include "AVR/MedAVRDataAddress.h"
 #include "MedCarryChains.h"
 
@@ -455,7 +455,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
   };
   // Whether \p Address lies in a table one of the function's own dispatches
   // reads. The switch stands for those reads, and names them as they are.
-  const auto inDispatchTable = [&](uint64_t Address) {
+  const auto inDispatchTable = [&](uint64_t Address, uint64_t Size = 1) {
     return llvm::any_of(Func.JumpTables, [&](const JumpTable &Table) {
       return llvm::any_of(
           Table.StorageRanges, [&](const JumpTableStorageRange &Range) {
@@ -464,8 +464,9 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             bool Overflowed = false;
             const uint64_t Bytes = llvm::SaturatingMultiply(
                 Stride, Range.PhysicalSlotCount, &Overflowed);
-            return Address >= Range.BaseAddr &&
-                   (Overflowed || Address - Range.BaseAddr < Bytes);
+            if (Address < Range.BaseAddr)
+              return Bytes && Range.BaseAddr - Address < Size;
+            return Overflowed || Address - Range.BaseAddr < Bytes;
           });
     });
   };
@@ -1044,10 +1045,11 @@ void LowToMedConverter::propagate(MedFunc &Func) {
     }
   }
 
-  if (isRISCV(TargetArch) && Image && Image->isELF() && !Image->IsRelocatable)
-    riscv::recoverIndexedLoads(
+  if (!isAVR(TargetArch) && Image && Image->isELF())
+    recoverIndexedMemory(
         Func, *Image, SharedELFIndexedData, NextVarId,
-        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
+        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); },
+        inDispatchTable);
   // An AVR data address indexed by a value too small to wrap.
   if (isAVR(TargetArch))
     foldAVRIndexedDataAddresses(
