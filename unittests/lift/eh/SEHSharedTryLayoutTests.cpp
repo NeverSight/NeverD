@@ -747,6 +747,111 @@ pad:
   EXPECT_EQ(countOf(Function, "goto "), 1u) << Function;
 }
 
+TEST(SEHSharedTryLayout, OneSearchKeepsItsProbeAndItsBackEdgeInTheTry) {
+  enum class Shape { Search, IntoProbe, IntoStep, PrivateEnd, EdgeCopy };
+  for (Shape Path : {Shape::Search, Shape::IntoProbe, Shape::IntoStep,
+                     Shape::PrivateEnd, Shape::EdgeCopy}) {
+    for (bool Skip : {false, true}) {
+      const std::string Name = std::string("search_") +
+                               std::to_string(static_cast<int>(Path)) +
+                               (Skip ? "_next" : "_probe");
+      SCOPED_TRACE(Name);
+      // The shared early failure is a literal return. With a private
+      // end, this arm needs an assignment and a separate try exit.
+      const auto *First = Path == Shape::PrivateEnd
+                              ? "br label %start"
+                              : "br i1 %bad, label %reject, label %start";
+      const auto *Start =
+          Path == Shape::IntoProbe  ? "br i1 %side, label %probe, label %head"
+          : Path == Shape::IntoStep ? "br i1 %side, label %step, label %head"
+                                    : "br label %head";
+      const std::string IR =
+          std::string(R"ir(
+define i32 @)ir") +
+          Name +
+          R"ir((ptr %p, ptr %q, ptr %r, i1 %side, i1 %bad) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %check unwind label %pad
+check:
+  )ir" + First +
+          R"ir(
+start:
+  )ir" + Start +
+          R"ir(
+head:
+  %i = phi i32 [ 1, %start ], [ %next, %step ]
+  %a = load volatile i32, ptr %p
+  %take = icmp eq i32 %a, %i
+  br i1 %take, )ir" +
+          (Skip ? "label %step, label %probe" : "label %probe, label %step") +
+          R"ir(
+probe:
+  %b = load volatile i32, ptr %q
+  %ok = icmp ne i32 %b, 0
+  br i1 %ok, )ir" +
+          (Skip ? "label %hit, label %step" : "label %step, label %hit") + R"ir(
+step:
+  )ir" +
+          (Path == Shape::EdgeCopy ? "%delta = phi i32 [3, %head], [7, %probe]"
+                                   : "") +
+          R"ir(
+  %n = load volatile i32, ptr %r
+  %next = add i32 %n, )ir" +
+          (Path == Shape::EdgeCopy ? "%delta" : "1") + R"ir(
+  %empty = icmp eq i32 %next, 0
+  br i1 %empty, )ir" +
+          (Skip ? "label %head, label %reject" : "label %reject, label %head") +
+          R"ir(
+hit:
+  invoke void @work(i32 3) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+reject:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+handler:
+  br label %done
+done:
+  %value = phi i32 [ 0, %reject ], [ 1, %end ], [ 0, %handler ]
+  ret i32 %value
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir";
+      const auto Printed = printedFunction(IR.c_str(), Name);
+      ASSERT_FALSE(Printed.empty());
+      EXPECT_EQ(countOf(Printed, "__try {"), 1u) << Printed;
+      EXPECT_EQ(countOf(Printed, "volatile"), 3u) << Printed;
+      EXPECT_EQ(countOf(Printed, "work(3);"), 1u) << Printed;
+      EXPECT_LT(Printed.find("work(3);"), Printed.find("} __except ("))
+          << Printed;
+      if (Path != Shape::Search) {
+        const auto *Kept = Path == Shape::IntoProbe    ? "L_probe:"
+                           : Path == Shape::PrivateEnd ? "__leave;"
+                                                       : "L_step:";
+        EXPECT_NE(Printed.find(Kept), std::string::npos) << Printed;
+        if (Path == Shape::EdgeCopy) {
+          EXPECT_EQ(countOf(Printed, " = 3;"), 1u) << Printed;
+          EXPECT_EQ(countOf(Printed, " = 7;"), 1u) << Printed;
+        }
+        EXPECT_EQ(countOf(Printed, "while ("), 0u) << Printed;
+      } else {
+        EXPECT_EQ(countOf(Printed, "goto "), 0u) << Printed;
+        EXPECT_EQ(countOf(Printed, "while (1) {"), 1u) << Printed;
+        EXPECT_EQ(countOf(Printed, ") break;"), 1u) << Printed;
+        EXPECT_LT(Printed.find("while (1) {"), Printed.find("volatile"))
+            << Printed;
+        EXPECT_LT(Printed.find("break;"), Printed.rfind("volatile")) << Printed;
+        const auto Reject =
+            Printed.find("return 0;", Printed.rfind("volatile"));
+        EXPECT_LT(Reject, Printed.find("work(3);")) << Printed;
+      }
+    }
+  }
+}
+
 // Two ends of one protected range exercise the shared-scope writer.
 // The optional action starts after the try and has its own effects.
 TEST(SEHSharedTryLayout, OnlyAPrivateActionCanGoInsideItsGuard) {

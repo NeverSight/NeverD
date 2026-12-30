@@ -14,6 +14,7 @@
 
 #include "../CDeferredValue.h"
 #include "../CFrameMemory.h"
+#include "../CLogicalCondition.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFSEHFaults.h"
@@ -13831,7 +13832,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // Keep PHI copies in their own arm. Only an arm made entirely
     // of the normal-edge transfer can go away with that transfer.
     struct PrintedBranch {
-      size_t TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
+      size_t Begin, TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
 
       void fallThrough(const JumpSite &Site, std::string &Text) const {
         const size_t First = Site.FlagLength ? Site.FlagAt : Site.LineAt;
@@ -14527,9 +14528,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
             }
             Edge(End->getParent(), End->getNormalDest(), Indent + 1, Shared);
           };
+          auto &Arms = Block.Branch.emplace();
+          Arms.Begin = Position();
           emitIndent(Indent);
           OS << "if (";
-          auto &Arms = Block.Branch.emplace();
           Arms.TestAt = Position();
           OS << valueStr(Branch->getCondition());
           Arms.TestEnd = Position();
@@ -14848,14 +14850,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       for (const unsigned Point : States.landings())
         ResetAt.insert(Point);
     }
-    std::vector<char> Entered(Layout.size(), 0),
-        EnteredUnclear(Layout.size(), 0);
+    std::vector<size_t> Entries(Layout.size(), 0);
+    std::vector<char> EnteredUnclear(Layout.size(), 0);
     if (!Layout.empty())
       EnteredUnclear.front() = 1;
     for (const LaidJump &Jump : Jumps) {
       const auto &Chain = ChainOf(*Layout[Jump.From]);
       const size_t Open = OpenAt(Jump.To);
-      Entered[Jump.To] = 1;
+      ++Entries[Jump.To];
       if (!HasFinally(Chain, 0, Open) || HasFinally(Chain, Open, Jump.Depth))
         EnteredUnclear[Jump.To] = 1;
     }
@@ -14881,6 +14883,79 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (BehindTry[Last] == 0)
         return LandsAt(Layout[Last]->BodyJumps.back().To);
       return Last + 1 < Layout.size() ? Layout[Last + 1]->BB : nullptr;
+    };
+    // A search can skip a second test and take the same step as a
+    // failed probe. Keep the conditional read inside the loop, with
+    // the back-edge copies after it. Both interior blocks must be
+    // private to these edges, in one uninterrupted except scope.
+    auto SearchLoop = [&](size_t At) {
+      if (!EveryJumpLands || At + 3 >= Layout.size() || Layout[At]->InCleanup ||
+          Entries[At + 1] != 1 || Entries[At + 2] != 2)
+        return false;
+      for (size_t I = At; I <= At + 2; ++I)
+        if (ChainOf(*Layout[I]).size() != 1 || Shared[I] != 1 ||
+            ResetAt.count(I) || BehindTry[I] != InBody ||
+            Layout[I]->BB->hasAddressTaken())
+          return false;
+      const auto &Head = *Layout[At];
+      const auto &Probe = *Layout[At + 1];
+      const auto &Step = *Layout[At + 2];
+      const auto *Exit = Layout[At + 3]->BB;
+      // Only a jump disappears at either split. In particular, a
+      // PHI assignment on the way into the step cannot disappear.
+      auto Test = [&](const PrintedBlock &Block, const llvm::BasicBlock *Take) {
+        if (!Block.Branch || Block.BodyJumps.size() != 2)
+          return false;
+        const auto &Arms = *Block.Branch;
+        const auto &A = Block.BodyJumps.front();
+        const auto &B = Block.BodyJumps.back();
+        return A.LineAt == Arms.ThenAt && B.LineAt == Arms.ElseAt &&
+               ((LandsAt(A.To) == Take && LandsAt(B.To) == Step.BB) ||
+                (LandsAt(B.To) == Take && LandsAt(A.To) == Step.BB));
+      };
+      // A branch with a single jump already returns on the other arm.
+      if (!Test(Head, Probe.BB) || !Test(Probe, Exit) || !Step.Branch ||
+          Step.BodyJumps.size() != 1 ||
+          LandsAt(Step.BodyJumps.front().To) != Head.BB)
+        return false;
+      constexpr int Depth = 2;
+      auto OpenTest = [&](const PrintedBlock &Split, int Level) {
+        const auto &B = *Split.Branch;
+        const llvm::StringRef Body(Split.Body);
+        writeCIndentedSnippet(OS.stream(), Body.take_front(B.Begin),
+                              Level - Depth);
+        emitIndent(Level);
+        const auto Expr = Body.slice(B.TestAt, B.TestEnd);
+        if (LandsAt(Split.BodyJumps.front().To) == Step.BB)
+          return "!(" + Expr.str() + ")";
+        return Expr.str();
+      };
+      emitIndent(Depth);
+      OS << "while (1) {\n";
+      const auto Enter = OpenTest(Head, Depth + 1);
+      OS << "if (" << Enter << ") {\n";
+      const auto Found = OpenTest(Probe, Depth + 2);
+      OS << "if (" << Found << ") ";
+      if (fitsShortGuard(Found, Depth + 2, /*Chained=*/false, SourceRecorder,
+                         "break;")) {
+        OS << "break;\n";
+      } else {
+        OS << "{\n";
+        emitIndent(Depth + 3);
+        OS << "break;\n";
+        emitIndent(Depth + 2);
+        OS << "}\n";
+      }
+      emitIndent(Depth + 1);
+      OS << "}\n";
+      std::string Last = Step.Body;
+      Step.Branch->fallThrough(Step.BodyJumps.front(), Last);
+      writeCIndentedSnippet(OS.stream(), Last, 1);
+      emitIndent(Depth);
+      OS << "}\n";
+      EHFallthroughLabelCandidates.insert(Head.BB);
+      EHFallthroughLabelCandidates.insert(Exit);
+      return true;
     };
     const llvm::BasicBlock *LeaveTo = nullptr;
     for (size_t Place = 0; Place < Layout.size(); ++Place) {
@@ -14908,7 +14983,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (!Open)
         LeaveTo = LeaveTarget(Place);
       if (Block.InCleanup &&
-          (!EveryJumpLands || !Entered[Place] || EnteredUnclear[Place])) {
+          (!EveryJumpLands || !Entries[Place] || EnteredUnclear[Place])) {
         emitIndent(1 + static_cast<int>(Open));
         OS << NormalExit << " = 0;\n";
       }
@@ -14922,6 +14997,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           c_stub::beginSEHTransfer(OS.stream(), Opts.TheArch, {Exits.size()},
                                    Exits, Depth);
         writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
+      }
+      if (SearchLoop(Place)) {
+        Place += 2;
+        continue;
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       const auto *Next = Stay == Chain.size() ? Following : nullptr;
