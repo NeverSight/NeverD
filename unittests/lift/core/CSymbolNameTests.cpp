@@ -996,6 +996,47 @@ TEST(CSymbolNames, WindowsAPIRoutinesAreStdcallOn32BitX86) {
       << X64;
 }
 
+TEST(CSymbolNames, Win32ExceptionRuntimeKeepsTheCalleeCleanup) {
+  const auto Word = [] { return HighExpr::makeConst(0, 4); };
+  const auto Func =
+      function("dispatch", 0x1000,
+               {callStatement("_seh_longjmp_unwind", 0x2000, {Word()}),
+                callStatement("_seh_longjmp_unwind4", 0x2100, {Word()}),
+                callStatement("_CxxThrowException", 0x2200, {Word(), Word()})});
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  for (const auto &Stmt : Func.Body) {
+    if (!Stmt.CallExpr)
+      continue;
+    Import Imp;
+    Imp.Name = Stmt.CallExpr->CallTarget;
+    Imp.IATAddr = Stmt.CallExpr->CallAddr;
+    Image.Imports.push_back(std::move(Imp));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.StructuredExceptionSyntax = false;
+  std::string X86;
+  llvm::raw_string_ostream OS(X86);
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  EXPECT_NE(
+      X86.find("__attribute__((stdcall)) void _seh_longjmp_unwind(void *)"),
+      NotFound)
+      << X86;
+  EXPECT_NE(
+      X86.find("__attribute__((stdcall)) void _seh_longjmp_unwind4(void *)"),
+      NotFound)
+      << X86;
+  EXPECT_NE(
+      X86.find(
+          "__attribute__((stdcall)) void _CxxThrowException(void *, void *)"),
+      NotFound)
+      << X86;
+}
+
 TEST(CSymbolNames, FortifiedRoutinesAreVariadicWhereGlibcDeclaresThem) {
   const std::string Source =
       emitFor({function("report", 0x1000,

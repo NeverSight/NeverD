@@ -1192,6 +1192,30 @@ TEST(LibCPrototype, WindowsLongJumpHasTwoParametersAndNoResult) {
   EXPECT_EQ(libcPrototype("_longjmpex", BinaryFormat::MachO), nullptr);
 }
 
+TEST(LibCPrototype, WindowsExceptionRuntimePopsThePointersItReceives) {
+  const struct {
+    const char *Name;
+    unsigned Pointers;
+    bool NoReturn;
+  } Cases[] = {{"_seh_longjmp_unwind", 1, false},
+               {"_seh_longjmp_unwind4", 1, false},
+               {"__CxxLongjmpUnwind", 1, false},
+               {"_CxxThrowException", 2, true}};
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    const auto *Prototype = libcPrototype(C.Name, BinaryFormat::COFF);
+    ASSERT_NE(Prototype, nullptr);
+    ASSERT_EQ(Prototype->ParamCount, C.Pointers);
+    for (unsigned I = 0; I < C.Pointers; ++I)
+      EXPECT_EQ(Prototype->Params[I], "void *");
+    EXPECT_EQ(i386WinapiStackBytes(*Prototype), C.Pointers * 4);
+    EXPECT_EQ(libcResult(C.Name, LibCVariant::Windows), LibCResult::Void);
+    EXPECT_EQ(isNoReturnFunction(C.Name), C.NoReturn);
+    EXPECT_FALSE(libcPrototype(C.Name, BinaryFormat::ELF));
+    EXPECT_FALSE(libcPrototype(C.Name + 1, BinaryFormat::COFF));
+  }
+}
+
 TEST(LibCPrototype, WindowsCRTHandlerAndLocaleKeepPointerContracts) {
   const auto *Handler =
       libcPrototype("_set_invalid_parameter_handler", BinaryFormat::COFF);
