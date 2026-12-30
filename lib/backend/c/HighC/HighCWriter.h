@@ -746,6 +746,8 @@ public:
   std::optional<MedVar> ItaniumException, ItaniumSelector;
   /// What a thunk's call reads in place of its operands, by variable id.
   std::map<int, std::string> SubstitutedVarNames;
+  /// Names for unique, materialized record views, scoped to this function.
+  std::map<int, std::string> RecordViewNames;
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;

@@ -7235,6 +7235,7 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 }
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
+  RecordViewNames.clear();
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
   // A Go function's flow, planned with the unit (collectGoExceptionReferences).
@@ -7355,6 +7356,22 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   };
   walkStmts(Func.Body,
             [&](const HighStmt &Stmt) { forEachExpr(Stmt, ReserveNames); });
+  // Use the same allocator as other generated identifiers. The synthetic
+  // view name cannot shadow an argument, a global or another record.
+  if (Opts.RecordDefinitions)
+    for (const auto &S : Func.Body)
+      if (S.KeepsName && S.Dst && S.Dst->Kind == ExprKind::Var &&
+          S.Dst->Var.RenameTag >= 0 && S.Val && S.Val->SourcePointerType &&
+          S.Val->SourcePointerType == S.Dst->Type &&
+          S.Val->Op == NdOp::INT_ZEXT) {
+        const auto &Base = S.Val->Operands.front();
+        const std::string Stem =
+            Base->Kind == ExprKind::Var && Base->Var.Kind == MedVar::Param
+                ? varName(Base->Var) + "_view"
+                : "record";
+        RecordViewNames.emplace(S.Dst->Var.RenameTag,
+                                MemoryIdentifiers.allocate(Stem));
+      }
   IndirectReturnName.clear();
   if (const auto DebugFn = debugFunction(Func);
       !Func.SourceTypeHint && DebugFn &&
