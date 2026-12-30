@@ -2390,3 +2390,86 @@ TEST(SymMBAProductField, PreservesParityAndSquaresAcrossSearchBudgets) {
     }
   }
 }
+
+TEST(SymMBAProductField, SharesOnlyTheObservedLowWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  auto B = C.mkAdd({C.mkMul(X, X), C.mkMul(X, Y), C.mkMul(Y, Y)});
+  auto K = [&](unsigned N) { return C.mkConst(4, N); };
+  auto Check = [&](unsigned Bits, bool Signed, unsigned Bias, unsigned Offset,
+                   unsigned Mask) {
+    SCOPED_TRACE(::testing::Message() << Bits << ':' << Signed << ':' << Bias
+                                      << ':' << Offset << ':' << Mask);
+    auto Low = C.mkExtract(C.mkAdd(B, K(Bias)), Offset, Bits);
+    auto View = Signed ? C.mkSExt(Low, 4) : C.mkZExt(Low, 4);
+    auto Masked = C.mkAnd(B, K(Mask));
+    auto In = C.mkAdd(C.mkMul(X, View), C.mkMul(Y, Masked));
+    const unsigned Field = (1u << Bits) - 1;
+    const bool Same = !Bias && !Offset && Mask == Field;
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    Opts.VerifySamples = 0;
+    detail::WorkBudget Budget(Opts.MaxWork);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, In, Opts, Budget, Status);
+    if (Same) {
+      // The low extraction distributed into the arithmetic operands.
+      ASSERT_EQ(C.op(Low), SymOp::Add);
+      EXPECT_EQ(Status, detail::ProductFold::Local);
+      EXPECT_LT(Budget.used(), Opts.MaxWork);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+      if (!Signed || Bits == 1)
+        EXPECT_EQ(Out, C.mkMul(Masked, Signed ? C.mkSub(Y, X) : C.mkAdd(Y, X)));
+
+      Opts.MaxTableBytes = 0;
+      detail::WorkBudget Empty(Opts.MaxWork);
+      Status = detail::ProductFold::Partial;
+      EXPECT_EQ(detail::foldProductSlices(C, In, Opts, Empty, Status), In);
+    }
+    SymEvalPlan Plan(C, Out);
+    bool Witness = false;
+    for (unsigned A = 0; A < 16; ++A)
+      for (unsigned D = 0; D < 16; ++D) {
+        const unsigned Raw = (A * A + A * D + D * D) & 15;
+        unsigned V = (((Raw + Bias) & 15) >> Offset) & Field;
+        if (Signed && (V & (1u << (Bits - 1))))
+          V |= ~Field;
+        const unsigned Expected = (A * V + D * (Raw & Mask)) & 15;
+        ASSERT_EQ(Plan.evalU64({A, D}), Expected);
+        Witness |= Expected != (((A + D) * (Raw & Mask)) & 15);
+      }
+    EXPECT_EQ(Witness, Signed || !Same);
+  };
+  Check(3, false, 0, 0, 7);
+  Check(1, true, 0, 0, 1);
+  Check(3, true, 0, 0, 7);
+  Check(3, false, 1, 0, 7);
+  Check(3, false, 0, 1, 7);
+  Check(3, false, 0, 0, 3);
+}
+
+TEST(SymMBAProductField, KeepsTheShiftFillInsideASignedLowWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  auto N = C.mkConst(4, 3);
+  for (bool Signed : {false, true}) {
+    auto Shift = Signed ? C.mkAShr(X, N) : C.mkLShr(X, N);
+    auto B = C.mkMul(Shift, Y);
+    auto High = C.mkSExt(C.mkExtract(B, 0, 3), 4);
+    auto Masked = C.mkAnd(B, C.mkConst(4, 7));
+    auto In = C.mkAdd(C.mkMul(X, High), C.mkMul(Y, Masked));
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+    EXPECT_LT(Budget.used(), 128u);
+    SymEvalPlan Plan(C, Out);
+    for (unsigned A = 0; A < 16; ++A)
+      for (unsigned D = 0; D < 16; ++D) {
+        const unsigned Fill = Signed ? 0u - (A >> 3) : A >> 3;
+        const unsigned Word = (Fill * D) & 7;
+        const unsigned Sign = (Word ^ 4u) - 4u;
+        ASSERT_EQ(Plan.evalU64({A, D}), (A * Sign + D * Word) & 15);
+      }
+  }
+}

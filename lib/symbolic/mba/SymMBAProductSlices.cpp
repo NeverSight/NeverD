@@ -4079,6 +4079,45 @@ struct SliceSum {
     return Ctx.mkExtract(Word, Low, Len);
   }
 
+  // If the constructor already pushed the truncation through the
+  // low-word arithmetic, shorten its individual shifted digits instead.
+  // Stop at each extract: its input may have a different precision.
+  SymRef projectLowDigits(SymRef V) {
+    using Children = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+    const auto N = Ctx.numOperands(V);
+    if (!N || N > limits::kMaxSliceProductFactors || Bytes < sizeof(Children) ||
+        !Budget.consume(N + 1))
+      return V;
+    switch (Ctx.op(V)) {
+    case SymOp::Extract: {
+      // Remove a shift that ends in zero or sign fill. Leave interior
+      // windows intact for the ordinary reader to combine.
+      auto S = Ctx.operand(V, 0);
+      if (Ctx.width(S) > 64 ||
+          (Ctx.op(S) != SymOp::LShr && Ctx.op(S) != SymOp::AShr) ||
+          !Ctx.isConst(Ctx.operand(S, 1)) ||
+          Ctx.constWords(Ctx.operand(S, 1)).front() <
+              Ctx.width(S) - Ctx.width(V) - Ctx.node(V).Aux)
+        return V;
+      return projectDigit(V);
+    }
+    case SymOp::Add:
+    case SymOp::Mul:
+    case SymOp::And:
+    case SymOp::Or:
+    case SymOp::Xor:
+    case SymOp::Not:
+      break;
+    default:
+      return V;
+    }
+    Bytes -= sizeof(Children);
+    Children Ops(Ctx.operands(V));
+    for (auto &Child : Ops)
+      Child = projectLowDigits(Child);
+    return Ctx.operands(V).equals(Ops) ? V : Ctx.rebuild(V, Ops);
+  }
+
   // Extending a newly constant digit materializes the entire result,
   // even when the source value occupies a single limb.
   SymRef extendProjection(SymRef Ext, SymRef V) {
@@ -5004,6 +5043,91 @@ SymRef joinTopPowers(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   return Out;
 }
 
+// A low-word extraction may have distributed into every arithmetic
+// operand. Recompute the same canonical projection from the unmasked
+// source; equal widths or equal low masks alone are not a certificate.
+SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
+                        WorkBudget &Budget, size_t Bytes, ProductFold &Status) {
+  const auto W = Ctx.width(Root);
+  if (W > 64)
+    return Root;
+  for (auto P : {L, R})
+    for (unsigned I = 0; I < 2; ++I) {
+      auto View = Ctx.operand(P, I);
+      const bool Signed = Ctx.op(View) == SymOp::SExt;
+      if (!Signed && Ctx.op(View) != SymOp::ZExt)
+        continue;
+      const auto Low = Ctx.operand(View, 0);
+      const auto Bits = Ctx.width(Low);
+      const auto Q = P == L ? R : L;
+      for (unsigned J = 0; J < 2; ++J) {
+        const auto Masked = Ctx.operand(Q, J);
+        if (Ctx.op(Masked) != SymOp::And || Ctx.numOperands(Masked) != 2 ||
+            !Ctx.isConst(Ctx.operand(Masked, 0)) ||
+            Ctx.constWords(Ctx.operand(Masked, 0)).front() !=
+                llvm::maskTrailingOnes<uint64_t>(Bits))
+          continue;
+        const auto Source = Ctx.operand(Masked, 1);
+        const bool Shift = Signed && Bits != 1;
+        const auto Cost = readingCost(Ctx, Source);
+        if (Cost > limits::kMaxBooleanBoundaryNodes ||
+            (Shift &&
+             Budget.available() / limits::kStructuralFactorMaxEdges >= Cost))
+          continue;
+        const auto X = Ctx.operand(P, 1 - I), Y = Ctx.operand(Q, 1 - J);
+        if (Ctx.numOperands(X) > limits::kMaxSliceProductFactors ||
+            Ctx.numOperands(Y) > limits::kMaxSliceProductFactors ||
+            Ctx.op(X) == SymOp::Add || Ctx.op(Y) == SymOp::Add)
+          continue;
+        // If there is room to refine the product, keep the narrow
+        // arithmetic visible to the next walk. Two shifts hide the
+        // structure and are only worthwhile as a final local reading.
+        SymRef Out;
+        if (Shift && (Cost + 4 >= readingCost(Ctx, View) ||
+                      !Budget.canConsume(Cost + 8) ||
+                      Budget.available() / kFactorPasses >=
+                          limits::kStructuralFactorMaxEdges)) {
+          if (readingCost(Ctx, View) > 2 * limits::kMaxBooleanBoundaryNodes ||
+              sizeof(SliceSum) > Bytes || !Budget.consume(4))
+            return Root;
+          SliceSum Sum{Ctx, Budget, Bytes - sizeof(SliceSum), Bits, 1, {}, {}};
+          auto Digit = Sum.projectLowDigits(Low);
+          if (Digit == Low)
+            return Root;
+          Out = Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkSExt(Digit, W)), Q);
+        } else {
+          // One projection, both products and their join. Leave room for a
+          // projection stack and a visited index even on a cold constructor.
+          const auto Work = Cost + 8;
+          if (!Budget.canConsume(Work) ||
+              Work > Bytes / (4 * sizeof(std::pair<SymRef, bool>)))
+            return Root;
+          Budget.consume(Work);
+          if (!Ctx.fitsU64(Source) || Ctx.mkExtract(Source, 0, Bits) != Low)
+            return Root;
+          if (Shift) {
+            // Preserve the distinct sign fill. A pair of shifts can reuse
+            // the original word without repeating its projected subterms.
+            auto N = Ctx.mkConst(W, W - Bits);
+            auto S = Ctx.mkAShr(Ctx.mkShl(Source, N), N);
+            Out = Ctx.mkAdd(Ctx.mkMul(X, S), Q);
+          } else {
+            // Only a single sign bit is the negative of its zero extension.
+            auto Sum = Signed ? Ctx.mkSub(Y, X) : Ctx.mkAdd(X, Y);
+            Out = Ctx.mkMul(Masked, Sum);
+          }
+        }
+        if (readingCost(Ctx, Out) >= readingCost(Ctx, Root))
+          return Root;
+        if (!Budget.unlimited() && Budget.available() / kFactorPasses <
+                                       limits::kStructuralFactorMaxEdges)
+          Status = ProductFold::Local;
+        return Out;
+      }
+    }
+  return Root;
+}
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5046,7 +5170,7 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   if (Correct) {
     if (!X[0].Difference && !X[1].Difference && !Y[0].Difference &&
         !Y[1].Difference)
-      return Root;
+      return joinLowWordViews(Ctx, Root, L, H, Budget, Bytes, Status);
     Common = Find(true);
     if (!Common)
       return Root;
