@@ -1456,7 +1456,7 @@ private slots:
       QTest::mouseDClick(code.viewport(), Qt::LeftButton, Qt::NoModifier,
                          point);
       if (definition < 0) {
-        QVERIFY(!code.canReturnFromHelper());
+        QVERIFY(!code.canNavigateHelper(false));
         return;
       }
       QVERIFY(!code.preludeFolded());
@@ -1465,15 +1465,32 @@ private slots:
       // The target attribute and return type may be wider than the pane.
       QVERIFY(
           code.viewport()->rect().contains(code.cursorViewportRect().center()));
-      QVERIFY(code.canReturnFromHelper());
-      QVERIFY(code.returnFromHelper());
+      const int defColumn = code.cursorColumn();
+      const int defTop = code.verticalScrollBar()->value();
+      const int defLeft = code.horizontalScrollBar()->value();
+      QVERIFY(code.canNavigateHelper(false));
+      QVERIFY(!code.canNavigateHelper(true)); // A new jump replaces Forward.
+      QVERIFY(code.navigateHelper(false));
       QCOMPARE(code.preludeFolded(), folded);
       QCOMPARE(code.cursorLine(), row);
       QCOMPARE(code.cursorColumn(), column);
       QCOMPARE(code.verticalScrollBar()->value(), top);
       QCOMPARE(code.horizontalScrollBar()->value(), 0);
       QCOMPARE(code.currentToken(), name);
-      QVERIFY(!code.returnFromHelper());
+      QVERIFY(!code.navigateHelper(false));
+      QVERIFY(code.canNavigateHelper(true));
+      QVERIFY(code.navigateHelper(true));
+      QVERIFY(!code.preludeFolded());
+      QCOMPARE(code.cursorLine(), definition);
+      QCOMPARE(code.cursorColumn(), defColumn);
+      QCOMPARE(code.verticalScrollBar()->value(), defTop);
+      QCOMPARE(code.horizontalScrollBar()->value(), defLeft);
+      QCOMPARE(code.currentToken(), name);
+      QVERIFY(!code.navigateHelper(true));
+      QVERIFY(code.navigateHelper(false));
+      QCOMPARE(code.cursorLine(), row);
+      QCOMPARE(code.cursorColumn(), column);
+      QCOMPARE(code.preludeFolded(), folded);
     };
     QVERIFY(code.preludeFolded());
     doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
@@ -1481,6 +1498,9 @@ private slots:
     code.setPreludeFolded(false);
     doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
     QVERIFY(names.isEmpty());
+    QVERIFY(code.canNavigateHelper(true));
+    code.keepPlace(0x1000);
+    QVERIFY(!code.canNavigateHelper(true));
     code.setPreludeFolded(true);
     doubleClick(QStringLiteral("neverd_external"), -1);
     QVERIFY(code.preludeFolded());

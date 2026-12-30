@@ -3231,15 +3231,15 @@ void MainWindow::connectActions() {
   on(ActionId::EditCallType, [this] { editCallType(); });
   on(ActionId::EditResetCallTypes, [this] { editCallType(true); });
   on(ActionId::EditConvertToStruct, [this] { convertToStruct(); });
-  on(ActionId::JumpBack, [this] {
-    if (auto *view = focusedCodeView();
-        view && view->text()->returnFromHelper()) {
-      ++codeNavigationSerial_;
-      return;
-    }
-    navigateHistory(false);
-  });
-  on(ActionId::JumpForward, [this] { navigateHistory(true); });
+  for (const bool forward : {false, true})
+    on(forward ? ActionId::JumpForward : ActionId::JumpBack, [this, forward] {
+      if (auto *view = focusedCodeView();
+          view && view->text()->navigateHelper(forward)) {
+        ++codeNavigationSerial_;
+        return;
+      }
+      navigateHistory(forward);
+    });
   on(ActionId::JumpNextFunction, [this] { stepFunction(true); });
   on(ActionId::JumpPreviousFunction, [this] { stepFunction(false); });
   on(ActionId::JumpPseudocode, [this] {
@@ -3803,8 +3803,10 @@ void MainWindow::updateActions() {
   CodeView *code = focusedCodeView();
   enable(ActionId::JumpBack,
          loaded && (disassembly_->canGoBack() ||
-                    (code && code->text()->canReturnFromHelper())));
-  enable(ActionId::JumpForward, loaded && disassembly_->canGoForward());
+                    (code && code->text()->canNavigateHelper(false))));
+  enable(ActionId::JumpForward,
+         loaded && (disassembly_->canGoForward() ||
+                    (code && code->text()->canNavigateHelper(true))));
   // Review tabs own independent edit histories. A window shortcut must
   // never undo a native rename behind the active comparison or plan.
   const bool nativeHistory = loaded && !inReview(commandFocusWidget());

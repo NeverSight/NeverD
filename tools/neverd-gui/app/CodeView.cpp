@@ -831,7 +831,7 @@ void CodeText::clear() {
   selectedAddress_.reset();
   placeAfterLoad_.reset();
   keptPlaces_.clear();
-  helperReturns_.clear();
+  clearHelperHistory();
   source_.clear();
   sourceBytes_ = renderedChars_ = renderedRows_ = widestLine_ = 0;
   interrupted_ = false;
@@ -965,7 +965,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
                             std::optional<QJsonObject> options, bool here,
                             bool refresh) {
   ++DocumentVersion;
-  helperReturns_.clear();
+  clearHelperHistory();
   firstDisplayedLine_ = 1;
   const bool same = function_ == function && representation_ == representation;
   const auto nextOptions = options.value_or(
@@ -2969,7 +2969,7 @@ int CodeText::shownLine(int sourceLine) const {
 
 void CodeText::keepPlace(Address address) {
   // An explicit address jump supersedes this document's local stops.
-  helperReturns_.clear();
+  clearHelperHistory();
   if (!function_ || loading_ || interrupted_ || cursorLine_ >= lines_.size())
     return;
   keptPlaces_.removeIf(
@@ -3024,13 +3024,26 @@ void CodeText::restorePlace(SourcePlace place) {
   verticalScrollBar()->setValue(shownLine(place.topLine));
 }
 
-bool CodeText::returnFromHelper() {
-  if (!canReturnFromHelper())
+CodeText::HelperPlace CodeText::currentHelperPlace() const {
+  return {currentPlace(), horizontalScrollBar()->value(), preludeFolded()};
+}
+
+void CodeText::clearHelperHistory() {
+  helperBack_.clear();
+  helperForward_.clear();
+}
+
+bool CodeText::navigateHelper(bool forward) {
+  auto &from = forward ? helperForward_ : helperBack_;
+  if (from.isEmpty())
     return false;
-  const auto origin = helperReturns_.takeLast();
-  setRegionFolded(QLatin1String(PreludeRegion), origin.folded);
-  restorePlace(origin.call);
-  horizontalScrollBar()->setValue(origin.horizontal);
+  // Capture the view before changing the fold, in either direction.
+  auto &to = forward ? helperBack_ : helperForward_;
+  to.append(currentHelperPlace());
+  const auto target = from.takeLast();
+  setRegionFolded(QLatin1String(PreludeRegion), target.folded);
+  restorePlace(target.source);
+  horizontalScrollBar()->setValue(target.horizontal);
   highlight_ = currentToken();
   updateView();
   return true;
@@ -4104,11 +4117,10 @@ bool CodeText::goToDeclaration(const QString &name) {
     return false;
   // Keep the call in source coordinates before opening the prelude changes
   // every displayed line below it. A click on the definition is not a jump.
-  std::optional<HelperReturn> origin;
+  std::optional<HelperPlace> origin;
   if (function_ && declarations().helpers.contains(name) &&
       lines_[cursorLine_].sourceLine != *source)
-    origin = HelperReturn{currentPlace(), horizontalScrollBar()->value(),
-                          preludeFolded()};
+    origin = currentHelperPlace();
   if (hasPrelude() && preludeFolded() &&
       *source < prelude_.value("lines").toInteger(0))
     setPreludeFolded(false);
@@ -4119,10 +4131,11 @@ bool CodeText::goToDeclaration(const QString &name) {
   if (line < 0 || line >= lines_.size())
     return false;
   if (origin) {
-    if (helperReturns_.size() ==
+    helperForward_.clear();
+    if (helperBack_.size() ==
         qsizetype(::neverd::limits::gui::kDisassemblyViewMaxHistory))
-      helperReturns_.removeFirst();
-    helperReturns_.append(*origin);
+      helperBack_.removeFirst();
+    helperBack_.append(*origin);
   }
   highlight_ = name;
   const int column = std::max(0, int(lines_[line].styled.text.indexOf(name)));
