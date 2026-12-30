@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace neverd {
@@ -164,9 +165,11 @@ struct DebugInfoResult {
 /// .gnu_debuglink names, then a split .debug file beside it, which is matched
 /// by name alone.  A companion that records another build ID than the image,
 /// or a linked file of another CRC, is passed over.  Empty for another format
-/// or an image without DWARF.
+/// or an image without DWARF. For a Linux container, supply its decoded
+/// ELF bytes so the build ID and debug link refer to that same object.
 std::optional<DWARFSource> findDWARF(const std::filesystem::path &BinaryPath,
-                                     BinaryFormat Format);
+                                     BinaryFormat Format,
+                                     std::span<const uint8_t> DecodedELF = {});
 
 /// The MAP loadDebugInfo reads for the image at \p BinaryPath when nothing
 /// else describes it: <stem>.map or <name>.map beside it.  Empty when there

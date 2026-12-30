@@ -1,0 +1,605 @@
+//===- LinuxKernelExports.cpp - Linked Linux kernel export tables
+//----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Read Linux module export tables from kernel ELFs and flat arm64 images.
+/// The kernel_symbol layout lives in include/linux/export-internal.h.
+//===----------------------------------------------------------------------===//
+
+#include "neverd/loader/LinuxKernelExports.h"
+
+#include "../AArch64LinuxKallsyms.h"
+#include "ELFLoaderDetail.h"
+
+#include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxModuleImports.h"
+#include "neverd/support/BinaryEncoding.h"
+
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Object/ELF.h"
+
+#include <algorithm>
+
+namespace neverd {
+namespace {
+
+std::optional<llvm::StringRef> exportString(LinuxExportRegion Names, va_t VA) {
+  if (VA < Names.VA || VA - Names.VA >= Names.Bytes.size())
+    return std::nullopt;
+  const size_t Index = VA - Names.VA;
+  // KSYM_NAME_LEN includes the terminator. Merged ELF strings may be
+  // suffixes of other names and need not follow a zero byte.
+  constexpr size_t NameSize = 512;
+  const llvm::StringRef Tail(
+      reinterpret_cast<const char *>(Names.Bytes.data() + Index),
+      std::min<size_t>(NameSize, Names.Bytes.size() - Index));
+  const auto End = Tail.find('\0');
+  if (End == llvm::StringRef::npos)
+    return std::nullopt;
+  return Tail.take_front(End);
+}
+
+bool validName(llvm::StringRef Name) {
+  return !Name.empty() && llvm::all_of(Name, [](char C) {
+    return llvm::isAlnum(C) || C == '_';
+  });
+}
+
+// A record consists of the exported value, name and namespace. PREL32 uses
+// each field's own address. i386 can instead store absolute 32-bit pointers.
+constexpr size_t Record = 3 * sizeof(uint32_t);
+
+bool readTable(const BinaryImage &Image, const Section &Table,
+               const Section &Strings, const Section *Text, bool Relative,
+               const Section *Versions, std::vector<LinuxKernelExport> &Entries,
+               LinuxExportReader Read) {
+  if (Table.Type != llvm::ELF::SHT_PROGBITS || Table.isExecutable() ||
+      Table.Size != Table.FileSz || Table.Size % Record ||
+      Table.Size / Record > Strings.Size ||
+      Table.Size / Record >
+          limits::loader::kMaxLinuxKernelSymbols - Entries.size())
+    return false;
+  const auto Symbols = Read(Table);
+  const auto Names = Read(Strings);
+  if (Symbols.Bytes.size() != Table.Size || Symbols.VA % 4 ||
+      Symbols.VA > InvalidVA - Table.Size ||
+      Names.Bytes.size() != Strings.Size || Names.VA > InvalidVA - Strings.Size)
+    return false;
+  const uint8_t *CRCs = nullptr;
+  if (Versions && Versions->Size) {
+    if (Versions->Type != llvm::ELF::SHT_PROGBITS || Versions->isExecutable() ||
+        Versions->Size != Versions->FileSz ||
+        Versions->Size != Table.Size / Record * 4)
+      return false;
+    auto Values = Read(*Versions);
+    if (Values.VA % 4 || Values.Bytes.size() != Versions->Size)
+      return false;
+    CRCs = Values.Bytes.data();
+  }
+  const auto Reference = [&](uint64_t At) -> va_t {
+    const auto Value = readLE<uint32_t>(Symbols.Bytes.data() + At);
+    if (!Relative)
+      return Value;
+    const int64_t Delta = static_cast<int32_t>(Value);
+    const va_t Base = Symbols.VA + At;
+    if (Delta < 0 ? Base < uint64_t(-Delta)
+                  : InvalidVA - Base < uint64_t(Delta))
+      return InvalidVA;
+    return Base + Delta;
+  };
+  const auto PerCPU = Relative && !Text ? linuxX86PerCPU(Image) : std::nullopt;
+  llvm::StringRef Previous;
+  for (uint64_t At = 0; At < Table.Size; At += Record) {
+    auto Address = Reference(At);
+    if (Address == InvalidVA && PerCPU) {
+      // A PREL32 value from the top of the address space can cross
+      // zero to refer to an offset in the dedicated per-CPU segment.
+      // Neither the string fields nor other values can use this rule.
+      const va_t Offset =
+          Symbols.VA + At + readLE<int32_t>(Symbols.Bytes.data() + At);
+      if (Offset < PerCPU->Storage->Size)
+        Address = Offset;
+    }
+    const auto Name = exportString(Names, Reference(At + 4));
+    // asm-generic/export.h in 6.1 emits a literal zero for assembly
+    // exports, including on PREL32 targets.
+    if (!Name || *Name <= Previous ||
+        (readLE<uint32_t>(Symbols.Bytes.data() + At + 8) &&
+         !exportString(Names, Reference(At + 8))) ||
+        !validName(*Name))
+      return false;
+    Previous = *Name;
+    // A single table mixes functions, objects and per-CPU offsets.
+    // Only ordinary mapped .text is evidence of a callable address.
+    if (Text) {
+      if (!Text->contains(Address))
+        continue;
+      const unsigned Width = Image.Arch == Arch::AArch64 ? 4 : 1;
+      if (Address % Width ||
+          !rangeInBounds(Address - Text->VA, Width, Text->FileSz))
+        return false;
+    }
+    std::optional<uint32_t> Version;
+    if (CRCs)
+      Version = readLE<uint32_t>(CRCs + At / Record * 4);
+    Entries.push_back({*Name, Address, Version});
+  }
+  return true;
+}
+
+// With CONFIG_KALLSYMS_ALL disabled the kernel can omit the linker labels.
+// The v6.1+ arm64 layout still places the two sorted kernel_symbol ranges,
+// their parallel CRC arrays and the merged string pool consecutively.
+struct FlatTables {
+  va_t Begin, Split, End, Strings;
+};
+
+std::optional<FlatTables> checkFlatRun(const BinaryImage &Image,
+                                       const AArch64LinuxKernelMetadata &Meta,
+                                       llvm::ArrayRef<uint8_t> Bytes,
+                                       size_t Begin, size_t End,
+                                       size_t Strings) {
+  const auto [Base, Limit] = Meta.ReadOnlyData;
+  const LinuxExportRegion Names{Strings, Bytes.drop_front(Strings)};
+  llvm::DenseSet<llvm::StringRef> Seen;
+  std::vector<std::pair<size_t, size_t>> Uses;
+  auto Spelling = [&](size_t Field) -> std::optional<llvm::StringRef> {
+    const size_t At = Field + readLE<uint32_t>(Bytes.data() + Field);
+    auto Name = exportString(Names, At);
+    if (Name)
+      Uses.emplace_back(At, At + Name->size() + 1);
+    return Name;
+  };
+  llvm::StringRef Previous;
+  size_t Split = 0, Text = 0;
+  for (size_t At = Begin; At != End; At += Record) {
+    const auto Name = Spelling(At + 4);
+    if (!Name || !validName(*Name) || !Seen.insert(*Name).second ||
+        (readLE<uint32_t>(Bytes.data() + At + 8) && !Spelling(At + 8)))
+      return std::nullopt;
+    if (*Name < Previous) {
+      // Each table must independently exhibit ordered, named text entries.
+      if (Split || Text < 2)
+        return std::nullopt;
+      Split = At;
+      Text = 0;
+    }
+    Previous = *Name;
+    const int64_t Delta = readLE<int32_t>(Bytes.data() + At);
+    const auto VA = Base + At;
+    if (Delta < 0 ? VA < uint64_t(-Delta) : InvalidVA - VA < uint64_t(Delta))
+      return std::nullopt;
+    const auto Address = VA + Delta;
+    const auto *Owner = Image.getSegmentFor(Address);
+    if (!Owner || (Address >= Base + Begin && Address < Base + Strings))
+      return std::nullopt;
+    if (Owner->isExecutable() && (Address < Base || Address >= Limit)) {
+      if (!Meta.supportsTextLabel(Address, *Name, 4))
+        return std::nullopt;
+      ++Text;
+    }
+  }
+  if (!Split || Text < 2)
+    return std::nullopt;
+  // Cover the entire pool from the byte following the CRCs. Suffix sharing
+  // is legal, a hole between referenced strings is not.
+  llvm::sort(Uses);
+  size_t Covered = Strings;
+  for (const auto &[First, Last] : Uses) {
+    if (First > Covered)
+      return std::nullopt;
+    Covered = std::max(Covered, Last);
+  }
+  return FlatTables{Base + Begin, Base + Split, Base + End, Base + Strings};
+}
+
+struct Tables {
+  const Section *Names = nullptr, *Public = nullptr, *GPL = nullptr;
+  const Section *PublicCRC = nullptr, *GPLCRC = nullptr, *Text = nullptr;
+
+  bool fromELF(const BinaryImage &Image) {
+    for (const auto &S : Image.Sections) {
+      const Section **Slot = S.Name == ".text"               ? &Text
+                             : S.Name == "__ksymtab_strings" ? &Names
+                             : S.Name == "__ksymtab"         ? &Public
+                             : S.Name == "__ksymtab_gpl"     ? &GPL
+                             : S.Name == "__kcrctab"         ? &PublicCRC
+                             : S.Name == "__kcrctab_gpl"     ? &GPLCRC
+                                                             : nullptr;
+      if (!Slot)
+        continue;
+      if (*Slot)
+        return false;
+      *Slot = &S;
+    }
+    return Names && !Names->isExecutable() &&
+           Names->Type == llvm::ELF::SHT_PROGBITS && Names->Size &&
+           Names->Size == Names->FileSz && (Public || GPL);
+  }
+
+  // A flat Image has no section table. The linker still delimits both
+  // runs of kernel_symbol records and both parallel arrays of versions.
+  bool fromFlat(const AArch64LinuxKernelMetadata &Meta, Section (&Storage)[5]) {
+    const auto [Start, End] = Meta.ReadOnlyData;
+    const auto &M = Meta.ExportBoundaries;
+    auto Last = Start;
+    auto Range = [&](unsigned I, const char *Name, const Section *&Out) {
+      auto Begin = M.find(std::string("__start___") + Name);
+      auto Stop = M.find(std::string("__stop___") + Name);
+      if (Begin == M.end() || Stop == M.end())
+        return Begin == M.end() && Stop == M.end();
+      if (Begin->second < Last || Stop->second < Begin->second ||
+          Stop->second > End)
+        return false;
+      auto &S = Storage[I];
+      S.Type = llvm::ELF::SHT_PROGBITS;
+      S.VA = Begin->second;
+      Last = Stop->second;
+      S.Size = S.FileSz = Last - S.VA;
+      Out = &S;
+      return true;
+    };
+    if (Start >= End || !Range(0, "ksymtab", Public) ||
+        !Range(1, "ksymtab_gpl", GPL) || !Range(2, "kcrctab", PublicCRC) ||
+        !Range(3, "kcrctab_gpl", GPLCRC) || Last >= End || (!Public && !GPL))
+      return false;
+    auto &S = Storage[4];
+    S.Type = llvm::ELF::SHT_PROGBITS;
+    S.VA = Last;
+    S.Size = S.FileSz = End - Last;
+    Names = &S;
+    return true;
+  }
+
+  std::vector<LinuxKernelExport>
+  read(const BinaryImage &Image, bool TextOnly,
+       LinuxExportReader Resolve = nullptr) const {
+    auto Region = [&](const Section &S) -> LinuxExportRegion {
+      if (Resolve)
+        return Resolve(S);
+      if (const auto *Data = Image.readVA(S.VA, S.Size))
+        return {S.VA, {Data, size_t(S.Size)}};
+      return {};
+    };
+    auto Read = [&](bool Relative, std::vector<LinuxKernelExport> &Out) {
+      for (const auto &[Table, CRC] :
+           {std::pair{Public, PublicCRC}, std::pair{GPL, GPLCRC}}) {
+        if (!Table || !Table->Size) {
+          if (!TextOnly && CRC && CRC->Size)
+            return false;
+          continue;
+        }
+        if (!readTable(Image, *Table, *Names, TextOnly ? Text : nullptr,
+                       Relative, TextOnly ? nullptr : CRC, Out, Region))
+          return false;
+      }
+      return !Out.empty();
+    };
+    std::vector<LinuxKernelExport> Entries;
+    const bool Relative = Read(true, Entries);
+    if (Image.Arch == Arch::X86) {
+      std::vector<LinuxKernelExport> Absolute;
+      if (Read(false, Absolute) == Relative)
+        return {};
+      if (!Relative)
+        Entries = std::move(Absolute);
+    } else if (!Relative)
+      return {};
+
+    llvm::DenseSet<llvm::StringRef> Seen;
+    Seen.reserve(Entries.size());
+    size_t NameBytes = 0;
+    for (const auto &E : Entries) {
+      NameBytes += E.Name.size();
+      if (NameBytes > limits::loader::kMaxLinuxKernelNameBytes ||
+          !Seen.insert(E.Name).second)
+        return {};
+    }
+    if (TextOnly)
+      for (const auto &S : Image.Symbols)
+        if (Seen.contains(S.Name))
+          return {};
+    return Entries;
+  }
+};
+} // namespace
+
+void linux_arm64::recoverTextOnlyExportTables(
+    const BinaryImage &Image, AArch64LinuxKernelMetadata &Meta) {
+  const auto [Base, End] = Meta.ReadOnlyData;
+  if (!Meta.ExportBoundaries.empty() || !Meta.EmbeddedTextNames ||
+      Base >= End || Base % 4 ||
+      End - Base > limits::loader::kMaxLinuxBootKernelBytes)
+    return;
+  const auto *Data = Image.readVA(Base, End - Base);
+  if (!Data)
+    return;
+  const llvm::ArrayRef<uint8_t> Bytes(Data, size_t(End - Base));
+  std::optional<FlatTables> Found;
+  unsigned Candidates = 0;
+  // Examine each aligned word once as a potential value field. The earliest
+  // string reference can only decrease as the run grows. Stop at the exact
+  // CRC boundary even when the next three CRCs resemble a PREL32 record.
+  for (size_t Phase = 0; Phase < Record; Phase += 4) {
+    size_t Begin = Phase, FirstString = Bytes.size();
+    for (size_t At = Phase; At + Record <= Bytes.size(); At += Record) {
+      const auto Name = readLE<uint32_t>(Data + At + 4);
+      const auto NS = readLE<uint32_t>(Data + At + 8);
+      const size_t Stop = At + Record;
+      if (Name < 8 || Name >= Bytes.size() - At - 4 ||
+          (NS && (NS < 4 || NS >= Bytes.size() - At - 8)) ||
+          (!llvm::isAlnum(Data[At + 4 + Name]) && Data[At + 4 + Name] != '_')) {
+        Begin = Stop;
+        FirstString = Bytes.size();
+        continue;
+      }
+      FirstString = std::min(FirstString, At + 4 + Name);
+      if (NS)
+        FirstString = std::min(FirstString, At + 8 + NS);
+      const size_t Count = (Stop - Begin) / Record;
+      if (Count >= 4 && Count <= limits::loader::kMaxLinuxKernelSymbols &&
+          FirstString == Stop + Count * sizeof(uint32_t)) {
+        // Runs of small integers in ordinary data can mimic forward string
+        // references. A symbol cannot point into its own table or CRCs.
+        const int64_t First = readLE<int32_t>(Data + Begin);
+        if (First >= 0 && uint64_t(First) < FirstString - Begin)
+          continue;
+        if (++Candidates > limits::loader::kMaxLinuxKernelSymbolCandidates)
+          return;
+        if (auto Run =
+                checkFlatRun(Image, Meta, Bytes, Begin, Stop, FirstString)) {
+          if (Found)
+            return;
+          Found = *Run;
+        }
+      }
+    }
+  }
+  if (!Found)
+    return;
+  const auto [Public, GPL, CRC, Strings] = *Found;
+  const auto GPLCRC = CRC + (GPL - Public) / Record * sizeof(uint32_t);
+  Meta.ExportBoundaries = {
+      {"__start___ksymtab", Public},     {"__stop___ksymtab", GPL},
+      {"__start___ksymtab_gpl", GPL},    {"__stop___ksymtab_gpl", CRC},
+      {"__start___kcrctab", CRC},        {"__stop___kcrctab", GPLCRC},
+      {"__start___kcrctab_gpl", GPLCRC}, {"__stop___kcrctab_gpl", Strings}};
+}
+
+std::optional<LinuxX86PerCPU> linuxX86PerCPU(const BinaryImage &Image) {
+  if (!Image.isELF() || Image.Arch != Arch::X64 || Image.IsRelocatable)
+    return std::nullopt;
+  const auto *S = Image.getSegmentFor(0);
+  if (!S || !S->FileSz || !S->isWritable() || S->isExecutable() ||
+      !llvm::any_of(Image.Sections, [&](const Section &A) {
+        return A.Name == ".data..percpu" && !A.VA && A.isReadable() &&
+               A.isWritable() && !A.isExecutable() && A.Size == S->Size &&
+               A.FileOff == S->FileOff && A.FileSz == S->FileSz;
+      }))
+    return std::nullopt;
+
+  // PERCPU_VADDR changes only this PT_LOAD's virtual address. Its load
+  // address follows from the common virtual-to-physical displacement of
+  // the other PT_LOADs, even in stripped kernels without __per_cpu_load.
+  auto ELF = llvm::object::ELF64LEFile::create(llvm::toStringRef(Image.Raw));
+  if (!ELF) {
+    llvm::consumeError(ELF.takeError());
+    return std::nullopt;
+  }
+  auto Headers = ELF->program_headers();
+  if (!Headers) {
+    llvm::consumeError(Headers.takeError());
+    return std::nullopt;
+  }
+  std::optional<va_t> Physical, Bias;
+  for (const auto &H : *Headers) {
+    if (H.p_type != llvm::ELF::PT_LOAD || !H.p_memsz)
+      continue;
+    if (!H.p_vaddr) {
+      if (Physical || H.p_offset != S->FileOff || H.p_memsz != S->Size ||
+          H.p_filesz != S->FileSz)
+        return std::nullopt;
+      Physical = H.p_paddr;
+      continue;
+    }
+    if (H.p_vaddr < H.p_paddr)
+      return std::nullopt;
+    const va_t Offset = H.p_vaddr - H.p_paddr;
+    if (Bias && Offset != *Bias)
+      return std::nullopt;
+    Bias = Offset;
+  }
+  if (!Physical || !Bias || *Physical > InvalidVA - *Bias ||
+      !(*Physical + *Bias) || S->Size > InvalidVA - (*Physical + *Bias))
+    return std::nullopt;
+  return LinuxX86PerCPU{S, *Physical + *Bias};
+}
+
+std::vector<LinuxKernelExport> linuxKernelExports(const BinaryImage &Image) {
+  Tables T;
+  Section Flat[5];
+  if (Image.IsRelocatable)
+    return {};
+  if (Image.isELF()) {
+    if (!T.fromELF(Image))
+      return {};
+  } else if (Image.Arch != Arch::AArch64 || !Image.AArch64LinuxKernel ||
+             !T.fromFlat(*Image.AArch64LinuxKernel, Flat))
+    return {};
+  return T.read(Image, false);
+}
+
+std::vector<LinuxKernelExport>
+linuxArm64TextExports(const BinaryImage &Image, std::optional<va_t> Address) {
+  const auto &K = Image.AArch64LinuxKernel;
+  if (!K || Image.isELF() || !Image.Exports.empty() ||
+      Image.Arch != Arch::AArch64 || !K->EmbeddedTextNames ||
+      (Address && !K->hasEmbeddedTextStart(*Address)))
+    return {};
+  auto Entries = linuxKernelExports(Image);
+  const auto [Start, End] = K->ReadOnlyData;
+  std::erase_if(Entries, [&](const LinuxKernelExport &E) {
+    return (Address && E.Address != *Address) ||
+           (Start <= E.Address && E.Address < End) ||
+           K->isReplacementStorage(E.Address) ||
+           !K->supportsTextLabel(E.Address, E.Name, 4) ||
+           !Image.isFunctionEntryCandidateAt(E.Address) ||
+           !Image.readVA(E.Address, 4);
+  });
+  return Entries;
+}
+
+void nameSelectedKernelFunction(const BinaryImage &Image, va_t Address,
+                                std::string &Name) {
+  if (!Image.AArch64LinuxKernel || !isSynthesizedFuncName(Name))
+    return;
+  const auto Entries = linuxArm64TextExports(Image, Address);
+  if (Entries.size() == 1 && Image.statedFunctionNameAt(Address).empty())
+    Name = Entries.front().Name.str();
+}
+
+std::vector<LinuxKernelExport>
+linuxModuleImageExports(const BinaryImage &Image) {
+  Tables T;
+  if (!Image.isELF() || !Image.IsRelocatable || !T.fromELF(Image))
+    return {};
+  auto Entries =
+      T.read(Image, false, [&](const Section &S) -> LinuxExportRegion {
+        if (S.isReadable())
+          if (const auto *P = Image.readVA(S.VA, S.Size))
+            return {S.VA, {P, size_t(S.Size)}};
+        return {};
+      });
+  if (Entries.empty())
+    return {};
+  auto Sections = linuxModuleRelocationSections(Image);
+  if (!Sections) {
+    llvm::consumeError(Sections.takeError());
+    return {};
+  }
+  // A valid first function can have analysis address zero, as can an
+  // unrelocated field. Check the original relocation and its defining
+  // section against each decoded value. The namespace may be literal zero.
+  const size_t PublicCount = T.Public ? T.Public->Size / Record : 0;
+  std::vector<uint8_t> Fields(Entries.size());
+  for (const auto &R : Image.Relocations) {
+    if (!R.ELF || R.ELF->Source != ELFRelocationSource::SectionTable)
+      continue;
+    const auto &E = *R.ELF;
+    auto Target = Sections->Targets.lookup(E.TableFileOffset);
+    if (!Target)
+      continue;
+    const auto Name = Sections->Names[Target];
+    if (Name == "__kcrctab" || Name == "__kcrctab_gpl") {
+      // Android 5.15 also emits an absolute relocation for each CRC.
+      // A placeholder zero cannot stand in for an unresolved version.
+      const bool GPL = Name == "__kcrctab_gpl";
+      const auto *Table = GPL ? T.GPLCRC : T.PublicCRC;
+      const auto At = E.RawOffset;
+      if (!Table || At >= Table->Size || At % 4 || !E.Symbol ||
+          E.Symbol->SectionIndex != llvm::ELF::SHN_ABS)
+        return {};
+      const auto Index = (GPL ? PublicCount : 0) + At / 4;
+      if (Index >= Entries.size() || (Fields[Index] & 8))
+        return {};
+      Fields[Index] |= 8;
+      int64_t Addend = R.Addend;
+      if (Image.Arch == Arch::X86) {
+        auto A = Sections->implicitAddend(E.TableFileOffset, R.Type, At);
+        if (R.Type != llvm::ELF::R_386_32 || !A)
+          return {};
+        Addend = *A;
+      } else if (!R.HasExplicitAddend ||
+                 R.Type != (Image.Arch == Arch::X64
+                                ? unsigned(llvm::ELF::R_X86_64_32)
+                                : unsigned(llvm::ELF::R_AARCH64_ABS32))) {
+        return {};
+      }
+      const auto CRC = E.Symbol->Value + uint64_t(Addend);
+      if (!Entries[Index].Version || CRC != *Entries[Index].Version)
+        return {};
+      continue;
+    }
+    bool GPL = Name == "__ksymtab_gpl";
+    if (!GPL && Name != "__ksymtab")
+      continue;
+    const auto *Table = GPL ? T.GPL : T.Public;
+    const auto At = E.RawOffset;
+    if (!Table || At >= Table->Size || At % 4 || !E.Symbol ||
+        !E.Symbol->isDefined())
+      return {};
+    const auto Index = (GPL ? PublicCount : 0) + At / Record;
+    const unsigned Field = (At % Record) / 4;
+    if (Index >= Entries.size() || (Fields[Index] & (1u << Field)))
+      return {};
+    Fields[Index] |= 1u << Field;
+    const auto &Sym = *E.Symbol;
+    if (Sym.SectionIndex >= Sections->ImageIndices.size() ||
+        Sections->ImageIndices[Sym.SectionIndex] >= Image.Sections.size())
+      return {};
+    const auto &Owner =
+        Image.Sections[Sections->ImageIndices[Sym.SectionIndex]];
+    if (!Owner.isReadable() ||
+        Owner.Name != Sections->Names[Sym.SectionIndex] ||
+        Sym.Value > Owner.Size)
+      return {};
+    int64_t Addend = R.Addend;
+    if (Image.Arch == Arch::X86) {
+      if (R.Type != llvm::ELF::R_386_32 && R.Type != llvm::ELF::R_386_PC32)
+        return {};
+      auto A = Sections->implicitAddend(E.TableFileOffset, R.Type, At);
+      if (!A)
+        return {};
+      Addend = *A;
+    } else if (!R.HasExplicitAddend ||
+               R.Type != (Image.Arch == Arch::X64
+                              ? unsigned(llvm::ELF::R_X86_64_PC32)
+                              : unsigned(llvm::ELF::R_AARCH64_PREL32)))
+      return {};
+    const auto Offset = Sym.Value + uint64_t(Addend);
+    if (Offset >= Owner.Size || (Field && &Owner != T.Names))
+      return {};
+    const auto Address = Owner.VA + Offset;
+    if (Field == 0 && Address != Entries[Index].Address)
+      return {};
+    if (Field == 1 &&
+        Image.readVA(Address, 1) !=
+            reinterpret_cast<const uint8_t *>(Entries[Index].Name.data()))
+      return {};
+  }
+  if (llvm::any_of(Fields, [](uint8_t F) { return (F & 3) != 3; }))
+    return {};
+  return Entries;
+}
+
+std::vector<LinuxKernelExport> linuxModuleExports(const BinaryImage &Image,
+                                                  LinuxExportReader Read) {
+  Tables T;
+  if (!Image.isELF() || !Image.IsRelocatable || !Read || !T.fromELF(Image))
+    return {};
+  return T.read(Image, false, Read);
+}
+
+void elf_loader::detail::readLinuxKernelExports(BinaryImage &Image) {
+  Tables T;
+  if (!T.fromELF(Image) || !T.Text || !T.Text->isExecutable() ||
+      T.Text->isWritable() || T.Text->Type != llvm::ELF::SHT_PROGBITS ||
+      !T.Text->FileSz || !Image.readVA(T.Text->VA, T.Text->FileSz))
+    return;
+  const auto Entries = T.read(Image, true);
+  Image.Symbols.reserve(Image.Symbols.size() + Entries.size());
+  Image.Exports.reserve(Image.Exports.size() + Entries.size());
+  for (const auto &E : Entries) {
+    Image.addSymbol(E.Name, E.Address, 0, true);
+    Image.Exports.push_back({E.Name.str(), 0, E.Address});
+  }
+}
+
+} // namespace neverd

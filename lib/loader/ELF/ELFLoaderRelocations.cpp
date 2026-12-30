@@ -1076,6 +1076,27 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
           uint64_t Val = S + RAddend;
           std::memcpy(ApplySeg->Data.data() + RAddr, &Val, 8);
           RecordAbsoluteField(Val, Val, SymOwnerVA, 8);
+        } else if (Img.Arch == Arch::AArch64 &&
+                   (RType == R_AARCH64_ABS32 || RType == R_AARCH64_ABS16)) {
+          // AAELF64 static data slots can store signed or unsigned values.
+          // Older GKI modules use ABS32 against absolute __crc_* symbols.
+          // Neither slot is a complete arm64 pointer.
+          const bool Narrow = RType == R_AARCH64_ABS16;
+          const uint64_t Value = S + RAddend;
+          const auto Width = Narrow ? 2u : 4u;
+          if (!rangeInBounds(RAddr, Width, ApplySeg->Data.size()) ||
+              (Value > (Narrow ? UINT16_MAX : UINT32_MAX) &&
+               Value < uint64_t(Narrow ? INT16_MIN : INT32_MIN))) {
+            NoteUnapplied();
+            continue;
+          }
+          auto *Field = ApplySeg->Data.data() + RAddr;
+          if (Narrow)
+            llvm::support::endian::write16(Field, uint16_t(Value),
+                                           ELFT::Endianness);
+          else
+            llvm::support::endian::write32(Field, uint32_t(Value),
+                                           ELFT::Endianness);
         } else if (RType == R_X86_64_32 || RType == R_X86_64_32S) {
           if (RAddr + 4 > ApplySeg->Data.size())
             continue;

@@ -205,11 +205,14 @@ CompanionIdentity companionIdentity(const std::filesystem::path &BinaryPath) {
 
 /// The ELF object that the bytes \p Img was read from hold; null where it no
 /// longer keeps them, or they are of another format.
-std::unique_ptr<llvm::object::ObjectFile> loadedELF(const BinaryImage &Img) {
-  if (Img.Format != BinaryFormat::ELF || Img.Raw.empty())
+std::unique_ptr<llvm::object::ObjectFile>
+loadedELF(std::span<const uint8_t> Bytes) {
+  if (Bytes.empty())
     return nullptr;
-  auto Object = llvm::object::ObjectFile::createObjectFile(
-      llvm::MemoryBufferRef(llvm::toStringRef(Img.Raw), "image"));
+  auto Object =
+      llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(
+          llvm::toStringRef(llvm::ArrayRef(Bytes.data(), Bytes.size())),
+          "image"));
   if (!Object) {
     llvm::consumeError(Object.takeError());
     return nullptr;
@@ -338,8 +341,10 @@ loadDWARF(const std::filesystem::path &P, const BinaryImage &Img,
           std::span<const uint8_t> ExpectedImageBytes = {},
           std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt) {
   DebugInfoResult R;
-  auto Ctx = DWARFDebugContext::load(P, Img.Format, Trust, ExpectedImageBytes,
-                                     RequiredArch);
+  auto Ctx = Trust == DWARFLoadTrust::InImage && !RequiredArch
+                 ? DWARFDebugContext::loadImage(P, Img)
+                 : DWARFDebugContext::load(P, Img.Format, Trust,
+                                           ExpectedImageBytes, RequiredArch);
   if (Ctx && Ctx->hasInfo()) {
     if (Req.FrameVariables)
       Ctx->readFrameRegisters(Img);
@@ -470,7 +475,8 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
       break;
     // The bytes of an ELF image say whether it holds DWARF and what it
     // records of its companion: its file is not read again for either.
-    const auto Loaded = loadedELF(Img);
+    const auto Loaded =
+        Img.Format == BinaryFormat::ELF ? loadedELF(Img.Raw) : nullptr;
     // Covers in-image .debug_info and, for Mach-O, an adjacent .dSYM bundle,
     // in the order findDWARF reports.
     if (!Loaded || hasDWARFUnitSection(*Loaded)) {
@@ -532,18 +538,24 @@ const char *dwarfLocationName(DWARFLocation Location) {
 }
 
 std::optional<DWARFSource> findDWARF(const std::filesystem::path &BinaryPath,
-                                     BinaryFormat Format) {
+                                     BinaryFormat Format,
+                                     std::span<const uint8_t> DecodedELF) {
   if (Format != BinaryFormat::ELF && Format != BinaryFormat::MachO)
     return std::nullopt;
-  if (hasDWARFUnits(BinaryPath))
+  if (DecodedELF.empty() ? hasDWARFUnits(BinaryPath)
+                         : hasELFDWARFUnits(DecodedELF))
     return DWARFSource{BinaryPath, DWARFLocation::Input};
   // DWARFDebugContext::load turns to the bundle when the image has none.
   if (Format == BinaryFormat::MachO)
     if (auto Bundle = findDSYMFile(BinaryPath);
         !Bundle.empty() && hasDWARFUnits(Bundle))
       return DWARFSource{std::move(Bundle), DWARFLocation::DSYM};
+  const auto Object = loadedELF(DecodedELF);
+  if (!DecodedELF.empty() && !Object)
+    return std::nullopt;
   for (DWARFCandidate &C :
-       matchingCompanions(BinaryPath, companionIdentity(BinaryPath)))
+       matchingCompanions(BinaryPath, Object ? companionIdentity(*Object)
+                                             : companionIdentity(BinaryPath)))
     if (hasDWARFUnits(C.Path))
       return DWARFSource{std::move(C.Path), C.Location};
   return std::nullopt;

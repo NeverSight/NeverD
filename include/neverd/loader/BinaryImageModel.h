@@ -63,6 +63,7 @@ namespace neverd {
 class ExecutableCodeOwnerIndex;
 class RelocationProvenanceIndex;
 struct AArch64LinuxKernelMetadata;
+struct LinuxKernelContainer;
 struct X86LinuxPatchSites;
 namespace macho_loader {
 class DyldSharedCache;
@@ -556,6 +557,9 @@ struct BinaryImage {
   std::vector<BaseRelocation> BaseRelocations;
   /// Program-header and ABI facts retained by the ordinary ELF loader.
   std::optional<ELFImageMetadata> ELFMetadata;
+  /// Raw, file offsets and segments describe the decoded kernel or module.
+  /// InputFileSHA256 still identifies the original container.
+  std::shared_ptr<const LinuxKernelContainer> LinuxContainer;
   /// Validated arm64 Linux alternative branches and kernel routine contracts.
   std::shared_ptr<const AArch64LinuxKernelMetadata> AArch64LinuxKernel;
   /// Linked x86 Linux warning and static-branch records in address order.

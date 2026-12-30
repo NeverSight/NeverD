@@ -131,6 +131,13 @@ inline bool isVectorTable(llvm::StringRef Name) {
          Name == "__hyp_stub_vectors";
 }
 
+inline bool isExportBoundary(llvm::StringRef Name) {
+  if (!Name.consume_front("__start___") && !Name.consume_front("__stop___"))
+    return false;
+  return Name == "ksymtab" || Name == "ksymtab_gpl" || Name == "kcrctab" ||
+         Name == "kcrctab_gpl";
+}
+
 inline bool isLinkerAddress(llvm::StringRef Name) {
   return Name == "idmap_pg_dir" || Name == "tramp_pg_dir" ||
          Name == "reserved_pg_dir" || Name == "swapper_pg_dir" ||
@@ -145,7 +152,7 @@ inline bool isLinkerAddress(llvm::StringRef Name) {
          Name == "__hyp_data_start" || Name == "__hyp_data_end" ||
          Name == "__kvm_nvhe___per_cpu_start" ||
          Name == "__kvm_nvhe___per_cpu_end" || Name == "__end_rodata" ||
-         Name == "__bss_stop";
+         Name == "__bss_stop" || isExportBoundary(Name);
 }
 
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
@@ -154,6 +161,11 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 /// Returned addresses use the Image load base, including for an EFI stub.
 std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase);
+
+/// For text-only kallsyms on recent kernels, require one complete pair of
+/// sorted PREL32 tables with a parallel CRC array and covered string pool.
+void recoverTextOnlyExportTables(const BinaryImage &Image,
+                                 AArch64LinuxKernelMetadata &Metadata);
 
 /// The raw loader needs the same symbol proof before copying any segments.
 /// Reuse that read when publishing metadata; linked ELFs use their own symbols.

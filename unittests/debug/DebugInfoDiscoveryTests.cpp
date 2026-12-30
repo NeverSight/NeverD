@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/debug/DWARFReaderPool.h"
+#include "../loader/LinuxBootFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -30,6 +31,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/Loader.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -4510,6 +4512,41 @@ TEST(DebugInfoDiscovery, FindsDWARFInTheInputBeforeASplitFile) {
   EXPECT_EQ(Found->Location, DWARFLocation::Input);
   EXPECT_EQ(Found->Path, Image);
   EXPECT_STREQ(dwarfLocationName(Found->Location), "input");
+}
+
+TEST(DebugInfoDiscovery, LinuxELFChecksBothWrapperAndPayloadBeforeUsingDWARF) {
+  ScratchDir Dir;
+  const auto Bytes =
+      makeELFDWARFReturnFixture(DWARFReturnFixtureKind::PointerSizeAbsent);
+  auto Wrapped = linux_test::bzImage(llvm::toStringRef(Bytes));
+  const auto Path =
+      Dir.writeBytes("vmlinuz", llvm::arrayRefFromStringRef(Wrapped));
+  const auto Inner =
+      LinuxBootLoader::elfPayload(llvm::arrayRefFromStringRef(Wrapped));
+  ASSERT_EQ(Inner, Bytes);
+  const auto Source = findDWARF(Path, BinaryFormat::ELF, Inner);
+  ASSERT_TRUE(Source);
+  EXPECT_EQ(Source->Path, Path);
+  EXPECT_EQ(Source->Location, DWARFLocation::Input);
+  DebugInfoResult Result;
+  {
+    auto Image = LinuxBootLoader().load(Path);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(Image->LinuxContainer);
+    Result = loadDebugInfo(Path, *Image);
+    ASSERT_TRUE(bool(Result)) << Result.Error;
+    EXPECT_EQ(Result.Kind, DebugInfoKind::DWARF);
+    EXPECT_TRUE(Result.Context->hasAuthenticatedFunctionSignatures());
+    // Mutating the loader snapshot must not authorize different inner bytes.
+    Image->Raw.back() ^= 1;
+    EXPECT_FALSE(loadDebugInfo(Path, *Image));
+    Image->Raw.back() ^= 1;
+    // A changed setup stub still has a byte-identical ELF payload.
+    Wrapped[0] ^= 1;
+    Dir.writeBytes("vmlinuz", llvm::arrayRefFromStringRef(Wrapped));
+    EXPECT_FALSE(loadDebugInfo(Path, *Image));
+  }
+  EXPECT_FALSE(Result.Context->allFunctions().empty());
 }
 
 TEST(DebugInfoDiscovery, FindsDWARFInASplitFileBesideAStrippedImage) {

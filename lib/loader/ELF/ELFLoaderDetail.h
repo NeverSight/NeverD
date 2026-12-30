@@ -39,8 +39,14 @@
 #include <vector>
 
 namespace neverd {
+struct LoadProgress;
 namespace elf_loader {
 namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail {
+
+/// Supply text symbols from the linked kernel's module export records when
+/// the ELF static table is absent. Keep the exported names and no guessed end.
+void readLinuxKernelExports(BinaryImage &Image);
+void readX86KernelSymbols(BinaryImage &Image, const LoadProgress &Progress);
 
 /// Name of \p SH, read out of the section header string table \p ShStrTab.
 /// Empty when the header's `sh_name` does not index into that table.

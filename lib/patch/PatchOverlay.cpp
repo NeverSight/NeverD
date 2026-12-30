@@ -157,6 +157,9 @@ std::optional<PatchKind> patch::parsePatchKind(llvm::StringRef Spelling) {
 
 llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
                                           const BinaryImage &Img) {
+  if (Img.LinuxContainer)
+    return patchError("kernel offsets address the decoded image. Open the "
+                      "extracted kernel or module to patch it");
   if (Img.MachOSharedCache)
     return patchError("a dyld shared cache image spans several files; its "
                       "bytes cannot be patched in place");

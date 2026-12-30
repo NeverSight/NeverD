@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/ESP/ESPImageLoader.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
@@ -229,7 +230,10 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
         "a slice is chosen, but the buffer is no universal Mach-O file",
         inconvertibleErrorCode());
   std::unique_ptr<Loader> TheLoader;
-  if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+  if (LinuxBootLoader::recognizes(
+          llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<LinuxBootLoader>();
+  else if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<XBELoader>();
   else if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<PSXLoader>();

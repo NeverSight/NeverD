@@ -7713,6 +7713,17 @@ release/retry after a stopped file read. `RawFileBuffer.*` checks empty-input
 refusal, complete byte/digest identity and a window containing the last byte
 across small-file and page-size boundaries. These checks retain the bounded
 binary-input contract independently of LLVM's choice to map or copy a file.
+
+`LinuxBoot.*` in the same target covers x86 setup offsets, arm64 Image
+headers, Android boot containers and compressed modules. `LinuxKernelExports.*`
+checks both kallsyms index orders, relative offsets, absolute i386
+addresses and independent export recovery when kallsyms is unusable.
+`LinuxBoot.*Bzip2*` checks the x86 length trailer, a damaged block
+checksum and trailing data. It skips if bzip2 is unavailable. On ELF
+systems CMake checks that the static archive can link into a shared
+library. When testing a changed archive, clear the cached probe with
+`cmake -S . -B build -U NEVERD_BZIP2_IN_SHARED_LIBRARY`.
+
 `SessionCAPITest.Cancelled*Load*`/`CancelledPDBPublics*` check stopped
 hash/copy/parse/debug/final-preparation stages, preserved image/analysis/edits,
 first-load retry, cross-architecture replacement and real PDB publics. Worker

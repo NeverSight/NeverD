@@ -277,6 +277,9 @@ struct AArch64LinuxKernelMetadata {
     uint64_t Addend = 0;
   };
   std::map<va_t, LinkerAddress> LinkerAddresses;
+  /// Adjacent export/version tables can share boundary addresses. Keep the
+  /// names independently for on-demand reading of a flat kernel's exports.
+  std::map<std::string, va_t> ExportBoundaries;
   /// One-past the boot allocation confirmed by _end or boot page tables.
   va_t BootEnd = 0;
   /// Half-open interval populated at boot before becoming read-only.
@@ -294,6 +297,9 @@ struct AArch64LinuxKernelMetadata {
   std::vector<va_t> FatalBugSites;
   va_t BugTableStart = 0;
   uint64_t BugTableSize = 0;
+  /// File-backed boot RELA table in analysis coordinates, before any
+  /// guest-specific processing. The second element is a byte count.
+  std::pair<va_t, uint64_t> BootRelocations{};
   std::optional<std::pair<va_t, uint64_t>> embeddedDataAt(va_t Address) const;
   bool hasEmbeddedTextStart(va_t Address) const;
   bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;

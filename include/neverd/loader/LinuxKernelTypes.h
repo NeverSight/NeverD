@@ -24,6 +24,13 @@ bool isLinuxKernelTypeImage(const BinaryImage &Image);
 /// file.
 llvm::Expected<llvm::ArrayRef<uint8_t>>
 linuxKernelTypeBytes(const BinaryImage &Image);
+
+/// A conventional split .BTF from a recognized module. Check the target,
+/// kernel release and any shared export versions before using the kernel's
+/// type IDs. These checks cannot identify a build uniquely. The caller
+/// supplies the module's actual build kernel. Bytes borrow the module file.
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel);
 } // namespace neverd
 
 #endif // NEVERD_LOADER_LINUXKERNELTYPES_H

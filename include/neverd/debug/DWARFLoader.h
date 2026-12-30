@@ -124,6 +124,8 @@ std::filesystem::path dSYMBundleFile(const std::filesystem::path &Bundle);
 /// Whether the object file at \p Path holds DWARF compile units, the test
 /// DWARFDebugContext::load applies to an image and to its .dSYM file.
 bool hasDWARFUnits(const std::filesystem::path &Path);
+/// The same check for an ELF payload already selected by a loader.
+bool hasELFDWARFUnits(std::span<const uint8_t> Bytes);
 
 /// Whether \p Obj has a section the DWARF reader takes units from. A reader
 /// keeps every section and looks up every name: an object without such a
@@ -177,6 +179,10 @@ public:
   /// count from.  Call it before anyone asks for one.
   void readFrameRegisters(const BinaryImage &Image);
 
+  /// Resolve an image's own DWARF, including a checked Linux ELF payload.
+  static std::unique_ptr<DWARFDebugContext>
+  loadImage(const std::filesystem::path &BinaryPath, const BinaryImage &Image);
+
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
@@ -227,6 +233,11 @@ public:
 
 private:
   DWARFDebugContext() = default;
+  static std::unique_ptr<DWARFDebugContext>
+  loadImpl(const std::filesystem::path &BinaryPath, BinaryFormat Fmt,
+           DWARFLoadTrust Trust, std::span<const uint8_t> ExpectedImageBytes,
+           std::optional<llvm::Triple::ArchType> RequiredArch,
+           const BinaryImage *LinuxImage);
 
   struct Impl;
   std::unique_ptr<Impl> PImpl;

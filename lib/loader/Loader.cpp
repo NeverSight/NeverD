@@ -25,6 +25,7 @@
 #include "neverd/loader/ESP/ESPImageLoader.h"
 #include "neverd/loader/EVM/EVMLoader.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/MachO/MachOLoader.h"
@@ -209,6 +210,9 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
       Row.Description = getLoadRowText(Row.Row).str();
       Row.Reason = macho_loader::cache_load::kSelectionRequired;
       Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               LinuxBootLoader::recognizes(Bytes)) {
+      Rows.push_back(LinuxBootLoader::identify(Bytes));
     } else if (linux_arm64::flatBootEntry(
                    llvm::arrayRefFromStringRef(Ref.getBuffer()))) {
       BootImage = true;
@@ -619,6 +623,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
                                             /*RequiresNullTerminator=*/false);
   if (Buffer) {
     const auto Bytes = (*Buffer)->getBuffer();
+    if (LinuxBootLoader::recognizes(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<LinuxBootLoader>();
     // A header LLVM's readers do not know names an XBE image.
     if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<XBELoader>();

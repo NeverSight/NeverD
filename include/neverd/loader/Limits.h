@@ -350,6 +350,29 @@ inline constexpr uint64_t kMaxDeflateExpansion = 1032;
 /// graphics.
 inline constexpr uint64_t kMaxVitaModuleBytes = uint64_t(512) << 20;
 
+// lib/loader/LinuxBoot.cpp
+/// Bound the kernel alone, before section and segment materialization.
+inline constexpr size_t kMaxLinuxBootKernelBytes = 512u << 20;
+/// Maximum dictionary memory requested by a kernel compression stream.
+inline constexpr size_t kMaxLinuxKernelDecoderBytes = 128u << 20;
+/// Bound temporary storage when reconstructing a stripped kernel's names.
+inline constexpr size_t kMaxLinuxKernelSymbols = 1u << 20;
+inline constexpr size_t kMaxLinuxKernelNameBytes = 64u << 20;
+/// Limit full candidate decodes even for repeated synthetic token tables.
+inline constexpr unsigned kMaxLinuxKernelSymbolCandidates = 16;
+/// Duplicate weak and final build records may coexist in a kernel.
+inline constexpr unsigned kMaxLinuxBuildBanners = 16;
+/// Maximum input and expanded sizes of a built-in IKCONFIG gzip member.
+inline constexpr size_t kMaxLinuxKernelConfigBytes = 2u << 20;
+/// Bound the number of retained names even for an artificial configuration.
+inline constexpr size_t kMaxLinuxKernelConfigKeys = 1u << 16;
+
+// lib/loader/ImageProfile.cpp
+/// A driver may declare thousands of separate, short device aliases.
+inline constexpr size_t kMaxLinuxModuleInfoBytes = 4u << 20;
+/// The detailed .modinfo query also materializes one row per record.
+inline constexpr size_t kMaxLinuxModuleInfoRecords = 1u << 16;
+
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB
 /// of RAM.

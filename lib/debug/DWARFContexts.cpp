@@ -113,7 +113,13 @@ sectionAddresses(const llvm::object::ELFObjectFile<ELFT> &Object) {
     llvm::consumeError(Sections.takeError());
     return {};
   }
-  auto Addresses = elfObjectSectionAddresses<ELFT>(*Sections);
+  auto Names = Object.getELFFile().getSectionStringTable(*Sections);
+  if (!Names) {
+    llvm::consumeError(Names.takeError());
+    return {};
+  }
+  auto Addresses = elfObjectSectionAddresses<ELFT>(
+      *Sections, Object.getELFFile().getHeader().e_machine, *Names);
   if (!Addresses) {
     llvm::consumeError(Addresses.takeError());
     return {};

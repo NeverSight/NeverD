@@ -414,18 +414,13 @@ bool isX86LinuxCircularListHead(const BinaryImage &Image, va_t Head) {
          (Image.X86LinuxSites || isLinuxKernelTypeImage(Image));
 }
 
-bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
-  const auto *Code = Image.readVA(Target, 1);
-  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
-      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
-    return false;
-  if (*Code == 0xc3)
-    return Image.isCodeAddress(Target);
+static bool jumpsToPlainReturn(const BinaryImage &Image, va_t Target,
+                               va_t Expected = InvalidVA) {
   // A return thunk is reached by one direct jump. Follow neither a call
   // (which writes another return PC) nor a relocation without linked bytes.
   const size_t Length = getDirectBranchLength(Image.Arch);
   const auto *Bytes = Image.readVA(Target, Length);
-  if (!Bytes || !Image.isCodeRange(Target, Length) ||
+  if (!Bytes || *Bytes != 0xe9 || !Image.isCodeRange(Target, Length) ||
       Image.hasBytePatchIn(Target, Length))
     return false;
   const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
@@ -433,11 +428,41 @@ bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
   if (!Jump)
     return false;
   const auto Destination = Jump->target();
-  if (!Destination || !Image.isCodeAddress(*Destination) ||
+  if (!Destination || (Expected != InvalidVA && Expected != *Destination) ||
+      !Image.isCodeAddress(*Destination) ||
       Image.hasBytePatchIn(*Destination, 1))
     return false;
   const auto *Thunk = Image.readVA(*Destination, 1);
   return Thunk && *Thunk == 0xc3;
+}
+
+bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
+  const auto *Code = Image.readVA(Target, 1);
+  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
+      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
+    return false;
+  if (*Code == 0xc3)
+    return Image.isCodeAddress(Target);
+  return jumpsToPlainReturn(Image, Target);
+}
+
+bool X86LinuxPatchSites::isReturnThunkJump(const BinaryImage &Image, va_t Site,
+                                           unsigned Size,
+                                           va_t Destination) const {
+  if (ReturnThunk == InvalidVA || Destination != ReturnThunk)
+    return false;
+  // Clang-built x86-64 kernels also use 2E E9 rel32. The decoded
+  // destination is relative to the end of the *six*-byte instruction.
+  if (Size == 6 && Image.Arch == Arch::X64) {
+    const auto *Code = Image.readVA(Site, Size);
+    if (!Code || Code[0] != 0x2e || !Image.isCodeRange(Site, Size) ||
+        Image.hasBytePatchIn(Site, 1))
+      return false;
+    ++Site;
+  } else if (Size != 5) {
+    return false;
+  }
+  return jumpsToPlainReturn(Image, Site, ReturnThunk);
 }
 
 namespace {
@@ -803,6 +828,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   llvm::SmallVector<va_t, 1> VerifierLogs;
   LogDataBounds Bounds;
   FtraceTable Ftrace;
+  bool AmbiguousReturn = false;
   auto Stated = [](const Symbol &S) {
     return S.IsFunc && !S.IsSection && !S.IsBoundaryGuess && S.Size &&
            S.Origin == NameOrigin::Stated;
@@ -810,6 +836,14 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   for (const auto &S : Image.Symbols) {
     Bounds.observe(S);
     Ftrace.observe(S);
+    // SYM_CODE_START can be STT_NOTYPE. The exact linked label and its
+    // actual RET matter, independent of ELF type, size or an entry probe.
+    if (!AmbiguousReturn && S.Name == "__x86_return_thunk" &&
+        S.Origin == NameOrigin::Stated && !S.IsSection && !S.IsBoundaryGuess) {
+      if (Sites.ReturnThunk != InvalidVA && Sites.ReturnThunk != S.Addr)
+        AmbiguousReturn = true;
+      Sites.ReturnThunk = AmbiguousReturn ? InvalidVA : S.Addr;
+    }
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
@@ -930,8 +964,15 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   llvm::sort(Sites.StaticCallEntries);
   Ftrace.collect(Image, Sites.FtraceSites);
   if (!Sites.FtraceSites.empty()) {
+    Sites.FtraceProbe = Ftrace.Probe;
     Sites.FtraceTableStart = Ftrace.Start;
     Sites.FtraceTableSize = Ftrace.End - Ftrace.Start;
+  } else if (Image.Arch == Arch::X86 && !Image.IsRelocatable &&
+             !Ftrace.Invalid && !Ftrace.Start && !Ftrace.End && Ftrace.Probe &&
+             Image.isCodeAddress(Ftrace.Probe)) {
+    // Without KALLSYMS_ALL, i386 can retain the probe but neither data
+    // boundary. This does not establish a tracing table or any new roots.
+    Sites.FtraceProbe = Ftrace.Probe;
   }
   Sites.LogData = Bounds.prefix();
   for (const auto &S : Image.Symbols) {
@@ -1067,6 +1108,42 @@ bool X86LinuxPatchSites::hasUnrelocatedLea(const BinaryImage &Image, va_t At,
 bool X86LinuxPatchSites::hasFtraceSites(const BinaryImage &Image) const {
   return !FtraceSites.empty() &&
          !Image.hasBytePatchIn(FtraceTableStart, FtraceTableSize);
+}
+
+bool X86LinuxPatchSites::isPreservingProbe(const BinaryImage &Image, va_t Entry,
+                                           va_t Site, va_t Destination) const {
+  if (FtraceProbe == InvalidVA || Destination != FtraceProbe)
+    return false;
+  const auto Len = getDirectBranchLength(Image.Arch);
+  if (Image.hasBytePatchIn(Site, Len))
+    return false;
+  if (FtraceSites.empty()) {
+    // A bare RET at the unique linked i386 probe preserves EAX, including
+    // its use as the first regparm argument. Verify the direct entry CALL
+    // itself when no mcount location table can attest its address.
+    const auto *Bytes = Image.readVA(Site, Len);
+    const auto *Body = Image.readVA(Destination, 1);
+    if (Site != Entry || !Bytes || !Image.isCodeRange(Site, Len) || !Body ||
+        *Body != 0xc3 || Image.hasBytePatchIn(Destination, 1))
+      return false;
+    const auto Call = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Len,
+                                         Site, {.Calls = true});
+    return Call && Call->target() == Destination;
+  }
+  if (!hasFtraceSites(Image) || !llvm::binary_search(FtraceSites, Site))
+    return false;
+  if (isX86LinuxPlainReturn(Image, Destination))
+    return true;
+  // The inactive x86-64 CALL_DEPTH_ACCOUNT alternative in __fentry__
+  // can occupy nine single-byte NOPs before the return instruction.
+  constexpr unsigned Padding = 9;
+  const auto *Code = Image.readVA(Destination, Padding);
+  return Image.Arch == Arch::X64 && Code &&
+         Image.isCodeRange(Destination, Padding) &&
+         !Image.hasBytePatchIn(Destination, Padding) &&
+         llvm::all_of(llvm::ArrayRef(Code, Padding),
+                      [](uint8_t Byte) { return Byte == 0x90; }) &&
+         isX86LinuxPlainReturn(Image, Destination + Padding);
 }
 
 bool isX86LinuxTracedEntry(const BinaryImage &Image, va_t Entry) {
@@ -1207,8 +1284,8 @@ void readX86LinuxPatchSites(BinaryImage &Image,
   if (!Sites->CodeRelocations.empty() || !Sites->Warnings.empty() ||
       !Sites->FatalBugs.empty() || !Sites->Jumps.empty() ||
       !Sites->RegisterFixups.empty() || !Sites->ColdParts.empty() ||
-      !Sites->Loggers.empty() || !Sites->FtraceSites.empty() ||
-      !Sites->StaticCallEntries.empty())
+      !Sites->Loggers.empty() || Sites->FtraceProbe != InvalidVA ||
+      !Sites->StaticCallEntries.empty() || Sites->ReturnThunk != InvalidVA)
     Image.X86LinuxSites = std::move(Sites);
 }
 

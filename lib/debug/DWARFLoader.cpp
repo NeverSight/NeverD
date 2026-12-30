@@ -32,6 +32,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FrameRegisters.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/types/DWARFCallingConvention.h"
@@ -66,6 +67,7 @@
 #include "llvm/Support/LEB128.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/SHA256.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
@@ -730,18 +732,31 @@ bool hasDWARFUnitSection(const llvm::object::ObjectFile &Obj) {
   return false;
 }
 
-bool hasDWARFUnits(const std::filesystem::path &Path) {
-  auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,
-                                            /*RequiresNullTerminator=*/false);
-  if (!Buffer)
-    return false;
-  auto Object = getObjectFromBuffer(**Buffer);
+static bool hasUnits(std::unique_ptr<llvm::object::ObjectFile> Object) {
   if (!Object || !hasDWARFUnitSection(*Object))
     return false;
   std::shared_ptr<const ExpandedObject> Expanded;
   Object = withExpandedSections(std::move(Object), Expanded);
   const auto Context = llvm::DWARFContext::create(*Object);
   return Context && Context->getNumCompileUnits() > 0;
+}
+
+bool hasELFDWARFUnits(std::span<const uint8_t> Bytes) {
+  auto Object = llvm::object::ObjectFile::createObjectFile(
+      {llvm::toStringRef(llvm::ArrayRef(Bytes.data(), Bytes.size())), "ELF"});
+  if (!Object) {
+    llvm::consumeError(Object.takeError());
+    return false;
+  }
+  return (*Object)->isELF() && hasUnits(std::move(*Object));
+}
+
+bool hasDWARFUnits(const std::filesystem::path &Path) {
+  auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,
+                                            /*RequiresNullTerminator=*/false);
+  if (!Buffer)
+    return false;
+  return hasUnits(getObjectFromBuffer(**Buffer));
 }
 
 static bool objectBytesEqual(llvm::StringRef Data,
@@ -854,6 +869,25 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
                         BinaryFormat Format, DWARFLoadTrust Trust,
                         std::span<const uint8_t> ExpectedImageBytes,
                         std::optional<llvm::Triple::ArchType> RequiredArch) {
+  return loadImpl(BinaryPath, Format, Trust, ExpectedImageBytes, RequiredArch,
+                  nullptr);
+}
+
+std::unique_ptr<DWARFDebugContext>
+DWARFDebugContext::loadImage(const std::filesystem::path &BinaryPath,
+                             const BinaryImage &Image) {
+  const bool Wrapped =
+      Image.Format == BinaryFormat::ELF && Image.LinuxContainer;
+  return loadImpl(BinaryPath, Image.Format, DWARFLoadTrust::InImage, Image.Raw,
+                  std::nullopt, Wrapped ? &Image : nullptr);
+}
+
+std::unique_ptr<DWARFDebugContext>
+DWARFDebugContext::loadImpl(const std::filesystem::path &BinaryPath,
+                            BinaryFormat Format, DWARFLoadTrust Trust,
+                            std::span<const uint8_t> ExpectedImageBytes,
+                            std::optional<llvm::Triple::ArchType> RequiredArch,
+                            const BinaryImage *LinuxImage) {
   auto Ctx = std::unique_ptr<DWARFDebugContext>(new DWARFDebugContext());
   Ctx->PImpl = std::make_unique<Impl>();
 
@@ -864,6 +898,21 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
     return Ctx;
   }
   Ctx->PImpl->BinaryBuf = std::move(*BufOr);
+  if (LinuxImage) {
+    // The file is the storage wrapper. Only reuse the original decoded
+    // payload while both snapshots still match the loader's identities.
+    const auto &File = *Ctx->PImpl->BinaryBuf;
+    const auto &Container = *LinuxImage->LinuxContainer;
+    if (!LinuxImage->InputFileSHA256 ||
+        Container.KernelSize != LinuxImage->Raw.size() ||
+        llvm::SHA256::hash(llvm::arrayRefFromStringRef(File.getBuffer())) !=
+            *LinuxImage->InputFileSHA256 ||
+        llvm::SHA256::hash(LinuxImage->Raw) != Container.KernelSHA256)
+      return Ctx;
+    // A debug context can outlive the session's image.
+    Ctx->PImpl->BinaryBuf = llvm::MemoryBuffer::getMemBufferCopy(
+        llvm::toStringRef(LinuxImage->Raw), File.getBufferIdentifier());
+  }
   // A member of a static library: the object whose bytes the image holds,
   // read from a copy, as an archive aligns its members to two bytes only.
   if (archive::hasArchiveMagic(Ctx->PImpl->BinaryBuf->getBuffer())) {

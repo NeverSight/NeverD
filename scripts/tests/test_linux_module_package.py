@@ -496,6 +496,12 @@ class LinuxModulePackageTests(unittest.TestCase):
         self.source.write_bytes(zstd.compress(data))
         self.assertEqual(len(self.select()["modules"]), 1)
 
+    def test_package_preserves_a_bzip2_module_for_the_native_loader(self):
+        packed = bz2.compress(module("leaf"))
+        self.source.write_bytes(newc("lib/modules/leaf.ko.bz2", packed))
+        with package.module_package(self.source, "lib/modules", self.stage, 30) as files:
+            self.assertEqual(files.materialize("leaf").read_bytes(), packed)
+
     def test_minimal_closure_and_hyphen_normalization(self):
         self.archive([
             ("./lib/modules/6.1/kernel/net/leaf.ko.gz", module("leaf", "left", "right")),

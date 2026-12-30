@@ -151,6 +151,14 @@ struct X86LinuxPatchSites {
   llvm::DenseMap<va_t, Logger> Loggers;
   // The linker-proved prefix of a mixed .rodata preceding __ro_after_init.
   std::pair<va_t, va_t> LogData;
+  // Set only for a unique linked __x86_return_thunk. Check the bytes
+  // again on use, since the user can patch either end of the jump.
+  va_t ReturnThunk = InvalidVA;
+  bool isReturnThunkJump(const BinaryImage &Image, va_t Site, unsigned Size,
+                         va_t Destination) const;
+  va_t FtraceProbe = InvalidVA;
+  bool isPreservingProbe(const BinaryImage &Image, va_t Entry, va_t Site,
+                         va_t Destination) const;
   bool isVoidLogger(va_t Entry) const {
     const auto It = Loggers.find(Entry);
     return It != Loggers.end() && !It->second.ReturnsValue;

@@ -1,0 +1,468 @@
+//===- LinuxKernelExportTests.cpp - Stripped Linux ELF exports -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Exercise physical entries and kernel_symbol references at link addresses
+/// without an ELF symbol table.
+//===----------------------------------------------------------------------===//
+
+#include "../../lib/loader/AArch64LinuxKallsyms.h"
+#include "../web/NativeFixture.h"
+#include "gtest/gtest.h"
+
+#include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/ImageProfile.h"
+#include "neverd/loader/LinuxKernelExports.h"
+#include "neverd/support/BinaryLoading.h"
+
+#include "llvm/BinaryFormat/ELF.h"
+
+namespace neverd {
+namespace {
+
+using web::test::nativePut;
+
+constexpr uint64_t X64Base = 0xffffffff81000000;
+constexpr uint64_t ARMBase = 0xffffffc080000000;
+constexpr uint64_t X86Base = 0xc1000000;
+
+std::string strippedKernel(Arch Processor, bool Absolute = false,
+                           bool Rodata = false) {
+  using namespace llvm::ELF;
+  const bool Arm = Processor == Arch::AArch64, Wide = Processor != Arch::X86;
+  const auto Base = Arm ? ARMBase : Wide ? X64Base : X86Base;
+  const unsigned Width = Wide ? 8 : 4;
+  const uint64_t FileSize = Rodata ? 0x1800 : 0x400;
+  std::string B(Rodata ? 0x1800 : 0x800, 0);
+  B.replace(0, 7, "\177ELF\2\1\1", 7);
+  B[4] = Wide ? ELFCLASS64 : ELFCLASS32;
+  nativePut(B, 16, ET_EXEC, 2);
+  nativePut(B, 18, Arm ? EM_AARCH64 : Wide ? EM_X86_64 : EM_386, 2);
+  nativePut(B, 20, 1, 4);
+  nativePut(B, 24, Arm ? Base + 0x100 : 0x100100, Width);
+  nativePut(B, 24 + Width, 64, Width);
+  nativePut(B, 24 + Width * 2, 0x400, Width);
+  unsigned Size = Wide ? 52 : 40;
+  for (const auto N : {Wide ? 64 : 52, Wide ? 56 : 32, 1, Wide ? 64 : 40,
+                       Rodata ? 9 : 8, Rodata ? 8 : 7}) {
+    nativePut(B, Size, N, 2);
+    Size += 2;
+  }
+  nativePut(B, 64, PT_LOAD, 4);
+  nativePut(B, Wide ? 68 : 88, PF_R | PF_X, 4);
+  unsigned At = Wide ? 80 : 72;
+  for (uint64_t V : {Base, uint64_t(0x100000), FileSize, FileSize}) {
+    nativePut(B, At, V, Width);
+    At += Width;
+  }
+  nativePut(B, Wide ? 112 : 92, 4096, Width);
+  for (unsigned O : {0x100, 0x110, 0x120})
+    nativePut(B, O, Arm ? 0xd65f03c0u : 0xc3u, 4);
+  std::string Names(1, 0);
+  size_t Index = 0;
+  const auto Section = [&](const std::string &Name, uint64_t Offset, unsigned N,
+                           unsigned Flags = SHF_ALLOC,
+                           unsigned T = SHT_PROGBITS) {
+    const auto H = 0x400 + ++Index * (Wide ? 64 : 40);
+    nativePut(B, H, Names.size(), 4);
+    Names += Name;
+    Names += '\0';
+    nativePut(B, H + 4, T, 4);
+    nativePut(B, H + 8, Flags, Width);
+    nativePut(B, H + 8 + Width, Flags ? Base + Offset : 0, Width);
+    nativePut(B, H + 8 + 2 * Width, Offset, Width);
+    nativePut(B, H + 8 + 3 * Width, N, Width);
+    nativePut(B, H + (Wide ? 48 : 32), 1, Width);
+  };
+  Section(".text", 0x100, 0x20, SHF_ALLOC | SHF_EXECINSTR);
+  Section(".init.text", 0x120, 4, SHF_ALLOC | SHF_EXECINSTR);
+  Section("__ex_table", 0x170, 12);
+  Section("__ksymtab", 0x200, 24);
+  Section("__ksymtab_gpl", 0x218, 12);
+  Section("__ksymtab_strings", 0x240, 22);
+  if (Rodata)
+    Section(".rodata", 0x800, 0x1000);
+  Section(".shstrtab", 0x300, Names.size() + 10, 0, SHT_STRTAB);
+  B.replace(0x300, Names.size(), Names);
+  B.replace(0x240, 22, "alpha\0beta\0counters\0\0\0", 22);
+  At = 0x200;
+  for (const unsigned V :
+       {0x100, 0x240, 0x254, 0x110, 0x246, 0x254, 0x170, 0x24b, 0x254}) {
+    nativePut(B, At, Absolute ? Base + V : V - At, 4);
+    At += 4;
+  }
+  return B;
+}
+
+enum class Addresses { Absolute, Relative, PerCPU, PCRelative, Trailing };
+struct KallsymsFixture {
+  std::string Bytes;
+  size_t Index, Sequence, Offsets, Count, Marker;
+};
+
+// One independent compressed group. Offsets refer to different labels at the
+// same address, a branch-target marker, a prefix and a non-callable label.
+KallsymsFixture x86Names(Arch ISA, Addresses Mode, bool Indexed) {
+  const unsigned Width = ISA == Arch::X64 ? 8 : 4;
+  const bool PC = Mode == Addresses::PCRelative;
+  const bool After = PC || Mode == Addresses::Trailing;
+  const unsigned Alignment = PC ? 4 : Width;
+  const uint64_t Base = ISA == Arch::X64 ? X64Base : X86Base;
+  KallsymsFixture F{};
+  auto &B = F.Bytes;
+  B = strippedKernel(ISA, false, true);
+  nativePut(B, 0x104, ISA == Arch::X64 ? 0xfa1e0ff3 : 0xfb1e0ff3, 4);
+  B[0x108] = B[0x11c] = char(0xc3);
+  constexpr const char *Names[] = {"T_text", "Talpha", "tinternal",
+                                   "tlabel", "Tbeta",  "t__pfx_extra",
+                                   "textra", "T_etext"};
+  constexpr unsigned Offsets[] = {0, 0, 4, 9, 16, 20, 28, 32};
+  // Android kernels can contain a u16 identity table preceded by zeroes.
+  // It mimics a token index and 256 empty tokens. Earlier small integers
+  // can then consume the whole count search budget before the real table.
+  for (unsigned I = 0; I != 24; ++I)
+    nativePut(B, 0x800 + I * 8, I + 1, 4);
+  for (unsigned I = 0; I != 256; ++I)
+    nativePut(B, 0xa00 + I * 2, I, 2);
+  size_t P = 0xc80;
+  auto Align = [&] { P = (P + Alignment - 1) & ~(size_t(Alignment) - 1); };
+  auto Put = [&](uint64_t Value, unsigned Size) {
+    nativePut(B, P, Value, Size);
+    P += Size;
+  };
+  auto AddressesAt = [&] {
+    F.Offsets = P;
+    for (auto Delta : Offsets) {
+      if (Mode == Addresses::Absolute)
+        Put(Base + 0x100 + Delta, Width);
+      else if (PC)
+        Put(0x100 + Delta - P, 4);
+      else
+        Put(Mode == Addresses::PerCPU ? ~Delta : Delta, 4);
+    }
+    Align();
+    if (!PC && Mode != Addresses::Absolute)
+      Put(Base + 0x100, Width);
+  };
+  auto Permutation = [&] {
+    F.Sequence = P;
+    for (unsigned I : {7, 0, 5, 1, 4, 6, 2, 3}) {
+      Put(0, 2);
+      Put(I, 1);
+    }
+    Align();
+  };
+  if (!After)
+    AddressesAt();
+  F.Count = P;
+  Put(8, 4);
+  Align();
+  for (unsigned I = 0; I != 8; ++I) {
+    Put(1, 1);
+    Put(I, 1);
+  }
+  F.Marker = P;
+  Put(0, 4);
+  Align();
+  if (Indexed)
+    Permutation();
+  unsigned Token[256];
+  const auto Start = P;
+  for (unsigned I = 0; I != 256; ++I) {
+    Token[I] = P - Start;
+    llvm::StringRef S = I < 8 ? Names[I] : "x";
+    B.replace(P, S.size(), S.str());
+    P += S.size() + 1;
+  }
+  Align();
+  F.Index = P;
+  for (auto Offset : Token)
+    Put(Offset, 2);
+  if (After) {
+    AddressesAt();
+    Permutation();
+  }
+  return F;
+}
+
+TEST(LinuxKernelExports, KallsymsValidatesBothIndexOrdersAndAddressEncodings) {
+  for (const auto ISA : {Arch::X86, Arch::X64})
+    for (const auto Mode :
+         {Addresses::Absolute, Addresses::Relative, Addresses::PerCPU,
+          Addresses::PCRelative, Addresses::Trailing}) {
+      SCOPED_TRACE(getArchName(ISA));
+      SCOPED_TRACE(int(Mode));
+      const auto Base = ISA == Arch::X64 ? X64Base : X86Base;
+      const auto F = x86Names(
+          ISA, Mode, Mode == Addresses::PerCPU || Mode == Addresses::Relative);
+      auto I = loadBinaryBuffer({F.Bytes, "kernel"});
+      ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+      const auto *Internal = I->findSymbol("internal");
+      ASSERT_NE(Internal, nullptr);
+      EXPECT_EQ(Internal->Addr, Base + 0x104);
+      EXPECT_TRUE(Internal->IsFunc);
+      EXPECT_EQ(Internal->Size, 0u);
+      ASSERT_NE(I->findSymbol("extra"), nullptr);
+      EXPECT_TRUE(I->findSymbol("extra")->IsFunc);
+      ASSERT_NE(I->findSymbol("label"), nullptr);
+      EXPECT_FALSE(I->findSymbol("label")->IsFunc);
+      EXPECT_EQ(I->findExport("internal"), nullptr);
+      EXPECT_NE(I->findExport("alpha"), nullptr);
+    }
+}
+
+TEST(LinuxKernelExports, BrokenKallsymsLeavesIndependentExportsIntact) {
+  for (unsigned Fault = 0; Fault != 6; ++Fault) {
+    SCOPED_TRACE(Fault);
+    auto F = x86Names(Arch::X64, Addresses::PCRelative, false);
+    auto &B = F.Bytes;
+    switch (Fault) {
+    case 0:
+      B[F.Index + 2] = 0;
+      break;
+    case 1:
+      B[F.Sequence + 2] = 0;
+      break;
+    case 2:
+      B[F.Count + 4] = 0;
+      break;
+    case 3:
+      B[F.Marker] = 1;
+      break;
+    case 4:
+      nativePut(B, F.Offsets + 7 * 4, 0x11f - F.Offsets - 7 * 4, 4);
+      break;
+    case 5:
+      // Sorted and anchored, but a conflicting global Tbeta.
+      nativePut(B, F.Offsets + 4 * 4, 0x111 - F.Offsets - 4 * 4, 4);
+      break;
+    }
+    auto I = loadBinaryBuffer({B, "kernel"});
+    ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    EXPECT_EQ(I->findSymbol("internal"), nullptr);
+    EXPECT_NE(I->findExport("alpha"), nullptr);
+  }
+}
+
+TEST(LinuxKernelExports, RelativeFieldsAbsoluteI386AndPhysicalEntry) {
+  for (const auto A : {Arch::X64, Arch::AArch64, Arch::X86}) {
+    for (bool Absolute : {false, true}) {
+      if (Absolute && A != Arch::X86)
+        continue;
+      SCOPED_TRACE(getArchName(A));
+      const auto Base = A == Arch::AArch64 ? ARMBase
+                        : A == Arch::X64   ? X64Base
+                                           : X86Base;
+      const auto B = strippedKernel(A, Absolute);
+      auto Image = loadBinaryBuffer({B, "kernel"});
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      EXPECT_EQ(Image->Entry, Base + 0x100);
+      EXPECT_EQ(identifyImageProfile(*Image).Domain, ImageDomain::Kernel);
+      ASSERT_NE(Image->findSymbol("alpha"), nullptr);
+      ASSERT_NE(Image->findSymbol("beta"), nullptr);
+      EXPECT_EQ(Image->findSymbol("alpha")->Addr, Base + 0x100);
+      EXPECT_EQ(Image->findSymbol("beta")->Addr, Base + 0x110);
+      EXPECT_NE(Image->findExport("alpha"), nullptr);
+      EXPECT_EQ(Image->findSymbol("counters"), nullptr);
+      EXPECT_EQ(Image->findExport("counters"), nullptr);
+      // Object exports are useful to a module linker, but cannot seed
+      // ordinary function discovery.
+      auto Entries = linuxKernelExports(*Image);
+      ASSERT_EQ(Entries.size(), 3u);
+      EXPECT_EQ(Entries.back().Name, "counters");
+      EXPECT_EQ(Entries.back().Address, Base + 0x170);
+      EXPECT_FALSE(Entries.back().Version);
+    }
+  }
+}
+
+TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
+  auto B = strippedKernel(Arch::AArch64);
+  nativePut(B, 0x224, 7, 4);
+  nativePut(B, 0x228, 11, 4);
+  nativePut(B, 0x22c, 13, 4);
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  auto &S = Image.addSegment("Image", ARMBase, B.size());
+  S.Data.assign(B.begin(), B.end());
+  S.FileSz = S.Data.size();
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->ReadOnlyData = {ARMBase + 0x180, ARMBase + 0x300};
+  Meta->ExportBoundaries = {{"__start___ksymtab", ARMBase + 0x200},
+                            {"__stop___ksymtab", ARMBase + 0x218},
+                            {"__start___ksymtab_gpl", ARMBase + 0x218},
+                            {"__stop___ksymtab_gpl", ARMBase + 0x224},
+                            {"__start___kcrctab", ARMBase + 0x224},
+                            {"__stop___kcrctab", ARMBase + 0x22c},
+                            {"__start___kcrctab_gpl", ARMBase + 0x22c},
+                            {"__stop___kcrctab_gpl", ARMBase + 0x230}};
+  Image.AArch64LinuxKernel = Meta;
+  auto Exports = linuxKernelExports(Image);
+  ASSERT_EQ(Exports.size(), 3u);
+  EXPECT_EQ(Exports[0].Version, 7u);
+  EXPECT_EQ(Exports[1].Version, 11u);
+  EXPECT_EQ(Exports[2].Version, 13u);
+  EXPECT_EQ(Exports[2].Name, "counters");
+  EXPECT_EQ(Exports[2].Address, ARMBase + 0x170);
+  // Export bindings may include data. Explicit code queries additionally
+  // need an exact text name, four bytes and a legal entry address.
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.Tokens[1] = "Talpha";
+  Symbols.Tokens[2] = "Tother";
+  Symbols.Tokens[3] = "Dcounters";
+  auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+  Meta->EmbeddedTextStarts = {ARMBase + 0x100, ARMBase + 0x110,
+                              ARMBase + 0x170};
+  Names->append(ARMBase + 0x110, {1, 1});
+  Names->append(ARMBase + 0x170, {1, 2});
+  Names->append(ARMBase + 0x180, {1, 3});
+  Meta->EmbeddedTextNames = Names;
+  auto Text = linuxArm64TextExports(Image);
+  ASSERT_EQ(Text.size(), 1u);
+  EXPECT_EQ(Text[0].Name, "alpha");
+  EXPECT_EQ(Text[0].Version, 7u);
+  EXPECT_EQ(linuxArm64TextExports(Image, ARMBase + 0x100).size(), 1u);
+  EXPECT_TRUE(linuxArm64TextExports(Image, ARMBase + 0x104).empty());
+  EXPECT_TRUE(linuxArm64TextExports(Image, ARMBase + 0x110).empty());
+  EXPECT_TRUE(Image.Exports.empty());
+  EXPECT_TRUE(Image.Symbols.empty());
+  Image.Exports.push_back({"native", 1, ARMBase + 0x100});
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  Image.Exports.clear();
+  Meta->ReplacementRanges.emplace_back(ARMBase + 0x100, ARMBase + 0x108);
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  Meta->ReplacementRanges.clear();
+  S.Flags = SegmentFlags::Readable;
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Meta->ExportBoundaries["__stop___kcrctab"] -= 4;
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  Meta->ExportBoundaries["__stop___kcrctab"] += 4;
+  Meta->ExportBoundaries.erase("__start___ksymtab_gpl");
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+}
+
+TEST(LinuxKernelExports, AssemblyExportCanHaveNoNamespaceField) {
+  auto B = strippedKernel(Arch::X64);
+  nativePut(B, 0x208, 0, 4);
+  auto Image = loadBinaryBuffer({B, "kernel"});
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_NE(Image->findExport("alpha"), nullptr);
+  EXPECT_NE(Image->findExport("beta"), nullptr);
+}
+
+TEST(LinuxKernelExports, TextOnlyArm64NeedsTwoProvenRunsAndOneWholePool) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  auto &S = Image.addSegment(".text", ARMBase, 0x1000);
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  S.FileSz = S.Size;
+  auto K = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.AArch64LinuxKernel = K;
+  K->ReadOnlyData = {ARMBase + 0x180, ARMBase + 0xf00};
+  linux_arm64::KernelSymbols Symbols;
+  const llvm::StringRef Tokens[] = {"Tbeta", "Tzeta", "Talpha", "Tkappa"};
+  for (unsigned I = 0; I < 4; ++I)
+    Symbols.Tokens[I] = Tokens[I];
+  auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+  for (uint8_t I = 0; I < 4; ++I) {
+    K->EmbeddedTextStarts.push_back(ARMBase + 0x100 + I * 16);
+    Names->append(ARMBase + 0x110 + I * 16, {1, I});
+  }
+  K->EmbeddedTextNames = Names;
+  std::string B(S.FileSz, 0);
+  auto Emit = [&](unsigned Start) {
+    unsigned Pool = Start + 4 * 16;
+    for (unsigned I = 0; I < 4; ++I) {
+      auto Name = Tokens[I].drop_front();
+      const unsigned Record = Start + I * 12;
+      nativePut(B, Record, 0x100 + I * 16 - Record, 4);
+      nativePut(B, Record + 4, Pool - (Record + 4), 4);
+      nativePut(B, Start + 4 * 12 + 4 * I, 11 + I, 4);
+      B.replace(Pool, Name.size(), Name.str());
+      Pool += Name.size() + 1;
+    }
+  };
+  // Ordinary data can have the right spelling offsets and CRC boundary
+  // many times over. Self-references must not exhaust the search budget.
+  for (unsigned At = 0x500; At < 0xf00; At += 0x80) {
+    Emit(At);
+    nativePut(B, At, 8, 4);
+  }
+  auto Read = [&] {
+    K->ExportBoundaries.clear();
+    S.Data.assign(B.begin(), B.end());
+    linux_arm64::recoverTextOnlyExportTables(Image, *K);
+    return linuxKernelExports(Image);
+  };
+  Emit(0x200);
+  const auto Rows = Read();
+  ASSERT_EQ(Rows.size(), 4u);
+  EXPECT_EQ(Rows[2].Name, "alpha");
+  EXPECT_EQ(Rows[2].Version, 13u);
+  EXPECT_EQ(Rows[2].Address, ARMBase + 0x120);
+  EXPECT_EQ(linuxArm64TextExports(Image).size(), 4u);
+  K->ExportBoundaries.erase("__stop___ksymtab_gpl");
+  linux_arm64::recoverTextOnlyExportTables(Image, *K);
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+  // The correct label at a different address cannot confirm the record.
+  nativePut(B, 0x200, 0x110 - 0x200, 4);
+  EXPECT_TRUE(Read().empty());
+  Emit(0x200);
+  // A shifted string leaves one unaccounted byte after the CRC array.
+  B[0x240] = 0;
+  nativePut(B, 0x204, 0x241 - 0x204, 4);
+  EXPECT_TRUE(Read().empty());
+  Emit(0x200);
+  // Leave a hole within the pool while the names remain unchanged.
+  B.insert(0x24a, 1, 0);
+  B.pop_back();
+  nativePut(B, 0x21c, 0x24b - 0x21c, 4);
+  nativePut(B, 0x228, 0x251 - 0x228, 4);
+  EXPECT_TRUE(Read().empty());
+  B.erase(0x24a, 1);
+  B.push_back(0);
+  Emit(0x200);
+  ASSERT_EQ(Read().size(), 4u);
+  Emit(0x400);
+  EXPECT_TRUE(Read().empty());
+}
+
+TEST(LinuxKernelExports, BrokenStringsAndDuplicateNamesInvalidateTheTable) {
+  for (unsigned Field : {0x204, 0x208, 0x210, 0x220}) {
+    SCOPED_TRACE(Field);
+    auto B = strippedKernel(Arch::X64);
+    nativePut(B, Field, (Field == 0x210 ? 0x240 : 0x388) - Field, 4);
+    auto Image = loadBinaryBuffer({B, "kernel"});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->findSymbol("alpha"), nullptr);
+    EXPECT_EQ(Image->findExport("beta"), nullptr);
+  }
+}
+
+TEST(LinuxKernelExports, UserspaceAndUnalignedArmTextDoNotGainNames) {
+  for (bool Arm : {true, false}) {
+    auto B = strippedKernel(Arm ? Arch::AArch64 : Arch::X64);
+    if (Arm)
+      nativePut(B, 0x200, 0x101u - 0x200u, 4);
+    else
+      B[B.find("__ex_table")] = 'x';
+    auto Image = loadBinaryBuffer({B, "other"});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->findSymbol("alpha"), nullptr);
+    if (!Arm) {
+      EXPECT_EQ(Image->Entry, 0x100100u);
+      EXPECT_NE(identifyImageProfile(*Image).Domain, ImageDomain::Kernel);
+    }
+  }
+}
+
+} // namespace
+} // namespace neverd

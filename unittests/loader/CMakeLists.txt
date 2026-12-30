@@ -19,6 +19,8 @@ add_neverd_unittest(NeverDPEDispatchTableTests
 add_neverd_unittest(NeverDNativeBufferTests
   NativeBufferTests.cpp
   FileBufferTests.cpp
+  LinuxBootTests.cpp
+  LinuxKernelExportTests.cpp
   LoadCancellationTests.cpp
   LINK_COMPONENTS Loader Support
 )

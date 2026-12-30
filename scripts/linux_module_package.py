@@ -26,7 +26,7 @@ else:
     import linux_sparse
 
 
-MODULE_FILE = re.compile(r"([a-zA-Z0-9_-]+)\.ko(?:\.(?:gz|xz|zst|lz4|lzma))?")
+MODULE_FILE = re.compile(r"([a-zA-Z0-9_-]+)\.ko(?:\.(?:gz|bz2|xz|zst|lz4|lzma))?")
 # Bound the expanded tar, all staged files together, and metadata enumeration.
 MAX_BYTES = 512 << 20
 MAX_ENTRIES = 65536

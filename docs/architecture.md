@@ -30331,6 +30331,26 @@ Native Swift class virtual calls reuse the loader’s complete class-method ABI 
 
 CoreText `CTFontGetSize` and `CTFramesetterCreateWithAttributedString` use the existing compiler-derived C declaration catalog. All four macOS/iOS preprocessing profiles must agree, and the exact CoreText provider must export the symbol. Both take one opaque pointer; the former returns an eight-byte floating value and the latter an opaque pointer. Binding and publication recheck the complete architecture-specific ABI and import identity; these declarations add no memory, lifetime or noescape effects.
 
+## Linux kernel images and modules
+
+`LinuxBootLoader` unwraps Android boot images, x86 bzImage setup data and
+recognized compressed payloads before dispatching to the inner loader.
+It recognizes the arm64 Linux Image header in flat and EFI payloads.
+Linked x86 ELF and flat arm64 kernels can recover kallsyms without a
+companion ELF. The export reader checks the storage and any associated
+symbol versions independently of kallsyms.
+
+The bzip2 reader uses the same bounded stream loop for a standalone arm64
+Image, an Android boot payload and a compressed module. The x86 setup
+path first separates the little-endian Kbuild length from the member,
+then checks the expanded size.
+
+`readLinuxKernelConfig` reads one bounded gzip member from the decoded
+kernel or a declared configs module and checks the architecture.
+`readLinuxKernelBuild` checks a complete initial UTS record against the
+kernel banner and derives optional Android branch and KMI labels.
+Both queries borrow the decoded bytes.
+
 ## arm64 Linux alternatives
 
 A linked arm64 Linux alternatives record gives the patch site and replacement
@@ -35147,7 +35167,6 @@ The AAPCS64 combined-register save signature requires full-width X and Q
 stores. Narrow S/D homes of named scalar or homogeneous aggregate parameters
 cannot classify a fixed function as variadic or suppress its floating and
 stack parameter recovery.
-Linux kernel header recognition applies only to raw and PE images.
 
 Opaque SVE whole-register and FFR transfers retain their physical instruction
 operands. Register loads and RDFFR declare their physical output clobbers;

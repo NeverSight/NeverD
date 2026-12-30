@@ -36,6 +36,7 @@
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCEH.h"
 #include "neverd/loader/Rust/RustEH.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -164,7 +165,8 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   std::vector<va_t> SecBase(SectionsOr->size(), 0);
   if (IsRelocatable) {
     Progress.check();
-    auto Placed = elfObjectSectionAddresses<ELFT>(*SectionsOr);
+    auto Placed =
+        elfObjectSectionAddresses<ELFT>(*SectionsOr, EH.e_machine, ShStrTab);
     if (!Placed)
       return Placed.takeError();
     SecBase = std::move(*Placed);
@@ -383,6 +385,41 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   Progress.check();
   // --- PT_NOTE (build-id, ABI tag) ---
   elf_loader::parseNotes(ELF, Data, Size, Img);
+
+  if (isLinuxKernelTypeImage(Img)) {
+    // An x86 kernel can declare a physical entry, including one in .init.text
+    // inside a writable PT_LOAD. Resolve it only through a unique file-backed
+    // mapping and an executable section. Keep ordinary virtual entries intact.
+    if ((Img.Arch == Arch::X64 || Img.Arch == Arch::X86) && Img.Entry &&
+        !Img.containsVA(Img.Entry)) {
+      auto Headers = ELF.program_headers();
+      if (!Headers)
+        return Headers.takeError();
+      std::optional<va_t> Entry;
+      for (const auto &H : *Headers) {
+        if (H.p_type != llvm::ELF::PT_LOAD || Img.Entry < H.p_paddr ||
+            Img.Entry - H.p_paddr >= H.p_filesz)
+          continue;
+        const va_t Address = H.p_vaddr + (Img.Entry - H.p_paddr);
+        const auto *Section = Img.getSectionFor(Address);
+        if (Entry || !Section || !Section->isExecutable() ||
+            Address - Section->VA >= Section->FileSz) {
+          Entry.reset();
+          break;
+        }
+        Entry = Address;
+      }
+      if (Entry)
+        Img.Entry = *Entry;
+    }
+    if (!Img.ReadsStaticSymbols || llvm::none_of(Tables, [](const auto &SH) {
+          return SH.sh_type == llvm::ELF::SHT_SYMTAB;
+        })) {
+      elf_loader::detail::readLinuxKernelExports(Img);
+      if (Img.Arch == Arch::X64 || Img.Arch == Arch::X86)
+        elf_loader::detail::readX86KernelSymbols(Img, Progress);
+    }
+  }
 
   Progress.check();
   // --- .eh_frame_hdr ---
