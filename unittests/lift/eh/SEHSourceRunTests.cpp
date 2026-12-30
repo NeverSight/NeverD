@@ -51,6 +51,10 @@ struct Program {
 constexpr ImportLibrary Imports[] = {
     {"crt.lib", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nvprintf\nputs\nexit\n"
                 "abort\nmalloc\nfree\nmemcpy\nmemset\n"},
+    // HighC defines the RtlUnwind thunk from the original image and
+    // references its import slot. Resolve that slot first. The assembly
+    // fixture calls RtlUnwind directly and needs the next library's thunk.
+    {"unwind-slot.lib", "LIBRARY ntdll.dll\nEXPORTS\nRtlUnwind DATA\n"},
     {"ntdll.lib", "LIBRARY ntdll.dll\nEXPORTS\nRtlCaptureContext\n"
                   "RtlRestoreContext\nRtlUnwind\n__chkstk\n"},
     {"vcruntime.lib",
@@ -156,12 +160,8 @@ void expectExportsRunAsOriginal(const Program &P) {
   };
   const auto Link = [&](const std::vector<std::string> &Objects,
                         const std::string &Entry, const std::string &Image) {
-    // An export defines the thunk of an import a prototype is known for,
-    // which its library defines too.
-    std::vector<std::string> Args{"-nologo",         "-nodefaultlib",
-                                  "-entry:" + Entry, "-subsystem:console",
-                                  "-force:multiple", "-ignore:4006",
-                                  "-ignore:4088",    "-out:" + Image};
+    std::vector<std::string> Args{"-nologo", "-nodefaultlib", "-entry:" + Entry,
+                                  "-subsystem:console", "-out:" + Image};
     // The table of x86 handlers needs a note clang gives no assembler text.
     if (X86)
       Args.push_back("-safeseh:no");
