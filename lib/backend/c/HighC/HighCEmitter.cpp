@@ -6086,11 +6086,12 @@ void HighCWriter::writeImageObjects() {
   if (ImageObjects.empty())
     return;
   // Two separately translated functions may return pointers into the
-  // same anonymous table. Give complete, immutable ELF byte arrays one
+  // same anonymous table. Give complete, immutable ELF and Mach-O arrays one
   // link identity. A fragment, named object or relocated slot can have a
   // different storage contract in another unit.
   const auto ShareBytes = [&](const ImageBacking &Backing) {
-    if (Opts.WholeProgram || Opts.Format != BinaryFormat::ELF ||
+    if (Opts.WholeProgram ||
+        (Opts.Format != BinaryFormat::ELF && !Opts.Image->isMachO()) ||
         Backing.Align != 1 || Opts.Image->IsRelocatable)
       return false;
     const auto First = ImageObjects.find(Backing.Base);

@@ -11569,7 +11569,11 @@ storage copy, which a catch of the program's own type_info never matched. A
 virtual table or a VTT spans to the next symbol of its section (its segment
 where the image names no section), at most `kItaniumVTableMaxBytes`: each
 single-function unit of `Base`'s constructor and destructor defined its own
-`Base_vtable`, and Mach-O's linker refused the duplicate symbols. A catch compares type_info objects, and a
+`Base_vtable`, and Mach-O's linker refused the duplicate symbols. An
+artificial DWARF pointer declaration for a virtual table or VTT describes
+neither the table's extent nor a separate pointer at that address. Its
+definition still uses the table's ABI extent. A concrete object type keeps
+its declared size. A catch compares type_info objects, and a
 copy of one has none of the vtable pointers the loader relocates; the
 program's own object is the same in the image's process and in a program built
 again from the C. HighC declares each such object it reaches as bytes bound to
@@ -35008,12 +35012,19 @@ entire literal can establish its extent. An ordinary debug declaration keeps
 the object's identity. A string argument and an escaping address may share
 the same constant, even when the last string ends at the end of the table.
 
-Separate HighC views of a linked ELF image can each define the same complete
-anonymous read-only byte array. For a byte-aligned stretch without fixups,
+Separate HighC views of a linked ELF or Mach-O image can each define the same
+complete anonymous read-only byte array. For a byte-aligned stretch without fixups,
 the linker coalesces these definitions under a hidden weak symbol keyed by
 both ends of the stretch. This preserves pointer identity between callers.
 Named objects, partial views, writable bytes and whole-program definitions
 keep their ordinary linkage.
+
+On Darwin the stack guard's non-lazy pointer slot holds a runtime binding,
+not the address encoded in the file. Both C paths must read the imported
+storage and preserve the failure path. Require the same exact, non-weak
+binding as the Darwin runtime declarations. A call to the failure routine
+is not a binding for data. A rejected debug type with no width may have a
+display spelling, but it cannot choose the size of a C return value.
 
 An ELF image's entry for an import in its procedure linkage table is the linker's, not the program's: every call of it is the import's, and the link of the rebuilt program makes its own. A whole program's unit leaves such an entry out, with no note, as it leaves out a PE import veneer; a view of the entry alone still shows it. The unit wrote each as a function before, hundreds in a C++ program, and each called a name nothing defined, so no dynamically linked program linked again from its unit. The unit's calls name the import, which the unit declares as its header does: a record the header names by a typedef alone is spelled by that name (`HighCWriter::headerTypedefSpelling`), where the prototype's model gives it a tag (`struct glob_t`), which beside `<glob.h>` names another type than its `glob_t`. A main that never returns is still the program's main: C allows its declaration no function specifier, so the unit declares it without `_Noreturn` (`HighCWriter::isProgramMain`), where it named the function otherwise to keep the specifier and the program the unit builds had no main. A stripped gzip builds again from its unit and compresses as the original does, byte for byte.
 
