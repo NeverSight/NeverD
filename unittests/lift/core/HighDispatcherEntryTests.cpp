@@ -22,6 +22,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -125,7 +126,11 @@ class Machine {
       }
       case StmtKind::While: {
         const size_t Top = Steps.size();
-        std::vector<size_t> Exit{emit(Step::Unless, &S)}, Again;
+        // A rotated loop can spell while (1) with no condition. Like the
+        // C writer, only evaluate the test when the loop has one.
+        std::vector<size_t> Exit, Again;
+        if (S.Cond)
+          Exit.push_back(emit(Step::Unless, &S));
         compile(S.Body, &Exit, &Again);
         for (size_t I : Again)
           Steps[I].Target = Top;
@@ -138,7 +143,8 @@ class Machine {
         std::vector<size_t> Exit, Again;
         compile(S.Body, &Exit, &Again);
         land(Again);
-        Exit.push_back(emit(Step::Unless, &S));
+        if (S.Cond)
+          Exit.push_back(emit(Step::Unless, &S));
         emit(Step::Jump, nullptr, Top);
         land(Exit);
         break;
@@ -177,7 +183,8 @@ class Machine {
     }
   }
 
-  static uint64_t value(const HighExpr &E, const std::map<int, uint64_t> &At) {
+  using Values = std::array<uint64_t, Locals + 1>;
+  static uint64_t value(const HighExpr &E, const Values &At) {
     auto Of = [&](size_t I) { return value(*E.Operands.at(I), At); };
     if (E.Kind == ExprKind::Const)
       return E.ConstVal;
@@ -230,7 +237,8 @@ public:
   /// once, or when the call numbered \p Raises raises.
   std::vector<uint64_t> run(uint64_t X, std::optional<va_t> Pad = std::nullopt,
                             size_t Raises = 0) const {
-    std::map<int, uint64_t> At{{Input, X}};
+    Values At{};
+    At[Input] = X;
     for (int I = 1; I <= Locals; ++I)
       At[I] = 0xA0 + I;
     std::vector<uint64_t> Trace;
@@ -242,7 +250,7 @@ public:
       switch (Now.Kind) {
       case Step::Do:
         if (Now.S->Kind == StmtKind::Assign) {
-          At[Now.S->Dst->Var.Id] = value(*Now.S->Val, At);
+          At.at(Now.S->Dst->Var.Id) = value(*Now.S->Val, At);
           break;
         }
         for (const ExprPtr &Argument : Now.S->CallExpr->Operands)
@@ -277,19 +285,26 @@ public:
 /// A random body and the addresses in it that the unwinder enters.
 class Program {
   std::minstd_rand Random;
-  const bool Values;
+  const bool Values, Renamed;
   int Left;
   va_t Next = 0x1000;
   std::vector<va_t> Open;
 
   unsigned pick(unsigned N) { return Random() / 64 % N; }
 
+  ExprPtr local(int Id) const {
+    auto E = variable(Id);
+    if (Renamed && Id != Input)
+      E->Var.RenameTag = Id;
+    return E;
+  }
+
   ExprPtr condition() {
     // An input bit, or whether a local that a loop may change has one.
     const int Of = pick(4) ? Input : 1 + pick(Locals);
     return HighExpr::makeBinop(
         pick(2) ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL,
-        HighExpr::makeBinop(NdOp::INT_AND, variable(Of), number(1 << pick(3))),
+        HighExpr::makeBinop(NdOp::INT_AND, local(Of), number(1 << pick(3))),
         number(0));
   }
 
@@ -310,18 +325,18 @@ class Program {
     case 2: {
       S.Kind = StmtKind::Assign;
       const int To = 1 + pick(Locals), From = 1 + pick(Locals);
-      S.Dst = variable(To);
+      S.Dst = local(To);
       S.IsPhiCopy = Values && To != From && pick(2);
-      S.Val = S.IsPhiCopy ? variable(From)
+      S.Val = S.IsPhiCopy ? local(From)
               : pick(2)   ? number(pick(8))
-                          : HighExpr::makeBinop(NdOp::INT_ADD, variable(From),
+                          : HighExpr::makeBinop(NdOp::INT_ADD, local(From),
                                                 number(1 + pick(4)));
       break;
     }
     default:
       S.Kind = StmtKind::Call;
       S.CallExpr = HighExpr::makeCall(
-          "event", 0x9000, {number(S.Addr), variable(1 + pick(Locals))});
+          "event", 0x9000, {number(S.Addr), local(1 + pick(Locals))});
       break;
     case 6:
     case 7:
@@ -330,7 +345,7 @@ class Program {
       break;
     case 9:
       S.Kind = StmtKind::Return;
-      S.RetVal = variable(1 + pick(Locals));
+      S.RetVal = local(1 + pick(Locals));
       break;
     case 10:
       if (!InLoop && !InSwitch)
@@ -369,7 +384,7 @@ class Program {
     case 22: {
       S.Kind = StmtKind::Switch;
       S.SwitchExpr =
-          HighExpr::makeBinop(NdOp::INT_AND, variable(Input), number(3));
+          HighExpr::makeBinop(NdOp::INT_AND, local(Input), number(3));
       const unsigned Cases = 2 + pick(2);
       for (unsigned C = 0; C < Cases; ++C)
         S.Cases.push_back({C, Nested(InLoop, true)});
@@ -409,22 +424,22 @@ public:
 
   /// With \p Values a body for the rewrites of values: every local has one
   /// from the start, and some copies between them stand for a merge's.
-  explicit Program(unsigned Seed, bool Values = false)
-      : Random(Seed), Values(Values) {
+  explicit Program(unsigned Seed, bool Values = false, bool Renamed = false)
+      : Random(Seed), Values(Values), Renamed(Renamed) {
     Left = 6 + pick(12);
     Body = list(0, ~0u, false, false, false);
     for (int I = Values ? 1 : Locals + 1; I <= Locals; ++I) {
       HighStmt First;
       First.Kind = StmtKind::Assign;
       First.Addr = 0xff0;
-      First.Dst = variable(I);
+      First.Dst = local(I);
       First.Val = number(0x50 + I);
       Body.insert(Body.begin(), First);
     }
     HighStmt End;
     End.Kind = StmtKind::Return;
     End.Addr = Next += 0x10;
-    End.RetVal = variable(1);
+    End.RetVal = local(1);
     Body.push_back(End);
     Open.push_back(End.Addr);
     walkStmts(Body, [&](HighStmt &S) {
@@ -436,28 +451,160 @@ public:
   }
 };
 
-/// The first run of \p After that differs from \p Before's, described.  Runs
-/// that raise start at the call numbered \p FirstRaise; 0 enters a pad at
-/// once, with no local set.
-std::string difference(const std::vector<HighStmt> &Before,
-                       const std::vector<HighStmt> &After,
-                       const std::set<va_t> &Pads, size_t FirstRaise = 0) {
-  const Machine Was(Before), Is(After);
-  if (!Is.Complete)
-    return "a jump has no target";
-  for (uint64_t X = 0; X < 8; ++X) {
-    if (Was.run(X) != Is.run(X))
-      return "from the top with " + std::to_string(X);
-    for (const va_t Pad : Pads) {
-      if (!Is.holds(Pad))
+/// One reference execution per argument and entry. Each rewrite runs on an
+/// independent tree, but all of them must preserve these same observations.
+class ReferenceRuns {
+  struct Run {
+    uint64_t X;
+    std::optional<va_t> Pad;
+    size_t Raises;
+    std::vector<uint64_t> Trace;
+  };
+  std::vector<Run> Normal, Exceptional;
+
+  static std::string check(const Machine &After, const std::vector<Run> &Runs) {
+    for (const auto &R : Runs) {
+      if (R.Pad && !After.holds(*R.Pad))
         return "a pad has no label";
-      for (size_t Raises = FirstRaise; Raises < 4; ++Raises)
-        if (Was.run(X, Pad, Raises) != Is.run(X, Pad, Raises))
-          return "from a pad with " + std::to_string(X) + " at call " +
-                 std::to_string(Raises);
+      if (After.run(R.X, R.Pad, R.Raises) == R.Trace)
+        continue;
+      if (!R.Pad)
+        return "from the top with " + std::to_string(R.X);
+      return "from pad " + std::to_string(*R.Pad) + " with " +
+             std::to_string(R.X) + " at call " + std::to_string(R.Raises);
+    }
+    return {};
+  }
+
+public:
+  /// A raise at call zero enters the pad immediately, with no local set.
+  ReferenceRuns(const std::vector<HighStmt> &Before, const std::set<va_t> &Pads,
+                size_t FirstRaise = 0) {
+    const Machine Was(Before);
+    EXPECT_TRUE(Was.Complete);
+    for (uint64_t X = 0; X < 8; ++X) {
+      Normal.push_back({X, std::nullopt, 0, Was.run(X)});
+      for (const va_t Pad : Pads)
+        for (size_t Raises = FirstRaise; Raises < 4; ++Raises)
+          Exceptional.push_back({X, Pad, Raises, Was.run(X, Pad, Raises)});
     }
   }
-  return {};
+
+  std::string difference(const std::vector<HighStmt> &Body) const {
+    const Machine After(Body);
+    if (!After.Complete)
+      return "a jump has no target";
+    auto Why = check(After, Normal);
+    return Why.empty() ? check(After, Exceptional) : Why;
+  }
+
+  bool breaksOnlyPad(const std::vector<HighStmt> &Body) const {
+    const Machine After(Body);
+    return After.Complete && check(After, Normal).empty() &&
+           !check(After, Exceptional).empty();
+  }
+};
+
+/// The random bodies do not include grouped instructions or temporaries,
+/// and rarely put a pad on an empty label or a switch's sole exit.
+using Body = std::vector<HighStmt>;
+struct EntryExample {
+  Body Before;
+  va_t Entry;
+  bool SingleAssignment = false;
+};
+
+std::vector<EntryExample> entryExamples() {
+  constexpr va_t Pad = 0x1040, Join = 0x1060;
+  auto stmt = [](StmtKind Kind, va_t Address, Body Inner = {}) {
+    HighStmt S;
+    S.Kind = Kind;
+    S.Addr = Address;
+    S.Body = std::move(Inner);
+    if (Kind == StmtKind::If)
+      S.Cond =
+          HighExpr::makeBinop(NdOp::INT_NOTEQUAL, variable(Input), number(0));
+    if (Kind == StmtKind::While)
+      S.Cond = number(1);
+    return S;
+  };
+  auto ret = [&](va_t Address, ExprPtr Value) {
+    auto S = stmt(StmtKind::Return, Address);
+    S.RetVal = std::move(Value);
+    return S;
+  };
+  auto set = [&](va_t Address, uint64_t N) {
+    auto S = stmt(StmtKind::Assign, Address);
+    S.Dst = variable(1);
+    S.Val = number(N);
+    return S;
+  };
+  auto jump = [&](va_t Address, va_t Target) {
+    auto S = stmt(StmtKind::Goto, Address);
+    S.GotoTarget = Target;
+    return S;
+  };
+  auto dispatch = [&](Body Arm, Body Default) {
+    auto S = stmt(StmtKind::Switch, 0x1010);
+    S.SwitchExpr = variable(Input);
+    auto &C = S.Cases.emplace_back();
+    C.Value = 1;
+    C.Body = std::move(Arm);
+    S.DefaultBody = std::move(Default);
+    return S;
+  };
+  const auto Result = ret(Join, variable(1));
+  const auto Stop = stmt(StmtKind::Break, 0x1020);
+  const auto Empty = stmt(StmtKind::Nop, Pad);
+  std::vector<EntryExample> Cases;
+  auto add = [&](Body B) { Cases.push_back({std::move(B), Pad}); };
+
+  // An address on a group, not on either effect, or on an empty suffix.
+  add({stmt(StmtKind::Block, Pad, {set(0, 3), set(0, 7)}), Result});
+  add({stmt(StmtKind::While, 0x1010, {ret(0x1020, number(3)), Empty}), Result});
+  add({stmt(StmtKind::While, 0x1010, {Stop, ret(0x1030, number(2))}),
+       jump(0x1038, 0x1030), Empty});
+  auto Incoming = set(0x1020, 2);
+  Incoming.Val = HighExpr::makeBinop(NdOp::INT_ADD, variable(Input), number(2));
+  add({stmt(StmtKind::If, 0x1010, {Incoming, jump(0x1030, Join)}), Empty,
+       set(0x1050, 7), Result});
+
+  // The first occurrence of a label wins even if a handler or another
+  // branch carries a second copy of the same instruction.
+  auto Try = stmt(StmtKind::SEHTry, 0x1010, {jump(Pad, Join)});
+  auto &Handler = Try.EHClauses.emplace_back();
+  Handler.Kind = HighEHClauseKind::SEHExcept;
+  Handler.HandlerVA = 0x1030;
+  Try.EHClauseBodies = {{set(0x1030, 2), ret(Pad, number(1))}};
+  add({Try, ret(Join, number(2))});
+  auto S = dispatch({Stop}, {ret(Pad, number(2))});
+  add({S, ret(Pad, number(3))});
+  auto &Other = S.Cases.emplace_back();
+  Other.Value = 2;
+  Other.Body = {jump(0x1030, Join)};
+  add({S, set(Pad, 3), Result});
+
+  // Enter directly on the transfer rather than its condition.
+  S = dispatch({ret(0x1020, number(3))}, {jump(Pad, Join)});
+  add({stmt(StmtKind::If, 0x1000, {S}), Result});
+  Cases.push_back({{stmt(StmtKind::If, 0x1000, {S}), Result}, Join});
+  add({stmt(StmtKind::If, 0x1000, {ret(0x1010, number(2)), set(0x1020, 7)}),
+       stmt(StmtKind::If, 0x1030, {jump(Pad, 0x1020)}), Result});
+
+  // Two copies of a return tail. The pad can skip the first definition.
+  auto Temp = variable(1);
+  Temp->Var.Kind = MedVar::Temp;
+  auto A = set(0x1030, 3), B = set(0x1050, 7);
+  A.Dst = B.Dst = Temp;
+  add({stmt(StmtKind::If, 0x1010, {A, ret(Pad, Temp)}), B, ret(Join, Temp)});
+
+  // Copying the return tail preserves the result but duplicates the
+  // dispatcher's assignment. Check its multiplicity as well.
+  Cases.push_back(
+      {{jump(0x1010, Pad), ret(0x1020, number(5)), set(Pad, 7), Result},
+       Pad,
+       true});
+  return Cases;
 }
 
 using Entries = std::set<va_t>;
@@ -517,39 +664,80 @@ const std::vector<Rewrite> &rewrites() {
   return All;
 }
 
-/// How many bodies a rewrite changed, and how many it broke untold of a pad.
+/// How many bodies a rewrite changed, and how often hiding a pad changed
+/// its observable behavior or duplicated its protected assignment.
 struct Tally {
-  unsigned Changed = 0, Broke = 0;
+  unsigned Changed = 0, Broke = 0, Duplicated = 0;
 };
 
 void expectTold(const std::map<std::string, Tally> &Tallies) {
   for (const auto &[Name, Of] : Tallies) {
-    std::cout << Name << ' ' << Of.Changed << ' ' << Of.Broke << '\n';
+    std::cout << Name << ' ' << Of.Changed << ' ' << Of.Broke << ' '
+              << Of.Duplicated << '\n';
     EXPECT_NE(Of.Changed, 0u) << Name << " rewrote no body";
-    EXPECT_NE(Of.Broke, 0u) << Name << " broke no pad it was not told of";
+    if (Name == "duplicateSmallReturnTails") {
+      // Copies of a pure suffix have the same result at either site.
+      EXPECT_NE(Of.Duplicated, 0u) << Name;
+    } else {
+      EXPECT_NE(Of.Broke, 0u)
+          << Name << " did not exercise the dispatcher entry guard";
+    }
   }
 }
 
 TEST(HighDispatcherEntries, EachRewriteKeepsWhatRunsFromAPad) {
   std::map<std::string, Tally> Tallies;
+  const auto Examples = entryExamples();
+  for (size_t I = 0; I < Examples.size(); ++I) {
+    const auto &[Before, Pad, SingleAssignment] = Examples[I];
+    const ReferenceRuns Expected(Before, {Pad});
+    for (const Rewrite &R : rewrites()) {
+      SCOPED_TRACE(R.Name);
+      SCOPED_TRACE(I);
+      HighFunc With, Without;
+      With.Entry = Without.Entry = 0x1000;
+      With.Body = entryExamples()[I].Before;
+      Without.Body = entryExamples()[I].Before;
+      R.Run(With, {Pad});
+      R.Run(Without, {});
+      ASSERT_EQ(Expected.difference(With.Body), "") << printed(With.Body);
+      Tally &Of = Tallies[R.Name];
+      Of.Changed += printed(With.Body) != printed(Before);
+      Of.Broke += Expected.breaksOnlyPad(Without.Body);
+      if (SingleAssignment) {
+        auto Assignments = [](const HighFunc &F) {
+          unsigned Count = 0;
+          walkStmts(F.Body, [&](const HighStmt &S) {
+            Count += S.Kind == StmtKind::Assign;
+          });
+          return Count;
+        };
+        EXPECT_EQ(Assignments(With), 1u);
+        Of.Duplicated += Assignments(Without) > 1;
+      }
+    }
+  }
   for (unsigned Seed = 1; Seed <= 20000; ++Seed) {
     const Program P(Seed);
+    const ReferenceRuns Expected(P.Body, P.Pads);
+    const std::string Original = printed(P.Body);
     for (const Rewrite &R : rewrites()) {
       HighFunc Told;
       Told.Entry = 0x1000;
-      Told.Body = P.Body;
-      HighFunc Untold = Told;
+      HighFunc Untold;
+      Untold.Entry = Told.Entry;
+      Told.Body = Program(Seed).Body;
+      Untold.Body = Program(Seed).Body;
       R.Run(Told, P.Pads);
       Tally &Of = Tallies[R.Name];
-      Of.Changed += printed(Told.Body) != printed(P.Body);
-      ASSERT_EQ(difference(P.Body, Told.Body, P.Pads), "")
+      Of.Changed += printed(Told.Body) != Original;
+      ASSERT_EQ(Expected.difference(Told.Body), "")
           << R.Name << ", seed " << Seed << ", pads "
           << testing::PrintToString(P.Pads) << "\n"
           << printed(P.Body) << "-->\n"
           << printed(Told.Body);
       R.Run(Untold, {});
-      Of.Broke += difference(P.Body, Untold.Body, {}).empty() &&
-                  !difference(P.Body, Untold.Body, P.Pads).empty();
+      Of.Broke += Expected.breaksOnlyPad(Untold.Body);
     }
   }
   expectTold(Tallies);
@@ -588,15 +776,51 @@ TEST(HighDispatcherEntries,
   }
 }
 
+TEST(HighDispatcherEntries, TheOtherArmOfAThrowKeepsItsBlockAndEntry) {
+  HighStmt Throw;
+  Throw.Kind = StmtKind::Call;
+  Throw.Addr = 0x1010;
+  Throw.CallExpr = HighExpr::makeCall("_CxxThrowException", 0x5000, {});
+  HighStmt Set;
+  Set.Kind = StmtKind::Assign;
+  Set.Addr = 0x1030;
+  Set.Dst = variable(1);
+  Set.Val = number(7);
+  HighStmt Block;
+  Block.Kind = StmtKind::Block;
+  Block.Addr = 0x1020;
+  Block.Body = {Set};
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Addr = 0x1000;
+  Branch.Cond = variable(Input);
+  Branch.Body = {Throw};
+  Branch.ElseBody = {Block};
+  HighStmt Ret;
+  Ret.Kind = StmtKind::Return;
+  Ret.Addr = 0x1040;
+  Ret.RetVal = variable(1);
+  HighFunc F;
+  F.Entry = Branch.Addr;
+  F.Body = {Branch, Ret};
+  structureIfElse(F, 10, nullptr, {Block.Addr});
+  Machine After(F.Body);
+  EXPECT_EQ(After.run(0), std::vector<uint64_t>({7}));
+  ASSERT_TRUE(After.holds(Block.Addr));
+  EXPECT_EQ(After.run(1, Block.Addr), std::vector<uint64_t>({7}));
+}
+
 TEST(HighDispatcherEntries, EachValueRewriteKeepsWhatAPadReads) {
   struct ValueRewrite {
     const char *Name;
     std::function<void(HighFunc &)> Run;
+    bool Renamed = false;
   };
   const std::vector<ValueRewrite> Rewrites = {
       {"foldCopiesIntoDefinitions",
        [](HighFunc &F) { foldCopiesIntoDefinitions(F); }},
-      {"coalesceHighPhiCopies", [](HighFunc &F) { coalesceHighPhiCopies(F); }},
+      {"coalesceHighPhiCopies", [](HighFunc &F) { coalesceHighPhiCopies(F); },
+       true},
       {"eliminateHighDeadPhiCopies",
        [](HighFunc &F) { eliminateHighDeadPhiCopies(F); }},
       {"eliminateUnusedValues", [](HighFunc &F) { eliminateUnusedValues(F); }},
@@ -605,9 +829,12 @@ TEST(HighDispatcherEntries, EachValueRewriteKeepsWhatAPadReads) {
   std::map<std::string, Tally> Tallies;
   for (unsigned Seed = 1; Seed <= 40000; ++Seed) {
     const Program P(Seed, /*Values=*/true);
+    const ReferenceRuns Expected(P.Body, P.Pads, /*FirstRaise=*/1);
+    const std::string Original = printed(P.Body);
+    const std::string Renamed =
+        printed(Program(Seed, /*Values=*/true, /*Renamed=*/true).Body);
     HighFunc Untold;
     Untold.Entry = 0xff0;
-    Untold.Body = P.Body;
     HighFunc Told = Untold;
     auto &EH = Told.ExceptionMetadata.emplace();
     EH.Personality = ExceptionPersonality::GxxPersonalityV0;
@@ -621,17 +848,22 @@ TEST(HighDispatcherEntries, EachValueRewriteKeepsWhatAPadReads) {
     }
     for (const ValueRewrite &R : Rewrites) {
       HighFunc With = Told, Without = Untold;
+      // Coalescing works on renamed locals and rewrites shared expressions
+      // in place. Generate independent trees so neither run can change the
+      // original or the other run's input.
+      With.Body = Program(Seed, /*Values=*/true, R.Renamed).Body;
+      Without.Body = Program(Seed, /*Values=*/true, R.Renamed).Body;
+      const auto &Before = R.Renamed ? Renamed : Original;
       R.Run(With);
       Tally &Of = Tallies[R.Name];
-      Of.Changed += printed(With.Body) != printed(P.Body);
-      ASSERT_EQ(difference(P.Body, With.Body, P.Pads, 1), "")
+      Of.Changed += printed(With.Body) != Before;
+      ASSERT_EQ(Expected.difference(With.Body), "")
           << R.Name << ", seed " << Seed << ", pads "
           << testing::PrintToString(P.Pads) << "\n"
-          << printed(P.Body) << "-->\n"
+          << Before << "-->\n"
           << printed(With.Body);
       R.Run(Without);
-      Of.Broke += difference(P.Body, Without.Body, {}).empty() &&
-                  !difference(P.Body, Without.Body, P.Pads, 1).empty();
+      Of.Broke += Expected.breaksOnlyPad(Without.Body);
     }
   }
   expectTold(Tallies);

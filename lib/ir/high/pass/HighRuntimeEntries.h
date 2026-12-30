@@ -21,10 +21,26 @@
 
 namespace neverd {
 
+/// Where the unwinder can resume \p Func after a call or a fault.
+inline std::set<va_t> landingPads(const HighFunc &Func) {
+  std::set<va_t> Pads;
+  if (Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
+      Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm)
+    for (const ItaniumCallSite &Site :
+         Func.ExceptionMetadata->Itanium->CallSites)
+      if (Site.LandingPadVA && Site.LandingPadVA != InvalidVA)
+        Pads.insert(Site.LandingPadVA);
+  return Pads;
+}
+
 /// The addresses of \p Func that the exception runtime enters, whether or not
 /// a statement names them.
 inline std::set<va_t> runtimeEntries(const HighFunc &Func) {
   std::set<va_t> Entries = Func.CxxContinuationTargets;
+  // The loader enumerates only entries inside known code ranges. The
+  // statement tree can also hold a landing pad with no owning range yet.
+  // Keep its label wherever the source flow can enter it.
+  Entries.merge(landingPads(Func));
   if (Func.ExceptionMetadata)
     visitExceptionEntryPoints(
         *Func.ExceptionMetadata,
@@ -34,18 +50,6 @@ inline std::set<va_t> runtimeEntries(const HighFunc &Func) {
   for (const MedSEHLocalUnwindExit &Exit : Func.SEHLocalUnwindExits)
     Entries.insert(Exit.Target);
   return Entries;
-}
-
-/// Where the unwinder can resume \p Func after a call or a fault.
-inline std::set<va_t> landingPads(const HighFunc &Func) {
-  std::set<va_t> Pads;
-  if (Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
-      Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm)
-    for (const ItaniumCallSite &Site :
-         Func.ExceptionMetadata->Itanium->CallSites)
-      if (Site.LandingPadVA)
-        Pads.insert(Site.LandingPadVA);
-  return Pads;
 }
 
 } // namespace neverd

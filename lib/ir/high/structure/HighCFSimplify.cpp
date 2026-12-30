@@ -66,12 +66,14 @@ namespace {
 /// parent's address prints under the parent's label.
 class LabelStarts {
   std::set<va_t> Entered;
-  std::map<va_t, unsigned> Starts;
+  StatementStarts Starts;
 
-  void count(const std::vector<HighStmt> &L, va_t Parent) {
-    for (size_t I = 0; I < L.size(); ++I) {
-      const HighStmt &S = L[I];
-      if (beginsGroup(L, I, Parent))
+public:
+  explicit LabelStarts(const std::vector<HighStmt> &Body,
+                       const std::set<va_t> &DispatcherEntries = {})
+      : Entered(DispatcherEntries) {
+    walkAddressGroups(Body, [&](const HighStmt &S, bool StartsGroup) {
+      if (StartsGroup)
         ++Starts[S.Addr];
       if (S.Kind == StmtKind::Goto)
         Entered.insert(S.GotoTarget);
@@ -80,28 +82,7 @@ class LabelStarts {
         Entered.insert(Clause.ContinuationVAs.begin(),
                        Clause.ContinuationVAs.end());
       }
-      count(S.Body, S.Addr);
-      count(S.ElseBody, 0);
-      for (const auto &C : S.Cases)
-        count(C.Body, 0);
-      count(S.DefaultBody, 0);
-      for (const auto &ClauseBody : S.EHClauseBodies)
-        count(ClauseBody, 0);
-    }
-  }
-
-public:
-  explicit LabelStarts(const std::vector<HighStmt> &Body,
-                       const std::set<va_t> &DispatcherEntries = {})
-      : Entered(DispatcherEntries) {
-    count(Body, 0);
-  }
-
-  static bool beginsGroup(const std::vector<HighStmt> &L, size_t I,
-                          va_t Parent) {
-    const va_t Addr = L[I].Addr;
-    return Addr != 0 && Addr != InvalidVA &&
-           Addr != (I == 0 ? Parent : L[I - 1].Addr);
+    });
   }
 
   const std::set<va_t> &entered() const { return Entered; }
@@ -948,7 +929,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
         for (size_t I = 0; I < L.size(); ++I) {
           const va_t X = L[I].Addr;
           if (!Addressed(X) || Pinned.count(X) || UsesOf(X) < 2 ||
-              !Starts.unique(X) || !LabelStarts::beginsGroup(L, I, Parent) ||
+              !Starts.unique(X) || !beginsAddressGroup(L, I, Parent) ||
               Tails.count(X))
             continue;
           size_t Before = I;
@@ -1331,7 +1312,7 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
           const va_t Label = Stmts[I].Addr;
           if (Starts.unique(Label) && !Tails.count(Label) &&
               !DispatcherEntries.count(Label) &&
-              LabelStarts::beginsGroup(Stmts, I, Parent))
+              beginsAddressGroup(Stmts, I, Parent))
             if (auto Tail = TailAt(Stmts, I, Cont, Ctx)) {
               Tails.emplace(Label, std::move(*Tail));
               TailContexts.emplace(Label, Ctx);
@@ -2194,6 +2175,18 @@ static bool anyAddressEntered(const HighStmt &S, const Pred &Entered) {
   return false;
 }
 
+/// Moving a suffix past another occurrence of one of its labels can change
+/// which statement a jump or the exception dispatcher reaches first.
+static bool hasSharedEntry(llvm::ArrayRef<HighStmt> Stmts,
+                           const LabelStarts &Labels) {
+  return llvm::any_of(Stmts, [&](const HighStmt &S) {
+    return anyAddressEntered(S, [&](va_t Addr) {
+      return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr) &&
+             !Labels.unique(Addr);
+    });
+  });
+}
+
 /// A statement after which control never reaches the next one: a return or
 /// jump, a call to a known noreturn function (KeBugCheckEx, ExRaiseStatus...),
 /// a terminating trap such as the fail-fast, or an endless loop.
@@ -2294,8 +2287,8 @@ bool leavesByItsTable(const HighFunc &Func, const HighStmt &S) {
                       [&](uint64_t Value) { return Values.count(Value) != 0; });
 }
 
-/// Two statement lists of assignments, stores, returns and gotos that do the
-/// same thing and contain no entered label.
+/// Two straight-line statement lists that do the same thing. The caller must
+/// check for labels before discarding either list.
 static bool sameStraightLineBody(const std::vector<HighStmt> &A,
                                  const std::vector<HighStmt> &B) {
   if (A.size() != B.size())
@@ -2600,9 +2593,9 @@ static bool loopTopEntered(const HighStmt &Loop, const Pred &Entered) {
 
 bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
-  std::map<va_t, unsigned> Uses = countEntryJumps(Body, DispatcherEntries);
+  const LabelStarts Labels(Body, DispatcherEntries);
   auto Entered = [&](va_t Addr) {
-    return Addr != 0 && Addr != InvalidVA && Uses.count(Addr);
+    return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr);
   };
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
@@ -2631,7 +2624,8 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
                  !(Entered(Loop.Body[J].Addr) &&
                    Loop.Body[J - 1].Addr != Loop.Body[J].Addr))
             ++J;
-          if (J >= Loop.Body.size())
+          if (J >= Loop.Body.size() ||
+              hasSharedEntry(llvm::ArrayRef(Loop.Body).drop_front(J), Labels))
             continue;
           std::rotate(Loop.Body.begin(), Loop.Body.begin() + J,
                       Loop.Body.end());
@@ -2657,7 +2651,7 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
           if (J == Loop.Body.size() || J == 0)
             continue;
           const va_t X = Loop.Body[J].Addr;
-          if (!Entered(X) || Loop.Body[J - 1].Addr == X)
+          if (!Entered(X) || !Labels.unique(X) || Loop.Body[J - 1].Addr == X)
             continue;
           bool OnlyX = true;
           for (size_t Q = J; Q < Loop.Body.size(); ++Q)
@@ -2846,15 +2840,15 @@ bool recoverHighLoopTests(HighFunc &Function,
 
 bool hoistLoopExitTests(std::vector<HighStmt> &Body,
                         const std::set<va_t> &DispatcherEntries) {
-  std::map<va_t, unsigned> Uses = countEntryJumps(Body, DispatcherEntries);
+  const LabelStarts Labels(Body, DispatcherEntries);
   auto Entered = [&](va_t Addr) {
-    return Addr != 0 && Addr != InvalidVA && Uses.count(Addr);
+    return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr);
   };
   auto ExitTest = [&](const HighStmt &S) {
     return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
            S.Body.size() == 1 && S.Body[0].Kind == StmtKind::Goto &&
            S.Body[0].GotoTarget != 0 && S.Body[0].GotoTarget != InvalidVA &&
-           !Entered(S.Addr);
+           !Entered(S.Addr) && !hasSharedEntry(S.Body, Labels);
   };
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
@@ -2961,7 +2955,8 @@ static HighStmt *findOnlyLoopBreak(std::vector<HighStmt> &Stmts,
 
 bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
                                const std::set<va_t> &DispatcherEntries) {
-  const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
+  const LabelStarts Labels(Body, DispatcherEntries);
+  const auto &Targets = Labels.entered();
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -2994,7 +2989,7 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
             JumpsBack |=
                 S.Kind == StmtKind::Goto && LoopLabels.count(S.GotoTarget);
           });
-          if (!JumpsBack)
+          if (!JumpsBack || hasSharedEntry(Tail, Labels))
             continue;
           unsigned Breaks = 0;
           HighStmt *Break = findOnlyLoopBreak(Loop.Body, Breaks);
@@ -4075,7 +4070,8 @@ bool hoistSharedArmTails(std::vector<HighStmt> &Body,
   bool Changed = false;
   // A removed jump at an entered address leaves an empty anchor so its label
   // still exists.
-  const std::set<va_t> Entered = collectEntryTargets(Body, DispatcherEntries);
+  const LabelStarts Labels(Body, DispatcherEntries);
+  const auto &Entered = Labels.entered();
   // The index of the statement that starts label \p X at the top of \p Arm,
   // past its first statement; 0 when there is none.
   auto SuffixAt = [](const std::vector<HighStmt> &Arm, va_t X) -> size_t {
@@ -4107,7 +4103,8 @@ bool hoistSharedArmTails(std::vector<HighStmt> &Body,
         if (Other.empty() || Other.back().Kind != StmtKind::Goto)
           continue;
         const size_t K = SuffixAt(Owner, Other.back().GotoTarget);
-        if (K == 0)
+        if (K == 0 ||
+            hasSharedEntry(llvm::ArrayRef(Owner).drop_front(K), Labels))
           continue;
         std::vector<HighStmt> Suffix(std::make_move_iterator(Owner.begin() + K),
                                      std::make_move_iterator(Owner.end()));
@@ -4156,6 +4153,8 @@ bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,
               Test.Kind != StmtKind::If || !Test.Cond ||
               !Test.ElseBody.empty() || Test.Body.size() != 1 ||
               Test.Body[0].Kind != StmtKind::Goto ||
+              (Test.Body[0].Addr != 0 && Test.Body[0].Addr != InvalidVA &&
+               Uses.count(Test.Body[0].Addr)) ||
               (Test.Addr != 0 && Test.Addr != InvalidVA &&
                Uses.count(Test.Addr)))
             continue;
@@ -4205,6 +4204,7 @@ bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,
 bool groupSwitchCases(std::vector<HighStmt> &Body,
                       const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses = countEntryJumps(Body, DispatcherEntries);
+  const LabelStarts Labels(Body);
   auto labeled = [&](const HighStmt &S) {
     return S.Addr != 0 && S.Addr != InvalidVA && Uses.count(S.Addr) != 0;
   };
@@ -4259,8 +4259,10 @@ bool groupSwitchCases(std::vector<HighStmt> &Body,
             Visit(ClauseBody);
           if (S.Kind != StmtKind::Switch || S.Cases.empty())
             continue;
-          if (I + 1 < L.size() && L[I + 1].Addr != 0 &&
-              L[I + 1].Addr != InvalidVA && L[I + 1].Addr != S.Addr) {
+          // A case can start at the address of the switch follow. The
+          // first label then belongs to that case and a break bypasses it.
+          if (I + 1 < L.size() && L[I + 1].Addr != S.Addr &&
+              Labels.unique(L[I + 1].Addr)) {
             const va_t Next = L[I + 1].Addr;
             for (SwitchCase &C : S.Cases)
               Changed |= GotoNextToBreak(C.Body, Next);
@@ -4361,9 +4363,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
         S.GotoTarget != InvalidVA)
       ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
+    for (const HighEHClause &Clause : S.EHClauses) {
       if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
         Pinned.insert(Clause.HandlerVA);
+      Pinned.insert(Clause.ContinuationVAs.begin(),
+                    Clause.ContinuationVAs.end());
+    }
   });
   // The jumps that enter \p Addr, whatever else enters it.
   auto jumpsTo = [&](va_t Addr) -> unsigned {
@@ -4379,9 +4384,10 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     return It == Uses.end() ? 0 : It->second;
   };
   auto isTerminator = [](const HighStmt &S) { return endsItsBlock(S); };
-  auto isCondGoto = [](const HighStmt &S) {
+  auto isCondGoto = [&](const HighStmt &S) {
     return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
            S.Body.size() == 1 && S.Body[0].Kind == StmtKind::Goto &&
+           (S.Body[0].Addr == S.Addr || !usesOf(S.Body[0].Addr)) &&
            S.Body[0].GotoTarget != 0 && S.Body[0].GotoTarget != InvalidVA;
   };
   // A statement starts an entered label when its address is referenced and
@@ -4393,24 +4399,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
   // Statements starting each address anywhere in the tree.  A copied tail
   // keeps its addresses, so a jump names one statement only when exactly one
   // starts its target.
-  std::unordered_map<va_t, unsigned> AddressStarts;
-  std::function<void(const std::vector<HighStmt> &)> CountStarts =
-      [&](const std::vector<HighStmt> &L) {
-        for (size_t I = 0; I < L.size(); ++I) {
-          const HighStmt &S = L[I];
-          if (S.Addr != 0 && S.Addr != InvalidVA &&
-              (I == 0 || L[I - 1].Addr != S.Addr))
-            ++AddressStarts[S.Addr];
-          CountStarts(S.Body);
-          CountStarts(S.ElseBody);
-          for (const auto &C : S.Cases)
-            CountStarts(C.Body);
-          CountStarts(S.DefaultBody);
-          for (const auto &ClauseBody : S.EHClauseBodies)
-            CountStarts(ClauseBody);
-        }
-      };
-  CountStarts(Body);
+  StatementStarts AddressStarts = statementStarts(Body);
+  // A search within one list cannot resolve a jump whose label also
+  // occurs in another arm. Keep its first entry in place.
+  for (const auto &[Address, Count] : AddressStarts)
+    if (Count > 1 && jumpsTo(Address))
+      Pinned.insert(Address);
 
   VarKeyMap<int> Reads;
   auto CountFast = [&](auto &&Self, const ExprPtr &E, size_t &Remaining,
@@ -4739,8 +4733,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     });
   };
 
-  std::function<void(std::vector<HighStmt> &)> Visit = [&](std::vector<HighStmt>
-                                                               &L) {
+  std::function<void(std::vector<HighStmt> &, va_t)> Visit;
+  Visit = [&](std::vector<HighStmt> &L, va_t Parent) {
     // The addresses of statements L has held. A label search for an address
     // L has none of need not rescan the rest of L for every jump to it:
     // statements leave L freely, and the rewrites that bring one in add it.
@@ -4749,17 +4743,23 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       Held.insert(S.Addr);
     // The first label at Addr after L[I], or L.size().
     const auto labelAfter = [&](size_t I, va_t Addr) {
+      if (AddressStarts[Addr] != 1)
+        return L.size();
       size_t J = Held.count(Addr) ? I + 1 : L.size();
       while (J < L.size() && !(L[J].Addr == Addr && labelStart(L, J)))
         ++J;
       return J;
     };
     // One past the last label at Addr before L[I], or 0.
-    const auto labelBefore = [&](size_t I, va_t Addr) {
+    const auto labelBefore = [&](size_t I, va_t Addr) -> size_t {
+      if (AddressStarts[Addr] != 1)
+        return 0;
       size_t K = Held.count(Addr) ? I : 0;
       while (K > 0 && !(L[K - 1].Addr == Addr && labelStart(L, K - 1)))
         --K;
-      return K;
+      // The first instruction of an arm can belong to its enclosing test.
+      // A jump to that instruction repeats the test as well.
+      return K && beginsAddressGroup(L, K - 1, Parent) ? K : 0;
     };
     for (size_t I = 0; I < L.size(); ++I) {
       // `if (c) {} else { A }`  ->  `if (!c) { A }`.
@@ -4894,7 +4894,9 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
              !labelStart(L, I + 1) && !L[I].Body.empty() &&
              (L[I].Body.back().Kind == StmtKind::Return ||
               L[I].Body.back().Kind == StmtKind::Goto) &&
-             sameStraightLineBody(L[I].Body, L[I + 1].Body)) {
+             sameStraightLineBody(L[I].Body, L[I + 1].Body) &&
+             llvm::none_of(L[I + 1].Body,
+                           [&](const HighStmt &S) { return usesOf(S.Addr); })) {
         ExprPtr Merged =
             HighExpr::makeBinop(NdOp::BOOL_OR, L[I].Cond, L[I + 1].Cond);
         Merged->Type = NdType::makeInt(1, false);
@@ -4994,6 +4996,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
           L[I + 1].Kind == StmtKind::If && L[I + 1].Cond &&
           L[I + 1].ElseBody.empty() && !L[I + 1].Body.empty() &&
           !labelStart(L, I + 1) &&
+          AddressStarts[L[I].Body[0].GotoTarget] == 1 &&
+          beginsAddressGroup(L[I + 1].Body, 0, L[I + 1].Addr) &&
           L[I + 1].Body.front().Addr == L[I].Body[0].GotoTarget) {
         --Uses[L[I].Body[0].GotoTarget];
         ExprPtr Merged =
@@ -5107,7 +5111,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
         while (J < Else.size() &&
                !(Else[J].Addr == Y && (J == 0 || Else[J - 1].Addr != Y)))
           ++J;
-        if (J < Else.size()) {
+        if (J < Else.size() && AddressStarts[Y] == 1) {
           --Uses[Y];
           popGoto(L[I].Body);
           std::vector<HighStmt> Tail(std::make_move_iterator(Else.begin() + J),
@@ -5159,6 +5163,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       // back into T becomes the fall-through out of the if.
       if (SpliceRegions && L[I].Kind == StmtKind::If && L[I].Cond &&
           L[I].ElseBody.empty() && !L[I].Body.empty() && I + 1 < L.size() &&
+          beginsAddressGroup(L[I].Body, 0, L[I].Addr) &&
           labelStart(L[I].Body, 0) && usesOf(L[I].Body.front().Addr) != ~0u) {
         // A label after the last jump still runs past the end.
         auto LastOf = [&](const std::vector<HighStmt> &Stmts,
@@ -5192,7 +5197,9 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
               };
           Collect(L, I + 1);
           walkStmts(L[I].Body, [&](const HighStmt &S) {
-            TEntersR |= S.Kind == StmtKind::Goto && RLabels.count(S.GotoTarget);
+            // Putting R first must not redirect an entry shared with T.
+            TEntersR |= RLabels.count(S.Addr) || (S.Kind == StmtKind::Goto &&
+                                                  RLabels.count(S.GotoTarget));
           });
           if (!TEntersR) {
             std::vector<HighStmt> T = std::move(L[I].Body);
@@ -5260,16 +5267,16 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       }
     }
     for (HighStmt &S : L) {
-      Visit(S.Body);
-      Visit(S.ElseBody);
+      Visit(S.Body, S.Addr);
+      Visit(S.ElseBody, 0);
       for (auto &C : S.Cases)
-        Visit(C.Body);
-      Visit(S.DefaultBody);
+        Visit(C.Body, 0);
+      Visit(S.DefaultBody, 0);
       for (auto &ClauseBody : S.EHClauseBodies)
-        Visit(ClauseBody);
+        Visit(ClauseBody, 0);
     }
   };
-  Visit(Body);
+  Visit(Body, 0);
 
   // T1g: a block entered only by one goto anywhere in the tree, placed after
   // a terminator and ending in one, is spliced in place of that goto.  The
@@ -5759,8 +5766,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       }
       if (GotoSite.List == &LL && GotoSite.Index >= K && GotoSite.Index <= M)
         Bad = true;
-      if (Bad || hasLooseBreakOrContinue(
-                     llvm::ArrayRef<HighStmt>(LL).slice(K, M - K + 1)))
+      const auto Region = llvm::ArrayRef<HighStmt>(LL).slice(K, M - K + 1);
+      if (Bad || hasLooseBreakOrContinue(Region) ||
+          llvm::any_of(Region, [&](const HighStmt &S) {
+            return anyAddressEntered(
+                S, [&](va_t A) { return usesOf(A) && AddressStarts[A] > 1; });
+          }))
         continue;
       std::vector<HighStmt> &GL = *GotoSite.List;
       Splice Record;
@@ -5951,8 +5962,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
           // The next statement starts a label only when it begins its
           // address group; otherwise a goto to that address lands earlier.
           va_t Next = Follow;
-          if (I + 1 < End)
-            Next = L[I + 1].Addr != L[I].Addr ? L[I + 1].Addr : InvalidVA;
+          if (I + 1 < End) {
+            const va_t Following = L[I + 1].Addr;
+            Next = Following != L[I].Addr && AddressStarts[Following] == 1
+                       ? Following
+                       : InvalidVA;
+          }
           HighStmt &S = L[I];
           switch (S.Kind) {
           case StmtKind::If:

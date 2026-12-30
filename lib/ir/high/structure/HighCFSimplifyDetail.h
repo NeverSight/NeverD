@@ -29,6 +29,45 @@
 
 namespace neverd {
 
+/// The first child of a statement can share its parent's instruction. The C
+/// label then belongs to the parent, just as adjacent statements at one
+/// address share the label on the first one.
+inline bool beginsAddressGroup(const std::vector<HighStmt> &L, size_t I,
+                               va_t Parent) {
+  const va_t Addr = L[I].Addr;
+  return Addr != 0 && Addr != InvalidVA &&
+         Addr != (I == 0 ? Parent : L[I - 1].Addr);
+}
+
+/// Visit every statement and whether it starts an address group. Only the
+/// first body continues the parent's instruction. Other arms start afresh.
+template <typename F>
+void walkAddressGroups(const std::vector<HighStmt> &L, const F &Visit,
+                       va_t Parent = 0) {
+  for (size_t I = 0; I < L.size(); ++I) {
+    const HighStmt &S = L[I];
+    Visit(S, beginsAddressGroup(L, I, Parent));
+    walkAddressGroups(S.Body, Visit, S.Addr);
+    walkAddressGroups(S.ElseBody, Visit);
+    for (const auto &C : S.Cases)
+      walkAddressGroups(C.Body, Visit);
+    walkAddressGroups(S.DefaultBody, Visit);
+    for (const auto &ClauseBody : S.EHClauseBodies)
+      walkAddressGroups(ClauseBody, Visit);
+  }
+}
+
+using StatementStarts = std::unordered_map<va_t, unsigned>;
+
+inline StatementStarts statementStarts(const std::vector<HighStmt> &Body) {
+  StatementStarts Starts;
+  walkAddressGroups(Body, [&](const HighStmt &S, bool StartsGroup) {
+    if (StartsGroup)
+      ++Starts[S.Addr];
+  });
+  return Starts;
+}
+
 /// Address-to-statement-index map used by multiple CF simplification passes.
 struct AddrMap {
   // Generated continuation guards use the last valid addresses as labels.

@@ -30,6 +30,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
 #include <chrono>
@@ -56,7 +57,7 @@ thread_local const std::vector<HighStmt> *IfElseFunctionBody = nullptr;
 /// Addresses that start a statement of that function.  Blocks need not lie
 /// in address order, so a jump lands on the statement starting at its target
 /// wherever it is, never on a nearby statement of the list being rewritten.
-thread_local const std::set<va_t> *IfElseFunctionStarts = nullptr;
+thread_local const StatementStarts *IfElseFunctionStarts = nullptr;
 /// Values found read outside the statement list that defines them while the
 /// function is structured. Structuring repeats that question for the same
 /// definition; a remembered reader only keeps an assignment alive.
@@ -332,13 +333,39 @@ public:
 } // namespace
 
 /// The addresses that start a statement of \p Body, nested ones included.
-static std::set<va_t> statementStarts(const std::vector<HighStmt> &Body) {
-  std::set<va_t> Starts;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Addr != 0 && S.Addr != InvalidVA)
-      Starts.insert(S.Addr);
-  });
-  return Starts;
+/// A sublist cannot see jumps from other arms. Keep a snapshot of the
+/// function's original entries for all the nested rewrites.
+class FunctionLabelScope {
+  const std::set<va_t> Targets;
+  const StatementStarts Starts;
+  llvm::SaveAndRestore<decltype(IfElseFunctionBody)> SavedBody;
+  llvm::SaveAndRestore<decltype(IfElseFunctionTargets)> SavedTargets;
+  llvm::SaveAndRestore<decltype(IfElseFunctionStarts)> SavedStarts;
+
+public:
+  explicit FunctionLabelScope(const std::vector<HighStmt> &Body)
+      : Targets(enteredAddresses(Body)), Starts(statementStarts(Body)),
+        SavedBody(IfElseFunctionBody, &Body),
+        SavedTargets(IfElseFunctionTargets, &Targets),
+        SavedStarts(IfElseFunctionStarts, &Starts) {}
+
+  const std::set<va_t> &targets() const { return Targets; }
+};
+
+static bool hasSeveralStarts(va_t Addr) {
+  if (!IfElseFunctionStarts)
+    return false;
+  auto It = IfElseFunctionStarts->find(Addr);
+  return It != IfElseFunctionStarts->end() && It->second > 1;
+}
+
+/// Moving or deleting a branch must preserve labels entered independently
+/// of the condition, including an entry from a different statement list.
+static bool hasEnteredArm(const HighStmt &Test,
+                          const std::vector<HighStmt> &Arm) {
+  return IfElseFunctionTargets && llvm::any_of(Arm, [&](const HighStmt &S) {
+           return S.Addr != Test.Addr && IfElseFunctionTargets->count(S.Addr);
+         });
 }
 
 bool hasExceptionFlow(const HighFunc &Func, const MedFunc *Med) {
@@ -609,7 +636,8 @@ static bool invertSkipGotosIn(std::vector<HighStmt> &Body) {
     // would make that work conditional.
     if ((Stmt.Kind != StmtKind::If && Stmt.Kind != StmtKind::IfElse) ||
         !Stmt.Cond || exprHasCall(Stmt.Cond.get()) ||
-        !bodyIsSkipGoto(Stmt.Body))
+        !bodyIsSkipGoto(Stmt.Body) || hasEnteredArm(Stmt, Stmt.Body) ||
+        hasEnteredArm(Stmt, Stmt.ElseBody))
       continue;
     // The rewrite replaces both arms with the skipped work. An else arm that
     // does anything is code the rewrite would drop.
@@ -750,23 +778,11 @@ void invertSkipGotos(HighFunc &Func) { invertSkipGotos(Func, {}); }
 
 void invertSkipGotos(HighFunc &Func, const std::set<va_t> &DispatcherEntries) {
   const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
-  const std::set<va_t> Starts = statementStarts(Func.Body);
-  const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
-  const std::set<va_t> *SavedStarts = IfElseFunctionStarts;
-  IfElseFunctionBody = &Func.Body;
-  IfElseFunctionStarts = &Starts;
-  struct RestoreBody {
-    const std::vector<HighStmt> *Saved;
-    const std::set<va_t> *SavedStarts;
-    ~RestoreBody() {
-      IfElseFunctionBody = Saved;
-      IfElseFunctionStarts = SavedStarts;
-    }
-  } Restore{SavedBody, SavedStarts};
+  const FunctionLabelScope Labels(Func.Body);
   // Exception wrap builds try bodies after structureIfElse. Drop sibling
   // skip-gotos first; invert would nest the second skip into the first.
   VariableReaders Readers(Func.Body);
-  dropDuplicateSkipGotosNested(Func.Body, enteredAddresses(Func.Body), Readers);
+  dropDuplicateSkipGotosNested(Func.Body, Labels.targets(), Readers);
   foldJoinValueGotoChainNested(Func.Body);
   invertExternalSkipGotoNested(Func.Body);
   foldSameTargetSkipGotoNested(Func.Body);
@@ -4614,24 +4630,7 @@ bool sinkJoinDefaultsLate(HighFunc &Func,
   // after structureIfElse has run; give the same sink another look.  A
   // nested list is entered by jumps from outside it as well.
   const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
-  const std::set<va_t> Targets = enteredAddresses(Func.Body);
-  const std::set<va_t> Starts = statementStarts(Func.Body);
-  const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
-  const std::set<va_t> *SavedTargets = IfElseFunctionTargets;
-  const std::set<va_t> *SavedStarts = IfElseFunctionStarts;
-  IfElseFunctionBody = &Func.Body;
-  IfElseFunctionTargets = &Targets;
-  IfElseFunctionStarts = &Starts;
-  struct RestoreBody {
-    const std::vector<HighStmt> *Saved;
-    const std::set<va_t> *SavedTargets;
-    const std::set<va_t> *SavedStarts;
-    ~RestoreBody() {
-      IfElseFunctionBody = Saved;
-      IfElseFunctionTargets = SavedTargets;
-      IfElseFunctionStarts = SavedStarts;
-    }
-  } Restore{SavedBody, SavedTargets, SavedStarts};
+  const FunctionLabelScope Labels(Func.Body);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -4903,6 +4902,11 @@ static bool invertExternalSkipGoto(std::vector<HighStmt> &Body) {
       continue;
     if (findSkipTargetInList(Body, NextI, Target, CleanupI + 1) != SIZE_MAX)
       continue;
+    if (llvm::any_of(Stmt.Body, [](const HighStmt &S) {
+          return hasSeveralStarts(S.Addr) && IfElseFunctionTargets &&
+                 IfElseFunctionTargets->count(S.Addr);
+        }))
+      continue;
     if (!Ownership)
       Ownership.emplace(Body);
     if (!Ownership->owns(I, CleanupI + 1))
@@ -4967,7 +4971,7 @@ static bool foldSameTargetSkipGoto(std::vector<HighStmt> &Body) {
     // real write, even when the arm otherwise looks like a skip; dropping it
     // leaves the shared target's value undefined on that incoming path.
     if (Stmt.Kind != StmtKind::If || !Stmt.Cond || Stmt.Body.size() != 1 ||
-        !bodyIsSkipGoto(Stmt.Body))
+        !bodyIsSkipGoto(Stmt.Body) || hasEnteredArm(Stmt, Stmt.Body))
       continue;
     const va_t Target = Stmt.Body.back().GotoTarget;
     const size_t NextI = static_cast<size_t>(I) + 1;
@@ -5041,22 +5045,11 @@ static unsigned functionStartCount(va_t Addr) {
   if (!IfElseFunctionBody || !Addr || Addr == InvalidVA)
     return 0;
   unsigned Count = 0;
-  std::function<void(const std::vector<HighStmt> &)> Visit =
-      [&](const std::vector<HighStmt> &L) {
-        for (size_t I = 0; I < L.size(); ++I) {
-          const HighStmt &S = L[I];
-          if (S.Addr == Addr && (I == 0 || L[I - 1].Addr != Addr))
-            ++Count;
-          Visit(S.Body);
-          Visit(S.ElseBody);
-          for (const auto &C : S.Cases)
-            Visit(C.Body);
-          Visit(S.DefaultBody);
-          for (const auto &ClauseBody : S.EHClauseBodies)
-            Visit(ClauseBody);
-        }
-      };
-  Visit(*IfElseFunctionBody);
+  walkAddressGroups(*IfElseFunctionBody,
+                    [&](const HighStmt &S, bool StartsGroup) {
+                      if (StartsGroup && S.Addr == Addr)
+                        ++Count;
+                    });
   return Count;
 }
 
@@ -5119,7 +5112,7 @@ static bool flattenElseGotoNextLabel(std::vector<HighStmt> &Body,
     if (Stmt.Kind != StmtKind::IfElse || !ifBodyIsOnlyGoto(Stmt.ElseBody))
       continue;
     const va_t Target = uniqueExitGoto(Stmt.ElseBody);
-    if (!Target || Target == InvalidVA)
+    if (!Target || Target == InvalidVA || hasSeveralStarts(Target))
       continue;
     if (!AM)
       AM.emplace().rebuild(Body);
@@ -5130,7 +5123,7 @@ static bool flattenElseGotoNextLabel(std::vector<HighStmt> &Body,
         sameFallthroughLabel(Target, FallthroughTarget);
     if (TargetIndex != NextI && !ParentFallthrough)
       continue;
-    Stmt.ElseBody.pop_back();
+    trimMergeGoto(Stmt.ElseBody, Target);
     if (Stmt.ElseBody.empty())
       Stmt.Kind = StmtKind::If;
     Changed = true;
@@ -5253,8 +5246,11 @@ bool mergeJumpsIntoNextIfArms(HighFunc &Func,
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto)
       ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
+    for (const HighEHClause &Clause : S.EHClauses) {
       ++Uses[Clause.HandlerVA];
+      for (va_t Address : Clause.ContinuationVAs)
+        ++Uses[Address];
+    }
   });
   for (va_t Entry : DispatcherEntries)
     ++Uses[Entry];
@@ -5275,6 +5271,8 @@ bool mergeJumpsIntoNextIfArms(HighFunc &Func,
           if (Test.Kind != StmtKind::If || !Test.Cond ||
               !Test.ElseBody.empty() || Test.Body.size() != 1 ||
               Test.Body[0].Kind != StmtKind::Goto ||
+              (Test.Body[0].Addr != Test.Addr &&
+               isJumpedTo(Test.Body[0].Addr, Uses)) ||
               (Next.Kind != StmtKind::If && Next.Kind != StmtKind::IfElse) ||
               !Next.Cond)
             continue;
@@ -5362,7 +5360,7 @@ static bool foldThenSkipOver(std::vector<HighStmt> &Body) {
     if (!Inner)
       continue;
     const va_t Join = Inner->Body.back().GotoTarget;
-    if (!Join || Join == InvalidVA)
+    if (!Join || Join == InvalidVA || hasSeveralStarts(Join))
       continue;
     if (!AM)
       AM.emplace().rebuild(Body);
@@ -5387,7 +5385,7 @@ static bool foldThenSkipOver(std::vector<HighStmt> &Body) {
       continue;
     Inner->Kind = StmtKind::IfElse;
     if (JoinFollowsElse)
-      Inner->Body.pop_back();
+      trimMergeGoto(Inner->Body, Join);
     Inner->ElseBody.clear();
     Inner->ElseBody.reserve(ElseTake - NextI);
     for (size_t K = NextI; K < ElseTake; ++K)
@@ -5624,22 +5622,10 @@ void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med) {
 void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med,
                      const std::set<va_t> &DispatcherEntries) {
   const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
-  const std::set<va_t> Targets = enteredAddresses(Func.Body);
-  const std::set<va_t> Starts = statementStarts(Func.Body);
-  const std::set<va_t> *Saved = IfElseFunctionTargets;
-  const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
-  const std::set<va_t> *SavedStarts = IfElseFunctionStarts;
+  const FunctionLabelScope Labels(Func.Body);
   std::set<std::tuple<int, int, int>> ReadOutside;
-  auto *SavedReadOutside = IfElseReadOutside;
-  IfElseFunctionTargets = &Targets;
-  IfElseFunctionBody = &Func.Body;
-  IfElseFunctionStarts = &Starts;
-  IfElseReadOutside = &ReadOutside;
+  llvm::SaveAndRestore SavedReadOutside(IfElseReadOutside, &ReadOutside);
   structureIfElseNested(Func.Body, MaxPasses, Med);
-  IfElseFunctionTargets = Saved;
-  IfElseFunctionBody = SavedBody;
-  IfElseFunctionStarts = SavedStarts;
-  IfElseReadOutside = SavedReadOutside;
 }
 
 static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
@@ -5671,10 +5657,17 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
       if (S.Kind == StmtKind::Goto)
         LiveTargets.insert(S.GotoTarget);
     });
+    // A sublist does not contain the jumps from a different arm, nor
+    // the exception table that enters a cleanup without a visible jump.
+    auto Entered = [&](va_t Address) {
+      return Address && Address != InvalidVA &&
+             (LiveTargets.count(Address) ||
+              (IfElseFunctionTargets && IfElseFunctionTargets->count(Address)));
+    };
     auto HasEntry = [&](va_t Address) {
       if (!Address || Address == InvalidVA)
         return false;
-      if (LiveTargets.count(Address))
+      if (Entered(Address))
         return true;
       if (Med)
         for (const auto &Block : Med->Blocks) {
@@ -5713,6 +5706,13 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
 
     for (int I = static_cast<int>(Body.size()) - 1; I >= 0; --I) {
       auto &Stmt = Body[I];
+      // A pad, edge copy or transfer in an arm can be a separate entry
+      // even when the entire arm looks like a skip from the top.
+      auto ArmEntered = [&](const std::vector<HighStmt> &Arm) {
+        return llvm::any_of(Arm, [&](const HighStmt &S) {
+          return S.Addr != Stmt.Addr && Entered(S.Addr);
+        });
+      };
       // Identical if/else suffixes are one statement. MSVC `jle` often copies
       // the same call onto both edges of a join PHI, with undef pads on one
       // arm.
@@ -5744,6 +5744,9 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
           return isValueAssign(Stmt.Body[ThenAt], DestA, ValA) &&
                  isValueAssign(Stmt.ElseBody[ElseAt], DestB, ValB) && ValA &&
                  ValB && sameJoinDest(DestA, DestB) &&
+                 (sameMedVar(DestA, DestB) ||
+                  (DestA.RenameTag >= 0 &&
+                   DestA.RenameTag == DestB.RenameTag)) &&
                  ValA->structuralEq(*ValB) &&
                  suffixPairKeepsLabels(
                      Stmt.Body, ThenAt, Stmt.ElseBody, ElseAt,
@@ -5793,6 +5796,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         }
         if (!Joins.empty()) {
           const bool Drop = Stmt.Body.empty() && Stmt.ElseBody.empty() &&
+                            !Entered(Stmt.Addr) &&
                             !(Stmt.Cond && highEvaluationActs(*Stmt.Cond));
           if (Drop)
             Body.erase(Body.begin() + I);
@@ -5806,7 +5810,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         }
       }
       if ((Stmt.Kind == StmtKind::If || Stmt.Kind == StmtKind::IfElse) &&
-          Stmt.Body.empty() && Stmt.ElseBody.empty() &&
+          Stmt.Body.empty() && Stmt.ElseBody.empty() && !Entered(Stmt.Addr) &&
           !(Stmt.Cond && highEvaluationActs(*Stmt.Cond))) {
         Body.erase(Body.begin() + I);
         Changed = true;
@@ -5830,24 +5834,32 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         if (!armHasThrow(Stmt.Body)) {
           Stmt.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Stmt.Cond);
           std::swap(Stmt.Body, Stmt.ElseBody);
+          Changed = true;
         }
+        std::vector<HighStmt> Joins;
         while (!Stmt.Body.empty() && !Stmt.ElseBody.empty() &&
                sameAssignDest(Stmt.Body.back(), Stmt.ElseBody.back())) {
-          HighStmt Join = std::move(Stmt.ElseBody.back());
+          Joins.push_back(std::move(Stmt.ElseBody.back()));
           Stmt.Body.pop_back();
           Stmt.ElseBody.pop_back();
-          Body.insert(Body.begin() + I + 1, std::move(Join));
         }
-        if (Stmt.ElseBody.empty() ||
+        if (!ArmEntered(Stmt.ElseBody) &&
             std::all_of(Stmt.ElseBody.begin(), Stmt.ElseBody.end(),
                         [](const HighStmt &S) {
                           return S.Kind == StmtKind::Nop ||
-                                 S.Kind == StmtKind::Block;
+                                 (S.Kind == StmtKind::Block && S.Body.empty());
                         })) {
           Stmt.Kind = StmtKind::If;
           Stmt.ElseBody.clear();
+          Changed = true;
         }
-        Changed = true;
+        // Inserting into Body can invalidate Stmt. Finish both arms first.
+        if (!Joins.empty()) {
+          Body.insert(Body.begin() + I + 1,
+                      std::make_move_iterator(Joins.rbegin()),
+                      std::make_move_iterator(Joins.rend()));
+          Changed = true;
+        }
         continue;
       }
       // `goto Join` along the trailing spine is redundant when Join is next.
@@ -5870,7 +5882,8 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
           return 0;
         };
         SpineJoin = SpineGoto(SpineGoto, Stmt.Body);
-        if (SpineJoin && SpineJoin != InvalidVA) {
+        if (SpineJoin && SpineJoin != InvalidVA &&
+            !hasSeveralStarts(SpineJoin)) {
           AM.rebuild(Body);
           const size_t JoinIdx =
               findTargetIndexOrBlock(AM, SpineJoin, Body, Med);
@@ -5924,9 +5937,12 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
       // `if (p == 0) {} else { v = id; goto L; } v = 0; L:` is a join PHI.
       // Sink the fallthrough copies into the empty arm and drop the goto.
       if (Stmt.Kind == StmtKind::IfElse) {
-        auto ArmEmpty = [](const std::vector<HighStmt> &Arm) {
+        auto ArmEmpty = [&](const std::vector<HighStmt> &Arm) {
+          if (ArmEntered(Arm))
+            return false;
           return std::all_of(Arm.begin(), Arm.end(), [](const HighStmt &S) {
-            return S.Kind == StmtKind::Nop || S.Kind == StmtKind::Block;
+            return S.Kind == StmtKind::Nop ||
+                   (S.Kind == StmtKind::Block && S.Body.empty());
           });
         };
         const bool EmptyThen = ArmEmpty(Stmt.Body) && !Stmt.ElseBody.empty() &&
@@ -5998,8 +6014,8 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         Changed = true;
       }
       if (Stmt.Kind == StmtKind::IfElse && Stmt.Cond) {
-        if (armIsSkippable(Stmt.Body) && !Stmt.ElseBody.empty() &&
-            !ifBodyIsOnlyGoto(Stmt.ElseBody)) {
+        if (armIsSkippable(Stmt.Body) && !ArmEntered(Stmt.Body) &&
+            !Stmt.ElseBody.empty() && !ifBodyIsOnlyGoto(Stmt.ElseBody)) {
           bool ThenUsed = false;
           bool ThenHasIncoming = false;
           walkStmts(Stmt.Body, [&](const HighStmt &S) {
@@ -6025,7 +6041,8 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
             Stmt.ElseBody.clear();
             Changed = true;
           }
-        } else if (armIsSkippable(Stmt.ElseBody) && uniqueExitGoto(Stmt.Body) &&
+        } else if (armIsSkippable(Stmt.ElseBody) &&
+                   !ArmEntered(Stmt.ElseBody) && uniqueExitGoto(Stmt.Body) &&
                    !ifBodyIsOnlyGoto(Stmt.Body) &&
                    !armDefinesReadValue(Stmt.ElseBody)) {
           Stmt.Kind = StmtKind::If;
@@ -6130,27 +6147,36 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
           // The merged test also guards the prefix it keeps, which then must
           // do nothing that a skipped run would lose.
           auto KeptPrefixActs = [&](const std::vector<bool> &Drops) {
-            for (size_t K = 0; K < InnerI; ++K)
-              if (!(DidCompose && Drops[K]) &&
-                  stmtHasObservableEffect(Stmt.Body[K]))
+            for (size_t K = 0; K < InnerI; ++K) {
+              if (DidCompose && Drops[K])
+                continue;
+              MedVar Dest;
+              ExprPtr Val;
+              if (stmtHasObservableEffect(Stmt.Body[K]) ||
+                  (isValueAssign(Stmt.Body[K], Dest, Val) &&
+                   functionReadsVar(Body, Dest, {}, &Stmt.Body)))
                 return true;
+            }
             return false;
+          };
+          // A label on a trailing pad still bypasses the inner body. Splice
+          // the body in place instead of moving those pads ahead of it.
+          auto Unwrap = [&](const std::vector<bool> &Drops) {
+            std::vector<HighStmt> Result;
+            Result.reserve(Stmt.Body.size() - 1 + Inner.Body.size());
+            for (size_t K = 0; K < Stmt.Body.size(); ++K) {
+              if (K == InnerI) {
+                for (HighStmt &Nested : Inner.Body)
+                  Result.push_back(std::move(Nested));
+              } else if (!DidCompose || K > InnerI || !Drops[K]) {
+                Result.push_back(std::move(Stmt.Body[K]));
+              }
+            }
+            Stmt.Body = std::move(Result);
           };
           if (Rest) {
             if (isConstTrue(*Rest)) {
-              const std::vector<bool> DropsA = *PrefixDrops(PredForDce, false);
-              std::vector<HighStmt> Prefix;
-              Prefix.reserve(Stmt.Body.size() - 1 + Inner.Body.size());
-              for (size_t K = 0; K < Stmt.Body.size(); ++K) {
-                if (K == InnerI)
-                  continue;
-                if (DidCompose && K < InnerI && DropsA[K])
-                  continue;
-                Prefix.push_back(std::move(Stmt.Body[K]));
-              }
-              for (HighStmt &Nested : Inner.Body)
-                Prefix.push_back(std::move(Nested));
-              Stmt.Body = std::move(Prefix);
+              Unwrap(*PrefixDrops(PredForDce, false));
             } else {
               Inner.Cond = std::move(*Rest);
               std::vector<HighStmt> Kept;
@@ -6177,20 +6203,9 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
                      !KeptPrefixActs(*DropsB) &&
                      composedCallsRunFirst(OriginalInnerCond, Inner.Cond,
                                            MovedCalls)) {
-            std::vector<HighStmt> Prefix;
-            Prefix.reserve(Stmt.Body.size() - 1 + Inner.Body.size());
-            for (size_t K = 0; K < Stmt.Body.size(); ++K) {
-              if (K == InnerI)
-                continue;
-              if (DidCompose && K < InnerI && (*DropsB)[K])
-                continue;
-              Prefix.push_back(std::move(Stmt.Body[K]));
-            }
             Stmt.Cond = HighExpr::makeBinop(
                 NdOp::BOOL_AND, std::move(Stmt.Cond), std::move(Inner.Cond));
-            for (HighStmt &Nested : Inner.Body)
-              Prefix.push_back(std::move(Nested));
-            Stmt.Body = std::move(Prefix);
+            Unwrap(*DropsB);
             Changed = true;
           } else {
             // The prefix stays before the unfolded test, which reads it.
@@ -6210,9 +6225,12 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
             // and a flattened test would lose its label: the tests from
             // there on stay.
             const HighStmt &At = Stmt.Body[J];
-            if (isFunctionJumpTarget(At.Addr, Body) ||
-                (At.Kind == StmtKind::While &&
-                 isFunctionJumpTarget(At.LoopHeaderAddr, Body)))
+            bool BypassesOuter = false;
+            walkStatementTree(At, [&](const HighStmt &N) {
+              BypassesOuter |= Entered(N.Addr) || (N.Kind == StmtKind::While &&
+                                                   Entered(N.LoopHeaderAddr));
+            });
+            if (BypassesOuter)
               break;
             auto Rest = peelInnerAgainstOuter(Stmt, Outer, J);
             if (!Rest) {
@@ -6326,6 +6344,17 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         if (Join) {
           auto Chain = collectPredChain(Stmt, Join, nullptr);
           if (Chain && Chain->Cond && !Chain->Work.empty()) {
+            // Combining the tests removes the inner tests and the jump
+            // to the join. A dispatch or a goto can enter either directly,
+            // without evaluating the combined condition.
+            bool HasInnerEntry = false;
+            auto CheckEntry = [&](const HighStmt &S) {
+              HasInnerEntry |= Entered(S.Addr);
+            };
+            walkStmts(Stmt.Body, CheckEntry);
+            walkStmts(Stmt.ElseBody, CheckEntry);
+            if (HasInnerEntry)
+              continue;
             AM.rebuild(Body);
             const size_t NextI = static_cast<size_t>(I) + 1;
             size_t JoinIdx = findTargetIndexOrBlock(AM, Join, Body, Med);
@@ -6411,7 +6440,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
       }
       if (Stmt.Kind != StmtKind::If)
         continue;
-      if (!bodyIsSkipGoto(Stmt.Body))
+      if (!bodyIsSkipGoto(Stmt.Body) || ArmEntered(Stmt.Body))
         continue;
       std::vector<HighStmt> TakenCopies(Stmt.Body.begin(), Stmt.Body.end() - 1);
 
