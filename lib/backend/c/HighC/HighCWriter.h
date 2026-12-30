@@ -1860,6 +1860,18 @@ public:
   const HighExpr *parentFrameStoredValue(const HighStmt &Stmt) const;
   std::optional<std::string> copyForwardSource(const HighExpr &E) const;
   bool isHiddenCopyForwardAssign(const HighStmt &Stmt) const;
+  /// An unobserved write to a named local, with no other effects.
+  struct UnreadFrameWrite {
+    const HighStmt &Stmt;
+    const HighExpr &Address;
+    const HighExpr &Value;
+    const std::string &Name;
+    int64_t Offset;
+  };
+  void visitUnreadFrameWrites(
+      const HighFunc &Func,
+      llvm::function_ref<bool(const std::string &)> Observed,
+      llvm::function_ref<void(const UnreadFrameWrite &)> Visit);
   void hideUnusedFrameSlotWrites(const HighFunc &Func);
   void hideX86CallPushSetup(const HighFunc &Func);
   /// What a context save of x86-64 stores of the machine: a general register

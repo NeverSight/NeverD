@@ -36,6 +36,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Compiler.h"
@@ -52,6 +53,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace neverd {
 
@@ -5132,34 +5134,103 @@ void HighCWriter::hideCleanupSlotCopyIntoCall(const HighFunc &Func) {
   Walk(Func.Body, false);
 }
 
-void HighCWriter::hideUnusedFrameSlotWrites(const HighFunc &Func) {
-  auto ExprHasEffect = [](const HighExpr &E) -> bool {
-    std::function<bool(const HighExpr &)> Walk = [&](const HighExpr &N) {
-      if (N.Kind == ExprKind::Call || N.Kind == ExprKind::Store)
-        return true;
-      if (N.MemoryOrdering != NdMemoryOrdering::None)
-        return true;
-      for (const ExprPtr &Op : N.Operands)
-        if (Op && Walk(*Op))
-          return true;
-      return false;
-    };
-    return Walk(E);
+void HighCWriter::visitUnreadFrameWrites(
+    const HighFunc &Func,
+    llvm::function_ref<bool(const std::string &)> Observed,
+    llvm::function_ref<void(const UnreadFrameWrite &)> Visit) {
+  if (FrameSlots.empty())
+    return;
+  const llvm::SaveAndRestore<bool> InBody(InEHClauseBody, false);
+  auto Check = [&](const HighStmt &S) {
+    const HighExpr *Addr = nullptr;
+    const HighExpr *Val = nullptr;
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Load &&
+        !S.Dst->Operands.empty()) {
+      Addr = S.Dst->Operands[0].get();
+      Val = S.Val.get();
+    } else if (S.Kind == StmtKind::Store) {
+      Addr = S.StoreAddr.get();
+      Val = S.StoreVal.get();
+    }
+    if (!Addr || !Val || S.MemoryOrdering != NdMemoryOrdering::None ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Analysis.DeadStmts.count(&S))
+      return;
+    const auto Name = namedFrameSlot(*Addr);
+    if (!Name || Observed(*Name))
+      return;
+    // On an assignment the load-shaped destination carries the write's
+    // order and address space. Its address can itself have effects.
+    const HighExpr &Destination = S.Kind == StmtKind::Assign ? *S.Dst : *Addr;
+    if (highCExpressionHasEffect(Destination) || highCExpressionHasEffect(*Val))
+      return;
+    const auto Begin = frameDisplacement(*Addr);
+    if (!Begin)
+      return;
+    uint16_t Size = Val->Type ? Val->Type->Size : 0;
+    if (auto It = FrameSlots.find(*Begin);
+        It != FrameSlots.end() && It->second.Type)
+      Size = std::max(Size, It->second.Type->Size);
+    int64_t End;
+    if (llvm::AddOverflow(*Begin, static_cast<int64_t>(Size ? Size : 1), End))
+      return;
+    for (const auto &[Offset, Slot] : FrameSlots) {
+      if (Offset >= End || !Observed(Slot.Name))
+        continue;
+      const uint16_t Width = Slot.Type ? Slot.Type->Size : 0;
+      int64_t OtherEnd;
+      if (llvm::AddOverflow(Offset, static_cast<int64_t>(Width ? Width : 1),
+                            OtherEnd) ||
+          *Begin < OtherEnd)
+        return;
+    }
+    Visit({S, *Addr, *Val, *Name, *Begin});
   };
+  // A catch or cleanup funclet can store the parent result through its
+  // establisher frame. Observe its reads but never elide those writes.
+  auto Walk = [&](auto &&Self, const std::vector<HighStmt> &Stmts) -> void {
+    for (const HighStmt &S : Stmts) {
+      Check(S);
+      Self(Self, S.Body);
+      Self(Self, S.ElseBody);
+      for (const auto &C : S.Cases)
+        Self(Self, C.Body);
+      Self(Self, S.DefaultBody);
+    }
+  };
+  Walk(Walk, Func.Body);
+}
 
+void HighCWriter::hideUnusedFrameSlotWrites(const HighFunc &Func) {
+  if (FrameSlots.empty())
+    return;
+
+  // A shared address can also escape as a value, and a handler may
+  // interpret the same register relative to its parent's frame.
+  struct Uses {
+    HighExprSet Values;
+    HighExprSet Addresses;
+  };
+  Uses Body, Handler;
   std::set<std::string> Observed;
+  llvm::SmallVector<std::pair<const HighExpr *, bool>> Pending;
   auto NoteUse = [&](const HighExpr &E) {
-    std::function<void(const HighExpr &, bool)> Rec = [&](const HighExpr &N,
-                                                          bool AsAddress) {
+    Uses &Seen = InEHClauseBody ? Handler : Body;
+    Pending.emplace_back(&E, false);
+    while (!Pending.empty()) {
+      const auto [Node, AsAddress] = Pending.pop_back_val();
+      if (!(AsAddress ? Seen.Addresses : Seen.Values).insert(Node).second)
+        continue;
+      const HighExpr &N = *Node;
       if (N.Kind == ExprKind::Load && !N.Operands.empty() && N.Operands[0]) {
         if (auto Slot = namedFrameSlot(*N.Operands[0]))
           Observed.insert(*Slot);
-        Rec(*N.Operands[0], true);
-        return;
+        Pending.emplace_back(N.Operands[0].get(), true);
+        continue;
       }
       if (N.Kind == ExprKind::Addr && !N.Operands.empty() && N.Operands[0]) {
-        Rec(*N.Operands[0], false);
-        return;
+        Pending.emplace_back(N.Operands[0].get(), false);
+        continue;
       }
       if (!AsAddress) {
         if (auto Slot = namedFrameSlot(N))
@@ -5167,12 +5238,11 @@ void HighCWriter::hideUnusedFrameSlotWrites(const HighFunc &Func) {
       }
       for (const ExprPtr &Op : N.Operands)
         if (Op)
-          Rec(*Op, AsAddress);
+          Pending.emplace_back(Op.get(), AsAddress);
       // An indirect call reads its target as a value.
       if (N.IndirectTarget)
-        Rec(*N.IndirectTarget, false);
-    };
-    Rec(E, false);
+        Pending.emplace_back(N.IndirectTarget.get(), false);
+    }
   };
 
   std::function<void(const std::vector<HighStmt> &, bool)> Observe;
@@ -5220,95 +5290,29 @@ void HighCWriter::hideUnusedFrameSlotWrites(const HighFunc &Func) {
   };
   Observe(Func.Body, false);
 
-  std::function<void(const std::vector<HighStmt> &, bool)> Hide;
-  Hide = [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
-    const bool Saved = InEHClauseBody;
-    InEHClauseBody = InHandler;
-    for (const HighStmt &S : Stmts) {
-      // Catch/cleanup funclets store the parent result to [rdx+k]; that write
-      // is the C return, not an unused home.
-      if (!InHandler && !Analysis.DeadStmts.count(&S)) {
-        const HighExpr *Addr = nullptr;
-        const HighExpr *Val = nullptr;
-        if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-            S.Dst->Kind == ExprKind::Load && !S.Dst->Operands.empty()) {
-          Addr = S.Dst->Operands[0].get();
-          Val = S.Val.get();
-        } else if (S.Kind == StmtKind::Store && S.StoreAddr && S.StoreVal) {
-          Addr = S.StoreAddr.get();
-          Val = S.StoreVal.get();
-        }
-        if (Addr && Val && !ExprHasEffect(*Val) &&
-            S.MemoryOrdering == NdMemoryOrdering::None &&
-            S.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-          const auto Slot = namedFrameSlot(*Addr);
-          if (Slot && !Observed.count(*Slot)) {
-            bool OverlapsObserved = false;
-            if (const auto Disp = frameDisplacement(*Addr)) {
-              uint16_t Size = Val->Type ? Val->Type->Size : 0;
-              if (auto It = FrameSlots.find(*Disp);
-                  It != FrameSlots.end() && It->second.Type)
-                Size = std::max(Size, It->second.Type->Size);
-              if (Size == 0)
-                Size = 1;
-              const int64_t Begin = *Disp;
-              const int64_t End = Begin + static_cast<int64_t>(Size);
-              for (const auto &[ObsDisp, Obs] : FrameSlots) {
-                if (!Observed.count(Obs.Name))
-                  continue;
-                uint16_t ObsSize = Obs.Type ? Obs.Type->Size : 1;
-                if (ObsSize == 0)
-                  ObsSize = 1;
-                const int64_t ObsEnd = ObsDisp + static_cast<int64_t>(ObsSize);
-                if (Begin < ObsEnd && ObsDisp < End) {
-                  OverlapsObserved = true;
-                  break;
-                }
-              }
-              // `values_ = &slot` only names the first record.  MSVC then
-              // stores the next same-size Value at +sizeof(slot).  That
-              // sibling is not loaded by HighIR, so treat it as live when
-              // the store is a real leftover (call dest / temp), not 0.
-              if (!OverlapsObserved) {
-                const HighExpr *Inner = unwrapIntegerView(Val);
-                if (!Inner)
-                  Inner = Val;
-                const bool PackedVal = Inner->Kind == ExprKind::Var ||
-                                       Inner->Kind == ExprKind::Phi ||
-                                       Inner->Kind == ExprKind::Call ||
-                                       Inner->Kind == ExprKind::Load;
-                if (PackedVal) {
-                  for (const auto &[PrevDisp, Prev] : FrameSlots) {
-                    if (!Prev.AddressTaken || !Observed.count(Prev.Name))
-                      continue;
-                    uint16_t PrevSize =
-                        Prev.Type && Prev.Type->Size ? Prev.Type->Size : 0;
-                    if (PrevSize < 8)
-                      continue;
-                    if (PrevDisp + static_cast<int64_t>(PrevSize) == Begin) {
-                      OverlapsObserved = true;
-                      break;
-                    }
-                  }
-                }
-              }
-            }
-            if (!OverlapsObserved)
-              Analysis.DeadStmts.insert(&S);
+  visitUnreadFrameWrites(
+      Func, [&](const std::string &Name) { return Observed.count(Name); },
+      [&](const UnreadFrameWrite &Write) {
+        // Taking the address of the first record may expose its next
+        // same-size sibling as well. Keep the sibling's value assignment.
+        const HighExpr *Inner = unwrapIntegerView(&Write.Value);
+        if (!Inner)
+          Inner = &Write.Value;
+        if (Inner->Kind == ExprKind::Var || Inner->Kind == ExprKind::Phi ||
+            Inner->Kind == ExprKind::Load) {
+          for (const auto &[Offset, Slot] : FrameSlots) {
+            if (!Slot.AddressTaken || !Observed.count(Slot.Name) ||
+                !Slot.Type || Slot.Type->Size < 8)
+              continue;
+            int64_t Next;
+            if (llvm::AddOverflow(Offset, static_cast<int64_t>(Slot.Type->Size),
+                                  Next) ||
+                Next == Write.Offset)
+              return;
           }
         }
-      }
-      Hide(S.Body, InHandler);
-      Hide(S.ElseBody, InHandler);
-      for (const auto &C : S.Cases)
-        Hide(C.Body, InHandler);
-      Hide(S.DefaultBody, InHandler);
-      for (const auto &ClauseBody : S.EHClauseBodies)
-        Hide(ClauseBody, true);
-    }
-    InEHClauseBody = Saved;
-  };
-  Hide(Func.Body, false);
+        Analysis.DeadStmts.insert(&Write.Stmt);
+      });
 }
 
 void HighCWriter::collectGotoTargets(const std::vector<HighStmt> &Stmts,

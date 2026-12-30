@@ -72,6 +72,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/IR/Intrinsics.h"
@@ -7529,6 +7530,16 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
         return true;
     return false;
   };
+  // FS and GS take a numeric offset. The ordinary local that happens to
+  // have the same displacement cannot supply its stack base.
+  auto NoteSegmentOffset = [&](NdMemoryAddressSpace Space,
+                               const ExprPtr &Address) {
+    if (Space != NdMemoryAddressSpace::Default && Address &&
+        frameDisplacement(*Address)) {
+      NeedsFrameStorage = true;
+      ProjectFrameAliasesIntoStorage = true;
+    }
+  };
   auto VisitFrameUses = [&](auto &&Self, const HighExpr &Expr) -> void {
     if (NeedsFrameStorage && ProjectFrameAliasesIntoStorage)
       return;
@@ -7540,6 +7551,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
       ProjectFrameAliasesIntoStorage = true;
       return;
     }
+    if ((Expr.Kind == ExprKind::Load || Expr.Kind == ExprKind::Store) &&
+        !Expr.Operands.empty())
+      NoteSegmentOffset(Expr.MemoryAddressSpace, Expr.Operands[0]);
     if (isNamedFrameMemory(Expr) || namedFrameSlot(Expr) ||
         frameDisplacement(Expr))
       return;
@@ -7590,6 +7604,8 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
         Stmt.Dst->Kind == ExprKind::Var &&
         Stmt.Dst->Var.Kind != MedVar::Param && frameDisplacement(*Stmt.Val))
       return;
+    if (Stmt.Kind == StmtKind::Store)
+      NoteSegmentOffset(Stmt.MemoryAddressSpace, Stmt.StoreAddr);
     if (Stmt.Kind == StmtKind::Store && Stmt.StoreAddr &&
         namedFrameSlot(*Stmt.StoreAddr)) {
       if (Stmt.StoreVal)
@@ -7598,6 +7614,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     }
     if (Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
         Stmt.Dst->Kind == ExprKind::Load && !Stmt.Dst->Operands.empty() &&
+        Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         namedFrameSlot(*Stmt.Dst->Operands[0])) {
       if (Stmt.Val)
         VisitFrameUses(VisitFrameUses, *Stmt.Val);
@@ -8329,6 +8346,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   hideIncrementOnlyLoads(Func);
   std::set<std::string> PrintedAddrSlots;
   std::set<std::string> PrintedSlotStores;
+  llvm::SmallVector<std::pair<const HighStmt *, std::string>> PrintedWrites;
   std::set<std::string> PrintedSlotLoads;
   std::set<std::string> SlotNames;
   for (const auto &[Disp, Slot] : FrameSlots)
@@ -8469,7 +8487,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
           return;
         if (auto Name = namedFrameSlot(*Addr);
             Name && !isCxxCatchObjectName(*Name))
-          PrintedSlotStores.insert(*Name);
+          PrintedWrites.emplace_back(&S, std::move(*Name));
       };
       if (S.Kind == StmtKind::Store) {
         NotePrintedStore(S.StoreAddr.get(), S.StoreVal.get());
@@ -8495,22 +8513,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   };
   CollectPrinted(Func.Body, false);
   {
-    auto ExprHasEffect = [](const HighExpr &E) -> bool {
-      std::function<bool(const HighExpr &)> Walk = [&](const HighExpr &N) {
-        if (N.Kind == ExprKind::Call || N.Kind == ExprKind::Store)
-          return true;
-        if (N.MemoryOrdering != NdMemoryOrdering::None)
-          return true;
-        for (const ExprPtr &Op : N.Operands)
-          if (Op && Walk(*Op))
-            return true;
-        return false;
-      };
-      return Walk(E);
-    };
     auto ValIsUnusedHome = [&](const HighExpr &Val) {
-      if (ExprHasEffect(Val))
-        return false;
       if (isUnknownCallOperand(&Val))
         return true;
       const HighExpr *Inner = unwrapIntegerView(&Val);
@@ -8520,123 +8523,20 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         return true;
       return isParamCopy(Val) || isParamCopy(*Inner);
     };
-    std::function<void(const std::vector<HighStmt> &, bool)> HideHomes;
-    HideHomes = [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
-      for (const HighStmt &S : Stmts) {
-        if (!InHandler && !Analysis.DeadStmts.count(&S)) {
-          const HighExpr *Addr = nullptr;
-          const HighExpr *Val = nullptr;
-          if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-              S.Dst->Kind == ExprKind::Load && !S.Dst->Operands.empty()) {
-            Addr = S.Dst->Operands[0].get();
-            Val = S.Val.get();
-          } else if (S.Kind == StmtKind::Store && S.StoreAddr && S.StoreVal) {
-            Addr = S.StoreAddr.get();
-            Val = S.StoreVal.get();
-          }
-          if (Addr && Val && ValIsUnusedHome(*Val) &&
-              S.MemoryOrdering == NdMemoryOrdering::None &&
-              S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-              !typedMemberAccess(*Addr)) {
-            if (auto Name = namedFrameSlot(*Addr);
-                Name && !PrintedAddrSlots.count(*Name) &&
-                !PrintedSlotLoads.count(*Name)) {
-              bool OverlapsPrinted = false;
-              if (const auto Disp = frameDisplacement(*Addr)) {
-                uint16_t Size = Val->Type ? Val->Type->Size : 0;
-                if (auto It = FrameSlots.find(*Disp);
-                    It != FrameSlots.end() && It->second.Type)
-                  Size = std::max(Size, It->second.Type->Size);
-                if (Size == 0)
-                  Size = 1;
-                const int64_t Begin = *Disp;
-                const int64_t End = Begin + static_cast<int64_t>(Size);
-                for (const auto &[ObsDisp, Obs] : FrameSlots) {
-                  if (!PrintedAddrSlots.count(Obs.Name) &&
-                      !PrintedSlotLoads.count(Obs.Name))
-                    continue;
-                  uint16_t ObsSize = Obs.Type ? Obs.Type->Size : 1;
-                  if (ObsSize == 0)
-                    ObsSize = 1;
-                  const int64_t ObsEnd =
-                      ObsDisp + static_cast<int64_t>(ObsSize);
-                  if (Begin < ObsEnd && ObsDisp < End) {
-                    OverlapsPrinted = true;
-                    break;
-                  }
-                }
-              }
-              if (!OverlapsPrinted) {
-                Analysis.DeadStmts.insert(&S);
-                bool StillPrinted = false;
-                std::function<void(const std::vector<HighStmt> &, bool)> Find =
-                    [&](const std::vector<HighStmt> &Inner, bool Handler) {
-                      if (StillPrinted)
-                        return;
-                      const bool SavedEH = InEHClauseBody;
-                      InEHClauseBody = Handler;
-                      for (const HighStmt &T : Inner) {
-                        if (T.Kind == StmtKind::If ||
-                            T.Kind == StmtKind::While ||
-                            T.Kind == StmtKind::DoWhile ||
-                            T.Kind == StmtKind::For ||
-                            T.Kind == StmtKind::Block) {
-                          Find(T.Body, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::IfElse) {
-                          Find(T.Body, Handler);
-                          Find(T.ElseBody, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::Switch) {
-                          for (const auto &C : T.Cases)
-                            Find(C.Body, Handler);
-                          Find(T.DefaultBody, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::SEHTry ||
-                            T.Kind == StmtKind::CxxTry ||
-                            T.Kind == StmtKind::ItaniumTry) {
-                          Find(T.Body, Handler);
-                          for (const auto &Clause : T.EHClauseBodies)
-                            Find(Clause, true);
-                          continue;
-                        }
-                        if (&T == &S || Analysis.DeadStmts.count(&T) ||
-                            stmtHiddenFromC(T))
-                          continue;
-                        const HighExpr *LiveAddr = nullptr;
-                        if (T.Kind == StmtKind::Store)
-                          LiveAddr = T.StoreAddr.get();
-                        else if (T.Kind == StmtKind::Assign && T.Dst &&
-                                 T.Dst->Kind == ExprKind::Load &&
-                                 !T.Dst->Operands.empty())
-                          LiveAddr = T.Dst->Operands[0].get();
-                        if (LiveAddr)
-                          if (auto Live = namedFrameSlot(*LiveAddr);
-                              Live && *Live == *Name)
-                            StillPrinted = true;
-                      }
-                      InEHClauseBody = SavedEH;
-                    };
-                Find(Func.Body, false);
-                if (!StillPrinted)
-                  PrintedSlotStores.erase(*Name);
-              }
-            }
-          }
-        }
-        HideHomes(S.Body, InHandler);
-        HideHomes(S.ElseBody, InHandler);
-        for (const auto &C : S.Cases)
-          HideHomes(C.Body, InHandler);
-        HideHomes(S.DefaultBody, InHandler);
-        for (const auto &ClauseBody : S.EHClauseBodies)
-          HideHomes(ClauseBody, true);
-      }
-    };
-    HideHomes(Func.Body, false);
+    visitUnreadFrameWrites(
+        Func,
+        [&](const std::string &Name) {
+          return PrintedAddrSlots.count(Name) || PrintedSlotLoads.count(Name);
+        },
+        [&](const UnreadFrameWrite &Write) {
+          if (ValIsUnusedHome(Write.Value) && !typedMemberAccess(Write.Address))
+            Analysis.DeadStmts.insert(&Write.Stmt);
+        });
+    // Another statement, or a nested store expression, may still need
+    // the same declaration. Resolve statement writes after hiding homes.
+    for (auto &[Stmt, Name] : PrintedWrites)
+      if (!Analysis.DeadStmts.count(Stmt))
+        PrintedSlotStores.insert(std::move(Name));
   }
   // An enclosing slot is printed whenever one of its interior accesses is.
   for (const auto &[Disp, Slot] : FrameSlots)

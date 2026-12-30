@@ -65,6 +65,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/high/CxxObjectActions.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
@@ -1094,13 +1095,22 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
             Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None)
           AccessedScalars.note(Type, Opts.ScalarPointers);
-        if (Stmt.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        if (Stmt.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+          HasSegmentedMemory = true;
           SegmentedMemoryTypes.insert({Type, Stmt.Dst->MemoryAddressSpace});
+        }
         if (Stmt.Dst->MemoryOrdering != NdMemoryOrdering::None)
           AtomicStoreTypes.insert(
               {Type, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace});
+        // The destination describes the store. Only its address is read.
+        // A value use of the same node still needs its own load helper.
+        CollectWideType(Stmt.Dst->Type);
+        Stmt.Dst->forEachChildExpr(
+            [&](const ExprPtr &Child) { Visit(*Child); });
+      } else if (Stmt.Dst) {
+        Visit(*Stmt.Dst);
       }
-      forEachExprAndFilter(Stmt, [&](const ExprPtr &E) {
+      forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &E) {
         if (E)
           Visit(*E);
       });

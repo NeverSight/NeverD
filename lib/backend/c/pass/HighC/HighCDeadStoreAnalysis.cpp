@@ -353,7 +353,7 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
   llvm::SmallVector<MemoryAccess, 8> Accesses;
   llvm::SmallVector<const HighStmt *, 4> Stores;
   ExprDefinitions Defs;
-  bool HasOrderedMemory = false;
+  bool HasMemoryBoundary = false;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
         S.Dst->Kind == ExprKind::Var)
@@ -364,14 +364,17 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
     }
     if (S.MemoryOrdering != NdMemoryOrdering::None ||
         S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-      HasOrderedMemory = true;
+      HasMemoryBoundary = true;
     forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (!E)
         return;
       walkExprNodes(*E, [&](const HighExpr &Node) {
-        if (Node.MemoryOrdering != NdMemoryOrdering::None ||
+        // A distinct source read must still happen when only a private
+        // frame slot consumes it, even without an atomic order.
+        if (Node.SourceObservedLoad ||
+            Node.MemoryOrdering != NdMemoryOrdering::None ||
             Node.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-          HasOrderedMemory = true;
+          HasMemoryBoundary = true;
         const bool Load = Node.Kind == ExprKind::Load;
         if ((Load || Node.Kind == ExprKind::Store) && !Node.Operands.empty())
           Accesses.push_back(
@@ -380,7 +383,7 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
     });
   });
   State.CanElideFrameStores =
-      !HasOrderedMemory && hasOnlyPrivateFrameMemory(Func, Defs);
+      !HasMemoryBoundary && hasOnlyPrivateFrameMemory(Func, Defs);
 
   // Addresses can use definitions later in the walk. Reduce each occurrence
   // after collecting every definition, before asking for live load names.
