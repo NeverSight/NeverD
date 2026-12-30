@@ -1800,7 +1800,13 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
 
   IncludedHeaders.clear();
   if (Opts.EmitIncludes) {
-    c_library::writeHeaders(OS, Headers, libcVariant());
+    // As NeverD read the headers: with _GNU_SOURCE, for the GNU C Library,
+    // musl and bionic.
+    if (libc::headersReadWithGnuSource(libcVariant()))
+      OS << "#define _GNU_SOURCE 1\n";
+    for (auto &H : Headers)
+      OS << "#include <" << H << ">\n";
+    OS << c_library::messageLookupDirectives(Headers, libcVariant());
     OS << "\n";
     IncludedHeaders.insert(Headers.begin(), Headers.end());
     for (const auto *Prototype : HeaderPrototypes)

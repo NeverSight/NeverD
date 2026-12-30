@@ -20,22 +20,17 @@
 #include <vector>
 
 namespace neverd::c_library {
-/// Use the feature set of the target's declarations. At optimization levels
-/// above zero glibc expands four message lookups into calls to other symbols
-/// with extra arguments. Keep the actual function names and prototypes.
-template <typename Stream>
-inline void writeHeaders(Stream &OS, const std::set<std::string> &Headers,
-                         libc::LibCVariant Variant) {
-  if (libc::headersReadWithGnuSource(Variant))
-    OS << "#define _GNU_SOURCE 1\n";
-  bool Messages = false;
-  for (const auto &H : Headers) {
-    OS << "#include <" << H << ">\n";
-    Messages |= H == libc::kLibintlHeader;
-  }
-  if (Messages && Variant == libc::LibCVariant::GNU)
-    OS << "#undef gettext\n#undef dgettext\n"
-          "#undef ngettext\n#undef dngettext\n";
+/// At optimization levels above zero glibc expands four message lookups
+/// into calls to other symbols with extra arguments. Keep the functions
+/// and prototypes of the input once all headers are in scope.
+inline std::string_view
+messageLookupDirectives(const std::set<std::string> &Headers,
+                        libc::LibCVariant Variant) {
+  if (Variant != libc::LibCVariant::GNU ||
+      !Headers.contains(std::string(libc::kLibintlHeader)))
+    return {};
+  return "#undef gettext\n#undef dgettext\n"
+         "#undef ngettext\n#undef dngettext\n";
 }
 
 /// Tags and known typedefs in a runtime prototype come from its named

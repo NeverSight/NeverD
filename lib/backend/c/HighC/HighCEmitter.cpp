@@ -2288,7 +2288,12 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   if (NeedsCpuid && Opts.Format != BinaryFormat::COFF)
     Headers.insert("cpuid.h");
 
-  c_library::writeHeaders(OS, Headers, Opts.libcVariant());
+  // The headers declare what the unit's types and routines name as NeverD
+  // read them: with _GNU_SOURCE, for the GNU C Library, musl and bionic.
+  if (libc::headersReadWithGnuSource(Opts.libcVariant()))
+    OS << "#define _GNU_SOURCE 1\n";
+  for (auto &H : Headers)
+    OS << "#include <" << H << ">\n";
   if (NeedsChar16 || NeedsChar32) {
     OS << "#ifndef __cplusplus\n";
     if (NeedsChar16)
@@ -2311,6 +2316,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
           "#define __ud2() __builtin_trap()\n"
           "#endif\n";
   IncludedHeaders = Headers;
+  OS << c_library::messageLookupDirectives(Headers, Opts.libcVariant());
   if (NeedsFEnvAccess)
     OS << "#pragma STDC FENV_ACCESS ON\n";
   OS << "\n";
