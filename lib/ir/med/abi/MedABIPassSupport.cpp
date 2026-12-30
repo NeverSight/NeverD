@@ -1758,9 +1758,8 @@ std::optional<int64_t> stackPtrDelta(const MedFunc &Func,
   const auto Delta = stackPtrDeltaAt(Func, TRI, V, Depth, Defs, Memo).Delta;
   if (Delta || Depth)
     return Delta;
-  // Reuse the entry-offset owner's complete loop proof when the local ABI
-  // walk cannot resolve mutually dependent stack PHIs. Calls and outgoing
-  // stores must share that origin instead of losing later stack arguments.
+  // Calls and outgoing stores share the entry proof for mutually dependent
+  // stack PHIs and for coordinates established by the runtime.
   return EntryOffsets
              ? EntryOffsets->query(V)
              : entryStackOffset(Func, V, TRI.TheArch, Format, Func.EntryKind);
@@ -1806,13 +1805,11 @@ static StackDeltaWalk stackPtrDeltaUncached(const MedFunc &Func,
   const MedOp *Def = Site.Op;
   const MedBlock &DefBlock = *Site.Block;
 
-  // The runtime enters a filter or a handler with a stack pointer it knows:
-  // no copy of the function's own at entry, whatever the operation reads.
+  // A runtime root is not a copy of the incoming register. Its coordinate
+  // depends on the format and exact occurrence, neither of which is part
+  // of the shared SSA walk's key. Leave it to the entry proof above.
   if (Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
-    if (const auto Root = registrationRootEntryStackOffset(*Def)) {
-      Walk.Delta = *Root;
-      return Walk;
-    }
+    return Walk;
   if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1) {
     const MedVar &In = Def->Inputs[0];
     // The entry stack-pointer self-copy (`COPY ESP, ESP`, the live-in marker)

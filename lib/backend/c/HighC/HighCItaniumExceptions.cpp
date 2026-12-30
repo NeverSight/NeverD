@@ -1132,11 +1132,10 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  // An arm ending with its only bridge can close the record's scope.
-  // A run already owns one scope, with distinct names for its records.
+  // A run shares the failure transfer, not the lifetime of its argument
+  // records. Only an arm containing just this call can close its scope.
   const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
-  const bool Braced =
-      Shared || (Invoke.NormalExit && Invoke.NormalExit->InOwnArm);
+  const bool Braced = Invoke.NormalExit && Invoke.NormalExit->InOwnArm;
   const auto Record = Shared ? MemoryIdentifiers.allocate("eh_call")
                              : std::string("neverd_eh_call");
   if (Braced)
