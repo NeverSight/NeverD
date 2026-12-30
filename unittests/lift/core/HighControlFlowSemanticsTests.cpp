@@ -14999,6 +14999,55 @@ TEST(HighControlFlowSemantics, SplitInstructionBlockFollowsItsGuard) {
   }
 }
 
+TEST(HighControlFlowSemantics, SplitBranchInAHandlerRunsItsEffectOnce) {
+  // Put the split branch behind an exception edge. The normal walk cannot
+  // reach either half, and only the guard owns the instruction's address.
+  MedFunc M = splitPredicatedBranch();
+  M.Blocks.back().Role = MedBlockRole::PredicatedEffect;
+  for (auto &B : M.Blocks) {
+    ++B.Id;
+    for (int &P : B.Preds)
+      ++P;
+    for (int &S : B.Succs)
+      ++S;
+    for (auto &Phi : B.Phis)
+      for (auto &Arg : Phi.Args)
+        ++Arg.first;
+  }
+  MedBlock Entry;
+  Entry.Id = 0;
+  Entry.StartAddr = M.Entry = 0xff0;
+  Entry.EndAddr = 0xff8;
+  Entry.Ops = {operation(NdOp::CALL, 0xff0, {}, {MedVar::makeConst(0x2000, 4)}),
+               operation(NdOp::RETURN, 0xff4, {}, {MedVar::makeConst(3, 4)})};
+  ExceptionalEdge Edge;
+  Edge.Kind = ExceptionalEdgeKind::SEHHandler;
+  Edge.TargetVA = 0x1000;
+  Edge.BlockId = 1;
+  Entry.ExceptionalSuccs = {Edge};
+  Edge.BlockId = 0;
+  M.Blocks.front().ExceptionalPreds = {Edge};
+  M.Blocks.insert(M.Blocks.begin(), std::move(Entry));
+  auto &EH = M.ExceptionMetadata.emplace();
+  EH.PersonalityVA = 0x5000;
+  EH.Personality = ExceptionPersonality::CSpecificHandler;
+  EH.CodeRange = {0xff0, 0x1014};
+  EH.SEH.emplace().Scopes.push_back(
+      {{0xff0, 0xff4}, SEHScopeKind::CatchAll, 1, 0x1000, 0x1000});
+  EXPECT_EQ(highBlockLayout(M, {}), (std::vector<int>{0, 1, 4, 2, 3}));
+  auto F = MedToHighConverter().convert(M, Arch::ARM);
+  EXPECT_EQ(countKind(F, StmtKind::While), 0u);
+  EXPECT_EQ(countKind(F, StmtKind::DoWhile), 0u);
+  // Simulate dispatch at the call, exercising both arms of the test.
+  ASSERT_EQ(countKind(F, StmtKind::Call), 1u);
+  walkStmts(F.Body, [](HighStmt &S) {
+    if (S.Kind == StmtKind::Call)
+      S = jump(S.Addr, 0x1000);
+  });
+  for (uint64_t X : {0u, 10u, 11u})
+    EXPECT_NO_THROW(EXPECT_EQ(execute(F, X, true), X == 10 ? 7u : 5u));
+}
+
 TEST(HighControlFlowSemantics, UnreachableCleanupDropsCodeAfterAnEndlessLoop) {
   // while (1) { if (x) return 1; v = 2; }  return v;  -- the loop has no
   // break of its own, so nothing reaches the trailing return.

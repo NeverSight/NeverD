@@ -632,7 +632,10 @@ std::vector<int> highBlockLayout(const MedFunc &Med,
     Stack.pop_back();
   }
   std::vector<int> Order(Post.rbegin(), Post.rend());
-  for (int I = 0; I < Count; ++I)
+  // The walk only follows ordinary edges. A handler it did not visit can
+  // contain a split instruction too. Keep its effect next to the guard:
+  // a jump to the shared address would rerun the guard.
+  for (int I : AddressOrder)
     if (!Seen[I])
       Order.push_back(I);
   if (SEHOnly) {
