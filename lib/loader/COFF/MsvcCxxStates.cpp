@@ -143,7 +143,8 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
 
 std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
                                               const ExceptionFunction &EH,
-                                              const BinaryImage *Image) {
+                                              const BinaryImage *Image,
+                                              uint32_t ARM64CxxLocalBytes) {
   const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
@@ -155,19 +156,50 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
   if (Target == Arch::AArch64) {
     constexpr auto Refusal =
         "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";
-    if (!Image || Image->Arch != Target || !Image->isCOFF() || EH.GSCookie ||
-        isGSWrappedPersonality(Personality) || !EH.Cxx ||
+    if (!Image || Image->Arch != Target || !Image->isCOFF() || !EH.Cxx ||
         EH.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
         !EH.Cxx->NativeFuncInfoVA || EH.Cxx->HasDynamicStackAlignment ||
         EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
         EH.ParseStatus != ExceptionParseStatus::Complete ||
         !EH.Cxx->hasValidStateGraph())
       return Refusal;
-    if (msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role != MsvcCxxRole::Parent)
+    const auto Role = msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role;
+    if (EH.GSCookie || isGSWrappedPersonality(Personality)) {
+      // A destruction-only FH3 parent calls the GS check in both phases.
+      // Its language handler is only enabled during unwind. The two flag
+      // bits and the signed slot displacement must agree with the payload.
+      if (!ARM64CxxLocalBytes || !EH.GSCookie ||
+          Personality != ExceptionPersonality::GSHandlerCheckEH ||
+          Role != MsvcCxxRole::Parent || EH.Cxx->IPMap.empty() ||
+          !EH.Cxx->TryBlocks.empty() || EH.Cxx->IsNoExcept ||
+          EH.Cxx->UnwindMap.empty() || !Image->BytePatchRanges.empty() ||
+          llvm::any_of(EH.Cxx->UnwindMap, [](const CxxUnwindAction &Action) {
+            return Action.Kind != CxxUnwindAction::ActionKind::Direct ||
+                   !Action.ActionVA;
+          }))
+        return Refusal;
+      const auto &Guard = *EH.GSCookie;
+      if (Guard.ParseStatus != ExceptionParseStatus::Complete ||
+          Guard.HasExceptionHandler || !Guard.HasUnwindHandler ||
+          Guard.HasAlignment || Guard.AlignmentBaseOffset || Guard.Alignment ||
+          Guard.CookieOffset >= 0 || (Guard.CookieOffset & 7) ||
+          Guard.Payload.size() != sizeof(uint32_t) ||
+          readLE<uint32_t>(Guard.Payload.data()) !=
+              (static_cast<uint32_t>(Guard.CookieOffset) | 2u))
+        return Refusal;
+    }
+    if (Role != MsvcCxxRole::Parent)
       return {};
     const auto Frame = decodeARM64UnwindFrame(EH);
     if (!Frame || !Frame->FramePointerBytes || !Frame->StackBytes)
       return Refusal;
+    if (EH.GSCookie) {
+      const auto Slot = uint64_t(-int64_t(EH.GSCookie->CookieOffset));
+      if (Slot != *Frame->FramePointerBytes + sizeof(uint64_t) ||
+          ARM64CxxLocalBytes <= Slot + sizeof(uint64_t) ||
+          ARM64CxxLocalBytes % 16)
+        return Refusal;
+    }
     // Disjoint protected ranges need no search order proof.
     constexpr uint32_t IsReference = 0x8;
     std::map<int32_t, int32_t> Ranges;
@@ -245,8 +277,11 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
 }
 
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
-                                              const BinaryImage &Image) {
-  if (auto Why = msvcCxxBridgeRefusal(Image.Arch, EH, &Image); !Why.empty())
+                                              const BinaryImage &Image,
+                                              uint32_t ARM64CxxLocalBytes) {
+  if (auto Why =
+          msvcCxxBridgeRefusal(Image.Arch, EH, &Image, ARM64CxxLocalBytes);
+      !Why.empty())
     return Why;
   if (!EH.Cxx)
     return "it has no C++ tables";

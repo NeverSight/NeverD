@@ -299,7 +299,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
   MsvcEstablisherBytes = 0;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   const CxxExceptionInfo &Cxx = *EH.Cxx;
-  if (std::string Why = coff_loader::msvcCxxTablesRefusal(EH, *Opts.Image);
+  if (std::string Why = coff_loader::msvcCxxTablesRefusal(
+          EH, *Opts.Image, Func.ARM64CxxLocalBytes);
       !Why.empty())
     refuse(Why);
   // What the tables name, as C names them (writeMsvcSupport).

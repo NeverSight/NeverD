@@ -36,6 +36,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -54,6 +55,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
@@ -1674,18 +1676,35 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
 /// The C bridge passes the parent's incoming SP in its second parameter.
 /// A continuation already has that function's entry register identities.
 struct ARM64SourceFrames {
-  std::map<va_t, std::optional<uint64_t>> Funclets;
+  struct ParentRegisters {
+    uint64_t X29;
+    std::optional<uint64_t> X19;
+
+    bool operator==(const ParentRegisters &) const = default;
+  };
+  std::map<va_t, std::optional<ParentRegisters>> Funclets;
   std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
 
   std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
 
-  void collect(const BinaryImage &Image, bool OnlyNested) {
+  void collect(const BinaryImage &Image, llvm::ArrayRef<LowFunc> Functions,
+               bool OnlyNested) {
+    // The unwind table describes the parent's X29. The local base in
+    // X19 also includes its out-of-line push and the body allocation.
+    std::map<va_t, uint32_t> Guarded;
+    if (!OnlyNested)
+      for (const auto &F : Functions)
+        if (auto Bytes = seh_local_unwind::arm64CxxGuardFrame(Image, F))
+          Guarded.emplace(F.Entry, *Bytes);
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
+      const auto Guard = Guarded.find(EH.CodeRange.Begin);
+      const auto Local = Guard == Guarded.end() ? 0 : Guard->second;
       if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
           !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
           coff_loader::msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role !=
               coff_loader::MsvcCxxRole::Parent ||
-          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
+          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image, Local)
+               .empty())
         continue;
       const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
       if (OnlyNested && !Plan)
@@ -1693,15 +1712,17 @@ struct ARM64SourceFrames {
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
-      const uint64_t Bytes = *Frame->FramePointerBytes;
+      ParentRegisters Registers{*Frame->FramePointerBytes, std::nullopt};
+      if (EH.GSCookie)
+        Registers.X19 = Local;
       Parents.emplace(EH.CodeRange.Begin, *Frame);
       if (Plan) {
         Nested.emplace(Plan->Catch, *Plan);
         Nested.emplace(Plan->Parent, *Plan);
       }
       auto Add = [&](va_t Entry) {
-        const auto [It, New] = Funclets.emplace(Entry, Bytes);
-        if (!New && It->second != Bytes)
+        const auto [It, New] = Funclets.emplace(Entry, Registers);
+        if (!New && It->second != Registers)
           It->second.reset();
       };
       for (const auto &Try : EH.Cxx->TryBlocks)
@@ -1741,7 +1762,11 @@ struct ARM64SourceFrames {
       if (!Child->second || Parent != Parents.end())
         throw LowToMedConversionError("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
-           TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+           TRI.integerParamRegs(BinaryFormat::COFF)[1], Child->second->X29, -1);
+      if (Child->second->X19)
+        Seed(Result->Blocks.front(), a64reg::X19,
+             TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second->X19,
+             -2);
       if (Group == Nested.end() && !Low.CxxContinuationEntries.empty()) {
         // The frame the local catch re-enters is already live. An ordinary
         // edge keeps the inherited X29. A disconnected branch needs the
@@ -1783,8 +1808,8 @@ struct ARM64SourceFrames {
           if (B.Preds.empty()) {
             Seed(B, TRI.StackPointer, TRI.StackPointer, Frame->StackBytes, -1);
             Seed(B, TRI.FramePointer,
-                 TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second,
-                 -2);
+                 TRI.integerParamRegs(BinaryFormat::COFF)[1],
+                 Child->second->X29, -2);
           }
         }
         if (!Found)
@@ -1917,7 +1942,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   ARM64SourceFrames CxxFrames;
   if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
       Img.isCOFF())
-    CxxFrames.collect(Img, Opts.usesMachineMedIR());
+    CxxFrames.collect(Img, Result.LowFuncs, Opts.usesMachineMedIR());
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.

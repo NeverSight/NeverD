@@ -24,6 +24,11 @@ namespace seh_local_unwind {
 /// to FAST_FAIL_STACK_COOKIE_CHECK_FAILURE immediately before the BRK.
 bool isArm64CookieFailure(const BinaryImage &Image, va_t Entry);
 
+/// For an FH3 parent whose stack check and X19 local base are both proved,
+/// the positive distance from incoming SP to X19 used by its destructors.
+std::optional<uint32_t> arm64CxxGuardFrame(const BinaryImage &Image,
+                                           const LowFunc &Function);
+
 /// Return a source-only copy when a complete helper pair and all normal
 /// returns agree with the unwind record. Keep the original for unwind proofs.
 std::optional<LowFunc> projectArm64StackCookie(const BinaryImage &Image,

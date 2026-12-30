@@ -2884,6 +2884,10 @@ MedFunc LowToMedConverter::convertFunction(
   Func.TruncatedPathAddresses.insert(Low.TruncatedPathAddresses.begin(),
                                      Low.TruncatedPathAddresses.end());
   Func.ExceptionMetadata = Low.ExceptionMetadata;
+  if (TheArch == Arch::AArch64 && Physical && Image && Low.ExceptionMetadata &&
+      Low.ExceptionMetadata->Cxx && Low.ExceptionMetadata->GSCookie)
+    Func.ARM64CxxLocalBytes =
+        seh_local_unwind::arm64CxxGuardFrame(*Image, SourceLow).value_or(0);
   Func.SEHTerminationFrameBytes = collectLowSEHTerminationFrames(Low, TheArch);
   Func.SEHHomedArguments = collectLowSEHHomedArguments(Low, TheArch);
   Func.EntryMachineFrameBytes = x64EntryMachineFrameBytes(Low, TheArch);

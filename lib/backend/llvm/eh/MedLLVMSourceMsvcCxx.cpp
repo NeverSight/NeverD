@@ -138,7 +138,8 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
 
   auto Plan = [&](const MedFunc &Func, SourceMsvcPlan &Into) {
     const ExceptionFunction &EH = *Func.ExceptionMetadata;
-    if (std::string Why = coff_loader::msvcCxxTablesRefusal(EH, *Img);
+    if (std::string Why = coff_loader::msvcCxxTablesRefusal(
+            EH, *Img, Func.ARM64CxxLocalBytes);
         !Why.empty())
       refuse(Why);
     const CxxExceptionInfo &Cxx = *EH.Cxx;
@@ -600,7 +601,7 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         !Why.empty())
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceBridgeRefusal, Why);
     if (auto Why = coff_loader::msvcCxxBridgeRefusal(
-            TargetArch, *Func.ExceptionMetadata, Img);
+            TargetArch, *Func.ExceptionMetadata, Img, Func.ARM64CxxLocalBytes);
         !Why.empty()) {
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal, Why);
       return false;
@@ -747,7 +748,8 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   } else {
     if (!FrameAlloca || FrameAlloca->getParent() != &Entry ||
         !FrameAlloca->isStaticAlloca() ||
-        Plan.EstablisherBytes > FrameEntrySPOffset)
+        Plan.EstablisherBytes > FrameEntrySPOffset ||
+        Func.ARM64CxxLocalBytes > FrameEntrySPOffset)
       return Poison("its establisher frame has no place in the C frame");
     llvm::IRBuilder<> FB(&Entry, std::next(FrameAlloca->getIterator()));
     Frame = FB.CreateInBoundsGEP(

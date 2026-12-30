@@ -358,6 +358,48 @@ bool isArm64CookieFailure(const BinaryImage &Image, va_t Entry) {
          llvm::ArrayRef(*Code) == llvm::ArrayRef(Leaf);
 }
 
+std::optional<uint32_t> arm64CxxGuardFrame(const BinaryImage &Image,
+                                           const LowFunc &Function) {
+  if (!Function.ExceptionMetadata || !Function.ExceptionMetadata->Cxx ||
+      !Function.ExceptionMetadata->GSCookie)
+    return {};
+  const auto Pair = provePair(Image, Function);
+  if (!Pair)
+    return {};
+  // The fixed prologue saves X19 next to FP and LR, calls push_cookie,
+  // subtracts its local allocation and keeps the resulting SP in X19.
+  // Its unwind codes can stop before the BL or include its allocation.
+  auto Pro = codeWords(Image, Function.Entry, 6);
+  if (!Pro || (*Pro)[0] != 0xa9be7bfd || (*Pro)[1] != 0xf9000bf3 ||
+      (*Pro)[2] != 0x910003fd || Pair->Open != Function.Entry + 12 ||
+      (*Pro)[5] != 0x910003f3 ||
+      Function.Blocks.front().EndAddr < Function.Entry + 24)
+    return {};
+  const auto &EH = *Function.ExceptionMetadata;
+  const auto Init = Pair->Open + 8;
+  const auto Restore = Pair->End + 4;
+  // Every active cleanup needs the same base at the point of unwind.
+  for (const auto &IP : EH.Cxx->IPMap)
+    if (IP.State >= 0 && IP.IP <= Init)
+      return {};
+  bool Initialized = false;
+  for (const auto &B : Function.Blocks)
+    for (const auto &O : B.Ops) {
+      if (!O.Output.isReg() || O.Output.Offset != a64reg::X19)
+        continue;
+      if (O.Addr == Restore)
+        continue;
+      if (Initialized || &B != &Function.Blocks.front() || O.Addr != Init ||
+          O.Output.Size != 8)
+        return {};
+      Initialized = true;
+    }
+  if (!Initialized)
+    return {};
+  const uint32_t Local = ((*Pro)[4] >> 10) & 0xfff;
+  return uint32_t(-int64_t(EH.GSCookie->CookieOffset)) + 8 + Local;
+}
+
 std::optional<LowFunc> projectArm64StackCookie(const BinaryImage &Image,
                                                const LowFunc &Function) {
   auto Pair = provePair(Image, Function);

@@ -14,8 +14,11 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallString.h"
@@ -2239,6 +2242,75 @@ TEST(WindowsEHModesCorpus, ThumbCookieAccountsForTheSlotInItsCaller) {
                   !Offset);
       }
     }
+  }
+}
+
+TEST(WindowsEHModesCorpus, Arm64GuardedDestructorsUseTheParentsLocalBase) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-aarch64-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  CFGBuilder Builder;
+  Builder.setAnalysisRecoveryEnabled(true);
+  auto Low = Builder.build(*Image, Dec, 0x140004450);
+  ASSERT_TRUE(Low.ExceptionMetadata);
+  const auto &EH = *Low.ExceptionMetadata;
+  ASSERT_TRUE(EH.Cxx && EH.GSCookie);
+  const auto Local = seh_local_unwind::arm64CxxGuardFrame(*Image, Low);
+  // Incoming SP - (saved registers + push_cookie + local allocation).
+  ASSERT_EQ(Local, 32u + 16u + 208u);
+  const auto Refused = [&](const ExceptionFunction &Function, uint32_t Bytes) {
+    return !coff_loader::msvcCxxBridgeRefusal(Image->Arch, Function, &*Image,
+                                              Bytes)
+                .empty();
+  };
+  EXPECT_TRUE(Refused(EH, 0));
+  EXPECT_TRUE(Refused(EH, 48));
+  EXPECT_FALSE(Refused(EH, *Local));
+  ExceptionFunction Other = EH;
+  Other.GSCookie->CookieOffset -= 8;
+  Other.GSCookie->Payload[0] = Other.GSCookie->CookieOffset | 2;
+  EXPECT_TRUE(Refused(Other, *Local));
+  Other = EH;
+  Other.GSCookie->HasUnwindHandler = false;
+  Other.GSCookie->Payload[0] &= ~2u;
+  EXPECT_TRUE(Refused(Other, *Local));
+  Other = EH;
+  Other.GSCookie->Payload[0] |= 1;
+  EXPECT_TRUE(Refused(Other, *Local));
+  Other = EH;
+  Other.Cxx->IsNoExcept = true;
+  EXPECT_TRUE(Refused(Other, *Local));
+  Image->BytePatchRanges.emplace_back(0x140004464, 4);
+  EXPECT_FALSE(seh_local_unwind::arm64CxxGuardFrame(*Image, Low));
+  EXPECT_TRUE(Refused(EH, *Local));
+  Image->BytePatchRanges.clear();
+  bool Changed = false;
+  for (auto &B : Low.Blocks)
+    for (auto &O : B.Ops)
+      if (O.Addr == 0x140004464 && O.Output == NdVar::reg(a64reg::X19, 8)) {
+        O.Output = NdVar::reg(a64reg::X20, 8);
+        Changed = true;
+      }
+  ASSERT_TRUE(Changed);
+  EXPECT_FALSE(seh_local_unwind::arm64CxxGuardFrame(*Image, Low));
+
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef C(*Source);
+    EXPECT_FALSE(C.contains("requires an ARM64 funclet bridge"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke_gs(sub_"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_setjmp("));
+    EXPECT_TRUE(C.contains("sub_140006D38"));
+    EXPECT_TRUE(C.contains("sub_140006D4C"));
+    EXPECT_TRUE(C.contains("gs.cookie_offset=-40, ehandler=0, uhandler=1"));
   }
 }
 

@@ -90,7 +90,7 @@ typedef struct {
 enum { CTIsSimpleType = 1, CTByReferenceOnly = 2, CTHasVirtualBase = 4 };
 enum { TIIsConst = 1, TIIsVolatile = 2, TIIsUnaligned = 4 };
 
-/* The trampoline's frame (neverd_eh_msvc_x86_64.S). */
+/* The common slots in the x86_64 and aarch64 trampolines. */
 enum {
   SlotFunction = 32,
   SlotState = 40,
@@ -133,7 +133,8 @@ int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                               continuation, 0);
 }
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || \
+    defined(__aarch64__)
 int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
                              const neverd_eh_msvc_function *function,
                              intptr_t state, intptr_t floor, void *frame,
@@ -159,9 +160,18 @@ static void checkGuard(void *Frame) {
     return;
   const char *base = parentOf(Frame);
   const uintptr_t word = readGuardWord(base + guard->slot_offset);
+#if defined(_M_ARM64) || defined(__aarch64__)
+  /* The ARM64 push helper reserves two words. It stores
+     SP minus the image cookie in the second one. The dispatcher supplies
+     the parent's incoming SP and a signed offset to the stored word. */
+  const uintptr_t decoded =
+      (uintptr_t)(base + guard->slot_offset) - sizeof(uintptr_t) - word;
+  if (decoded != readGuardWord(guard->cookie))
+#else
   const uintptr_t decoded = word ^ (uintptr_t)(base + guard->frame_offset);
   /* The x64 CRT also rejects a cookie with nonzero upper 16 bits. */
   if (decoded != readGuardWord(guard->cookie) || (decoded >> 48))
+#endif
     __fastfail(2); /* FAST_FAIL_STACK_COOKIE_CHECK_FAILURE */
 }
 #endif
@@ -333,14 +343,15 @@ static intptr_t leftState(const neverd_eh_msvc_function *Function, void *Frame,
 int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
                                  void *Context,
                                  neverd_dispatcher_context *Dispatch) {
-#if defined(_M_X64) || defined(__x86_64__)
-  checkGuard(Frame);
-#endif
   void *NativeFrame = Frame;
 #if defined(_M_ARM64) || defined(__aarch64__)
   /* The dispatcher supplies the incoming SP. Private slots start at the
      saved FP of neverd_eh_msvc_enter, one fixed bridge frame below it. */
   Frame = (char *)Frame - 128;
+#endif
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || \
+    defined(__aarch64__)
+  checkGuard(Frame);
 #endif
   const neverd_eh_msvc_function *Function = functionOf(Frame);
   if (Record->ExceptionFlags & (NeverdUnwinding | NeverdExitUnwind)) {

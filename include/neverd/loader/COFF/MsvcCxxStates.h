@@ -71,8 +71,11 @@ inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
 
 /// A missing dispatch or frame-protection requirement that must still
 /// prevent compiling the plain-C projection after stripping its comments.
+/// A guarded ARM64 parent additionally needs the source projection's
+/// proof of the cookie storage and the base used by its unwind actions.
 std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
-                                 const BinaryImage *Image);
+                                 const BinaryImage *Image,
+                                 uint32_t ARM64CxxLocalBytes = 0);
 
 /// Why translated C cannot state the tables of \p EH, or empty when it can:
 /// tables the loader did not read whole, states that form no one unwind
@@ -81,7 +84,8 @@ std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
 /// a catch that names a type descriptor \p Image does not hold, or a catch
 /// with adjectives other than the qualifiers, a reference and catch-all.
 std::string msvcCxxTablesRefusal(const ExceptionFunction &EH,
-                                 const BinaryImage &Image);
+                                 const BinaryImage &Image,
+                                 uint32_t ARM64CxxLocalBytes = 0);
 
 /// Why translated C cannot rebuild a throw descriptor in the new image, or
 /// empty when its type record and every referenced callback are available.

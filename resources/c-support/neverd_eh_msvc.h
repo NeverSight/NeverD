@@ -152,8 +152,9 @@ intptr_t neverd_eh_msvc_setjmp(void *buffer, void *frame,
                                neverd_eh_msvc_jump *jump, void *routine)
     __attribute__((returns_twice));
 
-/* For a fixed x64 GS wrapper, validate the translated frame against the
-   live image cookie in both phases, before dispatching to any funclet. */
+/* A fixed x64 or ARM64 GS wrapper checks the live image cookie in both
+   phases before calling a funclet. On ARM64 slot_offset is relative to
+   incoming SP. Only x64 uses frame_offset for a separate frame register. */
 int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
                              const neverd_eh_msvc_function *function,
                              intptr_t state, intptr_t floor, void *frame,

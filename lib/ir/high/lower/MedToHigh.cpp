@@ -2290,6 +2290,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.EntryKind = Med.EntryKind;
   Func.ExceptionMetadata = Med.ExceptionMetadata;
   Func.AnalysisOnly = Med.AnalysisOnly;
+  Func.ARM64CxxLocalBytes = Med.ARM64CxxLocalBytes;
   Func.HasUnresolvedSEHFrame = Med.HasUnresolvedSEHFrame;
   Func.SEHTerminationFrameBytes = Med.SEHTerminationFrameBytes;
   Func.SEHHomedArguments = Med.SEHHomedArguments;
