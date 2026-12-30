@@ -225,10 +225,12 @@ class UnifiedCLI(unittest.TestCase):
     def test_wasm_inspection_uses_module_indices_and_json(self):
         module = self.root / "two.wasm"
         module.write_bytes(MODULE)
-        query = json.dumps({"part": "instructions", "function_index": 0})
+        query = json.dumps({"part": "flow", "function_index": 0})
         report = json.loads(self.cli("wasm", module, "--inspect", query).stdout)
-        self.assertTrue(report["complete"])
-        self.assertEqual(report["items"][2]["opcode"], "i32.add")
+        self.assertTrue(report["analysis_complete"])
+        self.assertEqual(report["items"][-1]["origin"]["opcode"], "i32.add")
+        self.assertEqual([v["origin"]["parameter"] for v in report["items"]
+                          if v["kind"] == "operand"], [0, 1])
         for invalid in [(query, "--inventory"), (query, "--function=add"), ("{",),
                         ("null",), ('{"part":"path","function_index":0}',)]:
             self.cli("wasm", module, "--inspect", *invalid, status=1)

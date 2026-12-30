@@ -276,6 +276,133 @@ void wasmLabels(llvm::SmallVectorImpl<uint32_t> &Blocks,
   }
 }
 
+json::Object wasmOrigin(const wasm::Origin *V) {
+  using O = wasm::Origin;
+  llvm::SmallVector<const O *> Steps;
+  while (V && (V->Source == O::Load || V->Source == O::Transform)) {
+    Steps.push_back(V);
+    V = V->Base;
+  }
+  auto site = [](const O &Value) {
+    return json::Object{{"function_index", Value.Function},
+                        {"offset", Value.Offset},
+                        {"opcode", wasm::opcodeName(Value.Code)}};
+  };
+  json::Object Out;
+  if (!V)
+    Out["kind"] = "unknown";
+  else if (V->Source == O::Parameter) {
+    Out["kind"] = "parameter";
+    Out["parameter"] = V->Index;
+  } else {
+    if (V->Offset)
+      Out = site(*V);
+    switch (V->Source) {
+    case O::Integer:
+      Out["kind"] = "integer";
+      Out["bits"] = V->Immediate;
+      break;
+    case O::Global:
+      Out["kind"] = "global";
+      Out["global_index"] = V->Index;
+      break;
+    case O::CallResult:
+      Out["kind"] = "call_result";
+      Out["result_index"] = V->Index;
+      break;
+    case O::Truncated:
+      Out["kind"] = "truncated";
+      break;
+    default:
+      Out["kind"] = "computed";
+      break;
+    }
+  }
+  if (!Steps.empty()) {
+    json::Array Path;
+    for (auto It = Steps.rbegin(); It != Steps.rend(); ++It) {
+      auto Step = site(**It);
+      if ((*It)->Source == O::Load) {
+        Step["memory"] = (*It)->Index;
+        Step["displacement"] = (*It)->Immediate;
+      } else {
+        Step["operand_index"] = (*It)->Index;
+        Step["operand_bits"] = (*It)->Immediate;
+      }
+      Path.emplace_back(std::move(Step));
+    }
+    Out["steps"] = std::move(Path);
+  }
+  return Out;
+}
+
+json::Object wasmEvent(const wasm::Module &M, const wasm::FlowEvent &E) {
+  using Event = wasm::FlowEvent;
+  const auto &I = E.Op;
+  const auto Start = M.Functions[E.Function - M.ImportedFunctions].CodeOffset;
+  json::Object Row{{"function_index", E.Function},
+                   {"offset", I.Offset},
+                   {"pc", I.Offset - Start},
+                   {"opcode", wasm::opcodeName(I.Code)}};
+  if (!E.Via.empty()) {
+    json::Array Via;
+    for (auto Offset : E.Via)
+      Via.emplace_back(Offset);
+    Row["via"] = std::move(Via);
+  }
+  if (E.What == Event::Access) {
+    Row["kind"] = "memory";
+    Row["memory"] = I.Index;
+    Row["displacement"] = I.Constant;
+    Row["access_bytes"] = I.AccessBytes;
+    if (I.Code >= 0xFD54 && I.Code <= 0xFD5B)
+      Row["lane"] = I.Lane;
+    Row["type"] = wasm::valueTypeName(I.Operand);
+    Row["address"] = wasmOrigin(E.Value);
+    if (I.Atomic != wasm::AtomicOp::None)
+      Row["memory_order"] = "seq_cst";
+    const bool RMW = I.isAtomicRMW();
+    Row["access"] = RMW             ? "read_modify_write"
+                    : I.PushesValue ? "read"
+                                    : "write";
+    if (RMW || !I.PushesValue)
+      Row[RMW ? "operand" : "stored"] = wasmOrigin(E.Stored);
+    if (I.Atomic == wasm::AtomicOp::CompareExchange)
+      Row["expected"] = wasmOrigin(E.Expected);
+    return Row;
+  }
+  if (E.What == Event::Operand) {
+    Row["kind"] = "operand";
+    Row["operand_index"] = E.Index;
+    Row["origin"] = wasmOrigin(E.Value);
+    return Row;
+  }
+  const bool Exit = E.What == Event::Return;
+  const bool Direct = I.Code == 0x10;
+  const auto Type = Exit     ? *M.functionTypeIndex(E.Function)
+                    : Direct ? *M.functionTypeIndex(I.Index)
+                             : I.Index;
+  Row["type_index"] = Type;
+  if (Direct)
+    Row["callee_index"] = I.Index;
+  else if (!Exit)
+    Row["table"] = I.Table;
+  if (E.What == Event::Call) {
+    Row["kind"] = "call";
+    Row["resolution"] = E.Resolution;
+    if (!Direct)
+      Row["slot_origin"] = wasmOrigin(E.Value);
+  } else {
+    const bool Arg = E.What == Event::Argument;
+    Row["kind"] = Arg ? "argument" : Exit ? "return" : "result";
+    Row[Arg ? "parameter_index" : "result_index"] = E.Index;
+    Row["type"] = wasm::valueTypeName(
+        (Arg ? M.Types[Type].Params : M.Types[Type].Results)[E.Index]);
+    Row["origin"] = wasmOrigin(E.Value);
+  }
+  return Row;
+}
+
 llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
                                          const json::Object &Query,
                                          llvm::function_ref<bool()> Cancelled) {
@@ -287,11 +414,18 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
       Part == "instructions" || Part == "calls" || Part == "exceptions";
   const bool Slot = Part == "slot";
   const bool Graph = Part == "callers" || Part == "path";
+  const bool Flow = Part == "flow" || Part == "fields";
   for (const auto &[Key, Value] : Query) {
     if (Key == "part")
       continue;
-    if (!(((Code || Graph) && Key == "function_index") ||
-          (Part == "path" && (Key == "target_index" || Key == "max_depth")) ||
+    if (Flow && Key == "reuse_summaries") {
+      if (!Value.getAsBoolean())
+        return fail("reuse_summaries must be boolean");
+      continue;
+    }
+    if (!(((Code || Graph || Flow) && Key == "function_index") ||
+          (Part == "path" && Key == "target_index") ||
+          ((Flow || Part == "path") && Key == "max_depth") ||
           (Slot && (Key == "slot" || Key == "table")) ||
           ((Slot || Part == "elements") && Key == "table_base") ||
           Key == "offset" || Key == "limit"))
@@ -392,53 +526,89 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
   const auto include = [&]() {
     return Total++ >= Start && int64_t(Rows.size()) < Limit;
   };
-  if (Graph) {
+  if (Graph || Flow) {
     const auto F = Query.getInteger("function_index");
     if (!F || uint64_t(*F) >= M.functionCount())
       return fail("expected a valid function_index");
+    if (Flow && uint64_t(*F) < M.ImportedFunctions)
+      return fail("imported function has no body");
     const auto Depth =
-        Query.getInteger("max_depth").value_or(kDefaultCallPathDepth);
+        Query.getInteger("max_depth")
+            .value_or(Flow ? kDefaultCallTreeDepth : kDefaultCallPathDepth);
     if (!Depth || Depth > kMaxCallPathDepth)
       return fail("invalid WASM max_depth");
     if (Part != "callers")
       Out["max_depth"] = Depth;
     function(Out, uint32_t(*F));
     wasm::AnalysisCoverage Stats;
-    std::optional<uint32_t> Target;
-    if (Part == "path") {
-      auto T = Query.getInteger("target_index");
-      if (!T || uint64_t(*T) >= M.functionCount())
-        return fail("expected a valid target_index");
-      Target = uint32_t(*T);
-      Out["target_index"] = *Target;
+    if (Graph) {
+      std::optional<uint32_t> Target;
+      if (Part == "path") {
+        auto T = Query.getInteger("target_index");
+        if (!T || uint64_t(*T) >= M.functionCount())
+          return fail("expected a valid target_index");
+        Target = uint32_t(*T);
+        Out["target_index"] = *Target;
+      }
+      auto Search = wasm::searchCalls(
+          M, File, uint32_t(*F), Target, unsigned(Depth),
+          [&](wasm::DirectCall C) {
+            if (!include())
+              return;
+            const auto Base =
+                M.Functions[C.Caller - M.ImportedFunctions].CodeOffset;
+            Rows.emplace_back(
+                json::Object{{"caller_index", C.Caller},
+                             {"callee_index", C.Callee},
+                             {"type_index", *M.functionTypeIndex(C.Callee)},
+                             {"imported", C.Callee < M.ImportedFunctions},
+                             {"offset", C.Offset},
+                             {"pc", C.Offset - Base}});
+          },
+          Cancelled);
+      if (!Search)
+        return Search.takeError();
+      Stats = std::move(Search->Coverage);
+      Out["scope"] = "direct_calls";
+      if (Target)
+        Out["found"] = Search->Found;
+    } else {
+      uint64_t Unresolved = 0;
+      auto Trace = wasm::traceValues(
+          M, File, uint32_t(*F), unsigned(Depth),
+          [&](const wasm::FlowEvent &Event) {
+            if (Event.What == wasm::FlowEvent::Access) {
+              auto *Base = Event.Value;
+              while (Base && Base->Base)
+                Base = Base->Base;
+              if (!Base || (Base->Source != wasm::Origin::Parameter &&
+                            Base->Source != wasm::Origin::Global &&
+                            Base->Source != wasm::Origin::Integer))
+                ++Unresolved;
+            }
+            if (Part == "fields" && Event.What != wasm::FlowEvent::Access)
+              return;
+            if (include())
+              Rows.emplace_back(wasmEvent(M, Event));
+          },
+          Cancelled, Query.getBoolean("reuse_summaries").value_or(true));
+      if (!Trace)
+        return Trace.takeError();
+      Stats = std::move(*Trace);
+      Out["summaries_built"] = Stats.SummariesBuilt;
+      Out["summary_hits"] = Stats.SummaryHits;
+      Out["unresolved_address_roots"] = Unresolved;
+      Out["import_sites"] = Stats.Imports;
+      Out["recursive_sites"] = Stats.Recursive;
+      Out["work_limited"] = Stats.WorkLimited;
     }
-    auto Search = wasm::searchCalls(
-        M, File, uint32_t(*F), Target, unsigned(Depth),
-        [&](wasm::DirectCall C) {
-          if (!include())
-            return;
-          const auto Base =
-              M.Functions[C.Caller - M.ImportedFunctions].CodeOffset;
-          Rows.emplace_back(
-              json::Object{{"caller_index", C.Caller},
-                           {"callee_index", C.Callee},
-                           {"type_index", *M.functionTypeIndex(C.Callee)},
-                           {"imported", C.Callee < M.ImportedFunctions},
-                           {"offset", C.Offset},
-                           {"pc", C.Offset - Base}});
-        },
-        Cancelled);
-    if (!Search)
-      return Search.takeError();
-    Stats = std::move(Search->Coverage);
-    Out["scope"] = "direct_calls";
-    if (Target)
-      Out["found"] = Search->Found;
     Out["bodies_read"] = Stats.Bodies;
     Out["indirect_sites"] = Stats.Indirect;
     Out["skipped_bodies"] = Stats.Skipped;
     Out["depth_limited_sites"] = Stats.DepthLimited;
-    Out["analysis_complete"] = !Stats.Skipped && !Stats.DepthLimited;
+    Out["analysis_complete"] =
+        !Stats.Skipped && !Stats.DepthLimited && !Stats.WorkLimited &&
+        (!Flow || !(Stats.Imports || Stats.Recursive || Stats.Indirect));
     if (Stats.Skipped) {
       Out["first_skipped_index"] = Stats.FirstSkipped;
       Out["diagnostic"] = std::move(Stats.Diagnostic);

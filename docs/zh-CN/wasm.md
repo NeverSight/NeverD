@@ -36,6 +36,14 @@ build-release/bin/neverd wasm module.wasm -o module.c
 | `instructions`、`calls`、`exceptions` | 指定 `function_index`。PC 相对首条指令，行内的 offset 是文件偏移。间接调用保留运行时表号和类型索引。 |
 | `callers` | 扫描模块定义，列出直接调用 `function_index` 的每个位置，目标可以是导入函数。保留双方索引、签名索引、PC 和文件偏移。 |
 | `path` | 从 `function_index` 到 `target_index` 查找一条已知最短直接调用路径，用 `found` 判断是否找到。起终点相同则为零条边。 |
+| `flow` | 从 `function_index` 指定的定义追踪实参和正常返回值，列出操作数、调用及定宽内存访问证据。 |
+| `fields` | 只列出同一次追踪中的定宽内存访问。 |
+
+例如 `{"part":"fields","function_index":2,"max_depth":2}` 向下追两层直接调用。`max_depth` 范围为 1 到 64，追踪默认一层，路径搜索默认 16 层。`via` 记录沿途各调用点的文件偏移。来源中的参数编号对应根函数签名。`address.steps` 的每次加载都会读出一个新值。例如先从偏移 8 加载地址，再从该地址的偏移 16 读取，不能合并为偏移 24。整数运算记录常量的操作数序号和位模式，按指令宽度回绕。内存指令的 `displacement` 单独处理。
+
+`complete` 只说明分页进度。用 `analysis_complete` 判断遍历覆盖情况，用 `unresolved_address_roots` 查看有多少次访问无法追溯到参数、全局读取或整数。控制流汇合处可能丢失来源，过长的链标为 `truncated`。间接调用计入 `indirect_sites`，不生成直接调用边。追踪时遇到导入、间接调用、递归或达到深度及工作量上限，在该调用点停止展开，保留调用者证据，未解析的返回值标注来源调用位置。子函数无法解码时保留诊断，不推断其访存。路径未找到只针对检查过的直接边。分支和异常处理路径只表示可能性，无法据此断言指令实际执行。
+
+`flow` 和 `fields` 在单次请求内复用函数摘要。`summaries_built` 记录成功构建次数，`summary_hits` 记录实际复用次数，`bodies_read` 包含复用后的实例。可用 `"reuse_summaries":false` 做诊断对照。每次调用都重新绑定实参，分别记录新读取和返回值，重放也会消耗工作量。关闭复用可能提前达到工作量上限。分支汇合只保留所有可达前驱都认可的来源。循环入口值需要所有回边都保持它不变。重新读取同一可变地址无法证明读出的值相同。
 
 分页参数 `offset` 和 `limit` 按当前视图的行计数，下一页使用 `next_offset`。仅当已知不可变 i32 导入项 `env.tableBase` 的值时，才给 `slot` 或 `elements` 提供 `table_base`。未解析槽位不会绑定到相邻函数。请求导入函数的函数体会明确失败。
 
@@ -45,7 +53,7 @@ build-release/bin/neverd wasm module.wasm -o module.c
 |---|---|---|
 | 模块读取 | `lib/loader/Wasm/WasmModule.cpp` | 读取版本 1 模块的每个段、常量表达式和名称段 |
 | 代码读取 | `lib/loader/Wasm/WasmCode.cpp` | 按规范的算法校验每个函数体，记录每条指令的操作数栈高度、所在块和跳转目标 |
-| 查询 | `lib/pipeline/WasmAnalysis.cpp` | 查找直接调用者和调用路径 |
+| 查询 | `lib/pipeline/WasmAnalysis.cpp` | 查找直接调用路径，按调用位置追踪带类型的操作数和内存访问 |
 | 降级 | `lib/lift/Wasm/WasmLowering.cpp` | 把一个校验过的函数降级为 LowIR |
 | 恢复 | `lib/pipeline/WasmRecovery.cpp` | 构建模块的映像，降级每个函数并输出 C |
 

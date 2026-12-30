@@ -59,6 +59,39 @@ or require the whole module to fit in a VM document.
 | `instructions`, `calls`, `exceptions` | Supply `function_index`. Instruction PCs are relative to the first instruction, while each row's offset is a file offset. Indirect calls retain the runtime table and type index. |
 | `callers` | Scan definitions for direct calls to `function_index`, including imports. Each site retains the caller, callee, signature index, PC and file offset. |
 | `path` | Find a shortest known direct route from `function_index` to `target_index`. Inspect `found`. Equal endpoints have a zero-edge route. |
+| `flow` | Follow actual arguments and normal returns from a definition by `function_index`. Includes operand, call and fixed-width memory evidence. |
+| `fields` | Show only the fixed-width memory accesses from the same trace. |
+
+For example, `{"part":"fields","function_index":2,"max_depth":2}` follows
+two direct calls down. The default `max_depth` is 1 for flow and fields,
+16 for paths, with a range of 1 to 64. `via` gives the chain of call-site
+file offsets. Parameters in origins refer to the root signature. A load
+in `address.steps` reads a new base. A load at 8 followed by a read at 16
+describes two accesses, not one at 24. Integer transformations record the
+constant's operand index and bits. Arithmetic wraps at its own width.
+The memory instruction applies its displacement separately.
+
+`complete` describes pagination. Check `analysis_complete` for traversal
+coverage and `unresolved_address_roots` for accesses whose base could not be
+traced to a parameter, global read or integer. Control joins may lose a
+value. Long chains report `truncated`. Calls through tables count toward
+`indirect_sites` and never create direct edges. In flow, imports, indirect
+calls, recursion, depth and work limits stop expansion at the site. The
+trace keeps the caller and identifies unresolved results by call site.
+An unreadable child contributes a diagnostic and no inferred accesses.
+A negative path result applies only to the direct edges examined.
+The analysis treats branches and catch handlers as possibilities and
+does not predict which instructions execute.
+
+Flow and field queries reuse a function summary within one request.
+`summaries_built` counts successful builds, `summary_hits` counts replays
+from the cache, and `bodies_read` counts activations including replays.
+Use `"reuse_summaries":false` for a diagnostic comparison. Each call binds
+its own arguments and instantiates fresh loads and results. Repeated calls
+still consume replay work. The same workload may reach a different limit
+with reuse disabled. At a branch join only agreeing reachable inputs survive.
+A loop preserves an entry value only if every backedge carries it unchanged.
+A separate load of the same mutable location does not establish agreement.
 
 Page with `offset` and `limit` in rows of the requested view. Continue at
 `next_offset`. For `slot` or `elements`, supply `table_base` when the
@@ -72,7 +105,7 @@ body fails explicitly.
 |---|---|---|
 | Module reader | `lib/loader/Wasm/WasmModule.cpp` | Reads every section of a version 1 module, its constant expressions and its name section |
 | Code reader | `lib/loader/Wasm/WasmCode.cpp` | Validates each function body with the specification's algorithm. It records each instruction's operand height, its block, and its branch targets |
-| Inspection | `lib/pipeline/WasmAnalysis.cpp` | Finds direct callers and call paths |
+| Inspection | `lib/pipeline/WasmAnalysis.cpp` | Finds direct call paths and traces typed operands and memory accesses per call site |
 | Lowering | `lib/lift/Wasm/WasmLowering.cpp` | Lowers one validated function to LowIR |
 | Recovery | `lib/pipeline/WasmRecovery.cpp` | Builds the module's image, lowers each function and writes the C |
 
