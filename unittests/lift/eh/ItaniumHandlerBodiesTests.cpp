@@ -2075,6 +2075,44 @@ TEST(ItaniumHandlerBodies, AnInvokeOfANoreturnCallCanOnlyUnwind) {
   EXPECT_NE(Void.find("if (neverd_eh_invoke("), std::string::npos) << Void;
 }
 
+TEST(ItaniumHandlerBodies, ANoreturnBridgeCanFallIntoAJumpOnlyPad) {
+  constexpr va_t Other = kPad + 0x10, Shared = kPad + 0x20;
+  for (bool Marker : {false, true}) {
+    SCOPED_TRACE(Marker);
+    auto Sites =
+        cleanupSites({{kCall, Shared}, {kOther, Other}, {kLater, kPad}});
+    auto Last = callAt("transfer", kRelease, kLater, true);
+    Last->DoesNotReturn = true;
+    auto Jump = anchor(kPad);
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Shared;
+    auto F = cleanupFunction(
+        std::move(Sites),
+        {statement(callAt("first", kRisky, kCall, true), kCall),
+         statement(callAt("second", kRisky2, kOther, true), kOther),
+         statement(Last, kLater)},
+        {Jump, anchor(Other), statement(call("release_other", kDtor, {}, true)),
+         anchor(Shared), resume(exception())});
+    if (Marker)
+      F.Body[3].Kind = StmtKind::Nop;
+    else
+      F.Body.erase(F.Body.begin() + 3);
+    const auto Source = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Text(Source);
+    const auto Bridge = Text.find("(void)neverd_eh_invoke(");
+    const auto Pad = Text.find("L_401040:");
+    const auto Transfer = Text.find("goto L_401060;", Pad);
+    const auto OtherWork = Text.find("release_other(");
+    EXPECT_LT(Bridge, Pad) << Source;
+    EXPECT_LT(Pad, Transfer) << Source;
+    EXPECT_LT(Transfer, Text.find("L_401050:")) << Source;
+    EXPECT_LT(Text.find("L_401050:"), OtherWork) << Source;
+    EXPECT_LT(OtherWork, Text.find("L_401060:")) << Source;
+    EXPECT_EQ(Text.count("L_401060:"), 1u) << Source;
+    EXPECT_EQ(Text.count("release_other("), 1u) << Source;
+  }
+}
+
 TEST(ItaniumHandlerBodies, ACheckBeforeReturnRunsOnSuccessOnly) {
   auto Risk = assign(1, callAt("risky", kRisky, kCall), kCall);
   auto Stop = callAt("stop", kDtor, kOther, true);

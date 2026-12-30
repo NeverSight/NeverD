@@ -3953,7 +3953,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
             S);
     // An exit in the IR may have become a fallthrough. In particular,
     // an empty pad followed by the pad it jumps to prints just a label.
-    Closed = !Printed && AfterNoReturn &&
+    // Even for a noreturn callee, the bridge can return on failure
+    // and fall through into the landing immediately following it.
+    Closed = !Printed && AfterNoReturn && !ItaniumInvokes.count(&S) &&
              (S.Kind == StmtKind::Return || S.Kind == StmtKind::Goto ||
               isNoReturnCallStmt(S));
   }
