@@ -1426,7 +1426,7 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
   bool UnsupportedFrame = false, HasEntryStack = false, HasMemory = false;
   std::set<LocalIdentity> AddressTaken;
   HighExprSet Observed;
-  llvm::SmallVector<const HighExpr *, 16> Pending;
+  llvm::SmallVector<const ExprPtr *, 16> Pending;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (!Remaining || UnsupportedFrame)
       return;
@@ -1439,11 +1439,11 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
         isSyntheticEntryStackPointer(S.Dst->Var, Func, Architecture))
       UnsupportedFrame = true;
     forEachExpr(S, [&](const ExprPtr &Root) {
-      Pending.push_back(Root.get());
+      Pending.push_back(&Root);
       while (!Pending.empty() && Remaining) {
-        const auto *E = Pending.pop_back_val();
+        const ExprPtr &E = *Pending.pop_back_val();
         --Remaining;
-        if (!E || !Observed.insert(E).second)
+        if (!firstVisitThroughOwner(E, Observed))
           continue;
         HasMemory |= E->Kind == ExprKind::Load;
         if (!HasEntryStack && E->Kind == ExprKind::Var)
@@ -1458,7 +1458,7 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
             E->Operands[0] && E->Operands[0]->Kind == ExprKind::Var)
           AddressTaken.insert(highSourceLocalIdentity(E->Operands[0]->Var));
         E->forEachChildExpr(
-            [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
+            [&](const ExprPtr &Child) { Pending.push_back(&Child); });
       }
     });
   });

@@ -142,24 +142,24 @@ class PrivateFrameReads {
   // temporaries: the first register any expression names gives the target.
   void findArchitecture() {
     HighExprSet Seen;
-    llvm::SmallVector<const HighExpr *> Pending;
+    llvm::SmallVector<const ExprPtr *> Pending;
     walkStmts(Func->Body, [&](const HighStmt &S) {
       if (Architecture != Arch::Unknown)
         return;
       forEachExpr(S, [&](const ExprPtr &Root) {
         if (Architecture != Arch::Unknown)
           return;
-        Pending.push_back(Root.get());
+        Pending.push_back(&Root);
         while (!Pending.empty()) {
-          const HighExpr *E = Pending.pop_back_val();
-          if (!E || !Seen.insert(E).second)
+          const ExprPtr &E = *Pending.pop_back_val();
+          if (!firstVisitThroughOwner(E, Seen))
             continue;
           if (E->Kind == ExprKind::Var && E->Var.TheArch != Arch::Unknown) {
             Architecture = E->Var.TheArch;
             return;
           }
           E->forEachChildExpr(
-              [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
+              [&](const ExprPtr &Child) { Pending.push_back(&Child); });
         }
       });
     });
@@ -294,20 +294,17 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
   // this combined variable/expression graph visits a shared live node once.
   // A scalar SSA name usually has one definition. Joined PHI copies retain
   // all their incoming definitions, including repeated expression roots.
-  VarKeyMap<llvm::SmallVector<const HighExpr *, 1>> Definitions;
-  std::vector<const HighExpr *> Expressions;
+  VarKeyMap<llvm::SmallVector<const ExprPtr *, 1>> Definitions;
+  std::vector<const ExprPtr *> Expressions;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (Effects.removable(S)) {
       // PHI edge copies may define the same local on several paths. Union all
       // dependencies instead of selecting a traversal-dependent definition.
-      Definitions[VK(S.Dst->Var)].push_back(S.Val.get());
+      Definitions[VK(S.Dst->Var)].push_back(&S.Val);
     } else {
       // Calls, memory effects and control-flow expressions are observable
       // roots. A variable referenced only by other dead assignments is not.
-      forEachExpr(S, [&](const ExprPtr &E) {
-        if (E)
-          Expressions.push_back(E.get());
-      });
+      forEachExpr(S, [&](const ExprPtr &E) { Expressions.push_back(&E); });
     }
   });
   auto FollowDefinitions = [&](VarKey Key) {
@@ -319,16 +316,14 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
     FollowDefinitions(Key);
   HighExprSet Seen;
   while (!Expressions.empty()) {
-    const HighExpr *E = Expressions.back();
+    const ExprPtr &E = *Expressions.back();
     Expressions.pop_back();
-    if (!Seen.insert(E).second)
+    if (!firstVisitThroughOwner(E, Seen))
       continue;
     if (isLocalExpr(*E) && Live.insert(VK(E->Var)).second)
       FollowDefinitions(VK(E->Var));
-    E->forEachChildExpr([&](const ExprPtr &Child) {
-      if (Child)
-        Expressions.push_back(Child.get());
-    });
+    E->forEachChildExpr(
+        [&](const ExprPtr &Child) { Expressions.push_back(&Child); });
   }
 }
 
