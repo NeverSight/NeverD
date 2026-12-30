@@ -13930,6 +13930,44 @@ TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
   EXPECT_EQ(foldGuardedZeroSelects(IncludesZero), 0u);
   auto Signed = Compared(NdOp::INT_SLESS, UINT64_MAX, false);
   EXPECT_EQ(foldGuardedZeroSelects(Signed), 0u);
+  // TEST followed by JS or JNS proves a nonzero word only where the
+  // sign bit is set. A positive word also rules out zero.
+  auto SignTest = [&](bool Taken, bool Invert) {
+    LowFunc F = Build(!Taken, false);
+    auto &Ops = F.Blocks[0].Ops;
+    const NdVar Sign = NdVar::reg(x86reg::SF, 1);
+    Ops[1].Opcode = NdOp::INT_SLESS;
+    Ops[1].Output = Sign;
+    Ops.back().Inputs[1] = Sign;
+    if (Invert) {
+      const NdVar Condition = NdVar::tmp(0, 1);
+      Ops.insert(Ops.end() - 1, LowOp{.Opcode = NdOp::BOOL_NOT,
+                                      .Output = Condition,
+                                      .Inputs = {Sign},
+                                      .NumInputs = 1,
+                                      .Addr = 0x1003});
+      Ops.back().Inputs[1] = Condition;
+    }
+    return F;
+  };
+  for (bool Taken : {false, true}) {
+    LowFunc Negative = SignTest(Taken, !Taken);
+    EXPECT_EQ(foldGuardedZeroSelects(Negative), 1u);
+    LowFunc Nonnegative = SignTest(Taken, Taken);
+    EXPECT_EQ(foldGuardedZeroSelects(Nonnegative), 0u);
+  }
+  auto Positive = Compared(NdOp::INT_SLESS, 0, true);
+  auto &Cmp = Positive.Blocks[0].Ops[1];
+  std::swap(Cmp.Inputs[0], Cmp.Inputs[1]);
+  EXPECT_EQ(foldGuardedZeroSelects(Positive), 1u);
+  auto WithZero = Compared(NdOp::INT_SLESS, 1, true);
+  EXPECT_EQ(foldGuardedZeroSelects(WithZero), 0u);
+  auto Mismatched = SignTest(true, false);
+  Mismatched.Blocks[0].Ops[1].Inputs[1] = NdVar::cst(0, 4);
+  EXPECT_EQ(foldGuardedZeroSelects(Mismatched), 0u);
+  auto SelectBySign = Build(true, false);
+  SelectBySign.Blocks[1].Ops.front().Opcode = NdOp::INT_SLESS;
+  EXPECT_EQ(foldGuardedZeroSelects(SelectBySign), 0u);
   auto Inexact = Compared(NdOp::INT_LESS, 2, false);
   Inexact.Blocks[1].Ops[0].Opcode = NdOp::INT_LESS;
   Inexact.Blocks[1].Ops[0].Inputs[1] = NdVar::cst(7, 8);

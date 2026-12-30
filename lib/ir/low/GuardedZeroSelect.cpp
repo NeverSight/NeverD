@@ -107,9 +107,15 @@ std::optional<ZeroTest> zeroTestOf(llvm::ArrayRef<LowOp> Ops, size_t End,
           llvm::isUIntN(X.Size * 8, C.Offset))
         return ZeroTest{X, TrueWhenZero, End};
     }
-    if (Def.Opcode != NdOp::INT_EQUAL && Def.Opcode != NdOp::INT_NOTEQUAL)
+    // The true edge of x < 0 or 0 < x excludes zero. The other edge
+    // includes it. Neither comparison can decide a SELECT on x != 0.
+    const bool StrictSign = Edge && Def.Opcode == NdOp::INT_SLESS &&
+                            Def.Inputs[0].Size != 0 &&
+                            Def.Inputs[0].Size == Def.Inputs[1].Size;
+    if (Def.Opcode != NdOp::INT_EQUAL && Def.Opcode != NdOp::INT_NOTEQUAL &&
+        !StrictSign)
       return std::nullopt;
-    if (Def.Opcode == NdOp::INT_NOTEQUAL)
+    if (Def.Opcode == NdOp::INT_NOTEQUAL || StrictSign)
       TrueWhenZero = !TrueWhenZero;
     const NdVar Value = isZero(Def.Inputs[1])   ? Def.Inputs[0]
                         : isZero(Def.Inputs[0]) ? Def.Inputs[1]
@@ -123,10 +129,11 @@ std::optional<ZeroTest> zeroTestOf(llvm::ArrayRef<LowOp> Ops, size_t End,
       return std::nullopt;
     if (!Edge && Ops[*Source].Opcode == NdOp::LOAD)
       return ZeroTest{Value, TrueWhenZero, *Source};
-    // `test x, x` lifts to `t = x & x; zf = t == 0`.
+    // TEST sets the zero and sign flags from the same temporary x & x.
     const LowOp &And = Ops[*Source];
     if (And.Opcode != NdOp::INT_AND || And.NumInputs != 2 ||
-        !And.Inputs[0].isReg() || !same(And.Inputs[0], And.Inputs[1]))
+        And.Inputs[0].Size != Value.Size || !And.Inputs[0].isReg() ||
+        !same(And.Inputs[0], And.Inputs[1]))
       return std::nullopt;
     return ZeroTest{And.Inputs[0], TrueWhenZero, *Source};
   }

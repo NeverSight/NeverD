@@ -21840,7 +21840,10 @@ edge establishes a nonzero source. A loop can test the original count
 on entry and its decrement on the back edge. When the two registers
 differ, their last write must be an exact copy between them. An
 intervening write to either view, a call or an exceptional entry breaks
-the proof. The branch and its successors stay intact.
+the proof. Either strict signed comparison with zero excludes zero
+on its true edge. The false edge can include zero. Knowing only that
+the word is nonzero cannot decide a selection by sign. The branch and
+its successors stay intact.
 
 A partial write drops a dependency on old high bytes only when byte demand
 through joins, calls and returns proves those bytes unobserved. In
