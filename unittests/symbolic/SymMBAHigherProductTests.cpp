@@ -250,6 +250,67 @@ TEST(SymMBAHigherProduct, QuotientsOnlyEqualOneBitCofactorColumns) {
   }
 }
 
+TEST(SymMBAHigherProduct, IndependentOrLeavesMeetTheirBudgetedBounds) {
+  for (unsigned W : {3u, 5u, 9u, 64u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Sum = C.mkOr(C.mkOne(W), C.mkAdd(X, Y));
+    for (auto E : {C.mkOr(X, C.mkNot(Y)), C.mkOr(Y, C.mkNot(X)), Sum}) {
+      MBAOptions Options;
+      Options.VerifySamples = 0;
+      if (E == Sum && W > 64) {
+        EXPECT_FALSE(detail::isMinimalLeafExpression(C, E, Options));
+        continue;
+      }
+      EXPECT_TRUE(detail::isMinimalLeafExpression(C, E, Options));
+      Options.MaxWork = C.dagSize(E);
+      const auto One = simplifyMBA(C, E, Options);
+      EXPECT_EQ(One.Expr, E);
+      EXPECT_EQ(One.Outcome, MBAOutcome::AlreadyShortest);
+      EXPECT_EQ(One.Work, Options.MaxWork);
+      --Options.MaxWork;
+      EXPECT_EQ(simplifyMBA(C, E, Options).Outcome,
+                MBAOutcome::BudgetExhausted);
+      Options.MaxWork = 32;
+      const auto Deep = simplifyMBADeep(C, E, Options);
+      EXPECT_EQ(Deep.Expr, E);
+      EXPECT_EQ(Deep.Outcome, MBAOutcome::AlreadyShortest);
+      EXPECT_LT(Deep.Work, Options.MaxWork);
+      Options.MaxAtoms = 1;
+      EXPECT_FALSE(detail::isMinimalLeafExpression(C, E, Options));
+      Options.MaxAtoms = 2;
+      Options.MaxTableBytes = 0;
+      EXPECT_FALSE(detail::isMinimalLeafExpression(C, E, Options));
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, OrLeafNeighborsKeepTheirFullSearch) {
+  for (unsigned W : {2u, 5u, 32u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), One = C.mkOne(W);
+    if (W == 2) {
+      EXPECT_FALSE(
+          detail::isMinimalLeafExpression(C, C.mkOr(X, C.mkNot(Y)), {}));
+      EXPECT_FALSE(
+          detail::isMinimalLeafExpression(C, C.mkOr(One, C.mkAdd(X, Y)), {}));
+      continue;
+    }
+    auto Both = C.mkAnd(X, Y);
+    auto Covered = C.mkOr(X, C.mkNot(Both));
+    auto Masked = C.mkOr(One, C.mkAdd(Both, C.mkXor(X, Y)));
+    for (auto Input : {Covered, Masked}) {
+      EXPECT_FALSE(detail::isMinimalLeafExpression(C, Input, {}));
+      auto Expected = Input == Covered ? C.mkOnes(W) : C.mkOr({One, X, Y});
+      ASSERT_NE(Input, Expected);
+      auto Result = simplifyMBADeep(C, Input);
+      EXPECT_EQ(Result.Expr, Expected);
+      EXPECT_LT(Result.SizeAfter, Result.SizeBefore);
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, IndependentGateProductHasOnlyOneFactorPair) {
   for (unsigned W : {2u, 7u, 129u}) {
     SCOPED_TRACE(W);

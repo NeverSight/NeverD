@@ -84,6 +84,28 @@ bool isMinimalLeafExpression(const SymContext &Ctx, SymRef E,
     return A != B && MaxAtoms >= 2;
   if (Ctx.isVar(A))
     std::swap(A, B);
+  if (Op == SymOp::Or && MaxAtoms >= 2 && Ctx.width(E) >= 3) {
+    // X | ~Y needs both independent inputs. A shorter reading has one
+    // binary operation. Only division gives -1 at (0,0), but either
+    // operand order gives 0 or -1 at (0,1), not ~1.
+    if (Ctx.isVar(B) && Ctx.op(A) == SymOp::Not) {
+      const auto Y = Ctx.operand(A, 0);
+      return Ctx.isVar(Y) && B != Y;
+    }
+    // For 1 | (X + Y), setting either input to zero still leaves the
+    // other observable. Below five printed nodes there is no literal:
+    // one binary operation and at most one unary sign or complement.
+    // At (0,0) the only such words giving 1 are U - ~V, -(U / V)
+    // and signed (~U) / V, with U,V either ordering of X,Y. At
+    // U=0,V=1 they give 2, 0 and -1, not 1. A widened comparison
+    // cannot give 1 at all three of (0,0), (1,0), (0,1); a select
+    // needs a predicate. Check only an inline literal in this leaf gate.
+    if (Ctx.width(E) <= 64 && Ctx.isConst(A) && Ctx.node(A).Aux == 1 &&
+        Ctx.op(B) == SymOp::Add && Ctx.numOperands(B) == 2) {
+      const auto X = Ctx.operand(B, 0), Y = Ctx.operand(B, 1);
+      return Ctx.isVar(X) && Ctx.isVar(Y) && X != Y;
+    }
+  }
   // A difference of a free word and a bitwise operation on two other free
   // words requires three leaves and two operations. A select would need an
   // additional predicate to branch on a word wider than one bit.
