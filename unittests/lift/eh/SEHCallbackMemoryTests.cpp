@@ -27,6 +27,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -90,7 +91,11 @@ public:
       : P(P), How(How), Seed(Seed) {}
 
   std::string run() {
-    const std::vector<uint64_t> Arguments = {pick(4), pick(4) + 10};
+    const uint64_t First = pick(4);
+    return run({First, First + 10});
+  }
+
+  std::string run(const std::vector<uint64_t> &Arguments) {
     for (const auto &[At, Of] : P.Saved) {
       store(place(At), Of.Position < 0 ? 77 : Arguments[size_t(Of.Position)],
             Of.Bytes);
@@ -1030,6 +1035,15 @@ private:
 
 TEST(SEHCallbackMemory, SpelledCallbacksDoWhatTheCallbacksDo) {
   constexpr uint64_t Programs = 6000;
+  // Keep the small inputs that exercise both sides of the generated
+  // comparisons. Replay the same event choices with distinct high halves,
+  // including equal low words, a sign bit and a carry out of a saved DWORD.
+  constexpr std::array<std::pair<uint64_t, uint64_t>, 4> Wide = {{
+      {0x1122334400000001, 0x5566778800000001},
+      {0x8000000080000000, 0x1122334400000000},
+      {0x77665544FFFFFFFF, 0x4433221180000001},
+      {0x0000000100000000, 0x80000000FFFFFFFE},
+  }};
   unsigned Filters = 0, Folded = 0, Handlers = 0, Filled = 0;
   for (uint64_t Seed = 0; Seed < Programs && !HasFailure(); ++Seed) {
     const Program Before = Maker(Seed).make();
@@ -1047,10 +1061,15 @@ TEST(SEHCallbackMemory, SpelledCallbacksDoWhatTheCallbacksDo) {
         Folded += Clause.FilterValue != nullptr;
       }
     });
-    for (uint64_t Input = 0; Input < 4; ++Input)
+    for (uint64_t Input = 0; Input < Wide.size(); ++Input) {
       ASSERT_EQ(Runner(After, Runner::Rules::C, Input).run(),
                 Runner(Before, Runner::Rules::Machine, Input).run())
           << "program " << Seed << ", input " << Input;
+      const auto [A, B] = Wide[Input];
+      ASSERT_EQ(Runner(After, Runner::Rules::C, Input).run({A, B}),
+                Runner(Before, Runner::Rules::Machine, Input).run({A, B}))
+          << "program " << Seed << ", wide input " << Input;
+    }
   }
   EXPECT_GT(Folded, Filters / 4);
   EXPECT_GT(Filled, Handlers / 2);
