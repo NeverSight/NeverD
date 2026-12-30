@@ -4854,8 +4854,8 @@ ImportPrototypeArguments importPrototypeArguments(
       // MIPS needs the scalar widths before assigning physical arguments
       // and proving which result bytes a subsequent spill can preserve.
       if (!Function && isMIPS(Img.Arch) && Img.isELF())
-        Function = libc::gnuScalarPrototype(Name, libc::libcVariantOf(Img),
-                                            TRI.PointerSize);
+        Function =
+            libc::gnuImportPrototype(Name, libc::libcVariantOf(Img), Img.Arch);
       if (!Function)
         Function =
             libc::runtimeVariadicPrototype(Name, Img.Arch, Img.abiFormat());

@@ -3825,6 +3825,13 @@ memory searches take a `size_t` count. The two strings in `strstr`,
 `strcasestr` and `strpbrk` are pointers. For `memmem` each pointer has
 its own `size_t` length.
 
+The GNU accessors `__errno_location`, `__ctype_b_loc`,
+`__ctype_tolower_loc` and `__ctype_toupper_loc` return the address of
+library storage for the calling thread. Use the startup table's declaration
+only for a verified import with no arguments and a pointer-sized result.
+The caller may publish that address. A ctype table pointer still requires
+a load from the returned address at run time.
+
 The six integer conversions from `strtol` through `strtoumax` take a
 string, a pointer to the end pointer and an `int` base. The result of
 `strtol` or `strtoul` has the width of `long`. The signed and unsigned

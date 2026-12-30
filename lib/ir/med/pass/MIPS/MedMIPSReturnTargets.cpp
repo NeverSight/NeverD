@@ -784,17 +784,23 @@ bool hasMIPSSourceReturnTargets(
             Frame.NumericResultBytes = Signature->ReturnBytes;
           else if (Signature->ReturnKind == NdTypeKind::Ptr &&
                    Signature->ReturnBytes == TRI.PointerSize &&
-                   !Signature->Scalars.empty() &&
                    Op.CallSiteId && !Op.IsTailCall && !Op.DoesNotReturn) {
             const auto It =
                 std::ranges::lower_bound(ImportedPointers, Op.CallSiteId, {},
                                          &MIPSImportedPointer::CallSiteId);
             if (It != ImportedPointers.end() &&
-                It->CallSiteId == Op.CallSiteId &&
-                (It->Origin == MIPSImportedPointer::Allocation ||
-                 (Signature->Scalars.front().Pointer &&
-                  Signature->Scalars.front().Bytes == TRI.PointerSize)))
-              Frame.PointerOrigin = It->Origin;
+                It->CallSiteId == Op.CallSiteId) {
+              const auto &Args = Signature->Scalars;
+              if (It->Origin == MIPSImportedPointer::LibraryStorage) {
+                if (Args.empty() && Op.NumInputs == 1)
+                  Frame.PointerOrigin = It->Origin;
+              } else if (!Args.empty() &&
+                         (It->Origin == MIPSImportedPointer::Allocation ||
+                          (Args.front().Pointer &&
+                           Args.front().Bytes == TRI.PointerSize))) {
+                Frame.PointerOrigin = It->Origin;
+              }
+            }
           }
           if (Frame.PointerOrigin == MIPSImportedPointer::Destination &&
               Op.NumInputs == 4)

@@ -432,8 +432,8 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
 std::optional<FunctionSym>
 matchingGNUPrototype(const BinaryImage &Image, const Import &Bound,
                      const FloatingCallArguments &Signature) {
-  auto Prototype = libc::gnuScalarPrototype(
-      Bound.Name, libc::libcVariantOf(Image), Image.getPointerSize());
+  auto Prototype = libc::gnuImportPrototype(
+      Bound.Name, libc::libcVariantOf(Image), Image.Arch);
   if (!Prototype)
     return std::nullopt;
   llvm::SmallVector<TypeRef, 4> Parameters;
@@ -459,7 +459,8 @@ bool preservesO32Frame(
   // The scalar queries may set errno. None receives a caller address.
   if (!libc::writesNoMemory(Name) && Name != "getpid" && Name != "getppid" &&
       Name != "getpgrp" && Name != "sysconf" && Name != "isatty" &&
-      Name != "__ctype_get_mb_cur_max")
+      Name != "__ctype_get_mb_cur_max" &&
+      !libc::isGNUThreadStorageAccessor(Name))
     return false;
   return matchingGNUPrototype(Image, *Bound, *Signature).has_value() &&
          std::ranges::all_of(Signature->Scalars, [](const auto &Arg) {
@@ -661,6 +662,8 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
     return MIPSImportedPointer::Message;
   if (libc::byteSearchArguments(Bound->Name))
     return MIPSImportedPointer::Match;
+  if (libc::isGNUThreadStorageAccessor(Bound->Name))
+    return MIPSImportedPointer::LibraryStorage;
   if (libc::isStandardAllocation(Bound->Name))
     return MIPSImportedPointer::Allocation;
   return std::nullopt;

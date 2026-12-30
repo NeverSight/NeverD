@@ -695,6 +695,27 @@ TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
   }
 }
 
+TEST(LibCArity, GNUThreadStorageUsesTheStartupTable) {
+  for (Arch A : {Arch::MIPS32EL, Arch::MIPS64N32, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (const char *Name : {"__errno_location", "__ctype_b_loc",
+                             "__ctype_tolower_loc", "__ctype_toupper_loc"}) {
+      SCOPED_TRACE(Name);
+      const auto Function = gnuImportPrototype(Name, LibCVariant::GNU, A);
+      ASSERT_TRUE(Function);
+      EXPECT_TRUE(Function->Params.empty());
+      EXPECT_FALSE(Function->ReturnedParameter);
+      ASSERT_TRUE(Function->ReturnType);
+      EXPECT_EQ(Function->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Function->ReturnType->Size, isMIPSN64(A) ? 8 : 4);
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Musl, A));
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Bionic, A));
+    }
+    EXPECT_FALSE(gnuImportPrototype("__errno", LibCVariant::GNU, A));
+    EXPECT_FALSE(gnuImportPrototype("__ctype_b", LibCVariant::GNU, A));
+  }
+}
+
 TEST(LibCArity, ByteSearchCanReturnAnInteriorPointer) {
   for (uint16_t Width : {4, 8}) {
     SCOPED_TRACE(Width);

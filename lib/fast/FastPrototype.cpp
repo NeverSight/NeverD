@@ -271,9 +271,8 @@ static std::optional<FunctionSym> scalarImport(const BinaryImage &Image,
                                                llvm::StringRef Name) {
   if (!isMIPS(Image.Arch) || !Image.isELF())
     return std::nullopt;
-  return libc::gnuScalarPrototype(std::string_view(Name.data(), Name.size()),
-                                  libc::libcVariantOf(Image),
-                                  getTargetRegInfo(Image.Arch).PointerSize);
+  return libc::gnuImportPrototype(std::string_view(Name.data(), Name.size()),
+                                  libc::libcVariantOf(Image), Image.Arch);
 }
 
 bool fast::typedVoidImport(const BinaryImage &Image, va_t Slot,

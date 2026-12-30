@@ -1923,16 +1923,18 @@ TEST(MIPSScalarCalls, WrapperResultNeedsEveryReturningPath) {
   }
 }
 
-// Publish a pointer result that can designate storage in one argument.
-// The call's executed delay slot may replace that argument with sp + 16.
+// Publish the result of a bound pointer call. When the result can point
+// inside an argument, also replace that input with sp + 16 in the slot.
 void expectPublishedImport(const char *Name, unsigned Parameters,
-                           uint32_t FrameArgument) {
+                           std::optional<uint32_t> FrameArgument) {
   SCOPED_TRACE(Name);
   enum class Source { Caller, Frame, Patched };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
     SCOPED_TRACE(getArchName(A));
     for (Source S : {Source::Caller, Source::Frame, Source::Patched}) {
+      if (S == Source::Frame && !FrameArgument)
+        continue;
       SCOPED_TRACE(int(S));
       const uint32_t Caller[] = {0x67bdffd0,
                                  0xffbf0028,
@@ -1940,7 +1942,7 @@ void expectPublishedImport(const char *Name, unsigned Parameters,
                                  0x00e08025, // move s0,a3
                                  0x24060005, // li a2,5
                                  0x0c004058, // jal import stub
-                                 S == Source::Frame ? FrameArgument : 0u,
+                                 S == Source::Frame ? *FrameArgument : 0u,
                                  isMIPSN32(A) ? 0xae020000u : 0xfe020000u,
                                  0x90420000, // lbu v0,0(v0)
                                  0xdfb00020,
@@ -1989,6 +1991,12 @@ TEST(MIPSScalarCalls, ASearchCanPublishAnAddressInTheFirstArgument) {
   expectPublishedImport("strchr", 2, Frame);
   expectPublishedImport("strstr", 2, Frame);
   expectPublishedImport("memrchr", 3, Frame);
+}
+
+TEST(MIPSScalarCalls, BoundLibraryStorageAccessorsNeedNoArgument) {
+  for (const char *Name : {"__errno_location", "__ctype_b_loc",
+                           "__ctype_tolower_loc", "__ctype_toupper_loc"})
+    expectPublishedImport(Name, 0, std::nullopt);
 }
 
 TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {

@@ -15,8 +15,10 @@
 
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCTablePrototype.h"
 #include "neverd/libc/LibCVariant.h"
 
 #include <cstdint>
@@ -178,6 +180,25 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
   Function.CallConv = DebugCallConv::Cdecl;
   Function.PrototypeFromCLibrary = true;
   return Function;
+}
+
+/// These GNU accessors return the address of library-owned storage.
+/// For the ctype accessors that storage contains a table pointer.
+inline bool isGNUThreadStorageAccessor(std::string_view Name) {
+  return Name == "__errno_location" || Name == "__ctype_b_loc" ||
+         Name == "__ctype_tolower_loc" || Name == "__ctype_toupper_loc";
+}
+
+/// The scalar declarations shared by physical call binding and readers of
+/// imported results. Reuse the startup table for its accessor signatures.
+inline std::optional<FunctionSym>
+gnuImportPrototype(std::string_view Name, LibCVariant Variant, Arch Target) {
+  if (Variant != LibCVariant::GNU)
+    return std::nullopt;
+  if (isGNUThreadStorageAccessor(Name))
+    return tablePrototype(Name, BinaryFormat::ELF, Target);
+  return gnuScalarPrototype(Name, Variant,
+                            getTargetRegInfo(Target).PointerSize);
 }
 
 /// The declaration of the C library routine \p Name of \p Variant that takes

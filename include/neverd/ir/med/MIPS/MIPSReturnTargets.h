@@ -25,8 +25,9 @@ struct MedFunc;
 /// may be any input message or a string from the library's catalog. An
 /// allocation can fail and a resize can use the original storage. A byte
 /// search may designate part of its first argument or return null.
+/// A thread storage accessor designates the library's slot itself.
 struct MIPSImportedPointer {
-  enum Kind { Destination, Message, Allocation, Match };
+  enum Kind { Destination, Message, Allocation, Match, LibraryStorage };
   uint32_t CallSiteId;
   Kind Origin;
 };
