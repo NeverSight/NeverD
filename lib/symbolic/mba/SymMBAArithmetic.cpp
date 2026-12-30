@@ -1512,7 +1512,50 @@ SymRef normalizeArithmetic(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   return Result;
 }
 
-bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E) {
+// If one coefficient shares a fingerprint bucket with another, take
+// that coefficient out of the mask and compare its full identity.
+// mkAdd has already combined equal bases. For a sum of opaque single
+// atoms the normalizer cannot extract a shared monomial or expose a
+// cancellation, so distinct scales rule out the remaining candidate.
+// Keep the normal search for products, complements and literal unions.
+bool distinctFlatScales(const SymContext &Ctx, SymRef E, SymRef Scale,
+                        WorkBudget &Budget) {
+  const size_t N = Ctx.numOperands(E);
+  if (N > std::numeric_limits<uint64_t>::digits || !Budget.canConsume(3 * N))
+    return false;
+  uint64_t Seen = 0;
+  bool Found = false;
+  for (auto T : Ctx.operands(E)) {
+    if (Ctx.op(T) == SymOp::Mul) {
+      if (Ctx.numOperands(T) != 2)
+        return false;
+      auto K = Ctx.operand(T, 0);
+      if (!Ctx.isConst(K))
+        return false;
+      if (K == Scale) {
+        if (Found)
+          return false;
+        Found = true;
+      } else {
+        const auto Bit = uint64_t(1) << (K.index() % 64);
+        if (Seen & Bit)
+          return false;
+        Seen |= Bit;
+      }
+      T = Ctx.operand(T, 1);
+    }
+    const auto Op = Ctx.op(T);
+    if (Op != SymOp::Var && Op != SymOp::And && Op != SymOp::Xor &&
+        !(Op == SymOp::Or && !Ctx.isConst(Ctx.operand(T, 0))))
+      return false;
+  }
+  // One term and at most two product edges per term.
+  Budget.consume(3 * N);
+  return true;
+}
+
+bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E,
+                             WorkBudget &Budget) {
   if (Ctx.op(E) != SymOp::Add)
     return false;
   // Constant identities admit repeated coefficients without allocating a
@@ -1530,7 +1573,7 @@ bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E) {
       continue;
     const uint64_t Bit = uint64_t(1) << (Factor.index() % 64);
     if (Seen & Bit)
-      return true;
+      return !distinctFlatScales(Ctx, E, Factor, Budget);
     Seen |= Bit;
   }
   return false;
@@ -2339,7 +2382,7 @@ SymRef solveArithmetic(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
 SymRef solveCoefficientFactors(SymContext &Ctx, SymRef E,
                                const MBAOptions &Opts, WorkBudget &Budget,
                                SolveReport &Rep) {
-  return hasRepeatedCoefficients(Ctx, E)
+  return hasRepeatedCoefficients(Ctx, E, Budget)
              ? normalizeArithmetic(Ctx, E, Opts, Budget, Rep)
              : E;
 }

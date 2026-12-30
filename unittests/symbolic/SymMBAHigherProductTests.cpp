@@ -99,6 +99,41 @@ TEST(SymMBAHigherProduct, OneBitSquaresStillReadTheirBaseColumn) {
   }
 }
 
+TEST(SymMBAHigherProduct, CoefficientAliasesOnlySkipIndependentFlatTerms) {
+  SymContext C;
+  auto First = C.mkConst(8, 2);
+  for (unsigned I = 3; I < 66; ++I)
+    (void)C.mkConst(8, I);
+  auto Other = C.mkConst(8, 66);
+  ASSERT_EQ(Other.index() - First.index(), 64u);
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto L = C.mkMul(First, X), R = C.mkMul(Other, Y);
+  auto Flat = C.mkAdd(L, R);
+  detail::WorkBudget Tight(8);
+  detail::SolveReport Report;
+  EXPECT_EQ(detail::solveCoefficientFactors(C, Flat, {}, Tight, Report), Flat);
+  EXPECT_FALSE(Tight.exhausted());
+  EXPECT_LT(Tight.used(), 8u);
+
+  // The second scale aliases the first. A later true repeat of either
+  // scale must still be visible, as must a shared nonconstant factor.
+  for (auto K : {First, Other}) {
+    detail::WorkBudget Full(4096);
+    detail::SolveReport Rep;
+    auto E = C.mkAdd({L, R, C.mkMul(K, Z)});
+    auto A = K == First ? X : Y;
+    auto B = K == First ? R : L;
+    auto Expected = C.mkAdd(C.mkMul(K, C.mkAdd(A, Z)), B);
+    EXPECT_EQ(detail::solveCoefficientFactors(C, E, {}, Full, Rep), Expected);
+    EXPECT_FALSE(Full.exhausted());
+  }
+  auto E = C.mkAdd(C.mkMul(L, Z), C.mkMul(R, Z));
+  detail::WorkBudget Full(4096);
+  detail::SolveReport Rep;
+  EXPECT_EQ(detail::solveCoefficientFactors(C, E, {}, Full, Rep),
+            C.mkMul(Flat, Z));
+}
+
 TEST(SymMBAHigherProduct, PartialPairBudgetsPreserveReusedBitReadings) {
   SymContext C;
   auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
