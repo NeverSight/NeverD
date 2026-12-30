@@ -135,6 +135,46 @@ struct Fixture {
   }
 };
 
+TEST(HighPointerTypeInference, RecordViewKeepsTheWideningAndOneAddressRead) {
+  for (bool AlsoReadBits : {false, true}) {
+    Fixture F(Arch::AArch64);
+    auto Word = NdType::makeInt(4, false);
+    auto View = [&]() {
+      auto Wide = HighExpr::makeUnary(NdOp::INT_ZEXT,
+                                      F.variable(5, MedVar::Temp, Word));
+      Wide->Type = F.Integer;
+      auto E = std::make_shared<HighExpr>();
+      E->Kind = ExprKind::Cast;
+      E->Type = E->CastTo = F.Integer;
+      E->Operands = {Wide};
+      E->SourcePointerType = F.Pointer;
+      return E;
+    };
+    auto Read = HighExpr::makeLoad(F.parameter(), Word);
+    auto Value = AlsoReadBits ? F.variable(5, MedVar::Temp, Word)
+                              : HighExpr::makeConst(42, 4);
+    F.Function.Body = {F.assign(5, Read, Word), F.store(View(), Value),
+                       F.returning(HighExpr::makeLoad(View(), F.Integer))};
+    nameRepeatedRecordViews(F.Function);
+    const auto &Local = F.Function.Body[AlsoReadBits ? 1 : 0];
+    ASSERT_TRUE(Local.KeepsName);
+    ASSERT_TRUE(Local.Dst && Local.Val);
+    EXPECT_EQ(Local.Dst->Type, F.Pointer);
+    ASSERT_EQ(Local.Val->Op, NdOp::INT_ZEXT);
+    ASSERT_EQ(Local.Val->Operands.size(), 1u);
+    if (AlsoReadBits) {
+      EXPECT_EQ(F.Function.Body.front().Val, Read);
+      EXPECT_EQ(Local.Val->Operands.front()->Kind, ExprKind::Var);
+    } else {
+      EXPECT_EQ(Local.Val->Operands.front(), Read);
+    }
+    ASSERT_TRUE(F.Function.Body[2].StoreAddr);
+    EXPECT_EQ(F.Function.Body[2].StoreAddr->Var, Local.Dst->Var);
+    EXPECT_EQ(F.Function.Body.back().RetVal->Operands.front()->Var,
+              Local.Dst->Var);
+  }
+}
+
 TEST(HighPointerTypeInference,
      ReadOnlyIndexedMemoryDoesNotEscapePrivateSpills) {
   Fixture F(Arch::AArch64);
