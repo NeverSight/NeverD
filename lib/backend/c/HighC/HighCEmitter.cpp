@@ -6161,9 +6161,14 @@ void HighCWriter::writeImageObjects() {
     }
     const bool Authenticated = Opts.Image->hasMachOAuthenticatedPointerIn(
         Backing.Base, Backing.End - Backing.Base);
+    // A runtime callback can start as zero in a read-only mapping. Keep
+    // storage for the loader's write even when the file has no relocation.
+    const auto Size = Backing.End - Backing.Base;
     const bool ReadOnly =
-        !Authenticated && Opts.Image->readOnlyAfterRelocations(
-                              Backing.Base, Backing.End - Backing.Base);
+        !Authenticated &&
+        Opts.Image->readOnlyAfterRelocations(Backing.Base, Size) &&
+        !overlapsRuntimeCallablePointerSlot(*Opts.Image, Backing.Base, Size,
+                                            SharedRelocations);
     // Keep the view's image annotation and sized initializer together.
     if (ReadOnly && ShareBytes(Backing))
       OS << "extern const unsigned char " << Backing.Name

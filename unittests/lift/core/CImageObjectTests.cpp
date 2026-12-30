@@ -776,11 +776,16 @@ TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
   constexpr va_t Slot = RodataVA + 16;
   std::vector<uint8_t> Bytes(32);
   Bytes[24] = 63;
-  Img.Segments.push_back(
-      segment(".rdata", RodataVA, std::move(Bytes), SegmentFlags::Readable));
-  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
-      Slot, RuntimeCallablePointerSlotKind::CastGuardOsDeterminedFailureMode));
-  ASSERT_FALSE(Img.hasRelocationProvenanceAt(Slot));
+  Img.Segments = {
+      segment(".before", RodataVA - 8, std::vector<uint8_t>(8),
+              SegmentFlags::Readable),
+      segment(".rdata", RodataVA, std::move(Bytes), SegmentFlags::Readable),
+      segment(".after", RodataVA + 32, std::vector<uint8_t>(8),
+              SegmentFlags::Readable)};
+  constexpr auto Kind =
+      RuntimeCallablePointerSlotKind::CastGuardOsDeterminedFailureMode;
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(RodataVA - 8, Kind));
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(RodataVA + 32, Kind));
   const auto Word = NdType::makeInt(8, false);
   HighFunc Keep = function("keep", Word, TextVA);
   Keep.Body = {returnStatement(HighExpr::makeConst(
@@ -797,15 +802,28 @@ TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
   Options.Image = &Img;
   DataAccessWidths Widths;
   Options.AccessWidths = &Widths;
+  auto Emit = [&](std::string &Source) {
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit(
+        {Keep, Read("read_slot", Slot, 8), Read("read_tail", Slot + 4, 4),
+         Read("read_across", Slot - 1, 2), Read("read_next", Slot + 8, 4)},
+        OS, Options));
+    OS.flush();
+  };
+
+  // A slot on either side of this array leaves its storage immutable.
+  std::string Adjacent;
+  ASSERT_NO_FATAL_FAILURE(Emit(Adjacent));
+  constexpr auto ReadOnly = "const unsigned char g_2000_bytes[32]";
+  EXPECT_NE(Adjacent.find(ReadOnly), NotFound) << Adjacent;
+
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(Slot, Kind));
+  ASSERT_FALSE(Img.hasRelocationProvenanceAt(Slot));
   std::string Source;
-  llvm::raw_string_ostream OS(Source);
-  ASSERT_TRUE(HighCEmitter().emit(
-      {Keep, Read("read_slot", Slot, 8), Read("read_tail", Slot + 4, 4),
-       Read("read_across", Slot - 1, 2), Read("read_next", Slot + 8, 4)},
-      OS, Options));
-  OS.flush();
+  ASSERT_NO_FATAL_FAILURE(Emit(Source));
+  EXPECT_EQ(Source.find(ReadOnly), NotFound) << Source;
   EXPECT_NE(Source.find("return 0x3F;"), NotFound) << Source;
-  source_call_execution_test::compileAndRun(Source + R"(
+  const std::string Program = Source + R"(
 int main(void) {
   if (read_slot() || read_tail() || read_across()) return 1;
   unsigned char *slot = (unsigned char *)(uintptr_t)keep() + 10;
@@ -814,7 +832,9 @@ int main(void) {
   return read_slot() != 0x3400000000000012ull || read_tail() != 0x34000000 ||
          read_across() != 0x1200 || read_next() != 63;
 }
-)");
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
 }
 
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
