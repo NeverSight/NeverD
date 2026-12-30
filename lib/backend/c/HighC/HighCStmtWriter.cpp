@@ -2473,7 +2473,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           OS << logicalConditionOperand(condStr(*Inner.Cond), /*IsAnd=*/true);
         });
         OS << ") {\n";
-        writeStmtsIsolated(Inner.Body, Indent + 1);
+        writeBracedBody(Inner.Body, Indent + 1);
         emitIndent(Indent);
         OS << "}\n";
         break;
@@ -2588,7 +2588,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     } else {
       OS << "if (" << Condition << ") {\n";
     }
-    writeStmtsIsolated(*Then, Indent + 1);
+    writeBracedBody(*Then, Indent + 1);
     emitIndent(Indent);
     if (Guard) {
       OS << "}\n";
@@ -2603,7 +2603,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     }
     if (Other) {
       OS << "} else {\n";
-      writeStmtsIsolated(*Other, Indent + 1);
+      writeBracedBody(*Other, Indent + 1);
       emitIndent(Indent);
     }
     OS << "}\n";
@@ -2808,7 +2808,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       break;
     emitIndent(Indent);
     OS << "{\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    writeBracedBody(Stmt.Body, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
     break;
@@ -3973,9 +3973,33 @@ void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
   forgetProvedFlagsWrittenIn(Stmts);
 }
 
+// Only use braces that were actually printed. A guard can put the
+// other arm in the enclosing scope, alongside later call records.
+void HighCWriter::writeBracedBody(const std::vector<HighStmt> &Stmts,
+                                  int Indent) {
+  if (!ItaniumInvokes.empty() && MsvcInvokes.empty()) {
+    const HighStmt *Last = nullptr;
+    for (const auto &S : Stmts) {
+      // A C label must still precede a statement, not a declaration.
+      // The label can be on an empty anchor before the call.
+      if (isLabelAddress(S.Addr)) {
+        Last = nullptr;
+        break;
+      }
+      if (S.Kind != StmtKind::Nop &&
+          (S.Kind != StmtKind::Block || !S.Body.empty()))
+        Last = &S;
+    }
+    if (Last)
+      if (auto I = ItaniumInvokes.find(Last); I != ItaniumInvokes.end())
+        I->second.EndsBlock = true;
+  }
+  writeStmtsIsolated(Stmts, Indent);
+}
+
 void HighCWriter::writeLoopBody(const HighStmt &Loop, int Indent) {
   const llvm::SaveAndRestore<const HighStmt *> Continued(ContinuedLoop, &Loop);
-  writeStmtsIsolated(Loop.Body, Indent);
+  writeBracedBody(Loop.Body, Indent);
   if (const auto Test = SEHLandingsAtTest.find(&Loop);
       Test != SEHLandingsAtTest.end()) {
     OS << sehTestLabel(Test->second) << ":\n";

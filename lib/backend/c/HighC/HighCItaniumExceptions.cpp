@@ -720,14 +720,9 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   const auto &Body = CurrentFunc->Body;
   const auto &S = Body[Index];
   llvm::SmallVector<ItaniumInvoke *, 2> Calls;
-  llvm::SmallVector<ItaniumInvoke *, 2> InOwnArm;
   auto WithExit = [&](ItaniumExit &Exit, auto Write) {
     for (auto *I : Calls)
       I->NormalExit = &Exit;
-    ItaniumExit Arm = Exit;
-    Arm.InOwnArm = true;
-    for (auto *I : InOwnArm)
-      I->NormalExit = &Arm;
     llvm::scope_exit Clear([&] {
       for (auto *I : Calls)
         I->NormalExit = nullptr;
@@ -820,28 +815,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if ((T.Kind != StmtKind::If && T.Kind != StmtKind::IfElse) || !T.Cond ||
         !SingleEntry(T) || BitFieldStatements.count(&T))
       return false;
-    for (const auto *Arm : {&T.Body, &T.ElseBody}) {
-      const HighStmt *First = nullptr;
-      bool More = false;
-      for (const auto &U : *Arm) {
+    for (const auto *Arm : {&T.Body, &T.ElseBody})
+      for (const auto &U : *Arm)
         if (!U.CxxContinuationReturnTargets.empty() ||
             (Ends(U) && &U != &Arm->back()) || !Visit(U))
           return false;
-        // A pad copy already runs before the record is declared.
-        // Keep any work after the call outside its lifetime.
-        if ((!First && U.Kind == StmtKind::Assign && U.IsPhiCopy) ||
-            U.Kind == StmtKind::Nop ||
-            (U.Kind == StmtKind::Block && U.Body.empty()))
-          continue;
-        if (First)
-          More = true;
-        else
-          First = &U;
-      }
-      if (First && !More)
-        if (auto I = ItaniumInvokes.find(First); I != ItaniumInvokes.end())
-          InOwnArm.push_back(&I->second);
-    }
     return true;
   };
   auto IncludeArms = [&](const HighStmt &T, size_t J) {
@@ -859,10 +837,8 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   // A conditional may itself start the group. A lone bridge still
   // uses the plain guard below, without an extra break scope.
   const bool Leading = CanGroup && IncludeArms(S, Index) && Calls.size() > 1;
-  if (!Leading) {
+  if (!Leading)
     Calls.clear();
-    InOwnArm.clear();
-  }
   const bool Guard = !Leading && S.Kind == StmtKind::If && S.Cond &&
                      S.ElseBody.empty() && !S.AbnormalExit && !S.LeavesTry &&
                      !GoLowered && !BitFieldStatements.count(&S);
@@ -1138,11 +1114,9 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  // An arm ending with its only bridge can close the record's scope.
   // A run already owns one scope, with distinct names for its records.
   const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
-  const bool Braced =
-      Shared || (Invoke.NormalExit && Invoke.NormalExit->InOwnArm);
+  const bool Braced = Shared || Invoke.EndsBlock;
   const auto Record = Shared ? MemoryIdentifiers.allocate("eh_call")
                              : std::string("neverd_eh_call");
   if (Braced)

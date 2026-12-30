@@ -717,6 +717,46 @@ TEST(ItaniumHandlerBodies, GuardedArmsShareTheExitNotTheirArgumentRecords) {
   }
 }
 
+TEST(ItaniumHandlerBodies,
+     OnlyTheFinalUnlabelledBridgeCanUseTheEnclosingBraces) {
+  for (bool Loop : {false, true}) {
+    SCOPED_TRACE(Loop);
+    for (bool Entered : {false, true}) {
+      SCOPED_TRACE(Entered);
+      auto Work = statement(call("prepare", kRelease, {}, true));
+      auto Act = statement(callAt("act", kRisky, kCall, true), kCall);
+      auto Arm = branch(call("again", kDtor, {}), {Work, Act});
+      if (Loop)
+        Arm.Kind = StmtKind::While;
+      std::vector<HighStmt> Body;
+      if (Entered) {
+        HighStmt Jump;
+        Jump.Kind = StmtKind::Goto;
+        Jump.GotoTarget = kCall;
+        Body.push_back(branch(call("bypass", kRisky2, {}), {Jump}));
+      }
+      Body.push_back(Arm);
+      Body.push_back(ret(constant(5)));
+      auto F = cleanupFunction(cleanupSites({{kCall, kPad}}), std::move(Body),
+                               {ret(constant(7))});
+      const auto C = body(emit(located(F), false));
+      EXPECT_EQ(llvm::StringRef(C).count("neverd_eh_invoke("), 1u) << C;
+      const auto Prepare = C.find("prepare(");
+      const auto Record = C.find("struct ", Prepare);
+      ASSERT_NE(Prepare, std::string::npos) << C;
+      ASSERT_NE(Record, std::string::npos) << C;
+      if (Entered) {
+        // A declaration cannot serve as the statement after a C label.
+        const auto Label = C.find("L_401004:", Prepare);
+        ASSERT_LT(Label, Record) << C;
+        EXPECT_LT(Label, C.rfind('{', Record)) << C;
+      } else {
+        EXPECT_LT(C.rfind('{', Record), Prepare) << C;
+      }
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, SavingAPadValueDoesNotNestTheLastCallInTheArm) {
   for (bool Before : {false, true}) {
     SCOPED_TRACE(Before);
