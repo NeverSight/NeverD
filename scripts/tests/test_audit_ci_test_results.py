@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -806,12 +807,48 @@ class OutcomeCommandTests(unittest.TestCase):
             ]
             with mock.patch.object(
                 inventory_module, "parse_inventory", wraps=inventory_module.parse_inventory
-            ) as parse, contextlib.redirect_stdout(io.StringIO()):
+            ) as parse, mock.patch.object(
+                Path, "read_bytes", side_effect=AssertionError("whole-file hashing")
+            ), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(results_module.main(argv), 0)
             parse.assert_called_once()
+            report = json.loads((root / "report.json").read_text())
+            for key, file in (
+                ("inventory_sha256", "inventory.json"),
+                ("prior_results_sha256", "prior.xml"),
+            ):
+                self.assertEqual(
+                    report[key], hashlib.sha256((root / file).read_bytes()).hexdigest()
+                )
+            self.assertEqual(
+                report["completed_junit"][0]["sha256"],
+                hashlib.sha256((root / "completed.xml").read_bytes()).hexdigest(),
+            )
             self.assertEqual((root / "exclude.txt").read_text(), semantic[0].name + "\n")
             retained = parse_junit(ET.parse(root / "prior.xml").getroot())
             self.assertEqual(tuple(item.test for item in retained), (semantic[0],))
+
+            ET.ElementTree(junit(semantic[1:] + policy_records())).write(root / "fresh.xml")
+            (root / "status.txt").write_text("0\n")
+            argv = [
+                "audit", "--inventory", str(root / "inventory.json"),
+                "--junit", str(root / "fresh.xml"),
+                "--ctest-status", str(root / "status.txt"),
+                "--output", str(root / "audit.json"),
+                "--prior-results", str(root / "prior.xml"),
+                "--profile", "linux-semantic",
+                "--exclude-label-regex", "^NeverDPatchFullTests$",
+                "--matrix-name", "test host",
+            ]
+            with mock.patch.object(
+                Path, "read_bytes", side_effect=AssertionError("whole-file hashing")
+            ), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(results_module.main(argv), 0)
+            audit = json.loads((root / "audit.json").read_text())
+            self.assertEqual(audit["reuse"]["prior_passed"], 1)
+            self.assertEqual(
+                audit["reuse"]["prior_results_sha256"], report["prior_results_sha256"]
+            )
 
     def test_complete_file_inventory_and_failed_evidence_write_truthful_artifacts(self):
         # Exercise the real CLI and its production discovery floors, rather

@@ -277,7 +277,13 @@ void WorkspaceScreen::openDesktop(const QUrl &url) {
   open.setStandardErrorFile(QProcess::nullDevice());
   open.setStandardInputFile(QProcess::nullDevice());
   if (!app.isEmpty() && open.startDetached()) {
-    chat();
+    if (!CheckingSubscription)
+      chat();
+    return;
+  }
+  if (CheckingSubscription) {
+    Feedback = guiText("neverd::harness::HarnessController",
+                       "Could not open the link.");
     return;
   }
   details(

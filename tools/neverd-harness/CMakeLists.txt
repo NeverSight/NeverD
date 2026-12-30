@@ -122,7 +122,7 @@ if(MSVC)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp platform/SeriesSupervisor.cpp
-  gateway/Gateway.cpp)
+  gateway/Gateway.cpp CollaborationCommand.cpp client/CollaborationProfile.cpp)
 neverd_link_mimalloc(neverd-harness COMPONENT NeverDDesktop)
 target_link_libraries(neverd-harness PRIVATE ${harness_runtime})
 qt_add_resources(neverd-harness harness_client_probes
@@ -186,7 +186,11 @@ if(BUILD_TESTING)
     add_test(NAME NeverDHarness.CollaborationAgents
       COMMAND "${Python3_EXECUTABLE}" -IB "${collab_dir}/tests/Agents.py"
         "${collab_server}" "$<TARGET_FILE:neverd-harness>")
+    add_test(NAME NeverDHarness.CollaborationCommands
+      COMMAND "${Python3_EXECUTABLE}" -IB "${collab_dir}/tests/Commands.py"
+        "${collab_server}" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.Collaboration NeverDHarness.CollaborationAgents
+      NeverDHarness.CollaborationCommands
       PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   endif()
   # Native keyring qualification is opt-in on disposable hosted runners.

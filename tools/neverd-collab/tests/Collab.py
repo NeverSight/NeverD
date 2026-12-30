@@ -151,6 +151,108 @@ class Collab(BoardFixture):
         self.call(query="?wait=1", expected=400)
         self.assertEqual(self.call()["messages"], [])
 
+    def test_only_a_live_reciprocal_listener_meets_the_peer(self):
+        self.assertNotIn("peer_listening", self.call())
+        self.assertFalse(self.call("ci", query="?peer=qa")["peer_listening"])
+        self.call("ci", query="?after=0&wait=1&await_peer=true", expected=400)
+        self.call("ci", query="?peer=qa&after=0&await_peer=true", expected=400)
+        self.call("ci", query="?peer=qa&accepting=false", expected=400)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            check = "?peer=qa&after=0&wait=8&await_peer=true"
+            a = pool.submit(self.call, "ci", query=check)
+            end = time.monotonic() + 5
+            while not self.call("qa", query="?peer=ci")["peer_listening"]:
+                self.assertLess(time.monotonic(), end)
+                time.sleep(0.02)
+            for who, channel, peer in (
+                ("docs", "build", "ci"),
+                ("qa", "other", "ci"),
+                ("qa", "build", "docs"),
+            ):
+                self.assertFalse(
+                    self.call(who, channel, query=f"?peer={peer}")["peer_listening"]
+                )
+            # Reading history or waiting only for a free result is not readiness.
+            self.call("qa", query="?peer=ci&after=0&wait=1&accepting=false")
+            self.assertFalse(a.done())
+            b = self.call("qa", query="?peer=ci&after=0&wait=3&await_peer=true")
+            for response in (a.result(timeout=3), b):
+                self.assertTrue(response["peer_listening"])
+                self.assertEqual(response["next_cursor"], 0)
+                self.assertFalse(response["messages"])
+        self.assertFalse(self.call("qa", query="?peer=ci")["peer_listening"])
+        self.assertFalse(self.call("ci", query="?peer=qa")["peer_listening"])
+
+    def test_peer_poll_survives_unrelated_channel_activity(self):
+        board = self.call()["board"]
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(self.call, "docs", query="?peer=ci&after=0&wait=10")
+            end = time.monotonic() + 5
+            while not self.call("ci", query="?peer=docs")["peer_listening"]:
+                self.assertLess(time.monotonic(), end)
+                time.sleep(0.02)
+            self.call("alice", post=dict(body="Note"), key="note", expected=201)
+            task = dict(body="Review", dispatch="task", recipient="qa")
+            self.call("ci", post=task, key="other", board=board, expected=201)
+            self.call("qa", resource="claims", post=dict(id=2, peer="ci"), board=board)
+            delivery = self.call(
+                "ci",
+                post=task | dict(recipient="docs"),
+                key="mine",
+                board=board,
+                expected=201,
+            )
+            # One peer request should suffice. The manual inbox still gets
+            # the human post and both agent tasks, never a claim event.
+            self.assertEqual(pending.result(timeout=3)["messages"], [delivery])
+        self.assertEqual(len(self.call()["messages"]), 3)
+
+    def test_track_claims_without_consuming_deliveries(self):
+        board = self.call()["board"]
+        for suffix in (
+            "",
+            "0",
+            "-1",
+            "1,,2",
+            "1,1",
+            "1.1",
+            "9" * 21,
+            ",".join(map(str, range(1, 34))),
+        ):
+            self.call("ci", query=f"?peer=qa&after=0&tracking={suffix}", expected=400)
+        self.call("ci", query="?peer=qa&tracking=1", expected=400)
+        self.call("ci", query="?after=0&tracking=1", expected=400)
+        task = dict(body="Review", dispatch="task", recipient="qa")
+        for key in ("first", "second"):
+            self.call("ci", post=task, key=key, board=board, expected=201)
+        query = "?peer=qa&after=2&tracking=1,2"
+        self.assertEqual(self.call("ci", query=query)["claimed"], [])
+        with ThreadPoolExecutor() as pool:
+            watch = pool.submit(self.call, "ci", query=query + "&wait=8")
+            end = time.monotonic() + 5
+            while not self.call("qa", query="?peer=ci")["peer_listening"]:
+                self.assertLess(time.monotonic(), end)
+                time.sleep(0.02)
+            self.call("qa", resource="claims", post=dict(id=2, peer="ci"), board=board)
+            page = watch.result(timeout=3)
+        self.assertEqual(page["claimed"], [2])
+        self.assertEqual((page["messages"], page["next_cursor"]), ([], 2))
+        for sender, channel, peer in (
+            ("ci", "other", "qa"),
+            ("ci", "build", "docs"),
+            ("docs", "build", "qa"),
+        ):
+            self.assertEqual(
+                self.call(sender, channel, query=f"?peer={peer}&after=0&tracking=2")[
+                    "claimed"
+                ],
+                [],
+            )
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("ci", query=query)["claimed"], [2])
+        self.assertNotIn("claimed", self.call()["messages"][1])
+
     def test_addressed_agent_delivery(self):
         board = self.call()["board"]
         task = dict(body="Review the wording", dispatch="task", recipient="docs")

@@ -91,6 +91,7 @@ def trial(directory, space):
             for name in (
                 "Cargo.lock",
                 "src/main.rs",
+                "src/listeners.rs",
                 "src/snapshot.rs",
                 "src/agents.sql",
                 "src/store.rs",

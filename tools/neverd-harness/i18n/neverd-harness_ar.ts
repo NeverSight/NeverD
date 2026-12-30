@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 جولات · دون حد للإنفاق · %3 قيد الانتظار · %4 مكتملة</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>تحديد سقف للإنفاق المحلي (غير محدود افتراضيًا)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 جولات · %3/%4 دولار · %5 قيد الانتظار · اكتمل %6</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</source>
         <translation>اسأل %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>تفويض النص كما هو</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>بانتظار القبول</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>تعذرت قراءة الخادم. تحقق من العنوان ثم حدّث.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>القناة</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>تحقق من نموذج المحادثة والوكيل النظير والحد الأقصى للجولات.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</source>
         <translation>التعاون بين الأجهزة</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>دع النموذج يوزّع العمل أو أرسل النص كما هو. يمكن لجميع أعضاء القناة قراءة المهمة والنتيجة.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>تقسيم العمل</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>تفعيل لهذه المحادثة</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>حدّد هدفًا مشتركًا هنا أو دع المحادثة الرئيسية تفوّض مهمة. تظهر النتائج في القناة.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</source>
         <translation>خادم NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>المهمة التالية</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>لا رسائل</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</source>
         <translation>أسئلة معلّقة</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>قبِل الوكيل الآخر المهمة</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>الوكيل الآخر</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>رمز شخصي أو رمز الوكيل</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>المهمة السابقة</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</source>
         <translation>تغيّرت القناة. حدّث قبل الإرسال.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>لم يبدأ الوكيل الآخر الاستماع. لم تُرسل المهمة المنتظرة.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>حدّث خادم التعاون لتتمكن من انتظار الوكيل الآخر.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>استخدم أعلى سعر للإدخال أو الإخراج أو التخزين المؤقت. تنطبق الميزانية فقط على الاستدعاءات التلقائية المحلية. تُحسب المحادثة العادية والجهاز الآخر بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>انتظار بدء الوكيل الآخر الاستماع قبل بدء المهمة</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>بانتظار بدء %1 الاستماع قبل الإرسال</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2043,8 @@ Analysis revision %3 · %4</source>
         <translation>عمل مستقل · بلا مشاركة</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>لا توجد أعمال أخرى مشتركة بعد. فعّل التنسيق في محادثة رئيسية أخرى لعرض عملها هنا.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>فعّل التنسيق في محادثة رئيسية أخرى، ثم اطرح سؤالًا فيها.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>ملف JSON موثوق لأمر run أو collab listen|divide|assign. معطّل افتراضيًا. لا حدّ للإنفاق ما لم تحدّده.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>إنهاء collab listen بعد إكمال مهمة واحدة.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>تهيئة NeverD Harness CLI غير متوافقة أو مكررة.</translation>

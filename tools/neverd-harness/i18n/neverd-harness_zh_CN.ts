@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 轮 · 费用不限 · %3 项待回复 · 已完成 %4 项</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>设置本机费用上限（默认不限）</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 轮 · %3/%4 美元 · %5 项待回复 · 已完成 %6 项</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</source>
         <translation>询问 %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>委派原文</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>待接单</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>无法读取服务器，请检查地址并刷新。</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>频道</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>请检查对话模型、对端智能体和轮次上限。</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</source>
         <translation>跨机协作</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>可让模型分工，也可直接委派原文。频道成员都能看到任务和结果。</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>开始分工</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>为本对话开启</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>在此输入一个共同目标，或让主对话委派任务。结果会出现在频道里。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</source>
         <translation>NeverD Collab 服务器</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>下一项任务</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>暂无消息</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</source>
         <translation>待答问题</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>对端已接单</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>对端智能体</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>个人或智能体令牌</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>上一项任务</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</source>
         <translation>频道已变化，请刷新后再发送。</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>对端未开始监听，排队的任务没有发出。</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>请更新协作服务器，以便在开始任务前等待对端就绪。</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>请填写输入、输出和缓存中的最高单价。预算只约束本机的自动调用，普通对话和对端机器单独计费。</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>等对端开始监听后再发起任务</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>正在等 %1 开始监听，尚未发送</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2043,8 @@ Analysis revision %3 · %4</source>
         <translation>独立处理 · 不共享</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>暂无其他共享任务。在同一项目的另一个主会话中开启协作，即可在此查看进度。</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>在同一项目的另一个主会话中开启协作并提问，这里就会显示进度。</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>用于 run 或 collab listen|divide|assign 的可信 JSON 配置文件。默认关闭。启用后默认不设费用上限。</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>完成一项任务后退出 collab listen。</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>NeverD Harness CLI 初始化不兼容或重复。</translation>

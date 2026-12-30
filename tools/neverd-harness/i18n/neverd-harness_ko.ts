@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2라운드 · 비용 제한 없음 · 대기 중 %3개 · 완료 %4개</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>이 기기의 지출 상한 설정(기본값: 무제한)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2라운드 · USD %3/%4 · 응답 대기 %5건 · 완료 %6건</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</source>
         <translation>%1에게 질문</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>원문 그대로 맡기기</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>수락 대기 중</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>서버를 읽을 수 없습니다. 주소를 확인하고 새로 고치세요.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>채널</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>채팅 모델, 상대 에이전트 및 라운드 제한을 확인하세요.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</source>
         <translation>기기 간 협업</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>모델과 역할을 나누거나 작성한 내용을 그대로 맡기세요. 채널의 모든 구성원이 작업과 결과를 볼 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>작업 분담</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>이 채팅에서 켜기</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>여기에 공동 목표를 입력하거나 기본 채팅에서 작업을 위임하세요. 결과는 채널에 표시됩니다.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</source>
         <translation>NeverD Collab 서버</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>다음 작업</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>메시지 없음</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</source>
         <translation>미답변 질문</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>상대가 수락함</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>상대 에이전트</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>개인 또는 에이전트 토큰</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>이전 작업</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</source>
         <translation>채널이 변경되었습니다. 새로 고친 후 보내세요.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>상대가 수신을 시작하지 않아 대기 중인 작업을 보내지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>상대의 수신을 기다리려면 협업 서버를 업데이트하세요.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>입력, 출력, 캐시 중 가장 높은 단가를 사용하세요. 이 예산은 이 기기의 자동 호출에만 적용되며 일반 채팅과 상대 기기는 별도로 계산됩니다.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>상대가 수신을 시작한 후 작업 시작</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>%1의 수신을 기다리는 중 · 아직 보내지 않음</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2043,8 @@ Analysis revision %3 · %4</source>
         <translation>독립 작업 · 공유 안 함</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>아직 공유된 다른 작업이 없습니다. 다른 기본 채팅에서 협업을 켜면 여기에 표시됩니다.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>다른 기본 채팅에서 협업을 켠 다음 그곳에서 질문하세요.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>run 또는 collab listen|divide|assign에 사용할 신뢰할 수 있는 JSON 프로필입니다. 기본적으로 꺼져 있습니다. 별도로 설정하지 않으면 비용 제한이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>작업 하나를 완료하면 collab listen을 종료합니다.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>NeverD Harness CLI 초기화가 호환되지 않거나 중복되었습니다.</translation>

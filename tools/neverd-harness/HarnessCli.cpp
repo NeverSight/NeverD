@@ -6,6 +6,7 @@
 /// \file
 /// Serve both Harness frontends or run a request directly from a terminal.
 
+#include "CollaborationCommand.h"
 #include "Config.h"
 #include "ToolCommands.h"
 #include "app/HarnessController.h"
@@ -204,7 +205,10 @@ void configureOptions(QCommandLineParser &parser) {
   parser.addPositionalArgument(
       "command",
       HarnessServer::tr("serve --stdio or run; tools --help; gateway --stdio; "
-                        "grok|opencode-go login|use|status|logout; api use"));
+                        "grok|opencode-go login|use|status|logout; api use") +
+          QStringLiteral("; collab listen --collab <file> --project <dir> "
+                         "[--once]; collab divide|assign --collab <file> "
+                         "--project <dir> --prompt <text>"));
   parser.addOption(
       {"stdio",
        HarnessServer::tr("Serve the Harness protocol on standard streams.")});
@@ -218,6 +222,14 @@ void configureOptions(QCommandLineParser &parser) {
                     "id"});
   parser.addOption(
       {"prompt", HarnessServer::tr("Question to analyze with run."), "text"});
+  parser.addOption({"collab",
+                    HarnessServer::tr("Trusted JSON profile for run or collab "
+                                      "listen|divide|assign. Off by default. "
+                                      "No spending limit unless set."),
+                    "file"});
+  parser.addOption(
+      {"once",
+       HarnessServer::tr("Exit collab listen after one completed task.")});
   parser.addOption(
       {"expert",
        HarnessServer::tr(
@@ -471,6 +483,11 @@ int run(const QString &home, QCommandLineParser &parser) {
   QObject::connect(
       &controller, &HarnessController::operationError, &controller,
       [](const auto &message) { qCritical().noquote() << message; });
+  if (parser.isSet("collab")) {
+    const int status = startCollaboration(controller, parser);
+    if (status || parser.positionalArguments().first() == "collab")
+      return status;
+  }
   // A terminal has no persistent workspace server after exit. Flush the
   // answer immediately, then drain only the accepted background jobs.
   bool answered = direct;
@@ -613,6 +630,29 @@ int main(int argc, char **argv) {
   neverd::harness::configureOptions(parser);
   parser.process(app);
   const auto commands = parser.positionalArguments();
+  if (commands.value(0) == "collab") {
+    const auto verb = commands.value(1);
+    const bool listen = verb == "listen";
+    if (commands.size() != 2 ||
+        (!listen && verb != "divide" && verb != "assign") ||
+        parser.value("project").isEmpty() || parser.value("collab").isEmpty() ||
+        (listen ? parser.isSet("prompt")
+                : parser.value("prompt").trimmed().isEmpty()) ||
+        (!listen && parser.isSet("once")))
+      parser.showHelp(2);
+    for (const auto &option : parser.optionNames())
+      if (option != "language" && option != "data-dir" && option != "project" &&
+          option != "collab" && option != "once" && option != "prompt")
+        parser.showHelp(2);
+    return neverd::harness::run(
+        neverd::harness::harnessHome(parser.value("data-dir")), parser);
+  }
+  if (parser.isSet("once") ||
+      (parser.isSet("collab") &&
+       (commands.value(0) != "run" || parser.value("collab").isEmpty() ||
+        parser.isSet("batch") || parser.isSet("expert") ||
+        parser.isSet("output-schema"))))
+    parser.showHelp(2);
   if (commands.value(0) == "api" ||
       neverd::harness::subscriptionFor(commands.value(0)) !=
           neverd::harness::Subscription::None) {

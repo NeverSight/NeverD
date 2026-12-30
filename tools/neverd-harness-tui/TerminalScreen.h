@@ -104,6 +104,7 @@ struct Option {
   QStringList Values = {}, Names = {};
   bool Multiline = false;
   PathKind Path = PathKind::None;
+  QString VisibleIf = {}; // Boolean field in the same form.
 };
 
 struct Options {
@@ -232,6 +233,7 @@ private:
   QString MoreLabel;
   Options Sheet;
   bool Multiline = false;
+  bool SecretField = false;
   // Only document filters preserve outer spaces in a single-line field.
   // Buffer a paste until we know it contains exactly one line.
   std::optional<std::string> FilterPaste;
@@ -487,6 +489,40 @@ private:
   void prompts(QString filter = {});
   void insertPrompt(const QString &text);
 
+  // Local peer coordination and the optional, separate channel inbox.
+  void sharingCommands();
+  void coordination();
+  void configureSharing(QVariantMap work);
+  void peerActions(QVariantMap peer);
+  void refreshSharing();
+  void watchSharing(Action refresh);
+  Action RefreshSharing;
+  QVariantMap SharedSnapshot;
+  bool InSharing = false;
+  bool ChannelFromPeers = false;
+  QString CollaborationConnection;
+  QVariantMap CollaborationDefaults;
+  struct ChannelRef {
+    QString Project, Session, Connection, Grant;
+  };
+  struct ReviewedPost {
+    QString Connection;
+    qint64 Sent;
+    QString Preview;
+    Action Restore;
+  };
+  std::optional<ReviewedPost> Outgoing;
+  void projectChannel(QString profile = {});
+  void connectChannel(QVariantMap settings, QVariantMap defaults = {});
+  bool channelRequest(const ChannelRef &target, const QString &action,
+                      QVariantMap fields = {});
+  void channelMessage(ChannelRef target, QVariantMap row);
+  void composePost(ChannelRef target, QVariantMap parent, QString kind,
+                   QString draft = {});
+  void channelAgent();
+  void enableAgent(ChannelRef target, QVariantMap settings);
+  void divideWork(ChannelRef target, bool direct, QString objective = {});
+
   // Message actions, history, reply navigation and copy.
   void messagePicker(QString mode = {}, QString query = {});
   void messageActions(QVariantMap message);
@@ -637,6 +673,7 @@ private:
 
   // Providers, per-chat overrides and advisor.
   void auxiliarySignals();
+  void showSubscription();
   void chooseChatModel();
   void configureAdvisor(QString model = {});
   void checkModelContext();

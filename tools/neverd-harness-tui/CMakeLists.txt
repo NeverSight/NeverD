@@ -27,11 +27,13 @@ qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSelection.cpp TerminalSyntax.cpp
-  TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
+  TerminalCommands.cpp TerminalSessions.cpp TerminalSharing.cpp TerminalChannel.cpp
+  TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalDocument.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
   TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp TerminalImages.cpp TerminalClipboard.cpp
   "${harness_dir}/client/ImageInput.cpp"
+  "${harness_dir}/client/CollaborationProfile.cpp"
   "${harness_dir}/client/SourceTokens.cpp"
   "${harness_dir}/client/ProjectText.cpp" "../neverd-harness-gui/app/ProjectGit.cpp"
   "../neverd-harness-gui/app/PathDirectory.cpp"
@@ -134,14 +136,27 @@ if(BUILD_TESTING)
         neverd_terminal_test(EvidencePages evidence_pages.py 90)
       endif()
       if(TARGET neverd-harness)
-        # A separately installed runtime may predate image attachments.
+        # A separately installed runtime may predate attachments or project sharing.
         neverd_terminal_test(Images terminal_images.py 180)
+        neverd_terminal_test(Sharing terminal_sharing.py 180)
       endif()
       if(TARGET neverd-harness AND TARGET neverd-worker AND NEVERD_WORKER_REAL_ENGINE_TESTS)
         # Installed runtimes may predate the document inspector.
         neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)
       endif()
       neverd_terminal_test(Workspace terminal_workspace.py 180)
+      if(TARGET neverd-collab)
+        set(collab_test_server "${CMAKE_BINARY_DIR}/cargo/release/neverd-collab${CMAKE_EXECUTABLE_SUFFIX}")
+      else()
+        set(NEVERD_HARNESS_TEST_COLLAB "" CACHE FILEPATH "Optional matching Collab server for terminal tests")
+        set(collab_test_server "${NEVERD_HARNESS_TEST_COLLAB}")
+      endif()
+      if(collab_test_server)
+        add_test(NAME NeverDHarness.TerminalCollaboration
+          COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-collab/tests/Terminal.py"
+            "${collab_test_server}" "${harness_test_cli}" "$<TARGET_FILE:neverd-harness-tui>")
+        set_tests_properties(NeverDHarness.TerminalCollaboration PROPERTIES LABELS NeverDHarness TIMEOUT 180)
+      endif()
       neverd_terminal_test(Documents terminal_documents.py 180)
       neverd_terminal_test(Editor terminal_editor.py 180)
       neverd_terminal_test(Syntax terminal_syntax.py 180)
@@ -171,6 +186,8 @@ if(BUILD_TESTING)
       neverd_terminal_test(Queue terminal_queue.py 90)
       neverd_terminal_test(Models provider_models.py 90)
       if(UNIX)
+        # SignIn runs against a private shell launcher with no network access.
+        neverd_terminal_test(SignIn terminal_signin.py 90)
         # Recovery suspends the child with SIGSTOP. Editing inspects termios.
         neverd_terminal_test(Recovery terminal_recovery.py 90)
         neverd_terminal_test(Editing terminal_editing.py 90)
