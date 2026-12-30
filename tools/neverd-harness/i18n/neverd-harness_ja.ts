@@ -947,6 +947,10 @@
         <translation>メッセージを編集</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>補足 · 編集済み</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>編集済み</translation>
     </message>

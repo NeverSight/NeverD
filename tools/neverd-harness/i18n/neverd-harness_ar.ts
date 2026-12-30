@@ -947,6 +947,10 @@
         <translation>تعديل الرسالة</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>إضافة · معدّلة</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>تم التعديل</translation>
     </message>

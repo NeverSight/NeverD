@@ -947,6 +947,10 @@
         <translation>Изменить сообщение</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Уточнение · Изменено</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Изменено</translation>
     </message>

@@ -1061,9 +1061,15 @@ not replay tools, undo file changes, erase project memory or remove past
 runs. Use the separate branch or rewind commands when you want another
 chat.
 
-Only edit an idle chat's own messages, not inherited snapshots, goal rounds
-or steering inputs. A retained edited turn supplies its public question and
-answer to future requests instead of replaying the original tool exchange.
+Once the chat is idle, you can also edit an update you sent while the
+answer was running. Hover over that update or tab to its pencil. **Save**
+changes just the update, even if its text matches the original question.
+The label changes to **Update · Edited**. Saving does not resend the
+turn, rewrite the answer or create another chat.
+Pending or undelivered updates, inherited snapshots and goal rounds are
+not editable. A retained edited turn supplies its public question, accepted
+updates in order and answer to future requests instead of replaying the
+original tool exchange.
 After compaction, editing a preserved request marks the new text as replacing
 the original. A plain-chat summary covering it is retired: generated claims
 cannot reliably be assigned to individual turns. **Next message context** shows the
@@ -1405,11 +1411,13 @@ to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
 
 **Edit message** changes the saved text in place without making a request,
-replaying tools or rewriting later replies. Saving or cancelling restores
-the draft. To keep the original, choose **⋯ → New chat from…** or use the
-message context menu. Start after a reply or return to a question as an
-unsent draft. Only the public messages up to that point are copied, not
-attachments, execution state or permissions.
+replaying tools or rewriting later replies. When the chat is idle, the same
+pencil appears between **Copy message** and **Use as draft** on each
+accepted update. Saving or cancelling restores the draft. To keep the
+original, choose **⋯ → New chat from…** or use the message context menu.
+Start after a reply or return to a question as an unsent draft. Only the
+public messages up to that point are copied, not attachments, execution
+state or permissions.
 
 Open an analysis object and send a question with **Enter**. **Shift+Enter**
 inserts a new line. **Attach current selection** adds

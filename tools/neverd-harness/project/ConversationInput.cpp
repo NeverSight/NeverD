@@ -21,6 +21,18 @@ QString messagePrompt(const QJsonObject &message) {
   return input.prompt();
 }
 
+bool editableMessage(const QJsonObject &message) {
+  const auto status = message["status"];
+  const bool user = message["role"] == "user";
+  return (user || message["role"] == "assistant") &&
+         !message["id"].toString().isEmpty() &&
+         !message["inherited"].toBool() &&
+         message["goalId"].toString().isEmpty() &&
+         (message["inputKind"] != "steer" || (user && status == "saved")) &&
+         status != "snapshot" && status != "pending" && status != "running" &&
+         status != "sending" && status != "save_pending";
+}
+
 bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,
                  bool allowLive) {
   if (question["role"] != "user" || question["status"] != "saved" ||

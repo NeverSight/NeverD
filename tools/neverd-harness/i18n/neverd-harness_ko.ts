@@ -947,6 +947,10 @@
         <translation>메시지 편집</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>추가 지시 · 수정됨</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>편집됨</translation>
     </message>

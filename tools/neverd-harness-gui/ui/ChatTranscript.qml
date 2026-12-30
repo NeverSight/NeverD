@@ -680,6 +680,7 @@ ListView {
     }
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
     FontMetrics { id: effortMetrics; font.pointSize: Theme.smallPointSize }
+    TextMetrics { id: updateReceipt; font: effortMetrics.font; text: qsTr("Update · Edited") }
     // Zoom keeps the same reading line without changing the back target.
     Connections {
         target: appearance
@@ -908,6 +909,7 @@ ListView {
             if (editButton.visible) editButton.forceActiveFocus()
         }
         readonly property bool fromUser: entry.role === "user"
+        readonly property bool savedUpdate: fromUser && entry.inputKind === "steer" && entry.status === "saved"
         readonly property bool retryable: !!entry.replyQuestionId && messageList.canChangeAnswer && !messageList.editingId
         readonly property bool errorAnswer: !fromUser && !!entry.replyQuestionId
                                             && (entry.status === "failed" || entry.status === "interrupted"
@@ -1304,9 +1306,10 @@ ListView {
                 Layout.fillWidth: true
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                 textFormat: Text.PlainText
-                // A burst of additions needs a single acknowledgement,
-                // not an identical caption under every bubble.
+                // A burst needs one acknowledgement. After a local edit
+                // only the footer applies: the new text was not sent.
                 visible: !messageRow.editing && messageRow.statusText.length > 0 && !brief.active
+                         && !(messageRow.savedUpdate && messageRow.entry.edited)
                          && !(messageRow.entry.inputKind === "steer"
                               && ((messageRow.index === messageList.count - 2
                                    && (messageList.steerPhase || (messageList.liveRun && messageRow.entry.status === "saved")))
@@ -1470,14 +1473,27 @@ ListView {
                     }
                     // Keep the actions beside the bubble, even after an edit.
                     Label {
+                        objectName: "messageEdited"
                         visible: !!messageRow.entry.edited
                         textFormat: Text.PlainText
-                        text: qsTr("Edited")
+                        Accessible.name: messageRow.savedUpdate ? updateReceipt.text : text
+                        text: messageRow.savedUpdate && Math.ceil(updateReceipt.advanceWidth) <= Layout.maximumWidth
+                              ? updateReceipt.text : qsTr("Edited")
                         color: Theme.quiet
                         font.pointSize: Theme.smallPointSize
                         Layout.leftMargin: 6
                         Layout.rightMargin: 6
-                        Layout.maximumWidth: messageColumn.width / 3
+                        Layout.maximumWidth: {
+                            if (!messageRow.savedUpdate) return messageColumn.width / 3
+                            // Keep the four hover targets in place. Prefer a complete
+                            // "Edited" to half a translated receipt in a narrow chat.
+                            const tools = copyButton.implicitWidth + editButton.implicitWidth
+                                        + reuseButton.implicitWidth + moreButton.implicitWidth
+                            const time = postedTime.visible ? postedTime.implicitWidth
+                                + postedTime.Layout.leftMargin + postedTime.Layout.rightMargin : 0
+                            return Math.max(0, messageColumn.width - footer.Layout.rightMargin
+                                - Layout.leftMargin - Layout.rightMargin - tools - time)
+                        }
                         elide: Text.ElideRight
                     }
                     Item { Layout.fillWidth: true; visible: footer.alignTools && !footer.sideLive }
@@ -1499,7 +1515,8 @@ ListView {
                         clipGlyph: actions.clipped
                         objectName: "editMessage:" + messageRow.entry.id
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
-                                 && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
+                                 && (messageRow.entry.inputKind !== "steer" || messageRow.savedUpdate)
+                                 && messageRow.entry.status !== "snapshot"
                                  && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
                                  && messageRow.entry.status !== "sending" && messageRow.entry.status !== "save_pending"
                                  && messageList.canEdit && !messageList.editingId
@@ -1565,6 +1582,7 @@ ListView {
                         onClicked: messageMenu.showFor(moreButton, messageRow)
                     }
                     Label {
+                        id: postedTime
                         textFormat: Text.PlainText
                         opacity: parent.shown ? 1 : 0
                         // A timestamp is part of the row's measured width. Hiding it

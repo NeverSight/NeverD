@@ -377,7 +377,7 @@ bool HarnessController::copyWorkbenchChat(qsizetype row, bool rewind) {
   const auto source = activeConversation()["messages"].toArray();
   const auto selected = source.at(row).toObject();
   const auto id = selected["id"].toString();
-  if (id.isEmpty() ||
+  if (id.isEmpty() || selected["inputKind"] == "steer" ||
       (rewind && (selected["role"] != "user" || selected["status"] != "saved")))
     return false;
 

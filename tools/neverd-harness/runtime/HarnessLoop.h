@@ -154,6 +154,7 @@ public:
   bool joiningPreview() const { return PreviewWait.isValid(); }
   void resolvePreview(const QString &summary);
   QString RejectedPrompt, StopReason;
+  static constexpr QLatin1StringView FollowUpSeparator{"\n\nUser follow-up:\n"};
   static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
   QString ReplyRecovery;
   QJsonObject RecoveryDetail;

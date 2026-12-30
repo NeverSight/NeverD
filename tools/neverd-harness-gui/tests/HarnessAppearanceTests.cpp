@@ -5961,17 +5961,16 @@ private:
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
       };
+      // Only count chat requests. Capturing all four themes can outlast
+      // the idle timer and send a separate memory request to this mock.
+      QVERIFY(workspace.updateMemorySettings(true, false));
       if (check == WindowCheck::ReplyVersions) {
-        // Capturing all four themes can exceed the idle memory delay.
-        // This mock expects one request per explicit user action.
-        QVERIFY(workspace.updateMemorySettings(true, false));
         checkReplyVersions(*window, engine, appearance, workspace, model);
         return;
       }
       if (check == WindowCheck::ObjectApproval) {
         // Exercise both QML bindings through the real workspace client.
         // A single decline in the main chat must still prompt in its side chat.
-        QVERIFY(workspace.updateMemorySettings(true, false));
         for (const auto *name : {"Notes.exe", "Layout.dll"}) {
           QFile file(directory.filePath(name));
           QVERIFY(file.open(QIODevice::WriteOnly));
@@ -6344,6 +6343,55 @@ private:
         QVERIFY(!workspace.running() && !workspace.sideChat()->running());
       }
       captureSheet(*window, engine, appearance, "stopped-composers");
+
+      // Both transcripts reorder updates above the answer. Editing one
+      // must still address its stored ID, without starting another turn.
+      for (const bool side : {false, true}) {
+        auto *chat = side ? workspace.sideChat() : nullptr;
+        auto *composer = find(side ? "sideChatComposer" : "requestComposer");
+        QVERIFY(composer);
+        auto *transcript =
+            composer->property("transcript").value<QQuickItem *>();
+        QVERIFY(transcript);
+        const auto messages = [&] {
+          return chat ? chat->messages() : workspace.messages();
+        };
+        const auto before = messages();
+        const auto id = before.last().toMap()["id"].toString();
+        const auto requests = model.Requests.size();
+        const auto pencil = [&] {
+          return visibleItem(transcript, "editMessage:" + id);
+        };
+        const auto edit = [&] {
+          return visibleItem(transcript, "messageEditor");
+        };
+        composer->setProperty("text", "保留这份草稿");
+        QTRY_VERIFY(pencil() && pencil()->isEnabled());
+        pencil()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(pencil() && pencil()->opacity() == 1.0);
+        captureSheet(*window, engine, appearance,
+                     side ? "side-update-actions" : "update-actions");
+        QTRY_VERIFY(pencil() && pencil()->isEnabled());
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            pencil()->mapToScene(pencil()->boundingRect().center()).toPoint());
+        QTRY_VERIFY(edit() && edit()->hasActiveFocus());
+        QCOMPARE(edit()->property("text").toString(), change);
+        QVERIFY(!visibleItem(transcript, "resendMessage"));
+        edit()->setProperty("text", "请暂停整理。");
+        captureSheet(*window, engine, appearance,
+                     side ? "side-update-edit" : "update-edit");
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!edit());
+        QTRY_COMPARE(messages().last().toMap()["text"].toString(),
+                     "请暂停整理。");
+        QVERIFY(messages().last().toMap()["edited"].toBool());
+        QCOMPARE(messages().sliced(0, before.size() - 1),
+                 before.sliced(0, before.size() - 1));
+        QCOMPARE(composer->property("text").toString(), "保留这份草稿");
+        QCOMPARE(model.Requests.size(), requests);
+        composer->setProperty("text", "");
+      }
 
       // Images must wait for a new turn even when the saved action is Steer.
       prefs["followUp"] = "steer";
@@ -12809,6 +12857,27 @@ ChatTranscript {
       QCOMPARE(root->property("saved").toString(), "a:# New\n你好");
       root->setProperty("saved", "");
     }
+
+    // A pending update has no pencil. An edit to a saved one must not
+    // suggest its new text was delivered to the original live run.
+    QVariantMap update{{"id", "s"},
+                       {"role", "user"},
+                       {"inputKind", "steer"},
+                       {"status", "pending"},
+                       {"text", "Shorter."}};
+    root->setProperty("messages", QVariantList{update});
+    QTRY_VERIFY(visibleItem(list, "copyMessage:s"));
+    QVERIFY(!visibleItem(list, "editMessage:s"));
+    update["status"] = "saved";
+    root->setProperty("messages", QVariantList{update});
+    QTRY_VERIFY(visibleItem(list, "editMessage:s"));
+    QTRY_VERIFY(visibleItem(list, "messageStatus"));
+    update["edited"] = true;
+    root->setProperty("messages", QVariantList{update});
+    QTRY_VERIFY(visibleItem(list, "messageEdited"));
+    QCOMPARE(visibleItem(list, "messageEdited")->property("text").toString(),
+             "Update · Edited");
+    QVERIFY(!visibleItem(list, "messageStatus"));
   }
 
   void composerToolAccessAndReplyPicker() {

@@ -106,6 +106,15 @@ stop command, and the runtime starts no separate acknowledgement request.
 Automatic effort still recognizes multilingual reasoning cues in each
 message. Those cues select an effort level, never a cancellation.
 
+An accepted update stays with its original turn. Storage keeps the question
+and answer together, followed by the updates; both desktops display the
+updates before the answer. In an idle chat, edit an update by its message
+ID (a temporary edit handle in the workbench), never its displayed position
+or text. An update is not an independent reply, resend or workbench rewind
+point. Saving preserves the draft and the original execution record. Future
+context uses only retained inputs: a live turn groups them by run, while
+restored reply versions can have a separate public record per input.
+
 An ordinary final answer ends a chat turn. Where ongoing
 research requires a checked result, the first response to a live update can
 instead use `end_turn` alone to cancel without certifying findings or

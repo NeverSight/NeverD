@@ -7,10 +7,12 @@
 #include "HarnessController.h"
 #include "ReplyVersions.h"
 #include "models/ProviderCodec.h"
+#include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "project/ImageStore.h"
 
 #include <QDir>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -78,12 +80,35 @@ bool reviseQueue(QJsonObject &conversation, const QString &id,
   return false;
 }
 
+// Stored as [question, reply, updates…]. Only delivered updates joined
+// the model input, and in the same order in which they were accepted.
+QList<qsizetype> turnInputs(const QJsonArray &messages, qsizetype replyIndex) {
+  QList<qsizetype> inputs{replyIndex - 1};
+  for (auto i = replyIndex + 1; i < messages.size(); ++i) {
+    const auto update = messages.at(i).toObject();
+    if (update["inputKind"] != "steer")
+      break;
+    if (update["role"] == "user" && update["status"] == "saved")
+      inputs.append(i);
+  }
+  return inputs;
+}
+
 // Only retained turns participate in future requests. Never reconstruct a
 // compacted turn from the transcript or change a run's original audit files.
 bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
                 qsizetype index, const QJsonObject &change) {
   const bool user = change["role"] == "user";
-  const auto replyIndex = user ? index + 1 : index;
+  // Presentation moves updates before the reply. Neither rendered
+  // positions nor repeated text identify which input to change.
+  auto replyIndex = index;
+  if (change["inputKind"] == "steer") {
+    while (replyIndex > 0 &&
+           messages.at(replyIndex).toObject()["inputKind"] == "steer")
+      --replyIndex;
+  } else if (user) {
+    ++replyIndex;
+  }
   if (replyIndex <= 0 || replyIndex >= messages.size())
     return false;
   const auto question = messages[replyIndex - 1].toObject();
@@ -92,6 +117,7 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
   if (run.isEmpty() || question["role"] != "user" ||
       reply["role"] != "assistant")
     return false;
+  auto inputs = turnInputs(messages, replyIndex);
   auto groups = context["groups"].toArray();
   // Older contexts have no turn IDs. Align from the retained tail and
   // require both original texts; never replace by a text search alone.
@@ -104,34 +130,60 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
   for (qsizetype i = 0; i < groups.size(); ++i) {
     auto group = groups[i].toObject();
     const bool requestOnly = group.value("requestOnly").toBool();
-    if (requestOnly && (!user || !group.contains("runId")))
+    if (requestOnly && !user)
       continue;
-    if (group.contains("runId")) {
+    if (group.contains("messageId")) {
+      // Restoring a reply version uses publicHistory: each earlier user
+      // input has its own request-only group, and only the last one is
+      // paired with the answer. Do not merge them or repeat an attachment.
+      const auto target = user ? index : inputs.last();
+      const auto key = target == inputs.last() ? reply["id"] : change["id"];
+      if (group["messageId"] != key)
+        continue;
+      inputs = {target};
+    } else if (group.contains("runId")) {
       if (group["runId"] != run)
         continue;
-    } else if (group.contains("messageId")) {
-      if (group["messageId"] != reply["id"])
-        continue;
-    } else if (i != legacy || group["prompt"] != messagePrompt(question) ||
+    } else if (requestOnly || inputs.size() != 1 || i != legacy ||
+               group["prompt"] != messagePrompt(question) ||
                group["answer"] != reply["text"]) {
       continue;
     }
 
-    const auto prompt =
-        user ? messagePrompt(change) : group["prompt"].toString();
+    // Use the same order and retention anchor as live steering. Retire
+    // old tool/reasoning items without dropping the other public inputs.
+    QStringList prompts;
+    QJsonArray items;
+    for (const auto row : std::as_const(inputs)) {
+      const auto input = row == index ? change : messages.at(row).toObject();
+      const auto text = !user && inputs.size() == 1 ? group["prompt"].toString()
+                                                    : messagePrompt(input);
+      prompts.append(text);
+      if (!requestOnly) {
+        auto item = ProviderCodec::message("user", text);
+        const auto photos = images::references(input["context"].toArray());
+        if (!photos.isEmpty())
+          item["ndImages"] = photos;
+        items.append(item);
+      }
+    }
+    const auto prompt = prompts.join(HarnessLoop::FollowUpSeparator);
     const auto answer =
         user ? reply["text"].toString() : change["text"].toString();
     if (user)
       group.remove("protectedRange");
     group["prompt"] = prompt;
-    group["runId"] = run;
+    if (!group.contains("messageId"))
+      group["runId"] = run;
     if (requestOnly) {
       group["edited"] = true;
       group.remove("excerpt");
-    } else
+      items.append(ProviderCodec::message(
+          "user", HarnessLoop::historicalRequest(prompt, true)));
+    } else {
       group["answer"] = answer;
-    // The old tool calls and provider reasoning belong to the original
-    // exchange. Replay only the edited, public pair, as on a model switch.
+      items.append(ProviderCodec::message("assistant", answer));
+    }
     group.remove("requiresTextOnly");
     group.remove("pendingReport");
     group.remove("pendingEffect");
@@ -140,17 +192,6 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       context.remove("importFacts");
       context.remove("investigationNotes");
     }
-    QJsonArray items{ProviderCodec::message(
-        "user",
-        requestOnly ? HarnessLoop::historicalRequest(prompt, true) : prompt)};
-    const auto photos = images::references(question["context"].toArray());
-    if (!requestOnly && !photos.isEmpty()) {
-      auto item = items.first().toObject();
-      item["ndImages"] = photos;
-      items[0] = item;
-    }
-    if (!requestOnly)
-      items.append(ProviderCodec::message("assistant", answer));
     group["items"] = items;
     groups[i] = group;
     context["groups"] = groups;
@@ -193,11 +234,7 @@ bool saveMessageEdit(const Project &project, const QString &session,
     auto entry = messages[i].toObject();
     if (entry["id"] != id)
       continue;
-    if (entry.value("inherited").toBool() || entry["status"] == "snapshot" ||
-        entry["status"] == "running" || entry["status"] == "pending" ||
-        entry["status"] == "save_pending" ||
-        entry.value("inputKind") == "steer" ||
-        !entry.value("goalId").toString().isEmpty())
+    if (!editableMessage(entry))
       return false;
     if (entry["text"] == text)
       return true;
@@ -314,6 +351,8 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   qsizetype lastKept = 0;
   QString lastKind;
   QString branch, latest, reason;
+  QString turnKey;
+  qsizetype pairedInput = -1;
   bool retry = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
     const auto entry = messages[i].toObject();
@@ -333,11 +372,32 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     } else if (status == "succeeded")
       retry = false;
 
-    auto key = run.isEmpty() ? id : run;
-    if (user && !retained.contains(key) && i + 1 < messages.size()) {
-      const auto next = messages[i + 1].toObject();
-      if (next["role"] == "assistant")
-        key = next["runId"].toString(next["id"].toString());
+    // Match the same identities as reviseTurn, including after a version
+    // switch. A retained run covers all saved inputs. A restored reply
+    // covers only its final input; earlier inputs keep their own IDs.
+    auto key = id;
+    if (!user) {
+      if (retained.contains(run))
+        key = run;
+    } else {
+      if (entry["inputKind"] != "steer") {
+        turnKey.clear();
+        const auto next = i + 1 < messages.size()
+                              ? messages.at(i + 1).toObject()
+                              : QJsonObject{};
+        if (next["role"] == "assistant") {
+          turnKey = next["runId"].toString();
+          pairedInput = -1;
+          if (!retained.contains(turnKey) &&
+              retained.contains(next["id"].toString())) {
+            turnKey = next["id"].toString();
+            pairedInput = turnInputs(messages, i + 1).last();
+          }
+        }
+      }
+      if (status == "saved" && !turnKey.isEmpty() && !retained.contains(id) &&
+          (pairedInput < 0 || pairedInput == i))
+        key = turnKey;
     }
     const bool selectable =
         user ? status == "saved" : status == "succeeded" || status == "partial";

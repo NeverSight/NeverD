@@ -3952,6 +3952,15 @@ the workbench.
   chats at narrow widths across all four themes. Reopen and verify later turns
   and the draft survive; saving must not send. A retained edit changes the
   public pair on the next request, not the execution log or old checkpoints.
+- Send the same text as a question and as a live update. Once idle, look
+  for the same pencil between Copy and Reuse on **You · Update** in the
+  workbench, and next to Copy on hover or keyboard focus in both standalone
+  chats. Save just the update. Check for one edited-update label, not a
+  new delivery acknowledgement. On a short message, check the whole label
+  immediately after saving (before resizing), then at minimum width with
+  long translations. Verify the draft, reply and request count are intact,
+  then reopen and read the next context.
+  A pending update is not a saved question; do not offer a separate retry.
 - **Regenerate answer** and **Edit and resend** stay in the same chat.
   Save and its shortcut never send. Keep failed replies retryable. Use
   theme-aware arrows and a readable current/total next to the answer, not

@@ -178,7 +178,7 @@ public:
     if (Brief)
       Brief->setVisible(Update && !brief.isEmpty());
     EditKey = entry.value("editKey").toString();
-    Branchable = !EditKey.isEmpty() && !Source.trimmed().isEmpty() &&
+    Branchable = !Update && !EditKey.isEmpty() && !Source.trimmed().isEmpty() &&
                  entry.value("status") == (User ? "saved" : "succeeded");
     Edited = entry.value("edited").toBool();
     Copy->setEnabled(!Source.isEmpty());
@@ -296,12 +296,12 @@ public:
   }
   void updateLabels() {
     auto name = User ? ChatTranscript::tr("You") : AssistantName;
-    if (Edited)
-      name += " · " + ChatTranscript::tr("Edited");
     if (Sending)
       name += " · " + QCoreApplication::translate("ChatTranscript", "Sending…");
     else if (Update)
       name += " · " + ChatTranscript::tr("Update");
+    if (Edited)
+      name += " · " + ChatTranscript::tr("Edited");
     Speaker->setText(name);
     updateTiming();
     const auto label = [](QToolButton *button, const QString &text) {
@@ -353,11 +353,22 @@ public:
       probe.setDefaultFont(Body->document()->defaultFont());
       probe.setPlainText(Body->toPlainText() +
                          (hasBrief() ? "\n" + Brief->text() : QString{}));
-      const int natural = std::max(
-          {Header->sizeHint().width(), qCeil(probe.idealWidth()) + 1,
-           Images && Images->widget() ? Images->widget()->width() : 0});
-      bubbleWidth = std::min(natural + 2 * (BubblePadding + BubbleBorderWidth),
-                             width * UserWidthPercent / 100);
+      constexpr int padding = 2 * (BubblePadding + BubbleBorderWidth);
+      const int content =
+          std::max(qCeil(probe.idealWidth()) + 1,
+                   Images && Images->widget() ? Images->widget()->width() : 0);
+      // The nested row may still have its pre-edit size hint. Measure
+      // the new caption on one line before allowing it to wrap, otherwise
+      // even a wide card can split the translated status in two.
+      if (Speaker->wordWrap())
+        Speaker->setWordWrap(false);
+      Header->invalidate();
+      const int header = Header->sizeHint().width() + padding;
+      if (header > width)
+        Speaker->setWordWrap(true);
+      const int body =
+          std::min(content + padding, width * UserWidthPercent / 100);
+      bubbleWidth = std::min(width, std::max(body, header));
     }
     setFixedWidth(std::max(1, bubbleWidth));
   }
@@ -637,6 +648,7 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries,
   const auto end = first + entries.size();
   while (Bubbles.size() > end)
     delete Bubbles.takeLast();
+  bool realign = false;
   for (qsizetype index = first; index < end; ++index) {
     const auto entry = entries.at(index - first).toObject();
     const bool user = entry.value("role") == "user";
@@ -675,10 +687,17 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries,
          (!bubble->live() &&
           bubble->source() != entry.value("text").toString())))
       Departure = {};
+    const int previousWidth = bubble->width();
     bubble->setMessage(entry, Navigate, RequestLog);
     bubble->setCommandsEnabled(CommandsEnabled);
     bubble->fitWidth(messageWidth());
+    if (user && previousWidth != bubble->width() && bubble->isVisible())
+      realign = true;
   }
+  // setFixedWidth takes effect before the layout moves the bubble.
+  // Align the new edge in the same frame, not on the next event.
+  if (realign)
+    Messages->activate();
   updateProgress();
   updateLatest();
 }

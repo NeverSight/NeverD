@@ -57,9 +57,15 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
                 messages[i] = message;
               }
             }
+            // This is a delivery receipt, not a draft. Persist it before
+            // the next request so a restart keeps the update editable.
             Conversation["messages"] = messages;
             Dirty = true;
-            SaveTimer.start();
+            QString error;
+            if (!flush(error)) {
+              SaveTimer.start();
+              emit operationError(error);
+            }
             emit messagesChanged();
           });
   connect(&Runtime, &ResearchRuntime::finished, this,

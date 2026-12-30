@@ -22,6 +22,10 @@ bool exchangeDraft(QJsonObject &conversation, int cursor);
 /// references become labels, and UI-only selection positions stay local.
 QString messagePrompt(const QJsonObject &message);
 
+/// The bridge issues edit handles only for messages the runtime can change.
+/// A live update becomes editable after it has actually joined the turn.
+bool editableMessage(const QJsonObject &message);
+
 /// A reply version belongs to an adjacent saved question and assistant
 /// answer in storage order, not to a row number in the rendered list.
 bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,

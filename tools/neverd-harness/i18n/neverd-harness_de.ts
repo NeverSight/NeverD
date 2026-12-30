@@ -947,6 +947,10 @@
         <translation>Nachricht bearbeiten</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Ergänzung · Bearbeitet</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Bearbeitet</translation>
     </message>

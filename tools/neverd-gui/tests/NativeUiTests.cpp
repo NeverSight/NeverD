@@ -2518,7 +2518,14 @@ private slots:
     // the transcript, activity line, queue or update controls change.
     const QSize chosen(744, 602);
     panel->resize(chosen);
-    prompt->setPlainText("整理一下这周的工作笔记。");
+    // The original and the update can be identical. Editing the latter
+    // must still address its own message, both on screen and on replay.
+    const bool duplicate = Theme::Choice(theme) == Theme::Choice::Dark;
+    const QString initial =
+        duplicate ? "目前如何了？" : "整理一下这周的工作笔记。";
+    const QString addition = duplicate ? initial : "按时间排列，只保留三条。";
+    const QString revised = "按日期排序，保留前三条。";
+    prompt->setPlainText(initial);
     QTest::keyClick(prompt, Qt::Key_Return);
     QVERIFY(prompt->toPlainText().isEmpty());
     QPointer<QWidget> question =
@@ -2537,7 +2544,7 @@ private slots:
     status->setText(QString(160, 'x'));
     QCOMPARE(panel->sizeHint(), chosen);
     status->setText(activity);
-    prompt->setPlainText("按时间排列，只保留三条。");
+    prompt->setPlainText(addition);
     QTRY_VERIFY(steer->isVisible() && steer->isEnabled());
     auto *enqueue = tool("NeverDHarnessEnqueue");
     QVERIFY(enqueue && enqueue->isVisible());
@@ -2604,10 +2611,11 @@ private slots:
     QTRY_VERIFY(!prompt->isReadOnly());
     QCOMPARE(prompt->toPlainText(), draft);
     QTRY_VERIFY(model.Requests.size() >= 2);
-    const auto update = QJsonDocument(model.Requests.at(1)).toJson();
-    QVERIFY(update.contains(QStringLiteral("按时间排列").toUtf8()));
+    const auto update =
+        QJsonDocument(model.Requests.at(1)["input"].toArray()).toJson();
+    QVERIFY(update.contains(addition.toUtf8()));
     QVERIFY(!update.contains(draft.toUtf8()));
-    QVERIFY(update.contains(QStringLiteral("整理一下这周").toUtf8()));
+    QCOMPARE(update.count(initial.toUtf8()), duplicate ? 2 : 1);
     auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
     QVERIFY(reply);
     auto *replySpeaker = reply->findChild<QLabel *>("NeverDHarnessSpeaker");
@@ -2620,8 +2628,10 @@ private slots:
     QTRY_VERIFY(fresh->isEnabled());
     QVERIFY(!panel->findChild<QLabel *>("NeverDHarnessBrief"));
     QCOMPARE(prompt->toPlainText(), draft);
+    // The live clock is visible but disabled until the final messages
+    // frame arrives, which can be later than the idle state notification.
     auto *toggle = tool("NeverDHarnessTurnDetails");
-    QTRY_VERIFY(toggle && toggle->isVisible());
+    QTRY_VERIFY(toggle && toggle->isVisible() && toggle->isEnabled());
     QVERIFY(!toggle->accessibleName().isEmpty());
     // The queue menu was a separate popup. Give the host keyboard focus
     // again before checking where Tab lands.
@@ -2669,6 +2679,67 @@ private slots:
     QTRY_VERIFY(text->pos().y() - toggle->geometry().bottom() < 14);
     QCOMPARE(panel->size(), chosen);
     capture("answered");
+    // A saved update has its own pencil even though the bridge moves
+    // its bubble before the reply. Escape and Save both return the draft.
+    const auto users =
+        panel->findChildren<QWidget *>("NeverDHarnessUserMessage");
+    QCOMPARE(users.size(), 2);
+    auto *correction = users[0] == question ? users[1] : users[0];
+    auto *change =
+        correction->findChild<QToolButton *>("NeverDHarnessEditMessage");
+    QTRY_VERIFY(change && change->isVisible() && change->isEnabled());
+    auto *copyUpdate =
+        correction->findChild<QToolButton *>("NeverDHarnessCopyMessage");
+    auto *reuseUpdate =
+        correction->findChild<QToolButton *>("NeverDHarnessReuseMessage");
+    QVERIFY(copyUpdate && reuseUpdate);
+    QVERIFY(!change->accessibleName().isEmpty());
+    const auto x = change->geometry().center().x();
+    QVERIFY((copyUpdate->geometry().center().x() < x) !=
+            (reuseUpdate->geometry().center().x() < x));
+    QTest::mouseClick(change, Qt::LeftButton);
+    QTRY_COMPARE(prompt->toPlainText(), addition);
+    prompt->setPlainText("取消修改。");
+    QTest::keyClick(prompt, Qt::Key_Escape);
+    QCOMPARE(prompt->toPlainText(), draft);
+    change->click();
+    QCOMPARE(prompt->toPlainText(), addition);
+    prompt->setPlainText(revised);
+    capture("edit-update");
+    auto *save = panel->findChild<QPushButton *>("NeverDHarnessSend");
+    QVERIFY(save && save->isEnabled());
+    save->click();
+    QTRY_COMPARE(prompt->toPlainText(), draft);
+    QTRY_COMPARE(correction->findChild<QTextBrowser *>()->toPlainText(),
+                 revised);
+    QVERIFY(question);
+    QCOMPARE(question->findChild<QTextBrowser *>()->toPlainText(), initial);
+    QCOMPARE(model.Requests.size(), 2);
+    QCOMPARE(panel->size(), chosen);
+    QVERIFY(thread->widget()->rect().contains(correction->geometry()));
+    capture("edited-update");
+    // The short body no longer determines the width: the localized
+    // "You · Update · Edited" must fit as soon as Save returns.
+    auto *speaker = correction->findChild<QLabel *>("NeverDHarnessSpeaker");
+    QVERIFY(speaker && !speaker->text().isEmpty());
+    const int singleLine =
+        speaker->fontMetrics().horizontalAdvance(speaker->text());
+    QTRY_VERIFY2(speaker->width() >= singleLine, qPrintable(speaker->text()));
+    // Clamp the mounted panel while its host is applying its chosen size.
+    const int maximum = panel->maximumWidth();
+    panel->setMaximumWidth(panel->minimumWidth());
+    QTRY_VERIFY(thread->widget()->width() <= thread->viewport()->width());
+    QTRY_VERIFY(thread->widget()->rect().contains(correction->geometry()));
+    QTRY_VERIFY(change->isVisible() && change->isEnabled());
+    QTRY_VERIFY(
+        speaker->width() >= singleLine ||
+        (speaker->wordWrap() &&
+         speaker->heightForWidth(speaker->width()) <= speaker->height()));
+    capture("edited-update-narrow");
+    QCOMPARE(panel->width(), panel->minimumWidth());
+    QVERIFY(!speaker->geometry().intersects(copyUpdate->geometry()));
+    panel->setMaximumWidth(maximum);
+    panel->resize(chosen);
     // Use the same quiet selection on the draft and the displayed prose.
     // High contrast retains the workbench's original foreground pair.
     const auto checkSelection = [&] {
@@ -2712,6 +2783,10 @@ private slots:
       prompt->setPlainText("整理下周的笔记。");
       QTest::keyClick(prompt, Qt::Key_Return);
       QTRY_COMPARE(model.Requests.size(), 3);
+      const auto next =
+          QJsonDocument(model.Requests.at(2)["input"].toArray()).toJson();
+      QCOMPARE(next.count(initial.toUtf8()), 1);
+      QCOMPARE(next.count(revised.toUtf8()), 1);
       auto *stream = model.Sockets.at(2);
       stream->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                     "Connection: close\r\n\r\n"
@@ -2842,12 +2917,11 @@ private slots:
       again->click();
       auto *repeat = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
       QVERIFY(repeat);
-      const QString same = "整理一下这周的工作笔记。";
-      repeat->setPlainText(same);
+      repeat->setPlainText(initial);
       QTest::keyClick(repeat, Qt::Key_Return);
       QVERIFY(repeat->toPlainText().isEmpty());
       QTRY_VERIFY(!repeat->isReadOnly());
-      QCOMPARE(repeat->toPlainText(), same);
+      QCOMPARE(repeat->toPlainText(), initial);
       QCOMPARE(model.Requests.size(), 7);
     }
   }

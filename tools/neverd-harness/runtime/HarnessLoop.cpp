@@ -4339,7 +4339,8 @@ bool HarnessLoop::applySteering() {
     Current.append(ProviderCodec::message("user", input.second));
     // The compaction retention anchor must contain every accepted correction,
     // including when the correction arrived after the original prompt.
-    Prompt += "\n\nUser follow-up:\n" + input.second;
+    Prompt += FollowUpSeparator;
+    Prompt += input.second;
     emit steeringApplied(input.first);
   }
   return true;

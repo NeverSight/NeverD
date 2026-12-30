@@ -1022,6 +1022,115 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void editSteeredTurn_data() { editTranscript_data(); }
+  void editSteeredTurn() {
+    QFETCH(bool, side);
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("project");
+    QString error;
+    const QString prompt = "When is the meeting?";
+    const QString updated = "Move it to Friday.";
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      if (side)
+        QVERIFY(workspace.createSideChat());
+      auto *chat = side ? workspace.sideChat() : nullptr;
+      QCOMPARE(bool(chat), side);
+      const auto draft = [&](const QString &text) {
+        if (chat)
+          chat->setDraft(text);
+        else
+          workspace.setDraft(text);
+      };
+      const auto rows = [&] {
+        return side ? chat->messages() : workspace.messages();
+      };
+      draft(prompt);
+      QVERIFY(side ? workspace.sendSideRequest() : workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto run = rows()[1].toMap()["runId"].toString();
+      // Identical text, different row. In storage both updates follow the
+      // answer, while the transcript draws both of them before the answer.
+      draft(prompt);
+      workspace.attachSelection("Original notes", "Calendar", side);
+      QVERIFY(workspace.steerDraft("", run, side));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QTRY_COMPARE(rows().size(), 3);
+      const auto id = rows()[2].toMap()["id"].toString();
+      QVERIFY(!workspace.editMessage(id, "While running", side));
+      // The model already received this input. Even before the next
+      // autosave, reopening must not mistake it for an undelivered update.
+      const auto stored = ProjectStore::open(project, error);
+      QVERIFY2(stored, qPrintable(error));
+      const auto session =
+          chat ? chat->id() : workspace.activeProject()["sessionId"].toString();
+      QJsonObject record;
+      QVERIFY2(ProjectStore::readConversation(*stored, record, error, session),
+               qPrintable(error));
+      const auto applied = record["messages"].toArray().at(2).toObject();
+      QCOMPARE(applied["id"].toString(), id);
+      QCOMPARE(applied["status"].toString(), "saved");
+      draft("Send two invitations.");
+      QVERIFY(workspace.steerDraft("", run, side));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      server.respond(2, ModelProtocol::Responses, "Schedule");
+      QTRY_VERIFY(!(chat ? chat->running() : workspace.running()));
+      const auto before = rows();
+      QCOMPARE(before.size(), 4);
+      draft("Keep my draft.");
+      QVERIFY(!workspace.editMessage(id, "  ", side));
+      QVERIFY(workspace.editMessage(id, updated, side));
+      auto expected = before;
+      auto revised = before[2].toMap();
+      revised["text"] = updated;
+      revised["edited"] = true;
+      expected[2] = revised;
+      QTRY_COMPARE(rows(), expected);
+      QVERIFY(workspace.editMessage(before[1].toMap()["id"].toString(),
+                                    "Edited answer", side));
+      const auto preview = workspace.previewNextContext(side);
+      const auto sources = preview["sources"].toList();
+      QCOMPARE(sources.size(), 4);
+      QCOMPARE(sources[2].toMap()["id"].toString(), id);
+      QCOMPARE(sources[2].toMap()["kind"].toString(), "full");
+      QVERIFY(sources[2].toMap()["edited"].toBool());
+      QCOMPARE(server.Requests.size(), 3);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    auto *chat = side ? reopened.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto restored = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(restored.size(), 4);
+    QCOMPARE(restored[2].toMap()["text"].toString(), updated);
+    QCOMPARE(chat ? chat->draft() : reopened.draft(), "Keep my draft.");
+    QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const auto request =
+        QJsonDocument(server.Requests.last()["input"].toArray()).toJson();
+    QCOMPARE(request.count(prompt.toUtf8()), 1);
+    QCOMPARE(request.count(updated.toUtf8()), 1);
+    QCOMPARE(request.count("Original notes"), 1);
+    QCOMPARE(request.count("Send two invitations."), 1);
+    QVERIFY(request.indexOf(prompt.toUtf8()) <
+            request.indexOf(updated.toUtf8()));
+    QVERIFY(request.indexOf(updated.toUtf8()) <
+            request.indexOf("Send two invitations."));
+    QVERIFY(request.indexOf("Send two invitations.") <
+            request.indexOf("Edited answer"));
+    server.respond(3, ModelProtocol::Responses, "All set");
+    QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    QVERIFY(reopened.prepareClose());
+  }
+
   void restoreSteeredAnswer_data() { editTranscript_data(); }
   void restoreSteeredAnswer() {
     QFETCH(bool, side);
@@ -1073,16 +1182,28 @@ private slots:
     QTRY_COMPARE(rows().size(), 2);
     QVERIFY(workspace.selectReplyVersion(first, 1, side));
     QTRY_COMPARE(rows().size(), 3);
+    // Restored public history is indexed by message, not by run.
+    QVERIFY(workspace.editMessage(rows()[2].toMap()["id"].toString(),
+                                  "Use the revised deadline", side));
+    QVERIFY(workspace.editMessage(rows()[0].toMap()["id"].toString(),
+                                  "Plan a workshop", side));
+    const auto sources = workspace.previewNextContext(side)["sources"].toList();
+    QCOMPARE(sources.size(), 3);
+    QCOMPARE(sources[0].toMap()["kind"].toString(), "request");
+    QCOMPARE(sources[1].toMap()["kind"].toString(), "full");
+    QCOMPARE(sources[2].toMap()["kind"].toString(), "full");
     draft("Write an invitation");
     QVERIFY(send());
     QTRY_COMPARE(server.Requests.size(), 4);
     const auto request =
         QJsonDocument(server.Requests.last()["input"].toArray()).toJson();
-    QCOMPARE(request.count("Plan a meeting"), 1);
-    QCOMPARE(request.count("Use the new deadline"), 1);
+    QVERIFY(!request.contains("Plan a meeting"));
+    QVERIFY(!request.contains("Use the new deadline"));
+    QCOMPARE(request.count("Plan a workshop"), 1);
+    QCOMPARE(request.count("Use the revised deadline"), 1);
     QCOMPARE(request.count("Friday morning"), 1);
     QVERIFY(request.contains("Revised calendar"));
-    QVERIFY(request.indexOf("Use the new deadline") <
+    QVERIFY(request.indexOf("Use the revised deadline") <
             request.indexOf("Revised calendar"));
     QVERIFY(!request.contains("Initial calendar"));
     server.respond(3, ModelProtocol::Responses, "Invitation");

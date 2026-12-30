@@ -947,6 +947,10 @@
         <translation>编辑消息</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>补充 · 已编辑</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>已编辑</translation>
     </message>
