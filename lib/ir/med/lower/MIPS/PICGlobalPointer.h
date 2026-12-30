@@ -10,6 +10,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstdint>
@@ -38,6 +39,12 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
                           const FloatingCallArguments &Signature,
                           const std::map<va_t, va_t> *Sources,
                           const std::set<va_t> *Overrides);
+
+/// GPR prefixes read by captured n32 or n64 PIC calls with fixed integer
+/// arguments. OriginalSignature excludes local definitions and overrides.
+llvm::DenseMap<const LowOp *, unsigned> mipsImportedGPRCounts(
+    const LowFunc &Low, const BinaryImage &Image,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature);
 
 /// A temporary buffer argument of a call with its original GNU signature.
 std::optional<MIPSImportedBuffer>

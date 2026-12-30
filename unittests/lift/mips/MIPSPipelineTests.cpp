@@ -14,7 +14,9 @@
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/debug/UserPrototype.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -25,10 +27,12 @@
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MIPS/MIPSEntryRegisters.h"
 #include "neverd/ir/med/MIPS/MIPSSourceAccumulators.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -4001,6 +4005,189 @@ TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
       }
     }
   }
+}
+
+TEST(MIPSSourceReturnTargets, FixedImportReadsOnlyItsArgumentRegisters) {
+  enum class Case {
+    Saved,
+    Overwritten,
+    DelayRead,
+    LaterRead,
+    Forwarded,
+    Unknown,
+    Patched,
+    Variadic,
+    First,
+    Omitted,
+    StoreToSlot,
+    Bypass,
+    DeadAfterCall,
+    Declared,
+    DeclaredOmitted,
+    UnknownWrite,
+    Two,
+    Floating,
+    SkipCall
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C :
+         {Case::Saved, Case::Overwritten, Case::DelayRead, Case::LaterRead,
+          Case::Forwarded, Case::Unknown, Case::Patched, Case::Variadic,
+          Case::First, Case::Omitted, Case::StoreToSlot, Case::Bypass,
+          Case::DeadAfterCall, Case::Declared, Case::DeclaredOmitted,
+          Case::UnknownWrite, Case::Two, Case::Floating, Case::SkipCall}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
+      const bool N32 = isMIPSN32(A);
+      // The delay slot puts SP in a1. A call forwarding it to another
+      // routine could expose the saved link. malloc takes only a0.
+      std::vector<uint32_t> Caller{0x67bdffc0,
+                                   0xffbf0038,
+                                   0x3c190001,
+                                   0x37390200,
+                                   0x24040008,
+                                   0x0c004080,
+                                   C == Case::First ? 0x03a02025u : 0x03a02825u,
+                                   0xdfbf0038,
+                                   0x03e00008,
+                                   0x67bd0040};
+      std::vector<uint32_t> Callee{0x67bdffe0,
+                                   0xffbf0018,
+                                   N32 ? 0x272100f0u : 0x672100f0u,
+                                   N32 ? 0x8c39ff90u : 0xdc39ff90u,
+                                   0x0320f809,
+                                   0,
+                                   0xdfbf0018,
+                                   0x03e00008,
+                                   0x67bd0020};
+      if (C == Case::DelayRead)
+        Callee[5] = 0x00a02025; // move a0,a1
+      if (C == Case::LaterRead || C == Case::Overwritten)
+        Callee.insert(Callee.begin() + 6,
+                      {C == Case::Overwritten ? 0x24050007u : 0,
+                       0x00a01025}); // move v0,a1
+      // Read a0, then a1. Only a path bypassing malloc can require the
+      // caller to pass both. Either case may still expose the saved link.
+      if (C == Case::LaterRead)
+        Callee[5] = 0x00803025; // move a2,a0
+      if (C == Case::SkipCall) {
+        Callee.insert(Callee.begin() + 6, 0x00a01025);      // move v0,a1
+        Callee.insert(Callee.begin() + 2, {0x10800005, 0}); // beqz a0,move
+      }
+      if (C == Case::Forwarded)
+        Callee.insert(Callee.begin() + 6, {0x00e0f809, 0}); // jalr a3
+      if (C == Case::UnknownWrite)
+        Callee.insert(Callee.begin() + 3, 0xacc00000); // sw zero,0(a2)
+      if (C == Case::StoreToSlot)
+        Callee.insert(Callee.begin() + 3,
+                      N32 ? 0xac20ff90u
+                          : 0xfc20ff90u); // replace the target before the load
+      if (C == Case::Bypass || C == Case::DeadAfterCall)
+        Callee.insert(Callee.begin() + 6,
+                      {0x10400002,
+                       C == Case::DeadAfterCall ? 0x24050000u
+                                                : 0, // if (!v0) skip the write
+                       0x24050007, 0x00a01025});     // li a1,7; move v0,a1
+      mips_test::ELFBytes File(
+          N32 ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
+      File.abiFlags();
+      if (N32) {
+        File.put(36, 0x80000020, 4);
+        File.Bytes[0xe2] = 64;
+        File.Bytes[0xe4] = 2;
+      }
+      File.Bytes[0xe5] = 2;
+      File.Bytes[0xe7] = 1;
+      File.Bytes.resize(0x288);
+      const size_t P = File.Is64 ? 64 : 52;
+      File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
+      for (unsigned I = 0; I != Caller.size(); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      for (unsigned I = 0; I != Callee.size(); ++I)
+        File.put(0x200 + 4 * I, Callee[I], 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->MIPS);
+      Image->MIPS->PICGP = 0x102f0;
+      Image->Symbols.push_back(
+          {"caller", Image->Entry, 4 * Caller.size(), true});
+      Image->Symbols.push_back({"target", 0x10200, 4 * Callee.size(), true});
+      Import I;
+      I.Name = "malloc";
+      if (C == Case::Unknown)
+        I.Name = "external_alloc";
+      else if (C == Case::Variadic)
+        I.Name = "printf";
+      else if (C == Case::Two)
+        I.Name = "strcmp";
+      else if (C == Case::Floating)
+        I.Name = "sin";
+      I.IATAddr = 0x10280;
+      Image->Imports.push_back(std::move(I));
+      if (C == Case::Patched)
+        Image->BytePatchRanges.emplace_back(
+            0x10280 + Image->getPointerSize() - 1, 1);
+      // Even an override with the same carriers is not a library contract.
+      class Override final : public NullDebugContext {
+      public:
+        FunctionSym Decl;
+        std::optional<FunctionSym>
+        resolvePrototype(llvm::StringRef Name) const override {
+          return Name == Decl.Name ? std::optional(Decl) : std::nullopt;
+        }
+        bool hasInfo() const override { return true; }
+      } Debug;
+      const bool Declared = C == Case::Declared || C == Case::DeclaredOmitted;
+      if (C == Case::LaterRead || C == Case::SkipCall || C == Case::Saved) {
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        const auto Low = CFGBuilder().build(*Image, Decode, 0x10200, "target");
+        auto P = libc::gnuImportPrototype("malloc", libc::LibCVariant::GNU, A);
+        ASSERT_TRUE(P);
+        ASSERT_EQ(P->Params.size(), 1u);
+        auto Signature = floatingCallArguments(
+            A, BinaryFormat::ELF, P->ReturnType, {P->Params.front().second});
+        ASSERT_TRUE(Signature);
+        auto Reads = mipsCalleeEntryRegisters(*Image, Low, [&](va_t Slot) {
+          return Slot == 0x10280 ? &*Signature : nullptr;
+        });
+        EXPECT_FALSE(Reads.Unread.test(0));
+        EXPECT_EQ(Reads.Unread.test(1), C == Case::Saved);
+        EXPECT_EQ(Reads.ReadPrefix, C == Case::SkipCall    ? 2u
+                                    : C == Case::LaterRead ? 1u
+                                                           : 0u);
+      }
+      if (Declared) {
+        auto P = libc::gnuImportPrototype("malloc", libc::LibCVariant::GNU, A);
+        ASSERT_TRUE(P);
+        Debug.Decl = std::move(*P);
+        Debug.Decl.PrototypeLibrary = UserPrototypeLibrary.str();
+      }
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        if (C != Case::Omitted && C != Case::DeclaredOmitted)
+          Options.OnlyFunctionEntries.insert(0x10200);
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options,
+                                     Declared ? &Debug : nullptr);
+        const bool Safe = C == Case::Saved || C == Case::Overwritten ||
+                          C == Case::Omitted || C == Case::DeadAfterCall;
+        EXPECT_EQ(Result.Success, Safe) << Result.Error;
+        if (!Result.Success)
+          EXPECT_NE(Result.Error.find("MIPS source return target"),
+                    std::string::npos)
+              << Result.Error;
+        else if (LLVM) {
+          ASSERT_NE(Result.LlvmModule, nullptr);
+          EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        }
+      }
+    }
 }
 
 TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {

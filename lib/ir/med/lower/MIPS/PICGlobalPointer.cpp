@@ -7,6 +7,7 @@
 #include "PICGlobalPointer.h"
 
 #include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/MIPS/MIPSPICGlobalPointer.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -108,6 +109,55 @@ static const Import *originalImport(const BinaryImage &Image, va_t Entry,
       importCalleeName(Image, Target) != Bound->Name)
     return nullptr;
   return Bound;
+}
+
+static std::optional<unsigned>
+mipsImportedGPRCount(const BinaryImage &Image, va_t Entry, va_t Slot,
+                     const FloatingCallArguments &Signature) {
+  const auto *Bound = originalImport(Image, Entry, Slot, nullptr, nullptr);
+  if (!Bound || Bound->IATAddr != Slot || Signature.FixedCount)
+    return std::nullopt;
+  const auto Prototype = matchingGNUPrototype(Image, *Bound, Signature);
+  if (!Prototype || Prototype->IsVariadic ||
+      Prototype->Params.size() != Signature.Scalars.size())
+    return std::nullopt;
+  const auto Regs =
+      getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  unsigned Count = 0;
+  for (const auto &P : Signature.Scalars) {
+    if (Count >= Regs.size() ||
+        P.Kind != SourceABICarrierKind::IntegerRegister ||
+        P.Register != Regs[Count])
+      return std::nullopt;
+    ++Count;
+  }
+  return Count;
+}
+
+llvm::DenseMap<const LowOp *, unsigned> mipsImportedGPRCounts(
+    const LowFunc &Low, const BinaryImage &Image,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature) {
+  llvm::DenseMap<const LowOp *, unsigned> Reads;
+  if (!OriginalSignature || Image.Imports.empty() || !Image.MIPS ||
+      !Image.MIPS->PICGP)
+    return Reads;
+  // An earlier store or call may have replaced a writable slot.
+  const auto Select = [&](va_t Slot, bool OnlyFrameWrites) {
+    return (OnlyFrameWrites ||
+            Image.readOnlyAfterRelocations(Slot, Image.getPointerSize())) &&
+           Image.findImportAt(Slot);
+  };
+  const auto Record = [&](int Id, size_t Index, va_t Slot) {
+    const auto *Signature = OriginalSignature(Slot);
+    if (!Signature)
+      return;
+    if (auto Count = mipsImportedGPRCount(Image, Low.Entry, Slot, *Signature))
+      Reads.try_emplace(&Low.Blocks[Id].Ops[Index], *Count);
+  };
+  if (mips::analyzePICGlobalPointer(Low, Image, Select, nullptr, Record) !=
+      mips::PICStatus::OK)
+    Reads.clear();
+  return Reads;
 }
 
 std::optional<MIPSImportedBuffer>

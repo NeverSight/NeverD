@@ -3922,6 +3922,14 @@ clobber at a join only when the corresponding entry register is unread.
 A later argument retains its position. The proof supplies no bound on
 stack arguments and says nothing about floating registers.
 
+For a captured PIC call through an original import slot, the check can
+limit the implicit reads to a fixed prefix of integer registers. This
+requires the original nonvariadic GNU declaration, matching scalar carriers
+and a slot that could not have been replaced before the load. A later read
+can still observe another entry register. It does not establish a required
+argument on a path that already crossed the call. Selecting only the
+caller uses the same checks for the omitted callee and its imports.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

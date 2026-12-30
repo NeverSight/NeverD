@@ -9,6 +9,8 @@
 /// stack bases. Fixed scalar FP signatures share source parameter placement;
 /// aggregate contracts require separate admission.
 
+#include "../../lower/MIPS/PICGlobalPointer.h"
+
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
@@ -25,6 +27,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -96,8 +99,9 @@ void orderMIPSO32FloatingParameters(MedFunc &Func, const TargetRegInfo &TRI,
   }
 }
 
-CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
-                                              const LowFunc &Low) {
+CalleeEntryRegisters mipsCalleeEntryRegisters(
+    const BinaryImage &Image, const LowFunc &Low,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature) {
   if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
       !mips::hasClassicProcedureMode(Image) || Low.AnalysisOnly ||
       !Low.hasCompleteLiftCoverage() ||
@@ -131,21 +135,31 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
   if (Entry == Low.Blocks.size())
     return {};
 
-  // A slot reaches a block only while the original word can survive.
-  // Each (block, slot) pair enters the worklist at most once, including
-  // at a loop header reached by both a definition and a bypass.
-  std::vector<Slots> Arrived(Low.Blocks.size());
-  llvm::SmallVector<std::pair<size_t, Slots>> Work;
-  const auto Enqueue = [&](size_t I, Slots Live) {
-    Live &= ~Arrived[I];
+  std::optional<llvm::DenseMap<const LowOp *, unsigned>> ImportReads;
+
+  // A register can survive a call without being an argument to it. Keep
+  // checking later reads, but only a read before any call proves a required
+  // argument. Each (block, slot) visits each of these two states at most once.
+  struct Visit {
+    size_t Block;
+    Slots Live;
+    bool CrossedCall;
+  };
+  std::vector<Slots> Arrived(Low.Blocks.size()), AfterCall;
+  llvm::SmallVector<Visit> Work;
+  const auto Enqueue = [&](size_t I, Slots Live, bool CrossedCall) {
+    if (CrossedCall && AfterCall.empty())
+      AfterCall.resize(Low.Blocks.size());
+    auto &Seen = CrossedCall ? AfterCall[I] : Arrived[I];
+    Live &= ~Seen;
     if (Live.any()) {
-      Arrived[I] |= Live;
-      Work.emplace_back(I, Live);
+      Seen |= Live;
+      Work.push_back({I, Live, CrossedCall});
     }
   };
-  Enqueue(Entry, All);
+  Enqueue(Entry, All, false);
   while (!Work.empty()) {
-    auto [IndexInFunc, Live] = Work.pop_back_val();
+    auto [IndexInFunc, Live, CrossedCall] = Work.pop_back_val();
     const LowBlock &B = Low.Blocks[IndexInFunc];
     if (B.InstructionBoundaries.empty() || !B.ExceptionalSuccs.empty() ||
         B.EndAddr <= B.StartAddr ||
@@ -158,6 +172,20 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
     for (const auto &Op : B.Ops) {
       if (Op.NumInputs > std::size(Op.Inputs))
         return {};
+      if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
+          Op.Inputs[0].isTemp()) {
+        if (!ImportReads)
+          ImportReads = mipsImportedGPRCounts(Low, Image, OriginalSignature);
+        if (auto It = ImportReads->find(&Op); It != ImportReads->end()) {
+          for (unsigned K = 0; K < It->second; ++K)
+            if (Live.test(K)) {
+              Observed.set(K);
+              Live.reset(K);
+            }
+          CrossedCall = true;
+          continue;
+        }
+      }
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::INDIR_BR ||
           (Op.Opcode == NdOp::INTRINSIC &&
@@ -186,7 +214,8 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
           // alone does not require the caller to supply the register.
           if (Op.Opcode != NdOp::STORE && In.Offset == R &&
               In.Size == TRI.FullRegWidth) {
-            Read.set(K);
+            if (!CrossedCall)
+              Read.set(K);
             Live.reset(K);
           }
         }
@@ -217,7 +246,7 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
       const auto It = Index.find(Succ);
       if (It == Index.end())
         return {};
-      Enqueue(It->second, Live);
+      Enqueue(It->second, Live, CrossedCall);
     }
   }
   CalleeEntryRegisters Evidence;

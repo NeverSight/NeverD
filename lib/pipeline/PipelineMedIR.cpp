@@ -2402,7 +2402,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     for (const auto &Caller : Result.LowFuncs)
       VisitUntypedTargets(Caller, [&](va_t Entry) { Targets.insert(Entry); });
     CalleeRegisters = mipsEntryRegisterReads(Img, Result, std::move(Targets),
-                                             OriginalMIPSBody);
+                                             Dbg, OriginalMIPSBody);
     if (!CalleeRegisters.empty())
       for (auto &Facts : MIPSFrames)
         Facts.CalleeRegisters = &CalleeRegisters;

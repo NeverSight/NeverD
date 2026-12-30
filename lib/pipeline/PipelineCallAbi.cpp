@@ -3157,7 +3157,7 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
 // cannot close a variadic call or prove an outgoing stack area private.
 std::map<va_t, CalleeEntryRegisters>
 mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
-                       std::set<va_t> Missing,
+                       std::set<va_t> Missing, const DebugContext *Debug,
                        llvm::function_ref<bool(const LowFunc &)> Accept) {
   std::map<va_t, CalleeEntryRegisters> Reads;
   if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
@@ -3171,19 +3171,42 @@ mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
   });
   if (Missing.empty())
     return Reads;
-  const auto Note = [&](const LowFunc &Low) {
+  std::optional<MIPSImportBindings> Imports;
+  const auto Note = [&](const LowFunc &Low, bool Omitted) {
     if (Accept && !Accept(Low))
       return;
-    auto Evidence = mipsCalleeEntryRegisters(Image, Low);
+    const auto OriginalSignature =
+        [&](va_t Slot) -> const FloatingCallArguments * {
+      if (Result.CallUserPrototypes.count(Slot) ||
+          importOwnRoutine(Image, &Result.CallArgumentSources.get(), Slot))
+        return nullptr;
+      const auto &Known = Result.CallEntryFloatingArguments.get();
+      if (auto It = Known.find(Slot); It != Known.end())
+        return &It->second;
+      if (!Omitted)
+        return nullptr;
+      // A selection with only local calls may lack the omitted body's
+      // imports. Keep those declarations local to this scan.
+      if (!Imports)
+        Imports = omittedMIPSImports(Image, Result, Debug);
+      auto It = Imports->Signatures.find(Slot);
+      if (It == Imports->Signatures.end() ||
+          Imports->UserPrototypes.contains(Slot))
+        return nullptr;
+      return &It->second;
+    };
+    auto Evidence = mipsCalleeEntryRegisters(Image, Low, OriginalSignature);
     if (Evidence.ReadPrefix || Evidence.Unread.any())
       Reads.emplace(Low.Entry, Evidence);
   };
   for (const auto &Body : Result.LowFuncs)
     if (Missing.erase(Body.Entry))
-      Note(Body);
+      Note(Body, /*Omitted=*/false);
   if (!Missing.empty()) {
     const std::vector<va_t> Entries(Missing.begin(), Missing.end());
-    visitOmittedCallSignatureBodies(Image, Result, Entries, Note);
+    visitOmittedCallSignatureBodies(
+        Image, Result, Entries,
+        [&](const LowFunc &Low) { Note(Low, /*Omitted=*/true); });
   }
   return Reads;
 }
@@ -3264,7 +3287,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         if (!CalleeRegArity.contains(Entry))
           NativeTargets.insert(Entry);
   const auto EntryReads =
-      mipsEntryRegisterReads(Img, Result, std::move(NativeTargets));
+      mipsEntryRegisterReads(Img, Result, std::move(NativeTargets), Dbg);
   const auto *EntryEvidence = EntryReads.empty() ? nullptr : &EntryReads;
   // A body whose call reads this run's entry evidence needs a fresh probe.
   if (EntryEvidence)
