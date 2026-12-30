@@ -7894,6 +7894,38 @@ function that is not a symbol start adds its own entry to its run, which keys
 other facts. The cache keeps the latest such
 selection's facts beside the symbol inventory's, so passing through one
 leaves what the symbol starts share in place.
+
+When computing local register effects, a block ID equal to its position
+throughout the body permits direct indexing. For sparse or reordered IDs
+the analysis builds an explicit map and checks for duplicates. A separate
+sorted list of block starts distinguishes local targets from calls out.
+
+The register solver visits bodies in address order for write masks,
+incoming stack slots, tail dependencies and register reads. It builds
+one ordered list of references for these passes. The body index still
+handles lookups for unresolved tail calls, whose missing addresses
+can coincide with reserved hash keys.
+
+`solveRetainingCallReads` can reuse the preceding solve's entry reads
+when no external contracts apply. Reuse requires the same immutable
+callee effect and convention. Each run computes the current write masks
+and classifies complete, partial and unknown reads again. A single
+lookup at a direct call supplies both its read source and its write
+mask. The read source can be a local equation or a fixed declaration.
+Changes at a callee or pointer target invalidate every dependent reader,
+including all readers in a cycle. The remaining closed subset has the same
+least solution. The solver starts changed equations at zero so a read
+that disappears cannot survive a join with old widths. Stack slot reads
+always require a fresh proof. Weak references allow callee eviction.
+For an unchanged body without tail calls, the previous solve also supplies
+the list of direct and pointer targets. The solver resolves those addresses
+in the current graph and repeats invalidation. A tail call needs a fresh
+scan because its classification depends on which targets are available.
+During a solve the previous records stay immutable. A reader can borrow
+its previous record until the invalidation walk finishes. Count the
+addresses found in both runs before skipping the search for removed
+entries. An insertion and a deletion can leave the total unchanged.
+
 On x86-64, `neverd_prepare_call_summaries_json` (`Pipeline::prepareCallSummaries`)
 solves the call-register summaries of every symbol start and the callees they
 reach once, in address order, as a full-image analysis solves them, and keeps
@@ -17467,6 +17499,23 @@ those values across the call and a call whose callee never writes the return
 register has no result. Vector registers, flags and unsummarized callees keep
 the ABI clobber set. The same pass records which registers each callee reads
 before writing, including arguments it only passes on to its own callees.
+When combining consecutive register operations, the summary reads the
+widths eight families at a time. Only nonzero widths need to be checked
+against an earlier full or partial write. A call always ends the run.
+Entry liveness starts with a reverse walk of the blocks. Each block
+remembers the last reader that might have run before it, including a
+self-edge. If its input changes, the next walk starts high enough to
+cover that reader. Later walks skip a block when none of its successors
+changed since its last visit. This works for loops in either block order.
+While checking tail calls, keep the direct callees, imports and sources of
+forwarded arguments in function order. Fixed prototypes and incomplete
+bodies need no entry-read equation. A partial body still has one so that
+its certain reads can reach callers. Record one dependency per caller
+and callee, even when several calls or argument sources refer to it.
+A changed or dropped callee invalidates every reader in its cycle.
+The call site decides which variable arguments it passes. Exclude their
+registers from the initial widths as well as every later update, so a
+recursive caller cannot retain a transient read.
 For Win64 calls LowToMed publishes those argument registers as CALL inputs.
 SSA then sees a caller's pass-through argument, and HighC passes exactly the
 arguments the callee reads. Stack arguments follow the 32-byte home area.

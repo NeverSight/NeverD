@@ -23,6 +23,7 @@
 #include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/low/LowMaskedMerges.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/libc/LibCNames.h"
@@ -33,12 +34,16 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <deque>
 #include <limits>
 #include <optional>
@@ -217,6 +222,46 @@ struct Spill {
   Slot Address;
 };
 
+// CFGBuilder normally numbers blocks in storage order. In that case an
+// edge needs only a bounds check. Keep the last position for each ID in
+// other bodies, including a malformed body with duplicate IDs.
+class BodyBlockIndex {
+  std::map<int, size_t> Positions;
+  llvm::SmallVector<va_t, 16> Starts;
+
+public:
+  explicit BodyBlockIndex(llvm::ArrayRef<LowBlock> Blocks) {
+    Starts.reserve(Blocks.size());
+    bool Sequential = true;
+    for (const auto &B : Blocks) {
+      Sequential &= static_cast<size_t>(B.Id) == Starts.size();
+      Starts.push_back(B.StartAddr);
+    }
+    if (!Sequential)
+      for (size_t I = 0; I < Blocks.size(); ++I)
+        Positions.insert_or_assign(Blocks[I].Id, I);
+    if (!llvm::is_sorted(Starts))
+      llvm::sort(Starts);
+  }
+
+  bool uniqueIDs() const {
+    return Positions.empty() || Positions.size() == Starts.size();
+  }
+
+  std::optional<size_t> indexOf(int Id) const {
+    if (Positions.empty()) {
+      if (static_cast<size_t>(Id) < Starts.size())
+        return static_cast<size_t>(Id);
+    } else if (auto It = Positions.find(Id); It != Positions.end())
+      return It->second;
+    return std::nullopt;
+  }
+
+  bool startsAt(va_t Address) const {
+    return llvm::binary_search(Starts, Address);
+  }
+};
+
 /// The stores of \p F, a System V function, that spill the incoming argument
 /// registers to the register save area of a variadic prologue, as (block,
 /// op) indices.  The prologue reads AL, the count of vector registers the
@@ -233,8 +278,7 @@ struct Spill {
 /// `runtime.spillArgs` stores with R8 and R9 into consecutive words.
 std::set<std::pair<size_t, size_t>>
 findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
-                           const std::map<int, size_t> &IndexOfId,
-                           bool &SavesVectors) {
+                           const BodyBlockIndex &Blocks, bool &SavesVectors) {
   std::set<std::pair<size_t, size_t>> Spills;
   SavesVectors = false;
   if (Img.Arch != Arch::X64 || Img.abiFormat() == BinaryFormat::COFF ||
@@ -243,11 +287,6 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   const llvm::ArrayRef<uint64_t> Registers =
       TRI.integerArgumentLayout(Img.abiFormat()).Registers;
-  auto IndexOf = [&](int Id) -> std::optional<size_t> {
-    if (auto It = IndexOfId.find(Id); It != IndexOfId.end())
-      return It->second;
-    return std::nullopt;
-  };
   auto WritesGPR = [&](const LowBlock &Block) {
     return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
       return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -261,12 +300,14 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   std::optional<size_t> VectorSpillBlock;
   const LowBlock &Entry = F.Blocks.front();
   if (Entry.Succs.size() == 2)
-    if (auto A = IndexOf(Entry.Succs[0]), B = IndexOf(Entry.Succs[1]); A && B)
+    if (auto A = Blocks.indexOf(Entry.Succs[0]),
+        B = Blocks.indexOf(Entry.Succs[1]);
+        A && B)
       for (const auto &[Around, Join] :
            {std::pair{*A, *B}, std::pair{*B, *A}}) {
         const LowBlock &Skipped = F.Blocks[Around];
         if (Around != 0 && Join != 0 && Skipped.Succs.size() == 1 &&
-            IndexOf(Skipped.Succs.front()) == Join &&
+            Blocks.indexOf(Skipped.Succs.front()) == Join &&
             Skipped.Preds.size() == 1 && F.Blocks[Join].Preds.size() == 2 &&
             !WritesGPR(Skipped)) {
           Prologue.push_back(Join);
@@ -726,8 +767,7 @@ va_t stackArgumentReader(const BinaryImage &Img,
 }
 
 void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
-                                 const std::map<int, size_t> &IndexOfId,
-                                 const std::set<va_t> &BlockStarts,
+                                 const BodyBlockIndex &Blocks,
                                  const std::map<va_t, va_t> *ArgumentSources,
                                  const libc::StackProbeIndex *StackProbes,
                                  LocalRegisterEffect &Effect) {
@@ -1097,7 +1137,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       PendingPush = false;
       const bool LeavesFunction =
           (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR)
-              ? DirectTarget && !BlockStarts.count(Op.Inputs[0].Offset)
+              ? DirectTarget && !Blocks.startsAt(Op.Inputs[0].Offset)
               : Op.Opcode != NdOp::INDIR_BR || Block.Succs.empty();
       if (!LeavesFunction)
         continue;
@@ -1198,18 +1238,17 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI)
     PadOfCalls[BI] =
         !F.Blocks[BI].ExceptionalPreds.empty() &&
-        llvm::all_of(
-            F.Blocks[BI].ExceptionalPreds, [&](const ExceptionalEdge &Edge) {
-              const auto From = IndexOfId.find(Edge.BlockId);
-              return isItaniumLandingPad(Edge.Kind) &&
-                     From != IndexOfId.end() &&
-                     unwindsFromBlockEndCall(F.Blocks[From->second], Edge);
-            });
+        llvm::all_of(F.Blocks[BI].ExceptionalPreds,
+                     [&](const ExceptionalEdge &Edge) {
+                       const auto From = Blocks.indexOf(Edge.BlockId);
+                       return isItaniumLandingPad(Edge.Kind) && From &&
+                              unwindsFromBlockEndCall(F.Blocks[*From], Edge);
+                     });
   auto Enter = [&](int SuccId, const StackState &S) {
-    auto It = IndexOfId.find(SuccId);
-    if (It == IndexOfId.end())
+    const auto Next = Blocks.indexOf(SuccId);
+    if (!Next)
       return;
-    const size_t Succ = It->second;
+    const size_t Succ = *Next;
     if (!BlockEntry[Succ]) {
       BlockEntry[Succ] = S;
       Work.push_back(Succ);
@@ -1228,8 +1267,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       for (int SuccId : F.Blocks[BI].Succs)
         Enter(SuccId, S);
       for (const ExceptionalEdge &Edge : F.Blocks[BI].ExceptionalSuccs)
-        if (const auto Pad = IndexOfId.find(Edge.BlockId);
-            Pad != IndexOfId.end() && PadOfCalls[Pad->second])
+        if (const auto Pad = Blocks.indexOf(Edge.BlockId);
+            Pad && PadOfCalls[*Pad])
           Enter(Edge.BlockId, S);
     }
   };
@@ -1494,10 +1533,9 @@ blockScalarFacts(const BinaryImage &Img, const LowBlock &Block, bool KeepExit,
 /// edges and no independent or exceptional entries. Other bodies keep unknown
 /// state. The caller already owns the block index used by register summaries.
 bool canSummarizeExitConstants(const BinaryImage &Img, CallRegisterBodyView F,
-                               const std::map<int, size_t> &IndexOfId) {
+                               const BodyBlockIndex &Blocks) {
   if (Img.Arch != Arch::X64 || !F.Complete || F.UnsafeIndirectBranches ||
-      F.HasIndependentRoots || F.Blocks.empty() ||
-      IndexOfId.size() != F.Blocks.size())
+      F.HasIndependentRoots || F.Blocks.empty() || !Blocks.uniqueIDs())
     return false;
   size_t Operations = 0;
   for (const LowBlock &Block : F.Blocks) {
@@ -1512,7 +1550,7 @@ bool canSummarizeExitConstants(const BinaryImage &Img, CallRegisterBodyView F,
   const TargetRegInfo &Registers = getTargetRegInfo(Img.Arch);
   for (const LowBlock &Block : F.Blocks) {
     for (int Succ : Block.Succs)
-      if (!IndexOfId.count(Succ))
+      if (!Blocks.indexOf(Succ))
         return false;
     const auto Last = Block.Ops.back().Opcode;
     if (Last == NdOp::RETURN) {
@@ -1524,7 +1562,7 @@ bool canSummarizeExitConstants(const BinaryImage &Img, CallRegisterBodyView F,
         return false;
     } else if (Block.Succs.size() != 1 || Block.EndAddr <= Block.StartAddr ||
                Block.EndAddr !=
-                   F.Blocks[IndexOfId.at(Block.Succs.front())].StartAddr)
+                   F.Blocks[*Blocks.indexOf(Block.Succs.front())].StartAddr)
       return false;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const NdVar &Output = Block.Ops[I].Output;
@@ -1689,7 +1727,7 @@ GPRExitConstants scalarExitConstants(const BinaryImage &Img,
 /// symbolic fixed point. Instruction temporaries never cross block boundaries.
 GPRExitConstants scalarExitConstants(const BinaryImage &Img,
                                      CallRegisterBodyView F,
-                                     const std::map<int, size_t> &IndexOfId) {
+                                     const BodyBlockIndex &Blocks) {
   if (F.Blocks.size() == 1)
     return scalarExitConstants(Img,
                                blockScalarFacts(Img, F.Blocks.front(), true));
@@ -1698,7 +1736,7 @@ GPRExitConstants scalarExitConstants(const BinaryImage &Img,
   std::vector<llvm::SmallVector<size_t, 2>> Children(Count);
   for (size_t I = 0; I < Count; ++I)
     for (int Succ : F.Blocks[I].Succs) {
-      const size_t Next = IndexOfId.at(Succ);
+      const size_t Next = *Blocks.indexOf(Succ);
       ++IncomingEdges[Next];
       Children[I].push_back(Next);
     }
@@ -1971,6 +2009,26 @@ bool writesVectorResult(const RegisterStep &Step) {
   return ((Step.Kills >> kX64VectorFamilyBase) & 1) ||
          Step.LowWrites[kX64VectorFamilyBase];
 }
+
+// A plain operation usually reads only one or two families. The width
+// array has one byte per family. Read groups in little-endian order so
+// the lowest nonzero byte always identifies the first remaining family.
+void joinUncoveredReads(RegisterStep &First, const RegisterStep &Second) {
+  static_assert(std::tuple_size_v<GPRReadWidths> % sizeof(uint64_t) == 0);
+  for (size_t Begin = 0; Begin < Second.Reads.size();
+       Begin += sizeof(uint64_t)) {
+    auto Run = llvm::support::endian::read64le(Second.Reads.data() + Begin);
+    while (Run) {
+      const unsigned Byte = std::countr_zero(Run) / 8;
+      const auto Family = Begin + Byte;
+      const bool Killed = (First.Kills >> Family) & 1;
+      if (!Killed && Second.Reads[Family] > First.LowWrites[Family])
+        First.Reads[Family] =
+            std::max(First.Reads[Family], Second.Reads[Family]);
+      Run &= ~(uint64_t{0xff} << (Byte * 8));
+    }
+  }
+}
 } // namespace
 
 /// Join each run of plain steps into one step with the same effect on the
@@ -1994,22 +2052,18 @@ void joinPlainSteps(LocalRegisterEffect &Effect) {
     while (Result-- > 0 && !writesVectorResult(Steps[Result]))
       ;
     size_t Kept = 0;
+    bool PreviousPlain = false;
     for (size_t I = 0; I < Steps.size(); ++I) {
-      if (Kept && I != Result && isPlainStep(Steps[Kept - 1]) &&
-          isPlainStep(Steps[I])) {
+      const bool Plain = isPlainStep(Steps[I]);
+      if (PreviousPlain && I != Result && Plain) {
         RegisterStep &First = Steps[Kept - 1];
         const RegisterStep &Second = Steps[I];
-        for (size_t Family = 0; Family < First.Reads.size(); ++Family) {
-          const bool Killed = (First.Kills >> Family) & 1;
-          if (!Killed && Second.Reads[Family] > First.LowWrites[Family])
-            First.Reads[Family] =
-                std::max(First.Reads[Family], Second.Reads[Family]);
-          First.LowWrites[Family] =
-              std::max(First.LowWrites[Family], Second.LowWrites[Family]);
-        }
+        joinUncoveredReads(First, Second);
+        joinReads(First.LowWrites, Second.LowWrites);
         First.Kills |= Second.Kills;
         continue;
       }
+      PreviousPlain = Plain;
       if (Kept != I)
         Steps[Kept] = std::move(Steps[I]);
       ++Kept;
@@ -2249,9 +2303,8 @@ namespace {
 /// was entered with, which the function moves by constants only and into
 /// which it stores nothing on the way.
 bool comesFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
-                       const std::map<int, size_t> &IndexOfId,
-                       size_t BlockIndex, size_t At, NdVar Value,
-                       GPRFamilyMask Arguments,
+                       const BodyBlockIndex &Blocks, size_t BlockIndex,
+                       size_t At, NdVar Value, GPRFamilyMask Arguments,
                        const IntegerArgumentLayout &Layout) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   size_t Index = BlockIndex, End = At;
@@ -2377,10 +2430,10 @@ bool comesFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
                KeptFromEntry(*FromStackPointer);
       if (Block.Preds.size() != 1 || !Block.ExceptionalPreds.empty())
         return false;
-      const auto Pred = IndexOfId.find(Block.Preds.front());
-      if (Pred == IndexOfId.end() || llvm::is_contained(Walked, Pred->second))
+      const auto Pred = Blocks.indexOf(Block.Preds.front());
+      if (!Pred || llvm::is_contained(Walked, *Pred))
         return false;
-      Index = Pred->second;
+      Index = *Pred;
       Walked.push_back(Index);
       End = F.Blocks[Index].Ops.size();
       continue;
@@ -2474,18 +2527,15 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           Effect.Callees.insert(Op.Inputs[0].Offset);
     return Effect;
   }
-  std::map<int, size_t> IndexOfId;
-  std::set<va_t> BlockStarts;
-  for (size_t I = 0; I < F.Blocks.size(); ++I) {
-    Effect.BodyUnknown |= IndexOfId.count(F.Blocks[I].Id) != 0;
-    Effect.UnknownObservers |= IndexOfId.count(F.Blocks[I].Id) != 0;
-    IndexOfId[F.Blocks[I].Id] = I;
-    BlockStarts.insert(F.Blocks[I].StartAddr);
+  const BodyBlockIndex Blocks(F.Blocks);
+  if (!Blocks.uniqueIDs()) {
+    Effect.BodyUnknown = true;
+    Effect.UnknownObservers = true;
   }
   Effect.Blocks.resize(F.Blocks.size());
-  const bool ScalarLeaf = canSummarizeExitConstants(Img, F, IndexOfId);
+  const bool ScalarLeaf = canSummarizeExitConstants(Img, F, Blocks);
   if (ScalarLeaf)
-    Effect.ExitConstants = scalarExitConstants(Img, F, IndexOfId);
+    Effect.ExitConstants = scalarExitConstants(Img, F, Blocks);
   Effect.RegisterLeaf = registerLeaf(Img, F, Effect.ExitConstants);
   const uint64_t FPReturn = getTargetRegInfo(Img.Arch).FPReturnReg;
   auto WritesFPReturn = [&](const NdVar &Out) {
@@ -2493,8 +2543,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
            Out.Offset < FPReturn + 16 && FPReturn < Out.Offset + Out.Size;
   };
   const std::set<std::pair<size_t, size_t>> SaveAreaSpills =
-      findRegisterSaveAreaSpills(Img, F, IndexOfId,
-                                 Effect.SavesVectorArguments);
+      findRegisterSaveAreaSpills(Img, F, Blocks, Effect.SavesVectorArguments);
   // System V's AL: how many vector registers a call passes a variadic callee
   // that saves them, where the call's own setup loads a constant there.
   const size_t VectorArguments =
@@ -2522,9 +2571,13 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty();
     Effect.UnknownObservers |= !Block.ExceptionalSuccs.empty();
     RegisterBlock &Out = Effect.Blocks[BI];
+    Out.Succs.reserve(Block.Succs.size());
+    // Keep a one-to-one map to the operations through the forwarding
+    // checks below. joinPlainSteps releases the temporary capacity.
+    Out.Steps.reserve(Block.Ops.size());
     for (int Succ : Block.Succs)
-      if (auto It = IndexOfId.find(Succ); It != IndexOfId.end())
-        Out.Succs.push_back(It->second);
+      if (auto Next = Blocks.indexOf(Succ))
+        Out.Succs.push_back(*Next);
       else {
         Effect.UnknownObservers = true;
         Effect.BodyUnknown = true;
@@ -2753,7 +2806,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       case NdOp::COND_BR:
         // A direct branch to another function's entry leaves this body the
         // way a tail call does; the CFG keeps no block for it.
-        if (DirectTarget && !BlockStarts.count(Op.Inputs[0].Offset)) {
+        if (DirectTarget && !Blocks.startsAt(Op.Inputs[0].Offset)) {
           // A jump into a function that never returns adds no write a caller
           // can observe, and an unconditional one ends this path.
           if (!EntersNoReturnFunction)
@@ -2870,7 +2923,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         });
     const bool FromArgument =
         Passes && comesFromArgument(
-                      Img, F, IndexOfId, SiteBlock, SiteOp,
+                      Img, F, Blocks, SiteBlock, SiteOp,
                       Direct ? NdVar::reg(TRI.IntReturnReg, TRI.PointerSize)
                              : Site.Inputs[0],
                       Arguments, TRI.integerArgumentLayout(Img.abiFormat()));
@@ -2879,8 +2932,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
     else
       Effect.ForwardsArguments = FromArgument;
   }
-  summarizeIncomingStackReads(Img, F, IndexOfId, BlockStarts, ArgumentSources,
-                              StackProbes, Effect);
+  summarizeIncomingStackReads(Img, F, Blocks, ArgumentSources, StackProbes,
+                              Effect);
   joinPlainSteps(Effect);
   if (ScalarLeaf && !Effect.BodyUnknown && !Effect.UnknownObservers)
     Effect.WrittenBeforeArgumentReads =
@@ -2978,21 +3031,28 @@ bool slotReadObserved(const StackSlotArgumentRead &Read,
          });
 }
 
+// One lookup per direct call, including calls to a partial summary.
+// Widths points into stable storage and always sees this iteration's
+// value. A fixed prototype has a width vector but no worklist entry.
+struct ReadTarget {
+  GPRReadWidths *Widths = nullptr;
+  size_t Job = SIZE_MAX;
+  std::optional<GPRFamilyMask> Writes;
+  bool Partial = false;
+  bool SavesVectorArguments = false;
+};
+
 /// The registers \p F reads as it was entered with, at the widths it reads.
-/// \p CertainReads holds, for the callees whose entry reads are unknown
-/// (control leaves them for code no summary describes), what they read for
-/// certain before it does; with \p Certain the answer is that of \p F,
-/// itself such a function: what the code it leaves for reads is left out.
+/// A partial target has only the reads certain before control leaves it.
+/// With \p Certain compute those reads for \p F itself, omitting what
+/// the code it leaves for may read.
 /// \p StackArgs and \p VariadicImports say which pushed arguments a call
 /// reads (RegisterStep::SlotRead).
 GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
-                              const std::map<va_t, GPRFamilyMask> &MayWrite,
-                              const std::map<va_t, GPRReadWidths> &EntryReads,
+                              const llvm::DenseMap<va_t, ReadTarget> &Targets,
                               GPRFamilyMask ConventionVolatile,
                               GPRFamilyMask ArgumentFamilies,
                               const std::set<va_t> &DispatchThunks,
-                              const std::set<va_t> &VectorArgumentCallees,
-                              const std::map<va_t, GPRReadWidths> &CertainReads,
                               bool Certain,
                               const std::map<va_t, int> &StackArgs,
                               const std::set<va_t> &VariadicImports) {
@@ -3044,9 +3104,9 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       const va_t ReadsFrom = Step.ImportCallee != InvalidVA
                                  ? Step.ImportCallee
                                  : Step.ArgumentsFrom;
-      const auto ImportReads = ReadsFrom != InvalidVA
-                                   ? EntryReads.find(ReadsFrom)
-                                   : EntryReads.end();
+      const auto Import =
+          ReadsFrom != InvalidVA ? Targets.lookup(ReadsFrom) : ReadTarget{};
+      const auto *ImportReads = Import.Partial ? nullptr : Import.Widths;
       if (Step.Exits)
         State = {};
       // A call writes its result after its callee has read what it was
@@ -3069,8 +3129,8 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
         joinReads(Live, *Step.FixedArguments);
       } else if (Step.UnknownTailCall) {
         State = {};
-        if (ImportReads != EntryReads.end())
-          joinReads(Live, ImportReads->second);
+        if (ImportReads)
+          joinReads(Live, *ImportReads);
         else if (!Step.ResumesContext && !Certain)
           for (size_t I = 0; I < Live.size(); ++I)
             if ((ArgumentFamilies >> I) & 1)
@@ -3078,26 +3138,22 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       } else if (Step.UnknownCall || (Step.Callee != InvalidVA &&
                                       DispatchThunks.count(Step.Callee))) {
         Clear(State, VolatileFamilies);
-        if (ImportReads != EntryReads.end())
-          joinReads(Live, ImportReads->second);
+        if (ImportReads)
+          joinReads(Live, *ImportReads);
       } else if (Step.Callee != InvalidVA) {
-        auto W = MayWrite.find(Step.Callee);
-        Clear(State, W != MayWrite.end() ? W->second : VolatileFamilies);
-        if (auto R = EntryReads.find(Step.Callee); R != EntryReads.end()) {
-          joinReads(Live, R->second);
+        const auto Target = Targets.lookup(Step.Callee);
+        Clear(State, Target.Writes.value_or(VolatileFamilies));
+        if (Target.Widths) {
+          joinReads(Live, *Target.Widths);
           // The callee's summary leaves out the vector registers it saves
           // for va_arg; the call passes the low double of each its AL
           // counts, a register the caller only passes on included.
-          if (Step.VectorCount > 0 && VectorArgumentCallees.count(Step.Callee))
+          if (Step.VectorCount > 0 && !Target.Partial &&
+              Target.SavesVectorArguments)
             for (int K = 0; K < Step.VectorCount; ++K) {
               uint8_t &Width = Live[kX64VectorFamilyBase + K];
               Width = std::max<uint8_t>(Width, sizeof(double));
             }
-        } else if (auto R = CertainReads.find(Step.Callee);
-                   R != CertainReads.end()) {
-          // What the callee reads beyond these is unknown, and what it
-          // reads for certain is still read.
-          joinReads(Live, R->second);
         }
       }
       // The bytes of the copy, or of the bitwise result, that later reads
@@ -3139,45 +3195,59 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
     }
     return State;
   };
-  std::vector<LiveFamilies> LiveIn(F.Blocks.size());
-  // Where every successor follows its block, the pass from the last block
-  // reads each block's successors at their fixed point already, and a second
-  // pass would change nothing.
-  bool Forward = true;
-  for (size_t B = 0; B < F.Blocks.size() && Forward; ++B)
+  struct Input {
+    LiveFamilies In;
+    size_t Revisit = 0;
+    bool Changed = false;
+  };
+  llvm::SmallVector<Input, 16> State(F.Blocks.size());
+  // On a reverse sweep, lower-numbered readers have not run yet.
+  // Only a reader at the same or a higher index can need another pass.
+  for (size_t B = 0; B < F.Blocks.size(); ++B)
     for (size_t S : F.Blocks[B].Succs)
-      Forward &= S > B;
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (size_t B = F.Blocks.size(); B-- > 0;) {
-      LiveFamilies LiveOut;
-      for (size_t S : F.Blocks[B].Succs)
-        if (S < LiveIn.size()) {
-          joinReads(LiveOut.Widths, LiveIn[S].Widths);
-          LiveOut.Whole |= LiveIn[S].Whole;
-          LiveOut.ReturnsVector |= LiveIn[S].ReturnsVector;
-        }
-      if (F.Blocks[B].Succs.empty()) {
-        LiveOut.Widths = returnedVectorCopies(F.Blocks[B]);
-        LiveOut.ReturnsVector = true;
-        // The second half of a pair is as wide as the first, whatever a
-        // scalar beside it is.
-        if (LiveOut.Widths[kX64VectorFamilyBase] &&
-            !LiveOut.Widths[kX64VectorFamilyBase + 1])
-          LiveOut.Widths[kX64VectorFamilyBase] = ResultBytes();
+      if (S <= B)
+        State[S].Revisit = B + 1;
+  // For an edge to a higher index, Changed describes this sweep.
+  // For a self-edge or a lower index it still describes the last one.
+  bool First = true;
+  for (size_t End = F.Blocks.size(); End;) {
+    size_t B = End;
+    End = 0;
+    while (B-- > 0) {
+      auto &Current = State[B];
+      const auto &Block = F.Blocks[B];
+      if (!First && llvm::none_of(Block.Succs, [&](size_t S) {
+            return S < State.size() && State[S].Changed;
+          })) {
+        Current.Changed = false;
+        continue;
       }
-      const LiveFamilies In = Transfer(F.Blocks[B], LiveOut);
-      if (!(In == LiveIn[B])) {
-        LiveIn[B] = In;
-        Changed = true;
+      LiveFamilies Out;
+      for (size_t S : Block.Succs)
+        if (S < State.size()) {
+          joinReads(Out.Widths, State[S].In.Widths);
+          Out.Whole |= State[S].In.Whole;
+          Out.ReturnsVector |= State[S].In.ReturnsVector;
+        }
+      if (Block.Succs.empty()) {
+        Out.Widths = returnedVectorCopies(Block);
+        Out.ReturnsVector = true;
+        if (Out.Widths[kX64VectorFamilyBase] &&
+            !Out.Widths[kX64VectorFamilyBase + 1])
+          Out.Widths[kX64VectorFamilyBase] = ResultBytes();
+      }
+      const LiveFamilies In = Transfer(Block, Out);
+      Current.Changed = !(In == Current.In);
+      if (Current.Changed) {
+        Current.In = In;
+        End = std::max(End, Current.Revisit);
       }
     }
-    if (Forward)
-      break;
+    First = false;
   }
-  if (LiveIn.empty())
+  if (State.empty())
     return {};
-  LiveFamilies &Entry = LiveIn.front();
+  LiveFamilies &Entry = State.front().In;
   if (F.WrittenBeforeArgumentReads)
     Clear(Entry, F.WrittenBeforeArgumentReads);
   for (size_t I = 0; I < Entry.Widths.size(); ++I)
@@ -3312,18 +3382,123 @@ solveCallRegisterEffects(const std::map<va_t, LocalRegisterEffect> &Funcs,
                                   FixedEntryStackArgs, VariadicImports);
 }
 
-CallRegisterSummaries solveCallRegisterEffects(
-    const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
-    GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks,
-    const std::map<va_t, GPRReadWidths> &PrototypeEntryReads,
-    const std::map<va_t, int> &FixedEntryStackArgs,
-    const std::set<va_t> &VariadicImports,
-    const std::map<va_t, StatedCallRegisters> &Stated) {
+// The dependency graph has one node per body. Only the endpoints need
+// address lookups. The two masks grow by union, with an unknown summary
+// absorbing every mask. A fixed contract makes the body mask unknown,
+// even though its effect on a caller can still be bounded.
+using OrderedEffect = std::pair<va_t, const LocalRegisterEffect *>;
+static void solveWrites(llvm::ArrayRef<OrderedEffect> Funcs,
+                        GPRFamilyMask VolatileFamilies,
+                        llvm::DenseMap<va_t, ReadTarget> &Targets,
+                        CallRegisterSummaries &Result) {
+  using Mask = std::optional<GPRFamilyMask>;
+  struct Node {
+    llvm::SmallVector<size_t, 1> Callers;
+    Mask Writes, Body;
+    bool Queued = false;
+  };
+  std::vector<Node> Nodes(Funcs.size());
+  size_t Index = 0;
+  for (const auto &Item : Funcs)
+    Targets[Item.first].Job = Index++;
+  Index = 0;
+  for (const auto &Item : Funcs) {
+    auto &N = Nodes[Index++];
+    const auto &Effect = *Item.second;
+    if (Effect.Unknown)
+      continue;
+    N.Writes = Effect.Writes;
+    if (Effect.CallsFixedContract)
+      *N.Writes |= Effect.CallClobbers.value_or(VolatileFamilies);
+    else if (!Effect.BodyUnknown)
+      N.Body = Effect.BodyWrites;
+    for (va_t Callee : Effect.Callees) {
+      const auto Found = Targets.find(Callee);
+      if (Found == Targets.end()) {
+        N.Writes.reset();
+        N.Body.reset();
+        break;
+      }
+      Nodes[Found->second.Job].Callers.push_back(Index - 1);
+    }
+  }
+  std::deque<size_t> Work;
+  const auto Queue = [&](size_t I) {
+    auto &N = Nodes[I];
+    if (!N.Queued && !N.Callers.empty()) {
+      N.Queued = true;
+      Work.push_back(I);
+    }
+  };
+  // Only two known empty masks leave every caller unchanged. A missing
+  // mask must reach callers, even through a cycle with no local writes.
+  for (size_t I = 0; I != Nodes.size(); ++I) {
+    const auto &N = Nodes[I];
+    if (!N.Writes || !N.Body || *N.Writes || *N.Body)
+      Queue(I);
+  }
+  const auto Merge = [](Mask &Into, Mask From) {
+    if (!Into)
+      return false;
+    if (!From) {
+      Into.reset();
+      return true;
+    }
+    if ((*Into & *From) == *From)
+      return false;
+    *Into |= *From;
+    return true;
+  };
+  while (!Work.empty()) {
+    auto &N = Nodes[Work.front()];
+    Work.pop_front();
+    N.Queued = false;
+    for (size_t Caller : N.Callers) {
+      auto &Out = Nodes[Caller];
+      bool Changed = Merge(Out.Writes, N.Writes);
+      Changed |= Merge(Out.Body, N.Body);
+      if (Changed)
+        Queue(Caller);
+    }
+  }
+  // Publish in address order. The next phase assigns its own job numbers.
+  for (const auto &Item : Funcs) {
+    auto &T = Targets.find(Item.first)->second;
+    const auto &N = Nodes[T.Job];
+    T.Job = SIZE_MAX;
+    T.Writes = N.Writes;
+    if (N.Writes)
+      Result.MayWrite.emplace_hint(Result.MayWrite.end(), Item.first,
+                                   *N.Writes);
+    if (N.Body)
+      Result.BodyMayWrite.emplace_hint(Result.BodyMayWrite.end(), Item.first,
+                                       *N.Body);
+  }
+}
+
+static CallRegisterSummaries
+solveEffects(const LocalRegisterEffectRefs &Funcs,
+             GPRFamilyMask VolatileFamilies, GPRFamilyMask ArgumentFamilies,
+             const std::set<va_t> &DispatchThunks,
+             const std::map<va_t, GPRReadWidths> &PrototypeEntryReads,
+             const std::map<va_t, int> &FixedEntryStackArgs,
+             const std::set<va_t> &VariadicImports,
+             const std::map<va_t, StatedCallRegisters> &Stated,
+             const RetainedCallReads *Previous, RetainedCallReads *Current,
+             CallRegisterOutput Output) {
+  const bool All = Output == CallRegisterOutput::All;
+  bool NeedStack = All;
   // A Go function reads at entry exactly the register arguments its
   // stack-growth path spills, as a prototype fixes an import's reads.
   std::map<va_t, GPRReadWidths> WithGoArguments;
   const std::map<va_t, GPRReadWidths> *Fixed = &PrototypeEntryReads;
-  for (const auto &[Entry, Effect] : Funcs)
+  // Revisit the same bodies in address order for writes, stack use,
+  // tail dependencies and read equations. Borrow each effect once.
+  std::vector<OrderedEffect> Ordered;
+  Ordered.reserve(Funcs.size());
+  for (const auto &[Entry, Effect] : Funcs) {
+    Ordered.emplace_back(Entry, Effect);
+    NeedStack |= !Effect->SlotReads.empty();
     if (Effect->GoArgumentReads && !PrototypeEntryReads.count(Entry)) {
       if (Fixed != &WithGoArguments) {
         WithGoArguments = PrototypeEntryReads;
@@ -3331,217 +3506,181 @@ CallRegisterSummaries solveCallRegisterEffects(
       }
       WithGoArguments.emplace(Entry, *Effect->GoArgumentReads);
     }
+  }
   const std::map<va_t, GPRReadWidths> &FixedEntryReads = *Fixed;
   CallRegisterSummaries Result;
-  Result.Unread = proveUnreadCallRegisters(Funcs, Stated);
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!Effect->Incomplete && !Effect->ExitConstants.empty() &&
-        !DispatchThunks.count(Entry))
-      Result.ExitConstants.emplace(Entry, Effect->ExitConstants);
-  // Index the actual dependencies once. Unknown effects and growing write
-  // sets revisit only their callers, including callers in recursive SCCs.
-  std::map<va_t, std::vector<va_t>> Callers;
-  std::set<va_t> Unknown, BodyUnknown;
-  for (const auto &[Entry, Effect] : Funcs) {
-    if (Effect->Unknown)
-      Unknown.insert(Entry);
-    if (Effect->BodyUnknown || Effect->CallsFixedContract)
-      BodyUnknown.insert(Entry);
-    for (va_t Callee : Effect->Callees)
-      if (Funcs.count(Callee))
-        Callers[Callee].push_back(Entry);
-      else
-        Unknown.insert(Entry);
+  if (All) {
+    Result.Unread = proveUnreadCallRegisters(Funcs, Stated);
+    for (const auto &[Entry, Effect] : Ordered)
+      if (!Effect->Incomplete && !Effect->ExitConstants.empty() &&
+          !DispatchThunks.count(Entry))
+        Result.ExitConstants.emplace(Entry, Effect->ExitConstants);
   }
-  // Unknown is absorbing: a function is unknown if it or any callee is.
-  const auto PropagateUnknown = [&](std::set<va_t> &Set) {
-    std::deque<va_t> Work(Set.begin(), Set.end());
+  llvm::DenseMap<va_t, ReadTarget> Targets;
+  Targets.reserve(Funcs.size() + FixedEntryReads.size());
+  solveWrites(Ordered, VolatileFamilies, Targets, Result);
+  llvm::DenseMap<va_t, llvm::SmallVector<va_t, 1>> Callers;
+  if (NeedStack) {
+    // Incoming stack arguments, also a least fixed point: a tail call at the
+    // entry stack pointer passes them on, so the callee's reads are this
+    // function's too. A tail callee without a bounded summary leaves none.
+    // They depend on no register read, and a pushed argument's read
+    // (RegisterStep::SlotRead) depends on them: solve them first.
+    // Stack forwarding uses a subset of the transfers above. Propagate
+    // both a larger count and a lost bound along just these edges. A
+    // fixed entry owns its count even if the body switches stacks.
+    std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
+    for (const auto &[Entry, Effect] : Ordered) {
+      const auto Known = Stated.find(Entry);
+      const int From = Known == Stated.end() ? Effect->VariadicFrom
+                                             : Known->second.VariadicFrom;
+      if (All && From >= 0)
+        Result.VariadicFrom.emplace_hint(Result.VariadicFrom.end(), Entry,
+                                         From);
+      if (Effect->UnknownStackReads || (Known != Stated.end() && From >= 0) ||
+          FixedEntryStackArgs.count(Entry))
+        continue;
+      StackArgs.emplace_hint(StackArgs.end(), Entry, Effect->StackArgs);
+      for (va_t Callee : Effect->StackTailCallees)
+        Callers[Callee].push_back(Entry);
+    }
+    StackArgs.insert(FixedEntryStackArgs.begin(), FixedEntryStackArgs.end());
+    std::deque<va_t> StackWork;
+    llvm::DenseSet<va_t> StackQueued;
+    for (const auto &Item : Callers) {
+      StackWork.push_back(Item.first);
+      StackQueued.insert(Item.first);
+    }
+    while (!StackWork.empty()) {
+      const va_t Callee = StackWork.front();
+      StackWork.pop_front();
+      StackQueued.erase(Callee);
+      const auto From = StackArgs.find(Callee);
+      for (va_t Caller : Callers.find(Callee)->second) {
+        const auto To = StackArgs.find(Caller);
+        if (To == StackArgs.end())
+          continue;
+        if (From == StackArgs.end())
+          StackArgs.erase(To);
+        else if (To->second < From->second)
+          To->second = From->second;
+        else
+          continue;
+        if (Callers.contains(Caller) && StackQueued.insert(Caller).second)
+          StackWork.push_back(Caller);
+      }
+    }
+  }
+
+  // Entry reads, also a least fixed point: a body we do not fully
+  // know has none, and neither does one that tail-calls code whose
+  // reads are unknown. Collect these dependencies once rather than
+  // rescanning every instruction for each link in a tail-call chain.
+  Callers.clear();
+  // Keep the direct read dependencies while examining tail calls.
+  // Every non-fixed body except an incomplete one gets a job below,
+  // including partial bodies whose certain reads still reach callers.
+  using Record = RetainedCallReads::Record;
+  if (Previous && (Previous->Volatile != VolatileFamilies ||
+                   Previous->Arguments != ArgumentFamilies))
+    Previous = nullptr;
+  const auto FindPrior = [&](va_t Entry) -> const Record * {
+    if (!Previous)
+      return nullptr;
+    const auto It = Previous->Entries.find(Entry);
+    return It == Previous->Entries.end() ? nullptr : &It->second;
+  };
+  struct PriorBody {
+    const Record *Prior;
+    bool Same;
+    bool RescanTails = false;
+  };
+  std::vector<PriorBody> Owners;
+  if (Current)
+    Owners.reserve(Funcs.size());
+  std::vector<va_t> Dependencies;
+  Dependencies.reserve(Funcs.size());
+  std::vector<size_t> Starts;
+  Starts.reserve(Funcs.size() + 1);
+  llvm::DenseSet<va_t> UnknownReads;
+  for (const auto &[Entry, Effect] : Ordered) {
+    if (FixedEntryReads.count(Entry))
+      continue;
+    const bool Declared = Stated.count(Entry);
+    if (!Declared && (Effect->Incomplete || Effect->UnknownEntryReads))
+      UnknownReads.insert(Entry);
+    if (!Declared && Effect->Incomplete)
+      continue;
+    Starts.push_back(Dependencies.size());
+    if (Current) {
+      const Record *Prior = FindPrior(Entry);
+      const bool Same = Prior && Prior->Owner.lock().get() == Effect;
+      Owners.push_back({Prior, Same});
+      // Only the addresses travel with the immutable body. Resolve
+      // them against this run's targets and rerun invalidation below.
+      // A tail call also depends on the current graph's completeness.
+      if (Same && Prior->DependencyRow != SIZE_MAX) {
+        const size_t Row = Prior->DependencyRow;
+        const size_t Begin = Previous->DependencyStarts[Row];
+        const size_t End = Previous->DependencyStarts[Row + 1];
+        llvm::append_range(
+            Dependencies,
+            llvm::ArrayRef(Previous->Dependencies).slice(Begin, End - Begin));
+        continue;
+      }
+    }
+    const bool Partial = Declared || Effect->UnknownEntryReads;
+    for (const RegisterBlock &Block : Effect->Blocks)
+      for (const RegisterStep &Step : Block.Steps) {
+        if (Step.Callee != InvalidVA)
+          Dependencies.push_back(Step.Callee);
+        if (Step.ImportCallee != InvalidVA)
+          Dependencies.push_back(Step.ImportCallee);
+        if (Step.ArgumentsFrom != InvalidVA)
+          Dependencies.push_back(Step.ArgumentsFrom);
+        if (Partial || (!Step.TailCallee && !Step.UnknownTailCall))
+          continue;
+        if (Current)
+          Owners.back().RescanTails = true;
+        if (Step.UnknownTailCall && Step.ImportCallee != InvalidVA &&
+            !FixedEntryReads.count(Step.ImportCallee)) {
+          UnknownReads.insert(Entry);
+          continue;
+        }
+        // A tail call through a function-pointer variable forwards to
+        // the routine the variable starts at.
+        va_t Target = Step.Callee;
+        if (Step.UnknownTailCall && Step.ArgumentsFrom != InvalidVA &&
+            !FixedEntryReads.count(Step.ArgumentsFrom))
+          Target = Step.ArgumentsFrom;
+        else if (!Step.TailCallee || FixedEntryReads.count(Target))
+          continue;
+        // An unresolved tail can still have InvalidVA here. Check the
+        // original entries, where a missing address is an ordinary miss.
+        if (Funcs.count(Target))
+          Callers[Target].push_back(Entry);
+        else
+          UnknownReads.insert(Entry);
+      }
+  }
+  Starts.push_back(Dependencies.size());
+  {
+    std::deque<va_t> Work(UnknownReads.begin(), UnknownReads.end());
     while (!Work.empty()) {
       const va_t Callee = Work.front();
       Work.pop_front();
       if (const auto Found = Callers.find(Callee); Found != Callers.end())
         for (va_t Caller : Found->second)
-          if (Set.insert(Caller).second)
+          if (UnknownReads.insert(Caller).second)
             Work.push_back(Caller);
     }
-  };
-  PropagateUnknown(Unknown);
-  BodyUnknown.insert(Unknown.begin(), Unknown.end());
-  PropagateUnknown(BodyUnknown);
-
-  // Least fixed point of Writes(F) = Local(F) | Writes(callees); recursion
-  // converges because masks only grow.
-  std::map<va_t, GPRFamilyMask> &Writes = Result.MayWrite;
-  // A call with fixed arguments may change every volatile register.
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!Unknown.count(Entry))
-      Writes[Entry] = Effect->Writes |
-                      (Effect->CallsFixedContract
-                           ? Effect->CallClobbers.value_or(VolatileFamilies)
-                           : 0);
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!BodyUnknown.count(Entry))
-      Result.BodyMayWrite.emplace(Entry, Effect->BodyWrites);
-  std::deque<va_t> WriteWork;
-  std::set<va_t> WriteQueued;
-  for (const auto &[Entry, Mask] : Writes)
-    if (Mask ||
-        (Result.BodyMayWrite.count(Entry) && Result.BodyMayWrite.at(Entry))) {
-      WriteWork.push_back(Entry);
-      WriteQueued.insert(Entry);
-    }
-  while (!WriteWork.empty()) {
-    const va_t Callee = WriteWork.front();
-    WriteWork.pop_front();
-    WriteQueued.erase(Callee);
-    const auto Found = Callers.find(Callee);
-    if (Found == Callers.end())
-      continue;
-    const GPRFamilyMask Mask = Writes.at(Callee);
-    const auto Body = Result.BodyMayWrite.find(Callee);
-    for (va_t Caller : Found->second) {
-      const auto Out = Writes.find(Caller);
-      if (Out == Writes.end())
-        continue;
-      bool Changed = (Out->second | Mask) != Out->second;
-      Out->second |= Mask;
-      if (auto BodyOut = Result.BodyMayWrite.find(Caller);
-          Body != Result.BodyMayWrite.end() &&
-          BodyOut != Result.BodyMayWrite.end()) {
-        Changed |= (BodyOut->second | Body->second) != BodyOut->second;
-        BodyOut->second |= Body->second;
-      }
-      if (Changed && WriteQueued.insert(Caller).second)
-        WriteWork.push_back(Caller);
-    }
   }
-
-  // Incoming stack arguments, also a least fixed point: a tail call at the
-  // entry stack pointer passes them on, so the callee's reads are this
-  // function's too. A tail callee without a bounded summary leaves none.
-  // They depend on no register read, and a pushed argument's read
-  // (RegisterStep::SlotRead) depends on them: solve them first.
-  std::set<va_t> UnknownStack;
-  for (const auto &[Entry, Effect] : Funcs) {
-    // What a body reads of its variable arguments bounds no call's.
-    const auto Known = Stated.find(Entry);
-    const bool Open = Known != Stated.end() && Known->second.VariadicFrom >= 0;
-    if ((Effect->UnknownStackReads || Open) &&
-        !FixedEntryStackArgs.count(Entry))
-      UnknownStack.insert(Entry);
-  }
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (const auto &[Entry, Effect] : Funcs) {
-      if (UnknownStack.count(Entry) || FixedEntryStackArgs.count(Entry))
-        continue;
-      if (llvm::any_of(Effect->StackTailCallees, [&](va_t Callee) {
-            return Funcs.count(Callee) ? UnknownStack.count(Callee) != 0
-                                       : !FixedEntryStackArgs.count(Callee);
-          })) {
-        UnknownStack.insert(Entry);
-        Changed = true;
-      }
-    }
-  }
-  for (const auto &[Entry, Effect] : Funcs) {
-    const auto Known = Stated.find(Entry);
-    if (const int From = Known == Stated.end() ? Effect->VariadicFrom
-                                               : Known->second.VariadicFrom;
-        From >= 0)
-      Result.VariadicFrom[Entry] = From;
-  }
-  std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!UnknownStack.count(Entry))
-      StackArgs[Entry] = Effect->StackArgs;
-  for (const auto &[Entry, Count] : FixedEntryStackArgs)
-    StackArgs[Entry] = Count;
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (auto &[Entry, Count] : StackArgs) {
-      // A fixed entry contract owns stack arguments as well as register
-      // reads. Its machine stub may switch stacks or forward into a
-      // dispatcher whose private frame is not this source call's ABI.
-      if (FixedEntryStackArgs.count(Entry))
-        continue;
-      auto Func = Funcs.find(Entry);
-      if (Func == Funcs.end())
-        continue;
-      for (va_t Callee : Func->second->StackTailCallees)
-        if (StackArgs.at(Callee) > Count) {
-          Count = StackArgs.at(Callee);
-          Changed = true;
-        }
-    }
-  }
-  // Entry reads, also a least fixed point: a callee's reads only grow a
-  // caller's.  A body we do not fully know has none, and neither does one
-  // that tail-calls code whose reads are unknown: that code receives this
-  // function's incoming registers.  Where the source states the parameters,
-  // they are all those registers hold.
-  std::set<va_t> UnknownReads;
-  auto TailCallsUnknownImport = [&](const LocalRegisterEffect &Effect) {
-    return llvm::any_of(Effect.Blocks, [&](const RegisterBlock &Block) {
-      return llvm::any_of(Block.Steps, [&](const RegisterStep &Step) {
-        return Step.UnknownTailCall &&
-               ((Step.ImportCallee != InvalidVA &&
-                 !FixedEntryReads.count(Step.ImportCallee)) ||
-                (Step.ArgumentsFrom != InvalidVA &&
-                 !FixedEntryReads.count(Step.ArgumentsFrom) &&
-                 !Funcs.count(Step.ArgumentsFrom)));
-      });
-    });
-  };
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!FixedEntryReads.count(Entry) && !Stated.count(Entry) &&
-        (Effect->Incomplete || Effect->UnknownEntryReads ||
-         TailCallsUnknownImport(*Effect)))
-      UnknownReads.insert(Entry);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (const auto &[Entry, Effect] : Funcs) {
-      if (UnknownReads.count(Entry) || FixedEntryReads.count(Entry) ||
-          Stated.count(Entry))
-        continue;
-      const bool ForwardsToUnknown =
-          llvm::any_of(Effect->Blocks, [&](const RegisterBlock &Block) {
-            return llvm::any_of(Block.Steps, [&](const RegisterStep &Step) {
-              // A tail call through a function-pointer variable forwards to
-              // the routine the variable starts at.
-              if (Step.UnknownTailCall && Step.ArgumentsFrom != InvalidVA &&
-                  !FixedEntryReads.count(Step.ArgumentsFrom))
-                return UnknownReads.count(Step.ArgumentsFrom) != 0;
-              return Step.TailCallee && !FixedEntryReads.count(Step.Callee) &&
-                     (!Funcs.count(Step.Callee) ||
-                      UnknownReads.count(Step.Callee));
-            });
-          });
-      if (ForwardsToUnknown) {
-        UnknownReads.insert(Entry);
-        Changed = true;
-      }
-    }
-  }
+  Callers.clear();
   std::map<va_t, GPRReadWidths> &Reads = Result.EntryReads;
-  // The stated parameters whose arrival the callers of \p Entry must see to.
-  const auto StatedAndRead = [&](va_t Entry) {
-    const auto Known = Stated.find(Entry);
-    if (Known == Stated.end())
-      return GPRReadWidths{};
-    GPRReadWidths Read = Known->second.Parameters;
-    if (const auto Unread = Result.Unread.find(Entry);
-        Unread != Result.Unread.end())
-      for (unsigned I = 0; I < Read.size(); ++I)
-        if (provesUnread(Unread->second, I, Read[I]))
-          Read[I] = 0;
-    return Read;
-  };
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!UnknownReads.count(Entry))
-      Reads[Entry] = StatedAndRead(Entry);
-  for (const auto &[Entry, Widths] : FixedEntryReads)
-    Reads[Entry] = Widths;
+  for (const auto &[Entry, Widths] : FixedEntryReads) {
+    auto &Fixed = Reads.emplace_hint(Reads.end(), Entry, Widths)->second;
+    Targets[Entry].Widths = &Fixed;
+  }
   // A function whose entry reads are unknown, as one that ends in a jump
   // through a pointer, has no summary to bind its callers' operands from.
   // What it reads before control leaves is read all the same: a function
@@ -3549,54 +3688,151 @@ CallRegisterSummaries solveCallRegisterEffects(
   // callers bind them (sqlite3DbMallocSize reads its two arguments before
   // it jumps to the allocator's size routine, and a caller that only hands
   // it both reads both).
-  std::map<va_t, GPRReadWidths> CertainReads;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (UnknownReads.count(Entry) && !Effect->Incomplete &&
-        !FixedEntryReads.count(Entry))
-      CertainReads[Entry] = StatedAndRead(Entry);
-  std::set<va_t> VectorArgumentCallees;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->SavesVectorArguments)
-      VectorArgumentCallees.insert(Entry);
+  // A variable argument is supplied at the call site. Exclude it from
+  // both the initial widths and later updates. Otherwise a recursive
+  // caller can join it into its own reads before the callee's first
+  // visit, and a later visit cannot retract it.
+  const auto OmitVariable = [](GPRReadWidths &Read, GPRFamilyMask Variable) {
+    if (Variable)
+      for (unsigned I = 0; I < Read.size(); ++I)
+        if ((Variable >> I) & 1)
+          Read[I] = 0;
+  };
+  const auto StatedAndRead = [&](va_t Entry) {
+    const auto Known = Stated.find(Entry);
+    if (Known == Stated.end())
+      return GPRReadWidths{};
+    GPRReadWidths Read = Known->second.Parameters;
+    OmitVariable(Read, Known->second.Variable);
+    if (const auto Unread = Result.Unread.find(Entry);
+        Unread != Result.Unread.end())
+      for (unsigned I = 0; I < Read.size(); ++I)
+        if (provesUnread(Unread->second, I, Read[I]))
+          Read[I] = 0;
+    return Read;
+  };
+  std::vector<GPRReadWidths> CertainReads;
+  CertainReads.reserve(UnknownReads.size());
   // A function's entry reads depend only on those of the routines its steps
   // name, so a change revisits just their readers.  Visiting callees before
   // their callers reaches the same least fixed point while visiting most
   // functions once.
-  std::vector<va_t> Solved;
-  std::map<va_t, size_t> SolvedIndex;
-  for (const auto &[Entry, Widths] : Reads)
-    if (!FixedEntryReads.count(Entry) && Funcs.count(Entry)) {
-      SolvedIndex.emplace(Entry, Solved.size());
-      Solved.push_back(Entry);
-    }
-  for (const auto &[Entry, Widths] : CertainReads) {
-    SolvedIndex.emplace(Entry, Solved.size());
-    Solved.push_back(Entry);
+  struct Reading {
+    va_t Entry;
+    const LocalRegisterEffect *Effect;
+    GPRReadWidths *Widths;
+    bool Partial;
+    // Previous stays immutable until the solve finishes.
+    const RetainedCallReads::Record *Prior = nullptr;
+  };
+  std::vector<Reading> Solved;
+  Solved.reserve(Funcs.size());
+  for (const auto &[Entry, Effect] : Ordered) {
+    auto &T = Targets[Entry];
+    T.SavesVectorArguments = Effect->SavesVectorArguments;
+    if (T.Widths)
+      continue;
+    T.Partial = UnknownReads.contains(Entry);
+    if (T.Partial && Effect->Incomplete)
+      continue;
+    if (T.Partial)
+      T.Widths = &CertainReads.emplace_back(StatedAndRead(Entry));
+    else
+      T.Widths =
+          &Reads.emplace_hint(Reads.end(), Entry, StatedAndRead(Entry))->second;
+    T.Job = Solved.size();
+    Solved.push_back({Entry, Effect, T.Widths, T.Partial});
   }
-  std::vector<std::vector<size_t>> Named(Solved.size()), Readers(Solved.size());
+
+  // An entry read depends on the caller's own steps, on the write mask
+  // and kind of each target and on its reads. Compare the first two
+  // inputs here. The read dependencies below can contain cycles.
+  std::vector<uint8_t> Queued(Solved.size(), 0);
+  llvm::DenseSet<va_t> Changed;
+  if (Current) {
+    Current->Volatile = VolatileFamilies;
+    Current->Arguments = ArgumentFamilies;
+    // A missing or replaced owner, a different contract, or a dependency
+    // on stack slots requires a fresh proof. The ordinary solver also
+    // handles all fixed prototypes and dispatch thunks from scratch.
+    size_t Matched = 0;
+    for (const auto &[Entry, T] : Targets) {
+      auto &R = Current->Entries[Entry];
+      R.Writes = T.Writes;
+      R.SavesVectorArguments = T.SavesVectorArguments;
+      if (T.Widths)
+        R.Kind = T.Partial ? Record::Partial : Record::Complete;
+      const auto *Owner = T.Job == SIZE_MAX ? nullptr : &Owners[T.Job];
+      if (Owner && !Owner->RescanTails)
+        R.DependencyRow = T.Job;
+      if (!Previous)
+        continue;
+      const Record *Prior = Owner ? Owner->Prior : FindPrior(Entry);
+      Matched += Prior != nullptr;
+      if (!Prior || Prior->Kind != R.Kind || Prior->Writes != R.Writes ||
+          Prior->SavesVectorArguments != R.SavesVectorArguments)
+        Changed.insert(Entry);
+      else if (Owner) {
+        auto &S = Solved[T.Job];
+        S.Prior = Prior;
+        Queued[T.Job] = Owner->Same && S.Effect->SlotReads.empty();
+      }
+    }
+    // Count the actual intersection. Equal sizes alone can hide a
+    // removed target when a different one entered this run.
+    if (Previous && Matched < Previous->Entries.size())
+      for (const auto &Item : Previous->Entries)
+        if (!Current->Entries.contains(Item.first))
+          Changed.insert(Item.first);
+  }
+  std::vector<llvm::SmallVector<size_t, 1>> Named(Solved.size());
+  std::vector<llvm::SmallVector<size_t, 1>> Readers(Solved.size());
+  // The reader number is unique to this visit. Keep one edge even
+  // when a body refers to the same callee through several steps.
+  std::vector<size_t> LastReader(Solved.size(), SIZE_MAX);
   for (size_t I = 0; I < Solved.size(); ++I) {
-    for (const RegisterBlock &Block : Funcs.at(Solved[I])->Blocks)
-      for (const RegisterStep &Step : Block.Steps)
-        for (va_t Routine :
-             {Step.Callee, Step.ImportCallee, Step.ArgumentsFrom})
-          if (Routine != InvalidVA)
-            if (const auto Found = SolvedIndex.find(Routine);
-                Found != SolvedIndex.end())
-              Named[I].push_back(Found->second);
-    llvm::sort(Named[I]);
-    Named[I].erase(std::unique(Named[I].begin(), Named[I].end()),
-                   Named[I].end());
+    for (va_t Routine : llvm::ArrayRef(Dependencies)
+                            .slice(Starts[I], Starts[I + 1] - Starts[I])) {
+      if (Queued[I] && !Changed.empty() && Changed.contains(Routine))
+        Queued[I] = 0;
+      if (const auto Found = Targets.find(Routine);
+          Found != Targets.end() && Found->second.Job != SIZE_MAX &&
+          std::exchange(LastReader[Found->second.Job], I) != I)
+        Named[I].push_back(Found->second.Job);
+    }
+    if (Named[I].size() > 1)
+      llvm::sort(Named[I]);
     for (size_t Callee : Named[I])
       Readers[Callee].push_back(I);
   }
+  if (Previous) {
+    // Keep only a closed subset of the previous equations. A changed
+    // member invalidates all its readers, including its entire cycle.
+    // Never seed a changed cycle with stale bits that the monotone join
+    // cannot remove. The remaining entries are already at the same least
+    // fixed point and need no visit in the post-order walk.
+    llvm::SmallVector<size_t, 32> Dirty;
+    for (size_t I = 0; I != Solved.size(); ++I)
+      if (!Queued[I])
+        Dirty.push_back(I);
+    while (!Dirty.empty())
+      for (size_t Reader : Readers[Dirty.pop_back_val()])
+        if (Queued[Reader]) {
+          Queued[Reader] = 0;
+          Dirty.push_back(Reader);
+        }
+    for (size_t I = 0; I != Solved.size(); ++I)
+      if (Queued[I])
+        *Solved[I].Widths = Solved[I].Prior->Widths;
+  }
   // Depth-first post-order puts every callee outside a cycle first.
   std::deque<size_t> Pending;
-  std::vector<uint8_t> Queued(Solved.size(), 0);
+  llvm::SmallVector<std::pair<size_t, size_t>, 16> Stack;
   for (size_t Root = 0; Root < Solved.size(); ++Root) {
     if (Queued[Root])
       continue;
     Queued[Root] = 1;
-    std::vector<std::pair<size_t, size_t>> Stack{{Root, 0}};
+    Stack.emplace_back(Root, 0);
     while (!Stack.empty()) {
       const size_t Node = Stack.back().first;
       size_t &Next = Stack.back().second;
@@ -3616,21 +3852,16 @@ CallRegisterSummaries solveCallRegisterEffects(
     const size_t I = Pending.front();
     Pending.pop_front();
     Queued[I] = 0;
-    const auto Unknown = CertainReads.find(Solved[I]);
-    GPRReadWidths &Widths =
-        Unknown != CertainReads.end() ? Unknown->second : Reads[Solved[I]];
+    GPRReadWidths &Widths = *Solved[I].Widths;
     GPRReadWidths Next = Widths;
-    const auto Known = Stated.find(Solved[I]);
-    joinReads(Next, entryLiveWidths(
-                        *Funcs.at(Solved[I]), Writes, Reads, VolatileFamilies,
-                        ArgumentFamilies, DispatchThunks, VectorArgumentCallees,
-                        CertainReads,
-                        Unknown != CertainReads.end() || Known != Stated.end(),
-                        Result.EntryStackArgs, VariadicImports));
+    const auto Known = Stated.find(Solved[I].Entry);
+    joinReads(Next,
+              entryLiveWidths(*Solved[I].Effect, Targets, VolatileFamilies,
+                              ArgumentFamilies, DispatchThunks,
+                              Solved[I].Partial || Known != Stated.end(),
+                              Result.EntryStackArgs, VariadicImports));
     if (Known != Stated.end())
-      for (unsigned Family = 0; Family < Next.size(); ++Family)
-        if ((Known->second.Variable >> Family) & 1)
-          Next[Family] = 0;
+      OmitVariable(Next, Known->second.Variable);
     if (Next == Widths)
       continue;
     Widths = Next;
@@ -3640,13 +3871,47 @@ CallRegisterSummaries solveCallRegisterEffects(
         Pending.push_back(Reader);
       }
   }
-  // Its own parameters are all of them.
+
+  if (Current) {
+    Current->DependencyStarts = std::move(Starts);
+    Current->Dependencies = std::move(Dependencies);
+    for (const auto &S : Solved)
+      Current->Entries.find(S.Entry)->second.Widths = *S.Widths;
+  }
   for (const auto &[Entry, Known] : Stated)
     if (const auto Own = Reads.find(Entry);
         Own != Reads.end() && !FixedEntryReads.count(Entry))
       joinReads(Own->second, Known.Parameters);
 
   return Result;
+}
+
+CallRegisterSummaries solveCallRegisterEffects(
+    const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
+    GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks,
+    const std::map<va_t, GPRReadWidths> &PrototypeEntryReads,
+    const std::map<va_t, int> &FixedEntryStackArgs,
+    const std::set<va_t> &VariadicImports,
+    const std::map<va_t, StatedCallRegisters> &Stated) {
+  // A Go function reads at entry exactly the register arguments its
+  // stack-growth path spills, as a prototype fixes an import's reads.
+  return solveEffects(Funcs, VolatileFamilies, ArgumentFamilies, DispatchThunks,
+                      PrototypeEntryReads, FixedEntryStackArgs, VariadicImports,
+                      Stated, nullptr, nullptr, CallRegisterOutput::All);
+}
+
+CallRegisterSummaries solveRetainingCallReads(
+    const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
+    GPRFamilyMask ArgumentFamilies, const RetainedCallReads *Previous,
+    RetainedCallReads &Next, CallRegisterOutput Output) {
+  if (llvm::any_of(Funcs, [](auto &F) {
+        return F.second->GoArgumentReads.has_value();
+      })) {
+    Next = RetainedCallReads();
+    return solveCallRegisterEffects(Funcs, VolatileFamilies, ArgumentFamilies);
+  }
+  return solveEffects(Funcs, VolatileFamilies, ArgumentFamilies, {}, {}, {}, {},
+                      {}, Previous, &Next, Output);
 }
 
 } // namespace neverd

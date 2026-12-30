@@ -11948,6 +11948,25 @@ definitions in both address orders. Closed cycles, a missing body, an opaque
 effect and a fixed call contract must produce exactly the expected write masks
 or unknown results, without affecting disconnected definitions. The original-
 body masks have an independent oracle and reject contract-only preservation.
+`CallRegisterEffects.PartialReadersBetweenFixedAndIncompleteEntries`
+places two calls to a partial body in a cycle with a known read. Its
+callers must receive that read. The partial entry must remain absent,
+and the intervening fixed prototype must retain exactly its own inputs.
+An unresolved tail with no target must leave the body's entry reads
+unknown while passing its certain inputs to the caller. This also
+covers the invalid address used for a missing destination.
+`CallRegisterEffects.RecursiveReadersDoNotInheritVariableInputs` checks
+that a variable argument does not escape into a recursive caller's
+entry reads. Marking the register as a fixed input restores that read.
+The retained-read test compares fresh and repeated solves as a recursive
+callee is replaced, removed and reintroduced with a partial summary.
+Replace the removed address with an unrelated definition in the same
+step to check invalidation when both inventories have the same size.
+The test checks both a pointer caller and an independent definition. A live
+owner of the earlier body cannot authorize reuse after a replacement.
+Keep a tail caller alive as its target appears or disappears. Compare
+each result with a fresh solve to check that reusing the other bodies'
+target lists preserves the current tail classification.
 Physical-write cases retain restores and writes crossing family boundaries;
 opaque operations, independent roots and exceptional edges invalidate proof.
 Selected, prepared, cached and whole-image runs compare the separate body

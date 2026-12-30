@@ -23,6 +23,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -722,6 +723,62 @@ TEST(CallRegisterUnread, ImplicitReturnAndStackChannelsSupplyNoProof) {
        {TRI.StackPointer, TRI.IntReturnReg, TRI.IntReturnReg2})
     if (const auto Family = gprFamilyOf(Arch::X64, Register))
       EXPECT_EQ(Proof.at(0x1000) & (GPRFamilyMask{1} << *Family), 0u);
+}
+
+TEST(CallRegisterUnread, SuccessorsUseIDsAndLocalBranchesUseAddresses) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  auto &Entry = F.Blocks[0];
+  // The third block is earlier in memory than the second.
+  Entry.StartAddr = F.Entry;
+  F.Blocks[1].StartAddr = 0x1020;
+  F.Blocks[2].StartAddr = 0x1010;
+  LowOp Branch;
+  Branch.Opcode = NdOp::BRANCH;
+  Branch.Addr = F.Entry;
+  Branch.addInput(NdVar::address(0x1010, 8));
+  Entry.Ops.push_back(Branch);
+  for (unsigned I : {1u, 2u}) {
+    auto &Op = F.Blocks[I].Ops.emplace_back();
+    Op.Opcode = NdOp::RETURN;
+    Op.Addr = F.Blocks[I].StartAddr;
+  }
+  for (bool Sparse : {false, true}) {
+    SCOPED_TRACE(Sparse);
+    Entry.Id = 0;
+    F.Blocks[1].Id = Sparse ? std::numeric_limits<int>::max() : 1;
+    F.Blocks[2].Id = Sparse ? std::numeric_limits<int>::min() : 2;
+    Entry.Succs = {F.Blocks[2].Id};
+    const auto Effect = localRegisterEffect(Image, F);
+    ASSERT_EQ(Effect.Blocks.size(), 3u);
+    EXPECT_EQ(Effect.Blocks.front().Succs, std::vector<size_t>{2});
+    EXPECT_TRUE(Effect.Callees.empty());
+    EXPECT_FALSE(Effect.BodyUnknown);
+    EXPECT_FALSE(Effect.UnknownObservers);
+  }
+  F.Blocks[1].Id = F.Blocks[2].Id;
+  const auto Repeated = localRegisterEffect(Image, F);
+  EXPECT_TRUE(Repeated.BodyUnknown);
+  EXPECT_TRUE(Repeated.UnknownObservers);
+  ASSERT_EQ(Repeated.Blocks.size(), 3u);
+  EXPECT_EQ(Repeated.Blocks.front().Succs, std::vector<size_t>{2});
+
+  // An unknown ID is not the entry block, and an external branch
+  // still contributes its callee even with an incomplete edge list.
+  F.Blocks[1].Id = 1;
+  F.Blocks[2].Id = 2;
+  Entry.Succs = {-1};
+  Entry.Ops.front().Inputs[0] = NdVar::address(0x2000, 8);
+  const auto Missing = localRegisterEffect(Image, F);
+  EXPECT_TRUE(Missing.BodyUnknown);
+  EXPECT_TRUE(Missing.UnknownObservers);
+  ASSERT_EQ(Missing.Blocks.size(), 3u);
+  EXPECT_TRUE(Missing.Blocks.front().Succs.empty());
+  EXPECT_TRUE(Missing.Callees.contains(0x2000));
 }
 
 TEST(CallRegisterUnread, BodyProjectionRetainsUnmodeledEntryObservers) {

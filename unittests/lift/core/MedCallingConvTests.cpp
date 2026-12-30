@@ -17,6 +17,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
+#include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
@@ -12860,6 +12861,192 @@ TEST(CallRegisterEffects,
       }
 }
 
+TEST(CallRegisterEffects, RetainedReadsFollowChangesThroughACycle) {
+  // A and B read each other's inputs. A third function calls A through
+  // a known pointer. The fourth is independent of the cycle.
+  constexpr va_t A = 0x1000, B = 0x2000, Caller = 0x3000, Other = 0x4000;
+  std::map<va_t, std::shared_ptr<const LocalRegisterEffect>> Owners;
+  const auto Define = [&](va_t Entry, va_t Target, uint8_t Width,
+                          bool Partial = false) {
+    auto F = std::make_shared<LocalRegisterEffect>();
+    F->UnknownEntryReads = Partial;
+    RegisterStep Step;
+    Step.Reads[2] = Width;
+    if (Entry == Caller) {
+      Step.UnknownCall = true;
+      Step.ArgumentsFrom = Target;
+    } else if (Target != InvalidVA) {
+      F->Callees.insert(Target);
+      Step.Callee = Target;
+    }
+    F->Blocks.push_back({{Step}, {}});
+    Owners[Entry] = std::move(F);
+  };
+  Define(A, B, 0);
+  Define(B, A, 8);
+  Define(Caller, A, 0);
+  Define(Other, InvalidVA, 2);
+  RetainedCallReads Last;
+  const auto Check = [&](uint8_t Expected) {
+    LocalRegisterEffectRefs Refs;
+    RetainedCallReads Next;
+    for (const auto &[Entry, Owner] : Owners) {
+      Refs[Entry] = Owner.get();
+      Next.Entries[Entry].Owner = Owner;
+    }
+    const auto Fresh = solveCallRegisterEffects(Refs, 0xffff, 0xff);
+    const auto Kept = solveRetainingCallReads(Refs, 0xffff, 0xff, &Last, Next);
+    EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+    EXPECT_EQ(Kept.MayWrite, Fresh.MayWrite);
+    EXPECT_EQ(Kept.Unread, Fresh.Unread);
+    ASSERT_TRUE(Kept.EntryReads.count(Caller));
+    EXPECT_EQ(Kept.EntryReads.at(Caller)[2], Expected);
+    EXPECT_EQ(Kept.EntryReads.at(Other)[2], 2u);
+    Last = std::move(Next);
+  };
+  Check(8);
+  Check(8);
+  // The old owner can still be alive while a different body is current.
+  auto Old = Owners.at(B);
+  Define(B, A, 1);
+  Check(1);
+  // Add an unrelated function as B disappears. The number of entries
+  // stays the same but the caller must lose the old input.
+  Owners.erase(B);
+  Define(0x5000, InvalidVA, 8);
+  Check(0);
+  Owners.erase(0x5000);
+  Check(0);
+  Define(B, A, 4, true);
+  Check(4);
+  Owners[B] = std::move(Old);
+  Check(8);
+}
+
+TEST(CallRegisterEffects, RetainedDependenciesTrackChangingTailTargets) {
+  // Keep the first three bodies alive. A normal call to a pair of
+  // tail calls must follow a target that enters and leaves the graph.
+  constexpr va_t Caller = 0x4000, Direct = 0x5000, Indirect = 0x6000;
+  constexpr va_t Body = 0x1000;
+  std::map<va_t, std::shared_ptr<const LocalRegisterEffect>> Owners;
+  const auto Define = [&](va_t Entry, RegisterStep Step) {
+    auto F = std::make_shared<LocalRegisterEffect>();
+    if (Step.Callee != InvalidVA)
+      F->Callees.insert(Step.Callee);
+    F->Blocks.emplace_back().Steps.push_back(Step);
+    Owners[Entry] = std::move(F);
+  };
+  RegisterStep Call;
+  Call.Callee = Direct;
+  Define(Caller, Call);
+  RegisterStep Tail;
+  Tail.Callee = Indirect;
+  Tail.TailCallee = true;
+  Define(Direct, Tail);
+  RegisterStep ThroughSlot;
+  ThroughSlot.UnknownTailCall = true;
+  ThroughSlot.ArgumentsFrom = Body;
+  Define(Indirect, ThroughSlot);
+
+  RetainedCallReads Last;
+  for (uint8_t Width : {0, 8, 8, 0, 4, 0}) {
+    if (!Width) {
+      Owners.erase(Body);
+    } else if (!Owners.count(Body)) {
+      RegisterStep Read;
+      Read.Reads[2] = Width;
+      Define(Body, Read);
+    }
+    LocalRegisterEffectRefs Refs;
+    RetainedCallReads Next;
+    for (const auto &[Entry, Owner] : Owners) {
+      Refs[Entry] = Owner.get();
+      Next.Entries[Entry].Owner = Owner;
+    }
+    const auto Fresh = solveCallRegisterEffects(Refs, 0xffff, 0xff);
+    const auto Kept = solveRetainingCallReads(Refs, 0xffff, 0xff, &Last, Next);
+    EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+    EXPECT_EQ(Kept.MayWrite, Fresh.MayWrite);
+    EXPECT_EQ(Kept.EntryReads.count(Direct), unsigned(Width != 0));
+    EXPECT_EQ(Kept.EntryReads.count(Indirect), unsigned(Width != 0));
+    ASSERT_TRUE(Kept.EntryReads.count(Caller));
+    EXPECT_EQ(Kept.EntryReads.at(Caller)[2], Width);
+    Last = std::move(Next);
+  }
+}
+
+TEST(CallRegisterEffects, RetainedReadsStillObserveForwardedStackSlots) {
+  // The consumer does not need stack counts, but a register feeding a
+  // pushed argument depends on the callee's forwarded stack bound.
+  constexpr va_t Caller = 0x1000, Forward = 0x2000, Body = 0x3000;
+  auto F = std::make_shared<LocalRegisterEffect>();
+  StackSlotArgumentRead Slot;
+  Slot.Family = 2;
+  Slot.Width = 4;
+  Slot.Observers.emplace_back(Forward, 2);
+  F->SlotReads.push_back(std::move(Slot));
+  RegisterStep Step;
+  Step.SlotRead = 0;
+  F->Blocks.push_back({{Step}, {}});
+  auto Tail = std::make_shared<LocalRegisterEffect>();
+  Tail->StackTailCallees.insert(Body);
+  RetainedCallReads Previous;
+  for (int Count : {2, 3, 0, -1, 1}) {
+    auto B = std::make_shared<LocalRegisterEffect>();
+    B->UnknownStackReads = Count < 0;
+    if (Count >= 0)
+      B->StackArgs = Count;
+    LocalRegisterEffectRefs Refs = {
+        {Caller, F.get()}, {Forward, Tail.get()}, {Body, B.get()}};
+    RetainedCallReads Next;
+    Next.Entries[Caller].Owner = F;
+    Next.Entries[Forward].Owner = Tail;
+    Next.Entries[Body].Owner = B;
+    const auto Kept =
+        solveRetainingCallReads(Refs, 0xffff, 0xff, &Previous, Next,
+                                CallRegisterOutput::ReadsAndWrites);
+    const auto Fresh = solveCallRegisterEffects(Refs, 0xffff, 0xff);
+    EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+    ASSERT_TRUE(Kept.EntryReads.contains(Caller));
+    EXPECT_EQ(Kept.EntryReads.at(Caller)[2], Count > 2 || Count < 0 ? 4 : 0);
+    Previous = std::move(Next);
+  }
+}
+
+TEST(CallRegisterEffects, UnknownWritesReachAnOtherwiseEmptyCycle) {
+  std::map<va_t, LocalRegisterEffect> Bodies;
+  for (va_t I = 1; I < 64; ++I)
+    Bodies[I].Callees.insert(I + 1);
+  Bodies[64].Callees = {1, 65};
+  Bodies[65].CallsFixedContract = true;
+  Bodies[65].CallClobbers = 2;
+  Bodies[66].Writes = 4;
+  Bodies[66].BodyWrites = 8;
+  for (auto &[Entry, Effect] : Bodies)
+    Effect.BodyUnknown = false;
+  const auto Check = [&](bool Known, GPRFamilyMask Writes) {
+    const auto Summary = solveCallRegisterEffects(Bodies, 0xff, 0xff);
+    for (va_t I = 1; I <= 65; ++I) {
+      ASSERT_EQ(Summary.MayWrite.contains(I), Known);
+      if (Known)
+        EXPECT_EQ(Summary.MayWrite.at(I), Writes);
+      EXPECT_FALSE(Summary.BodyMayWrite.contains(I));
+    }
+    EXPECT_EQ(Summary.MayWrite.at(66), 4u);
+    EXPECT_EQ(Summary.BodyMayWrite.at(66), 8u);
+  };
+  Check(true, 2);
+  Bodies[65].CallsFixedContract = false;
+  Bodies[65].BodyUnknown = true;
+  Check(true, 0);
+  Bodies[65].Unknown = true;
+  Check(false, 0);
+  Bodies[65].Unknown = false;
+  Bodies[65].BodyUnknown = false;
+  Bodies[65].Callees.insert(67);
+  Check(false, 0);
+}
+
 TEST(CallRegisterEffects, EntryReadsCrossChainsCyclesAndPointerCalls) {
   // 0x1000 calls 0x1100, which calls 0x1200: callers precede their callees
   // in address order.  0x1200 and 0x1300 call each other, and 0x1400 calls
@@ -12904,6 +13091,135 @@ TEST(CallRegisterEffects, EntryReadsCrossChainsCyclesAndPointerCalls) {
     EXPECT_EQ(Reads[Family(x86reg::R8)], 4u);
     EXPECT_EQ(Reads[Family(x86reg::RCX)], 0u);
   }
+}
+
+TEST(CallRegisterEffects, UnresolvedTailHasNoEntrySummary) {
+  std::map<va_t, LocalRegisterEffect> Bodies;
+  RegisterStep Tail, Call, Read;
+  Tail.UnknownTailCall = true;
+  Tail.TailCallee = true;
+  Read.Reads[3] = 4;
+  Bodies[0x1000].Blocks = {{{Read, Tail}, {}}};
+  Call.Callee = 0x1000;
+  Bodies[0x2000].Blocks = {{{Call}, {}}};
+
+  // The indirect tail has no target. Its body's certain input still
+  // reaches the caller, without publishing a prototype for that body.
+  const auto R = solveCallRegisterEffects(Bodies, 0xffff, 0xff);
+  EXPECT_FALSE(R.EntryReads.contains(0x1000));
+  ASSERT_TRUE(R.EntryReads.contains(0x2000));
+  EXPECT_EQ(R.EntryReads.at(0x2000), Read.Reads);
+}
+
+TEST(CallRegisterEffects, RecursiveReadersDoNotInheritVariableInputs) {
+  // The partial reader makes the solver enter the cycle at 3. The
+  // register is in the declared layout, but the call decides whether
+  // its variable argument is present. No visit to 4 may take it from 3.
+  std::map<va_t, LocalRegisterEffect> F;
+  RegisterStep ToPartial, ToThree, ToFour, Read;
+  ToPartial.Callee = 2;
+  ToThree.Callee = 3;
+  ToFour.Callee = 4;
+  Read.Reads[1] = 1;
+  F[1].Blocks = {{{ToPartial, ToFour}, {}}};
+  F[2].UnknownEntryReads = true;
+  F[2].Blocks = {{{ToThree}, {}}};
+  F[3].Blocks = {{{Read, ToFour}, {}}};
+  F[4].Blocks = {{{ToThree}, {}}};
+  std::map<va_t, StatedCallRegisters> Stated;
+  Stated[3].Parameters[1] = 1;
+  Stated[3].VariadicFrom = 1;
+  Stated[3].Variable = GPRFamilyMask{1} << 1;
+  LocalRegisterEffectRefs Refs;
+  for (const auto &[Entry, Effect] : F)
+    Refs[Entry] = &Effect;
+  const auto Result =
+      solveCallRegisterEffects(Refs, 0xff, 0xff, {}, {}, {}, {}, Stated);
+  EXPECT_FALSE(Result.EntryReads.count(2));
+  EXPECT_EQ(Result.EntryReads.at(3)[1], 1u);
+  EXPECT_EQ(Result.EntryReads.at(4)[1], 0u);
+
+  // Dropping both callers changes the visit order in a solver that
+  // processes all complete readers first. The cycle has the same inputs.
+  Refs.erase(1);
+  Refs.erase(2);
+  const auto Cycle =
+      solveCallRegisterEffects(Refs, 0xff, 0xff, {}, {}, {}, {}, Stated);
+  EXPECT_EQ(Cycle.EntryReads.at(3)[1], 1u);
+  EXPECT_EQ(Cycle.EntryReads.at(4)[1], 0u);
+
+  Stated[3].Variable = 0;
+  const auto Fixed =
+      solveCallRegisterEffects(Refs, 0xff, 0xff, {}, {}, {}, {}, Stated);
+  EXPECT_EQ(Fixed.EntryReads.at(4)[1], 1u);
+}
+
+TEST(CallRegisterEffects, PartialReadersBetweenFixedAndIncompleteEntries) {
+  std::map<va_t, LocalRegisterEffect> F;
+  RegisterStep Call, Read;
+  Call.Callee = 4;
+  F[1].Blocks = {{{Call, Call}, {}}};
+  F[2].Incomplete = true;
+  F[3].Blocks = {{{Call}, {}}};
+  F[4].UnknownEntryReads = true;
+  Call.Callee = 6;
+  F[4].Blocks = {{{Call, Call}, {}}};
+  F[5].Incomplete = true;
+  Read.Reads[7] = 4;
+  Call.Callee = 1;
+  F[6].Blocks = {{{Read, Call}, {}}};
+
+  // The fixed entry ignores its own blocks. The partial entry has
+  // no published summary, but its certain reads reach both calls to it.
+  GPRReadWidths Fixed{};
+  Fixed[3] = 8;
+  const auto R = solveCallRegisterEffects(F, 0, 0, {}, {{3, Fixed}});
+  ASSERT_EQ(R.EntryReads.size(), 3u);
+  EXPECT_EQ(R.EntryReads.at(3), Fixed);
+  EXPECT_EQ(R.EntryReads.at(6), Read.Reads);
+  EXPECT_EQ(R.EntryReads.at(1), Read.Reads);
+  EXPECT_FALSE(R.EntryReads.contains(4));
+}
+
+TEST(CallRegisterEffects, EntryReadsReachEveryReaderOfACyclicBlock) {
+  constexpr uint8_t X0 = kX64VectorFamilyBase;
+  const auto Copy = [](uint8_t To, uint8_t From) {
+    RegisterStep S;
+    S.VectorCopy = {{To, From}};
+    S.Kills = GPRFamilyMask(1) << To;
+    return S;
+  };
+  RegisterStep Read;
+  Read.Reads[X0] = 8;
+  std::map<va_t, LocalRegisterEffect> Funcs;
+  // On successive iterations the read depends on xmm0, xmm1, then xmm2.
+  Funcs[0x1000].Blocks = {
+      {{Read, Copy(X0, X0 + 1), Copy(X0 + 1, X0 + 2)}, {0}}};
+
+  // Both readers of block 1 precede it in the reverse sweep. Its highest
+  // reader is the only path to the xmm2 input. Block 4 is unrelated.
+  Funcs[0x2000].Blocks = {{{}, {2, 3}},
+                          {{Read}, {0}},
+                          {{Copy(X0, X0 + 1)}, {1}},
+                          {{Copy(X0, X0 + 2)}, {1}},
+                          {{Read}, {}}};
+  // A change can travel back through several blocks which are read in
+  // forward order. A successor past the end contributes nothing.
+  RegisterStep Partial;
+  Partial.LowWrites[X0] = 4;
+  Partial.LowWrites[X0 + 1] = 8;
+  RegisterStep Both = Read;
+  Both.Reads[X0 + 1] = 8;
+  Funcs[0x3000].Blocks = {
+      {{Partial}, {3, 4}}, {{Both}, {}}, {{}, {1}}, {{}, {2}}};
+  const auto Args = vectorArgumentFamilies(3);
+  const auto Summaries = solveCallRegisterEffects(Funcs, Args, Args);
+  GPRReadWidths Expected{};
+  Expected[X0] = Expected[X0 + 1] = Expected[X0 + 2] = 8;
+  EXPECT_EQ(Summaries.EntryReads.at(0x1000), Expected);
+  Expected[X0] = 0;
+  EXPECT_EQ(Summaries.EntryReads.at(0x2000), Expected);
+  EXPECT_EQ(Summaries.EntryReads.at(0x3000), Read.Reads);
 }
 
 TEST(CallRegisterEffects, AScalarFloatReadIsTheLowLaneOfItsVectorRegister) {
@@ -13115,6 +13431,82 @@ TEST(CallRegisterEffects, APreservedFamilyKeepsTheBytesItTracks) {
   EXPECT_FALSE(
       callPreservesRegisterBytes(Arch::AArch64, ~uint32_t(0), 16 * 8, 8));
   EXPECT_FALSE(callPreservesRegisterBytes(Arch::AArch64, ~uint32_t(0), 248, 8));
+}
+
+TEST(CallRegisterEffects, FixedEntriesStopUnknownTailDependencies) {
+  // An alternating chain of direct and function-pointer tail calls.
+  // Its last target is missing. A fixed contract in the middle must
+  // stop propagation at that entry, independently for stack and GPRs.
+  std::map<va_t, LocalRegisterEffect> Functions;
+  for (va_t I = 1; I <= 64; ++I) {
+    auto &F = Functions[I];
+    F.StackTailCallees.insert(I + 1);
+    RegisterStep Tail;
+    if (I % 2) {
+      Tail.UnknownTailCall = true;
+      Tail.ArgumentsFrom = I + 1;
+    } else {
+      Tail.TailCallee = true;
+      Tail.Callee = I + 1;
+    }
+    F.Blocks.emplace_back().Steps.push_back(Tail);
+  }
+  const auto Unknown = solveCallRegisterEffects(Functions, 0xff, 0xff);
+  EXPECT_TRUE(Unknown.EntryReads.empty());
+  EXPECT_TRUE(Unknown.EntryStackArgs.empty());
+  Functions[4].StackArgs = 7;
+  Functions[32].UnknownStackReads = true;
+  const auto Fixed = solveCallRegisterEffects(
+      Functions, 0xff, 0xff, {}, {{17, GPRReadWidths{}}}, {{32, 3}});
+  ASSERT_EQ(Fixed.EntryReads.size(), 17u);
+  ASSERT_EQ(Fixed.EntryStackArgs.size(), 32u);
+  EXPECT_TRUE(Fixed.EntryReads.count(1));
+  EXPECT_FALSE(Fixed.EntryReads.count(18));
+  EXPECT_EQ(Fixed.EntryStackArgs.at(1), 7);
+  EXPECT_EQ(Fixed.EntryStackArgs.at(5), 3);
+
+  // Close the same chain into a cycle. The largest local stack read
+  // now reaches every member, including the last one.
+  Functions[32].UnknownStackReads = false;
+  Functions[64].StackTailCallees = {1};
+  Functions[64].Blocks[0].Steps[0].Callee = 1;
+  const auto Cycle = solveCallRegisterEffects(Functions, 0xff, 0xff);
+  ASSERT_EQ(Cycle.EntryReads.size(), 64u);
+  ASSERT_EQ(Cycle.EntryStackArgs.size(), 64u);
+  for (const auto &[Entry, Count] : Cycle.EntryStackArgs)
+    EXPECT_EQ(Count, 7) << Entry;
+}
+
+TEST(CallRegisterEffects, PlainReadsCrossByteGroupsButStopAtCalls) {
+  LocalRegisterEffect Effect;
+  Effect.Blocks.resize(1);
+  auto &Steps = Effect.Blocks.front().Steps;
+  Steps.resize(6);
+  Steps[0].Kills = GPRFamilyMask{1} << 7;
+  Steps[0].LowWrites[8] = 2;
+  Steps[0].LowWrites[15] = 2;
+  // Leave an empty step inside the run. The vector families start at 16.
+  Steps[2].Reads[7] = 8;
+  Steps[2].Reads[8] = 2;
+  Steps[2].Reads[15] = 4;
+  Steps[2].Reads[16] = 16;
+  Steps[2].Reads.back() = 8;
+  Steps[3].Callee = 0x8000;
+  Steps[4].Reads[7] = 8;
+  Steps[5].Reads[16] = 4;
+
+  joinPlainSteps(Effect);
+  ASSERT_EQ(Steps.size(), 3u);
+  GPRReadWidths Before{}, After{};
+  Before[15] = 4;
+  Before[16] = 16;
+  Before.back() = 8;
+  After[7] = 8;
+  After[16] = 4;
+  EXPECT_EQ(Steps[0].Reads, Before);
+  EXPECT_EQ(Steps[0].Kills, GPRFamilyMask{1} << 7);
+  EXPECT_EQ(Steps[1].Callee, 0x8000u);
+  EXPECT_EQ(Steps[2].Reads, After);
 }
 
 TEST(CallRegisterEffects, JoinedPlainStepsSolveAsTheirSteps) {
