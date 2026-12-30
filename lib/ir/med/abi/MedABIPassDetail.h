@@ -243,6 +243,17 @@ std::map<int64_t, MedVar> callSetupStackStores(
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep = true);
 
+namespace safety::detail {
+class ExactPhiGraph;
+}
+
+/// Verify that at least one ordinary PHI edge supplies the original
+/// argument register, with no intervening write or call on any such path.
+bool incomingArgumentOnPhiEdge(const MedFunc &Func, const MedBlock &Block,
+                               const PhiNode &Phi,
+                               const safety::detail::ExactPhiGraph &Graph,
+                               size_t &Remaining, size_t BeforeOp = 0);
+
 /// Whether \p Func, on x86-64 System V or Windows, passes the integer
 /// arguments it is entered with on to a routine one of them names. It writes
 /// no argument register and returns after its one indirect call, possibly

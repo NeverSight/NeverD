@@ -157,6 +157,60 @@ bool forwardsThroughArgument(const MedFunc &Func,
 }
 } // namespace
 
+// Visit full predecessor blocks, except for the first visit to the use.
+// A PHI limits only that first step to the edges carrying the entry value.
+static bool
+incomingArgumentReaches(const MedFunc &Func, const MedBlock &Use,
+                        size_t UseIndex, size_t &Remaining, const auto &Lookup,
+                        const auto &Clobbers,
+                        const safety::detail::ExactPhiGraph *Graph = nullptr,
+                        const std::set<int> *Incoming = nullptr) {
+  std::vector<std::pair<const MedBlock *, size_t>> Work{{&Use, UseIndex}};
+  std::set<int> Seen;
+  bool ReachedEntry = false;
+  while (!Work.empty()) {
+    auto [B, End] = Work.back();
+    Work.pop_back();
+    if (!Remaining || End > B->Ops.size() || !B->ExceptionalPreds.empty())
+      return false;
+    --Remaining;
+    // Revisit the call block on a backedge: the entire previous iteration,
+    // including its calls, must preserve the incoming value as well.
+    if (End == B->Ops.size() && !Seen.insert(B->Id).second)
+      continue;
+    if (Graph && (B->isRuntimeEntry() || B->Preds.size() > Remaining ||
+                  !Graph->hasCompleteNormalPredecessors(*B)))
+      return false;
+    auto Root = Func.ModuleAnalysisRoots.lower_bound(B->StartAddr);
+    if (Root != Func.ModuleAnalysisRoots.end() &&
+        (*Root == B->StartAddr || *Root < B->EndAddr) && *Root != Func.Entry)
+      return false;
+    for (size_t I = 0; I < End; ++I) {
+      if (!Remaining)
+        return false;
+      --Remaining;
+      if (Clobbers(B->Ops[I]))
+        return false;
+    }
+    if (B == &Func.Blocks.front()) {
+      ReachedEntry = true;
+      if (B->Preds.empty())
+        continue;
+    } else if (B->Preds.empty())
+      return false;
+    for (int Id : B->Preds) {
+      if (Incoming && B == &Use && End == UseIndex && !Incoming->contains(Id))
+        continue;
+      const MedBlock *P = Lookup(Id);
+      if (!P ||
+          (!Graph && std::count(P->Succs.begin(), P->Succs.end(), B->Id) != 1))
+        return false;
+      Work.emplace_back(P, P->Ops.size());
+    }
+  }
+  return ReachedEntry;
+}
+
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
@@ -167,53 +221,71 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
       C.Blocks ? *C.Blocks : OwnBlocks.emplace(C.Func);
   if (!Blocks.unique())
     return false;
-  std::vector<std::pair<const MedBlock *, size_t>> Work{
-      {&C.Blk, static_cast<size_t>(C.CallIdx)}};
-  std::set<int> Seen;
-  bool ReachedEntry = false;
-  while (!Work.empty()) {
-    auto [B, End] = Work.back();
-    Work.pop_back();
-    if (!Remaining-- || End > B->Ops.size() || !B->ExceptionalPreds.empty())
-      return false;
-    // Revisit the call block on a backedge: the entire previous iteration,
-    // including its calls, must preserve the incoming value as well.
-    if (End == B->Ops.size() && !Seen.insert(B->Id).second)
+  const auto Clobbers = [&](const MedOp &Op) {
+    if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
+        !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
+        !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
+          static_cast<unsigned>(ArgIndex) < C.Layout.Registers.size() &&
+          i386KeepsSetup(Op, C.Layout.Registers[ArgIndex])))
+      return true;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+        C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
+        !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0] == Op.Output))
+      return true;
+    return false;
+  };
+  return incomingArgumentReaches(
+      C.Func, C.Blk, C.CallIdx, Remaining,
+      [&](int Id) { return Blocks.first(Id); }, Clobbers);
+}
+
+bool incomingArgumentOnPhiEdge(const MedFunc &Func, const MedBlock &Block,
+                               const PhiNode &Phi,
+                               const safety::detail::ExactPhiGraph &Graph,
+                               size_t &Remaining, size_t BeforeOp) {
+  const auto &V = Phi.Output;
+  if (Func.SkippedSSA || !Func.CompleteLiftCoverage || Func.Blocks.empty() ||
+      !Func.Blocks.front().Preds.empty() ||
+      Graph.blockById(Block.Id) != &Block ||
+      !Func.Blocks.front().isFunctionEntry(Func.Entry) ||
+      &Block == &Func.Blocks.front() || Block.isRuntimeEntry() ||
+      Phi.ExceptionalEntry || V.Kind != MedVar::Reg || V.Id < 0 ||
+      V.SSAVer < 0 || !V.Size || Phi.Args.size() > Remaining ||
+      !Graph.hasCompleteIncoming(&Block - Func.Blocks.data(), Phi))
+    return false;
+  Remaining -= Phi.Args.size();
+  // The renamer uses version -1 only if no definition or alias displaced
+  // the original register. Do not reinterpret an unspecified clobber.
+  auto Entry = V;
+  Entry.SSAVer = -1;
+  std::set<int> Incoming;
+  for (const auto &[Pred, Arg] : Phi.Args) {
+    if (Arg.Kind != MedVar::Reg || Arg.SSAVer >= 0)
       continue;
-    auto Root = C.Func.ModuleAnalysisRoots.lower_bound(B->StartAddr);
-    if (Root != C.Func.ModuleAnalysisRoots.end() &&
-        (*Root == B->StartAddr || *Root < B->EndAddr) && *Root != C.Func.Entry)
+    if (!safety::detail::sameRegisterOccurrence(Entry, Arg))
       return false;
-    for (size_t I = 0; I < End; ++I) {
-      if (!Remaining--)
-        return false;
-      const auto &Op = B->Ops[I];
-      if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
-          !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
-            static_cast<unsigned>(ArgIndex) < C.Layout.Registers.size() &&
-            i386KeepsSetup(Op, C.Layout.Registers[ArgIndex])))
-        return false;
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
-          C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
-          !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-            Op.Inputs[0] == Op.Output))
-        return false;
-    }
-    if (B == &C.Func.Blocks.front()) {
-      ReachedEntry = true;
-      if (B->Preds.empty())
-        continue;
-    } else if (B->Preds.empty())
-      return false;
-    for (int Id : B->Preds) {
-      const MedBlock *P = Blocks.first(Id);
-      if (!P || std::count(P->Succs.begin(), P->Succs.end(), B->Id) != 1)
-        return false;
-      Work.emplace_back(P, P->Ops.size());
-    }
+    Incoming.insert(Pred);
   }
-  return ReachedEntry;
+  if (Incoming.empty())
+    return false;
+  const auto Overlaps = [&](const MedVar &Out) {
+    if (Out.Kind != MedVar::Reg)
+      return false;
+    if (!Out.Size)
+      return Out.RegOff == V.RegOff;
+    return Out.RegOff <= V.RegOff ? V.RegOff - Out.RegOff < Out.Size
+                                  : Out.RegOff - V.RegOff < V.Size;
+  };
+  return incomingArgumentReaches(
+      Func, Block, BeforeOp, Remaining,
+      [&](int Id) { return Graph.blockById(Id); },
+      [&](const MedOp &Op) {
+        return endsCallArgumentSetup(Op, /*RegistersOnly=*/true) ||
+               Overlaps(Op.Output) ||
+               llvm::any_of(Op.IntrinsicOutputs, Overlaps);
+      },
+      &Graph, &Incoming);
 }
 
 bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {

@@ -2889,6 +2889,7 @@ void recoverCallAbi(
   MedDefSiteIndex &DefSites = StackDeltas.definitions();
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
+  std::optional<safety::detail::ExactPhiGraph> ArgumentGraph;
   std::optional<OwnFramePlaces> OwnPlaces; // once a call asks
   const auto ownPlaces = [&]() -> const OwnFramePlaces & {
     if (!OwnPlaces)
@@ -3548,6 +3549,7 @@ void recoverCallAbi(
         if (AIt != CalleeRegArity->end())
           CalleeRegArgs = AIt->second;
       }
+      const int DirectRegisterArguments = CalleeRegArgs;
       // A variable this image's routine starts at passes that routine's.  The
       // call of a function that only forwards the arguments it is entered
       // with passes the function's own, which its read summary gives it
@@ -7391,6 +7393,38 @@ void recoverCallAbi(
             Op.ExactArguments = true;
             Op.ExactPointerInputs = LoggerPointers;
           }
+        }
+      }
+      // A complete PHI can supply a known internal call with the untouched
+      // argument along one edge. Keep the PHI as the operand: only its
+      // unwritten input denotes a parameter of this caller.
+      if ((isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
+          Fmt == BinaryFormat::ELF && DirectRegisterArguments > 0 &&
+          !ExternalArity && !Op.SourceCallHint && !Op.IntegerCallSignature &&
+          !Op.ScalarCallSignature && !Func.SourceTypeHint &&
+          !Func.ExactRegisterParameters && !Blk.Phis.empty() &&
+          IntPartSlots.size() == IntPart.size()) {
+        for (size_t I = 0; I < IntPart.size(); ++I) {
+          const int K = IntPartSlots[I];
+          const auto &V = IntPart[I];
+          if (K < 0 || K >= DirectRegisterArguments || K >= NumIntParamRegs ||
+              V.Kind != MedVar::Reg || V.RegOff != IntParamRegs[K] ||
+              K != DefaultIntegerLayout.registerIndex(V.RegOff) ||
+              V.Size != TRI.FullRegWidth || V.TheArch != TheArch ||
+              !takesIncomingRegister(V.RegOff) ||
+              (Func.MaxRegisterArguments >= 0 &&
+               K >= Func.MaxRegisterArguments))
+            continue;
+          const auto Site = DefSites.find(V);
+          if (!Site.Phi || Site.Ambiguous || Site.Block != &Blk ||
+              !safety::detail::sameRegisterOccurrence(Site.Phi->Output, V))
+            continue;
+          if (!ArgumentGraph)
+            ArgumentGraph.emplace(Func);
+          size_t Remaining = limits::kMaxCallSetupStackProofWork;
+          if (incomingArgumentOnPhiEdge(Func, Blk, *Site.Phi, *ArgumentGraph,
+                                        Remaining, Ctx.CallIdx))
+            PromoteParams.emplace(V.RegOff, V);
         }
       }
       // i386 can move EDX:EAX to ECX:EDX or push an incoming word for

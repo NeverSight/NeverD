@@ -396,6 +396,170 @@ TEST(CallArgumentRecovery, DarwinVariadicPointersUseTheNamedRegisterPrefix) {
     EXPECT_TRUE(Function.Params.empty());
   }
 }
+TEST(CallArgumentRecovery, ADirectCallMayForwardOneArmOfAnArgumentPhi) {
+  enum class Case {
+    Join,
+    Tail,
+    ReplacedAfterCall,
+    EarlierCall,
+    InBlockCall,
+    Write,
+    Missing,
+    Alias,
+    Unknown,
+    WrongRegister,
+    Short,
+    Exception,
+    Contract,
+    Bounded,
+    NoCallee,
+    HighHalf,
+    ExtraOutput,
+    Duplicate,
+    SideEntry,
+    WrongTag,
+    Mixed,
+    Incomplete,
+    Skipped,
+    Narrow,
+    Handler,
+    Backedge,
+    ExtraPath
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C :
+         {Case::Join,          Case::Tail,        Case::ReplacedAfterCall,
+          Case::EarlierCall,   Case::InBlockCall, Case::Write,
+          Case::Missing,       Case::Alias,       Case::Unknown,
+          Case::WrongRegister, Case::Short,       Case::Exception,
+          Case::Contract,      Case::Bounded,     Case::NoCallee,
+          Case::HighHalf,      Case::ExtraOutput, Case::Duplicate,
+          Case::SideEntry,     Case::WrongTag,    Case::Mixed,
+          Case::Incomplete,    Case::Skipped,     Case::Narrow,
+          Case::Handler,       Case::Backedge,    Case::ExtraPath}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
+      const auto &TRI = getTargetRegInfo(A);
+      const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
+      auto Image = image(A);
+      MedFunc Func;
+      Func.Entry = Entry;
+      Func.CompleteLiftCoverage = C != Case::Incomplete;
+      Func.SkippedSSA = C == Case::Skipped;
+      Func.Blocks.resize(3);
+      for (unsigned I = 0; I != Func.Blocks.size(); ++I) {
+        Func.Blocks[I].Id = I;
+        Func.Blocks[I].StartAddr = Entry + I * 16;
+        Func.Blocks[I].EndAddr = Entry + (I + 1) * 16;
+      }
+      auto &First = Func.Blocks[0];
+      auto &Other = Func.Blocks[1];
+      auto &Join = Func.Blocks[2];
+      First.Succs = {1, 2};
+      Other.Preds = {0};
+      Other.Succs = {2};
+      Join.Preds = {0, 1};
+      // a2 is not an explicit call-site read before SSA. Only one edge
+      // defines it. The other can still supply the incoming third argument.
+      const auto A2 = Layout.Registers[2];
+      auto In = reg(3, A2, Layout.SlotBytes, A);
+      In.SSAVer = -1;
+      auto Set = In;
+      Set.SSAVer = 0;
+      auto Merged = In;
+      Merged.SSAVer = 1;
+      Other.Ops.push_back(
+          operation(NdOp::COPY, Set, {MedVar::makeConst(7, Set.Size)}));
+      if (C == Case::Alias)
+        In = MedVar::makeUnspecified(In.Size, A);
+      if (C == Case::Unknown)
+        In.SSAVer = -2;
+      if (C == Case::WrongRegister)
+        In.RegOff = Layout.Registers[3];
+      if (C == Case::Short)
+        In.Size /= 2;
+      if (C == Case::WrongTag)
+        ++In.RenameTag;
+      if (C == Case::Mixed) {
+        Set.SSAVer = -1;
+        Set.Id++;
+      }
+      Join.Phis.push_back({Merged, {{0, In}, {1, Set}}});
+      if (C == Case::HighHalf)
+        First.Ops.push_back(operation(NdOp::COPY, reg(4, A2 + 4, 4, A),
+                                      {MedVar::makeConst(0, 4)}));
+      if (C == Case::ExtraOutput) {
+        auto Op = operation(NdOp::COPY, reg(4, Layout.Registers[3], 8, A),
+                            {MedVar::makeConst(0, 8)});
+        Op.IntrinsicOutputs.push_back(reg(5, A2 + 1, 1, A));
+        First.Ops.push_back(Op);
+      }
+      if (C == Case::Duplicate)
+        First.Succs.push_back(2);
+      if (C == Case::SideEntry)
+        Func.ModuleAnalysisRoots.insert(First.StartAddr + 4);
+      if (C == Case::Handler)
+        Join.Phis.front().ExceptionalEntry = In;
+      if (C == Case::Backedge) {
+        Join.Succs = {0};
+        First.Preds = {2};
+      }
+      if (C == Case::ExtraPath)
+        Other.Succs.push_back(0);
+      if (C == Case::Missing)
+        First.Succs.pop_back();
+      if (C == Case::Exception)
+        First.ExceptionalPreds.push_back(
+            {1, Entry, ExceptionalEdgeKind::CxxCleanup});
+      if (C == Case::Contract)
+        Func.ExactRegisterParameters = true;
+      if (C == Case::Bounded)
+        Func.MaxRegisterArguments = 2;
+      if (C == Case::Write)
+        First.Ops.push_back(
+            operation(NdOp::COPY, reg(4, A2, 4, A), {MedVar::makeConst(0, 4)}));
+      if (C == Case::EarlierCall || C == Case::InBlockCall ||
+          C == Case::ReplacedAfterCall) {
+        auto Earlier = operation(NdOp::CALL, {}, {MedVar::makeConst(Slot, 8)});
+        Earlier.CallSiteId = 1;
+        if (C == Case::ReplacedAfterCall)
+          Other.Ops.insert(Other.Ops.begin(), Earlier);
+        else
+          (C == Case::EarlierCall ? First : Join).Ops.push_back(Earlier);
+      }
+      for (int K = 0; K != 2; ++K)
+        Join.Ops.push_back(operation(
+            NdOp::COPY, reg(K + 1, Layout.Registers[K], Layout.SlotBytes, A),
+            {MedVar::makeConst(K, Layout.SlotBytes)}));
+      auto Call = operation(NdOp::CALL, reg(20, TRI.IntReturnReg, 8, A),
+                            {MedVar::makeConst(Callee, 8)});
+      Call.Addr = Join.StartAddr + 8;
+      Call.CallSiteId = 2;
+      Call.IsTailCall = C == Case::Tail;
+      Join.Ops.push_back(Call);
+      const std::map<va_t, std::string> Names{{Callee, "combine"}};
+      std::map<va_t, int> Counts;
+      if (C != Case::NoCallee)
+        Counts[Callee] = C == Case::Narrow ? 2 : 3;
+      auto Total = Counts;
+      recoverCallAbi(Func, A, Names, &Image, &Counts, &Total);
+      const bool Passed =
+          C == Case::Join || C == Case::Tail || C == Case::ReplacedAfterCall;
+      bool HasThird = false;
+      for (const auto &P : Func.Params)
+        HasThird |= P.RegOff == A2 && P.Size == TRI.FullRegWidth;
+      EXPECT_EQ(HasThird, Passed);
+      if (!Passed)
+        continue;
+      const auto *Info = Func.findCall(Join.Id, Join.Ops.size() - 1);
+      ASSERT_TRUE(Info);
+      ASSERT_EQ(Info->Args.size(), 3u);
+      EXPECT_EQ(Info->Args[2], Merged);
+      EXPECT_EQ(Info->Args[2].Kind, MedVar::Reg);
+      EXPECT_EQ(Func.Params.size(), 3u);
+    }
+}
+
 TEST(CallArgumentRecovery, DynamicSetupKeepsUntouchedLeadingInputs) {
   for (Arch A : Architectures) {
     if (A == Arch::X86)
