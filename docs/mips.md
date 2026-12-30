@@ -3786,6 +3786,19 @@ path around the call the register may still hold its incoming value. A
 join of these paths does not define a result. A write after the join, for
 example `li v0,7` before a return, still supplies the result on both paths.
 
+The GNU declarations of `strcpy`, `strncpy`, `strcat`, `strncat`, `memcpy`,
+`memmove` and `memset` return their destination. The return-link check
+can therefore trace a published pointer through a bound call after it
+proves the destination, the other arguments and the target independent of
+the current frame. A patched import or a user prototype does not establish
+that relation. The call and its actual result remain in the source.
+
+For a copy into the frame the write range still has to leave the saved
+link intact. With or without a declaration, the check follows the writes
+of a0 and a2, including those in the delay slot. For n32 it matches the
+low word of each bound operand to the same full register definition.
+The exemption applies only to the destination of a bounded byte transfer.
+
 The six integer conversions from `strtol` through `strtoumax` take a
 string, a pointer to the end pointer and an `int` base. The result of
 `strtol` or `strtoul` has the width of `long`. The signed and unsigned

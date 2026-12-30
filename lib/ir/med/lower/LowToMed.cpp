@@ -92,6 +92,7 @@
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
 #include "neverd/ir/med/X86/X86ReturnSlot.h"
+#include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -2746,6 +2747,28 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   NextVarId = 0;
+  // Record the original binding while a captured register target still
+  // names its slot. Keep the indirect call and its actual return value.
+  llvm::SmallVector<uint32_t, 2> ReturnedDestinations;
+  const auto ReturnsDestination = [&](va_t Target) {
+    if (!Image || !Image->isELF() || Image->IsRelocatable ||
+        Image->functionHasBytePatch(Low.Entry) ||
+        importOwnRoutine(*Image, CallArgumentSources, Target))
+      return false;
+    const Import *Bound = Image->findImportAt(Target);
+    if (!Bound)
+      Bound = Image->findImportStubAt(Target);
+    if (!Bound || !Bound->IATAddr ||
+        Image->hasBytePatchIn(Bound->IATAddr, Image->getPointerSize()) ||
+        (UserPrototypeCallees &&
+         (UserPrototypeCallees->contains(Target) ||
+          UserPrototypeCallees->contains(Bound->IATAddr))) ||
+        importCalleeName(*Image, Target) != Bound->Name)
+      return false;
+    const auto Prototype = libc::gnuScalarPrototype(
+        Bound->Name, libc::libcVariantOf(*Image), Image->getPointerSize());
+    return Prototype && Prototype->ReturnedParameter == 0;
+  };
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -3841,6 +3864,15 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.SourceCallHint = std::make_shared<const SourceCallTypeHint>(*Site);
       } else if (!bindFormattedCall(MB, MOp, LOp))
         applyCallRegisterEffect(MB, MOp, LOp, TailCall);
+      if (QualifyMIPSReturns && MOp.ScalarCallSignature &&
+          MOp.ScalarCallSignature->ReturnKind == NdTypeKind::Ptr &&
+          MOp.CallSiteId && !MOp.SourceCallHint && !CallArgumentsFrom &&
+          !TailCall && LOp.NumInputs) {
+        const va_t Target =
+            LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
+        if (Target && ReturnsDestination(Target))
+          ReturnedDestinations.push_back(MOp.CallSiteId);
+      }
       // A write barrier defines only the buffer space it returns, in its own
       // register, and returns nothing where it performs the store itself
       // (GoWriteBarrierKind): no result register changes.
@@ -4971,7 +5003,8 @@ MedFunc LowToMedConverter::convertFunction(
                   (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
               : nullptr,
-          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry);
+          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry,
+          ReturnedDestinations);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {

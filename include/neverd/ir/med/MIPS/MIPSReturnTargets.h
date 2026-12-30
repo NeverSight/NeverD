@@ -56,6 +56,8 @@ void recoverMIPSTransferSpills(
 /// destination. It does not establish the actual destination or count.
 /// IsLocalEntry authenticates an independent classic procedure entry for
 /// a direct transfer that supplies the unchanged caller link and stack.
+/// ReturnedDestinations lists in order the call sites bound to an imported
+/// routine that returns its first pointer argument.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
@@ -64,7 +66,8 @@ bool hasMIPSSourceReturnTargets(
     llvm::ArrayRef<uint64_t> SavedFPRs = {},
     llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
     MIPSReturnFrameFacts *Frames = nullptr,
-    llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr);
+    llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr,
+    llvm::ArrayRef<uint32_t> ReturnedDestinations = {});
 
 } // namespace neverd
 

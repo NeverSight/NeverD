@@ -776,7 +776,31 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
       }
     }
     EXPECT_FALSE(Prototype("freeaddrinfo"));
-    EXPECT_FALSE(Prototype("strcpy"));
+    for (const char *Name : {"strcpy", "strncpy", "strcat", "strncat", "memcpy",
+                             "memmove", "memset"}) {
+      SCOPED_TRACE(Name);
+      const auto Copy = Prototype(Name);
+      ASSERT_TRUE(Copy);
+      EXPECT_EQ(Copy->ReturnedParameter, 0u);
+      EXPECT_EQ(Copy->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Copy->ReturnType->Size, Bytes);
+      const bool Two = Copy->Name == "strcpy" || Copy->Name == "strcat";
+      ASSERT_EQ(Copy->Params.size(), Two ? 2u : 3u);
+      EXPECT_EQ(Copy->Params[0].second->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Copy->Params[0].second->Size, Bytes);
+      const auto &Source = Copy->Params[1].second;
+      const bool Fill = Copy->Name == "memset";
+      EXPECT_EQ(Source->Kind, Fill ? NdTypeKind::Int : NdTypeKind::Ptr);
+      EXPECT_EQ(Source->Size, Fill ? 4 : Bytes);
+      if (!Two) {
+        EXPECT_EQ(Copy->Params[2].second->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Copy->Params[2].second->Size, Bytes);
+        EXPECT_FALSE(Copy->Params[2].second->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+    }
+    EXPECT_FALSE(Prototype("stpcpy"));
+    EXPECT_FALSE(Prototype("__strcpy_chk"));
     EXPECT_FALSE(Prototype("strlen_helper"));
     EXPECT_FALSE(Prototype("strtol_l"));
     EXPECT_FALSE(Prototype("strtoul_alias"));

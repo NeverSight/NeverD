@@ -42,6 +42,8 @@
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 
 #include <array>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -1606,6 +1608,88 @@ TEST(MIPSScalarCalls, VoidCallClobbersTheResultOnlyOnItsOwnEdge) {
   }
 }
 
+TEST(MIPSScalarCalls, ReturnedDestinationKeepsTheOriginOfItsArgument) {
+  enum class Input { Incoming, Frame, Other, Patched };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Input Case :
+         {Input::Incoming, Input::Frame, Input::Other, Input::Patched}) {
+      SCOPED_TRACE(int(Case));
+      // Publish the returned destination and continue reading it. The
+      // store is not the last operation before the link reload.
+      const uint32_t Caller[] = {
+          0x67bdffd0,
+          0xffbf0028,
+          0xffb00020,
+          0x00e08025,                               // move s0,a3
+          0x0c004058,                               // jal import stub
+          Case == Input::Frame ? 0x67a40010u : 0u,  // daddiu a0,sp,16
+          isMIPSN32(A) ? 0xae020000u : 0xfe020000u, // sw/sd v0,0(s0)
+          0x90420000,                               // lbu v0,0(v0)
+          0xdfb00020,
+          0xdfbf0028,
+          0x03e00008,
+          0x67bd0030};
+      auto Image = scalarImportImage(
+          A, Case == Input::Other ? "stpcpy" : "strcpy", Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      if (Case == Input::Patched)
+        Image->BytePatchRanges.emplace_back(
+            0x4000 + Image->getPointerSize() - 1, 1);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success, Case == Input::Incoming) << Result.Error;
+        if (!Result.Success)
+          continue;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        unsigned Calls = 0;
+        for (const auto &Block : Result.MedFuncs.front().Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+              ++Calls;
+              ASSERT_TRUE(Op.ScalarCallSignature);
+              EXPECT_EQ(Op.ScalarCallSignature->ReturnKind, NdTypeKind::Ptr);
+              EXPECT_EQ(Op.ScalarCallSignature->ReturnBytes,
+                        Image->getPointerSize());
+            }
+        EXPECT_EQ(Calls, 1u);
+      }
+      if (Case == Input::Incoming) {
+        // An explicit prototype with the same machine types promises
+        // no relation between the first argument and the result.
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        const auto Low =
+            CFGBuilder().build(*Image, Decode, Image->Entry, "publish");
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        auto Pointer = NdType::makePtr();
+        Pointer->Size = Image->getPointerSize();
+        const auto Signature = floatingCallArguments(
+            A, BinaryFormat::ELF, Pointer, {Pointer, Pointer});
+        ASSERT_TRUE(Signature);
+        const std::map<va_t, FloatingCallArguments> Signatures{
+            {0x10160, *Signature}};
+        const std::set<va_t> Overridden{0x10160};
+        LowToMedConverter Convert;
+        Convert.setBinaryImage(&*Image);
+        Convert.setCallEntryFloatingArguments(&Signatures);
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+        Convert.setUserPrototypeCallees(&Overridden);
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+      }
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
@@ -2407,12 +2491,22 @@ TEST(MIPSSourceReturnTargets, PrivateFrameSpillsDoNotPublishTheFrame) {
 }
 
 TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
-  enum class Case { Valid, CalleeWritesCaller, Indirect, Overwritten, LostSP };
+  enum class Case {
+    Valid,
+    CalleeWritesCaller,
+    Indirect,
+    Overwritten,
+    LostSP,
+    HitsLink,
+    StackSource,
+    PatchedSlot
+  };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
     const bool N32 = isMIPSN32(A);
     for (auto C : {Case::Valid, Case::CalleeWritesCaller, Case::Indirect,
-                   Case::Overwritten, Case::LostSP}) {
+                   Case::Overwritten, Case::LostSP, Case::HitsLink,
+                   Case::StackSource, Case::PatchedSlot}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       // The caller spills an output pointer, calls a local function,
       // then publishes its result through the reloaded pointer.
@@ -2445,6 +2539,10 @@ TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
           0x67bd0020};
       if (C == Case::CalleeWritesCaller)
         Callee.insert(Callee.begin() + 1, 0xa3a00020); // sb zero,32(sp)
+      if (C == Case::HitsLink)
+        Callee[6] = 0x64060009; // The ninth byte overwrites the saved link.
+      if (C == Case::StackSource)
+        Callee.insert(Callee.begin() + 2, 0x67a50008); // a1 = sp + 8
       if (C == Case::Indirect)
         Caller[6] = 0x00e0f809; // jalr a3
       if (C == Case::Overwritten)
@@ -2483,6 +2581,9 @@ TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
       I.Name = "memcpy";
       I.IATAddr = 0x10280;
       Image->Imports.push_back(std::move(I));
+      if (C == Case::PatchedSlot)
+        Image->BytePatchRanges.emplace_back(
+            0x10280 + Image->getPointerSize() - 1, 1);
       for (bool LLVM : {false, true}) {
         SCOPED_TRACE(LLVM);
         llvm::LLVMContext Context;

@@ -59,6 +59,18 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
     Function.Params.emplace_back("s2", Pointer());
     if (Name != "strcmp" && Name != "strcasecmp")
       Function.Params.emplace_back("n", Size());
+  } else if (Name == "strcpy" || Name == "strncpy" || Name == "strcat" ||
+             Name == "strncat" || Name == "memcpy" || Name == "memmove" ||
+             Name == "memset") {
+    Function.ReturnType = Pointer();
+    Function.ReturnedParameter = 0;
+    Function.Params.emplace_back("dest", Pointer());
+    if (Name == "memset")
+      Function.Params.emplace_back("c", Integer());
+    else
+      Function.Params.emplace_back("src", Pointer());
+    if (Name != "strcpy" && Name != "strcat")
+      Function.Params.emplace_back("n", Size());
   } else if (Name == "strlen" || Name == "strnlen" || Name == "mblen") {
     Function.ReturnType = Name == "mblen" ? Integer() : Size();
     Function.Params.emplace_back("s", Pointer());
