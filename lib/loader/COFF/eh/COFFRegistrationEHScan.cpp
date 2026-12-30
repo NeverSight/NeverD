@@ -10,6 +10,7 @@
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
@@ -238,6 +239,48 @@ std::optional<va_t> slotRecordEntry(const BinaryImage &Img, const Segment &Seg,
   return std::nullopt;
 }
 
+/// A fixed clang-cl C++ frame has no scope-table word. Its two stores
+/// alone are insufficient to distinguish the frame from a preceding
+/// funclet. Check the complete installation, including the previous link
+/// and the publication of this node, before assigning the entry.
+std::optional<ExceptionAddressRange>
+fixedCxxRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
+               const FunctionRangeMap &Functions, const InstallSite &Site,
+               const std::optional<ExceptionAddressRange> &Range,
+               size_t &Work) {
+  if (!Site.Identity.CxxFuncInfoVA || Site.TryLevel != -1)
+    return std::nullopt;
+  const size_t Start =
+      Offset -
+      std::min(
+          Offset,
+          ::neverd::limits::loader::kCOFFRegistrationEHScanMaxInstallWindow);
+  for (size_t I = Offset; I-- > Start;) {
+    if (Seg.Data[I] != 0x55)
+      continue;
+    const va_t Entry = Seg.VA + I;
+    if (Range && Entry < Range->Begin)
+      break;
+    auto Body = Functions.findFrom(Img, Entry, Site.InstallVA);
+    if (!Body)
+      continue;
+    InstallSite Candidate = Site;
+    Candidate.Range = *Body;
+    const auto Layout = decodeFixedCxxRegistrationLayout(Img, Candidate);
+    if (!Layout || Layout->ChainReadVA != Site.InstallVA)
+      continue;
+    const auto Store =
+        getX86RegistrationChainStoreSize(Img, Layout->ChainInstallVA);
+    if (!Store ||
+        !readImmutablePE32CodeBytes(
+            Img, Entry, Layout->ChainInstallVA - Entry + *Store,
+            Layout->AddressOperands, Work, limits::kMaxRegistrationEHStateWork))
+      return std::nullopt;
+    return Body;
+  }
+  return std::nullopt;
+}
+
 /// Observe the caller's exact `push allocation; push table; call helper`
 /// prefix. This supplies an entry candidate, not a registration layout.
 std::optional<va_t> helperCallerEntry(const Segment &Seg, size_t CallOffset,
@@ -418,11 +461,9 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
       // a handler on its own.
       std::optional<ExceptionAddressRange> Range =
           Functions.find(Img, Site.InstallVA);
-      const auto SlotEntry = slotRecordEntry(Img, Seg, I, PrologueWork);
+      auto SlotEntry = slotRecordEntry(Img, Seg, I, PrologueWork);
       if (SlotEntry)
         Range = Functions.findFrom(Img, *SlotEntry, Site.InstallVA);
-      if (!Range)
-        continue;
 
       std::vector<InstallOperand> Operands = collectInstallOperands(Seg, I);
       for (const InstallOperand &Candidate : Operands) {
@@ -447,8 +488,8 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
         // the wrapper's whole body does `_except_handler4`'s, which the CRT
         // links next to the shared prologue. An in-range generic/Delphi target
         // cannot inherit that exception.
-        if (Range->contains(Candidate.Value) && !Probe.CxxFuncInfoVA &&
-            !IsWrapper)
+        if ((!Range || Range->contains(Candidate.Value)) &&
+            !Probe.CxxFuncInfoVA && !IsWrapper)
           continue;
         const bool Classified =
             Probe.Personality != ExceptionPersonality::Unknown &&
@@ -461,6 +502,15 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
           break;
       }
       if (Site.HandlerVA == 0)
+        continue;
+
+      if (!SlotEntry)
+        if (auto Frame = fixedCxxRecord(Img, Seg, I, Functions, Site, Range,
+                                        PrologueWork)) {
+          Range = Frame;
+          SlotEntry = Frame->Begin;
+        }
+      if (!Range)
         continue;
 
       // The scope table is the remaining constant that decodes as one.  A C++

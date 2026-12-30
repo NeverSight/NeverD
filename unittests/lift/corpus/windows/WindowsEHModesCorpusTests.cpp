@@ -21,6 +21,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -497,6 +498,58 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationIsNotAnECXArgument) {
       EXPECT_TRUE(
           Caller.contains(GS ? " = sub_4013F0(0xD);" : " = sub_4013E0(0xD);"));
       EXPECT_FALSE(Caller.contains("no recovered"));
+    }
+  }
+}
+
+// No INT3 padding separates the next parent from the preceding catch.
+// The fixed frame has no scope-table store. Its saved ESP goes via EAX.
+TEST(WindowsEHModesCorpus, Win32CxxFramesStartAfterThePreviousCatch) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  for (bool BrokenLink : {false, true}) {
+    SCOPED_TRACE(BrokenLink);
+    std::string Bytes = (*File)->getBuffer().str();
+    if (BrokenLink) {
+      const StringRef Prefix(
+          "\xC7\x45\xEC\xE0\x16\x40\x00\x64\x8B\x0D\x00\x00\x00\x00"
+          "\x89\x4D\xE8\x64\xA3",
+          19);
+      const size_t Pos = StringRef(Bytes).find(Prefix);
+      ASSERT_NE(Pos, StringRef::npos);
+      ASSERT_EQ(StringRef(Bytes).rfind(Prefix), Pos);
+      Bytes[Pos + 16] = '\xE4'; // Save the previous link outside the node.
+    }
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-cxx-frames", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    auto Reader = Loader::create(Path.str().str());
+    ASSERT_TRUE(Reader);
+    auto Image = Reader->load(Path.str().str());
+    ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+    for (va_t Entry : {0x4010D0, 0x4012D0, 0x4013A0}) {
+      SCOPED_TRACE(Entry);
+      const auto *Func = Image->ExceptionMetadata.findFunctionEntry(Entry);
+      if (BrokenLink && Entry == 0x4012D0) {
+        EXPECT_FALSE(Func && Func->Registration &&
+                     Func->Registration->ChainInstallVA);
+        continue;
+      }
+      ASSERT_NE(Func, nullptr);
+      ASSERT_TRUE(Func->Cxx && Func->Registration);
+      EXPECT_EQ(Func->Registration->RegistrationOffset, -24);
+      EXPECT_EQ(Func->Registration->TryLevelOffset, -16);
+      EXPECT_TRUE(
+          coff_loader::getCheckedX86CxxHandlerPointerSource(*Image, *Func));
     }
   }
 }
