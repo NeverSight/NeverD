@@ -31,6 +31,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
 #include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
@@ -284,12 +285,15 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
     // Each throw whose ThrowInfo the image holds and whose functions the C
     // names: the C states it again (neverd_eh_msvc_throw_info).
     std::string ThrowRefusal;
+    MsvcThrowInfoAddresses Throws(*Func, Img->getPointerSize());
     for (const MedCallInfo &Info : Func->CallInfos) {
       if (!namesRoutine(Info.TargetName, "CxxThrowException") ||
-          Info.Args.size() != 2 || !Info.Args[1].isConst() ||
-          !Info.Args[1].ConstVal || Info.BlockId < 0 || Info.OpIdx < 0)
+          Info.BlockId < 0 || Info.OpIdx < 0)
         continue;
-      const va_t ThrowInfo = Info.Args[1].ConstVal;
+      const auto Address = Throws.address(Info);
+      if (!Address)
+        continue;
+      const va_t ThrowInfo = *Address;
       if (!SourceMsvcThrowInfos.count(ThrowInfo)) {
         std::optional<coff_loader::X64ThrowInfo> Read =
             coff_loader::readMsvcThrowInfo(*Img, ThrowInfo);

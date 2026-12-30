@@ -963,6 +963,11 @@ TEST(WindowsEHCorpus, ThumbCxxSelectionChecksAnOmittedLeafBeforeKeepingR2) {
         decompileStrippedCxx(Probe.string(), "0x401124", LLVM, Source));
     const auto Comparison = LLVM ? "arg0 == 7" : "arg0 != 7";
     EXPECT_TRUE(StringRef(Source).contains(Comparison));
+    // Both the parent and the catch hold the descriptor in a copy of R1.
+    // The nested throw also needs three otherwise unselected callbacks.
+    EXPECT_TRUE(StringRef(Source).contains("sub_4010A0("));
+    EXPECT_EQ(StringRef(Source).count("neverd_eh_msvc_throw_info(&"), 2u);
+    EXPECT_TRUE(StringRef(Source).contains("_eh_throw_402A70"));
     EXPECT_TRUE(StringRef(Source).contains("return 0x401B64;"));
     EXPECT_FALSE(StringRef(Source).contains("#error"));
     EXPECT_FALSE(StringRef(Source).contains("no recovered"));

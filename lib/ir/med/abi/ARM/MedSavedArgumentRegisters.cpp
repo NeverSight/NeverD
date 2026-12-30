@@ -38,6 +38,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -918,16 +919,18 @@ public:
         EH.CodeRange.Begin != Func.Entry || Cxx.HasDynamicStackAlignment ||
         Cxx.IsCatchFunclet || !Cxx.hasValidStateGraph() ||
         Cxx.TryBlocks.size() != 1 ||
-        Cxx.TryBlocks.front().Handlers.size() != 1 || Low.Blocks.empty() ||
-        Throw.Args.size() != 2 || !Throw.Args[1].isConst())
+        Cxx.TryBlocks.front().Handlers.size() != 1 || Low.Blocks.empty())
       return false;
     // Before the checked subscript is saved, no protected instruction
     // may transfer control to a handler using the index.
     for (const auto &State : Cxx.IPMap)
       if (State.IP <= Store.Addr && State.State >= 0)
         return false;
-    const auto Type =
-        coff_loader::armWordThrowType(Image, Throw.Args[1].ConstVal);
+    const auto Descriptor =
+        MsvcThrowInfoAddresses(Func, Image.getPointerSize()).address(Throw);
+    if (!Descriptor)
+      return false;
+    const auto Type = coff_loader::armWordThrowType(Image, *Descriptor);
     const auto &Catch = Cxx.TryBlocks.front().Handlers.front();
     constexpr int64_t Index = -2 * static_cast<int64_t>(Word);
     const int64_t Object = Catch.CatchObjectOffset;
@@ -1576,6 +1579,14 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (!FrameOffset(Op.Inputs[I]))
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
+          continue;
+        // A fixed prototype can spell the object pointer both in the
+        // checked throw arguments and as the call's first operand after
+        // its target. Borrowed already accounts for that one-word read.
+        if (I == 1 && Throw && Throw->BlockId == Block.Id &&
+            Throw->OpIdx == static_cast<int>(K) && Borrowed.count(&Op) &&
+            Op.NumInputs == 3 && Op.Inputs[1].Size == Word &&
+            Op.Inputs[1] == Throw->Args[0] && Op.Inputs[2] == Throw->Args[1])
           continue;
         if (I == 0 && UsesCookieSlot(Block, K))
           continue;

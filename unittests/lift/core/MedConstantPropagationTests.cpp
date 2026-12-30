@@ -15,6 +15,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -145,6 +146,34 @@ TEST(MedConstantPropagation,
         EXPECT_EQ(result(Func), Seed);
         EXPECT_FALSE(propagateInvariantConstants(Func));
       }
+}
+
+TEST(MedConstantPropagation, ThrowInfoNeedsOneCompletePointer) {
+  const auto Address =
+      MedVar::makeConst(0x402A70, 4, ConstantAddressProvenance::DataAddress);
+  auto Func = loop(Address);
+  MedCallInfo Call;
+  Call.Args = {variable(4, 4), variable(2, 4)};
+  const auto Descriptor = [&] {
+    return MsvcThrowInfoAddresses(Func, 4).address(Call);
+  };
+  EXPECT_EQ(Descriptor(), Address.ConstVal);
+  EXPECT_FALSE(Call.Args[1].isConst());
+  EXPECT_FALSE(MsvcThrowInfoAddresses(Func, 8).address(Call));
+  auto &Phi = block(Func, 1).Phis.front();
+  Phi.ExceptionalEntry = variable(5, 4);
+  EXPECT_FALSE(Descriptor());
+  Phi.ExceptionalEntry.reset();
+  Phi.Args.back().second = MedVar::makeConst(0x402A3C, 4);
+  EXPECT_FALSE(Descriptor());
+  Call.Args[1] = Address;
+  EXPECT_EQ(Descriptor(), Address.ConstVal);
+  Call.Args[1].Provenance = ConstantAddressProvenance::AddressFragment;
+  EXPECT_FALSE(Descriptor());
+  Call.Args[1] = MedVar::makeConst(0, 4);
+  EXPECT_FALSE(Descriptor());
+  Call.Args.pop_back();
+  EXPECT_FALSE(Descriptor());
 }
 
 TEST(MedConstantPropagation, LoopPhiCanSupplyTheOnlyLiteral) {

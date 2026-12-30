@@ -13,6 +13,7 @@
 #include "SessionImpl.h"
 
 #include "neverd/Common.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
 
@@ -89,6 +90,7 @@ bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
       const bool NeedLeaves =
           Img.Arch == Arch::ARM && !Roots.empty() && Func->ArmCxxLocalBytes &&
           !Func->CallClobbers.empty() && !UsingAnalystCallContracts;
+      MsvcThrowInfoAddresses Throws(*Func, Img.getPointerSize());
       for (const MedCallInfo &Call : Func->CallInfos) {
         const va_t Target = Call.TargetAddr;
         if (NeedLeaves && !Call.IsIndirect && !Call.SourceCallHint && Target &&
@@ -101,16 +103,17 @@ bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
           Missing.insert(Target);
         llvm::StringRef Name = Call.TargetName;
         Name.consume_front("__imp_");
-        if (!isMsvcCxxThrowCallName(Name) || Call.Args.size() != 2 ||
-            !Call.Args[1].isConst() || !Call.Args[1].ConstVal)
+        if (!isMsvcCxxThrowCallName(Name))
           continue;
         const Import *Import = Img.findImportAt(Call.TargetAddr);
         if (!isMsvcCxxThrowCallName(
                 Import ? llvm::StringRef(Import->Name)
                        : Img.statedFunctionNameAt(Call.TargetAddr)))
           continue;
-        if (auto Info =
-                coff_loader::readMsvcThrowInfo(Img, Call.Args[1].ConstVal))
+        const auto Address = Throws.address(Call);
+        if (!Address)
+          continue;
+        if (auto Info = coff_loader::readMsvcThrowInfo(Img, *Address))
           for (va_t Callback : Info->callbacks())
             AddCallback(Callback);
       }
