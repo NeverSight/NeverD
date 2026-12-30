@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -186,6 +187,50 @@ void execute(const std::string &Compiler, const std::string &Directory,
             0)
       << "port width or data operand changed in compiled C";
   ++Programs;
+}
+
+void emitPorts(const std::vector<PortCase> &Samples, std::string &Source) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(ir(Samples), Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.PreserveLLVMFunctionTypes = true;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+}
+
+TEST(X86PortSource, ConstantWritesDoNotNeedAFrameEvenWithoutOptimization) {
+  // No function parameters or local objects. Inlining a function taking
+  // the selector and data can still create spills for both at -O0.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(emitPorts({{0x80, 1, true, true},
+                                     {0xff80, 2, true, false},
+                                     {0xff80, 4, true, false}},
+                                    Source));
+  source_call_execution_test::checkAssembly(
+      Source, {"--target=x86_64-unknown-linux-gnu", "-ffreestanding",
+               "-std=c17", "-O0", "-fomit-frame-pointer", "-mno-red-zone",
+               "-fno-stack-protector", "-Wframe-larger-than=0", "-Werror"});
+}
+
+TEST(X86PortSource, BothAssemblerDialectsAcceptTheScalarFallback) {
+  std::vector<PortCase> Samples;
+  for (unsigned Bytes : {1u, 2u, 4u})
+    for (bool Write : {false, true}) {
+      Samples.push_back({0x80, Bytes, Write, true});
+      Samples.push_back({0xff80, Bytes, Write, false});
+    }
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(emitPorts(Samples, Source));
+  for (llvm::StringRef Dialect : {"-masm=att", "-masm=intel"}) {
+    SCOPED_TRACE(Dialect.str());
+    source_call_execution_test::checkAssembly(
+        Source, {"--target=x86_64-unknown-linux-gnu", "-ffreestanding",
+                 "-std=c17", "-Werror", "-O2", "-finline-functions", Dialect});
+  }
 }
 
 TEST(X86PortSource, ImmediateAndDxSelectorsKeepTheirUnsignedWidths) {

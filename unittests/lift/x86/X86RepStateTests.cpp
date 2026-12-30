@@ -535,6 +535,38 @@ TEST(X86RepState, OwnedScasCapturesAccumulatorOncePerCompilerRoute) {
   }
 }
 
+TEST(X86RepState, BothAssemblerDialectsAcceptTheStringFallback) {
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    const auto Triple =
+        Wide ? "x86_64-unknown-linux-gnu" : "i386-unknown-linux-gnu";
+    llvm::LLVMContext Context;
+    llvm::Module M("rep-dialects", Context);
+    M.setTargetTriple(llvm::Triple(Triple));
+    for (const auto Id : Families) {
+      const auto D = x86RepDescriptor(Id, A, 4, Wide ? 8 : 4, 0, false);
+      ASSERT_TRUE(D);
+      const auto P = x86RepAsm(Id, A, *D);
+      ASSERT_TRUE(P);
+      EXPECT_NE(P->Text.find("testl $"), std::string::npos);
+      wrapper(M, *P, false);
+    }
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options));
+    const auto Target = std::string("--target=") + Triple;
+    for (llvm::StringRef Dialect : {"-masm=att", "-masm=intel"}) {
+      SCOPED_TRACE(Target + " " + Dialect.str());
+      source_call_execution_test::checkAssembly(
+          Source,
+          {Target, "-ffreestanding", "-std=c17", "-Werror", "-O2", Dialect});
+    }
+  }
+}
+
 TEST(X86RepState, NativeContractsRejectWrongModeEffectsAndControls) {
   if (!llvm::Intrinsic::lookupIntrinsicID("llvm.x86.rep.movs.state"))
     GTEST_SKIP() << "native REP interfaces require the qualified LLVM fork";

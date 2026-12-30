@@ -792,7 +792,15 @@ An Intel block such as `__asm { mov ax, ds }` is a reading aid, not a promise
 that the host C compiler accepts it. Hover over the replacement to see the
 emitter's original source, including any compiler operand constraints.
 
-Only a mapped single instruction with matching spellings is projected.
+Scalar port and MSR operations keep their short C expression. For example,
+Intel shows `value = __inbyte(port); /* in al, dx */` when the original
+instruction has that spelling. The input remains editable. Builtin,
+intrinsic and assembly alternatives for recompilation live in the exported
+unit's adapters, not in each expression.
+
+Only a single matching mapped instruction is projected. A scalar result
+can share a row with a consumer, but two matching reads do not identify
+which one to display.
 Multi-instruction helpers and ambiguous source stay as emitted. A partial
 listing keeps its warning, addresses and original failure bytes. This does
 not change the disassembly window, Fast, LLVM IR, patch assembler, source
@@ -1131,7 +1139,9 @@ cannot reach it through the array. The length covers the entire remaining
 storage, not just what one call writes. F5 omits `_Alignas` when the
 array's natural alignment suffices for both functions. If the layout or
 any use is uncertain, F5 keeps a C `struct` with `frame.member` accesses.
-Required padding can share the preceding field's line.
+Required padding shares the preceding field's line. F5 keeps it explicit
+when aligning the next member could enlarge the record or its final size
+is unknown.
 
 Turn on **Stack layout** beside the selector to inspect the original storage,
 padding and qualified accesses. The choice applies to all full C pseudocode

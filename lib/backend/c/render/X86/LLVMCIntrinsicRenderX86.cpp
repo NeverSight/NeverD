@@ -312,11 +312,10 @@ bool isX86ScalarSystemNativeName(llvm::StringRef Name) {
       .has_value();
 }
 
-std::optional<InlineAsmRender>
-renderX86ScalarSystemCall(Arch TheArch, BinaryFormat Format,
-                          const llvm::CallBase &Call,
-                          const std::string &ResultName, bool ResultLive,
-                          const std::vector<std::string> &Args) {
+std::optional<InlineAsmRender> renderX86ScalarSystemCall(
+    Arch TheArch, BinaryFormat Format, const llvm::CallBase &Call,
+    const std::string &ResultName, bool ResultLive,
+    const std::vector<std::string> &Args, X86ScalarSystemUses *Uses) {
   auto Reject = []() -> std::optional<InlineAsmRender> {
     throw std::invalid_argument("unsupported scalar x86 system call contract");
   };
@@ -413,6 +412,8 @@ renderX86ScalarSystemCall(Arch TheArch, BinaryFormat Format,
     if (Constraints != Asm->getConstraintString())
       return Reject();
   }
+  if (Uses)
+    Uses->add(*P);
   if (SplitMsr) {
     Arguments[1] = "((uint64_t)(uint32_t)(" + Arguments[2] +
                    ") << 32) | (uint32_t)(" + Arguments[1] + ")";
