@@ -78,6 +78,84 @@ llvm::APInt oracle(llvm::ArrayRef<llvm::APInt> V, unsigned Degree,
          (X & llvm::APInt::getSignMask(Width));
 }
 
+TEST(SymMBAHigherProduct, RechecksDirectedColumnsAcrossUnrelatedNodes) {
+  // The two shifts, their inputs and this expression can map to the
+  // same proof slots. No property of the function depends on that.
+  for (unsigned Gap = 119; Gap <= 131; ++Gap) {
+    SCOPED_TRACE(Gap);
+    SymContext C;
+    auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+    auto Z = C.mkVar("z", 1), T = C.mkVar("t", 1);
+    auto P = C.mkLShr(X, Y);
+    for (unsigned I = 0; I < Gap; ++I)
+      (void)C.mkConst(32, I);
+    auto Q = C.mkShl(Z, T);
+    auto F = C.mkOr({P, Q, C.mkNot(C.mkOr(Y, T))});
+    auto Spread = C.mkAdd(C.mkMul(F, X), C.mkMul(F, C.mkNot(X)));
+    auto Union = C.mkAdd({P, Q, C.mkMul(P, Q)});
+    auto Empty = C.mkMul({C.mkNot(X), C.mkNot(Y), C.mkNot(Z), C.mkNot(T)});
+    auto Corner = C.mkAdd(Union, Empty);
+    MBAOptions O;
+    O.VerifySamples = 0;
+    O.MaxWork = 67;
+    // The extra assignment at 0000 can be extended over both
+    // value axes. It must not require all four complemented literals.
+    for (auto E : {Spread, Corner}) {
+      SCOPED_TRACE(C.toString(E));
+      auto Out = simplifyMBADeep(C, E, O);
+      EXPECT_LT(Out.Work, O.MaxWork);
+      EXPECT_LE(Out.SizeAfter, C.readabilityCost(F));
+      SymEvalPlan Plan(C, Out.Expr);
+      for (unsigned I = 0; I < 16; ++I) {
+        const uint64_t V[] = {I & 1u, (I >> 1) & 1u, (I >> 2) & 1u,
+                              (I >> 3) & 1u};
+        auto Ref = (V[0] & ~V[1]) | (V[2] & ~V[3]) | uint64_t(I == 0);
+        ASSERT_EQ(Plan.evalU64(V), Ref);
+      }
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, KeepsTheExceptionalCellOfTwoShiftedProducts) {
+  SymContext C;
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  auto Z = C.mkVar("z", 1), T = C.mkVar("t", 1);
+  auto P = C.mkShl(X, Y), Q = C.mkLShr(Z, T);
+  auto Pair = C.mkAdd(C.mkMul(C.mkNot(Y), P), C.mkMul(Z, Q));
+  auto Union = C.mkAdd({P, Q, C.mkMul(P, Q)});
+  auto Check = [&](SymRef E, SymRef Expected, size_t Limit) {
+    SCOPED_TRACE(C.toString(E));
+    MBAOptions O;
+    O.VerifySamples = 0;
+    O.MaxWork = 67;
+    auto Out = simplifyMBADeep(C, E, O);
+    EXPECT_LT(Out.Work, O.MaxWork);
+    EXPECT_LT(Out.SizeAfter, Out.SizeBefore);
+    EXPECT_LE(Out.SizeAfter, Limit);
+    SymEvalPlan Result(C, Out.Expr), Reference(C, Expected);
+    for (unsigned I = 0; I < 16; ++I) {
+      const uint64_t V[] = {I & 1u, (I >> 1) & 1u, (I >> 2) & 1u,
+                            (I >> 3) & 1u};
+      ASSERT_EQ(Result.evalU64(V), Reference.evalU64(V));
+    }
+  };
+  Check(C.mkMul({X, P, Q, C.mkNot(T)}), C.mkAnd(P, Q), 7);
+  Check(Union, C.mkOr(P, Q), 7);
+  Check(C.mkMul({X, P, C.mkNot(Q)}), C.mkAnd(P, C.mkNot(Q)), 8);
+  Check(C.mkAdd(C.mkConst(1, 1), Pair), C.mkNot(C.mkXor(P, Q)), 8);
+  for (unsigned Cell = 0; Cell < 16; ++Cell) {
+    // In each of the two tables toggle only the named assignment.
+    // Losing that product is not equivalent to the unmodified gate.
+    auto Literal = [&](SymRef V, unsigned Mask) {
+      return Cell & Mask ? V : C.mkNot(V);
+    };
+    auto D =
+        C.mkMul({Literal(X, 1), Literal(Y, 2), Literal(Z, 4), Literal(T, 8)});
+    Check(C.mkAdd(Pair, D), C.mkXor({P, Q, D}), 16);
+    Check(C.mkAdd(Union, D), C.mkXor(C.mkOr(P, Q), D), 16);
+  }
+}
+
 TEST(SymMBAHigherProduct, OneBitSquaresStillReadTheirBaseColumn) {
   SymContext C;
   auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
@@ -175,6 +253,58 @@ TEST(SymMBAHigherProduct, PartialPairBudgetsPreserveReusedBitReadings) {
   Check(Mux, C.mkXor(B, C.mkAnd(A, C.mkXor(S, B))), 128);
 }
 
+TEST(SymMBAHigherProduct, ReusesOnlyTheDirectedShiftsOfThisOneBitRow) {
+  SymContext C;
+  auto A = C.mkVar("a", 1), B = C.mkVar("b", 1);
+  auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);
+  // Intern both directions even for the shift-free input. A node in the
+  // context is not a license to introduce an overshift into this row.
+  const std::array<SymRef, 3> First{SymRef{}, C.mkShl(X, Y), C.mkLShr(X, Y)};
+  const std::array<SymRef, 3> Second{SymRef{}, C.mkShl(A, B), C.mkLShr(A, B)};
+  for (auto L : First)
+    for (auto R : Second) {
+      auto Left = L ? C.mkMul(X, L) : C.mkMul({X, X, C.mkNot(Y)});
+      auto Right = R ? R : C.mkMul(A, C.mkNot(B));
+      auto In = C.mkAdd(Left, Right);
+      auto Bound = C.mkXor(L ? L : C.mkAnd(X, C.mkNot(Y)),
+                           R ? R : C.mkAnd(A, C.mkNot(B)));
+      SCOPED_TRACE(C.toString(In));
+      for (size_t Cap : {67u, 68u, 69u, 70u, 71u, 72u, 128u}) {
+        SCOPED_TRACE(Cap);
+        MBAOptions O;
+        O.VerifySamples = 0;
+        O.MaxWork = Cap;
+        auto Out = simplifyMBADeep(C, In, O);
+        EXPECT_LT(Out.Work, Cap);
+        EXPECT_LE(Out.SizeAfter, C.readabilityCost(Bound));
+
+        // At i1, << and >> have identical truth tables. Check the supplied
+        // operands and opcode by identity, not just the printed direction.
+        bool SawL = false, SawR = false;
+        llvm::SmallVector<SymRef, 16> Stack{Out.Expr};
+        while (!Stack.empty()) {
+          auto V = Stack.pop_back_val();
+          if (C.op(V) == SymOp::Shl || C.op(V) == SymOp::LShr) {
+            EXPECT_TRUE(V == L || V == R);
+            SawL |= V == L;
+            SawR |= V == R;
+          }
+          auto Ops = C.operands(V);
+          Stack.append(Ops.begin(), Ops.end());
+        }
+        EXPECT_EQ(SawL, bool(L));
+        EXPECT_EQ(SawR, bool(R));
+        SymEvalPlan Plan(C, Out.Expr);
+        for (unsigned I = 0; I < 16; ++I) {
+          const uint64_t V[] = {I & 1u, (I >> 1) & 1u, (I >> 2) & 1u,
+                                (I >> 3) & 1u};
+          const auto Expected = (V[0] & ~V[1]) ^ (V[2] & ~V[3]);
+          ASSERT_EQ(Plan.evalU64(V), Expected);
+        }
+      }
+    }
+}
+
 TEST(SymMBAHigherProduct, ShiftReadingsUseExistingBitsAndReserveTheRecipe) {
   SymContext C;
   auto A = C.mkVar("a", 1), B = C.mkVar("b", 1);
@@ -193,8 +323,6 @@ TEST(SymMBAHigherProduct, ShiftReadingsUseExistingBitsAndReserveTheRecipe) {
     auto Bound = In == Input ? C.readabilityCost(L) : C.readabilityCost(Goal);
     EXPECT_LE(R.SizeAfter, Bound);
     EXPECT_LT(R.Work, O.MaxWork);
-    if (In == Direct)
-      EXPECT_EQ(C.toString(R.Expr).find(">>"), std::string::npos);
     SymEvalPlan P(C, In), Q(C, R.Expr);
     for (unsigned I = 0; I < 16; ++I) {
       uint64_t V[] = {I & 1u, (I >> 1) & 1u, (I >> 2) & 1u, (I >> 3) & 1u};

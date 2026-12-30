@@ -3862,7 +3862,8 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
           return false;
         Bits = Op == SymOp::AShr ? Value : Value & ~Count;
         if (Op != SymOp::AShr && Shifts && Shifts->size() < ColumnAtoms &&
-            Ctx.isVar(Ctx.operand(V, 0)) && Ctx.isVar(Ctx.operand(V, 1)))
+            Ctx.isVar(Ctx.operand(V, 0)) && Ctx.isVar(Ctx.operand(V, 1)) &&
+            !llvm::is_contained(*Shifts, V))
           Shifts->push_back(V);
         Cache = {V, Bits};
         return true;
@@ -3916,6 +3917,133 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
   }
 };
 
+// A column covers all assignments in a machine word. With four live
+// inputs each assignment occupies exactly four lanes.
+constexpr int QuartetCell = std::numeric_limits<uint64_t>::digits / (1 << 4);
+
+// Two supplied logical shifts can serve as a pair of three-node gates.
+// A slot can be overwritten by another node in the same expression.
+// In that case read the shift and its two variable children again.
+SymRef combineShiftColumns(SymContext &Ctx, ProofColumns<false, true> &Row,
+                           WorkBudget &Budget, SymRef X, SymRef Y,
+                           uint64_t Bits, size_t Target) {
+  assert(Row.Names.size() == 4 && Target > 7);
+  if (!Budget.canConsume(4))
+    return {};
+  auto ShiftColumn = [&](SymRef V, uint64_t &Value) {
+    const auto &Entry = Row.Memo[V.index() % Row.Memo.size()];
+    if (Entry.Key == V) {
+      Value = Entry.Column;
+      return true;
+    }
+    return Row.Remaining >= 3 && Budget.canConsume(3 + 4) &&
+           Row.column(V, Value);
+  };
+  uint64_t A, B;
+  if (!ShiftColumn(X, A) || !ShiftColumn(Y, B))
+    return {};
+  const uint64_t Both = A & B, Either = A | B, Odd = A ^ B;
+  // Each directed difference on distinct variables selects one of
+  // four combinations. A single common cell therefore certifies
+  // four independent inputs. No separate live-axis pass is needed.
+  if (std::popcount(Both) != QuartetCell)
+    return {};
+  // Charge both bindings plus the operations emitted.
+  if (Bits == Both || Bits == Either || Bits == Odd) {
+    Budget.consume(3);
+    if (Bits == Both)
+      return Ctx.mkAnd(X, Y);
+    if (Bits == Either)
+      return Ctx.mkOr(X, Y);
+    return Ctx.mkXor(X, Y);
+  }
+  if (Target <= 8)
+    return {};
+  if (Bits == ~Odd || Bits == (A & ~B) || Bits == (B & ~A)) {
+    Budget.consume(4);
+    if (Bits == ~Odd)
+      return Ctx.mkNot(Ctx.mkXor(X, Y));
+    if (Bits == (B & ~A))
+      std::swap(X, Y);
+    return Ctx.mkAnd(X, Ctx.mkNot(Y));
+  }
+
+  // Independent directed differences intersect on one cell. If one
+  // other cell disagrees with the proposed XOR or OR, *keep* that cell.
+  // The intersection itself would have matched the opposite gate above.
+  const bool Exclusive = std::popcount(Bits ^ Odd) == QuartetCell;
+  const uint64_t Error = Bits ^ (Exclusive ? Odd : Either);
+  if (std::popcount(Error) != QuartetCell)
+    return {};
+
+  // Inside an arm we need at most a shift, another shift and a
+  // two-literal condition (12 nodes). Outside we need the whole
+  // two-gate expression and one four-literal product (16 nodes).
+  // Reserve the construction and a second complete column walk.
+  const bool Inside = (Error & Either) != 0;
+  const size_t Bound = Inside ? 12 : 16;
+  const size_t Reads = Inside ? 2 : 0;
+  const size_t Build = 2 + (Inside ? 6 : 12);
+  if (Target <= Bound || Row.Remaining < Reads + Bound ||
+      !Budget.canConsume(Build + Reads + Bound))
+    return {};
+  Budget.consume(Build);
+  auto Correct = [&]() -> SymRef {
+    if (Inside) {
+      // Put the exception in X. The other arm Y is U & ~V.
+      // Its 10 assignment is the intersection; the three remaining
+      // assignments give three different corrections.
+      if (Error & B)
+        std::swap(X, Y);
+      auto U = Ctx.operand(Y, 0), V = Ctx.operand(Y, 1);
+      uint64_t H, K;
+      if (!Row.column(U, H) || !Row.column(V, K))
+        return {};
+      if (Error & H) { // 11
+        auto UV = Ctx.mkAnd(U, V);
+        return Exclusive ? Ctx.mkXor(U, Ctx.mkOr(X, UV))
+                         : Ctx.mkXor(Ctx.mkOr(X, U), UV);
+      }
+      if (!(Error & K)) { // 00
+        if (!Exclusive)
+          return Ctx.mkOr(Y, Ctx.mkAnd(V, X));
+        return Ctx.mkAnd(Ctx.mkOr(U, V), Ctx.mkXor(X, Ctx.mkNot(V)));
+      }
+      // 01: suppress X only for ~U & V.
+      auto Rest = Ctx.mkAnd(X, Ctx.mkOr(U, Ctx.mkNot(V)));
+      return Exclusive ? Ctx.mkXor(Y, Rest) : Ctx.mkOr(Y, Rest);
+    }
+    // This cell is outside both arms. Drop a literal if the whole
+    // adjacent face is already true. The current axis is still
+    // fixed, so shifting the face cannot cross an assignment group.
+    SymRef Clear, Set;
+    const unsigned Lane = std::countr_zero(Error);
+    uint64_t Face = Error;
+    for (auto [I, Name] : llvm::enumerate(Row.Names)) {
+      const unsigned Step = 1u << I;
+      const uint64_t Adjacent = Lane & Step ? Face >> Step : Face << Step;
+      if (!(Adjacent & ~Bits)) {
+        Face |= Adjacent;
+        continue;
+      }
+      if (Lane & Step)
+        Clear = Clear ? Ctx.mkOr(Clear, Name) : Name;
+      else
+        Set = Set ? Ctx.mkAnd(Set, Name) : Name;
+    }
+    if (Clear)
+      Set = Set ? Ctx.mkAnd(Set, Ctx.mkNot(Clear)) : Ctx.mkNot(Clear);
+    auto Main = Exclusive ? Ctx.mkXor(X, Y) : Ctx.mkOr(X, Y);
+    return Ctx.mkOr(Main, Set);
+  };
+  auto Answer = Correct();
+  uint64_t Verify;
+  if (Answer && readingCost(Ctx, Answer) <= Bound &&
+      Row.column(Answer, Verify) && Verify == Bits)
+    return Answer;
+  return {};
+}
+
 // Four live inputs can fit a ternary recipe if the four cofactors
 // of a pair are just two distinct functions of the remaining inputs.
 // The class containing 00 denotes zero. A class bit depending on both
@@ -3932,7 +4060,13 @@ SymRef foldBitPair(SymContext &Ctx, WorkBudget &Budget,
   // Reserve one lookup and the three atom bindings, including the gate.
   // Each pair probe compares whole packed columns in a single word.
   const auto Commit = Work + 3;
-  if (Limits.SynthesisWork <= Commit || !Budget.canConsume(Commit + 1))
+  // The XOR of two independent singleton products has six true
+  // assignments. Reserve four bindings, both possible AND NOTs, an
+  // XOR and two operand visits per supplied shift for that case.
+  const auto Reserve = std::popcount(Bits) == 6 * QuartetCell
+                           ? 4 + 2 * 2 + 1 + 2 * Shifts.size()
+                           : Commit;
+  if (Limits.SynthesisWork <= Commit || !Budget.canConsume(Reserve + 1))
     return Best;
 
   unsigned Outer = Live;
@@ -3941,7 +4075,7 @@ SymRef foldBitPair(SymContext &Ctx, WorkBudget &Budget,
     Outer ^= L;
     unsigned Inner = Outer;
     for (unsigned J = I + 1; J < 4; ++J) {
-      if (!Budget.canConsume(Commit + 1))
+      if (!Budget.canConsume(Reserve + 1))
         return Best;
       Budget.consume();
       const unsigned R = Inner & -Inner;
@@ -3963,16 +4097,55 @@ SymRef foldBitPair(SymContext &Ctx, WorkBudget &Budget,
       // as must be 11. Otherwise this projection ignores a live axis.
       if (A != B && Both != Zero)
         continue;
-      Budget.consume(Commit);
+
+      // Complementary columns express the XOR of the class bit and
+      // Zero. A singleton Zero is one product on the two remaining
+      // inputs. Read both products before resorting to a ternary lookup.
+      const bool Direct =
+          A != B && (Zero ^ One) == Mask && std::popcount(Zero) == QuartetCell;
+      if (!Direct && !Budget.canConsume(Commit))
+        continue;
+      Budget.consume(Direct ? 4 : Commit);
       BitTriple Atoms{};
       unsigned Next = 0;
       for (unsigned K = 0; K < 4; ++K)
         if (K != I && K != J)
           Atoms[Next++] = Names[K];
       auto X = Names[I], Y = Names[J];
+      const unsigned Rest = Live ^ L ^ R;
       if (A != B) {
         if (A == Zero)
           std::swap(X, Y);
+        if (Direct) {
+          auto P = Atoms[0], Q = Atoms[1];
+          const unsigned Clear = std::countr_zero(Zero) & Rest;
+          if (Clear == (Rest & -Rest))
+            std::swap(P, Q);
+          SymRef Left, Right;
+          for (auto Shift : Shifts) {
+            Budget.consume(2);
+            auto V = Ctx.operand(Shift, 0), C = Ctx.operand(Shift, 1);
+            if (V == X && C == Y)
+              Left = Shift;
+            if (Clear && Clear != Rest && V == P && C == Q)
+              Right = Shift;
+          }
+          if (!Left) {
+            Budget.consume(2);
+            Left = Ctx.mkAnd(X, Ctx.mkNot(Y));
+          }
+          if (!Right) {
+            Budget.consume(Clear ? 2 : 1);
+            if (Clear == Rest)
+              Right = Ctx.mkNot(Ctx.mkOr(P, Q));
+            else
+              Right = Clear ? Ctx.mkAnd(P, Ctx.mkNot(Q)) : Ctx.mkAnd(P, Q);
+          }
+          Budget.consume();
+          auto Result = Ctx.mkXor(Left, Right);
+          return readingCost(Ctx, Result) < readingCost(Ctx, Best) ? Result
+                                                                   : Best;
+        }
         // A supplied i1 shift already spells X & ~Y more cheaply.
         // Do not create a shift: LLVM cannot accept a fresh variable
         // count that may equal the width.
@@ -3994,7 +4167,6 @@ SymRef foldBitPair(SymContext &Ctx, WorkBudget &Budget,
       else
         Atoms[2] = Ctx.mkOr(X, Y);
 
-      const unsigned Rest = Live ^ L ^ R;
       auto Table = TruthTable::zero(3);
       unsigned Pattern = 0;
       for (unsigned K = 0; K < 4; ++K) {
@@ -4046,6 +4218,53 @@ SymRef foldBitPolynomial(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
       return E;
     return Ctx.mkConst(1, Bits & 1);
   }
+  const bool Square = Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) == 2 &&
+                      Ctx.operand(E, 0) == Ctx.operand(E, 1);
+  SymRef Best = Square ? Ctx.operand(E, 0) : E;
+  const size_t Target = Square ? readingCost(Ctx, Best) : Cost;
+  const bool PairSpace =
+      Max == 3 && Opts.MaxTableBytes >= sizeof(Columns) + sizeof(Shifts) +
+                                            sizeof(TruthTable) +
+                                            sizeof(BitTriple);
+  auto Match = [&](SymRef V) {
+    auto Entry = Row.Memo[V.index() % Row.Memo.size()];
+    if (Entry.Key == V && Entry.Column == Bits &&
+        readingCost(Ctx, V) < readingCost(Ctx, Best))
+      Best = V;
+  };
+  auto Reuse = [&](size_t Hold) {
+    if (!Budget.canConsume(Hold + Ctx.numOperands(E)))
+      return false;
+    Budget.consume(Ctx.numOperands(E));
+    bool Complete = true;
+    for (auto Term : Ctx.operands(E)) {
+      Match(Term);
+      if (Ctx.op(Term) != SymOp::Mul)
+        continue;
+      if (!Budget.canConsume(Hold + Ctx.numOperands(Term))) {
+        Complete = false;
+        continue;
+      }
+      Budget.consume(Ctx.numOperands(Term));
+      for (auto X : Ctx.operands(Term))
+        Match(X);
+    }
+    return Complete;
+  };
+  // With a full quartet the cached shift columns can settle the
+  // whole product. Check before compacting Names: any correction
+  // uses the original axes for the second column walk.
+  if (PairSpace && Row.Names.size() == 4 && Target > 7 && Shifts.size() == 2)
+    if (auto Result = combineShiftColumns(Ctx, Row, Budget, Shifts[0],
+                                          Shifts[1], Bits, Target)) {
+      // A corrected pair can still cost more than a complete factor
+      // already present in the input.
+      Best = Result;
+      if (readingCost(Ctx, Best) > 8)
+        Reuse(0);
+      return Best;
+    }
+
   // A whole power can be one original variable. No recipe lookup
   // is needed when all the other input columns have cancelled.
   const unsigned Arity = Row.Names.size();
@@ -4083,28 +4302,15 @@ SymRef foldBitPolynomial(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   // A square is identical to its base at width one. Keep that
   // reading even under a tight budget, but still let the complete
   // column expose a constant, a single input or a cheaper recipe.
-  const bool Square = Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) == 2 &&
-                      Ctx.operand(E, 0) == Ctx.operand(E, 1);
-  SymRef Best = Square ? Ctx.operand(E, 0) : E;
   const size_t Minimum = 2 * N - 1;
-  const size_t Target = Square ? readingCost(Ctx, Best) : Cost;
   if (Target <= Minimum)
     return Best;
-  auto Match = [&](SymRef V) {
-    auto Entry = Row.Memo[V.index() % Row.Memo.size()];
-    if (Entry.Key == V && Entry.Column == Bits &&
-        readingCost(Ctx, V) < readingCost(Ctx, Best))
-      Best = V;
-  };
   // Keep an affordable recipe affordable even if the optional
   // searches for an existing subtree or shared shift find nothing.
   const auto Recipe = N <= Max ? bitwiseSynthesisWork(N) : 0;
   size_t Reserve =
       Recipe <= Limits.SynthesisWork && Budget.canConsume(Recipe) ? Recipe : 0;
-  const bool CanPair = N == 4 && Max == 3 &&
-                       Opts.MaxTableBytes >= sizeof(Columns) + sizeof(Shifts) +
-                                                 sizeof(TruthTable) +
-                                                 sizeof(BitTriple);
+  const bool CanPair = N == 4 && PairSpace;
   if (CanPair) {
     const auto Commit = bitwiseSynthesisWork(3) + 3;
     // Keep every affordable pair probe, even if not all six fit.
@@ -4172,25 +4378,6 @@ SymRef foldBitPolynomial(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
         }
       }
     }
-  auto Reuse = [&](size_t Hold) {
-    if (!Budget.canConsume(Hold + Ctx.numOperands(E)))
-      return false;
-    Budget.consume(Ctx.numOperands(E));
-    bool Complete = true;
-    for (auto Term : Ctx.operands(E)) {
-      Match(Term);
-      if (Ctx.op(Term) != SymOp::Mul)
-        continue;
-      if (!Budget.canConsume(Hold + Ctx.numOperands(Term))) {
-        Complete = false;
-        continue;
-      }
-      Budget.consume(Ctx.numOperands(Term));
-      for (auto X : Ctx.operands(Term))
-        Match(X);
-    }
-    return Complete;
-  };
   const bool Complete = Reuse(Reserve);
   if (readingCost(Ctx, Best) <= Minimum)
     return Best;
