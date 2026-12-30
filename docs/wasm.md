@@ -93,15 +93,23 @@ call still reads the runtime table and checks its signature.
 
 Vector parameters, locals and block values use four i32 words in low-to-high
 order. Both direct and indirect calls pass those words in order. Indirect
-calls still check the original WebAssembly type. Vector results and globals
-are unsupported.
+calls still check the original WebAssembly type. A single v128 result uses
+an unsigned 128-bit integer in the generated C, with the low 64 bits in x0
+and the high 64 bits in x1 on the analysis carrier. Compiling this output
+requires a compiler with `unsigned __int128`. Vector globals are unsupported.
 
 The reader and lowering handle v128 constants, loads, stores, load32_zero,
-load64_zero, load32_lane, store32_lane, store64_lane, bitwise AND, OR, XOR,
+load64_zero, splat loads and lane loads and stores at 8, 16, 32 and 64 bits,
+bitwise NOT, AND, ANDNOT, OR, XOR,
 bitselect and i8x16.shuffle. Both i32x4 and f32x4 support splat, extract and
 replace lane, addition, subtraction and multiplication. Integer lanes also
-support equality and shifts. Floating lanes also support division, absolute
-value and signed and unsigned conversion from i32x4.
+support equality, shifts and bitmask extraction. Floating lanes also support
+division, square root, absolute value, sign reversal, ordered less/greater comparisons
+and conversion from i32x4. Saturating f32x4 conversions to signed or unsigned
+i32x4 apply the scalar range and NaN checks to each lane. The reader also
+supports i64x2 equality and extraction and promotion of the low two f32
+lanes to f64x2. Integer widening supports the low and high halves of
+i8x16 to i16x8 and i16x8 to i32x4 with either sign or zero extension.
 
 Vector memory operations require unshared wasm32 memory 0. A bounds check
 covers the full access before writing. Zero-extending loads check only the
@@ -235,8 +243,8 @@ reason:
 
 - These are not lowered yet: functions with more than one result,
   `memory.init` and `data.drop`,
-  accesses to a memory other than memory 0 or to a 64-bit memory, and v128
-  results or globals, and reference values in locals, globals and block types.
+  accesses to a memory other than memory 0 or to a 64-bit memory, v128
+  globals, and reference values in locals, globals and block types.
 - For `memory.copy` and `memory.fill` on wasm32 memory 0, the C checks the
   full ranges before writing. Zero length still checks each endpoint but
   skips the C library call. Ordinary scalar loads and stores still omit

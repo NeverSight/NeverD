@@ -203,7 +203,12 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
     Row["argument"] = "(type " + std::to_string(I.Index) + ") (table " +
                       std::to_string(I.Table) + ")";
     break;
+  case 0xfd54: // v128.load8_lane
+  case 0xfd55: // v128.load16_lane
   case 0xfd56: // v128.load32_lane
+  case 0xfd57: // v128.load64_lane
+  case 0xfd58: // v128.store8_lane
+  case 0xfd59: // v128.store16_lane
   case 0xfd5a: // v128.store32_lane
   case 0xfd5b: // v128.store64_lane
     Row["argument"] = memoryArgument(I) + " lane=" + std::to_string(I.Lane);
@@ -224,6 +229,7 @@ json::Object instruction(const wasm::Instruction &I, uint64_t Start) {
   }
   case 0xfd1b:
   case 0xfd1c:
+  case 0xfd1d:
   case 0xfd1f:
   case 0xfd20:
     Row["operand"] = I.Lane;

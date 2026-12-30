@@ -8,7 +8,8 @@
 /// backends read, on AArch64 as the carrier machine, as external bytecode is
 /// lowered (BytecodeRecovery). The function's signature is an explicit source
 /// ABI of AAPCS64: integers in x0-x7 and floats in v0-v7 in order, the rest
-/// on the stack, one result in x0 or v0. Each v128 parameter uses four
+/// on the stack, a scalar result in x0 or v0, or a v128 result in x0:x1
+/// as one unsigned 128-bit integer, x0 low. Each v128 parameter uses four
 /// i32 words in little-endian order in this internal ABI. Locals and operand
 /// stack values live in frame slots below the entry stack pointer, a slot
 /// for each local and for each stack height and type, so MedIR makes them

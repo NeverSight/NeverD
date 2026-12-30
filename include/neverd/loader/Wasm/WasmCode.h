@@ -63,6 +63,9 @@ struct Instruction {
   /// No path reaches it: it follows a branch, return or unreachable in its
   /// block.
   bool Dead = false;
+  /// Whether validation pushed any value. For a single-result instruction
+  /// this identifies the preserved stack prefix even for SIMD and atomics.
+  bool PushesValue = false;
   /// A local, global, function, type, data segment or memory index, or a
   /// branch's label depth.
   uint32_t Index = 0;

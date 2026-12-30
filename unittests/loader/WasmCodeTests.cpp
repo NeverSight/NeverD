@@ -151,10 +151,32 @@ TEST(WasmCode, VectorLaneTypesAndWidth) {
     EXPECT_FALSE(failure(withCode(Get + Splat + Bad + Tail)).empty());
 }
 
+TEST(WasmCode, VectorMemoryLanesUseTheirOwnWidthAndStackEffect) {
+  const Bytes Address{0x20, 0}, Value{0x20, 0, 0xfd, 0x11};
+  for (uint8_t Size = 0; Size < 4; ++Size) {
+    const uint8_t Lane = uint8_t((16 >> Size) - 1);
+    for (bool Load : {true, false}) {
+      const auto Op = uint8_t((Load ? 0x54 : 0x58) + Size);
+      const auto Tail = Load ? Bytes{0xfd, 0x1b, 3, End} : Address + Bytes{End};
+      auto Input = [&](uint8_t Align, uint8_t L) {
+        return withCode(Address + Value + Bytes{0xfd, Op, Align, 0, L} + Tail);
+      };
+      auto Code = read(Input(Size, Lane));
+      ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
+      const auto &Access = Code->Instructions[4];
+      EXPECT_EQ(Access.PushesValue, Load);
+      EXPECT_EQ(Access.AccessBytes, 1u << Size);
+      EXPECT_EQ(Access.Lane, Lane);
+      EXPECT_FALSE(failure(Input(Size + 1, Lane)).empty());
+      EXPECT_FALSE(failure(Input(Size, Lane + 1)).empty());
+    }
+  }
+}
+
 TEST(WasmCode, VectorZeroLoadsUseOnlyTheSourceWidth) {
   const Bytes Get{0x20, 0}, Extract{0xFD, 0x1B, 3, End};
-  for (uint8_t Op : {0x5C, 0x5D}) {
-    const uint8_t Align = Op == 0x5C ? 2 : 3;
+  for (uint8_t Op : {0x07, 0x08, 0x09, 0x0a, 0x5C, 0x5D}) {
+    const uint8_t Align = Op < 0x5C ? Op - 7 : Op == 0x5C ? 2 : 3;
     auto Code = read(withCode(Get + Bytes{0xFD, Op, Align, 0x83, 1} + Extract));
     ASSERT_TRUE(bool(Code)) << llvm::toString(Code.takeError());
     const auto &I = Code->Instructions;
