@@ -34,6 +34,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -1776,8 +1777,8 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
   // takes it in RCX and reads no other register, so only its caller shows
   // the two that follow, and guardedfirst does the same through the
   // dispatcher. copies moves two stack arguments down for its routine before
-  // it calls. Others do more than hand on, and take and pass what they did
-  // before: changed and changedfirst add one to what the routine returns,
+  // it calls. changed and changedfirst add one to what the routine returns
+  // after handing on the same arguments as forward and first.
   // sets writes RCX itself, local calls through a word of its own frame,
   // overwrites stores RDX over the stack argument it then calls through,
   // twice and twicefirst call a second time, and plain calls a function of
@@ -2145,7 +2146,7 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
       }
       return {};
     };
-    for (const char *Thunk : {"forward", "guarded"}) {
+    for (const char *Thunk : {"forward", "guarded", "changed"}) {
       SCOPED_TRACE(Thunk);
       const std::string Text = Body(Thunk);
       ASSERT_FALSE(Text.empty()) << Source;
@@ -2156,9 +2157,12 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
     ASSERT_FALSE(ThirdText.empty()) << Source;
     EXPECT_NE(ThirdText.find("(arg0, arg1"), std::string::npos) << Source;
     // The routine itself, as the register still holds it, then the two.
-    const std::string FirstText = Body("first");
-    ASSERT_FALSE(FirstText.empty()) << Source;
-    EXPECT_NE(FirstText.find("arg0, arg1, arg2)"), std::string::npos) << Source;
+    for (const char *Thunk : {"first", "changedfirst"}) {
+      SCOPED_TRACE(Thunk);
+      const std::string Text = Body(Thunk);
+      ASSERT_FALSE(Text.empty()) << Source;
+      EXPECT_NE(Text.find("arg0, arg1, arg2)"), std::string::npos) << Source;
+    }
     const std::string GuardedFirstText = Body("guardedfirst");
     ASSERT_FALSE(GuardedFirstText.empty()) << Source;
     EXPECT_NE(GuardedFirstText.find("arg0, arg1, arg2)"), std::string::npos)
@@ -2179,8 +2183,9 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
     // The callers pass a thunk what they set for its routine.
     const std::string CallerText = Body("caller");
     ASSERT_FALSE(CallerText.empty()) << Source;
-    for (const char *Thunk : {"forward(1, 2, 3, 4,", "guarded(1, 2, 3, 4,",
-                              "copies(1, 2, 3, 4, 5, 6,"})
+    for (const char *Thunk :
+         {"forward(1, 2, 3, 4,", "guarded(1, 2, 3, 4,", "changed(1, 2, 3, 4,",
+          "copies(1, 2, 3, 4, 5, 6,"})
       EXPECT_NE(CallerText.find(Thunk), std::string::npos) << Thunk << Source;
     // The stack argument overwrites calls through is no longer its caller's.
     EXPECT_EQ(CallerText.find("overwrites(1, 2, 3, 4,"), std::string::npos)
@@ -2211,15 +2216,18 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
     EXPECT_EQ(Signature("bare").find("arg1"), std::string::npos) << Source;
     EXPECT_NE(Signature("odd").find("arg1"), std::string::npos) << Source;
     EXPECT_EQ(Signature("odd").find("arg2"), std::string::npos) << Source;
+    // The call of changedfirst supplies only the routine and two words.
+    EXPECT_NE(Signature("changedfirst").find("arg2"), std::string::npos)
+        << Source;
+    EXPECT_EQ(Signature("changedfirst").find("arg3"), std::string::npos)
+        << Source;
     // No caller's registers make parameters of these.
     EXPECT_EQ(Signature("local").find("arg0"), std::string::npos) << Source;
-    EXPECT_EQ(Signature("changedfirst").find("arg1"), std::string::npos)
-        << Source;
     EXPECT_EQ(Signature("twicefirst").find("arg3"), std::string::npos)
         << Source;
     // plain takes the four its callee reads, though its caller set two.
     EXPECT_NE(Signature("plain").find("arg3"), std::string::npos) << Source;
-    for (const char *Other : {"changed", "sets", "local", "twice"}) {
+    for (const char *Other : {"sets", "local", "twice"}) {
       SCOPED_TRACE(Other);
       const std::string Text = Body(Other);
       ASSERT_FALSE(Text.empty()) << Source;
@@ -2240,10 +2248,11 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
     ASSERT_FALSE(LosesText.empty()) << Source;
     EXPECT_EQ(LosesText.find("arg2"), std::string::npos) << Source;
     // The solve names the functions that hand on, and no other does.
-    for (const va_t Thunk : {Forward, Guarded, Third, First, GuardedFirst,
-                             Copies, Quiet, Lone, Solo, Bare, Odd, Frames})
+    for (const va_t Thunk :
+         {Forward, Guarded, Third, First, GuardedFirst, Changed, ChangedFirst,
+          Copies, Quiet, Lone, Solo, Bare, Odd, Frames})
       EXPECT_TRUE(Result.CallArgumentForwarders.count(Thunk)) << Thunk;
-    EXPECT_EQ(Result.CallArgumentForwarders.size(), 12u);
+    EXPECT_EQ(Result.CallArgumentForwarders.size(), 14u);
   }
   // A run of forward alone takes the decision with the image's summaries.
   llvm::LLVMContext Context;
@@ -2266,6 +2275,49 @@ TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
   ASSERT_TRUE(HighCEmitter().emit(Prepared.HighFuncs, Out, C));
   EXPECT_NE(Source.find("(arg0, arg1, arg2, arg3)"), std::string::npos)
       << Source;
+}
+
+TEST(Win64CallContract, OnlyTheReturnedWordCanBeAdjustedBeforeReturning) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto Forwards = [&](NdOp Opcode, NdVar Result, NdVar Left,
+                            NdVar Right) {
+    LowFunc Func;
+    Func.Entry = Text;
+    auto &Block = Func.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Text;
+    LowOp Call;
+    Call.Addr = Text;
+    Call.Opcode = NdOp::INDIR_CALL;
+    Call.addInput(NdVar::reg(x86reg::RCX, 8));
+    LowOp Adjust;
+    Adjust.Addr = Text + 2;
+    Adjust.Opcode = Opcode;
+    Adjust.Output = Result;
+    Adjust.addInput(Left);
+    Adjust.addInput(Right);
+    LowOp Return;
+    Return.Addr = Text + 6;
+    Return.Opcode = NdOp::RETURN;
+    Return.addInput(NdVar::reg(x86reg::RAX, 8));
+    Block.Ops = {Call, Adjust, Return};
+    Block.EndAddr = Text + 7;
+    return localRegisterEffect(Image, Func).ForwardsArguments;
+  };
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto EAX = NdVar::reg(x86reg::RAX, 4);
+  const auto AX = NdVar::reg(x86reg::RAX, 2);
+  const auto R11 = NdVar::reg(x86reg::R11, 8);
+  EXPECT_TRUE(Forwards(NdOp::INT_ADD, RAX, RAX, NdVar::scalar(7, 8)));
+  EXPECT_TRUE(Forwards(NdOp::INT_SUB, EAX, EAX, NdVar::scalar(5, 4)));
+  EXPECT_FALSE(Forwards(NdOp::INT_ADD, AX, AX, NdVar::scalar(7, 2)));
+  EXPECT_FALSE(Forwards(NdOp::INT_ADD, RAX, RAX, R11));
+  EXPECT_FALSE(Forwards(NdOp::INT_ADD, RAX, R11, NdVar::scalar(7, 8)));
+  EXPECT_FALSE(Forwards(NdOp::INT_ADD, R11, RAX, NdVar::scalar(7, 8)));
+  EXPECT_FALSE(Forwards(NdOp::INT_ADD, RAX, RAX, NdVar::address(Text, 8)));
 }
 
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {

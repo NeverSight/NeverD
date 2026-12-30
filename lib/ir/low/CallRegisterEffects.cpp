@@ -2468,11 +2468,11 @@ bool comesFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
   }
 }
 
-/// Whether the function returns from the call at op \p Call of \p Block at
-/// once: only the stack pointer is restored before the return, so the
-/// routine's result is the function's and nothing follows that reads what
-/// the routine left.
-bool returnsAtOnce(const BinaryImage &Img, const LowBlock &Block, size_t Call) {
+/// A routine can hand its arguments on even when it adjusts the integer
+/// result before returning. Restore only the stack pointer beside that
+/// adjustment. A further call, memory access or branch needs its own proof.
+bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
+                              size_t Call) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
     const LowOp &Op = Block.Ops[I];
@@ -2491,7 +2491,19 @@ bool returnsAtOnce(const BinaryImage &Img, const LowBlock &Block, size_t Call) {
     default:
       break;
     }
-    // A register it writes is the stack pointer, or a flag of that sum.
+    // An immediate adjustment uses only the result itself. On x64 a write
+    // to EAX defines all of RAX. A partial write leaves another input.
+    if (Img.Arch == Arch::X64 &&
+        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+        Op.NumInputs == 2 && Op.Output.isReg() &&
+        Op.Output.Offset == TRI.IntReturnReg &&
+        (Op.Output.Size == TRI.PointerSize ||
+         Op.Output.Size == sizeof(uint32_t)) &&
+        Op.Inputs[0] == Op.Output && Op.Inputs[1].isConst() &&
+        Op.Inputs[1].Size == Op.Output.Size &&
+        !isAddressProvenance(Op.Inputs[1].Provenance))
+      continue;
+    // Any other register it writes is the stack pointer or a flag.
     if (Op.Output.isReg() &&
         !(Op.Output.Offset == TRI.StackPointer &&
           Op.Output.Size == TRI.PointerSize) &&
@@ -2563,7 +2575,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   // state, and whether it leaves so any other way.
   bool Resumes = false, LeavesOtherwise = false;
   // The indirect tail jumps that leave for code whose reads are unknown, by
-  // block and op, and the calls the function returns from at once.
+  // block and op, and the calls followed only by the return sequence.
   std::vector<std::pair<size_t, size_t>> UnknownTailJumps, LastCalls;
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI) {
     const LowBlock &Block = F.Blocks[BI];
@@ -2863,7 +2875,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       Effect.UnknownEntryReads |= UnknownEntryReads;
       if (UnknownEntryReads)
         UnknownTailJumps.emplace_back(BI, I);
-      // A call the function returns from at once hands its registers on as
+      // A call followed only by the return sequence hands its registers on as
       // such a jump does: one of an unknown routine, or of a routine of this
       // image that may itself only dispatch (LocalRegisterEffect::
       // ForwardsThrough).
@@ -2872,7 +2884,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           ((Op.Opcode == NdOp::INDIR_CALL && Step.UnknownCall) ||
            (Op.Opcode == NdOp::CALL && Step.Callee != InvalidVA &&
             !Step.TailCallee)) &&
-          returnsAtOnce(Img, Block, I))
+          returnsAfterArgumentCall(Img, Block, I))
         LastCalls.emplace_back(BI, I);
       Resumes |= Step.ResumesContext;
       LeavesOtherwise |=
@@ -2880,10 +2892,9 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
     }
   }
   Effect.OnlyResumesContext = Resumes && !LeavesOtherwise;
-  // A function whose one call is such a jump, or a call it returns from at
-  // once, through a pointer it takes from an argument, and that writes no
-  // argument register, passes every argument it is entered with on to the
-  // routine it calls.
+  // A function whose one call is such a jump or a call followed only by
+  // the return sequence, through a pointer it takes from an argument,
+  // passes its integer arguments on when it writes no argument register.
   if (UnknownTailJumps.size() + LastCalls.size() == 1 &&
       Effect.NoReturnCallees.empty() && !Effect.CallsFixedContract &&
       !Effect.UnknownObservers) {

@@ -315,14 +315,15 @@ struct LocalRegisterEffect {
   /// The function only passes the integer arguments it is entered with on to
   /// a routine one of them names: it writes no argument register of its
   /// convention, and its one call is an indirect tail jump, or an indirect
-  /// call it returns from at once, whose target comes from an argument
+  /// call followed only by a return sequence. Its target comes from an argument
   /// register or a stack argument through loads, constant offsets and copies
   /// (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`; a Win64
   /// thunk's `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`).
+  /// The return sequence may adjust the x64 integer result by a constant.
   /// What that routine reads its callers show (forwarderEntryReads).
   bool ForwardsArguments = false;
   /// As ForwardsArguments, where the one call is a direct call the function
-  /// returns from at once and the result register holds a pointer from an
+  /// returns from and the result register holds a pointer from an
   /// argument by then.  The function forwards where that callee dispatches
   /// to the routine the register names, as a Control Flow Guard dispatcher
   /// does, which the solve knows and this body does not.

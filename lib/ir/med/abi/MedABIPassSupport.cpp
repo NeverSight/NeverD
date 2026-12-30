@@ -86,9 +86,9 @@ static bool callKeepsArgumentRegister(const AbiCallContext &C, const MedOp &Op,
 namespace {
 /// The shape forwardsIndirectly takes, over the argument registers of
 /// \p Layout: no write to one of them, and one call, an indirect one the
-/// function returns from at once, whose target comes from one of them or
+/// function returns from, whose target comes from one of them or
 /// from a parameter through loads, constant offsets and copies.
-bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
+bool forwardsThroughArgument(const MedFunc &Func,
                              const IntegerArgumentLayout &Layout) {
   if (Func.SourceTypeHint || Func.ExactRegisterParameters)
     return false;
@@ -99,18 +99,6 @@ bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
   const auto IsArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && Layout.registerIndex(V.RegOff) >= 0;
   };
-  // Only the stack pointer is restored between the call and the return.
-  const auto ReturnsAtOnce = [&](const MedBlock &Block, size_t Call) {
-    for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
-      const MedOp &Op = Block.Ops[I];
-      if (Op.Opcode == NdOp::RETURN)
-        return true;
-      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::COPY) ||
-          Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != TRI.StackPointer)
-        return false;
-    }
-    return false;
-  };
   // Where the function defines each value, and its one call.
   std::map<Key, const MedOp *> Defs;
   const MedOp *Call = nullptr;
@@ -118,12 +106,14 @@ bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
     if (llvm::any_of(Block.Phis,
                      [&](const auto &Phi) { return IsArgument(Phi.Output); }))
       return false;
-    for (size_t I = 0; I < Block.Ops.size(); ++I) {
-      const MedOp &Op = Block.Ops[I];
+    for (const MedOp &Op : Block.Ops) {
       if (Op.Opcode == NdOp::CALL)
         return false;
       if (Op.Opcode == NdOp::INDIR_CALL) {
-        if (Call || Op.NumInputs < 1 || !ReturnsAtOnce(Block, I))
+        // The call-register solve has checked the return sequence in
+        // LowIR. SSA may express an integer result adjustment through
+        // temporaries. Check that the same call still leads to the return.
+        if (Call || Op.NumInputs < 1 || Block.Ops.back().Opcode != NdOp::RETURN)
           return false;
         Call = &Op;
         continue;
@@ -233,8 +223,7 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
       Img.ExceptionMetadata.GoModule)
     return false;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  return forwardsThroughArgument(Func, TRI,
-                                 TRI.integerArgumentLayout(Format)) &&
+  return forwardsThroughArgument(Func, TRI.integerArgumentLayout(Format)) &&
          !Img.findImportAt(Func.Entry);
 }
 

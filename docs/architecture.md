@@ -8414,9 +8414,14 @@ of its page pointer read that pointer as a local nothing assigns, and
 for its own use counts as set: every call of `sqlite3OsSleep`, which takes
 two, loads RDX for a conditional move into ESI, so it takes three. A
 forwarder no call of the run reaches, as one decompiled alone without the
-image's summaries, keeps what it reads. A function that calls its routine
-and returns at once forwards as one that jumps does: only the stack pointer
-is restored before the return, so the routine's result is the function's.
+image's summaries, keeps what it reads. An x64 forwarder can call the
+routine and return, passing the same register arguments as a tail jump.
+LowIR checks the sequence up to the return. The forwarder may restore the
+stack pointer and adjust EAX or RAX by adding or subtracting an immediate.
+Both C views keep the adjustment to the result. Another call, a memory
+access, a branch or a write to another general register after the call
+ends this proof.
+
 The routine may come from a stack argument as well as from a register, which
 the walk tells by the entry's stack pointer: the function must leave that
 word as its caller stored it, and each of its stores must go through the

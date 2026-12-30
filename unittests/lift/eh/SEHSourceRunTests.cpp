@@ -430,6 +430,12 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
   }
 }
 
+/// Both the guarded read and the handler hand four integers and a callback
+/// to a function that uses the return value of its one indirect call.
+TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
+  expectExportsRunAsOriginal({{"seh_forward_result.c"}, "86 269"});
+}
+
 /// Tables a function reaches at their distance from the base of the image,
 /// as MSVC's code does: with the index in the same operand, with the distance
 /// added to the index first, a table of bytes, a word at its distance alone,
