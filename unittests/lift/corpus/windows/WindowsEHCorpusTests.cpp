@@ -775,6 +775,7 @@ TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
       ASSERT_TRUE(F && F->Cxx);
       const auto Frame = coff_loader::thumbFH3Frame(*Image, *F);
       ASSERT_TRUE(Frame);
+      ASSERT_TRUE(coff_loader::thumbFH3SourceFrame(*Image, *F));
       EXPECT_EQ(Frame->StackBytes, Layout.Stack);
       EXPECT_EQ(Frame->LocalBytes, Layout.Local);
       EXPECT_EQ(Frame->SaveGuard != 0, Layout.Guard);
@@ -806,6 +807,10 @@ TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
       Wrong = *F;
       Wrong.UnwindOperations[1].StackOffset += sizeof(uint32_t);
       EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      auto &Handler = Wrong.Cxx->TryBlocks.front().Handlers.front();
+      Handler.CatchObjectOffset = Wrong.Cxx->UnwindHelpOffset;
+      EXPECT_FALSE(coff_loader::thumbFH3SourceFrame(*Image, Wrong));
       if (Layout.Guard) {
         Wrong = *F;
         ASSERT_TRUE(Wrong.GSCookie);
@@ -813,6 +818,26 @@ TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
         EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
       }
     }
+    const auto *Parent = Info.findFunction(Opt ? 0x401124 : 0x40122c);
+    const auto *Catch = Info.findFunction(Opt ? 0x401b3e : 0x402570);
+    const auto *Inner = Info.findFunction(Opt ? 0x401b28 : 0x402550);
+    ASSERT_TRUE(Parent && Catch && Inner);
+    const va_t LocalResume = Opt ? 0x401b64 : 0x402590;
+    const va_t Exit = Opt ? 0x40116c : 0x4012a2;
+    EXPECT_TRUE(
+        coff_loader::thumbFH3Continuation(*Image, *Catch, *Inner, LocalResume));
+    EXPECT_TRUE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch, Exit));
+    EXPECT_FALSE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Inner, Exit));
+    EXPECT_FALSE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch, Exit + 4));
+    EXPECT_FALSE(coff_loader::thumbFH3Continuation(*Image, *Catch, *Inner,
+                                                   LocalResume + 1));
+    // An IP-state fence may name the end of a range. The dispatcher
+    // cannot resume there.
+    EXPECT_FALSE(coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch,
+                                                   Parent->CodeRange.End));
     const auto Throw =
         coff_loader::readMsvcThrowInfo(*Image, Opt ? 0x402a70 : 0x403d70);
     ASSERT_TRUE(Throw);
@@ -825,6 +850,48 @@ TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
     EXPECT_EQ(Throw->CatchableTypes[0].CopyFunction, Opt ? 0x401050 : 0x4011d0);
     EXPECT_EQ(Throw->CatchableTypes[1].CopyFunction, Opt ? 0x401020 : 0x40112c);
   }
+}
+
+TEST(WindowsEHCorpus, ThumbFH3StateChangesNeedBoundariesInTheirOwnGroup) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto &Table = Image->ExceptionMetadata;
+  const auto *Parent = Table.findFunctionEntry(0x401124);
+  ASSERT_TRUE(Parent && Parent->Cxx);
+  const auto Group = Parent->Cxx->NativeFuncInfoVA;
+  ASSERT_NE(Group, 0u);
+  const auto Valid = [&] {
+    return coff_loader::thumbFH3SourceFrame(*Image, *Parent).has_value();
+  };
+  ASSERT_TRUE(Valid());
+  // Mutate every copy of the same FuncInfo. A comparison against the
+  // catch's copy alone cannot rule out these malformed records.
+  auto Move = [&](size_t I, va_t From, va_t To) {
+    unsigned Count = 0;
+    for (auto &F : Table.Functions) {
+      if (!F.Cxx || F.Cxx->NativeFuncInfoVA != Group)
+        continue;
+      ASSERT_LT(I, F.Cxx->IPMap.size());
+      auto &IP = F.Cxx->IPMap[I].IP;
+      ASSERT_EQ(IP, From);
+      IP = To;
+      ASSERT_TRUE(F.Cxx->hasValidStateGraph());
+      ++Count;
+    }
+    EXPECT_EQ(Count, 4u);
+  };
+  Move(1, 0x401140, 0x401146); // the second half of a BL
+  EXPECT_FALSE(Valid());
+  Move(1, 0x401146, 0x401140);
+  Move(9, 0x401b28, 0x4011a0); // start of an unrelated function
+  EXPECT_FALSE(Valid());
+  Move(9, 0x4011a0, 0x401b28);
+  EXPECT_TRUE(Valid());
 }
 
 // The ARM32 C++ frame has no dispatcher that can invoke its catches yet.

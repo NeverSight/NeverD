@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace neverd {
 struct BinaryImage;
@@ -39,12 +40,30 @@ struct ThumbFH3Frame {
   /// Only the guarded variant calls the two out-of-line helpers.
   va_t SaveGuard;
   va_t CheckGuard;
+  /// The two distinct instructions that release local storage and reload R7.
+  va_t ReleaseStack;
+  va_t RestoreR7;
 };
 
 /// Require a fixed R7 frame. The prologue, unwind codes, FH3 unwind state
 /// pair and matching epilogue must describe the same storage.
 std::optional<ThumbFH3Frame> thumbFH3Frame(const BinaryImage &Image,
                                            const ExceptionFunction &Parent);
+
+/// A nested try in a catch resumes the catch itself. Check the caller of
+/// that try and the stack on its resume path before introducing a root.
+bool thumbFH3Continuation(const BinaryImage &Image,
+                          const ExceptionFunction &Owner,
+                          const ExceptionFunction &Source, va_t Target);
+
+/// The source bridge needs a single FH3 state chain with all handler
+/// reference slots inside the parent's locals.
+std::optional<ThumbFH3Frame>
+thumbFH3SourceFrame(const BinaryImage &Image, const ExceptionFunction &Parent);
+
+/// Out-of-line cleanups and empty destructors without a pdata entry.
+std::vector<va_t> thumbFH3LeafCallbacks(const BinaryImage &Image,
+                                        const ExceptionFunction &Parent);
 
 } // namespace coff_loader
 } // namespace neverd
