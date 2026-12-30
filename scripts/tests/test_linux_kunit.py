@@ -1,5 +1,6 @@
 """Exercise static KUnit discovery without an emulator or a kernel build."""
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import list_linux_kunit as kunit
 import linux_kunit_params as params
+import linux_kunit_case as isolated
 
 
 class Module:
@@ -350,6 +352,153 @@ class KUnitParameters(unittest.TestCase):
                 path.write_text(json.dumps(data))
                 with self.assertRaises(ValueError):
                     params.catalogue(path)
+
+
+class IsolatedCases(unittest.TestCase):
+    def module(self, arch="x86_64", *, parent=False):
+        m = Module(arch)
+        m.relocations.remove(m.setup)
+        w = m.width
+
+        def field(name, off, typename, n=w):
+            return dict(name=name, offset=off, type=typename, size=n, kind="field", bitOffset=off * 8)
+
+        def record(name, size, *fields):
+            m.types[name] = dict(name=name, origin="btf", defined=True, kind="struct",
+                                 size=size, members=list(fields))
+
+        record("list_head", 2 * w, field("next", 0, "struct list_head *"),
+               field("prev", w, "struct list_head *"))
+        record("kunit", 4 * w + 272,
+               field("name", 0, "const char *"), field("param_value", w, "const void *"),
+               field("resources", 2 * w, "struct list_head", 2 * w),
+               field("param_index", 4 * w, "int32_t", 4), field("status", 4 * w + 4, "enum kunit_status", 4),
+               field("lock", 4 * w + 8, "spinlock_t", 4), field("status_comment", 4 * w + 12, "char [256]", 256))
+        m.types["kunit_status"] = dict(origin="btf", kind="enum", size=4, name="kunit_status",
+                                       values=[dict(name="KUNIT_" + label, value=n)
+                                               for n, label in enumerate(("SUCCESS", "FAILURE", "SKIPPED"), 3)])
+        if parent:
+            context = m.types["kunit"]
+            n = context["size"]
+            context["members"].extend((field("parent", n, "struct kunit *"),
+                                       field("params_array", n + w, "struct kunit_params", 4 * w)))
+            context["size"] += 5 * w
+        return m
+
+    def outputs(self, buffers, width):
+        addresses = [0x1000, 0x2000, 0x3000]
+        outputs = []
+        for i, buf in enumerate(buffers):
+            data = bytearray.fromhex(buf["input_hex"])
+            for p in buf["pointers"]:
+                address = addresses[p["buffer"]] + p.get("offset", 0)
+                data[p["at"]:p["at"] + width] = address.to_bytes(width, "little")
+            outputs.append({"address": hex(addresses[i]), "bytes_hex": data.hex()})
+        return outputs
+
+    def test_list_head_name_and_outcome_use_guest_offsets(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                module = self.module(arch)
+                w = module.width
+                case = isolated.prepare(module, None, "demo", "sample")
+                self.assertEqual(case.callback, "execute")
+                inputs = isolated._contexts(case, 0, 0, None)
+                outputs = self.outputs(inputs, w)
+                self.assertEqual(bytes.fromhex(outputs[1]["bytes_hex"]), b"sample\0")
+                data = bytearray.fromhex(outputs[0]["bytes_hex"])
+                self.assertEqual(struct.unpack_from("<4I" if w == 4 else "<4Q", data),
+                                 (0x2000, 0, 0x1000 + 2 * w, 0x1000 + 2 * w))
+                self.assertEqual(isolated._outcome(case, inputs, outputs), {"status": "KUNIT_SUCCESS"})
+                for code, status in ((4, "KUNIT_FAILURE"), (5, "KUNIT_SKIPPED")):
+                    struct.pack_into("<I", data, 4 * w + 4, code)
+                    data[4 * w + 12] = 255
+                    outputs[0]["bytes_hex"] = data.hex()
+                    self.assertEqual(isolated._outcome(case, inputs, outputs),
+                                     {"status": status, "comment_hex": "ff"})
+
+    def test_each_parameter_gets_its_index_and_own_resource_list(self):
+        for modern in (False, True):
+            module = self.module(parent=modern)
+            plan = isolated.prepare(module, None, "demo", "sample")
+            selection = ({"arch": plan.arch}, (plan.size, plan.size - 32) if modern else None, {})
+            plan = replace(plan, params=selection)
+            generated = dict(generate_params="numbers", count=2, element_size=4, array="values",
+                             calls=3, parameters=[{"offset": 0}, {"offset": 4}])
+            calls = []
+
+            def body(guest, abi, entry, args, inputs):
+                self.assertEqual((entry, args), ("0x40", [{"buffer": 0}]))
+                outputs = self.outputs(inputs, 8)
+                child = bytes.fromhex(outputs[0]["bytes_hex"])
+                expected = len(calls) + int(modern)
+                self.assertEqual(struct.unpack_from("<I", child, 32)[0], expected)
+                self.assertEqual(struct.unpack_from("<Q", child, 8)[0], 256 + len(calls) * 4)
+                if modern:
+                    parent = bytes.fromhex(outputs[2]["bytes_hex"])
+                    self.assertEqual(struct.unpack_from("<Q", child, plan.size - 40)[0], 0x3000)
+                    self.assertEqual(struct.unpack_from("<4Q", parent, plan.size - 32), (256, 0, 2, 4))
+                    self.assertEqual(struct.unpack_from("<2Q", parent, 16), (0x3010, 0x3010))
+                    self.assertEqual(struct.unpack_from("<I", parent, 32)[0], expected)
+                else:
+                    self.assertEqual(len(inputs), 2)
+                calls.append(inputs)
+                return {"buffers": outputs}
+
+            guest = ArrayGuest()
+            guest.symbols["execute"] = "0x40"
+            with patch.object(isolated, "probe", return_value=generated), patch.object(isolated, "call", body):
+                result = isolated.run_case(guest, plan)
+            self.assertEqual([row["index"] for row in result["results"]], [1, 2] if modern else [0, 1])
+            self.assertEqual(result["calls"], 2)
+
+    def test_rejects_setup_and_inconsistent_context_metadata(self):
+        for m in (Module("x86"), Module("aarch64", init=True)):
+            with self.assertRaisesRegex(ValueError, "setup or teardown"):
+                isolated.prepare(m, None, None, "sample")
+        for key in ("lock", "resources", "name", "param_index"):
+            m = self.module()
+            next(f for f in m.types["kunit"]["members"] if f["name"] == key)["size"] += 1
+            with self.assertRaises(ValueError):
+                isolated.prepare(m, None, None, "sample")
+        m = self.module()
+        m.types["kunit_status"]["values"][1]["value"] = 3
+        with self.assertRaisesRegex(ValueError, "status values"):
+            isolated.prepare(m, None, None, "sample")
+
+    def test_guest_fault_reports_callback_position_and_memory_access(self):
+        class FaultGuest(ArrayGuest):
+            def command(self, op, **args):
+                if op == "run":
+                    fault = dict(kind="unmapped_memory", pc="0x128", address="0x18",
+                                 access="read", size="0x4")
+                    return dict(reason="guest_failure", diagnostic="unmapped",
+                                cpu=dict(cpu=dict(fault=fault)))
+                return super().command(op, **args)
+
+        guest = FaultGuest()
+        guest.symbols["execute"] = "0x90"
+        case = isolated.prepare(self.module(), None, None, "sample")
+        msg = "guest_failure unmapped kind=unmapped_memory pc=0x128 access=read address=0x18 size=0x4"
+        with self.assertRaisesRegex(ValueError, "demo.sample index=0 " + msg):
+            isolated.run_case(guest, case)
+        plan = (dict(arch=case.arch, generate_params="numbers"), None, {"values": 12})
+        with self.assertRaisesRegex(ValueError, "numbers call 1 " + msg):
+            params.probe(guest, plan)
+        self.assertEqual(params.stop_detail({"reason": "instruction_limit"}), "instruction_limit")
+
+    def test_unknown_status_and_mutations_are_never_success(self):
+        case = isolated.prepare(self.module(), None, None, "sample")
+        inputs = isolated._contexts(case, 0, 0, None)
+        for offset, data in ((16, b"\0"), (36, b"\x77"), (44, b"x" * 256)):
+            outputs = self.outputs(inputs, 8)
+            after = bytearray.fromhex(outputs[0]["bytes_hex"])
+            after[offset:offset + len(data)] = data
+            outputs[0]["bytes_hex"] = after.hex()
+            with self.assertRaises(ValueError):
+                isolated._outcome(case, inputs, outputs)
+        with self.assertRaisesRegex(ValueError, "no parameter array"):
+            isolated.run_case(None, case, array="values")
 
 
 if __name__ == "__main__":

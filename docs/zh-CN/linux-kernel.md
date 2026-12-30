@@ -4240,6 +4240,22 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 结果包含数组符号、元素大小、数量、每个元素的字节偏移和说明。说明不是 UTF-8 时使用 `description_hex`。对于[两参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/kunit/test.h)，脚本根据前两次返回值和对象大小推导步长。对于[三参数接口](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/kunit/test.h)，脚本将来宾 `struct kunit` 里的数组描述与链接后的对象核对。两种接口都会检查每个元素的地址和末尾空指针。只支持非空静态数组，用例不能依赖参数初始化或清理回调。默认最多 256 个参数，可以用 `--max-params` 调整。
 
+### 单独调用无需初始化和清理的 KUnit 用例
+
+`--run-case` 在链接好的 Linux 来宾中调用登记的本地测试函数。可以复用上面的 ext4 清单。
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules ext4-modules.json --run-case inode_test_xtimestamp_decoding \
+  --suite ext4_inode_test --array test_data
+```
+
+普通用例调用一次。对于静态参数数组，工具先核对生成器的完整输出，再对每个元素调用一次测试函数。BTF 决定结构布局、资源链表字段和 `enum kunit_status` 的取值。[旧版循环](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L582-L623)从下标 0 开始。带[父上下文](https://github.com/torvalds/linux/blob/v6.18/lib/kunit/test.c#L661-L701)和三参数生成器时从 1 开始。每次调用重新建立测试缓冲区和空资源链表，日志指针为空。已链接的模块数据在多次调用之间保留。
+
+`results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
+
+仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流、资源清理和断言恢复。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+
 ## 用本地内核复验
 
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。

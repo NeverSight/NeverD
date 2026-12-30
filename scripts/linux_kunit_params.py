@@ -71,18 +71,26 @@ def _context(session, width):
     return test["size"], offset
 
 
-def select(session, kernel, suite, case):
-    """Select only the local generator registered for a unique test case."""
+def registration(session, kernel, suite, case):
+    """Find one registered case and its enclosing suite."""
     try:
         session.local_type("kunit_case")
     except NeverDError:
         session.load_split_btf(kernel)
     module = inventory(session)
-    arch = module["arch"]
     matches = [(s, c) for s in module["suites"] if suite is None or s["name"] == suite
                for c in s["cases"] if c["name"] == case]
     check(len(matches) == 1, f"expected a unique registered case named {case}")
-    group, row = matches[0]
+    return module, *matches[0]
+
+
+def select(session, kernel, suite, case):
+    return generator(session, *registration(session, kernel, suite, case))
+
+
+def generator(session, module, group, row):
+    """Select only the local generator registered for a unique test case."""
+    arch = module["arch"]
     name = row.get("generate_params")
     check(name and name not in module.get("imports", ()) and
           "param_init" not in row and "param_exit" not in row,
@@ -102,7 +110,7 @@ def select(session, kernel, suite, case):
         except ValueError:
             continue
         arrays[obj["name"]] = obj["size"]
-    return dict(arch=arch, suite=group["name"], case=case, generate_params=name), context, arrays
+    return dict(arch=arch, suite=group["name"], case=row["name"], generate_params=name), context, arrays
 
 
 def lookup(guest, name):
@@ -111,20 +119,41 @@ def lookup(guest, name):
     return result["address"]
 
 
+def stop_detail(event):
+    """Keep the guest stop reason and the CPU's fault location on one line."""
+    cpu = event.get("cpu", {}).get("cpu", {})
+    fault = cpu.get("fault", {})
+    parts = [event.get("reason") or "unexpected guest stop"]
+    diagnostic = event.get("diagnostic") or cpu.get("diagnostic")
+    if diagnostic:
+        parts.append(diagnostic)
+    for key in ("kind", "pc", "access", "address", "size"):
+        if key in fault:
+            parts.append(f"{key}={fault[key]}")
+    return " ".join(parts)
+
+
+def call(guest, abi, entry, arguments, buffers):
+    """Invoke a registered callback with a finite guest budget."""
+    invocation = {
+        "abi": abi, "entry": entry, "arguments": arguments,
+        "limits": {"instructions": 100000, "events": 10000, "timeout_microseconds": 30000000},
+        "buffers": buffers,
+    }
+    guest.command("invoke", invocation=invocation)
+    event = guest.command("run")
+    if event.get("reason") != "invocation_complete":
+        raise ValueError(stop_detail(event))
+    return event["invocation"]
+
+
 def invoke(guest, abi, entry, previous, buffers):
     """Pass the optional test context first and capture all output buffers."""
     arguments = [{"value": hex(previous)}, {"buffer": 0}]
     if len(buffers) == 2:
         arguments.insert(0, {"buffer": 1})
-    invocation = {
-        "abi": abi, "entry": entry, "arguments": arguments,
-        "limits": {"instructions": 100000, "events": 10000, "timeout_microseconds": 30000000},
-        "buffers": [{"size": len(b), "input_hex": b.hex(), "capture": True} for b in buffers],
-    }
-    guest.command("invoke", invocation=invocation)
-    event = guest.command("run")
-    check(event.get("reason") == "invocation_complete", event)
-    result = event["invocation"]
+    result = call(guest, abi, entry, arguments, [
+        {"size": len(b), "input_hex": b.hex(), "capture": True} for b in buffers])
     outputs = [bytes.fromhex(b["bytes_hex"]) for b in result["buffers"]]
     check(list(map(len, outputs)) == list(map(len, buffers)), "incomplete generator buffers")
     return int(result["value"], 16), outputs
@@ -157,7 +186,10 @@ def probe(guest, selection, *, array=None, limit=256):
         buffers = [bytes(128)]
         if state is not None:
             buffers.append(state)
-        previous, outputs = invoke(guest, ABIS[arch], entry, previous, buffers)
+        try:
+            previous, outputs = invoke(guest, ABIS[arch], entry, previous, buffers)
+        except ValueError as error:
+            raise ValueError(f"{info['generate_params']} call {index + 1} {error}") from error
         if context:
             if not index:
                 off = context[1]

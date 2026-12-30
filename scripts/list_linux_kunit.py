@@ -45,32 +45,43 @@ CASE = {
 PARAM = {"param_init": SUITE["init"], "param_exit": SUITE["exit"]}
 
 
-def layout(session, name, width):
-    """Require BTF fields with the C types and widths that we read."""
-    record = session.local_type(name)
+def struct_fields(record, name, width, keys):
+    """Locate unique, byte-addressable, non-overlapping fields in a BTF structure."""
     size = record["size"]
     if (record["origin"] != "btf" or record["name"] != name or record["kind"] != "struct" or
             not record["defined"] or not 0 < size <= 65536 or size % width):
         raise ValueError(f"invalid BTF layout for {name}")
     members = record["members"]
-    required = SUITE if name == "kunit_suite" else CASE
-    if name == "kunit_case" and any(m["name"] in PARAM for m in members):
-        required = {**CASE, **PARAM}
     fields = {}
-    for key, types in required.items():
+    for key in keys:
         matches = [m for m in members if m["name"] == key]
         if len(matches) != 1:
             raise ValueError(f"expected one BTF field for {name}.{key}")
         field = matches[0]
         off, n = field["offset"], field["size"]
-        valid_type = (n == width and off % width == 0 and field["type"] in types if types
-                      else field["type"] == f"const char [{n}]")
-        if (not valid_type or field["kind"] != "field" or field["bitOffset"] != off * 8 or
+        if (field["kind"] != "field" or field["bitOffset"] != off * 8 or
                 n <= 0 or not 0 <= off <= size - n or
                 any(off < f["offset"] + f["size"] and f["offset"] < off + n
                     for f in fields.values())):
             raise ValueError(f"invalid BTF field for {name}.{key}")
         fields[key] = field
+    return size, fields
+
+
+def layout(session, name, width):
+    """Require BTF fields with the C types and widths that we read."""
+    record = session.local_type(name)
+    required = SUITE if name == "kunit_suite" else CASE
+    if name == "kunit_case" and any(m["name"] in PARAM for m in record["members"]):
+        required = {**CASE, **PARAM}
+    size, fields = struct_fields(record, name, width, required)
+    for key, types in required.items():
+        field = fields[key]
+        n = field["size"]
+        valid = (n == width and field["offset"] % width == 0 and field["type"] in types if types
+                 else field["type"] == f"const char [{n}]")
+        if not valid:
+            raise ValueError(f"invalid BTF field for {name}.{key}")
     return size, fields
 
 

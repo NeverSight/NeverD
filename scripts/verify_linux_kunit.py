@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a registered KUnit parameter generator in a linked Linux guest.
+"""Check a registered KUnit array generator or run an isolated test body.
 
 Supply a catalogue from prepare_linux_modules.py with the matching kernel,
 a test module and its providers. This checks a function in a stopped guest without
@@ -20,9 +20,11 @@ from neverd_plugin.ffi import HostAPI
 
 
 if __package__:
-    from .linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select
+    from .linux_kunit_case import prepare, run_case
+    from .linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 else:
-    from linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select
+    from linux_kunit_case import prepare, run_case
+    from linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 
 
 def exercise(guest, arch, release):
@@ -62,35 +64,42 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", required=True, type=Path, help="CPU-enabled libneverd")
     parser.add_argument("--modules", required=True, type=Path, help="prepared catalogue")
-    parser.add_argument("--case", help="registered case with a local KUnit array generator")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--case", help="check only the array generator of this case")
+    modes.add_argument("--run-case", help="run this fixture-free test body with verified parameters, if any")
     parser.add_argument("--suite", help="select this suite if the case name repeats")
     parser.add_argument("--array", help="require this parameter array symbol")
-    parser.add_argument("--max-params", type=int, help="parameter limit in --case mode (default 256)")
+    parser.add_argument("--max-params", type=int, help="limit for an array generator (default 256)")
     parser.add_argument("--arch", choices=("x86_64", "aarch64"))
     parser.add_argument("--release", choices=("6.6", "6.12", "6.18"),
                         help="KUnit example ABI and expected parameter set")
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "kvm", "hvf", "whp"))
     args = parser.parse_args(argv)
-    if args.case is not None:
-        if not args.case or args.arch or args.release:
-            parser.error("--case selects the architecture and generator signature from the module")
+    name = args.case if args.case is not None else args.run_case
+    if name is not None:
+        if not name or args.arch or args.release:
+            parser.error("--case and --run-case select the architecture and ABI from the module")
         if args.max_params is not None and args.max_params < 1:
             parser.error("--max-params must be positive")
     elif not args.arch or not args.release:
-        parser.error("use --case or supply --arch and --release for the KUnit example")
+        parser.error("use --case, --run-case, or supply --arch and --release for the KUnit example")
     elif args.suite is not None or args.array is not None or args.max_params is not None:
-        parser.error("--suite, --array and --max-params require --case")
+        parser.error("--suite, --array and --max-params require --case or --run-case")
     try:
         host = HostAPI(ctypes.CDLL(str(args.library.resolve(strict=True))))
         modules = args.modules
         arch = args.arch
-        if args.case:
+        if name:
             modules, module, kernel = catalogue(args.modules)
             with Session.open(host=host) as session:
                 session.set_debug_info(enabled=False)
                 session.load(module)
-                selection = select(session, kernel, args.suite, args.case)
-            arch = selection[0]["arch"]
+                if args.run_case:
+                    body = prepare(session, kernel, args.suite, name)
+                    arch = body.arch
+                else:
+                    selection = select(session, kernel, args.suite, name)
+                    arch = selection[0]["arch"]
 
         environment = {
             "kind": "linux-kernel", "cpu": {"backend": args.backend},
@@ -103,8 +112,11 @@ def main(argv=None):
         }}
         with Execution(config, modules=modules, host=host) as guest:
             loaded = guest.command("run")
-            check(loaded.get("stage") == "loaded", loaded)
-            if args.case:
+            if loaded.get("stage") != "loaded":
+                raise ValueError(stop_detail(loaded))
+            if args.run_case:
+                result = run_case(guest, body, array=args.array, limit=args.max_params)
+            elif args.case:
                 result = probe(guest, selection, array=args.array, limit=args.max_params or 256)
             else:
                 result = exercise(guest, arch, args.release)
@@ -112,6 +124,8 @@ def main(argv=None):
         print(error, file=sys.stderr)
         return 1
     print(json.dumps(result))
+    if args.run_case and any(row["status"] == "KUNIT_FAILURE" for row in result["results"]):
+        return 1
     return 0
 
 

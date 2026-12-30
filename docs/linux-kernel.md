@@ -1194,6 +1194,40 @@ element in order and terminate with NULL. Only nonempty static arrays
 with no parameter setup or teardown are supported. The default limit is
 256 parameters. Set `--max-params` to change it.
 
+### Run a fixture-free KUnit case
+
+Use `--run-case` to call the registered local test body in a stopped
+Linux guest. Reuse the ext4 catalogue above.
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules ext4-modules.json --run-case inode_test_xtimestamp_decoding \
+  --suite ext4_inode_test --array test_data
+```
+
+An ordinary case runs once. For a static parameter array the tool first
+checks the complete generator sequence, then calls the body once per
+element in the same linked guest. BTF supplies the guest word layout,
+the resource list fields and the values of `enum kunit_status`. The
+[older loop](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L582-L623)
+starts at index zero. With the [parent context](https://github.com/torvalds/linux/blob/v6.18/lib/kunit/test.c#L661-L701)
+and three-argument generator, indices start at one. Each call gets fresh
+test buffers, an empty resource list and a null log. Linked module data
+can persist between calls.
+
+`results` records the index, status and any status comment for each
+return. Non-UTF-8 comments use `comment_hex`. `KUNIT_FAILURE` produces
+JSON and exit code 1. `KUNIT_SKIPPED` stays visible in the output. A
+guest stop, unknown status, modified parent, nonempty resource list or
+unexpected context write fails without a partial report.
+
+Use an ordinary suite with no suite, per-test or parameter setup or
+teardown. The script requires a four-byte `spinlock_t` and the supported
+`struct kunit` fields. It skips module initialization and provides no
+KUnit scheduler, current-test registration, log stream, resource cleanup
+or assertion recovery. A returned status describes this isolated call.
+Run the kernel's KUnit runner for a complete test result.
+
 ### Address placement and nested calls
 
 For a flat arm64 Image, analysis keeps the addresses visible in the input.
