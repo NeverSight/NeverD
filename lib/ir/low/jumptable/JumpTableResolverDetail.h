@@ -230,6 +230,30 @@ loadAddressCarrier(const std::vector<LowOp> &Ops, int Before, va_t InsnAddr,
 /// Reaching-definition index of \p V searching backward from \p FromIdx, or -1.
 int reachingDefIdx(const std::vector<LowOp> &Ops, int FromIdx, const NdVar &V);
 
+/// The linked n32 address is a word in a wider GPR. Match only an exact
+/// low-word extraction by this instruction, including one in a delay slot.
+inline bool isMIPSLowWord(const LowOp &Op) {
+  return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+         Op.Output.isTemp() && Op.Output.Size == sizeof(uint32_t) &&
+         Op.Inputs[0].Size == sizeof(uint64_t) && Op.Inputs[1].isConst() &&
+         !Op.Inputs[1].Offset;
+}
+
+inline int mipsWordSource(const std::vector<LowOp> &Ops, int At,
+                          const NdVar &V) {
+  if (!V.isTemp())
+    return -1;
+  const int D = reachingDefIdx(Ops, At - 1, V);
+  return D >= 0 && Ops[D].Output == V && Ops[D].Addr == Ops[At].Addr &&
+                 isMIPSLowWord(Ops[D])
+             ? D
+             : -1;
+}
+
+/// Load supplying the relative offset of a MIPS register jump, or -1.
+int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
+                       unsigned PointerSize, unsigned Alignment);
+
 /// Find the definition of a LOAD address through copies and widening of a
 /// complete guest pointer into the internal VA container. Narrow offsets and
 /// signed extensions do not preserve that coordinate.

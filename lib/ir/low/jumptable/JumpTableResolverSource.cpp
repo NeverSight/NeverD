@@ -24,6 +24,9 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/StringExtras.h"
@@ -328,12 +331,13 @@ static bool lastWriteReloadsFrameCell(const std::vector<LowOp> &Ops, int Before,
 /// How an entry becomes the address its jump goes to.
 enum class EntryUse { Other, Whole, SignExtended, ZeroExtended };
 
-/// Whether the word \p Load reads is the address \p Jump goes to: only copies,
-/// and one extension of a word narrower than a pointer, stand between the two.
-static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
-                         const std::optional<ValueUse> &Jump) {
+/// Find the exact load reaching this use through copies and at most one
+/// extension.
+static std::pair<int, EntryUse>
+loadedEntry(const std::vector<LowOp> &Ops,
+            const std::optional<ValueUse> &Jump) {
   if (!Jump)
-    return EntryUse::Other;
+    return {-1, EntryUse::Other};
   EntryUse Use = EntryUse::Whole;
   int At = static_cast<int>(Ops.size()) - 1;
   while (At >= 0 && (Ops[At].Addr != Jump->Addr || Ops[At].Seq != Jump->Seq))
@@ -343,8 +347,10 @@ static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
     if (!Value.isReg() && !Value.isTemp())
       break;
     At = reachingDefIdx(Ops, At - 1, Value);
-    if (At <= Load)
-      return At == Load && Ops[At].Output == Value ? Use : EntryUse::Other;
+    if (At < 0)
+      break;
+    if (Ops[At].Opcode == NdOp::LOAD && Ops[At].Output == Value)
+      return {At, Use};
     const LowOp &Def = Ops[At];
     if (Def.NumInputs < 1 || Def.Output != Value)
       break;
@@ -358,7 +364,73 @@ static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
     }
     Value = Def.Inputs[0];
   }
-  return EntryUse::Other;
+  return {-1, EntryUse::Other};
+}
+
+static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
+                         const std::optional<ValueUse> &Jump) {
+  const auto [At, Use] = loadedEntry(Ops, Jump);
+  return At == Load ? Use : EntryUse::Other;
+}
+
+// Identify the load that directly contributes an offset to the jump.
+// The register used by JR is sampled before its slot. An offset added to
+// GP is insufficient evidence of a tail call when its table is unreadable.
+int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
+                       unsigned PointerSize, unsigned Alignment) {
+  const auto Jump = jumpAddressUse(Ops, PointerSize, Alignment);
+  if (!Jump)
+    return -1;
+  int At = static_cast<int>(Ops.size()) - 1;
+  while (At >= 0 && (Ops[At].Addr != Jump->Addr || Ops[At].Seq != Jump->Seq))
+    --At;
+  const bool Word = hasMIPS32BitAddressIn64BitGPR(Target);
+  NdVar Value = Jump->Value;
+  bool Widened = false;
+  for (int Depth = 0; At > 0 && Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
+    At = reachingDefIdx(Ops, At - 1, Value);
+    if (At < 0)
+      break;
+    const auto &Def = Ops[At];
+    if (Def.Output != Value)
+      break;
+    if (Def.Opcode == NdOp::COPY && Def.NumInputs == 1 &&
+        Def.Inputs[0].Size == Value.Size) {
+      Value = Def.Inputs[0];
+      continue;
+    }
+    if (Word && !Widened && Def.Opcode == NdOp::INT_SEXT &&
+        Def.NumInputs == 1 && Value.Size == sizeof(uint64_t) &&
+        Def.Inputs[0].Size == PointerSize) {
+      Widened = true;
+      Value = Def.Inputs[0];
+      continue;
+    }
+    if (Def.Opcode != NdOp::INT_ADD || Def.NumInputs != 2 ||
+        Value.Size != PointerSize || Word != Widened)
+      break;
+    for (unsigned I : {0u, 1u}) {
+      int Base = At, Entry = At;
+      if (Word) {
+        Base = mipsWordSource(Ops, At, Def.Inputs[I]);
+        Entry = mipsWordSource(Ops, At, Def.Inputs[1 - I]);
+        if (Base < 0 || Entry < 0)
+          continue;
+      }
+      const auto &GP = Ops[Base].Inputs[Word ? 0 : I];
+      if (GP != NdVar::reg(mipsreg::GP, Word ? sizeof(uint64_t) : PointerSize))
+        continue;
+      const auto &Operand = Ops[Entry];
+      const auto [Load, Use] =
+          loadedEntry(Ops, ValueUse{Operand.Inputs[Word ? 0 : 1 - I],
+                                    Operand.Addr, Operand.Seq});
+      if (Load >= 0 && Ops[Load].Output.Size == PointerSize &&
+          Use == (Word ? EntryUse::SignExtended : EntryUse::Whole))
+        return Load;
+    }
+    break;
+  }
+  return -1;
 }
 
 /// The table a load at \p Address reads when its base is a number inside the
@@ -678,9 +750,18 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   // (RISC-V's s0). An address that is one constant on every path is no frame
   // address, and in a large function that costs less to prove than following
   // the frame does.
+  const bool GPRelative =
+      mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
+      LoadWidth == Img.getPointerSize() && LoadIdx >= 0 &&
+      mipsGPRelativeLoad(BlockOps, Img.Arch, Img.getPointerSize(),
+                         getInsnAlignment()) == LoadIdx;
   std::optional<va_t> ConstantBase;
-  if (BaseReg != InvalidVA && !BaseHoldsConstant && !FixedBase && !Unscaled &&
-      !DispNamesData) {
+  // The GP can be outside every mapped segment. Its displaced table and the
+  // target add must independently prove this particular anchor below.
+  if (GPRelative && BaseReg == mipsreg::GP && Disp != 0)
+    ConstantBase = mipsRegisterCodeAddress(Img.Arch, *Img.MIPS->PICGP);
+  else if (BaseReg != InvalidVA && !BaseHoldsConstant && !FixedBase &&
+           !Unscaled && !DispNamesData) {
     bool ConstantComplete = false;
     ConstantBase = queryConstantAddressAtUse(Img, FrameRuntimeBase.Use,
                                              CandidateEvidenceBudget,
@@ -924,7 +1005,9 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
             FrameRuntimeBase.Use.Addr == InvalidVA ||
             FrameRuntimeBase.Use.Seq < 0 ||
             FrameRuntimeBase.Use.DefinedAtPoint ||
-            AddressOccurrence.Value.Size != Img.getPointerSize() ||
+            (AddressOccurrence.Value.Size != Img.getPointerSize() &&
+             !(GPRelative && hasMIPS32BitAddressIn64BitGPR(Img.Arch) &&
+               AddressOccurrence.Value.Size == sizeof(uint64_t))) ||
             AddressOccurrence.Addr == InvalidVA || AddressOccurrence.Seq < 0 ||
             !AddressOccurrence.DefinedAtPoint)
           return false;
@@ -1291,7 +1374,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   // brings this scaled index, and the guard bounds it.  MIPS code scales in
   // the delay slot of that guard.
   if (CrossBlockReloc && RelocRun < limits::kMinJumpTableEntries &&
-      !Img.numbersAreAddresses())
+      !Img.numbersAreAddresses() && !GPRelative)
     return false;
   if (RelocRun >= limits::kMinJumpTableEntries) {
     Info.IsRelative = false;
@@ -1311,6 +1394,10 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     // absolute target addresses.
     Info.IsRelative = false;
     Info.IsSigned = false;
+  } else if (GPRelative) {
+    Info.IsRelative = true;
+    Info.IsSigned = true;
+    Info.setTargetBase(mipsRegisterCodeAddress(Img.Arch, *Img.MIPS->PICGP));
   } else if (const EntryUse Use =
                  LoadIdx >= 0 && LoadWidth == sizeof(uint32_t)
                      ? entryUse(BlockOps, LoadIdx,

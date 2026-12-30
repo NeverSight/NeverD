@@ -42,6 +42,8 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationSharedCall.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/solver/BitVectorSolver.h"
@@ -4032,9 +4034,10 @@ int raisedHalfSource(const std::vector<LowOp> &Ops, int Second) {
 /// If a nd-var is a scaled index (traced through COPY/ZEXT/SEXT to an
 /// INT_MULT(reg, const>1), an INT_LEFT(reg, const) or a pair of shifts that
 /// also extends it), return the source index register; otherwise InvalidVA.
-uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
-                        NdVar *IndexValue, va_t *IndexUseAddr,
-                        int *IndexUseSeq) {
+static uint64_t scaledIndexSource(const std::vector<LowOp> &Ops, int FromIdx,
+                                  NdVar V, NdVar *IndexValue,
+                                  va_t *IndexUseAddr, int *IndexUseSeq,
+                                  bool MIPSWord) {
   for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
     if (!V.isTemp() && !V.isReg())
       return InvalidVA;
@@ -4075,9 +4078,19 @@ uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
       va_t ExactUseAddr = Op.Addr;
       int ExactUseSeq = Op.Seq;
       const int WidenDef = reachingDefIdx(Ops, D - 1, Op.Inputs[0]);
-      if (WidenDef >= 0 && Ops[WidenDef].Opcode == NdOp::INT_ZEXT &&
-          Ops[WidenDef].NumInputs >= 1 && Ops[WidenDef].Inputs[0].Size != 0 &&
-          Ops[WidenDef].Inputs[0].Size < Ops[WidenDef].Output.Size) {
+      if (MIPSWord) {
+        // Record the original selector at the extraction. The range guard
+        // compares the full GPR, while SLL scales its low word.
+        if (WidenDef < 0 || Ops[WidenDef].Addr != Op.Addr ||
+            Ops[WidenDef].Output != ExactIndex || !isMIPSLowWord(Ops[WidenDef]))
+          return InvalidVA;
+        ExactIndex = Ops[WidenDef].Inputs[0];
+        ExactUseAddr = Ops[WidenDef].Addr;
+        ExactUseSeq = Ops[WidenDef].Seq;
+      } else if (WidenDef >= 0 && Ops[WidenDef].Opcode == NdOp::INT_ZEXT &&
+                 Ops[WidenDef].NumInputs >= 1 &&
+                 Ops[WidenDef].Inputs[0].Size != 0 &&
+                 Ops[WidenDef].Inputs[0].Size < Ops[WidenDef].Output.Size) {
         ExactIndex = Ops[WidenDef].Inputs[0];
         ExactUseAddr = Ops[WidenDef].Addr;
         ExactUseSeq = Ops[WidenDef].Seq;
@@ -4111,6 +4124,13 @@ uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
     }
   }
   return InvalidVA;
+}
+
+uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
+                        NdVar *IndexValue, va_t *IndexUseAddr,
+                        int *IndexUseSeq) {
+  return scaledIndexSource(Ops, FromIdx, V, IndexValue, IndexUseAddr,
+                           IndexUseSeq, false);
 }
 
 std::optional<va_t>
@@ -5424,9 +5444,18 @@ bool CFGBuilder::analyzeTableLoadAddr(
     if (!Ops[AddIdx].Inputs[Which].isConst())
       continue;
     uint64_t D = Ops[AddIdx].Inputs[Which].Offset;
-    const int InnerIdx =
+    int InnerIdx =
         jumpTableAddressDef(Ops, AddIdx - 1, Ops[AddIdx].Inputs[1 - Which],
                             CurrentImg ? CurrentImg->getPointerSize() : 0);
+    const bool WordAdd =
+        CurrentImg && hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
+        InnerIdx >= 0 && Ops[InnerIdx].Opcode == NdOp::INT_SEXT &&
+        Ops[InnerIdx].NumInputs == 1 &&
+        Ops[InnerIdx].Output.Size == sizeof(uint64_t) &&
+        Ops[InnerIdx].Inputs[0].Size == sizeof(uint32_t);
+    if (WordAdd)
+      InnerIdx = jumpTableAddressDef(Ops, InnerIdx - 1, Ops[InnerIdx].Inputs[0],
+                                     CurrentImg->getPointerSize());
     if (InnerIdx < 0 || Ops[InnerIdx].Opcode != NdOp::INT_ADD ||
         Ops[InnerIdx].NumInputs < 2)
       continue;
@@ -5435,13 +5464,20 @@ bool CFGBuilder::analyzeTableLoadAddr(
       NdVar CandidateValue;
       va_t CandidateUseAddr = InvalidVA;
       int CandidateUseSeq = -1;
-      uint64_t Idx =
-          scaledIndexReg(Ops, InnerIdx - 1, Ops[InnerIdx].Inputs[W2],
-                         &CandidateValue, &CandidateUseAddr, &CandidateUseSeq);
+      int ScaledAt = InnerIdx, BaseAt = InnerIdx;
+      if (WordAdd) {
+        ScaledAt = mipsWordSource(Ops, InnerIdx, Ops[InnerIdx].Inputs[W2]);
+        BaseAt = mipsWordSource(Ops, InnerIdx, Ops[InnerIdx].Inputs[1 - W2]);
+        if (ScaledAt < 0 || BaseAt < 0)
+          continue;
+      }
+      uint64_t Idx = scaledIndexSource(
+          Ops, ScaledAt - 1, Ops[ScaledAt].Inputs[WordAdd ? 0 : W2],
+          &CandidateValue, &CandidateUseAddr, &CandidateUseSeq, WordAdd);
       if (Idx == InvalidVA)
         continue;
-      uint64_t Reg =
-          traceToRegister(Ops, InnerIdx - 1, Ops[InnerIdx].Inputs[1 - W2]);
+      uint64_t Reg = traceToRegister(Ops, BaseAt - 1,
+                                     Ops[BaseAt].Inputs[WordAdd ? 0 : 1 - W2]);
       if (Reg != InvalidVA) {
         std::optional<int64_t> SignedDisp = stackSignedDelta(
             Ops[AddIdx].Inputs[Which], Ops[AddIdx].Output.Size);
@@ -9021,14 +9057,27 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       } else if ((Def.Opcode == NdOp::COPY || Def.Opcode == NdOp::INT_ZEXT ||
                   Def.Opcode == NdOp::INT_SEXT) &&
                  Def.NumInputs >= 1) {
+        // A word copy or a word sign extension preserves just the queried
+        // pointer lane. Do not propagate that equality to the high half.
+        const bool WordView =
+            CurrentImg && hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
+            Query.Begin == Output.Begin && Query.Size == sizeof(uint32_t) &&
+            Def.Output.Size == sizeof(uint64_t);
+        NdVar InputView = Def.Inputs[0];
+        if (WordView && Def.Opcode == NdOp::COPY &&
+            InputView.Size == sizeof(uint64_t))
+          InputView.Size = Query.Size;
         ResolverResult Input = applyNumericOperandRole(
-            Def, 0, resolveOperand(Block, I, Def.Inputs[0], Depth + 1));
+            Def, 0, resolveOperand(Block, I, InputView, Depth + 1));
         if (Input.Kind == ResolverResultKind::Value) {
           PreserveExactGuestPointerLane =
-              Def.Opcode == NdOp::INT_ZEXT && CurrentImg &&
-              Def.Inputs[0].Size == CurrentImg->getPointerSize() &&
-              Def.Output.Size > Def.Inputs[0].Size &&
-              Query.Begin == Output.Begin && Query.Size == Def.Inputs[0].Size;
+              (WordView &&
+               (Def.Opcode == NdOp::COPY || Def.Opcode == NdOp::INT_SEXT) &&
+               InputView.Size == Query.Size) ||
+              (Def.Opcode == NdOp::INT_ZEXT && CurrentImg &&
+               Def.Inputs[0].Size == CurrentImg->getPointerSize() &&
+               Def.Output.Size > Def.Inputs[0].Size &&
+               Query.Begin == Output.Begin && Query.Size == Def.Inputs[0].Size);
           if (PreserveExactGuestPointerLane)
             // x86-32 computes an effective address modulo the complete
             // 32-bit guest-pointer domain and then widens it to the internal
@@ -9969,6 +10018,19 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           EntryRoot =
               resolverSlice(EntryRoot, Lane.Begin, V.Size, consumeEvidence,
                             &QueryResolverAnalysisIncomplete);
+        // A linked PIC procedure is entered with its address in t9.
+        // Require the actual entry, including when only its low word is used.
+        if (CurrentImg && B.Start == CurrentFuncEntry &&
+            V.Offset == mipsreg::T9 &&
+            (!Part || (!Lane.Begin &&
+                       hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch))) &&
+            V.Size == CurrentImg->getPointerSize() &&
+            mips::hasClassicProcedureMode(*CurrentImg) &&
+            CurrentImg->MIPS->PICGP &&
+            !CurrentImg->functionHasBytePatch(CurrentFuncEntry))
+          EntryRoot = budgetedResolverConstant(
+              B.Start, V.Size, ConstantAddressProvenance::Address, InvalidVA,
+              consumeEvidence);
         if (!EntryRoot || !consumeEvidence()) {
           Incoming.clear();
         } else {
@@ -12252,6 +12314,10 @@ CFGBuilder::localTableLoadProof(va_t LastAddr,
     return nullptr;
   if (!consumeWork(16))
     return nullptr;
+  // The local builder treats Begin as a fresh entry. It must not seed
+  // t9 from a block in the middle of this procedure.
+  if (Begin != CurrentFuncEntry && CurrentImg->MIPS && CurrentImg->MIPS->PICGP)
+    return nullptr;
   auto Local = std::make_unique<CFGBuilder>();
   Local->CurrentImg = CurrentImg;
   Local->CurrentFuncEntry = Begin;
@@ -12919,7 +12985,11 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
   if (!FinalAlternatives || FinalAlternatives->empty())
     return false;
   const auto Address = jumpAddressUse(Rec.Ops, PointerSize, getInsnAlignment());
-  if (!Address || Address->Value.Size != PointerSize)
+  const bool SignedCarrier = Address &&
+                             hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
+                             Info.HasTargetBase && Info.IsRelative &&
+                             Address->Value.Size == sizeof(uint64_t);
+  if (!Address || (Address->Value.Size != PointerSize && !SignedCarrier))
     return false;
   for (const JumpTableValueOccurrence &Alternative : *FinalAlternatives) {
     if (!consumeWork())
@@ -12938,6 +13008,7 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
     return false;
   JumpTableValueQuery FinalQuery;
   FinalQuery.Candidate = Address->Value;
+  FinalQuery.AllowSignExtension = SignedCarrier;
   FinalQuery.UseAddr = Address->Addr;
   FinalQuery.UseSeq = Address->Seq;
   FinalQuery.UseDefinedAlternativesAsOccurrenceRoots =
@@ -13850,8 +13921,17 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
         continue;
       if (!consumeWork(orderedSetLookupWork(Insns.size())))
         return false;
-      const auto InsnIt = Insns.find(Index.Addr);
-      if (InsnIt == Insns.end() || InsnIt->second.IsInstructionGuard)
+      const bool SignedWord = hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch);
+      auto InsnIt = Insns.lower_bound(Index.Addr);
+      if (InsnIt == Insns.end() || InsnIt->first != Index.Addr) {
+        if (!SignedWord || InsnIt == Insns.begin())
+          continue;
+        --InsnIt;
+        const auto &Slot = InsnIt->second.DelaySlot;
+        if (!Slot || Index.Addr - InsnIt->first != Slot->Offset)
+          continue;
+      }
+      if (InsnIt->second.IsInstructionGuard)
         continue;
       if (!consumeProduct(InsnIt->second.Ops.size(), 3))
         return false;
@@ -13883,9 +13963,14 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
       // its result.
       NdVar ScaledIndex = Index.Value;
       const LowOp &IndexUse = *ExactScale;
-      if (IndexUse.NumInputs == 1 && IndexUse.Output.isTemp() &&
-          ((IndexUse.Opcode == NdOp::INT_ZEXT && Role.AllowZeroExtension) ||
-           (IndexUse.Opcode == NdOp::INT_SEXT && Role.AllowSignExtension))) {
+      const bool LowWord = SignedWord && isMIPSLowWord(IndexUse) &&
+                           IndexUse.Inputs[0] == Index.Value;
+      if (IndexUse.Output.isTemp() &&
+          (LowWord ||
+           (IndexUse.NumInputs == 1 &&
+            ((IndexUse.Opcode == NdOp::INT_ZEXT && Role.AllowZeroExtension) ||
+             (IndexUse.Opcode == NdOp::INT_SEXT &&
+              Role.AllowSignExtension))))) {
         if (!sameVar(guestAddressView(IndexUse.Inputs[0]),
                      guestAddressView(Index.Value)) ||
             !consumeProduct(InsnIt->second.Ops.size(), 3))
@@ -14684,7 +14769,9 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
           RuntimeAdd->Opcode != NdOp::INT_ADD || RuntimeAdd->NumInputs < 2 ||
           RuntimeAdd->Output.Size != PointerSize ||
           CompleteAdd->Opcode != NdOp::INT_ADD || CompleteAdd->NumInputs < 2 ||
-          CompleteAdd->Output.Size != PointerSize ||
+          (CompleteAdd->Output.Size != PointerSize &&
+           !(hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
+             CompleteAdd->Output.Size == sizeof(uint64_t))) ||
           !sameVar(guestAddressView(CompleteAdd->Output),
                    guestAddressView(Displaced.CompleteAddress.Value)))
         return false;

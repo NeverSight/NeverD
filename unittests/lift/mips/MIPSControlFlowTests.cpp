@@ -281,6 +281,164 @@ TEST(MIPSEntryGP, ImportEndsOnlyThePathThatCapturedItsNoReturnSlot) {
   }
 }
 
+TEST(MIPSPICSwitch, UsesGuardedOffsetsFromTheLinkedGP) {
+  enum class Case {
+    Match,
+    OverwriteInDelay,
+    WrongAddress,
+    WrongTargetBase,
+    WrongIndex,
+    TooFewSlots,
+    WrongScale,
+    Writable,
+    LostEntry,
+    UnknownGP,
+    Unaligned,
+    Unmapped,
+    WrongGP,
+    Relocatable,
+    PatchedPrologue,
+    EmptyGuard,
+    LargerGuard,
+    PatchedTable,
+    Relocation,
+    Overlap,
+    RewrittenGP,
+    InvalidLast,
+    BssSuffix,
+    WrongGPR,
+    WrongJump
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    const bool Wide = isMIPS64(A);
+    const bool N64 = isMIPSN64(A);
+    SCOPED_TRACE(getArchName(A));
+    for (Case C :
+         {Case::Match,           Case::OverwriteInDelay, Case::WrongAddress,
+          Case::WrongTargetBase, Case::WrongIndex,       Case::TooFewSlots,
+          Case::WrongScale,      Case::Writable,         Case::LostEntry,
+          Case::UnknownGP,       Case::Unaligned,        Case::Unmapped,
+          Case::WrongGP,         Case::Relocatable,      Case::PatchedPrologue,
+          Case::EmptyGuard,      Case::LargerGuard,      Case::PatchedTable,
+          Case::Relocation,      Case::Overlap,          Case::RewrittenGP,
+          Case::InvalidLast,     Case::BssSuffix,        Case::WrongGPR,
+          Case::WrongJump}) {
+      SCOPED_TRACE(int(C));
+      uint32_t Code[] = {
+          N64 ? 0x673c3100u : 0x273c3100u, // [d]addiu gp,t9,0x3100
+          0x2c810003,                      // sltiu at,a0,3
+          0x1020000c,                      // beqz at,default
+          N64 ? 0x000418f8u : 0x00041880u, // dsll v1,a0,3 or sll v1,a0,2
+          N64 ? 0x0383182du : 0x03831821u, // [d]addu v1,gp,v1
+          N64 ? 0xdc63ff00u
+              : 0x8c63ff00u, // load entry at 0x4000 + index * width
+          N64 ? 0x007c182du : 0x007c1821u, // [d]addu v1,v1,gp
+          0x00600008,
+          0, // jr v1
+          0x03e00008,
+          0x2402000a, // return 10
+          0x03e00008,
+          0x24020014, // return 20
+          0x03e00008,
+          0x2402001e, // return 30
+          0x03e00008,
+          0x24020000}; // default returns zero
+      if (C == Case::OverwriteInDelay)
+        Code[8] = 0x24030001; // target sampled before overwriting v1
+      if (C == Case::WrongAddress)
+        Code[4] = N64 ? 0x00a3182du : 0x00a31821u;
+      if (C == Case::WrongTargetBase)
+        Code[6] = N64 ? 0x0065182du : 0x00651821u;
+      if (C == Case::WrongIndex)
+        Code[1] = 0x2ca10003; // sltiu at,a1,3
+      if (C == Case::WrongScale)
+        Code[3] -= 0x40;
+      if (C == Case::LostEntry)
+        Code[0] = N64 ? 0x64bc3100u : 0x24bc3100u; // a1 in place of t9
+      if (C == Case::WrongGP)
+        Code[0] += 8;
+      if (C == Case::EmptyGuard)
+        Code[1] = 0x24010001;
+      if (C == Case::LargerGuard)
+        Code[1] = 0x2c810004;
+      if (C == Case::RewrittenGP)
+        Code[0] = 0x241c1200;
+      if (C == Case::WrongGPR)
+        Code[6] = N64 ? 0x00bc182du : 0x00bc1821u; // a1 + gp
+      if (C == Case::WrongJump)
+        Code[7] = 0x00a00008; // jr a1
+      auto Image = image(Code, A);
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = N64 ? MIPSABI::N64 : Wide ? MIPSABI::N32 : MIPSABI::O32;
+      Image.MIPS->HasDSP = Wide;
+      if (C != Case::UnknownGP)
+        Image.MIPS->PICGP = 0x4100;
+      Image.IsRelocatable = C == Case::Relocatable;
+      if (C == Case::PatchedPrologue)
+        Image.BytePatchRanges.emplace_back(0x1001, 1);
+      if (C == Case::PatchedTable)
+        Image.BytePatchRanges.emplace_back(0x4005, 1);
+      if (C == Case::Relocation)
+        Image.DataPtrRelocSlots.insert(0x4000 + Image.getPointerSize());
+      if (C == Case::Overlap)
+        Image.DataPtrRelocSlots.insert(0x3fff);
+      Segment Table;
+      Table.VA = 0x4000;
+      Table.Flags = SegmentFlags::Readable;
+      if (C == Case::Writable)
+        Table.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      std::vector<va_t> Targets{0x1024, 0x102c, 0x1034};
+      if (C == Case::Unaligned)
+        Targets[1]++;
+      if (C == Case::InvalidLast)
+        Targets[2] = 0x3000;
+      if (C == Case::Unmapped)
+        Targets[1] = 0x3000;
+      if (C == Case::TooFewSlots || C == Case::BssSuffix)
+        Targets.pop_back();
+      const unsigned Bytes = Image.getPointerSize();
+      for (va_t Target : Targets)
+        for (unsigned I = 0; I < Bytes; ++I) {
+          const unsigned Byte = archLittleEndian(A) ? I : Bytes - I - 1;
+          Table.Data.push_back(uint8_t((Target - 0x4100) >> (8 * Byte)));
+        }
+      Table.Size = Table.FileSz = Table.Data.size();
+      if (C == Case::BssSuffix)
+        Table.Size += Bytes;
+      Image.Segments.push_back(std::move(Table));
+
+      const auto Low = build(Image);
+      const bool Good = C == Case::Match || C == Case::OverwriteInDelay;
+      if (!Good) {
+        for (const auto &Table : Low.JumpTables)
+          EXPECT_TRUE(!Table.IndexDomainAuthenticated || Table.AnalysisOnly ||
+                      Table.MutatedUnsafe);
+        if (C != Case::WrongTargetBase && C != Case::WrongGPR &&
+            C != Case::WrongJump) {
+          EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.contains(0x101c));
+          for (const auto &B : Low.Blocks)
+            for (const auto &Op : B.Ops)
+              EXPECT_NE(Op.Opcode, NdOp::INDIR_CALL);
+        }
+        continue;
+      }
+      EXPECT_TRUE(Low.hasCompleteLiftCoverage());
+      EXPECT_EQ(Low.JumpTables.size(), 1u);
+      if (Low.JumpTables.empty())
+        continue;
+      const auto &JT = Low.JumpTables.front();
+      EXPECT_EQ(JT.BaseAddr, 0x4000u);
+      EXPECT_EQ(JT.EntrySize, Bytes);
+      EXPECT_EQ(JT.InsnAddr, 0x101cu);
+      EXPECT_EQ(JT.Targets, Targets);
+      EXPECT_TRUE(JT.IndexDomainAuthenticated);
+      EXPECT_FALSE(JT.AnalysisOnly);
+      EXPECT_FALSE(JT.MutatedUnsafe);
+    }
+  }
+}
+
 TEST(MIPSAccessChecks, AnEarlierCheckOnlyCoversTheSameAddressResidue) {
   enum class Case {
     Same,

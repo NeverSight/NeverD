@@ -67,6 +67,8 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/symbolic/SymDispatch.h"
@@ -3862,6 +3864,22 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     Info.IndexDomainAuthenticated = true;
     observeGroupProof("post-domain");
   }
+  auto relocationFree = [&](va_t First, va_t End) -> bool {
+    if (!consumeCandidateFactorProduct({Img.ImportStorageSlots.size() +
+                                            Img.ImportPtrSlots.size() +
+                                            Img.DyldBindSlots.size() + 1,
+                                        Img.Segments.size() + 1, 12}) ||
+        !consumeCandidateProducts(
+            {{Info.MaxEntries, 1},
+             {orderedLookupWork(Img.CodePtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.DataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelDataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelCodeRelocSlots.size()), 1},
+             {Img.BaseRelocations.size(), 2},
+             {Img.Relocations.size(), 2}}))
+      return false;
+    return !hasRelocationProvenanceIn(Img, First, End);
+  };
   // Linked x64 PE RVA switches have no per-entry relocation run: the exact
   // unsigned range guard is their only slot-domain certificate.  Keep this
   // encoding separate from generic compact relative tables, reject mixed
@@ -3879,21 +3897,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     const uint64_t TableBytes = uint64_t{Info.MaxEntries} * Info.EntrySize;
     if (TableBytes > InvalidVA - Info.BaseAddr)
       return {};
-    if (!consumeCandidateFactorProduct({Img.ImportStorageSlots.size() +
-                                            Img.ImportPtrSlots.size() +
-                                            Img.DyldBindSlots.size() + 1,
-                                        Img.Segments.size() + 1, 12}) ||
-        !consumeCandidateProducts(
-            {{Info.MaxEntries, 1},
-             {orderedLookupWork(Img.CodePtrRelocSlots.size()), 1},
-             {orderedLookupWork(Img.DataPtrRelocSlots.size()), 1},
-             {orderedLookupWork(Img.RelDataPtrRelocSlots.size()), 1},
-             {orderedLookupWork(Img.RelCodeRelocSlots.size()), 1},
-             {Img.BaseRelocations.size(), 2},
-             {Img.Relocations.size(), 2}}))
-      return {};
-    if (hasRelocationProvenanceIn(Img, Info.BaseAddr,
-                                  Info.BaseAddr + TableBytes))
+    if (!relocationFree(Info.BaseAddr, Info.BaseAddr + TableBytes))
       return {};
   }
 
@@ -4154,6 +4158,11 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     CandidateValidatedPhysicalTableIdentity = true;
     return true;
   };
+  const bool MIPSOffsets =
+      mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
+      Info.HasBaseAddr && Info.HasTargetBase && Info.IsRelative &&
+      Info.IsSigned && Info.EntrySize == Img.getPointerSize() &&
+      Info.TargetBase == mipsRegisterCodeAddress(Img.Arch, *Img.MIPS->PICGP);
   // Absolute code-pointer relocations likewise authenticate storage capacity,
   // never a selector domain.  An unguarded `switch(x & mask)` is accepted only
   // when the exact mask occurrence proves its feasible runtime coordinates;
@@ -5187,6 +5196,30 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     return {};
   }
 
+  // GP offsets are linked signed words. Require every slot in the proved
+  // domain to be immutable and free of overlapping loader writes.
+  if (MIPSOffsets) {
+    if (Info.MaxEntries > limits::kMaxJumpTableEntries || !Info.EntrySize ||
+        Info.BaseAddr % Info.EntrySize || Info.EntryScale != 1 ||
+        PhysicalEntryStride != Info.EntrySize ||
+        !Info.RuntimeSlotIndices.empty())
+      return {};
+    const uint64_t Bytes = uint64_t{Info.MaxEntries} * Info.EntrySize;
+    const uint64_t First =
+        Info.BaseAddr - std::min<uint64_t>(Info.BaseAddr, Info.EntrySize - 1);
+    if (Bytes > InvalidVA - Info.BaseAddr ||
+        (Info.EntrySize == sizeof(uint32_t) &&
+         Info.BaseAddr + Bytes > (uint64_t{1} << 32)) ||
+        !consumeCandidateProducts(
+            {{Img.Segments.size(), 4},
+             {Img.BytePatchRanges.size(), 4},
+             {Img.ELFMetadata ? Img.ELFMetadata->ProgramHeaders.size() : 0,
+              12}}) ||
+        !Img.readOnlyAfterRelocations(Info.BaseAddr, Bytes) ||
+        Img.hasBytePatchIn(Info.BaseAddr, Bytes) ||
+        !relocationFree(First, Info.BaseAddr + Bytes))
+      return {};
+  }
   // Capacity constrains an authenticated domain; it never supplies one.  A
   // domain that exceeds known storage cannot be repaired by taking min(),
   // because that would silently drop feasible selector values.
