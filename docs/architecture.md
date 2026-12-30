@@ -22738,6 +22738,13 @@ the previous symbol. Use the old index and the next object's base only for
 a zero-based feedback loop with an exact stride, bound and declared object
 extent. The index update and exit test still use their original values.
 
+A linked ELF cursor can start in the word before an array, or just after
+its last element. HighC follows copies and constant moves to a unique start
+and keeps the first displacement used by memory, including a step assigned
+to the cursor itself. If the access lies wholly in an adjacent sized object
+in the same section, both objects use one backing array. This preserves the
+address comparison as well as writes later read through the other name.
+
 A pointer-sized address published through an incoming argument may identify
 immutable text in the kernel's read-only data. Check the complete terminated
 string and keep that identity on the stored operand, not on other uses of the

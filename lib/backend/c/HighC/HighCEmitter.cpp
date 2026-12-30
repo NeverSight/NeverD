@@ -75,6 +75,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedDynamicStack.h"
 #include "neverd/loader/AArch64MemoryImage.h"
+#include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 
 #define DEBUG_TYPE "neverd-highc-emitter"
@@ -3977,6 +3978,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     va_t Address;
     bool Written;
   };
+  struct CursorAccess {
+    va_t Start;
+    va_t Address;
+    uint64_t Bytes;
+    bool Written;
+  };
   // A comparison of a cursor with the address constant that is its operand
   // \p Side, and the address constants \p Starts that are all the cursor
   // starts at: constants alone move it from them. \p Shared holds those of
@@ -3991,6 +3998,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // the comparisons that may bound their walks (WalkAddresses).
   struct CursorStorageFacts {
     llvm::SmallVector<CursorStorageRoot, 4> Roots;
+    llvm::SmallVector<CursorAccess, 2> Displaced;
     llvm::SmallVector<CursorBound, 2> Bounds;
   };
   auto ReadCursorStorage = [&](const HighFunc &Func) {
@@ -4003,6 +4011,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       bool Moved = false;
       bool Written = false;
       bool ThroughVariable = false;
+      uint64_t Bytes = 0;
     };
     VarKeyMap<llvm::SmallVector<const HighExpr *, 2>> Definitions;
     // Variables something other than a whole assignment may write: a
@@ -4037,7 +4046,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         NoteVariables(*S.Dst);
       if (S.Kind == StmtKind::Store && S.StoreAddr &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        Pending.push_back({S.StoreAddr.get(), false, true});
+        Pending.push_back(
+            {S.StoreAddr.get(), false, true, false,
+             S.StoreVal && S.StoreVal->Type ? S.StoreVal->Type->Size : 0U});
       forEachExpr(S, [&](const ExprPtr &E) {
         if (E)
           Expressions.push_back(E.get());
@@ -4055,7 +4066,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             (Opts.TheArch == Arch::AArch64 && isAtomicReadModifyWrite(*E))) {
           if (!E->Operands.empty() && E->Operands[0])
             Pending.push_back(
-                {E->Operands[0].get(), false, E->Kind != ExprKind::Load});
+                {E->Operands[0].get(), false, E->Kind != ExprKind::Load, false,
+                 E->Kind == ExprKind::Load && E->Type ? E->Type->Size : 0U});
         } else if (E->Kind == ExprKind::Call && Opts.TheArch == Arch::AArch64) {
           // Per-CPU addresses can be materialized before an exclusive retry
           // loop. HighIR omits the intrinsic ID, so STXR's address follows
@@ -4185,6 +4197,35 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           break;
         }
       }
+    // A displacement at a load or store can step from one named object
+    // into another. Also see the increment when the address is a copy of
+    // the updated cursor. Only a single constant start and constant moves
+    // give a displacement from that start.
+    VarKeyMap<const HighExpr *> Origins;
+    auto ObserveStep = [&](const Use &At, const HighExpr &Base,
+                           const HighExpr &Offset, NdOp Op) {
+      if (At.Moved || !At.Bytes || !Opts.Image->isELF() ||
+          Opts.Image->IsRelocatable || Base.Kind != ExprKind::Var ||
+          Offset.Kind != ExprKind::Const || !Offset.ConstVal || !Offset.Type ||
+          Offset.Type->Size != PointerBytes ||
+          isAddressProvenance(Offset.ConstProvenance))
+        return;
+      auto [It, Inserted] = Origins.try_emplace(varKey(Base.Var), nullptr);
+      if (Inserted) {
+        llvm::SmallVector<const HighExpr *, 1> Shared;
+        if (const auto Starts = CursorStarts(Base, Shared);
+            Starts && Starts->size() == 1)
+          It->second = Starts->front();
+      }
+      if (!It->second)
+        return;
+      const va_t Start = It->second->ConstVal;
+      const va_t Address = Op == NdOp::INT_ADD ? Start + Offset.ConstVal
+                                               : Start - Offset.ConstVal;
+      Facts.Displaced.push_back(
+          {Start, Address & llvm::maskTrailingOnes<va_t>(8 * PointerBytes),
+           At.Bytes, At.Written});
+    };
     llvm::DenseMap<const HighExpr *, unsigned> Seen;
     VarKeyMap<unsigned> SeenVariables;
     while (!Pending.empty()) {
@@ -4209,24 +4250,25 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         if (const auto Found = Definitions.find(Key);
             Found != Definitions.end())
           for (const HighExpr *Value : Found->second)
-            Pending.push_back({Value, At.Moved, At.Written, true});
+            Pending.push_back({Value, At.Moved, At.Written, true, At.Bytes});
       } else if (At.Moved && At.ThroughVariable && isImageCursorBase(E)) {
         Roots.push_back({E.ConstVal, At.Written});
       } else if (E.Operands.size() == 1 && E.Operands[0] &&
                  (E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast ||
                   (E.Kind == ExprKind::UnaryOp &&
                    (E.Op == NdOp::INT_ZEXT || E.Op == NdOp::INT_SEXT)))) {
-        Pending.push_back(
-            {E.Operands[0].get(), At.Moved, At.Written, At.ThroughVariable});
+        Pending.push_back({E.Operands[0].get(), At.Moved, At.Written,
+                           At.ThroughVariable, At.Bytes});
       } else if (E.Kind == ExprKind::BinOp && E.Operands.size() == 2 &&
                  E.Operands[0] && E.Operands[1] &&
                  (E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB)) {
         for (unsigned I = 0; I < (E.Op == NdOp::INT_ADD ? 2u : 1u); ++I) {
           const HighExpr &Offset = *E.Operands[1 - I];
+          ObserveStep(At, *E.Operands[I], Offset, E.Op);
           const bool Moved = At.Moved || Offset.Kind != ExprKind::Const ||
                              Offset.ConstVal != 0;
-          Pending.push_back(
-              {E.Operands[I].get(), Moved, At.Written, At.ThroughVariable});
+          Pending.push_back({E.Operands[I].get(), Moved, At.Written,
+                             At.ThroughVariable, At.Bytes});
         }
       }
       // A loaded pointer, narrowing conversion or non-address arithmetic
@@ -4995,6 +5037,34 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     noteImageAddress(Value->ConstVal);
     ImageObjects[Value->ConstVal].AddressTaken = true;
   };
+  // Keep the offset into the adjacent object valid after C layout. Both
+  // symbols still denote the same bytes as their direct reads and writes.
+  const ELFIndexedData CursorData(*Opts.Image);
+  auto NoteDisplaced = [&](const CursorAccess &Access) {
+    if (!isImageDataAddress(Access.Start) ||
+        !isImageDataAddress(Access.Address))
+      return;
+    auto A = sizedObjectAt(Access.Start);
+    auto B = sizedObjectAt(Access.Address);
+    if (!A || !B || A->first == B->first ||
+        Access.Bytes > B->second - (Access.Address - B->first))
+      return;
+    if (A->first > B->first)
+      std::swap(A, B);
+    if (B->first - A->first != A->second ||
+        A->second > limits::kMaxSingleGlobalEmbedLen ||
+        B->second > limits::kMaxSingleGlobalEmbedLen - A->second ||
+        !CursorData.sectionAnchorOwner(A->first, B->first, B->second,
+                                       InvalidVA))
+      return;
+    if (!NoteWhole(Access.Start, nullptr, false) ||
+        !NoteWhole(Access.Address, nullptr, Access.Written))
+      return;
+    ImageObject &Obj = ImageObjects[A->first];
+    Obj.IndexedBytes = std::max(Obj.IndexedBytes, A->second + B->second);
+    Obj.AlignedBytes =
+        std::max<uint16_t>(Obj.AlignedBytes, limits::kMaxEmbeddedDataAlignment);
+  };
   for (size_t I = 0; I < Funcs.size(); ++I) {
     const HighFunc &Func = Funcs[I];
     // A function that returns no value prints its returns bare (a returned
@@ -5016,6 +5086,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           Obj.AlignedBytes = std::max<uint16_t>(
               Obj.AlignedBytes, limits::kMaxEmbeddedDataAlignment);
         }
+    for (const auto &Access : CursorStorage[I].Displaced)
+      NoteDisplaced(Access);
     if (Opts.TheArch == Arch::AArch64)
       ImageMemoryBases.emplace(Func);
     walkStmts(Func.Body, [&](const HighStmt &S) {
