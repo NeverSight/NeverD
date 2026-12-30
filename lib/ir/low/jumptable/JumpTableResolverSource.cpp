@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -499,8 +500,24 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     }
   }
   std::vector<LowOp> BlockOps;
-  for (auto It = Insns.lower_bound(BlkStart);
-       It != Insns.end() && It->first <= Rec.Addr; ++It)
+  const auto Begin = Insns.lower_bound(BlkStart);
+  // A guarded n64 dispatch may extract its low word in the slot and
+  // shift it in this block. Propose only an executed extraction here.
+  // The address and guard proofs still check every incoming edge.
+  if (isMIPSN64(Img.Arch) && Begin != Insns.begin()) {
+    const auto &Guard = std::prev(Begin)->second;
+    if (Guard.IsCond && !Guard.IsInstructionGuard && Guard.DelaySlot &&
+        BlkStart - Guard.Addr == Guard.Size) {
+      const auto &Slot = *Guard.DelaySlot;
+      if (Slot.FirstOp <= Guard.Ops.size() &&
+          Slot.OpCount <= Guard.Ops.size() - Slot.FirstOp &&
+          Slot.OpCount >= 2 &&
+          extractsLowWord(Guard.Ops[Slot.FirstOp], Guard.Ops[Slot.FirstOp + 1]))
+        BlockOps.insert(BlockOps.end(), Guard.Ops.begin() + Slot.FirstOp,
+                        Guard.Ops.begin() + Slot.FirstOp + Slot.OpCount);
+    }
+  }
+  for (auto It = Begin; It != Insns.end() && It->first <= Rec.Addr; ++It)
     for (auto &Op : It->second.Ops)
       BlockOps.push_back(Op);
 
@@ -1006,7 +1023,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
             FrameRuntimeBase.Use.Seq < 0 ||
             FrameRuntimeBase.Use.DefinedAtPoint ||
             (AddressOccurrence.Value.Size != Img.getPointerSize() &&
-             !(GPRelative && hasMIPS32BitAddressIn64BitGPR(Img.Arch) &&
+             !(hasMIPS32BitAddressIn64BitGPR(Img.Arch) &&
                AddressOccurrence.Value.Size == sizeof(uint64_t))) ||
             AddressOccurrence.Addr == InvalidVA || AddressOccurrence.Seq < 0 ||
             !AddressOccurrence.DefinedAtPoint)

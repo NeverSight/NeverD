@@ -4031,13 +4031,28 @@ int raisedHalfSource(const std::vector<LowOp> &Ops, int Second) {
   return First >= 0 && raisesLowHalf(Ops[First]) ? First : -1;
 }
 
+// DEXT rd,rs,0,32 reads the original selector and clears its high half.
+// The range guard on that full operand must still prove the selector small
+// enough to make the extraction lossless, as for the pair of shifts above.
+bool extractsLowWord(const LowOp &Shift, const LowOp &Mask) {
+  return shiftsWholeRegister(Shift, NdOp::INT_RIGHT) && Shift.NumInputs == 2 &&
+         Shift.Inputs[1].Offset == 0 && Shift.Output.isTemp() &&
+         Shift.Addr == Mask.Addr && Mask.Opcode == NdOp::INT_AND &&
+         Mask.NumInputs == 2 && Mask.Inputs[0] == Shift.Output &&
+         Mask.Inputs[1].isConst() &&
+         Mask.Inputs[1].Offset == std::numeric_limits<uint32_t>::max() &&
+         Mask.Output.Size == sizeof(uint64_t);
+}
+
+enum class IndexLane { Full, MIPSWord, MIPS64 };
+
 /// If a nd-var is a scaled index (traced through COPY/ZEXT/SEXT to an
 /// INT_MULT(reg, const>1), an INT_LEFT(reg, const) or a pair of shifts that
 /// also extends it), return the source index register; otherwise InvalidVA.
 static uint64_t scaledIndexSource(const std::vector<LowOp> &Ops, int FromIdx,
                                   NdVar V, NdVar *IndexValue,
                                   va_t *IndexUseAddr, int *IndexUseSeq,
-                                  bool MIPSWord) {
+                                  IndexLane Lane) {
   for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
     if (!V.isTemp() && !V.isReg())
       return InvalidVA;
@@ -4078,7 +4093,7 @@ static uint64_t scaledIndexSource(const std::vector<LowOp> &Ops, int FromIdx,
       va_t ExactUseAddr = Op.Addr;
       int ExactUseSeq = Op.Seq;
       const int WidenDef = reachingDefIdx(Ops, D - 1, Op.Inputs[0]);
-      if (MIPSWord) {
+      if (Lane == IndexLane::MIPSWord) {
         // Record the original selector at the extraction. The range guard
         // compares the full GPR, while SLL scales its low word.
         if (WidenDef < 0 || Ops[WidenDef].Addr != Op.Addr ||
@@ -4098,6 +4113,9 @@ static uint64_t scaledIndexSource(const std::vector<LowOp> &Ops, int FromIdx,
         // A pair that only extends, in front of the shift that scales.
         const int Second =
             reachingDefIdx(Ops, WidenDef - 1, Ops[WidenDef].Inputs[0]);
+        if (Lane == IndexLane::MIPS64 && Second > 0 &&
+            extractsLowWord(Ops[Second - 1], Ops[Second]))
+          return indexRaisedBy(Second - 1);
         if (Second >= 0 && raisedHalfScale(Ops[Second]) == 0)
           if (const int First = raisedHalfSource(Ops, Second); First >= 0)
             return indexRaisedBy(First);
@@ -4130,7 +4148,7 @@ uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
                         NdVar *IndexValue, va_t *IndexUseAddr,
                         int *IndexUseSeq) {
   return scaledIndexSource(Ops, FromIdx, V, IndexValue, IndexUseAddr,
-                           IndexUseSeq, false);
+                           IndexUseSeq, IndexLane::Full);
 }
 
 std::optional<va_t>
@@ -5402,13 +5420,16 @@ bool CFGBuilder::analyzeTableLoadAddr(
       Ops[AddIdx].NumInputs < 2)
     return false;
 
+  const IndexLane Lane = CurrentImg && isMIPSN64(CurrentImg->Arch)
+                             ? IndexLane::MIPS64
+                             : IndexLane::Full;
   for (int Which = 0; Which < 2; ++Which) {
     NdVar CandidateValue;
     va_t CandidateUseAddr = InvalidVA;
     int CandidateUseSeq = -1;
-    uint64_t Idx =
-        scaledIndexReg(Ops, AddIdx - 1, Ops[AddIdx].Inputs[Which],
-                       &CandidateValue, &CandidateUseAddr, &CandidateUseSeq);
+    uint64_t Idx = scaledIndexSource(Ops, AddIdx - 1, Ops[AddIdx].Inputs[Which],
+                                     &CandidateValue, &CandidateUseAddr,
+                                     &CandidateUseSeq, Lane);
     if (Idx == InvalidVA)
       continue;
     uint64_t Reg =
@@ -5473,7 +5494,8 @@ bool CFGBuilder::analyzeTableLoadAddr(
       }
       uint64_t Idx = scaledIndexSource(
           Ops, ScaledAt - 1, Ops[ScaledAt].Inputs[WordAdd ? 0 : W2],
-          &CandidateValue, &CandidateUseAddr, &CandidateUseSeq, WordAdd);
+          &CandidateValue, &CandidateUseAddr, &CandidateUseSeq,
+          WordAdd ? IndexLane::MIPSWord : Lane);
       if (Idx == InvalidVA)
         continue;
       uint64_t Reg = traceToRegister(Ops, BaseAt - 1,
@@ -13009,10 +13031,12 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
   if (!FinalAlternatives || FinalAlternatives->empty())
     return false;
   const auto Address = jumpAddressUse(Rec.Ops, PointerSize, getInsnAlignment());
-  const bool SignedCarrier = Address &&
-                             hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
-                             Info.HasTargetBase && Info.IsRelative &&
-                             Address->Value.Size == sizeof(uint64_t);
+  const bool SignedCarrier =
+      Address && hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch) &&
+      ((Info.HasTargetBase && Info.IsRelative) ||
+       (!Info.IsRelative && Info.IsSigned && Info.EntrySize == PointerSize &&
+        CurrentImg->numbersAreAddresses())) &&
+      Address->Value.Size == sizeof(uint64_t);
   if (!Address || (Address->Value.Size != PointerSize && !SignedCarrier))
     return false;
   for (const JumpTableValueOccurrence &Alternative : *FinalAlternatives) {
@@ -13932,6 +13956,7 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
     // What the first shifts of `(X << 32) >> (32 - K)` leave, for an index
     // recorded as such a shift's operand.
     std::vector<JumpTableValueOccurrence> RaisedIndices;
+    std::vector<JumpTableValueOccurrence> ExtendedIndices;
 
     // Prefer the role's own exact index-use occurrences.  They identify the
     // scale feeding this LOAD without asking whether unrelated scale
@@ -13946,9 +13971,10 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
       if (!consumeWork(orderedSetLookupWork(Insns.size())))
         return false;
       const bool SignedWord = hasMIPS32BitAddressIn64BitGPR(CurrentImg->Arch);
+      const bool N64 = isMIPSN64(CurrentImg->Arch);
       auto InsnIt = Insns.lower_bound(Index.Addr);
       if (InsnIt == Insns.end() || InsnIt->first != Index.Addr) {
-        if (!SignedWord || InsnIt == Insns.begin())
+        if ((!SignedWord && !N64) || InsnIt == Insns.begin())
           continue;
         --InsnIt;
         const auto &Slot = InsnIt->second.DelaySlot;
@@ -13973,6 +13999,16 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
         continue;
       if (!consumeWork(9))
         return false;
+      const LowOp *Mask = N64 && ExactScale != &InsnIt->second.Ops.back()
+                              ? std::next(ExactScale)
+                              : nullptr;
+      if (Mask && extractsLowWord(*ExactScale, *Mask) &&
+          ExactScale->Inputs[0] == Index.Value) {
+        if (!ensureAppendCapacity(ExtendedIndices) || !consumeWork())
+          return false;
+        ExtendedIndices.push_back(occurrenceFor(*Mask));
+        continue;
+      }
       if (raisesLowHalf(*ExactScale) &&
           sameVar(guestAddressView(ExactScale->Inputs[0]),
                   guestAddressView(Index.Value))) {
@@ -14091,7 +14127,6 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
 
     // A second shift that reads one of those on every path extends the index
     // and scales it by 2^K, or only extends it for a scale of its own.
-    std::vector<JumpTableValueOccurrence> ExtendedIndices;
     if (!RaisedIndices.empty()) {
       if (!chargeInsnInventoryScan(/*OperationWork=*/9))
         return false;

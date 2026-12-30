@@ -278,6 +278,9 @@ uint64_t traceRegSource(const std::vector<LowOp> &Ops, int FromIdx,
 /// A 64-bit machine without an extending shift computes `zext(X) << K` for a
 /// 32-bit X as `(X << 32) >> (32 - K)`.  Whether \p Op is the first shift.
 bool raisesLowHalf(const LowOp &Op);
+
+/// Adjacent shift and mask of a MIPS DEXT of the low word.
+bool extractsLowWord(const LowOp &Shift, const LowOp &Mask);
 /// K where \p Op has the form of the second shift.  Whether its operand is
 /// `X << 32` is for the caller to prove.
 std::optional<uint32_t> raisedHalfScale(const LowOp &Op);

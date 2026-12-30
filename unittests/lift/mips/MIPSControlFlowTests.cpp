@@ -439,6 +439,148 @@ TEST(MIPSPICSwitch, UsesGuardedOffsetsFromTheLinkedGP) {
   }
 }
 
+TEST(MIPSAbsoluteSwitch, TracksTheOriginalSelectorAndTheLoadedPointer) {
+  enum class Case {
+    Match,
+    GuardSlot,
+    OverwriteInDelay,
+    WrongGuard,
+    WrongShift,
+    ShortExtract,
+    WrongScale,
+    LostSource,
+    WrongLoad,
+    WrongJump,
+    Writable,
+    Patched,
+    Overlap,
+    Relocatable,
+    ShortTable,
+    Unmapped,
+    Misaligned,
+    Replaced,
+    Annulled,
+    LostExtraction
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool N64 = isMIPSN64(A);
+    for (auto C :
+         {Case::Match,      Case::GuardSlot,     Case::OverwriteInDelay,
+          Case::WrongGuard, Case::WrongShift,    Case::ShortExtract,
+          Case::WrongScale, Case::LostSource,    Case::WrongLoad,
+          Case::WrongJump,  Case::Writable,      Case::Patched,
+          Case::Overlap,    Case::Relocatable,   Case::ShortTable,
+          Case::Unmapped,   Case::Misaligned,    Case::Replaced,
+          Case::Annulled,   Case::LostExtraction}) {
+      SCOPED_TRACE(int(C));
+      uint32_t Code[] = {
+          0x2c810003, // sltiu at,a0,3
+          0x1020000e,
+          0,                               // beqz at,default
+          N64 ? 0x7c83f803u : 0x00041880u, // dext v1,a0,0,32 or sll v1,a0,2
+          N64 ? 0x000318f8u : 0,           // dsll v1,v1,3
+          0x3c020001,                      // lui v0,1
+          N64 ? 0x0043182du : 0x00431821u, // [d]addu v1,v0,v1
+          N64 ? 0xdc639000u : 0x8c639000u, // ld or lw v1,-0x7000(v1)
+          0x00600008,
+          0, // jr v1
+          0x03e00008,
+          0x2402000a, // return 10
+          0x03e00008,
+          0x24020014, // return 20
+          0x03e00008,
+          0x2402001e, // return 30
+          0x03e00008,
+          0x24020000}; // default returns zero
+      if (C == Case::GuardSlot || C == Case::Annulled ||
+          C == Case::LostExtraction)
+        std::swap(Code[2], Code[3]);
+      if (C == Case::Annulled)
+        Code[1] = 0x5020000e; // beqzl at,default skips its slot on fallthrough
+      if (C == Case::LostExtraction)
+        Code[3] = 0x00a0182d; // daddu v1,a1,zero
+      if (C == Case::OverwriteInDelay)
+        Code[9] = 0x24030001;
+      if (C == Case::WrongGuard)
+        Code[0] = 0x2ca10003;
+      if (C == Case::WrongShift)
+        Code[3] += 0x40;
+      if (C == Case::ShortExtract)
+        Code[3] = 0x7c830003; // dext v1,a0,0,1
+      if (C == Case::WrongScale)
+        Code[N64 ? 4 : 3] -= 0x40;
+      if (C == Case::LostSource)
+        Code[3] += 0x00200000;
+      if (C == Case::WrongLoad)
+        Code[7] = N64 ? 0x8c639000 : 0x9c639000; // lw or lwu
+      if (C == Case::WrongJump)
+        Code[8] = 0x00a00008;
+      if (C == Case::Replaced)
+        Code[4] = 0x00a0182d; // daddu v1,a1,zero
+      auto Image = image(Code, A);
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = N64 ? MIPSABI::N64 : MIPSABI::N32;
+      Image.MIPS->HasDSP = true;
+      Image.LoadsAtLinkAddress = true;
+      Image.IsRelocatable = C == Case::Relocatable;
+      if (C == Case::Patched)
+        Image.BytePatchRanges.emplace_back(0x9005, 1);
+      if (C == Case::Overlap)
+        Image.DataPtrRelocSlots.insert(0x8ffe);
+      Segment Table;
+      Table.VA = 0x9000;
+      Table.Flags = SegmentFlags::Readable;
+      if (C == Case::Writable)
+        Table.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      std::vector<va_t> Targets{0x1028, 0x1030, 0x1038};
+      if (C == Case::Unmapped)
+        Targets.back() = 0x3000;
+      if (C == Case::Misaligned)
+        Targets.back()++;
+      if (C == Case::ShortTable)
+        Targets.pop_back();
+      const unsigned Bytes = Image.getPointerSize();
+      for (va_t Target : Targets)
+        for (unsigned I = 0; I < Bytes; ++I) {
+          const unsigned Byte = archLittleEndian(A) ? I : Bytes - I - 1;
+          Table.Data.push_back(uint8_t(Target >> (8 * Byte)));
+        }
+      Table.Size = Table.FileSz = Table.Data.size();
+      Image.Segments.push_back(std::move(Table));
+
+      const auto Low = build(Image);
+      if (C != Case::Match && C != Case::GuardSlot &&
+          C != Case::OverwriteInDelay) {
+        for (const auto &T : Low.JumpTables) {
+          if (!T.IndexDomainAuthenticated || T.AnalysisOnly || T.MutatedUnsafe)
+            continue;
+          // A one-bit extraction can prove its own, smaller mask domain.
+          EXPECT_TRUE(N64 && C == Case::ShortExtract);
+          EXPECT_NE(T.IndexRegOff, int(mipsreg::A0));
+          EXPECT_EQ(T.Targets, (std::vector<va_t>{0x1028, 0x1030}));
+        }
+        continue;
+      }
+      EXPECT_TRUE(Low.hasCompleteLiftCoverage());
+      EXPECT_EQ(Low.JumpTables.size(), 1u);
+      if (Low.JumpTables.empty())
+        continue;
+      const auto &JT = Low.JumpTables.front();
+      EXPECT_EQ(JT.BaseAddr, 0x9000u);
+      EXPECT_EQ(JT.EntrySize, Bytes);
+      EXPECT_EQ(JT.InsnAddr, 0x1020u);
+      EXPECT_EQ(JT.Targets, Targets);
+      EXPECT_EQ(JT.IndexRegOff, int(mipsreg::A0));
+      EXPECT_TRUE(JT.IndexDomainAuthenticated);
+      EXPECT_FALSE(JT.IsRelative);
+      EXPECT_FALSE(JT.AnalysisOnly);
+      EXPECT_FALSE(JT.MutatedUnsafe);
+    }
+  }
+}
+
 TEST(MIPSAccessChecks, AnEarlierCheckOnlyCoversTheSameAddressResidue) {
   enum class Case {
     Same,

@@ -5196,9 +5196,15 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     return {};
   }
 
-  // GP offsets are linked signed words. Require every slot in the proved
-  // domain to be immutable and free of overlapping loader writes.
-  if (MIPSOffsets) {
+  // For linked words without relocation evidence, require every slot in the
+  // proved domain to be immutable and free of overlapping loader writes.
+  const bool MIPSAbsolute =
+      isMIPS64(Img.Arch) && !Info.IsRelative && !Info.RelocAbsolute &&
+      Info.HasBaseAddr && Info.EntrySize == Img.getPointerSize() &&
+      Info.AuthenticatedDisplacedAddress.RuntimeBaseUse.Value.Size != 0;
+  if (MIPSAbsolute && !Img.numbersAreAddresses())
+    return {};
+  if (MIPSOffsets || MIPSAbsolute) {
     if (Info.MaxEntries > limits::kMaxJumpTableEntries || !Info.EntrySize ||
         Info.BaseAddr % Info.EntrySize || Info.EntryScale != 1 ||
         PhysicalEntryStride != Info.EntrySize ||
