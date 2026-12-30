@@ -3848,6 +3848,153 @@ struct GateIdentity : ProofColumns<true> {
     return Factor ? Delta.isAllOnes() : Delta == 2;
   }
 
+  // Check the bias as well as the remaining product. The bare
+  // factor is an implicit unit coefficient, not a missing residual.
+  bool difference(SymRef K, SymRef H, SymRef L, SymRef R, SymRef Inner) {
+    if (!Coefficients || Ctx.op(Inner) != SymOp::Add ||
+        Ctx.numOperands(Inner) != 2)
+      return false;
+    auto T = Ctx.operands(Inner);
+    if (!Ctx.isConst(T[0]) || !Proof.consume(6 * Words))
+      return false;
+    {
+      auto Bias = Ctx.constValue(T[0]);
+      Bias += Ctx.constValue(H);
+      if (!Bias.isZero())
+        return false;
+    }
+    uint64_t X, Y;
+    if (!column(L, X) || !column(R, Y) || X != ~Y)
+      return false;
+    auto Scale = Ctx.constValue(K);
+    Scale -= Ctx.constValue(H);
+    if (Scale.isOne())
+      return T[1] == L;
+    return product(T[1], 2) && Ctx.operand(T[1], 1) == L &&
+           Ctx.isConst(Ctx.operand(T[1], 0)) &&
+           Ctx.constValue(Ctx.operand(T[1], 0)) == Scale;
+  }
+
+  // Equal scales on L and ~L leave only -K*P. With K=-1
+  // the bare common factor may itself have flattened into the sum.
+  bool biasOnly(SymRef K, SymRef P, SymRef L, SymRef R, SymRef Tail,
+                SymRef Out) {
+    uint64_t X, Y;
+    if (!column(L, X) || !column(R, Y) || X != ~Y || !Proof.consume(Words))
+      return false;
+    SymRef Extra;
+    if (Ctx.isConstOnes(K))
+      return Tail ? (strip(Out, Tail, P, Extra) && !Extra) : Out == P;
+    if (!Coefficients)
+      return false;
+    Extra = Out;
+    if (Tail && !strip(Out, Tail, {}, Extra))
+      return false;
+    if (!Extra || !product(Extra, 2) || Ctx.operand(Extra, 1) != P ||
+        !Ctx.isConst(Ctx.operand(Extra, 0)) || !Proof.consume(4 * Words))
+      return false;
+    auto Sum = Ctx.constValue(Ctx.operand(Extra, 0));
+    Sum += Ctx.constValue(K);
+    return Sum.isZero();
+  }
+
+  // With two explicit scales, recompute the sum using ordinary APInt
+  // arithmetic. The witness must account for the complete product and
+  // the correct remaining term; testing a low-word cancellation is not enough.
+  bool combined(SymRef A, SymRef B, SymRef Tail, SymRef Out) {
+    auto X = Ctx.operands(A), Y = Ctx.operands(B);
+    if (!Ctx.isConst(X[0]) || !Ctx.isConst(Y[0]))
+      return false;
+    if (X[0] == Y[0])
+      for (unsigned I = 1; I <= 2; ++I)
+        for (unsigned J = 1; J <= 2; ++J)
+          if (X[I] == Y[J] &&
+              biasOnly(X[0], X[I], X[3 - I], Y[3 - J], Tail, Out))
+            return true;
+    SymRef Extra = Out;
+    if (Tail) {
+      if (!strip(Out, Tail, {}, Extra))
+        return false;
+    } else if (Ctx.isConst(Out)) {
+      if (!Proof.consume(Words) || !Ctx.isConstZero(Out))
+        return false;
+      Extra = {};
+    }
+    for (unsigned I = 1; I <= 2; ++I)
+      for (unsigned J = 1; J <= 2; ++J) {
+        auto P = X[I], L = X[3 - I], R = Y[3 - J];
+        if (P != Y[J])
+          continue;
+        if (Extra && product(Extra, 2)) {
+          auto Pair = Ctx.operands(Extra);
+          if (Pair[0] == P || Pair[1] == P) {
+            auto Inner = Pair[Pair[0] == P ? 1 : 0];
+            if (Ctx.op(Inner) == SymOp::Add && Ctx.numOperands(Inner) == 2) {
+              if (difference(X[0], Y[0], L, R, Inner) ||
+                  difference(Y[0], X[0], R, L, Inner))
+                return true;
+              auto Terms = Ctx.operands(Inner);
+              auto Scaled = [&](SymRef D, SymRef K, SymRef V) {
+                return product(D, 2) && Ctx.operand(D, 0) == K &&
+                       Ctx.operand(D, 1) == V;
+              };
+              for (unsigned T = 0; T < 2; ++T)
+                if (Scaled(Terms[T], X[0], L) && Scaled(Terms[1 - T], Y[0], R))
+                  return true;
+            }
+          }
+        }
+        if (!Coefficients || !equal(L, R) || !Proof.consume(4 * Words))
+          continue;
+        auto Sum = Ctx.constValue(X[0]);
+        Sum += Ctx.constValue(Y[0]);
+        if (!Extra)
+          return Sum.isZero();
+        if (!product(Extra, Sum.isOne() ? 2 : 3))
+          continue;
+        auto Factors = Ctx.operands(Extra);
+        if (!Sum.isOne()) {
+          if (!Ctx.isConst(Factors.front()) ||
+              Sum != Ctx.constValue(Factors.front()))
+            continue;
+          Factors = Factors.drop_front();
+        }
+        if ((Factors[0] == P && Factors[1] == L) ||
+            (Factors[1] == P && Factors[0] == L) ||
+            (Factors[0] == P && Factors[1] == R) ||
+            (Factors[1] == P && Factors[0] == R))
+          return true;
+      }
+    return false;
+  }
+
+  bool opposite(SymRef L, SymRef K, SymRef R, SymRef Word) {
+    if (!Coefficients)
+      return false;
+    uint64_t X, Y;
+    if (!column(L, X) || !column(R, Y) || X != ~Y)
+      return false;
+    // L + K*R = ~((1-K)*R), or 1+2*L when K=-1.
+    if (Ctx.op(Word) == SymOp::Not) {
+      auto Product = Ctx.operand(Word, 0);
+      if (!product(Product, 2) || Ctx.operand(Product, 1) != R ||
+          !Ctx.isConst(Ctx.operand(Product, 0)) || !Proof.consume(4 * Words))
+        return false;
+      auto Scale = Ctx.constValue(Ctx.operand(Product, 0));
+      Scale += Ctx.constValue(K);
+      return Scale.isOne();
+    }
+    if (Ctx.op(Word) != SymOp::Add || Ctx.numOperands(Word) != 2)
+      return false;
+    auto Pair = Ctx.operands(Word);
+    auto Product = Pair[1];
+    return Ctx.isConst(Pair[0]) && product(Product, 2) &&
+           Ctx.operand(Product, 1) == L &&
+           Ctx.isConst(Ctx.operand(Product, 0)) && Proof.consume(4 * Words) &&
+           Ctx.constValue(Pair[0]).isOne() &&
+           Ctx.constValue(Ctx.operand(Product, 0)) == 2 && Ctx.isConstOnes(K);
+  }
+
   // Compare P*L + K*P*R to the proposed sum. Remove the unaffected
   // summands before checking a cancellation. For a carry, recover both
   // source words and prove the two bit planes on all assignments.
@@ -3869,6 +4016,8 @@ struct GateIdentity : ProofColumns<true> {
     if (T[0] != P && T[1] != P)
       return false;
     auto Sum = T[T[0] == P ? 1 : 0];
+    if (Ctx.op(Sum) == SymOp::Not)
+      return opposite(L, K, R, Sum);
     if (Ctx.op(Sum) != SymOp::Add)
       return false;
     // A retained scale is already interned. Compare all three original
@@ -3881,6 +4030,8 @@ struct GateIdentity : ProofColumns<true> {
           Ctx.operand(Scaled, 0) == K && Ctx.operand(Scaled, 1) == R)
         return true;
     }
+    if (Ctx.isConst(Ctx.operand(Sum, 0)))
+      return opposite(L, K, R, Sum);
     if (U)
       return false;
     for (auto Gate : {L, R}) {
@@ -3902,6 +4053,17 @@ struct GateIdentity : ProofColumns<true> {
       return unscaled(Terms[0], Terms[1], Out);
     // Only a retained coefficient needs two wide temporaries.
     Coefficients = Words <= Bytes / (2 * sizeof(uint64_t));
+    if (Terms.size() <= 3) {
+      SymRef A, B, Tail;
+      for (auto V : Terms) {
+        if (product(V, 3) && Ctx.isConst(Ctx.operand(V, 0)) && (!A || !B))
+          (A ? B : A) = V;
+        else
+          Tail = V;
+      }
+      if (A && B && combined(A, B, Tail, Out))
+        return true;
+    }
     for (auto [LIndex, L] : llvm::enumerate(Terms)) {
       if (!product(L, 2))
         continue;
@@ -4208,9 +4370,14 @@ bool proveGateProductIdentity(const SymContext &Ctx, SymRef Before,
       Ctx.numOperands(Before) > 4 || Ctx.width(Before) != Ctx.width(After))
     return false;
   auto Terms = Ctx.operands(Before);
-  if (!llvm::any_of(Terms, [&](SymRef T) {
-        return Ctx.op(T) == SymOp::Mul && Ctx.numOperands(T) == 2;
-      }))
+  unsigned Ordinary = 0, Scaled = 0;
+  for (auto T : Terms) {
+    if (Ctx.op(T) != SymOp::Mul)
+      continue;
+    Ordinary += Ctx.numOperands(T) == 2;
+    Scaled += Ctx.numOperands(T) == 3 && Ctx.isConst(Ctx.operand(T, 0));
+  }
+  if (!Ordinary && Scaled < 2)
     return false;
   const auto Width = Ctx.width(Before);
   const size_t Words = llvm::APInt::getNumWords(Width);

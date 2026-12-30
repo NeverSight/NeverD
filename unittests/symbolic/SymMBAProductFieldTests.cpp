@@ -1584,13 +1584,17 @@ TEST(SymMBAProductField, AFlatGateJoinOnlyNeedsToReadTheWideScale) {
   auto Other = C.mkAdd(
       {X, C.mkMul(M, C.mkNot(C.mkOr(A, B))),
        C.mkMul({C.mkConst(Weight), M, C.mkAnd(C.mkNot(A), C.mkNot(B))})});
-  // Retain the existing literal rather than allocating K+1.
+  // With only room for the structural join the old literal is reused.
   auto Stored = C.mkMul(C.mkConst(Weight), C.mkAnd(C.mkNot(A), C.mkNot(B)));
   auto Kept = C.mkAdd(X, C.mkMul(M, C.mkAdd(C.mkNot(C.mkOr(A, B)), Stored)));
+  auto Bytes = Opts.MaxTableBytes;
+  Opts.MaxTableBytes = 512;
   EXPECT_EQ(Fold(Other, 128), Kept);
+  Opts.MaxTableBytes = Bytes;
   EXPECT_TRUE(detail::proveGateProductIdentity(C, Other, Kept, {}));
   ++Weight;
   auto Difference = C.mkMul({C.mkConst(Weight), M, C.mkNot(C.mkOr(A, B))});
+  EXPECT_EQ(Fold(Other, 128), C.mkAdd(X, Difference));
   EXPECT_EQ(Fold(Other, 512), C.mkAdd(X, Difference));
 }
 
@@ -1855,12 +1859,31 @@ TEST(SymMBAProductField, RetainsLiveWeightsWithoutBuildingWideCorrections) {
     MBAOptions O;
     O.MaxWork = 128;
     auto Count = C.numNodes();
+    if (Different) {
+      auto Limited = O;
+      Limited.MaxTableBytes = 1536;
+      detail::WorkBudget Budget(Limited.MaxWork);
+      auto Status = detail::ProductFold::Partial;
+      EXPECT_EQ(detail::foldProductSlices(C, In, Limited, Budget, Status),
+                Expected);
+      EXPECT_LT(Budget.used(), Limited.MaxWork);
+      EXPECT_EQ(Status, detail::ProductFold::Local);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, O));
+      EXPECT_EQ(C.numNodes(), Count);
+    }
     auto Out = simplifyMBADeep(C, In, O);
-    ASSERT_EQ(Out.Expr, Expected);
+    if (Different && Subtract) {
+      // A mismatch detected early can leave room for the corrected
+      // coefficient. A late mismatch may only afford distribution.
+      auto Corrected = C.mkAdd(T, C.mkMul({P, L, C.mkConst(K + 1)}));
+      EXPECT_TRUE(Out.Expr == Expected || Out.Expr == Corrected);
+    } else {
+      ASSERT_EQ(Out.Expr, Expected);
+      EXPECT_EQ(C.numNodes(), Count);
+    }
     EXPECT_LT(Out.Work, O.MaxWork);
     EXPECT_EQ(Out.Evidence, MBAEvidence::Derivation);
     EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out.Expr, O));
-    EXPECT_EQ(C.numNodes(), Count);
     if (Different)
       EXPECT_FALSE(
           detail::proveGateProductIdentity(C, In, Subtract ? T : Main, O));
@@ -2000,4 +2023,192 @@ TEST(SymMBAProductField, KeepsInnerCarryAndSharedMaskSumsVisible) {
   Check(C.mkAdd(Parity, C.mkMul(C.mkConst(8, 2), Both)), Sum);
   Check(C.mkAdd(Either, Both), Sum);
   Check(C.mkAdd(Parity, Both), Either);
+}
+
+TEST(SymMBAProductField, CollectsInvertedShiftInputsAndFlatComplements) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto A = C.mkVar("a", 8), B = C.mkVar("b", 8), T = C.mkVar("t", 8);
+  auto Count = C.mkZExt(C.mkExtract(T, 1, 3), 8);
+  auto Shift = C.mkShl(X, Count), High = C.mkConst(8, 128);
+  auto Check = [&](SymRef Inner, SymRef Short) {
+    auto In = shiftedGateProduct(C, Y, Z, C.mkXor(Inner, Shift));
+    auto Expected = C.mkMul(C.mkAdd(Y, Z), C.mkXor(Short, Shift));
+    MBAOptions O;
+    O.MaxWork = 512;
+    auto R = simplifyMBADeep(C, In, O);
+    EXPECT_EQ(R.Expr, Expected);
+    EXPECT_LT(R.Work, O.MaxWork);
+  };
+  auto NA = C.mkNot(A), NB = C.mkNot(B);
+  Check(C.mkSub(NA, NB), C.mkSub(B, A));
+  Check(C.mkAdd({NA, A, B}), C.mkAdd(C.mkOnes(8), B));
+  Check(C.mkAdd({NA, C.mkMul(High, C.mkXor(A, NB)), C.mkConst(8, 129)}),
+        C.mkAdd(C.mkMul(C.mkConst(8, 127), A), C.mkMul(High, B)));
+}
+
+TEST(SymMBAProductField, CombinesBothExplicitGateWeightsAcrossLimbPairs) {
+  for (unsigned W : {64u, 65u, 127u, 128u, 129u, 256u, 257u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W),
+         T = C.mkVar("t", W);
+    auto Tail = C.mkMul(T, X);
+    auto L = C.mkNot(C.mkAnd(X, Y)), R = C.mkOr(C.mkNot(X), C.mkNot(Y));
+    auto Top = llvm::APInt::getOneBitSet(W, W - 1);
+    auto Check = [&](llvm::APInt K, llvm::APInt H) {
+      auto U = C.mkMul({P, L, C.mkConst(K)});
+      auto V = C.mkMul({P, R, C.mkConst(H)});
+      auto In = C.mkAdd({Tail, U, V});
+      auto Sum = K + H;
+      auto Result = [&](SymRef Gate, llvm::APInt N) {
+        return C.mkAdd(Tail, C.mkMul({C.mkConst(N), P, Gate}));
+      };
+      auto Want = Result(L, Sum), Other = Result(R, Sum);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Want, {}));
+      EXPECT_FALSE(
+          detail::proveGateProductIdentity(C, In, Result(L, Sum ^ Top), {}));
+      EXPECT_FALSE(
+          detail::proveGateProductIdentity(C, In, C.mkAdd(Want, Y), {}));
+      MBAOptions O;
+      O.MaxWork = 128;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_TRUE(Out.Expr == Want || Out.Expr == Other);
+      EXPECT_LT(Out.Work, O.MaxWork);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out.Expr, O));
+    };
+    auto K = Top + 13;
+    Check(K, -K);
+    Check(K, (-K) ^ Top);
+    Check(K, 1 - K);
+    if (W > 128) {
+      // All high bits are complementary, but there was no carry
+      // out of the low word. The result is -2^64, not zero.
+      auto Bit = llvm::APInt::getOneBitSet(W, 64);
+      K = Top + Bit;
+      Check(K, (-K) - Bit);
+      Check(K, -K);
+    }
+  }
+}
+
+TEST(SymMBAProductField, OppositeGatesTakeTheDifferenceOfTheirScales) {
+  for (unsigned W : {8u, 65u, 128u, 193u, 1025u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W),
+         T = C.mkVar("t", W);
+    auto Tail = C.mkMul(T, X), L = C.mkXor(X, Y), R = C.mkNot(L);
+    auto K = llvm::APInt::getOneBitSet(W, W - 1) + 5;
+    auto Term = [&](llvm::APInt A, SymRef V) {
+      return C.mkMul({C.mkConst(A), P, V});
+    };
+    auto Check = [&](SymRef Input, SymRef Expected) {
+      MBAOptions O;
+      O.MaxWork = 128;
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, Input, Expected, O));
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, Input, Tail, O));
+      EXPECT_FALSE(
+          detail::proveGateProductIdentity(C, Input, C.mkAdd(T, Expected), O));
+      auto Out = simplifyMBADeep(C, Input, O);
+      EXPECT_EQ(Out.Expr, Expected);
+      EXPECT_LT(Out.Work, O.MaxWork);
+    };
+    auto Append = [&](SymRef S) { return C.mkAdd(Tail, C.mkMul(P, S)); };
+    auto In = C.mkAdd({Tail, C.mkMul(P, L), Term(K, R)});
+    Check(In, Append(C.mkNot(C.mkMul(C.mkConst(1 - K), R))));
+    auto H = -K;
+    auto Both = C.mkAdd({Tail, Term(K, L), Term(H, R)});
+    Check(Both, Append(C.mkAdd(C.mkMul(C.mkConst(K - H), L), C.mkConst(-H))));
+  }
+}
+
+TEST(SymMBAProductField, EqualScalesOnOppositeGatesLeaveTheNegativeBias) {
+  for (unsigned W : {8u, 65u, 129u, 1025u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), T = C.mkVar("t", W);
+    auto D = C.mkVar("d", W), F = C.mkAdd(X, D), Tail = C.mkMul(T, X);
+    auto Gate = C.mkXor(X, Y);
+    auto Check = [&](SymRef P, llvm::APInt K) {
+      auto Scale = C.mkConst(K);
+      auto A = C.mkMul({Scale, P, Gate});
+      auto B = C.mkMul({Scale, P, C.mkNot(Gate)});
+      auto In = C.mkAdd({Tail, A, B});
+      auto Expected = C.mkAdd(Tail, C.mkMul(C.mkConst(-K), P));
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, In, Tail, {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, In, C.mkAdd(Tail, C.mkMul(C.mkConst(1 - K), P)), {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, C.mkAdd({Tail, A, C.mkMul({Scale, P, C.mkOr(X, Y)})}), Expected,
+          {}));
+      MBAOptions O;
+      O.MaxWork = 128;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(Out.Expr, Expected);
+      EXPECT_LT(Out.Work, O.MaxWork);
+    };
+    Check(D, llvm::APInt(W, 3));
+    Check(F, llvm::APInt::getAllOnes(W));
+  }
+}
+
+TEST(SymMBAProductField, ReusesTwoHighScalesRatherThanReopeningAField) {
+  constexpr unsigned W = 32769;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W),
+       T = C.mkVar("t", W);
+  auto Tail = C.mkMul(X, T);
+  auto Top = llvm::APInt::getOneBitSet(W, W - 1);
+  auto K = Top + 13, H = llvm::APInt::getOneBitSet(W, 64) - K;
+  auto L = C.mkNot(C.mkAnd(X, Y)), R = C.mkOr(C.mkNot(X), C.mkNot(Y));
+  auto U = C.mkMul({P, L, C.mkConst(K)}), V = C.mkMul({P, R, C.mkConst(H)});
+  auto In = C.mkAdd({Tail, U, V});
+  auto Expected = C.mkAdd(Tail, C.mkMul({P, L, C.mkConst(K + H)}));
+  MBAOptions O;
+  O.MaxWork = 128;
+  auto Result = simplifyMBADeep(C, In, O);
+  EXPECT_EQ(Result.Expr, Expected);
+  EXPECT_LT(Result.Work, O.MaxWork);
+  EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, O));
+  EXPECT_FALSE(detail::proveGateProductIdentity(C, In, Tail, O));
+
+  auto Right = C.mkMul({P, C.mkNot(L), C.mkConst(H)});
+  auto Difference = C.mkAdd({Tail, U, Right});
+  auto Other =
+      C.mkMul(P, C.mkAdd(C.mkConst(-H), C.mkMul(C.mkConst(K - H), C.mkNot(L))));
+  auto Want =
+      C.mkMul(P, C.mkAdd(C.mkConst(-K), C.mkMul(C.mkConst(H - K), C.mkNot(L))));
+  auto D = simplifyMBADeep(C, Difference, O);
+  EXPECT_EQ(D.Expr, C.mkAdd(Tail, Want));
+  EXPECT_LT(D.Work, O.MaxWork);
+  EXPECT_TRUE(detail::proveGateProductIdentity(C, Difference, D.Expr, O));
+  EXPECT_FALSE(
+      detail::proveGateProductIdentity(C, Difference, C.mkAdd(Tail, Other), O));
+}
+
+TEST(SymMBAProductField, FieldSurvivorsStillExposeTheirInnerArithmetic) {
+  for (unsigned W : {4u, 8u, 65u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto P = C.mkVar("p", W), Q = C.mkVar("q", W), H = C.mkVar("h", W);
+    auto U = C.mkSExt(C.mkExtract(X, 1, 2), W),
+         V = C.mkZExt(C.mkExtract(Y, 0, 3), W);
+    auto Parity = C.mkXor(U, V), High = C.mkAnd(U, V), Cover = C.mkOr(U, V);
+    auto L = C.mkMul(H, C.mkXor(P, C.mkNot(Q)));
+    auto R = C.mkMul(H, C.mkNot(C.mkXor(P, Q)));
+    auto Check = [&](SymRef Inner, SymRef Target) {
+      auto In = C.mkAdd(C.mkSub(L, R), C.mkMul(Parity, Inner));
+      MBAOptions O;
+      O.MaxWork = 512;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_LE(Out.SizeAfter, C.readabilityCost(C.mkMul(Parity, Target)));
+      EXPECT_LT(Out.Work, O.MaxWork);
+    };
+    Check(C.mkAdd(Cover, High), C.mkAdd(U, V));
+    Check(C.mkAdd(Parity, High), Cover);
+    Check(C.mkAnd(C.mkNot(U), C.mkNot(V)), C.mkNot(Cover));
+  }
 }
