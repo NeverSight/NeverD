@@ -25886,7 +25886,16 @@ x86_64-pc-windows-msvc, whose panics are Microsoft C++ exceptions that
 image the translated ones call that the rest of a program does not define, as
 a crate's own drop glue, is translated after the link that misses it.
 Elsewhere it skips where clang, lld-link or Wine is missing.
-`NeverDSEHSourceRunTests` does the same for table SEH, with whole programs. It
+
+`MsvcSourceEH.TheFirstResultSurvivesAWiderCall` keeps the result of
+`step(seed)` across a five-argument call and a second call of `step`.
+The fifth argument is the first result minus one. A normal return
+prints 5687. Throwing from the first, second and third calls in turn
+prints 21, 257 and 53. Each catch uses the thrown value in another
+call. `MsvcSourceEH.Arm64CallsWithDifferentRecordsShareOneTry` checks
+the same fixture for ARM64, including the links on non-ARM64 hosts.
+
+`NeverDSEHSourceRunTests` checks table SEH in whole programs. It
 builds each fixture with clang and lld-link, exports the image whole in both
 views, builds the program again from that C alone at `-O0`, `-O1` and `-O2`, and
 requires the original's transcript under Wine. No function may be left out or

@@ -687,6 +687,61 @@ TEST(MsvcSourceEH, Arm64SharedCatchReturnLinksInBothViews) {
   checkClangRoutes(scalarCatch(), Machine::Arm64);
 }
 
+/// Keep the first result across a wider call. Its fifth argument comes
+/// from that result too. Throw from each call in turn to exercise every
+/// path that bypasses a normal result load.
+MsvcFixture callsOfDifferentSizes() {
+  return {R"cpp(
+extern "C" int printf(const char *, ...);
+extern "C" void exit(int);
+extern "C" __declspec(noinline) int step(int x) {
+  if (x < 0)
+    throw -x;
+  return 3 * x + 1;
+}
+extern "C" __declspec(noinline)
+int combine(int a, int b, int fail, int d, int e) {
+  if (fail == 1)
+    throw a + 2 * b + 3 * d + 4 * e;
+  if (fail == 2)
+    return -a;
+  return a + b + d + e;
+}
+#ifndef NEVERD_TRANSLATED
+extern "C" __declspec(noinline) int chain(int seed, int fail) {
+  try {
+    int a = step(seed);
+    int b = combine(a, seed, fail, seed + 1, a - 1);
+    int c = step(b);
+    return a + 10 * b + 100 * c;
+  } catch (int n) {
+    return step(n) + n;
+  }
+}
+#else
+extern "C" int chain(int seed, int fail);
+#endif
+int main() {
+  printf("%d\n", chain(2, 0));
+  printf("%d\n", chain(-5, 0));
+  printf("%d\n", chain(3, 1));
+  printf("%d\n", chain(4, 2));
+  return 0;
+}
+extern "C" void mainCRTStartup() { exit(main()); }
+)cpp",
+          {"chain"},
+          "5687\n21\n257\n53\n"};
+}
+
+TEST(MsvcSourceEH, TheFirstResultSurvivesAWiderCall) {
+  expectTranslatedRunsAsOriginal(callsOfDifferentSizes());
+}
+
+TEST(MsvcSourceEH, Arm64CallsWithDifferentRecordsShareOneTry) {
+  checkClangRoutes(callsOfDifferentSizes(), Machine::Arm64);
+}
+
 /// A destructor that throws while an exception unwinds its frame ends the
 /// program, as the runtime's unwind ends it (__FrameUnwindFilter): the
 /// translated frame's unwind action, run by the support library, throws
