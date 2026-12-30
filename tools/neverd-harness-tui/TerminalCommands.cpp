@@ -80,13 +80,22 @@ void WorkspaceScreen::stop() {
 }
 
 void WorkspaceScreen::refreshMessages() {
-  Messages = isSide() ? side()->messages() : Client.messages();
-  // The runtime appends updates after the reply they steer. Keep each input
-  // above that reply, in delivery order, as in the desktop transcript.
-  for (qsizetype i = 1; i < Messages.size(); ++i)
-    if (field(Messages.at(i).toMap(), "inputKind") == "steer" &&
-        field(Messages.at(i - 1).toMap(), "role") == "assistant")
+  // Keep the shared JSON rows. A streaming update usually changes only
+  // the last reply, so converting the whole history to maps would redo
+  // work for every unchanged message on each frame.
+  const auto rows = isSide() ? side()->messageRows() : Client.messageRows();
+  Messages.clear();
+  Messages.reserve(rows.size());
+  for (const auto &entry : rows) {
+    const auto row = entry.toObject();
+    const auto i = Messages.size();
+    Messages.append(row);
+    // Storage appends updates after their reply. Show them above it in
+    // delivery order, as in the desktop transcript.
+    if (i && row["inputKind"] == "steer" &&
+        Messages.at(i - 1)["role"] == "assistant")
       Messages.swapItemsAt(i - 1, i);
+  }
   TranscriptDirty = true;
   if (Current == Page::Search)
     SearchDirty = true;

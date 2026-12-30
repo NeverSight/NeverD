@@ -153,13 +153,11 @@ void WorkspaceScreen::projectChannel(QString profile) {
         if (!owner.isEmpty())
           choose(guiText("CollaborationDialog", "Ask %1").arg(owner),
                  [this, target] { composePost(target, {}, "question"); });
-        const auto last =
-            Messages.isEmpty() ? QVariantMap{} : Messages.last().toMap();
-        if (field(last, "role") == "assistant" &&
-            field(last, "status") == "succeeded")
+        const auto last = Messages.value(Messages.size() - 1);
+        if (last["role"] == "assistant" && last["status"] == "succeeded")
           choose(guiText("CollaborationDialog", "Insert last chat reply"),
                  [this, target, last] {
-                   composePost(target, {}, "message", field(last, "text"));
+                   composePost(target, {}, "message", last["text"].toString());
                  });
       }
     }

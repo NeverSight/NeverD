@@ -1010,7 +1010,7 @@ namespace {
 // Match OutputRateLabel. For a completed reply only the model time is counted,
 // excluding approval and tool waits. A side chat cannot borrow an inherited
 // rate.
-QString outputRate(const QVariantList &messages, const QVariantMap &run,
+QString outputRate(const QList<QJsonObject> &messages, const QVariantMap &run,
                    bool running) {
   const auto format = [](double value, bool estimated) {
     if (value <= 0 || !std::isfinite(value))
@@ -1025,13 +1025,12 @@ QString outputRate(const QVariantList &messages, const QVariantMap &run,
       return live;
   }
   for (auto it = messages.crbegin(); it != messages.crend(); ++it) {
-    const auto entry = it->toMap();
-    const auto status = field(entry, "status");
-    if (field(entry, "role") != "assistant" ||
-        entry.value("inherited").toBool() ||
+    const auto &entry = *it;
+    const auto status = entry["status"];
+    if (entry["role"] != "assistant" || entry.value("inherited").toBool() ||
         (status != "succeeded" && status != "partial"))
       continue;
-    const auto usage = entry.value("turnUsage").toMap();
+    const auto usage = entry.value("turnUsage").toObject();
     const auto elapsed = usage.value("modelMs").toDouble();
     if (elapsed <= 0 || usage.value("incomplete").toBool())
       continue;
@@ -1443,8 +1442,8 @@ void WorkspaceScreen::updateSearch() {
   if (SearchDirty) {
     SearchBodies.clear();
     SearchBodies.reserve(Messages.size());
-    for (const auto &item : Messages)
-      SearchBodies.append(plain(field(item.toMap(), "text"), true));
+    for (const auto &item : std::as_const(Messages))
+      SearchBodies.append(plain(item["text"].toString(), true));
     SearchDirty = false;
   }
   SearchedFor = Filter;
@@ -1454,7 +1453,7 @@ void WorkspaceScreen::updateSearch() {
     return;
   // Newer messages first, occurrences in reading order within each message.
   for (qsizetype message = SearchBodies.size(); message-- > 0;) {
-    const auto role = field(Messages.at(message).toMap(), "role");
+    const auto role = Messages.at(message)["role"];
     if ((SearchMode == 1 && role != "user") ||
         (SearchMode == 2 && role != "assistant"))
       continue;
@@ -1484,7 +1483,7 @@ QString WorkspaceScreen::searchLabel(int index, int width) const {
     if (body[begin].isLowSurrogate() && begin > 0)
       --begin;
   }
-  const auto role = field(Messages[hit.Message].toMap(), "role");
+  const auto role = Messages.at(hit.Message)["role"].toString();
   return speakerLabel(role) + "  " +
          (begin && body[begin - 1] != '\n' ? QStringLiteral("…") : QString{}) +
          body.mid(begin, 8 + Filter.size() + width).simplified();
@@ -1507,7 +1506,7 @@ void WorkspaceScreen::stepMatch(int direction) {
   int previous = -1;
   const auto index = Located->Message;
   if (index >= 0 && index < SearchBodies.size() &&
-      field(Messages.at(index).toMap(), "id") == Located->Id) {
+      Messages.at(index)["id"] == Located->Id) {
     const auto utf8 = SearchBodies.at(index).toUtf8();
     const SearchHit here{index,
                          QString::fromUtf8(utf8.left(Located->Begin)).size()};
@@ -1522,14 +1521,14 @@ void WorkspaceScreen::stepMatch(int direction) {
 
 void WorkspaceScreen::locate(int index) {
   const auto hit = SearchHits[index];
-  const auto row = Messages[hit.Message].toMap();
+  const auto &row = Messages.at(hit.Message);
   const auto run = messageRun(hit.Message);
   const QStringView body(SearchBodies[hit.Message]);
   const auto begin = body.left(hit.Position).toUtf8().size();
   const auto end =
       begin + body.mid(hit.Position, Filter.size()).toUtf8().size();
   Located =
-      LocatedPassage{hit.Message, field(row, "id"), run, begin, end, true};
+      LocatedPassage{hit.Message, row["id"].toString(), run, begin, end, true};
   Follow = false;
   chat();
 }
@@ -1590,41 +1589,38 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       while (first < Messages.size() && first < WrappedMessages.size() &&
              (ExpandedMessage == expanded ||
               (first != expanded && first != ExpandedMessage)) &&
-             Messages[first] == WrappedMessages[first])
+             Messages.at(first) == WrappedMessages.at(first))
         ++first;
     }
     if (static_cast<size_t>(first) < MessageOffsets.size())
       Transcript.resize(MessageOffsets[first]);
     MessageOffsets.resize(static_cast<size_t>(first));
     for (auto i = first; i < Messages.size(); ++i) {
-      const auto &entry = Messages[i];
+      const auto &row = Messages.at(i);
       MessageOffsets.push_back(Transcript.size());
-      const auto row = entry.toMap();
-      const auto role = field(row, "role");
-      auto state = field(row, "status");
-      if (state == "saved" || state == "succeeded")
-        state.clear();
+      const auto role = row["role"].toString();
+      const auto state = row["status"].toString();
       auto by = speakerLabel(role);
-      if (row.value("replyVersionCount").toInt() > 1)
+      const auto versions = row["replyVersionCount"].toInt();
+      if (versions > 1)
         by += "  ·  " + guiText("ChatTranscript", "Answer %1 of %2")
-                            .arg(field(row, "replyVersion"),
-                                 field(row, "replyVersionCount"));
-      if (!state.isEmpty())
+                            .arg(row["replyVersion"].toInt())
+                            .arg(versions);
+      if (!state.isEmpty() && state != "saved" && state != "succeeded")
         by += "  ·  " + statusLabel(state);
       const bool user = role == "user";
       if (user) {
-        if (field(row, "inputKind") == "steer" &&
-            field(row, "status") == "saved")
+        if (row["inputKind"] == "steer" && state == "saved")
           by +=
               "  ·  " + guiText("ChatTranscript", "Added to the current task");
         const auto photos =
-            imageSummary(imageCount(row.value("context").toList()));
+            imageSummary(imageCount(row["context"].toArray().toVariantList()));
         if (!photos.isEmpty())
           by += "  ·  " + photos;
       }
       appendLines(Transcript, by, width,
                   user ? LineKind::UserHeading : LineKind::ReplyHeading);
-      appendLines(Transcript, field(row, "text"), width,
+      appendLines(Transcript, row["text"].toString(), width,
                   user                  ? LineKind::Question
                   : role == "assistant" ? LineKind::Prose
                                         : LineKind::Text,
@@ -1632,7 +1628,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       Transcript.push_back({});
     }
     if (anchorMessage >= 0 && anchorMessage < Messages.size() &&
-        Messages[anchorMessage] == WrappedMessages[anchorMessage]) {
+        Messages.at(anchorMessage) == WrappedMessages.at(anchorMessage)) {
       const auto begin = MessageOffsets[anchorMessage];
       const auto end =
           static_cast<size_t>(anchorMessage + 1) < MessageOffsets.size()
@@ -1654,8 +1650,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
   size_t locatedBegin = 0, locatedEnd = 0;
   if (Located) {
     const auto index = Located->Message;
-    if (index >= Messages.size() ||
-        field(Messages[index].toMap(), "id") != Located->Id) {
+    if (index >= Messages.size() || Messages.at(index)["id"] != Located->Id) {
       Located.reset();
     } else {
       locatedBegin = MessageOffsets[index];
@@ -3487,8 +3482,8 @@ bool WorkspaceScreen::handle(Event event) {
     prompts();
   } else if (!Ticket && Draft.empty() && event == Event::ArrowUpCtrl) {
     for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-      if (field(it->toMap(), "role") == "user") {
-        insertPrompt(field(it->toMap(), "text"));
+      if (it->value("role") == "user") {
+        insertPrompt(it->value("text").toString());
         break;
       }
     }

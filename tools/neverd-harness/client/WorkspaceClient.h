@@ -43,6 +43,7 @@ public:
   SideChatClient(WorkspaceClient &workspace, const QString &id);
   QString id() const { return Id; }
   QString forkedAt() const { return State.value("forkedAt").toString(); }
+  QJsonArray messageRows() const { return State.value("messages").toArray(); }
   QVariantList inheritedMessages() const {
     return State.value("inheritedMessages").toArray().toVariantList();
   }
@@ -165,6 +166,7 @@ public:
   QString dataDirectory() const { return Directory; }
   int chatNameLimit() const;
   SideChatClient *sideChat() const { return Side; }
+  QJsonArray messageRows() const { return State.value("messages").toArray(); }
   Q_INVOKABLE bool prepareClose();
   /// Ask the CLI to write later messages in interface \p language.
   void setLanguage(const QString &language);

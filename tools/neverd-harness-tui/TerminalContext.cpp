@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness::terminal {
 namespace {
@@ -55,11 +56,10 @@ QString sourceName(const QVariantMap &item) {
               : guiText("CompactSelection", "Protected")) +
          "  ·  " + field(item, "excerpt").simplified();
 }
-QString messageText(const QVariantList &messages, const QString &id) {
-  for (const auto &entry : messages) {
-    const auto row = entry.toMap();
-    if (field(row, "id") == id)
-      return field(row, "text");
+QString messageText(const QList<QJsonObject> &messages, const QString &id) {
+  for (const auto &row : messages) {
+    if (row["id"] == id)
+      return row["text"].toString();
   }
   return {};
 }
@@ -188,15 +188,14 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
       const auto id = field(anchor, "messageId");
       bool valid = false;
       const int start = anchor.value("start").toInt(&valid);
-      for (const auto &entry : Messages) {
-        const auto message = entry.toMap();
-        if (id.isEmpty() || field(message, "id") != id)
+      for (const auto &message : std::as_const(Messages)) {
+        if (id.isEmpty() || message["id"] != id)
           continue;
-        const auto source = field(message, "text");
+        const auto source = message["text"].toString();
         // The desktop can store rendered offsets. Never relocate an unmatched
         // quote to another occurrence just because the text is identical.
         if (valid && start >= 0 && source.mid(start, text.size()) == text) {
-          jumpTo(message, plain(source.left(start), true).size(),
+          jumpTo(message.toVariantMap(), plain(source.left(start), true).size(),
                  plain(text, true).size());
           return;
         }

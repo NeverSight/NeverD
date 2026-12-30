@@ -21,6 +21,7 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QJsonObject>
 #include <QMap>
 #include <QObject>
 #include <QPointer>
@@ -194,7 +195,7 @@ private:
   void scrollTranscript(int lines);
 
   // Conversation and search.
-  QVariantList Messages, WrappedMessages;
+  QList<QJsonObject> Messages, WrappedMessages;
   std::vector<size_t> MessageOffsets;
   std::vector<Line> Transcript;
   int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;

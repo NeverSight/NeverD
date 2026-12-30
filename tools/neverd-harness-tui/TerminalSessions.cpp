@@ -48,12 +48,12 @@ void WorkspaceScreen::sessionCommands() {
     // menu needs to reopen the selected message on Escape.
     if (Located && Located->Message >= 0 &&
         Located->Message < Messages.size()) {
-      messageLinks(field(Messages.at(Located->Message).toMap(), "text"));
+      messageLinks(Messages.at(Located->Message)["text"].toString());
       return;
     }
     for (auto i = Messages.crbegin(); i != Messages.crend(); ++i) {
-      if (field(i->toMap(), "role") == "assistant") {
-        messageLinks(field(i->toMap(), "text"));
+      if (i->value("role") == "assistant") {
+        messageLinks(i->value("text").toString());
         return;
       }
     }
@@ -475,9 +475,9 @@ void WorkspaceScreen::prompts(QString filter) {
   picker(guiText("PromptHistory", "Search prompts in this chat"));
   Filter = std::move(filter);
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
-    const auto prompt = field(row, "text");
-    if (field(row, "role") != "user" || !field(row, "goalId").isEmpty() ||
+    const auto &row = *it;
+    const auto prompt = row["text"].toString();
+    if (row["role"] != "user" || !row["goalId"].toString().isEmpty() ||
         row.value("inherited").toBool() || prompt.trimmed().isEmpty())
       continue;
     choose(prompt.simplified(), [this, prompt] { insertPrompt(prompt); });

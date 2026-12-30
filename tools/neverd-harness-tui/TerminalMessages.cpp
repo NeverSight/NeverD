@@ -72,7 +72,7 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
   const auto speakerWidth = std::max(columns(speakerLabel("user")),
                                      columns(speakerLabel("assistant")));
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
+    const auto row = it->toVariantMap();
     const auto role = field(row, "role");
     const auto state = field(row, "status");
     if (field(row, "id").isEmpty() || (role != "user" && role != "assistant"))
@@ -115,10 +115,10 @@ void WorkspaceScreen::jumpTo(const QVariantMap &message, qsizetype position,
                              qsizetype length) {
   const auto id = field(message, "id");
   for (qsizetype i = 0; i < Messages.size(); ++i) {
-    const auto current = Messages[i].toMap();
-    if (field(current, "id") != id)
+    const auto &current = Messages.at(i);
+    if (current["id"] != id)
       continue;
-    const auto text = plain(field(current, "text"), true);
+    const auto text = plain(current["text"].toString(), true);
     const auto begin = text.left(position).toUtf8().size();
     SearchedFor.clear();
     Located = LocatedPassage{i,
@@ -252,8 +252,7 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
   if (!turn.isEmpty())
     choose(guiText("TurnUsageLabel", "Timing and usage"),
            [this, turn] { usageView(turn); });
-  if (reply && !Messages.isEmpty() &&
-      field(Messages.last().toMap(), "id") == id &&
+  if (reply && !Messages.isEmpty() && Messages.constLast()["id"] == id &&
       (status == "interrupted" || status == "failed")) {
     const auto recovery = field(turn, "recovery");
     for (const bool repair : {false, true}) {
@@ -279,22 +278,22 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
 
 qsizetype WorkspaceScreen::replyAfter(qsizetype input) const {
   for (auto i = input + 1; i < Messages.size(); ++i) {
-    const auto row = Messages.at(i).toMap();
-    const auto role = field(row, "role");
+    const auto &row = Messages.at(i);
+    const auto role = row["role"];
     if (role == "assistant")
       return i;
-    if (role == "user" && field(row, "inputKind") != "steer")
+    if (role == "user" && row["inputKind"] != "steer")
       break;
   }
   return -1;
 }
 
 QString WorkspaceScreen::messageRun(qsizetype index) const {
-  const auto row = Messages.at(index).toMap();
-  const auto run = field(row, "runId");
-  if (!run.isEmpty() || field(row, "role") != "user")
+  const auto &row = Messages.at(index);
+  const auto run = row["runId"].toString();
+  if (!run.isEmpty() || row["role"] != "user")
     return run;
-  return field(Messages.value(replyAfter(index)).toMap(), "runId");
+  return Messages.value(replyAfter(index)).value("runId").toString();
 }
 
 void WorkspaceScreen::replyActions(const QVariantMap &row) {
@@ -306,10 +305,10 @@ void WorkspaceScreen::replyActions(const QVariantMap &row) {
       return;
 
   const auto selected = field(row, "id");
-  const auto found = std::find_if(
-      Messages.cbegin(), Messages.cend(), [&selected](const QVariant &entry) {
-        return field(entry.toMap(), "id") == selected;
-      });
+  const auto found = std::find_if(Messages.cbegin(), Messages.cend(),
+                                  [&selected](const QJsonObject &entry) {
+                                    return entry["id"] == selected;
+                                  });
   if (found == Messages.cend())
     return;
   const auto index = found - Messages.cbegin();
@@ -317,21 +316,21 @@ void WorkspaceScreen::replyActions(const QVariantMap &row) {
   const auto replyIndex = answer ? index : replyAfter(index);
   if (replyIndex <= 0)
     return;
-  const auto reply = Messages.at(replyIndex).toMap();
-  const auto questionId = field(reply, "replyQuestionId");
+  const auto &reply = Messages.at(replyIndex);
+  const auto questionId = reply["replyQuestionId"].toString();
   if (questionId.isEmpty())
     return;
   auto first = replyIndex - 1;
-  while (first > 0 && field(Messages.at(first).toMap(), "inputKind") == "steer")
+  while (first > 0 && Messages.at(first)["inputKind"] == "steer")
     --first;
-  if (index < first || field(Messages.at(first).toMap(), "id") != questionId)
+  if (index < first || Messages.at(first)["id"] != questionId)
     return;
 
   // Editing the question removes all updates. Editing an update retains
   // earlier inputs. From the answer, edit the last accepted input.
-  ReplyInputs inputs{{Messages.at(first)}};
+  ReplyInputs inputs{{Messages.at(first).toVariantMap()}};
   for (auto i = first + 1; i < replyIndex; ++i) {
-    const auto input = Messages.at(i).toMap();
+    const auto input = Messages.at(i).toVariantMap();
     if (!input.value("canResend").toBool() || input.value("inherited").toBool())
       continue;
     if (i > index) {
@@ -359,7 +358,7 @@ void WorkspaceScreen::replyActions(const QVariantMap &row) {
                // Versions can have different numbers of updates. Resolve the
                // new reply from the start of this turn before binding F4.
                refreshMessages();
-               jumpTo(Messages.value(replyAfter(first)).toMap());
+               jumpTo(Messages.value(replyAfter(first)).toVariantMap());
              });
     };
     if (current > 1)
@@ -650,11 +649,10 @@ void WorkspaceScreen::copyText(const QString &value, Action back) {
 void WorkspaceScreen::copyReply(QString index) {
   int n = index.isEmpty() ? 1 : index.toInt();
   for (auto it = Messages.crbegin(); it != Messages.crend() && n > 0; ++it) {
-    const auto row = it->toMap();
-    if (field(row, "role") != "assistant" ||
-        field(row, "status") != "succeeded" || --n)
+    const auto &row = *it;
+    if (row["role"] != "assistant" || row["status"] != "succeeded" || --n)
       continue;
-    const auto text = field(row, "text");
+    const auto text = row["text"].toString();
     picker(guiText("ReplyPicker", "Copy reply · %1 back")
                .arg(index.isEmpty() ? "1" : index));
     choose(guiText("ReplyPicker", "Full reply"),

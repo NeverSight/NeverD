@@ -17,6 +17,7 @@
 #include <QSet>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace neverd::harness::terminal {
 namespace {
@@ -271,19 +272,17 @@ void WorkspaceScreen::evidenceTurns() {
   QString question;
   QSet<QString> seen;
   int turn = 0;
-  for (const auto &item : Messages) {
-    const auto row = item.toMap();
-    if (field(row, "role") == "user" && field(row, "inputKind") != "steer") {
-      question = field(row, "text").simplified();
+  for (const auto &row : std::as_const(Messages)) {
+    if (row["role"] == "user" && row["inputKind"] != "steer") {
+      question = row["text"].toString().simplified();
       ++turn;
     }
-    const auto run = field(row, "runId");
-    if (field(row, "role") != "assistant" || run.isEmpty() ||
-        seen.contains(run))
+    const auto run = row["runId"].toString();
+    if (row["role"] != "assistant" || run.isEmpty() || seen.contains(run))
       continue;
     seen.insert(run);
     const auto excerpt =
-        question.isEmpty() ? field(row, "text").simplified() : question;
+        question.isEmpty() ? row["text"].toString().simplified() : question;
     choose(TerminalText::tr("Turn %1  ·  %2")
                .arg(turn)
                .arg(excerpt.isEmpty() ? run : excerpt),
@@ -316,9 +315,9 @@ void WorkspaceScreen::evidence(const QString &run) {
   // backwards, only the original question closes that group.
   QString nextReply;
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
-    const auto role = field(row, "role");
-    const auto id = field(row, "runId");
+    const auto &row = *it;
+    const auto role = row["role"];
+    const auto id = row["runId"].toString();
     if (role == "assistant") {
       nextReply = id;
       if (!id.isEmpty()) {
@@ -328,19 +327,21 @@ void WorkspaceScreen::evidence(const QString &run) {
       }
     }
     const bool belongs = id == run || (role == "user" && nextReply == run);
-    if (role == "user" && field(row, "inputKind") != "steer")
+    if (role == "user" && row["inputKind"] != "steer")
       nextReply.clear();
     if (!run.isEmpty() && !belongs)
       continue;
-    auto links = reference.globalMatch(field(row, "text"));
+    auto links = reference.globalMatch(row["text"].toString());
     while (links.hasNext()) {
       const auto match = links.next();
       const auto citation = match.captured(1);
       add(match.captured(2),
           citation.isEmpty() ? QString{} : "[" + citation + "]");
     }
-    for (const auto &item : row.value("context").toList())
-      add(field(item.toMap(), "evidenceId"), field(item.toMap(), "title"));
+    for (const auto &item : row["context"].toArray()) {
+      const auto attachment = item.toObject();
+      add(attachment["evidenceId"].toString(), attachment["title"].toString());
+    }
   }
   if (run.isEmpty()) {
     const auto current = Client.evidence();
