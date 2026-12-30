@@ -635,6 +635,7 @@ void WorkspaceScreen::syncSession() {
       (SideId.isEmpty() || isSide()))
     return;
   SideId.clear();
+  LastOutputRate.clear();
   ProjectId = Client.activeId();
   SessionId = id;
   Outgoing.reset();
@@ -1006,12 +1007,10 @@ void WorkspaceScreen::saveProvider() {
   }
 }
 
-namespace {
 // Match OutputRateLabel. For a completed reply only the model time is counted,
 // excluding approval and tool waits. A side chat cannot borrow an inherited
 // rate.
-QString outputRate(const QList<QJsonObject> &messages, const QVariantMap &run,
-                   bool running) {
+QString WorkspaceScreen::outputRate(const QVariantMap &run) {
   const auto format = [](double value, bool estimated) {
     if (value <= 0 || !std::isfinite(value))
       return QString{};
@@ -1019,29 +1018,44 @@ QString outputRate(const QList<QJsonObject> &messages, const QVariantMap &run,
                                     : QLocale().toString(value, 'f', 1);
     return (estimated ? "~" : "") + amount + " TPS";
   };
-  if (running) {
+  if (running()) {
     const auto live = format(run.value("liveTps").toDouble(), true);
     if (!live.isEmpty())
-      return live;
+      LastOutputRate = live;
+    // A quiet interval does not invalidate the last live sample.
+    if (!LastOutputRate.isEmpty())
+      return LastOutputRate;
   }
-  for (auto it = messages.crbegin(); it != messages.crend(); ++it) {
+  if (!OutputRateDirty)
+    return LastOutputRate;
+  OutputRateDirty = false;
+  for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
     const auto &entry = *it;
+    const auto sample = entry.value(QLatin1String("turnUsage"));
+    if (!sample.isObject() && LastOutputRate.isEmpty())
+      continue;
+    if (entry["role"] != "assistant" || entry.value("inherited").toBool())
+      continue;
     const auto status = entry["status"];
-    if (entry["role"] != "assistant" || entry.value("inherited").toBool() ||
-        (status != "succeeded" && status != "partial"))
-      continue;
-    const auto usage = entry.value("turnUsage").toObject();
-    const auto elapsed = usage.value("modelMs").toDouble();
-    if (elapsed <= 0 || usage.value("incomplete").toBool())
-      continue;
-    const auto rate = format(1000. * usage.value("output").toDouble() / elapsed,
-                             usage.value("estimated").toBool());
-    if (!rate.isEmpty())
-      return rate;
+    const auto totals = sample.toObject();
+    const auto elapsed = totals.value("modelMs").toDouble();
+    if ((status == "succeeded" || status == "partial") && elapsed > 0 &&
+        !totals.value("incomplete").toBool()) {
+      const auto rate =
+          format(1000. * totals.value("output").toDouble() / elapsed,
+                 totals.value("estimated").toBool());
+      if (!rate.isEmpty())
+        LastOutputRate = rate;
+    }
+    // An earlier answer can fill a blank meter when reopening a chat, but
+    // must not replace a newer reading after cancellation.
+    if (!LastOutputRate.isEmpty())
+      break;
   }
-  return {};
+  return LastOutputRate;
 }
 
+namespace {
 QString runBudget(const QVariantMap &run) {
   const auto limit = run.value("limit").toLongLong();
   const auto tokens = run.value("tokens").toLongLong();
@@ -1078,7 +1092,7 @@ void WorkspaceScreen::activity() {
     const auto budget = runBudget(run);
     if (!budget.isEmpty())
       rows << budget;
-    const auto rate = outputRate(Messages, run, running());
+    const auto rate = outputRate(run);
     if (!rate.isEmpty())
       rows << rate;
     if (!field(run, "tool").isEmpty())
@@ -1937,6 +1951,7 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   // Keep attachment counts and tool access visible even with a long model ID.
   struct Badge {
     QString Label, Command;
+    QString Value{};
   };
   QList<Badge> scope, badges;
   const auto model = field(profile, "model");
@@ -1966,7 +1981,7 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   const auto joined = [](const QList<Badge> &items) {
     QStringList labels;
     for (const auto &item : items)
-      labels << item.Label;
+      labels << item.Label + item.Value;
     return labels.join("  ·  ");
   };
   const auto fits = [&](const QString &extra) {
@@ -2016,16 +2031,15 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
     const auto percent = fraction > 0 && fraction < .01
                              ? QStringLiteral("<1")
                              : QString::number(fraction * 100, 'f', 0);
+    const auto context = guiText("ContextMeter", "Context");
     const auto detail =
-        guiText("ContextMeter", "Context") + " " +
-        (meter.value("estimated").toBool() && fraction >= .01 ? "~" : "") +
+        (meter.value("estimated").toBool() && fraction >= .01 ? " ~" : " ") +
         percent + "%";
-    if (fits(detail))
-      scope.append({detail, "preview"});
+    if (fits(context + detail))
+      scope.append({context, "preview", detail});
   }
   if (!welcome && column >= 68) {
-    const auto rate =
-        outputRate(Messages, meter.value("run").toMap(), running());
+    const auto rate = outputRate(meter.value("run").toMap());
     if (!rate.isEmpty() && fits(rate))
       scope.append({rate, "usage"});
   }
@@ -2034,13 +2048,16 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   const bool showGoal =
       !field(goal, "id").isEmpty() && field(goal, "status") != "completed";
   auto badgeRow = [&](const QList<Badge> &items) {
-    if (!State.mouse || items.isEmpty())
-      return label(joined(items));
+    // Shape each label independently. An RTL label must not reverse "<1%"
+    // or pull the next badge's number away from its unit.
     Elements row;
     for (const auto &item : items) {
       if (!row.empty())
         row.push_back(text("  ·  "));
-      row.push_back(commandLink(label(item.Label), item.Command));
+      auto content = label(item.Label);
+      if (!item.Value.isEmpty())
+        content = hbox({std::move(content), label(item.Value)});
+      row.push_back(commandLink(std::move(content), item.Command));
     }
     return hbox(std::move(row));
   };

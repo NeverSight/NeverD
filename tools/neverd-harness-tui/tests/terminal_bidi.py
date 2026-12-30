@@ -9,16 +9,23 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_mouse import mouse
-from terminal_session import Workspace, run_fixture, stream, terminal
+from terminal_session import Workspace, run_fixture, terminal
 from terminal_workspace import command
 
 SHAPED = re.compile(r"[\ufe70-\ufefc]{2,}")
 
 
+def check_meter(screen):
+    # Keep the percentage in reading order and the speed next to its unit.
+    row = next(line for line in screen.splitlines() if "TPS" in line)
+    assert re.search(r"\d+%", row) and re.search(r"\d TPS\b", row), row
+
+
 def exercise(tui, cli, root, server):
     question = "مساحة العمل"
-    answer = "NeverD 42"
-    server.plan, server.requests, server.times = [stream(answer)], [], []
+    # Use a delayed reply so elapsed time and the output rate are nonzero.
+    answer = "VISIBLE-042"
+    server.plan, server.requests, server.times = ["heartbeats"], [], []
     workspace = Workspace(cli, server, root)
     try:
         workspace.create({})
@@ -33,12 +40,16 @@ def exercise(tui, cli, root, server):
             ready = start.splitlines()[0].split()[-1]
             assert unicodedata.normalize("NFKC", ready) == "جاهز"[::-1], start
             view.submit(question)
-            screen = view.expect(answer, ready)
+            screen = view.expect(answer, ready, "TPS")
+            check_meter(screen)
             # NFKC removes the choice of contextual forms, preserving order.
             assert "لمعلا ةحاسم" in unicodedata.normalize("NFKC", screen), screen
             view.write(b"\x06" + question.encode() + b"\r")
             screen = view.expect("Ctrl-F", "Esc", answer)
             assert "لمعلا ةحاسم" in unicodedata.normalize("NFKC", screen)
+            view.quit()
+        with terminal(tui, root, language="ar", mouse=True) as view:
+            check_meter(view.expect(answer, ready, "TPS"))
             view.quit()
         # Drag over the first visual word. It is the second stored word.
         with terminal(tui, root, mouse=True) as view:
@@ -76,7 +87,8 @@ def exercise(tui, cli, root, server):
 
     # The same transcript on a terminal with native BiDi uses logical order.
     with terminal(tui, root, language="ar") as view:
-        screen = view.expect(question, answer, "أنت")
+        screen = view.expect(question, answer, "أنت", "TPS")
+        check_meter(screen)
         assert not SHAPED.search(screen)
         view.quit()
 

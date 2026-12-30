@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -142,8 +143,28 @@ def exercise(tui, cli, root, server):
         ]
         assert workspace.invoke("selectSession", project_id, secondary)
         assert [row["text"] for row in workspace.rows] == [independent, "Separate notes read."]
+        assert workspace.invoke("createSession", project_id)
+        blank = workspace.state["activeProject"]["sessionId"]
+        assert workspace.invoke("renameSession", project_id, blank, "", "Blank chat")
+        assert workspace.invoke("selectSession", project_id, secondary)
     finally:
         workspace.close()
+
+    # Cancellation has no final timing. Keep the live estimate instead of
+    # reverting to the earlier reply, and never take it to another chat.
+    server.plan.append("hold_text")
+    estimate = re.compile(r"~\S+ TPS")
+    with terminal(tui, root) as view:
+        view.expect("Notes chat", "Separate notes read.", "READY")
+        view.submit("Continue the notes.")
+        view.expect("RUNNING", "BLUE-KITE", estimate)
+        view.write(F7)
+        stopped = view.expect("READY", "BLUE-KITE")
+        assert estimate.search(stopped), stopped
+        select_chat(view, "Blank chat", "READY")
+        assert " TPS" not in view.screen.text()
+        view.quit()
+    assert len(server.requests) == 7
 
 
 if __name__ == "__main__":

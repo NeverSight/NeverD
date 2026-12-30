@@ -196,6 +196,8 @@ private:
 
   // Conversation and search.
   QList<QJsonObject> Messages, WrappedMessages;
+  QString LastOutputRate;
+  bool OutputRateDirty = true;
   std::vector<size_t> MessageOffsets;
   std::vector<Line> Transcript;
   int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;
@@ -447,6 +449,7 @@ private:
   SideChatClient *side() const;
   bool running() const;
   QVariantMap usage() const;
+  QString outputRate(const QVariantMap &run);
   QVariantMap sessionModel() const;
   QVariantList attachments() const;
   QVariantList pending() const;

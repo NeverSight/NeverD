@@ -92,11 +92,12 @@ void WorkspaceScreen::refreshMessages() {
     Messages.append(row);
     // Storage appends updates after their reply. Show them above it in
     // delivery order, as in the desktop transcript.
-    if (i && row["inputKind"] == "steer" &&
+    if (i && row.value(QLatin1String("inputKind")) == "steer" &&
         Messages.at(i - 1)["role"] == "assistant")
       Messages.swapItemsAt(i - 1, i);
   }
   TranscriptDirty = true;
+  OutputRateDirty = true;
   if (Current == Page::Search)
     SearchDirty = true;
 }
@@ -140,7 +141,11 @@ void WorkspaceScreen::switchChat(bool useSide) {
   SaveDraft.stop();
   syncSession();
   watchSide();
-  SideId = useSide && Client.sideChat() ? Client.sideChat()->id() : QString{};
+  const auto id =
+      useSide && Client.sideChat() ? Client.sideChat()->id() : QString{};
+  if (SideId != id)
+    LastOutputRate.clear();
+  SideId = id;
   Located.reset();
   Follow = true;
   Feedback.clear();

@@ -82,6 +82,13 @@ Subscriptions manage their own routing.
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
 
+The status line shows output tokens per second (TPS) when space and timing
+data allow. A tilde marks an estimate. The last reading stays visible during
+a pause or after cancellation. A completed reply uses model request time,
+including the wait for the first token and excluding tool and approval waits.
+Switching chats clears the reading. A reopened chat can show the most recent
+rate saved in that chat. Side chats skip inherited replies.
+
 ## Work with another conversation
 
 Both features below start off. They require full tool access in a standalone
@@ -657,7 +664,8 @@ The language test checks translated help, setup and error messages in every
 GUI language. It switches languages during a saved chat and verifies the
 command palette, settings, draft, language of the next model request and
 original GUI preference.
-Builds with FriBidi additionally check Arabic display and search.
+Builds with FriBidi additionally check Arabic display, search and the order
+of percentages and output rates with mouse navigation on and off.
 
 Windows ConPTY and the macOS and Linux PTYs share the history, transcript
 search, evidence paging, queue and model catalog tests. The backend suspension
