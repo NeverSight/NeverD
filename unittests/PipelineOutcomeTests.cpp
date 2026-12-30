@@ -36,6 +36,7 @@
 #include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -53,6 +54,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -2292,6 +2294,92 @@ std::unique_ptr<llvm::Module> shardModule(llvm::LLVMContext &Context,
   if (Valid)
     llvm::IRBuilder<>(Entry).CreateRetVoid();
   return Module;
+}
+
+TEST(PipelineOutcome, ReemitsAnOwnedShardWhenItsInvokeContractChanges) {
+  enum class Mode { Optimize, NoOpt, RejectReplay };
+  for (const auto M : {Mode::Optimize, Mode::NoOpt, Mode::RejectReplay}) {
+    SCOPED_TRACE(unsigned(M));
+    llvm::LLVMContext Context;
+    std::array<unsigned, 2> Attempts{};
+    auto Result = PipelineTestPeer::runShards(
+        {}, Context, 2, 2, M == Mode::NoOpt,
+        [&](unsigned Shard, llvm::LLVMContext &C) {
+          ++Attempts[Shard];
+          PipelineTestPeer::LLVMEmissionResult E;
+          if (Shard != 0) {
+            E.Module = shardModule(C, "g");
+            E.UnhandledValueIntrinsics = 2;
+            return E;
+          }
+          E.UnhandledValueIntrinsics = 3;
+          if (Attempts[0] > 1 && M == Mode::RejectReplay) {
+            E.Error = "fresh emission refused";
+            return E;
+          }
+          E.Module = shardModule(C, "f", false);
+          auto *F = E.Module->getFunction("f");
+          auto *Call = llvm::BasicBlock::Create(C, "call", F);
+          auto *Done = llvm::BasicBlock::Create(C, "done", F);
+          auto *Unwind = llvm::BasicBlock::Create(C, "unwind", F);
+          llvm::IRBuilder<> B(&F->getEntryBlock());
+          auto Personality = E.Module->getOrInsertFunction(
+              "__gxx_personality_v0",
+              llvm::FunctionType::get(B.getInt32Ty(), {}, true));
+          F->setPersonalityFn(
+              llvm::cast<llvm::Constant>(Personality.getCallee()));
+          // The optimized body loses the constant-dead invoke. Its protected
+          // call count must still match the source when the shard is published.
+          B.CreateCondBr(B.getTrue(), Done, Call);
+          B.SetInsertPoint(Call);
+          auto *Invoke = B.CreateInvoke(
+              E.Module->getOrInsertFunction("may_throw", B.getVoidTy()), Done,
+              Unwind);
+          B.SetInsertPoint(Done);
+          B.CreateRetVoid();
+          B.SetInsertPoint(Unwind);
+          auto *Pad = B.CreateLandingPad(
+              llvm::StructType::get(B.getPtrTy(), B.getInt32Ty()), 0);
+          Pad->setCleanup(true);
+          B.CreateResume(Pad);
+          exception_rewrite::setContract(
+              *F, exception_rewrite::SourceState::Complete,
+              exception_rewrite::LoweringState::Complete, 1, 1);
+          E.Sources = std::make_shared<LLVMSourceMap>();
+          E.Sources->Functions[0x1000] = F;
+          E.Sources->Observations.push_back({0x1000, {0x1004, 0}, Invoke});
+          return E;
+        });
+
+    EXPECT_EQ(Attempts[0], M == Mode::NoOpt ? 1u : 2u);
+    EXPECT_EQ(Attempts[1], 1u);
+    EXPECT_EQ(Result.UnhandledValueIntrinsics, 5u);
+    if (M == Mode::RejectReplay) {
+      EXPECT_FALSE(Result.Module);
+      EXPECT_FALSE(Result.Sources);
+      EXPECT_EQ(Result.Error,
+                "LLVM shard 0 emission failed: fresh emission refused");
+      continue;
+    }
+    ASSERT_TRUE(Result.Module) << Result.Error;
+    EXPECT_FALSE(Result.LLVMVerifierFailed);
+    EXPECT_FALSE(llvm::verifyModule(*Result.Module));
+    auto *F = Result.Module->getFunction("f");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(llvm::count_if(*F,
+                             [](const llvm::BasicBlock &BB) {
+                               return llvm::isa<llvm::InvokeInst>(
+                                   BB.getTerminator());
+                             }),
+              1);
+    ASSERT_TRUE(Result.Sources);
+    EXPECT_EQ(Result.Sources->Functions.at(0x1000), F);
+    ASSERT_EQ(Result.Sources->Observations.size(), 1u);
+    const auto *Invoke = llvm::dyn_cast_or_null<llvm::InvokeInst>(
+        static_cast<llvm::Value *>(Result.Sources->Observations[0].Value));
+    ASSERT_TRUE(Invoke);
+    EXPECT_EQ(Invoke->getFunction(), F);
+  }
 }
 
 TEST(PipelineOutcome, ShardExceptionsReturnAfterEveryWorkerFinishes) {

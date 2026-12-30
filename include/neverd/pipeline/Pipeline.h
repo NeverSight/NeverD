@@ -1049,8 +1049,10 @@ private:
       bool OmitRefusedBodies = false, bool AnalysisRecoveryForSource = false);
 
   /// Execute the common shard lifecycle. The emitter creates each module in
-  /// its worker's context; only a complete linked module is returned in the
-  /// caller's context. All workers finish before diagnostics or output are
+  /// its worker's context and keeps no live observers. A failed check after
+  /// in-place optimization can request one fresh emission of that shard.
+  /// Only a complete linked module is returned in the caller's context.
+  /// All workers finish before diagnostics or output are
   /// published. With \p OmitRefusedBodies, a body of \p Funcs whose resolved
   /// call the linked module cannot reconcile is declared only and listed in
   /// LeftOut instead of failing the unit.

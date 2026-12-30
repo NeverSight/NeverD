@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "PipelineLLVMDetail.h"
+#include "PipelineSourceOptimization.h"
 
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
@@ -45,6 +46,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -338,49 +340,71 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
                       " failed: " + Detail;
       };
       try {
-        llvm::LLVMContext ShardCtx;
-        LLVMEmissionResult Emission = Emit(S, ShardCtx);
-        Shard.UnhandledValueIntrinsics = Emission.UnhandledValueIntrinsics;
-        Shard.LLVMVerifierFailed = Emission.LLVMVerifierFailed;
-        Shard.LeftOut = std::move(Emission.LeftOut);
-        auto M = std::move(Emission.Module);
-        if (!Emission.Error.empty()) {
-          fail(Emission.Error);
-          return;
-        }
-        if (!M) {
-          fail("emitter returned no module");
-          return;
-        }
-        ShardPhase = "verification";
-        std::string VerifyError;
-        llvm::raw_string_ostream VerifyStream(VerifyError);
-        if (llvm::verifyModule(*M, &VerifyStream)) {
-          Shard.LLVMVerifierFailed = true;
-          fail(VerifyError);
-          return;
-        }
-        if (!NoOpt) {
-          ShardPhase = "optimization";
-          OptimizationResult Optimization =
-              optimizeOrPromoteModule(*M, Emission.Sources.get(), View);
-          if (Optimization.Stop == OptimizationStopReason::InputInvalid) {
-            // The shard was verified above. A function whose native EH
-            // contract blocks the rewrite keeps its body out of
-            // value-changing passes, the shard's others optimized
-            // (keepBlockedBodies); where every function blocks, or the
-            // schema marker is invalid, the shared helper promoted the
-            // temporary allocas alone.
-          } else if (isFatalOptimizationStop(Optimization.Stop)) {
-            Shard.LLVMVerifierFailed = true;
-            fail(optimizationStopMessage(Optimization));
-            return;
+        std::optional<llvm::LLVMContext> ShardCtx;
+        LLVMEmissionResult Emission;
+        auto &M = Emission.Module;
+        const auto EmitVerified = [&]() {
+          ShardPhase = "emission";
+          Emission = Emit(S, ShardCtx.emplace());
+          Shard.UnhandledValueIntrinsics = Emission.UnhandledValueIntrinsics;
+          Shard.LLVMVerifierFailed = Emission.LLVMVerifierFailed;
+          Shard.LeftOut = std::move(Emission.LeftOut);
+          if (!Emission.Error.empty()) {
+            fail(Emission.Error);
+            return false;
           }
-        } else {
+          if (!M) {
+            fail("emitter returned no module");
+            return false;
+          }
+          ShardPhase = "verification";
+          std::string VerifyError;
+          llvm::raw_string_ostream VerifyStream(VerifyError);
+          if (llvm::verifyModule(*M, &VerifyStream)) {
+            Shard.LLVMVerifierFailed = true;
+            fail(VerifyError);
+            return false;
+          }
+          return true;
+        };
+        if (!EmitVerified())
+          return;
+        if (NoOpt) {
           ShardPhase = "canonicalization";
           promoteScaffoldingAllocas(*M);
           if (Emission.Sources)
             Emission.Sources->refreshExpressionOrigins();
+        } else {
+          // No other stage sees a shard before serialization. Optimize its
+          // verified module directly while its source handles are private.
+          ShardPhase = "optimization";
+          const auto Owned =
+              tryOptimizeOwnedSourceModule(*M, Emission.Sources.get(), View);
+          if (Owned == OwnedSourceResult::Rebuild) {
+            // A rejected pass may have changed both the module and its
+            // handles. Discard them before replacing their context. Only
+            // this shard is replayed, once, with transactional fallback.
+            Emission = {};
+            if (!EmitVerified())
+              return;
+          }
+          if (Owned != OwnedSourceResult::Optimized) {
+            ShardPhase = "optimization";
+            OptimizationResult Optimization =
+                optimizeOrPromoteModule(*M, Emission.Sources.get(), View);
+            if (Optimization.Stop == OptimizationStopReason::InputInvalid) {
+              // The shard was verified above. A function whose native EH
+              // contract blocks the rewrite keeps its body out of
+              // value-changing passes, the shard's others optimized
+              // (keepBlockedBodies); where every function blocks, or the
+              // schema marker is invalid, the shared helper promoted the
+              // temporary allocas alone.
+            } else if (isFatalOptimizationStop(Optimization.Stop)) {
+              Shard.LLVMVerifierFailed = true;
+              fail(optimizationStopMessage(Optimization));
+              return;
+            }
+          }
         }
         ShardPhase = "post-optimization verification";
         // Optimization can make a call direct that was not (threading a
