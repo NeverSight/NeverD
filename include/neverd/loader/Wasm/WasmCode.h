@@ -49,6 +49,9 @@ enum class AtomicOp : uint8_t {
   Store,
   Add,
   Sub,
+  And,
+  Or,
+  Xor,
   Exchange,
   CompareExchange
 };

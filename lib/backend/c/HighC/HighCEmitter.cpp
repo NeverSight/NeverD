@@ -1853,7 +1853,10 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
             x86SystemStateUsesCHeader(Ex.IntrinsicId, Ex.MemoryAddressSpace,
                                       Opts.Format == BinaryFormat::COFF);
       // The x87 helpers, collected with the unit's types, need no header.
+      // The portable carrier emits its own scalar atomic fallbacks. The
+      // target's vector headers need not exist on the host compiling the C.
       else if (Ex.IntrinsicId != Intrinsic::None && !IsX87Helper &&
+               !(Opts.PortableCarrier && isScalarLSEBuiltin(Ex.IntrinsicId)) &&
                (intrinsicCNameNeedsHeader(Ex.IntrinsicId) ||
                 x86MemoryIntrinsicUsesCHeader(Ex.IntrinsicId) ||
                 armIntrinsicUsesCHeader(Ex.IntrinsicId)))

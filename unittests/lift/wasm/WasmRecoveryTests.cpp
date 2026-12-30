@@ -1017,21 +1017,27 @@ TEST(WasmRecovery, AtomicAccessesObserveOldBitsAndTrapBeforeWriting) {
                                       {FuncType, 2, I32, I64, 1, I64}}));
   const Bytes Pair{Get, 0, Get, 1};
   const Bytes Input =
-      header() + Types + section(3, vec({{0}, {1}, {0}, {0}, {2}})) +
+      header() + Types +
+      section(3, vec({{0}, {1}, {0}, {0}, {2}, {0}, {0}, {2}})) +
       section(5, vec({{3, 2, 2}})) +
       section(
-          7, vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
-                  name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
-                  name("swapword") + Bytes{0, 4}})) +
+          7,
+          vec({name("addbyte") + Bytes{0, 0}, name("casbyte") + Bytes{0, 1},
+               name("halfword") + Bytes{0, 2}, name("subword") + Bytes{0, 3},
+               name("swapword") + Bytes{0, 4}, name("bitsor") + Bytes{0, 5},
+               name("bitsand") + Bytes{0, 6}, name("bitsxor") + Bytes{0, 7}})) +
       section(10, vec({body({}, Pair + Bytes{0xFE, 0x20, 0, 1, End}),
                        body({}, Pair + Bytes{Get, 2, 0xFE, 0x4A, 0, 1, End}),
                        body({}, Pair + Bytes{0xFE, 0x1A, 1, 2, Get, 0, 0xFE,
                                              0x13, 1, 2, End}),
                        body({}, Pair + Bytes{0xFE, 0x25, 2, 4, End}),
-                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End})}));
+                       body({}, Pair + Bytes{0xFE, 0x47, 2, 8, End}),
+                       body({}, Pair + Bytes{0xFE, 0x33, 2, 4, End}),
+                       body({}, Pair + Bytes{0xFE, 0x2E, 0, 1, End}),
+                       body({}, Pair + Bytes{0xFE, 0x3F, 1, 2, End})}));
   auto Result = neverd::recoverWasmSource(Input);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Functions.size(), 5u);
+  ASSERT_EQ(Result->Functions.size(), 8u);
   for (const auto &F : Result->Functions)
     ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
   const auto &C = Result->Source;
@@ -1059,6 +1065,7 @@ int main(int argc, char **argv) {
   case 1: return subword(0x10001, 1);
   case 2: return halfword(0x1fffe, 0);
   case 3: return addbyte(-1, 1);
+  case 4: return bitsor(0x10001, 1);
   }
 #if defined(__linux__) || defined(_WIN32)
   unsigned char *m = 0;
@@ -1083,6 +1090,9 @@ int main(int argc, char **argv) {
   if (subword(base, 1)!=0 || subword(base, -3)!=-1 || m[4]!=2) return 6;
   if (swapword(base, -1)!=0 || swapword(base, 0x1000000a5LL)!=0xffffffffLL ||
       m[8]!=0xa5 || m[9]!=0 || m[12]!=0) return 7;
+  if (bitsor(base,0x105)!=2 || m[4]!=7 || m[5]!=1) return 8;
+  if (bitsand(base,0x1f1)!=170 || m[1]!=160 || m[0]!=0) return 9;
+  if (bitsxor(base,0x100ff)!=0xfeed || m[2]!=0x12 || m[3]!=0xfe || m[4]!=7) return 10;
 #endif
   return 0;
 }
@@ -1091,7 +1101,7 @@ int main(int argc, char **argv) {
     Program P(Compiler);
     ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
     EXPECT_EQ(P.run("0"), 0) << P.Error << C;
-    for (auto Arg : {"1", "2", "3"})
+    for (auto Arg : {"1", "2", "3", "4"})
       EXPECT_EQ(P.run(Arg), 99) << Arg << C;
   }
 }
