@@ -671,6 +671,58 @@ std::string leavingText(bool Described = true) {
   return fasttest::decompile(Image, Listed);
 }
 
+// REL32 on MIPS can name a symbol. Only a symbol-free runtime REL
+// of the exact pointer width leaves the linked value at this address.
+TEST(FastJumpTables, ReadsAnImageRelativeMIPSCodePointer) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Base = 0x400000;
+    Image.Entry = Text;
+    const auto Append = [&](std::vector<uint8_t> &To, uint64_t X, unsigned N) {
+      for (unsigned I = 0; I != N; ++I)
+        To.push_back(uint8_t(X >> (8 * (archLittleEndian(A) ? I : N - I - 1))));
+    };
+    std::vector<uint8_t> Insns, Bytes;
+    for (uint32_t Word : {0x3c080040u, Wide ? 0xdd192000u : 0x8d192000u,
+                          0x03200008u, 0u, 0x03e00008u, 0x24020007u})
+      Append(Insns, Word, 4);
+    Append(Bytes, Text + 16, Image.getPointerSize());
+    fasttest::mapBytes(Image, ".text", Text,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Insns.data(), Insns.data() + Insns.size());
+    fasttest::mapBytes(Image, ".rodata", Table, SegmentFlags::Readable,
+                       Bytes.data(), Bytes.data() + Bytes.size());
+    RelocationEntry R;
+    R.Address = Table;
+    R.Type = llvm::ELF::R_MIPS_REL32;
+    if (Wide)
+      R.Type |= llvm::ELF::R_MIPS_64 << 8;
+    R.ELF.emplace();
+    R.ELF->Source = ELFRelocationSource::ProgramDynamicTable;
+    Image.Relocations.push_back(R);
+    Image.CodePtrRelocSlots.insert(Table);
+    const auto Read = [&] {
+      const auto Whole =
+          fasttest::decompile(Image, {{Text, "relay"}, {Text + 16, "seven"}});
+      return functionText(Whole, "relay");
+    };
+    const auto Good = Read();
+    EXPECT_NE(Good.find("seven("), std::string::npos) << Good;
+    Image.Relocations[0].SymbolIndex = 1;
+    const auto Bound = Read();
+    EXPECT_EQ(Bound.find("seven("), std::string::npos) << Bound;
+    Image.Relocations[0] = R;
+    Image.Relocations.push_back(R);
+    const auto Twice = Read();
+    EXPECT_EQ(Twice.find("seven("), std::string::npos) << Twice;
+  }
+}
+
 // A jump through a table of functions leaves for one of them, whether or not
 // a check bounds the index: the table may have none for an operation, change
 // as the program runs, or be filled in by the loader.

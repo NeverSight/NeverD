@@ -190,6 +190,9 @@ void applyDynamicRelativeRelocations(
     llvm::ArrayRef<typename ELFT::Shdr> Sections, const uint8_t *Data,
     size_t Size, BinaryImage &Img, llvm::SmallVectorImpl<va_t> *RelrSlots);
 
+/// A symbol-free MIPS REL word whose initial target the loader recorded.
+bool isMIPSRelativePointer(const BinaryImage &Img, const RelocationEntry &R);
+
 /// MIPS global GOT entries are bound by dynamic symbol order, without one
 /// relocation per cell. Retain those import identities and validate the table.
 template <typename ELFT>

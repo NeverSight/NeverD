@@ -26,6 +26,17 @@ static constexpr uint32_t relativePointerType(unsigned Width) {
   return Width == 8 ? R_MIPS_REL32 | (R_MIPS_64 << 8) : R_MIPS_REL32;
 }
 
+bool detail::isMIPSRelativePointer(const BinaryImage &Img,
+                                   const RelocationEntry &R) {
+  // A primary GOT binding uses the same relocation type. Require the
+  // loader's evidence for this particular in-place pointer.
+  return R.Type == relativePointerType(Img.getPointerSize()) &&
+         !R.HasExplicitAddend && R.ELF && !R.ELF->Symbol &&
+         R.ELF->Source == ELFRelocationSource::ProgramDynamicTable &&
+         (Img.CodePtrRelocSlots.count(R.Address) ||
+          Img.DataPtrRelocSlots.count(R.Address));
+}
+
 static bool usesPrimarySymbolValue(unsigned Type) {
   return Type == llvm::ELF::STT_OBJECT || Type == llvm::ELF::STT_FUNC;
 }

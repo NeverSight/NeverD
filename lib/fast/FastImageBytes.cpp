@@ -199,8 +199,7 @@ std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {
   // loader's table speaks of.
   for (const RelocationEntry &Entry : Image.Relocations)
     Named.emplace_back(Entry.Address,
-                       !Entry.SymbolIndex && elf_loader::isRelativeRelocation(
-                                                 Image.Arch, Entry.Type));
+                       elf_loader::isImageRelativePointer(Image, Entry));
   llvm::sort(Named);
   for (size_t I = 0; I < Named.size(); ++I)
     if (Named[I].second && (I == 0 || Named[I - 1].first != Named[I].first) &&

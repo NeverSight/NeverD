@@ -101,6 +101,12 @@ bool recordRuntimeCallableRelocation(uint32_t RelocType, va_t Slot,
 /// (RELATIVE): the slot holds an address of the image itself.
 bool isRelativeRelocation(Arch Target, uint32_t RelocType);
 
+/// Whether the loader established that this record initializes a pointer
+/// relative to the image. Its slot may still be writable or have other
+/// relocations. MIPS REL32 requires the full record to distinguish a
+/// dynamic symbol binding from an in-place pointer.
+bool isImageRelativePointer(const BinaryImage &Img, const RelocationEntry &R);
+
 /// Record in Img.ConstantCodeSlots each slot of a linked image that a single
 /// RELATIVE relocation starts at one of its function entries and that stays
 /// read-only once relocated (PT_GNU_RELRO): no code can change it, so a call

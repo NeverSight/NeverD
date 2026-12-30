@@ -1299,6 +1299,13 @@ it: `elf_loader::recordConstantCodeSlots` adds it to
 entry when the loader can prove the relocated value or the image loads
 at its link address. Imports and runtime-owned slots keep their own bindings.
 
+For MIPS, `R_MIPS_REL32` alone does not identify an image-relative
+pointer. The loader and Fast check the pointer-width encoding, including
+the second `R_MIPS_64` operation on n64, and require a dynamic REL
+record with symbol zero and a slot recorded as a linked code or data
+pointer. A symbolic record keeps its runtime binding. Recognizing an
+initial pointer does not make a writable slot constant.
+
 On x86 the decoder resolves `call *f@GOTPCREL(%rip)` before the no-return
 proof (`rewriteConstantCodeSlotCall`). After block construction,
 `callConstantSlotsDirectly` can also resolve `mov rax, [slot]` followed by
