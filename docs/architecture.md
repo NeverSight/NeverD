@@ -19642,8 +19642,9 @@ its model. The n32 convention uses 64-bit registers and 32-bit pointers.
 The low word of an image address remains a pointer if sign extension
 recovers the original register. The reader tracks the width of that
 word through a spill and accounts for either half of an outgoing stack
-argument. An n32 table of code pointers requires sign extension of both
-the slot address and the loaded pointer. Its entries are four bytes wide.
+argument. For an n32 function pointer in a fixed slot or a table, both
+the slot address and the loaded pointer must have the canonical sign
+extension. The slot occupies four bytes even in a 64-bit register.
 Classic MIPS III o32 uses the low words of its wide argument and result
 registers. A function is called with its own address in `t9`, which it makes
 `gp` from: where nothing jumps back to a function's first block, that block

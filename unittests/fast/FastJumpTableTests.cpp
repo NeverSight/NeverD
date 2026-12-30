@@ -753,6 +753,66 @@ TEST(FastJumpTables, ReadsAnImageRelativeMIPSCodePointer) {
   }
 }
 
+TEST(FastJumpTables, AnN32CodePointerIsASignExtendedWord) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Load, bool WidenSlot, bool High) {
+      BinaryImage Image;
+      Image.Arch = A;
+      Image.Format = BinaryFormat::ELF;
+      Image.Bits = Bitness::Bits32;
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = MIPSABI::N32;
+      Image.Base = High ? 0x80000000u : 0x400000u;
+      Image.Entry = Image.Base + 0x1000;
+      const va_t Slot = Image.Base + 0x2000;
+      std::vector<uint8_t> Insns, Bytes;
+      const auto Append = [&](std::vector<uint8_t> &To, uint32_t X) {
+        for (unsigned I = 0; I != sizeof(X); ++I)
+          To.push_back(uint8_t(X >> (8 * (archLittleEndian(A) ? I : 3 - I))));
+      };
+      Append(Insns, 0x3c080000 | uint32_t(Image.Base >> 16));
+      if (WidenSlot) {
+        Append(Insns, 0x0008403c); // dsll32 $8, $8, 0
+        Append(Insns, 0x0008403e); // dsrl32 $8, $8, 0
+      }
+      Append(Insns, Load);
+      Append(Insns, 0x03200008);
+      Append(Insns, 0);
+      const va_t Target = Image.Entry + Insns.size();
+      Append(Insns, 0x03e00008);
+      Append(Insns, 0x24020007);
+      Append(Bytes, static_cast<uint32_t>(Target));
+      Append(Bytes, 0);
+      fasttest::mapBytes(Image, ".text", Image.Entry,
+                         SegmentFlags::Readable | SegmentFlags::Executable,
+                         Insns.data(), Insns.data() + Insns.size());
+      fasttest::mapBytes(Image, ".rodata", Slot, SegmentFlags::Readable,
+                         Bytes.data(), Bytes.data() + Bytes.size());
+      RelocationEntry R;
+      R.Address = Slot;
+      R.Type = llvm::ELF::R_MIPS_REL32;
+      R.ELF.emplace();
+      R.ELF->Source = ELFRelocationSource::ProgramDynamicTable;
+      Image.Relocations.push_back(R);
+      Image.CodePtrRelocSlots.insert(Slot);
+      return functionText(fasttest::decompile(Image, {{Image.Entry, "relay"},
+                                                      {Target, "seven"}}),
+                          "relay");
+    };
+    for (bool High : {false, true}) {
+      auto Good = Read(0x8d192000, false, High); // lw
+      EXPECT_NE(Good.find("seven("), std::string::npos) << Good;
+      auto WrongWidth = Read(0xdd192000, false, High); // ld
+      EXPECT_EQ(WrongWidth.find("seven("), std::string::npos) << WrongWidth;
+    }
+    auto ZeroTarget = Read(0x9d192000, false, true); // lwu
+    EXPECT_EQ(ZeroTarget.find("seven("), std::string::npos) << ZeroTarget;
+    auto ZeroSlot = Read(0x8d192000, true, true);
+    EXPECT_EQ(ZeroSlot.find("seven("), std::string::npos) << ZeroSlot;
+  }
+}
+
 // A jump through a table of functions leaves for one of them, whether or not
 // a check bounds the index: the table may have none for an operation, change
 // as the program runs, or be filled in by the loader.

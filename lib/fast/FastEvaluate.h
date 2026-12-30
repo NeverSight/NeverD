@@ -989,7 +989,7 @@ private:
   bool startsAnother(va_t Address) const;
   /// The listed function whose address the slot at \p Slot, which no import
   /// has, holds once the image is loaded and ever after.
-  std::optional<va_t> functionHeldAt(va_t Slot) const;
+  std::optional<va_t> functionHeldAt(va_t Slot, unsigned Bytes) const;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
   /// By cell: its place among the result cells as ResultUses numbers them,

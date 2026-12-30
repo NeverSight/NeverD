@@ -443,14 +443,17 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
                              ImportSlots->Bound.ImportStubs.end(), Address));
 }
 
-std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot) const {
+std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot,
+                                                   unsigned Bytes) const {
   if (!FixedImage || !ImportSlots || ImportSlots->importAt(Slot))
+    return std::nullopt;
+  if (Registers.SignedPointerBytes && (Bytes != Registers.SignedPointerBytes ||
+                                       Bytes != FixedImage->getPointerSize()))
     return std::nullopt;
   std::optional<uint64_t> Held = objectCodePointer(*FixedImage, Slot);
   if (!Held)
-    Held =
-        settledAddress(*FixedImage, ImportSlots->RelocatedAt,
-                       ImportSlots->RelativeAt, Slot, Registers.AddressBytes);
+    Held = settledAddress(*FixedImage, ImportSlots->RelocatedAt,
+                          ImportSlots->RelativeAt, Slot, Bytes);
   if (!Held)
     return std::nullopt;
   const va_t Entry = *Held & ~Registers.JumpClears;
@@ -926,7 +929,7 @@ static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
                          ValueGraph::IsAddress);
 }
 
-struct ImportRead {
+struct PointerSlotRead {
   va_t Slot;
   uint32_t Order;
   unsigned Bytes;
@@ -967,9 +970,9 @@ bool BlockEvaluator::mayReadAddressTable(Value Target) const {
 }
 
 /// The ELF slot key is the narrow virtual address.
-static std::optional<ImportRead> importRead(const ValueGraph &Values,
-                                            const RegisterModel &Registers,
-                                            Value Target) {
+static std::optional<PointerSlotRead>
+readPointerSlot(const ValueGraph &Values, const RegisterModel &Registers,
+                Value Target) {
   const auto *Read = pointerLoad(Values, Registers, Target);
   if (!Read)
     return std::nullopt;
@@ -978,18 +981,18 @@ static std::optional<ImportRead> importRead(const ValueGraph &Values,
   if (!Slot)
     return std::nullopt;
   if (!Registers.SignedPointerBytes)
-    return ImportRead{*Slot, Read->B, Width};
+    return PointerSlotRead{*Slot, Read->B, Width};
   if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
     return std::nullopt;
-  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
-                    Read->B, Width};
+  return PointerSlotRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
+                         Read->B, Width};
 }
 
 /// A store in the frame or to disjoint image bytes cannot rebind the
 /// import. Other writes, including one in the jump's delay slot, may do so.
 static bool keepsImportRead(const ValueGraph &Values,
                             llvm::ArrayRef<Statement> Statements,
-                            const ImportRead &Read, uint32_t From) {
+                            const PointerSlotRead &Read, uint32_t From) {
   for (const Statement &S : llvm::reverse(Statements)) {
     if (S.Order < From)
       break;
@@ -1017,7 +1020,7 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
   const BlockBody &Here = Body.Blocks[Jump.Block];
   const auto Prefix = llvm::ArrayRef(Body.Statements)
                           .slice(Here.FirstStatement, Id - Here.FirstStatement);
-  if (const auto Read = importRead(Values, Registers, Target)) {
+  if (const auto Read = readPointerSlot(Values, Registers, Target)) {
     if (MIPS && Jump.Order != Read->Order &&
         !keepsImportRead(Values, Prefix, *Read, Read->Order))
       return std::nullopt;
@@ -1043,7 +1046,7 @@ static std::optional<va_t> importSlot(const ValueGraph &Values,
         Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
     if (It == Outs.end())
       return std::nullopt;
-    const auto Read = importRead(Values, Registers, It->V);
+    const auto Read = readPointerSlot(Values, Registers, It->V);
     if (!Read || (Slot && *Slot != Read->Slot) ||
         (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
         (Read->Order != P.OrderOut &&
@@ -3651,14 +3654,11 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       // function that the image may know by that pointer alone.
       if (Op.Opcode != NdOp::CALL && !Named) {
         if (Destination == NoValue) {
-          Named = functionHeldAt(Op.Inputs[0].Offset);
-        } else {
-          const ValueNode &Read =
-              Values.node(jumpTarget(Values, Registers, Destination));
-          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
-              Read.Size == Registers.AddressBytes)
-            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A))
-              Named = functionHeldAt(*Slot);
+          Named = functionHeldAt(Op.Inputs[0].Offset, Registers.AddressBytes);
+        } else if (const auto Read = readPointerSlot(
+                       Values, Registers,
+                       jumpTarget(Values, Registers, Destination))) {
+          Named = functionHeldAt(Read->Slot, Read->Bytes);
         }
       }
       // A call of linkage code that goes on through a slot at a register
