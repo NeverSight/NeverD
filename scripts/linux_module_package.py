@@ -257,7 +257,11 @@ def package_source(path, root, timeout, ramdisk_index, headers):
             raise ValueError("expected a single ext4 or EROFS partition in Android sparse image")
         efi = header.startswith(b"MZ") and header[257:262] != b"ustar"
         compressed = header.startswith(ramdisk.GZIP)
-        cpio = header.startswith((*ramdisk.NEWC, ramdisk.LZ4_LEGACY, ramdisk.XZ, ramdisk.ZSTD))
+        prefix = header
+        if header.startswith(b"\0") and not (sparse or erofs or ext) and size <= MAX_BYTES:
+            prefix = ramdisk.next_member(raw, size)
+            raw.seek(0)
+        cpio = prefix.startswith(ramdisk.MEMBER_HEADERS)
         # gzip is also used by staging archives. Peek at its first member
         # before choosing the CPIO or tar reader.
         if compressed and not sparse:

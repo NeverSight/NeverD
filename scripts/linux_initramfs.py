@@ -1,6 +1,7 @@
 """Bounded, offline access to Linux newc archives and Android vendor ramdisks."""
 from __future__ import annotations
 
+import bz2
 import lzma
 import re
 import stat
@@ -12,9 +13,12 @@ VENDOR_BOOT = b"VNDRBOOT"
 ANDROID_BOOT = b"ANDROID!"
 NEWC = (b"070701", b"070702")
 GZIP = b"\x1f\x8b"
+BZIP2 = b"BZh"
+LZMA = b"\x5d\x00"
 XZ = b"\xfd7zXZ\0"
 ZSTD = b"\x28\xb5\x2f\xfd"
 LZ4_LEGACY = b"\x02\x21\x4c\x18"
+MEMBER_HEADERS = (*NEWC, GZIP, BZIP2, LZMA, XZ, ZSTD, LZ4_LEGACY)
 MAX_MEMBERS = 128
 MAX_FRAGMENTS = 4096
 CHUNK = 1 << 16
@@ -184,8 +188,12 @@ def _expand(source, end, magic, output, budget):
     errors = (zlib.error, lzma.LZMAError)
     if magic.startswith(GZIP):
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    elif magic.startswith(XZ):
-        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=128 << 20)
+    elif magic.startswith(BZIP2):
+        decoder = bz2.BZ2Decompressor()
+        errors += (OSError,)
+    elif magic.startswith((XZ, LZMA)):
+        fmt = lzma.FORMAT_XZ if magic.startswith(XZ) else lzma.FORMAT_ALONE
+        decoder = lzma.LZMADecompressor(format=fmt, memlimit=128 << 20)
     elif magic.startswith(ZSTD):
         try:
             from compression import zstd
@@ -215,8 +223,8 @@ def _expand(source, end, magic, output, budget):
     source.seek(-len(decoder.unused_data), 1)
 
 
-def _next(source, end):
-    """Skip only NUL padding between members."""
+def next_member(source, end):
+    """Skip NUL padding and peek at the following member, leaving it unread."""
     while source.tell() < end:
         prefix = _read(source, min(6, end - source.tell()), end)
         if prefix[0]:
@@ -272,7 +280,7 @@ def ramdisk_entries(source, start, size, stack, max_bytes, max_entries):
 
     def walk(stream, end):
         nonlocal members, entries, used
-        while magic := _next(stream, end):
+        while magic := next_member(stream, end):
             position = stream.tell()
             if magic in NEWC:
                 entries += 1

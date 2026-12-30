@@ -1,4 +1,5 @@
 """Test offline DLKM selection without requiring a host module tree."""
+import bz2
 import gzip
 import hashlib
 import io
@@ -225,6 +226,52 @@ class LinuxModulePackageTests(unittest.TestCase):
         result = self.select()
         self.assertEqual([item["id"] for item in result["modules"]], ["linux.target", "late"])
         self.assertEqual(len(list(self.stage.iterdir())), 2)
+
+    def test_bzip2_and_lzma_alone_are_separate_bounded_members(self):
+        leaf = newc("lib/modules/leaf.ko", module("leaf", "core"), crc=True)
+        core = newc("lib/modules/core.ko", module("core"))
+        first = bz2.compress(leaf + newc("TRAILER!!!"))
+        second = lzma.compress(core, format=lzma.FORMAT_ALONE)
+        self.source.write_bytes(first + bytes(11) + second)
+        result = self.select()
+        self.assertEqual([row["id"] for row in result["modules"]], ["linux.target", "core"])
+        self.assertEqual(len(self.read), 2)
+
+    def test_lzma_alone_accepts_a_following_uncompressed_member(self):
+        leaf = newc("lib/modules/leaf.ko", module("leaf", "core"))
+        core = newc("lib/modules/core.ko", module("core"))
+        data = lzma.compress(leaf, format=lzma.FORMAT_ALONE) + core
+        self.source.write_bytes(data)
+        self.assertEqual(len(self.select()["modules"]), 2)
+
+    def test_ramdisk_limits_include_bzip2_and_lzma_alone(self):
+        raw = newc("lib/modules/leaf.ko", module("leaf"))
+        for compress in (bz2.compress, lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE)):
+            with self.subTest(magic=compress(b"")[:3]):
+                valid = compress(raw)
+                self.source.write_bytes(valid[:-1])
+                with self.assertRaisesRegex(ValueError, "compressed ramdisk"):
+                    self.select()
+                self.source.write_bytes(compress(raw + bytes(65536)))
+                with patch.object(package, "MAX_BYTES", 1024), self.assertRaisesRegex(ValueError, "limit"):
+                    self.select()
+                self.assertFalse(self.stage.exists())
+        # Fail on a bad trailing stream even when the first file is usable.
+        broken = bytearray(bz2.compress(raw))
+        broken[5] ^= 1
+        self.source.write_bytes(raw + broken)
+        with self.assertRaisesRegex(ValueError, "invalid compressed ramdisk"):
+            self.select()
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(self.read)
+
+    def test_leading_ramdisk_padding_does_not_hide_the_first_member(self):
+        leaf = newc("lib/modules/leaf.ko", module("leaf"))
+        for i, data in enumerate((leaf, gzip.compress(leaf), bz2.compress(leaf))):
+            self.source.write_bytes(bytes(65539) + data)
+            stage = self.root / f"padded-{i}"
+            with package.module_package(self.source, "lib/modules", stage, 30) as files:
+                self.assertEqual(files.materialize("leaf").read_bytes(), module("leaf"))
 
     def test_cpio_links_are_never_providers(self):
         name = "lib/modules/leaf.ko"
