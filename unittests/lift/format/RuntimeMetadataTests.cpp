@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
@@ -1125,6 +1126,47 @@ TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   EXPECT_EQ(Alone.at(0x400), "sub_400");
   EXPECT_TRUE(imageFunctionNames(BinaryImage{}).empty());
   EXPECT_TRUE(functionNamesAt(Img, {}).empty());
+}
+
+TEST(RuntimeMetadata, WholeImageNamesPreserveAliasesAcrossOrderedRuns) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  EXPECT_TRUE(imageFunctionNames(Img).empty());
+  const auto Add = [&](va_t Addr, const char *Name, bool Function = true,
+                       bool Section = false) {
+    Symbol S;
+    S.Addr = Addr;
+    S.Name = Name;
+    S.IsFunc = Function;
+    S.IsSection = Section;
+    Img.Symbols.push_back(std::move(S));
+  };
+  Add(0x4000, "first");
+  Add(0x9000, "");
+  Add(0x1000, "shared");
+  Add(0x2000, ".text", false, true);
+  Add(0x3000, "label", false);
+  Add(0x4000, "second");
+  Add(0x5000, "shared");
+  Add(0x6000, "last");
+  Add(0x4000, "third");
+  Add(0x3000, "function");
+  Img.numberSharedFunctionNames();
+  std::map<va_t, std::string> Alone;
+  for (const auto &S : Img.Symbols)
+    Alone.emplace(S.Addr, Img.getFunctionNameAt(S.Addr));
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
+  EXPECT_EQ(Alone.at(0x4000), "first");
+  EXPECT_EQ(Alone.at(0x3000), "function");
+  EXPECT_EQ(Alone.at(0x2000), "sub_2000");
+  EXPECT_EQ(Alone.at(0x9000), "sub_9000");
+  EXPECT_NE(Alone.at(0x1000), Alone.at(0x5000));
+  Img.Exports.emplace_back().Addr = 0x3000;
+  Img.Exports.back().Name = "named_export";
+  Alone.at(0x3000) = Img.getFunctionNameAt(0x3000);
+  EXPECT_EQ(Alone.at(0x3000), "named_export");
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
 }
 
 TEST(RuntimeMetadata, RecoveredNamesKeepTheirProducersOrigin) {

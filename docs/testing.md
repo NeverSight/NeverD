@@ -6958,6 +6958,9 @@ destinations. Stripped, duplicate-local-symbol and stated-`sub_...` variants
 check the independently known function mapping, exclude generated-name and
 display-number anchors, preserve real symbol anchors and retain snapshot
 identities after display renames.
+`RuntimeMetadata.WholeImageNamesPreserveAliasesAcrossOrderedRuns` compares
+batch kernel naming with individual lookups for aliases, repeated names,
+section symbols and empty names. It also checks export precedence.
 `RuntimeMetadata.RecoveredNamesKeepTheirProducersOrigin` preserves real symbols
 and exports whose spelling resembles a generated label, and distinguishes
 recognized names from unnamed entries. `SessionFunctionDiscovery` checks origin

@@ -30352,6 +30352,13 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+For a kernel image without a separate export table, `imageFunctionNames`
+orders pointers to the symbols by address. It keeps the longest ordered
+run and merges the remaining symbols into it in source order at ties.
+Each address then needs just one name selection and one insertion.
+The first symbol of the highest rank wins. Empty names and section
+symbols still contribute addresses, with the usual `sub_` fallback.
+
 In an arm64 kernel, a return-address save can follow the patchable entry,
 argument setup or an early conditional exit. Function discovery first checks
 that the marker can start a body. A marker without a direct caller can then

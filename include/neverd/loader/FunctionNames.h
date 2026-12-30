@@ -11,6 +11,7 @@
 #define NEVERD_LOADER_FUNCTIONNAMES_H
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/MetadataOrder.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -49,6 +50,13 @@ struct FunctionNameSource {
   const Export *First = nullptr;
   const Symbol *Best = nullptr;
 
+  void consider(const Symbol &Sym) {
+    if (!Sym.Name.empty() && !Sym.IsSection &&
+        (!Best || BinaryImage::functionNameRank(Sym) >
+                      BinaryImage::functionNameRank(*Best)))
+      Best = &Sym;
+  }
+
   FunctionNameEvidence evidence(const BinaryImage &Img, va_t Addr) const {
     if (First && !First->Name.empty())
       return {First->Name, NameOrigin::Stated};
@@ -79,14 +87,9 @@ functionNameSources(const BinaryImage &Img, const std::set<va_t> *Addrs) {
   for (const Export &Exp : Img.Exports)
     if (auto *Source = At(Exp.Addr); Source && !Source->First)
       Source->First = &Exp;
-  for (const Symbol &Sym : Img.Symbols) {
-    auto *Source = At(Sym.Addr);
-    if (!Source || Sym.Name.empty() || Sym.IsSection)
-      continue;
-    if (!Source->Best || BinaryImage::functionNameRank(Sym) >
-                             BinaryImage::functionNameRank(*Source->Best))
-      Source->Best = &Sym;
-  }
+  for (const Symbol &Sym : Img.Symbols)
+    if (auto *Source = At(Sym.Addr))
+      Source->consider(Sym);
   return Sources;
 }
 
@@ -118,7 +121,28 @@ functionNamesAt(const BinaryImage &Img, const std::set<va_t> &Addrs) {
 /// functionNamesAt() for every address an export or a symbol of \p Img
 /// names; any other address is named `sub_` and its address.
 inline std::map<va_t, std::string> imageFunctionNames(const BinaryImage &Img) {
-  return detail::listedFunctionNames(Img, nullptr);
+  if (!Img.AArch64LinuxKernel || !Img.Exports.empty())
+    return detail::listedFunctionNames(Img, nullptr);
+
+  // A kernel supplies symbols in a few ordered runs. Group aliases by
+  // address without building a second tree of every name source.
+  std::vector<const Symbol *> Order;
+  Order.reserve(Img.Symbols.size());
+  for (const auto &S : Img.Symbols)
+    Order.push_back(&S);
+  stableSortMetadata(Order, [](const Symbol *A, const Symbol *B) {
+    return A->Addr < B->Addr;
+  });
+  std::map<va_t, std::string> Names;
+  for (auto I = Order.begin(); I != Order.end();) {
+    const va_t Addr = (*I)->Addr;
+    detail::FunctionNameSource Row;
+    do {
+      Row.consider(**I++);
+    } while (I != Order.end() && (*I)->Addr == Addr);
+    Names.emplace_hint(Names.end(), Addr, Row.evidence(Img, Addr).Name);
+  }
+  return Names;
 }
 
 /// A recovered entry does not itself supply a name. Preserve the image naming
