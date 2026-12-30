@@ -238,6 +238,19 @@ gcc_lookup:
 	.cfi_endproc
 	.size	gcc_lookup, .-gcc_lookup
 
+// A string in a merged constant pool has no STT_OBJECT of its own.
+	.p2align 4
+	.globl	gcc_message
+	.type	gcc_message, @function
+gcc_message:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	leal	.Lmessage@GOTOFF(%edx), %eax
+	ret
+	.cfi_endproc
+	.size	gcc_message, .-gcc_message
+
 // GCC can also form the table address first, then read the two words of
 // an element through that one register.
 	.p2align 4
@@ -837,6 +850,8 @@ DW.ref.__gxx_personality_v0:
 	.size	table, 32
 table:
 	.long	3, 1, 4, 1, 5, 9, 2, 6
+.Lmessage:
+	.asciz	"lookup result"
 
 	.data
 	.p2align 2

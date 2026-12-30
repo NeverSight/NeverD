@@ -5132,8 +5132,14 @@ MedFunc LowToMedConverter::convertFunction(
     mergeLoopCarriedVectorReads(Func);
     debugVerifyMedFunc(Func, "mergeLoopCarriedVectorReads");
 
-    if (TheArch == Arch::X86 && Image)
-      x86::bindI386GotData(Func, Low, *Image);
+    if (TheArch == Arch::X86 && Image && !Low.I386GetPcOccurrences.empty())
+      if (const auto GOT = Image->linkedI386GlobalOffsetTable()) {
+        // Use the same POP witnesses here and on the final SSA below. The
+        // bindings at this point must not survive the intervening rewrites.
+        resolveI386GetPcModels(Func, Low.I386GetPcOccurrences);
+        x86::bindI386GotData(Func, Low, *Image, *GOT);
+        Func.I386GetPcModels.clear();
+      }
 
     // A selection a dominating branch decides takes its arm before ABI
     // discovery, so the arm it never takes reads no register: `bsf` keeps

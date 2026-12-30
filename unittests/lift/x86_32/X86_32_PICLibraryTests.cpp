@@ -472,6 +472,42 @@ TEST(X86_32PICLibrary, GOTRelativeTableReadsItsGlobal) {
   }
 }
 
+TEST(X86_32PICLibrary, HighCIndexesTheGOTOFFObject) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const Symbol *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (llvm::StringRef Name : {"gcc_lookup", "clang_lookup"}) {
+    SCOPED_TRACE(Name.str());
+    const auto Source = decompile(*Img, Name);
+    EXPECT_TRUE(
+        std::regex_search(Source, std::regex("return [^;]*\\btable\\b")))
+        << Source;
+    EXPECT_FALSE(std::regex_search(
+        Source,
+        std::regex("return [^;]*\\b0x" + llvm::utohexstr(Table->Addr) + "\\b",
+                   std::regex::icase)))
+        << Source;
+  }
+}
+
+TEST(X86_32PICLibrary, AStringAtAGOTOFFDisplacementSurvivesTheLEA) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto Source = decompile(*Img, "gcc_message");
+  EXPECT_NE(Source.find("\"lookup result\""), std::string::npos) << Source;
+  const auto *Function = Img->findSymbol("gcc_message");
+  ASSERT_NE(Function, nullptr);
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, Function->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(Function->Addr, Immediate, sizeof(Immediate)));
+  const auto Scalar = decompile(*Img, "gcc_message");
+  EXPECT_NE(Scalar.find("return "), std::string::npos) << Scalar;
+  EXPECT_EQ(Scalar.find("\"lookup result\""), std::string::npos) << Scalar;
+}
+
 TEST(X86_32PICLibrary, AnEqualImmediateIsNotAGetPCThunk) {
   auto Img = loadLibrary();
   if (!Img)

@@ -4,9 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// A get-PC thunk, the add that establishes the GOT, then an LEA of a
-/// GOTOFF symbol. Bind that LEA before constant propagation turns the
-/// complete address into a scalar index term.
+/// Bind an i386 GOT-relative LEA or indexed memory operand while the
+/// definition of the GOT register is still available in SSA.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_IR_MED_X86_I386GOTDATA_H
@@ -16,6 +15,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/object/SectionNames.h"
 
 #include "llvm/ADT/DenseMap.h"
 
@@ -27,15 +27,11 @@
 namespace neverd::x86 {
 
 inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
-                            const BinaryImage &Image) {
-  if (Func.SkippedSSA || Low.I386GetPcOccurrences.empty() ||
-      Image.ExactDataObjects.empty())
+                            const BinaryImage &Image, va_t GOT) {
+  if (Func.SkippedSSA)
     return;
-  const auto GOT = Image.linkedI386GlobalOffsetTable();
-  if (!GOT)
-    return;
-  // A thunk is a COPY of its return address. A call/pop has a different
-  // witness and retains its own reaching-store proof.
+  // A thunk is a COPY of its return address. A call/pop has a separate
+  // model bound to the authenticated POP's SSA output.
   std::map<va_t, const I386GetPcOccurrence *> Calls;
   for (const auto &PC : Low.I386GetPcOccurrences)
     if (PC.InstructionAddr != InvalidVA && PC.OpSeq >= 0 &&
@@ -46,100 +42,156 @@ inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
       if (!Calls.emplace(PC.InstructionAddr, &PC).second)
         return;
     }
-  if (Calls.empty())
+  if (Calls.empty() && Func.I386GetPcModels.empty())
     return;
 
   using Key = std::tuple<int, int, int, uint16_t>;
   const auto Identity = [](const MedVar &V) -> Key {
     return {V.Kind, V.Id, V.SSAVer, V.Size};
   };
-  std::map<va_t, std::vector<MedOp *>> Candidates;
-  for (auto &Block : Func.Blocks) {
-    llvm::DenseMap<Key, const MedOp *> Defs;
-    const auto Def = [&](const MedVar &V, NdOp Opcode, unsigned Arity) {
-      const auto It = Defs.find(Identity(V));
-      const MedOp *Op = It == Defs.end() ? nullptr : It->second;
-      return Op && Op->Opcode == Opcode && Op->NumInputs == Arity ? Op
-                                                                  : nullptr;
-    };
-    const auto Add = [&](const MedVar &V) -> const MedOp * {
-      const auto *Op = Def(V, NdOp::INT_ADD, 2);
-      if (!Op || V.Size != 4 || Op->Inputs[0].Size != 4 ||
-          !Op->Inputs[1].isConst() || Op->Inputs[1].Size != 4 ||
-          Op->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
-        return nullptr;
-      return Op;
-    };
+  llvm::DenseMap<Key, MedOp *> Defs;
+  for (auto &Block : Func.Blocks)
     for (auto &Op : Block.Ops) {
-      if (Op.Dead || !Op.Output.Size || Op.Output.Id < 0 ||
-          Op.RegistrationRoot != MedOp::RegistrationRootKind::None ||
-          Op.SourceCallHint || !Op.IntrinsicOutputs.empty() ||
-          (Defs.empty() && !Calls.count(Op.Addr)))
+      if (Op.Dead || (Op.Output.Size != 4 && Op.Output.Size != 8) ||
+          Op.Output.Id < 0)
         continue;
-      const auto [ItDef, Inserted] = Defs.try_emplace(Identity(Op.Output), &Op);
-      if (!Inserted) {
-        ItDef->second = nullptr;
+      const auto [It, Unique] = Defs.try_emplace(Identity(Op.Output), &Op);
+      if (!Unique)
+        It->second = nullptr;
+    }
+  const auto Def = [&](const MedVar &V, NdOp Opcode, unsigned Arity) {
+    const auto It = Defs.find(Identity(V));
+    MedOp *Op = It == Defs.end() ? nullptr : It->second;
+    return Op && Op->Opcode == Opcode && Op->NumInputs == Arity &&
+                   Op->RegistrationRoot == MedOp::RegistrationRootKind::None &&
+                   !Op->SourceCallHint && Op->IntrinsicOutputs.empty()
+               ? Op
+               : nullptr;
+  };
+  const auto IsGOT = [&](const MedVar &V) {
+    const auto *Adjust = Def(V, NdOp::INT_ADD, 2);
+    if (!Adjust || V.Size != 4 || Adjust->Inputs[0].Size != 4 ||
+        !Adjust->Inputs[1].isConst() || Adjust->Inputs[1].Size != 4 ||
+        Adjust->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+      return false;
+    const auto *Origin = Def(Adjust->Inputs[0], NdOp::COPY, 1);
+    if (!Origin || Origin->Output.Kind != MedVar::Reg)
+      return false;
+    const uint32_t Delta = Adjust->Inputs[1].ConstVal;
+    for (const auto &Pop : Func.I386GetPcModels)
+      if (Identity(Pop.Output) == Identity(Origin->Output))
+        return uint32_t(Pop.PCValue + Delta) == GOT;
+    const auto It = Calls.find(Origin->Addr);
+    if (It == Calls.end())
+      return false;
+    const auto &PC = *It->second;
+    return Origin->OriginSeq == PC.OpSeq &&
+           Origin->Output.RegOff == PC.OutputWitness.Offset &&
+           Origin->Inputs[0].isConst() && Origin->Inputs[0].Size == 4 &&
+           !isAddressProvenance(Origin->Inputs[0].Provenance) &&
+           Origin->Inputs[0].ConstVal == PC.PCValue &&
+           Adjust->Addr == PC.PCValue && uint32_t(PC.PCValue + Delta) == GOT;
+  };
+
+  // Check the effective address at its use. LEA narrows the widened
+  // address to a register. A segmented operand is not an image pointer.
+  const auto AddressSum = [&](MedOp &Use) -> MedOp * {
+    if (Use.Dead || !Use.NumInputs || Use.Addr == InvalidVA ||
+        Use.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Use.RegistrationRoot != MedOp::RegistrationRootKind::None ||
+        Use.SourceCallHint || !Use.IntrinsicOutputs.empty())
+      return nullptr;
+    const auto *Address = &Use.Inputs[0];
+    if (Use.Opcode == NdOp::COPY && Use.NumInputs == 1 &&
+        Use.Output.Kind == MedVar::Reg && Use.Output.Size == 4) {
+      const auto *LowWord = Def(*Address, NdOp::SUBBYTES, 2);
+      if (!LowWord || LowWord->Addr != Use.Addr || Address->Size != 4 ||
+          !LowWord->Inputs[1].isConst() || LowWord->Inputs[1].ConstVal)
+        return nullptr;
+      Address = &LowWord->Inputs[0];
+    } else if (Use.Opcode != NdOp::LOAD && Use.Opcode != NdOp::STORE) {
+      return nullptr;
+    }
+    const auto *Wide = Def(*Address, NdOp::INT_ZEXT, 1);
+    if (!Wide || Wide->Addr != Use.Addr || Address->Size != 8 ||
+        Wide->Inputs[0].Kind != MedVar::Temp || Wide->Inputs[0].Size != 4)
+      return nullptr;
+    auto *Sum = Def(Wide->Inputs[0], NdOp::INT_ADD, 2);
+    if (!Sum || Sum->Addr != Use.Addr || Sum->Inputs[0].Size != 4 ||
+        !Sum->Inputs[1].isConst() || Sum->Inputs[1].Size != 4 ||
+        Sum->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+      return nullptr;
+    return Sum;
+  };
+
+  struct Operand {
+    MedOp *Op;
+    MedVar Index;
+  };
+  struct Data {
+    std::vector<Operand> Uses;
+    va_t Owner = InvalidVA;
+    bool Ambiguous = false;
+    bool ConstantPool = false;
+  };
+  std::map<va_t, Data> Candidates;
+  for (auto &Block : Func.Blocks)
+    for (auto &Use : Block.Ops) {
+      auto *Sum = AddressSum(Use);
+      if (!Sum)
+        continue;
+      const MedVar *Base = &Sum->Inputs[0];
+      MedVar Index;
+      if (const auto *Indexed = Def(*Base, NdOp::INT_ADD, 2);
+          Indexed && Indexed->Addr == Use.Addr) {
+        Base = &Indexed->Inputs[0];
+        Index = Indexed->Inputs[1];
+        if (Index.Size != 4 || Index.isConst())
+          continue;
+      } else if (Use.Opcode != NdOp::COPY) {
         continue;
       }
-      if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
-          Op.Output.Kind != MedVar::Reg || Op.Output.Size != 4 ||
-          Op.Inputs[0].Size != 4)
+      const auto *Copy = Def(*Base, NdOp::COPY, 1);
+      if (!Copy || Copy->Addr != Use.Addr || !IsGOT(Copy->Inputs[0]))
         continue;
-      // i386 LEA takes the low word of the zero-extended effective address.
-      const auto *LowWord = Def(Op.Inputs[0], NdOp::SUBBYTES, 2);
-      if (!LowWord || LowWord->Addr != Op.Addr ||
-          !LowWord->Inputs[1].isConst() || LowWord->Inputs[1].ConstVal)
-        continue;
-      const auto *Wide = Def(LowWord->Inputs[0], NdOp::INT_ZEXT, 1);
-      if (!Wide || Wide->Addr != Op.Addr || Wide->Output.Size != 8)
-        continue;
-      const auto *Sum = Add(Wide->Inputs[0]);
-      if (!Sum || Sum->Addr != Op.Addr)
-        continue;
-      const auto *Base = Def(Sum->Inputs[0], NdOp::COPY, 1);
-      if (!Base || Base->Addr != Op.Addr)
-        continue;
-      const auto *Adjust = Add(Base->Inputs[0]);
-      if (!Adjust)
-        continue;
-      const auto *Origin = Def(Adjust->Inputs[0], NdOp::COPY, 1);
-      if (!Origin || !Origin->Inputs[0].isConst() ||
-          isAddressProvenance(Origin->Inputs[0].Provenance))
-        continue;
-      const auto It = Calls.find(Origin->Addr);
-      if (It == Calls.end())
-        continue;
-      const auto &PC = *It->second;
-      if (Origin->OriginSeq != PC.OpSeq || Origin->Output.Kind != MedVar::Reg ||
-          Origin->Output.RegOff != PC.OutputWitness.Offset ||
-          Origin->Inputs[0].Size != 4 ||
-          Origin->Inputs[0].ConstVal != PC.PCValue ||
-          Adjust->Addr != PC.PCValue ||
-          uint32_t(PC.PCValue + Adjust->Inputs[1].ConstVal) != *GOT)
-        continue;
-      const va_t Address = uint32_t(*GOT + Sum->Inputs[1].ConstVal);
+      const va_t Address = uint32_t(GOT + Sum->Inputs[1].ConstVal);
       const auto *Sec = Image.getSectionFor(Address);
-      if (Address != *GOT && Sec && !Sec->isExecutable() && !Sec->isWritable())
-        Candidates[Address].push_back(&Op);
+      if (Address == GOT || !Sec || !Sec->isReadable() || Sec->isExecutable())
+        continue;
+      auto &Candidate = Candidates[Address];
+      Candidate.ConstantPool =
+          !Sec->isWritable() && Sec->Name == section_names::elf::Rodata;
+      Candidate.Uses.push_back({Index.Size ? Sum : &Use, Index});
     }
-  }
-  // The loader records only defined STT_OBJECTs contained in an allocated
-  // section. Check them once for all matching LEAs in this function.
   if (Candidates.empty())
     return;
+  // Both halves of a table element belong to one object. Do not choose
+  // between different overlapping owners according to symbol order.
   for (const auto &Object : Image.ExactDataObjects) {
     if (!Object.Size ||
         Object.Evidence != ExactDataObjectEvidence::ELFObjectSymbol)
       continue;
-    const auto It = Candidates.find(Object.Base);
-    if (It == Candidates.end())
+    for (auto It = Candidates.lower_bound(Object.Base);
+         It != Candidates.end() && It->first - Object.Base < Object.Size;
+         ++It) {
+      auto &Candidate = It->second;
+      if (Candidate.Owner != InvalidVA && Candidate.Owner != Object.Base)
+        Candidate.Ambiguous = true;
+      Candidate.Owner = Object.Base;
+    }
+  }
+  for (const auto &[Address, Candidate] : Candidates) {
+    // A merged constant pool needs no symbol. Leave its owner unknown.
+    if (Candidate.Ambiguous ||
+        (Candidate.Owner == InvalidVA && !Candidate.ConstantPool))
       continue;
-    for (auto *Op : It->second)
-      Op->Inputs[0] = MedVar::makeConst(
-          Object.Base, 4, ConstantAddressProvenance::DataAddress, Object.Base);
-    Candidates.erase(It);
-    if (Candidates.empty())
-      return;
+    const auto Base = MedVar::makeConst(
+        Address, 4, ConstantAddressProvenance::DataAddress, Candidate.Owner);
+    for (const auto &[Op, Index] : Candidate.Uses) {
+      Op->Inputs[0] = Base;
+      if (Index.Size)
+        Op->Inputs[1] = Index;
+    }
   }
 }
 
