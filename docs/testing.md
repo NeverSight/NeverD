@@ -26722,6 +26722,13 @@ DLL hash, all case results and both output streams. This setup passes the
 original PE32 fixture with Wine 9; it does not establish reconstructed-image
 equivalence or replace native Windows replay.
 
+`WindowsEHModesCorpus.Win32FiltersDoNotGiveTheParentAResult` checks
+the three VS2019 x86 `/GS /O2` routines used in `xcpt4` cases 75, 77
+and 78. Each view should keep both filters and both termination
+handlers. When running the rebuilt program, check for the filter entry
+and success without an intervening unexpected exception. The process
+can still exit successfully after reporting one.
+
 `X64CRTFrame` in that target and `NeverDLiftTests` checks `_controlfp_s` output
 extents with adjacent, partial-overlap, home-area, released-storage and return-PC
 controls. Wrong providers, delay imports, missing or conflicting import storage,

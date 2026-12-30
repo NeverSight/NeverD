@@ -7437,6 +7437,13 @@ linked across the call and shows its removal on exit. The unwind
 callback needs the captured node and its state when a long jump crosses
 the frame.
 
+For x86 exception frames, the LowIR check for a computed return value
+and the MedIR return summary use `isRegistrationDisplayRuntimeReturn`.
+The filter's disposition goes to the dispatcher. A local call of a
+`__finally` body returns to its caller inside the same frame. Neither
+return provides a result for the parent. A shared return reachable
+from ordinary code remains eligible.
+
 On linked ARM32 ELF, a guard in R0 is only evidence for an unused
 integer result. The return analysis checks the imported guard, its
 entry-frame save, the reload at the same offset and an inequality edge

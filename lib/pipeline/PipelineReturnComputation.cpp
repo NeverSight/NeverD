@@ -18,6 +18,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/pipeline/Limits.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -61,7 +62,10 @@ public:
     llvm::DenseSet<std::pair<size_t, size_t>> Seen;
     for (size_t B = 0; B < Low.Blocks.size(); ++B)
       for (size_t K = 0; K < Low.Blocks[B].Ops.size(); ++K)
-        if (Low.Blocks[B].Ops[K].Opcode == NdOp::RETURN)
+        // Apply the same exit test as the MedIR return summary. A filter
+        // computes a disposition in EAX for the dispatcher alone.
+        if (Low.Blocks[B].Ops[K].Opcode == NdOp::RETURN &&
+            !isRegistrationDisplayRuntimeReturn(Low, Low.Blocks[B].Ops[K].Addr))
           for (const auto &[Block, Op] :
                writesReaching(B, K, TRI.IntReturnReg, TRI.FullRegWidth,
                               /*PastCalls=*/false))

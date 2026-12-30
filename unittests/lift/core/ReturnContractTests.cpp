@@ -4645,8 +4645,8 @@ TEST(ReturnContract, ANarrowWriteThatReachesAReturnKeepsTheResultNarrow) {
 LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
   BinaryImage Image;
   Image.Arch = Target;
-  Image.Format = BinaryFormat::ELF;
-  Image.Bits = Bitness::Bits64;
+  Image.Format = Target == Arch::X86 ? BinaryFormat::COFF : BinaryFormat::ELF;
+  Image.Bits = Target == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
   Image.Base = Image.Entry = CalleeEntry;
   Segment Code;
   Code.VA = CalleeEntry;
@@ -4751,6 +4751,27 @@ TEST(ReturnComputations, AResultMadeForAReturnAloneShowsAValue) {
     const LowFunc Low = liftedCode(C.Target, C.Bytes);
     EXPECT_EQ(computesResultForReturn(Low, getTargetRegInfo(C.Target)), C.Made);
   }
+}
+
+TEST(ReturnComputations, AFilterComputesItsOwnResult) {
+  // lea eax,[ecx+3]; ret
+  auto Low = liftedCode(Arch::X86, {0x8d, 0x41, 0x03, 0xc3});
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  ASSERT_TRUE(computesResultForReturn(Low, TRI));
+  auto &Chain = Low.ExceptionMetadata.emplace().Registration.emplace();
+  Chain.Scopes.emplace_back().FilterVA = CalleeEntry;
+  auto &Display = Low.RegistrationStates.emplace().Display.emplace();
+  auto &Code = Display.Stretches.emplace_back();
+  Code.Range = {CalleeEntry, CalleeEntry + 4};
+  Code.Owner = CalleeEntry;
+  EXPECT_FALSE(computesResultForReturn(Low, TRI));
+  // An ordinary path sharing the epilogue still computes a result.
+  Code.Owner = 0;
+  EXPECT_TRUE(computesResultForReturn(Low, TRI));
+  Display.FinallyReturns.insert(CalleeEntry + 3);
+  EXPECT_FALSE(computesResultForReturn(Low, TRI));
+  Display.FinallyReturns.clear();
+  EXPECT_TRUE(computesResultForReturn(Low, TRI));
 }
 
 TEST(ReturnContracts, AResultMadeForAReturnOutweighsWhatACallLeft) {

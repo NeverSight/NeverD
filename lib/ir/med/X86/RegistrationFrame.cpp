@@ -6,6 +6,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/ir/med/X86/X86RegistrationPhysicalFrame.h"
@@ -55,7 +56,8 @@ bool hasValidRegistrationRootShape(const MedOp &Op) {
   return false;
 }
 
-bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address) {
+template <class Function>
+static bool returnsToRuntime(const Function &Func, va_t Address) {
   if (!Func.RegistrationStates || !Func.RegistrationStates->Display ||
       !Func.ExceptionMetadata || !Func.ExceptionMetadata->Registration)
     return false;
@@ -76,6 +78,14 @@ bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address) {
                         return !Scope.IsFinally &&
                                Scope.FilterVA == Stretch.Owner;
                       });
+}
+
+bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address) {
+  return returnsToRuntime(Func, Address);
+}
+
+bool isRegistrationDisplayRuntimeReturn(const LowFunc &Func, va_t Address) {
+  return returnsToRuntime(Func, Address);
 }
 
 const MedVar *x86RegistrationLink(const MedOp &Op) {

@@ -732,6 +732,31 @@ TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
   }
 }
 
+// The filters compute dispositions, but returning out of the outer
+// termination handler in these three tests does not produce an EAX value.
+TEST(WindowsEHModesCorpus, Win32FiltersDoNotGiveTheParentAResult) {
+  const auto Image = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Image, 120, {}, LLVM, "c");
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    for (StringRef Name : {"sub_4043A0", "sub_404600", "sub_404730"}) {
+      SCOPED_TRACE(Name.str());
+      const std::regex Definition("\\nvoid " + Name.str() +
+                                  R"(\([^;\n]*\) \{\n)");
+      std::smatch Start;
+      ASSERT_TRUE(std::regex_search(*Source, Start, Definition));
+      const auto Body =
+          StringRef(*Source).substr(Start.position()).split("\n}").first;
+      EXPECT_EQ(Body.count("__finally"), 2u) << Body.str();
+      EXPECT_EQ(Body.count("__except"), 2u) << Body.str();
+      EXPECT_FALSE(Body.contains("__builtin_trap")) << Body.str();
+    }
+  }
+}
+
 // _setjmp3 captures FS:[0] for __CxxLongjmpUnwind. The source registration
 // has to be installed before that call and unlinked on the ordinary exit.
 TEST(WindowsEHModesCorpus, Win32CxxJumpKeepsTheRegistrationItCaptures) {
