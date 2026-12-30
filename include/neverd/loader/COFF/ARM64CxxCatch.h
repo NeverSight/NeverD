@@ -39,6 +39,17 @@ const ExceptionFunction *arm64CatchRecord(const BinaryImage &Image,
                                           const ExceptionFunction &Parent,
                                           va_t Entry);
 
+/// The parent indexed by a catch's shared IP map. A synchronous table
+/// may start at a throwing call well inside the parent.
+const ExceptionFunction *arm64CatchParent(const BinaryImage &Image,
+                                          const ExceptionFunction &Catch);
+
+/// A nested group whose throws each recompute or reload the exception
+/// address after constructing it. The two return paths of the first
+/// catch are still proved independently at the actual return.
+bool arm64ExplicitNestedCatch(const BinaryImage &Image,
+                              const ExceptionFunction &Parent);
+
 /// A local try in a catch can resume at the join of its ordinary and
 /// exceptional exits. The containing funclet keeps its own SP and the
 /// parent's nonvolatile X29 across the call.

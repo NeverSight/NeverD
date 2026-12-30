@@ -2604,34 +2604,39 @@ fh4ContinuationCandidates(const BinaryImage &Img) {
 } // namespace pipeline_detail
 
 namespace {
-/// RET carries the control destination in LR. FH3 returns the continuation
-/// in X0. Prove a full-width ADRP/ADD reaching RET, across an unambiguous
-/// ordinary epilogue if necessary. No other use of a page fragment is a
-/// code reference.
-std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
-                                     const TargetRegInfo &TRI,
-                                     ModuleEvidenceBudget &Budget) {
+/// RET transfers control through LR but FH3 returns the continuation in
+/// X0. Each path into a shared epilogue must materialize a full ADRP/ADD
+/// pair. An unknown arm invalidates the complete occurrence, even when
+/// another arm names a perfectly valid destination.
+std::vector<va_t> arm64CatchTargets(const LowFunc &Func, const LowBlock &Exit,
+                                    const TargetRegInfo &TRI,
+                                    ModuleEvidenceBudget &Budget) {
   const NdVar X0 = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
-  const LowBlock *Block = &Exit;
-  const LowOp *Add = nullptr;
-  for (size_t Steps = 0; Steps < Func.Blocks.size(); ++Steps) {
-    if (!Block->ExceptionalPreds.empty())
-      return std::nullopt;
+  std::vector<std::pair<const LowBlock *, const LowOp *>> Pending{
+      {&Exit, nullptr}};
+  std::set<int> Visited;
+  std::set<va_t> Targets;
+  while (!Pending.empty()) {
+    auto [Block, Add] = Pending.back();
+    Pending.pop_back();
+    if (!Visited.insert(Block->Id).second || !Block->ExceptionalPreds.empty())
+      return {};
+    bool Found = false;
     for (auto I = Block->Ops.rbegin(); I != Block->Ops.rend(); ++I) {
       if (!Budget.consume())
-        return std::nullopt;
+        return {};
       if (I->Opcode == NdOp::CALL || I->Opcode == NdOp::INDIR_CALL ||
           I->Opcode == NdOp::INTRINSIC)
-        return std::nullopt;
+        return {};
       if (!I->Output.isReg() || I->Output.Offset != X0.Offset)
         continue;
       if (I->Output != X0)
-        return std::nullopt;
+        return {};
       if (!Add) {
         if (I->Opcode != NdOp::INT_ADD || I->NumInputs != 2 ||
             I->Inputs[0] != X0 || !I->Inputs[1].isConst() ||
             I->Inputs[1].Offset >= kPageSize4K)
-          return std::nullopt;
+          return {};
         Add = &*I;
         continue;
       }
@@ -2644,18 +2649,31 @@ std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
           !Func.ExceptionMetadata->CodeRange.contains(Add->Addr) ||
           I->Inputs[0].Offset % kPageSize4K || Add->Addr <= I->Addr ||
           Add->Addr - I->Addr != sizeof(uint32_t))
-        return std::nullopt;
-      return I->Inputs[0].Offset + Add->Inputs[1].Offset;
+        return {};
+      const auto Target = I->Inputs[0].Offset + Add->Inputs[1].Offset;
+      if (Target % sizeof(uint32_t))
+        return {};
+      Targets.insert(Target);
+      Found = true;
+      break;
     }
-    if (Block->Preds.size() != 1 || Block->Preds.front() < 0 ||
-        static_cast<size_t>(Block->Preds.front()) >= Func.Blocks.size())
-      return std::nullopt;
-    const LowBlock &Pred = Func.Blocks[Block->Preds.front()];
-    if (!Pred.hasSucc(Block->Id))
-      return std::nullopt;
-    Block = &Pred;
+    if (Found)
+      continue;
+    // Branches back to an entry do not define X0 for its first execution.
+    if (Block->StartAddr == Func.Entry ||
+        Func.ModuleAnalysisRoots.count(Block->StartAddr) ||
+        Block->Preds.empty() || (Add && Block->Preds.size() != 1))
+      return {};
+    for (int Id : Block->Preds) {
+      if (!Budget.consume() || Id < 0 || size_t(Id) >= Func.Blocks.size())
+        return {};
+      const auto &Pred = Func.Blocks[Id];
+      if (!Pred.hasSucc(Block->Id))
+        return {};
+      Pending.emplace_back(&Pred, Add);
+    }
   }
-  return std::nullopt;
+  return {Targets.begin(), Targets.end()};
 }
 
 /// Whether \p Func names an address in one of \p Containers, or one of an
@@ -2969,19 +2987,19 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         for (const LowOp &Op : B.Ops) {
           if (Op.Opcode != NdOp::RETURN)
             continue;
-          const auto Target = arm64CatchTarget(F, B, TRI, Budget);
+          auto Targets = arm64CatchTargets(F, B, TRI, Budget);
           if (&Op != &B.Ops.back() || Op.NumInputs != 1 ||
               !Op.Inputs[0].isReg() ||
               !TRI.isLinkRegister(Op.Inputs[0].Offset) ||
-              Op.Inputs[0].Size != TRI.PointerSize || !Target ||
-              *Target % sizeof(uint32_t) || !F.ExceptionMetadata ||
+              Op.Inputs[0].Size != TRI.PointerSize || Targets.empty() ||
+              !F.ExceptionMetadata ||
               !F.ExceptionMetadata->CodeRange.contains(Op.Addr)) {
             Complete = false;
             break;
           }
-          Returned.TargetsByFunction[I].insert(*Target);
+          Returned.TargetsByFunction[I].insert(Targets.begin(), Targets.end());
           Returned.OccurrencesByFunction[I].push_back(
-              {Op.Addr, Op.Seq, {*Target}, true});
+              {Op.Addr, Op.Seq, std::move(Targets), true});
         }
       Returned.CompleteByFunction[I] = Complete;
       Returned.ExitsCompleteByFunction[I] = Complete;

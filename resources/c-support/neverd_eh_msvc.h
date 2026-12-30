@@ -57,7 +57,8 @@ extern "C" {
 /* neverd_eh_msvc_unwind.kind: what the unwind action of a state does. */
 /* Nothing. */
 #define NEVERD_EH_MSVC_NONE 0
-/* Calls action(0, frame), as the runtime calls an unwind funclet. */
+/* Calls action(0, frame + object). The adjustment is zero for the
+   establisher frame or the parent's saved X29 offset on ARM64. */
 #define NEVERD_EH_MSVC_FUNCLET 1
 /* Calls action(frame + object): a destructor of an object in the frame. */
 #define NEVERD_EH_MSVC_DESTROY 2

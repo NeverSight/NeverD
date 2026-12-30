@@ -622,6 +622,10 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
 
   const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
   const std::string &Table = MsvcFunctionTable;
+  const auto Funclet =
+      coff_loader::msvcCxxFuncletOffset(*Func.ExceptionMetadata, Opts.Image);
+  if (!Funclet)
+    refuse("the parent frame of an ARM64 cleanup is unknown");
   OS << "static const neverd_eh_msvc_unwind " << Table << "_unwind[] = {";
   for (size_t I = 0; I < Cxx.UnwindMap.size(); ++I) {
     const CxxUnwindAction &Action = Cxx.UnwindMap[I];
@@ -645,7 +649,7 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
     }
     OS << ", (void (*)(void))"
        << FunctionNamed(Action.ActionVA, "unwind action") << ", "
-       << Action.ObjectOffset << "}";
+       << (Action.isDestructor() ? Action.ObjectOffset : *Funclet) << "}";
   }
   OS << "};\n";
   for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {

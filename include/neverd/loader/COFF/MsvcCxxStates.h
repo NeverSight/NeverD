@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace neverd {
@@ -76,6 +77,12 @@ inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
 std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
                                  const BinaryImage *Image,
                                  uint32_t ARM64CxxLocalBytes = 0);
+
+/// Adjustment from the bridge's frame to the base passed to a direct
+/// unwind action. ARM64 restores the owning parent's X29, including when
+/// unwinding through a catch that uses the parent's state table.
+std::optional<int64_t> msvcCxxFuncletOffset(const ExceptionFunction &EH,
+                                            const BinaryImage *Image);
 
 /// Why translated C cannot state the tables of \p EH, or empty when it can:
 /// tables the loader did not read whole, states that form no one unwind

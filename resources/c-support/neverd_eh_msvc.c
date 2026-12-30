@@ -213,7 +213,8 @@ static int unwindActionFilter(unsigned long Code) {
 static void runUnwindAction(const neverd_eh_msvc_unwind *Action, char *Frame) {
   __try {
     if (Action->kind == NEVERD_EH_MSVC_FUNCLET)
-      ((void (*)(uintptr_t, uintptr_t))Action->action)(0, (uintptr_t)Frame);
+      ((void (*)(uintptr_t, uintptr_t))Action->action)(
+          0, (uintptr_t)Frame + (uintptr_t)Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY)
       ((void (*)(void *))Action->action)(Frame + Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY_POINTER)

@@ -233,6 +233,29 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
   return {};
 }
 
+std::optional<int64_t>
+coff_loader::msvcCxxFuncletOffset(const ExceptionFunction &EH,
+                                  const BinaryImage *Image) {
+  if (EH.Encoding != ExceptionEncoding::ARM64Unpacked || !EH.Cxx ||
+      llvm::none_of(EH.Cxx->UnwindMap, [](const CxxUnwindAction &Action) {
+        return Action.Kind == CxxUnwindAction::ActionKind::Direct &&
+               Action.ActionVA;
+      }))
+    return 0;
+  const auto *Owner = EH.Cxx->IsCatchFunclet
+                          ? (Image ? arm64CatchParent(*Image, EH) : nullptr)
+                          : &EH;
+  if (!Owner || msvcCxxPart(*Owner->Cxx, Owner->CodeRange.Begin).Role !=
+                    MsvcCxxRole::Parent)
+    return {};
+  const auto Frame = decodeARM64UnwindFrame(*Owner);
+  if (!Frame || !Frame->FramePointerBytes || !Frame->StackBytes ||
+      Frame->StackBytes > limits::kMaxFrameSize ||
+      *Frame->FramePointerBytes > Frame->StackBytes)
+    return {};
+  return -int64_t(*Frame->FramePointerBytes);
+}
+
 std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
                                               const ExceptionFunction &EH,
                                               const BinaryImage *Image,
@@ -256,6 +279,8 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
         !EH.Cxx->hasValidStateGraph())
       return Refusal;
     const auto Role = msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role;
+    if (Role != MsvcCxxRole::UnwindAction && !msvcCxxFuncletOffset(EH, Image))
+      return Refusal;
     if (EH.GSCookie || isGSWrappedPersonality(Personality)) {
       // Both phases check the cookie. The dispatch bit enables the
       // language handler for catches, the unwind bit for destruction.
@@ -314,7 +339,8 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
       if (Low <= Previous) {
         // A strict chain of tries in one parent can share its frame.
         // Returning into a catch requires its own continuation proof.
-        if (parentTryChain(*Image, EH) || arm64NestedCatch(*Image, EH))
+        if (parentTryChain(*Image, EH) || arm64NestedCatch(*Image, EH) ||
+            arm64ExplicitNestedCatch(*Image, EH))
           return {};
         return Refusal;
       }

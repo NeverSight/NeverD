@@ -1673,7 +1673,8 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
 }
 
 /// The ARM64 unwinder restores the parent X29 when entering a funclet.
-/// The C bridge passes the parent's incoming SP in its second parameter.
+/// The C bridge passes the parent's incoming SP to catches. A direct
+/// cleanup receives X29, adjusted by the calling parent's state table.
 /// A continuation already has that function's entry register identities.
 struct ARM64SourceFrames {
   struct ParentRegisters {
@@ -1724,6 +1725,13 @@ struct ARM64SourceFrames {
       for (const auto &Try : EH.Cxx->TryBlocks)
         for (const auto &Catch : Try.Handlers)
           Add(Catch.HandlerVA);
+      // The linker can fold one cleanup used by parents with different
+      // stack sizes. Each table supplies the correct X29 at invocation.
+      // An X19 base still needs the same displacement from X29 in every
+      // parent, and a catch cannot silently change its calling convention.
+      if (Registers.X19)
+        *Registers.X19 -= Registers.X29;
+      Registers.X29 = 0;
       for (const auto &Action : EH.Cxx->UnwindMap)
         if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
           Add(Action.ActionVA);
@@ -1816,16 +1824,24 @@ struct ARM64SourceFrames {
       }
       // Project the proven ABI value, not the LR used to transfer control.
       if (Low.CxxContinuationExitAnalysisComplete) {
-        std::map<std::pair<va_t, int>, va_t> Returns;
-        for (const auto &E : Low.CxxContinuationExits)
-          if (auto Target = E.uniqueTarget())
-            Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), *Target);
+        std::map<std::pair<va_t, int>, NdVar> Returns;
+        for (const auto &E : Low.CxxContinuationExits) {
+          if (!E.Complete || E.Targets.empty())
+            continue;
+          // A shared RET observes the incoming X0 of the selected path.
+          // Leave the join to SSA, including on a runtime resume.
+          const auto Target = E.uniqueTarget();
+          const auto Value =
+              Target ? NdVar::codeAddress(*Target, TRI.PointerSize)
+                     : NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+          Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), Value);
+        }
         for (auto &B : Result->Blocks)
           for (auto &Op : B.Ops)
             if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1)
               if (const auto It = Returns.find({Op.Addr, Op.Seq});
                   It != Returns.end())
-                Op.Inputs[0] = NdVar::codeAddress(It->second, TRI.PointerSize);
+                Op.Inputs[0] = It->second;
       }
     } else {
       std::set<va_t> Entries;

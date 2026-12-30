@@ -448,6 +448,10 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
   };
   const std::string Base = LLVMFunc.getName().str() + "_eh";
   // neverd_eh_msvc_unwind, field for field.
+  const auto Funclet =
+      coff_loader::msvcCxxFuncletOffset(*Func.ExceptionMetadata, Img);
+  if (!Funclet)
+    return nullptr;
   auto *UnwindTy = llvm::StructType::get(*Ctx, {I64, I64, Ptr, I64});
   std::vector<llvm::Constant *> Unwind;
   for (const CxxUnwindAction &Action : Cxx.UnwindMap) {
@@ -469,7 +473,7 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
         break;
       }
       Target = sourceMsvcFunction(Action.ActionVA);
-      Object = Action.ObjectOffset;
+      Object = Action.isDestructor() ? Action.ObjectOffset : *Funclet;
     }
     Unwind.push_back(llvm::ConstantStruct::get(
         UnwindTy, {Int(Action.ToState), llvm::ConstantInt::get(I64, Kind),
@@ -763,6 +767,8 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   llvm::GlobalVariable *Table = sourceMsvcFunctionTable(
       Func, LLVMFunc, Jumps,
       Jumps ? Jumps->getValueType()->getArrayNumElements() : 0);
+  if (!Table)
+    return false;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   llvm::Constant *Cookie = nullptr;
   llvm::SmallVector<llvm::Type *> Params{Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr};
