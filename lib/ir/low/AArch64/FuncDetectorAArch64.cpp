@@ -18,6 +18,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -98,6 +100,43 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
   return llvm::any_of(Calls, [&](va_t Callee) {
     return NoReturn.mayNeverReturn(Callee) && NoReturn.neverReturns(Callee, 0);
   });
+}
+
+va_t aarch64KernelMarkerStart(const BinaryImage &Img, va_t Addr) {
+  const auto &Kernel = *Img.AArch64LinuxKernel;
+  const auto &Starts = Kernel.EmbeddedTextStarts;
+  const auto It = llvm::lower_bound(Starts, Addr);
+  if (It == Starts.begin() || (It != Starts.end() && *It == Addr) ||
+      Kernel.LinkerAddresses.contains(Addr))
+    return Addr;
+
+  const auto Marker = wordAt(Img, Addr);
+  if (!Marker || *Marker == 0xD503245F) // bti c
+    return Addr;
+  // A lone frame save cannot establish a body before the very next
+  // label. Direct calls and independently labelled entries keep priority.
+  if (It != Starts.end() && *It - Addr == 4 && isAArch64FramePushWord(*Marker))
+    return InvalidVA;
+
+  // The return address save may follow argument setup, an early test
+  // or the two NOPs reserved by ftrace. Use only a text label in this
+  // marker's own fallthrough. Whole regions (EFI stubs and nVHE code)
+  // can be missing from kallsyms, so a gap alone proves nothing.
+  const va_t Start = *std::prev(It);
+  const uint64_t Size = Addr - Start;
+  if (Size % 4 || Size >= 4 * limits::ir::kAArch64EntryFillerWords ||
+      !Img.hasExecutableCodeOwnerRange(Start, Size + 4))
+    return Addr;
+  const uint8_t *Bytes = Img.readVA(Start, Size);
+  if (!Bytes)
+    return Addr;
+  for (uint64_t Off = 0; Off < Size; Off += 4) {
+    const uint32_t Word = readLE<uint32_t>(Bytes + Off);
+    if (isAArch64BlockEndWord(Word) || isAArch64CallWord(Word) ||
+        isFunctionEntryMarkerWordAArch64(Word))
+      return Addr;
+  }
+  return Start;
 }
 
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,

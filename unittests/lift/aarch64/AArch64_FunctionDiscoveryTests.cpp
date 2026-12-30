@@ -8,6 +8,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -16,6 +17,7 @@
 #include "llvm/BinaryFormat/MachO.h"
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -355,13 +357,19 @@ uint32_t bl(va_t From, va_t To) {
 }
 
 /// The entries detection finds in AArch64 code a raw image loads at zero.
-std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0) {
+std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0,
+                          std::vector<va_t> KernelText = {}) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::Raw;
   Img.Base = 0;
   Img.Entry = Entry;
+  if (!KernelText.empty()) {
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = std::move(KernelText);
+    Img.AArch64LinuxKernel = std::move(Kernel);
+  }
   Segment Text;
   Text.VA = 0;
   Text.Size = 4 * Words.size();
@@ -376,6 +384,68 @@ std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0) {
   for (const auto &Function : FuncDetector().detect(Img, Dec))
     Entries.insert(Function.first);
   return Entries;
+}
+
+TEST(AArch64FunctionDiscovery, KernelEntryOwnsItsPrefixBeforePaciasp) {
+  // A patchable entry and an argument copy before the return address save.
+  // The RET belongs to the preceding function, not to that prefix.
+  std::vector<uint32_t> Words = {kRet,     kNop,      kNop,     kMovX0One,
+                                 kPaciasp, kAddX0One, kAutiasp, kRet,
+                                 kPaciasp, kAutiasp,  kRet};
+  constexpr va_t Entry = 4, Save = 16, Next = 32;
+  // Start the scan at the preceding RET so nothing calls the prefix.
+  const auto Found = rawEntries(Words, 0, {Entry, Next});
+  EXPECT_TRUE(Found.contains(Entry));
+  EXPECT_FALSE(Found.contains(Save));
+  EXPECT_TRUE(Found.contains(Next));
+
+  // An unindexed image has no such bound. A separately labelled marker,
+  // a marker after a real terminator, and an actual BL remain independent.
+  EXPECT_TRUE(rawEntries(Words, Entry).contains(Save));
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry, Save, Next}).contains(Save));
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry}).contains(Next));
+  Words.push_back(bl(Words.size() * 4, Save));
+  Words.push_back(kRet);
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry, Next}).contains(Save));
+}
+
+TEST(AArch64FunctionDiscovery, KernelMarkerFollowsAFallthroughTest) {
+  // cbz x0, 20. The test owns the prologue on the nonzero path even
+  // without ftrace. The terminal RET also starts a gap in the index.
+  const std::vector<uint32_t> Words = {
+      kRet,      0xB4000080, kPaciasp, kAddX0One, kAutiasp,
+      kRet,      kPaciasp,   kAutiasp, kRet,      kFramePush,
+      kFramePop, kRet,       kPaciasp, kAutiasp,  kRet};
+  const auto Found = rawEntries(Words, 0, {4, 48});
+  EXPECT_TRUE(Found.contains(4));
+  EXPECT_FALSE(Found.contains(8));
+  EXPECT_TRUE(Found.contains(24));
+  EXPECT_TRUE(Found.contains(36));
+  EXPECT_TRUE(Found.contains(48));
+}
+
+TEST(AArch64FunctionDiscovery, KernelPrefixAfterANonReturningCall) {
+  // The caller ends at a trap helper. One alignment NOP precedes a
+  // patchable entry with an early exit before its PACIASP.
+  std::vector<uint32_t> Words = {
+      kFramePush, bl(4, 40), kNop, kNop, kNop,      0xB4000060 /* cbz x0, 32 */,
+      kPaciasp,   kAutiasp,  kRet, 0,    0xD4200020 /* brk #1 */};
+  const auto Entries = rawEntries(Words, 0, {12, 40});
+  EXPECT_TRUE(Entries.contains(12));
+  EXPECT_FALSE(Entries.contains(24));
+  Words.back() = kRet;
+  const auto Returning = rawEntries(Words, 0, {12, 40});
+  EXPECT_FALSE(Returning.contains(12));
+  EXPECT_FALSE(Returning.contains(24));
+}
+
+TEST(AArch64FunctionDiscovery, KernelInteriorFrameNeedsIndependentEvidence) {
+  std::vector<uint32_t> Words = {kRet, 0, kFramePush, kMovX0One, kRet};
+  EXPECT_FALSE(rawEntries(Words, 0, {0, 12}).contains(8));
+  EXPECT_TRUE(rawEntries(Words, 0, {0, 8, 12}).contains(8));
+  Words.push_back(bl(20, 8));
+  Words.push_back(kRet);
+  EXPECT_TRUE(rawEntries(Words, 0, {0, 12}).contains(8));
 }
 
 TEST(AArch64FunctionDiscovery, SplitRangesMustEachContainTheWholeCall) {

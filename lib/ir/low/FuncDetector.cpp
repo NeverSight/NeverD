@@ -808,7 +808,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     std::erase_if(DirectCallTargets, [&](va_t Addr) {
       return !IsEntryCandidate(Addr) ||
              (Proofs && (Proofs->Accepted.contains(Addr) ||
-                         runsIntoAArch64(Img, Dec, Addr, Proofs->Callees)));
+                         (!MarkedAArch64Entries.contains(Addr) &&
+                          runsIntoAArch64(Img, Dec, Addr, Proofs->Callees))));
     });
     if (Proofs)
       Preverified = std::move(Proofs->Accepted);
@@ -1914,7 +1915,6 @@ void FuncDetector::scanCallTargets(
     llvm::sort(Markers);
     Markers.erase(std::unique(Markers.begin(), Markers.end()), Markers.end());
 
-    std::vector<uint8_t> Keep(Markers.size());
     parallelForEach(Markers.size(), [&](auto Claim, size_t Count) {
       for (size_t I = Claim(); I < Count; I = Claim()) {
         func_detect_detail::checkCancellation(Cancellation);
@@ -1922,16 +1922,19 @@ void FuncDetector::scanCallTargets(
         // A forwarding branch can leave its old frame save in linker-owned
         // code. A direct BL to it contributes independent evidence.
         if (A64->Accepted.contains(Entry) ||
-            (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)))
-          continue;
-        Keep[I] = func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
-            Img, Entry, A64->Callees, A64Entries.lastConditionalTarget(Entry));
+            (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)) ||
+            !func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
+                Img, Entry, A64->Callees,
+                A64Entries.lastConditionalTarget(Entry)))
+          Markers[I] = InvalidVA;
+        else if (Img.AArch64LinuxKernel && !Out.contains(Entry))
+          Markers[I] = func_detect_detail::aarch64KernelMarkerStart(Img, Entry);
       }
     });
-    for (size_t I = 0; I < Markers.size(); ++I)
-      if (Keep[I]) {
-        Out.insert(Markers[I]);
-        MarkedAArch64Entries.insert(Markers[I]);
+    for (va_t Start : Markers)
+      if (Start != InvalidVA) {
+        Out.insert(Start);
+        MarkedAArch64Entries.insert(Start);
       }
   };
   struct ScanChunk {

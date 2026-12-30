@@ -211,6 +211,11 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
                                         const InternalNoReturnIndex &NoReturn,
                                         va_t LastConditionalTarget = 0);
 
+/// Reconcile a marker-only candidate with the kernel's text index.
+/// Return its entry including any fallthrough prefix, or InvalidVA if
+/// there is no room for an independent body before the next label.
+va_t aarch64KernelMarkerStart(const BinaryImage &Img, va_t Addr);
+
 void scanELFIntegerCalls(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,

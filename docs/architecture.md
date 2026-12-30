@@ -30330,6 +30330,16 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+In an arm64 kernel, a return-address save can follow the patchable entry,
+argument setup or an early conditional exit. Function discovery first checks
+that the marker can start a body. A marker without a direct caller can then
+use the nearest preceding embedded text label within the entry scan window.
+Every instruction from the label to the marker must belong to executable
+code and admit fallthrough without crossing a call or another entry marker.
+An independently labelled marker, a linker entry or a `bti c` landing pad
+keeps its own address. An isolated frame push immediately before the next
+label needs independent entry evidence.
+
 A failed guard in a kernel-local function can require caller evidence.
 The loader records which embedded text starts have exactly one local symbol
 and keeps the linked text base separate from the mapped base. For a linked
