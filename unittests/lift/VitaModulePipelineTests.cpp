@@ -27,6 +27,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <string>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::vita_test;
@@ -100,6 +101,25 @@ TEST(VitaPipeline, CallsWhatTheModuleImports) {
 
   EXPECT_EQ(source(load(program().signedFile())), Text);
   EXPECT_EQ(source(load(program().signedFile(/*IsCompressed=*/true))), Text);
+}
+
+TEST(VitaPipeline, AStubNameAloneDoesNotProveAFormatString) {
+  auto Module = program();
+  auto &Imports = Module.Imports.front().Functions;
+  std::swap(Imports[0].NID, Imports[1].NID);
+  auto Img = load(Module.file());
+  ASSERT_EQ(Img.Imports.size(), 2u);
+  ASSERT_EQ(Img.findImportStubAt(kPrint), &Img.Imports[0]);
+  ASSERT_FALSE(Img.Imports[0].NarrowFormatArgument);
+  ASSERT_EQ(Img.Imports[1].NarrowFormatArgument, 0);
+  // Give the unknown import the same display name a linker symbol
+  // could provide. Only the other stub has a published interface.
+  std::swap(Img.Imports[0].Name, Img.Imports[1].Name);
+  const std::string Text = source(Img);
+  const llvm::StringRef Start = bodyOf(Text, "0x81000000");
+  EXPECT_NE(Start.find("sceClibPrintf("), llvm::StringRef::npos) << Text;
+  EXPECT_EQ(Start.find("sceClibPrintf(\""), llvm::StringRef::npos) << Text;
+  EXPECT_NE(Start.find("&g_81000044_bytes["), llvm::StringRef::npos) << Text;
 }
 
 TEST(VitaPipeline, DeclaresTheImportsInLLVM) {

@@ -29332,6 +29332,10 @@ two names, and `scripts/generate_vita_names.py` makes it. Any other symbol
 is called by its library and its number, as in `SceLibKernel_0000ABBA`. The
 system replaces the stub of an imported function with a jump, so the stub is
 that import (`BinaryImage::recordImportStub`) and no function of the module.
+When the library and function number identify `sceClibPrintf`, the loader
+marks its first parameter as a narrow format string. High C can then print
+a direct string argument as text. A stub named by the linker alone keeps
+its data address, as does a use that indexes the surrounding bytes.
 An imported variable has a place behind the module, and its address is
 stored wherever the module lists a use of it. Only the system can place the
 thread-local variable of another module: the words that would refer to it

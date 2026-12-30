@@ -651,9 +651,11 @@ void addImports(const vita::Module &M, const Variables &Vars,
       Import Of;
       Of.Module = L.Name;
       const std::string &Own = StubNames[S.Address];
-      Of.Name = Own.empty() || !vita::publishedName(L, S).empty()
-                    ? vita::symbolName(L, S)
-                    : Own;
+      const auto Published = vita::publishedName(L, S);
+      Of.Name =
+          Own.empty() || !Published.empty() ? vita::symbolName(L, S) : Own;
+      if (Published == "sceClibPrintf")
+        Of.NarrowFormatArgument = 0;
       Img.Imports.push_back(std::move(Of));
       Img.recordImportStub(S.Address, Img.Imports.size() - 1);
       for (const vita::Use &U : S.Uses)

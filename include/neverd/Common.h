@@ -590,6 +590,9 @@ struct Import {
   /// the OS loader must bind at image admission. Display names are not proof
   /// of this distinction.
   bool IsDelayImport = false;
+  /// A direct stub with a known narrow format parameter. A display name
+  /// alone does not establish that its argument stops at the first NUL.
+  std::optional<uint8_t> NarrowFormatArgument = std::nullopt;
 };
 
 struct Export {

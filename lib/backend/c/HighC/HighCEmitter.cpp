@@ -5122,6 +5122,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           Imported && !Imported->IsDelayImport && Imported->Name == Name &&
           (llvm::StringRef(Imported->Module).equals_insensitive("msvcrt.dll") ||
            coff_loader::isUCRTStdioProvider(Imported->Module));
+      const auto *Stub = !Callee && !E.SourceCallHint && E.CallAddr &&
+                                 !Opts.Image->ImportStubIndices.empty()
+                             ? Opts.Image->findImportStubAt(E.CallAddr)
+                             : nullptr;
       const auto Header = Callee && Callee->Name == Name &&
                                   (Callee->PrototypeFromCLibrary || CRTImport)
                               ? llvm::StringRef(Name)
@@ -5132,17 +5136,21 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       for (size_t I = 0; I < E.Operands.size(); ++I) {
         const auto &Arg = E.Operands[I];
         const auto *Expected = Printf.argument(I);
+        const bool StubFormat = Stub && Stub->NarrowFormatArgument == I &&
+                                Stub->Name == Name && !userDeclaresCallee(Name);
         const bool Text =
             (!Header.empty() && libc::isCStringParameter(
                                     Header.str(), static_cast<unsigned>(I))) ||
             (Printf.Fixed && I + 1 == Printf.Fixed) ||
             (Expected && (Expected->Type == "const char *" ||
                           Expected->Type == "const wchar_t *"));
-        if (Text)
-          if (const HighExpr *Value = unwrapIntegerView(Arg.get());
-              Value && Value->Kind == ExprKind::Const &&
-              isExactAddressProvenance(Value->ConstProvenance) &&
-              stringLiteral(Value->ConstVal))
+        if (!Text && !StubFormat)
+          continue;
+        const HighExpr *Value = unwrapIntegerView(Arg.get());
+        if (Value && Value->Kind == ExprKind::Const &&
+            isExactAddressProvenance(Value->ConstProvenance))
+          if (auto Literal = stringLiteral(Value->ConstVal);
+              Literal && (Text || Literal->starts_with('"')))
             TextOperands.insert(&Arg);
       }
     }
