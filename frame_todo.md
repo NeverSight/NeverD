@@ -233,7 +233,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 ### 回编导出 C 时要注意
 
 - 必须加 `-fasync-exceptions`，否则 Clang 看不到 `__try` 里的访存故障，会直接删掉处理器。MinGW 目标还要加 `-fms-extensions`。
-- 整份 HighC 里带名字的导入跳板会和导入库重复定义，链接时加 `-force:multiple`。
+- 整份 HighC 可能已定义带名字的导入跳板。Win64 上先查原始跳转目标和导入表。若生成的目标文件定义了函数、只缺对应的 `__imp_` 槽，让导入库只提供该槽，保留生成的函数。链接后对照映射文件和 DLL 归属，见[测试指南](docs/testing.md#linking-named-win64-import-thunks)。不要对所有重复定义一律加 `-force:multiple`。
 - Clang 自己有几处异常处理缺陷，导出的 C 会绕开：`optnone`、`__declspec(noinline)`、空的 `__try { } __except (0) { }`、`__finally` 末尾按编号跳转，都是为此打印的。MSVC 不受影响，但 `cl.exe` 不能编译导出的 C，因为它用了 Clang 的扩展。
 - 用 `--language=source` 导出的 C++ 会带 `catch (...)` 清理，`longjmp` 展开时不会执行它们。要对跑请用 `--language=c`。
 
@@ -254,6 +254,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 
 - **ARM 与 ARM64。** 原先缺 Microsoft C++ 异常分发的整份导出已能回编。四轮 Windows 10 ARM64 客户机的结果按映像去重后，112 个正常原件对应的 224 个回编程序都与原件一致。另有 8 个 clang-cl ARM64 原件自身异常退出，对应 16 次结果相同，单列在[测试指南](docs/testing.md#exception-flow-as-c-execution-qualification)。这 240 份导出都保留了分析标记。后来固定 `_CxxThrowException` 的原型，VS2019 Thumb `/GS /O2` 的 `cxx_eh_probe` 和两份改变输入的对照都在两种 C 中提前中断。`a92e909128` 修改了显式实参的识别，见 `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`。在同一客户机环境中复验了全部 72 次运行。两种 C 都通过原版探针，改变输入后分别得到预期的 `nested=-100` 和 `nested=-200`，原先提前中断的六次均与原件一致。
 - **32 位 x86。** 两种 C 各回编 72 个程序和 12 个配套 DLL。Windows 10 x64 的 WoW64 和使用微软 x86 运行库的 Wine 都跑过这批文件。72 个原件均满足预期，两组回编程序的退出码、标准输出和错误输出均与对应原件一致。跨环境逐字节核对了 216 次执行的输出。36 次 `xcpt4` 各核对 90 行，其中 29、58、61、87、89 明确跳过。Windows 10 ARM64 上的最小 x86 程序超时，该环境未计入。原生改写的除零和商溢出另有独立测试，见 `b44bbb751c`。
+- **x64 异常路径。** Windows 10 x64 虚拟机和 Wine 各运行 132 个原件、132 个 HighC 和 132 个 LLVMC 回编程序。每组映像配套 24 个 DLL。132 个原件均满足预期，396 次执行的退出码、标准输出和错误输出在两种环境中逐一吻合。72 次 `xcpt4` 各核对 90 行，每次只有第 29 项明确跳过。[测试指南](docs/testing.md#linking-named-win64-import-thunks)记录了具名导入跳板和私有可写对象的核对方法。
 - **x64 间接调用。** 包装函数原样传递入口参数，调用后只恢复栈指针和对 EAX 或 RAX 加减立即数时，两种 C 都保留这些参数。`SEHSourceRuns.AdjustingTheResultKeepsTheArgumentsOfTheCallback` 的正常路径和异常路径分别返回 86 和 269，见 `947ef53bb7`。
 - **PE32+ 映像相对地址。** `SEHSourceRuns.TablesAtADistanceFromTheImageBaseMoveWithTheImage` 验证只读 DWORD 加映像基址的结果仍指向正确的可写对象，也验证有条件地选择两个表项之一。单独读该 DWORD 时仍得到原数。两种 C 在 `-O0`、`-O1` 和 `-O2` 下都与原件一致，见 `9ad1d25bce`。
 - **原先缺少 `__try` 的 14 个函数。** `WindowsEHModesCorpus.Arm64CrossingFiltersKeepTheirHandlersInLLVMC` 和 `ClangClX86NestedFiltersKeepTheRegisteredFrame` 核对了父函数里的过滤调用和处理器。只统计整份 C 的子句数会把别的函数也算进去。

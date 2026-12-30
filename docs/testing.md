@@ -26861,6 +26861,12 @@ check the runtime selection independently as above. A WoW64 prefix uses
 the target already supplies the matching DLLs. The previous
 `replay_windows_pe32_sources.py` entry point still defaults to x86.
 
+On a dedicated Wine prefix, a short idle interval can keep the server
+alive between launches. Run `WINEPREFIX=/path/to/prepared-prefix wineserver -p6`
+with the server that matches the launcher. A client connection error
+invalidates the run. Save its report and rerun the full comparison with
+the same files.
+
 | Architecture | Programs | Companion DLLs | Configurations per ABI probe and `nested_collided` | Configurations per `xcpt4` and `xframe_eh_exe` |
 |---|---:|---:|---:|---:|
 | x86 | 72 | 12 | 16 | 12 |
@@ -26886,6 +26892,27 @@ executions against the Wine runs using the Microsoft x86 UCRT. All matched.
 Each of the 36 `xcpt4` runs reported the same five skips among 90 outcomes.
 The separate Windows on Arm guest timed out even on the minimal x86 program.
 No PE32 corpus result from that guest is included.
+
+A separate x64 link audit covered 156 whole images per C route. The link
+maps associate all 1,284 named KERNEL32 thunks with the HighC objects.
+Across both projections the audit checked 288 export bindings. For LLVMC
+it checked 600 relocated words, 288 loader slot bindings and 14 private
+writable objects used by external pointer pairs. See
+[linking named Win64 import thunks](#linking-named-win64-import-thunks).
+The audit used unedited generated C, a data-only import library for the
+named slots and assembly aliases for private definitions. The command
+above replays the resulting binaries. It does not build them.
+
+For the x64 run, the exporter was built from `4022bab670` and the C support
+files came from `9019999a5a`. A Windows 10 x64 guest (build 19045.6456)
+ran a 64-bit control program that returned 42, then all 132 originals and
+264 rebuilds. Each route used its own 24 companion DLLs. We verified the
+input hashes after shutdown. All 132 originals met the program-specific
+checks. For every triple, the exit status and both raw output streams
+matched across routes and also matched the Wine replay. The 72 runs of
+`xcpt4` yielded 6,480 numbered outcomes. Each explicitly skipped only
+test 29. One earlier Wine replay lost a client connection. Its partial
+results are excluded. The full replay used the same input hashes.
 
 `X64CRTFrame` in `NeverDSEHRuntimeMemoryTests` and `NeverDLiftTests` checks `_controlfp_s` output
 extents with adjacent, partial-overlap, home-area, released-storage and return-PC
@@ -26971,6 +26998,41 @@ the reservation and marks only the committed bytes initialized.
 `UnpackDriver.SnapshotPreservesOnlyUnmodifiedLoaderRelocationFacts` checks PE output, an independent DIR64 reader, model rebasing and exclusion of rewritten debug records. `UnpackDriver.SnapshotRelocationFactsBindSourceAndFormatWrites` rejects source/base/order mismatches and excludes formatting replacements even when bytes match. These checks certify diagnostic metadata, not native recovery.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
+
+## Linking named Win64 import thunks
+
+When a whole HighC unit defines a named import thunk, the ordinary SDK
+library may supply a second definition along with the import address slot.
+Use the object's symbol table to identify a defined function and an
+undefined `__imp_` symbol with the same suffix. Check that the corresponding
+entry in the original image jumps through exactly that slot and verify its
+DLL. An unrelated collision or ambiguous import must still fail the link.
+
+For a verified `InitializeSListHead` jump through the slot in `KERNEL32.dll`,
+the following import library supplies just the slot. The `DATA` directive
+suppresses the import library's callable thunk. It does not change the
+original exported function.
+
+```sh
+printf 'LIBRARY KERNEL32.dll\nEXPORTS\n InitializeSListHead DATA\n' > slots.def
+llvm-dlltool -m i386:x86-64 -d slots.def -l slots.lib
+llvm-nm --defined-only --extern-only slots.lib
+```
+
+Expect `__imp_InitializeSListHead` and no text definition for
+`InitializeSListHead`. Group verified slots by DLL. Place these libraries
+after the compiled objects and before the usual runtime and SDK libraries.
+With reference elimination enabled, `-include:InitializeSListHead` keeps the
+generated thunk available for inspection. In the link map, check that the
+function belongs to the generated object's code and has a different address
+from the import slot. Match the slot's final virtual address, function name
+and DLL against the linked PE import table. Keep other link errors visible.
+
+Use the same care when an external read-only table contains pointers into
+a writable object defined privately by LLVMC. Bind the pointers to that
+object at their original offsets. Verify the complete object's size,
+initial bytes, loader-owned cookie where present, and every relocated word
+in the linked image. A second writable copy would break pointer identity.
 
 ## Source and native object replacement tests
 
