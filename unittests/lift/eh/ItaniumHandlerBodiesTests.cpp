@@ -1355,7 +1355,8 @@ TEST(ItaniumHandlerBodies, GuardedReturnAndStoppingCallBothEndTheNormalPath) {
 TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
   constexpr va_t Middle = kPad + 0x10;
   constexpr va_t Last = kPad + 0x20;
-  auto Check = [&](bool Shared, bool Marked, bool Work) {
+  auto Check = [&](bool Shared, bool Marked, bool Work, bool Nested) {
+    SCOPED_TRACE(Nested);
     SCOPED_TRACE(Marked);
     SCOPED_TRACE(Work);
     SCOPED_TRACE(Shared);
@@ -1389,6 +1390,15 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
     F.Body.push_back(statement(call("drop", kDtor, {}, true)));
     F.Body.push_back(anchor(kPad + 0x30));
     F.Body.push_back(resume(exception()));
+    if (Nested) {
+      // Both entries are in this loop, not on its header. Reaching
+      // either must still skip the local work at the third pad.
+      HighStmt Loop;
+      Loop.Kind = StmtKind::While;
+      Loop.Cond = call("again", kDtor, {});
+      Loop.Body = std::move(F.Body);
+      F.Body = {std::move(Loop), ret(constant(0))};
+    }
     F = located(F);
     const auto C = emit(F, /*Structured=*/false);
     EXPECT_EQ(llvm::StringRef(body(C)).count("neverd_eh_invoke("), 3u) << C;
@@ -1434,11 +1444,13 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
     EXPECT_TRUE(Span(0).contains("L_401040:"));
     EXPECT_TRUE(Span(1).contains("goto L_401070;"));
   };
-  for (bool Marked : {false, true}) {
-    Check(false, Marked, false);
-    Check(true, Marked, false);
+  for (bool Nested : {false, true}) {
+    for (bool Marked : {false, true}) {
+      Check(false, Marked, false, Nested);
+      Check(true, Marked, false, Nested);
+    }
+    Check(true, true, true, Nested);
   }
-  Check(true, true, true);
 }
 
 TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {

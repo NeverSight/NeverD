@@ -3680,9 +3680,12 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     // no-op at the same address marks the entry. Only adjacent pads
     // can share a transfer in place. A detached one may instead
     // share the destination itself.
-    if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) && FunctionBody &&
-        End == Stmts.size() && I + 1 < End && !ItaniumInvokes.empty() &&
-        !GoLowered && LandingPadLabels.count(S.Addr)) {
+    // Within a loop the same rule holds for two entries in this
+    // exact list. Never look through the loop header or into an arm.
+    if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) &&
+        (FunctionBody || First == 0) && End == Stmts.size() && I + 1 < End &&
+        !ItaniumInvokes.empty() && !GoLowered &&
+        LandingPadLabels.count(S.Addr)) {
       auto PadJump = [&](size_t K) -> const HighStmt * {
         const auto &Entry = Stmts[K];
         if (Entry.Kind == StmtKind::Nop) {
