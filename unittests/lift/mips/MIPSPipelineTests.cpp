@@ -2767,6 +2767,292 @@ TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
     }
 }
 
+TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
+  enum class Case {
+    Plain,
+    Argument,
+    StackBeforeTail,
+    SharedRestore,
+    Bypass,
+    SkipRestore,
+    WrongSlot,
+    PartialOverwrite,
+    LateCall,
+    LateLink,
+    StackShort,
+    StackLong,
+    Leaked,
+    Guessed,
+  };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C :
+         {Case::Plain, Case::Argument, Case::StackBeforeTail,
+          Case::SharedRestore, Case::Bypass, Case::SkipRestore, Case::WrongSlot,
+          Case::PartialOverwrite, Case::LateCall, Case::LateLink,
+          Case::StackShort, Case::StackLong, Case::Leaked, Case::Guessed}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(int(C));
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      File.Bytes.resize(0x188);
+      const unsigned Load = File.Is64 ? 64 : 52;
+      for (unsigned I : {0u, 1u})
+        File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
+                 File.Bytes.size(), File.Is64 ? 8 : 4);
+      const bool Wide = isMIPS64(Target);
+      const unsigned Adjust = Wide ? 0x67bd0000 : 0x27bd0000;
+      File.put(0x100, Adjust | 0xffc0, 4);                // allocate 64 bytes
+      File.put(0x104, Wide ? 0xffbf0038 : 0xafbf0038, 4); // save ra
+      File.put(0x108, 0x0c004058, 4);                     // jal first
+      File.put(0x10c, C == Case::Leaked ? 0x03a02025 : 0, 4); // a0 = sp
+      const bool Split = C == Case::SharedRestore || C == Case::Bypass;
+      // One branch returns locally, the other tail calls. Both need the
+      // original link. Only the delay-slot restore serves both paths.
+      File.put(0x110,
+               Split                         ? 0x10400006
+               : C == Case::PartialOverwrite ? 0xa3a00039
+                                             : 0,
+               4);
+      unsigned Restore = Wide ? 0xdfbf0038 : 0x8fbf0038;
+      if (C == Case::WrongSlot)
+        Restore -= 8;
+      File.put(0x114, C == Case::SkipRestore || C == Case::Bypass ? 0 : Restore,
+               4);
+      File.put(0x118,
+               C == Case::LateCall ? 0x0c004058
+               : C == Case::Bypass ? Restore
+                                   : 0,
+               4);
+      File.put(0x11c, C == Case::Argument ? 0x00402025 : 0, 4); // a0 = v0
+      const bool Early = C == Case::StackBeforeTail || C == Case::LateLink;
+      const unsigned Bytes = C == Case::StackShort  ? 48
+                             : C == Case::StackLong ? 80
+                                                    : 64;
+      File.put(0x120, Early ? Adjust | Bytes : 0, 4);
+      File.put(0x124, 0x08004060, 4); // j last
+      File.put(0x128,
+               C == Case::LateLink ? 0x0000f825
+               : Early             ? 0
+                                   : Adjust | Bytes,
+               4);
+      if (Split) {
+        File.put(0x12c, 0x03e00008, 4);
+        File.put(0x130, Adjust | 64, 4);
+      }
+      for (unsigned At : {0x160u, 0x180u}) {
+        File.put(At, 0x03e00008, 4); // jr ra
+        File.put(At + 4, At == 0x160 ? 0x24020007 : 0x24820001, 4);
+      }
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, Target);
+      Image->MIPS->FPABI = Wide ? 1 : 6;
+      Image->Symbols.push_back(
+          {"transfer", Image->Entry, Split ? 52u : 44u, true});
+      Image->Symbols.push_back(Symbol::makeFunc(0x10160, 8));
+      Image->Symbols.push_back(Symbol::makeFunc(0x10180, 8));
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "transfer");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      if (C == Case::Guessed)
+        Image->Symbols.back().IsBoundaryGuess = true;
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      const auto Lower = [&] {
+        return Convert.convert(Low, Target, BinaryFormat::ELF);
+      };
+      if (C != Case::Plain && C != Case::Argument &&
+          C != Case::StackBeforeTail && C != Case::SharedRestore) {
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        continue;
+      }
+      MedFunc Med;
+      ASSERT_NO_THROW(Med = Lower());
+      unsigned Tails = 0;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.IsTailCall) {
+            ++Tails;
+            ASSERT_GE(Op.NumInputs, 1u);
+            EXPECT_TRUE(Op.Inputs[0].isConst());
+            EXPECT_EQ(Op.Inputs[0].ConstVal, 0x10180u);
+          }
+      EXPECT_EQ(Tails, 1u);
+    }
+}
+
+TEST(MIPSScalarCalls, CallerKeepsTheEntryReadsOfARefusedBody) {
+  // The last XOR pair restores the original link. Keep the callee's body
+  // refused until that transport is proved. Its entry can still read a0 and
+  // a1. A prologue save of a2 alone does not require a third argument.
+  enum class Case { Direct, Overwrite, Spill, CallerSetsMore };
+  for (Arch Target :
+       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (Case C :
+         {Case::Direct, Case::Overwrite, Case::Spill, Case::CallerSetsMore}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(int(C));
+      const bool DefineFirst = C == Case::Overwrite;
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      File.Bytes.resize(0x1a0);
+      const unsigned Load = File.Is64 ? 64 : 52;
+      for (unsigned I : {0u, 1u})
+        File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
+                 File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(0x100, 0x67bdffc0, 4); // daddiu sp,sp,-64
+      File.put(0x104, 0xffbf0038, 4); // sd ra,56(sp)
+      File.put(0x108, 0x3c020001, 4); // lui v0,1
+      File.put(0x10c, 0x8c42019c, 4); // lw v0,0x19c(v0)
+      File.put(0x110, 0x10400002, 4); // beqz v0,0x1011c
+      File.put(0x114, 0x24050007, 4); // li a1,7
+      File.put(0x118, 0x24050009, 4); // li a1,9
+      File.put(0x11c, 0x0c004060, 4); // jal opaque
+      File.put(0x120, C == Case::CallerSetsMore ? 0x24060003 : 0, 4);
+      File.put(0x124, 0xdfbf0038, 4);
+      File.put(0x128, 0x03e00008, 4); // jr ra
+      File.put(0x12c, 0x67bd0040, 4);
+      File.put(0x180, 0x67bdfff0, 4); // daddiu sp,sp,-16
+      File.put(0x184,
+               DefineFirst        ? 0x2404000b
+               : C == Case::Spill ? 0xffa60008
+                                  : 0,
+               4);
+      File.put(0x188, DefineFirst ? 0x00801026 : 0x00851026,
+               4);                    // xor v0,a0,a1 or zero
+      File.put(0x18c, 0x3bff0003, 4); // xori ra,ra,3
+      File.put(0x190, 0x3bff0003, 4);
+      File.put(0x194, 0x03e00008, 4);
+      File.put(0x198, 0x67bd0010, 4);
+      File.put(0x19c, 0, 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      Image->Symbols.push_back({"forward", Image->Entry, 48, true});
+      Image->Symbols.push_back({"opaque", 0x10180, 28, true});
+      for (bool Selected : {false, true}) {
+        SCOPED_TRACE(Selected);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        if (Selected)
+          Options.OnlyFunctionEntries = {Image->Entry};
+        Options.EmitDumpOutput = false;
+        Options.OmitRefusedFunctions = true;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        const auto &Body = Result.MedFuncs.front();
+        ASSERT_EQ(Body.Entry, Image->Entry);
+        EXPECT_EQ(Body.Params.size(), DefineFirst ? 0u : 1u);
+        ASSERT_EQ(Body.CallInfos.size(), 1u);
+        if (!DefineFirst)
+          EXPECT_EQ(Body.CallInfos.front().Args.size(),
+                    C == Case::CallerSetsMore ? 3u : 2u);
+      }
+    }
+}
+
+TEST(MIPSScalarCalls, DirectTailSeparatesInputReadsFromCallClobbers) {
+  // The link is restored on both paths. The earlier call kills a0, which
+  // the jump target may still read. The target's own return remains opaque.
+  enum class Path { Call, Bypass, BypassWithValue };
+  for (Arch Target :
+       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (bool Branch : {false, true})
+      for (bool Read : {false, true})
+        for (const auto P : {Path::Call, Path::Bypass, Path::BypassWithValue}) {
+          SCOPED_TRACE(getArchName(Target));
+          SCOPED_TRACE(Branch);
+          SCOPED_TRACE(Read);
+          SCOPED_TRACE(static_cast<unsigned>(P));
+          const bool Join = P != Path::Call;
+          mips_test::ELFBytes File(
+              isMIPSN32(Target)
+                  ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+                  : Target);
+          if (isMIPSN32(Target))
+            File.put(36, 0x80000020, 4);
+          File.Bytes.resize(0x1b0);
+          const unsigned Load = File.Is64 ? 64 : 52;
+          for (unsigned I : {0u, 1u})
+            File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
+                     File.Bytes.size(), File.Is64 ? 8 : 4);
+          File.put(0x100, 0x67bdffc0, 4);
+          File.put(0x104, 0xffbf0038, 4);
+          File.put(0x108, Join ? 0x3c020001 : 0, 4);
+          File.put(0x10c, Join ? 0x8c4201ac : 0, 4);
+          File.put(0x110, Join ? 0x10400003 : 0, 4); // beqz v0,0x10120
+          File.put(0x114, P == Path::BypassWithValue ? 0x24040007 : 0, 4);
+          File.put(0x118, 0x0c004058, 4); // jal first
+          File.put(0x11c, 0x2404000c, 4); // li a0,12
+          File.put(0x120, 0xdfbf0038, 4);
+          File.put(0x124, 0x08004060, 4); // j last
+          File.put(0x128, 0x67bd0040, 4);
+          File.put(0x160, 0x24820003, 4); // addiu v0,a0,3
+          File.put(0x164, 0x03e00008, 4);
+          File.put(0x168, 0x00442026, 4); // xor a0,v0,a0
+          if (Branch) {
+            File.put(0x180, 0x3c020001, 4);
+            File.put(0x184, 0x8c4201ac, 4);
+            File.put(0x188, 0x10400004, 4); // beqz v0,0x1019c
+            File.put(0x18c, 0x2402001f, 4);
+            File.put(0x190, Read ? 0 : 0x24040008, 4); // optional li a0,8
+            File.put(0x194, 0x3882001b, 4);            // xori v0,a0,27
+          } else {
+            File.put(0x180, Read ? 0x3882001b : 0x2402001f, 4);
+          }
+          File.put(0x19c, 0x3bff0003, 4);
+          File.put(0x1a0, 0x3bff0003, 4);
+          File.put(0x1a4, 0x03e00008, 4);
+          File.put(0x1a8, 0, 4);
+          File.put(0x1ac, 0, 4);
+          auto Image = ELFLoader().loadBuffer(File.buffer());
+          ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+          Image->MIPS->FPABI = 1;
+          Image->Symbols.push_back({"forward", Image->Entry, 44, true});
+          Image->Symbols.push_back({"first", 0x10160, 12, true});
+          Image->Symbols.push_back({"last", 0x10180, 44, true});
+          llvm::LLVMContext Context;
+          PipelineOptions Options;
+          Options.EmitDumpOutput = false;
+          Options.OmitRefusedFunctions = true;
+          auto Result = Pipeline().run(*Image, Context, Options);
+          ASSERT_TRUE(Result.Success) << Result.Error;
+          unsigned Seen = 0;
+          for (const auto &Body : Result.MedFuncs)
+            if (Body.Entry == Image->Entry)
+              for (const auto &Call : Body.CallInfos)
+                if (Call.TargetAddr == 0x10180) {
+                  ++Seen;
+                  EXPECT_EQ(Call.Args.size(), unsigned(Read));
+                }
+          EXPECT_EQ(Seen, 1u);
+          CEmitterOptions Emit;
+          Emit.TheArch = Target;
+          Emit.Format = BinaryFormat::ELF;
+          Emit.Image = &*Image;
+          std::string Text;
+          llvm::raw_string_ostream Out(Text);
+          ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+          const auto Call = Text.find("last(", Text.find("forward("));
+          ASSERT_NE(Call, std::string::npos) << Text;
+          const auto Args = Text.substr(Call, Text.find(';', Call) - Call);
+          EXPECT_EQ(Args == "last()", !Read) << Args;
+          EXPECT_EQ(Args.find("__builtin_trap()") != std::string::npos, Read)
+              << Args;
+        }
+}
+
 TEST(MIPSScalarCalls, TailTransfersPreserveTheCompleteIntegerResultCarrier) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})

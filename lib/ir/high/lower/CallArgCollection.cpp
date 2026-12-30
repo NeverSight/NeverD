@@ -31,6 +31,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionNames.h"
@@ -1823,7 +1824,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       const auto Required =
           static_cast<size_t>(std::max<int>(Call.CalleeRegisterArgs, 0));
       if (HeuristicRegisterTail && !CI->ArgumentsFromPrototype) {
+        // A required unknown also has no reaching value. Its consumer is
+        // known even when the rest of the signature is missing.
         while (Recovered > Required &&
+               !ReadUnknownArgument::is(CI->Args[Recovered - 1]) &&
                LeftByCall(CI->Args[Recovered - 1], ParamRegs[Recovered - 1]))
           --Recovered;
         if (Recovered < CI->Args.size())
@@ -1965,6 +1969,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         for (size_t I = 0; I < FromABI.size(); ++I)
           if (!CompleteSetup &&
               (!FromABI[I] || FromABI[I]->Kind == ExprKind::Undef) &&
+              !(I < Recovered && ReadUnknownArgument::is(CI->Args[I])) &&
               !CI->ArgumentsFromPrototype &&
               !CI->ArgumentsInCalleeRegisterOrder && Found[I] &&
               Found[I]->Kind != ExprKind::Undef)

@@ -2582,7 +2582,8 @@ void recoverCallAbi(
     std::vector<va_t> *SummaryKeysRead,
     const std::map<va_t, std::map<uint64_t, uint16_t>> *CalleeFPScalarBytes,
     const std::map<va_t, int> *StackArgumentCallees,
-    const FixedArityBounds *ArityBounds) {
+    const FixedArityBounds *ArityBounds,
+    const std::map<va_t, CalleeEntryRegisters> *EntryRegisterReads) {
   Func.CallInfos.clear();
   int LastStackInputVersion = 0;
   bool BoundFPResult = false;
@@ -4683,6 +4684,18 @@ void recoverCallAbi(
       // A forwarder sets none of them: its callers did.
       if (UnboundIndirect)
         IndirectPrefix = std::max(IndirectPrefix, HandedOnRegisters - 1);
+      int ReadPrefix = 0;
+      const CalleeEntryRegisters *TailInputs = nullptr;
+      if (EntryRegisterReads && CalleeRegArgs < 0 && !CI.IsIndirect &&
+          !IsDirectImport && !IsRelocExtern && !HeaderVariadic &&
+          !ExternalArity && !Op.SourceCallHint && !Op.IntegerCallSignature &&
+          !Op.ScalarCallSignature)
+        if (auto It = EntryRegisterReads->find(CI.TargetAddr);
+            It != EntryRegisterReads->end()) {
+          ReadPrefix = It->second.ReadPrefix;
+          if (Op.IsTailCall)
+            TailInputs = &It->second;
+        }
       if (IntRegArgsApply)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K) {
           if (UnboundIndirect && K > IndirectPrefix)
@@ -4704,7 +4717,7 @@ void recoverCallAbi(
               CalleeRegArgs >= 0 && K >= CalleeRegArgs && !OpenVariadicArity;
           const bool AllowLiveIn =
               !GoAssemblyFuncValueCall &&
-              ((CalleeRegArgs >= 0 && K < CalleeRegArgs) ||
+              ((CalleeRegArgs >= 0 && K < CalleeRegArgs) || K < ReadPrefix ||
                // An untyped i386 kernel call can be variadic (stack only)
                // or use ECX as scratch. A hole before such a write does not
                // by itself establish an incoming parameter of this caller.
@@ -6539,7 +6552,7 @@ void recoverCallAbi(
       if (IntRegArgsApply && !CheckedStackCall && !RegistrationObjectCall) {
         int Known = 0;
         if (!CI.IsIndirect || UseExternalArity || UseVariableArity)
-          Known = std::max(CalleeRegArgs, 0);
+          Known = std::max(CalleeRegArgs, ReadPrefix);
         if (CI.IsIndirect)
           Known = std::max<int>(Known, Op.CalleeRegisterArgs);
         // An amd64 kernel logger spills the entire anonymous register
@@ -6670,7 +6683,27 @@ void recoverCallAbi(
             PartialTail = J - 1;
           }
         }
+        // Remove only a suffix. A later setup still owns its register
+        // position, including any preceding hole.
+        size_t UnreadTail = IntPart.size();
+        if (TailInputs && StackPart.empty())
+          while (UnreadTail) {
+            const auto Slot = IntPartSlots[UnreadTail - 1];
+            if (!TailInputs->Unread.test(Slot) ||
+                !leftGarbageOnSomeWay(IntPart[UnreadTail - 1],
+                                      IntParamRegs[Slot]))
+              break;
+            --UnreadTail;
+          }
         for (size_t I = 0; I < IntPart.size(); ++I) {
+          // An unsummarized callee can still read a word the previous
+          // call destroyed. Preserve this required unknown through
+          // projections that discard optional trailing clobbers.
+          if (IntPartSlots[I] < ReadPrefix &&
+              (IntPart[I].Kind == MedVar::Unspecified ||
+               callLeftovers().containsForRegister(
+                   IntPart[I], IntParamRegs[IntPartSlots[I]])))
+            IntPart[I] = ReadUnknownArgument::make(IntPart[I].Size, TheArch);
           if (IntPartSlots[I] < Known)
             continue;
           const MedVar &Argument = IntPart[I];
@@ -6686,7 +6719,7 @@ void recoverCallAbi(
                !SetInBlock[IntPartSlots[I]] &&
                PartialCallbackRegister(Argument, Register));
           const bool LeftByCall =
-              PartialSetup ||
+              PartialSetup || I >= UnreadTail ||
               callLeftovers().containsForRegister(Argument, Register) ||
               // A register no way into an indirect call sets passes nothing
               // to it, whatever joins bring its leftovers there: a loop

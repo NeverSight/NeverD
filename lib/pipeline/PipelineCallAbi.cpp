@@ -30,6 +30,7 @@
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MIPS/MIPSEntryRegisters.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
@@ -42,6 +43,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
@@ -2106,7 +2108,8 @@ OmittedCalleeMemo::ProbeSignature probeSignature(
     const std::map<va_t, PointerVariableCallee> &PointerCallees,
     const std::set<va_t> &PrototypeArgumentCallees,
     const RelocationSymbolIndex &RelocationSymbols,
-    std::vector<OmittedCalleeMemo::ProbeRead> *Reads) {
+    std::vector<OmittedCalleeMemo::ProbeRead> *Reads,
+    const std::map<va_t, CalleeEntryRegisters> *EntryRegisterReads = nullptr) {
   const auto &TRI = getTargetRegInfo(TheArch);
   // The recovery writes summaries at the entry: read them before it runs.
   std::optional<OmittedCalleeMemo::ProbeRead> EntryRead;
@@ -2120,7 +2123,8 @@ OmittedCalleeMemo::ProbeSignature probeSignature(
                  &CalleeConsumesVaList, /*FrameLocalLeafCallees=*/nullptr,
                  &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
                  &PrototypeArgumentCallees, &RelocationSymbols,
-                 Reads ? &Keys : nullptr, &CalleeFPScalarBytes);
+                 Reads ? &Keys : nullptr, &CalleeFPScalarBytes, nullptr,
+                 nullptr, EntryRegisterReads);
   int MaxRegIdx = -1;
   int MaxIdx = -1;
   OmittedCalleeMemo::ProbeSignature Gives;
@@ -2286,7 +2290,8 @@ void propagateForwardedCallArities(
     const std::set<va_t> &VectorArgumentCallees,
     const std::map<va_t, PointerVariableCallee> &PointerCallees,
     const std::set<va_t> &PrototypeArgumentCallees,
-    const RelocationSymbolIndex &RelocationSymbols) {
+    const RelocationSymbolIndex &RelocationSymbols,
+    const std::map<va_t, CalleeEntryRegisters> *EntryRegisterReads) {
   if (Funcs.empty())
     return;
 
@@ -2361,7 +2366,7 @@ void propagateForwardedCallArities(
         CalleeFPArity, CalleeFPReturnSize, CalleeFPRegs, CalleeFPScalarBytes,
         CalleeHasSret, CalleeIsVariadic, CalleeConsumesVaList, CalleeIntRegs,
         VectorArgumentCallees, PointerCallees, PrototypeArgumentCallees,
-        RelocationSymbols, Holder ? &Reads : nullptr);
+        RelocationSymbols, Holder ? &Reads : nullptr, EntryRegisterReads);
     if (Holder)
       Memo->keepProbe(*Holder, {std::move(Reads), Gives});
     return Gives;
@@ -2438,7 +2443,7 @@ void propagateForwardedCallArities(
                   CalleeFPScalarBytes, CalleeHasSret, IsVariadic,
                   CalleeConsumesVaList, CalleeIntRegs, VectorArgumentCallees,
                   PointerCallees, PrototypeArgumentCallees, LocalRelocations,
-                  &Reads);
+                  &Reads, EntryRegisterReads);
               Speculative[W] =
                   OmittedCalleeMemo::Probe{std::move(Reads), std::move(Gives)};
             } catch (...) {
@@ -3095,6 +3100,44 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
   }
 }
 
+// A missing return proof leaves a native body out of both C projections.
+// Its original entry can still read register arguments before it writes
+// them. Keep this lower bound independent of the complete signatures. It
+// cannot close a variadic call or prove an outgoing stack area private.
+static std::map<va_t, CalleeEntryRegisters>
+mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
+                       llvm::ArrayRef<const MedFunc *> Bodies,
+                       const std::map<va_t, int> &Known) {
+  std::map<va_t, CalleeEntryRegisters> Reads;
+  if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
+      !mips::hasClassicProcedureMode(Image))
+    return Reads;
+  std::set<va_t> Missing;
+  for (const auto *Body : Bodies)
+    for (const auto Entry : directCallTargets(*Body))
+      if (!Known.contains(Entry) &&
+          !Result.CallPrototypeArguments.count(Entry) &&
+          !Result.CallUserPrototypes.count(Entry) &&
+          !Image.findImportAt(Entry) && !Image.isImportStubAt(Entry) &&
+          !Image.functionHasBytePatch(Entry))
+        Missing.insert(Entry);
+  if (Missing.empty())
+    return Reads;
+  const auto Note = [&](const LowFunc &Low) {
+    auto Evidence = mipsCalleeEntryRegisters(Image, Low);
+    if (Evidence.ReadPrefix || Evidence.Unread.any())
+      Reads.emplace(Low.Entry, Evidence);
+  };
+  for (const auto &Body : Result.LowFuncs)
+    if (Missing.erase(Body.Entry))
+      Note(Body);
+  if (!Missing.empty()) {
+    const std::vector<va_t> Entries(Missing.begin(), Missing.end());
+    visitOmittedCallSignatureBodies(Image, Result, Entries, Note);
+  }
+  return Reads;
+}
+
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations, bool SourceParameterReads,
@@ -3164,6 +3207,16 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
             : Own.emplace(summarizeCallee(MF, Img));
     Maps.note(MF.Entry, Summary);
   }
+  const auto EntryReads =
+      mipsEntryRegisterReads(Img, Result, SignatureBodies, CalleeRegArity);
+  const auto *EntryEvidence = EntryReads.empty() ? nullptr : &EntryReads;
+  // A body whose call reads this run's entry evidence needs a fresh probe.
+  if (EntryEvidence)
+    for (size_t I = Result.MedFuncs.size(); I < SignatureBodies.size(); ++I)
+      if (KeptBodies[I] &&
+          llvm::any_of(directCallTargets(*SignatureBodies[I]),
+                       [&](va_t K) { return EntryReads.contains(K); }))
+        KeptBodies[I] = nullptr;
 
   // A pure tail-call forwarder `T f(args){return g(args);}` lowers at -O2 to a
   // lone `b g`.  It carries its incoming arguments straight into the call, so
@@ -3341,7 +3394,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       CalleeRegArity, CalleeTotalArity, CalleeFPArity, CalleeFPReturnSize,
       CalleeFPRegs, CalleeFPScalarBytes, CalleeHasSret, CalleeIsVariadic,
       CalleeConsumesVaList, CalleeIntRegs, VectorArgumentCallees,
-      PointerCallees, Result.CallPrototypeArguments, RelocationSymbols);
+      PointerCallees, Result.CallPrototypeArguments, RelocationSymbols,
+      EntryEvidence);
 
   // Unused incoming registers still precede the stack suffix. The
   // locations proved at entry outrank a partial body in both passes.
@@ -3369,13 +3423,14 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       fixedArityBounds(SignatureBodies, Img.Arch, Img, AllFuncNames,
                        &RelocationSymbols, CalleeRegArity);
   auto recover = [&](MedFunc &MF, std::vector<va_t> *Keys = nullptr) {
-    recoverCallAbi(
-        MF, Img.Arch, AllFuncNames, &Img, &CalleeRegArity, &CalleeTotalArity,
-        &CalleeFPArity, &CalleeFPReturnSize, &CalleeFPRegs, &CalleeHasSret,
-        &CalleeIsVariadic, &CalleeConsumesVaList, &FrameLocalLeafCallees,
-        &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
-        &Result.CallPrototypeArguments.get(), &RelocationSymbols, Keys,
-        &CalleeFPScalarBytes, &StackArgumentCallees, &ArityBounds);
+    recoverCallAbi(MF, Img.Arch, AllFuncNames, &Img, &CalleeRegArity,
+                   &CalleeTotalArity, &CalleeFPArity, &CalleeFPReturnSize,
+                   &CalleeFPRegs, &CalleeHasSret, &CalleeIsVariadic,
+                   &CalleeConsumesVaList, &FrameLocalLeafCallees,
+                   &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
+                   &Result.CallPrototypeArguments.get(), &RelocationSymbols,
+                   Keys, &CalleeFPScalarBytes, &StackArgumentCallees,
+                   &ArityBounds, EntryEvidence);
   };
   for (MedFunc &F : Result.MedFuncs)
     recover(F);
