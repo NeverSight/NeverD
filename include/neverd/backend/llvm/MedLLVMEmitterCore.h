@@ -293,6 +293,17 @@ public:
   }
 
 private:
+  // Only the shard pipeline can take responsibility for verifying the
+  // emitted module before the first pass, including on a retry.
+  friend class Pipeline;
+  enum class Verification { Emitter, ShardPipeline };
+  std::unique_ptr<llvm::Module>
+  emitImpl(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
+           const std::string &ModName, Arch TheArch,
+           const std::vector<std::pair<va_t, std::string>> &Imports,
+           const BinaryImage *Img, BinaryFormat Fmt, bool MergeableGlobals,
+           const std::vector<char> *BodyMask, Verification Owner);
+
   llvm::ArrayRef<MedFunc> SourceCalleeDeclarations;
   const MedFunc *PortableBody = nullptr;
   const PreparedPortableX87Function *PortableInterface = nullptr;

@@ -2443,28 +2443,32 @@ TEST(PipelineOutcome, ShardExceptionsReturnAfterEveryWorkerFinishes) {
 
 TEST(PipelineOutcome,
      ShardVerifierRetainsOriginalDiagnosticAndRejectsPartialOutput) {
-  llvm::LLVMContext Context;
-  std::atomic<unsigned> Finished{0};
-  auto Result = PipelineTestPeer::runShards(
-      {}, Context, 3, 2, true,
-      [&](unsigned Shard, llvm::LLVMContext &ShardContext) {
-        PipelineTestPeer::LLVMEmissionResult Emission;
-        Emission.Module = shardModule(
-            ShardContext, "function_" + std::to_string(Shard), Shard != 1);
-        Emission.UnhandledValueIntrinsics = Shard + 1;
-        Finished.fetch_add(1);
-        return Emission;
-      });
-  EXPECT_EQ(Finished.load(), 3u);
-  EXPECT_EQ(Result.Module, nullptr);
-  EXPECT_TRUE(Result.LLVMVerifierFailed);
-  EXPECT_EQ(Result.UnhandledValueIntrinsics, 6u);
-  EXPECT_NE(Result.Error.find("LLVM shard 1 verification failed"),
-            std::string::npos)
-      << Result.Error;
-  EXPECT_NE(Result.Error.find("does not have terminator"), std::string::npos)
-      << Result.Error;
-  EXPECT_NE(Result.Error.find("function_1"), std::string::npos) << Result.Error;
+  for (bool NoOpt : {true, false}) {
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Context;
+    std::atomic<unsigned> Finished{0};
+    auto Result = PipelineTestPeer::runShards(
+        {}, Context, 3, 2, NoOpt,
+        [&](unsigned Shard, llvm::LLVMContext &ShardContext) {
+          PipelineTestPeer::LLVMEmissionResult Emission;
+          Emission.Module = shardModule(
+              ShardContext, "function_" + std::to_string(Shard), Shard != 1);
+          Emission.UnhandledValueIntrinsics = Shard + 1;
+          Finished.fetch_add(1);
+          return Emission;
+        });
+    EXPECT_EQ(Finished.load(), 3u);
+    EXPECT_EQ(Result.Module, nullptr);
+    EXPECT_TRUE(Result.LLVMVerifierFailed);
+    EXPECT_EQ(Result.UnhandledValueIntrinsics, 6u);
+    EXPECT_NE(Result.Error.find("LLVM shard 1 verification failed"),
+              std::string::npos)
+        << Result.Error;
+    EXPECT_NE(Result.Error.find("does not have terminator"), std::string::npos)
+        << Result.Error;
+    EXPECT_NE(Result.Error.find("function_1"), std::string::npos)
+        << Result.Error;
+  }
 }
 
 TEST(PipelineOutcome, MissingShardModuleHasAnOwnedDiagnostic) {

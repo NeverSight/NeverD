@@ -1269,6 +1269,16 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
                      const BinaryImage *Img_, BinaryFormat Fmt,
                      bool MergeableGlobals_,
                      const std::vector<char> *BodyMask) {
+  return emitImpl(Funcs, LCtx, ModName, TheArch, Imports, Img_, Fmt,
+                  MergeableGlobals_, BodyMask, Verification::Emitter);
+}
+
+std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
+    const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
+    const std::string &ModName, Arch TheArch,
+    const std::vector<std::pair<va_t, std::string>> &Imports,
+    const BinaryImage *Img_, BinaryFormat Fmt, bool MergeableGlobals_,
+    const std::vector<char> *BodyMask, Verification Owner) {
 
   // A rejected generation must not expose RETURN bindings into an
   // earlier module, including when input validation throws.
@@ -2140,7 +2150,6 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     }
   }
 
-  std::string VerifyErr;
   // The module is one DSP state context, including ordinary sibling bodies
   // and declarations whose state operations belong to another source shard.
   // The hart can return into a sibling with C disabled. Prevent automatic
@@ -2165,9 +2174,14 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
         if (AvoidMSA)
           mips::applyNoMSASourceAttributes(Function);
       }
-  llvm::raw_string_ostream VES(VerifyErr);
-  if (llvm::verifyModule(*Mod_, &VES))
-    syncWarning() << "med_llvm_emitter: verification: " << VerifyErr << "\n";
+  // Retain the diagnostic before a final frame proof can reject a module.
+  // Otherwise the shard pipeline verifies it on receipt.
+  if (Owner == Verification::Emitter || !FinalRegistrationFrameProofs.empty()) {
+    std::string VerifyErr;
+    llvm::raw_string_ostream VES(VerifyErr);
+    if (llvm::verifyModule(*Mod_, &VES))
+      syncWarning() << "med_llvm_emitter: verification: " << VerifyErr << "\n";
+  }
 
   for (const auto &Proof : FinalRegistrationFrameProofs)
     if (auto Error = Proof()) {

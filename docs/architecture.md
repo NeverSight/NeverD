@@ -18681,7 +18681,16 @@ The emitter names every refused body it writes before it throws the first
 one's reason. A shard checks only the bodies it writes, since the shards'
 masks partition the unit, and a retry only the bodies it keeps; a module
 that merely filters bodies out, as the SDK's view of one function, still
-checks every one (`setMaskedBodiesOwnedElsewhere`). A resolved call that only
+checks every one (`setMaskedBodiesOwnedElsewhere`).
+
+`Pipeline::runLLVMShardPipeline` verifies each emitted module before the
+first pass, including on retries, and again before serialization. Either
+failure rejects the shard with its diagnostic. A direct call to
+`MedLLVMEmitter::emit` runs its own verifier. When a final registration
+frame proof can reject a module before handoff, the emitter also keeps
+its diagnostic before that proof.
+
+A resolved call that only
 the linked module shows short of arguments, as when two shards declared a
 callee without a prototype with different fixed prefixes, leaves its body
 declared only at the shard link, with its source identity, and noted the same

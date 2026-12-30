@@ -249,9 +249,11 @@ Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
         Emitter.setSourceMap(Result.Sources.get());
       }
       try {
-        Result.Module = Emitter.emit(Funcs, ShardCtx, "neverd_output", TheArch,
-                                     Imports, &Img, Fmt,
-                                     /*MergeableGlobals=*/true, &Mask);
+        // runLLVMShardPipeline verifies each attempt before optimization.
+        Result.Module = Emitter.emitImpl(
+            Funcs, ShardCtx, "neverd_output", TheArch, Imports, &Img, Fmt,
+            /*MergeableGlobals=*/true, &Mask,
+            MedLLVMEmitter::Verification::ShardPipeline);
       } catch (const std::exception &) {
         // Any other error, and a refusal the unit cannot name, fails the
         // shard with the emitter's text.
