@@ -2703,3 +2703,92 @@ TEST(SymMBAProductField, RechecksShiftPolarityAfterFactoringALowWord) {
       }
   }
 }
+
+TEST(SymMBAProductField, ChecksBothPolaritiesOfAComplementedLowWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto S = C.mkAdd(C.mkMul(X, X), C.mkMul(Y, Y));
+  for (unsigned N : {1u, 3u}) {
+    auto K = C.mkConst(5, (1u << N) - 1);
+    auto Low = C.mkExtract(S, 0, N);
+    auto Masked = C.mkAnd(S, K);
+    for (bool Signed : {false, true}) {
+      for (bool Adjust : {false, true}) {
+        auto D = Adjust ? C.mkAdd(Low, C.mkOne(N)) : C.mkNot(Low);
+        auto View = Signed ? C.mkSExt(D, 5) : C.mkZExt(D, 5);
+        auto In = C.mkAdd(C.mkMul(View, X), C.mkMul(Masked, Y));
+        MBAOptions O;
+        O.MaxWork = 128;
+        O.VerifySamples = 0;
+        auto R = simplifyMBADeep(C, In, O);
+        if (N == 1 || (!Signed && !Adjust)) {
+          auto Bias = Signed ? C.mkNeg(X) : C.mkMul(K, X);
+          auto Factor = Signed ? C.mkAdd(Y, X) : C.mkSub(Y, X);
+          EXPECT_EQ(R.Expr, C.mkAdd(Bias, C.mkMul(Masked, Factor)));
+          EXPECT_LT(R.Work, O.MaxWork);
+        }
+        SymEvalPlan Check(C, R.Expr);
+        for (unsigned A = 0; A < 32; ++A)
+          for (unsigned B = 0; B < 32; ++B) {
+            const auto Mask = (1u << N) - 1, Top = 1u << (N - 1);
+            const auto U = (A * A + B * B) & Mask;
+            const auto T = (Adjust ? U + 1 : ~U) & Mask;
+            const auto V = Signed ? ((T ^ Top) - Top) : T;
+            ASSERT_EQ(Check.evalU64({A, B}), (A * V + B * U) & 31);
+          }
+      }
+    }
+  }
+}
+
+TEST(SymMBAProductField, KeepsCarriesInsideTheDisplacedLowWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto S = C.mkAdd({C.mkMul(X, X), C.mkMul(X, Y), C.mkMul(Y, Y)});
+  auto Masked = C.mkAnd(S, C.mkConst(5, 7));
+  for (unsigned Delta : {1u, 3u, 7u}) {
+    auto T = C.mkAdd(C.mkExtract(S, 0, 3), C.mkConst(3, Delta));
+    auto In = C.mkAdd(C.mkMul(X, C.mkZExt(T, 5)), C.mkMul(Y, Masked));
+    MBAOptions O;
+    O.MaxWork = 128;
+    O.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, In, O);
+    EXPECT_LT(R.Work, O.MaxWork);
+    EXPECT_LT(C.readabilityCost(R.Expr), C.readabilityCost(In));
+    SymEvalPlan Check(C, R.Expr);
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B) {
+        const auto U = (A * A + A * B + B * B) & 7;
+        ASSERT_EQ(Check.evalU64({A, B}), (A * ((U + Delta) & 7) + B * U) & 31);
+      }
+  }
+}
+
+TEST(SymMBAProductField, MovesInversionOnlyBelowTheFirstZeroFillBit) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto D = C.mkConst(5, 2);
+  auto Shift = C.mkShl(X, C.mkZExt(C.mkExtract(Y, 1, 2), 5));
+  for (unsigned Mask : {7u, 15u}) {
+    auto K = C.mkConst(5, Mask);
+    auto Gate = C.mkAnd(K, C.mkNot(C.mkXor(C.mkLShr(C.mkNot(X), D), Shift)));
+    auto In = shiftedGateProduct(C, X, Y, Gate);
+    MBAOptions O;
+    O.MaxWork = 512;
+    O.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, In, O);
+    auto NoFill = C.mkAnd(K, C.mkXor(C.mkLShr(X, D), Shift));
+    auto Short = C.mkMul(C.mkAdd(X, Y), NoFill);
+    if (Mask == 7)
+      EXPECT_EQ(R.Expr, Short);
+    else
+      EXPECT_NE(R.Expr, Short);
+    SymEvalPlan Check(C, R.Expr);
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B) {
+        const auto S = A << ((B >> 1) & 3);
+        const auto Field = Mask & ~((((~A) & 31) >> 2) ^ S);
+        ASSERT_EQ(Check.evalU64({A, B}), ((A + B) * Field) & 31);
+      }
+  }
+}

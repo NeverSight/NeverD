@@ -5055,9 +5055,134 @@ SymRef joinTopPowers(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 SymRef readShiftedProduct(SymContext &, SymRef, WorkBudget &, size_t,
                           bool Paired = false);
 
-// A low-word extraction may have distributed into every arithmetic
-// operand. Recompute the same canonical projection from the unmasked
-// source; equal widths or equal low masks alone are not a certificate.
+// Compare the extension of a low word with a masked copy of a
+// product. Reconstruct the truncation in the context: the builder
+// may have distributed it into every operand.
+struct ProductViews {
+  SymContext &Ctx;
+  WorkBudget &Budget;
+  size_t Bytes;
+  SymRef Low, Masked, X, Y, Other;
+  bool Signed;
+
+  SymRef project(SymRef Source, size_t Cost) {
+    // The low-word projector and width walk both memoize a shared
+    // factor. Still charge the second reference and reserve the
+    // projection stack and visited index for a cold constructor.
+    auto Work = Cost + 8;
+    if (Ctx.op(Source) == SymOp::Add &&
+        Ctx.numOperands(Source) <= limits::kMaxSliceProductFactors)
+      for (auto Child : Ctx.operands(Source)) {
+        if (Ctx.op(Child) != SymOp::Mul || Ctx.numOperands(Child) != 2)
+          continue;
+        auto Repeated = Ctx.operand(Child, 0);
+        if (Repeated == Ctx.operand(Child, 1) && isBitwise(Ctx.op(Repeated)))
+          Work -= readingCost(Ctx, Repeated) - 1;
+      }
+    if (!Budget.canConsume(Work) ||
+        Cost + 8 > Bytes / (4 * sizeof(std::pair<SymRef, bool>)))
+      return {};
+    Budget.consume(Work);
+    return Ctx.fitsU64(Source) ? Ctx.mkExtract(Source, 0, Ctx.width(Low))
+                               : SymRef{};
+  }
+
+  // Preserve the distinct sign fill. A pair of shifts can reuse
+  // the original word without repeating its projected subterms.
+  SymRef signFill(SymRef Source) {
+    const auto W = Ctx.width(Source);
+    auto N = Ctx.mkConst(W, W - Ctx.width(Low));
+    return Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkAShr(Ctx.mkShl(Source, N), N)), Other);
+  }
+
+  SymRef join(SymRef Source, SymRef V, bool Shift) {
+    if (V == Low) {
+      if (Shift)
+        return signFill(Source);
+      // Only a single sign bit is the negative of its zero extension.
+      auto Sum = Signed ? Ctx.mkSub(Y, X) : Ctx.mkAdd(X, Y);
+      return Ctx.mkMul(Masked, Sum);
+    }
+    if (!Budget.canConsume(8))
+      return {};
+    Budget.consume(8);
+    if (Ctx.mkNot(V) == Low ||
+        (Ctx.width(Low) == 1 && Ctx.mkAdd(V, Ctx.mkOne(1)) == Low)) {
+      // A complement stays inside the truncation. In a zero
+      // extension it subtracts the field from its mask, not -1.
+      if (Shift)
+        return signFill(Ctx.mkNot(Source));
+      auto Bias = Signed ? Ctx.mkNeg(X) : Ctx.mkMul(Ctx.operand(Masked, 0), X);
+      auto Scale = Signed ? Ctx.mkAdd(Y, X) : Ctx.mkSub(Y, X);
+      return Ctx.mkAdd(Bias, Ctx.mkMul(Masked, Scale));
+    }
+    // Prove the displaced reading by rebuilding it. A bias can
+    // cross the field boundary, so apply the mask after adding.
+    if (Ctx.op(Low) != SymOp::Add || !Ctx.isConst(Ctx.operand(Low, 0)) ||
+        Ctx.numOperands(Low) > limits::kMaxSliceProductFactors ||
+        Ctx.op(V) != SymOp::Add ||
+        Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+      return {};
+    auto K = Ctx.operand(Low, 0);
+    if (Ctx.mkAdd(V, K) != Low)
+      return {};
+    auto Adjusted = Ctx.mkAdd(Source, Ctx.mkZExt(K, Ctx.width(Source)));
+    if (Shift)
+      return signFill(Adjusted);
+    auto Product = Ctx.mkMul(Ctx.mkAnd(Ctx.operand(Masked, 0), Adjusted), X);
+    return Ctx.mkAdd(Signed ? Ctx.mkNeg(Product) : Product, Other);
+  }
+
+  SymRef fold(SymRef Root, SymRef View, size_t Cost, ProductFold &Status) {
+    const auto Bits = Ctx.width(Low);
+    const bool Shift = Signed && Bits != 1;
+    const bool Refine =
+        Budget.available() / kFactorPasses >= limits::kStructuralFactorMaxEdges;
+    const bool Biased =
+        Ctx.op(Low) == SymOp::Add && Ctx.isConst(Ctx.operand(Low, 0));
+    SymRef Out;
+    bool Read = Refine;
+    // Reusing the word via two shifts conceals interior projections.
+    // A bias may also need to be rebuilt. Refine the narrow digits
+    // independently instead when they can still be combined.
+    if (Shift && (Biased || Cost + 4 >= readingCost(Ctx, View) ||
+                  !Budget.canConsume(Cost + 8) || Refine)) {
+      if (readingCost(Ctx, View) > 2 * limits::kMaxBooleanBoundaryNodes ||
+          sizeof(SliceSum) > Bytes || !Budget.consume(4))
+        return Root;
+      SliceSum Sum{Ctx, Budget, Bytes - sizeof(SliceSum), Bits, 1, {}, {}};
+      auto Digit = Sum.projectLowDigits(Low, Refine || Biased);
+      if (Digit == Low)
+        return Root;
+      if (Refine)
+        Digit = Sum.factor(Digit);
+      Out = Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkSExt(Digit, Ctx.width(Root))), Other);
+      Bytes = Sum.Bytes;
+    } else {
+      auto Source = Ctx.operand(Masked, 1);
+      auto V = project(Source, Cost);
+      if (!V)
+        return Root;
+      Out = join(Source, V, Shift);
+      if (!Out)
+        return Root;
+      Read &= V != Low;
+    }
+    bool Local = !Refine;
+    if (Read && !Budget.unlimited())
+      if (auto Short = readShiftedProduct(Ctx, Out, Budget, Bytes, true)) {
+        Out = Short;
+        Local = true;
+      }
+    if (readingCost(Ctx, Out) >= readingCost(Ctx, Root))
+      return Root;
+    if (!Budget.unlimited() && (Local || Budget.available() / kFactorPasses <
+                                             limits::kStructuralFactorMaxEdges))
+      Status = ProductFold::Local;
+    return Out;
+  }
+};
+
 SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
                         WorkBudget &Budget, size_t Bytes, ProductFold &Status) {
   const auto W = Ctx.width(Root);
@@ -5083,68 +5208,15 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
         const bool Shift = Signed && Bits != 1;
         const auto Cost = readingCost(Ctx, Source);
         if (Cost > limits::kMaxBooleanBoundaryNodes ||
-            (Shift &&
-             Budget.available() / limits::kStructuralFactorMaxEdges >= Cost))
+            (Shift && Budget.unlimited()))
           continue;
         const auto X = Ctx.operand(P, 1 - I), Y = Ctx.operand(Q, 1 - J);
         if (Ctx.numOperands(X) > limits::kMaxSliceProductFactors ||
             Ctx.numOperands(Y) > limits::kMaxSliceProductFactors ||
             Ctx.op(X) == SymOp::Add || Ctx.op(Y) == SymOp::Add)
           continue;
-        // If there is room to refine the product, keep the narrow
-        // arithmetic visible to the next walk. Two shifts hide the
-        // structure and are only worthwhile as a final local reading.
-        SymRef Out;
-        const bool Refine = Budget.available() / kFactorPasses >=
-                            limits::kStructuralFactorMaxEdges;
-        if (Shift && (Cost + 4 >= readingCost(Ctx, View) ||
-                      !Budget.canConsume(Cost + 8) || Refine)) {
-          if (readingCost(Ctx, View) > 2 * limits::kMaxBooleanBoundaryNodes ||
-              sizeof(SliceSum) > Bytes || !Budget.consume(4))
-            return Root;
-          SliceSum Sum{Ctx, Budget, Bytes - sizeof(SliceSum), Bits, 1, {}, {}};
-          auto Digit = Sum.projectLowDigits(Low, Refine);
-          if (Digit == Low)
-            return Root;
-          // Recover a shared factor before stopping at a local reading.
-          if (Refine)
-            Digit = Sum.factor(Digit);
-          Out = Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkSExt(Digit, W)), Q);
-          if (Refine)
-            if (auto Short =
-                    readShiftedProduct(Ctx, Out, Budget, Sum.Bytes, true)) {
-              Out = Short;
-              if (readingCost(Ctx, Out) < readingCost(Ctx, Root))
-                Status = ProductFold::Local;
-            }
-        } else {
-          // One projection, both products and their join. Leave room for a
-          // projection stack and a visited index even on a cold constructor.
-          const auto Work = Cost + 8;
-          if (!Budget.canConsume(Work) ||
-              Work > Bytes / (4 * sizeof(std::pair<SymRef, bool>)))
-            return Root;
-          Budget.consume(Work);
-          if (!Ctx.fitsU64(Source) || Ctx.mkExtract(Source, 0, Bits) != Low)
-            return Root;
-          if (Shift) {
-            // Preserve the distinct sign fill. A pair of shifts can reuse
-            // the original word without repeating its projected subterms.
-            auto N = Ctx.mkConst(W, W - Bits);
-            auto S = Ctx.mkAShr(Ctx.mkShl(Source, N), N);
-            Out = Ctx.mkAdd(Ctx.mkMul(X, S), Q);
-          } else {
-            // Only a single sign bit is the negative of its zero extension.
-            auto Sum = Signed ? Ctx.mkSub(Y, X) : Ctx.mkAdd(X, Y);
-            Out = Ctx.mkMul(Masked, Sum);
-          }
-        }
-        if (readingCost(Ctx, Out) >= readingCost(Ctx, Root))
-          return Root;
-        if (!Budget.unlimited() && Budget.available() / kFactorPasses <
-                                       limits::kStructuralFactorMaxEdges)
-          Status = ProductFold::Local;
-        return Out;
+        ProductViews Pair{Ctx, Budget, Bytes, Low, Masked, X, Y, Q, Signed};
+        return Pair.fold(Root, View, Cost, Status);
       }
     }
   return Root;
@@ -5456,15 +5528,29 @@ struct ShiftedProduct {
            (Ctx.op(V) == SymOp::Not && Ctx.isVar(Ctx.operand(V, 0)));
   }
 
-  SymRef inverted(SymRef V) {
+  SymRef inverted(SymRef V, unsigned Live) {
     if (Ctx.op(V) == SymOp::Not)
       return Ctx.operand(V, 0);
-    if (Ctx.op(V) == SymOp::Xor && Ctx.numOperands(V) == 2)
-      for (unsigned I = 0; I < 2; ++I) {
-        auto X = Ctx.operand(V, I);
-        if (Ctx.op(X) == SymOp::Not)
-          return Ctx.mkXor(Ctx.operand(X, 0), Ctx.operand(V, 1 - I));
+    if (Ctx.op(V) != SymOp::Xor ||
+        Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+      return {};
+    Children Ops(Ctx.operands(V));
+    for (auto &X : Ops) {
+      if (Ctx.op(X) == SymOp::Not) {
+        X = Ctx.operand(X, 0);
+        return Ctx.mkXor(Ops);
       }
+      // A complemented source still complements all observed bits
+      // of a logical right shift only below its first zero-fill bit.
+      if (Ctx.op(X) != SymOp::LShr)
+        continue;
+      auto Y = Ctx.operand(X, 0), N = Ctx.operand(X, 1);
+      if (Ctx.op(Y) == SymOp::Not && Ctx.isConst(N) &&
+          Ctx.constWords(N).front() <= Ctx.width(X) - Live) {
+        X = Ctx.mkLShr(Ctx.operand(Y, 0), N);
+        return Ctx.mkXor(Ops);
+      }
+    }
     return {};
   }
 
@@ -5503,7 +5589,7 @@ struct ShiftedProduct {
     const auto X = Invert ? Ctx.operand(A, 0) : A;
     // ~X - ~Y = Y - X. In one bit addition has the same residue.
     if (Invert && K == Mask && (Live > 1 || Ctx.op(B) == SymOp::Not))
-      if (auto D = inverted(B))
+      if (auto D = inverted(B, Live))
         return Ctx.mkSub(D, X);
     // Collect X + k*(X+Y). If k reaches exactly the last live
     // bit, XOR may replace addition without changing that parity.
@@ -5538,7 +5624,7 @@ struct ShiftedProduct {
     if (isLogicalSelfShift(Ctx, R))
       return Ctx.mkZero(Ctx.width(R));
     if (Op == SymOp::Not)
-      if (auto A = inverted(Ctx.operand(R, 0)))
+      if (auto A = inverted(Ctx.operand(R, 0), Live))
         return A;
     const auto N = Ctx.numOperands(R);
     if (Op == SymOp::Xor && N <= limits::kMaxSliceProductFactors) {
@@ -5559,6 +5645,12 @@ struct ShiftedProduct {
       if (Changed)
         return Ctx.mkXor(Ops);
     }
+    if (Op == SymOp::Add && N == 3 && Ctx.isConst(Ctx.operand(R, 0)) &&
+        Ctx.constWords(Ctx.operand(R, 0)).front() == 1) {
+      auto D = Ctx.mkSub(Ctx.operand(R, 1), Ctx.mkNot(Ctx.operand(R, 2)));
+      if (readingScore(Ctx, D) < readingScore(Ctx, R))
+        return D;
+    }
     if (Op == SymOp::Add && N == 3)
       for (unsigned I = 0; I < 3; ++I) {
         auto A = Ctx.operand(R, I), B = Ctx.operand(R, (I + 1) % 3),
@@ -5578,6 +5670,9 @@ struct ShiftedProduct {
     auto A = Ctx.operand(R, 0), B = Ctx.operand(R, 1);
     if (Op == SymOp::Add)
       return sum(R, A, B, Live);
+    // Through two observed bits a square depends on parity alone.
+    if (Op == SymOp::Mul && A == B && Live <= 2)
+      return Live == 1 ? A : Ctx.mkAnd(A, Ctx.mkOne(Ctx.width(R)));
     if (Op == SymOp::And && Ctx.isConst(A) && Ctx.constWords(A).front() == 1 &&
         scaledAtom(Ctx, B)) {
       if (!(Ctx.constWords(Ctx.operand(B, 0)).front() & 1))
@@ -5594,8 +5689,8 @@ struct ShiftedProduct {
       }
     }
     if (Op == SymOp::And || Op == SymOp::Or)
-      if (auto X = inverted(A))
-        if (auto Y = inverted(B))
+      if (auto X = inverted(A, Live))
+        if (auto Y = inverted(B, Live))
           return Ctx.mkNot(Op == SymOp::And ? Ctx.mkOr(X, Y) : Ctx.mkAnd(X, Y));
     return R;
   }
@@ -5663,7 +5758,8 @@ SymRef readShiftedProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
       Ctx.width(Root) > 64 ||
       // Two views share one index, but each has its own input edges.
       Cost > (Paired ? 2 : 1) * limits::kStructuralFactorMaxEdges ||
-      (Budget.available() / kFactorPasses >=
+      (!Paired &&
+       Budget.available() / kFactorPasses >=
            limits::kStructuralFactorMaxEdges &&
        Budget.available() >= Cost * Cost) ||
       sizeof(ShiftedProduct) > Bytes ||
