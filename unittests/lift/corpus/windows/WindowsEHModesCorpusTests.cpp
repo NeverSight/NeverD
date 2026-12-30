@@ -2188,6 +2188,46 @@ TEST(WindowsEHModesCorpus, Arm64InterlockedRetriesOnlyTheProvedFeatureRead) {
   }
 }
 
+TEST(WindowsEHModesCorpus, ThumbGuardDoesNotConsumeTheSecondArgumentHome) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe/"
+                     "seh_probe-msvc-arm-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  constexpr size_t Text = 0x400;
+  // The prologue pushes R0 and R1, then the helper encodes and checks a
+  // cookie below them. The caller has just lost R1 to another call. Change
+  // the body from LDR R3,[R7,#120] (R0) to [R7,#124] (R1) without touching
+  // either the guard or the frame layout.
+  ASSERT_EQ(Bytes.substr(Text + 0x156, 2), StringRef("\xbb\x6f", 2));
+  for (bool ReadsSecond : {false, true}) {
+    SCOPED_TRACE(ReadsSecond);
+    auto Patched = Bytes.str();
+    if (ReadsSecond)
+      Patched[Text + 0x156] ^= 0x40;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-thumb-home", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Path.str().str(), 120, {}, LLVM, "c");
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Call =
+          StringRef(*Source).split("sub_401134(9, ").second.split('\n').first;
+      ASSERT_FALSE(Call.empty());
+      EXPECT_EQ(Call.contains("__builtin_trap()"), ReadsSecond) << Call.str();
+      EXPECT_EQ(Call.starts_with("0)"), !ReadsSecond) << Call.str();
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, ThumbCookieAccountsForTheSlotInItsCaller) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe/"

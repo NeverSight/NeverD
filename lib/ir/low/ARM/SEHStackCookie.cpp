@@ -330,6 +330,17 @@ bool isArm32CookieFailure(const BinaryImage &Image, va_t Entry) {
          matches(Code, {0xb403, 0xe92d, 0x4800, 0x46eb, 0x2002, 0xdefb});
 }
 
+std::optional<Arm32CookieSites> arm32CookieSites(const BinaryImage &Image,
+                                                 const LowFunc &Function) {
+  const auto Pair = prove(Image, Function);
+  if (!Pair || !Pair->Open)
+    return {};
+  return Arm32CookieSites{
+      Pair->Open,       Pair->End,
+      Pair->Cookie,     Pair->FailureBegin,
+      Pair->OnMismatch, Function.ExceptionMetadata->GSCookie->CookieOffset};
+}
+
 std::optional<LowFunc> projectArm32StackCookie(const BinaryImage &Image,
                                                const LowFunc &Function) {
   auto Pair = prove(Image, Function);
