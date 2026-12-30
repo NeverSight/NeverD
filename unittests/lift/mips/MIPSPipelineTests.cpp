@@ -8,6 +8,7 @@
 /// ABI recovery, source emission and the target's LLVM data layout.
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/pipeline/PipelineCallAbiDetail.h"
 #include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
@@ -3318,19 +3319,21 @@ TEST(MIPSScalarCalls, CallerKeepsTheEntryReadsOfARefusedBody) {
     }
 }
 
-TEST(MIPSScalarCalls, DirectTailSeparatesInputReadsFromCallClobbers) {
+TEST(MIPSScalarCalls, DirectTransfersSeparateInputReadsFromCallClobbers) {
   // The link is restored on both paths. The earlier call kills a0, which
-  // the jump target may still read. The target's own return remains opaque.
-  enum class Path { Call, Bypass, BypassWithValue };
+  // the final callee may still read. The target's own return remains opaque.
+  enum class Path { Call, Bypass, BypassWithValue, Ordinary };
   for (Arch Target :
        {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
     for (bool Branch : {false, true})
       for (bool Read : {false, true})
-        for (const auto P : {Path::Call, Path::Bypass, Path::BypassWithValue}) {
+        for (const auto P : {Path::Call, Path::Bypass, Path::BypassWithValue,
+                             Path::Ordinary}) {
           SCOPED_TRACE(getArchName(Target));
           SCOPED_TRACE(Branch);
           SCOPED_TRACE(Read);
           SCOPED_TRACE(static_cast<unsigned>(P));
+          const bool Ordinary = P == Path::Ordinary;
           const bool Join = P != Path::Call;
           mips_test::ELFBytes File(
               isMIPSN32(Target)
@@ -3344,16 +3347,31 @@ TEST(MIPSScalarCalls, DirectTailSeparatesInputReadsFromCallClobbers) {
             File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
                      File.Bytes.size(), File.Is64 ? 8 : 4);
           File.put(0x100, 0x67bdffc0, 4);
-          File.put(0x104, 0xffbf0038, 4);
+          File.put(0x104, Ordinary ? 0xffb00038 : 0xffbf0038, 4);
           File.put(0x108, Join ? 0x3c020001 : 0, 4);
           File.put(0x10c, Join ? 0x8c4201ac : 0, 4);
           File.put(0x110, Join ? 0x10400003 : 0, 4); // beqz v0,0x10120
-          File.put(0x114, P == Path::BypassWithValue ? 0x24040007 : 0, 4);
+          File.put(0x114,
+                   Ordinary                     ? 0x03e08025
+                   : P == Path::BypassWithValue ? 0x24040007
+                                                : 0,
+                   4);
           File.put(0x118, 0x0c004058, 4); // jal first
           File.put(0x11c, 0x2404000c, 4); // li a0,12
-          File.put(0x120, 0xdfbf0038, 4);
-          File.put(0x124, 0x08004060, 4); // j last
-          File.put(0x128, 0x67bd0040, 4);
+          if (Ordinary) {
+            // Keep the link in s0 across both calls. The earlier call
+            // clobbers a0 on just one of the paths into the second jal.
+            File.put(0x120, 0x0c004060, 4); // jal last
+            File.put(0x124, 0, 4);
+            File.put(0x128, 0x0200f825, 4); // move ra,s0
+            File.put(0x12c, 0xdfb00038, 4); // ld s0,56(sp)
+            File.put(0x130, 0x03e00008, 4);
+            File.put(0x134, 0x67bd0040, 4);
+          } else {
+            File.put(0x120, 0xdfbf0038, 4);
+            File.put(0x124, 0x08004060, 4); // j last
+            File.put(0x128, 0x67bd0040, 4);
+          }
           File.put(0x160, 0x24820003, 4); // addiu v0,a0,3
           File.put(0x164, 0x03e00008, 4);
           File.put(0x168, 0x00442026, 4); // xor a0,v0,a0
@@ -3375,24 +3393,42 @@ TEST(MIPSScalarCalls, DirectTailSeparatesInputReadsFromCallClobbers) {
           auto Image = ELFLoader().loadBuffer(File.buffer());
           ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
           Image->MIPS->FPABI = 1;
-          Image->Symbols.push_back({"forward", Image->Entry, 44, true});
+          Image->Symbols.push_back(
+              {"forward", Image->Entry, Ordinary ? 56u : 44u, true});
           Image->Symbols.push_back({"first", 0x10160, 12, true});
           Image->Symbols.push_back({"last", 0x10180, 44, true});
           llvm::LLVMContext Context;
           PipelineOptions Options;
           Options.EmitDumpOutput = false;
           Options.OmitRefusedFunctions = true;
+          if (Ordinary)
+            Options.OnlyFunctionEntries = {Image->Entry};
           auto Result = Pipeline().run(*Image, Context, Options);
           ASSERT_TRUE(Result.Success) << Result.Error;
-          unsigned Seen = 0;
-          for (const auto &Body : Result.MedFuncs)
-            if (Body.Entry == Image->Entry)
-              for (const auto &Call : Body.CallInfos)
-                if (Call.TargetAddr == 0x10180) {
-                  ++Seen;
-                  EXPECT_EQ(Call.Args.size(), unsigned(Read));
-                }
-          EXPECT_EQ(Seen, 1u);
+          const auto Check = [&](const PipelineResult &Recovered) {
+            unsigned Seen = 0;
+            for (const auto &Body : Recovered.MedFuncs)
+              if (Body.Entry == Image->Entry)
+                for (const auto &Call : Body.CallInfos)
+                  if (Call.TargetAddr == 0x10180) {
+                    ++Seen;
+                    EXPECT_EQ(Call.Args.size(), unsigned(Read));
+                  }
+            EXPECT_EQ(Seen, 1u);
+          };
+          Check(Result);
+          if (Ordinary) {
+            // Single-function LLVM emission recovers CallInfos again
+            // after HighIR preparation has rewritten the call clobber.
+            PipelineResult Again;
+            Again.MedFuncs = Result.MedFuncs;
+            copyCallSignatureFacts(Result, Again);
+            Again.OmittedCallees = Result.OmittedCallees;
+            Again.CalleeSignatureMemo = Result.CalleeSignatureMemo;
+            recoverModuleCallAbi(*Image, Again, {{Image->Entry, "forward"}},
+                                 true, true);
+            Check(Again);
+          }
           CEmitterOptions Emit;
           Emit.TheArch = Target;
           Emit.Format = BinaryFormat::ELF;

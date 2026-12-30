@@ -4894,7 +4894,7 @@ void recoverCallAbi(
       if (UnboundIndirect)
         IndirectPrefix = std::max(IndirectPrefix, HandedOnRegisters - 1);
       int ReadPrefix = 0;
-      const CalleeEntryRegisters *TailInputs = nullptr;
+      const CalleeEntryRegisters *EntryInputs = nullptr;
       if (EntryRegisterReads && CalleeRegArgs < 0 && !CI.IsIndirect &&
           !IsDirectImport && !IsRelocExtern && !HeaderVariadic &&
           !ExternalArity && !Op.SourceCallHint && !Op.IntegerCallSignature &&
@@ -4902,8 +4902,7 @@ void recoverCallAbi(
         if (auto It = EntryRegisterReads->find(CI.TargetAddr);
             It != EntryRegisterReads->end()) {
           ReadPrefix = It->second.ReadPrefix;
-          if (Op.IsTailCall)
-            TailInputs = &It->second;
+          EntryInputs = &It->second;
         }
       if (IntRegArgsApply)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K) {
@@ -6973,15 +6972,17 @@ void recoverCallAbi(
             PartialTail = J - 1;
           }
         }
-        // Remove only a suffix. A later setup still owns its register
-        // position, including any preceding hole.
+        // A previous call can leave one path without an argument. When
+        // recovering an optimized body, the clobber itself may be gone.
+        // Drop only an unread suffix lacking a value on some path. A
+        // later argument retains its position, including preceding holes.
         size_t UnreadTail = IntPart.size();
-        if (TailInputs && StackPart.empty())
+        if (EntryInputs && StackPart.empty())
           while (UnreadTail) {
             const auto Slot = IntPartSlots[UnreadTail - 1];
-            if (!TailInputs->Unread.test(Slot) ||
-                !leftGarbageOnSomeWay(IntPart[UnreadTail - 1],
-                                      IntParamRegs[Slot]))
+            if (!EntryInputs->Unread.test(Slot) ||
+                setOnEveryWay(Func, IntPart[UnreadTail - 1], callLeftovers(),
+                              DefSites))
               break;
             --UnreadTail;
           }
