@@ -204,20 +204,42 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadPythonCodeLimitIntegerMaximum)},
             {"format", CodeFormat}}),
-      tool(
-          "list_wasm_module", WasmModuleOperation,
-          "List this WebAssembly module's functions (part functions, "
-          "filtered by name) or its data segments (part data): each "
-          "segment's memory address, size and file offset, and the bytes "
-          "of a small one. read_file_bytes reads a larger one.",
-          page({{"part", {{"type", "string"}, {"enum", {"functions", "data"}}}},
-                {"filter", Filter}})),
+      tool("list_wasm_module", WasmModuleOperation,
+           "Inspect WebAssembly functions (default, filter by name), data, "
+           "summary counts, imports, exports, types, tables, elements or tags. "
+           "Use function_index including imports for instructions, exceptions, "
+           "calls, direct callers or a direct path to target_index. Use flow "
+           "to trace arguments, results and memory, fields for memory only. "
+           "Optional max_depth for path, flow and fields. Check "
+           "analysis_complete. "
+           "Part slot requires slot, optional table and known env.tableBase "
+           "as table_base. Initial state only. Continue at next_offset.",
+           page({{"part",
+                  {{"type", "string"},
+                   {"enum",
+                    {"functions", "data", "summary", "imports", "exports",
+                     "types", "tables", "elements", "tags", "slot",
+                     "instructions", "calls", "exceptions", "callers", "path",
+                     "flow", "fields"}}}},
+                 {"function_index", integer(0, UINT32_MAX)},
+                 {"target_index", integer(0, UINT32_MAX)},
+                 {"reuse_summaries", {{"type", "boolean"}}},
+                 {"max_depth", Depth},
+                 {"table", integer(0, UINT32_MAX)},
+                 {"slot", integer(0, UINT32_MAX)},
+                 {"table_base", integer(0, UINT32_MAX)},
+                 {"filter", Filter}})),
       tool("read_wasm_source", WasmSourceOperation,
            "Read the C NeverD recovers from this WebAssembly module, or "
-           "from one function of it by name. The C reads linear memory at "
+           "from one definition by function name or exact function_index. "
+           "Set infer_fields to project candidate fields with offset names. "
+           "Use list_wasm_module for indices, instructions and calls. The C "
+           "reads linear memory at "
            "plain addresses, the data segments' addresses. left_out names "
            "a function the C leaves out and why. Continue at next_offset.",
            {{"function", Node},
+            {"function_index", integer(0, UINT32_MAX)},
+            {"infer_fields", {{"type", "boolean"}}},
             {"offset", integer(0, std::numeric_limits<int>::max())},
             {"limit",
              integer(1, ::neverd::limits::binary_tools::
@@ -1291,6 +1313,12 @@ compactResult(const std::string &Operation, const Json &Arguments,
   }
   if (Operation == WasmModuleOperation) {
     copy(Payload, Out, {"part"});
+    if (member(Payload, "part") != "functions" &&
+        member(Payload, "part") != "data") {
+      for (const auto &[Name, Value] : Payload.items())
+        Out[Name] = Ordered(Value);
+      return {encode(Out), false};
+    }
     if (member(Payload, "part") == "data")
       return {encode(table(Payload, std::move(Out),
                            {"index", "address", "size", "file_offset", "bytes"},
@@ -1314,8 +1342,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
   }
   if (Operation == WasmSourceOperation) {
     copy(Payload, Out,
-         {"function", "offset", "total_lines", "next_offset", "complete",
-          "left_out", "left_out_total"});
+         {"function", "function_index", "offset", "total_lines", "next_offset",
+          "complete", "left_out", "left_out_total"});
     const auto &Body = member(Payload, "text");
     return {code(std::move(Out),
                  Body.is_string() ? Body.get<std::string>() : "",

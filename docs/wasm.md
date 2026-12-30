@@ -9,7 +9,7 @@ lowered to LowIR, then go through MedIR, HighIR and HighC.
 ```sh
 python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd wasm module.wasm --inventory
-build-release/bin/neverd wasm module.wasm --inspect='{"part":"calls","function_index":0}'
+build-release/bin/neverd wasm module.wasm --inspect='{"part":"flow","function_index":0}'
 build-release/bin/neverd wasm module.wasm --function=add --function=1 --json
 build-release/bin/neverd wasm module.wasm --function=2 --infer-fields
 build-release/bin/neverd wasm module.wasm -o module.c
@@ -39,13 +39,15 @@ A standalone worker session for the original module also offers two
 Wasm-specific tools. `list_wasm_module` pages the functions, filtered by name, or the data
 segments, showing the bytes of a small one; `read_file_bytes` reads a larger
 one. `read_wasm_source` pages the C of the whole module, or of one function by
-name. A module with more functions than one read covers
+`function` (name) or `function_index` (exact module index). Supply at most
+one selector. A module with more functions than one read covers
 (`kToolsWasmWholeSourceMaxFunctions` in
 `tools/common/binary/ResourceLimits.h`) is read a function at a time.
 
-### Inspecting one module from the CLI or SDK
+### Inspecting one module from Tools, MCP or Harness
 
-Pass a JSON query to `neverd wasm module.wasm --inspect`. Use this option on
+Use `list_wasm_module` on an opened module. Pass the same JSON object to
+`neverd wasm module.wasm --inspect` for JSON output. Use this option on
 its own without `--function` or `--inventory`. The SDK also accepts these
 queries as the sole `inspect` option of `neverd_wasm_recover_json_v1`, for
 example `{"inspect":{"part":"calls","function_index":42,"limit":10}}`.
@@ -123,7 +125,8 @@ Page with `offset` and `limit` in rows of the requested view. Continue at
 `next_offset`. For `slot`, `elements` or `flow`, supply `table_base` when the
 value of the immutable i32 import `env.tableBase` is known. An unresolved
 slot is never mapped to a neighboring function. Inspecting an import as a
-body fails explicitly.
+body fails explicitly. The existing `functions` and `data` views use the
+ordinary inventory. Workbench attachments retain their document permissions.
 
 ## Components
 
@@ -177,7 +180,7 @@ call still reads the runtime table and checks its signature.
 ### Optional field views
 
 Use `neverd wasm module.wasm --function=2 --infer-fields`. In
-the SDK source request, set `"infer_fields":true`.
+`read_wasm_source` or the SDK source request, set `"infer_fields":true`.
 The default keeps ordinary scalar addresses. The option is separate from
 inventory and inspection. Use `fields` with `max_depth` 2 to inspect the
 corresponding access evidence.

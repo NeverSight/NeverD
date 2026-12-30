@@ -22,11 +22,11 @@ build-release/bin/neverd wasm module.wasm -o module.c
 
 不开会话时，`neverd_wasm_recover_json_v1`（`neverd/sdk/NeverDCAPISession.h`）以 JSON 报告给出同样的 C：源码；模块定义的每个函数的索引、名称、文件偏移以及可能的 `refusal`；每个数据段的字节在文件中的位置，以及活动段放入内存的地址。选项可以只读取按 C 名称或索引指定的函数，也可以只列出函数而不读取任何代码。取消探针在函数之间轮询。
 
-原生加载器不读取的模块，在智能体会话中提供两个工具。`list_wasm_module` 分页列出函数（可按名称过滤）或数据段，小数据段直接给出字节，较大的段用 `read_file_bytes` 读取。`read_wasm_source` 分页读取整个模块的 C，或按名称读取单个函数的 C。函数多于一次读取上限（`tools/common/binary/ResourceLimits.h` 中的 `kToolsWasmWholeSourceMaxFunctions`）的模块按函数逐个读取。
+原生加载器不读取的模块，在智能体会话中提供两个工具。`list_wasm_module` 分页列出函数（可按名称过滤）或数据段，小数据段直接给出字节，较大的段用 `read_file_bytes` 读取。`read_wasm_source` 分页读取整个模块的 C，或按名称 `function` 或模块索引 `function_index` 读取单个函数的 C。两个选择条件互斥。函数多于一次读取上限（`tools/common/binary/ResourceLimits.h` 中的 `kToolsWasmWholeSourceMaxFunctions`）的模块按函数逐个读取。
 
-### 通过命令行或 SDK 查看模块
+### 通过 Tools、MCP 或 Harness 查看模块
 
-命令行可传入 JSON 查询对象，例如 `neverd wasm module.wasm --inspect='{"part":"calls","function_index":0}'`。该选项输出 JSON，不能与 `--inventory` 或 `--function` 同用。SDK 可以把以下查询作为 `neverd_wasm_recover_json_v1` 的唯一选项 `inspect`，例如 `{"inspect":{"part":"calls","function_index":42,"limit":10}}`。查询指令时只解码指定函数，不生成 C，也不要求整个模块能放入 VM 文档。
+在已打开的 WASM 对象上调用 `list_wasm_module`。命令行可直接使用相同的查询对象，例如 `neverd wasm module.wasm --inspect='{"part":"flow","function_index":0}'`。该选项输出 JSON，不能与 `--inventory` 或 `--function` 同用。SDK 可以把以下查询作为 `neverd_wasm_recover_json_v1` 的唯一选项 `inspect`，例如 `{"inspect":{"part":"calls","function_index":42,"limit":10}}`。查询指令时只解码指定函数，不生成 C，也不要求整个模块能放入 VM 文档。
 
 | part | 输入和结果 |
 | --- | --- |
@@ -49,7 +49,7 @@ build-release/bin/neverd wasm module.wasm -o module.c
 
 `flow` 的间接调用始终保留 `resolution: runtime`。对于常量槽位或至多 32 个槽位的范围，`initial_candidates` 列出初始表中签名匹配的候选，掩码可以排除区间内不可能的槽位。空槽、未知槽及签名不匹配等情况可查 `initial_issues`。`initial_lookup` 区分常量、有限范围、范围过大和工作量受限。导入表和运行中发生修改的表可能指向其他函数，这些候选不参与直接调用图。
 
-分页参数 `offset` 和 `limit` 按当前视图的行计数，下一页使用 `next_offset`。仅当已知不可变 i32 导入项 `env.tableBase` 的值时，才给 `slot`、`elements` 或 `flow` 提供 `table_base`。未解析槽位不会绑定到相邻函数。请求导入函数的函数体会明确失败。
+分页参数 `offset` 和 `limit` 按当前视图的行计数，下一页使用 `next_offset`。仅当已知不可变 i32 导入项 `env.tableBase` 的值时，才给 `slot`、`elements` 或 `flow` 提供 `table_base`。未解析槽位不会绑定到相邻函数。请求导入函数的函数体会明确失败。原有 `functions` 和 `data` 视图继续使用模块清单。工作台附着会话沿用原有文档访问权限。
 
 ## 组成
 
@@ -91,7 +91,7 @@ build-release/bin/neverd wasm module.wasm -o module.c
 
 ### 可选字段视图
 
-命令行可用 `neverd wasm module.wasm --function=2 --infer-fields`，SDK 源码请求可传 `"infer_fields":true`。默认使用普通标量地址。字段视图不能和模块清单或检查查询一起使用。查看依据时，可以查询 `fields` 并将 `max_depth` 设为 2。
+命令行可用 `neverd wasm module.wasm --function=2 --infer-fields`，`read_wasm_source` 和 SDK 源码请求可传 `"infer_fields":true`。默认使用普通标量地址。字段视图不能和模块清单或检查查询一起使用。查看依据时，可以查询 `fields` 并将 `max_depth` 设为 2。
 
 对于满足条件的 wasm32 访存，恢复流程在 HighIR 中给具体的地址使用位置绑定显示类型。类型名记录函数索引、根参数和每次加载的偏移。例如 `nd_record_f2_p0_at8` 表示从函数 2 的参数 0 加偏移 8 处读出的地址，`field_16` 表示该地址再偏移 16 字节的成员。这些是候选布局，无法据此推断源代码类名或对象实际大小。空隙保持未知。重复使用的稳定地址可以生成带类型的局部变量。原来的整数 ABI 和 32 位地址读取保持不变。来源不明、地址计算不支持、宽度冲突、字段重叠及原子访问等情形保留普通访存。证据受限时，可能只有部分访问采用字段视图。
 
