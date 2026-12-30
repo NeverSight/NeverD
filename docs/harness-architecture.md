@@ -255,6 +255,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Offline calibration.** Both controls reproduced all 88 requests from the earlier file tasks. Only the effort changed on 28 pending reads. Seven drafts received a full index. In separate tests, all 48 valid references passed and all 384 damaged or unsupported references failed. These are not live-model speed or accuracy measurements.
 
+**New questions, four rounds, 256 turns; serial → combined.** Exact answers 47/56 → 54/56, strict passes 45/56 → 53/56, end-to-end P90 11639 → 11402 ms, tokens across 56 comparable pairs 197633 → 194197. With overlapping IDs, strict passes were 17/20 → 19/20. File P90 rose from 5234 to 6521 ms. Both overall P90s came from untreated text questions. Correct answers citing the wrong record fell from 3 to 0 when only the index was added to the one-pass control.
+
+**Diagnostic only.** Turn 214 had a wrong public answer and an internal citation marker in the response log. We counted it as a failure, kept its cost and time, and never repeated it. Only 255 turns have full grades. The subsequent isolation fix was tested offline only. One strict regression and slower file tasks rule out enabling this by default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Optional cross-machine channels

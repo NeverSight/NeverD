@@ -144,6 +144,10 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **Calibrazione offline.** I due controlli hanno riprodotto tutte le 88 richieste delle precedenti attività sui file. Per 28 letture in attesa è cambiato solo il livello. Sette bozze hanno ricevuto l’indice completo. Test separati hanno accettato tutti i 48 riferimenti validi e respinto tutti i 384 riferimenti alterati o privi di riscontro. Questi risultati non misurano né velocità né accuratezza del modello in uso.
 
+**Nuove domande, quattro cicli e 256 turni: lettura sequenziale → versione combinata.** Risposte esatte: 47/56 → 54/56; verifiche rigorose superate: 45/56 → 53/56; P90 della durata complessiva: 11639 → 11402 ms; token per 56 coppie confrontabili: 197633 → 194197. Con ID comuni a origine e destinazione, le verifiche rigorose superate sono state 17/20 → 19/20. Per i file il P90 è salito da 5234 a 6521 ms. Entrambi i P90 complessivi corrispondono a domande di solo testo non modificate. Risposte corrette con numero di record errato prima e dopo l’aggiunta del solo indice al controllo a passaggio singolo: 3 → 0.
+
+**Solo per la diagnosi.** Al turno 214 la risposta era errata e nel registro della risposta era presente un marcatore interno di citazione. Il turno è stato conteggiato come errore, inclusi tempo e consumo, senza ripeterlo. Solo 255 turni hanno una valutazione completa. La successiva correzione dell’isolamento è stata provata solo offline. Una regressione nella verifica rigorosa e tempi più lunghi sui file impediscono di attivare l’opzione per impostazione predefinita.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Collaborazione facoltativa tra computer

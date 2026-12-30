@@ -144,6 +144,10 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **Étalonnage hors ligne.** Les deux témoins ont reproduit les 88 requêtes des tâches précédentes sur fichiers. Seul le niveau a changé pour 28 lectures en attente. Sept brouillons ont reçu l’index complet. Des tests distincts ont validé les 48 références correctes et rejeté les 384 références altérées ou sans preuve. Ces chiffres ne mesurent ni la vitesse ni la précision du modèle en ligne.
 
+**Nouvelles questions, quatre séries et 256 tours : lecture séquentielle → combinaison.** Réponses exactes : 47/56 → 54/56 ; contrôles stricts réussis : 45/56 → 53/56 ; P90 de bout en bout : 11639 → 11402 ms ; jetons pour 56 paires comparables : 197633 → 194197. En présence d’identifiants communs aux deux colonnes, le nombre de contrôles stricts réussis est de 17/20 → 19/20. Pour les fichiers, le P90 est passé de 5234 à 6521 ms. Les deux P90 globaux correspondent à des questions de texte inchangées. Nombre de réponses exactes citant le mauvais numéro d’enregistrement, avant et après le seul ajout de l’index au témoin en une passe : 3 → 0.
+
+**Diagnostic uniquement.** Au tour 214, la réponse était fausse et le journal de réponse contenait une marque de citation interne. Ce tour compte comme un échec, durée et consommation comprises, sans nouvel essai. Seuls 255 tours ont une évaluation complète. La correction ultérieure de l’isolation a été testée hors ligne uniquement. Une régression au contrôle strict et le ralentissement des tâches sur fichiers justifient le maintien de la désactivation par défaut.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Collaboration facultative entre machines

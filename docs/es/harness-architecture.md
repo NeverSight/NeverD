@@ -144,6 +144,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Calibración sin conexión.** Los dos controles reprodujeron las 88 solicitudes de las tareas anteriores con archivos. En 28 lecturas pendientes solo cambió el nivel. Siete borradores recibieron el índice completo. En pruebas aparte, se aceptaron las 48 referencias válidas y se rechazaron las 384 alteradas o sin respaldo. Estas cifras no miden la velocidad ni la precisión del modelo en vivo.
 
+**Preguntas nuevas, cuatro rondas y 256 turnos: lectura secuencial → combinación.** Respuestas correctas: 47/56 → 54/56; pruebas estrictas superadas: 45/56 → 53/56; P90 de extremo a extremo: 11639 → 11402 ms; tokens en 56 pares comparables: 197633 → 194197. Con identificadores compartidos entre origen y destino, se superaron 17/20 → 19/20 pruebas estrictas. En las tareas con archivos, el P90 subió de 5234 a 6521 ms. Ambos P90 globales correspondieron a preguntas de texto sin cambios. Respuestas correctas con número de registro erróneo al añadir solo el índice al control de una pasada: 3 → 0.
+
+**Solo para diagnóstico.** En el turno 214 la respuesta fue incorrecta y el registro de la respuesta contenía una marca de cita interna. Se contó como fallo, con su tiempo y consumo, sin repetirlo. Solo 255 turnos tienen una evaluación completa. La corrección posterior del aislamiento se probó únicamente sin conexión. Hubo una regresión en la prueba estricta y las tareas con archivos tardaron más, por lo que la opción sigue desactivada por defecto.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Colaboración opcional entre equipos

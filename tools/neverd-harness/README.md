@@ -9444,6 +9444,94 @@ records. For both files and shared IDs, require lower total and P90
 pre-draft request time, lower end-to-end P90 and fewer tokens than
 `onePass`. The main comparison must also improve on `serial`.
 
+#### Measured outcome: diagnostic only, default unchanged
+
+We repeated the offline checks on `dev` `50b907a556c` before dispatch.
+All five arms used the same Release build and `morph-dsv41flash-1214`
+through Responses. The four rounds used exactly 256 user turns, with
+925 model requests and 832,933 tokens (681,672 input, 151,261 output).
+
+**Why this is not a passing study.** At turn 214 the public answer had
+the wrong digest. It contained no citation marker, but the model
+response log did. The isolation check stopped the run before it wrote
+a grade. We ran only the 42 untouched turns on the same build, starting
+at a session boundary. The full-report check rejected the 255 grades.
+Nothing was rerun or given a replacement grade. The tables count the
+rejected turn as a failure and retain its five requests, 7,247 ms and
+4,646 tokens from the independent usage and timing log. All 256 turns
+had native usage. The saved profile's checksum changed after the last
+process loaded its settings. Projects used temporary data directories;
+the recorded route, model alias, build and study stayed the same.
+
+**Main comparison, including the text controls**
+
+| Arm | Exact | Strict | P90 (ms) | Tokens |
+| --- | ---: | ---: | ---: | ---: |
+| `serial` | 47/56 | 45/56 | 11,639 | 197,633 |
+| `combined` | 54/56 | 53/56 | 11,402 | 194,197 |
+
+There were eight exact gains and one loss, nine strict gains and one
+loss. The lost pair involved an extra search and a different public
+answer on a discovery task. A correct submitted value did not earn
+credit for a wrong public answer. Both overall P90 observations were
+untreated text controls. Holding those eight timings fixed to either
+arm, swapping all 48 file timings did not move rank 51. The 237 ms
+drop in overall P90 does **not** demonstrate faster file handling.
+
+**File questions only**
+
+| Arm | Exact | Strict | P90 (ms) | Tokens |
+| --- | ---: | ---: | ---: | ---: |
+| `serial` | 39/48 | 37/48 | 5,234 | 160,633 |
+| `onePass` | 47/48 | 41/48 | 6,176 | 147,691 |
+| `indexed` | 46/48 | 46/48 | 5,951 | 146,428 |
+| `quick` | 47/48 | 42/48 | 5,616 | 146,984 |
+| `combined` | 46/48 | 45/48 | 6,521 | 156,535 |
+
+**Where the time went.** The first two numeric columns below cover the
+44 direct file questions per arm. The last three cover the 20 lookups
+whose source and target IDs overlap. For turn 214, the four calls before
+the final response count toward the wait, including the extra step.
+
+| Arm | Before draft: total / P90 (ms) | Draft reasoning tokens | Shared IDs: exact / strict | Shared P90 (ms) | Shared tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `serial` | 121,592 / 3,775 | 4,878 | 17/20 · 17/20 | 4,992 | 66,208 |
+| `onePass` | 127,444 / 4,123 | 7,996 | 20/20 · 18/20 | 6,576 | 62,763 |
+| `indexed` | 124,908 / 3,856 | 7,746 | 19/20 · 19/20 | 6,179 | 63,572 |
+| `quick` | 122,420 / 3,701 | 6,903 | 20/20 · 18/20 | 6,259 | 61,569 |
+| `combined` | 127,909 / 3,877 | 9,421 | 19/20 · 19/20 | 7,247 | 66,869 |
+
+- With the one-pass prompt held fixed, the index alone reduced correct
+  answers with a wrong record from three to zero. Validated citations
+  rose from 21 to 26 of 28 offers. The combined arm also had 26 valid
+  citations, one plain answer and one rejected turn, **not** 28 proofs.
+  All 20 shared-ID requests in each experimental arm retained the
+  direction cue. Against serial, the two shared-ID strict gains came
+  from two repetitions of the same question.
+- Routing alone reduced pre-draft P90 from 4,123 to 3,701 ms but left
+  three wrong records. Together the switches reduced it to 3,877 ms
+  while increasing total pre-draft time by 465 ms. On direct questions
+  the time from first progress to the end of the draft rose from 30,479
+  to 38,273 ms. The two slowest combined file turns spent 6,680 and
+  5,267 ms in the draft itself. These timings do not identify a provider
+  bottleneck.
+- File P90 rose 24.59% against serial and 5.59% against one-pass. Even
+  excluding the **entire** five-arm block containing turn 214 as a
+  sensitivity check, file P90 was 5,234 / 6,142 / 6,362 ms for
+  serial / one-pass / combined. Dropping one shared-ID question at a
+  time changed the combined minus one-pass shared P90 difference from
+  −238 to +2,111 ms. Do not select a winner on this small panel.
+
+**After measurement, offline only.** An extra tool call can invalidate
+the evidence chain without ending the privacy obligation. We reproduced
+that failure class on loopback. The original raw response was not kept,
+so the exact field at turn 214 is unknown. Once a citation is offered,
+the runtime buffers the rest of that turn, keeps only public text and
+decoded calls for audit and replay, and rejects a batch containing a
+private marker in a call ID, name or argument. It does not rewrite a
+claimed record or waive a failed read. The numbers above predate this
+fix. Neither switch is enabled by default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

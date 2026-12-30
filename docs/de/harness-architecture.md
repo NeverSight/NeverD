@@ -144,6 +144,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Offline-Kalibrierung.** Beide Kontrollgruppen reproduzierten alle 88 Anfragen der früheren Dateiaufgaben. Für 28 ausstehende Lesevorgänge änderte sich nur die Stufe. Sieben Entwürfe erhielten einen vollständigen Index. In separaten Tests bestanden alle 48 gültigen Belege die Prüfung, alle 384 manipulierten oder unbelegten Verweise fielen durch. Dies misst weder die Geschwindigkeit noch die Genauigkeit des Live-Modells.
 
+**Neue Aufgaben, vier Runden, 256 Durchläufe: sequenziell → kombiniert.** Richtige Antworten: 47/56 → 54/56. Strenge Prüfung bestanden: 45/56 → 53/56. P90 der Gesamtdauer: 11639 → 11402 ms. Token für 56 vergleichbare Paare: 197633 → 194197. Bei überlappenden Quell- und Ziel-IDs bestanden 17/20 → 19/20 die strenge Prüfung. Bei Dateiaufgaben stieg der P90 von 5234 auf 6521 ms. Beide Gesamtwerte stammten aus unveränderten Textaufgaben. Richtige Antworten mit falscher Datensatznummer, Einzeldurchlauf ohne → mit Index, jeweils ohne Änderung der Lesestufe: 3 → 0.
+
+**Nur zur Diagnose.** In Durchlauf 214 war die Antwort falsch und im Antwortprotokoll stand eine interne Quellenmarkierung. Er zählte als Fehlschlag samt Zeit und Verbrauch und wurde nicht wiederholt. Nur 255 Durchläufe wurden vollständig bewertet. Die nachträgliche Korrektur der Trennung wurde nur offline getestet. Wegen einer Verschlechterung bei der strengen Prüfung und längerer Dateiaufgaben bleibt die Funktion standardmäßig aus.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Optionale rechnerübergreifende Zusammenarbeit
