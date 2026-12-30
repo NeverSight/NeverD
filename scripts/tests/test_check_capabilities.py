@@ -3433,6 +3433,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "cli": [
                     "neverd wasm",
                     "neverd wasm --function",
+                    "neverd wasm --infer-fields",
+                    "neverd wasm --inspect",
                     "neverd wasm --inventory",
                     "neverd wasm --json",
                     "neverd wasm --o",
