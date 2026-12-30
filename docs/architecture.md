@@ -26896,6 +26896,14 @@ A product of expanded rows can be reduced one row at a time, including
 a quadratic row. The pass reserves the join and the full limb product
 of two wide scales. A row that does not fit stays in the product.
 
+One lower-degree product of the same two words may accompany the
+binomial row. Keep it separate. A mismatching interior coefficient
+contributes its difference from the expected weight, times the original
+monomial. On complementary masks, each pair `A*B` is even. Thus
+`A^(d-i)*B^i` can ignore the top `min(i, d-i)` bits of that difference,
+but a lower bit still needs a correction. This argument does not
+apply to overlapping or merely similar masks.
+
 An asymmetric row may contain a quadratic layer times `S^(d-2)` and a
 correction at one endpoint. Starting from the other endpoint, the first
 two interior columns determine the two unknown scales without dividing
@@ -27016,9 +27024,30 @@ inside the common factor. A high bit cannot disappear just because the
 low word matches. Building the correction and materializing a wide zero
 each need their own work and storage.
 
-A single remaining term stays open to nested search. For a newly
-formed product, a tight budget can permit only a local finish. The
-identity is exact, but the choice of reading is local to those options.
+For two explicit weights the pass computes the coefficient sum or
+difference at its original width. A pair of opposite columns can also
+transfer a factor to the surviving product: when every set bit of
+`R` is in `L`, `P*L - P*R + (L^R)*(A-P)` equals `(L^R)*A`. The
+verifier reads the actual proposed product, including all surviving
+terms. A successful full-width identity check can replace the sampled
+guard; an unrecognized result still takes the usual verification path.
+
+An extracted low word and a masked factor are interchangeable only
+after comparing the actual projection. Adding a bias before extraction
+must keep the carry inside the field. Complementing a zero-extended
+field subtracts it from the field mask, not from an all-ones word.
+A one-bit sign extension is the negative of the unsigned bit. For wider
+signed fields the sign fill stays attached to the narrow result.
+
+A surviving term normally remains open to nested search. A bounded
+local pass can instead read a shifted product, indexing shared words
+by both the expression and the number of observed low bits. A right
+shift or a shift count needs the full input; an extraction also needs
+the offset. An inverted logical shift source complements only the bits
+below the first zero-fill bit. Partial readings are never returned as
+standalone full-width results.
+
+The identity is exact, but a local choice of reading depends on the options.
 When a parent reuses that result, it uses the shortened child rather
 than the original one. The same restriction applies to the parent:
 a later request with more work can still simplify the retained words.
