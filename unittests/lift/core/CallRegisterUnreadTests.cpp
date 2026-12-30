@@ -1166,6 +1166,64 @@ TEST(CallRegisterUnread, AStatedVariadicFunctionNamesItsFixedParameters) {
   EXPECT_FALSE(Fixed.VariadicFrom.count(Callee));
 }
 
+TEST(CallRegisterUnread, ADeclarationOnlySuppliesWordsThatReachTheThunk) {
+  constexpr va_t Caller = 0x1000, Thunk = 0x2000;
+  constexpr uint64_t Args[] = {x86reg::RCX, x86reg::RDX, x86reg::R8,
+                               x86reg::R9};
+  const auto Family = [&](unsigned I) {
+    return *gprFamilyOf(Arch::X64, Args[I]);
+  };
+  GPRFamilyMask Volatile = 0;
+  GPRReadWidths Words{};
+  for (unsigned I = 0; I < 4; ++I) {
+    Volatile |= GPRFamilyMask{1} << Family(I);
+    Words[Family(I)] = 8;
+  }
+  RegisterStep Target, Select, Call;
+  Target.Reads[Family(0)] = 8;
+  Select.Kills = GPRFamilyMask{1} << Family(0);
+  Call.Callee = Thunk;
+  LocalRegisterEffect Forwarder = body({Target});
+  Forwarder.ForwardsArguments = true;
+  LocalRegisterEffect Relay = body({Select, Call});
+  const LocalRegisterEffectRefs Inputs = {{Caller, &Relay},
+                                          {Thunk, &Forwarder}};
+  std::map<va_t, StatedCallRegisters> Stated;
+  std::map<va_t, GPRReadWidths> Fixed;
+  const auto Reads = [&](bool Positional = true) {
+    return forwarderEntryReads(Inputs, Arch::X64, Args, Volatile, {},
+                               Positional, Fixed, Stated)
+        .at(Thunk);
+  };
+  EXPECT_EQ(Reads(), Target.Reads);
+  Stated[Caller].Parameters = Words;
+  EXPECT_EQ(Reads(), Words);
+  EXPECT_EQ(Reads(false), Target.Reads);
+  // A narrow parameter, a floating parameter or a variadic suffix cannot
+  // witness a whole untouched integer word or bridge a gap to later words.
+  Stated[Caller].Parameters[Family(1)] = 4;
+  EXPECT_EQ(Reads(), Target.Reads);
+  Stated[Caller].Parameters[Family(1)] = 0;
+  Stated[Caller].Parameters[kX64VectorFamilyBase + 1] = 8;
+  EXPECT_EQ(Reads(), Target.Reads);
+  Stated[Caller].Parameters = Words;
+  Stated[Caller].VariadicFrom = 1;
+  EXPECT_EQ(Reads(), Target.Reads);
+  Stated.clear();
+  Fixed.emplace(Caller, Words);
+  EXPECT_EQ(Reads(), Words);
+  RegisterStep Earlier;
+  Earlier.UnknownCall = true;
+  Relay.Blocks = {{{}, {1, 2}}, {{Earlier}, {2}}, {{Select, Call}, {}}};
+  EXPECT_EQ(Reads(), Target.Reads);
+  Relay.Blocks[1].Steps.clear();
+  EXPECT_EQ(Reads(), Words);
+  Relay.Incomplete = true;
+  EXPECT_TRUE(forwarderEntryReads(Inputs, Arch::X64, Args, Volatile, {}, true,
+                                  Fixed, Stated)
+                  .empty());
+}
+
 TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
   // As above, of a parameter in the second vector register.  A scalar takes
   // the first four or eight bytes of it, and an instruction may write or read

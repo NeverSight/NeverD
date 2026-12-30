@@ -6453,7 +6453,8 @@ bool computeCallRegisterEffects(
         getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
     for (auto &[Entry, Reads] : forwarderEntryReads(
              Effects, Img.Arch, Own.Registers, Volatile, DispatchThunks,
-             VectorConvention && VectorConvention->PositionalArgumentSlots))
+             VectorConvention && VectorConvention->PositionalArgumentSlots,
+             FixedEntryReads, Stated))
       FixedEntryReads.try_emplace(Entry, Reads);
   }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(

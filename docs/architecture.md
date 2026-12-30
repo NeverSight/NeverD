@@ -8459,8 +8459,15 @@ parameters and passes on those it leaves alone, as the kernel's
 `IovBuildAsynchronousFsdRequest` leaves RCX to R9 for the thunk it hands two
 more words. Only a read
 at one known offset from the entry's stack pointer shows such an argument
-(`LocalRegisterEffect::ExactStackArgs`); a read somewhere in a range of
-addresses does not. The solve's decision is the only one: `argumentForwarders`
+(`LocalRegisterEffect::ExactStackArgs`). A range of possible offsets cannot
+establish a stack argument. A Win64 caller can also leave a declared
+full-width integer parameter in its entry register without reading it.
+`forwarderEntryReads` checks that caller's fixed register contract or stated
+parameters before inferring the thunk's arity. A floating position, narrow
+parameter or variable suffix supplies no such word. A prior call that can
+clobber the register on any path still cuts off the prefix.
+
+The solve's decision is shared. `argumentForwarders`
 names the functions, `PipelineResult::CallArgumentForwarders` carries them
 to `MedFunc::ForwardsArguments`, and call recovery passes a function's
 parameters through its call only there, so a thunk hands on what its callers

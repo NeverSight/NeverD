@@ -6364,6 +6364,108 @@ std::string body(const std::string &Source, const std::string &Name) {
 
 unsigned family(uint64_t RegOff) { return static_cast<unsigned>(RegOff / 8); }
 
+TEST(Win64CallContract, ADeclaredCallerCanHandUntouchedWordsToAThunk) {
+  // relay selects the routine in RCX without reading any of its parameters.
+  // Only its signature witnesses the arguments still held in RDX, R8 and R9.
+  constexpr va_t Relay = Text + 0x40, Thunk = Text + 0x60, Target = Text + 0x80;
+  std::vector<uint8_t> Code(0x100, 0xCC);
+  put(Code, Text, {0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+                   0x31, 0xC9,                   // xor ecx, ecx
+                   0xBA, 2,    0,    0,    0,    // mov edx, 2
+                   0x41, 0xB8, 3,    0,    0, 0, // mov r8d, 3
+                   0x41, 0xB9, 4,    0,    0, 0, // mov r9d, 4
+                   0xE8});
+  put(Code, Text + 24, rel32(Text + 28, Relay));
+  const std::vector<uint8_t> Leave = {0x48, 0x83, 0xC4, 0x28, 0xC3};
+  put(Code, Text + 28, Leave);
+  put(Code, Relay, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x0D});
+  put(Code, Relay + 7, rel32(Relay + 11, Target));
+  put(Code, Relay + 11, {0xE8});
+  put(Code, Relay + 12, rel32(Relay + 16, Thunk));
+  put(Code, Relay + 16, Leave);
+  put(Code, Thunk,
+      {0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xC8, // mov rax, rcx
+       0xFF, 0xD0});                             // call rax
+  put(Code, Thunk + 9, Leave);
+  put(Code, Target,
+      {0x4A, 0x8D, 0x04, 0x42, // lea rax, [rdx+r8*2]
+       0x4A, 0x8D, 0x04, 0x88, // lea rax, [rax+r9*4]
+       0xC3});
+  const auto Image = makeImage(Code,
+                               {{Text, "caller"},
+                                {Relay, "relay"},
+                                {Thunk, "thunk"},
+                                {Target, "target"}},
+                               {});
+  class Signature : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override {
+      if (Entry != Relay)
+        return std::nullopt;
+      FunctionSym F;
+      F.Name = "relay";
+      F.Addr = Entry;
+      F.StatesCall = true;
+      const TypeRef Word = NdType::makeInt(8);
+      F.ReturnType = Word;
+      F.Params = {
+          {"first", Word}, {"second", Word}, {"third", Word}, {"fourth", Word}};
+      return F;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  for (const bool Declared : {false, true})
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(Declared);
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      auto *Info = Declared ? &Debug : nullptr;
+      auto Result = Pipeline().run(Image, Context, Options, Info);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.CallPrototypeArguments.count(Relay), Declared ? 1u : 0u);
+      ASSERT_TRUE(Result.CallArgumentForwarders.count(Thunk));
+      const auto &Reads = Result.CallEntryReadGPRs;
+      ASSERT_TRUE(Reads.count(Thunk));
+      for (const auto Reg : {x86reg::RDX, x86reg::R8, x86reg::R9})
+        EXPECT_EQ(Reads.at(Thunk)[family(Reg)], Declared ? 8u : 0u);
+      CEmitterOptions C;
+      C.TheArch = Image.Arch;
+      C.Format = Image.Format;
+      C.Image = &Image;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      if (LLVM) {
+        ASSERT_NE(Result.LlvmModule, nullptr);
+        ASSERT_TRUE(
+            LLVMCEmitter().emit(*Result.LlvmModule, Out, C, Info, &Image));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C, Info));
+      }
+      const std::string Body = body(Source, "thunk");
+      ASSERT_FALSE(Body.empty()) << Source;
+      EXPECT_EQ(Body.find("arg1, arg2, arg3)") != std::string::npos, Declared)
+          << Source;
+      if (Declared) {
+        const std::string RelayText = body(Source, "relay");
+        EXPECT_NE(RelayText.find("thunk("), std::string::npos) << Source;
+        EXPECT_NE(RelayText.find(", arg1, arg2, arg3)"), std::string::npos)
+            << Source;
+        for (llvm::StringRef Level : {"-O0", "-O2"})
+          source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  return relay(1, 2, 3, 4) != 24 ||
+         relay(1, 0x100000002LL, 0x300000003LL, 0x500000004LL) != 0x1B00000018LL;
+}
+)C",
+                                                    {Level});
+      }
+    }
+}
+
 TEST(Win64CallContract, CpuidScratchExchangeAddsNoPhantomParameters) {
   constexpr va_t Query = Text + 0x40;
   std::vector<uint8_t> Code(0x80, 0xCC);

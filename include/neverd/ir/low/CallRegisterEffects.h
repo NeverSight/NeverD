@@ -525,12 +525,16 @@ std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
 /// argument has a position, so a stack argument lies behind every register:
 /// a caller that reads one of its own (LocalRegisterEffect::ExactStackArgs)
 /// holds each register it was entered with as a parameter, and a forwarder
-/// that reads one takes them all.  A forwarder no call of \p Funcs reaches
-/// is left out.
+/// that reads one takes them all. On Win64 a fixed, full-word parameter in
+/// the caller's declaration also witnesses its incoming value. No such
+/// evidence survives a clobber. A forwarder no call of \p Funcs reaches is
+/// left out.
 std::map<va_t, GPRReadWidths> forwarderEntryReads(
     const LocalRegisterEffectRefs &Funcs, Arch TheArch,
     llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
-    const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false);
+    const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false,
+    const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
 
 /// Prove unobserved incoming register families from the same register-flow
 /// bodies (CallRegisterSummaries::Unread). Opaque effects, partial writes and

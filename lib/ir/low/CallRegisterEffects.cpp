@@ -3279,10 +3279,13 @@ std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
   return Forwarders;
 }
 
-std::map<va_t, GPRReadWidths> forwarderEntryReads(
-    const LocalRegisterEffectRefs &Funcs, Arch TheArch,
-    llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
-    const std::set<va_t> &DispatchThunks, bool PositionalSlots) {
+std::map<va_t, GPRReadWidths>
+forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
+                    llvm::ArrayRef<uint64_t> ArgumentRegisters,
+                    GPRFamilyMask VolatileFamilies,
+                    const std::set<va_t> &DispatchThunks, bool PositionalSlots,
+                    const std::map<va_t, GPRReadWidths> &FixedEntryReads,
+                    const std::map<va_t, StatedCallRegisters> &Stated) {
   std::map<va_t, GPRReadWidths> Reads;
   const std::set<va_t> Forwarders = argumentForwarders(Funcs, DispatchThunks);
   if (Forwarders.empty())
@@ -3332,6 +3335,24 @@ std::map<va_t, GPRReadWidths> forwarderEntryReads(
     // reads lies behind its registers: those are its parameters too.
     if (PositionalSlots && Effect->ExactStackArgs > 0)
       Parameter.assign(Slots, true);
+    else if (PositionalSlots && TheArch == Arch::X64) {
+      // A caller can leave a declared word in place without ever reading
+      // its register. Count only the bytes the declaration guarantees.
+      // Argument origins below still exclude leftovers on any path.
+      const auto Include = [&](const GPRReadWidths &Widths, size_t Count) {
+        for (size_t I = 0; I < std::min(Slots, Count); ++I)
+          if (Widths[Order[I]] == familyBytes(Order[I]))
+            Parameter[I] = true;
+      };
+      if (const auto It = FixedEntryReads.find(Entry);
+          It != FixedEntryReads.end())
+        Include(It->second, Slots);
+      else if (const auto It = Stated.find(Entry); It != Stated.end()) {
+        const auto &Signature = It->second;
+        Include(Signature.Parameters,
+                Signature.VariadicFrom < 0 ? Slots : Signature.VariadicFrom);
+      }
+    }
     for (const auto &[Step, S] : Forwarding) {
       int Set = 0, Leftover = static_cast<int>(Slots);
       for (size_t Slot = 0; Slot < Slots; ++Slot) {
