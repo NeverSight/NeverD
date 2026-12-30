@@ -5411,6 +5411,17 @@ typedefs. Named recursion stays a reference, anonymous definitions stay
 inline. Sizes and member bit offsets come from BTF, not from the host ABI.
 Keep distinct layouts with colliding names separate and report conflicts.
 The API's `btf` origin distinguishes these records from header defaults.
+
+The call index finishes allocating type entries before indexing function
+names. It compares spellings by content, including names stored at different
+string offsets. A duplicate definition invalidates both name and ID lookups.
+`btfDefinitionName` borrows the unique spelling from the index. A scalar
+declaration owns its parameter names and can outlive the mapped image.
+Check signedness, pointer targets, record layouts and member offsets against
+the type graph before reducing types to scalar register widths. A unique
+definition alone establishes neither a code address nor the registers used
+by an optimized instance.
+
 The x86-64 kernel call solver also uses this table index, without building
 the local type library. Only a unique BTF definition with one unambiguous
 ELF function binding can supply a fixed, register-only scalar signature.

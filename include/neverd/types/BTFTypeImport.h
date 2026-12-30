@@ -13,6 +13,8 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -55,6 +57,86 @@ llvm::Error visitBTFIntegerFunctions(llvm::ArrayRef<uint8_t> Bytes,
 class BTFIntegerCallIndex;
 llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
 indexBTFIntegerCalls(llvm::ArrayRef<uint8_t> Bytes, unsigned PointerBytes);
+
+/// Number of ID slots in this validated table, including void at zero.
+size_t btfTypeCount(const BTFIntegerCallIndex &Index);
+
+/// Return the table's borrowed spelling of a uniquely defined, non-extern
+/// FUNC, or an empty view. Within one index every lookup of the same
+/// definition borrows the same bytes, independent of the query buffer.
+/// ID receives the FUNC ID (not its prototype), or zero for a miss.
+/// This establishes neither its address nor its ABI.
+llvm::StringRef btfDefinitionName(const BTFIntegerCallIndex &Index,
+                                  llvm::StringRef Name, uint32_t *ID = nullptr);
+
+/// Two unique FUNC definitions, in order, with at most the second
+/// definition's FUNC_PROTO between them. This alone implies no address.
+bool btfAdjacentDefinitions(const BTFIntegerCallIndex &Index, uint32_t Left,
+                            uint32_t Right);
+
+/// Lossless scalar register widths with signedness and pointer class.
+/// An opaque pointer does not imply a particular pointee layout. Zero
+/// bytes denotes a void result, never a parameter or an ellipsis.
+struct BTFScalar {
+  uint8_t Bytes = 0;
+  bool Signed = false;
+  bool Pointer = false;
+};
+
+struct BTFScalarDefinition {
+  struct Parameter {
+    BTFScalar Type;
+    std::string Name;
+  };
+  BTFScalar Result;
+  std::vector<Parameter> Parameters;
+};
+
+/// Own the names so the declaration survives copying or unmapping the
+/// input image. An empty fixed parameter list is valid. Aggregates and
+/// variadic signatures are excluded. RequireStatic also rejects a FUNC
+/// with global linkage when the caller needs a private definition.
+std::optional<BTFScalarDefinition>
+btfScalarDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Name,
+                    unsigned RegisterCount, bool RequireStatic = false);
+
+/// As above, for a FUNC ID returned by btfDefinitionName in this same
+/// table. Reject invalid IDs and ambiguous names even on this path.
+std::optional<BTFScalarDefinition>
+btfScalarDefinitionByID(const BTFIntegerCallIndex &Index, uint32_t ID,
+                        unsigned RegisterCount, bool RequireStatic = false);
+
+/// A unique complete struct with neither fields nor storage. A forward
+/// declaration, union or missing type cannot establish this.
+bool btfEmptyStruct(const BTFIntegerCallIndex &Index, llvm::StringRef Tag);
+
+/// Match a pointer parameter to a unique named struct, a named integer
+/// or a function prototype. Argument positions start at zero.
+enum class BTFPointerTarget { Struct, Integer, Function };
+bool btfPointsTo(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                 unsigned Position, BTFPointerTarget Kind,
+                 llvm::StringRef Name);
+
+/// A complete, unique struct consisting of exactly the two named
+/// fields, each a pointer back to this same struct, without padding.
+bool btfSelfPointerPair(const BTFIntegerCallIndex &Index, llvm::StringRef Tag,
+                        llvm::StringRef First, llvm::StringRef Second);
+
+/// Return true only for an actual by-value enum result with this tag.
+/// A typedef spelling alone, an integer or a pointer cannot establish it.
+bool btfReturnsNamedEnum(const BTFIntegerCallIndex &Index, llvm::StringRef Name,
+                         llvm::StringRef Tag);
+
+/// Compare two pointer positions in a unique definition, retaining
+/// pointee identity. Zero selects the result, arguments start at one.
+bool btfSamePointerPositions(const BTFIntegerCallIndex &Index,
+                             llvm::StringRef Name, unsigned A, unsigned B);
+
+/// Compare two unique FUNC IDs from the same BTF name index. Check
+/// pointer targets before reducing them to opaque register-sized values.
+/// Parameter names may differ. Neither spelling establishes an address.
+bool btfSameScalarTypes(const BTFIntegerCallIndex &Index, uint32_t A,
+                        uint32_t B);
 
 struct BTFIntegerCallback {
   llvm::SmallVector<uint16_t, 6> Widths;
@@ -109,6 +191,31 @@ btfNamedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
 /// fit in registers, and there must be no hidden result or varargs.
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
                           llvm::StringRef Function, unsigned RegisterCount);
+
+/// Does argument I of this FUNC point to a named struct with a whole
+/// member at this nonzero byte offset and width? Follow embedded structs
+/// through a unique layout. Repeated tags must agree on the outer layout.
+/// An aggregate access does not select a union arm.
+bool btfParameterMemberAt(const BTFIntegerCallIndex &Index, uint32_t ID,
+                          unsigned I, uint32_t Offset, unsigned Bytes);
+
+/// Destinations[I] lists positions in the callee that take the caller's
+/// argument I by the same complete, uniquely named struct type. For
+/// different positions also require the exact same parameter name.
+/// The two masks identify source positions with either kind of match.
+/// The caller must verify both scalar ABIs and the register transfer.
+struct BTFRecordArguments {
+  std::array<uint8_t, 8> Destinations{};
+  uint8_t Same = 0, Moved = 0;
+  /// Pointers to different complete named structs at the same position.
+  /// Exclude a leading member that can share its container's address.
+  /// This mask cannot supply evidence for a positive match.
+  uint8_t Different = 0;
+};
+
+BTFRecordArguments btfSharedRecordArguments(const BTFIntegerCallIndex &Index,
+                                            llvm::StringRef Caller,
+                                            llvm::StringRef Callee);
 
 /// A function absent from BTF may forward the same receiver to a unique
 /// typed peer and a method whose first argument has that exact type.

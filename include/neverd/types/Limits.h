@@ -27,6 +27,8 @@ inline constexpr size_t kTypeFitLimit = 50;
 inline constexpr size_t kBTFMaxTypes = 1u << 20;
 inline constexpr size_t kBTFMaxFields = 1u << 20;
 inline constexpr size_t kBTFMaxNameBytes = 64u << 20;
+/// A shared prototype can be referenced once per text symbol.
+inline constexpr size_t kBTFMaxParameterNameBytes = 128;
 inline constexpr unsigned kBTFMaxDepth = 64;
 
 // lib/types/DWARFTypeImport.cpp

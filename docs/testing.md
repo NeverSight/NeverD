@@ -10466,7 +10466,11 @@ thread count alone does not establish faster loading on every input.
 ## Local types
 
 `BTFTypeImport.*` checks type-ID edges, anonymous members, bit offsets,
-wide enumerators, conflicting names and invalid input. Run
+wide enumerators, conflicting names and invalid input. The call index
+tests reuse a query buffer and repeat a spelling at two string offsets.
+They check that ID lookup cannot bypass an ambiguity, distinguish an
+empty parameter list from an ellipsis and vary pointer targets and
+member layouts while holding register widths fixed. Run
 `SessionCAPITest.LinuxKernelLocalTypesFollowTheLoadedImage` to verify the
 paged list and detail API on a bare kernel, a kernel with BTF and unrelated
 firmware in the same session. For real kernels compare the named record
