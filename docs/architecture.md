@@ -27047,6 +27047,33 @@ the offset. An inverted logical shift source complements only the bits
 below the first zero-fill bit. Partial readings are never returned as
 standalone full-width results.
 
+`X & S` and `X & (~S | M)` cover every set bit of `X`. In their
+arithmetic sum the overlap `X & S & M` contributes a second time.
+A common multiplier can factor out even when it depends on the selector.
+A missing leading literal on a product means a scale of one, not a
+missing operand. Equal columns can also leave a sign-bit scale: then
+only the parity of the gate survives. A third term keeps its own scale
+and all its factors.
+
+An interior field starts at its actual shift offset. The pass can
+replace a masked shift by the whole unsigned field only when the
+remaining bits are known to be zero. With an arithmetic shift, a
+complementary pair can cancel in the payload while the sign fill
+remains visible. The count keeps its full width, including values at
+or above the data width.
+
+At width one, multiplication is AND and addition is XOR. A packed
+column over at most six free inputs covers every assignment. An input
+can be removed only when both cofactors agree. If four inputs remain,
+the pass can group two whose four cofactors form exactly two classes.
+The class bit and the other two inputs then fit one ternary lookup.
+The result must improve the actual printed cost, not a cost that
+counts the class bit as a free variable. An existing one-bit shift
+can be reused, but the pass does not synthesize a variable shift to
+encode a directed difference. That shift could be out of range in
+LLVM. Failed pair probes leave the unused lookup budget available
+for matching existing subexpressions.
+
 The identity is exact, but a local choice of reading depends on the options.
 When a parent reuses that result, it uses the shortened child rather
 than the original one. The same restriction applies to the parent:
@@ -27168,6 +27195,20 @@ With abstract inputs set to zero or all ones, such a product has at most
 one nonzero value. Two different nonzero corner readings therefore
 exclude this candidate. They do not rule out arithmetic factoring or
 any other independent rewrite.
+
+For two distinct variable shifts multiplied by distinct simple gates,
+the pass can sometimes rule out all the region candidates before
+allocating their tables. This requires separate checks for the linear
+sum, common arithmetic factors and the product corners. It says nothing
+about whether the underlying shift sources are independent. The
+structural and product-slice passes can still use relations between
+them.
+
+The coefficient check uses a bit mask as a filter. When two scales
+share a bucket, a second check can distinguish their identities for a
+flat sum of opaque atoms. This avoids normalizing an unchanged sum.
+A true repeated scale, a shared product or an unresolved collision
+still admits the full normalization attempt.
 
 The final finite-selection pass counts toward the reported work. Operands
 precede their users in a symbolic context, so a rewritten root earlier
