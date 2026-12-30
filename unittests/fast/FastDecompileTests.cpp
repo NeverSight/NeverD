@@ -563,6 +563,49 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
   }
 }
 
+TEST(FastDecompile, ALocalSizeHintDoesNotLimitTheWalk) {
+  constexpr size_t MinSlots =
+      (size_t{1} << fast::limits::kMinX64TemplateIndexBits) *
+      fast::limits::kX64TemplateWays;
+  std::vector<uint8_t> Code = {0xb8, 19, 0, 0, 0, 0x83, 0xc0, 20, 0xc3};
+  Code.resize(2 * MinSlots * fast::limits::kX64TemplateCodeBytes, 0x90);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Image.Entry};
+  fast::FunctionExplorer Local(Image, Entries, Owners, NoReturn);
+  fast::FunctionExplorer Whole(Image, Entries, Owners, NoReturn);
+  fast::X64Templates::Table Small, Full;
+  Local.shareTemplates(Small, /*LocalBytes=*/1);
+  Whole.shareTemplates(Full);
+  ASSERT_TRUE(Small);
+  ASSERT_TRUE(Full);
+  EXPECT_EQ(Small->scalarCount(), MinSlots);
+  EXPECT_LT(Small->scalarCount(), Full->scalarCount());
+  fast::ExploredFunction A, B;
+  Local.explore(Image.Entry, A);
+  Whole.explore(Image.Entry, B);
+  ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+  ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+  ASSERT_EQ(A.Instructions.size(), 3u);
+  ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+  for (size_t I = 0; I < A.Instructions.size(); ++I) {
+    const auto Actual = A.Ops[A.Instructions[I]];
+    const auto Expected = B.Ops[B.Instructions[I]];
+    ASSERT_EQ(Actual.size(), Expected.size());
+    for (size_t J = 0; J < Actual.size(); ++J)
+      EXPECT_EQ(A.Ops.expand(A.Instructions[I], Actual[J]),
+                B.Ops.expand(B.Instructions[I], Expected[J]));
+  }
+}
+
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // Fill both the primary and the alternate bucket for this key.

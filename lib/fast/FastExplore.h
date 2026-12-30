@@ -637,8 +637,9 @@ public:
   }
 
   /// Called under the reading's storage lock after setting the budget.
-  void shareTemplates(X64Templates::Table &Table) {
-    Templates.enable(Image, InstructionBudget, &Table);
+  void shareTemplates(X64Templates::Table &Table,
+                      std::optional<uint64_t> LocalBytes = std::nullopt) {
+    Templates.enable(Image, InstructionBudget, &Table, LocalBytes);
   }
 
   /// One reading's immutable image and stub bindings. Each listed entry

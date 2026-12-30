@@ -401,7 +401,7 @@ public:
                         const RegisterModel &Registers) {
     std::lock_guard<std::mutex> Hold(Lock);
     Explorer.setUnwindRecords(UnwindRecords);
-    Explorer.shareTemplates(Templates);
+    Explorer.shareTemplates(Templates, LocalBytes);
     if (Templates)
       Evaluator.shareLiveness(*Templates, Registers);
     if (Returns)
@@ -412,6 +412,9 @@ public:
     Free.pop_back();
     return Kept;
   }
+  /// Size the template table for a local read. The distance to the
+  /// following entry is a hint only. It never bounds the walk.
+  std::optional<uint64_t> LocalBytes;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
   const X64Templates::Table &templates() const { return Templates; }
@@ -4775,11 +4778,15 @@ llvm::Error run(const BinaryImage &Image,
                                : "the module imports the function at 0x") +
               llvm::utohexstr(*Only, /*LowerCase=*/true) +
               " and does not define it: it has no body to read");
-    if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
+    const auto Position = llvm::lower_bound(Listed, *Only);
+    if (Position == Listed.end() || *Position != *Only)
       return llvm::createStringError(
           "no listed function starts at this address");
-    if (!CalledFunctions)
+    if (!CalledFunctions) {
       Entries = llvm::ArrayRef<va_t>(*Only);
+      if (Position + 1 != Listed.end())
+        Walks.LocalBytes = Position[1] - *Position;
+    }
   }
   // A bounded reading numbers its selected entries locally. Whole-image
   // reads already have exactly this numbering from the name index.

@@ -33,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <type_traits>
 
 namespace neverd::fast {
@@ -337,7 +338,8 @@ public:
   // The owner initializes shared storage under the walk storage lock.
   // A standalone explorer allocates its own table on its first walk.
   void enable(const BinaryImage &Image, const size_t *Budget,
-              Table *Shared = nullptr) {
+              Table *Shared = nullptr,
+              std::optional<uint64_t> LocalBytes = std::nullopt) {
     if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Budget ||
         Image.IsRelocatable || !Image.I386GOTPCFields.empty() ||
         !Image.AmbiguousI386GOTPCFields.empty() ||
@@ -349,8 +351,12 @@ public:
     const bool BindImmediates =
         Wide && Image.Format == BinaryFormat::COFF && !Image.LoadsAtLinkAddress;
     Table &Owner = Shared ? *Shared : Local;
-    if (!Owner)
-      Owner = std::make_shared<Storage>(Wide, BindImmediates, codeBytes(Image));
+    if (!Owner) {
+      uint64_t Bytes = codeBytes(Image);
+      if (Wide && LocalBytes)
+        Bytes = std::min(Bytes, *LocalBytes);
+      Owner = std::make_shared<Storage>(Wide, BindImmediates, Bytes);
+    }
     if (Owner->Wide != Wide || Owner->BindImmediates != BindImmediates)
       return;
     if (Cache != Owner.get())
