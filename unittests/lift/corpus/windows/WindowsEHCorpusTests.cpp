@@ -351,6 +351,27 @@ void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
   Source = (*Text)->getBuffer().str();
 }
 
+TEST(WindowsEHCorpus, LLVMCReusesTheCallRecordAfterEachMSVCInvoke) {
+  // The four calls need 32, 32, 16 and 8 bytes. Each invoke has finished
+  // with its record before another starts, even on a catch continuation.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(strippedCxxProbe().string(), {}, true, Source));
+  const StringRef Body = StringRef(Source)
+                             .split("sub_1400010F0(uint32_t arg0) {")
+                             .second.split("\n}")
+                             .first;
+  ASSERT_EQ(Body.count("neverd_eh_msvc_invoke_gs(sub_1400010F0_eh_call_"), 4U)
+      << Body.str();
+  const StringRef Prefix = "_Alignas(8) uint8_t neverd_eh_call";
+  ASSERT_EQ(Body.count(Prefix), 1U) << Body.str();
+  const auto [Number, Tail] = Body.split(Prefix).second.split('[');
+  ASSERT_TRUE(Tail.starts_with("32];")) << Body.str();
+  const std::string Argument =
+      (", &neverd_eh_call" + Number + ", &sub_1400010F0_eh,").str();
+  EXPECT_EQ(Body.count(Argument), 4U) << Body.str();
+}
+
 TEST(WindowsEHCorpus, SelectedFH4CatchReturnsItsParentsNumericContinuation) {
   // The nested throw needs an unnamed destructor. Once the source selection
   // includes it, the catch-all with no handler data must still return the

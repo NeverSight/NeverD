@@ -11707,6 +11707,17 @@ during catch-object construction. Only the test configuration for that CRT
 enables the adjustment. A copy constructor can observe the difference
 through `std::uncaught_exceptions()`.
 
+The call record belongs to the current invocation of the translated
+function. A thunk loads its arguments from the record and passes their
+values to the original callee. On a normal return the caller reads the
+result immediately. A catch returns a separate continuation and consumes
+no result. HighC scopes each record to the call. In the LLVM module for
+C output, `MedLLVMSourceMsvcCxx.cpp` uses one byte array with the largest
+size and strictest alignment of the call layouts in that function. Each
+thunk still uses its own field offsets. The array is separate from the
+establisher frame, the continuation and any setjmp storage. Recursive
+entries and catch funclets have their own records.
+
 The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
 Microsoft C++ dispatch. On ARM64 a catch receives the parent's incoming SP.
 The first address in the shared FH3 state map can lie inside the parent.

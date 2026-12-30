@@ -45,6 +45,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace neverd {
@@ -798,6 +799,11 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
       llvm::FunctionType::get(I32, Params, false));
   llvm::AllocaInst *Continuation = new llvm::AllocaInst(
       WordTy, 0, "neverd_eh_continuation", Entry.getFirstNonPHIOrDbgOrAlloca());
+  // Invoke runs the thunk synchronously. The normal edge loads the result
+  // before the next call, and the catch edge reads only Continuation. No
+  // thunk passes the address of the record to the original callee. One
+  // buffer per activation therefore suffices, including recursive calls.
+  llvm::AllocaInst *Record = nullptr;
   unsigned Number = 0;
   for (const auto &[Address, Call] : llvm::make_early_inc_range(CallsAt)) {
     const auto Site = Plan.Calls.find(Address);
@@ -844,11 +850,20 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
       return At.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(*Ctx), Base,
                                            Layout->getElementOffset(Field));
     };
-    auto *Record = new llvm::AllocaInst(
-        llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx),
-                             Layout->getSizeInBytes()),
-        0, "neverd_eh_call", Entry.getFirstNonPHIOrDbgOrAlloca());
-    Record->setAlignment(Layout->getAlignment());
+    auto *Bytes = llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx),
+                                       Layout->getSizeInBytes());
+    if (!Record) {
+      Record = new llvm::AllocaInst(Bytes, 0, "neverd_eh_call",
+                                    Entry.getFirstNonPHIOrDbgOrAlloca());
+      Record->setAlignment(Layout->getAlignment());
+    } else {
+      // All addresses use byte offsets, independent of the array bound.
+      if (Bytes->getNumElements() >
+          Record->getAllocatedType()->getArrayNumElements())
+        Record->setAllocatedType(Bytes);
+      Record->setAlignment(
+          std::max(Record->getAlign(), Layout->getAlignment()));
+    }
 
     auto *Thunk = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), {Ptr}, false),
