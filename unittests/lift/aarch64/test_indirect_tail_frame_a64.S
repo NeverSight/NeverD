@@ -482,6 +482,32 @@ BEGIN tail_indexed_local_target
   ret
 END tail_indexed_local_target
 
+BEGIN tail_debug_leaf
+  cbz w0,.Lafter_debug
+  brk #0xf000
+.Lafter_debug:
+  ldr x4,[x1]
+  br x4
+END tail_debug_leaf
+
+BEGIN tail_warn_leaf
+  brk #0x800
+  br x0
+END tail_warn_leaf
+
+BEGIN tail_debug_spill
+  str x30,[sp,#-16]!
+  brk #0xf000
+  ldr x30,[sp],#16
+  br x0
+END tail_debug_spill
+
+BEGIN tail_debug_lr
+  mov x30,x1
+  brk #0xf000
+  br x0
+END tail_debug_lr
+
 BEGIN tail_helper
   ret
 END tail_helper

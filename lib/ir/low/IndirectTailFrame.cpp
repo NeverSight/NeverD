@@ -11,6 +11,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/loader/BinaryImage.h"
@@ -509,6 +510,20 @@ class TailFrameGuard {
         if (lowIntrinsicHasOnlyValueEffects(Op) ||
             lowIntrinsicIsUnconditionalTrap(Op))
           break;
+        // A resumed BRK keeps the register context, including SP and LR.
+        // Its handler can see or change memory. Only carry a register-only
+        // frame across the break, without reasoning about saved words.
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+            Op.Inputs[0].isConst() && Op.Inputs[0].Size == sizeof(uint16_t) &&
+            Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Brk) &&
+            Op.Inputs[1].isConst() && Op.Inputs[1].Size == sizeof(uint16_t) &&
+            isAArch64ResumableBreakCode(Op.Inputs[1].Offset) &&
+            !Op.Output.Size && Op.MemoryOrdering == NdMemoryOrdering::None &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            State.Spills.empty()) {
+          State.Escaped = true;
+          break;
+        }
         // A read of state no analysis tracks writes only its output.
         if (lowIntrinsicWritesOnlyItsOutput(Op)) {
           Result = {};

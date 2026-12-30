@@ -238,6 +238,22 @@ TEST_F(X64IndirectTailFrame, OwnLabelTableKeepsTheBranch) {
   }
 }
 
+TEST_F(IndirectTailFrame, ResumingABreakPreservesOnlyTheRegisterFrame) {
+  using namespace neverd;
+  auto Image = loadBinary(compileTailFrameFixture().string());
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (const char *Name : {"tail_debug_leaf", "tail_warn_leaf",
+                           "tail_debug_spill", "tail_debug_lr"}) {
+    SCOPED_TRACE(Name);
+    const auto Low = build(*Image, Name);
+    const bool Leaf = llvm::StringRef(Name).ends_with("_leaf");
+    EXPECT_TRUE(hasOpcode(Low, NdOp::INTRINSIC));
+    EXPECT_EQ(hasOpcode(Low, NdOp::INDIR_CALL), Leaf);
+    EXPECT_EQ(hasOpcode(Low, NdOp::INDIR_BR), !Leaf);
+    EXPECT_EQ(hasOpcode(Low, NdOp::RETURN), Leaf);
+  }
+}
+
 TEST_F(IndirectTailFrame, ActiveOrUnknownTailFrameRetainsItsIndirectBranch) {
   auto Image = neverd::loadBinary(compileTailFrameFixture().string());
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
