@@ -340,6 +340,58 @@ define i32 @read_id() {
       << Source;
 }
 
+TEST(LLVMCSourcePointers, DirectAndImportedCallsShareTheRuntimePrototype) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:32:32"
+@__nd_data_2000 = external global i32
+declare i32 @_controlfp_s(ptr, i32, i32)
+define i32 @read_control() {
+  %frame = alloca [16 x i8], align 4
+  %word = getelementptr i8, ptr %frame, i32 4
+  %prior = call i32 @_controlfp_s(ptr %word, i32 0, i32 0)
+  %slot = load volatile i32, ptr @__nd_data_2000, align 4
+  %callee = inttoptr i32 %slot to ptr
+  %result = call i32 %callee(ptr %word, i32 %prior, i32 1)
+  ret i32 %result
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits32;
+  Import Entry;
+  Entry.Name = "_controlfp_s";
+  Entry.Module = "ucrtbase.dll";
+  Entry.IATAddr = 0x2000;
+  Image.Imports.push_back(Entry);
+  Segment Data;
+  Data.Name = ".idata";
+  Data.VA = Entry.IATAddr;
+  Data.Size = sizeof(uint32_t);
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(std::move(Data));
+  ASSERT_TRUE(Image.recordImportStorageSlot(
+      Entry.IATAddr, Entry.Name, 0, ImportStorageEvidence::ImportDirectory));
+  Symbol Slot;
+  Slot.Name = Entry.Name;
+  Slot.Addr = Entry.IATAddr;
+  Image.Symbols.push_back(Slot);
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  llvm::StringRef Text(Source);
+  EXPECT_EQ(Text.count("extern int32_t _controlfp_s(uint32_t *"), 1u) << Source;
+  EXPECT_EQ(Text.count("_controlfp_s((uint32_t *)(uintptr_t)("), 2u) << Source;
+}
+
 TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

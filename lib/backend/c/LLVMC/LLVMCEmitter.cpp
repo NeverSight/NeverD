@@ -3296,9 +3296,18 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
       !userDeclaresRoutine(Name))
     return {std::move(Name), nullptr};
   std::string Name = boundImportCallee(Call);
-  if (Name.empty() || FunctionIdentifierNames.count(Name) ||
-      userDeclaresRoutine(Name))
+  if (Name.empty() || userDeclaresRoutine(Name))
     return {};
+  if (FunctionIdentifierNames.count(Name)) {
+    // A direct declaration and a call through the IAT can name the same
+    // runtime routine. writeForwardDecls writes the table's prototype once
+    // for both. A local definition or a renamed identifier proves no such
+    // agreement.
+    const llvm::Function *Declared = Call.getModule()->getFunction(Name);
+    if (!Declared || !Declared->isDeclaration() || Declared->isIntrinsic() ||
+        functionIdentifier(*Declared) != Name)
+      return {};
+  }
   if (const libc::LibCPrototype *Prototype =
           libc::libcPrototype(Name, Opts.Format))
     return {std::move(Name), Prototype};
