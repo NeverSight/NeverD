@@ -41,6 +41,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -5206,6 +5207,58 @@ TEST(COFFExceptionIR, ReportsUnresolvedNativePersonalityExactlyOnce) {
   ASSERT_TRUE(Compiled.Success);
   ASSERT_EQ(Compiled.Unresolved.size(), 1u);
   EXPECT_EQ(Compiled.Unresolved.front(), "__CxxFrameHandler3");
+}
+
+TEST(COFFExceptionIR, ContinuationArbitrationUsesTheWholeCurrentUnit) {
+  constexpr va_t ParentVA = 0x140001000;
+  constexpr va_t CatchVA = 0x140002000;
+  constexpr va_t OtherVA = 0x140003000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x140000000;
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  MedFunc Parent = makeContinuationPlanFunction(ParentVA, "parent", {ParentVA});
+  MedFunc Catch = makeContinuationPlanFunction(CatchVA, "handler", {CatchVA});
+  MedFunc Other = makeContinuationPlanFunction(OtherVA, "external", {});
+  setSeparatedFH3GroupIdentity(Parent, Catch, 0x140010800);
+  Catch.ReturnType = NdType::makeInt(8, false);
+  addContinuationEvidence(Catch, 0, {ParentVA});
+  std::vector<MedFunc> Funcs{Parent, Catch, Other};
+  const std::vector<char> Mask{1, 0, 0};
+  auto Emit = [&] {
+    return Emitter.emit(Funcs, Context, "plan", Arch::X64, {}, &Image,
+                        BinaryFormat::COFF, /*MergeableGlobals=*/false, &Mask);
+  };
+  auto HasPlan = [&](va_t Entry) {
+    return MedLLVMEmitterTestPeer::cxxContinuationPlan(Emitter, Entry)
+        .has_value();
+  };
+  // Even a masked handler needs every entry for target arbitration.
+  auto WithHandler = Emit();
+  ASSERT_TRUE(WithHandler);
+  expectVerifierClean(*WithHandler);
+  EXPECT_TRUE(HasPlan(ParentVA));
+  EXPECT_TRUE(HasPlan(CatchVA));
+  EXPECT_TRUE(HasPlan(OtherVA));
+
+  Funcs[0].AnalystStackFrame = true;
+  EXPECT_THROW(Emit(), std::runtime_error);
+  EXPECT_FALSE(HasPlan(ParentVA));
+  EXPECT_FALSE(HasPlan(CatchVA));
+  EXPECT_FALSE(HasPlan(OtherVA));
+
+  Funcs[0] = makeContinuationPlanFunction(ParentVA, "parent", {ParentVA});
+  Funcs[1] = makeContinuationPlanFunction(CatchVA, "plain", {CatchVA});
+  auto Plain = Emit();
+  ASSERT_TRUE(Plain);
+  expectVerifierClean(*Plain);
+  expectNoContinuationReturnMarkers(*Plain);
+  EXPECT_FALSE(HasPlan(ParentVA));
+  EXPECT_FALSE(HasPlan(CatchVA));
+  EXPECT_FALSE(HasPlan(OtherVA));
 }
 
 TEST(COFFExceptionIR,

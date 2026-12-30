@@ -218,10 +218,14 @@ bool MedLLVMEmitter::sameCxxContinuationReturnValue(const MedVar &Left,
 
 void MedLLVMEmitter::initializeCxxContinuationPlans(
     const std::vector<MedFunc> &Funcs, const std::vector<char> *BodyMask) {
-  CxxContinuationPlans.clear();
+  // Only a unit with catch metadata or return evidence needs target
+  // arbitration. Once needed, every entry counts, even in another shard.
+  if (llvm::none_of(Funcs, [](const MedFunc &Func) {
+        return (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx) ||
+               !Func.CxxContinuationExits.empty();
+      }))
+    return;
   CxxContinuationPlans.resize(Funcs.size());
-  CxxContinuationFunctionEntries.clear();
-  ActiveCxxContinuationPlan.reset();
 
   for (size_t I = 0; I < Funcs.size(); ++I) {
     const MedFunc &Func = Funcs[I];
@@ -345,6 +349,8 @@ void MedLLVMEmitter::initializeCxxContinuationPlans(
 }
 
 void MedLLVMEmitter::finalizeCxxContinuationPlans() {
+  if (CxxContinuationPlans.empty())
+    return;
   std::vector<bool> Invalid(CxxContinuationPlans.size(), false);
   for (size_t I = 0; I < CxxContinuationPlans.size(); ++I) {
     CxxContinuationFunctionPlan &Plan = CxxContinuationPlans[I];
@@ -1240,6 +1246,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
                      bool MergeableGlobals_,
                      const std::vector<char> *BodyMask) {
 
+  // A rejected generation must not expose RETURN bindings into an
+  // earlier module, including when input validation throws.
+  CxxContinuationPlans.clear();
+  CxxContinuationFunctionEntries.clear();
+  ActiveCxxContinuationPlan.reset();
   RefusedBodies.clear();
   if (AnalysisRecoveryForSource)
     for (const auto &F : Funcs)
@@ -1266,15 +1277,8 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   EmittingMutableBody = false;
   MutableValueBlock = nullptr;
   MutableBlockValues.clear();
-  if (BodyMask && BodyMask->size() != Funcs.size()) {
-    // A rejected generation must not leave a reusable emitter exposing the
-    // previous module's transient RETURN bindings or entry arbitration set.
-    // Those pointers belong to the prior LLVMContext/module generation.
-    CxxContinuationPlans.clear();
-    CxxContinuationFunctionEntries.clear();
-    ActiveCxxContinuationPlan.reset();
+  if (BodyMask && BodyMask->size() != Funcs.size())
     return nullptr;
-  }
 
   // A unit whose shards share its checks is this unit only when every input
   // matches the one it checked.
@@ -1455,8 +1459,6 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   EmittedFuncCodeRanges.clear();
   SEHCallbackKinds.clear();
   ConflictingLiftedCodeBlocks.clear();
-  CxxContinuationPlans.clear();
-  ActiveCxxContinuationPlan.reset();
 
   // Every lazy analysis cache below is keyed by the current MedFunc pointer.
   // A caller may reuse one emitter and place a new function vector at the same
