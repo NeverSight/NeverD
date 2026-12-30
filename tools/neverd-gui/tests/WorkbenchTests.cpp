@@ -13421,7 +13421,6 @@ private slots:
     QVERIFY(gate.open(QIODevice::WriteOnly));
     gate.close();
     QSignalSpy opened(&session, &Session::opened);
-    QSignalSpy progress(&session, &Session::loadProgress);
     QStringList diagnostics;
     connect(&session, &Session::message, this,
             [&](const QString &text, int) { diagnostics.append(text); });
@@ -13430,22 +13429,31 @@ private slots:
     };
     session.open(path);
     QTRY_COMPARE_WITH_TIMEOUT(preparations(), 1, OpenTimeoutMs);
-    QVERIFY(session.opening());
-    QVERIFY(!session.loaded());
-    QVERIFY(opened.isEmpty());
-    bool preparing = false;
-    for (const auto &step : progress)
-      preparing |= step.first().toString() == "prepare_views";
-    QVERIFY(preparing);
-    // Cancel pane reads while opening: its bookkeeping must still complete.
+    // The analysis process is held at a gate. The browser must already
+    // answer and an immediate F5 must use the same pending preparation.
+    QVERIFY(session.loaded());
+    QCOMPARE(opened.size(), 1);
+    bool browsed = false;
+    session.read("functions", {{"limit", 1}}, this,
+                 [&](const QJsonObject &) { browsed = true; });
+    QTRY_VERIFY_WITH_TIMEOUT(browsed, OpenTimeoutMs);
     session.cancelReads();
+    bool first = false;
+    session.read("decompile",
+                 {{"address", hexAddress(Base)},
+                  {"representation", "source"},
+                  {"refresh", true}},
+                 this, [&](const QJsonObject &page) {
+                   first = !page.value("text").toString().isEmpty();
+                 });
+    QVERIFY(!first);
     QFile release(path + ".finish-preparation");
     QVERIFY(release.open(QIODevice::WriteOnly));
     release.close();
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(first, OpenTimeoutMs);
     QCOMPARE(opened.size(), 1);
     QVERIFY(!session.opening());
-    for (const auto address : {Base, Base + 32, Base}) {
+    for (const auto address : {Base + 32, Base}) {
       bool done = false;
       session.read("decompile",
                    {{"address", hexAddress(address)},
@@ -13467,7 +13475,9 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
     QCOMPARE(opened.size(), 1);
     QVERIFY(!session.opening());
-    QVERIFY(session.lastError().contains("fixture view preparation failed"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        session.lastError().contains("fixture view preparation failed"),
+        OpenTimeoutMs);
     bool browsed = false;
     session.read("functions", {{"limit", 1}}, this,
                  [&](const QJsonObject &) { browsed = true; });

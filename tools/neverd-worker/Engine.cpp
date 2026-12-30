@@ -3049,6 +3049,18 @@ Listing &Engine::newListing() {
   return *listing_;
 }
 
+void Engine::resetDebugAnalysis() {
+  analyzed_ = false;
+  preparedFunction_.reset();
+  // The owner must have an idle discovery job before it replies. A large
+  // workbench waits for that job before issuing its first listing read.
+  // Replicas and manual sessions keep their lazy listing.
+  if (backgroundAnalysis_)
+    newListing();
+  else
+    listing_.reset();
+}
+
 Listing &Engine::listing() {
   requireLoaded();
   if (!listing_)
@@ -3074,7 +3086,7 @@ bool Engine::hasIdleWork() const {
           (listing_->hasIdleWork() || warmState_ == WarmState::Pending ||
            warmState_ == WarmState::Running));
 }
-bool Engine::idleStep() {
+bool Engine::idleStep(std::function<bool()> requestWaiting) {
   writeStoreKeeps();
   // What background work changes no answer read before it holds for.
   forgetPreparedViews();
@@ -3098,11 +3110,30 @@ bool Engine::idleStep() {
   // only shortens later decompiles.
   if (listing_ && backgroundAnalysis_) {
     if (listing_->hasIdleWork())
-      return listing_->idleStep();
+      return listing_->idleStep(std::move(requestWaiting));
     if (warmState_ == WarmState::Pending || warmState_ == WarmState::Running) {
       warmStep();
       return true;
     }
+  }
+  if (openingListingPreparation_) {
+    // A stepped SDK job would briefly own another copy of the large image.
+    // Let requests interrupt discovery instead and build the aliases only
+    // after the catalog stops changing.
+    static const auto discover =
+        engineSymbol<decltype(&neverd_session_discover_functions_cancellable)>(
+            "neverd_session_discover_functions_cancellable");
+    if (!summaryDiscovered_ && discover) {
+      const int status =
+          discover(session_, cancellationRequested, &requestWaiting);
+      if (status == -2)
+        return false;
+      summaryDiscovered_ = true;
+      return true;
+    }
+    openingListingPreparation_ = false;
+    (void)listing().functionAliases();
+    return true;
   }
   return summaryStep();
 }
@@ -3921,6 +3952,180 @@ Json Engine::browseCacheIdentity(
   return identity;
 }
 
+namespace {
+// A verified selection can be applied during the initial PE load. Only the
+// displayed name count is reusable. Never substitute a cache hit for the
+// loader's own image, machine, layout and PDB identity checks.
+Json openWithPdb(neverd_session_t next, const std::string &input,
+                 const Json &selection, bool writable, bool useCache) {
+  const auto select = engineSymbol<decltype(&neverd_session_set_pdb_path)>(
+      "neverd_session_set_pdb_path");
+  const auto inspect = engineSymbol<decltype(&neverd_session_inspect_pdb_json)>(
+      "neverd_session_inspect_pdb_json");
+  const auto kind =
+      engineSymbol<SessionJsonFunction>("neverd_session_debug_info_kind");
+  const auto loadedPath =
+      engineSymbol<SessionJsonFunction>("neverd_session_debug_info_path");
+  if (!select || !inspect || !kind || !loadedPath ||
+      selection.contains("download") ||
+      selection.value("mode", Json("verified")) != "verified")
+    return nullptr;
+  const auto path = stringField(
+      selection, "path", {},
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
+  const auto file = utf8Path(path);
+  if (path.empty() || !fs::is_regular_file(file))
+    return nullptr;
+  const auto stamp = signatureStamp(file);
+  if (stamp.is_null())
+    return nullptr;
+  select(next, path.c_str());
+  if (!neverd_session_load(next, input.c_str()) ||
+      ownedString(kind(next)) != "pdb" ||
+      utf8Path(ownedString(loadedPath(next))) != file)
+    return nullptr;
+  BrowseCache cache;
+  const auto hash =
+      engineSymbol<SessionJsonFunction>("neverd_session_input_sha256");
+  if (useCache && hash) {
+    const auto digest = ownedString(hash(next));
+    if (!digest.empty())
+      cache.configure(
+          project_files::folder(utf8Path(input)),
+          [digest, stamp] { return Json{{"input", digest}, {"pdb", stamp}}; },
+          writable, atomicWrite);
+  }
+  const auto count = cache.query(
+      "verified-pdb-name-count",
+      [&]() -> Json {
+        const auto details = Json::parse(
+            ownedString(inspect(next, path.c_str())), nullptr, false);
+        if (!details.is_object() || !details.value("verified", false) ||
+            !details.contains("name_count"))
+          return nullptr;
+        return details.at("name_count");
+      },
+      [](const Json &value) {
+        return value.is_number_unsigned() && value != 0;
+      });
+  if (!count.is_number_unsigned() || count == 0 ||
+      signatureStamp(file) != stamp)
+    return nullptr;
+  cache.flush();
+  return {{"path", path},
+          {"mode", "verified"},
+          {"verified", true},
+          {"name_count", count},
+          {"stamp", stamp}};
+}
+} // namespace
+
+Json Engine::pdbFile(const Json &p, PdbAction action) {
+  if (action != PdbAction::Inspect && p.contains("download")) {
+    if (!p.at("download").is_object() ||
+        p.value("mode", "verified") != "verified")
+      throw Error("invalid_request",
+                  "Downloaded PDBs require strict verification");
+    // Another client may have loaded a PDB while the HTTP request was in
+    // flight. Do not replace its selection with the downloaded file.
+    if (metadata().at("pdb_download") != p.at("download"))
+      throw Error("input_changed",
+                  "This symbol download no longer applies to the loaded file");
+  }
+  using Inspect = const char *(*)(neverd_session_t, const char *);
+  using Load = int (*)(neverd_session_t, const char *);
+  using LoadEx = int (*)(neverd_session_t, const char *, int);
+  const auto inspect = engineSymbol<Inspect>("neverd_session_inspect_pdb_json");
+  const auto load = engineSymbol<Load>("neverd_session_load_pdb");
+  const auto loadEx = engineSymbol<LoadEx>("neverd_session_load_pdb_ex");
+  if (!inspect || !load)
+    throw Error("unsupported", "This engine cannot load a selected PDB");
+  const auto path = stringField(
+      p, "path", {},
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
+  if (path.empty())
+    throw Error("invalid_request", "Select a PDB file first");
+  if (!fs::is_regular_file(utf8Path(path)))
+    throw Error("pdb_load_failed", "The selected PDB is not a regular file");
+  const auto stamp = signatureStamp(utf8Path(path));
+  if (p.contains("stamp") && p.at("stamp") != stamp)
+    throw Error("input_changed", "The selected PDB changed; select it again");
+  // The stamped owner already counted the names. This count is for
+  // display only. The SDK's strict load below still validates the PDB
+  // against this PE and its machine and section layout.
+  const bool replay =
+      action == PdbAction::Restore && p.value("mode", "") == "verified" &&
+      p.value("verified", false) && p.contains("stamp") &&
+      p.contains("name_count") && p.at("name_count").is_number_unsigned();
+  Json symbols;
+  bool verified = false;
+  std::size_t count = 0;
+  if (replay) {
+    verified = true;
+    count = p.at("name_count").get<std::size_t>();
+  } else {
+    const auto text = ownedString(inspect(session_, path.c_str()));
+    if (text.empty())
+      throw Error("pdb_load_failed", error());
+    symbols = Json::parse(text, nullptr, false);
+    if (!symbols.is_object() || !symbols.contains("names"))
+      throw Error("pdb_load_failed", "Invalid PDB inspection result");
+    verified = symbols.value("verified", false);
+    count = symbols.value("name_count", symbols.at("names").size());
+    if (signatureStamp(utf8Path(path)) != stamp)
+      throw Error("input_changed", "The selected PDB changed while reading it");
+  }
+  Json result{{"path", path},
+              {"verified", verified},
+              {"supports_unverified_analysis", loadEx != nullptr},
+              {"name_count", count},
+              {"stamp", stamp}};
+  if (action == PdbAction::Inspect)
+    return result;
+  const auto mode = stringField(
+      p, "mode", "verified",
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectModeModeStringFieldMax);
+  if (mode != "verified" && mode != "analysis" && mode != "display")
+    throw Error("invalid_request", "PDB mode is verified, analysis or display");
+  if (!verified && mode == "verified")
+    throw Error(
+        "pdb_identity_missing",
+        "The PE has no PDB identity; confirm using this PDB for analysis");
+  const bool forAnalysis = verified || mode == "analysis";
+  if (forAnalysis) {
+    if (!verified && !loadEx)
+      throw Error("unsupported",
+                  "This engine cannot use an unverified PDB for analysis");
+    const bool loaded = verified ? load(session_, path.c_str()) != 0
+                                 : loadEx(session_, path.c_str(), 1) != 0;
+    if (!loaded)
+      throw Error("pdb_load_failed", error());
+    if (replay && signatureStamp(utf8Path(path)) != stamp)
+      throw Error("input_changed", "The selected PDB changed while loading it");
+    pdbDisplayNames_ = Json::array();
+    resetDebugAnalysis();
+  } else {
+    pdbDisplayNames_ = std::move(symbols.at("names"));
+    if (listing_)
+      listing_->setPdbDisplayNames(pdbDisplayNames_);
+  }
+  pdbInput_ = {{"path", path},
+               {"mode", verified ? "verified" : mode},
+               {"verified", verified},
+               {"name_count", count},
+               {"stamp", stamp}};
+  invalidate();
+  ++revision_;
+  result["function_count"] = neverd_func_count(session_);
+  result["mode"] = pdbInput_.at("mode");
+  result["analysis"] = forAnalysis;
+  result["loaded"] = true;
+  return result;
+}
+
 Json Engine::restoreAnalysis(const Json &snapshot) {
   // This operation only initializes a fresh process. It cannot replace the
   // writable owner's project or commit anything to its sidecars/history.
@@ -3940,12 +4145,13 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
   options["analysis"] = false;
   // Restored edits and chosen debug inputs must precede eager preparation.
   options["prepare_views"] = false;
-  // The owner left the PDB it declined unloaded; so does its replica.
+  // Do not search for a companion before replaying the owner's explicit
+  // selection. The replica loads it after checking the committed edits.
   const auto pdb = snapshot.value("pdb", Json());
   const bool pdbDeclined =
       pdb.is_object() && pdb.value("mode", Json("")) == "none";
-  if (pdbDeclined)
-    options["pdb"] = pdb;
+  if (!pdb.is_null())
+    options["pdb"] = {{"mode", "none"}};
   // And the DWARF, the MAP and the symbol table it declined; the files it
   // chose load below, once the project's edits are checked.
   for (const char *input : {"dwarf", "map", "symbols"})
@@ -4010,7 +4216,7 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
         session_, parseAddress(row.at("addr").get<std::string>()),
         row.at("text").get_ref<const std::string &>().c_str());
   if (!pdb.is_null() && !pdbDeclined)
-    execute("pdb_load", pdb);
+    pdbFile(pdb, PdbAction::Restore);
   // The DWARF and MAP files the owner loaded by choice load here the same
   // way, after its PDB, which outranks a MAP.
   for (const char *input : {"dwarf", "map"})
@@ -4109,10 +4315,15 @@ void Engine::prepareViews(std::function<bool()> requestWaiting) {
   if (page) {
     const int index = neverd_func_find_by_addr(session_, *page);
     const int size = index >= 0 ? neverd_func_size(session_, index) : 0;
-    if (size > 0 && static_cast<std::uint64_t>(size) <=
-                        ::neverd::limits::worker::kRenderAheadMaxFunctionBytes)
+    if (index >= 0 && neverd_func_entry(session_, index) == *page && size > 0 &&
+        static_cast<std::uint64_t>(size) <=
+            ::neverd::limits::worker::kRenderAheadMaxFunctionBytes)
       openingSourcePreparation_ = *page;
   }
+  // Avoid blocking an unrelated F5 with a speculative lift of the PE entry.
+  openingListingPreparation_ = !page && summaryJob_ && renderAheadRequested_ &&
+                               pdbInput_.is_object() &&
+                               pdbInput_.value("verified", false);
   if (loadProgress_)
     loadProgress_("prepare_views", 1, 1, "Shared view indexes ready");
 }
@@ -5578,9 +5789,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const auto path = fs::canonical(utf8Path(pathText), ec);
     if (ec || !fs::is_regular_file(path, ec))
       throw Error("load_failed", "Input is not an accessible regular file");
-    for (const char *flag : {"read_only", "debug_info", "analysis", "warm",
-                             "step_discovery", "browse_cache", "write_behind",
-                             "check_view_changes", "initial_render_snapshot"})
+    for (const char *flag :
+         {"read_only", "debug_info", "analysis", "warm", "step_discovery",
+          "browse_cache", "write_behind", "check_view_changes",
+          "initial_render_snapshot", "initial_analysis_snapshot"})
       if (p.contains(flag) && !p[flag].is_boolean())
         throw Error("invalid_request", std::string(flag) + " must be boolean");
     if (p.contains("pdb") && !p.at("pdb").is_object())
@@ -5791,7 +6003,24 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         loadOptions().set(next.get(), chosenLoader.c_str()) != 0)
       throw Error("invalid_request",
                   ownedString(neverd_last_error(next.get())));
-    if (!neverd_session_load(next.get(), loadPath.c_str()))
+    Json openingPdb;
+    if (p.contains("pdb") && !pdbDeclined && p.value("debug_info", true) &&
+        p.value("step_discovery", false)) {
+      try {
+        openingPdb = openWithPdb(next.get(), loadPath, p.at("pdb"), !readOnly,
+                                 p.value("browse_cache", true));
+      } catch (const std::exception &) {
+        // The normal selection path below reports a stale or invalid PDB
+        // while keeping the binary available for browsing.
+      }
+      if (openingPdb.is_null())
+        if (const auto clear =
+                engineSymbol<decltype(&neverd_session_set_pdb_path)>(
+                    "neverd_session_set_pdb_path"))
+          clear(next.get(), nullptr);
+    }
+    if (openingPdb.is_null() &&
+        !neverd_session_load(next.get(), loadPath.c_str()))
       throw Error("load_failed", ownedString(neverd_last_error(next.get())));
     // Compact EFI images can put their headers and code in the same page.
     // Read the file headers before the input stamp check so the label belongs
@@ -5824,8 +6053,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     readOnly_ = readOnly;
     browseCacheEnabled_ = p.value("browse_cache", true);
     openOptions_ = p;
-    for (const char *input : {"pdb", "dwarf", "map", "symbols",
-                              "initial_render_snapshot", "signature_directory"})
+    for (const char *input :
+         {"pdb", "dwarf", "map", "symbols", "initial_render_snapshot",
+          "initial_analysis_snapshot", "signature_directory"})
       openOptions_.erase(input);
     signatureInputs_ = Json::array();
     pdbInput_ = nullptr;
@@ -5842,6 +6072,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     restartWarming();
     // A replica's restore asks for the image's call summaries afterwards.
     summaryJob_ = false;
+    openingListingPreparation_ = false;
     restartSummaries();
     dirty_ = false;
     sectionsDirty_ = false;
@@ -5891,6 +6122,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     }
     if (pdbDeclined) {
       pdbInput_ = {{"mode", "none"}};
+    } else if (!openingPdb.is_null()) {
+      pdbInput_ = std::move(openingPdb);
+      ++revision_;
     } else if (p.contains("pdb")) {
       // A saved selection names a file outside the project: one that no
       // longer loads leaves the project open without it, and says why.  A
@@ -5949,14 +6183,23 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     result["warnings"] = warnings;
     // Opening a fully rendered project can start its next source replica while
     // the GUI restores its desktop. A miss takes the usual snapshot read.
-    if (p.value("initial_render_snapshot", false) && backgroundAnalysis_ &&
-        !readOnly_ && (!history_ || !history_->writesPending())) {
+    const bool early =
+        p.value("initial_analysis_snapshot", false) && steppedDiscovery_;
+    if ((early || p.value("initial_render_snapshot", false)) &&
+        backgroundAnalysis_ && !readOnly_ &&
+        (!history_ || !history_->writesPending())) {
       try {
-        if (hasOpeningWarmPage()) {
+        if (early || hasOpeningWarmPage()) {
           auto snapshot = analysisSnapshot();
           const auto limit = ::neverd::limits::worker::kOpeningSnapshotMaxBytes;
-          if (snapshot.dump().size() <= limit && result.dump().size() <= limit)
-            result["initial_render_snapshot"] = std::move(snapshot);
+          if (snapshot.dump().size() <= limit &&
+              result.dump().size() <= limit) {
+            // Overlap replica startup with browsing without retaining a
+            // third image in a stepped SDK discovery job.
+            if (!early || (listing_ && listing_->enableInPlaceDiscovery()))
+              result[early ? "initial_analysis_snapshot"
+                           : "initial_render_snapshot"] = std::move(snapshot);
+          }
         }
       } catch (const std::exception &) {
         // Optional preparation must leave a successful open usable. An
@@ -6040,98 +6283,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     // adapter only canonicalizes hexadecimal spelling for the wire protocol.
     return backendJson(Query(session_, Address), false);
   }
-  if (operation == "pdb_inspect" || operation == "pdb_load") {
-    if (operation == "pdb_load" && p.contains("download")) {
-      if (!p.at("download").is_object() ||
-          p.value("mode", "verified") != "verified")
-        throw Error("invalid_request",
-                    "Downloaded PDBs require strict verification");
-      // Another client may have loaded a PDB while the HTTP request was in
-      // flight. Do not replace its selection with the downloaded file.
-      if (metadata().at("pdb_download") != p.at("download"))
-        throw Error(
-            "input_changed",
-            "This symbol download no longer applies to the loaded file");
-    }
-    using Inspect = const char *(*)(neverd_session_t, const char *);
-    using Load = int (*)(neverd_session_t, const char *);
-    using LoadEx = int (*)(neverd_session_t, const char *, int);
-    const auto inspect =
-        engineSymbol<Inspect>("neverd_session_inspect_pdb_json");
-    const auto load = engineSymbol<Load>("neverd_session_load_pdb");
-    const auto loadEx = engineSymbol<LoadEx>("neverd_session_load_pdb_ex");
-    if (!inspect || !load)
-      throw Error("unsupported", "This engine cannot load a selected PDB");
-    const auto path = stringField(
-        p, "path", {},
-        ::neverd::limits::worker::
-            kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
-    if (path.empty())
-      throw Error("invalid_request", "Select a PDB file first");
-    if (!fs::is_regular_file(utf8Path(path)))
-      throw Error("pdb_load_failed", "The selected PDB is not a regular file");
-    const auto stamp = signatureStamp(utf8Path(path));
-    if (p.contains("stamp") && p.at("stamp") != stamp)
-      throw Error("input_changed", "The selected PDB changed; select it again");
-    const auto text = ownedString(inspect(session_, path.c_str()));
-    if (text.empty())
-      throw Error("pdb_load_failed", error());
-    auto symbols = Json::parse(text, nullptr, false);
-    if (!symbols.is_object() || !symbols.contains("names"))
-      throw Error("pdb_load_failed", "Invalid PDB inspection result");
-    const bool verified = symbols.value("verified", false);
-    const auto count = symbols.value("name_count", symbols.at("names").size());
-    if (signatureStamp(utf8Path(path)) != stamp)
-      throw Error("input_changed", "The selected PDB changed while reading it");
-    Json result{{"path", path},
-                {"verified", verified},
-                {"supports_unverified_analysis", loadEx != nullptr},
-                {"name_count", count},
-                {"stamp", stamp}};
-    if (operation == "pdb_inspect")
-      return result;
-    const auto mode = stringField(
-        p, "mode", "verified",
-        ::neverd::limits::worker::
-            kEngineExecuteImplPdbLoadPdbInspectModeModeStringFieldMax);
-    if (mode != "verified" && mode != "analysis" && mode != "display")
-      throw Error("invalid_request",
-                  "PDB mode is verified, analysis or display");
-    if (!verified && mode == "verified")
-      throw Error(
-          "pdb_identity_missing",
-          "The PE has no PDB identity; confirm using this PDB for analysis");
-    const bool forAnalysis = verified || mode == "analysis";
-    if (forAnalysis) {
-      if (!verified && !loadEx)
-        throw Error("unsupported",
-                    "This engine cannot use an unverified PDB for analysis");
-      const bool loaded = verified ? load(session_, path.c_str()) != 0
-                                   : loadEx(session_, path.c_str(), 1) != 0;
-      if (!loaded)
-        throw Error("pdb_load_failed", error());
-      pdbDisplayNames_ = Json::array();
-      analyzed_ = false;
-      preparedFunction_.reset();
-      listing_.reset();
-    } else {
-      pdbDisplayNames_ = std::move(symbols.at("names"));
-      if (listing_)
-        listing_->setPdbDisplayNames(pdbDisplayNames_);
-    }
-    pdbInput_ = {{"path", path},
-                 {"mode", verified ? "verified" : mode},
-                 {"verified", verified},
-                 {"name_count", count},
-                 {"stamp", stamp}};
-    invalidate();
-    ++revision_;
-    result["function_count"] = neverd_func_count(session_);
-    result["mode"] = pdbInput_.at("mode");
-    result["analysis"] = forAnalysis;
-    result["loaded"] = true;
-    return result;
-  }
+  if (operation == "pdb_inspect" || operation == "pdb_load")
+    return pdbFile(p, operation == "pdb_inspect" ? PdbAction::Inspect
+                                                 : PdbAction::Load);
   if (operation == "map_inspect" || operation == "map_load") {
     const auto inspect =
         engineSymbol<MapInspectFunction>("neverd_session_inspect_map_json");
@@ -6175,9 +6329,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error("input_changed",
                   "The selected MAP file changed while reading it");
     mapInput_ = {{"path", path}, {"mode", mode}, {"stamp", stamp}};
-    analyzed_ = false;
-    preparedFunction_.reset();
-    listing_.reset();
+    resetDebugAnalysis();
     invalidate();
     ++revision_;
     result["mode"] = mode;
@@ -6211,9 +6363,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!load(session_, path.c_str()))
       throw Error("dwarf_load_failed", error());
     dwarfInput_ = {{"path", path}, {"stamp", stamp}};
-    analyzed_ = false;
-    preparedFunction_.reset();
-    listing_.reset();
+    resetDebugAnalysis();
     invalidate();
     ++revision_;
     return {{"path", path},
@@ -6692,8 +6842,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         sizeField(p, "offset", 0, std::numeric_limits<std::size_t>::max());
     request.limit = limit;
     Listing::FunctionWindow window;
-    const auto windowStatus = listingView.functionWindow(
-        request, window, {loadProgress_, cancelled_});
+    // Address windows cover an unfiltered catalog. Keep size and category
+    // predicates on the row-filtering path, including the opening request.
+    const auto windowStatus =
+        minSize || maxSize != MaxSize || !category.empty()
+            ? Listing::FunctionWindowStatus::FitsIndex
+            : listingView.functionWindow(request, window,
+                                         {loadProgress_, cancelled_});
     if (windowStatus == Listing::FunctionWindowStatus::Served) {
       Json items = Json::array();
       for (const auto &row : window.rows)

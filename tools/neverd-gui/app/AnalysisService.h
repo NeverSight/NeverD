@@ -31,7 +31,7 @@ public:
   /// The reads answered with a page the owner read with an edit (take), for
   /// which it was asked nothing.
   quint64 pagesTaken() const { return pagesTaken_; }
-  void setSnapshotBlocked(bool blocked);
+  void setSnapshotBlocked(bool blocked, const QJsonObject &opening = {});
   /// The user is making an edit a replica will render: it starts now, if it has
   /// not, and reads \p address, so that the read after the edit finds what this
   /// one left.  Given the \p declaration the user would state, it renders the
@@ -251,7 +251,7 @@ public:
   void setSingleReplica(bool single);
   /// Avoid overlapping a large discovery snapshot with a fresh image replica.
   /// Reads in an existing replica remain independent of the owner.
-  void setSnapshotBlocked(bool blocked);
+  void setSnapshotBlocked(bool blocked, const QJsonObject &opening = {});
   // External clients can split a graph summary and viewport across requests.
   // Keep that stateful protocol on one replica, as before the pool existed.
   QueryService &externalQueries() { return lanes_.front().service->queries(); }

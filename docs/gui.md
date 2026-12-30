@@ -669,14 +669,15 @@ address while those rows are pending; a destination already in the current
 window reuses its rows.
 Large images keep a single reusable analysis process alongside the browsing
 process, so opening several source panes does not duplicate the image's debug
-indexes in another process. With automatic analysis enabled, opening a large
-file waits for the analysis process to prepare shared source indexes before
-reporting the file ready. Initial discovery releases the snapshot used by that
-process; loading progress reports preparation throughout this interval. The
-browsing process does not also prepare the source type catalogue. The Output
-pane reports preparation failures without preventing browsing; individual
-functions still undergo their own analysis on demand. Changing source panes or
-pressing F5 reuses the prepared process and catalogue.
+indexes in another process. With automatic analysis enabled, the workbench
+opens the browser as soon as the image and selected debug information are
+loaded. Function discovery continues while you browse. For a large PE with
+a verified PDB, a worker that supports interruptible in-place discovery can
+start the source process alongside browsing. Other workers wait until
+discovery releases its image snapshot. An early **F5** uses the same
+analysis process, waiting for any preparation it still needs.
+The Output pane reports preparation failures while browsing stays available.
+Each function still undergoes its own analysis on demand.
 **Search → Lock highlight** keeps up to eight words highlighted, each in its
 own color, in every disassembly and code window while the cursor's highlight
 moves on: Ctrl+Alt+1 through Ctrl+Alt+8 lock the word under the cursor in that

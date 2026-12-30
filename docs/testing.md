@@ -8971,7 +8971,14 @@ file changes). It never contacts a real symbol server. `SymbolStore.*` covers
 `DebugInfoDiscovery.MissingAmbiguousOrUnsafePdb*` cover GUID byte order,
 hexadecimal age, NB10 keys and refusal of unusable identities or unsafe path
 components. `NeverDWorkerPDBLoad` opens a PE without the PDB beside it and finds
-that PDB before opening it.
+that PDB before opening it. It also waits for idle discovery after selecting
+a PDB, MAP or DWARF file without a foreground listing read and checks that
+the replica loads a verified PDB once. Reopens verify name count reuse,
+cache opt-out and rejection of a different PDB. The discovery readiness
+tests hold in-place discovery, queue a metadata request, then verify that
+discovery yields and resumes after the request. In `largeImageOpeningPreparesTheSourceReplicaOnce`
+a gate holds preparation while the owner answers a function-table query.
+The first decompile waits for the same preparation and completes after release.
 
 `ApplyDebugSymbolsTest.RefreshesPreviouslyUnnamedWindowsPersonality` checks
 debug names arriving before and after Windows language decode. Standalone GS

@@ -404,10 +404,15 @@ void AnalysisService::forgetKeptRequests() {
   keptState_ = KeptState::Unknown;
 }
 
-void AnalysisService::setSnapshotBlocked(bool blocked) {
+void AnalysisService::setSnapshotBlocked(bool blocked,
+                                         const QJsonObject &opening) {
   const bool wasBlocked = std::exchange(snapshotBlocked_, blocked);
   if (blocked)
     return;
+  if (!opening.isEmpty() && !replicaStarted()) {
+    startingReplica_ = true;
+    restoreSnapshot(opening);
+  }
   // A discovery-complete heartbeat can arrive while the owner is still
   // answering a kept read. Only a real unblock resumes a waiting read.
   if (wasBlocked)
@@ -836,9 +841,11 @@ void AnalysisPool::prepareViews(QObject *owner,
       {QStringLiteral("prepare_views"), {}}, owner, std::move(complete));
 }
 
-void AnalysisPool::setSnapshotBlocked(bool blocked) {
+void AnalysisPool::setSnapshotBlocked(bool blocked,
+                                      const QJsonObject &opening) {
   for (auto &lane : lanes_)
-    lane.service->setSnapshotBlocked(blocked);
+    lane.service->setSnapshotBlocked(
+        blocked, &lane == &lanes_.front() ? opening : QJsonObject{});
 }
 
 void AnalysisPool::setSingleReplica(bool single) {

@@ -258,6 +258,8 @@ public:
 
   /// Opt in only when the client coordinates the snapshot's memory lifetime.
   void setSteppedDiscovery(bool enabled);
+  /// Use the owner's image directly and yield discovery to foreground reads.
+  bool enableInPlaceDiscovery();
   /// Synchronous, once per inventory. Does not build the reference index.
   void discoverFunctions();
   const char *functionInventory() const;
@@ -265,7 +267,7 @@ public:
   /// Advance discovery/reference indexing. False while an owned discovery
   /// snapshot is computing, so the executor can wait for interactive reads.
   /// Completion is a separate step from rebuilding the derived listing.
-  bool idleStep();
+  bool idleStep(std::function<bool()> requestWaiting = {});
   /// {state, done, total, generation} of the reference index.
   Json indexState() const;
   /// Changes whenever published listing text can change.

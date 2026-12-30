@@ -230,6 +230,9 @@ struct State {
   std::set<std::string> pending;
   std::size_t queuedBytes = 0;
   bool stopping = false;
+  // The discovery probe can run concurrently on many SDK threads. Only
+  // the executor consumes the queue, and rearms this flag under mutex.
+  std::atomic<bool> interruptIdle{false};
   bool finished = false;
   std::string revision = "0", projectId;
   // Engine background work state, shared by replies and heartbeats.
@@ -314,6 +317,7 @@ Json hello() {
                 "analysis_section_remove",
                 "analysis_snapshot",
                 "analysis_restore",
+                "initial_analysis_snapshot",
                 "prepare_analysis_views",
                 "defer_view_preparation",
                 "analysis_update_names",
@@ -616,10 +620,13 @@ void executeLoop(State &state, Transport &transport) {
           });
         while (!state.stopping && state.queue.empty() && engine.hasIdleWork()) {
           const bool wasDiscovered = discoveryComplete(state.background);
+          state.interruptIdle.store(false, std::memory_order_relaxed);
           lock.unlock();
           bool advanced = true;
           try {
-            advanced = engine.idleStep();
+            advanced = engine.idleStep([&state] {
+              return state.interruptIdle.load(std::memory_order_relaxed);
+            });
           } catch (const std::exception &) {
             // A failed step leaves its error in the published state.
           }
@@ -950,6 +957,7 @@ int main(int argc, char **argv) {
                         state.active->value["operation"] != "names"))}}));
           } else if (op == "shutdown") {
             state.stopping = true;
+            state.interruptIdle.store(true, std::memory_order_relaxed);
             cancelQueued(state, transport);
             transport.send(
                 response(value, state.revision, state.projectId, "ok",
@@ -965,6 +973,7 @@ int main(int argc, char **argv) {
                 std::make_shared<Request>(std::move(value), bytes));
             state.pending.insert(id);
             state.queuedBytes += bytes;
+            state.interruptIdle.store(true, std::memory_order_relaxed);
             lock.unlock();
             state.requestReady.notify_one();
           }
@@ -997,6 +1006,7 @@ int main(int argc, char **argv) {
     {
       std::lock_guard lock(state.mutex);
       state.stopping = true;
+      state.interruptIdle.store(true, std::memory_order_relaxed);
       cancelQueued(state, transport);
     }
     state.requestReady.notify_one();

@@ -196,9 +196,12 @@ Session::Session(QString workerPath, QObject *parent)
           &Session::sourceRefined);
   connect(&analysis_, &AnalysisPool::loadProgress, this,
           [this](const QJsonObject &payload) {
-            if (opening_)
-              emit loadProgress(QStringLiteral("prepare_views"), -1,
-                                payload.value("detail").toString());
+            if (!opening_)
+              return;
+            const auto phase = payload.value("phase").toString();
+            const bool debug = phase == "debug" || phase == "debug-apply";
+            emit loadProgress(debug ? phase : QStringLiteral("prepare_views"),
+                              -1, payload.value("detail").toString());
           });
   connect(&client_, &EngineClient::message, this, &Session::receive);
   connect(&client_, &EngineClient::diagnostic, this,
@@ -390,7 +393,15 @@ void Session::receive(const QJsonObject &incoming) {
 }
 
 void Session::applyBackgroundSnapshot(const QJsonObject &incoming) {
-  if (!loaded_ || !incoming.value("background").isObject() ||
+  // Older workers can explicitly report no listing after applying debug
+  // information. An idle, sequenced heartbeat for this revision then has
+  // no discovery job to wait for. Missing fields are not such a signal.
+  const bool noListing = waitingForDiscovery_ &&
+                         incoming.value("background").isNull() &&
+                         incoming.value("active_request_id").isNull() &&
+                         incoming.value("background_sequence").isString() &&
+                         incoming.value("revision").isString();
+  if (!loaded_ || (!incoming.value("background").isObject() && !noListing) ||
       incoming.value("project_id").toString() != queries_.projectId() ||
       (incoming.contains("revision") &&
        incoming.value("revision").toString() != queries_.revision()))
@@ -410,11 +421,16 @@ void Session::applyBackgroundSnapshot(const QJsonObject &incoming) {
   }
   const auto background = incoming.value("background").toObject();
   const auto state = background.value("state").toString();
-  if (background.value("discovery_complete")
+  if (noListing || state == QLatin1String("unavailable") ||
+      background.value("discovery_complete")
           .toBool(state == QLatin1String("building") ||
-                  state == QLatin1String("ready") ||
-                  state == QLatin1String("unavailable")))
+                  state == QLatin1String("ready"))) {
+    if (std::exchange(waitingForDiscovery_, false))
+      emit message(tr("Preparing the decompiler"), 0);
     analysis_.setSnapshotBlocked(false);
+  }
+  if (noListing)
+    return;
   if (background != background_) {
     background_ = background;
     const auto generation = background.value("generation").toString();
@@ -617,6 +633,7 @@ void Session::resetState() {
   stepWanted_ = Step::None;
   background_ = {};
   BackgroundSequence.reset();
+  waitingForDiscovery_ = false;
   generation_.clear();
   functionCount_ = -1;
 }
@@ -891,6 +908,11 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("signature_directory"),
                    bundledSignatureTree());
   const auto inputSize = QFileInfo(path).size();
+  if (options.analysis && options.pdb.value("mode") == "verified" &&
+      inputSize > ::neverd::limits::gui::
+                      kSessionSendOpenLargeQFileInfoFilePathSizeLimit &&
+      capabilities_.contains(QStringLiteral("initial_analysis_snapshot")))
+    payload.insert(QStringLiteral("initial_analysis_snapshot"), true);
   if (options.analysis &&
       inputSize >= ::neverd::limits::gui::kSessionIdleRenderMinimumImageBytes &&
       inputSize <= ::neverd::limits::gui::
@@ -932,6 +954,9 @@ void Session::sendOpen(const QString &requested, const QString &path,
         metadata_ = payload;
         const auto openingSnapshot =
             metadata_.take(QStringLiteral("initial_render_snapshot"))
+                .toObject();
+        const auto earlySnapshot =
+            metadata_.take(QStringLiteral("initial_analysis_snapshot"))
                 .toObject();
         // The functions the opened file lists; idle-time discovery can add
         // to them before the first heartbeat reports a count.
@@ -1028,9 +1053,8 @@ void Session::sendOpen(const QString &requested, const QString &path,
                        1);
         if (std::exchange(reloading_, false))
           emit message(tr("Reloaded the input file"), 0);
-        // Large images prepare one reusable source executor before publishing
-        // opened(). Discovery must release its snapshot first, keeping the
-        // same memory bound as later foreground analysis.
+        // The owner only supplies an opening analysis snapshot when it can
+        // discover in place. Otherwise wait until its SDK image copy retires.
         const auto arch = architecture();
         const bool native =
             arch == QLatin1String("x86") || arch == QLatin1String("x86_64") ||
@@ -1043,7 +1067,12 @@ void Session::sendOpen(const QString &requested, const QString &path,
             imageBytes > ::neverd::limits::gui::
                              kSessionSendOpenLargeQFileInfoFilePathSizeLimit;
         analysis_.setSingleReplica(large);
-        analysis_.setSnapshotBlocked(options.analysis && native && large);
+        const bool prepareLarge =
+            options.analysis && native && large &&
+            capabilities_.contains(QStringLiteral("prepare_analysis_views"));
+        analysis_.setSnapshotBlocked(
+            options.analysis && native && large && earlySnapshot.isEmpty(),
+            prepareLarge ? earlySnapshot : QJsonObject{});
         // Idle-time work, which a file opened without idle analysis asks for
         // none of.
         analysis_.setRendersAhead(options.analysis);
@@ -1083,36 +1112,30 @@ void Session::sendOpen(const QString &requested, const QString &path,
           if (!prefetchEntry)
             analysis_.startIdleRenders(openingSnapshot);
         }
-        const auto finishOpen = [this, openedEpoch = epoch()](
-                                    const QJsonObject &response) {
-          if (!loaded_ || epoch() != openedEpoch)
-            return;
-          opening_ = false;
-          // Start watching only after opening has completed, including
-          // source preparation. syncProject defers while opening_.
-          syncProject();
-          if (response.value("status") != QLatin1String("ok")) {
+        if (prepareLarge) {
+          waitingForDiscovery_ = earlySnapshot.isEmpty();
+          // Queue once before publishing opened(). An immediate F5 joins the
+          // same lane. Cancelling pane reads must not cancel its preparation.
+          analysis_.prepareViews(&reads_, [this, openedEpoch = epoch()](
+                                              const QJsonObject &reply) {
+            if (!loaded_ || epoch() != openedEpoch ||
+                reply.value("status") == "ok" ||
+                reply.value("status") == "cancelled")
+              return;
             const auto reason =
-                response.value("error").toObject().value("message").toString();
+                reply.value("error").toObject().value("message").toString();
             const auto notice = tr("Could not prepare source views: %1");
             setError(notice.arg(reason), notice.arg(workerDiagnostic(reason)));
-          }
-          emit opened();
-          emit stateChanged();
-          refreshHistory();
-          refreshContributions();
-          if (!pendingFile_.isEmpty())
-            openPending();
-        };
-        if (options.analysis && native && large &&
-            capabilities_.contains(QStringLiteral("prepare_analysis_views"))) {
-          emit loadProgress(QStringLiteral("prepare_views"), -1,
-                            tr("Preparing the decompiler"));
-          // Like the open command, this is session bookkeeping. Cancelling
-          // pane reads does not detach the opening completion callback.
-          analysis_.prepareViews(&reads_, finishOpen);
-        } else
-          finishOpen({{"status", "ok"}});
+          });
+        }
+        opening_ = false;
+        syncProject();
+        emit opened();
+        emit stateChanged();
+        refreshHistory();
+        refreshContributions();
+        if (!pendingFile_.isEmpty())
+          openPending();
       },
       [this](const QString &, const QString &) {
         opening_ = false;
