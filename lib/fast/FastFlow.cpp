@@ -52,6 +52,8 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
 
 ArgumentShape FunctionFlow::arguments(const Statement &S,
                                       const CalleeFacts *Callee) const {
+  if (stackProbeBytes(S) != NoValue)
+    return {};
   // A callee whose parameters are known takes those; a variadic one takes
   // at least the ones it names.
   ArgumentShape Shape;
@@ -330,6 +332,8 @@ uint16_t FunctionFlow::listed(const Statement &S,
 }
 
 uint16_t FunctionFlow::passed(const Statement &S) const {
+  if (stackProbeBytes(S) != NoValue)
+    return 0;
   const uint16_t Set =
       S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
   // Nothing is known of such a function yet.

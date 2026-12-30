@@ -226,12 +226,19 @@ struct Statement {
   /// The memory order its operands are read under.
   uint32_t Order = 0;
   Value A = NoValue;
+  /// A store: the stored value. A call: stackProbeBytes(), if known.
   Value B = NoValue;
   uint32_t FirstOperand = 0;
   uint32_t OperandCount = 0;
   uint64_t Target = 0;
   va_t Address = 0;
 };
+
+/// The constant number of bytes an authenticated page probe reads in
+/// the integer result register. It has no ordinary register arguments.
+inline Value stackProbeBytes(const Statement &S) {
+  return S.Kind == StatementKind::Call ? S.B : NoValue;
+}
 
 struct CellValue {
   uint32_t Cell = 0;

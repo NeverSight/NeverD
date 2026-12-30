@@ -3698,6 +3698,11 @@ void FunctionPrinter::arguments(const Statement &S) {
     else if (!Pointer || !pointerLoad(V, Pointee::Nothing))
       value(V, PrecLowest);
   };
+  if (const Value Bytes = stackProbeBytes(S); Bytes != NoValue) {
+    Argument(Bytes, Registers.IntegerResult);
+    Out->push_back(')');
+    return;
+  }
   // The integer argument positions a routine of the library takes a
   // pointer at.
   uint8_t LibraryPointers = 0;

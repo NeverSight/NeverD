@@ -25,6 +25,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFStackProbe.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/GraphCycles.h"
@@ -896,6 +897,33 @@ Value BlockEvaluator::address(Value V) const {
       Values.node(N.A).Size == Registers.AddressBytes)
     return N.A;
   return V;
+}
+
+/// The allocation following the call decides whether to inspect a helper.
+/// Only the immutable caller and the complete helper prove the identity of
+/// RAX on normal return.
+static bool checkedStackProbe(const BinaryImage &Image,
+                              const RegisterModel &Registers,
+                              const ExploredFunction &F,
+                              const ExploredInstruction &Insn, va_t Target) {
+  const auto *Next = &Insn + 1;
+  if (Next >= F.Instructions.data() + F.Instructions.size() || Next->Gap ||
+      !Next->Count || Next->Address != Insn.Address + Insn.Size)
+    return false;
+  const auto IsCell = [&](const WalkVar &V, uint32_t Cell) {
+    return V.isReg() && V.Size == Registers.AddressBytes &&
+           V.Offset == Registers.cellOffset(Cell);
+  };
+  if (llvm::none_of(F.Ops[*Next], [&](const WalkOp &Op) {
+        return Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
+               IsCell(Op.Output, Registers.StackPointer) &&
+               IsCell(Op.Inputs[0], Registers.StackPointer) &&
+               IsCell(Op.Inputs[1], Registers.IntegerResult);
+      }))
+    return false;
+  const auto Probe =
+      coff_loader::getCheckedX64StackProbeCall(Image, Insn.Address);
+  return Probe && Probe->Helper.Begin == Target;
 }
 
 bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
@@ -3248,9 +3276,24 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Calls && Facts && S.A == NoValue &&
             Facts->joinsResult(S.Target, S.ThroughSlot))
           S.Size = static_cast<uint8_t>(2 * S.Size);
+        // A checked page probe consumes RAX outside the ordinary calling
+        // convention. Only carry an exact allocation over the call.
+        if (Named && Op.Opcode == NdOp::CALL && FixedImage &&
+            FixedImage->Arch == Arch::X64 &&
+            FixedImage->Format == BinaryFormat::COFF &&
+            Registers.IntegerResult < 64 &&
+            checkedStackProbe(*FixedImage, Registers, *Function, Insn,
+                              *Named)) {
+          const Value Bytes = cell(Registers.IntegerResult);
+          if (Values.isConstant(Bytes) &&
+              Values.constantBits(Bytes) <=
+                  coff_loader::X64StackProbeCall::MaximumAllocation)
+            S.B = Bytes;
+        }
         snapshotArguments(S);
       }
-      if (Calls && Registers.ListsStackArguments)
+      if (Calls && Registers.ListsStackArguments &&
+          stackProbeBytes(Body->Statements[Id]) == NoValue)
         listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer));
       // A jump through an import's slot leaves for the import with the
       // frame given back: it passes on the words above the address its own
@@ -3274,6 +3317,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
               Facts->LaterWrites && !Checks && !(Callee && Callee->WritesKnown);
           Body->Statements[Id].OneResult = returnsOne(Registers, Callee);
         }
+        if (stackProbeBytes(Body->Statements[Id]) != NoValue)
+          Written &= ~(uint64_t(1) << Registers.IntegerResult);
         // What is called returns with the module register as it found it.
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
