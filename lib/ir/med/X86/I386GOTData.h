@@ -14,10 +14,13 @@
 #include "neverd/Common.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/object/SectionNames.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstdint>
 #include <map>
@@ -25,6 +28,64 @@
 #include <vector>
 
 namespace neverd::x86 {
+
+/// Clang can spill the GOT, branch on the index and reload the saved word
+/// only on the non-null path. Accept an exact private word after a direct
+/// save, in that block or its single-predecessor successor. A call, another
+/// write or an independent entry ends the proof.
+inline llvm::DenseSet<const MedOp *>
+savedI386GotLoads(const MedFunc &Func,
+                  llvm::function_ref<bool(const MedVar &)> IsGotSum) {
+  EntryStackOffsetProof Stack(Func, Arch::X86, BinaryFormat::ELF,
+                              Func.EntryKind);
+  const auto Barrier = [](const MedOp &Op) {
+    return Op.SourceCallHint || Op.Opcode == NdOp::CALL ||
+           Op.Opcode == NdOp::INDIR_CALL ||
+           Op.MemoryOrdering != NdMemoryOrdering::None ||
+           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+           (Op.Opcode != NdOp::LOAD &&
+            opcodeSupportsMemoryAddressSpace(Op.Opcode));
+  };
+  llvm::DenseMap<const MedOp *, int64_t> Saves;
+  llvm::DenseMap<int, const MedOp *> Last;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead || !Barrier(Op))
+        continue;
+      Last[Block.Id] = &Op;
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 || Op.SourceCallHint ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !IsGotSum(Op.Inputs[1]))
+        continue;
+      if (auto Offset = Stack.offset(Op.Inputs[0]);
+          Offset && *Offset <= -int64_t(Op.Inputs[1].Size))
+        Saves[&Op] = *Offset;
+    }
+
+  llvm::DenseSet<const MedOp *> Loads;
+  if (Saves.empty())
+    return Loads;
+  for (const auto &Block : Func.Blocks) {
+    const MedOp *Write = nullptr;
+    if (!Block.isFunctionEntry(Func.Entry) && !Block.isRuntimeEntry() &&
+        Block.Preds.size() == 1 && Block.Preds.front() != Block.Id)
+      Write = Last.lookup(Block.Preds.front());
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead)
+        continue;
+      if (Barrier(Op))
+        Write = &Op;
+      if (!Write || Op.Opcode != NdOp::LOAD || Op.NumInputs != 1 ||
+          Op.Output.Size != 4)
+        continue;
+      const auto Saved = Saves.find(Write);
+      if (Saved != Saves.end() && Stack.offset(Op.Inputs[0]) == Saved->second)
+        Loads.insert(&Op);
+    }
+  }
+  return Loads;
+}
 
 inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
                             const BinaryImage &Image, va_t GOT) {
@@ -68,7 +129,7 @@ inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
                ? Op
                : nullptr;
   };
-  const auto IsGOT = [&](const MedVar &V) {
+  const auto IsGotSum = [&](const MedVar &V) {
     const auto *Adjust = Def(V, NdOp::INT_ADD, 2);
     if (!Adjust || V.Size != 4 || Adjust->Inputs[0].Size != 4 ||
         !Adjust->Inputs[1].isConst() || Adjust->Inputs[1].Size != 4 ||
@@ -91,6 +152,17 @@ inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
            !isAddressProvenance(Origin->Inputs[0].Provenance) &&
            Origin->Inputs[0].ConstVal == PC.PCValue &&
            Adjust->Addr == PC.PCValue && uint32_t(PC.PCValue + Delta) == GOT;
+  };
+
+  const auto Reloads = savedI386GotLoads(Func, IsGotSum);
+  const auto IsGOT = [&](const MedVar &V) {
+    if (IsGotSum(V))
+      return true;
+    const auto *Copy = Def(V, NdOp::COPY, 1);
+    if (Reloads.empty() || !Copy || V.Kind != MedVar::Reg || V.Size != 4)
+      return false;
+    const auto *Load = Def(Copy->Inputs[0], NdOp::LOAD, 1);
+    return Load && Load->Addr == Copy->Addr && Reloads.contains(Load);
   };
 
   // Check the effective address at its use. LEA narrows the widened

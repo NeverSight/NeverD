@@ -531,6 +531,40 @@ TEST(X86_32PICLibrary, AnIndexBeforeTheDisplacementStillNamesTheTable) {
       << Scalar;
 }
 
+TEST(X86_32PICLibrary, AReloadedGOTBindsOnlyTheUnmodifiedAddress) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (llvm::StringRef Name :
+       {"clang_optional_spill", "clang_changed_spill", "clang_joined_spill"}) {
+    SCOPED_TRACE(Name.str());
+    const auto *F = Img->findSymbol(Name);
+    ASSERT_NE(F, nullptr);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.EmitLiftedLLVM = false;
+    Opts.OnlyFunctionEntries = {F->Addr};
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_FALSE(Result.MedFuncs.empty());
+    bool Bound = false;
+    for (const auto &Func : Result.MedFuncs)
+      if (Func.Entry == F->Addr)
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Op : Block.Ops)
+            for (unsigned I = 0; I < Op.NumInputs; ++I) {
+              const auto &V = Op.Inputs[I];
+              Bound |= V.isConst() && V.ConstVal == Table->Addr &&
+                       V.Provenance == ConstantAddressProvenance::DataAddress;
+            }
+    EXPECT_EQ(Bound, Name == "clang_optional_spill");
+  }
+}
+
 TEST(X86_32PICLibrary, AStringAtAGOTOFFDisplacementSurvivesTheLEA) {
   auto Img = loadLibrary();
   if (!Img)

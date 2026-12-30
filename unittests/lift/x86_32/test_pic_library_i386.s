@@ -364,6 +364,58 @@ clang_optional:
 	.cfi_endproc
 	.size	clang_optional, .-clang_optional
 
+// At -O0 clang saves the GOT before the test and reloads it in just one
+// arm. A write to even one byte of the saved word invalidates the proof.
+	.macro optional_spill name, overwrite
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	pushl	%ebp
+	.cfi_def_cfa_offset 8
+	.cfi_offset %ebp, -8
+	movl	%esp, %ebp
+	.cfi_def_cfa_register %ebp
+	subl	$8, %esp
+	calll	.Lpc_\name
+.Lpc_\name:
+	popl	%eax
+.Lgot_\name:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Lgot_\name-.Lpc_\name), %eax
+	movl	%eax, -4(%ebp)
+	movl	8(%ebp), %ecx
+	testl	$8, %ecx
+	je	.Lnull_\name
+	.if \overwrite == 2
+	testl	$16, %ecx
+	je	.Lreuse_\name
+	.endif
+	.if \overwrite
+	movb	%cl, -3(%ebp)
+	.endif
+.Lreuse_\name:
+	movl	-4(%ebp), %eax
+	andl	$7, %ecx
+	leal	table@GOTOFF(%eax), %eax
+	shll	$2, %ecx
+	addl	%ecx, %eax
+	movl	%eax, -8(%ebp)
+	jmp	.Ljoin_\name
+.Lnull_\name:
+	movl	$0, -8(%ebp)
+.Ljoin_\name:
+	movl	-8(%ebp), %eax
+	leave
+	.cfi_def_cfa %esp, 4
+	retl
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	optional_spill clang_optional_spill, 0
+	optional_spill clang_changed_spill, 1
+	optional_spill clang_joined_spill, 2
+
 	.p2align 4
 	.globl	index_first
 	.type	index_first, @function
