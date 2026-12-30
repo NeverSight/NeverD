@@ -55,6 +55,45 @@ namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
+/// A second entry in a store's literal can itself start a store. Check
+/// exactly one instruction on each path. Their trailing literal must occupy
+/// the same bytes and both paths must rejoin before the next boundary.
+/// Keep the current instruction's borrowed decoder storage intact.
+bool sharedStoreEnd(const BinaryImage &Image, const uint8_t *Code, va_t Cur,
+                    va_t Alternate, va_t Next, va_t End, size_t &ChecksLeft,
+                    size_t *Budget) {
+  if (!ChecksLeft || (Budget && !*Budget) || Next >= End ||
+      Image.IsRelocatable || Image.HybridMachine ||
+      !Image.HybridCodeRanges.empty())
+    return false;
+  --ChecksLeft;
+  Decoder Check;
+  if (!Check.init(Image) || !Check.hasUniformX86Mode())
+    return false;
+  auto Read = [&](va_t At, va_t &Fallthrough) -> unsigned {
+    if (Budget) {
+      if (!*Budget)
+        return 0;
+      --*Budget;
+    }
+    DecodedInsn DI;
+    const int Size = Check.decodeOne(Code + (At - Cur),
+                                     static_cast<size_t>(End - At), At, DI);
+    if (Size <= 0 || static_cast<va_t>(Size) >= End - At)
+      return 0;
+    Fallthrough = At + Size;
+    return x64StoreImmediateBytes(DI);
+  };
+  va_t Join = 0, Other = 0;
+  const unsigned Width = Read(Next, Join);
+  if (!Width || Read(Alternate, Other) != Width || Other != Join)
+    return false;
+  // Only two consecutive x86 instructions are covered here.
+  const auto Extent = static_cast<uint32_t>(Join - Cur);
+  return !Image.hasUnappliedCodeRelocation(Cur, Extent) &&
+         readImmutableCodeBytes(Image, Cur, Extent).has_value();
+}
+
 /// Quote the decoder's view of the file without emitting executable bytes.
 /// An instruction can have a known extent even when its path ends here.
 std::string fileInstruction(const DecodedInsn &DI, const std::string &Why) {
@@ -1026,6 +1065,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
 
   // Whether a conditional jump of the walk leads to another function.
   bool LeavesUnderCondition = false;
+  size_t StoreChecksLeft = limits::kMaxStoreEntryChecks;
   const auto FollowTarget = [&](ExploredInstruction &Part,
                                 std::optional<InstructionMode> Mode) {
     if (startsAnotherFunction(Part.Target)) {
@@ -2054,21 +2094,24 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
-      // An x64 entry may start in the literal of a store on one arm
-      // of a branch. Follow the store's own instruction stream only
-      // when the other arm already enters the code beyond it and no
-      // further entry intervenes. On this architecture only a conditional
-      // branch can queue a target and continue down this same path.
-      if (Straddles && Listing && !Function.OverlappingEntry &&
-          Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
-          Insn.Leaves == Transfer::None && !Insn.Calls &&
-          Pending.size() > PendingAtStart &&
-          x64StoreLiteral(DI, Boundary - Cur)) {
-        const va_t Join = Pending.back().Address;
+      // An x64 entry may start in the literal of a store. Only show
+      // both streams if a conditional branch already reaches beyond the
+      // store or both streams provably rejoin at the next store's end.
+      if (Straddles && Listing && Image.Format == BinaryFormat::COFF &&
+          Image.Arch == Arch::X64 && Insn.Leaves == Transfer::None &&
+          !Insn.Calls && x64StoreLiteral(DI, Boundary - Cur)) {
         const auto After =
             std::upper_bound(Entries.begin(), Entries.end(), Boundary);
-        if (Join >= Next && Join < CodeEnd &&
-            (After == Entries.end() || Join < *After)) {
+        const va_t Limit = After == Entries.end() ? InvalidVA : *After;
+        const bool BranchJoins =
+            !Function.OverlappingEntry && Pending.size() > PendingAtStart &&
+            Pending.back().Address >= Next &&
+            Pending.back().Address < std::min(CodeEnd, Limit);
+        if (BranchJoins ||
+            (Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
+             sharedStoreEnd(Image, BytesHere, Cur, Boundary, Next,
+                            std::min({CodeEnd, CodeLimit, Limit}),
+                            StoreChecksLeft, InstructionBudget))) {
           Function.OverlappingEntry = true;
           Boundary = boundaryFrom(After);
         }
