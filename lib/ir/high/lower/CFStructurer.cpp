@@ -695,6 +695,11 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
       NativeEntries.push_back(Block.StartAddr);
   }
   llvm::sort(NativeEntries);
+  std::set<va_t> DelayedCases;
+  if (isMIPS(TargetArch))
+    for (const JumpTable &Table : Med.JumpTables)
+      if (!Table.MutatedUnsafe)
+        DelayedCases.insert(Table.Targets.begin(), Table.Targets.end());
   const std::vector<CompareTreeSwitch> Trees =
       OpCount > limits::kMaxStructuredHighStmts
           ? std::vector<CompareTreeSwitch>()
@@ -938,13 +943,22 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
     // effects and edge PHI copies, even if they are emitted first.
     const auto First = llvm::upper_bound(NativeEntries, CurBlock.StartAddr);
     const bool Guarded = CurBlock.Role == MedBlockRole::PredicatedEffect;
-    if (Guarded ||
+    // A switch arm may start with a delayed jump. Entering the arm runs
+    // its slot before any edge copies. The later transfer is source
+    // provenance, not another entry at the same address.
+    const bool LateHead = DelayedCases.count(Entry) && !CurBlock.Ops.empty() &&
+                          CurBlock.Ops.back().Opcode == NdOp::BRANCH &&
+                          CurBlock.Ops.back().Addr == Entry &&
+                          BlkBodyStart < Func.Body.size() &&
+                          Func.Body[BlkBodyStart].Addr > Entry &&
+                          Func.Body[BlkBodyStart].Addr < CurBlock.EndAddr;
+    if (Guarded || LateHead ||
         (First != NativeEntries.end() && *First < CurBlock.EndAddr)) {
       const auto Last =
           std::lower_bound(First, NativeEntries.end(), CurBlock.EndAddr);
       for (size_t I = BlkBodyStart; I < Func.Body.size(); ++I)
         walkStmt(Func.Body[I], [&](HighStmt &S) {
-          if ((Guarded && Entry && S.Addr == Entry) ||
+          if (((Guarded || LateHead) && Entry && S.Addr == Entry) ||
               std::binary_search(First, Last, S.Addr)) {
             S.NonEntryInstruction = S.Addr;
             S.Addr = 0;

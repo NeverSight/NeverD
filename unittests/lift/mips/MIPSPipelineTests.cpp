@@ -367,6 +367,86 @@ TEST(MIPSWordDivision, WideCallReconversionKeepsTheSourceGuard) {
     }
 }
 
+TEST(MIPSJumpTables, AnArmExecutesTheShiftInItsJumpSlotBeforeReturning) {
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPSN64(A);
+    mips_test::ELFBytes File(Wide                  ? A
+                             : archLittleEndian(A) ? Arch::MIPS32EL
+                                                   : Arch::MIPS32);
+    if (!Wide)
+      File.put(36, 0x80000020, 4);
+    File.Bytes.resize(0x220);
+    const unsigned Width = Wide ? 8 : 4;
+    const unsigned Load = Wide ? 64 : 52;
+    File.put(Load + (Wide ? 32 : 16), File.Bytes.size(), Width);
+    File.put(Load + (Wide ? 40 : 20), File.Bytes.size(), Width);
+    File.put(Load + (Wide ? 4 : 24), 5, 4); // RX
+    const uint32_t Code[] = {
+        0x2c810003, // sltiu at,a0,3
+        0x1020000e,
+        0,                                // beqz at,default
+        Wide ? 0x7c83f803u : 0x00041880u, // dext v1,a0,0,32 or sll v1,a0,2
+        Wide ? 0x000318f8u : 0,           // dsll v1,v1,3
+        0x3c020001,                       // lui v0,1
+        Wide ? 0x0043182du : 0x00431821u, // [d]addu v1,v0,v1
+        Wide ? 0xdc630200u : 0x8c630200u, // load v1,0x200(v1)
+        0x00600008,
+        0, // jr v1
+        0x08004051,
+        0x24a2004d, // j done; addiu v0,a1,77
+        0x08004051,
+        0x34a2e85b, // j done; ori v0,a1,0xe85b
+        0x08004051,
+        0x000511c2, // j done; srl v0,a1,7
+        0x38a20009, // default: xori v0,a1,9
+        0x03e00008,
+        0x00021000}; // done: jr ra; sll v0,v0,0
+    for (unsigned I = 0; I < std::size(Code); ++I)
+      File.put(0x100 + I * 4, Code[I], 4);
+    for (unsigned I = 0; I < 3; ++I)
+      File.put(0x200 + I * Width, 0x10128 + 8 * I, Width);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.HighFuncs.size(), 1u);
+    bool Checked = false;
+    bool Shifted = false;
+    auto Visit = [&](auto &&Self, const ExprPtr &E) -> void {
+      if (!E)
+        return;
+      if (E->Op == NdOp::INT_RIGHT && E->Operands.size() == 2 &&
+          E->Operands[1]->Kind == ExprKind::Const &&
+          E->Operands[1]->ConstVal == 7)
+        Shifted = true;
+      E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+    };
+    walkStmts(Result.HighFuncs.front().Body, [&](const HighStmt &S) {
+      EXPECT_NE(S.Kind, StmtKind::While);
+      EXPECT_NE(S.Kind, StmtKind::DoWhile);
+      if (S.Kind != StmtKind::Switch)
+        return;
+      for (const SwitchCase &Arm : S.Cases)
+        if (Arm.Value == 2)
+          walkStmts(Arm.Body, [&](const HighStmt &Part) {
+            if (Part.CallExpr &&
+                Part.CallExpr->IntrinsicId == Intrinsic::MIPSRequireWord)
+              Checked = true;
+            forEachExpr(Part, [&](const ExprPtr &E) { Visit(Visit, E); });
+          });
+    });
+    EXPECT_TRUE(Checked);
+    EXPECT_TRUE(Shifted);
+  }
+}
+
 TEST(MIPSEntryGP, AnExplicitWriteReachesLaterReadsAtRegisterWidth) {
   for (bool N32 : {false, true})
     for (bool Little : {false, true}) {
