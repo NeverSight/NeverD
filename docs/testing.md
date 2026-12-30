@@ -9999,6 +9999,11 @@ changed-kind, synthetic, ambiguous and mismatched-function observations.
 anchor in independent 100,019-store functions on x64 and AArch64, with optional
 library observations enabled and disabled. Exhausting that optional observation
 budget must retain all statement/store occurrences and C spans.
+`HighIRSources.SubbytesShowsOffsetAndWidth` checks that the HighIR view
+distinguishes two slices at the same byte offset by the number of bytes
+read. `MedFlagsX86.SignedCompareAcceptsSameWidthSelfSlicesOnly` checks
+signed comparisons after copy propagation and rejects a changed temporary
+or a write overlapping the original register window.
 `HighIRSources.PhiSliceComputationsRetainTheirOwnOrigins` lowers independent
 x64 and AArch64 branch/PHI/byte-slice functions and checks byte-identical C with
 the original arithmetic occurrences. The companion identity controls reject

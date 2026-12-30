@@ -119,6 +119,10 @@ std::string HighExpr::str() const {
     return "entry_register(0x" + llvm::utohexstr(EntryFunctionVA) + ", 0x" +
            llvm::utohexstr(EntryVA) + ", " + Var.display() + ")";
   case ExprKind::BinOp:
+    if (Op == NdOp::SUBBYTES && Operands.size() == 2 && Type && Type->Size &&
+        Operands[0] && Operands[1])
+      return "subbytes(" + Operands[0]->str() + ", " + Operands[1]->str() +
+             ", " + std::to_string(Type->Size) + ")";
     if (Op == NdOp::FLOAT_FMA && Operands.size() == 3)
       return "fma(" + Operands[0]->str() + ", " + Operands[1]->str() + ", " +
              Operands[2]->str() + ")";

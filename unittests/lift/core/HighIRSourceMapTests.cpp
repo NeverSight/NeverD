@@ -24,6 +24,15 @@
 
 using namespace neverd;
 
+TEST(HighIRSources, SubbytesShowsOffsetAndWidth) {
+  auto Slice = HighExpr::makeBinop(NdOp::SUBBYTES, HighExpr::makeConst(7, 8),
+                                   HighExpr::makeConst(1, 4));
+  Slice->Type = NdType::makeInt(2, false);
+  EXPECT_EQ(Slice->str(), "subbytes(7, 1, 2)");
+  Slice->Type = NdType::makeInt(4, false);
+  EXPECT_EQ(Slice->str(), "subbytes(7, 1, 4)");
+}
+
 TEST(HighIRSources, PhiSliceComputationsRetainTheirOwnOrigins) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64}) {
     SCOPED_TRACE(static_cast<int>(Architecture));
