@@ -300,12 +300,12 @@ Floating-point:
 Integer atomic memory operations:
 
 - For wasm32 memory 0 the reader and lowering support atomic loads, stores,
-  add, subtract, exchange and compare-exchange. A read-modify-write returns
+  add, subtract, AND, OR, XOR, exchange and compare-exchange. A read-modify-write returns
   the old value. Narrow accesses truncate inputs and zero-extend the result.
 - The encoded alignment must be natural. Misaligned or out-of-range effective
   addresses trap before the sequentially consistent operation. The instruction
   view includes the access width and memory order.
-- Wait, notify, fence and bitwise atomic updates remain unsupported.
+- Wait, notify and fence remain unsupported.
 
 Linear memory and globals:
 

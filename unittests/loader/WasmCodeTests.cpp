@@ -383,6 +383,23 @@ TEST(WasmCode, AtomicWidthsAndNaturalAlignment) {
   EXPECT_FALSE(failure(withCode(Args + Bytes{0xFE, 0x25, 2})).empty());
 }
 
+TEST(WasmCode, BitwiseAtomicsRequireTheOperandsAndWidthOfTheirVariant) {
+  const Bytes Args{0x20, 0, 0x20, 1};
+  for (uint8_t C : {0x2c, 0x33, 0x3a}) {
+    auto R = read(withCode(Args + Bytes{0xfe, C, 2, 12, End}));
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    EXPECT_EQ(R->Instructions[3].AccessBytes, 4u);
+    EXPECT_FALSE(failure(withCode(Args + Bytes{0xfe, C, 1, 0, End})).empty());
+    EXPECT_FALSE(failure(withCode({0x20, 0, 0xfe, C, 2, 0, End})).empty());
+  }
+  EXPECT_FALSE(
+      failure(withCode({0x20, 0, 0xfd, 0x11, 0xfd, 0x1d, 2, 0xa7, End}))
+          .empty());
+  EXPECT_FALSE(
+      failure(withCode({0x20, 0, 0xfd, 0x09, 3, 0, 0xfd, 0x1b, 0, End}))
+          .empty());
+}
+
 TEST(WasmCode, MemoryAccessesTakeTheirAlignmentAndOffset) {
   // i32.load offset=16 align=4 of local 0, then i64.load8_u.
   auto Code = read(withCode({0x20, 0x00, 0x28, 0x02, 0x10, 0x20, 0x01, 0x31,

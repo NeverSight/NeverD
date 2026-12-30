@@ -542,6 +542,26 @@ void Lowering::atomicAccess(const Instruction &I) {
   case AtomicOp::Exchange:
     emit(NdOp::ATOMIC_XCHG, Old, {Address, narrow(0)}, Order);
     break;
+  case AtomicOp::And:
+  case AtomicOp::Or:
+  case AtomicOp::Xor: {
+    // The carrier's LDCLR applies the complement of its argument. Invert
+    // the mask at the access width so the single RMW computes old & mask.
+    NdVar Bits = narrow(0);
+    if (I.Atomic == AtomicOp::And) {
+      const NdVar Inverse = temp(Bytes);
+      emit(NdOp::INT_NOT, Inverse, {Bits});
+      Bits = Inverse;
+    }
+    const auto Id = I.Atomic == AtomicOp::And  ? Intrinsic::A64_AtomicAnd
+                    : I.Atomic == AtomicOp::Or ? Intrinsic::A64_AtomicOr
+                                               : Intrinsic::A64_AtomicXor;
+    emit(NdOp::INTRINSIC, Old,
+         {NdVar::cst(uint64_t(Id), 2), Bits, Address, NdVar::scalar(Bytes, 2),
+          NdVar::scalar(5, 1)},
+         Order);
+    break;
+  }
   case AtomicOp::CompareExchange:
     emit(NdOp::ATOMIC_CMPXCHG, Old, {Address, narrow(1), narrow(0)}, Order);
     break;
