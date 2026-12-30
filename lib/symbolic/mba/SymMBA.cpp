@@ -2154,7 +2154,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   if (auto Hit = Cache.Rewrites.find(E.index());
       Hit != Cache.Rewrites.end() && Budget.consume()) {
     if ((Opts.AllowGrowth || doesNotGrow(Ctx, Hit->second, E)) &&
-        agreeOnSamples(Ctx, E, Hit->second, Opts.VerifySamples)) {
+        (proveGateProductIdentity(Ctx, E, Hit->second, Opts) ||
+         agreeOnSamples(Ctx, E, Hit->second, Opts.VerifySamples))) {
       Result.Expr = Hit->second;
       Result.SizeAfter = readingCost(Ctx, Result.Expr);
       Result.Changed = true;
@@ -2303,7 +2304,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
     const bool Verified = [&] {
-      if (Power && provePartitionIdentity(Ctx, E, Result.Expr, Opts))
+      if (Power ? provePartitionIdentity(Ctx, E, Result.Expr, Opts)
+                : proveGateProductIdentity(Ctx, E, Result.Expr, Opts))
         return true;
       if (!StopAtProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
         return agreesWithRoot(Result.Expr);

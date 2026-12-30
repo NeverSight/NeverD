@@ -1619,3 +1619,155 @@ TEST(SymMBAProductField, LocalSelfShiftReservesTheWideZero) {
   Check(129, 43, Gates + 23, false);
   Check(129, 43, Gates + 24, true);
 }
+
+TEST(SymMBAProductField, CertifiesDistributiveGatesFromBothWholeExpressions) {
+  for (unsigned W : {8u, 129u, 1025u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto M = C.mkVar("m", W), T = C.mkVar("t", W), U = C.mkVar("u", W);
+    auto A = C.mkSExt(C.mkExtract(Y, 1, W - 2), W);
+    auto B = C.mkAShr(X, C.mkZExt(C.mkExtract(T, 2, 3), W));
+    auto G = C.mkXor(A, B);
+    auto S = C.mkShl(Z, C.mkConst(W, W / 2));
+    auto F = C.mkAdd(C.mkAnd(M, B), T);
+    auto H = C.mkAdd(C.mkMul(C.mkOr(A, T), C.mkXor(B, U)), B);
+    auto Right = C.mkAnd(C.mkOr(G, U), C.mkOr(C.mkNot(U), G));
+    auto P = C.mkMul(Right, H);
+    auto Sum = C.mkAdd(H, F);
+    auto Want = C.mkMul(G, Sum);
+    auto Wrong = C.mkMul(G, C.mkAdd({H, C.mkAnd(M, B), U}));
+    MBAOptions Options;
+    Options.MaxWork = 128;
+    auto Check = [&](SymRef Before, SymRef After) {
+      const auto Count = C.numNodes();
+      auto Proved = detail::proveGateProductIdentity(C, Before, After, Options);
+      EXPECT_EQ(C.numNodes(), Count);
+      return Proved;
+    };
+    for (unsigned K = 0; K < 3; ++K) {
+      SCOPED_TRACE(K);
+      auto Mask = [&](SymRef Q) {
+        auto L = C.mkAnd(G, S), R = C.mkAnd(G, Q);
+        if (K == 0)
+          return C.mkXor(L, R);
+        if (K == 1)
+          return C.mkOr(L, R);
+        return C.mkAnd(C.mkOr(S, G), C.mkOr(Q, G));
+      };
+      auto Src = [&](SymRef Q) { return C.mkAdd(P, C.mkMul(F, Mask(Q))); };
+      auto Before = Src(C.mkNot(S));
+      auto Disturbed = Src(C.mkNot(C.mkXor(S, T)));
+      auto Short =
+          K == 2 ? C.mkOr(G, C.mkAnd(S, T))
+                 : C.mkAnd(G, K == 0 ? C.mkNot(T) : C.mkOr(S, C.mkNot(T)));
+      auto Kept = C.mkAdd(C.mkMul(H, G), C.mkMul(F, Short));
+      EXPECT_TRUE(Check(Before, Want));
+      EXPECT_TRUE(Check(Disturbed, Kept));
+      EXPECT_FALSE(Check(Before, Wrong));
+      // Both summands now use F: the flattened answer cannot keep H.
+      EXPECT_FALSE(Check(
+          C.mkAdd(C.mkMul(F, Right), C.mkMul(F, Mask(C.mkNot(S)))), Want));
+      EXPECT_FALSE(Check(Disturbed, Want));
+      EXPECT_FALSE(Check(Before, Kept));
+      EXPECT_FALSE(Check(Disturbed, C.mkAdd(C.mkMul(F, G), C.mkMul(H, Short))));
+      Options.MaxSynthesisAtoms = 1;
+      EXPECT_FALSE(Check(Before, Want));
+      Options.MaxSynthesisAtoms = MBAOptions{}.MaxSynthesisAtoms;
+      Options.VerifySamples = 1;
+      EXPECT_FALSE(Check(Before, Want));
+      Options.VerifySamples = 64;
+      Options.MaxTableBytes = 0;
+      EXPECT_FALSE(Check(Before, Want));
+      // An unscaled proof only needs the column memo and a small
+      // multiset, independent of the number of bits in a word.
+      Options.MaxTableBytes = 4096;
+      EXPECT_TRUE(Check(Before, Want));
+      Options.MaxTableBytes = MBAOptions{}.MaxTableBytes;
+      MBARewriteCache Cache(C);
+      for (unsigned Pass = 0; Pass < 2; ++Pass) {
+        auto R = simplifyMBADeep(C, Before, Options, Cache);
+        EXPECT_EQ(R.Expr, Want);
+        EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+        EXPECT_LE(R.Work, Options.MaxWork);
+        if (Pass)
+          EXPECT_EQ(R.Work, 1u);
+      }
+      EXPECT_EQ(Cache.reusedRoots(), 1u);
+    }
+  }
+}
+
+TEST(SymMBAProductField, RechecksFullWeightsAndEveryLiveCofactor) {
+  for (unsigned W : {4u, 64u, 129u, 257u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Leaf = C.mkVar("p", W);
+    auto P = C.mkXor(C.mkMul(X, Z), Y);
+    auto F = C.mkAdd(C.mkAnd(X, Y), C.mkXor(Leaf, C.mkAShr(Y, X)));
+    auto G = C.mkOr(C.mkShl(X, Y), C.mkXor(Z, Leaf));
+    auto H = C.mkAnd(F, G);
+    auto A = C.mkXor(F, G);
+    auto Tail = C.mkMul(Z, X);
+    auto Sum = C.mkAdd(F, G);
+    auto Product = C.mkMul(P, Sum);
+    auto Weight = llvm::APInt::getOneBitSet(W, W > 128 ? 65 : W - 1);
+    auto Scale = C.mkConst(Weight);
+    auto Bit = C.mkConst(W, 2);
+    auto Left = C.mkMul(P, A);
+    auto B = [&](SymRef K) { return C.mkAdd(Left, C.mkMul({P, H, K})); };
+    auto Check = [&](SymRef Source, SymRef Target) {
+      const auto Count = C.numNodes();
+      auto Proved = detail::proveGateProductIdentity(C, Source, Target, {});
+      EXPECT_EQ(C.numNodes(), Count);
+      return Proved;
+    };
+    auto Input = B(Bit), Extra = B(C.mkConst(Weight + 2));
+    auto Kept = C.mkMul(P, C.mkAdd(C.mkMul(Scale, H), Sum));
+    EXPECT_TRUE(Check(Input, Product));
+    EXPECT_TRUE(Check(Extra, Kept));
+    auto Three = B(C.mkConst(W, 3));
+    auto Unit = C.mkMul(P, C.mkAdd(Sum, H));
+    EXPECT_TRUE(Check(Three, Unit));
+    EXPECT_FALSE(Check(B(C.mkConst(Weight + 3)), Unit));
+    auto Factored = C.mkMul(P, C.mkAdd(A, C.mkMul(C.mkConst(Weight + 2), H)));
+    EXPECT_TRUE(Check(Extra, Factored));
+    EXPECT_FALSE(Check(Input, Factored));
+    EXPECT_FALSE(Check(
+        Extra, C.mkMul(P, C.mkAdd(A, C.mkMul(C.mkConst(Weight + 2), G)))));
+    if (W == 8193) {
+      MBAOptions Small;
+      Small.MaxTableBytes = 4096;
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, Extra, Kept, Small));
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, Extra, Factored, Small));
+    }
+    EXPECT_FALSE(Check(Extra, Product));
+    EXPECT_FALSE(Check(Input, Kept));
+    EXPECT_FALSE(Check(Extra, C.mkMul(P, C.mkAdd(Sum, C.mkMul(Scale, A)))));
+    EXPECT_FALSE(Check(Input, C.mkMul(Leaf, Sum)));
+    EXPECT_FALSE(Check(C.mkAdd(Left, C.mkMul({Leaf, H, Bit})), Product));
+    EXPECT_FALSE(Check(C.mkAdd(Input, Tail), Product));
+    EXPECT_FALSE(Check(C.mkAdd(Left, C.mkMul({P, Bit, C.mkAnd(C.mkNot(F), G)})),
+                       Product));
+    auto L = C.mkNot(C.mkOr(G, F)), R = C.mkAnd(C.mkNot(F), C.mkNot(G));
+    auto Cancel = [&](SymRef K) {
+      return C.mkAdd({Tail, C.mkMul(P, L), C.mkMul({K, P, R})});
+    };
+    auto Equal = Cancel(C.mkConst(llvm::APInt::getAllOnes(W)));
+    auto Changed = Cancel(C.mkConst(Weight - 1));
+    auto Adjusted = C.mkAdd(Tail, C.mkMul({Scale, P, L}));
+    EXPECT_TRUE(Check(Equal, Tail));
+    EXPECT_TRUE(Check(Changed, Adjusted));
+    auto Live = C.mkMul(P, C.mkAdd(L, C.mkMul(C.mkConst(Weight - 1), R)));
+    EXPECT_TRUE(Check(Changed, C.mkAdd(Tail, Live)));
+    EXPECT_FALSE(Check(Equal, C.mkAdd(Tail, Live)));
+    EXPECT_FALSE(Check(Changed, C.mkAdd(Leaf, Live)));
+    EXPECT_FALSE(Check(Changed, Tail));
+    EXPECT_FALSE(Check(Equal, Adjusted));
+    EXPECT_FALSE(Check(Changed, C.mkAdd(Tail, C.mkMul({Scale, Leaf, L}))));
+    EXPECT_FALSE(Check(Equal, C.mkAdd(Tail, X)));
+    EXPECT_TRUE(Check(C.mkAdd(Equal, Leaf), C.mkAdd(Tail, Leaf)));
+    EXPECT_FALSE(Check(C.mkAdd(Equal, Leaf), C.mkAdd(Tail, Y)));
+  }
+}

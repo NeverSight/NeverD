@@ -558,6 +558,11 @@ bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
 bool provePartitionIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             const MBAOptions &Opts);
 
+/// Compare gate factors on every bit assignment, checking their full
+/// coefficients and the exact remaining summands on the final reading.
+bool proveGateProductIdentity(const SymContext &Ctx, SymRef Before,
+                              SymRef After, const MBAOptions &Opts);
+
 /// Independently expand a word and its upper field into disjoint digits
 /// on both sides. Only a complete arithmetic identity replaces sampling.
 bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
