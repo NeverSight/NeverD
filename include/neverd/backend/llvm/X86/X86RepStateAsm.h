@@ -34,6 +34,52 @@ struct X86RepAsm {
   std::vector<std::string> InputConstraints;
 };
 
+/// LLVM owns an exact AT&T template. In exported C the same instructions
+/// can share a function with either dialect of GNU extended asm. Preserve
+/// the marker, control flow and constraints; vary only their spelling.
+inline std::string x86RepAsmText(const X86RepAsm &P, bool BothDialects) {
+  const auto Spell = [&](const std::string &Att, const std::string &Intel) {
+    return BothDialects ? "{" + Att + "|" + Intel + "}" : Att;
+  };
+  const auto &C = P.Contract;
+  const auto &Control = P.Control;
+  const auto Df = std::to_string(P.OutputConstraints.size() + 3);
+  std::string Text = X86RepAsmMarker + std::string(C.Name) + ":" +
+                     std::to_string(P.Descriptor) + "\n\tcld\n\t" +
+                     Spell("testl", "test") + " $" + Df + ",$" + Df +
+                     "\n\trepne; je 1f\n\tstd\n\t1:\n\t";
+  const auto MaskFlags = [&] {
+    const auto Mask = std::to_string(X86RepFlagsMask);
+    return Spell("andl $$" + Mask + ",%eax", "and eax," + Mask);
+  };
+  if (C.Compare) {
+    const bool Wide = P.WordBytes == 8;
+    if (P.Id == Intrinsic::X86RepScasState)
+      Text += (Wide ? Spell("xchgq %rax,%rdx", "xchg rdx,rax")
+                    : Spell("xchgl %eax,%edx", "xchg edx,eax")) +
+              "\n\t";
+    Text += MaskFlags() + "\n\t" + Spell("addb $$127,%al", "add al,127") +
+            "\n\tsahf\n\t";
+    if (P.Id == Intrinsic::X86RepScasState)
+      Text += (Wide ? Spell("movq %rdx,%rax", "mov rax,rdx")
+                    : Spell("movl %edx,%eax", "mov eax,edx")) +
+              "\n\t";
+  }
+  if (Control.Segment)
+    Text += ".byte " + std::to_string(Control.Segment) + "\n\t";
+  if (Control.AddressBytes != P.WordBytes)
+    Text += Control.AddressBytes == 4 ? "addr32 " : "addr16 ";
+  Text += Control.NotEqual ? "repne " : "rep ";
+  Text += C.Name;
+  Text += Control.ElementBytes == 8   ? "q"
+          : Control.ElementBytes == 4 ? Spell("l", "d")
+          : Control.ElementBytes == 2 ? "w"
+                                      : "b";
+  if (C.Compare)
+    Text += "\n\tlahf\n\tseto " + Spell("%al", "al") + "\n\t" + MaskFlags();
+  return Text + "\n\tcld";
+}
+
 inline std::optional<X86RepAsm> x86RepAsm(Intrinsic Id, Arch A,
                                           uint32_t Descriptor) {
   const auto C = x86RepContract(Id);
@@ -62,32 +108,7 @@ inline std::optional<X86RepAsm> x86RepAsm(Intrinsic Id, Arch A,
     }
     P.InputConstraints.push_back("3");
   }
-  const auto Df = std::to_string(P.OutputConstraints.size() + 3);
-  P.Text = X86RepAsmMarker + std::string(C->Name) + ":" +
-           std::to_string(Descriptor) + "\n\tcld\n\ttestl $" + Df + ",$" + Df +
-           "\n\trepne; je 1f\n\tstd\n\t1:\n\t";
-  if (C->Compare) {
-    if (Id == Intrinsic::X86RepScasState)
-      P.Text += A == Arch::X64 ? "xchgq %rax,%rdx\n\t" : "xchgl %eax,%edx\n\t";
-    P.Text += "andl $$" + std::to_string(X86RepFlagsMask) +
-              ",%eax\n\taddb $$127,%al\n\tsahf\n\t";
-    if (Id == Intrinsic::X86RepScasState)
-      P.Text += A == Arch::X64 ? "movq %rdx,%rax\n\t" : "movl %edx,%eax\n\t";
-  }
-  if (Control->Segment)
-    P.Text += ".byte " + std::to_string(Control->Segment) + "\n\t";
-  if (Control->AddressBytes != P.WordBytes)
-    P.Text += Control->AddressBytes == 4 ? "addr32 " : "addr16 ";
-  P.Text += Control->NotEqual ? "repne " : "rep ";
-  const char Suffix = Control->ElementBytes == 8   ? 'q'
-                      : Control->ElementBytes == 4 ? 'l'
-                      : Control->ElementBytes == 2 ? 'w'
-                                                   : 'b';
-  P.Text += std::string(C->Name) + Suffix;
-  if (C->Compare)
-    P.Text += "\n\tlahf\n\tseto %al\n\tandl $$" +
-              std::to_string(X86RepFlagsMask) + ",%eax";
-  P.Text += "\n\tcld";
+  P.Text = x86RepAsmText(P, /*BothDialects=*/false);
   for (const auto &Constraint : P.OutputConstraints)
     P.Constraints += Constraint + ',';
   for (const auto &Constraint : P.InputConstraints)

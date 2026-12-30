@@ -38,7 +38,7 @@ void LibraryCodeView::reset(const QString &original,
     if (original_[i] == '\n')
       sourceLines_.push_back(i + 1);
   assembly_.clear();
-  if (sourceBlocks && original_.contains(QLatin1String("__asm"))) {
+  if (sourceBlocks && original_.contains(QLatin1String("__"))) {
     // A worker can decorate source with names and comments. Bind only
     // the exact fragment still present once on its original physical row.
     for (const auto &item : mappings) {
@@ -60,8 +60,16 @@ void LibraryCodeView::reset(const QString &original,
           source.contains('\n') || intel.isEmpty() || att.isEmpty() ||
           intel.contains('\n') || att.contains('\n'))
         continue;
-      assembly_.append(
-          {{first + at, first + at + int(source.size())}, intel, att});
+      // Bind the whole expression above, but project only its terminator
+      // for a trailing instruction comment. Identifiers and arguments keep
+      // their original positions and remain editable.
+      const int prefix = source.endsWith(';') && intel.startsWith(source) &&
+                                 att.startsWith(source)
+                             ? int(source.size()) - 1
+                             : 0;
+      assembly_.append({{first + at + prefix, first + at + int(source.size())},
+                        intel.mid(prefix),
+                        att.mid(prefix)});
     }
   }
   const QByteArray bytes = original.toUtf8();

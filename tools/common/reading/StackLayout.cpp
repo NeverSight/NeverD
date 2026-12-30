@@ -275,10 +275,11 @@ std::optional<StackLayout> byteArray(const Lines &Code, const Scope &Body) {
 
 struct Field {
   Text Name;
-  Text Type; // Empty for an opaque type or named byte run.
+  Text Type; // Only for scalar integers.
   size_t Row;
   uint64_t Offset = 0;
-  unsigned Bytes = 0;
+  unsigned Bytes = 0; // A scalar or raw byte run usable by the view rules.
+  unsigned Elements = 0, ElementBytes = 0; // Other fixed-width integer arrays.
   bool Array = false;
   bool Gap = false;
 };
@@ -317,10 +318,15 @@ std::optional<Field> readField(Text Line, size_t Row, size_t Indent) {
       return std::nullopt;
     const unsigned N = number(Tail.substr(0, End));
     Tail.remove_prefix(End + 1);
-    if (Tail.empty() && Type == "uint8_t" && Head[Space] == ' ' &&
+    if (Tail.empty() && N && Head[Space] == ' ' &&
         Decl.substr(Left).find('[', 1) == Text::npos) {
-      F.Bytes = N;
-      F.Gap = N && generatedName(Name, "gap");
+      if (Type == "uint8_t") {
+        F.Bytes = N;
+        F.Gap = generatedName(Name, "gap");
+      } else {
+        F.Elements = N;
+        F.ElementBytes = scalarBytes(Type);
+      }
     }
   }
   if (!Tail.empty())
@@ -714,11 +720,18 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     }
     if (!Offset)
       continue;
+    // A typed array contributes to the record extent, but is not a byte
+    // run. Do not extend the prefix used for views or transfer proofs.
+    if (AtPlace && F.ElementBytes && *Offset % F.ElementBytes == 0) {
+      *Offset += uint64_t(F.Elements) * F.ElementBytes;
+      continue;
+    }
     if (!F.Bytes || (F.Array ? !AtPlace : *Offset % F.Bytes != 0)) {
       Offset.reset();
       continue;
     }
-    ++Known;
+    if (Known + 1 == Fields.size())
+      ++Known;
     F.Offset = *Offset;
     *Offset += F.Bytes;
     if (!F.Array && Align.Bytes >= F.Bytes && F.Offset % Align.Bytes == 0 &&
@@ -730,6 +743,13 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   }
   if (!Generated)
     return std::nullopt;
+
+  // Aligning a variable need not round its size up. Aligning a member
+  // rounds up the entire record, so prove the end as well as the prefix.
+  if (!Offset || !Align.Bytes || *Offset % Align.Bytes)
+    AlignmentGaps.clear();
+  if (Known != Fields.size())
+    Offset.reset();
 
   StackViews Views;
   if (Automatic && Offset)
@@ -934,9 +954,8 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                              "[" + std::to_string(Buffer->second) + "];"});
       removeLine(Fields[++I].Row);
     } else if (Frame.KeepStorage) {
-      // Only an unused gap with a proven prefix may be expressed by
-      // placing the qualifier on the following member. This can round
-      // up sizeof, so any whole-record use precludes it.
+      // Even a layout-preserving substitution needs an unused gap and
+      // an ordinary next member, not a rewritten buffer.
       if (Gap && !Unbounded && AlignmentGaps.contains(Row) &&
           !Buffers.contains(Fields[I + 1].Name)) {
         MovedAlignment = true;
