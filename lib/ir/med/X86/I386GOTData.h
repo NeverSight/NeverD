@@ -118,10 +118,36 @@ inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
       return nullptr;
     auto *Sum = Def(Wide->Inputs[0], NdOp::INT_ADD, 2);
     if (!Sum || Sum->Addr != Use.Addr || Sum->Inputs[0].Size != 4 ||
-        !Sum->Inputs[1].isConst() || Sum->Inputs[1].Size != 4 ||
-        Sum->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+        Sum->Inputs[1].Size != 4)
       return nullptr;
     return Sum;
+  };
+
+  // Clang can add the GOTOFF displacement to an already indexed register.
+  // Only rebase that final add. The earlier sum and its flags can have
+  // other users, including a load of an unrelated table.
+  const auto SplitIndex = [&](MedOp &Use) -> MedVar {
+    if (Use.Output.Kind != MedVar::Reg || Use.Output.Size != 4 ||
+        Def(Use.Output, NdOp::INT_ADD, 2) != &Use || Use.Addr == InvalidVA ||
+        Use.Inputs[0].Kind != MedVar::Reg || Use.Inputs[0].Size != 4 ||
+        Use.Output.RegOff != Use.Inputs[0].RegOff)
+      return {};
+    const auto &Input = Use.Inputs[0];
+    if (auto *Lea = Def(Input, NdOp::COPY, 1)) {
+      const auto *Sum = AddressSum(*Lea);
+      if (!Sum || Sum->Inputs[1].isConst())
+        return {};
+      const auto *Base = Def(Sum->Inputs[0], NdOp::COPY, 1);
+      if (Base && Base->Addr == Lea->Addr && IsGOT(Base->Inputs[0]))
+        return Sum->Inputs[1];
+    } else if (const auto *Sum = Def(Input, NdOp::INT_ADD, 2)) {
+      const auto &Index = Sum->Inputs[0];
+      if (Index.Kind == MedVar::Reg && Index.Size == 4 &&
+          Index.RegOff == Input.RegOff && IsGOT(Sum->Inputs[1]) &&
+          !IsGOT(Index))
+        return Index;
+    }
+    return {};
   };
 
   struct Operand {
@@ -137,23 +163,32 @@ inline void bindI386GotData(MedFunc &Func, const LowFunc &Low,
   std::map<va_t, Data> Candidates;
   for (auto &Block : Func.Blocks)
     for (auto &Use : Block.Ops) {
-      auto *Sum = AddressSum(Use);
-      if (!Sum)
+      const bool Split = Use.Opcode == NdOp::INT_ADD;
+      auto *Sum = Split ? &Use : AddressSum(Use);
+      if (!Sum || Sum->NumInputs != 2 || !Sum->Inputs[1].isConst() ||
+          Sum->Inputs[1].Size != 4 ||
+          Sum->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
         continue;
-      const MedVar *Base = &Sum->Inputs[0];
       MedVar Index;
-      if (const auto *Indexed = Def(*Base, NdOp::INT_ADD, 2);
-          Indexed && Indexed->Addr == Use.Addr) {
-        Base = &Indexed->Inputs[0];
-        Index = Indexed->Inputs[1];
-        if (Index.Size != 4 || Index.isConst())
+      if (Split) {
+        Index = SplitIndex(Use);
+        if (!Index.Size)
           continue;
-      } else if (Use.Opcode != NdOp::COPY) {
-        continue;
+      } else {
+        const MedVar *Base = &Sum->Inputs[0];
+        if (const auto *Indexed = Def(*Base, NdOp::INT_ADD, 2);
+            Indexed && Indexed->Addr == Use.Addr) {
+          Base = &Indexed->Inputs[0];
+          Index = Indexed->Inputs[1];
+          if (Index.Size != 4 || Index.isConst())
+            continue;
+        } else if (Use.Opcode != NdOp::COPY) {
+          continue;
+        }
+        const auto *Copy = Def(*Base, NdOp::COPY, 1);
+        if (!Copy || Copy->Addr != Use.Addr || !IsGOT(Copy->Inputs[0]))
+          continue;
       }
-      const auto *Copy = Def(*Base, NdOp::COPY, 1);
-      if (!Copy || Copy->Addr != Use.Addr || !IsGOT(Copy->Inputs[0]))
-        continue;
       const va_t Address = uint32_t(GOT + Sum->Inputs[1].ConstVal);
       const auto *Sec = Image.getSectionFor(Address);
       if (Address == GOT || !Sec || !Sec->isReadable() || Sec->isExecutable())

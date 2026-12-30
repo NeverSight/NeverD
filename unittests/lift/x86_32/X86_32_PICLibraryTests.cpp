@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
@@ -57,16 +58,18 @@ std::optional<BinaryImage> loadLibrary() {
   return loadFixture("test_pic_library_i386.so");
 }
 
-/// The HighC source of the library's function \p Name, lifted with the
+/// The C source of the library's function \p Name, lifted with the
 /// functions \p With so that the contracts between them settle.
 std::string decompile(const BinaryImage &Img, llvm::StringRef Name,
-                      llvm::ArrayRef<llvm::StringRef> With = {}) {
+                      llvm::ArrayRef<llvm::StringRef> With = {},
+                      bool LLVM = false) {
   const Symbol *Function = Img.findSymbol(Name);
   if (!Function)
     return "no symbol " + Name.str();
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
+  Opts.LiftMode = LLVM;
   Opts.OnlyFunctionEntries = {Function->Addr};
   for (llvm::StringRef Other : With) {
     const Symbol *Each = Img.findSymbol(Other);
@@ -83,7 +86,11 @@ std::string decompile(const BinaryImage &Img, llvm::StringRef Name,
   Options.TheArch = Img.Arch;
   Options.Format = Img.Format;
   Options.Image = &Img;
-  if (!HighCEmitter().emit(Result.HighFuncs, OS, Options))
+  if (LLVM) {
+    if (!Result.LlvmModule ||
+        !LLVMCEmitter().emit(*Result.LlvmModule, OS, Options))
+      return "LLVM C emission failed";
+  } else if (!HighCEmitter().emit(Result.HighFuncs, OS, Options))
     return "emission failed";
   return Source;
 }
@@ -490,6 +497,38 @@ TEST(X86_32PICLibrary, HighCIndexesTheGOTOFFObject) {
                    std::regex::icase)))
         << Source;
   }
+}
+
+TEST(X86_32PICLibrary, AnIndexBeforeTheDisplacementStillNamesTheTable) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (bool LLVM : {false, true})
+    for (llvm::StringRef Name : {"clang_optional", "index_first"}) {
+      SCOPED_TRACE(Name.str());
+      SCOPED_TRACE(LLVM);
+      const auto Source = decompile(*Img, Name, {}, LLVM);
+      const auto Value =
+          llvm::StringRef(Source).rsplit("return ").second.split(';').first;
+      // LLVM C can emit the enclosing read-only run that starts at VA zero.
+      const std::string Offset =
+          "(unk_0) + 0x" + llvm::utohexstr(Table->Addr) + "U";
+      EXPECT_TRUE(Value.contains("table") || (LLVM && Value.contains(Offset)))
+          << Source;
+    }
+
+  // A matching immediate presents the same number without a PC witness.
+  const auto *F = Img->findSymbol("index_first");
+  ASSERT_NE(F, nullptr);
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, F->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(F->Addr, Immediate, sizeof(Immediate)));
+  const auto Scalar = decompile(*Img, "index_first");
+  EXPECT_NE(Scalar.find("return "), std::string::npos) << Scalar;
+  EXPECT_FALSE(std::regex_search(Scalar, std::regex("return [^;]*\\btable\\b")))
+      << Scalar;
 }
 
 TEST(X86_32PICLibrary, AStringAtAGOTOFFDisplacementSurvivesTheLEA) {

@@ -338,6 +338,47 @@ clang_lookup:
 	.cfi_endproc
 	.size	clang_lookup, .-clang_lookup
 
+// The displacement comes after the index. A condition may select the
+// resulting address or zero before the caller sees the pointer.
+	.p2align 4
+	.globl	clang_optional
+	.type	clang_optional, @function
+clang_optional:
+	.cfi_startproc
+	calll	.Loptional_pc
+	.cfi_adjust_cfa_offset 4
+.Loptional_pc:
+	popl	%ecx
+	.cfi_adjust_cfa_offset -4
+.Loptional_got:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Loptional_got-.Loptional_pc), %ecx
+	movl	4(%esp), %edx
+	movl	%edx, %eax
+	andl	$7, %eax
+	leal	(%ecx,%eax,4), %eax
+	addl	$table@GOTOFF, %eax
+	shll	$28, %edx
+	sarl	$31, %edx
+	andl	%edx, %eax
+	retl
+	.cfi_endproc
+	.size	clang_optional, .-clang_optional
+
+	.p2align 4
+	.globl	index_first
+	.type	index_first, @function
+index_first:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	movl	4(%esp), %eax
+	andl	$28, %eax
+	addl	%edx, %eax
+	addl	$table@GOTOFF, %eax
+	retl
+	.cfi_endproc
+	.size	index_first, .-index_first
+
 	.p2align 4
 	.globl	clang_set_factor
 	.type	clang_set_factor, @function
