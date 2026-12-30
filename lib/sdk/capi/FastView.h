@@ -35,21 +35,29 @@ namespace sdk {
 
 struct Session;
 
-/// Cached pseudocode for the selected route and function inventory.
+/// Cached pseudocode for one function inventory. Only the image index can
+/// be shared between a local reading and a whole-program view.
 struct FastFunctionsView {
-  /// Set for an explicitly local view. Its output can use fewer facts.
-  std::optional<va_t> Only;
-  /// Every function in the requested scope has been read.
+  explicit FastFunctionsView(
+      std::vector<std::pair<va_t, std::string>> Functions)
+      : Listed(std::move(Functions)) {}
+
+  /// Every listed function has been read together.
   bool Complete = false;
   /// Session::FunctionListRevision it was last found current at. The
   /// revision also moves where nothing the route reads changes, such as a
   /// function's extent: the functions it was read for are then compared.
   uint64_t Revision = 0;
-  /// The entries and names it was read for.
-  std::vector<std::pair<va_t, std::string>> Listed;
+  /// Reader borrows names from this snapshot, never from the session's
+  /// editable function list. Replace the entire view when names change.
+  const std::vector<std::pair<va_t, std::string>> Listed;
   /// What was stated of them, which the reader refers to.
   std::shared_ptr<const fast::StatedFunctions> Stated;
   std::optional<fast::FastViewReader> Reader;
+  /// Just the most recent local entry. Its text can use fewer facts, so it
+  /// must never answer a request for an exact page.
+  fast::FastViewPages Local;
+  std::vector<size_t> LocalLineStarts;
   fast::FastViewPages Pages;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;

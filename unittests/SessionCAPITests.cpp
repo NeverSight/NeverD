@@ -4140,6 +4140,61 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
       std::string::npos);
 }
 
+TEST_F(SessionCAPITest, LocalFastReadsShareTheIndexAndKeepPreparedPages) {
+  const std::string Second("\xb8\x08\x00\x00\x00\xc3", 6);
+  const auto Input =
+      write("local-index.elf", makeNativeELF(false, 0x400000, Second));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const uint64_t First = neverd_session_entry_addr(Session);
+  const uint64_t Next = First + Second.size();
+  if (neverd_func_find_by_addr(Session, Next) < 0)
+    ASSERT_EQ(neverd_func_create(Session, Next), 0);
+  const auto local = [&](uint64_t Entry) {
+    return takeString(neverd_fast_decompile_function(Session, Entry));
+  };
+  const auto page = [&](uint64_t Entry, const char *Kind) {
+    return takeString(neverd_ir_view_json(Session, Entry, Kind, 0, 32));
+  };
+  auto &State = *neverd::sdk::toSession(Session);
+  const auto Seven = local(First);
+  ASSERT_NE(Seven.find("return 7;"), std::string::npos);
+  const auto View = State.FastView;
+  ASSERT_TRUE(View);
+  ASSERT_TRUE(View->Reader);
+  EXPECT_FALSE(View->Complete);
+  EXPECT_NE(page(Next, "fast-local").find("return 8;"), std::string::npos);
+  EXPECT_EQ(State.FastView, View);
+  EXPECT_EQ(neverd_fast_decompile_function(Session, Next + 1), nullptr);
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("no listed function"),
+            std::string::npos);
+  EXPECT_EQ(local(First), Seven);
+  EXPECT_EQ(State.FastView, View);
+  EXPECT_FALSE(View->Complete);
+
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  ASSERT_TRUE(State.FastView->Complete);
+  const auto *Prepared = State.FastView->Pages.Output.Functions.data();
+  const auto Exact = page(First, "fast-bounded");
+  EXPECT_NE(local(Next).find("return 8;"), std::string::npos);
+  EXPECT_NE(page(Next, "fast-local").find("return 8;"), std::string::npos);
+  EXPECT_EQ(page(First, "fast-bounded"), Exact);
+  EXPECT_EQ(State.FastView->Pages.Output.Functions.data(), Prepared);
+
+  ASSERT_EQ(neverd_rename_addr(Session, Next, "eight"), 0);
+  EXPECT_NE(local(Next).find("eight("), std::string::npos);
+  EXPECT_NE(State.FastView, View);
+  EXPECT_EQ(local(First), Seven);
+  EXPECT_NE(local(Next).find("eight("), std::string::npos);
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Next + 1;
+  Patch.kind = "bytes";
+  Patch.bytes = "09";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty());
+  EXPECT_NE(local(Next).find("return 9;"), std::string::npos);
+}
+
 TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   constexpr size_t Capacity =
       neverd::fast::limits::kMaxIndependentViewFunctions;
