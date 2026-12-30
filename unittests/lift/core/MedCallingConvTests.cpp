@@ -3253,6 +3253,128 @@ TEST(MedABIPass, CoveredCallSetupNeedsNoPredecessor) {
     }
 }
 
+TEST(MedABIPass, MIPSVariadicImportReadsSetupAcrossAJoin) {
+  enum Path {
+    Both,
+    Replaced,
+    Clobbered,
+    PartialTail,
+    MissingEdge,
+    DuplicateEdge,
+    AlternateEntry,
+    Handler,
+    Unbound,
+    Other
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Path Mode : {Both, Replaced, Clobbered, PartialTail, MissingEdge,
+                      DuplicateEdge, AlternateEntry, Handler, Unbound, Other}) {
+      SCOPED_TRACE(static_cast<unsigned>(A));
+      SCOPED_TRACE(Mode);
+      const auto &TRI = getTargetRegInfo(A);
+      const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
+      const auto Word = Layout.SlotBytes;
+      const auto Arg = [&](int Index, int Version = 1) {
+        return reg(Index, Version, Word, Layout.Registers[Index], A);
+      };
+      BinaryImage Image;
+      Image.Arch = A;
+      Image.Bits = TRI.PointerSize == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      Image.Format = BinaryFormat::ELF;
+      Segment Slot;
+      Slot.VA = 0x2000;
+      Slot.Size = Slot.FileSz = TRI.PointerSize;
+      Slot.Flags = SegmentFlags::Readable;
+      Slot.Data.resize(TRI.PointerSize);
+      Image.Segments.push_back(Slot);
+      const std::string Name = Mode == Other ? "unknown_sink" : "__fprintf_chk";
+      if (Mode != Unbound)
+        ASSERT_TRUE(Image.recordImportStorageSlot(
+            Slot.VA, Name, 0, ImportStorageEvidence::LoaderBind));
+
+      MedFunc Func;
+      Func.Entry = 0x1000;
+      Func.Blocks.resize(4);
+      for (int I = 0; I != 4; ++I) {
+        Func.Blocks[I].Id = I;
+        Func.Blocks[I].StartAddr = Func.Entry + I * 16;
+        Func.Blocks[I].EndAddr = Func.Blocks[I].StartAddr + 16;
+      }
+      auto &Entry = Func.Blocks[0];
+      auto &Join = Func.Blocks[3];
+      Entry.Succs = {1, 2};
+      Join.Preds = {1, 2};
+      const auto Result = reg(10, 1, Word, TRI.IntReturnReg, A);
+      MedOp Lookup;
+      Lookup.Opcode = NdOp::CALL;
+      Lookup.Output = Result;
+      Lookup.Addr = Func.Entry;
+      Lookup.CallSiteId = 1;
+      Lookup.addInput(MedVar::makeConst(0x3000, TRI.PointerSize));
+      Entry.Ops = {Lookup, unary(NdOp::COPY, Arg(2), Result)};
+      // The format is prepared before the branch. The first unnamed
+      // argument is selected on its two arms.
+      PhiNode Tail;
+      Tail.Output = Arg(3, 3);
+      for (int I : {1, 2}) {
+        auto &Arm = Func.Blocks[I];
+        Arm.Preds = {0};
+        Arm.Succs = {3};
+        if (I == 2 && Mode == Replaced)
+          Arm.Ops.push_back(
+              unary(NdOp::COPY, Arg(2, 2), MedVar::makeConst(17, Word)));
+        if (I == 2 && Mode == Clobbered) {
+          MedOp Opaque;
+          Opaque.Opcode = NdOp::CALL;
+          Opaque.Addr = Arm.StartAddr;
+          Opaque.CallSiteId = 2;
+          Opaque.addInput(MedVar::makeConst(0x4000, TRI.PointerSize));
+          Arm.Ops.push_back(Opaque);
+        }
+        if (I == 2 && Mode == PartialTail) {
+          Tail.Args.emplace_back(I, MedVar::makeUnspecified(Word, A));
+          continue;
+        }
+        Arm.Ops.push_back(
+            unary(NdOp::COPY, Arg(3, I), MedVar::makeConst(I, Word)));
+        Tail.Args.emplace_back(I, Arg(3, I));
+      }
+      if (Mode == MissingEdge)
+        Tail.Args.pop_back();
+      if (Mode == DuplicateEdge)
+        Tail.Args.back().first = Tail.Args.front().first;
+      if (Mode == AlternateEntry)
+        Func.ModuleAnalysisRoots.insert(Func.Blocks[2].StartAddr);
+      if (Mode == Handler)
+        Func.Blocks[1].Role = MedBlockRole::HandlerResume;
+      Join.Phis.push_back(Tail);
+      Join.Ops = {unary(NdOp::COPY, Arg(0), MedVar::makeConst(0x5000, Word)),
+                  unary(NdOp::COPY, Arg(1), MedVar::makeConst(1, Word))};
+      MedOp Call;
+      Call.Opcode = NdOp::INDIR_CALL;
+      Call.Addr = Join.StartAddr + 8;
+      Call.CallSiteId = 3;
+      Call.addInput(MedVar::makeConst(Slot.VA, TRI.PointerSize,
+                                      ConstantAddressProvenance::Address));
+      Join.Ops.push_back(Call);
+      recoverCallAbi(Func, A, {{Slot.VA, Name}}, &Image);
+      ASSERT_FALSE(Func.CallInfos.empty());
+      const auto &CI = Func.CallInfos.back();
+      ASSERT_EQ(CI.BlockId, Join.Id);
+      EXPECT_TRUE(Func.Params.empty());
+      const bool Format = Mode == Both || Mode == PartialTail ||
+                          Mode == MissingEdge || Mode == DuplicateEdge;
+      EXPECT_EQ(CI.Args.size(), Mode == Both ? 4u : Format ? 3u : 2u);
+      if (Format && CI.Args.size() >= 3) {
+        EXPECT_EQ(CI.Args[2], Result);
+        EXPECT_EQ(CI.VarArgFixedCount, 3);
+      }
+      if (Mode == Both && CI.Args.size() >= 4)
+        EXPECT_EQ(CI.Args[3], Tail.Output);
+    }
+}
+
 TEST(MedABIPass, ExactImportSlotsRecoverOnlyProvenIncomingRegisters) {
   for (Arch A : {Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

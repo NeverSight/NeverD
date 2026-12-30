@@ -4567,6 +4567,32 @@ void recoverCallAbi(
         }
       }
 
+      const auto PreparedOnEveryPath = [&](int K, const MedVar &V) {
+        return !isEntryValueOf(Func, V, IntParamRegs[K], DefSites) &&
+               setOnEveryWay(Func, V, callLeftovers(), DefSites) &&
+               reachesOnEveryWay(Func, TRI, TheArch, V, Blk.Id,
+                                 static_cast<int>(OI), K, IntegerLayout, Fmt,
+                                 BlockIds);
+      };
+
+      // A MIPS PIC import can get its format from before a branch
+      // and select the first unnamed argument on the two arms. Account
+      // for the named registers before scanning consecutive PHIs.
+      const int PrintRegisters = [&]() -> int {
+        if (!IsIndirectImport || !isMIPS(TheArch) || Fmt != BinaryFormat::ELF ||
+            PatchedCallee || PrototypeArguments || Op.SourceCallHint ||
+            IntegerSummary || HeaderVariadic || UseExternalArity ||
+            UseVariableArity || Func.SkippedSSA || !BlockIds.unique() ||
+            Blk.Preds.size() < 2 || Blk.isRuntimeEntry() ||
+            Func.ModuleAnalysisRoots.contains(Blk.StartAddr))
+          return 0;
+        const auto *Format = libc::libcPrintfFormat(CI.TargetName);
+        if (!Format ||
+            Format->ParamCount != libc::varArgFixedCount(CI.TargetName, LibC))
+          return 0;
+        return std::min<int>(Format->ParamCount, NumIntParamRegs);
+      }();
+
       // An argument already resident in its parameter register — a loop-carried
       // value never re-moved before the call, e.g. `for(...) acc = f(acc, i)`
       // keeps `acc` in arg0 across iterations — leaves no in-block write for
@@ -4606,6 +4632,18 @@ void recoverCallAbi(
           break; // direct call: never invent a trailing argument
         const PhiNode *Best = argPhiReachingCall(
             Func, Blk, static_cast<int>(OI), TRI, K, IntegerLayout, Fmt);
+        if (!Best && K < PrintRegisters) {
+          const auto V =
+              findReachingArgReg(Func, TRI, TheArch, Blk.Id, K, IntegerLayout,
+                                 /*AllowUnknownLiveIn=*/false, nullptr, nullptr,
+                                 static_cast<int>(OI), Fmt, &BlockIds);
+          if (!V || V->Size != IntegerLayout.SlotBytes ||
+              !PreparedOnEveryPath(K, *V))
+            break;
+          Found[K] = *V;
+          FoundMask[K] = true;
+          continue;
+        }
         if (!Best) {
           if (CI.IsIndirect)
             break;  // indirect arguments are consecutive from arg0
@@ -4618,11 +4656,22 @@ void recoverCallAbi(
               return callLeftovers().contains(Arg.second);
             }))
           break;
-        // So does one, for a call into Go code, that brings an entry value
-        // where no parameter arrives (setOnEveryWay): the join of what the
-        // function was entered with and what a call before it left on the
-        // other way.
-        if (GoRegisterCall &&
+        // A newly exposed PHI must provide one whole register per
+        // incoming edge. A repeated edge cannot stand in for a missing one.
+        if (PrintRegisters) {
+          if (Best->ExceptionalEntry ||
+              Best->Output.Size != IntegerLayout.SlotBytes ||
+              Best->Args.size() != Blk.Preds.size())
+            break;
+          std::set<int> PendingEdges(Blk.Preds.begin(), Blk.Preds.end());
+          if (llvm::any_of(Best->Args, [&](const auto &Arm) {
+                return Arm.second.Size != IntegerLayout.SlotBytes ||
+                       !PendingEdges.erase(Arm.first);
+              }))
+            break;
+        }
+        // An entry value where no parameter arrives is not an argument.
+        if ((GoRegisterCall || PrintRegisters) &&
             !setOnEveryWay(Func, Best->Output, callLeftovers(), DefSites))
           break;
         Found[K] = Best->Output;
@@ -4776,12 +4825,7 @@ void recoverCallAbi(
               findReachingArgReg(Func, TRI, TheArch, Blk.Id, K, IntegerLayout,
                                  /*AllowUnknownLiveIn=*/false, nullptr, nullptr,
                                  static_cast<int>(OI), Fmt, &BlockIds);
-          if (!V || ServesTarget(K, *V) ||
-              isEntryValueOf(Func, *V, IntParamRegs[K], DefSites) ||
-              !setOnEveryWay(Func, *V, callLeftovers(), DefSites) ||
-              !reachesOnEveryWay(Func, TRI, TheArch, *V, Blk.Id,
-                                 static_cast<int>(OI), K, IntegerLayout, Fmt,
-                                 BlockIds))
+          if (!V || ServesTarget(K, *V) || !PreparedOnEveryPath(K, *V))
             continue;
           Found[K] = *V;
           FoundMask[K] = true;

@@ -2810,13 +2810,17 @@ bool reachesOnEveryWay(const MedFunc &Func, const TargetRegInfo &TRI,
         return false;
       continue;
     }
+    // A published alternate entry can bypass all ordinary predecessors.
+    // Only an explicit write after that entry can supply the register.
+    if (B->isRuntimeEntry() || Func.ModuleAnalysisRoots.contains(B->StartAddr))
+      return false;
     if (const PhiNode *Phi =
             selectAuthoritativeArgPhi(Func, *B, TRI, ArgIdx, Layout)) {
       if (Phi->Output != V)
         return false;
       continue;
     }
-    if (B->Preds.empty() || B->isRuntimeEntry())
+    if (B->Preds.empty())
       return false;
     for (const int Pred : B->Preds)
       if (FromTheirEnd.insert(Pred).second)
