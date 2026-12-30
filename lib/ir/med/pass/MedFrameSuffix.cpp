@@ -12,6 +12,7 @@
 
 #include "../abi/MedABIPassDetail.h"
 #include "../abi/Win64WideFormat.h"
+#include "MedFrameBorrow.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -438,6 +439,7 @@ struct FixedAccess {
   BufferAccess Minimum;
   unsigned Element = 0;
   bool Seen = false;
+  bool Transfer = false;
 
   void note(unsigned Width, uint64_t Displacement) {
     Minimum.note(Width, Displacement);
@@ -482,9 +484,8 @@ const MedOp *borrowCall(const MedFunc &F, const MedCallInfo &Call) {
     return &Op;
   if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != Call.Args.size() + 1)
     return nullptr;
-  for (size_t I = 0; I < Call.Args.size(); ++I)
-    if (Op.Inputs[I + 1] != Call.Args[I] ||
-        Op.Inputs[I + 1].Size != Call.Args[I].Size)
+  for (unsigned I = 1; I < Op.NumInputs; ++I)
+    if (!detail::boundFrameInput(Call, Op, I))
       return nullptr;
   return &Op;
 }
@@ -569,6 +570,8 @@ bool fixedBorrow(const MedFunc &Body, unsigned Arg, uint64_t Bytes,
       return false;
     if (Width)
       Access.note(Width, Displacement);
+    else
+      Access.Transfer = true;
     Seen = true;
     return true;
   });
@@ -789,7 +792,10 @@ std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
   const auto *Region = readingRegion(Func, Image);
   if (!Region)
     return {};
-  const auto [Begin, End] = *Region;
+  // The generic import analysis cannot rule out a numeric use of a
+  // pointer. Recheck every consumer against the concrete contracts below
+  // before separating objects. This grants no general alignment proof.
+  const int64_t Begin = Region->Begin, End = Region->End;
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const auto Registers = TRI.integerParamRegs(Image.abiFormat());
   size_t Work = limits::ir::kSourceFrameBorrowWork;
@@ -942,6 +948,38 @@ std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
   return Result;
 }
 
+bool detail::fixedTransferBorrow(const MedFunc &Caller, const MedCallInfo &Call,
+                                 const MedFunc &Body, const BinaryImage &Image,
+                                 llvm::ArrayRef<unsigned> Positions,
+                                 EntryStackOffsetProof &Offsets, size_t &Work) {
+  if (!Work || Call.IsIndirect || Body.CC != Caller.CC ||
+      Body.Entry != Call.TargetAddr || Body.Params.size() != Call.Args.size())
+    return false;
+  const auto *Op = borrowCall(Caller, Call);
+  if (!Op)
+    return false;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Layout = TRI.integerArgumentLayout(Image.abiFormat());
+  FixedAccess Access;
+  std::optional<MedByteDemand> Demand;
+  for (unsigned I : Positions) {
+    const auto &Arg = Call.Args[I];
+    if (I < Layout.Registers.size()) {
+      if (!boundFrameInput(Call, *Op, I + 1))
+        return false;
+    } else if (!Call.StackArgumentsCounted) {
+      return false;
+    }
+    // Regions are not settled yet. Bound the walk by the caller's frame,
+    // not a guessed object size. Presentation rechecks the final interval.
+    const auto At = Offsets.offset(Arg);
+    if (!At || *At >= 0 || *At < -Caller.FrameSize ||
+        !fixedBorrow(Body, I, -*At, 0, Image, TRI, Work, Access, Demand))
+      return false;
+  }
+  return Access.Transfer;
+}
+
 bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image) {
   // The bounded nonconstant index below requires a PHI. Most functions
   // need no def-use index at all, particularly callers with their own frames.
@@ -972,8 +1010,9 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
       !ordinaryBody(Func) || !supportedABI(Func, Image) ||
       Func.CC != CallingConv::Win64)
     return std::nullopt;
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End || Begin < -Func.FrameSize)
+  const auto &[Begin, End, BorrowAlignment] =
+      Func.ObjectRegions->Regions.front();
+  if (BorrowAlignment || End > 0 || Begin >= End || Begin < -Func.FrameSize)
     return std::nullopt;
   const auto Format = Image.abiFormat();
   const auto &TRI = getTargetRegInfo(Image.Arch);
@@ -1016,7 +1055,7 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
         continue;
       }
       if (I < Layout.Registers.size()) {
-        if (I + 1 >= Op->NumInputs || Op->Inputs[I + 1] != Arg)
+        if (!detail::boundFrameInput(Call, *Op, I + 1))
           return std::nullopt;
       } else {
         if (!Call.StackArgumentsCounted)
@@ -1053,10 +1092,8 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
   const bool Safe =
       Uses.check([&](const MedBlock &Block, const MedOp &Op, unsigned I) {
         if (I) {
-          if (const auto It = Calls.find(&Op); It != Calls.end()) {
-            const auto &Args = It->second->Args;
-            return I <= Args.size() && Op.Inputs[I] == Args[I - 1];
-          }
+          if (const auto It = Calls.find(&Op); It != Calls.end())
+            return detail::boundFrameInput(*It->second, Op, I);
           if (Op.Opcode != NdOp::STORE || !Op.PrologueSave)
             return false;
           const auto At = Entry.offset(Op.Inputs[0]);
@@ -1096,8 +1133,10 @@ sourceFrameSuffix(const MedFunc &Func, const BinaryImage &Image,
       !supportedABI(Func, Image))
     return std::nullopt;
 
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End)
+  // A separate array would no longer inherit the original stack residue.
+  const auto &[Begin, End, BorrowAlignment] =
+      Func.ObjectRegions->Regions.front();
+  if (BorrowAlignment || End > 0 || Begin >= End)
     return std::nullopt;
   size_t Work = limits::ir::kSourceFrameBorrowWork;
   const auto &TRI = getTargetRegInfo(Image.Arch);

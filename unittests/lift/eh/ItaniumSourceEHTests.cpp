@@ -563,15 +563,16 @@ define i32 @f(i32 %a) "neverd.itanium.unlowered" {
 }
 
 TEST(ItaniumSourceEH, EveryInvokeAfterAnEntryInvokeCallsThroughTheRoutine) {
-  // The entry block is the first invoke: the allocations made for the
-  // later invokes go before an instruction the rewrite keeps.
+  // The entry starts with an invoke. Its record must grow for the indirect
+  // call (two operands, result and callee) and not shrink for the last one.
   const Printed Unit = print(R"ir(
-define i32 @f(i32 %a) personality ptr @__gxx_personality_v0 !neverd.itanium.eh !9 !neverd.itanium.types !0 {
+define i32 @f(i32 %a, i64 %b, ptr %fn) personality ptr @__gxx_personality_v0 !neverd.itanium.eh !9 !neverd.itanium.types !0 {
 entry:
   %r = invoke i32 @may_throw(i32 %a) to label %second unwind label %pad
 second:
-  %s = invoke i32 @may_throw(i32 %r) to label %third unwind label %pad
+  %wide = invoke i64 %fn(i32 %r, i64 %b) to label %third unwind label %pad
 third:
+  %s = trunc i64 %wide to i32
   %t = invoke i32 @may_throw(i32 %s) to label %done unwind label %pad
 done:
   ret i32 %t
@@ -590,6 +591,11 @@ pad:
   const llvm::StringRef Source(Unit.Source);
   for (const char *Thunk : {"f_eh_call_1(", "f_eh_call_2(", "f_eh_call_3("})
     EXPECT_TRUE(Source.contains(Thunk)) << Thunk << "\n" << Unit.Source;
+  const auto Record =
+      Source.split("_Alignas(8) uint8_t ").second.split('[').first;
+  ASSERT_FALSE(Record.empty()) << Unit.Source;
+  EXPECT_TRUE(Source.contains(Record.str() + "[32];")) << Unit.Source;
+  EXPECT_EQ(Source.count(", &" + Record.str() + ","), 3u) << Unit.Source;
   // A catch of any exception, delivered with filter 1.
   EXPECT_TRUE(Source.contains("{1, ((void*)0), 1}")) << Unit.Source;
 }
