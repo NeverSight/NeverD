@@ -1229,9 +1229,10 @@ bool hasMIPSSourceReturnTargets(
   // pointer to the caller's own frame. They cannot justify publishing v0.
   const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
-  const bool CheckLeaf = Frames && !HasCalls && QualifiedMemory && !HasStores &&
-                         MergeStores.empty() && !SourceResultOperands &&
-                         SavedFPRs.empty() && Function.Blocks.size() == 1;
+  const bool CheckLeaf =
+      Frames && !HasCalls && QualifiedMemory && !HasStores &&
+      MergeStores.empty() && !SourceResultOperands && SavedFPRs.empty() &&
+      (Function.Blocks.size() == 1 || MemoryAddresses.empty());
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
@@ -1887,35 +1888,10 @@ bool hasMIPSSourceReturnTargets(
     Frames->NeedsCallees = false;
     Frames->NeededResultTarget = InvalidVA;
   }
-  if (CheckLeaf) {
-    const auto &B = Function.Blocks.front();
-    const MedVar *Result = nullptr;
-    if (B.Preds.empty() && B.Succs.empty() && B.Phis.empty() &&
-        !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN &&
-        B.Ops.size() <= Remaining) {
-      Remaining -= B.Ops.size();
-      for (const auto &Op : llvm::ArrayRef(B.Ops).drop_back()) {
-        if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
-            Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
-            Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
-            (Op.Opcode == NdOp::INTRINSIC &&
-             !isMemoryPreservingGuard(Op, Target))) {
-          Result = nullptr;
-          break;
-        }
-        const auto &Out = Op.Output;
-        if (Out.Kind == MedVar::Reg && Out.Size &&
-            Out.RegOff < TRI.IntReturnReg + TRI.FullRegWidth &&
-            TRI.IntReturnReg < Out.RegOff + Out.Size)
-          Result = &Out;
-      }
-      if (Result && Result->RegOff == TRI.IntReturnReg &&
-          Result->Size == TRI.FullRegWidth && IsNonFrame(*Result))
-        Frames->ReturnedWord = MemoryAddresses.empty()
-                                   ? WordOrigin::NonFrame
-                                   : WordOrigin::ExternalRead;
-    }
-  }
+  if (CheckLeaf &&
+      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining))
+    Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
+                                                   : WordOrigin::ExternalRead;
   if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
       SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&
       llvm::any_of(ImportedPointers, [](const auto &Pointer) {

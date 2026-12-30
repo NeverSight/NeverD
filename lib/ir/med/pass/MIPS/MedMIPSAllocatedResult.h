@@ -22,11 +22,19 @@ namespace neverd {
 class MedDefSiteIndex;
 struct MedFunc;
 struct MedOp;
+struct MedVar;
 namespace safety::detail {
 class ExactPhiGraph;
 }
 
 namespace mips {
+/// An unprojected leaf must account for every returned v0 and every
+/// branch predicate selecting it. Independent checks their input origins.
+bool returnsLeafWord(const MedFunc &Function, Arch Target,
+                     const safety::detail::ExactPhiGraph &Graph,
+                     llvm::function_ref<bool(const MedVar &)> Independent,
+                     size_t &Remaining);
+
 /// Every exit supplies the result of a bound allocator, zero, or a register
 /// argument. The caller must independently prove all its physical arguments.
 bool returnsAllocation(const MedFunc &Function, Arch Target,

@@ -4113,6 +4113,20 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
 TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,
+    SplitResult,
+    SplitMissing,
+    SplitScratch,
+    SplitStack,
+    SplitCondition,
+    SplitScratchCondition,
+    SplitOmitted,
+    SplitPatched,
+    SplitLoad,
+    SplitReplaced,
+    SplitOverwritten,
+    SplitFrameArgument,
+    JoinedResult,
+    JoinedStack,
     Literal,
     LogicalShift,
     ArithmeticShift,
@@ -4147,7 +4161,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   };
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (auto C : {Case::Argument,         Case::Literal,
+    for (auto C : {Case::SplitResult,      Case::SplitMissing,
+                   Case::SplitScratch,     Case::SplitStack,
+                   Case::SplitCondition,   Case::SplitScratchCondition,
+                   Case::SplitOmitted,     Case::SplitPatched,
+                   Case::SplitLoad,        Case::SplitReplaced,
+                   Case::SplitOverwritten, Case::SplitFrameArgument,
+                   Case::JoinedResult,     Case::JoinedStack,
+                   Case::Argument,         Case::Literal,
                    Case::LogicalShift,     Case::ArithmeticShift,
                    Case::Compare,          Case::SignedCompare,
                    Case::MoveZero,         Case::MoveNonzero,
@@ -4166,6 +4187,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       const bool Wide = isMIPS64(A);
       const bool Omitted =
+          C == Case::SplitOmitted || C == Case::SplitPatched ||
           C == Case::Omitted || C == Case::OmittedLiteral ||
           C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
           C == Case::OmittedScratch || C == Case::OmittedPatched ||
@@ -4186,6 +4208,48 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       std::vector<uint32_t> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
+      if (C == Case::SplitResult || C == Case::SplitOmitted ||
+          C == Case::SplitMissing || C == Case::SplitScratch ||
+          C == Case::SplitStack || C == Case::SplitCondition ||
+          C == Case::SplitScratchCondition || C == Case::SplitPatched ||
+          C == Case::SplitLoad || C == Case::SplitReplaced ||
+          C == Case::SplitOverwritten || C == Case::SplitFrameArgument) {
+        // beq a0,zero,second; nop. Each jr writes v0 in its delay slot.
+        Callee = {0x10800003, 0,          0x03e00008,
+                  0x00041040, 0x03e00008, 0x24020009};
+        if (C == Case::SplitLoad)
+          Callee = {0x10800003, 0,          0x03e00008, 0x00041040,
+                    0x3c020001, 0x03e00008, 0x8c420178}; // lw v0,0x10178
+        if (C == Case::SplitReplaced || C == Case::SplitOverwritten) {
+          // The delay slot replaces a result already set in the same arm.
+          const bool LastIsStack = C == Case::SplitReplaced;
+          Callee = {0x10800003,
+                    0,
+                    0x03e00008,
+                    0x00041040,
+                    LastIsStack ? 0x24020009u : 0x03a01025u,
+                    0x03e00008,
+                    LastIsStack ? 0x03a01025u : 0x24020009u};
+        }
+        if (C == Case::SplitMissing)
+          Callee.back() = 0;
+        if (C == Case::SplitScratch)
+          Callee.back() = 0x02201025; // or v0,s1,zero
+        if (C == Case::SplitStack)
+          Callee.back() = 0x03a01025; // or v0,sp,zero
+        if (C == Case::SplitCondition)
+          Callee.front() = 0x13a00003; // beq sp,zero,second
+        if (C == Case::SplitScratchCondition)
+          Callee.front() = 0x12200003; // beq s1,zero,second
+      }
+      if (C == Case::JoinedResult || C == Case::JoinedStack)
+        Callee = {0x10800003,
+                  0,
+                  0x10000002,
+                  0x00041040,
+                  C == Case::JoinedStack ? 0x03a01025u : 0x24020009u,
+                  0x03e00008,
+                  0};
       if (C == Case::Literal || C == Case::OmittedLiteral)
         Callee = {0, 0x03e00008, 0x24020009}; // li v0,9
       if (C == Case::LogicalShift)
@@ -4237,7 +4301,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                   0x00441025}; // or v0,v0,a0
       if (C == Case::Replaced)
         Callee[2] = 0x03a01025; // or v0,sp,zero
-      if (C == Case::FrameArgument)
+      if (C == Case::FrameArgument || C == Case::SplitFrameArgument)
         Caller[3] = 0x03a02025; // or a0,sp,zero
       if (C == Case::Indirect)
         Caller[2] = 0x0320f809; // jalr t9
@@ -4271,6 +4335,8 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
+      if (C == Case::SplitPatched)
+        Image->BytePatchRanges.emplace_back(0x10194, 4);
       if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
       for (bool LLVM : {false, true}) {
@@ -4284,7 +4350,9 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
         EXPECT_EQ(Result.Success,
-                  C == Case::Argument || C == Case::Literal ||
+                  C == Case::SplitResult || C == Case::SplitOmitted ||
+                      C == Case::JoinedResult || C == Case::SplitOverwritten ||
+                      C == Case::Argument || C == Case::Literal ||
                       C == Case::LogicalShift || C == Case::ArithmeticShift ||
                       C == Case::Compare || C == Case::SignedCompare ||
                       C == Case::MoveZero || C == Case::MoveNonzero ||

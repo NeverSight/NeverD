@@ -5,13 +5,14 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Check the complete physical result of an allocation wrapper on each exit.
+/// Check the physical integer result on every exit from a leaf or wrapper.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "MedMIPSAllocatedResult.h"
 
 #include "../../../../safety/StackSlotFlow.h"
+#include "../../MedMemoryGuard.h"
 #include "../../abi/MedABIPassDetail.h"
 #include "MedMIPSGuardedCalls.h"
 
@@ -23,6 +24,122 @@
 #include "llvm/ADT/STLExtras.h"
 
 namespace neverd::mips {
+
+namespace {
+// The RETURN still names the captured link. Look up the actual last
+// definition of v0, including a write in the jump's delay slot. A call
+// with no result also kills the previous value.
+bool allReturnWords(
+    const MedFunc &Function, Arch Target, size_t &Remaining,
+    llvm::function_ref<bool(const MedVar &)> Qualify,
+    llvm::function_ref<bool(const MedBlock &)> CheckBlock = nullptr) {
+  const auto &TRI = getTargetRegInfo(Target);
+  bool SawReturn = false;
+  const auto Overlaps = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.Size &&
+           V.RegOff < TRI.IntReturnReg + TRI.FullRegWidth &&
+           TRI.IntReturnReg < V.RegOff + V.Size;
+  };
+  for (const auto &Block : Function.Blocks) {
+    if (Block.Ops.size() + Block.Phis.size() > Remaining)
+      return false;
+    Remaining -= Block.Ops.size() + Block.Phis.size();
+    if (CheckBlock && !CheckBlock(Block))
+      return false;
+    const MedVar *Result = nullptr;
+    for (const auto &Phi : Block.Phis)
+      if (Overlaps(Phi.Output)) {
+        if (Result)
+          return false;
+        Result = &Phi.Output;
+      }
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::RETURN) {
+        if (&Op != &Block.Ops.back() || !Result ||
+            Result->RegOff != TRI.IntReturnReg ||
+            Result->Size != TRI.FullRegWidth || !Qualify(*Result))
+          return false;
+        SawReturn = true;
+        break;
+      }
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        Result = nullptr;
+      if (Overlaps(Op.Output))
+        Result = &Op.Output;
+      if (llvm::any_of(Op.IntrinsicOutputs, Overlaps))
+        return false;
+    }
+  }
+  return SawReturn;
+}
+} // namespace
+
+bool returnsLeafWord(const MedFunc &Function, Arch Target,
+                     const safety::detail::ExactPhiGraph &Graph,
+                     llvm::function_ref<bool(const MedVar &)> Independent,
+                     size_t &Remaining) {
+  // A branch can select the result just as a conditional move can.
+  // A predicate reading a saved register might depend on the caller's
+  // frame even when each arm returns a constant.
+  const auto ClosedLeaf = [&](const MedBlock &B) {
+    if (B.Ops.empty() || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty())
+      return false;
+    const auto &Last = B.Ops.back();
+    if (Function.Blocks.size() == 1) {
+      if (!B.Preds.empty() || !B.Succs.empty() || !B.Phis.empty() ||
+          Last.Opcode != NdOp::RETURN)
+        return false;
+    } else {
+      const bool First = &B == &Function.Blocks.front();
+      if (B.Role != MedBlockRole::Machine || First != B.Preds.empty() ||
+          First != (B.StartAddr == Function.Entry) ||
+          !Graph.hasCompleteNormalPredecessors(B))
+        return false;
+      const auto Reaches = [&](va_t Address) {
+        return llvm::count_if(B.Succs, [&](int Id) {
+                 const MedBlock *Next = Graph.blockById(Id);
+                 return Next && Next->StartAddr == Address;
+               }) == 1;
+      };
+      switch (Last.Opcode) {
+      case NdOp::RETURN:
+        if (!B.Succs.empty())
+          return false;
+        break;
+      case NdOp::COND_BR:
+        if (Last.NumInputs != 2 || !Last.Inputs[0].isConst() ||
+            Last.Inputs[1].Size != 1 || B.Succs.size() != 2 ||
+            Last.Inputs[0].ConstVal == B.EndAddr ||
+            !Reaches(Last.Inputs[0].ConstVal) || !Reaches(B.EndAddr) ||
+            !Independent(Last.Inputs[1]))
+          return false;
+        break;
+      case NdOp::BRANCH:
+        if (Last.NumInputs != 1 || !Last.Inputs[0].isConst() ||
+            B.Succs.size() != 1 || !Reaches(Last.Inputs[0].ConstVal))
+          return false;
+        break;
+      default:
+        if (B.Succs.size() != 1 || !Reaches(B.EndAddr))
+          return false;
+        break;
+      }
+    }
+    for (const auto &Op : B.Ops)
+      if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INDIR_BR ||
+          ((Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::BRANCH ||
+            Op.Opcode == NdOp::COND_BR) &&
+           &Op != &Last) ||
+          (Op.Opcode == NdOp::INTRINSIC &&
+           !isMemoryPreservingGuard(Op, Target)))
+        return false;
+    return true;
+  };
+  return allReturnWords(Function, Target, Remaining, Independent, ClosedLeaf);
+}
 
 bool returnsAllocation(const MedFunc &Function, Arch Target,
                        MedDefSiteIndex &Definitions,
@@ -89,43 +206,11 @@ bool returnsAllocation(const MedFunc &Function, Arch Target,
            Follow(Op.Inputs[0]);
   };
 
-  // The RETURN still names the captured link. Look up the actual last
-  // definition of v0, including a write in the jump's delay slot. A call
-  // with no result also kills the previous value.
-  const auto Overlaps = [&](const MedVar &V) {
-    return V.Kind == MedVar::Reg && V.Size &&
-           V.RegOff < TRI.IntReturnReg + TRI.FullRegWidth &&
-           TRI.IntReturnReg < V.RegOff + V.Size;
-  };
-  for (const auto &Block : Function.Blocks) {
-    if (Block.Ops.size() + Block.Phis.size() > Remaining)
-      return false;
-    Remaining -= Block.Ops.size() + Block.Phis.size();
-    const MedVar *Result = nullptr;
-    for (const auto &Phi : Block.Phis)
-      if (Overlaps(Phi.Output)) {
-        if (Result)
-          return false;
-        Result = &Phi.Output;
-      }
-    for (const auto &Op : Block.Ops) {
-      if (Op.Opcode == NdOp::RETURN) {
-        if (&Op != &Block.Ops.back() || !Result ||
-            Result->RegOff != TRI.IntReturnReg ||
-            Result->Size != TRI.FullRegWidth ||
-            !FromStorage(FromStorage, *Result, 0))
-          return false;
-        break;
-      }
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
-        Result = nullptr;
-      if (Overlaps(Op.Output))
-        Result = &Op.Output;
-      if (llvm::any_of(Op.IntrinsicOutputs, Overlaps))
-        return false;
-    }
-  }
-  return SawAllocation;
+  return allReturnWords(Function, Target, Remaining,
+                        [&](const MedVar &Result) {
+                          return FromStorage(FromStorage, Result, 0);
+                        }) &&
+         SawAllocation;
 }
 
 } // namespace neverd::mips
