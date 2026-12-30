@@ -2032,6 +2032,11 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
             Owner && Owner->Name == llvm::StringRef(Part.Name).drop_back(5))
           recordColdPart(Part, *Owner, Exit);
     auto TextNames = std::make_shared<linux_arm64::KernelTextNames>(*Symbols);
+    // Both indexes and the validated symbol groups are in address order.
+    // A range that ends at a label no longer contains it.
+    auto Storage = llvm::ArrayRef(Metadata.ReplacementRanges);
+    auto Linker = Metadata.LinkerAddresses.begin();
+    const auto LastLinker = Metadata.LinkerAddresses.end();
     Symbols->forEachAddress([&](va_t Begin, va_t End,
                                 linux_arm64::KernelAddressKind Kind,
                                 llvm::ArrayRef<uint8_t> Group) {
@@ -2042,10 +2047,15 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
               return Begin == Window.Start || Begin == Window.Start + 4;
             }))
           return;
-        if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
+        while (Linker != LastLinker && Linker->first < Begin)
+          ++Linker;
+        if (Begin != Image.Base && Linker != LastLinker &&
+            Linker->first == Begin)
           return;
-        if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
-            !Metadata.isReplacementStorage(Begin)) {
+        while (!Storage.empty() && Storage.front().second <= Begin)
+          Storage = Storage.drop_front();
+        if ((Storage.empty() || Begin < Storage.front().first) &&
+            Begin % 4 == 0 && fileBytes(Image, Begin, 4, true)) {
           Metadata.EmbeddedTextStarts.push_back(Begin);
           Metadata.LocalTextStarts.push_back(Local);
           TextNames->append(End, Group);

@@ -30540,6 +30540,12 @@ of marker groups. Each group of 256 indices already meets the table
 alignment, so the final partial group cannot cross a group boundary.
 Reject an incompatible marker count before looking for name lengths.
 
+When collecting text labels, the arm64 reader advances through the
+linker assignments and the disjoint replacement ranges in address
+order. Skip labels at the start of a replacement range and inside it.
+A label at the end address remains eligible. The image base keeps
+its existing exception for linker assignments.
+
 Text labels survive the input buffer. The text index retains the
 compressed groups and a private copy of the dictionary. Tokens of up
 to eight bytes occupy zero-padded words. Longer tokens use offsets
