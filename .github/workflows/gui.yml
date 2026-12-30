@@ -583,9 +583,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
-          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: cl, cxx: cl}
+          # Request macOS early. The third job can wait hours for a slot.
           - {runner: macos-15, host: mac, arch: clang_64, qt_dir: macos, cc: clang, cxx: clang++}
+          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: cl, cxx: cl}
+          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
     env:
       SCCACHE_GHA_ENABLED: 'true'
     defaults:

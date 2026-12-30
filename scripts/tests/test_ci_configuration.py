@@ -841,9 +841,9 @@ find() { return 0; }
         # The fixture SDK matrix already includes macOS. Check the linked job itself.
         handoff = gui.split("\n  handoff:\n", 1)[1]
         strategy = handoff.split("\n    steps:", 1)[0]
-        self.assertCountEqual(
+        self.assertEqual(
             re.findall(r"(?m)^ +- \{runner: ([^,]+), host: ([^,]+),", strategy),
-            [("ubuntu-24.04", "linux"), ("windows-2025", "windows"), ("macos-15", "mac")],
+            [("macos-15", "mac"), ("windows-2025", "windows"), ("ubuntu-24.04", "linux")],
         )
         self.assertIn("if: ${{ inputs.handoff_only && (!inputs.handoff_head || "
                       "inputs.handoff_head == github.sha) }}", strategy)
