@@ -7736,6 +7736,19 @@ systems CMake checks that the static archive can link into a shared
 library. When testing a changed archive, clear the cached probe with
 `cmake -S . -B build -U NEVERD_BZIP2_IN_SHARED_LIBRARY`.
 
+The Android 12 arm64 declaration generators can be tested independently
+of a kernel Image. The tests cover duplicate names, module versions and
+namespaces, type identity, conditional declarations and the configured
+width of address types. To inspect the generated tables,
+use the module XML in the common kernel source tree or the configured
+build directory with its `source` link and matching headers.
+
+```sh
+python3 -m unittest scripts.tests.test_pack_android_gki_abi scripts.tests.test_pack_android_gki_headers
+python3 scripts/pack_android_gki_abi.py common/android/abi_gki_aarch64.xml AArch64GKI.inc
+python3 scripts/pack_android_gki_headers.py out/android12-5.10/common AArch64GKIHeaders.inc
+```
+
 `SessionCAPITest.Cancelled*Load*`/`CancelledPDBPublics*` check stopped
 hash/copy/parse/debug/final-preparation stages, preserved image/analysis/edits,
 first-load retry, cross-architecture replacement and real PDB publics. Worker
