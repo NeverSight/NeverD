@@ -7,6 +7,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/types/BTFKernelInfo.h"
 #include "neverd/types/BTFTypeImport.h"
 #include "neverd/types/LocalTypes.h"
 
@@ -24,7 +25,8 @@ namespace {
 constexpr char Names[] =
     "\0int\0node\0next\0flags\0count\0code\0big\0callback\0signed char";
 
-std::vector<uint8_t> section(std::initializer_list<uint32_t> Words) {
+std::vector<uint8_t> section(std::initializer_list<uint32_t> Words,
+                             llvm::StringRef Strings = {Names, sizeof(Names)}) {
   const uint32_t N = Words.size() * 4;
   std::vector<uint8_t> Buf(24 + N);
   auto Write = [&](size_t At, uint32_t X) {
@@ -34,16 +36,241 @@ std::vector<uint8_t> section(std::initializer_list<uint32_t> Words) {
   Write(4, 24);
   Write(12, N);
   Write(16, N);
-  Write(20, sizeof(Names));
+  Write(20, Strings.size());
   size_t At = 24;
   for (uint32_t W : Words) {
     Write(At, W);
     At += 4;
   }
-  Buf.insert(Buf.end(), std::begin(Names), std::end(Names));
+  Buf.insert(Buf.end(), Strings.begin(), Strings.end());
   return Buf;
 }
 } // namespace
+
+TEST(BTFTypeImport, BitmapSignatureAndPerCPUShareTheValidatedTable) {
+  constexpr char Str[] = "\0word\0_find_next_bit\0.data..percpu\0cpu0";
+  llvm::StringRef Strings(Str, sizeof(Str));
+  for (unsigned Width : {4, 8}) {
+    for (bool Flat : {false, true}) {
+      auto Data = section(
+          {
+              1,  0x01000000, Width, Width * 8, // 1 unsigned word
+              0,  0x0a000000, 1,                // 2 const word
+              0,  0x02000000, 2,                // 3 pointer
+              1,  0x08000000, 1,                // 4 typedef
+              0,  0x0d000003, 4,     0,         3, 0,
+              1,  0,          4,        // 5 (const word *, word, word)
+              6,  0x0c000001, 5,        // 6 global function
+              35, 0x0e000000, 1,     1, // 7 global cpu0
+              21, 0x0f000001, 16,    7,         0, Width, // 8 DATASEC
+          },
+          Strings);
+      if (Flat)
+        Data.insert(Data.begin(), 3, 0);
+      auto Info = llvm::cantFail(readBTFKernelInfo(Data, Flat, Width));
+      EXPECT_EQ(Info.NextBitArgs, 3u);
+      ASSERT_TRUE(Info.PerCPU);
+      ASSERT_EQ(Info.PerCPU->Variables.size(), 1u);
+      EXPECT_EQ(Info.PerCPU->Variables[0].Name, "cpu0");
+      EXPECT_EQ(Info.PerCPU->Variables[0].Size, Width);
+      EXPECT_FALSE(llvm::cantFail(readBTFKernelInfo(Data, Flat, 12 - Width))
+                       .NextBitArgs);
+    }
+    auto Combined =
+        section(
+            {
+                1, 0x01000000, Width,      Width * 8, 0, 0x02000000, 1,
+                0, 0x0d000006, 1,          0,         2, 0,          2,
+                0, 1,          0,          1,         0, 1,          0,
+                1, 6,          0x0c000000, 3, // older producers can mark all
+                                              // functions static
+            },
+            Strings);
+    auto Info = llvm::cantFail(readBTFKernelInfo(Combined, false, Width));
+    EXPECT_EQ(Info.NextBitArgs, 6u);
+    EXPECT_FALSE(Info.PerCPU);
+  }
+}
+
+TEST(BTFTypeImport, BitmapSelectionRequiresAnExactDefinition) {
+  constexpr char Str[] = "\0word\0_find_next_bit";
+  llvm::StringRef Strings(Str, sizeof(Str));
+  auto Data = section(
+      {
+          1, 0x01000000, 8, 64,                // word 0
+          0, 0x02000000, 1,                    // word 4
+          0, 0x0d000003, 1, 0,  2, 0, 1, 0, 1, // word 7
+          6, 0x0c000001, 3,                    // word 16
+          1, 0x0c000001, 3,                    // word 19
+      },
+      Strings);
+  ASSERT_EQ(llvm::cantFail(readBTFKernelInfo(Data, false, 8)).NextBitArgs, 3u);
+  auto Change = [&](unsigned At, uint32_t Value) {
+    auto Copy = Data;
+    llvm::support::endian::write32le(Copy.data() + 24 + At * 4, Value);
+    return readBTFKernelInfo(Copy, false, 8);
+  };
+  EXPECT_FALSE(llvm::cantFail(Change(3, 0x01000040)).NextBitArgs); // signed
+  EXPECT_FALSE(
+      llvm::cantFail(Change(3, 32)).NextBitArgs); // only half of the word
+  EXPECT_FALSE(llvm::cantFail(Change(6, 2)).NextBitArgs); // pointer to pointer
+  EXPECT_FALSE(llvm::cantFail(Change(9, 2)).NextBitArgs); // pointer result
+  EXPECT_FALSE(
+      llvm::cantFail(Change(11, 1)).NextBitArgs); // first parameter is a word
+  EXPECT_FALSE(llvm::cantFail(Change(13, 2))
+                   .NextBitArgs); // second pointer in short form
+  EXPECT_FALSE(llvm::cantFail(Change(15, 0)).NextBitArgs);          // variadic
+  EXPECT_FALSE(llvm::cantFail(Change(17, 0x0c000002)).NextBitArgs); // external
+  EXPECT_FALSE(llvm::cantFail(Change(19, 6)).NextBitArgs); // two definitions
+  auto Invalid = Change(11, 6);
+  ASSERT_FALSE(bool(Invalid));
+  llvm::consumeError(Invalid.takeError());
+  auto Short = section({1, 0x01000000, 8, 64, 0, 0x02000000, 1, 0, 0x0d000002,
+                        1, 0, 2, 0, 1, 6, 0x0c000001, 3},
+                       Strings);
+  EXPECT_FALSE(llvm::cantFail(readBTFKernelInfo(Short, false, 8)).NextBitArgs);
+}
+
+TEST(BTFTypeImport, LinkedVariablesUseTheirDataSectionOffsets) {
+  auto Data = section({1,  0x01000000, 4, 0x01000020, 10, 0x0e000000, 1,  1,
+                       15, 0x0e000000, 1, 0,          5,  0x0f000002, 16, 2,
+                       12, 4,          3, 0,          4});
+  for (bool Flat : {false, true}) {
+    SCOPED_TRACE(Flat);
+    if (Flat)
+      Data.insert(Data.begin(), 3, 0);
+    auto D = llvm::cantFail(readBTFDataSection(Data, Flat, "node"));
+    ASSERT_TRUE(D);
+    EXPECT_EQ(D->Size, 16u);
+    ASSERT_EQ(D->Variables.size(), 2u);
+    EXPECT_EQ(D->Variables[0].Name, "flags");
+    EXPECT_EQ(D->Variables[0].Offset, 0u);
+    EXPECT_EQ(D->Variables[1].Name, "next");
+    EXPECT_EQ(D->Variables[1].Offset, 12u);
+    EXPECT_EQ(D->Variables[1].Size, 4u);
+    EXPECT_FALSE(llvm::cantFail(readBTFDataSection(Data, Flat, "int")));
+  }
+}
+
+TEST(BTFTypeImport, InvalidDataSectionsCannotDescribeStorage) {
+  auto Reject = [](std::initializer_list<uint32_t> Words) {
+    auto Data = section(Words);
+    auto Read = readBTFDataSection(Data, false, "node");
+    ASSERT_FALSE(bool(Read));
+    llvm::consumeError(Read.takeError());
+  };
+  // An unresolved section, a non-variable ID and an external declaration.
+  Reject({5, 0x0f000000, 0});
+  Reject({1, 0x01000000, 4, 0x01000020, 5, 0x0f000001, 4, 1, 0, 4});
+  Reject({1, 0x01000000, 4, 0x01000020, 10, 0x0e000000, 1, 2, 5, 0x0f000001, 4,
+          2, 0, 4});
+  Reject({5, 0x0f000001, 4, 7, 0, 4});
+  Reject({5, 0x0f000000, 4, 5, 0x0f000000, 8});
+  for (uint32_t Offset : {1u, 4u, 0xfffffffdu})
+    Reject({1, 0x01000000, 4, 0x01000020, 10, 0x0e000000, 1, 1, 5, 0x0f000001,
+            4, 2, Offset, 4});
+  Reject({1, 0x01000000, 4, 0x01000020, 10, 0x0e000000, 1, 1, 5, 0x0f000002, 16,
+          2, 4, 4, 2, 2, 4});
+}
+
+TEST(BTFTypeImport, SplitTypesUseBothStringTablesAndOneIDSpace) {
+  constexpr uint32_t Start = sizeof(Names);
+  constexpr char Extra[] = "device\0owner\0state\0on\0notify\0target";
+  const auto Base =
+      section({1, 0x01000000, 4, 0x01000020, 5, 0x04000001, 4, 15, 1, 0});
+  // ID 3 points forward to the module's device, whose owner is a
+  // kernel node. The module uses both base and local member names.
+  const auto Module = section(
+      {0, 0x02000000, 4,          Start, 0x04000002, 16,         Start + 7,
+       2, 0,          10,         3,     64,         Start + 13, 0x06000001,
+       4, Start + 19, 1,          0,     0x0d000001, 1,          Start + 29,
+       3, 0,          0x02000000, 6,     Start + 22, 0x08000000, 7},
+      {Extra, sizeof(Extra)});
+  for (bool Flat : {false, true}) {
+    TypeLibrary L(DataModel::LP64);
+    std::vector<uint8_t> Kernel(Flat ? 37 : 0, 0xab);
+    Kernel.insert(Kernel.end(), Base.begin(), Base.end());
+    auto Stats = importSplitBTFTypes(Kernel, Module, L, Flat);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    EXPECT_EQ(Stats->Structs, 2u);
+    ASSERT_NE(L.find("device"), nullptr);
+    const auto &D = *L.find("device");
+    EXPECT_EQ(D.Origin, TypeOrigin::BTF);
+    ASSERT_TRUE(D.Record);
+    ASSERT_EQ(D.Record->Members.size(), 2u);
+    const auto &M = D.Record->Members;
+    EXPECT_EQ(M[0].Name, "owner");
+    EXPECT_EQ(M[0].Type->Name, "node");
+    EXPECT_EQ(M[1].Name, "next");
+    EXPECT_EQ(M[1].BitOffset, 64u);
+    EXPECT_EQ(M[1].Type->Element->Name, "device");
+    ASSERT_NE(L.find("state"), nullptr);
+    EXPECT_EQ(L.find("state")->Enum->Values.front().Name, "on");
+    ASSERT_NE(L.find("notify"), nullptr);
+    auto F = L.find("notify")->Target->Element->Function;
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->Params.size(), 1u);
+    EXPECT_EQ(F->Params[0].Name, "target");
+    EXPECT_EQ(F->Params[0].Type->Element->Name, "device");
+  }
+}
+
+TEST(BTFTypeImport, SplitCanUseOnlyBaseStrings) {
+  const auto Base = section({1, 0x01000000, 4, 0x01000020});
+  // Type 2 and its member both use base string offsets. The member uses
+  // base type 1. The split string section starts at EOF.
+  const auto Module = section({5, 0x04000001, 4, 10, 1, 0}, "");
+  for (bool Flat : {false, true}) {
+    SCOPED_TRACE(Flat);
+    auto Kernel = Base;
+    if (Flat)
+      Kernel.insert(Kernel.begin(), 3, 0);
+    TypeLibrary L(DataModel::LP64);
+    auto Stats = importSplitBTFTypes(Kernel, Module, L, Flat);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    EXPECT_EQ(Stats->Structs, 1u);
+    auto *T = L.find("node");
+    ASSERT_TRUE(T && T->Record);
+    ASSERT_EQ(T->Record->Members.size(), 1u);
+    EXPECT_EQ(T->Record->Members[0].Name, "next");
+  }
+}
+
+TEST(BTFTypeImport, InvalidSplitCannotRepairOrPublishTheBase) {
+  constexpr uint32_t Start = sizeof(Names);
+  const auto Base = section({5, 0x04000000, 8});
+  const auto Module = section({Start, 0x04000000, 8}, {"extra", 6});
+  auto Reject = [](const auto &Kernel, const auto &Split, bool Flat = false) {
+    TypeLibrary L(DataModel::LP64);
+    auto Stats = importSplitBTFTypes(Kernel, Split, L, Flat);
+    ASSERT_FALSE(bool(Stats));
+    llvm::consumeError(Stats.takeError());
+    EXPECT_EQ(L.size(), 0u);
+  };
+  Reject(Base, Base);
+  Reject(Module, Base);
+  Reject(section({0, 0x02000000, 0}, ""), Module);
+  Reject(Base, section({Start, 0x04000000, 4}, ""));
+  Reject(Base, section({5, 0x04000001, 8, Start, 1, 0}, ""));
+  auto Extra = section({0, 0x02000000, 1}, "");
+  Extra.push_back(0);
+  Reject(Base, Extra);
+  Reject(std::vector<uint8_t>(24, 0), Module, true);
+  auto Two = Base;
+  Two.insert(Two.end(), Base.begin(), Base.end());
+  Reject(Two, Module, true);
+  auto Truncated = Module;
+  Truncated.pop_back();
+  Reject(Base, Truncated);
+  Reject(Base, section({Start + 6, 0x04000000, 8}, {"extra", 6}));
+  Reject(Base, section({Start, 0x04000001, 8, 10, 3, 0}, {"extra", 6}));
+  Reject(Base, section({Start, 0x04000001, 8, Start + 6, 1, 0}, {"extra", 6}));
+  // Neither a missing type nor a missing member name in the kernel
+  // may be satisfied by data from the module.
+  Reject(section({5, 0x04000001, 8, 10, 2, 0}), Module);
+  Reject(section({1, 0x01000000, 4, 0x01000020, 5, 0x04000001, 4, Start, 1, 0}),
+         Module);
+}
 
 TEST(BTFTypeImport, ForwardEdgesAnonymousUnionBitfieldsAndWideEnumerators) {
   auto Data = section({1,          0x01000000, 4,          0x01000020, // 1 int

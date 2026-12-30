@@ -24,6 +24,22 @@
 namespace neverd::types {
 class TypeLibrary;
 
+/// A linked DATASEC and its variables. Names borrow the caller's BTF bytes.
+struct BTFDataSection {
+  struct Variable {
+    llvm::StringRef Name;
+    uint32_t Offset, Size;
+  };
+  uint32_t Size;
+  std::vector<Variable> Variables;
+};
+
+/// Locate a single fully resolved section. An absent table or section
+/// returns nullopt. Invalid IDs, ambiguous sections and invalid ranges fail.
+llvm::Expected<std::optional<BTFDataSection>>
+readBTFDataSection(llvm::ArrayRef<uint8_t> Bytes, bool FlatImage,
+                   llvm::StringRef Name);
+
 struct BTFTypeImportStats {
   unsigned Structs = 0;
   unsigned Unions = 0;
@@ -39,6 +55,14 @@ struct BTFTypeImportStats {
 llvm::Expected<BTFTypeImportStats> importBTFTypes(llvm::ArrayRef<uint8_t> Bytes,
                                                   TypeLibrary &Into,
                                                   bool FlatImage);
+
+/// Import a kernel and one matching module's split BTF into a fresh library.
+/// The base contributes the initial IDs and string offsets. The caller checks
+/// image identity and supplies a full base, not a distilled .BTF.base section.
+llvm::Expected<BTFTypeImportStats>
+importSplitBTFTypes(llvm::ArrayRef<uint8_t> Base,
+                    llvm::ArrayRef<uint8_t> Module, TypeLibrary &Into,
+                    bool FlatImage);
 
 using BTFIntegerFunctionVisitor = llvm::function_ref<void(
     llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths, bool Variadic)>;

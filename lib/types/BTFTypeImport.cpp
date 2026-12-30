@@ -7,6 +7,7 @@
 #include "neverd/types/BTFTypeImport.h"
 
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/types/BTFKernelInfo.h"
 #include "neverd/types/Limits.h"
 #include "neverd/types/LocalTypes.h"
 
@@ -45,18 +46,22 @@ struct Table {
 // The LLVM object reader requires an ObjectFile. A linked Image has lost
 // the ELF framing. Use the same checked byte reader for both containers;
 // never cast a potentially unaligned type stream to native structs.
-std::optional<Table> tableAt(Bytes Data) {
+std::optional<Table> tableAt(Bytes Data, bool Split = false) {
   if (Data.size() < HeaderSize || readLE<uint16_t>(Data.data()) != MAGIC ||
       Data[2] != VERSION || Data[3])
     return std::nullopt;
   const auto Word = [&](size_t I) { return readLE<uint32_t>(Data.data() + I); };
   const uint32_t H = Word(4), T = Word(8), N = Word(12), S = Word(16),
                  L = Word(20);
-  if (H < HeaderSize || H % 4 || T % 4 || N % 4 || !N || !L ||
+  if (H < HeaderSize || H % 4 || T % 4 || N % 4 || !N || (!L && !Split) ||
       uint64_t(T) + N > S || uint64_t(H) + S + L > Data.size())
     return std::nullopt;
   Data = Data.drop_front(H);
-  if (Data[S] || Data[size_t(S) + L - 1])
+  // The empty string at offset zero belongs to the base. A split table
+  // may refer exclusively to base strings (e.g. GKI 6.18 kheaders).
+  // In that case S points just past the data and there is no sentinel.
+  if ((Split && uint64_t(S) + L != Data.size()) ||
+      (L && (bool(Data[S]) != Split || Data[size_t(S) + L - 1])))
     return std::nullopt;
   return Table{
       Data.slice(T, N),
@@ -181,11 +186,16 @@ protected:
   size_t NameBytes = limits::types::kBTFMaxNameBytes;
   bool Failed = false;
 
-  llvm::StringRef name(uint32_t Off) {
+  llvm::StringRef name(uint32_t Off, llvm::StringRef Extension = {}) {
     if (!Off)
       return {};
-    if (Off < Input.Strings.size()) {
-      auto Tail = Input.Strings.drop_front(Off).take_front(NameBytes + 1);
+    llvm::StringRef Strings = Input.Strings;
+    if (Off >= Strings.size()) {
+      Off -= Strings.size();
+      Strings = Extension;
+    }
+    if (Off < Strings.size()) {
+      auto Tail = Strings.drop_front(Off).take_front(NameBytes + 1);
       size_t N = Tail.find('\0');
       if (N != llvm::StringRef::npos) {
         NameBytes -= N;
@@ -196,14 +206,13 @@ protected:
     return {};
   }
 
-  bool index() {
-    size_t Fields = 0;
-    Bytes Data = Input.Types;
-    // Every type occupies at least its common header. Reserve from
-    // the file-backed span, bounded by the existing type limit plus
-    // the implicit void entry. Validate each record as before.
-    Types.reserve(1 + std::min(Data.size() / CommonTypeSize,
-                               limits::types::kBTFMaxTypes));
+  bool index(Bytes Data, size_t &Fields, llvm::StringRef Extension = {}) {
+    // Both base and split tables share the type budget. Reserve only
+    // for records that could fit in this span, including the void entry
+    // already present in the combined index.
+    const size_t Remaining = 1 + limits::types::kBTFMaxTypes - Types.size();
+    Types.reserve(Types.size() +
+                  std::min(Data.size() / CommonTypeSize, Remaining));
     while (!Data.empty()) {
       if (Data.size() < CommonTypeSize ||
           Types.size() > limits::types::kBTFMaxTypes)
@@ -216,9 +225,10 @@ protected:
           *Length > Data.size() - CommonTypeSize ||
           (Fields += Count) > limits::types::kBTFMaxFields)
         return false;
-      Types.push_back(
-          {name(readLE<uint32_t>(Data.data())), Data.data() + CommonTypeSize,
-           readLE<uint32_t>(Data.data() + 8), Count, Kind, bool(Info >> 31)});
+      Types.push_back({name(readLE<uint32_t>(Data.data()), Extension),
+                       Data.data() + CommonTypeSize,
+                       readLE<uint32_t>(Data.data() + 8), Count, Kind,
+                       bool(Info >> 31)});
       if (Failed)
         return false;
       Data = Data.drop_front(CommonTypeSize + *Length);
@@ -226,8 +236,8 @@ protected:
     return true;
   }
 
-  bool valid(const Entry &T) {
-    const auto Ref = [&](uint32_t ID) { return ID < Types.size(); };
+  bool valid(const Entry &T, size_t End) {
+    const auto Ref = [&](uint32_t ID) { return ID < End; };
     switch (T.Kind) {
     case BTF_KIND_INT: {
       const auto Bits = T.word(0);
@@ -344,15 +354,120 @@ protected:
     return 0;
   }
 
+  // Older producers encode all definitions as FUNC_STATIC. The ELF
+  // owner must also require a unique binding before using a signature.
+  const Entry *prototype(const Entry *F) const {
+    if (!F || (F->Count != FUNC_GLOBAL && F->Count != FUNC_STATIC) || F->Flag)
+      return nullptr;
+    return &Types[F->Value];
+  }
+
+  const Entry *unqualified(uint32_t ID) const {
+    for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
+      const auto &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+        ID = T.Value;
+        break;
+      default:
+        return &T;
+      }
+    }
+    return nullptr;
+  }
+
 public:
   explicit TableIndex(const Table &Input) : Input(Input) {}
+
+  // Only use a unique definition from the fully validated linked table.
+  // The compact form takes a bitmap and two counts. The older form takes
+  // two bitmaps and four words, including an invert mask and a byte swap flag.
+  std::optional<unsigned> nextBitArgs(unsigned WordBytes) const {
+    const Entry *Function = nullptr;
+    for (const Entry &T : Types) {
+      if (T.Kind != BTF_KIND_FUNC || T.Name != "_find_next_bit")
+        continue;
+      if (Function)
+        return std::nullopt;
+      Function = &T;
+    }
+    const auto *Proto = prototype(Function);
+    if (!Proto || Proto->Flag || (Proto->Count != 3 && Proto->Count != 6))
+      return std::nullopt;
+    auto IsWord = [&](const Entry *Type) {
+      return Type && Type->Kind == BTF_KIND_INT && !Type->Flag &&
+             !Type->Count && Type->Value == WordBytes &&
+             Type->word(0) == WordBytes * 8;
+    };
+    if (!IsWord(unqualified(Proto->Value)))
+      return std::nullopt;
+    const unsigned Maps = Proto->Count == 3 ? 1 : 2;
+    for (unsigned I = 0; I < Proto->Count; ++I) {
+      const Entry *Type = unqualified(Proto->word(I * BTFParamSize + 4));
+      if (I < Maps) {
+        if (!Type || Type->Kind != BTF_KIND_PTR || Type->Flag || Type->Count)
+          return std::nullopt;
+        Type = unqualified(Type->Value);
+      }
+      if (!IsWord(Type))
+        return std::nullopt;
+    }
+    return Proto->Count;
+  }
+
+  llvm::Expected<std::optional<BTFDataSection>>
+  dataSection(llvm::StringRef Name) {
+    size_t Fields = 0;
+    if (!index(Input.Types, Fields))
+      return llvm::createStringError("invalid or oversized BTF type stream");
+    std::optional<BTFDataSection> Result;
+    for (size_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (!valid(T, Types.size()))
+        return llvm::createStringError("invalid BTF reference in type %zu", I);
+      if (T.Kind != BTF_KIND_DATASEC || T.Name != Name)
+        continue;
+      if (Result || T.Flag || !T.Value)
+        return llvm::createStringError("ambiguous or unlinked BTF DATASEC");
+      auto &Section = Result.emplace();
+      Section.Size = T.Value;
+      Section.Variables.reserve(T.Count);
+      for (unsigned J = 0; J < T.Count; ++J) {
+        const unsigned At = J * BTFDataSecVarSize;
+        const Entry &Var = Types[T.word(At)];
+        const uint32_t Offset = T.word(At + 4), Size = T.word(At + 8);
+        if (Var.Kind != BTF_KIND_VAR || Var.Name.empty() || Var.Count ||
+            Var.Flag || !Var.Value || Var.word(0) > VAR_GLOBAL_ALLOCATED ||
+            !Size || Offset >= Section.Size || Size > Section.Size - Offset)
+          return llvm::createStringError("invalid BTF DATASEC variable");
+        Section.Variables.push_back({Var.Name, Offset, Size});
+      }
+      // Multiple symbols can name one variable at the ELF level. Ambiguous
+      // BTF storage cannot establish an exact span for any such alias.
+      llvm::sort(Section.Variables, [](const auto &A, const auto &B) {
+        return A.Offset < B.Offset;
+      });
+      uint32_t End = 0;
+      for (const auto &V : Section.Variables) {
+        if (V.Offset < End)
+          return llvm::createStringError("overlapping BTF DATASEC variables");
+        End = V.Offset + V.Size;
+      }
+    }
+    return Result;
+  }
 
   llvm::Error
   indexCalls(FunctionNames &Functions,
              llvm::DenseMap<llvm::StringRef, const Entry *> &Records,
              llvm::BitVector &UniqueFunctions,
              llvm::SmallVectorImpl<const Entry *> &Repeated) {
-    if (!index())
+    size_t Fields = 0;
+    if (!index(Input.Types, Fields))
       return llvm::createStringError("invalid or oversized BTF type stream");
     // The stream is already visited for reference validation. Count
     // nonempty declaration names here, so growth does not repeatedly
@@ -360,7 +475,7 @@ public:
     size_t FunctionCount = 0, RecordCount = 0;
     for (uint32_t I = 1; I < Types.size(); ++I) {
       const Entry &T = Types[I];
-      if (!valid(T))
+      if (!valid(T, Types.size()))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
       if (!T.Name.empty()) {
@@ -410,32 +525,6 @@ class BTFIntegerCallIndex final : private TableIndex {
     if (It == Functions.end() || !UniqueFunctions[*It - Types.data()])
       return nullptr;
     return *It;
-  }
-
-  // Older producers encode all definitions as FUNC_STATIC. The ELF
-  // owner must also require a unique binding before using a signature.
-  const Entry *prototype(const Entry *F) const {
-    if (!F || (F->Count != FUNC_GLOBAL && F->Count != FUNC_STATIC) || F->Flag)
-      return nullptr;
-    return &Types[F->Value];
-  }
-
-  const Entry *unqualified(uint32_t ID) const {
-    for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
-      const auto &T = Types[ID];
-      switch (T.Kind) {
-      case BTF_KIND_CONST:
-      case BTF_KIND_VOLATILE:
-      case BTF_KIND_RESTRICT:
-      case BTF_KIND_TYPEDEF:
-      case BTF_KIND_TYPE_TAG:
-        ID = T.Value;
-        break;
-      default:
-        return &T;
-      }
-    }
-    return nullptr;
   }
 
   // The first embedded member can have the same address as its
@@ -1124,6 +1213,8 @@ namespace {
 class Reader : private TableIndex {
   TypeLibrary &Library;
   BTFTypeImportStats Stats;
+  size_t BaseEnd = 0;
+  llvm::StringRef ModuleStrings;
   std::vector<TypeExprRef> Cache;
   std::vector<uint8_t> Active;
   llvm::StringMap<uint32_t> Names;
@@ -1164,7 +1255,8 @@ class Reader : private TableIndex {
     Cache[ID] = makeNamed(Local.Name, Kind);
   }
 
-  TypeExprRef memberRecord(const Entry &T, unsigned Depth) {
+  TypeExprRef memberRecord(const Entry &T, unsigned Depth,
+                           llvm::StringRef Extension) {
     auto R = std::make_shared<RecordDef>();
     R->Union = T.Kind == BTF_KIND_UNION;
     R->Size = T.Value;
@@ -1173,7 +1265,7 @@ class Reader : private TableIndex {
       const unsigned At = I * BTFMemberSize;
       const uint32_t ID = T.word(At + 4), Bits = T.word(At + 8);
       Member &M = R->Members.emplace_back();
-      M.Name = name(T.word(At)).str();
+      M.Name = name(T.word(At), Extension).str();
       M.Type = expression(ID, Depth + 1);
       if (!M.Type || Failed)
         return {};
@@ -1211,7 +1303,7 @@ class Reader : private TableIndex {
     return makeRecord(std::move(R));
   }
 
-  TypeExprRef enumeration(const Entry &T) {
+  TypeExprRef enumeration(const Entry &T, llvm::StringRef Extension) {
     auto E = std::make_shared<EnumDef>();
     const bool Wide = T.Kind == BTF_KIND_ENUM64;
     E->Underlying = *integer(T.Value, T.Flag);
@@ -1221,12 +1313,14 @@ class Reader : private TableIndex {
       uint64_t Value = T.word(At + 4);
       if (Wide)
         Value |= uint64_t(T.word(At + 8)) << 32;
-      E->Values.push_back({name(T.word(At)).str(), Value, {}});
+      E->Values.push_back({name(T.word(At), Extension).str(), Value, {}});
     }
     return makeEnum(std::move(E));
   }
 
-  TypeExprRef build(const Entry &T, unsigned Depth) {
+  TypeExprRef build(uint32_t TypeID, unsigned Depth) {
+    const Entry &T = Types[TypeID];
+    const auto Extension = TypeID < BaseEnd ? llvm::StringRef{} : ModuleStrings;
     switch (T.Kind) {
     case BTF_KIND_INT: {
       if ((T.word(0) & (4u << 24)) && T.Value == 1)
@@ -1248,10 +1342,10 @@ class Reader : private TableIndex {
       return {};
     case BTF_KIND_STRUCT:
     case BTF_KIND_UNION:
-      return memberRecord(T, Depth);
+      return memberRecord(T, Depth, Extension);
     case BTF_KIND_ENUM:
     case BTF_KIND_ENUM64:
-      return enumeration(T);
+      return enumeration(T, Extension);
     case BTF_KIND_ARRAY:
       if (auto E = expression(T.word(0), Depth + 1))
         return makeArray(std::move(E), T.word(8));
@@ -1286,7 +1380,7 @@ class Reader : private TableIndex {
         if (!P)
           return {};
         F->Params.push_back(
-            {name(T.word(I * BTFParamSize)).str(), std::move(P)});
+            {name(T.word(I * BTFParamSize), Extension).str(), std::move(P)});
       }
       return makeFunction(std::move(F));
     }
@@ -1301,7 +1395,7 @@ class Reader : private TableIndex {
     if (Depth > limits::types::kBTFMaxDepth || Active[ID])
       return {};
     Active[ID] = true;
-    Cache[ID] = build(Types[ID], Depth);
+    Cache[ID] = build(ID, Depth);
     Active[ID] = false;
     return Cache[ID];
   }
@@ -1310,15 +1404,26 @@ public:
   Reader(const Table &Input, TypeLibrary &Library)
       : TableIndex(Input), Library(Library) {}
 
-  llvm::Expected<BTFTypeImportStats> run() {
-    if (!index())
+  llvm::Expected<BTFTypeImportStats> run(std::optional<Table> Module = {}) {
+    size_t Fields = 0;
+    if (!index(Input.Types, Fields))
       return llvm::createStringError("invalid or oversized BTF type stream");
+    BaseEnd = Types.size();
+    if (Module) {
+      ModuleStrings = Module->Strings;
+      if (ModuleStrings.size() > UINT32_MAX - Input.Strings.size() ||
+          !index(Module->Types, Fields, ModuleStrings))
+        return llvm::createStringError(
+            "invalid or oversized split BTF type stream");
+    }
     Cache.resize(Types.size());
     Active.resize(Types.size());
     Cache[0] = makeBuiltin(Builtin::Void);
     for (uint32_t I = 1; I < Types.size(); ++I) {
       const Entry &T = Types[I];
-      if (!valid(T))
+      // A base reference must be valid even without the module. Appending
+      // a module must never make a dangling kernel reference resolve.
+      if (!valid(T, I < BaseEnd ? BaseEnd : Types.size()))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
       // Prefer the full record for unqualified layout queries, even if
@@ -1353,7 +1458,7 @@ public:
         ++Stats.DeclaredOnly;
         continue;
       }
-      auto Body = build(T, 0);
+      auto Body = build(IDs[I], 0);
       if (!Body || Failed)
         return llvm::createStringError("unrepresentable BTF definition %u (%s)",
                                        IDs[I], Local.Name.c_str());
@@ -1540,8 +1645,8 @@ btfGuardedSelfCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Guard,
                         BTFIntegerCallIndex::Source::Guard);
 }
 
-llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
-                                                  bool FlatImage) {
+static llvm::Expected<std::optional<Table>> baseTable(Bytes Data,
+                                                      bool FlatImage) {
   std::optional<Table> Input;
   if (!FlatImage) {
     Input = tableAt(Data);
@@ -1559,10 +1664,60 @@ llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
         Input = Candidate;
       }
     }
-    if (!Input)
-      return BTFTypeImportStats{};
   }
-  return Reader(*Input, Into).run();
+  return Input;
+}
+
+llvm::Expected<std::optional<BTFDataSection>>
+readBTFDataSection(Bytes Data, bool FlatImage, llvm::StringRef Name) {
+  if (Name.empty())
+    return llvm::createStringError("missing BTF DATASEC name");
+  auto Input = baseTable(Data, FlatImage);
+  if (!Input)
+    return Input.takeError();
+  if (!*Input)
+    return std::nullopt;
+  return TableIndex(**Input).dataSection(Name);
+}
+
+llvm::Expected<BTFKernelInfo> readBTFKernelInfo(Bytes Data, bool FlatImage,
+                                                unsigned WordBytes) {
+  if (WordBytes != 4 && WordBytes != 8)
+    return llvm::createStringError("unsupported kernel word width");
+  auto Input = baseTable(Data, FlatImage);
+  if (!Input)
+    return Input.takeError();
+  if (!*Input)
+    return BTFKernelInfo{};
+  TableIndex Index(**Input);
+  auto Section = Index.dataSection(".data..percpu");
+  if (!Section)
+    return Section.takeError();
+  return BTFKernelInfo{std::move(*Section), Index.nextBitArgs(WordBytes)};
+}
+
+llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
+                                                  bool FlatImage) {
+  auto Input = baseTable(Data, FlatImage);
+  if (!Input)
+    return Input.takeError();
+  if (!*Input)
+    return BTFTypeImportStats{};
+  return Reader(**Input, Into).run();
+}
+
+llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,
+                                                       TypeLibrary &Into,
+                                                       bool FlatImage) {
+  auto Input = baseTable(Base, FlatImage);
+  if (!Input)
+    return Input.takeError();
+  if (!*Input)
+    return llvm::createStringError("no BTF in base kernel");
+  auto Split = tableAt(Module, true);
+  if (!Split)
+    return llvm::createStringError("invalid or unsupported split .BTF header");
+  return Reader(**Input, Into).run(Split);
 }
 
 } // namespace neverd::types
