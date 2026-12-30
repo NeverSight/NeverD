@@ -1986,6 +1986,16 @@ TEST(RegistrationImportABI, DivideGuardKeepsOnlyTheNormalReturnStack) {
                     x86DivPreconditionLowShape(Op, Arch::X86)));
                 EXPECT_FALSE(
                     registration_state::isFramePreservingIntrinsic(Op));
+                EXPECT_TRUE(registration_state::isRegisterDivideCheck(Op));
+                auto Bad = Op;
+                Bad.MemoryOrdering = NdMemoryOrdering::Acquire;
+                EXPECT_FALSE(registration_state::isRegisterDivideCheck(Bad));
+                Bad = Op;
+                Bad.Inputs[2].Size = Op.Inputs[1].Size;
+                EXPECT_FALSE(registration_state::isRegisterDivideCheck(Bad));
+                Bad = Op;
+                Bad.Inputs[3].Offset = 2;
+                EXPECT_FALSE(registration_state::isRegisterDivideCheck(Bad));
               }
           EXPECT_EQ(Guards, Mutation == 3 ? 0u : 1u);
           EXPECT_EQ(getCheckedX86CalleeStackPop(F.Image, Text.VA),

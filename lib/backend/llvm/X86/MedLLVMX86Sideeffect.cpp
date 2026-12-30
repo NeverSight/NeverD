@@ -17,8 +17,10 @@
 #include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/X86/X86LinuxSites.h"
 #include "neverd/backend/X86/X86UD0.h"
+#include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
 #include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/backend/llvm/X86/LLVMX86StackEffects.h"
 #include "neverd/backend/llvm/X86/LLVMX86X87StateAsm.h"
@@ -45,6 +47,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IntrinsicsX86.h"
 
+#include <stdexcept>
 #include <utility>
 
 namespace neverd {
@@ -1014,6 +1017,90 @@ bool MedLLVMEmitter::emitX86Privileged(const MedOp &Op, Intrinsic IC,
   default:
     return false;
   }
+}
+
+//===----------------------------------------------------------------------===//
+// Native i386 registration frames
+//===----------------------------------------------------------------------===//
+
+// A DIV or IDIV must fault at its protected instruction, even when both
+// results are dead. Issue one hardware operation there and use its two
+// results for the matching lifted arithmetic. A software trap reports a
+// different exception code, and inline assembly has no frame proof.
+bool MedLLVMEmitter::emitX86RegistrationDivision(const MedBlock &Block,
+                                                 size_t &Index,
+                                                 llvm::IRBuilder<> &Builder) {
+  const MedOp &Check = Block.Ops[Index];
+  constexpr auto ID = Intrinsic::X86RequireDivPrecondition;
+  if (Check.Dead || !Check.NumInputs || !Check.Inputs[0].isConst() ||
+      Check.Inputs[0].ConstVal != uint64_t(ID))
+    return false;
+  auto Shape = x86DivPreconditionMedShape(Check);
+  Shape.TargetArch = Arch::X86;
+  if (!intrinsicX86DivPreconditionShapeIsValid(ID, Shape) ||
+      CurMedFunc->SkippedSSA)
+    throw std::invalid_argument("unproved i386 registration divide");
+  const bool Signed = Shape.Kind == uint64_t(X86DivKind::Signed);
+  const unsigned Bits = Shape.DivisorSize * 8;
+  const auto Native =
+      llvm::Intrinsic::lookupIntrinsicID(x86DivRemNativeName({Bits, Signed}));
+  if (!Native)
+    throw std::invalid_argument(
+        "i386 registration requires a hardware divide intrinsic");
+  auto *Dividend = getVar(Check.Inputs[1], Builder);
+  auto *Divisor = getVar(Check.Inputs[2], Builder);
+  if (!Dividend->getType()->isIntegerTy(2 * Bits) ||
+      !Divisor->getType()->isIntegerTy(Bits))
+    throw std::invalid_argument("invalid i386 registration divide operands");
+  auto *Half = Divisor->getType();
+  auto *Lo = Builder.CreateTrunc(Dividend, Half);
+  auto *Hi = Builder.CreateTrunc(Builder.CreateLShr(Dividend, Bits), Half);
+  auto *Pair = Builder.CreateCall(
+      llvm::Intrinsic::getOrInsertDeclaration(Mod, Native), {Lo, Hi, Divisor});
+  const auto Observe = [&](const MedOp &Op, llvm::Value *Result) {
+    if (SourceMap && Op.Addr != InvalidVA && Op.OriginSeq >= 0)
+      SourceMap->Observations.push_back(
+          {CurMedFunc->Entry, {Op.Addr, Op.OriginSeq}, Result});
+  };
+  Observe(Check, Pair);
+  const auto Extended = [&](const MedVar &V) {
+    if (V.Size != Shape.DividendSize)
+      return false;
+    if (V.isConst()) {
+      if (!Check.Inputs[2].isConst())
+        return false;
+      const llvm::APInt Source(Bits, Check.Inputs[2].ConstVal);
+      return (Signed ? Source.sext(2 * Bits) : Source.zext(2 * Bits))
+                 .getZExtValue() == V.ConstVal;
+    }
+    const MedOp *Ext = lookupDef(V);
+    return Ext && !Ext->Dead &&
+           Ext->Opcode == (Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT) &&
+           Ext->Output.Size == V.Size && Ext->NumInputs == 1 &&
+           Ext->Inputs[0].Size == Shape.DivisorSize &&
+           Ext->Inputs[0] == Check.Inputs[2];
+  };
+  for (unsigned Part : {0U, 1U}) {
+    if (Index + 1 == Block.Ops.size())
+      break;
+    const MedOp &Op = Block.Ops[Index + 1];
+    const auto Expected = Part ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
+                               : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
+    if (Op.Addr != Check.Addr || Op.Opcode != Expected)
+      continue;
+    ++Index;
+    if (Op.Dead)
+      continue;
+    if (Op.NumInputs != 2 || Op.Inputs[0] != Check.Inputs[1] ||
+        Op.Inputs[0].Size != Shape.DividendSize ||
+        Op.Output.Size != Shape.DividendSize || !Extended(Op.Inputs[1]))
+      throw std::invalid_argument("i386 divide differs from its fault check");
+    auto *Result = Builder.CreateIntCast(Builder.CreateExtractValue(Pair, Part),
+                                         Dividend->getType(), Signed);
+    Observe(Op, Result);
+    setVar(Op.Output, Result, Builder);
+  }
+  return true;
 }
 
 //===----------------------------------------------------------------------===//

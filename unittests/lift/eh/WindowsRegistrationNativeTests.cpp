@@ -31,6 +31,7 @@
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/backend/llvm/WindowsEHSemanticDigest.h"
 #include "neverd/backend/llvm/WindowsRegistrationFrame.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/RegistrationABI.h"
@@ -1915,6 +1916,69 @@ TEST(WindowsRegistrationNative, InputPE32PreservesItsCheckedSourceContract) {
     const auto Message = llvm::toString(std::move(Failure));
     EXPECT_NE(Message.find(Diagnostic.str()), std::string::npos) << Message;
   };
+  // A single DIV/IDIV can write two registers or neither. Each checked
+  // instruction needs exactly one fault site in the recovered function.
+  std::multiset<std::string> Divides, NativeDivides;
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+          Op.Inputs[0] ==
+              NdVar::cst(uint64_t(Intrinsic::X86RequireDivPrecondition), 2)) {
+        ASSERT_EQ(Op.NumInputs, 4);
+        Divides.insert(x86DivRemNativeName(
+            {unsigned(Op.Inputs[2].Size) * 8,
+             Op.Inputs[3].Offset == uint64_t(X86DivKind::Signed)}));
+      }
+  for (auto &Owner : *Module)
+    for (auto &Block : Owner)
+      for (auto &I : Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+          if (const auto Div = x86DivRemNativeOperation(*Call)) {
+            EXPECT_TRUE(hasX86DivRemNativeContract(*Call, Arch::X86, *Div));
+            EXPECT_FALSE(hasX86DivRemNativeContract(*Call, Arch::X86,
+                                                    {Div->Bits, !Div->Signed}));
+            NativeDivides.insert(x86DivRemNativeName(*Div));
+          }
+  EXPECT_EQ(Divides, NativeDivides);
+  if (!Divides.empty()) {
+    const auto Find = [](llvm::Function &F) -> llvm::CallInst * {
+      for (auto &Block : F)
+        for (auto &I : Block)
+          if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+            if (x86DivRemNativeOperation(*Call))
+              return Call;
+      return nullptr;
+    };
+    RejectMutation(
+        "a hardware divide cannot consume the synthetic frame",
+        [&](llvm::Function &F) {
+          auto *Call = Find(F);
+          if (!Call)
+            return false;
+          for (auto &I : F.getEntryBlock())
+            if (auto *Frame = llvm::dyn_cast<llvm::AllocaInst>(&I))
+              if (Frame->getMetadata(
+                      windows_eh_md::RegistrationFrameAttachment)) {
+                llvm::IRBuilder<> B(Call);
+                Call->setArgOperand(
+                    0,
+                    B.CreatePtrToInt(Frame, Call->getArgOperand(0)->getType()));
+                return true;
+              }
+          return false;
+        },
+        "synthetic frame");
+    RejectMutation(
+        "a divide can fault even if its outputs are unused",
+        [&](llvm::Function &F) {
+          auto *Call = Find(F);
+          if (!Call)
+            return false;
+          Call->addFnAttr(llvm::Attribute::WillReturn);
+          return true;
+        },
+        "invalid hardware divide");
+  }
   if (llvm::any_of(
           Low.RegistrationStates->SEHInvocationExits, [](const auto &Exit) {
             return Exit.Exit ==

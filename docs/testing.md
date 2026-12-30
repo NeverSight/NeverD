@@ -24199,6 +24199,15 @@ runtime writes, overwritten pointer cells and pointer escapes (including an
 extra unindexed pointer-slot read). These are native reconstruction checks;
 they do not grant arbitrary context access or a nonlocal continuation contract.
 
+The PE32 registration cases `divide-error`, `divide-overflow` and
+`divide-results` cover EH3, EH4 and EH4 with a GS cookie. The two faulting
+cases discard both results and check the exception code in the filter.
+The normal path checks both results of signed and unsigned 8-, 16- and
+32-bit divides, including dividends with a nonzero high half.
+`WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract`
+requires one hardware divide per guarded instruction. It rejects an operand
+derived from the private frame and a call declared to return unconditionally.
+
 PE32 LowIR branch
 targets use 64-bit code-address constants; they must still fit the 32-bit address
 space. Data-pointer width is not the branch-address representation.
@@ -25312,7 +25321,8 @@ error for COFF and the trap elsewhere.
 guarded division in a 32-bit registration frame inside the `__try` of both views,
 `AFilterThatDividesKeepsItsTry` the `__try` of a filter that divides,
 `TheDivideErrorIsRaisedByAFunctionOfItsOwn` a helper Clang does not expand, and
-`ARewriteOfAFrameHoldsNoAssembly` the plain trap where the image is rewritten.
+`ARewriteOfAFrameHoldsNoAssembly` one checked hardware divide intrinsic
+in the rewritten function, free of inline assembly and trap substitution.
 `SEHLocalUnwind.AHandlerThatUnwindsGoesOnInItsParent` requires a call of the handler
 to return although the routine the handler calls never does.
 `SEHLocalUnwind.*` imports `_local_unwind` and
@@ -26588,7 +26598,8 @@ checks 36 verifier-clean changes to capture, private storage, aliases, FS:[0],
 selectors, source destinations and retained callback ABI. Callback-to-parent
 PHI copies require the exact authenticated edge, including recovered scalar
 slots shared by multiple destinations. The complete source replay profile
-includes all 243 reconstruction cases and requires 4,860 runtime observations.
+includes all 252 reconstruction cases and requires 5,040 runtime observations.
+The archived `r5`, `r4` and `seh3-eh4` profiles exclude the new divides.
 `RegistrationSEHRuntimeFrame.ParentResumeUsesTheBoundCallbackSpill` checks a
 parent pointer spill written by its callback and read after a bound parent
 resumption. Missing jump or edge bindings, full and partial pointer overwrites,

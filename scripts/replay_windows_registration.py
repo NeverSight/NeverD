@@ -19,22 +19,26 @@ import subprocess
 if __package__:
     from .check_windows_registration_cookie import require_cookie_outcome
     from .check_windows_registration_eh import run_image
-    from .check_windows_registration_rewrite import CASES, CONTROL_FP_MODES, PE32, observe
+    from .check_windows_registration_rewrite import (
+        CASES, CONTROL_FP_MODES, DIVIDE_CASES, PE32, observe)
     from .windows_registration_runtime import validate_runtime
 else:
     from check_windows_registration_cookie import require_cookie_outcome
     from check_windows_registration_eh import run_image
-    from check_windows_registration_rewrite import CASES, CONTROL_FP_MODES, PE32, observe
+    from check_windows_registration_rewrite import (
+        CASES, CONTROL_FP_MODES, DIVIDE_CASES, PE32, observe)
     from windows_registration_runtime import validate_runtime
 
 
 def source_cases(profile: str) -> dict[str, tuple[int, int]]:
     if profile not in ("all", "r5", "r4", "seh3-eh4"):
         raise ValueError("unknown source reconstruction profile")
+    if profile == "all":
+        return dict(CASES)
     limit = 46 if profile == "r5" else 30
     return {name: case for name, case in CASES.items()
-            if (profile == "all" or case[0] < limit) and
-            (profile == "all" or not (name.startswith("eh4-") and "longjmp-" in name)) and
+            if case[0] < limit and name not in DIVIDE_CASES and
+            not (name.startswith("eh4-") and "longjmp-" in name) and
             (profile != "seh3-eh4" or not name.startswith("eh4-gs-"))}
 
 

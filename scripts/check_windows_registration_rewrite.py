@@ -47,6 +47,11 @@ CASES.update({"eh4-gs-" + name: CASES[name] for name in
               ("filter", "nested-finally", "continue-search", "continue-execution",
                "normal-finally", "cdecl-parameter", "cdecl-parameter-write",
                "exception-code", "exception-flags")})
+# Reuse the exception-code filter and its trace without changing older profiles.
+DIVIDE_CASES = {prefix + "divide-" + kind: CASES[prefix + "exception-code"]
+                for prefix in ("", "eh4-", "eh4-gs-")
+                for kind in ("error", "overflow", "results")}
+CASES.update(DIVIDE_CASES)
 CASES.update({"longjmp-finally": (9, 23), "longjmp-zero": (10, 23),
               "longjmp-filter": (11, 3), "longjmp-parameter": (12, 23),
               "longjmp-callback": (13, 23),
@@ -474,6 +479,9 @@ def main(argv: list[str] | None = None) -> int:
         for source in sources:
             compile_command = [compiler, "--target=i686-pc-windows-msvc", "-O0",
                              f"-DREGISTRATION_CASE={case}",
+                             f"-DREGISTRATION_DIVIDE_ERROR={int(args.case.endswith('divide-error'))}",
+                             f"-DREGISTRATION_DIVIDE_OVERFLOW={int(args.case.endswith('divide-overflow'))}",
+                             f"-DREGISTRATION_DIVIDE_RESULTS={int(args.case.endswith('divide-results'))}",
                              f"-DREGISTRATION_PARENT_POP={args.parent_pop}",
                              f"-DREGISTRATION_STARTUP_INFO={int(args.startup_info)}",
                              f"-DREGISTRATION_HEAP_TERMINATION={int(args.heap_termination)}",

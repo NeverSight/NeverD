@@ -19,7 +19,12 @@ class RegistrationSourceReplayTests(unittest.TestCase):
         self.assertEqual(len(r5), 64)
         eh4_jumps = {name for name in current
                      if name.startswith("eh4-") and "longjmp-" in name}
-        self.assertEqual(len(current), 243)
+        self.assertEqual(len(current), 252)
+        divides = {prefix + "divide-" + kind for prefix in ("", "eh4-", "eh4-gs-")
+                   for kind in ("error", "overflow", "results")}
+        self.assertTrue(divides <= set(current))
+        for profile in r5, r4, legacy:
+            self.assertTrue(divides.isdisjoint(profile))
         parent_exits = {prefix + case for prefix in ("", "eh4-", "eh4-gs-")
                         for case in PARENT_EXIT_CASES}
         self.assertEqual(len(parent_exits), 27)
@@ -39,7 +44,7 @@ class RegistrationSourceReplayTests(unittest.TestCase):
                                  current["longjmp-" + kind])
                 self.assertEqual(current[prefix + "longjmp-eh4-" + kind + "-mixed-gs"],
                                  current["longjmp-" + kind])
-        self.assertEqual(set(current) - set(r5) - eh4_jumps - parent_exits, {
+        self.assertEqual(set(current) - set(r5) - eh4_jumps - parent_exits - divides, {
             "longjmp-shared-parent-call", "shared-parent-throwing-call",
             "longjmp-private-parent-call", "longjmp-private-parent-graph",
             "longjmp-multistate-capture", "longjmp-handler-selected",
@@ -66,7 +71,7 @@ class RegistrationSourceReplayTests(unittest.TestCase):
         "longjmp-filter-register-loop",
         "longjmp-filter-frame-loop",
         "longjmp-filter-private-loop"})
-        self.assertEqual(set(current) - set(r4) - eh4_jumps - parent_exits, {
+        self.assertEqual(set(current) - set(r4) - eh4_jumps - parent_exits - divides, {
             "longjmp-state-activate-call", "longjmp-state-activate-unwind",
             "longjmp-state-retire", "longjmp-state-sentinel",
             "longjmp-state-byte", "longjmp-state-word",

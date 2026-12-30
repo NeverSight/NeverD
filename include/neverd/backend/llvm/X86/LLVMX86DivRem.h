@@ -50,22 +50,27 @@ inline std::string x86DivRemNativeName(X86DivRemOperation Operation) {
 }
 
 inline std::optional<X86DivRemOperation>
-classifyX86DivRemNative(const llvm::CallBase &Call, Arch Target) {
+x86DivRemNativeOperation(const llvm::CallBase &Call) {
   const auto *Function = Call.getCalledFunction();
-  if (!Function)
+  if (!Function || (!Function->getName().starts_with("llvm.x86.sdivrem") &&
+                    !Function->getName().starts_with("llvm.x86.udivrem")))
     return std::nullopt;
-  std::optional<X86DivRemOperation> Operation;
   for (unsigned Bits : {8U, 16U, 32U, 64U})
     for (bool Signed : {false, true})
       if (Function->getName() == x86DivRemNativeName({Bits, Signed}))
-        Operation = X86DivRemOperation{Bits, Signed};
-  if (!Operation)
-    return std::nullopt;
+        return X86DivRemOperation{Bits, Signed};
+  return std::nullopt;
+}
+
+inline bool hasX86DivRemNativeContract(const llvm::CallBase &Call, Arch Target,
+                                       X86DivRemOperation Operation) {
+  const auto *Function = Call.getCalledFunction();
   const auto *Pair = llvm::dyn_cast<llvm::StructType>(Call.getType());
-  if ((Target != Arch::X86 && Target != Arch::X64) ||
-      (Operation->Bits == 64 && Target != Arch::X64) || !Pair ||
+  if (!Function || (Target != Arch::X86 && Target != Arch::X64) ||
+      Function->getName() != x86DivRemNativeName(Operation) ||
+      (Operation.Bits == 64 && Target != Arch::X64) || !Pair ||
       Pair->isOpaque() || Pair->getNumElements() != 2 ||
-      !Pair->getElementType(0)->isIntegerTy(Operation->Bits) ||
+      !Pair->getElementType(0)->isIntegerTy(Operation.Bits) ||
       Pair->getElementType(1) != Pair->getElementType(0) ||
       Call.getFunctionType()->isVarArg() || Call.arg_size() != 3 ||
       Call.getFunctionType() != Function->getFunctionType() ||
@@ -74,10 +79,18 @@ classifyX86DivRemNative(const llvm::CallBase &Call, Arch Target) {
       !Function->isDeclaration() || !Call.doesNotThrow() ||
       Call.onlyReadsMemory() || Call.doesNotReturn() ||
       Call.hasFnAttr(llvm::Attribute::WillReturn))
-    llvm::report_fatal_error("invalid native x86 divide intrinsic contract");
+    return false;
   for (const auto &Argument : Call.args())
-    if (!Argument->getType()->isIntegerTy(Operation->Bits))
-      llvm::report_fatal_error("invalid native x86 divide intrinsic contract");
+    if (!Argument->getType()->isIntegerTy(Operation.Bits))
+      return false;
+  return true;
+}
+
+inline std::optional<X86DivRemOperation>
+classifyX86DivRemNative(const llvm::CallBase &Call, Arch Target) {
+  const auto Operation = x86DivRemNativeOperation(Call);
+  if (Operation && !hasX86DivRemNativeContract(Call, Target, *Operation))
+    llvm::report_fatal_error("invalid native x86 divide intrinsic contract");
   return Operation;
 }
 

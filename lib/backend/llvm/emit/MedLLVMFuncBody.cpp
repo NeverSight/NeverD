@@ -1318,6 +1318,11 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         emitOp(Op, Builder, Blk.Id, static_cast<int>(OI));
         break;
       }
+      if (Op.Opcode == NdOp::INTRINSIC && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::COFF && Func.RegistrationStates &&
+          !AnalysisRecoveryForSource &&
+          emitX86RegistrationDivision(Blk, OI, Builder))
+        continue;
       if (Op.Opcode == NdOp::LOAD && TargetArch == Arch::X86 &&
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default &&
           TargetFormat == BinaryFormat::ELF && !Func.SkippedSSA &&

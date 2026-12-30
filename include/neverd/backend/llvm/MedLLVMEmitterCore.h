@@ -543,6 +543,8 @@ private:
                                llvm::IRBuilder<> &Builder);
 
   // x86 side-effect dispatch and helpers
+  bool emitX86RegistrationDivision(const MedBlock &Block, size_t &Index,
+                                   llvm::IRBuilder<> &Builder);
   bool emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
                          llvm::IRBuilder<> &Builder);
   bool emitX86DebugTrap(const MedOp &Op, Intrinsic IC,

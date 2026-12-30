@@ -1531,15 +1531,16 @@ TEST(X86SEHDisplay, TheDivideErrorIsRaisedByAFunctionOfItsOwn) {
   EXPECT_TRUE(has(Text.substr(Line, Helper - Line), "__noinline__")) << Text;
 }
 
-// A rewrite proves what every instruction of a registration frame does to the
-// frame, and inline assembly has no such proof. The error stays a trap there.
+// A hardware divide can fault at the protected instruction. Its checked
+// LLVM intrinsic exposes the memory and register contract to the rewrite.
 TEST(X86SEHDisplay, ARewriteOfAFrameHoldsNoAssembly) {
   const std::string Text = rewritingViewOfGuarded(makeExcept(
       [](Frame &F) {
         F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
       },
       divideArguments));
-  EXPECT_TRUE(has(Text, "call void @llvm.trap()")) << Text;
+  EXPECT_EQ(count(Text, "@llvm.x86.sdivrem32("), 1u) << Text;
+  EXPECT_FALSE(has(Text, "call void @llvm.trap()")) << Text;
   EXPECT_FALSE(has(Text, " asm ")) << Text;
 }
 
