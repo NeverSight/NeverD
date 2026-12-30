@@ -25,7 +25,10 @@ def reset_rule(view):
     view.expect("Y Confirm", "Workspace default", "Allow automatically")
     view.write(ESC)
     view.expect("Allow automatically", "F5 Save settings")
-    view.write(ESC + ESC)
+    # ConPTY encodes a standalone Escape as a key press and release.
+    view.write(ESC)
+    view.expect("Workspace settings", "General", "Enter Select")
+    view.write(ESC)
     view.expect("Unsent reminder", "F4 Evidence")
     settings()
     view.write(b"this project\r")
