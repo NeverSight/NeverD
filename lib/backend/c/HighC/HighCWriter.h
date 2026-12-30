@@ -2858,6 +2858,14 @@ public:
   /// The address and size of the outermost data object, sized by its
   /// symbol, that holds \p Addr.
   std::optional<std::pair<va_t, uint64_t>> sizedObjectAt(va_t Addr) const;
+  /// A contiguous data range bounded by its section and neighboring objects.
+  struct DataStretch {
+    va_t Begin = InvalidVA;
+    va_t End = InvalidVA;
+    /// A symbol begins it, or the image says where it starts and ends.
+    bool Stated = false;
+  };
+  std::optional<DataStretch> dataStretchAt(va_t Addr) const;
   /// The object code indexes at \p Addr: one a symbol sizes, else the
   /// stretch of its data section between the sized objects around it (a
   /// table a compiler emits under an assembler-local label), cut at the data

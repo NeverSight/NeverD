@@ -6027,6 +6027,27 @@ void HighCWriter::writeImageObjects() {
   }
   if (ImageObjects.empty())
     return;
+  // Two separately translated functions may return pointers into the
+  // same anonymous table. Give complete, immutable ELF byte arrays one
+  // link identity. A fragment, named object or relocated slot can have a
+  // different storage contract in another unit.
+  const auto ShareBytes = [&](const ImageBacking &Backing) {
+    if (Opts.WholeProgram || Opts.Format != BinaryFormat::ELF ||
+        Backing.Align != 1 || Opts.Image->IsRelocatable)
+      return false;
+    const auto First = ImageObjects.find(Backing.Base);
+    if (First == ImageObjects.end() || !First->second.Name.empty())
+      return false;
+    const auto Stretch = dataStretchAt(Backing.Base);
+    if (!Stretch || Stretch->Stated || Stretch->Begin != Backing.Base ||
+        Stretch->End != Backing.End)
+      return false;
+    const unsigned Width = Opts.Image->getPointerSize();
+    return Width && !hasRelocationProvenanceIn(
+                        *Opts.Image,
+                        Backing.Base >= Width ? Backing.Base - (Width - 1) : 0,
+                        Backing.End, SharedRelocations);
+  };
   for (const ImageBacking &Backing : ImageBackings) {
     if (!Backing.Words.empty() || Backing.Header || Backing.External)
       continue;
@@ -6036,19 +6057,27 @@ void HighCWriter::writeImageObjects() {
          << "ULL) /* original image, unknown extent */\n";
       continue;
     }
+    const bool Authenticated = Opts.Image->hasMachOAuthenticatedPointerIn(
+        Backing.Base, Backing.End - Backing.Base);
+    const bool ReadOnly =
+        !Authenticated && Opts.Image->readOnlyAfterRelocations(
+                              Backing.Base, Backing.End - Backing.Base);
+    // Keep the view's image annotation and sized initializer together.
+    if (ReadOnly && ShareBytes(Backing))
+      OS << "extern const unsigned char " << Backing.Name
+         << "[] __asm__(\"neverd.ro." << llvm::utohexstr(Backing.Base) << "."
+         << llvm::utohexstr(Backing.End)
+         << "\") __attribute__((weak, visibility(\"hidden\")));\n";
     if (Opts.EmitComments)
       OS << "/* neverd.image: 0x" << llvm::utohexstr(Backing.Base) << " .. 0x"
          << llvm::utohexstr(Backing.End) << backingReadable(Backing) << " */\n";
     if (Backing.Align > 1)
       OS << "_Alignas(" << Backing.Align << ") ";
-    const bool Authenticated = Opts.Image->hasMachOAuthenticatedPointerIn(
-        Backing.Base, Backing.End - Backing.Base);
     if (Authenticated)
       OS << "extern ";
     // Passing an address to a callee that tries a write must still fault
     // when the entire mapped array is read-only after relocation.
-    else if (Opts.Image->readOnlyAfterRelocations(Backing.Base,
-                                                 Backing.End - Backing.Base))
+    else if (ReadOnly)
       OS << "const ";
     OS << "unsigned char " << Backing.Name << "["
        << Backing.Pad + (Backing.End - Backing.Base) << "]";

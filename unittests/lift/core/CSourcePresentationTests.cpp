@@ -32,15 +32,21 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 using namespace neverd;
@@ -683,6 +689,89 @@ TEST(CSourcePresentation, AnEscapingTableAndTextCanShareOneAddressExpression) {
       }
     }
   }
+}
+
+TEST(CSourcePresentation, SelectedFunctionsShareAnImmutableTable) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Data = {'a', 'b', 0, 5, 'c', 'd', 0, 7};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Section Storage;
+  Storage.VA = Data.VA;
+  Storage.Flags = Data.Flags;
+  Storage.Size = Storage.FileSz = Data.Size;
+  Image.Sections.push_back(Storage);
+  Image.Segments.push_back(std::move(Data));
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Unit = [&](const char *Name, unsigned Offset) {
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = 0x1000 + Offset;
+    F.ReturnType = NdType::makeInt(8, false);
+    HighStmt &S = F.Body.emplace_back();
+    S.Kind = StmtKind::Return;
+    S.RetVal =
+        HighExpr::makeConst(Storage.VA + Offset, 8,
+                            ConstantAddressProvenance::DataAddress, Storage.VA);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_TRUE(HighCEmitter().emit({F}, Out, Options));
+    return Source;
+  };
+  const std::string First = Unit("table_begin", 0);
+  const std::string Next = Unit("table_next", 4);
+  for (const std::string *Source : {&First, &Next})
+    EXPECT_NE(Source->find("const unsigned char g_2000_bytes[8] = "),
+              std::string::npos)
+        << *Source;
+  EXPECT_NE(First.find("weak"), std::string::npos);
+#if defined(__ELF__)
+  // A private copy in each unit would link but change pointer identity.
+  llvm::SmallString<128> Other;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("neverd-table", "c", Other));
+  llvm::FileRemover Remove(Other);
+  {
+    std::error_code EC;
+    llvm::raw_fd_ostream File(Other, EC);
+    ASSERT_FALSE(EC);
+    File << Next;
+  }
+  source_call_execution_test::compileAndRun(First + R"C(
+extern uint64_t table_next(void);
+int main(void) {
+  const unsigned char *p = (const unsigned char *)(uintptr_t)table_begin();
+  return (uintptr_t)(p + 4) != table_next() || p[3] != 5 || p[7] != 7;
+}
+)C",
+                                            {"-O2", Other.str()});
+#endif
+  Options.WholeProgram = true;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Options.WholeProgram = false;
+  Image.IsRelocatable = true;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.IsRelocatable = false;
+  Image.RelDataPtrRelocSlots.insert(Storage.VA + 4);
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.RelDataPtrRelocSlots.clear();
+  Symbol Named;
+  Named.Name = "external_table";
+  Named.Addr = Storage.VA;
+  Named.IsFunc = false;
+  Image.Symbols.push_back(Named);
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.Symbols.clear();
+  Image.Sections.front().Flags = Storage.Flags | SegmentFlags::Writable;
+  Image.Segments.front().Flags = Image.Sections.front().Flags;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
 }
 
 TEST(CSourcePresentation, OnlyAStringParameterCanShortenAnUnnamedTable) {

@@ -12257,12 +12257,8 @@ HighCWriter::sizedObjectAt(va_t Addr) const {
   return Outermost;
 }
 
-std::optional<std::pair<va_t, uint64_t>>
-HighCWriter::indexedObjectAt(va_t Addr) const {
-  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
-    return std::nullopt;
-  if (auto Object = sizedObjectAt(Addr))
-    return Object;
+std::optional<HighCWriter::DataStretch>
+HighCWriter::dataStretchAt(va_t Addr) const {
   if (!Opts.Image)
     return std::nullopt;
   const Section *Sec = Opts.Image->getSectionFor(Addr);
@@ -12309,17 +12305,24 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   // public does: the table runs from the nearest one at or before it to the
   // next, as a disassembler bounds an item, not across every unsized object
   // in the section.
+  bool Stated = false;
+  const auto BeginsAt = [&](va_t Start) {
+    if (Start < Begin)
+      return;
+    Begin = Start;
+    Stated = true;
+  };
   const auto NextSymbol = llvm::upper_bound(DataSymbolStarts, Addr);
   if (NextSymbol != DataSymbolStarts.end() && *NextSymbol < End)
     End = *NextSymbol;
-  if (NextSymbol != DataSymbolStarts.begin() && *std::prev(NextSymbol) > Begin)
-    Begin = *std::prev(NextSymbol);
+  if (NextSymbol != DataSymbolStarts.begin())
+    BeginsAt(*std::prev(NextSymbol));
   if (Dbg) {
     const auto [Before, After] = Dbg->dataSymbolsAround(Addr);
     if (After && *After > Addr && *After < End)
       End = *After;
-    if (Before && *Before <= Addr && *Before > Begin)
-      Begin = *Before;
+    if (Before && *Before <= Addr)
+      BeginsAt(*Before);
   }
   // Among code, the object starts where the image says, and the next function
   // ends it as a next object would.  A literal pool is its mapping interval:
@@ -12327,21 +12330,36 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   if (Pool) {
     Begin = std::max(Begin, Pool->Start);
     End = std::min(End, Pool->End);
+    Stated = true;
   } else if (AmongCode) {
     Begin = std::max(Begin, Addr);
+    Stated = true;
     const auto &CodeStarts = dataObjects().CodeSymbolStarts;
     const auto NextCode = llvm::upper_bound(CodeStarts, Addr);
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
+  if (Begin > Addr || End <= Addr)
+    return std::nullopt;
+  return DataStretch{Begin, End, Stated};
+}
+
+std::optional<std::pair<va_t, uint64_t>>
+HighCWriter::indexedObjectAt(va_t Addr) const {
+  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
+    return std::nullopt;
+  if (auto Object = sizedObjectAt(Addr))
+    return Object;
+  const auto Stretch = dataStretchAt(Addr);
+  if (!Stretch)
+    return std::nullopt;
+  va_t Begin = Stretch->Begin, End = Stretch->End;
   // C writes an initializer only up to the last nonzero byte: the bound
   // is on those bytes, however long the zeros after them.
   const auto Holds = [&](uint64_t Longest) {
     return End - Begin <= Longest ||
            imageBytesEnd(Begin, End) - Begin <= Longest;
   };
-  if (Begin > Addr || End <= Addr)
-    return std::nullopt;
   if (Holds(limits::kMaxSingleGlobalEmbedLen))
     return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
   // A unit of selected functions defines no longer an object. A whole
