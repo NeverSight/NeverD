@@ -625,6 +625,64 @@ exit:
 )"));
 }
 
+TEST(LLVMCImageRegions, ShortBreaksStayBesideTheirConditions) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %seed, label %head [ i32 0, label %done
+                                  i32 -1, label %skip ]
+head:
+  %i = phi i32 [0, %entry], [%next, %work]
+  call void @observe(i32 1, i32 %i)
+  %run = icmp ult i32 %i, %n
+  br i1 %run, label %test, label %done
+test:
+  call void @observe(i32 2, i32 %i)
+  %stop = icmp eq i32 %i, 3
+  br i1 %stop, label %done, label %work
+work:
+  call void @observe(i32 3, i32 %i)
+  %next = add i32 %i, 1
+  br label %head
+done:
+  call void @observe(i32 4, i32 %n)
+  br label %exit
+skip:
+  br label %exit
+exit:
+  %result = phi i32 [%seed, %skip], [%n, %done]
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_NE(C.find(") break;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  std::string WideIR = IR;
+  const std::string LongName(96, 'x');
+  replaceAll(WideIR, "%n", "%" + LongName);
+  const auto Wide = emit(WideIR, &Image);
+  EXPECT_NE(Wide.find(LongName + ") {"), std::string::npos) << Wide;
+  EXPECT_NE(Wide.find(") break;"), std::string::npos) << Wide;
+  runOracle(IR, C, harness(R"(
+    if (seed == UINT32_MAX) {
+      expected = seed;
+    } else {
+      if (seed) {
+        for (uint32_t i = 0;; ++i) {
+          expect(1, i);
+          if (i >= n) break;
+          expect(2, i);
+          if (i == 3) break;
+          expect(3, i);
+        }
+      }
+      expect(4, n);
+      expected = n;
+    }
+)"));
+}
+
 TEST(LLVMCImageRegions, ACoalescedLoopCarryNeedsNoEmptyArm) {
   // The direct path from head to latch keeps the previous sum. After PHI
   // coalescing there is nothing to print on that edge, in either polarity.
@@ -942,6 +1000,53 @@ done:
       replaceAll(H, "BOUND", Named ? "seed" : "5");
       runOracle(IR, C, H);
     }
+}
+
+TEST(LLVMCImageRegions, ATestAgainstNullCanShareAHeader) {
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(ptr %p, i32 %n) {
+entry:
+  switch i32 %n, label %first [i32 0, label %done
+                               i32 7, label %done]
+first:
+  %valid = icmp ne ptr %p, null
+  br i1 %valid, label %second, label %join
+second:
+  PREFIX
+  %small = icmp ult i32 %n, 6
+  br i1 %small, label %action, label %join
+action:
+  call void @observe(i32 2, i32 %n)
+  br label %join
+join:
+  call void @observe(i32 3, i32 %n)
+  br label %done
+done:
+  ret i32 %n
+})";
+  neverd::BinaryImage Image;
+  for (bool Prefix : {false, true}) {
+    SCOPED_TRACE(Prefix);
+    auto IR = Template;
+    replaceAll(IR, "PREFIX", Prefix ? "call void @observe(i32 1, i32 %n)" : "");
+    auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find(" && ") == std::string::npos, Prefix) << C;
+    if (!Prefix)
+      checkAddresses(IR, Image, {"first", "second"}, 4, " && ", 1);
+    auto H = harness(R"(
+      expected=n;
+      if (n != 0 && n != 7) {
+        if (PREFIX && seed) expect(1, n);
+        if (seed && n < 6) expect(2, n);
+        expect(3, n);
+      }
+    )");
+    replaceAll(H, "PREFIX", Prefix ? "1" : "0");
+    replaceAll(H, "exercise(uint32_t,uint32_t)", "exercise(void*,uint32_t)");
+    replaceAll(H, "exercise(seed,n)", "exercise(seed ? &seed : 0,n)");
+    runOracle(IR, C, H);
+  }
 }
 
 TEST(LLVMCImageRegions, ElseIfKeepsTheInnerPredicateAndItsOwnSideEffects) {

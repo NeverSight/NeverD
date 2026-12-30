@@ -1867,6 +1867,130 @@ TEST(CSourcePresentation, AHiddenChoiceStillSuppliesItsFrameAddress) {
   EXPECT_NE(Different.find("t12 ="), std::string::npos) << Different;
 }
 
+TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "pump";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  F.Params = {{"finished", Word}, {"ready", Word}};
+  HighStmt Loop, Choose, Next, Work, Again, Stop, Done;
+  Loop.Kind = StmtKind::For;
+  Choose.Kind = Next.Kind = StmtKind::If;
+  Choose.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, flowWord(0, 8, true));
+  Choose.Addr = 0x1010;
+  Next.Cond = flowWord(1, 8, true);
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Next.Body = {Work};
+  Again.Kind = StmtKind::Continue;
+  Again.Addr = 0x1020;
+  Stop.Kind = StmtKind::Break;
+  Stop.Addr = 0x1030;
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  Choose.Body = {Work, Next, Again};
+  Loop.Body = {Choose, Stop};
+  F.Body = {Loop, Done};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  auto &Tail = F.Body.front().Body.front();
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Again.Addr, 0}, Tail.Body.back())};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto Text = Emit(&Map);
+  EXPECT_EQ(Text, Emit());
+  const auto Head = Text.find("if (finished)");
+  const auto Exit = Text.find("break;");
+  const auto Nested = Text.find("if (ready)");
+  ASSERT_NE(Head, std::string::npos) << Text;
+  ASSERT_NE(Nested, std::string::npos) << Text;
+  EXPECT_LT(Head, Exit);
+  EXPECT_LT(Exit, Nested);
+  EXPECT_EQ(Text.find("continue;"), std::string::npos) << Text;
+  EXPECT_EQ(Head - Text.rfind('\n', Head), Nested - Text.rfind('\n', Nested));
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Span = Map.Anchors.front().Span;
+  EXPECT_EQ(Text.find_first_not_of(" \t", Span.Begin), Head);
+
+  // A continue still has work to skip if this is not the actual latch.
+  F.Body.front().Body.back() = Work;
+  F.Body.front().Body.push_back(Stop);
+  const auto Interior = Emit();
+  EXPECT_LT(Interior.find("continue;"), Interior.find("break;")) << Interior;
+  // With no continue the exit must execute on either outcome.
+  F.Body = {Loop, Done};
+  F.Body.front().Body.front().Body.pop_back();
+  const auto Both = Emit();
+  EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
+}
+
+TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "feed";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  F.Params = {{"finished", Word}, {"skip", Word}};
+  HighStmt Loop, IfDone, IfSkip, Work, Again, Stop, Done;
+  Loop.Kind = StmtKind::For;
+  IfDone.Kind = IfSkip.Kind = StmtKind::If;
+  IfDone.Cond = flowWord(0, 8, true);
+  IfSkip.Cond = flowWord(1, 8, true);
+  Again.Kind = StmtKind::Continue;
+  Stop.Kind = StmtKind::Break;
+  Stop.Addr = 0x1020;
+  IfDone.Body = {Stop};
+  IfSkip.Body = {Again};
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  Loop.Body = {IfDone, IfSkip, Work};
+  F.Body = {Loop, Done};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Stop.Addr, 0}, Stop)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto Text = Emit(&Map);
+  EXPECT_EQ(Emit(), Text);
+  EXPECT_NE(Text.find("if (finished) break;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("if (skip) continue;"), std::string::npos) << Text;
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Span = Map.Anchors.front().Span;
+  EXPECT_EQ(Span.Begin, Text.find("break;"));
+  EXPECT_GE(Span.End, Span.Begin + 6);
+
+  const std::string LongName(96, 'x');
+  F.Params.front().Name = LongName;
+  const auto Wide = Emit();
+  EXPECT_NE(Wide.find("if (" + LongName + ") {"), std::string::npos) << Wide;
+  EXPECT_NE(Wide.find("if (skip) continue;"), std::string::npos) << Wide;
+  F.Params.front().Name = "finished";
+
+  // Do not lose an assignment, call or a distinct entry on that edge.
+  F.Body.front().Body.front().Body = {Work, Stop};
+  const auto Busy = Emit();
+  EXPECT_NE(Busy.find("if (finished) {"), std::string::npos) << Busy;
+  EXPECT_LT(Busy.find("observe(", Busy.find("if (finished)")),
+            Busy.find("break;"))
+      << Busy;
+}
+
 TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
@@ -2053,6 +2177,60 @@ TEST(CSourcePresentation, PairedGuardsKeepBothTestsOnTheHeader) {
             Join + llvm::StringRef("if (first && ").size());
   EXPECT_LT(Compare.find("second", Join), Compare.find('{', Join)) << Compare;
 
+  // Either test may bypass the action on its true edge. Keep
+  // the original order and the span of the short-circuited test.
+  for (bool SkipFirst : {false, true}) {
+    for (bool SkipSecond : {false, true}) {
+      auto Next = Outer.Body.front();
+      Next.Kind = StmtKind::IfElse;
+      if (SkipSecond)
+        Next.ElseBody.swap(Next.Body);
+      auto Choice = Outer;
+      Choice.Kind = StmtKind::IfElse;
+      Choice.Body = {Next};
+      if (SkipFirst)
+        Choice.ElseBody.swap(Choice.Body);
+      F.Body.front() = Choice;
+      HighSourceMap Tests = {
+          observeHighStatement(F.Entry, {Next.Addr, 0}, Next)};
+      CSourceMap Locations;
+      Locations.HighSources = &Tests;
+      const auto Code = Emit(&Locations);
+      EXPECT_EQ(Code, Emit());
+      const auto Start = Code.find("if (");
+      const auto And = Code.find(" && ", Start);
+      const auto End = Code.find(") {", And);
+      ASSERT_NE(End, std::string::npos) << Code;
+      EXPECT_LT(Code.find("first", Start), And);
+      EXPECT_LT(Code.find("second", And), End);
+      EXPECT_EQ(Code.find('!', Start) < And, SkipFirst);
+      EXPECT_EQ(Code.find('!', And) < End, SkipSecond);
+      EXPECT_NE(Code.find("observe(", End), std::string::npos);
+      EXPECT_EQ(Code.find("if (", Start + 1), std::string::npos) << Code;
+      ASSERT_EQ(Locations.Anchors.size(), 1u);
+      EXPECT_EQ(Locations.Anchors.front().Span.Begin, And + 4);
+      ASSERT_EQ(Locations.Anchors.front().Occurrences.size(), 1u);
+      EXPECT_EQ(Locations.Anchors.front().Occurrences.front().Address,
+                Next.Addr);
+    }
+  }
+
+  // If the inner true and false edges both do work, neither is
+  // a bypass, even if the outer test has an empty true arm.
+  auto Both = Outer.Body.front();
+  Both.Kind = StmtKind::IfElse;
+  Both.ElseBody = {Call};
+  Both.ElseBody.front().CallExpr = HighExpr::makeCall("other", 0x4000, {});
+  F.Body.front() = Outer;
+  F.Body.front().Kind = StmtKind::IfElse;
+  F.Body.front().Body.clear();
+  F.Body.front().ElseBody = {Both};
+  const auto Split = Emit();
+  EXPECT_EQ(Split.find(" && "), std::string::npos) << Split;
+  EXPECT_NE(Split.find("observe("), std::string::npos);
+  EXPECT_NE(Split.find("other("), std::string::npos);
+  F.Body.front() = Outer;
+  F.Body.front().Body.front() = Inner;
   // Both a real action and a jump into the second test require a new line.
   F.Body.front().Body.insert(F.Body.front().Body.begin(), Call);
   EXPECT_EQ(Emit().find(" && "), std::string::npos);

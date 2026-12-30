@@ -2482,19 +2482,25 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       const auto *R = unwrapIntegerView(Test->Operands[1].get());
       return Name(R) || (R && R->Kind == ExprKind::Const);
     };
-    if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
-      const HighStmt &Inner = Stmt.Body.front();
-      if (Inner.Kind == StmtKind::If && Simple(Inner.Cond) &&
-          !stmtHiddenFromC(Inner) && !stmtSuppressedAsDead(Inner) &&
-          !stmtsEffectivelyEmpty(Inner.Body)) {
-        OS << "if ("
-           << logicalConditionOperand(condStr(*Stmt.Cond), /*IsAnd=*/true)
-           << " && ";
-        writeMappedStmt(Inner, [&] {
-          OS << logicalConditionOperand(condStr(*Inner.Cond), /*IsAnd=*/true);
-        });
+    // Choose the visible arm of each test before joining. A missing
+    // true arm reverses just that test, never the evaluation order.
+    const auto &Taken = HasBody ? Stmt.Body : Stmt.ElseBody;
+    if (HasBody != HasElse && &Stmt != FinallyTest && CanJoin(Taken) &&
+        Simple(Stmt.Cond)) {
+      const HighStmt &Inner = Taken.front();
+      const bool Yes = !stmtsEffectivelyEmpty(Inner.Body);
+      const bool No = Inner.Kind == StmtKind::IfElse &&
+                      !stmtsEffectivelyEmpty(Inner.ElseBody);
+      if (Yes != No && Simple(Inner.Cond) && !stmtHiddenFromC(Inner) &&
+          !stmtSuppressedAsDead(Inner)) {
+        auto Operand = [&](const HighExpr &Test, bool Positive) {
+          return logicalConditionOperand(
+              Positive ? condStr(Test) : invertCondStr(Test), /*IsAnd=*/true);
+        };
+        OS << "if (" << Operand(*Stmt.Cond, HasBody) << " && ";
+        writeMappedStmt(Inner, [&] { OS << Operand(*Inner.Cond, Yes); });
         OS << ") {\n";
-        writeBracedBody(Inner.Body, Indent + 1);
+        writeBracedBody(Yes ? Inner.Body : Inner.ElseBody, Indent + 1);
         emitIndent(Indent);
         OS << "}\n";
         break;
@@ -2598,6 +2604,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     }
     if (Condition.empty())
       Condition = condStr(*Stmt.Cond);
+    // A short guard with no copies does not need a separate scope.
+    // Keep the transfer itself as the source of its part of the line.
+    if (!Other && PlainArm(*Then) && &Stmt != FinallyTest) {
+      const auto &Exit = Then->front();
+      if ((Exit.Kind == StmtKind::Break || Exit.Kind == StmtKind::Continue) &&
+          !Exit.AbnormalExit && !Exit.LeavesTry &&
+          Exit.CxxContinuationReturnTargets.empty() &&
+          !isLabelAddress(Exit.Addr) &&
+          !SEHLandingsAtTest.count(ContinuedLoop) && !stmtHiddenFromC(Exit) &&
+          !stmtSuppressedAsDead(Exit) && Simple(Stmt.Cond) &&
+          fitsLoopGuard(Condition, Indent, ElseIf == &Stmt, SourceRecorder)) {
+        OS << "if (" << Condition << ") ";
+        writeStmt(Exit, 0);
+        break;
+      }
+    }
+
     if (FinallyTest == &Stmt) {
       OS << c_stub::ClangWinEH;
       emitIndent(Indent);
@@ -3952,6 +3975,40 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     if (!Printed && FunctionBody && S.Kind == StmtKind::SEHTry &&
         End == Stmts.size())
       Printed = tryWriteSEHReturn(I, Indent);
+    // At the end of this loop, falling through and continuing are
+    // the same edge. Test the exit first rather than indenting all
+    // the work of the next iteration under the opposite condition.
+    if (!Printed && I + 2 == End && ContinuedLoop &&
+        &ContinuedLoop->Body == &Stmts && End == Stmts.size() &&
+        S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
+        !S.Body.empty() && S.Body.back().Kind == StmtKind::Continue &&
+        Stmts.back().Kind == StmtKind::Break && !GoLowered && !FinallyTest &&
+        !InCxxCleanupBody && !InEHClauseBody && ItaniumInvokes.empty() &&
+        MsvcInvokes.empty() && SEHLandings.empty() &&
+        SEHLandingsBehind.empty() && SEHLandingsAtTest.empty() &&
+        LeaveTargets.empty()) {
+      auto Plain = [&](const HighStmt &T) {
+        return !T.AbnormalExit && !T.LeavesTry &&
+               T.CxxContinuationReturnTargets.empty() &&
+               !isLabelAddress(T.Addr) && !BitFieldStatements.count(&T) &&
+               !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T);
+      };
+      if (Plain(S) && Plain(S.Body.back()) && Plain(Stmts.back())) {
+        writeMappedStmt(S, [&] {
+          writeObserved(S.Body.back(), [&] {
+            emitIndent(Indent);
+            OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
+          });
+          writeStmt(Stmts.back(), Indent + 1);
+          emitIndent(Indent);
+          OS << "}\n";
+        });
+        writeStmtsIsolated(S.Body, Indent, /*FreshEntry=*/false,
+                           S.Body.size() - 1);
+        ++I;
+        Printed = true;
+      }
+    }
     if (!Printed)
       writeStmt(S, Indent, I + 1 < End ? Stmts[I + 1].Addr : 0);
     if (SEHLandingsBehind.count(&S))

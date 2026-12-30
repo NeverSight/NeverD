@@ -20,6 +20,10 @@
 
 namespace neverd::limits::backend {
 
+// lib/backend/c/CLogicalCondition.h
+/// Keep room for both the loop test and its transfer in a source pane.
+inline constexpr size_t kCCompactLoopGuardColumns = 100;
+
 // lib/backend/c/COFFSEHHolds.cpp
 /// Statements inside each other that the edges of a `__try` are looked for in.
 /// Clang itself reads no more than 256 levels of braces.

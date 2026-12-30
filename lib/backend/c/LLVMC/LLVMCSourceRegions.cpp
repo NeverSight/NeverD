@@ -733,7 +733,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     // A value already printed on its path is as short as an
     // argument. Do not expand a deferred read or an inline definition.
     auto Name = [&](const llvm::Value *X) {
-      return llvm::isa<llvm::Argument, llvm::ConstantInt>(X) ||
+      return llvm::isa<llvm::Argument, llvm::ConstantInt,
+                       llvm::ConstantPointerNull>(X) ||
              (ValNames.count(X) && !Analysis.Inlinable.count(X) &&
               !ValueTexts.count(X) && !DeferredUnknownFlags.count(X));
     };
@@ -867,7 +868,19 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
           const bool Flip =
               !Arms[1].empty() && !CanJoin(Arms[1]) && CanJoin(Arms[0]);
           Test T = Current->Condition;
-          OS << "if (" << Condition(Flip ? T.inverted() : T) << ") {\n";
+          auto Text = Condition(Flip ? T.inverted() : T);
+          // Keep short loop guards on one line. An edge copy still
+          // needs the whole arm and its original scope.
+          if (Arms[1].empty() && Arms[0].size() == 1 &&
+              (Arms[0].front().K == Region::Break ||
+               Arms[0].front().K == Region::Continue) &&
+              Simple(T) &&
+              fitsLoopGuard(Text, Level, Current != &R, SourceRecorder)) {
+            OS << "if (" << Text << ") ";
+            Self(Self, Arms[0], 0);
+            break;
+          }
+          OS << "if (" << Text << ") {\n";
           Self(Self, Arms[Flip], Level + 1);
           emitIndent(Level);
           const auto &Other = Arms[!Flip];
