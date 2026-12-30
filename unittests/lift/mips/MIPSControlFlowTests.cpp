@@ -7,6 +7,7 @@
 /// Check execution order, byte ownership, annulment and independently entered
 /// slots using hand-authored machine words with known architectural outcomes.
 
+#include "../../../lib/ir/high/lower/MIPSAccessChecks.h"
 #include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
@@ -647,6 +648,146 @@ TEST(MIPSAccessChecks, AnEarlierCheckOnlyCoversTheSameAddressResidue) {
       }
     }
   }
+}
+
+TEST(MIPSAccessChecks, ALoopNeedsWordValuesOnEntryAndOnTheBackedge) {
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL,
+        Arch::MIPS64O32, Arch::MIPS64O32EL, Arch::MIPS64EABIEL}) {
+    for (bool WideEntry : {false, true})
+      for (bool WideBackedge : {false, true}) {
+        SCOPED_TRACE(testing::Message()
+                     << getArchName(A) << WideEntry << WideBackedge);
+        const uint32_t Code[] = {
+            0x3088000f, // andi t0,a0,15
+            WideEntry ? 0x00a0102du
+                      : 0x2402ffffu,         // daddu v0,a1,zero or li v0,-1
+            0x24420001,                      // loop: addiu v0,v0,1
+            WideBackedge ? 0x0046102du : 0u, // daddu v0,v0,a2 or nop
+            0x1448fffd,
+            0, // bne v0,t0,loop; nop
+            0x03e00008,
+            0};
+        auto Input = image(Code, A);
+        Input.Bits = isMIPSN64(A) ? Bitness::Bits64 : Bitness::Bits32;
+        if (isMIPS64O32(A) || isMIPSEABI(A)) {
+          Input.MIPS.emplace();
+          Input.MIPS->ISARevision = 0;
+          Input.MIPS->HistoricalISA = 3;
+          Input.MIPS->R5900 = isMIPSEABI(A);
+          Input.MIPS->ABI = isMIPSEABI(A) ? MIPSABI::EABI64 : MIPSABI::O32;
+        }
+        const auto Low = build(Input);
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        for (bool Source : {false, true}) {
+          LowToMedConverter Convert;
+          Convert.setSourceReturnProjectionEnabled(Source);
+          const auto Med = Convert.convert(Low, A, BinaryFormat::ELF);
+          unsigned Guards = 0;
+          for (const auto &B : Med.Blocks)
+            for (const auto &Op : B.Ops)
+              if (!Op.Dead && Op.Opcode == NdOp::INTRINSIC &&
+                  Op.Inputs[0].isConst() &&
+                  Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+                ++Guards;
+          EXPECT_EQ(Guards, 1u);
+          EXPECT_EQ(sourceCheckCount(Med, A, Intrinsic::MIPSRequireWord),
+                    WideEntry || WideBackedge ? 1u : 0u);
+        }
+      }
+  }
+}
+
+TEST(MIPSAccessChecks, OnlyAnExactJoinCanProveAWord) {
+  const Arch A = Arch::MIPS64EL;
+  const uint32_t Code[] = {0x3088000f,    // andi t0,a0,15
+                           0x2402ffff,    // li v0,-1
+                           0x24420001,    // loop: addiu v0,v0,1
+                           0x1448fffe, 0, // bne v0,t0,loop; nop
+                           0x03e00008, 0};
+  auto Med =
+      LowToMedConverter().convert(build(image(Code, A)), A, BinaryFormat::ELF);
+  ASSERT_EQ(Med.Blocks.size(), 3u);
+  const auto &Header = Med.Blocks[1];
+  ASSERT_EQ(Header.Phis.size(), 1u);
+  ASSERT_EQ(Header.Phis.front().Args.size(), 2u);
+  auto Omitted = [&](auto Change) {
+    auto Copy = Med;
+    auto &B = Copy.Blocks[1];
+    Change(B, B.Phis.front());
+    llvm::SmallPtrSet<const MedOp *, 8> Omit;
+    findImpliedMIPSChecks(Copy, A, Omit);
+    return !Omit.empty();
+  };
+  EXPECT_TRUE(Omitted([](auto &, auto &) {}));
+  EXPECT_FALSE(Omitted([](auto &, auto &Phi) { Phi.Args.pop_back(); }));
+  EXPECT_FALSE(Omitted([](auto &, auto &Phi) {
+    Phi.Args.back().first = Phi.Args.front().first;
+  }));
+  EXPECT_FALSE(
+      Omitted([](auto &, auto &Phi) { Phi.ExceptionalEntry = Phi.Output; }));
+  EXPECT_FALSE(Omitted([](auto &, auto &Phi) { Phi.Output.RegOff += 8; }));
+  EXPECT_FALSE(
+      Omitted([](auto &B, auto &) { B.ExceptionalPreds.emplace_back(); }));
+  EXPECT_FALSE(Omitted([](auto &B, auto &) {
+    for (auto &Op : B.Ops)
+      if (Op.Opcode == NdOp::INT_SEXT)
+        Op.Opcode = NdOp::INT_ZEXT;
+  }));
+  EXPECT_FALSE(Omitted([](auto &B, auto &) {
+    for (auto &Op : B.Ops)
+      if (Op.Opcode == NdOp::INTRINSIC)
+        Op.SourceObserved = true;
+  }));
+  EXPECT_FALSE(Omitted(
+      [](auto &B, auto &Phi) { B.Ops.emplace_back().Output = Phi.Output; }));
+  EXPECT_FALSE(Omitted(
+      [](auto &B, auto &) { B.Ops.emplace_back().Opcode = NdOp::CALL; }));
+  EXPECT_FALSE(Omitted([](auto &B, auto &) {
+    B.Ops.emplace(B.Ops.begin())->Opcode = NdOp::INDIR_CALL;
+  }));
+  EXPECT_FALSE(Omitted([](auto &B, auto &) {
+    for (auto &Op : B.Ops)
+      if (Op.Opcode == NdOp::INT_SEXT)
+        Op.IntrinsicOutputs.push_back(Op.Inputs[0]);
+  }));
+}
+
+TEST(MIPSAccessChecks, OnlySignExtendedScalarConstantsImplyAWord) {
+  MedFunc Func;
+  auto &Guard = Func.Blocks.emplace_back().Ops.emplace_back();
+  Guard.Opcode = NdOp::INTRINSIC;
+  Guard.addInput(MedVar::makeConst(uint64_t(Intrinsic::MIPSRequireWord),
+                                   sizeof(Intrinsic)));
+  Guard.addInput(MedVar::makeConst(0, sizeof(uint64_t),
+                                   ConstantAddressProvenance::Scalar));
+  auto &Input = Guard.Inputs[1];
+  auto Omitted = [&]() {
+    llvm::SmallPtrSet<const MedOp *, 8> Omit;
+    findImpliedMIPSChecks(Func, Arch::MIPS64EL, Omit);
+    return Omit.contains(&Guard);
+  };
+  for (uint64_t Bits :
+       {0ull, 0x7fffffffull, 0xffffffff80000000ull, 0xffffffffffffffffull}) {
+    Input.ConstVal = Bits;
+    EXPECT_TRUE(Omitted()) << Bits;
+  }
+  for (uint64_t Bits :
+       {0x80000000ull, 0xffffffffull, 0xffffffff7fffffffull, 0x100000000ull}) {
+    Input.ConstVal = Bits;
+    EXPECT_FALSE(Omitted()) << Bits;
+  }
+  Input.ConstVal = 0;
+  Input.Provenance = ConstantAddressProvenance::Address;
+  EXPECT_FALSE(Omitted());
+  Input.Provenance = ConstantAddressProvenance::Unknown;
+  EXPECT_FALSE(Omitted());
+  Input.Provenance = ConstantAddressProvenance::Scalar;
+  Guard.SourceObserved = true;
+  EXPECT_FALSE(Omitted());
+  Guard.SourceObserved = false;
+  Input.Size = sizeof(uint32_t);
+  EXPECT_FALSE(Omitted());
 }
 
 TEST(MIPSAccessChecks, AWordResultAndARepeatedArgumentKeepTheirUpperBits) {

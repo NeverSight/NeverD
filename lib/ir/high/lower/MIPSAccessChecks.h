@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Recognize checks implied by normal execution in a MIPS source block.
+/// Recognize checks implied by normal execution in MIPS source.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -14,19 +14,17 @@
 
 #include "neverd/Common.h"
 
-#include "llvm/ADT/SmallVector.h"
-
-#include <cstddef>
+#include "llvm/ADT/SmallPtrSet.h"
 
 namespace neverd {
 
-struct MedBlock;
+struct MedFunc;
+struct MedOp;
 
-/// List redundant checks in execution order for one MIPS SSA block.
-/// Keep the first fault at its original position. No fact crosses an edge
-/// or depends on the contents of memory.
-void findImpliedMIPSChecks(const MedBlock &Block, Arch Target,
-                           llvm::SmallVectorImpl<size_t> &Omit);
+/// Collect redundant checks in MIPS SSA. Share a successful check only
+/// within its block. At joins, prove word operands from all incoming values.
+void findImpliedMIPSChecks(const MedFunc &Func, Arch Target,
+                           llvm::SmallPtrSetImpl<const MedOp *> &Omit);
 
 } // namespace neverd
 

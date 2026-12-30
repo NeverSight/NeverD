@@ -1732,9 +1732,17 @@ in the same SSA block. Both addresses must have the same base and the
 same low bits for the required alignment. For example, an aligned word at
 `p` also admits a halfword at `p + 2` but does not admit a word there.
 On MIPS64 the upper bits of a word operand must match its sign. A previous
-check of the same value or an explicit sign extension from a word proves
-that condition. Calls and opaque intrinsics end both proofs. The original
-checks remain in LowIR and MedIR, including during return recovery.
+check of the same value, an explicit sign extension from a word or a scalar
+constant with those bits proves that condition. Calls and opaque intrinsics
+end the local proofs.
+
+At a join, HighIR checks every incoming value independently. Each must be
+a sign-extended scalar constant or the result of a sign extension in the
+matching predecessor, possibly copied into the destination register. This
+also covers a loop initialized with a word and updated by `ADDIU` on every
+backedge. The first iteration cannot rely on a check in the loop body.
+An incomplete edge list, an exceptional entry or an ambiguous definition
+keeps the check. LowIR and MedIR retain the checks through return recovery.
 
 On classic MIPS32 and MIPS64 before Release 6, `MADD`, `MADDU`, `MSUB`
 and `MSUBU` use HI and LO without requiring DSP. Only the other
