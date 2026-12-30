@@ -30,6 +30,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SetVector.h"
@@ -1166,8 +1167,9 @@ bool hasMIPSSourceReturnTargets(
     std::optional<va_t> Needed;
   };
   struct NonFrameFacts {
-    std::set<SliceKey> Proven;
-    std::map<SliceKey, Failure> Failed;
+    llvm::DenseSet<SliceKey> Proven;
+    llvm::DenseSet<SliceKey> Active;
+    llvm::DenseMap<SliceKey, Failure> Failed;
   };
   NonFrameFacts Independent, Inductive;
   size_t DepthStops = 0;
@@ -1176,7 +1178,6 @@ bool hasMIPSSourceReturnTargets(
     ++ResultRequests;
     Frames->NeededResultTarget = Callee;
   };
-  std::set<std::pair<SliceKey, bool>> NonFrameActive;
   std::optional<Key> AssumedPhi;
   std::map<int, std::set<int>> LoopEdges;
   size_t Cycles = 0;
@@ -1235,8 +1236,8 @@ bool hasMIPSSourceReturnTargets(
     if (AssumedPhi == key(V) || Independent.Proven.count(K) ||
         (AssumedPhi && Inductive.Proven.count(K)))
       return true;
-    if (!Remaining ||
-        NonFrameActive.size() >= limits::ir::kMIPSReturnIdentityDepth) {
+    if (!Remaining || Independent.Active.size() + Inductive.Active.size() >=
+                          limits::ir::kMIPSReturnIdentityDepth) {
       ++DepthStops;
       return false;
     }
@@ -1253,8 +1254,7 @@ bool hasMIPSSourceReturnTargets(
     const size_t PriorCycles = Cycles;
     const size_t PriorStops = DepthStops;
     const size_t PriorRequests = ResultRequests;
-    const auto Query = std::pair(K, AssumedPhi.has_value());
-    if (!NonFrameActive.insert(Query).second) {
+    if (!Facts.Active.insert(K).second) {
       ++Cycles;
       return false;
     }
@@ -1457,7 +1457,7 @@ bool hasMIPSSourceReturnTargets(
         break;
       }
     }
-    NonFrameActive.erase(Query);
+    Facts.Active.erase(K);
     if (Safe) {
       // A recursive failure may have depended on this unfinished proof,
       // e.g. a load of the result of a call whose inputs we were checking.
@@ -1468,7 +1468,7 @@ bool hasMIPSSourceReturnTargets(
       Failure F{Cycles != PriorCycles, std::nullopt};
       if (ResultRequests != PriorRequests)
         F.Needed = Frames->NeededResultTarget;
-      Facts.Failed.emplace(K, F);
+      Facts.Failed.try_emplace(K, F);
     }
     return Safe;
   };
