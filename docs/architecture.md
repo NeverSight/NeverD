@@ -8423,9 +8423,12 @@ image's summaries, keeps what it reads. An x64 forwarder can call the
 routine and return, passing the same register arguments as a tail jump.
 LowIR checks the sequence up to the return. The forwarder may restore the
 stack pointer and adjust EAX or RAX by adding or subtracting an immediate.
-Both C views keep the adjustment to the result. Another call, a memory
-access, a branch or a write to another general register after the call
-ends this proof.
+On Win64 the forwarder may also store EAX or RAX to a fixed location in
+writable image data. For a RIP-relative store the address must come from
+the instruction's own constant base and displacement. The store reads no
+other register. Both C views keep the store and any adjustment to the
+result. An indirect store, a load, an atomic operation, another call,
+a branch or a write to another general register ends this proof.
 
 The routine may come from a stack argument as well as from a register, which
 the walk tells by the entry's stack pointer: the function must leave that

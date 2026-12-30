@@ -501,6 +501,11 @@ TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
       {{"seh_variadic_words.c", "seh_variadic_jumps.s"}, "111 484 3306 17"});
 }
 
+TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
+  expectExportsRunAsOriginal(
+      {{"seh_saved_result.c"}, "64 59 59 59 349 344 84 84"});
+}
+
 /// Tables a function reaches at their distance from the base of the image,
 /// as MSVC's code does: with the index in the same operand, with the distance
 /// added to the index first, a table of bytes, a word at its distance alone,

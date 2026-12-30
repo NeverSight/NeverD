@@ -2320,6 +2320,103 @@ TEST(Win64CallContract, OnlyTheReturnedWordCanBeAdjustedBeforeReturning) {
   EXPECT_FALSE(Forwards(NdOp::INT_ADD, RAX, RAX, NdVar::address(Text, 8)));
 }
 
+TEST(Win64CallContract, OnlyTheReturnedWordCanBeSavedToAFixedObject) {
+  constexpr va_t Data = Text + 0x1000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  auto &Object = Image.Segments.emplace_back();
+  Object.VA = Data;
+  Object.Size = 8;
+  Object.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  LowFunc Func;
+  Func.Entry = Text;
+  auto &Block = Func.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Text;
+  Block.EndAddr = Text + 10;
+  Block.Ops.resize(3);
+  auto &Call = Block.Ops.front();
+  Call.Addr = Text;
+  Call.Opcode = NdOp::INDIR_CALL;
+  Call.addInput(NdVar::reg(x86reg::RCX, 8));
+  auto &Store = Block.Ops[1];
+  Store.Addr = Text + 2;
+  Store.Opcode = NdOp::STORE;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto Address = NdVar::address(Data, 8);
+  Store.addInput(Address);
+  Store.addInput(RAX);
+  auto &Return = Block.Ops.back();
+  Return.Addr = Text + 9;
+  Return.Opcode = NdOp::RETURN;
+  Return.addInput(RAX);
+  const auto Forwards = [&](NdVar To, NdVar Value) {
+    Store.Inputs[0] = To;
+    Store.Inputs[1] = Value;
+    return localRegisterEffect(Image, Func).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards(Address, RAX));
+  EXPECT_TRUE(
+      Forwards(NdVar::dataAddress(Data + 4, 8), NdVar::reg(x86reg::RAX, 4)));
+  EXPECT_FALSE(Forwards(Address, NdVar::reg(x86reg::RAX, 2)));
+  EXPECT_FALSE(Forwards(Address, NdVar::reg(x86reg::R11, 8)));
+  EXPECT_FALSE(Forwards(NdVar::reg(x86reg::RSP, 8), RAX));
+  EXPECT_FALSE(Forwards(NdVar::scalar(Data, 8), RAX));
+  EXPECT_FALSE(Forwards(NdVar::codeAddress(Data, 8), RAX));
+  EXPECT_FALSE(Forwards(NdVar::address(Data + 1, 8), RAX));
+  Store.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  EXPECT_FALSE(Forwards(Address, RAX));
+  Store.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Store.MemoryOrdering = NdMemoryOrdering::Relaxed;
+  EXPECT_FALSE(Forwards(Address, RAX));
+  Store.MemoryOrdering = NdMemoryOrdering::None;
+  Store.Opcode = NdOp::ATOMIC_XCHG;
+  Store.MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+  Store.Output = NdVar::tmp(0x10008, 8);
+  EXPECT_FALSE(Forwards(Address, RAX));
+  Store.Opcode = NdOp::STORE;
+  Store.MemoryOrdering = NdMemoryOrdering::None;
+  Store.Output = {};
+  Object.ReadOnlyAfterRelocations = true;
+  EXPECT_FALSE(Forwards(Address, RAX));
+  Object.ReadOnlyAfterRelocations = false;
+  Object.Flags = SegmentFlags::Readable;
+  EXPECT_FALSE(Forwards(Address, RAX));
+  Object.Flags =
+      Object.Flags | SegmentFlags::Writable | SegmentFlags::Executable;
+  EXPECT_FALSE(Forwards(Address, RAX));
+
+  // Only the address calculation of the store itself is evidence. A
+  // reused temporary from an earlier instruction has another lifetime.
+  Object.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  const NdVar Target = NdVar::tmp(0x10000, 8);
+  LowOp Base, Add;
+  Base.Addr = Add.Addr = Store.Addr;
+  Base.Opcode = NdOp::COPY;
+  Base.Output = Target;
+  Base.addInput(NdVar::address(Text + 9, 8));
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = Target;
+  Add.addInput(Target);
+  Add.addInput(NdVar::scalar(Data - (Text + 9), 8));
+  Store.Inputs[0] = Target;
+  Block.Ops.insert(Block.Ops.begin() + 1, {Base, Add});
+  const auto HandsOn = [&] {
+    return localRegisterEffect(Image, Func).ForwardsArguments;
+  };
+  EXPECT_TRUE(HandsOn());
+  Block.Ops[1].Addr = Text + 1;
+  EXPECT_FALSE(HandsOn());
+  Block.Ops[1] = Base;
+  Block.Ops[2].Inputs[0] = NdVar::reg(x86reg::R10, 8);
+  EXPECT_FALSE(HandsOn());
+  Block.Ops[2] = Add;
+  Block.Ops[2].Inputs[1] = NdVar::address(Data - (Text + 9), 8);
+  EXPECT_FALSE(HandsOn());
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})

@@ -2468,9 +2468,66 @@ bool comesFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
   }
 }
 
-/// A routine can hand its arguments on even when it adjusts the integer
-/// result before returning. Restore only the stack pointer beside that
-/// adjustment. A further call, memory access or branch needs its own proof.
+bool isX64IntegerResult(const NdVar &Value, const TargetRegInfo &TRI) {
+  return Value.isReg() && Value.Offset == TRI.IntReturnReg &&
+         (Value.Size == TRI.PointerSize || Value.Size == sizeof(uint32_t));
+}
+
+/// A direct store of EAX or RAX to image data needs no register beside
+/// the result. Keep the store itself. A store through a pointer from a
+/// register or the stack says nothing about forwarding.
+bool savesCallbackResult(const BinaryImage &Img, const TargetRegInfo &TRI,
+                         llvm::ArrayRef<LowOp> AfterCall) {
+  const LowOp &Store = AfterCall.back();
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
+      Store.NumInputs != 2 || Store.Output.Size ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Store.MemoryOrdering != NdMemoryOrdering::None)
+    return false;
+  const auto M = lowMemoryOperands(Store);
+  if (!M.Complete || !M.StoredValue || !M.Address ||
+      !isX64IntegerResult(*M.StoredValue, TRI) ||
+      M.Address->Size != TRI.PointerSize)
+    return false;
+
+  // A RIP-relative operand starts with the next instruction's address.
+  // Follow just the definition of this operand in the store instruction.
+  NdVar Base = *M.Address;
+  va_t Displacement = 0;
+  if (Base.isTemp()) {
+    auto Before = AfterCall.drop_back();
+    if (!Before.empty() && Before.back().Opcode == NdOp::INT_ADD) {
+      const LowOp &Add = Before.back();
+      if (Add.Addr != Store.Addr || Add.Output != Base || Add.NumInputs != 2 ||
+          Add.Inputs[0] != Base || !Add.Inputs[1].isConst() ||
+          Add.Inputs[1].Size != TRI.PointerSize ||
+          Add.Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+        return false;
+      Displacement = Add.Inputs[1].Offset;
+      Before = Before.drop_back();
+    }
+    if (Before.empty())
+      return false;
+    const LowOp &Copy = Before.back();
+    if (Copy.Addr != Store.Addr || Copy.Opcode != NdOp::COPY ||
+        Copy.Output != Base || Copy.NumInputs != 1)
+      return false;
+    Base = Copy.Inputs[0];
+  }
+  if (!Base.isConst() || Base.Size != TRI.PointerSize ||
+      !isExactAddressProvenance(Base.Provenance) ||
+      isCodeAddressProvenance(Base.Provenance))
+    return false;
+  const va_t Address = Base.Offset + Displacement;
+  const auto *Data = Img.getSegmentFor(Address);
+  return Data && Data->isWritable() && !Data->isExecutable() &&
+         !Data->ReadOnlyAfterRelocations &&
+         M.AccessSize <= Data->Size - (Address - Data->VA);
+}
+
+/// A routine can hand its arguments on even when it saves or adjusts the
+/// integer result before returning. A further call, a branch or another
+/// memory access needs its own proof.
 bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
                               size_t Call) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
@@ -2479,8 +2536,15 @@ bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
     if (Op.Opcode == NdOp::RETURN)
       return true;
     switch (Op.Opcode) {
-    case NdOp::LOAD:
     case NdOp::STORE:
+      if (!savesCallbackResult(
+              Img, TRI, llvm::ArrayRef(Block.Ops).slice(Call + 1, I - Call)))
+        return false;
+      continue;
+    case NdOp::LOAD:
+    case NdOp::ATOMIC_ADD:
+    case NdOp::ATOMIC_CMPXCHG:
+    case NdOp::ATOMIC_XCHG:
     case NdOp::CALL:
     case NdOp::INDIR_CALL:
     case NdOp::BRANCH:
@@ -2495,10 +2559,7 @@ bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
     // to EAX defines all of RAX. A partial write leaves another input.
     if (Img.Arch == Arch::X64 &&
         (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-        Op.NumInputs == 2 && Op.Output.isReg() &&
-        Op.Output.Offset == TRI.IntReturnReg &&
-        (Op.Output.Size == TRI.PointerSize ||
-         Op.Output.Size == sizeof(uint32_t)) &&
+        Op.NumInputs == 2 && isX64IntegerResult(Op.Output, TRI) &&
         Op.Inputs[0] == Op.Output && Op.Inputs[1].isConst() &&
         Op.Inputs[1].Size == Op.Output.Size &&
         !isAddressProvenance(Op.Inputs[1].Provenance))

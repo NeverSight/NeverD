@@ -320,6 +320,7 @@ struct LocalRegisterEffect {
   /// (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`; a Win64
   /// thunk's `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`).
   /// The return sequence may adjust the x64 integer result by a constant.
+  /// On Win64 it may also store EAX or RAX directly to writable image data.
   /// What that routine reads its callers show (forwarderEntryReads).
   bool ForwardsArguments = false;
   /// As ForwardsArguments, where the one call is a direct call the function
