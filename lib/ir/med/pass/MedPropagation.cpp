@@ -637,7 +637,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             }
           }
         }
-        if (Op.NumInputs < 2)
+        const bool Extends = Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1;
+        if (Op.NumInputs < 2 && !Extends)
           continue;
         // Some lifters emit the boolean flag directly, without passing
         // through MedFlags' compound-condition rewrite. Both routes use the
@@ -677,6 +678,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         case NdOp::INT_LESSEQUAL:
         case NdOp::INT_SLESSEQUAL:
         case NdOp::SELECT:
+        case NdOp::INT_SEXT:
+        case NdOp::SUBBYTES:
           break;
         default:
           continue;
@@ -715,19 +718,45 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                               Fragment,        StableScalar, C.Provenance,
                               C.AddressOwnerVA};
         };
-        auto ResolveConst =
-            [&](const MedVar &V) -> std::optional<ConstantInfo> {
+        const auto Literal = [&](const MedVar &V) -> const MedVar * {
           if (V.isConst())
-            return Describe(V);
+            return &V;
           auto It = Defs.find(keyOf(V));
           if (It != Defs.end() && It->second->Opcode == NdOp::COPY &&
               It->second->NumInputs == 1 && It->second->Inputs[0].isConst() &&
               It->second->Output.Size == V.Size &&
               It->second->Inputs[0].Size == V.Size)
-            return Describe(It->second->Inputs[0]);
-          return std::nullopt;
+            return &It->second->Inputs[0];
+          return nullptr;
         };
 
+        // A word computed here, after invariant propagation, may be widened
+        // by its sign and read back in parts. SUBBYTES transports bits and
+        // does not by itself establish that an untagged word is a number.
+        if (Op.Opcode == NdOp::INT_SEXT || Op.Opcode == NdOp::SUBBYTES) {
+          const auto *Input = Literal(Op.Inputs[0]);
+          if (!Input)
+            continue;
+          const bool Numeric =
+              Extends ? Describe(*Input).IsStableScalar
+                      : Input->Provenance == ConstantAddressProvenance::Scalar;
+          if (!Numeric)
+            continue;
+          if (auto Value = medConstantView(Op, *Input)) {
+            Value->Provenance = ConstantAddressProvenance::Scalar;
+            Op.Opcode = NdOp::COPY;
+            Op.Inputs[0] = *Value;
+            Op.NumInputs = 1;
+            Changed = true;
+          }
+          continue;
+        }
+        const auto ResolveConst =
+            [&](const MedVar &V) -> std::optional<ConstantInfo> {
+          if (const auto *Input = Literal(V))
+            return Describe(*Input);
+          return std::nullopt;
+        };
         auto A = ResolveConst(Op.Inputs[0]);
         if (Op.Opcode == NdOp::SELECT) {
           // A scalar constant chooses one SSA value. Preserve the chosen

@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -1574,6 +1575,21 @@ TEST(MedConstantPropagation, ReverseWidthChainsFitTheLinearWorkBudget) {
   }
 }
 
+TEST(MedConstantPropagation, AByteOffsetCannotWrapIntoTheInput) {
+  for (uint64_t Offset : {uint64_t{7}, uint64_t{8}, UINT64_MAX}) {
+    SCOPED_TRACE(Offset);
+    MedFunc F;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.Ops = {
+        operation(NdOp::SUBBYTES, variable(1, 2),
+                  {MedVar::makeConst(0x1234, 8), MedVar::makeConst(Offset, 8)}),
+        operation(NdOp::RETURN, {}, {variable(1, 2)})};
+    EXPECT_FALSE(propagateInvariantConstants(F));
+    EXPECT_EQ(B.Ops.back().Inputs[0], variable(1, 2));
+  }
+}
+
 TEST(MedConstantPropagation, WidthOriginsSurviveCyclesAndStayLocalToTheirUses) {
   for (auto View : {NdOp::INT_ZEXT, NdOp::INT_SEXT, NdOp::SUBBYTES})
     for (bool ReverseBlocks : {false, true})
@@ -2152,6 +2168,151 @@ TEST(MedConstantPropagation, ABranchClearsNoBitsOfAFunctionsAddress) {
           Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_AND; }));
     }
   }
+}
+
+void checkStoredView(NdOp View, NdVar Input, uint16_t Width,
+                     std::optional<uint64_t> Expected, uint16_t Offset = 0) {
+  LowFunc Low;
+  Low.Name = "stored_view";
+  Low.Entry = 0x1000;
+  auto &Block = Low.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Low.Entry;
+  Block.EndAddr = Low.Entry + 4;
+  const auto Add = [&](NdOp Opcode, NdVar Out,
+                       std::initializer_list<NdVar> Inputs) {
+    auto &Op = Block.Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Low.Entry;
+    Op.Output = Out;
+    for (const auto &Operand : Inputs)
+      Op.addInput(Operand);
+  };
+  const auto Word = NdVar::tmp(0, Input.Size);
+  const auto Result = NdVar::tmp(8, Width);
+  if (View == NdOp::SUBBYTES &&
+      Input.Provenance == ConstantAddressProvenance::Scalar)
+    Add(NdOp::INT_ADD, Word, {Input, NdVar::scalar(-0x800, Input.Size)});
+  else
+    Add(NdOp::COPY, Word, {Input});
+  if (View == NdOp::SUBBYTES)
+    Add(View, Result, {Word, NdVar::cst(Offset, 4)});
+  else
+    Add(View, Result, {Word});
+  Add(NdOp::STORE, {}, {NdVar::reg(mipsreg::A0, 8), Result});
+  Add(NdOp::RETURN, {}, {});
+  const auto Med =
+      LowToMedConverter().convert(Low, Arch::MIPS64, BinaryFormat::ELF);
+  ASSERT_TRUE(verifyMedFunc(Med, "stored-view"));
+  const auto &Ops = Med.Blocks.front().Ops;
+  const auto Store = llvm::find_if(
+      Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  ASSERT_NE(Store, Ops.end());
+  MedVar Stored = Store->Inputs[1];
+  for (const auto &Op : Ops)
+    if (!Stored.isConst() && Op.Output == Stored && Op.Opcode == NdOp::COPY) {
+      Stored = Op.Inputs[0];
+      break;
+    }
+  ASSERT_EQ(Stored.isConst(), Expected.has_value());
+  EXPECT_EQ(
+      llvm::any_of(Ops, [View](const MedOp &Op) { return Op.Opcode == View; }),
+      !Expected);
+  if (Expected) {
+    EXPECT_EQ(Stored.ConstVal, *Expected);
+    EXPECT_EQ(Stored.Size, Width);
+    EXPECT_FALSE(isAddressProvenance(Stored.Provenance));
+    if (View == NdOp::SUBBYTES)
+      EXPECT_EQ(Stored.Provenance, ConstantAddressProvenance::Scalar);
+  }
+}
+
+TEST(MedConstantPropagation, BytesOfAFoldedSumKeepTheirValueAndRole) {
+  // The invariant solver runs before arithmetic folding. A word read of
+  // the result of a 64-bit sum must see the same number as a direct read.
+  struct Case {
+    const char *Name;
+    NdVar Input;
+    uint16_t Offset, Width;
+    std::optional<uint64_t> Expected;
+  };
+  const Case Cases[] = {
+      {"low word", NdVar::scalar(0xE000, 8), 0, 4, 0xD800},
+      {"interior", NdVar::scalar(0x123456789ABCDEF0, 8), 3, 2, 0x789A},
+      {"last byte", NdVar::scalar(0, 8), 7, 1, 0xFF},
+      {"address", NdVar::address(0xE000, 8), 0, 4, std::nullopt},
+      {"address part", NdVar::addressFragment(0xE000, 8), 2, 2, std::nullopt},
+  };
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    checkStoredView(NdOp::SUBBYTES, C.Input, C.Width, C.Expected, C.Offset);
+  }
+}
+
+TEST(MedConstantPropagation, ANumberWidenedByItsSignIsANumber) {
+  // addiu v0,zero,N of a MIPS64 program: a 32-bit sum and its sign extension.
+  struct Case {
+    const char *Name;
+    uint64_t Narrow;
+    uint16_t NarrowBytes, WideBytes;
+    std::optional<uint64_t> Wide;
+    ConstantAddressProvenance Provenance = ConstantAddressProvenance::Scalar;
+  };
+  const Case Cases[] = {
+      {"seven", 7, 4, 8, 7},
+      {"minus nine", 0xFFFFFFF7, 4, 8, 0xFFFFFFFFFFFFFFF7},
+      {"a byte to a word", 0x80, 1, 4, 0xFFFFFF80},
+      {"a number nothing is known of", 7, 4, 8, 7,
+       ConstantAddressProvenance::Unknown},
+      {"part of an address", 0x1000, 4, 8, std::nullopt,
+       ConstantAddressProvenance::AddressFragment},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    auto Number = NdVar::cst(C.Narrow, C.NarrowBytes);
+    Number.Provenance = C.Provenance;
+    checkStoredView(NdOp::INT_SEXT, Number, C.WideBytes, C.Wide);
+  }
+}
+
+TEST(MedConstantPropagation, UntaggedSliceStaysVisibleToItsShift) {
+  LowFunc Low;
+  Low.Name = "shifted_word";
+  Low.Entry = 0x1000;
+  auto &Block = Low.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Low.Entry;
+  Block.EndAddr = Low.Entry + 4;
+  const auto Slice = NdVar::tmp(0, 1);
+  const auto Result = NdVar::tmp(8, 8);
+  auto &Read = Block.Ops.emplace_back();
+  Read.Opcode = NdOp::SUBBYTES;
+  Read.Output = Slice;
+  Read.addInput(NdVar::cst(2, 4));
+  Read.addInput(NdVar::cst(0, 4));
+  auto &Shift = Block.Ops.emplace_back();
+  Shift.Opcode = NdOp::INT_LEFT;
+  Shift.Output = Result;
+  Shift.addInput(NdVar::reg(mipsreg::A1, 8));
+  Shift.addInput(Slice);
+  auto &Write = Block.Ops.emplace_back();
+  Write.Opcode = NdOp::STORE;
+  Write.addInput(NdVar::reg(mipsreg::A0, 8));
+  Write.addInput(Result);
+  Block.Ops.emplace_back().Opcode = NdOp::RETURN;
+  for (auto &Op : Block.Ops)
+    Op.Addr = Low.Entry;
+  const auto Med =
+      LowToMedConverter().convert(Low, Arch::MIPS64, BinaryFormat::ELF);
+  ASSERT_TRUE(verifyMedFunc(Med, "shifted-word"));
+  const auto &Ops = Med.Blocks.front().Ops;
+  const auto Use = llvm::find_if(
+      Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_LEFT; });
+  ASSERT_NE(Use, Ops.end());
+  EXPECT_FALSE(Use->Inputs[1].isConst());
+  EXPECT_TRUE(llvm::any_of(Ops, [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::SUBBYTES && Op.Output == Use->Inputs[1];
+  }));
 }
 
 TEST(MedConstantPropagation, ByteProjectionSelectsOnlyOneConcatPart) {
