@@ -1540,6 +1540,72 @@ TEST(MIPSScalarCalls, LargeFileSeekUsesAnAlignedPairAndAStackArgument) {
     }
 }
 
+llvm::Expected<BinaryImage> scalarImportImage(Arch A, const char *Name,
+                                              llvm::ArrayRef<uint32_t> Caller) {
+  mips_test::ELFBytes File(
+      isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
+  if (isMIPSN32(A))
+    File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
+  File.Bytes.resize(0x180);
+  const unsigned Pointer = File.Is64 ? 8 : 4;
+  const unsigned PH = File.Is64 ? 64 : 52;
+  File.put(PH + 4 * Pointer, File.Bytes.size(), Pointer);
+  File.put(PH + 5 * Pointer, File.Bytes.size(), Pointer);
+  for (unsigned I = 0; I < Caller.size(); ++I)
+    File.put(0x100 + I * 4, Caller[I], 4);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  if (!Image)
+    return Image.takeError();
+  Image->Symbols.push_back(
+      Symbol::makeFunc(Image->Entry, Caller.size() * sizeof(uint32_t)));
+  Import Entry;
+  Entry.Name = Name;
+  Entry.IATAddr = 0x4000;
+  Image->Imports.push_back(Entry);
+  Image->ImportStubIndices[0x10160] = 0;
+  return Image;
+}
+
+TEST(MIPSScalarCalls, VoidCallClobbersTheResultOnlyOnItsOwnEdge) {
+  enum class ResultPath { Unwritten, Incidental, Explicit };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    for (auto Path : {ResultPath::Unwritten, ResultPath::Incidental,
+                      ResultPath::Explicit}) {
+      SCOPED_TRACE(int(Path));
+      const uint32_t Caller[] = {
+          Wide ? 0x67bdffd0u : 0x27bdffd0u,
+          Wide ? 0xffbf0028u : 0xafbf0028u,
+          0x10800003,                                       // beqz a0,restore
+          Path == ResultPath::Unwritten ? 0u : 0x2402000bu, // li v0,11
+          0x0c004058,                                       // jal free
+          0,
+          Wide ? 0xdfbf0028u : 0x8fbf0028u,
+          Path == ResultPath::Explicit ? 0x24020007u : 0u, // li v0,7
+          0x03e00008,
+          Wide ? 0x67bd0030u : 0x27bd0030u};
+      auto Image = scalarImportImage(A, "free", Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, A);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue,
+                  Path != ResultPath::Explicit);
+      }
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
@@ -1578,11 +1644,6 @@ TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
              Routine{"lseek64", 8, {4, 8, 4}},
          }) {
       SCOPED_TRACE(R.Name);
-      mips_test::ELFBytes File(
-          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
-                       : A);
-      if (isMIPSN32(A))
-        File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
       const bool Wide = isMIPS64(A);
       const uint32_t Caller[] = {Wide ? 0x67bdffd0u : 0x27bdffd0u,
                                  Wide ? 0xffbf0028u : 0xafbf0028u,
@@ -1596,21 +1657,9 @@ TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
                                  Wide ? 0xdfbf0028u : 0x8fbf0028u,
                                  0x03e00008,
                                  Wide ? 0x67bd0030u : 0x27bd0030u};
-      File.Bytes.resize(0x180);
-      const unsigned PH = File.Is64 ? 64 : 52;
-      File.put(PH + 4 * Pointer, File.Bytes.size(), Pointer);
-      File.put(PH + 5 * Pointer, File.Bytes.size(), Pointer);
-      for (unsigned I = 0; I < std::size(Caller); ++I)
-        File.put(0x100 + I * 4, Caller[I], 4);
-      auto Image = ELFLoader().loadBuffer(File.buffer());
+      auto Image = scalarImportImage(A, R.Name, Caller);
       ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
       ASSERT_EQ(Image->Arch, A);
-      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, sizeof(Caller)));
-      Import Entry;
-      Entry.Name = R.Name;
-      Entry.IATAddr = 0x4000;
-      Image->Imports.push_back(Entry);
-      Image->ImportStubIndices[0x10160] = 0;
       llvm::LLVMContext Context;
       PipelineOptions Options;
       Options.OnlyFunctionEntries = {Image->Entry};

@@ -709,31 +709,14 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
     ASSERT_EQ(Length->Params.size(), 1u);
     EXPECT_EQ(Length->Params[0].second->Kind, NdTypeKind::Ptr);
     EXPECT_EQ(Length->Params[0].second->Size, Bytes);
-    for (const char *Name : {"strcmp",
-                             "strcasecmp",
-                             "fileno",
-                             "getpid",
-                             "lseek",
-                             "lseek64",
-                             "strlen",
-                             "strnlen",
-                             "strncmp",
-                             "strncasecmp",
-                             "memcmp",
-                             "strtol",
-                             "strtoul",
-                             "strtoll",
-                             "strtoull",
-                             "strtoimax",
-                             "strtoumax",
-                             "mblen",
-                             "__ctype_get_mb_cur_max",
-                             "sysconf",
-                             "getppid",
-                             "getpgrp",
-                             "isatty",
-                             "read",
-                             "write"}) {
+    for (const char *Name :
+         {"strcmp",    "strcasecmp", "fileno",      "free",
+          "getpid",    "lseek",      "lseek64",     "strlen",
+          "strnlen",   "strncmp",    "strncasecmp", "memcmp",
+          "strtol",    "strtoul",    "strtoll",     "strtoull",
+          "strtoimax", "strtoumax",  "mblen",       "__ctype_get_mb_cur_max",
+          "sysconf",   "getppid",    "getpgrp",     "isatty",
+          "read",      "write"}) {
       SCOPED_TRACE(Name);
       const auto Function = Prototype(Name);
       ASSERT_TRUE(Function);
@@ -749,6 +732,12 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
       EXPECT_FALSE(Function->IsVariadic);
       EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
       EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+      if (Function->Name == "free") {
+        EXPECT_EQ(Function->ReturnType->Kind, NdTypeKind::Void);
+        ASSERT_EQ(Function->Params.size(), 1u);
+        EXPECT_EQ(Function->Params[0].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[0].second->Size, Bytes);
+      }
       if (Function->Name == "lseek" || Function->Name == "lseek64") {
         EXPECT_TRUE(Function->ReturnType->IsSigned);
         EXPECT_EQ(Function->ReturnType->Size,
@@ -786,6 +775,7 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
         EXPECT_FALSE(Function->Params.back().second->IsSigned);
       }
     }
+    EXPECT_FALSE(Prototype("freeaddrinfo"));
     EXPECT_FALSE(Prototype("strcpy"));
     EXPECT_FALSE(Prototype("strlen_helper"));
     EXPECT_FALSE(Prototype("strtol_l"));

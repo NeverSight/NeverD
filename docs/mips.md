@@ -3780,6 +3780,12 @@ signed `ssize_t`. These types, `long` and the original `off_t` all have the
 pointer width. The distinction matters on n32, where registers are wider
 than pointers. Comparisons such as `memcmp` still return a signed `int`.
 
+The GNU declaration of `free` takes one pointer and has no result. A
+returning call with a validated void scalar signature clobbers v0. On a
+path around the call the register may still hold its incoming value. A
+join of these paths does not define a result. A write after the join, for
+example `li v0,7` before a return, still supplies the result on both paths.
+
 The six integer conversions from `strtol` through `strtoumax` take a
 string, a pointer to the end pointer and an `int` base. The result of
 `strtol` or `strtoul` has the width of `long`. The signed and unsigned

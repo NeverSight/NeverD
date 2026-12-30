@@ -77,6 +77,7 @@
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
@@ -313,6 +314,13 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 // verified void result still kills the integer return value on that edge.
 // Respect an explicit result binding and edits to the linked definition.
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
+  // A MIPS import can have a checked scalar ABI without a source hint.
+  // Only the call that still matches that ABI can leave a void clobber.
+  if (isMIPS(Image.Arch))
+    return !Op.DoesNotReturn && Op.ScalarCallSignature &&
+           Op.ScalarCallSignature->ReturnKind == NdTypeKind::Void &&
+           boundFloatingCallArguments(Op, Image.Arch, Image.abiFormat())
+               .has_value();
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
   // HighC can consume the call-info list before return recovery. A
@@ -398,8 +406,9 @@ public:
   }
 
   bool canJoinEntryWithVoid() const {
-    return TRI.TheArch == Arch::AArch64 && Func.CompleteLiftCoverage &&
-           !Func.SkippedSSA && Func.UnsafeIndirectBranchAddresses.empty();
+    return (TRI.TheArch == Arch::AArch64 || isMIPS(TRI.TheArch)) &&
+           Func.CompleteLiftCoverage && !Func.SkippedSSA &&
+           Func.UnsafeIndirectBranchAddresses.empty();
   }
 
   bool leavesVoid(const MedOp &Op) const {
@@ -788,9 +797,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Clobber.Value.RegOff == TRI.IntReturnReg &&
           !Clobber.PreservedPrefixSize && VoidSites.count(Clobber.CallSiteId))
         Facts.VoidCallClobbers.insert(keyOf(Clobber.Value));
-  // A conditional void call can leave either the untouched first argument
-  // or a clobber in x0. Joining them is not a machine write. Let classify
-  // inspect the incoming edges; a real write to w0/x0 still counts above.
+  // A conditional void call can leave either the untouched entry register
+  // (x0 or v0) or a clobber. Joining them is not a machine write. Let
+  // classify inspect the incoming edges. A real write still counts above.
   if (!ReturnRegisters.canJoinEntryWithVoid() || Facts.VoidCallClobbers.empty())
     Facts.WritesReturnRegister |= JoinsReturnRegister;
   Demand.settle();

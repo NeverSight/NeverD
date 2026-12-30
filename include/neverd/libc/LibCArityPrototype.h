@@ -90,6 +90,9 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
   } else if (Name == "fileno") {
     Function.ReturnType = Integer();
     Function.Params.emplace_back("stream", Pointer());
+  } else if (Name == "free") {
+    Function.ReturnType = NdType::makeVoid();
+    Function.Params.emplace_back("ptr", Pointer());
   } else if (Name == "getpid" || Name == "getppid" || Name == "getpgrp") {
     Function.ReturnType = Integer();
   } else {
