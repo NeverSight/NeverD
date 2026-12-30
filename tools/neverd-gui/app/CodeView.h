@@ -273,8 +273,10 @@ public:
   /// Show the declaration of \p name, expanding the fold that holds it.
   bool goToDeclaration(const QString &name);
   /// Inline helpers have no address in the disassembly's jump history.
-  bool canReturnFromHelper() const { return !helperReturns_.isEmpty(); }
-  bool returnFromHelper();
+  bool canNavigateHelper(bool forward) const {
+    return !(forward ? helperForward_ : helperBack_).isEmpty();
+  }
+  bool navigateHelper(bool forward);
   /// The block address the goto label \p name stands for, with the source
   /// line that defines it, when the shown code defines that label.
   std::optional<std::pair<Address, int>>
@@ -543,12 +545,14 @@ private:
     int cursorLine = 0, cursorColumn = 0, topLine = 0;
   };
   std::optional<SourcePlace> placeAfterLoad_;
-  struct HelperReturn {
-    SourcePlace call;
+  struct HelperPlace {
+    SourcePlace source;
     int horizontal;
     bool folded;
   };
-  QVector<HelperReturn> helperReturns_;
+  HelperPlace currentHelperPlace() const;
+  void clearHelperHistory();
+  QVector<HelperPlace> helperBack_, helperForward_;
   /// The places keepPlace kept, newest last, with the text they were in.
   struct KeptPlace {
     Address address = 0, function = 0;
