@@ -110,10 +110,14 @@ bool readTable(const BinaryImage &Image, const Section &Table,
     const auto Name = exportString(Names, Reference(At + 4));
     // asm-generic/export.h in 6.1 emits a literal zero for assembly
     // exports, including on PREL32 targets.
-    if (!Name || *Name <= Previous ||
-        (readLE<uint32_t>(Symbols.Bytes.data() + At + 8) &&
-         !exportString(Names, Reference(At + 8))) ||
-        !validName(*Name))
+    llvm::StringRef Namespace;
+    if (readLE<uint32_t>(Symbols.Bytes.data() + At + 8)) {
+      const auto Space = exportString(Names, Reference(At + 8));
+      if (!Space)
+        return false;
+      Namespace = *Space;
+    }
+    if (!Name || *Name <= Previous || !validName(*Name))
       return false;
     Previous = *Name;
     // A single table mixes functions, objects and per-CPU offsets.
@@ -129,7 +133,7 @@ bool readTable(const BinaryImage &Image, const Section &Table,
     std::optional<uint32_t> Version;
     if (CRCs)
       Version = readLE<uint32_t>(CRCs + At / Record * 4);
-    Entries.push_back({*Name, Address, Version});
+    Entries.push_back({*Name, Address, Version, Namespace});
   }
   return true;
 }

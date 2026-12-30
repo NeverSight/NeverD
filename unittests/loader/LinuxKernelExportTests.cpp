@@ -19,6 +19,8 @@
 
 #include "llvm/BinaryFormat/ELF.h"
 
+#include <algorithm>
+
 namespace neverd {
 namespace {
 
@@ -307,6 +309,16 @@ TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   EXPECT_EQ(Exports[2].Version, 13u);
   EXPECT_EQ(Exports[2].Name, "counters");
   EXPECT_EQ(Exports[2].Address, ARMBase + 0x170);
+  EXPECT_TRUE(Exports[0].Namespace.empty());
+  // The namespace uses its own PREL32 field. A literal zero has no
+  // namespace even when other entries point to a shared string.
+  S.Data[0x254] = 'N';
+  std::fill_n(S.Data.begin() + 0x214, 4, 0);
+  const auto Named = linuxKernelExports(Image);
+  ASSERT_EQ(Named.size(), 3u);
+  EXPECT_EQ(Named[0].Namespace, "N");
+  EXPECT_TRUE(Named[1].Namespace.empty());
+  EXPECT_EQ(Named[2].Namespace, "N");
   // Export bindings may include data. Explicit code queries additionally
   // need an exact text name, four bytes and a legal entry address.
   S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
@@ -326,6 +338,7 @@ TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   ASSERT_EQ(Text.size(), 1u);
   EXPECT_EQ(Text[0].Name, "alpha");
   EXPECT_EQ(Text[0].Version, 7u);
+  EXPECT_EQ(Text[0].Namespace, "N");
   EXPECT_EQ(linuxArm64TextExports(Image, ARMBase + 0x100).size(), 1u);
   EXPECT_TRUE(linuxArm64TextExports(Image, ARMBase + 0x104).empty());
   EXPECT_TRUE(linuxArm64TextExports(Image, ARMBase + 0x110).empty());
@@ -340,6 +353,11 @@ TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   S.Flags = SegmentFlags::Readable;
   EXPECT_TRUE(linuxArm64TextExports(Image).empty());
   S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  std::fill_n(S.Data.begin() + 0x214, 4, 0x7f);
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+  EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+  std::fill_n(S.Data.begin() + 0x214, 4, 0);
+  ASSERT_EQ(linuxKernelExports(Image).size(), 3u);
   Meta->ExportBoundaries["__stop___kcrctab"] -= 4;
   EXPECT_TRUE(linuxKernelExports(Image).empty());
   EXPECT_TRUE(linuxArm64TextExports(Image).empty());

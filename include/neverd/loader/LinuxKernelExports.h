@@ -34,6 +34,8 @@ struct LinuxKernelExport {
   llvm::StringRef Name;
   va_t Address;
   std::optional<uint32_t> Version;
+  /// Empty for an unqualified export or a zero assembly namespace field.
+  llvm::StringRef Namespace = {};
 };
 
 /// Read both ordered tables as a unit, with matching __kcrctab entries when
