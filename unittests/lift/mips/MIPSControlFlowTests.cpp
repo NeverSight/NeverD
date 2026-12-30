@@ -20,6 +20,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/LowNoReturn.h"
+#include "neverd/ir/low/MIPS/MIPSPICGlobalPointer.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -87,6 +88,197 @@ unsigned sourceCheckCount(const MedFunc &Med, Arch Target, Intrinsic ID) {
       ++Count;
   });
   return Count;
+}
+
+TEST(MIPSEntryGP, RequiresTheSameIncomingEdgesWhenAPathJoins) {
+  const uint32_t Code[] = {
+      0x273c3100,                // addiu gp,t9,0x3100
+      0x10800002, 0,          0, // beqz a0,load; nop; nop
+      0x8f99ff00, 0x0320f809, 0, // load t9 at gp-256 and call
+      0x03e00008, 0};
+  auto Image = image(Code, Arch::MIPS32EL);
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = MIPSABI::O32;
+  Image.MIPS->PICGP = 0x4100;
+  auto Low = build(Image);
+  auto Join =
+      std::find_if(Low.Blocks.begin(), Low.Blocks.end(),
+                   [](const LowBlock &B) { return B.StartAddr == 0x1010; });
+  ASSERT_NE(Join, Low.Blocks.end());
+  ASSERT_EQ(Join->Preds.size(), 2u);
+  const auto Captures = [&] {
+    unsigned Count = 0;
+    const auto Status = mips::analyzePICGlobalPointer(
+        Low, Image, [](va_t Slot, bool) { return Slot == 0x4000; }, nullptr,
+        [&](int, size_t, va_t) { ++Count; });
+    EXPECT_EQ(Status, mips::PICStatus::OK);
+    return Count;
+  };
+  EXPECT_EQ(Captures(), 1u);
+  std::swap(Join->Preds[0], Join->Preds[1]);
+  EXPECT_EQ(Captures(), 1u);
+  Join->Preds[0] = Join->Preds[1];
+  EXPECT_EQ(Captures(), 0u);
+  Join->Preds[0] = -1;
+  EXPECT_EQ(Captures(), 0u);
+}
+
+TEST(MIPSEntryGP, ImportEndsOnlyThePathThatCapturedItsNoReturnSlot) {
+  enum class Case {
+    Match,
+    WriteInDelaySlot,
+    OverwrittenTarget,
+    OtherPredecessor,
+    UnknownImport,
+    UserReturns,
+    PatchedSlot,
+    PatchedCode,
+    BadGP,
+    WrongWidth,
+    LostBase,
+    AnnulledLoad,
+    UserNoReturn,
+    SlotConflict,
+    Rebound,
+    PartialStore,
+    StoreAfterCapture,
+    Relocatable,
+    Unbound,
+    PriorCall,
+    ProtectedBinding,
+    OtherContinuation,
+    Misaligned
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    const bool Wide = isMIPS64(A);
+    const bool N64 = isMIPSN64(A);
+    SCOPED_TRACE(getArchName(A));
+    for (auto C : {Case::Match,
+                   Case::WriteInDelaySlot,
+                   Case::OverwrittenTarget,
+                   Case::OtherPredecessor,
+                   Case::UnknownImport,
+                   Case::UserReturns,
+                   Case::PatchedSlot,
+                   Case::PatchedCode,
+                   Case::BadGP,
+                   Case::WrongWidth,
+                   Case::LostBase,
+                   Case::AnnulledLoad,
+                   Case::UserNoReturn,
+                   Case::SlotConflict,
+                   Case::Rebound,
+                   Case::PartialStore,
+                   Case::StoreAfterCapture,
+                   Case::Relocatable,
+                   Case::Unbound,
+                   Case::PriorCall,
+                   Case::ProtectedBinding,
+                   Case::OtherContinuation,
+                   Case::Misaligned}) {
+      SCOPED_TRACE(int(C));
+      uint32_t Code[] = {
+          Wide ? 0x67bdffe0u : 0x27bdffe0u, // sp -= 32
+          Wide ? 0xffbf0018u : 0xafbf0018u, // save ra
+          N64 ? 0x67213100u : 0x27213100u,  // [d]addiu at,t9,0x3100
+          0x10800002,
+          0, // beqz a0, load
+          C == Case::OtherPredecessor ? 0x24010000u : 0u,
+          C == Case::WrongWidth ? 0x9439ff00u
+          : N64                 ? 0xdc39ff00u
+                                : 0x8c39ff00u,
+          C == Case::OverwrittenTarget ? 0x00a0c825u : 0u, // move t9,a1
+          0x0320f809,                                      // jalr t9
+          C == Case::WriteInDelaySlot ? 0x00a0c825u : 0x24040007u,
+          Wide ? 0xdfbf0018u : 0x8fbf0018u,
+          0x2402002a,
+          0x03e00008,
+          Wide ? 0x67bd0020u : 0x27bd0020u};
+      if (C == Case::Rebound)
+        Code[5] = N64 ? 0xfc25ff00u : 0xac25ff00u; // replace slot on one edge
+      if (C == Case::PartialStore)
+        Code[5] = 0xa025ff01u; // write a byte in the slot on one edge
+      if (C == Case::StoreAfterCapture)
+        Code[9] = 0xa025ff01u; // JALR has already sampled the target
+      if (C == Case::LostBase)
+        Code[3] = 0x00e0f809; // jalr a3 clobbers at
+      if (C == Case::AnnulledLoad) {
+        // The taken and skipped paths reach the same next instruction.
+        Code[3] = 0x50800001; // beql a0,zero,0x1014
+        Code[4] = Code[6];
+        Code[6] = 0;
+      }
+      if (C == Case::PriorCall || C == Case::ProtectedBinding) {
+        Code[2] = N64 ? 0x67303100u : 0x27303100u; // keep the base in s0
+        Code[3] = 0x00e0f809;                      // jalr a3
+        Code[6] = N64 ? 0xde19ff00u : 0x8e19ff00u; // load through s0
+      }
+      if (C == Case::OtherContinuation)
+        Code[3] = 0x10800006; // another path reaches the epilogue
+      if (C == Case::Misaligned)
+        ++Code[6];
+      auto Image = image(Code, A);
+      if (C == Case::ProtectedBinding) {
+        auto &Slots = Image.Segments.emplace_back();
+        Slots.VA = 0x4000;
+        Slots.Size = Slots.FileSz = Image.getPointerSize();
+        Slots.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+        Slots.ReadOnlyAfterRelocations = true;
+        Slots.Data.resize(Slots.Size);
+      }
+      Image.IsRelocatable = C == Case::Relocatable;
+      Image.MIPS.emplace();
+      Image.MIPS->HasDSP = Wide;
+      Image.MIPS->ABI = N64 ? MIPSABI::N64 : Wide ? MIPSABI::N32 : MIPSABI::O32;
+      Image.MIPS->PICGP = C == Case::BadGP ? 0x4110 : 0x4100;
+      if (C != Case::Unbound) {
+        Import I;
+        I.Name = C == Case::UnknownImport || C == Case::UserNoReturn
+                     ? "failure"
+                     : "__stack_chk_fail";
+        I.IATAddr = C == Case::Misaligned ? 0x4001 : 0x4000;
+        Image.Imports.push_back(std::move(I));
+      }
+      if (C == Case::SlotConflict)
+        Image.ConflictingImportStorageSlots.insert(0x4000);
+      if (C == Case::UserNoReturn)
+        Image.UserNoReturn[0x4000] = true;
+      if (C == Case::UserReturns)
+        Image.UserNoReturn[0x4000] = false;
+      if (C == Case::PatchedSlot)
+        Image.BytePatchRanges.emplace_back(0x4001, 1);
+      if (C == Case::PatchedCode)
+        Image.BytePatchRanges.emplace_back(0x1018, 1);
+
+      const auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      bool FoundCall = false;
+      bool Continued = false;
+      const bool Terminal =
+          C == Case::Match || C == Case::WriteInDelaySlot ||
+          C == Case::UserNoReturn || C == Case::StoreAfterCapture ||
+          C == Case::OtherContinuation || C == Case::ProtectedBinding;
+      for (const auto &B : Low.Blocks)
+        for (const auto &I : B.InstructionBoundaries) {
+          Continued |= I.Address == 0x1028;
+          if (I.Address != 0x1020)
+            continue;
+          ASSERT_FALSE(FoundCall);
+          FoundCall = true;
+          EXPECT_EQ(I.Control, LowInstructionControl::Call);
+          EXPECT_EQ(isUnconditionalNoReturn(I), Terminal);
+          ASSERT_TRUE(I.DelaySlot);
+          EXPECT_GT(I.DelaySlot->OpCount, 0u);
+          ASSERT_GT(I.OpCount, 0u);
+          EXPECT_EQ(B.Ops[I.FirstOp + I.OpCount - 1].Opcode, NdOp::INDIR_CALL);
+          if (Terminal)
+            EXPECT_TRUE(B.Succs.empty());
+        }
+      EXPECT_TRUE(FoundCall);
+      EXPECT_EQ(Continued, !Terminal || C == Case::OtherContinuation);
+    }
+  }
 }
 
 TEST(MIPSAccessChecks, AnEarlierCheckOnlyCoversTheSameAddressResidue) {
