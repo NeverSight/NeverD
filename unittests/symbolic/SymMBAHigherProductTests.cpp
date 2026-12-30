@@ -250,6 +250,39 @@ TEST(SymMBAHigherProduct, QuotientsOnlyEqualOneBitCofactorColumns) {
   }
 }
 
+TEST(SymMBAHigherProduct, DistinctShiftCoordinatesRejectAOneProductReading) {
+  for (unsigned W : {3u, 5u, 9u, 32u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto A = C.mkOr(C.mkOne(W), C.mkAdd(X, Y));
+    auto B = C.mkOr(X, C.mkNot(Y));
+    auto R = C.mkLShr(X, Y);
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    Opts.VerifySamples = 0;
+    for (auto L : {C.mkAShr(C.mkNot(X), Y), C.mkLShr(C.mkNot(X), Y)}) {
+      SCOPED_TRACE(W);
+      auto Input = C.mkAdd(C.mkMul(A, L), C.mkMul(B, R));
+      auto Reduced = simplifyMBADeep(C, Input, Opts);
+      EXPECT_LT(Reduced.Work, Opts.MaxWork);
+      EXPECT_NE(Reduced.Outcome, MBAOutcome::BudgetExhausted);
+      SymEvalPlan Before(C, Input), After(C, Reduced.Expr);
+      for (unsigned I = 0; I < 8; ++I)
+        for (unsigned J : {0u, 1u, 2u, W - 1, W, W + 1}) {
+          uint64_t In[] = {I, J};
+          EXPECT_EQ(Before.evalU64(In), After.evalU64(In));
+        }
+    }
+    // The two factors can still share a shift or share the gate.
+    auto Q = C.mkLShr(C.mkNot(X), Y);
+    for (auto E : {C.mkAdd(C.mkMul(A, R), C.mkMul(B, R)),
+                   C.mkAdd(C.mkMul(A, R), C.mkMul(A, Q))}) {
+      auto Full = simplifyMBADeep(C, E);
+      EXPECT_LT(Full.SizeAfter, Full.SizeBefore);
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, IndependentOrLeavesMeetTheirBudgetedBounds) {
   for (unsigned W : {3u, 5u, 9u, 64u, 129u}) {
     SCOPED_TRACE(W);
