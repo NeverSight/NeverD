@@ -741,7 +741,7 @@ bool hasMIPSSourceReturnTargets(
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
-    Frames->ReturnsNonFrameWord = false;
+    Frames->ReturnedWord = MIPSReturnFrameFacts::WordOrigin::Unknown;
     Frames->NeededResultTarget = InvalidVA;
   }
   if (auto Error = validateLowInstructionBoundaries(
@@ -851,6 +851,7 @@ bool hasMIPSSourceReturnTargets(
   std::map<const MedBlock *, int> BlockIndices;
   const auto &TRI = getTargetRegInfo(Target);
   bool QualifiedMemory = true;
+  bool HasStores = false;
   llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
@@ -886,6 +887,7 @@ bool hasMIPSSourceReturnTargets(
           mipsScalarMedShapeIsValid(Op, Target);
       if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && Op.NumInputs)
         MemoryAddresses.push_back(Op.Inputs[0]);
+      HasStores |= safety::detail::isStackMemoryWrite(Op.Opcode);
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         // A terminal transfer runs after the frame has been dismantled.
         // Its arguments and outgoing area cannot affect an earlier restore.
@@ -1176,8 +1178,9 @@ bool hasMIPSSourceReturnTargets(
   // leaf. Other live-ins, including the caller's saved registers, may carry a
   // pointer to the caller's own frame. They cannot justify publishing v0.
   const auto IntegerLayout = TRI.integerArgumentLayout(Format);
-  const bool CheckLeaf = Frames && !HasCalls && QualifiedMemory &&
-                         MemoryAddresses.empty() && !SourceResultOperands &&
+  using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
+  const bool CheckLeaf = Frames && !HasCalls && QualifiedMemory && !HasStores &&
+                         MergeStores.empty() && !SourceResultOperands &&
                          SavedFPRs.empty() && Function.Blocks.size() == 1;
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
@@ -1197,11 +1200,17 @@ bool hasMIPSSourceReturnTargets(
         Call.Output.Size != TRI.addressRegisterBytes())
       return false;
     const auto TargetVA = Call.Inputs[0].ConstVal;
-    if (!Frames->NonFrameResults ||
-        !Frames->NonFrameResults->contains(TargetVA)) {
+    auto Origin = WordOrigin::Unknown;
+    if (const auto *Origins = Frames->CalleeResults)
+      if (auto It = Origins->find(TargetVA); It != Origins->end())
+        Origin = It->second;
+    if (Origin == WordOrigin::Unknown) {
       NeedResult(TargetVA);
       return false;
     }
+    if (Origin == WordOrigin::ExternalRead &&
+        !BeforeFrameEscape(Block, &Call - Block.Ops.data()))
+      return false;
     // The result may be any incoming argument. Check the physical values
     // at this transfer, including the delay slot, before sharing its origin
     // with a later call or memory access. A guard on a different use of the
@@ -1248,9 +1257,12 @@ bool hasMIPSSourceReturnTargets(
     bool Safe = false;
     if (!D.Ambiguous && safety::detail::isAuthenticatedNonFrameEntryRegister(
                             Function, V, TRI.StackPointer, TRI.FramePointer)) {
-      Safe =
-          !CheckLeaf || (V.Size == TRI.FullRegWidth &&
-                         llvm::is_contained(IntegerLayout.Registers, V.RegOff));
+      // A load through an incoming argument can observe the caller's
+      // spill slots. Only follow external reads rooted independently of
+      // all register live-ins. Keep the loads and their guards intact.
+      Safe = !CheckLeaf ||
+             (MemoryAddresses.empty() && V.Size == TRI.FullRegWidth &&
+              llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
       const size_t Before = Cycles;
@@ -1844,9 +1856,11 @@ bool hasMIPSSourceReturnTargets(
             TRI.IntReturnReg < Out.RegOff + Out.Size)
           Result = &Out;
       }
-      Frames->ReturnsNonFrameWord =
-          Result && Result->RegOff == TRI.IntReturnReg &&
-          Result->Size == TRI.FullRegWidth && IsNonFrame(*Result);
+      if (Result && Result->RegOff == TRI.IntReturnReg &&
+          Result->Size == TRI.FullRegWidth && IsNonFrame(*Result))
+        Frames->ReturnedWord = MemoryAddresses.empty()
+                                   ? WordOrigin::NonFrame
+                                   : WordOrigin::ExternalRead;
     }
   }
   if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
@@ -1864,8 +1878,9 @@ bool hasMIPSSourceReturnTargets(
              !Call.ScalarCallSignature->Scalars.front().Pointer &&
              Call.Output.Size == TRI.PointerSize && IsNonFrame(Call.Output);
     };
-    Frames->ReturnsNonFrameWord = mips::returnsAllocation(
-        Function, Target, Definitions, Graph, Allocates, Remaining);
+    if (mips::returnsAllocation(Function, Target, Definitions, Graph, Allocates,
+                                Remaining))
+      Frames->ReturnedWord = WordOrigin::NonFrame;
   }
   if (Frames && BorrowEnd && !RestoreTails)
     Frames->WritesBelowEntry =

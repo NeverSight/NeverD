@@ -3628,6 +3628,15 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
     Missing,
     Scratch,
     Memory,
+    FrameRead,
+    SavedRead,
+    DataRead,
+    DataChain,
+    DataWithWrite,
+    DataWithArgument,
+    DataAfterStore,
+    OmittedDataRead,
+    OmittedPatchedRead,
     Replaced,
     FrameArgument,
     Indirect,
@@ -3639,21 +3648,29 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   };
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (auto C :
-         {Case::Argument,        Case::Literal,        Case::LogicalShift,
-          Case::ArithmeticShift, Case::Compare,        Case::SignedCompare,
-          Case::MoveZero,        Case::MoveNonzero,    Case::FrameShift,
-          Case::FrameCount,      Case::FrameCompare,   Case::FrameCondition,
-          Case::Missing,         Case::Scratch,        Case::Memory,
-          Case::Replaced,        Case::FrameArgument,  Case::Indirect,
-          Case::Omitted,         Case::OmittedLiteral, Case::OmittedScratch,
-          Case::OmittedPatched,  Case::OmittedOutside}) {
+    for (auto C : {Case::Argument,         Case::Literal,
+                   Case::LogicalShift,     Case::ArithmeticShift,
+                   Case::Compare,          Case::SignedCompare,
+                   Case::MoveZero,         Case::MoveNonzero,
+                   Case::FrameShift,       Case::FrameCount,
+                   Case::FrameCompare,     Case::FrameCondition,
+                   Case::Missing,          Case::Scratch,
+                   Case::Memory,           Case::FrameRead,
+                   Case::SavedRead,        Case::DataRead,
+                   Case::DataChain,        Case::DataWithWrite,
+                   Case::DataWithArgument, Case::DataAfterStore,
+                   Case::OmittedDataRead,  Case::OmittedPatchedRead,
+                   Case::Replaced,         Case::FrameArgument,
+                   Case::Indirect,         Case::Omitted,
+                   Case::OmittedLiteral,   Case::OmittedScratch,
+                   Case::OmittedPatched,   Case::OmittedOutside}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       const bool Wide = isMIPS64(A);
-      const bool Omitted = C == Case::Omitted || C == Case::OmittedLiteral ||
-                           C == Case::OmittedScratch ||
-                           C == Case::OmittedPatched ||
-                           C == Case::OmittedOutside;
+      const bool Omitted =
+          C == Case::Omitted || C == Case::OmittedLiteral ||
+          C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
+          C == Case::OmittedScratch || C == Case::OmittedPatched ||
+          C == Case::OmittedOutside;
       // Publish the first result, then call again. A terminal store proof
       // cannot cover this. The executed delay slots supply both arguments.
       std::array<uint32_t, 10> Caller{
@@ -3667,7 +3684,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           Wide ? 0xdfbf0018u : 0x8fbf0018u, // restore ra
           0x03e00008,
           Wide ? 0x67bd0020u : 0x27bd0020u};
-      std::array<uint32_t, 3> Callee{
+      std::vector<uint32_t> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
       if (C == Case::Literal || C == Case::OmittedLiteral)
@@ -3698,6 +3715,27 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Callee[2] = 0x02201025; // or v0,s1,zero
       if (C == Case::Memory)
         Callee[2] = 0x8c820000; // lw v0,0(a0)
+      if (C == Case::FrameRead)
+        Callee[2] = 0x8fa20000; // lw v0,0(sp)
+      if (C == Case::SavedRead)
+        Callee[2] = 0x8e220000; // lw v0,0(s1)
+      if (C == Case::DataRead || C == Case::DataAfterStore ||
+          C == Case::OmittedDataRead || C == Case::OmittedPatchedRead) {
+        // An external read with no register live-in. The caller must not
+        // have published anything before this call, even in its slot.
+        Callee = {0x3c020001, 0x03e00008, 0x8c420178}; // lw v0,0x10178
+        if (C == Case::DataAfterStore)
+          Caller[3] = 0xae110000; // sw s1,0(s0)
+      }
+      if (C == Case::DataChain)
+        Callee = {0x3c020001, Wide && !isMIPSN32(A) ? 0xdc420178u : 0x8c420178u,
+                  0x03e00008, 0x8c420000}; // lw v0,0(v0)
+      if (C == Case::DataWithWrite)
+        Callee = {0x3c020001, 0x8c420178, 0x03e00008,
+                  0xace20000}; // sw v0,0(a3)
+      if (C == Case::DataWithArgument)
+        Callee = {0x3c020001, 0x8c420178, 0x03e00008,
+                  0x00441025}; // or v0,v0,a0
       if (C == Case::Replaced)
         Callee[2] = 0x03a01025; // or v0,sp,zero
       if (C == Case::FrameArgument)
@@ -3717,7 +3755,9 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       }
       File.Bytes[0xe5] = Wide ? 2 : 1;
       File.Bytes[0xe7] = 1; // hard double requires an exact return link
-      File.Bytes.resize(0x18c);
+      File.Bytes.resize(0x180 + Callee.size() * 4);
+      if (C == Case::DataChain)
+        File.put(0x178, 0x10170, Wide && !isMIPSN32(A) ? 8 : 4);
       const size_t P = File.Is64 ? 64 : 52;
       File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
       File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
@@ -3732,7 +3772,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
-      if (C == Case::OmittedPatched)
+      if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
       for (bool LLVM : {false, true}) {
         SCOPED_TRACE(LLVM);
@@ -3749,7 +3789,9 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                       C == Case::LogicalShift || C == Case::ArithmeticShift ||
                       C == Case::Compare || C == Case::SignedCompare ||
                       C == Case::MoveZero || C == Case::MoveNonzero ||
-                      C == Case::Omitted || C == Case::OmittedLiteral)
+                      C == Case::DataRead || C == Case::DataChain ||
+                      C == Case::OmittedDataRead || C == Case::Omitted ||
+                      C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),

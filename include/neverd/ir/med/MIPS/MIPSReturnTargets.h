@@ -16,6 +16,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstdint>
+#include <map>
 #include <set>
 
 namespace neverd {
@@ -53,10 +54,13 @@ struct MIPSReturnFrameFacts {
   const std::set<va_t> *ConfinedCallees = nullptr;
   bool WritesBelowEntry = false;
   bool NeedsCallees = false;
-  /// A completed callee supplies all of v0 from integer arguments, literals
-  /// or bound allocations. The caller still has to check its arguments.
-  const std::set<va_t> *NonFrameResults = nullptr;
-  bool ReturnsNonFrameWord = false;
+  /// NonFrame covers literals, integer arguments and bound allocations.
+  /// ExternalRead also requires that the caller has not exposed its frame.
+  /// Both describe all of v0 and require checking the physical arguments.
+  enum class WordOrigin : uint8_t { Unknown, NonFrame, ExternalRead };
+  using ResultOrigins = std::map<va_t, WordOrigin>;
+  const ResultOrigins *CalleeResults = nullptr;
+  WordOrigin ReturnedWord = WordOrigin::Unknown;
   /// Direct target needed for a value that could expose this frame.
   va_t NeededResultTarget = InvalidVA;
 };

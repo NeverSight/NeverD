@@ -2290,8 +2290,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
            !SourceSites.contains(Body.Entry) &&
            !SourceEntryHints.contains(Body.Entry);
   };
-  // Both sets must outlive every conversion that borrows the frame facts.
-  std::set<va_t> NonFrameResults;
+  // The evidence must outlive every conversion that borrows the frame facts.
+  MIPSReturnFrameFacts::ResultOrigins CalleeResults;
   std::set<va_t> ConfinedCallees;
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
@@ -2526,8 +2526,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       }
       if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
-      if (MIPSFrames[I].ReturnsNonFrameWord)
-        NonFrameResults.insert(Result.LowFuncs[I].Entry);
+      if (MIPSFrames[I].ReturnedWord !=
+          MIPSReturnFrameFacts::WordOrigin::Unknown)
+        CalleeResults.emplace(Result.LowFuncs[I].Entry,
+                              MIPSFrames[I].ReturnedWord);
     }
     // A single-function request may omit the direct callee whose result the
     // caller needs. Inspect at most one target per failed caller, once per
@@ -2562,21 +2564,23 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             try {
               const auto Converted =
                   Callee.convert(Body, Img.Arch, Img.abiFormat());
-              if (!Converted.SkippedSSA && Facts.ReturnsNonFrameWord)
-                NonFrameResults.insert(Body.Entry);
+              if (!Converted.SkippedSSA &&
+                  Facts.ReturnedWord !=
+                      MIPSReturnFrameFacts::WordOrigin::Unknown)
+                CalleeResults.emplace(Body.Entry, Facts.ReturnedWord);
             } catch (const LowToMedConversionError &) {
               // Keep the caller's original error for an unproved result.
             }
           });
     }
-    if (!ConfinedCallees.empty() || !NonFrameResults.empty()) {
+    if (!ConfinedCallees.empty() || !CalleeResults.empty()) {
       std::vector<size_t> Pending;
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
             ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
-             NonFrameResults.contains(MIPSFrames[I].NeededResultTarget))) {
+             CalleeResults.contains(MIPSFrames[I].NeededResultTarget))) {
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
-          MIPSFrames[I].NonFrameResults = &NonFrameResults;
+          MIPSFrames[I].CalleeResults = &CalleeResults;
           Pending.push_back(I);
         }
       Reconvert(Pending);
