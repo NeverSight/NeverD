@@ -4212,6 +4212,11 @@ static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
                                         const ListedNames &Names,
                                         llvm::ArrayRef<Export> Exports,
                                         const ImageNames *Queries = nullptr) {
+  // For a local body with few possible aliases, index its names
+  // directly. Avoid collecting the entire import list on every read.
+  if (Queries && Entries.size() == 1 &&
+      Exports.size() < Queries->Imports.size())
+    Queries = nullptr;
   // A whole listing only asks about import spellings. Keep references
   // into the import map local to this scan. Later walks may add stubs
   // to it, but each such stub reuses its slot's spelling.
