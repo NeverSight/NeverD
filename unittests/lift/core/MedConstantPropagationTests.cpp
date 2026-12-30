@@ -451,6 +451,217 @@ const MedOp *sumOf(const MedFunc &Func, MedVar Address) {
   return nullptr;
 }
 
+TEST(MedConstantPropagation, AReadOnlyDistanceFromTheImageBaseNamesData) {
+  constexpr va_t Base = 0x140000000;
+  constexpr va_t Slot = Base + 0x2000, Data = Base + 0x3000;
+  enum class Way {
+    Direct,
+    Reversed,
+    ZeroFill,
+    Arm64,
+    Writable,
+    Truncated,
+    Fixup,
+    Ambiguous,
+    AmbiguousTarget,
+    Code,
+    Dispatch,
+    PartialDispatch,
+    OtherBase,
+    ScalarBase,
+    CodeBase,
+    OwnedBase,
+    ScalarSlot,
+    OwnedSlot,
+    SignedDistance,
+    ComputedSlot,
+    ComputedChoice,
+    Choice,
+    RelocatedChoice,
+    DispatchChoice,
+    UnmappedChoice,
+    NoHeaders,
+    Unmapped,
+  };
+  for (Way How :
+       {Way::Direct,         Way::Reversed,        Way::ZeroFill,
+        Way::Arm64,          Way::Writable,        Way::Truncated,
+        Way::Fixup,          Way::Ambiguous,       Way::AmbiguousTarget,
+        Way::Code,           Way::Dispatch,        Way::PartialDispatch,
+        Way::OtherBase,      Way::ScalarBase,      Way::CodeBase,
+        Way::OwnedBase,      Way::ScalarSlot,      Way::OwnedSlot,
+        Way::SignedDistance, Way::ComputedSlot,    Way::ComputedChoice,
+        Way::Choice,         Way::RelocatedChoice, Way::DispatchChoice,
+        Way::UnmappedChoice, Way::NoHeaders,       Way::Unmapped}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    BinaryImage Image;
+    Image.Arch = How == Way::Arm64 ? Arch::AArch64 : Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Base;
+    Image.PEHeaderBytes = How == Way::NoHeaders ? 0 : 0x400;
+    Segment Table;
+    Table.VA = Slot;
+    Table.Flags = SegmentFlags::Readable;
+    if (How == Way::Writable)
+      Table.Flags = Table.Flags | SegmentFlags::Writable;
+    Table.Size = Table.FileSz = 4;
+    Table.Data = {0x14, 0x30, 0, 0};
+    const bool Chooses = How == Way::Choice || How == Way::ComputedChoice ||
+                         How == Way::RelocatedChoice ||
+                         How == Way::DispatchChoice ||
+                         How == Way::UnmappedChoice;
+    if (Chooses) {
+      Table.Size = Table.FileSz = 8;
+      Table.Data.insert(Table.Data.end(), {4, 0x30, 0, 0});
+      if (How == Way::UnmappedChoice)
+        Table.Data[5] = 0x40;
+      if (How == Way::RelocatedChoice)
+        Image.DataPtrRelocSlots.insert(Slot + 4);
+    }
+    if (How == Way::Truncated)
+      --Table.FileSz;
+    Image.Segments.push_back(Table);
+    if (How == Way::Ambiguous)
+      Image.Segments.push_back(Table);
+    if (How == Way::Fixup)
+      Image.DataPtrRelocSlots.insert(Slot + 2);
+    Segment Target;
+    Target.VA = Data;
+    Target.Flags =
+        SegmentFlags::Readable |
+        (How == Way::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    Target.Size = Target.FileSz = 0x20;
+    if (How == Way::ZeroFill)
+      Target.FileSz = 0;
+    Target.Data.resize(Target.Size);
+    if (How == Way::AmbiguousTarget)
+      Image.Segments.push_back(Target);
+    if (How != Way::Unmapped)
+      Image.Segments.push_back(std::move(Target));
+    for (const auto &S : Image.Segments) {
+      Section Part;
+      Part.VA = S.VA;
+      Part.Size = S.Size;
+      Part.FileSz = S.FileSz;
+      Part.Flags = S.Flags;
+      Image.Sections.push_back(std::move(Part));
+    }
+    LowFunc Low;
+    Low.Entry = Base + 0x1000;
+    Low.Blocks.resize(1);
+    auto &Block = Low.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 0x20;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Seq = static_cast<int>(Block.Ops.size());
+      Op.Addr = Low.Entry + Op.Seq * 4;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(Op);
+    };
+    const auto Anchor =
+        How == Way::ScalarBase ? NdVar::scalar(Base, 8)
+        : How == Way::CodeBase ? NdVar::codeAddress(Base, 8)
+        : How == Way::OwnedBase
+            ? NdVar::dataAddress(Base, 8, Base)
+            : NdVar::address(Base + (How == Way::OtherBase ? 1 : 0), 8);
+    const auto Distance = NdVar::tmp(0x100, 4);
+    const auto Wide = NdVar::tmp(0x108, 8);
+    const auto Address = NdVar::tmp(0x110, 8);
+    auto Source = How == Way::ScalarSlot  ? NdVar::scalar(Slot, 8)
+                  : How == Way::OwnedSlot ? NdVar::dataAddress(Slot, 8, Data)
+                                          : NdVar::address(Slot, 8);
+    const auto Computed = [&](uint64_t Offset) {
+      const auto Pointer = NdVar::tmp(0x120 + Offset * 2, 8);
+      Add(NdOp::INT_ADD, Pointer,
+          {NdVar::address(Base, 8), NdVar::scalar(Slot - Base + Offset, 8)});
+      return Pointer;
+    };
+    if (How == Way::ComputedSlot)
+      Source = Computed(0);
+    if (Chooses) {
+      const auto First = How == Way::ComputedChoice ? Computed(0) : Source;
+      const auto Second = How == Way::ComputedChoice
+                              ? Computed(4)
+                              : NdVar::address(Slot + 4, 8);
+      Source = NdVar::tmp(0x118, 8);
+      Add(NdOp::SELECT, Source, {NdVar::reg(x86reg::RCX, 1), Second, First});
+    }
+    Add(NdOp::LOAD, Distance, {Source});
+    Add(How == Way::SignedDistance ? NdOp::INT_SEXT : NdOp::INT_ZEXT, Wide,
+        {Distance});
+    Add(NdOp::INT_ADD, Address,
+        {How == Way::Reversed ? Wide : Anchor,
+         How == Way::Reversed ? Anchor : Wide});
+    const auto Result =
+        NdVar::reg(getTargetRegInfo(Image.Arch).IntReturnReg, 4);
+    Add(NdOp::LOAD, Result, {Address});
+    const auto ReadVA = Block.Ops.back().Addr;
+    Add(NdOp::RETURN, {}, {Result});
+    if (How == Way::Dispatch || How == Way::PartialDispatch ||
+        How == Way::DispatchChoice) {
+      JumpTable Dispatch;
+      Dispatch.AnalysisOnly = true;
+      Dispatch.InsnAddr = Low.Entry + 0x18;
+      Dispatch.BaseAddr = How == Way::Dispatch ? Data : Slot + 2;
+      if (How == Way::DispatchChoice)
+        Dispatch.BaseAddr = Slot + 4;
+      Dispatch.HasBaseAddr = true;
+      Dispatch.EntrySize = Dispatch.EntryStride = 4;
+      Dispatch.StorageRanges.push_back({Dispatch.BaseAddr, 4, 4, 8});
+      Low.JumpTables.push_back(std::move(Dispatch));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "image-relative-read"));
+    const MedOp *Read = nullptr;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD && Op.Addr == ReadVA)
+          Read = &Op;
+    ASSERT_NE(Read, nullptr);
+    auto Value = Read->Inputs[0];
+    if (const MedOp *Sum = sumOf(Med, Value); Sum && Sum->Opcode == NdOp::COPY)
+      Value = Sum->Inputs[0];
+    if (How == Way::Direct || How == Way::ComputedSlot ||
+        How == Way::Reversed || How == Way::ZeroFill || How == Way::Arm64) {
+      EXPECT_TRUE(Value.isConst());
+      EXPECT_EQ(Value.ConstVal, Data + 20);
+      EXPECT_TRUE(isExactAddressProvenance(Value.Provenance));
+      EXPECT_FALSE(isCodeAddressProvenance(Value.Provenance));
+    } else if (Chooses) {
+      const auto *Sum = sumOf(Med, Value);
+      ASSERT_NE(Sum, nullptr);
+      if (How == Way::Choice || How == Way::ComputedChoice) {
+        ASSERT_EQ(Sum->Opcode, NdOp::SELECT);
+        ASSERT_EQ(Sum->NumInputs, 3);
+        EXPECT_FALSE(Sum->Inputs[0].isConst());
+        EXPECT_EQ(Sum->Inputs[1].ConstVal, Data + 4);
+        EXPECT_EQ(Sum->Inputs[2].ConstVal, Data + 20);
+        for (unsigned I : {1, 2}) {
+          EXPECT_TRUE(Sum->Inputs[I].isConst());
+          EXPECT_TRUE(isExactAddressProvenance(Sum->Inputs[I].Provenance));
+        }
+      } else {
+        EXPECT_EQ(Sum->Opcode, NdOp::INT_ADD);
+      }
+    } else if (How == Way::ScalarBase) {
+      // Integer arithmetic may fold to the same bits. It cannot acquire
+      // address provenance just because this number matches the image base.
+      EXPECT_FALSE(Value.isConst() && isAddressProvenance(Value.Provenance));
+    } else {
+      EXPECT_FALSE(Value.isConst());
+    }
+  }
+}
+
 TEST(MedConstantPropagation, ATableAtADistanceFromTheImageBaseIsItsAddress) {
   // MSVC keeps the image's base in a register and reads a table as
   // `[base + index * 4 + distance]`, or forms `index * 4 + distance` first.

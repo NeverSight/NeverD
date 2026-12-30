@@ -12,6 +12,54 @@ word_at:
 	movl	Words@IMGREL(%r9,%rax,4), %eax
 	retq
 
+# The distances themselves are in memory. They name interior elements of
+# two tables that the linker lays out independently.
+	.section	.rdata,"dr"
+	.p2align	2
+.Lsource:
+	.long	Words@IMGREL+20
+	.globl	DestinationRVA
+DestinationRVA:
+.Ldestination:
+	.long	Counts@IMGREL+20
+	.globl	AlternateRVA
+AlternateRVA:
+	.long	Counts@IMGREL+36
+	.text
+	.globl	copy_at_distances
+	.p2align	4
+copy_at_distances:
+	leaq	__ImageBase(%rip), %r9
+	movl	.Lsource(%rip), %eax
+	movl	(%r9,%rax), %edx
+	movl	.Ldestination(%rip), %r8d
+	movl	%edx, (%r9,%r8)
+	retq
+
+# The DWORD has both a scalar consumer and an address consumer.
+	.globl	destination
+	.p2align	4
+destination:
+	movl	.Ldestination(%rip), %eax
+	movl	%eax, (%rcx)
+	leaq	__ImageBase(%rip), %r9
+	addq	%r9, %rax
+	retq
+
+# Select the slot first. The selected number still has a scalar reader.
+	.globl	chosen_destination
+	.p2align	4
+chosen_destination:
+	leaq	.Ldestination(%rip), %r8
+	leaq	AlternateRVA(%rip), %rax
+	testl	%ecx, %ecx
+	cmovneq	%rax, %r8
+	movl	(%r8), %eax
+	movl	%eax, (%rdx)
+	leaq	__ImageBase(%rip), %r9
+	addq	%r9, %rax
+	retq
+
 # The distance is added to the index first, and the base last.
 	.globl	count_more
 	.p2align	4

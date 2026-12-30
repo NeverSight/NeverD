@@ -150,6 +150,12 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address, size_t &Work,
                                                      size_t Limit);
 
+/// Read a PE32+ DWORD from uniquely mapped immutable data and check that
+/// its distance from the image base leads to mapped data. The caller must
+/// prove the addition of that base. Other uses still read the original bits.
+std::optional<uint32_t> readImmutablePEDataRVA(const BinaryImage &Image,
+                                               va_t Address);
+
 /// Read a PE32+ DIR64 jump-table slot. Both storage and target instructions
 /// must be immutable. A case may lie inside a function, so this read does
 /// not authenticate a callable entry. The caller proves the dispatch bounds.

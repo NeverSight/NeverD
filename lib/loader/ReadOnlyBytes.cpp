@@ -1380,6 +1380,27 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                 Limit);
 }
 
+std::optional<uint32_t> readImmutablePEDataRVA(const BinaryImage &Image,
+                                               va_t Address) {
+  if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image) ||
+      !Image.PEHeaderBytes || Image.imageBaseOffset(Address))
+    return std::nullopt;
+  const auto Bytes = readImmutableImageBytes(Image, Address, sizeof(uint32_t));
+  if (!Bytes)
+    return std::nullopt;
+  const uint32_t RVA = llvm::support::endian::read32le(Bytes->data());
+  if (RVA < Image.PEHeaderBytes || RVA >= InvalidVA - Image.Base)
+    return std::nullopt;
+  // Only the distance needs file-backed immutable bytes. The destination
+  // may be writable and can lie in the zero-filled tail of a section.
+  const va_t Target = Image.Base + RVA;
+  if (!mappedBytes<false>(Image, Target, 1, false) ||
+      Image.getSectionFor(Target)->isExecutable() ||
+      Image.getSegmentFor(Target)->isExecutable())
+    return std::nullopt;
+  return RVA;
+}
+
 std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address) {
   if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image))
