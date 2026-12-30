@@ -13,7 +13,6 @@
 
 #include "llvm/ADT/StringExtras.h"
 
-#include <functional>
 namespace neverd {
 namespace {
 using Key = std::tuple<Intrinsic, uint32_t, NdMemoryAddressSpace>;
@@ -283,7 +282,7 @@ std::string HighCWriter::renderX87ContextCall(const HighExpr &E) {
                       {Storage + ".bytes"}, MemoryIdentifiers);
   }
   const auto It = X87ContextHelperNames.find(K);
-  if (It == X87ContextHelperNames.end())
+  if (It == X87ContextHelperNames.end() || It->second.empty())
     return renderBody(E.IntrinsicId, std::get<1>(K), E.MemoryAddressSpace, Args,
                       MemoryIdentifiers);
   std::string Text = It->second + "(";
@@ -301,24 +300,14 @@ std::string HighCWriter::renderX87ContextCall(const HighExpr &E) {
   return Text + ")";
 }
 
-void HighCWriter::writeX87ContextHelpers(const std::vector<HighFunc> &Funcs) {
-  HighExprSet Seen;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
-      return;
-    if (E->Kind == ExprKind::Call && isX87ContextIntrinsic(E->IntrinsicId)) {
-      if (!x87ContextHighShapeIsValid(*E, Opts.TheArch))
-        llvm::report_fatal_error("invalid HighC complete x87 context contract");
-      if (E->IntrinsicId != Intrinsic::X87ContextBegin)
-        X87ContextHelperNames.try_emplace(key(*E), "");
-    }
-    for (const auto &Child : E->Operands)
-      Visit(Child);
-    Visit(E->IndirectTarget);
-  };
-  for (const auto &F : Funcs)
-    walkStmts(F.Body,
-              [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
+void HighCWriter::collectX87ContextHelper(const HighExpr &E) {
+  if (!x87ContextHighShapeIsValid(E, Opts.TheArch))
+    llvm::report_fatal_error("invalid HighC complete x87 context contract");
+  if (E.IntrinsicId != Intrinsic::X87ContextBegin)
+    X87ContextHelperNames.try_emplace(key(E), "");
+}
+
+void HighCWriter::writeX87ContextHelpers() {
   for (auto &[K, Name] : X87ContextHelperNames) {
     Name = GlobalIdentifierAllocator.allocate(helperStem(K));
     const auto [Id, Selector, Space] = K;

@@ -368,7 +368,8 @@ public:
   std::set<std::string> writeIncludes(const std::vector<HighFunc> &Funcs,
                                       llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
-  void writeX87ContextHelpers(const std::vector<HighFunc> &Funcs);
+  void collectX87ContextHelper(const HighExpr &E);
+  void writeX87ContextHelpers();
   std::string renderX87ContextCall(const HighExpr &E);
   void writeX64SyscallHelper();
   void writeX64WindowsSyscallHelper();

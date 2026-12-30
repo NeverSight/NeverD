@@ -89,6 +89,72 @@ TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
     Chain.pop_back();
 }
 
+TEST(HighCParamUsage, UnitHelpersReachCallsThroughComputedTargets) {
+  for (bool Headers : {false, true})
+    for (bool Stack : {false, true}) {
+      SCOPED_TRACE(testing::Message() << Headers << Stack);
+      HighFunc F = makeFunction(0);
+      auto Call = HighExpr::makeCall("indirect", InvalidVA, {});
+      Call->IsIndirectCall = true;
+      Call->Type = F.ReturnType;
+      if (Stack) {
+        auto Input = HighExpr::makeUndef(8);
+        Input->Var = MedVar::makeUnspecified(8, Arch::X64);
+        Input->Var.SSAVer = 1;
+        Input->Var.AddressOwnerVA = F.Entry;
+        Input->Var.StackOff = 32;
+        Call->IndirectTarget = Input;
+      } else {
+        auto Read =
+            HighExpr::makeCall("neverd_x87_read_mmx", InvalidVA,
+                               {makeParam(0), HighExpr::makeConst(3, 4)});
+        Read->IntrinsicId = Intrinsic::X87ContextMMXRead;
+        Read->Type = NdType::makeInt(8);
+        Call->IndirectTarget = Read;
+      }
+      F.Body.front().RetVal = Call;
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X64;
+      Options.Format = BinaryFormat::COFF;
+      Options.EmitIncludes = Headers;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      HighCWriter Writer(Out, Options, nullptr);
+      Writer.writeAll({F});
+      if (Stack) {
+        ASSERT_NE(Text.find("#define NEVERD_WIN64_CALL_STACK_U64"),
+                  std::string::npos)
+            << Text;
+        EXPECT_NE(
+            Text.find("NEVERD_WIN64_CALL_STACK_U64(", Text.find("fan_0(")),
+            std::string::npos)
+            << Text;
+        if (Headers) {
+          const std::string Source = Text + R"c(
+static int reads;
+static int64_t target(void) { return 42; }
+static int64_t wrong(void) { return -1; }
+uint64_t neverd_win64_call_stack_u64(uint64_t pc, uint32_t offset) {
+  ++reads;
+  return (uintptr_t)(pc == 0x401000 && offset == 32 ? target : wrong);
+}
+int main(void) {
+  return fan_0(0, 0, 0, 0, 0, 0) != 42 || reads != 1;
+}
+)c";
+          for (const char *Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(Source, {Level});
+        }
+      } else {
+        const auto Helper = Text.find("neverd_x87_read_mmx_3(");
+        ASSERT_NE(Helper, std::string::npos) << Text;
+        EXPECT_NE(Text.find("neverd_x87_read_mmx_3(", Helper + 1),
+                  std::string::npos)
+            << Text;
+      }
+    }
+}
+
 TEST(HighCParamUsage, IncludeDependenciesReachTheIndirectTarget) {
   HighFunc F = makeFunction(0);
   auto Flag = makeParam(0);

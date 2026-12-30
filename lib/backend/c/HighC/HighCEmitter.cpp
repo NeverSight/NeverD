@@ -63,6 +63,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/high/CxxObjectActions.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
@@ -2033,6 +2034,35 @@ bool HighCWriter::isOwnFunctionName(llvm::StringRef Name,
          Names->count(("_" + Clean).str());
 }
 
+namespace {
+
+// Header requirements and helper definitions depend on the whole expression,
+// including an indirect callee and any filter evaluated with its statement.
+// Keep one visited set per pass and process operands in their original order.
+class UnitExpressions {
+  HighExprSet Seen;
+  llvm::SmallVector<const ExprPtr *, 16> Work;
+
+public:
+  template <class F> void visit(const HighStmt &Stmt, F &&Check) {
+    forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
+      Work.push_back(&Root);
+      while (!Work.empty()) {
+        const auto &Expr = *Work.pop_back_val();
+        if (!Expr || !Seen.insert(Expr.get()).second)
+          continue;
+        Check(Expr.get());
+        if (Expr->IndirectTarget)
+          Work.push_back(&Expr->IndirectTarget);
+        for (const auto &Operand : llvm::reverse(Expr->Operands))
+          Work.push_back(&Operand);
+      }
+    });
+  }
+};
+
+} // namespace
+
 std::set<std::string>
 HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
                            llvm::ArrayRef<TypeRef> FramePointers) {
@@ -2129,22 +2159,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
         CheckType(displayCallArgType(*Expr, I));
     }
   };
-  HighExprSet Seen;
-  llvm::SmallVector<const HighExpr *, 16> Work;
-  const auto CheckTree = [&](const ExprPtr &Root) {
-    Work.push_back(Root.get());
-    while (!Work.empty()) {
-      const auto *Expr = Work.pop_back_val();
-      if (!Expr || !Seen.insert(Expr).second)
-        continue;
-      CheckExpr(Expr);
-      // An indirect callee can itself compute a value that needs headers.
-      if (Expr->IndirectTarget)
-        Work.push_back(Expr->IndirectTarget.get());
-      for (const auto &Operand : llvm::reverse(Expr->Operands))
-        Work.push_back(Operand.get());
-    }
-  };
+  UnitExpressions Expressions;
   for (const auto &Function : Funcs) {
     if (HasMicroModes) {
       const auto Mode = Opts.Image->instructionModeAt(Function.Entry);
@@ -2164,7 +2179,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Function.AArch64SVEContextRestore)
       continue;
     walkStmts(Function.Body, [&](const HighStmt &Statement) {
-      forEachExprAndFilter(Statement, CheckTree);
+      Expressions.visit(Statement, CheckExpr);
     });
   }
   // Compiler helpers belong to the emitted unit even when its caller
@@ -6921,10 +6936,10 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   bool NeedsWin64CallStackInput = false;
   bool NeedsVmgexit = false;
   std::set<Intrinsic> Transfers;
-  HighExprSet Seen;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
-      return;
+  UnitExpressions Helpers;
+  const auto CollectHelper = [&](const HighExpr *E) {
+    if (E->Kind == ExprKind::Call && isX87ContextIntrinsic(E->IntrinsicId))
+      collectX87ContextHelper(*E);
     if (E->Kind == ExprKind::Undef && Win64CallStackInput::from(E->Var))
       NeedsWin64CallStackInput = true;
     if (E->IntrinsicId == Intrinsic::X86SevVmgexit)
@@ -6940,15 +6955,14 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
       for (const auto &P : E->SourceCallHint->Signature.Parameters)
         RecordType(P.Type);
     }
-    for (const auto &Child : E->Operands)
-      Visit(Child);
   };
   for (const auto &Func : Funcs) {
     RecordType(Func.ReturnType);
     for (const auto &P : Func.Params)
       RecordType(P.Type);
-    walkStmts(Func.Body,
-              [&](const HighStmt &Stmt) { forEachExprAndFilter(Stmt, Visit); });
+    walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+      Helpers.visit(Stmt, CollectHelper);
+    });
   }
   writeX87CHelpers(OS, UsesX87Extended, X87Helpers);
   if (!NeedsWin64CallStackInput)
@@ -6991,7 +7005,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     OS << X86VirtualizationCompilerDispatch;
   if (NeedsX86SystemStateDispatch)
     OS << X86SystemStateCompilerDispatch;
-  writeX87ContextHelpers(Funcs);
+  writeX87ContextHelpers();
   writeX86FPStateCHelpers(OS, X86FPStateHelpers);
   writeMemoryHelpers();
   writeX64SyscallHelper();
