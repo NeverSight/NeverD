@@ -1320,6 +1320,81 @@ TEST(FastMIPS, StartsTheSavedAddressAfterItsStore) {
   }
 }
 
+TEST(FastMIPS, AFrameWordCanBeReusedOutsideItsSavedValue) {
+  enum class Change {
+    Before,
+    InDelay,
+    After,
+    PartialAfter,
+    PartialBefore,
+    FullBefore,
+    LaterRead,
+    LoopSave,
+    LoopChange,
+    OneEdge
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Change Kind :
+         {Change::Before, Change::InDelay, Change::After, Change::PartialAfter,
+          Change::PartialBefore, Change::FullBefore, Change::LaterRead,
+          Change::OneEdge, Change::LoopSave, Change::LoopChange}) {
+      SCOPED_TRACE(int(Kind));
+      const bool First = Kind == Change::Before || Kind == Change::InDelay;
+      const bool Bypass = Kind == Change::OneEdge;
+      const bool Loop = Kind == Change::LoopSave || Kind == Change::LoopChange;
+      const uint32_t Save = 0xafb00010;    // sw s0,16(sp)
+      const uint32_t Hit = 0xa3a00011;     // sb zero,17(sp)
+      const uint32_t Replace = 0xafa20010; // sw v0,16(sp)
+      const uint32_t Words[] = {
+          0x27bdffe0,
+          0xafbf001c,
+          0x27302000, // s0 = t9 + 0x2000
+          First ? 0xafa00010u : Save,
+          Kind == Change::Before ? Save : 0u,
+          0x8e190014,
+          0x0320f809,
+          Kind == Change::InDelay ? Save : 0u,
+          Bypass ? 0x14400002u : 0u, // bnez v0,reload
+          0,
+          Bypass || Kind == Change::PartialBefore ? Hit
+          : Kind == Change::FullBefore            ? Replace
+                                                  : 0u,
+          0x8fbc0010,                           // lw gp,16(sp)
+          Loop                    ? 0x1440fff8u // bnez v0,load_getpid
+          : Kind == Change::After ? Replace
+          : Kind == Change::PartialAfter || Kind == Change::LaterRead ? Hit
+                                                                      : 0u,
+          Kind == Change::LaterRead    ? 0x8fbc0010u
+          : Kind == Change::LoopChange ? Hit
+          : Kind == Change::LoopSave   ? Save
+                                       : 0u,
+          0x8f990010,
+          0x0320f809,
+          0,
+          0x03e00008,
+          0};
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "abort", 0x403010);
+      fasttest::bindImport(Image, "getpid", 0x403014);
+      const auto Text =
+          fasttest::decompile(Image, {{0x401000, "check"}, {0x401044, "next"}});
+      const bool Valid = First || Kind == Change::After ||
+                         Kind == Change::PartialAfter ||
+                         Kind == Change::LoopSave;
+      EXPECT_EQ(Text.find("abort(); // does not return") != std::string::npos,
+                Valid)
+          << Text;
+      EXPECT_EQ(Text.find("goto next") != std::string::npos, !Valid) << Text;
+    }
+  }
+}
+
 // The call and the computed jump use different slots. A partial
 // overwrite of the jump base rules out that assumption only.
 TEST(FastMIPS, RechecksAStoredBaseAfterAnotherSlotFails) {

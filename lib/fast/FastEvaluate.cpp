@@ -1569,16 +1569,13 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
       Body->FrameStores.push_back(Id);
       // A call can clear the block's ordinary store forwarding between a
-      // save and a reload. Start the checked fact at the actual save, so
-      // it cannot reach earlier reads in the same block. The next pass
-      // rebuilds SlotCovered before evaluating any block.
-      if (Given && S.Size == Registers.AddressBytes)
-        for (size_t K = 0; K < Given->Slots.size(); ++K) {
-          const auto &Slot = Given->Slots[K];
-          if (Offset == Slot.Offset && Slot.namesStore(At) &&
-              Slot.holds(Values, V, S.Size))
-            SlotCovered[K][Current] = 1;
-        }
+      // save and a reload. Start the checked fact at the actual save and
+      // stop at the first overlapping change, including a partial store.
+      // The next pass rebuilds SlotCovered before evaluating any block.
+      if (Given)
+        for (size_t K = 0; K < Given->Slots.size(); ++K)
+          Given->Slots[K].observeStore(Values, Offset, Registers.AddressBytes,
+                                       S, SlotCovered[K][Current]);
       if (const ValueNode &Kept = Values.node(V);
           Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
         Body->KeepsArguments |=

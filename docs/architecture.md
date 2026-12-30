@@ -19850,7 +19850,8 @@ the address of its table of addresses and MIPS code does with `gp`. The
 reader then looks at what the destination is computed from, back through
 what the blocks before the jump leave in a register: for a register that
 held an address of the image where a loop starts and that the loop writes,
-and for a slot to which every store of a constant is of the same one. Where it
+and for a slot holding a constant. When the stored constants disagree,
+the reader tries the last constant stored before the read in its block. Where it
 finds any, the function is evaluated again with them taken to hold the
 constant (`Assumptions`): the register where a loop starts with an address of
 the image in it, which is all a jump asks for, so that a count the register
@@ -19860,14 +19861,16 @@ register that holds an address so taken where a loop starts is taken to keep
 it too, as code saves the jump's base in a register where the loop needs the
 one it is read from, and puts it back. Every path to the read must first
 store the same constant in the slot. In the block performing the store,
-this fact becomes available only after the write. Both assumptions are
+the value is available from the full write until the first change to any
+byte of the slot. A later change leaves an earlier read intact. Both assumptions are
 checked against the resulting values. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
 dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
 and the function evaluated again. If `FunctionFlow::unprovedSlot` finds a
 slot that fails a check, the next evaluation drops that slot and rechecks
-the others. Every store to a slot or a part of it must be of the
-whole slot and of that constant; a block that stores through a computed
+the others. If a store changes the slot and the block has a successor,
+the block must restore the whole constant at a verified save before
+leaving, including on a loop back edge. A block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
 stack pointer a known address of the frame. At each call the slot must lie
 above the callee's frame, the home area for register arguments and the

@@ -1797,6 +1797,7 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
   llvm::SmallVector<int64_t, 16> Stored;
   // The stores the evaluation was given, of each slot, that store it.
   llvm::SmallVector<llvm::SmallVector<va_t, 4>, 2> Found(Slots.size());
+  llvm::SmallVector<uint8_t, 4> Preserved(Slots.size());
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     // Every store and every call has to be placed in the frame. Where
@@ -1804,6 +1805,7 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
     // or ends, a store through a computed address may be one through the
     // stack pointer, and so may what a call is passed.
     Stored.clear();
+    std::fill(Preserved.begin(), Preserved.end(), 1);
     const bool Placed =
         llvm::any_of(Body.known(B),
                      [&](const CellValue &Known) {
@@ -1823,18 +1825,10 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
           continue;
         }
         const int64_t At = Values.stackOffset(S.A);
-        for (size_t K = 0; K < Slots.size(); ++K) {
-          const Assumptions::Slot &Slot = Slots[K];
-          if (!frameSlotsOverlap(At, S.Size, Slot.Offset, Word))
-            continue;
-          // Nothing else is stored to the slot, nor to a part of it.
-          if (At != Slot.Offset || S.Size != Word ||
-              !Slot.holds(Values, S.B, Word))
-            return K;
-          if (Slot.namesStore(S.Address) &&
+        for (size_t K = 0; K < Slots.size(); ++K)
+          if (Slots[K].observeStore(Values, At, Word, S, Preserved[K]) &&
               !llvm::is_contained(Found[K], S.Address))
             Found[K].push_back(S.Address);
-        }
         if (S.Size == ArgumentWord)
           Stored.push_back(At);
         continue;
@@ -1885,6 +1879,14 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
       }
       Stored.clear();
     }
+    // In this block the evaluator stops using a changed word immediately.
+    // The coverage it computed for successors knows only the saves. No
+    // change may reach a successor, including a loop back to this block.
+    const Block &G = Graph.Blocks[Id];
+    if (G.Taken != NoBlock || G.Next != NoBlock || G.CaseCount)
+      for (size_t K = 0; K < Slots.size(); ++K)
+        if (!Preserved[K])
+          return K;
   }
   for (size_t K = 0; K < Slots.size(); ++K)
     if (Found[K].size() != 1 + Slots[K].Others.size())

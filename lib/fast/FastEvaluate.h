@@ -549,10 +549,24 @@ struct Assumptions {
     bool namesStore(va_t At) const {
       return At == StoreAt || llvm::is_contained(Others, At);
     }
-    bool holds(const ValueGraph &Values, Value V, unsigned Word) const {
-      const ValueNode &N = Values.node(V);
-      return N.Kind == ValueKind::Constant && N.Size == Word &&
-             Values.constantBits(V) == Bits && N.Aux == Address;
+    /// Update the coverage of this word at one store. Only an actual save
+    /// named by the assumption can establish coverage. A redundant write
+    /// of the same constant can leave it intact. Report a verified save.
+    bool observeStore(const ValueGraph &Values, int64_t At, unsigned Word,
+                      const Statement &S, uint8_t &Covered) const {
+      if (!frameSlotsOverlap(At, S.Size, Offset, Word))
+        return false;
+      const ValueNode &N = Values.node(S.B);
+      if (At != Offset || S.Size != Word || N.Kind != ValueKind::Constant ||
+          N.Size != Word || Values.constantBits(S.B) != Bits ||
+          N.Aux != Address) {
+        Covered = 0;
+        return false;
+      }
+      if (!namesStore(S.Address))
+        return false;
+      Covered = 1;
+      return true;
     }
   };
   llvm::SmallVector<Slot, 2> Slots;

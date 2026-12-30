@@ -2095,12 +2095,10 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
 bool Worker::assume(Value Destination, bool PreferSlots) {
   const unsigned Word = Registers.AddressBytes;
   bool New = false;
-  // The slot at \p Offset, where the stores of a constant to it are all
-  // of one: the first of them in the order the blocks are read is the
-  // one that comes before the most. A store of anything else may be of
-  // what was read from the slot itself; the check after the evaluation
-  // says whether it is.
-  const auto Slot = [&](int64_t Offset) {
+  // Try a constant stored in the slot. If two constants disagree, only
+  // propose the last one stored in the block of this read. The evaluation
+  // and its subsequent check still have to account for every other write.
+  const auto Slot = [&](int64_t Offset, uint32_t ReadOrder) {
     if (Given.Slots.size() + NotHeld.Slots.size() >=
             fast::limits::kMaxAssumedSlots ||
         llvm::is_contained(NotHeld.Slots, Offset) ||
@@ -2109,6 +2107,8 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
         }))
       return;
     std::optional<Assumptions::Slot> Found;
+    bool Different = false;
+    const Statement *Local = nullptr;
     for (const Statement &S : Body.Statements) {
       if (S.Kind != StatementKind::Store || S.Space != 0 || S.Size != Word ||
           !Values.isStack(S.A) || Values.stackOffset(S.A) != Offset)
@@ -2117,12 +2117,27 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
       if (Stored.Kind != ValueKind::Constant)
         continue;
       const uint64_t Bits = Values.constantBits(S.B);
-      if (Found && (Found->Bits != Bits || Found->Address != Stored.Aux))
-        return;
+      const auto &Block = Body.Blocks[S.Block];
+      if (S.Order < ReadOrder && Block.FirstOrder <= ReadOrder &&
+          ReadOrder <= Block.OrderOut)
+        Local = &S;
+      if (Found && (Found->Bits != Bits || Found->Address != Stored.Aux)) {
+        Different = true;
+        continue;
+      }
       if (!Found)
         Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address, {}};
       else if (!Found->namesStore(S.Address))
         Found->Others.push_back(S.Address);
+    }
+    if (Different) {
+      if (!Local)
+        return;
+      Found = Assumptions::Slot{Offset,
+                                Values.constantBits(Local->B),
+                                Values.node(Local->B).Aux,
+                                Local->Address,
+                                {}};
     }
     if (Found) {
       Given.Slots.push_back(*Found);
@@ -2179,7 +2194,7 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
     }
     case ValueKind::Load:
       if (N.Aux == 0 && N.Size == Word && Values.isStack(N.A))
-        Slot(Values.stackOffset(N.A));
+        Slot(Values.stackOffset(N.A), N.B);
       else if (Deeper)
         Work.emplace_back(N.A, Depth + 1);
       break;
