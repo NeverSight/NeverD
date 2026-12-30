@@ -111,7 +111,6 @@
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
-#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
@@ -198,76 +197,16 @@ const llvm::Value *dynamicIntegerOperand(const llvm::CallBase &Call) {
   return Input;
 }
 
-// Trace a scalar comparison or saturating conversion back through arithmetic
-// with constants. Bound every intermediate magnitude in the operand's format,
-// rounding up even if the program rounds another way. A saturating conversion
-// cannot repair an overflow in an earlier C operation.
-const llvm::Value *finiteScalarOrigin(const llvm::Value *V, size_t &Budget) {
-  const auto *Type = V->getType();
-  if (!Type->isFloatTy() && !Type->isDoubleTy())
-    return nullptr;
-  std::vector<std::pair<unsigned, const llvm::ConstantFP *>> Steps;
-  while (const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
-    if (!Budget || (Op->getOpcode() != llvm::Instruction::FMul &&
-                    Op->getOpcode() != llvm::Instruction::FAdd &&
-                    Op->getOpcode() != llvm::Instruction::FSub))
-      return nullptr;
-    --Budget;
-    const unsigned ConstantIndex =
-        llvm::isa<llvm::ConstantFP>(Op->getOperand(1)) ? 1 : 0;
-    const auto *C =
-        llvm::dyn_cast<llvm::ConstantFP>(Op->getOperand(ConstantIndex));
-    if (!C || !C->getValueAPF().isFinite())
-      return nullptr;
-    Steps.emplace_back(Op->getOpcode(), C);
-    V = Op->getOperand(1 - ConstantIndex);
-  }
-  const auto Up = llvm::APFloat::rmTowardPositive;
-  llvm::APFloat Bound = llvm::APFloat::getOne(Type->getFltSemantics());
-  if (const auto *C = llvm::dyn_cast<llvm::ConstantFP>(V)) {
-    Bound = llvm::abs(C->getValueAPF());
-    if (!Bound.isFinite())
-      return nullptr;
-  } else {
-    if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(V)) {
-      const auto ID = Call->getIntrinsicID();
-      if ((ID != llvm::Intrinsic::experimental_constrained_sitofp &&
-           ID != llvm::Intrinsic::experimental_constrained_uitofp) ||
-          Call->hasOperandBundles() ||
-          Call->getCallingConv() != llvm::CallingConv::C)
-        return nullptr;
-      V = dynamicIntegerOperand(*Call);
-    } else if (llvm::isa<llvm::SIToFPInst, llvm::UIToFPInst>(V)) {
-      V = llvm::cast<llvm::CastInst>(V)->getOperand(0);
-    } else {
-      return nullptr;
-    }
-    if (!V ||
-        (!V->getType()->isIntegerTy(32) && !V->getType()->isIntegerTy(64)))
-      return nullptr;
-    Bound = llvm::scalbn(Bound, V->getType()->getIntegerBitWidth(), Up);
-  }
-  for (const auto &[Opcode, Constant] : llvm::reverse(Steps)) {
-    const auto Magnitude = llvm::abs(Constant->getValueAPF());
-    if (Opcode == llvm::Instruction::FMul)
-      Bound.multiply(Magnitude, Up);
-    else
-      Bound.add(Magnitude, Up);
-    if (!Bound.isFinite())
-      return nullptr;
-  }
-  return V;
-}
-
 // LLVM's definedness query deliberately stops at short expression depths and
 // at unconstrained loads. C nevertheless has a total bitvector projection for
 // this small integer sublanguage. Using that value for freeze is a valid
 // refinement: it equals the LLVM value when defined, and chooses one stable
 // value when poison-producing flags would make the LLVM result poison. This
 // does not introduce C undefined behavior on an LLVM-defined execution.
-// Shifts use bounded C counts, including on LLVM poison executions. Unsafe
-// division, unchecked FP conversion and uninitialized PHI cycles remain
-// unsupported.
+// Shifts use bounded C counts, including on LLVM poison executions. A float
+// or a double has a value under every comparison, arithmetic operation and
+// conversion but the one to an integer it does not fit, which stays
+// unsupported, as do unsafe division and uninitialized PHI cycles.
 // Memory/call results are reused, never evaluated again.
 bool freezeHasDefinedCProjection(const llvm::Value *Root,
                                  const llvm::DataLayout &Layout,
@@ -300,7 +239,8 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       continue;
     }
     auto *Type = llvm::dyn_cast<llvm::IntegerType>(Value->getType());
-    if ((!Type && !Value->getType()->isPointerTy()) ||
+    if ((!Type && !Value->getType()->isPointerTy() &&
+         !Value->getType()->isFloatTy() && !Value->getType()->isDoubleTy()) ||
         (Type && Type->getBitWidth() > 128) ||
         llvm::isa<llvm::UndefValue, llvm::PoisonValue>(Value))
       return false;
@@ -361,25 +301,6 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       Anchors.push_back(Value);
       continue;
     }
-    const auto AddFiniteOperand = [&](const llvm::Value *Operand) {
-      const auto *Origin = finiteScalarOrigin(Operand, Budget);
-      if (!Origin)
-        return false;
-      if (llvm::isa<llvm::ConstantFP>(Origin)) {
-        Anchors.push_back(Value);
-      } else {
-        // Prove the original integer, including any poison-producing inputs.
-        Users[Origin].push_back(Value);
-        Work.push_back(Origin);
-      }
-      return true;
-    };
-    if (const auto *Compare = llvm::dyn_cast<llvm::FCmpInst>(Value)) {
-      if (!AddFiniteOperand(Compare->getOperand(0)) ||
-          !AddFiniteOperand(Compare->getOperand(1)))
-        return false;
-      continue;
-    }
     if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value)) {
       const auto *Callee = Call->getCalledFunction();
       if (Call->hasOperandBundles() ||
@@ -403,15 +324,10 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           return false;
       }
       if (Callee && Callee->isIntrinsic()) {
-        // These integer intrinsics have total scalar C projections. Their
-        // operands still need the same definedness proof as ordinary integer
-        // arithmetic; accepting the intrinsic alone would hide poison inputs.
+        // These intrinsics have total scalar C projections. Their operands
+        // still need the same definedness proof as ordinary arithmetic;
+        // accepting the intrinsic alone would hide poison inputs.
         switch (Callee->getIntrinsicID()) {
-        case llvm::Intrinsic::fptosi_sat:
-        case llvm::Intrinsic::fptoui_sat:
-          if (!scalarUnary(*Call) || !AddFiniteOperand(Call->getArgOperand(0)))
-            return false;
-          continue;
         case llvm::Intrinsic::smin:
         case llvm::Intrinsic::smax:
         case llvm::Intrinsic::umin:
@@ -432,6 +348,16 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           if (!Type || Type->getBitWidth() > 64)
             return false;
           break;
+        // A conversion from an integer, and one to an integer by the helper
+        // that saturates, has a value for every input.
+        case llvm::Intrinsic::experimental_constrained_sitofp:
+        case llvm::Intrinsic::experimental_constrained_uitofp:
+        case llvm::Intrinsic::fptosi_sat:
+        case llvm::Intrinsic::fptoui_sat:
+        case llvm::Intrinsic::fabs:
+        case llvm::Intrinsic::copysign:
+        case llvm::Intrinsic::sqrt:
+          break;
         default:
           return false;
         }
@@ -443,6 +369,9 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       // cannot be hidden behind the call's otherwise ordinary C result.
       Anchors.push_back(Value);
       for (const auto &Argument : Call->args()) {
+        // The rounding mode a constrained operation states is no value.
+        if (Argument->getType()->isMetadataTy())
+          continue;
         Users[Argument].push_back(Value);
         Work.push_back(Argument);
       }
@@ -603,6 +532,19 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     case llvm::Instruction::IntToPtr:
     case llvm::Instruction::ICmp:
     case llvm::Instruction::Select:
+      break;
+    case llvm::Instruction::FCmp:
+    case llvm::Instruction::FNeg:
+    case llvm::Instruction::FAdd:
+    case llvm::Instruction::FSub:
+    case llvm::Instruction::FMul:
+    case llvm::Instruction::FDiv:
+    case llvm::Instruction::FRem:
+    case llvm::Instruction::FPExt:
+    case llvm::Instruction::FPTrunc:
+    case llvm::Instruction::SIToFP:
+    case llvm::Instruction::UIToFP:
+    case llvm::Instruction::BitCast:
       break;
     case llvm::Instruction::Shl:
     case llvm::Instruction::LShr:

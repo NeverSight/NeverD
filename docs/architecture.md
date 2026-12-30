@@ -11385,7 +11385,11 @@ jump disappears. This keeps a finally's local unwind ahead of the load
 that supplies its next comparison. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
-as the bytes it loaded, as it takes a load instruction's. LLVM C declares and
+as the bytes it loaded, as it takes a load instruction's. The freeze of a
+`float` or a `double`, or of a value computed from them, prints as the
+expression, since C gives each comparison, operation and conversion of them a
+value; only the conversion to an integer that need not hold the number has
+none and is refused. LLVM C declares and
 calls a callee by its debug signature's count of parameters only where each is
 one word or one floating value: a parameter two registers carry, as Rust's
 `Box<dyn Any>` to `resume_unwind`, passes both words its calls pass, where the
@@ -24032,13 +24036,11 @@ An ordinary C `invoke` defines its scalar result on the normal edge. A
 `freeze` there can reuse the captured result once the call operands pass the
 same checks as for a `call`. The exceptional edge gets no result.
 
-An unchecked floating-to-integer conversion can produce poison in LLVM and
-undefined behavior in C. A saturating conversion has a defined C helper.
-For that conversion and its floating comparisons, the proof follows a
-`float` or `double` through addition, subtraction and multiplication by
-finite constants. It bounds the magnitude after each operation in the
-operand's format with rounding toward positive infinity. An integer that
-starts such a chain must itself have a defined C projection.
+Under the target's IEEE floating-point semantics, infinities and NaNs
+are values. A scalar saturation helper handles both before its integer cast.
+An unchecked floating-to-integer conversion outside the result's range can
+produce poison in LLVM and undefined behavior in C. It stays unsupported
+as a way of defining a frozen result.
 
 A saturating conversion of a half is the float's, to which a half converts
 exactly. AArch64's half-precision conversions to and from fixed point take 1
