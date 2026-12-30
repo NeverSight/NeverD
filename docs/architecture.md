@@ -6458,6 +6458,17 @@ as a body lifted under an import's name does; in a Windows program so does
 one named like a routine the mingw-w64 headers declare (`__mingw_printf`,
 `MinGWHeaderFunctions.inc`), and in a whole module `main`, which C holds to
 the signature it gives main.
+
+Both C emitters reserve a double-word compiler helper's linker name when
+translating a complete linked ELF containing a private copy. The helper
+table supplies the target word size. The function symbol must identify
+the translated entry, with no dynamic export or import binding.
+For example, an i386 compiler may lower a remainder in the translated
+body of `__umoddi3` to a call to `__umoddi3`. The image's copy takes an
+address suffix so this new call reaches the compiler runtime. Calls from
+the image keep targeting the translated copy. Selected functions retain
+their original linking convention.
+
 An address into a byte array the module defines is an offset into it, in a
 global's initializer as in code, and an import a global names is declared
 before the globals. A function with Windows exception handling includes

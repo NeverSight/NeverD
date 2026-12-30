@@ -15118,6 +15118,15 @@ call/pop and a GOTOFF displacement compute (`test_pic_library_i386.s`), and
 requires HighC to pass the function, not the number of its entry: a
 PC-rooted value at a function entry the image authenticates is that function's
 (`i386PcRootedConstant`), as C++ hands `__cxa_throw` its destructor.
+`X86_32PICLibrary.HighCIndexesTheGOTOFFObject` and
+`AStringAtAGOTOFFDisplacementSurvivesTheLEA` check the actual table
+reference and an unnamed constant, including an equal immediate with no
+PC evidence. `APLTCallNeedsBothAReaderAndAPairDefinition` requires both a
+caller reading the pair and a bound definition producing it.
+`CSymbolNames.APrivateDoubleWordRoutineLeavesTheCompilerItsName` checks the
+two C emitters with a local compiler helper, a static-only global, a
+dynamic export, a relocatable object, a selected caller and another word
+size.
 `LLVMCValues.ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger` and
 `ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt` emit i386 IR whose
 routine returns two words, as a Rust function returns a fat pointer, and

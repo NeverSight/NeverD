@@ -19,6 +19,7 @@
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
 #include "../../RelocatedCodePointer.h"
+#include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CFloatConstant.h"
 #include "../LibraryPrototype.h"
@@ -536,8 +537,11 @@ void HighCWriter::prepareFunctionIdentifiers(
     if (Stem.empty())
       Stem = RenderedName.str();
     Stem = canonicalizeCProjectionIdentifier(Stem, "nd_function");
-    if (Func.Entry && (copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) ||
-                       libraryDeclaresDefinition(Func))) {
+    if (Func.Entry &&
+        (copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) ||
+         libraryDeclaresDefinition(Func) ||
+         (Opts.WholeProgram &&
+          privateDoubleWordRoutine(Stem, Opts.Image) == Func.Entry))) {
       Stem += "_" + llvm::utohexstr(Func.Entry);
       HeaderRoutineCopies.insert(&Func);
     }

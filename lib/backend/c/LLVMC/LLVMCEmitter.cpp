@@ -15,6 +15,7 @@
 
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 
+#include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
 #include "../FloatConversion.h"
@@ -537,18 +538,25 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
           Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
-                        SpelledCopy ||
-                        (libc::libcPrototype(CName, Opts.Format) &&
-                         ImportCNames.count(CName.str()));
-      if (Copy || (!OnlyFunction && CName == "main")) {
+      const auto Runtime =
+          OnlyFunction
+              ? std::nullopt
+              : privateDoubleWordRoutine(CName, Img ? Img : Opts.Image);
+      bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) || SpelledCopy ||
+                  (libc::libcPrototype(CName, Opts.Format) &&
+                   ImportCNames.count(CName.str()));
+      const bool Main = !OnlyFunction && CName == "main";
+      if (Copy || Main || Runtime) {
         auto VA = rewrite_source::getOriginalVA(Fn);
         if (!VA)
           llvm::consumeError(VA.takeError());
-        else if (*VA)
-          Stem = ((SpelledCopy ? llvm::StringRef(Spelled) : CName) + "_" +
-                  llvm::utohexstr(**VA))
-                     .str();
+        else if (*VA) {
+          Copy |= Runtime == **VA;
+          if (Copy || Main)
+            Stem = ((SpelledCopy ? llvm::StringRef(Spelled) : CName) + "_" +
+                    llvm::utohexstr(**VA))
+                       .str();
+        }
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);

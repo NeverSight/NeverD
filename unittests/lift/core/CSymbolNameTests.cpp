@@ -2064,6 +2064,88 @@ static BinaryImage imageWith(const char *Symbol) {
   return Img;
 }
 
+// Clang lowers a 64-bit remainder to a call to __umoddi3 on i386. A
+// translated local copy that still has that linker name can call itself
+// instead of the compiler's runtime, even at -O0.
+TEST(CSymbolNames, APrivateDoubleWordRoutineLeavesTheCompilerItsName) {
+  BinaryImage Image = imageWith("__umoddi3");
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Word = NdType::makeInt(4, false);
+  auto Local = function("__umoddi3", 0x1100, {});
+  Local.Params = {{"low", Word}, {"high", Word}, {"d", Word}, {"upper", Word}};
+  const auto Caller =
+      returnsCall("caller", 0x1000,
+                  HighExpr::makeCall(
+                      "__umoddi3", 0x1100,
+                      {HighExpr::makeConst(19, 4), HighExpr::makeConst(0, 4),
+                       HighExpr::makeConst(7, 4), HighExpr::makeConst(0, 4)}));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+define i64 @__umoddi3(i32 %low, i32 %high, i32 %d, i32 %upper) {
+  ret i64 0
+}
+define i64 @caller() {
+  %value = call i64 @__umoddi3(i32 19, i32 0, i32 7, i32 0)
+  ret i64 %value
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Helper = Module->getFunction("__umoddi3");
+  ASSERT_NE(Helper, nullptr);
+  rewrite_source::setOriginalVA(*Helper, 0x1100);
+  const auto Check = [&](bool Private) {
+    std::string High, LLVM;
+    llvm::raw_string_ostream HighOS(High), LLVMOS(LLVM);
+    const bool Selected = !Options.WholeProgram;
+    std::vector<HighFunc> Funcs{Caller};
+    if (!Selected)
+      Funcs.push_back(Local);
+    ASSERT_TRUE(HighCEmitter().emit(Funcs, HighOS, Options));
+    // LLVMC selects a single function by pointer. Its full-module API
+    // can leave the HighC option at its default.
+    auto LLVMOptions = Options;
+    LLVMOptions.WholeProgram = false;
+    ASSERT_TRUE(LLVMCEmitter().emit(
+        *Module, LLVMOS, LLVMOptions, nullptr, &Image,
+        Selected ? Module->getFunction("caller") : nullptr));
+    for (const auto &Source : {High, LLVM}) {
+      const char *Expected = Private ? "__umoddi3_1100(" : "__umoddi3(";
+      const auto First = Source.find(Expected);
+      EXPECT_NE(First, NotFound) << Source;
+      if (First == NotFound)
+        continue;
+      EXPECT_NE(Source.find(Expected, First + 1), NotFound) << Source;
+      if (Private) {
+        EXPECT_EQ(Source.find("__umoddi3("), NotFound) << Source;
+        EXPECT_EQ(Source.find("__asm__(\"__umoddi3\")"), NotFound) << Source;
+      }
+    }
+  };
+  Check(false);
+  Options.WholeProgram = true;
+  Check(true);
+  Image.IsRelocatable = true;
+  Check(false);
+  Image.IsRelocatable = false;
+  Export Public;
+  Public.Name = "__umoddi3";
+  Public.Addr = 0x1100;
+  Image.Exports.push_back(Public);
+  Check(false);
+  Image.Exports.front().StaticOnly = true;
+  Check(true);
+  Image.Arch = Options.TheArch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Check(false);
+}
+
 TEST(CSymbolNames, DarwinOptionalArgumentStubsRequireTheExactImport) {
   for (const Arch Target : {Arch::AArch64, Arch::X64})
     for (const char *Name : {"open", "fcntl"}) {
