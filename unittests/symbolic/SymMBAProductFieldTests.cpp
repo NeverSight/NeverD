@@ -154,7 +154,8 @@ TEST(SymMBAProductField, JoinsWeightedGatesOnlyOnMatchingWordColumns) {
   auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3), Z = C.mkVar("z", 3);
   auto U = C.mkAdd(X, Z), F = C.mkAdd(Y, Z);
   auto Parity = C.mkXor(U, Y);
-  auto Check = [&](SymRef Input, SymRef Expected, auto Value) {
+  auto Check = [&](SymRef Input, SymRef Expected, auto Value,
+                   bool Local = false) {
     SCOPED_TRACE(C.toString(Input));
     auto Run = [&](size_t Work, size_t Bytes) {
       MBAOptions Opts;
@@ -164,7 +165,8 @@ TEST(SymMBAProductField, JoinsWeightedGatesOnlyOnMatchingWordColumns) {
       auto Status = detail::ProductFold::Partial;
       auto Out = detail::foldProductSlices(C, Input, Opts, Budget, Status);
       EXPECT_LE(Budget.used(), Work);
-      EXPECT_EQ(Status, detail::ProductFold::Partial);
+      EXPECT_EQ(Status, Local && Out != Input ? detail::ProductFold::Local
+                                              : detail::ProductFold::Partial);
       if (Out != Input)
         EXPECT_GT(Budget.used(), 0u);
       return Out;
@@ -201,9 +203,13 @@ TEST(SymMBAProductField, JoinsWeightedGatesOnlyOnMatchingWordColumns) {
   };
   Check(Diff(C.mkNot(Parity)), Tail,
         [](unsigned A, unsigned, unsigned D) { return A * D; });
-  Check(Diff(Parity), {}, [](unsigned A, unsigned B, unsigned D) {
-    return A * D + (B + D) * (((A + D) ^ ~B) - ((A + D) ^ B));
-  });
+  auto Live = C.mkMul(F, C.mkNot(C.mkMul(C.mkConst(3, 2), Parity)));
+  Check(
+      Diff(Parity), C.mkAdd(Tail, Live),
+      [](unsigned A, unsigned B, unsigned D) {
+        return A * D + (B + D) * (((A + D) ^ ~B) - ((A + D) ^ B));
+      },
+      true);
 }
 
 TEST(SymMBAProductField, GateJoinDoesNotOpenAnUnrelatedProduct) {
@@ -1769,5 +1775,56 @@ TEST(SymMBAProductField, RechecksFullWeightsAndEveryLiveCofactor) {
     EXPECT_FALSE(Check(Equal, C.mkAdd(Tail, X)));
     EXPECT_TRUE(Check(C.mkAdd(Equal, Leaf), C.mkAdd(Tail, Leaf)));
     EXPECT_FALSE(Check(C.mkAdd(Equal, Leaf), C.mkAdd(Tail, Y)));
+  }
+}
+
+TEST(SymMBAProductField, DistinguishesDisjointColumnsFromEqualColumns) {
+  for (unsigned W : {2u, 3u, 4u, 5u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const unsigned M = (1u << W) - 1;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), T = C.mkVar("t", W);
+    auto D = C.mkXor(T, X), Q = C.mkXor(X, Y);
+    auto Tail = C.mkMul(T, Y), L = C.mkMul(D, Q);
+    auto R = C.mkAnd(X, C.mkNot(Y));
+    auto One = C.mkOne(W), Two = C.mkConst(W, 2);
+    auto Check = [&](SymRef In, SymRef Expected, auto Value) {
+      auto Fold = [&](size_t Work, size_t Scratch) {
+        MBAOptions O;
+        O.MaxTableBytes = Scratch;
+        detail::WorkBudget Budget(Work);
+        auto Status = detail::ProductFold::Partial;
+        auto Out = detail::foldProductSlices(C, In, O, Budget, Status);
+        EXPECT_LE(Budget.used(), Work);
+        return Out;
+      };
+      EXPECT_EQ(Fold(1, 4096), In);
+      EXPECT_EQ(Fold(128, 1), In);
+      auto Out = Fold(128, 4096);
+      EXPECT_EQ(Out, Expected);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+      SymEvalPlan P(C, Out);
+      for (unsigned A = 0; A <= M; ++A)
+        for (unsigned B = 0; B <= M; ++B)
+          for (unsigned Z = 0; Z <= M; ++Z)
+            ASSERT_EQ(P.evalU64({A, B, Z}), Value(A, B, Z) & M);
+    };
+    Check(C.mkAdd({L, Tail, C.mkNeg(C.mkMul(D, C.mkNot(Q)))}),
+          C.mkAdd(Tail, C.mkMul(D, C.mkAdd(One, C.mkMul(Two, Q)))),
+          [](unsigned A, unsigned B, unsigned Z) {
+            return B * Z + (A ^ Z) * ((A ^ B) - ~(A ^ B));
+          });
+    auto Left = C.mkMul(D, C.mkNot(C.mkOr(X, Y)));
+    Check(C.mkAdd({Left, Tail, C.mkNeg(C.mkMul(D, R))}),
+          C.mkAdd(Tail, C.mkMul(D, C.mkAdd(C.mkNot(Y),
+                                           C.mkMul(C.mkConst(W, M - 1), R)))),
+          [](unsigned A, unsigned B, unsigned Z) {
+            return B * Z + (A ^ Z) * (~(A | B) - (A & ~B));
+          });
+    Check(C.mkAdd(L, C.mkMul({Two, D, R})),
+          C.mkMul(D, C.mkAdd(Q, C.mkMul(Two, R))),
+          [](unsigned A, unsigned B, unsigned Z) {
+            return (A ^ Z) * ((A ^ B) + 2 * (A & ~B));
+          });
   }
 }

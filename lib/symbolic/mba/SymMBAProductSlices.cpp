@@ -5040,7 +5040,8 @@ SymRef addSurvivors(SymContext &Ctx, SymRef A, SymRef B, WorkBudget &Budget,
 // acts on each bit independently. Never split an arithmetic input.
 struct WeightedColumns {
   const SymContext &Ctx;
-  SymRef X{}, Y{};
+  enum class Join { None, Cancel, Carry, Factor, Opposite, Disjoint };
+  SymRef X{}, Y{}, Union{};
   size_t Extra = 0;
 
   // Low to high: neither input, X, Y, both.
@@ -5101,7 +5102,7 @@ struct WeightedColumns {
     return V == G ? Bits : Bits ^ All;
   }
 
-  bool matches(SymRef L, SymRef R, bool Subtract) {
+  Join classify(SymRef L, SymRef R, bool Subtract) {
     for (auto G : {body(L), body(R)}) {
       if (!isBitwise(Ctx.op(G)) || Ctx.numOperands(G) != 2)
         continue;
@@ -5109,12 +5110,99 @@ struct WeightedColumns {
       Y = Ctx.operand(G, 1);
       const auto A = column(L), B = column(R);
       if (!A || !B)
-        return false;
-      // Zero, or the two bit planes of X + Y (sum and carry).
-      return Subtract ? *A == *B
-                      : *A == (First ^ Second) && *B == (First & Second);
+        continue;
+      if (!Subtract) {
+        if (*A != (First ^ Second))
+          continue;
+        if (*B == (First & Second))
+          return Join::Carry;
+        // A directional half of the parity is not a carry. Share
+        // the outer factor but keep both columns and the scale.
+        if (Ctx.width(L) <= 64 && (*A & *B) == *B && std::has_single_bit(*B))
+          return Join::Factor;
+        continue;
+      }
+      if (*A == *B)
+        return Join::Cancel;
+      if ((*A & *B) || Ctx.width(L) > 64)
+        continue;
+      const auto Cover = *A | *B;
+      if (Cover == All)
+        return Join::Opposite;
+      // A partial cover can be one of the original words. Only
+      // expose a single literal here, not a new sum or mask merger.
+      auto Word = Cover == First ? X : Cover == Second ? Y : SymRef{};
+      if (Word && (Ctx.isVar(Word) || Ctx.op(Word) == SymOp::Not)) {
+        Union = Word;
+        return Join::Disjoint;
+      }
     }
-    return false;
+    return Join::None;
+  }
+};
+
+// Keep the first live pair as a fallback. A full cancellation or
+// carry on a different pair must take precedence over merely moving
+// a coefficient inside a product.
+struct LiveColumns {
+  using Join = WeightedColumns::Join;
+  Join Form = Join::None;
+  SymRef Product, Scaled, Common, L, R, Cover;
+
+  SymRef fold(SymContext &Ctx, SymRef Root, WorkBudget &Budget, size_t Bytes,
+              ProductFold &Status, bool Local, size_t Extra) const {
+    if (Form == Join::None)
+      return Root;
+    // Unlike cancellation we will append another term, so bound
+    // both surviving product suffixes even if just one survives.
+    const auto Terms = Ctx.operands(Root);
+    llvm::SmallVector<SymRef, 2> Keep;
+    size_t Work = 24 + 2 * Terms.size() * Terms.size() + Extra;
+    for (auto T : Terms) {
+      if (T == Product || T == Scaled)
+        continue;
+      if (Ctx.op(T) != SymOp::Mul ||
+          Ctx.numOperands(T) > limits::kMaxSliceProductFactors)
+        return Root;
+      Keep.push_back(T);
+      Work += Ctx.numOperands(T);
+    }
+    // The inner correction, the common product and the final sum.
+    Work += 12;
+    if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work))
+      return Root;
+    Budget.consume(Work);
+
+    // For disjoint columns L-R = (L | R) - 2R. A full cover
+    // gives ~(2R) or 1+2L; choose the cheaper polarity.
+    const auto W = Ctx.width(Root);
+    auto Inner = [&] {
+      if (Form == Join::Factor)
+        return Ctx.mkAdd(L, Ctx.mkMul(Ctx.operand(Scaled, 0), R));
+      if (Form == Join::Disjoint)
+        return Ctx.mkAdd(Cover, Ctx.mkMul(Ctx.mkConst(W, ~uint64_t{1}), R));
+      auto Two = Ctx.mkConst(W, 2);
+      if (readingCost(Ctx, L) < readingCost(Ctx, R))
+        return Ctx.mkAdd(Ctx.mkOne(W), Ctx.mkMul(Two, L));
+      return Ctx.mkNot(Ctx.mkMul(Two, R));
+    };
+    auto Result = Ctx.mkMul(Common, Inner());
+    if (!Keep.empty()) {
+      auto Tail = Keep.size() == 1
+                      ? Keep[0]
+                      : addSurvivors(Ctx, Keep[0], Keep[1], Budget,
+                                     Bytes - Work * sizeof(SymRef));
+      Result = Ctx.mkAdd(Tail, Result);
+    }
+    const auto Cost = readingCost(Ctx, Result);
+    if (Cost >= readingCost(Ctx, Root))
+      return Root;
+    const auto Reach = Budget.available() / kFactorPasses;
+    if (!Budget.unlimited() && (Local || Reach < Cost ||
+                                (Reach < limits::kStructuralFactorMaxEdges &&
+                                 Reach / (2 + Keep.size()) < Cost)))
+      Status = ProductFold::Local;
+    return Result;
   }
 };
 
@@ -5129,6 +5217,8 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     return Root;
   // Count merged lists even when an earlier pair did not match.
   WeightedColumns Gates{Ctx};
+  LiveColumns Fallback;
+  using Join = WeightedColumns::Join;
 
   for (auto Scaled : Terms) {
     if (Ctx.op(Scaled) != SymOp::Mul || Ctx.numOperands(Scaled) != 3 ||
@@ -5151,8 +5241,14 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         if (Ctx.operand(Scaled, 3 - J) != Common)
           continue;
         const auto L = Ctx.operand(Product, 1 - I), R = Ctx.operand(Scaled, J);
-        if (!Gates.matches(L, R, Subtract))
+        auto Form = Gates.classify(L, R, Subtract);
+        if (Form == Join::None)
           continue;
+        if (Form != Join::Carry && Form != Join::Cancel) {
+          if (Fallback.Form == Join::None)
+            Fallback = {Form, Product, Scaled, Common, L, R, Gates.Union};
+          continue;
+        }
         // Keep a cancellation local. If two products survive,
         // adding them can copy the factors under their coefficients.
         llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Keep;
@@ -5269,7 +5365,7 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
       }
     }
   }
-  return Root;
+  return Fallback.fold(Ctx, Root, Budget, Bytes, Status, Local, Gates.Extra);
 }
 
 bool isSliceFactor(const SymContext &Ctx, SymRef V) {
