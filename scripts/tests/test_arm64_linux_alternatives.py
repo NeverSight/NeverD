@@ -372,6 +372,10 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
             if encoded.startswith(prefix):
                 encoded = bytes([token]) + encoded[len(prefix):]
                 break
+            # A type-only token can precede the first compressed word.
+            if encoded.startswith(prefix, 1):
+                encoded = encoded[:1] + bytes([token]) + encoded[1 + len(prefix):]
+                break
         length = len(encoded)
         if (modern_kallsyms or indexed_kallsyms or packed) and length >= 128:
             data.extend(bytes([(length & 127) | 128, length >> 7]))
@@ -2293,8 +2297,8 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
     data = make_image(start, contexts=True, version="6.1.93-android14-11-fixture",
                       indexed_kallsyms=True,
                       extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
-                      symbol_prefixes=("Thrtimer_", "Trcu_note_context_", "Tfortify_",
-                                       "Tcheck_and_switch_", "Tfinish_task_"))
+                      symbol_prefixes=("hrtimer_cancel", "Trcu_note_context_", "Tfortify_",
+                                       "check_and_switch_", "Tfinish_task_"))
     for at, _, ops in symbols:
         struct.pack_into("<" + "I" * len(ops), data, at, *ops)
     struct.pack_into("<I", data, failure + len(terminal) * 4, 0xFFFFFFFF)

@@ -18750,6 +18750,9 @@ also vary the linker aliases, init mapping and text-only mapping calls.
 Decoy token offsets precede a complete index at EOF. Try tails spanning a
 scan group and reject a missing byte, a truncated pair or the entire
 missing index before accepting an embedded name.
+The scheduler fixture mixes a type and prefix in one token with a
+separate type token followed by a complete function name or a prefix.
+Check the calls and their argument lists after both encodings.
 They check that slices, unknown call arguments and contradictory bounds
 stay flat, and that a number in read-only data cannot create a mid-function
 entry.

@@ -30547,6 +30547,14 @@ An independently labelled marker, a linker entry or a `bti c` landing pad
 keeps its own address. An isolated frame push immediately before the next
 label needs independent entry evidence.
 
+During the search for linker and routine names, classify each dictionary
+token once. The first token can contain both the symbol type and part of
+the spelling. When it contains only the type, check the next token.
+Local cold fragments have a separate suffix check. The complete expanded
+name still decides the match. While reading the file, the same fixed
+copy width is safe because the validated token index follows the
+dictionary.
+
 A failed guard in a kernel-local function can require caller evidence.
 The loader records which embedded text starts have exactly one local symbol
 and keeps the linked text base separate from the mapped base. For a linked

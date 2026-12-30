@@ -614,6 +614,160 @@ struct ImageMarkers {
   }
 };
 
+using NameBuffer = char[KernelNameLength + sizeof(uint64_t)];
+
+// A short token has a full word of readable storage. The file-backed
+// dictionary precedes a checked 512-byte offset table and the owned
+// dictionary pads short tokens. Advance by the true length so the next
+// token overwrites any extra bytes.
+llvm::StringRef expandPaddedName(llvm::ArrayRef<uint8_t> Encoded,
+                                 NameBuffer &Buffer, const auto &Get) {
+  size_t Size = 0;
+  for (uint8_t Id : Encoded) {
+    const auto Token = Get(Id);
+    if (Token.size() > KernelNameLength - Size)
+      return {};
+    if (Token.size() <= sizeof(uint64_t))
+      std::memcpy(Buffer + Size, Token.data(), sizeof(uint64_t));
+    else
+      std::memcpy(Buffer + Size, Token.data(), Token.size());
+    Size += Token.size();
+  }
+  return Size > 1 ? llvm::StringRef(Buffer, Size) : llvm::StringRef();
+}
+
+// The first token includes the symbol type. It may hold the whole
+// name, part of a prefix or just the type byte. Classify both possible
+// positions once per dictionary, before visiting the symbol stream.
+struct NameToken {
+  bool First;
+  bool TypeOnly;
+  bool Second;
+  bool LocalText;
+  bool EndsInD;
+};
+
+std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
+  static constexpr llvm::StringLiteral Prefixes[]{
+      "_",
+      "alt_cb_patch_nops",
+      "arch_cpu_idle",
+      "arch_local_irq_enable",
+      "arm64_notify_",
+      "arm64_serror_panic",
+      "blkcg_maybe_throttle_current",
+      "check_and_switch_context",
+      "clear_page",
+      "copy_",
+      "cpu_",
+      "cpuhp_report_idle_dead",
+      "cpuidle_select",
+      "crc32_",
+      "create_hyp_mappings",
+      "ct_idle_",
+      "d",
+      "el0_",
+      "el1_",
+      "el2_",
+      "enter_vhe",
+      "finish_ret_to_",
+      "finish_task_switch",
+      "flush_smp_call_function_",
+      "fortify_panic",
+      "fpsimd_",
+      "get_safe_page",
+      "get_timer_map",
+      "has_spectre_bhb_fw_mitigation",
+      "hrtimer_cancel",
+      "idmap_pg_dir",
+      "init_",
+      "invalidate_icache_range",
+      "irq_work_run",
+      "kallsyms_names",
+      "kretprobe_trampoline",
+      "kthread_exit",
+      "ktime_get",
+      "kunit_try_catch_throw",
+      "kvm_arm_init_debug",
+      "kvm_arm_timer_",
+      "kvm_skip_instr32",
+      "kvm_timer_vcpu_",
+      "kvm_vgic_",
+      "linux_banner",
+      "local_cpu_stop",
+      "lock_release",
+      "make_task_dead",
+      "mem_cgroup_handle_over_high",
+      "move_huge_pmd",
+      "mte_suspend_enter",
+      "mutate_to_vhe",
+      "nmi_panic_self_stop",
+      "panic",
+      "preempt_schedule",
+      "primary_entry",
+      "printk",
+      "psci_0_2_get_version",
+      "psci_cpu_suspend_enter",
+      "quiet_vmstat",
+      "rcu_eqs_enter_common",
+      "rcu_idle_",
+      "rcu_irq_",
+      "rcu_nocb_flush_deferred_wakeup",
+      "rcu_note_context_switch",
+      "rcu_prepare_for_idle",
+      "read_sanitised_ftr_reg",
+      "reserved_pg_dir",
+      "ret_",
+      "rust_begin_unwind",
+      "rust_helper_BUG",
+      "rust_panic",
+      "sched_ttwu_pending",
+      "schedule",
+      "secondary_",
+      "shmem_read_header",
+      "skb_",
+      "smccc_soc_init",
+      "spectre_",
+      "start_kernel",
+      "stext",
+      "swapper_pg_dir",
+      "switch_to_vhe",
+      "sync_icache_aliases",
+      "task_work_run",
+      "tick_check_broadcast_expired",
+      "tick_nohz_idle_",
+      "tlb_remove_table",
+      "trace_cpu_idle",
+      "trace_hardirqs_",
+      "tramp_exit_",
+      "tramp_pg_dir",
+      "uao_thread_",
+      "usercopy_abort",
+      "vectors",
+      "vgic_v3_",
+      "vpanic",
+      "walt_ktime_clock",
+      "warn_slowpath_",
+      "work_pending",
+      "wq_worker_waking_up"};
+  const auto Possible = [&](llvm::StringRef Fragment) {
+    const auto Matches = [&](llvm::StringRef Prefix) {
+      return Fragment.starts_with(Prefix) || Prefix.starts_with(Fragment);
+    };
+    return (Flat && Matches("map_kernel")) || llvm::any_of(Prefixes, Matches);
+  };
+  std::array<NameToken, 256> Result;
+  for (size_t I = 0; I < Result.size(); ++I) {
+    const auto Token = Dictionary[I];
+    const bool First = Token.empty() ||
+                       (llvm::StringRef("TtWwRrDdB").contains(Token.front()) &&
+                        Possible(Token.drop_front()));
+    Result[I] = {First, Token.size() == 1, Possible(Token),
+                 Token.starts_with("t"), Token.ends_with("d")};
+  }
+  return Result;
+}
+
 // Resolve the name stream against every 256th-symbol marker and the symbol
 // count. Address validation below establishes the boot header's origin.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
@@ -653,6 +807,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::vector<std::pair<size_t, std::string>> HostHandlers;
   size_t Position = CountAt + Format.Alignment;
   const size_t Names = Position;
+  const auto Class = classifyTokens(Dictionary, FlatEntry.has_value());
+  NameBuffer Buffer;
+  const auto Get = [&](uint8_t Id) { return Dictionary[Id]; };
   for (size_t I = 0; I < Count; ++I) {
     if (Position >= Markers ||
         (I % MarkerStride == 0 &&
@@ -662,169 +819,29 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         nextEncodedName(Bytes.take_front(Markers), Position, Extended);
     if (Encoded.empty())
       return std::nullopt;
-    // Most symbols can be excluded from their first token or two. The
-    // remaining names are the only ones whose expansion we need to inspect.
-    const llvm::StringRef First = Dictionary[Encoded.front()];
-    if (!First.empty()) {
-      if (!llvm::StringRef("TtWwRrDdB").contains(First.front()))
-        continue;
-      const llvm::StringRef Prefix = First.size() == 1 && Encoded.size() > 1
-                                         ? Dictionary[Encoded[1]]
-                                         : First.drop_front();
-      const auto matches = [&](llvm::StringRef Start) {
-        return Prefix.starts_with(Start) || Start.starts_with(Prefix);
-      };
-      // Machine split labels are local text. Test the compressed suffix
-      // before expanding a name outside the ordinary routine allowlist.
-      if (First.front() == 't' && Dictionary[Encoded.back()].ends_with("d")) {
-        llvm::StringRef Suffix = ".cold";
-        for (uint8_t Token : llvm::reverse(Encoded)) {
-          auto Bytes = Dictionary[Token];
-          if (!Suffix.consume_back(Bytes.take_back(Suffix.size())))
-            break;
-          if (Suffix.empty()) {
-            KernelName Name;
-            if (expandName(Encoded, Dictionary, Name))
-              ColdParts.emplace_back(I,
-                                     llvm::StringRef(Name).drop_front().str());
-            break;
-          }
-        }
-      }
-      if (!Prefix.empty()) {
-        switch (Prefix.front()) {
-        case '_':
-        case 'd':
+    const auto &Head = Class[Encoded.front()];
+    // Machine split labels are local text. Test the compressed suffix
+    // before expanding a name outside the ordinary routine allowlist.
+    if (Head.LocalText && Class[Encoded.back()].EndsInD) {
+      llvm::StringRef Suffix = ".cold";
+      for (uint8_t Token : llvm::reverse(Encoded)) {
+        auto Bytes = Dictionary[Token];
+        if (!Suffix.consume_back(Bytes.take_back(Suffix.size())))
           break;
-        case 'c':
-          if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
-              !matches("cpuhp_report_idle_dead") &&
-              !matches("cpuidle_select") && !matches("ct_idle_") &&
-              !matches("clear_page") && !matches("check_and_switch_context") &&
-              !matches("create_hyp_mappings"))
-            continue;
+        if (Suffix.empty()) {
+          if (auto Name = expandPaddedName(Encoded, Buffer, Get); !Name.empty())
+            ColdParts.emplace_back(I, Name.drop_front().str());
           break;
-        case 'a':
-          if (!matches("alt_cb_patch_nops") && !matches("arm64_notify_") &&
-              !matches("arm64_serror_panic") && !matches("arch_cpu_idle") &&
-              !matches("arch_local_irq_enable"))
-            continue;
-          break;
-        case 'b':
-          if (!matches("blkcg_maybe_throttle_current"))
-            continue;
-          break;
-        case 'f':
-          if (!matches("fpsimd_") && !matches("finish_ret_to_") &&
-              !matches("finish_task_switch") &&
-              !matches("flush_smp_call_function_") && !matches("fortify_panic"))
-            continue;
-          break;
-        case 'r':
-          if (!matches("rust_begin_unwind") && !matches("rust_panic") &&
-              !matches("rust_helper_BUG") && !matches("ret_") &&
-              !matches("rcu_irq_") && !matches("rcu_idle_") &&
-              !matches("rcu_prepare_for_idle") &&
-              !matches("rcu_eqs_enter_common") &&
-              !matches("rcu_nocb_flush_deferred_wakeup") &&
-              !matches("rcu_note_context_switch") &&
-              !matches("read_sanitised_ftr_reg") && !matches("reserved_pg_dir"))
-            continue;
-          break;
-        case 'e':
-          if (!matches("el0_") && !matches("el1_") && !matches("el2_") &&
-              !matches("enter_vhe"))
-            continue;
-          break;
-        case 'g':
-          if (!matches("get_timer_map") && !matches("get_safe_page"))
-            continue;
-          break;
-        case 'h':
-          if (!matches("has_spectre_bhb_fw_mitigation") &&
-              !matches("hrtimer_cancel"))
-            continue;
-          break;
-        case 'k':
-          if (!matches("kthread_exit") && !matches("kretprobe_trampoline") &&
-              !matches("kunit_try_catch_throw") && !matches("kallsyms_names") &&
-              !matches("ktime_get") && !matches("kvm_skip_instr32") &&
-              !matches("kvm_vgic_") && !matches("kvm_timer_vcpu_") &&
-              !matches("kvm_arm_init_debug") && !matches("kvm_arm_timer_"))
-            continue;
-          break;
-        case 'v':
-          if (!matches("vgic_v3_") && !matches("vectors") && !matches("vpanic"))
-            continue;
-          break;
-        case 'u':
-          if (!matches("uao_thread_") && !matches("usercopy_abort"))
-            continue;
-          break;
-        case 'i':
-          if (!matches("invalidate_icache_range") && !matches("init_") &&
-              !matches("idmap_pg_dir") && !matches("irq_work_run"))
-            continue;
-          break;
-        case 's':
-          if (!matches("sync_icache_aliases") && !matches("spectre_") &&
-              !matches("skb_") && !matches("switch_to_vhe") &&
-              !matches("secondary_") && !matches("shmem_read_header") &&
-              !matches("schedule") && !matches("sched_ttwu_pending") &&
-              !matches("smccc_soc_init") && !matches("swapper_pg_dir") &&
-              !matches("stext") && !matches("start_kernel"))
-            continue;
-          break;
-        case 'm':
-          if (!matches("make_task_dead") && !matches("mutate_to_vhe") &&
-              !matches("move_huge_pmd") &&
-              !matches("mem_cgroup_handle_over_high") &&
-              !matches("mte_suspend_enter") &&
-              !(FlatEntry && matches("map_kernel")))
-            continue;
-          break;
-        case 'q':
-          if (!matches("quiet_vmstat"))
-            continue;
-          break;
-        case 'p':
-          if (!matches("psci_0_2_get_version") &&
-              !matches("psci_cpu_suspend_enter") &&
-              !matches("preempt_schedule") && !matches("primary_entry") &&
-              !matches("printk") && !matches("panic"))
-            continue;
-          break;
-        case 't':
-          if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
-              !matches("task_work_run") && !matches("tick_nohz_idle_") &&
-              !matches("tick_check_broadcast_expired") &&
-              !matches("trace_cpu_idle") && !matches("tlb_remove_table") &&
-              !matches("trace_hardirqs_"))
-            continue;
-          break;
-        case 'w':
-          if (!matches("work_pending") && !matches("warn_slowpath_") &&
-              !matches("walt_ktime_clock") && !matches("wq_worker_waking_up"))
-            continue;
-          break;
-        case 'n':
-          if (!matches("nmi_panic_self_stop"))
-            continue;
-          break;
-        case 'l':
-          if (!matches("linux_banner") && !matches("lock_release") &&
-              !matches("local_cpu_stop"))
-            continue;
-          break;
-        default:
-          continue;
         }
       }
     }
-    KernelName Name;
-    if (!expandName(Encoded, Dictionary, Name))
+    if (!Head.First ||
+        (Head.TypeOnly && Encoded.size() > 1 && !Class[Encoded[1]].Second))
       continue;
-    const llvm::StringRef Symbol = llvm::StringRef(Name).drop_front();
+    const auto Name = expandPaddedName(Encoded, Buffer, Get);
+    if (Name.empty())
+      continue;
+    const auto Symbol = Name.drop_front();
     const char Type = Name.front();
     if (Type == 'T' || Type == 'R') {
       if (Symbol == "__start___kvm_ex_table")
@@ -1234,27 +1251,6 @@ std::optional<KernelSymbols> readIndexedNames(llvm::ArrayRef<uint8_t> Bytes,
         return false;
       });
   return Found;
-}
-
-using NameBuffer = char[KernelNameLength + sizeof(uint64_t)];
-
-// Copy short tokens at a fixed width. Both the dictionary and the
-// output buffer have room for the extra bytes. Advance by the true
-// length so the next token overwrites them.
-llvm::StringRef expandPaddedName(llvm::ArrayRef<uint8_t> Encoded,
-                                 NameBuffer &Buffer, const auto &Get) {
-  size_t Size = 0;
-  for (uint8_t Id : Encoded) {
-    const auto Token = Get(Id);
-    if (Token.size() > KernelNameLength - Size)
-      return {};
-    if (Token.size() <= sizeof(uint64_t))
-      std::memcpy(Buffer + Size, Token.data(), sizeof(uint64_t));
-    else
-      std::memcpy(Buffer + Size, Token.data(), Token.size());
-    Size += Token.size();
-  }
-  return Size > 1 ? llvm::StringRef(Buffer, Size) : llvm::StringRef();
 }
 
 } // namespace
