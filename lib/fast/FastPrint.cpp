@@ -7427,6 +7427,14 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
     To.append(floatTypeName(Stated->ResultBytes));
     return;
   }
+  // A jump to another function hands back its full pair where the same
+  // evidence as at a call establishes both halves.
+  if (ReturnsCalled && Flow->facts() &&
+      Flow->facts()->joinsResult(Function->Entry)) {
+    typeName(To, 2 * Registers.cellBytes(Registers.IntegerResult),
+             /*Signed=*/false);
+    return;
+  }
   // A jump to another function hands back a register of what that one
   // returns, whose type this function's text does not say: as much of it as
   // is known to be a result. Where the function returns floating numbers

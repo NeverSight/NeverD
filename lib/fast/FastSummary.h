@@ -373,6 +373,15 @@ struct CallFacts {
   /// Direct callees whose entry consumes the top floating stack value.
   llvm::DenseSet<va_t> StackInputs;
 
+  /// The selected convention and the evidence in this image allow the
+  /// two result cells to be represented as one value. Other conventions
+  /// may still use PairResults to keep inputs used solely by the second.
+  bool JoinPairs = false;
+  bool joinsResult(va_t Target, bool ThroughSlot = false) const {
+    return JoinPairs &&
+           (ThroughSlot ? SlotPairResults : PairResults).contains(Target);
+  }
+
   const CalleeFacts *find(va_t Target, bool ThroughSlot) const {
     if (!isAddressKey(Target))
       return nullptr;

@@ -20202,6 +20202,15 @@ over the summaries give each function its parameters, the registers a call of
 it may change, and any more functions that never return, after which their
 callers are read again.
 
+Register writes, argument placement and parameter widths start with
+sequential scans. When a long chain still has changes after
+`kDenseCallRounds`, `propagateChanges` indexes the readers of each fact.
+A changed fact schedules its later readers in the current scan and earlier
+readers in the next. This preserves the order of stack arguments, named
+stubs, forwarded registers and shared integer and floating positions.
+Each step can be queued only once at a time. The switch changes the work
+order within the implementation without limiting how far evidence travels.
+
 What only the walk of a callee says it leaves alone is used for values and
 not as evidence. A register the convention lets the call change still holds
 what it did by chance: it is no argument passed on to the next call
@@ -21247,9 +21256,22 @@ On targets with two 8-byte integer result registers, the second register
 can carry a separate field of a returned record. The same evidence of a
 write on every return and a read by a caller keeps the inputs used to
 compute that field, even if the first register holds a constant. Both the
-whole-image and bounded-view summaries carry this evidence. Fast still
-prints the second result separately; it does not join the two registers
-into a 128-bit integer.
+whole-image and bounded-view summaries carry this evidence.
+
+For System V x86-64 on ELF and Mach-O, Fast carries two proven integer
+fields in one `uint128_t`, with RAX in the low half and RDX in the high
+half. This describes the register bits without assuming a source record
+layout. The first result must also be present on every return. A read of
+RDX alone after an unknown import gives no such guarantee. An import slot
+bound to a definition by name, its jump stub, the definition and its callers
+share the decision, including the facts that invalidate a retained
+evaluation. Win64 and Go keep their existing conventions.
+
+For paired results, only definitions reached from an observed result or
+a known double-word import stub enter the graph. A missing half at any
+exit disqualifies every wrapper that hands it back. After that reverse
+walk, a forward walk from the remaining readers keeps only results still
+observed. Each walk visits each dependency at most once, including cycles.
 
 A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its

@@ -19,6 +19,8 @@
 #ifndef NEVERD_LIB_FAST_FASTRESULTBYTES_H
 #define NEVERD_LIB_FAST_FASTRESULTBYTES_H
 
+#include "FastPropagation.h"
+
 #include "llvm/ADT/ArrayRef.h"
 
 #include <cstddef>
@@ -58,26 +60,11 @@ struct ResultShape {
   unsigned bytes(unsigned Read, unsigned From) const;
 };
 
-/// A list of indices for each of a number of items, one after the other.
-class IndexLists {
-public:
-  /// Stands for what is none of the items.
-  static constexpr size_t None = ~size_t(0);
-
-  void add(size_t Index) { All.push_back(Index); }
-  /// Ends the list of the next item.
-  void close() { Ends.push_back(All.size()); }
-  llvm::ArrayRef<size_t> operator[](size_t Item) const {
-    return llvm::ArrayRef(All).slice(Ends[Item], Ends[Item + 1] - Ends[Item]);
-  }
-  /// For each of \p Count items, the ones whose lists name it, in order.
-  IndexLists inverted(size_t Count) const;
-
-private:
-  std::vector<size_t> All;
-  /// Where the list of each item ends, from the second on.
-  std::vector<size_t> Ends{0};
-};
+/// Which functions return a pair that a caller observes. The first
+/// \p Observed are read directly. Each function also hands back every
+/// result in its list, where None denotes one that cannot be a pair.
+std::vector<uint8_t> observedPairResults(const IndexLists &From,
+                                         size_t Observed);
 
 /// For each function, the bytes its result has by the code of the functions
 /// alone, whoever calls them, or zero where that does not say it. \p From

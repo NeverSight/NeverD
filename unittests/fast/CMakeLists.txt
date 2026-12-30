@@ -17,6 +17,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastPowerPCTests.cpp
   FastParameterTests.cpp
   FastPartialWriteTests.cpp
+  FastPropagationTests.cpp
   FastPrototypeTests.cpp
   FastResultBytesTests.cpp
   FastResultTests.cpp

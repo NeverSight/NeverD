@@ -345,6 +345,114 @@ TEST(FastResult, ASecondResultIsReadWhereItIsPassedOnOrPartlyKept) {
       << Text;
 }
 
+// A System V x86-64 result can have an integer field in each of RAX and
+// RDX. Observe the high field alone at one call and add the two at another.
+// The same instructions on Win64 do not establish such a return convention.
+TEST(FastResult, ASystemVCallKeepsBothIntegerResultRegisters) {
+  constexpr uint8_t Bytes[] =
+      {
+          0x48, 0x8d, 0x14, 0x7f,       // split: lea (%rdi,%rdi,2), %rdx
+          0x48, 0x8d, 0x47, 0x05, 0xc3, // lea 5(%rdi), %rax; ret
+          0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+          0x50, 0xe8, 0xea, 0xff, 0xff, 0xff, // high: push %rax; call split
+          0x48, 0x89, 0xd0, 0x59, 0xc3,       // mov %rdx, %rax; pop %rcx; ret
+          0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x50, 0xe8,
+          0xda, 0xff, 0xff, 0xff,       // both: push %rax; call split
+          0x48, 0x01, 0xd0, 0x59, 0xc3, // add %rdx, %rax; pop %rcx; ret
+      };
+  for (const auto Format :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<int>(Format));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Base - 0x1000;
+    fasttest::mapBytes(Image, ".text", Base,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Bytes), std::end(Bytes));
+    fasttest::setFormat(Image, Format);
+    const auto Text = fasttest::decompile(
+        Image, {{Base, "split"}, {Base + 0x10, "high"}, {Base + 0x20, "both"}});
+    if (Format == BinaryFormat::COFF) {
+      EXPECT_EQ(Text.find("uint128_t"), std::string::npos) << Text;
+      continue;
+    }
+    const auto Split = functionText(Text, "split");
+    EXPECT_NE(Split.find("uint128_t split(uint64_t rdi)"), std::string::npos)
+        << Text;
+    EXPECT_NE(Split.find("<< 64 | rdi + 5"), std::string::npos) << Text;
+    EXPECT_NE(functionText(Text, "high").find("return (uint64_t)(v1 >> 64)"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(
+        functionText(Text, "both").find("(uint64_t)v1 + (uint64_t)(v1 >> 64)"),
+        std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("__second_result"), std::string::npos) << Text;
+    const auto Alone = fasttest::decompile(Image, {{Base, "split"}});
+    EXPECT_EQ(Alone.find("uint128_t"), std::string::npos) << Alone;
+  }
+}
+
+// Observe the second register through the stub or directly through its
+// slot, each in isolation. A slot with no known definition supplies no
+// proof of a pair.
+TEST(FastResult, ASecondIntegerResultPassesThroughAnOwnedSlot) {
+  constexpr uint8_t Bytes[] = {
+      0x48, 0x8d, 0x14, 0x7f,       // split: lea (%rdi,%rdi,2), %rdx
+      0x48, 0x8d, 0x47, 0x05, 0xc3, // lea 5(%rdi), %rax; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x50, 0xe8, 0x1a, 0,
+      0,    0,                      // via_stub: push %rax; call stub
+      0x48, 0x89, 0xd0, 0x59, 0xc3, // mov %rdx, %rax; pop %rcx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x50, 0xff, 0x15, 0xd9, 0x0f, 0,
+      0,                            // via_slot: push %rax; call *slot
+      0x48, 0x89, 0xd0, 0x59, 0xc3, // mov %rdx, %rax; pop %rcx; ret
+      0xcc, 0xcc, 0xcc, 0xcc, 0xff, 0x25, 0xca, 0x0f, 0,    0, // stub: jmp
+                                                               // *slot
+  };
+  for (const bool Defined : {false, true}) {
+    SCOPED_TRACE(Defined);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Base - 0x1000;
+    fasttest::mapBytes(Image, ".text", Base,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Bytes), std::end(Bytes));
+    fasttest::setFormat(Image, BinaryFormat::ELF);
+    fasttest::bindImport(Image, Defined ? "split" : "another", Base + 0x1000);
+    for (const auto Caller : {Base + 0x10, Base + 0x20}) {
+      SCOPED_TRACE(Caller);
+      const auto Text = fasttest::decompile(
+          Image, {{Base, "split"}, {Caller, "caller"}, {Base + 0x30, "stub"}});
+      const auto Body = functionText(Text, "caller");
+      EXPECT_EQ(Body.find(">> 64") != std::string::npos, Defined) << Text;
+      EXPECT_EQ(Text.find("uint128_t split(") != std::string::npos, Defined)
+          << Text;
+      EXPECT_EQ(Text.find("uint128_t stub(") != std::string::npos, Defined)
+          << Text;
+      if (!Defined)
+        EXPECT_EQ(Body.find("uint128_t"), std::string::npos) << Text;
+    }
+  }
+}
+
+// Every return writes RDX, but the first register is still the caller's
+// on one path. The instruction that reads RDX cannot prove a pair.
+TEST(FastResult, ASecondIntegerResultNeedsTheFirstOnEveryPath) {
+  constexpr uint8_t Bytes[] = {
+      0x85, 0xff, 0x74, 0x04,       // maybe: test %edi, %edi; je 1f
+      0x48, 0x8d, 0x47, 0x05,       // lea 5(%rdi), %rax
+      0x48, 0x8d, 0x14, 0x7f, 0xc3, // 1: lea (%rdi,%rdi,2), %rdx; ret
+      0xcc, 0xcc, 0xcc, 0x50, 0xe8,
+      0xea, 0xff, 0xff, 0xff,       // high: push %rax; call maybe
+      0x48, 0x89, 0xd0, 0x59, 0xc3, // mov %rdx, %rax; pop %rcx; ret
+  };
+  const auto Text =
+      functionsOf(Bytes, {{Base, "maybe"}, {Base + 0x10, "high"}});
+  EXPECT_EQ(Text.find("uint128_t"), std::string::npos) << Text;
+}
+
 // The second register of a result holds the rest of what starts in the
 // first. A function one way out of which puts nothing in the first has no
 // result, though a caller reads what it left in the second.

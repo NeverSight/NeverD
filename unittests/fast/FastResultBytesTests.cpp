@@ -13,6 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastResultBytes.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/FastPrototype.h"
@@ -28,6 +29,57 @@ using namespace neverd;
 using fasttest::functionText;
 
 namespace {
+
+// Enumerate every graph of three functions and a missing result. A set of
+// pairs is possible when it includes every result its members hand back
+// and each member is reached from a reader through that set. Their union
+// gives exactly the observed pairs, including cycles and branching tails.
+TEST(FastResultBytes, ObservedPairsAreClosedUnderEveryReturn) {
+  constexpr unsigned Count = 3, Width = Count + 1;
+  for (unsigned Graph = 0; Graph < (1u << (Width * Count)); ++Graph) {
+    const auto Sources = [&](unsigned I) {
+      return (Graph >> (Width * I)) & ((1u << Width) - 1);
+    };
+    fast::IndexLists From;
+    for (unsigned I = 0; I < Count; ++I) {
+      for (unsigned J = 0; J < Width; ++J)
+        if ((Sources(I) >> J) & 1)
+          From.add(J == Count ? fast::IndexLists::None : J);
+      From.close();
+    }
+    for (unsigned Readers = 0; Readers <= Count; ++Readers) {
+      unsigned Expected = 0;
+      for (unsigned Set = 1; Set < (1u << Count); ++Set) {
+        unsigned Reached = Set & ((1u << Readers) - 1);
+        for (unsigned Step = 0; Step < Count; ++Step)
+          for (unsigned I = 0; I < Count; ++I)
+            if ((Reached >> I) & 1)
+              Reached |= Sources(I);
+        if (Reached == Set)
+          Expected |= Set;
+      }
+      const auto Pairs = fast::observedPairResults(From, Readers);
+      ASSERT_EQ(Pairs.size(), Count);
+      for (unsigned I = 0; I < Count; ++I)
+        ASSERT_EQ(Pairs[I], (Expected >> I) & 1) << Graph << ' ' << Readers;
+    }
+  }
+}
+
+// One bad exit of the last wrapper invalidates the chain. A sibling
+// reached from its head only is then no longer read.
+TEST(FastResultBytes, ALongForwardingChainCanLoseItsOnlyReader) {
+  constexpr size_t Count = 16384;
+  fast::IndexLists From;
+  From.add(Count);
+  for (size_t I = 0; I < Count; ++I) {
+    From.add(I + 1 == Count ? fast::IndexLists::None : I + 1);
+    From.close();
+  }
+  From.close();
+  EXPECT_EQ(fast::observedPairResults(From, 1),
+            std::vector<uint8_t>(Count + 1));
+}
 
 constexpr va_t Base = 0x401000;
 

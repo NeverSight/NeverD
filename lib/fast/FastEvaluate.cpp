@@ -1852,9 +1852,7 @@ bool BlockEvaluator::factsTaken(const CallFacts &Facts, va_t Target,
   const CalleeFacts *Callee = Facts.find(Target, ThroughSlot);
   // How it returns.
   Flag(!ThroughSlot && returnsOne(Registers, Callee), 1);
-  Flag(Registers.returnsPairs() &&
-           Has(Facts.PairResults, Facts.SlotPairResults),
-       1);
+  Flag(Facts.joinsResult(Target, ThroughSlot), 1);
   // What its register arguments are cut to.
   const bool Declared = Callee && Callee->Declared;
   Flag(Declared, 1);
@@ -1923,8 +1921,7 @@ void BlockEvaluator::ownFactsTaken(
   const CalleeFacts *Stated = Facts.stated(Entry);
   Taken.push_back(
       (Stated ? 1 + static_cast<uint64_t>(Stated->Stated->Returns) : 0) |
-      uint64_t(Registers.returnsPairs() && Facts.PairResults.contains(Entry))
-          << 8 |
+      uint64_t(Facts.joinsResult(Entry)) << 8 |
       uint64_t(Stated ? Stated->Stated->ResultBytes : 0) << 32);
   if (!Leaves || !Registers.ListsStackArguments || !Registers.ArgumentsOnStack)
     return;
@@ -3164,9 +3161,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         S.Size =
             static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
         // What returns a value of two registers returns it whole.
-        if (Calls && Facts && S.A == NoValue && Registers.returnsPairs() &&
-            (S.ThroughSlot ? Facts->SlotPairResults : Facts->PairResults)
-                .count(S.Target))
+        if (Calls && Facts && S.A == NoValue &&
+            Facts->joinsResult(S.Target, S.ThroughSlot))
           S.Size = static_cast<uint8_t>(2 * S.Size);
         snapshotArguments(S);
       }
@@ -3961,8 +3957,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   // function that names a register of that stack reads: every block of
   // another would carry it for nothing.
   StackNamed = F.UsesUnfollowed;
-  ReturnsPair =
-      Known && Registers.returnsPairs() && Known->PairResults.count(F.Entry);
+  ReturnsPair = Known && Known->joinsResult(F.Entry);
   ConstantCell = UINT32_MAX;
   if (F.UsesUnfollowed)
     for (const RegisterModel::EntryConstant &Known : Registers.EntryConstants)

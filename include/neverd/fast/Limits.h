@@ -116,6 +116,10 @@ inline constexpr size_t kShortWalkBatch = 8;
 /// Adjacent callers inspected together when a pass changes callee facts.
 inline constexpr size_t kCallersPerPiece = 256;
 
+/// Scan contiguous call facts while short chains usually settle. Beyond
+/// this many scans, index readers and follow changes to convergence.
+inline constexpr unsigned kDenseCallRounds = 8;
+
 /// The bytes of data one worker looks through at a time for the words that
 /// hold a function's entry; a multiple of any address's width.
 inline constexpr size_t kDataScanPieceBytes = size_t{1} << 20;

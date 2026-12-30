@@ -18214,6 +18214,20 @@ a stack protector, the ways out that never return, a way out that leaves the
 result register as the function found it and one that hands back what such a
 function left, a value a later block reads, and a call's result tested before
 it is returned.
+`ASystemVCallKeepsBothIntegerResultRegisters` checks x86-64 ELF and Mach-O
+callers that read just RDX or both halves of an integer result, with Win64
+and an unobserved result as controls. `ASecondIntegerResultPassesThroughAnOwnedSlot`
+checks the slot and the jump stub independently, with and without a matching
+definition. `ASecondIntegerResultNeedsTheFirstOnEveryPath` leaves RAX
+untouched on one path.
+`FastResultBytes.ObservedPairsAreClosedUnderEveryReturn` compares the
+pair analysis with enumeration on all three-function graphs, including
+missing results and cycles. A long chain with one bad exit also checks
+that a sibling loses its only reader.
+`FastPropagationTests.cpp` compares the sequence of changes with complete
+scans, counts visits along a chain of 16,384 dependencies and checks that
+x86-64 System V and Win64 tail jumps keep the final callee's argument
+count, integer width and pointer type.
 `FastPrototypeTests.cpp` states what functions take and return: a heading with
 an argument the code never reads, a call that passes what is stated and no
 more, a result stated as nothing, as a number and as four bytes, a statement
