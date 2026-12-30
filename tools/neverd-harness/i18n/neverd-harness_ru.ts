@@ -1103,6 +1103,10 @@
         <translation>Изменить и отправить снова</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Отправить отсюда</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>Предыдущий ответ</translation>
     </message>

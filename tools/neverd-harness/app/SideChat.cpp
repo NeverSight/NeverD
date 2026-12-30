@@ -354,8 +354,8 @@ bool SideChat::commitRevision(const ModelProfile &profile,
 
 bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
                          QJsonArray sharedMemory, QString &error,
-                         const QJsonObject &revision) {
-  auto next = revision.isEmpty() ? Conversation : revision;
+                         const ReplyRevision *revision) {
+  auto next = revision ? revision->Conversation : Conversation;
   auto pending = next["pendingInputs"].toArray();
   if (running() || next["queuePaused"].toBool() || pending.isEmpty())
     return false;
@@ -371,16 +371,19 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   MessageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
   auto messages = next["messages"].toArray();
   messages.append(input->message());
+  const auto replyIndex = messages.size();
   messages.append(QJsonObject{{"id", MessageId},
                               {"role", "assistant"},
                               {"text", ""},
                               {"status", "running"},
                               {"objectId", ""},
                               {"createdAt", timestamp}});
+  if (revision)
+    revision->appendUpdates(messages);
   next["messages"] = messages;
   pending.removeFirst();
   next["pendingInputs"] = pending;
-  if (revision.isEmpty()) {
+  if (!revision) {
     Conversation = next;
     Dirty = true;
     if (!flush(error)) {
@@ -389,12 +392,12 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     }
   } else if (!commitRevision(profile, next, error))
     return false;
-  const bool firstQuestion = revision.isEmpty() && this->messages().size() == 2;
+  const bool firstQuestion = !revision && this->messages().size() == 2;
   if (firstQuestion) {
     Title = conversationTitle(Conversation);
     emit titleChanged();
   }
-  if (revision.isEmpty()) {
+  if (!revision) {
     emit draftChanged();
     emit messagesChanged();
   }
@@ -405,6 +408,8 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   options.Instructions = Instructions;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
+  if (revision)
+    revision->configure(options);
   options.ToolHome = ToolHome;
   options.WorkerPath = WorkerPath;
   options.ImportObject = ImportObject;
@@ -420,9 +425,9 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     return false;
   }
   messages = Conversation["messages"].toArray();
-  auto reply = messages.last().toObject();
+  auto reply = messages.at(replyIndex).toObject();
   reply["runId"] = Runtime.runId();
-  messages[messages.size() - 1] = reply;
+  messages[replyIndex] = reply;
   Conversation["messages"] = messages;
   Dirty = true;
   if (!flush(error)) {

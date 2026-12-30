@@ -3965,7 +3965,7 @@ the workbench.
   and the draft survive; saving must not send. A retained edit changes the
   public pair on the next request, not the execution log or old checkpoints.
 - Send the same text as a question and as a live update. Once idle, look
-  for the same pencil between Copy and Reuse on **You · Update** in the
+  for the pencil between Copy and **Send from here** on **You · Update** in the
   workbench, and next to Copy on hover or keyboard focus in both standalone
   chats. Save just the update. Check for one edited-update label, not a
   new delivery acknowledgement. On a short message, check the whole label
@@ -3973,8 +3973,17 @@ the workbench.
   long translations. Verify the draft, reply and request count are intact,
   then reopen and read the next context.
   A pending update is not a saved question; do not offer a separate retry.
-- **Regenerate answer** and **Edit and resend** stay in the same chat.
-  Save and its shortcut never send. Keep failed replies retryable. Use
+- **Regenerate answer** and **Send from here** stay in the same chat.
+  For a saved question or update, the arrow opens an editor, not a draft
+  append or a silent submission. In the compact composer, give the send
+  action its normal arrow; keep Save distinct. In the standalone bubble
+  show the send label in full, even if the actions need another line.
+  Edit a middle update. Inspect the actual request for the earlier inputs
+  and the saved selection, but not the old reply, a later correction or
+  today's draft. Switch versions after reopening with no model connected.
+  When Send is available, Enter sends once, Shift+Enter adds a line, and
+  Ctrl+Enter (⌘Enter on macOS) only saves. Don't send on IME confirmation
+  or key repeat. Keep failed replies retryable. Use
   theme-aware arrows and a readable current/total next to the answer, not
   a new sidebar item. Only show one version. Keep the paired question
   in view on a switch and restore that version's follow-ups. Check a long

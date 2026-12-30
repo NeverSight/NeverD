@@ -43,6 +43,18 @@
         <translation>Use as draft</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Send from here</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Previous answer</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Next answer</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Quote in reply</translation>
     </message>

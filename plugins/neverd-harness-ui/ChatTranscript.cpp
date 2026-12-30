@@ -90,7 +90,11 @@ public:
     const auto add = [this, &owner](Tool action) {
       auto *button = owner.Button(action, this);
       connect(button, &QToolButton::clicked, this, [this, &owner, action] {
-        owner.Trigger(action, EditKey, Source);
+        // Only the bubble opens the editor. History and Ctrl+Up still
+        // insert a paragraph into the current draft.
+        const bool resend =
+            CanResend && (action == Tool::Edit || action == Tool::Reuse);
+        owner.Trigger(resend ? Tool::SendFromHere : action, EditKey, Source);
       });
       Header->addWidget(button);
       return button;
@@ -178,11 +182,16 @@ public:
     if (Brief)
       Brief->setVisible(Update && !brief.isEmpty());
     EditKey = entry.value("editKey").toString();
+    CanResend = User && Owner.ReplyControls && !EditKey.isEmpty() &&
+                entry["canResend"].toBool();
+    if (!User)
+      setVersions(entry);
     Branchable = !Update && !EditKey.isEmpty() && !Source.trimmed().isEmpty() &&
                  entry.value("status") == (User ? "saved" : "succeeded");
     Edited = entry.value("edited").toBool();
     Copy->setEnabled(!Source.isEmpty());
-    Edit->setVisible(!EditKey.isEmpty() && (!User || !Source.isEmpty()));
+    Edit->setVisible(!EditKey.isEmpty() &&
+                     (!User || !Source.isEmpty() || CanResend));
     const auto id = entry.value("runId").toString();
     const auto usage = entry.value("turnUsage").toObject();
     if (RunId != id || Usage != usage) {
@@ -276,7 +285,22 @@ public:
 
   void setCommandsEnabled(bool enabled) {
     Edit->setEnabled(enabled);
-    Use->setEnabled(enabled && !Source.isEmpty());
+    Use->setEnabled(enabled && (!Source.isEmpty() || CanResend));
+    // The editor sits outside the transcript. Keep its source identifiable
+    // even when the question and update have exactly the same text.
+    const bool source =
+        User && !EditKey.isEmpty() && EditKey == Owner.EditingKey;
+    if (std::exchange(EditingSource, source) != source) {
+      setProperty("editingSource", source);
+      style()->unpolish(this);
+      style()->polish(this);
+      update();
+    }
+    if (Version) {
+      const bool idle = enabled && !EditKey.isEmpty() && !Running;
+      Previous->setEnabled(idle && CurrentVersion > 1);
+      Next->setEnabled(idle && CurrentVersion < VersionCount);
+    }
   }
   MessageText *body() const { return Body; }
   const QString &source() const { return Source; }
@@ -310,8 +334,13 @@ public:
     };
     label(Copy, ChatTranscript::tr("Copy message"));
     label(Edit, ChatTranscript::tr("Edit message"));
-    label(Use, User ? ChatTranscript::tr("Use as draft")
-                    : ChatTranscript::tr("Quote in reply"));
+    label(Use, CanResend ? ChatTranscript::tr("Send from here")
+               : User    ? ChatTranscript::tr("Use as draft")
+                         : ChatTranscript::tr("Quote in reply"));
+    if (Version) {
+      label(Previous, ChatTranscript::tr("Previous answer"));
+      label(Next, ChatTranscript::tr("Next answer"));
+    }
   }
   void retranslate() {
     updateLabels();
@@ -374,10 +403,50 @@ public:
   }
 
 private:
+  void setVersions(const QJsonObject &entry) {
+    CurrentVersion = entry["replyVersion"].toInt(1);
+    VersionCount = Owner.ReplyControls ? entry["replyVersionCount"].toInt() : 0;
+    if (!Version && VersionCount > 1) {
+      const auto step = [this](Tool action) {
+        auto *button = Owner.Button(action, this);
+        connect(button, &QToolButton::clicked, this, [this, action] {
+          // An older version can restore many later turns. Don't follow
+          // that tail away from the answer the reader just switched.
+          Owner.FollowingTail = false;
+          const int offset = action == Tool::PreviousAnswer ? -1 : 1;
+          Owner.SelectReplyVersion(EditKey, CurrentVersion - 1 + offset);
+        });
+        return button;
+      };
+      Previous = step(Tool::PreviousAnswer);
+      Version = new QLabel(this);
+      Version->setObjectName("NeverDHarnessAnswerVersion");
+      Version->setTextFormat(Qt::PlainText);
+      Next = step(Tool::NextAnswer);
+      const auto at = Header->indexOf(Timing) + 1;
+      Header->insertWidget(at, Previous);
+      Header->insertWidget(at + 1, Version);
+      Header->insertWidget(at + 2, Next);
+    }
+    if (!Version)
+      return;
+    Version->setText(
+        QStringLiteral("%1 / %2").arg(CurrentVersion).arg(VersionCount));
+    Previous->setVisible(VersionCount > 1);
+    Version->setVisible(VersionCount > 1);
+    Next->setVisible(VersionCount > 1);
+  }
+
   QLabel *Speaker = nullptr;
   QLabel *Brief = nullptr;
   QLabel *Stats = nullptr;
   QToolButton *Timing = nullptr;
+  QToolButton *Previous = nullptr;
+  QToolButton *Next = nullptr;
+  QLabel *Version = nullptr;
+  int CurrentVersion = 1;
+  int VersionCount = 0;
+  bool CanResend = false;
   bool Update = false;
   bool Sending = false;
   bool Applied = false;
@@ -389,6 +458,7 @@ private:
   QToolButton *Edit = nullptr;
   QToolButton *Use = nullptr;
   QString EditKey;
+  bool EditingSource = false;
   bool Edited = false;
   bool Branchable = false;
   ChatImages *Images = nullptr;
@@ -702,9 +772,11 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries,
   updateLatest();
 }
 
-void ChatTranscript::setCommandsEnabled(bool enabled) {
-  if (std::exchange(CommandsEnabled, enabled) == enabled)
+void ChatTranscript::setCommandState(bool enabled, const QString &editingKey) {
+  if (CommandsEnabled == enabled && EditingKey == editingKey)
     return;
+  CommandsEnabled = enabled;
+  EditingKey = editingKey;
   for (auto *bubble : Bubbles)
     bubble->setCommandsEnabled(enabled);
 }

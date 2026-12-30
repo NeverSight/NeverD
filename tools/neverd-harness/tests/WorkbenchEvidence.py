@@ -400,7 +400,7 @@ def run(cli, root, server, context, attachment):
         allowed = {"role", "text", "status", "runId", "editKey", "edited"}
         for entry in entries:
             if entry["role"] != "assistant":
-                assert set(entry) <= allowed
+                assert entry["canResend"] and set(entry) <= allowed | {"canResend"}
                 continue
             # Only a running answer needs its start time. A saved one
             # carries a display summary, not the provider's usage record.

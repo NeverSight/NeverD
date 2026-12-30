@@ -1103,6 +1103,10 @@
         <translation>Modifica e reinvia</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Invia da qui</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>Risposta precedente</translation>
     </message>

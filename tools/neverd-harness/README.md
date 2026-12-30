@@ -980,10 +980,10 @@ to older matches; add **Shift** to go back toward newer ones. **↑/↓** and
 original text for editing. To read the answer instead, click the arrow at the
 end of a result or press **Ctrl+Enter** (**⌘Enter**) to jump to the question
 without changing the draft. Identical questions lead to the most recent
-occurrence. **Esc** cancels. **Add to draft** under a question inserts the
-same text without searching. None of these actions sends a message or
-restores old attachments. Pending messages, goals and inherited turns are
-excluded.
+occurrence. **Esc** cancels. History search never sends a message or
+restores old attachments. It excludes pending messages, goals and inherited
+turns. The arrow on a question in the conversation does something different:
+it opens **Send from here** without changing the draft.
 
 In a project with no objects, **Add analysis context** and the empty
 **Progress** and **Evidence** sidebars offer **Add analysis object…** instead of an empty selector. You
@@ -1037,7 +1037,8 @@ are more than two rows. Sent quotes have no remove button.
 In the main or a side chat, the available **Copy**, **Edit message** and
 **Message actions** buttons stay visible below replies. Hover over a
 question or tab to its actions. **Edit message** opens the original Markdown
-in place. **Enter** adds a line;
+in place. **Shift+Enter** adds a line. When **Send from here** is shown,
+**Enter** sends; in a save-only editor, **Enter** adds a line.
 **Save** or **Ctrl+Enter** (**⌘Enter** on macOS) saves, and **Cancel** or
 **Esc** discards the edit. The buttons stay inside the bubble while you
 scroll through a long edit. In a narrow chat they stack when needed.
@@ -1048,12 +1049,20 @@ request. The conversation and its Markdown export mark changed messages
 **Edited**.
 
 In the standalone workspace, choose **Regenerate answer** under a reply
-to ask the same question again, including after a failed request. To change
-the question first, use its pencil or **Message actions → Edit and resend**
-on the reply. Choose **Edit and resend** in the editor to actually send.
-**Save** and the keyboard shortcut still only edit the text. A retry uses
-the current chat's model settings and the original question's references,
-not the draft in the composer. Wait for queued or pending work to finish.
+to retry that turn, including its accepted updates, after an error or an
+unsatisfactory answer. To change the question, choose its pencil or arrow,
+then **Send from here** in the editor. **Message actions → Edit and resend**
+on the answer opens the last input that shaped it. **Save** and its
+keyboard shortcut still only edit the text. Wait for queued or pending work
+to finish.
+
+**Send from here** uses the current chat's model and the original input's
+references. It sends the edited question with the completed conversation
+before it, not the original answer, later turns or the composer's draft.
+For an update, it includes the question and earlier accepted updates in
+order, ending with the edited update. For example, editing the second of
+three updates leaves the third on the original version. The replacement
+request skips automatic memory recall.
 
 The new answer appears in place. Use the arrows beside the answer number
 to switch between versions without making another request or creating a
@@ -1417,12 +1426,21 @@ execution entries and evidence. **Back to reading** (`/back`) returns
 to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
 
-**Edit message** changes the saved text in place without making a request,
-replaying tools or rewriting later replies. When the chat is idle, the same
-pencil appears between **Copy message** and **Use as draft** on each
-accepted update. Saving or cancelling restores the draft. To keep the
-original, choose **⋯ → New chat from…** or use the message context menu.
-Start after a reply or return to a question as an unsent draft. Only the
+When the workbench chat is idle, open a question or accepted update with
+its pencil or **Send from here** arrow. A thin outline marks the message
+being edited, even when two messages have identical text. **Enter**
+or the send button requests a new answer from that point, using the saved
+references rather than your current selection. You can add a caption to
+an image-only question without attaching its pictures again. The chat
+scrolls to the replacement when the request is accepted. The arrows beside
+the answer number switch versions and their follow-ups in place, even
+after reopening the workbench. Switching does not contact a model.
+**Shift+Enter** adds a line. **Save** or **Ctrl+Enter** (**⌘Enter** on
+macOS) changes just the text without requesting a reply. **Esc** cancels.
+The original composer draft, images and text selection are restored.
+
+For a separate chat, choose **⋯ → New chat from…** or use the message
+context menu. Start after a reply or return to a question as an unsent draft. Only the
 public messages up to that point are copied, not attachments, execution
 state or permissions.
 

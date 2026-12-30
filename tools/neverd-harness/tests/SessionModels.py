@@ -764,9 +764,14 @@ def workbench_copies(cli, root):
         assert [item["text"] for item in public] == [
             "First question", "First question", "First reply", "Second question", "Second reply"]
         assert public[1]["steerReply"] == "Noted." and public[1].get("editKey")
+        assert ready.get("replyControls")
+        assert [row.get("canResend", False) for row in public] == [True, True, False, True, False]
         assert messages[2]["id"] not in json.dumps(public)
         key = public[1]["editKey"]
         assert key != public[0]["editKey"]
+        # Local edits never grant permission to send to an unprepared runtime.
+        invoke("editAndResend", "", key, "New correction")
+        assert not until("error")["fatal"]
         # The new edit handle must not also offer a rewind to the middle of a turn.
         invoke("rewindChat", "", key)
         assert not until("error")["fatal"]
@@ -789,6 +794,49 @@ def workbench_copies(cli, root):
             "First question", "Updated correction", "Revised", "Second question", "Second reply"]
         assert public[1]["inputKind"] == "steer" and public[1]["edited"]
         assert public[1]["steerReply"] == "Noted." and public[1]["editKey"] != key
+    # A cold preview can switch answer versions without reading a model key
+    # or attaching the workbench. Only the active continuation is published.
+    earlier = [row("user", "Old wording", "saved"), row("assistant", "Old reply", "succeeded")]
+    transcript = json.loads(path.read_text(encoding="utf-8"))
+    transcript.update(version=3, messages=earlier + transcript["messages"],
+                      replyIndex=[dict(id=messages[0]["id"], current=1, lengths=[2, 0])])
+    path.write_text(json.dumps(transcript), encoding="utf-8")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        current = until("messages")["entries"]
+        assert len(current) == 5 and current[2]["replyVersion"] == current[2]["replyVersionCount"] == 2
+        assert "Old wording" not in json.dumps(current)
+        assert all("replyQuestionId" not in entry and "id" not in entry for entry in current)
+        answer = current[2]["editKey"]
+        for session, handle, version in [
+            ("wrong", answer, 0), ("", current[0]["editKey"], 0), ("", messages[1]["id"], 0),
+            ("", answer, -1), ("", answer, 1), ("", answer, 2), ("", answer, 0.5),
+        ]:
+            invoke("selectReplyVersion", session, handle, version)
+            assert not until("error")["fatal"]
+        # A pending effect belongs to this continuation. Don't replace the
+        # actionable reason with a second, generic stale-handle error.
+        router = path.with_name("context.json")
+        router.write_text(json.dumps({"groups": [{"pendingReport": {}}]}), encoding="utf-8")
+        invoke("selectReplyVersion", "", answer, 0)
+        failure = until("error")
+        assert not failure["fatal"] and "pending action" in failure["text"], failure
+        router.unlink()
+        invoke("selectReplyVersion", "", answer, 0)
+        old = until("messages")["entries"]
+        assert [entry["text"] for entry in old] == ["Old wording", "Old reply"]
+        assert old[1]["replyVersion"] == 1 and old[1]["replyVersionCount"] == 2
+        switched = until("chats")
+        assert switched["active"] == "" and switched["action"] == "selectReplyVersion"
+        invoke("selectReplyVersion", "", answer, 1)
+        assert not until("error")["fatal"]
+    with conversation(cli, home, context) as (invoke, until, ready):
+        old = until("messages")["entries"]
+        assert old[1]["replyVersion"] == 1
+        invoke("selectReplyVersion", "", old[1]["editKey"], 1)
+        restored = until("messages")["entries"]
+        assert [entry["text"] for entry in restored] == [entry["text"] for entry in current]
+        assert restored[2]["replyVersion"] == 2 and restored[2]["editKey"] != answer
+        assert until("chats")["active"] == ""
     assert not (home / "config.json").exists()
 
 

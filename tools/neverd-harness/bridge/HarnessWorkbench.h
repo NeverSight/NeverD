@@ -54,6 +54,8 @@ private:
 
   HarnessController Controller;
   std::function<void(const QJsonObject &)> Publish;
+  // Only set while an edit is synchronously being accepted or rejected.
+  QString *EditError = nullptr;
   QJsonObject Binding, PublishedState;
   QJsonArray Published;
   QString ImageDirectory;

@@ -11,6 +11,7 @@
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "HarnessWorkbenchController.h"
+#include "ReplyVersions.h"
 #include "models/Credentials.h"
 #include "models/ModelDefaults.h"
 #include "models/ModelMetadataLookup.h"
@@ -1138,7 +1139,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
                                      const QString &prompt,
                                      const QString &objectId, bool goalRound,
                                      const QJsonObject &input,
-                                     const QJsonObject &revision) {
+                                     const ReplyRevision *revision) {
   const auto *project = findProject(session.ProjectId);
   const auto *existing = Runtimes.value(session);
   if (!project || WritingProjects.contains(session.ProjectId) ||
@@ -1162,9 +1163,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
   const auto goalId = goalRound ? Goals.value(session).Id : QString{};
   const auto messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
   auto conversation =
-      revision.isEmpty() ? Conversations.value(session) : revision;
+      revision ? revision->Conversation : Conversations.value(session);
   auto messages = conversation["messages"].toArray();
-  const bool firstQuestion = revision.isEmpty() && messages.isEmpty();
+  const bool firstQuestion = !revision && messages.isEmpty();
   if (!input.isEmpty()) {
     const auto captured = ConversationInput::fromJson(input, error);
     if (!captured) {
@@ -1196,8 +1197,10 @@ bool HarnessController::beginRequest(const SessionKey &session,
       {"goalRound", goalRound ? Goals.value(session).Rounds + 1 : 0},
       {"createdAt",
        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}});
+  if (revision)
+    revision->appendUpdates(messages);
   conversation["messages"] = messages;
-  if (!commitConversation(session, conversation, !revision.isEmpty()))
+  if (!commitConversation(session, conversation, revision != nullptr))
     return false;
   auto *runtime = ensureRuntime(session);
   runtime->disconnect(this);
@@ -1303,7 +1306,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
               QTimer::singleShot(
                   0, this, [this, session] { dispatchQueuedInput(session); });
           });
-  const auto shared = sharedMemoryFor(*project);
+  const auto shared = revision ? QJsonArray{} : sharedMemoryFor(*project);
   ResearchRunOptions options;
   options.SessionId = session.Id;
   options.Images = images::references(input["context"].toArray());
@@ -1318,6 +1321,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
                                  : input["text"].toString(prompt);
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
+  if (revision)
+    revision->configure(options);
   options.GuiAttachment = WorkbenchAttachment;
   options.ToolHome = DataDirectory;
   options.WorkerPath = resolveWorker();

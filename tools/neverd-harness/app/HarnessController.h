@@ -35,6 +35,7 @@
 
 namespace neverd::harness {
 class ProjectWork;
+struct ReplyRevision;
 class Collaboration;
 struct WorkbenchConversation;
 class ModelMetadataLookup;
@@ -513,10 +514,10 @@ private:
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {},
-                    const QJsonObject &revision = {});
+                    const ReplyRevision *revision = nullptr);
   bool commitConversation(const SessionKey &session, const QJsonObject &value,
                           bool revised = false);
-  bool startSideRequest(const QString &mode, const QJsonObject &revision);
+  bool startSideRequest(const QString &mode, const ReplyRevision *revision);
   bool changeReply(const QString &id, bool side,
                    const std::optional<QString> &edit,
                    const std::optional<int> &selection);

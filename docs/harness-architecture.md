@@ -111,10 +111,26 @@ An accepted update stays with its original turn. Storage keeps the question
 and answer together, followed by the updates; both desktops display the
 updates before the answer. In an idle chat, edit an update by its message
 ID (a temporary edit handle in the workbench), never its displayed position
-or text. An update is not an independent reply, resend or workbench rewind
-point. Saving preserves the draft and the original execution record. Future
+or text. An update is not an independent reply or workbench rewind point.
+Saving preserves the draft and the original execution record. Future
 context uses only retained inputs: a live turn groups them by run, while
 restored reply versions can have a separate public record per input.
+
+**Send from here** replaces the suffix at the owning question, keeping the
+original continuation as another answer version in the same chat. Rebuild
+the preceding completed turns from public messages. For a correction, send
+the original question and accepted updates through that correction as
+ordered user messages in one request. Retrying the answer keeps all accepted
+updates. Do not replay tools, restore a later checkpoint, recall project
+memory for this request or consume the current draft. A version switch is
+local and restores that version's continuation without starting a run.
+
+With `replyControls`, the workbench sees `canResend` on eligible inputs and
+one-based `replyVersion` and `replyVersionCount` on versioned replies. Use
+the current chat and temporary edit handle for both operations. Sending
+requires a prepared workbench with the original object; switching requires
+only the local writer lock. Opening an unchanged preview must preserve
+handles, while replacing a prefix invalidates its affected tail.
 
 An ordinary final answer ends a chat turn. Where ongoing
 research requires a checked result, the first response to a live update can

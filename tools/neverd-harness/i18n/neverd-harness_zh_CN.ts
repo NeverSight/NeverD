@@ -1103,6 +1103,10 @@
         <translation>编辑后重发</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>从当前发送</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>上一个回答</translation>
     </message>

@@ -43,6 +43,18 @@
         <translation>초안으로 사용</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>여기서 보내기</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>이전 답변</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>다음 답변</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>답변에 인용</translation>
     </message>

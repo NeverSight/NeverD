@@ -1103,6 +1103,10 @@
         <translation>تعديل وإعادة إرسال</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>إرسال من هنا</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>الإجابة السابقة</translation>
     </message>

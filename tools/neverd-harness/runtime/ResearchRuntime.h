@@ -66,6 +66,8 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
+  // User corrections included in the first request of a revised turn.
+  QStringList InitialUpdates;
   QJsonArray Images;
   PromptInstructions Instructions;
   RequestObjectImport ImportObject;

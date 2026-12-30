@@ -52,11 +52,29 @@ QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
   const auto versions = conversation["replyVersions"].toObject();
   QVariantList result;
   result.reserve(messages.size());
+  bool canUpdate = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
     const auto entry = messages.at(i).toObject();
+    const bool update = entry["inputKind"] == "steer";
+    if (!update)
+      canUpdate = false;
     if (side && entry["inherited"].toBool())
       continue;
     auto row = entry.toVariantMap();
+    // These are view capabilities, not saved permissions. A correction can
+    // only replace its own turn; it never owns a second answer/version set.
+    row.remove("canResend");
+    row.remove("replyQuestionId");
+    row.remove("replyVersion");
+    row.remove("replyVersionCount");
+    // Finishing a reply must not republish the unchanged question and
+    // revoke its image handles. Both clients and the controller check
+    // whether the conversation is busy before allowing a resend.
+    if (entry["role"] == "user" && editableMessage(entry) &&
+        (update ? canUpdate
+                : i + 1 < messages.size() &&
+                      isReplyPair(entry, messages.at(i + 1).toObject(), true)))
+      row["canResend"] = true;
     if (entry["role"] == "assistant" && i > 0) {
       const auto question = messages.at(i - 1).toObject();
       if (isReplyPair(question, entry, true)) {
@@ -66,6 +84,7 @@ QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
           row["replyVersion"] = group["current"].toInt() + 1;
           row["replyVersionCount"] = group["versions"].toArray().size();
         }
+        canUpdate = true;
         if (isReplyPair(question, entry))
           row["replyQuestionId"] = id;
       }

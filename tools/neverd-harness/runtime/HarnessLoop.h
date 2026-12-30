@@ -107,6 +107,7 @@ public:
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
   QJsonArray InputImages;
+  QStringList InitialUpdates;
   QJsonObject currentUserMessage() const;
   ProjectWork *Work = nullptr;
   bool prepareReport(const QJsonObject &receipt, QString &error);
@@ -326,6 +327,7 @@ private:
                                   const QJsonArray &current) const;
   QString requestInstructions() const;
   bool preferDirectFileReply() const;
+  void appendUpdate(const QString &text);
   bool applySteering();
   void complete(QString text, QString error = {}, bool interrupted = false,
                 const QString &draft = {});

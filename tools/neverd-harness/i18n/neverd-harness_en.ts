@@ -1103,6 +1103,10 @@
         <translation>Edit and resend</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Send from here</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>Previous answer</translation>
     </message>

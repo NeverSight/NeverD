@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopedValueRollback>
 #include <algorithm>
 #include <initializer_list>
 #include <utility>
@@ -109,7 +110,12 @@ HarnessWorkbench::HarnessWorkbench(
                      {"failed", models.isEmpty()}});
           });
   connect(&Controller, &HarnessController::operationError, this,
-          [this](const QString &error) { fail(error); });
+          [this](const QString &error) {
+            if (EditError)
+              *EditError = error;
+            else
+              fail(error);
+          });
   connect(&Controller, &HarnessController::messagesChanged, this,
           [this] { publishMessages(); });
   connect(&Controller, &HarnessController::conversationChanged, this,
@@ -143,6 +149,7 @@ void HarnessWorkbench::announceReady() {
       {"modelControls", true},
       {"chatModelList", true},
       {"chatControls", true},
+      {"replyControls", true},
       {"imageInputs", true},
       {"historyControls", true},
       {"chatRowControls", true},
@@ -236,6 +243,8 @@ void HarnessWorkbench::publishMessages() {
                     {"runId", message.value("runId")},
                     {"edited", message.value("edited")}};
     if (message["role"] == "user") {
+      if (message["canResend"].toBool())
+        row["canResend"] = true;
       QJsonArray pictures;
       for (const auto &value :
            images::references(message["context"].toArray())) {
@@ -248,6 +257,10 @@ void HarnessWorkbench::publishMessages() {
         row["images"] = pictures;
     }
     if (message["role"] == "assistant") {
+      if (message["replyVersionCount"].toInt() > 1) {
+        row["replyVersion"] = message["replyVersion"];
+        row["replyVersionCount"] = message["replyVersionCount"];
+      }
       if (message["status"] == "running" && message["createdAt"].isString())
         row["createdAt"] = message["createdAt"];
       if (const auto summary = turnSummary(message["turnUsage"].toObject());
@@ -434,7 +447,8 @@ ShutdownStatus HarnessWorkbench::prepareShutdown() {
 void HarnessWorkbench::manageChat(const QString &method,
                                   const QJsonArray &args) {
   if (Controller.running() || Controller.reviewBusy() ||
-      !PublishedQueue.isEmpty() || (Prepared && !AnalysisReady))
+      !PublishedQueue.isEmpty() ||
+      ((Prepared || method == "editAndResend") && !AnalysisReady))
     return fail(Text::tr(
         "The analysis is already running or the session is not ready."));
   QString error;
@@ -447,6 +461,8 @@ void HarnessWorkbench::manageChat(const QString &method,
     qsizetype index = -1;
     QJsonObject before;
     const bool copy = method == "forkChat" || method == "rewindChat";
+    const bool edit = method == "editMessage" || method == "editAndResend" ||
+                      method == "selectReplyVersion";
     const bool saveDraft = method == "saveChatDraft";
     const bool draft =
         saveDraft || method == "restoreChatDraft" || method == "clearChatDraft";
@@ -465,7 +481,7 @@ void HarnessWorkbench::manageChat(const QString &method,
         return fail(unavailable);
       }
     }
-    if (copy || method == "editMessage") {
+    if (copy || edit) {
       const QUuid key(args.at(1).toString());
       index = EditKeys.indexOf(key);
       if (key.isNull() || index < 0)
@@ -560,19 +576,36 @@ void HarnessWorkbench::manageChat(const QString &method,
                                      project, target, args.at(1).toBool());
       if (!changed)
         return; // The controller already signaled the reason.
-    } else if (method == "editMessage") {
+    } else if (edit) {
       // Another window may have changed the saved transcript while this
-      // was a read-only preview. Never redirect an edit by row number.
+      // was a read-only preview. Check the key again: changing even a
+      // prefix of a reply changes the context in which it would be sent.
       const auto messages = Controller.messages();
-      if (index >= messages.size())
+      if (index >= messages.size() ||
+          EditKeys.value(index) != QUuid(args.at(1).toString()))
         return fail(unavailable);
       const auto current =
           QJsonObject::fromVariantMap(messages.at(index).toMap());
-      if (!editableMessage(current) || current["id"] != before["id"] ||
-          current["text"] != before["text"] ||
-          !Controller.editMessage(before["id"].toString(),
-                                  args.at(2).toString(), false))
+      if (!editableMessage(current) || current != before)
         return fail(unavailable);
+      const auto id = current["id"].toString();
+      // Resolve the edit once. A preflight error leaves the editor open;
+      // a failure after publication is part of the new, switchable reply.
+      QString failure;
+      QScopedValueRollback capture(EditError, &failure);
+      bool accepted;
+      if (method == "selectReplyVersion") {
+        accepted =
+            current["role"] == "assistant" &&
+            Controller.selectReplyVersion(id, args.at(2).toInt(-1), false);
+      } else if (method == "editAndResend") {
+        accepted = current["canResend"].toBool() &&
+                   Controller.editAndResend(id, args.at(2).toString(), false);
+      } else {
+        accepted = Controller.editMessage(id, args.at(2).toString(), false);
+      }
+      if (!accepted)
+        return fail(failure.isEmpty() ? unavailable : failure);
     }
     publishMessages();
     publishState();
@@ -760,8 +793,10 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
         method == "archiveChat" || method == "restoreChat") &&
        args.size() == 2 && args.at(0).isString() && args.at(1).isString()) ||
       (method == "pinChat" && forRow(2) && args.at(1).isBool()) ||
-      (method == "editMessage" && args.size() == 3 && args.at(0).isString() &&
-       args.at(1).isString() && args.at(2).isString())) {
+      (args.size() == 3 && args.at(0).isString() && args.at(1).isString() &&
+       (((method == "editMessage" || method == "editAndResend") &&
+         args.at(2).isString()) ||
+        (method == "selectReplyVersion" && args.at(2).isDouble())))) {
     manageChat(method, args);
     return QJsonValue{};
   }

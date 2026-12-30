@@ -43,6 +43,18 @@
         <translation>Usar como borrador</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Enviar desde aquí</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Respuesta anterior</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Respuesta siguiente</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Citar en la respuesta</translation>
     </message>

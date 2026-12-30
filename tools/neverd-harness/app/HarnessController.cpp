@@ -662,12 +662,7 @@ QVariantMap HarnessController::selectedObject() const {
 }
 
 QVariantList HarnessController::messages() const {
-  // The workbench computes deltas against its raw preview. Adding standalone
-  // version controls there would invalidate edit handles on the first click.
-  const auto conversation = activeConversation();
-  if (WorkbenchClient)
-    return conversation.value("messages").toArray().toVariantList();
-  return visibleMessages(conversation, false);
+  return visibleMessages(activeConversation(), false);
 }
 
 bool HarnessController::flush(QString &error) {

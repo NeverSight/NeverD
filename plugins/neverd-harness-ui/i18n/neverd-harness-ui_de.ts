@@ -43,6 +43,18 @@
         <translation>Als Entwurf verwenden</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Ab hier senden</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Vorherige Antwort</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Nächste Antwort</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>In Antwort zitieren</translation>
     </message>

@@ -151,14 +151,19 @@ WorkbenchConversation::open(const QString &dataDirectory,
     return std::nullopt;
   chat.Title = conversationTitle(conversation);
   chat.SavedDraft = conversation.value("stashedDraft").toObject();
-  chat.Messages = conversation.value("messages").toArray();
-  for (qsizetype i = 0; i < chat.Messages.size(); ++i) {
-    auto message = chat.Messages.at(i).toObject();
+  auto messages = conversation.value("messages").toArray();
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    auto message = messages.at(i).toObject();
     if (message.value("status") == "running") {
       message["status"] = "snapshot";
-      chat.Messages[i] = message;
+      messages[i] = message;
     }
   }
+  // Use the same projection before and after acquiring the writer lock.
+  // Otherwise preparing an unchanged saved chat invalidates its edit keys.
+  conversation["messages"] = messages;
+  chat.Messages =
+      QJsonArray::fromVariantList(visibleMessages(conversation, false));
   return chat;
 }
 

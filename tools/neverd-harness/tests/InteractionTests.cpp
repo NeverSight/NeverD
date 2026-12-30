@@ -1022,6 +1022,158 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void resendFromUpdate_data() {
+    QTest::addColumn<int>("wire");
+    QTest::addColumn<bool>("side");
+    QTest::newRow("main") << int(ModelProtocol::Responses) << false;
+    QTest::newRow("side") << int(ModelProtocol::Responses) << true;
+    QTest::newRow("chat") << int(ModelProtocol::ChatCompletions) << false;
+    QTest::newRow("chat-side") << int(ModelProtocol::ChatCompletions) << true;
+    QTest::newRow("messages") << int(ModelProtocol::Messages) << false;
+    QTest::newRow("messages-side") << int(ModelProtocol::Messages) << true;
+  }
+  void resendFromUpdate() {
+    QFETCH(bool, side);
+    QFETCH(int, wire);
+    const auto protocol = ModelProtocol(wire);
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("project");
+    QString error, session, sideId, oldAnswer, revisedAnswer;
+    const auto request = [&] {
+      const auto field =
+          protocol == ModelProtocol::Responses ? "input" : "messages";
+      return QJsonDocument(server.Requests.last()[field].toArray()).toJson();
+    };
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Calendar", project));
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile(protocol).toJson().toVariantMap(), "", false, ""));
+      if (side)
+        QVERIFY(workspace.createSideChat());
+      auto *chat = side ? workspace.sideChat() : nullptr;
+      QCOMPARE(bool(chat), side);
+      session = workspace.activeProject()["sessionId"].toString();
+      if (chat)
+        sideId = chat->id();
+      const auto rows = [&] {
+        return chat ? chat->messages() : workspace.messages();
+      };
+      const auto running = [&] {
+        return chat ? chat->running() : workspace.running();
+      };
+      const auto draft = [&](const QString &text) {
+        if (chat)
+          chat->setDraft(text);
+        else
+          workspace.setDraft(text);
+      };
+      const auto send = [&](const QString &text) {
+        draft(text);
+        return side ? workspace.sendSideRequest() : workspace.sendRequest("");
+      };
+      const auto row = [&](int index) { return rows().at(index).toMap(); };
+      QVERIFY(send("Earlier topic"));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      server.respond(0, protocol, "Earlier reply");
+      QTRY_VERIFY(!running());
+      QVERIFY(send("Plan a visit"));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QTRY_COMPARE(rows().size(), 4);
+      const auto run = row(3)["runId"].toString();
+      // The first two corrections look identical. Target the second by ID.
+      for (int i = 0; i < 3; ++i) {
+        draft(i == 2 ? "Later correction" : "Visit on Thursday");
+        if (i == 1)
+          workspace.attachSelection("Saved route", "Map", side);
+        QVERIFY(workspace.steerDraft("", run, side));
+        QTRY_COMPARE(server.Requests.size(), 3 + i);
+      }
+      server.respond(4, protocol, "Obsolete itinerary");
+      QTRY_VERIFY(!running());
+      QVERIFY(send("Later question"));
+      QTRY_COMPARE(server.Requests.size(), 6);
+      server.respond(5, protocol, "Later reply");
+      QTRY_VERIFY(!running());
+      QTRY_COMPARE(rows().size(), 9);
+      const auto old = rows();
+      oldAnswer = row(3)["id"].toString();
+      const auto edited = row(5)["id"].toString();
+      QVERIFY(row(5)["canResend"].toBool());
+      draft("Private draft");
+      workspace.attachSelection("Draft only", "Do not send", side);
+      QVERIFY(workspace.editAndResend(edited, "  Change to Friday", side));
+      QVERIFY(!workspace.editAndResend(edited, "Duplicate", side));
+      QTRY_COMPARE(server.Requests.size(), 7);
+      const auto input = request();
+      for (const auto *text :
+           {"Earlier topic", "Earlier reply", "Plan a visit",
+            "Visit on Thursday", "  Change to Friday", "Saved route"})
+        QCOMPARE(input.count(text), 1);
+      QVERIFY(input.indexOf("Visit on Thursday") <
+              input.indexOf("  Change to Friday"));
+      for (const auto *text :
+           {"Later correction", "Obsolete itinerary", "Later question",
+            "Later reply", "Private draft", "Draft only", "Duplicate"})
+        QVERIFY(!input.contains(text));
+      server.respond(6, protocol, "Friday plan");
+      QTRY_VERIFY(!running());
+      QTRY_COMPARE(rows().size(), 6);
+      QCOMPARE(rows().mid(0, 2), old.mid(0, 2));
+      QCOMPARE(row(3)["replyVersion"].toInt(), 2);
+      QCOMPARE(row(5)["text"].toString(), "  Change to Friday");
+      QCOMPARE(row(5)["inputKind"].toString(), "steer");
+      QVERIFY(!row(5).contains("runId"));
+      QVERIFY(!row(3)["runId"].toString().isEmpty());
+      QVERIFY(row(3)["runId"].toString() != run);
+      revisedAnswer = row(3)["id"].toString();
+      QVERIFY(!workspace.editAndResend(edited, "Stale", side));
+      // Retry the complete current turn, not just its initial question.
+      QVERIFY(workspace.regenerateAnswer(revisedAnswer, side));
+      QTRY_COMPARE(server.Requests.size(), 8);
+      QCOMPARE(request().count("Change to Friday"), 1);
+      QVERIFY(!request().contains("Friday plan"));
+      server.respond(7, protocol, "Alternative plan");
+      QTRY_VERIFY(!running());
+      QVERIFY(workspace.selectReplyVersion(row(3)["id"].toString(), 0, side));
+      QTRY_COMPARE(rows().size(), 9);
+      QCOMPARE(rows().mid(4), old.mid(4));
+      QVERIFY(workspace.selectReplyVersion(oldAnswer, 1, side));
+      QTRY_COMPARE(rows().size(), 6);
+      QCOMPARE(server.Requests.size(), 8);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    auto *chat = side ? reopened.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    QCOMPARE(reopened.activeProject()["sessionId"].toString(), session);
+    if (chat)
+      QCOMPARE(chat->id(), sideId);
+    const auto selected = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(selected.size(), 6);
+    QCOMPARE(selected[3].toMap()["id"].toString(), revisedAnswer);
+    QCOMPARE(selected[3].toMap()["replyVersionCount"].toInt(), 3);
+    QCOMPARE(chat ? chat->draft() : reopened.draft(), "Private draft");
+    QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 9);
+    const auto input = request();
+    for (const auto *text :
+         {"Plan a visit", "Visit on Thursday", "Saved route",
+          "Change to Friday", "Friday plan", "Private draft", "Draft only"})
+      QCOMPARE(input.count(text), 1);
+    for (const auto *text :
+         {"Later correction", "Alternative plan", "Later reply"})
+      QVERIFY(!input.contains(text));
+    server.respond(8, protocol, "Done");
+    QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    QVERIFY(reopened.prepareClose());
+  }
+
   void editSteeredTurn_data() { editTranscript_data(); }
   void editSteeredTurn() {
     QFETCH(bool, side);

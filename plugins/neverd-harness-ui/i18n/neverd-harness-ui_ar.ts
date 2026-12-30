@@ -43,6 +43,18 @@
         <translation>استخدام كمسودة</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>إرسال من هنا</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>اقتباس في الرد</translation>
     </message>

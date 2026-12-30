@@ -632,11 +632,11 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     return false;
   // Attached context, goals, structured tasks and child loops have separate
   // contracts. Only a plain chat can use the text-only recovery paths.
-  const bool plainChat = project.Objects.isEmpty() && objectId.isEmpty() &&
-                         options.GuiAttachment.isEmpty() &&
-                         !options.UserPrompt.isNull() &&
-                         options.UserPrompt == prompt &&
-                         options.Goal.isEmpty() && !options.OutputSchema;
+  const bool plainChat =
+      project.Objects.isEmpty() && objectId.isEmpty() &&
+      options.GuiAttachment.isEmpty() && !options.UserPrompt.isNull() &&
+      options.UserPrompt == prompt && options.InitialUpdates.isEmpty() &&
+      options.Goal.isEmpty() && !options.OutputSchema;
   if (options.CompactOnly && !plainChat) {
     error = tr("Compaction requires an idle text conversation.");
     return false;
@@ -761,6 +761,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   Root = node({.Prompt = prompt}, nullptr, work);
   Root->InputImages = std::move(options.Images);
+  Root->InitialUpdates = std::move(options.InitialUpdates);
   Root->Delivery = *delivery;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
@@ -2474,10 +2475,19 @@ void ResearchRuntime::finishInputs(QJsonObject &conversation) {
 
   if (!Root || Root->RejectedPrompt.isEmpty())
     return;
+  auto end = messages.size();
+  while (end > 0 && messages.at(end - 1).toObject()["inputKind"] == "steer")
+    --end;
+  const auto question =
+      end >= 2 ? messages.at(end - 2).toObject() : QJsonObject{};
+  // A rejected replacement already has its own retryable version. Never
+  // copy that composite prompt over the composer or into the queue.
+  if (conversation.value("replyVersions")
+          .toObject()
+          .contains(question["id"].toString()))
+    return;
   auto pending = conversation["pendingInputs"].toArray();
-  const bool recovery =
-      messages.size() >= 2 &&
-      messages.at(messages.size() - 2).toObject()["textRecovery"].toBool();
+  const bool recovery = question["textRecovery"].toBool();
   if (pending.isEmpty() && conversation["draft"].toString().isEmpty() &&
       conversation["context"].toArray().isEmpty()) {
     conversation["draft"] = Root->RejectedPrompt;

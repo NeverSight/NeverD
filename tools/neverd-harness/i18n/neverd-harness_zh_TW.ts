@@ -1103,6 +1103,10 @@
         <translation>編輯後重送</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>從目前位置傳送</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>上一個回答</translation>
     </message>

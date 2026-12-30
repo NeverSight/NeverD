@@ -921,10 +921,10 @@ bool HarnessController::selectSideChat(const QString &id) {
 }
 bool HarnessController::sendSideRequest() { return submitSideRequest("queue"); }
 bool HarnessController::submitSideRequest(const QString &mode) {
-  return startSideRequest(mode, {});
+  return startSideRequest(mode, nullptr);
 }
 bool HarnessController::startSideRequest(const QString &mode,
-                                         const QJsonObject &revision) {
+                                         const ReplyRevision *revision) {
   const auto *project = findProject(ActiveId);
   auto *chat = sideChat();
   if (!project || !chat)
@@ -947,12 +947,11 @@ bool HarnessController::startSideRequest(const QString &mode,
   }
   chat->updateProject(*project);
   foregroundStarted();
-  const bool sent =
-      revision.isEmpty()
-          ? chat->send(profile, std::move(key), resolveMcp(),
-                       sharedMemoryFor(*project), error, mode)
-          : chat->startNext(profile, std::move(key), resolveMcp(),
-                            sharedMemoryFor(*project), error, revision);
+  const bool sent = !revision
+                        ? chat->send(profile, std::move(key), resolveMcp(),
+                                     sharedMemoryFor(*project), error, mode)
+                        : chat->startNext(profile, std::move(key), resolveMcp(),
+                                          {}, error, revision);
   if (!sent) {
     if (!error.isEmpty())
       emit operationError(error);

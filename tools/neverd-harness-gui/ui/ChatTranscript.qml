@@ -99,28 +99,51 @@ ListView {
                                             && !backend.sideChats?.some(chat => chat.running)
                                             && !backend.pendingInputs?.length && !owner.pendingInputs?.length
                                             && typeof backend?.regenerateAnswer === "function"
-    function editQuestion(id) {
-        const row = messages.findIndex(item => item.id === id)
-        if (row < 0 || !canChangeAnswer || editingId) return
+    function resendable(entry) {
+        return !!entry?.canResend && !entry.inherited && typeof backend?.editAndResend === "function"
+    }
+    function beginEdit(entry) {
+        followTail = false
+        editBuffer = entry.text
+        editingId = entry.id
+    }
+    function editQuestion(entry) {
+        if (!entry || !canChangeAnswer || editingId) return
+        if (!entry.replyQuestionId) {
+            if (resendable(entry)) beginEdit(entry)
+            return
+        }
+        // The reply points to the first question. Editing from the answer
+        // should keep any later updates that shaped that answer.
+        let row = messages.findIndex(item => item.id === entry.replyQuestionId)
+        if (row < 0) return
+        for (let i = row + 1; messages[i]?.inputKind === "steer"; ++i)
+            if (resendable(messages[i])) row = i
+        if (!resendable(messages[row])) return
         moveToRow(row)
-        editBuffer = messages[row].text
-        editingId = id
+        beginEdit(messages[row])
     }
     // The CLI updates its state before the view receives the notification.
     // Resolve the new row during refresh, never against the outgoing model.
     property var versionJump: null
+    function anchorQuestion(id) {
+        if (versionJump) return false
+        let row = messages.findIndex(item => item.id === id)
+        // Even when resending an update, the whole turn gets new IDs.
+        while (messages[row]?.inputKind === "steer") --row
+        if (messages[row]?.role !== "user") return false
+        versionJump = {row, id: messages[row].id}
+        return true
+    }
     function changeVersion(entry, step) {
-        if (!canChangeAnswer || editingId || versionJump || !entry.replyQuestionId) return
-        const row = messages.findIndex(item => item.id === entry.replyQuestionId)
-        if (row < 0) return
-        versionJump = {row, id: entry.replyQuestionId}
+        if (!canChangeAnswer || editingId || !entry.replyQuestionId || !anchorQuestion(entry.replyQuestionId)) return
         if (!backend.selectReplyVersion(entry.id, entry.replyVersion - 1 + step, sideContext))
             versionJump = null
     }
     function closeEditor() {
         editingId = ""
         editBuffer = ""
-        followTail = atYEnd
+        followTail = !versionJump && atYEnd
     }
     signal linkRequested(string link)
     signal focusComposerRequested()
@@ -291,10 +314,11 @@ ListView {
         }
         MessageCommand {
             objectName: "editReplyQuestion"
-            visible: !!messageMenu.entry?.replyQuestionId && messageList.canChangeAnswer
-            text: qsTr("Edit and resend")
-            glyph: "edit"
-            onTriggered: if (messageMenu.entry) messageList.editQuestion(messageMenu.entry.replyQuestionId)
+            visible: messageList.canChangeAnswer
+                     && (!!messageMenu.entry?.replyQuestionId || messageList.resendable(messageMenu.entry))
+            text: messageMenu.assistant ? qsTr("Edit and resend") : qsTr("Send from here")
+            glyph: messageMenu.assistant ? "edit" : "reuse"
+            onTriggered: messageList.editQuestion(messageMenu.entry)
         }
         MessageCommand {
             objectName: "sourceQuestion"
@@ -593,6 +617,7 @@ ListView {
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.steerReply !== items[i].steerReply
+                    || old.canResend !== items[i].canResend
                     || old.replyQuestionId !== items[i].replyQuestionId
                     || old.replyVersion !== items[i].replyVersion
                     || old.replyVersionCount !== items[i].replyVersionCount
@@ -1066,8 +1091,7 @@ ListView {
                         border.color: body.activeFocus ? Theme.emphasis : Theme.bubbleBorder
                     }
                     property bool failed: false
-                    readonly property bool canResend: messageRow.fromUser && messageList.canChangeAnswer
-                        && messageList.messages.some(item => item.replyQuestionId === messageRow.entry.id)
+                    readonly property bool canResend: messageList.canChangeAnswer && messageList.resendable(messageRow.entry)
                     property bool resendFailed: false
                     function resend() {
                         if (!resendButton.enabled) return
@@ -1075,12 +1099,12 @@ ListView {
                         // Keep the owning list, not a stale editor, on success.
                         const list = messageList
                         const question = messageRow.entry.id
+                        if (!list.anchorQuestion(question)) return
                         if (list.backend.editAndResend(question, body.text, list.sideContext)) {
                             if (list.editingId === question) list.closeEditor()
-                            list.followTail = true
-                            list.scheduleFollow()
                             return
                         }
+                        list.versionJump = null
                         resendFailed = true
                         failed = true
                         body.forceActiveFocus()
@@ -1138,10 +1162,16 @@ ListView {
                                     if (event.key === Qt.Key_Escape) {
                                         event.accepted = true
                                         messageRow.finishEdit()
-                                    } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
-                                               && (event.modifiers & Qt.ControlModifier)) {
+                                    } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
+                                        const modifiers = event.modifiers & ~Qt.KeypadModifier
+                                        const saveOnly = modifiers === Qt.ControlModifier
+                                        // Keep newline editing for replies and Shift+Enter. Never
+                                        // turn a held key or IME confirmation into a second send.
+                                        if (!saveOnly && (modifiers !== Qt.NoModifier || !editPanel.canResend)) return
                                         event.accepted = true
-                                        editPanel.save()
+                                        if (event.isAutoRepeat) return
+                                        if (saveOnly) editPanel.save()
+                                        else editPanel.resend()
                                     }
                                 }
                             }
@@ -1213,7 +1243,8 @@ ListView {
                                 Layout.columnSpan: editActions.columns === 2 ? 2 : 1
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: Math.min(implicitWidth, editActions.available)
-                                text: qsTr("Edit and resend")
+                                text: qsTr("Send from here")
+                                hint: text + " · ↵"
                                 primary: true
                                 onClicked: editPanel.resend()
                             }
@@ -1446,7 +1477,7 @@ ListView {
                                                   || regenerate.hovered || regenerate.activeFocus
                                                   || moreButton.hovered || moreButton.activeFocus
                                                   || (messageMenu.visible && messageMenu.messageId === messageRow.entry.id)
-                                                  || reuseButton.hovered || reuseButton.activeFocus
+                                                  || resendTool.hovered || resendTool.activeFocus
                     readonly property bool reply: messageRow.entry.role === "assistant"
                     readonly property bool showTools: shown || reply
                     // Keep timing visible, and the full accounting one click
@@ -1483,7 +1514,7 @@ ListView {
                             // Keep the four hover targets in place. Prefer a complete
                             // "Edited" to half a translated receipt in a narrow chat.
                             const tools = copyButton.implicitWidth + editButton.implicitWidth
-                                        + reuseButton.implicitWidth + moreButton.implicitWidth
+                                        + (resendTool.visible ? resendTool.implicitWidth : 0) + moreButton.implicitWidth
                             const time = postedTime.visible ? postedTime.implicitWidth
                                 + postedTime.Layout.leftMargin + postedTime.Layout.rightMargin : 0
                             return Math.max(0, messageColumn.width - footer.Layout.rightMargin
@@ -1519,13 +1550,8 @@ ListView {
                         enabled: !messageRow.errorAnswer || messageRow.retryable
                         opacity: actions.showTools ? 1 : 0
                         onClicked: {
-                            if (messageRow.errorAnswer) {
-                                messageList.editQuestion(messageRow.entry.replyQuestionId)
-                                return
-                            }
-                            messageList.followTail = false
-                            messageList.editBuffer = messageRow.entry.text
-                            messageList.editingId = messageRow.entry.id
+                            if (messageRow.errorAnswer) messageList.editQuestion(messageRow.entry)
+                            else messageList.beginEdit(messageRow.entry)
                         }
                     }
                     MessageTool {
@@ -1540,14 +1566,15 @@ ListView {
                         onClicked: messageList.backend.regenerateAnswer(messageRow.entry.id, messageList.sideContext)
                     }
                     MessageTool {
-                        id: reuseButton
+                        id: resendTool
                         clipGlyph: actions.clipped
-                        objectName: "reusePrompt"
-                        visible: messageList.isPrompt(messageRow.entry)
+                        objectName: "sendFromHere:" + messageRow.entry.id
+                        visible: messageList.resendable(messageRow.entry)
+                        enabled: messageList.canChangeAnswer && !messageList.editingId
                         glyph: "reuse"
-                        hint: qsTr("Add to draft")
+                        hint: qsTr("Send from here")
                         opacity: parent.shown ? 1 : 0
-                        onClicked: messageList.reuseRequested(messageRow.entry.text)
+                        onClicked: messageList.editQuestion(messageRow.entry)
                     }
                     MessageTool {
                         id: quoteButton

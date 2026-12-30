@@ -2580,6 +2580,12 @@ void HarnessLoop::startTurn() {
                      if (!error.isEmpty() || !Tools.activate(error))
                        return complete({}, error);
                      Current = {currentUserMessage()};
+                     // One model request, in original user order. These
+                     // inputs are already saved: no live steer, tool replay
+                     // or cancellation of an in-flight request is involved.
+                     for (const auto &text : std::as_const(InitialUpdates))
+                       appendUpdate(text);
+                     InitialUpdates.clear();
                      // A named worker can be interrupted before its first
                      // reply or tool receipt. Save only after slot admission
                      // and identity validation, never while it is queued.
@@ -4274,6 +4280,13 @@ bool HarnessLoop::steer(const QString &inputId, const QString &text) {
   emit changed();
   return true;
 }
+void HarnessLoop::appendUpdate(const QString &text) {
+  Steered = true;
+  Current.append(ProviderCodec::message("user", text));
+  // Keep every correction on the compaction retention anchor.
+  Prompt += FollowUpSeparator;
+  Prompt += text;
+}
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
     SerialReadTrial = false;
@@ -4335,12 +4348,7 @@ bool HarnessLoop::applySteering() {
                 {"inputId", input.first},
                 {"text", input.second}}))
       return false;
-    Steered = true;
-    Current.append(ProviderCodec::message("user", input.second));
-    // The compaction retention anchor must contain every accepted correction,
-    // including when the correction arrived after the original prompt.
-    Prompt += FollowUpSeparator;
-    Prompt += input.second;
+    appendUpdate(input.second);
     emit steeringApplied(input.first);
   }
   return true;

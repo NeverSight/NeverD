@@ -1103,6 +1103,10 @@
         <translation>수정 후 다시 보내기</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>여기서 보내기</translation>
+    </message>
+    <message>
         <source>Previous answer</source>
         <translation>이전 답변</translation>
     </message>

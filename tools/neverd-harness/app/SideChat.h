@@ -15,6 +15,7 @@
 #include <QTimer>
 
 namespace neverd::harness {
+struct ReplyRevision;
 class SideChat final : public QObject {
   Q_OBJECT
 public:
@@ -29,7 +30,7 @@ public:
             const QString &mode = "queue");
   bool startNext(const ModelProfile &profile, QString key, QString mcp,
                  QJsonArray sharedMemory, QString &error,
-                 const QJsonObject &revision = {});
+                 const ReplyRevision *revision = nullptr);
   QJsonObject revisionSource() const { return Conversation; }
   bool commitRevision(const ModelProfile &profile, const QJsonObject &revision,
                       QString &error);

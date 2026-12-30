@@ -43,6 +43,18 @@
         <translation>下書きに使う</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>ここから送信</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>前の回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>次の回答</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>返信に引用</translation>
     </message>

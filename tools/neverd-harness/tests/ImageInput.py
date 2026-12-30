@@ -223,6 +223,7 @@ def workbench(cli, server, root):
         queued = invoke("sendImages", "", second, 1, "queue", "next", binding, None)
         user = until("messages")["entries"][0]
         assert user["role"] == "user" and user["text"] == ""
+        assert user["canResend"]
         assert len(user["images"]) == 2 and "context" not in user
         assert all(set(item) == {"key", "title"} for item in user["images"])
         old = user["images"][0]["key"]
@@ -250,6 +251,42 @@ def workbench(cli, server, root):
         assert result(invoke("readImage", key))["png"] == files[1]
         assert result(invoke("readImage", str(attachment))) == {}
         assert len(server.requests) == 2
+
+        # Add a caption to the original image-only question. The new answer
+        # keeps its pictures and selection, not the next question's picture.
+        server.plan.append(protocol_reply("responses", "Revised picture."))
+        invoke("prepare", str(attachment))
+        until("analysis_ready")
+        invoke("editAndResend", "", entry["editKey"], "Describe these pictures")
+        rows = []
+        accepted = False
+        while not (accepted and len(rows) == 2 and rows[1].get("editKey")):
+            packet = until("messages", "chats")
+            if packet["type"] == "messages":
+                rows[packet["from"]:] = packet["entries"]
+            else:
+                assert packet["action"] == "editAndResend" and not packet["active"]
+                accepted = True
+        assert rows[1]["status"] == "succeeded", rows
+        assert rows[1]["replyVersion"] == rows[1]["replyVersionCount"] == 2
+        assert len(server.requests) == 3
+        prompt = json.dumps(server.requests[-1]["input"])
+        assert "Describe these pictures" in prompt and "selection_marker" in prompt
+        assert "Picture received." not in prompt and files[2] not in prompt
+        assert all(prompt.count(image) == 1 for image in files[:2])
+        assert result(invoke("readImage", key)) == {}
+        revised = rows[0]["images"][1]["key"]
+        assert result(invoke("readImage", revised))["png"] == files[1]
+
+        invoke("selectReplyVersion", "", rows[1]["editKey"], 0)
+        prior = until("messages")["entries"]
+        assert not until("chats")["active"]
+        assert len(prior) == 4 and not prior[0]["text"] and prior[2]["text"] == "next"
+        assert len(prior[0]["images"]) == 2 and prior[1]["replyVersion"] == 1
+        assert result(invoke("readImage", revised)) == {}
+        restored = prior[2]["images"][0]["key"]
+        assert result(invoke("readImage", restored))["png"] == files[2]
+        assert len(server.requests) == 3
     print("PASS workbench", len(server.requests), flush=True)
 
 

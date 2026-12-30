@@ -43,6 +43,18 @@
         <translation>Вставить в черновик</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Отправить отсюда</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Предыдущий ответ</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Следующий ответ</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Процитировать в ответе</translation>
     </message>

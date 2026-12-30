@@ -43,6 +43,18 @@
         <translation>填入草稿</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>从当前发送</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>上一个回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>下一个回答</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>引用到回复</translation>
     </message>

@@ -5575,6 +5575,7 @@ private:
       QCOMPARE(rows().last().toMap()["status"].toString(), "failed");
       const auto errorId = id();
       composer->setProperty("text", "下一条还没写完");
+      composer->setProperty("cursorPosition", 2);
       QTRY_VERIFY(find("regenerateMessage:" + errorId));
       if (!side)
         captureSheet(window, engine, appearance, "reply-error");
@@ -5592,6 +5593,29 @@ private:
                "2/2");
       QVERIFY(find("nextAnswer:" + retryId));
       QVERIFY(!find("nextAnswer:" + retryId)->isEnabled());
+      const auto sendLabel =
+          QCoreApplication::translate("ChatTranscript", "Send from here");
+      const auto question = rows().first().toMap()["id"].toString();
+      click("messageActions:" + question);
+      QTRY_VERIFY(find("editReplyQuestion"));
+      QCOMPARE(find("editReplyQuestion")->property("text").toString(),
+               sendLabel);
+      click("editReplyQuestion");
+      QTRY_VERIFY(find("messageEditor") &&
+                  find("messageEditor")->hasActiveFocus());
+      QCOMPARE(find("messageEditor")->property("text").toString(), request);
+      QVERIFY(find("resendMessage") &&
+              find("resendMessage")->property("primary").toBool());
+      QCOMPARE(find("resendMessage")->property("text").toString(), sendLabel);
+      QVERIFY(find("saveMessage") &&
+              !find("saveMessage")->property("primary").toBool());
+      find("messageEditor")->setProperty("text", "   ");
+      QVERIFY(!find("resendMessage")->isEnabled());
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("messageEditor"));
+      QCOMPARE(model.Requests.size(), before + 2);
+      QCOMPARE(composer->property("text").toString(), "下一条还没写完");
+      QCOMPARE(composer->property("cursorPosition").toInt(), 2);
       // On a normal answer its pencil still edits the answer. The menu
       // reaches the paired question without scrolling through a long reply.
       click("messageActions:" + retryId);
@@ -5612,6 +5636,10 @@ private:
         QVERIFY(waitForFrame(window));
         auto *panel = find("messageEditPanel");
         QVERIFY(panel);
+        if (const auto path =
+                qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+            !path.isEmpty())
+          QVERIFY(window.grabWindow().save(path + "/reply-edit-narrow-de.png"));
         for (const auto *name :
              {"cancelMessageEdit", "saveMessage", "resendMessage"}) {
           auto *button = find(name);
@@ -5646,8 +5674,25 @@ private:
       // A failure's pencil edits its paired question, never the diagnostic.
       click("editMessage:" + errorId);
       QTRY_VERIFY(find("messageEditor"));
+      QCOMPARE(find("messageEditor")->property("text").toString(), request);
+      click("cancelMessageEdit");
+      QTRY_VERIFY(!find("messageEditor"));
+      // The question arrow opens the original input for review. It neither
+      // appends to the composer nor sends the text until explicitly asked.
+      const auto arrow =
+          "sendFromHere:" + rows().first().toMap()["id"].toString();
+      QTRY_VERIFY(find(arrow) && find(arrow)->isEnabled());
+      QCOMPARE(find(arrow)->property("hint").toString(), sendLabel);
+      find(arrow)->forceActiveFocus(Qt::TabFocusReason);
+      QTRY_COMPARE(find(arrow)->opacity(), 1.0);
+      click(arrow);
+      QTRY_VERIFY(find("messageEditor") &&
+                  find("messageEditor")->hasActiveFocus());
       auto *editor = find("messageEditor");
       QCOMPARE(editor->property("text").toString(), request);
+      QCOMPARE(model.Requests.size(), before + 2);
+      QCOMPARE(composer->property("text").toString(), "下一条还没写完");
+      QCOMPARE(composer->property("cursorPosition").toInt(), 2);
       editor->setProperty("text", revision);
       QTRY_VERIFY(find("resendMessage"));
       QVERIFY(find("cancelMessageEdit") && find("saveMessage"));
@@ -5655,6 +5700,11 @@ private:
         captureSheet(window, engine, appearance, "reply-edit");
       click("resendMessage");
       QTRY_COMPARE(model.Requests.size(), before + 3);
+      const auto input =
+          QJsonDocument(model.Requests.last()["input"].toArray()).toJson();
+      QVERIFY(input.contains(revision.toUtf8()));
+      QVERIFY(!input.contains(request.toUtf8()));
+      QVERIFY(!input.contains("下一条还没写完"));
       model.respond(
           before + 2,
           test::answer(
@@ -5674,6 +5724,7 @@ private:
       click("nextAnswer:" + retryId);
       QTRY_COMPARE(id(), finalId);
       QCOMPARE(composer->property("text").toString(), "下一条还没写完");
+      QCOMPARE(composer->property("cursorPosition").toInt(), 2);
       QCOMPARE(workspace.activeProject()["sessionId"], session);
       QCOMPARE(workspace.sideChat()->id(), branch);
       QCOMPARE(model.Requests.size(), before + 3);
@@ -6401,6 +6452,7 @@ private:
           return visibleItem(transcript, "messageEditor");
         };
         composer->setProperty("text", "保留这份草稿");
+        composer->setProperty("cursorPosition", 3);
         QTRY_VERIFY(pencil() && pencil()->isEnabled());
         pencil()->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(pencil() && pencil()->opacity() == 1.0);
@@ -6412,7 +6464,11 @@ private:
             pencil()->mapToScene(pencil()->boundingRect().center()).toPoint());
         QTRY_VERIFY(edit() && edit()->hasActiveFocus());
         QCOMPARE(edit()->property("text").toString(), change);
-        QVERIFY(!visibleItem(transcript, "resendMessage"));
+        const auto resend = [&] {
+          return visibleItem(transcript, "resendMessage");
+        };
+        QTRY_VERIFY(resend() && resend()->isEnabled());
+        QVERIFY(resend()->property("primary").toBool());
         edit()->setProperty("text", "请暂停整理。");
         captureSheet(*window, engine, appearance,
                      side ? "side-update-edit" : "update-edit");
@@ -6424,7 +6480,58 @@ private:
         QCOMPARE(messages().sliced(0, before.size() - 1),
                  before.sliced(0, before.size() - 1));
         QCOMPARE(composer->property("text").toString(), "保留这份草稿");
+        QCOMPARE(composer->property("cursorPosition").toInt(), 3);
         QCOMPARE(model.Requests.size(), requests);
+        // The answer's edit command should not skip the last accepted
+        // update and silently go back to the original question instead.
+        QVERIFY(before.size() >= 3);
+        const auto answerId =
+            before.at(before.size() - 2).toMap()["id"].toString();
+        auto *more = visibleItem(transcript, "messageActions:" + answerId);
+        QVERIFY(more && QMetaObject::invokeMethod(more, "click"));
+        QTRY_VERIFY(find("editReplyQuestion"));
+        QVERIFY(QMetaObject::invokeMethod(find("editReplyQuestion"), "click"));
+        QTRY_VERIFY(edit() && edit()->hasActiveFocus());
+        QCOMPARE(edit()->property("text").toString(), "请暂停整理。");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!edit());
+        auto *arrow = visibleItem(transcript, "sendFromHere:" + id);
+        QVERIFY(arrow && arrow->isEnabled());
+        arrow->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(edit() && edit()->hasActiveFocus());
+        QCOMPARE(edit()->property("text").toString(), "请暂停整理。");
+        const auto length = edit()->property("length").toInt();
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QTRY_VERIFY(edit() && edit()->property("length").toInt() > length);
+        QCOMPARE(model.Requests.size(), requests);
+        const QString revision = "只列出周五的任务。";
+        edit()->setProperty("text", revision);
+        QVERIFY(resend() && resend()->isEnabled());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(model.Requests.size(), requests + 1);
+        const auto input =
+            QJsonDocument(model.Requests.last()["input"].toArray()).toJson();
+        QVERIFY(input.contains(revision.toUtf8()));
+        QVERIFY(!input.contains("请暂停整理。"));
+        QVERIFY(!input.contains("保留这份草稿"));
+        model.respond(requests, test::answer("周五提交初稿。"));
+        QTRY_VERIFY(!(chat ? chat->running() : workspace.running()));
+        QTRY_COMPARE(messages().size(), before.size());
+        const auto answer = messages().at(before.size() - 2).toMap();
+        const auto current = answer["id"].toString();
+        QVERIFY(current != answerId);
+        QCOMPARE(messages().last().toMap()["text"].toString(), revision);
+        const auto previous = [&] {
+          return visibleItem(transcript, "previousAnswer:" + current);
+        };
+        QTRY_VERIFY(previous() && previous()->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(previous(), "click"));
+        QTRY_COMPARE(messages().last().toMap()["id"].toString(), id);
+        QCOMPARE(messages().last().toMap()["text"].toString(), "请暂停整理。");
+        QCOMPARE(composer->property("text").toString(), "保留这份草稿");
+        QCOMPARE(composer->property("cursorPosition").toInt(), 3);
+        QCOMPARE(model.Requests.size(), requests + 1);
         composer->setProperty("text", "");
       }
 
@@ -12834,6 +12941,9 @@ ChatTranscript {
       auto *cancel = visibleItem(list, "cancelMessageEdit");
       auto *commit = visibleItem(list, "saveMessage");
       QVERIFY(cancel && commit);
+      // A save-only backend has no versioned pair or send capability.
+      QVERIFY(!visibleItem(list, "resendMessage"));
+      QVERIFY(commit->property("primary").toBool());
       QTRY_COMPARE(cancel->width(), commit->width());
       QCOMPARE(cancel->height(), commit->height());
       QCOMPARE(cancel->y(), commit->y());

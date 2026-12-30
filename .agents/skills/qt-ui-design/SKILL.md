@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.159"
+  version: "1.160"
   qt-version: "6.x"
   category: conceptual
   changelog: "Quiet secondary tools in dense rows. Check paired copy feedback, compact chat controls and the first-run mark."
@@ -361,6 +361,10 @@ both widths. Drag the /compact sheet and double-click its heading to recenter.
 Queue two follow-ups, move the second up and edit it as the reply ends.
 Check the saved order, unchanged references and separate composer draft.
 Only an explicit resume should dispatch a paused queue.
+In a completed turn, edit the second of three updates. Check that **Save**
+does not send, **Send from here** stops the request history at that input
+and switching back restores the third update and later replies. Verify
+the waiting draft and selection in compact, main and side chats.
 Measure the caption from the visible frame, not its shadow. Compare the
 control centers and hover faces on the conversation and settings pages.
 Read the same comment and line number on plain, current and linked rows.

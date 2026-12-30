@@ -43,6 +43,18 @@
         <translation>Utiliser comme brouillon</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Envoyer à partir d’ici</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Réponse précédente</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Réponse suivante</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Citer dans la réponse</translation>
     </message>

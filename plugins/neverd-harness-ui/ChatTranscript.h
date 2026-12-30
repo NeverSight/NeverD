@@ -37,17 +37,29 @@ class ChatTranscript final : public QScrollArea {
 public:
   using OpenLink = std::function<void(const QUrl &, QTextBrowser *)>;
   using RequestExecution = std::function<void(const QString &)>;
-  enum class Tool { Copy, Edit, Reuse, Quote, Fork, Rewind };
+  enum class Tool {
+    Copy,
+    Edit,
+    Reuse,
+    Quote,
+    Fork,
+    Rewind,
+    SendFromHere,
+    PreviousAnswer,
+    NextAnswer
+  };
   using MakeButton = std::function<QToolButton *(Tool, QWidget *)>;
   using Activate = std::function<void(Tool, const QString &, const QString &)>;
 
   ChatTranscript(OpenLink openLink, RequestExecution requestExecution,
                  const AppearanceContext *appearance, MakeButton makeButton,
                  Activate activate, QWidget *parent);
-  void setCommandsEnabled(bool enabled);
+  void setCommandState(bool enabled, const QString &editingKey);
   void setProgress(const QJsonObject &state);
   void refreshAppearance();
   void setThreadControls(bool available) { ThreadControls = available; }
+  void setReplyControls(bool available) { ReplyControls = available; }
+  std::function<void(const QString &, int)> SelectReplyVersion;
   bool canBranch(Tool action) const;
   void browseThreads(ChatPicker &picker, Tool action, const QString &query);
   enum class Role { All, Questions, Replies };
@@ -130,7 +142,9 @@ private:
   MakeButton Button;
   Activate Trigger;
   bool CommandsEnabled = true;
+  QString EditingKey;
   bool ThreadControls = false;
+  bool ReplyControls = false;
   struct Hit {
     qsizetype Row = -1;
     int Position = -1;

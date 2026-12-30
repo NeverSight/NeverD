@@ -2546,12 +2546,12 @@ private slots:
          QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort())},
         {"reasoningEffort", "medium"},
         {"steerReplies", true}};
-    QVERIFY(write(settings.filePath("config.json"),
-                  QJsonObject{{"version", 1},
-                              {"projects", QJsonArray{}},
-                              {"generateMemory", false},
-                              {"mcpPath", QStringLiteral(TEST_MCP)},
-                              {"model", profile}}));
+    const QJsonObject config{{"version", 1},
+                             {"projects", QJsonArray{}},
+                             {"generateMemory", false},
+                             {"mcpPath", QStringLiteral(TEST_MCP)},
+                             {"model", profile}};
+    QVERIFY(write(settings.filePath("config.json"), config));
     const auto binary = settings.filePath("preview.bin");
     QVERIFY(write(binary, QByteArray("fixture")));
     Session session(QStringLiteral(TEST_WORKER));
@@ -2598,6 +2598,13 @@ private slots:
         duplicate ? "目前如何了？" : "整理一下这周的工作笔记。";
     const QString addition = duplicate ? initial : "按时间排列，只保留三条。";
     const QString revised = "按日期排序，保留前三条。";
+    if (duplicate) {
+      session.pluginServices().setSelectionProvider([] {
+        return QJsonObject{{"function_address", "0x11000"},
+                           {"selection_text", "original version selection"}};
+      });
+      session.pluginServices().refreshContext();
+    }
     prompt->setPlainText(initial);
     QTest::keyClick(prompt, Qt::Key_Return);
     QVERIFY(prompt->toPlainText().isEmpty());
@@ -2772,19 +2779,35 @@ private slots:
             (reuseUpdate->geometry().center().x() < x));
     QTest::mouseClick(change, Qt::LeftButton);
     QTRY_COMPARE(prompt->toPlainText(), addition);
+    auto *save = tool("NeverDHarnessSaveEdit");
+    auto *primary = panel->findChild<QPushButton *>("NeverDHarnessSend");
+    auto *editing = panel->findChild<QLabel *>("NeverDHarnessEditing");
+    QVERIFY(save && primary && editing);
+    QTRY_VERIFY(save->isVisible() && save->isEnabled());
+    QVERIFY(correction->property("editingSource").toBool());
+    QVERIFY(!question->property("editingSource").toBool());
+    QCOMPARE(primary->text(), reuseUpdate->accessibleName());
+    QCOMPARE(editing->text(), primary->text());
+    QVERIFY(!save->text().isEmpty() && save->text() != primary->text());
+    prompt->setPlainText("  ");
+    QVERIFY(!save->isEnabled() && !primary->isEnabled());
     prompt->setPlainText("取消修改。");
     QTest::keyClick(prompt, Qt::Key_Escape);
     QCOMPARE(prompt->toPlainText(), draft);
+    QVERIFY(!correction->property("editingSource").toBool());
     change->click();
     QCOMPARE(prompt->toPlainText(), addition);
+    QTest::keyClick(prompt, Qt::Key_Return, Qt::ShiftModifier);
+    QVERIFY(prompt->toPlainText().size() > addition.size());
+    QCOMPARE(model.Requests.size(), 2);
     prompt->setPlainText(revised);
     capture("edit-update");
-    auto *save = panel->findChild<QPushButton *>("NeverDHarnessSend");
-    QVERIFY(save && save->isEnabled());
-    save->click();
+    QVERIFY(save->isEnabled());
+    QTest::keyClick(prompt, Qt::Key_Return, Qt::ControlModifier);
     QTRY_COMPARE(prompt->toPlainText(), draft);
     QTRY_COMPARE(correction->findChild<QTextBrowser *>()->toPlainText(),
                  revised);
+    QVERIFY(!correction->property("editingSource").toBool());
     QVERIFY(question);
     QCOMPARE(question->findChild<QTextBrowser *>()->toPlainText(), initial);
     QCOMPARE(model.Requests.size(), 2);
@@ -2811,6 +2834,14 @@ private slots:
     capture("edited-update-narrow");
     QCOMPARE(panel->width(), panel->minimumWidth());
     QVERIFY(!speaker->geometry().intersects(copyUpdate->geometry()));
+    reuseUpdate->click();
+    QTRY_COMPARE(prompt->toPlainText(), revised);
+    QTRY_VERIFY(save->isVisible() && save->width() >= save->sizeHint().width());
+    QVERIFY(!editing->geometry().intersects(save->geometry()));
+    capture("send-from-here-narrow");
+    QTest::keyClick(prompt, Qt::Key_Escape);
+    QCOMPARE(prompt->toPlainText(), draft);
+    QCOMPARE(model.Requests.size(), 2);
     panel->setMaximumWidth(maximum);
     panel->resize(chosen);
     // Use the same quiet selection on the draft and the displayed prose.
@@ -2996,6 +3027,249 @@ private slots:
       QTRY_VERIFY(!repeat->isReadOnly());
       QCOMPARE(repeat->toPlainText(), initial);
       QCOMPARE(model.Requests.size(), 7);
+
+      // Preview does not require a working model. A preparation failure
+      // disconnects the CLI; keep the edit for an explicit retry without
+      // consuming the underlying draft or overwriting the old question.
+      // Escape belongs to the focused chat, not the workbench. Let the
+      // window system finish each focus handoff before typing again.
+      const auto reopenChat = [&] {
+        again->click();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        again->click();
+        QTRY_VERIFY(repeat->hasFocus());
+      };
+      reopenChat();
+      auto *restart = window.findChild<QToolButton *>("NeverDHarnessNewChat");
+      QTRY_VERIFY(restart && restart->isEnabled());
+      const auto oldQuestions =
+          window.findChildren<QWidget *>("NeverDHarnessUserMessage");
+      QVERIFY(oldQuestions.size() >= 2);
+      auto *reuse = oldQuestions.first()->findChild<QToolButton *>(
+          "NeverDHarnessReuseMessage");
+      auto *resend = window.findChild<QPushButton *>("NeverDHarnessSend");
+      QVERIFY(reuse && resend && reuse->isEnabled());
+      repeat->setPlainText(unsent);
+      reuse->click();
+      QCOMPARE(repeat->toPlainText(), initial);
+      const QString attempted = "  重新提问。  ";
+      repeat->setPlainText(attempted);
+      auto at = repeat->textCursor();
+      at.setPosition(4);
+      repeat->setTextCursor(at);
+      resend->click();
+      QVERIFY(repeat->isReadOnly());
+      QTest::keyClick(repeat, Qt::Key_Escape);
+      QTRY_VERIFY(!repeat->isReadOnly());
+      QCOMPARE(repeat->toPlainText(), attempted);
+      QCOMPARE(repeat->textCursor().position(), 4);
+      QVERIFY(!resend->isEnabled());
+      QCOMPARE(model.Requests.size(), 7);
+      QCOMPARE(
+          window.findChildren<QWidget *>("NeverDHarnessUserMessage").size(),
+          oldQuestions.size());
+      QVERIFY(write(settings.filePath("config.json"), config));
+      QVERIFY(repeat->hasFocus());
+      QTest::keyClick(repeat, Qt::Key_Escape);
+      QCOMPARE(repeat->toPlainText(), unsent);
+      // The disconnected process's edit keys are not valid in the new one.
+      reopenChat();
+      QTRY_VERIFY(restart->isEnabled());
+      auto *current = window.findChild<QWidget *>("NeverDHarnessChat");
+      QVERIFY(current);
+      auto *context =
+          current->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");
+      auto *images = current->findChild<QWidget *>("NeverDHarnessImages");
+      QVERIFY(context && images);
+      session.pluginServices().setSelectionProvider([] {
+        return QJsonObject{{"function_address", "0x11000"},
+                           {"selection_text", "not part of the new turn"}};
+      });
+      session.pluginServices().refreshContext();
+      context->setChecked(true);
+      dropHarnessImage(repeat);
+      QTRY_VERIFY(images->isVisible());
+      auto selectionInDraft = repeat->textCursor();
+      selectionInDraft.setPosition(5);
+      selectionInDraft.setPosition(2, QTextCursor::KeepAnchor);
+      repeat->setTextCursor(selectionInDraft);
+      const auto questions = [&] {
+        return current->findChildren<QWidget *>("NeverDHarnessUserMessage");
+      };
+      QTRY_COMPARE(questions().size(), oldQuestions.size());
+      auto *editFirst = questions().first()->findChild<QToolButton *>(
+          "NeverDHarnessEditMessage");
+      QVERIFY(editFirst && editFirst->isEnabled());
+      editFirst->click();
+      QCOMPARE(repeat->toPlainText(), initial);
+      QVERIFY(!images->isVisible() && !context->isVisible());
+      repeat->setPlainText(attempted);
+      captureChat(current, "compact-send-from-here");
+      QTest::keyClick(repeat, Qt::Key_Return);
+      // No local echo at the end, no second submission while preparing.
+      QCOMPARE(questions().size(), oldQuestions.size());
+      QVERIFY(repeat->isReadOnly() && !resend->isEnabled());
+      resend->click();
+      QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 8, 12000);
+      QTRY_COMPARE(repeat->toPlainText(), unsent);
+      QCOMPARE(repeat->textCursor().anchor(), 5);
+      QCOMPARE(repeat->textCursor().position(), 2);
+      QVERIFY(images->isVisible() && context->isChecked());
+      QCOMPARE(questions().size(), 1);
+      auto *updatedText = questions().first()->findChild<QTextBrowser *>();
+      QVERIFY(updatedText &&
+              updatedText->toPlainText().contains(attempted.trimmed()));
+      const auto request =
+          QJsonDocument(model.Requests.at(7)["input"].toArray()).toJson();
+      QCOMPARE(request.count(attempted.toUtf8()), 1);
+      QVERIFY(request.contains("original version selection"));
+      QVERIFY(!request.contains(initial.toUtf8()));
+      QVERIFY(!request.contains(revised.toUtf8()));
+      QVERIFY(!request.contains("A short list."));
+      QVERIFY(!request.contains("未发送的草稿"));
+      QVERIFY(!request.contains("not part of the new turn"));
+      QVERIFY(!request.contains("input_image"));
+      model.respond(7, answer("这是最新回复。"));
+      QTRY_VERIFY(restart->isEnabled());
+      const auto previous = [&] {
+        return current->findChild<QToolButton *>("NeverDHarnessPreviousAnswer");
+      };
+      const auto following = [&] {
+        return current->findChild<QToolButton *>("NeverDHarnessNextAnswer");
+      };
+      const auto version = [&] {
+        auto *label =
+            current->findChild<QLabel *>("NeverDHarnessAnswerVersion");
+        return label && label->isVisible() ? label->text() : QString{};
+      };
+      QTRY_COMPARE(version(), "2 / 2");
+      QTRY_VERIFY(previous() && previous()->isVisible() &&
+                  previous()->isEnabled());
+      QVERIFY(following() && !following()->isEnabled());
+      captureChat(current, "compact-answer-2");
+      previous()->click();
+      QVERIFY(!previous()->isEnabled());
+      QTRY_COMPARE(questions().size(), oldQuestions.size());
+      // Restoring a turn with updates inserts new bubbles. The layout
+      // shows them on the next event, after the command receipt.
+      QTRY_COMPARE(version(), "1 / 2");
+      QTRY_VERIFY(following() && following()->isVisible() &&
+                  following()->isEnabled());
+      QCOMPARE(questions().first()->findChild<QTextBrowser *>()->toPlainText(),
+               initial);
+      QCOMPARE(questions().last()->findChild<QTextBrowser *>()->toPlainText(),
+               "A short list.");
+      QVERIFY(previous() && !previous()->isEnabled());
+      auto *transcript =
+          current->findChild<QScrollArea *>("NeverDHarnessTranscript");
+      QVERIFY(transcript);
+      QTRY_VERIFY(transcript->viewport()->rect().contains(following()->mapTo(
+          transcript->viewport(), following()->rect().center())));
+      captureChat(current, "compact-answer-1");
+      following()->click();
+      QTRY_COMPARE(questions().size(), 1);
+      QTRY_COMPARE(version(), "2 / 2");
+      QTRY_VERIFY(previous() && previous()->isVisible() &&
+                  previous()->isEnabled());
+      auto *review = questions().first()->findChild<QToolButton *>(
+          "NeverDHarnessEditMessage");
+      QVERIFY(review && review->isEnabled());
+      review->click();
+      QCOMPARE(repeat->toPlainText(), attempted);
+      QTest::keyClick(repeat, Qt::Key_Escape);
+      QCOMPARE(repeat->toPlainText(), unsent);
+      QCOMPARE(repeat->textCursor().anchor(), 5);
+      QCOMPARE(repeat->textCursor().position(), 2);
+      QVERIFY(images->isVisible() && context->isChecked());
+      QCOMPARE(model.Requests.size(), 8);
+
+      // Repeat from the received update, not from its parent question.
+      // The old answer and following turns stay in version 1 only.
+      previous()->click();
+      QTRY_COMPARE(version(), "1 / 2");
+      QTRY_VERIFY(restart->isEnabled());
+      const auto restored = questions();
+      QCOMPARE(restored.size(), oldQuestions.size());
+      auto *priorUpdate = restored.at(1);
+      QCOMPARE(priorUpdate->findChild<QTextBrowser *>()->toPlainText(),
+               revised);
+      auto *updateAgain =
+          priorUpdate->findChild<QToolButton *>("NeverDHarnessReuseMessage");
+      QVERIFY(updateAgain && updateAgain->isEnabled());
+      updateAgain->click();
+      QCOMPARE(repeat->toPlainText(), revised);
+      const QString follow = "只看还没有完成的工作。";
+      repeat->setPlainText(follow);
+      QCOMPARE(model.Requests.size(), 8);
+      resend->click();
+      QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 9, 12000);
+      QTRY_COMPARE(repeat->toPlainText(), unsent);
+      const auto changed =
+          QJsonDocument(model.Requests.at(8)["input"].toArray()).toJson();
+      QCOMPARE(changed.count(initial.toUtf8()), 1);
+      QCOMPARE(changed.count(follow.toUtf8()), 1);
+      QVERIFY(!changed.contains(revised.toUtf8()));
+      QVERIFY(!changed.contains("统一主题配色"));
+      QVERIFY(!changed.contains("A short list."));
+      QVERIFY(!changed.contains("input_image"));
+      model.respond(8, answer("只剩最后一项。"));
+      QTRY_COMPARE(version(), "3 / 3");
+      QTRY_VERIFY(previous() && previous()->isEnabled());
+      captureChat(current, "compact-answer-3");
+      previous()->click();
+      QTRY_COMPARE(version(), "2 / 3");
+      QTRY_VERIFY(previous() && previous()->isEnabled());
+      previous()->click();
+      QTRY_COMPARE(version(), "1 / 3");
+      QTRY_VERIFY(restart->isEnabled());
+      QCOMPARE(questions().size(), oldQuestions.size());
+      QCOMPARE(questions().at(1)->findChild<QTextBrowser *>()->toPlainText(),
+               revised);
+      QCOMPARE(repeat->toPlainText(), unsent);
+      QCOMPARE(repeat->textCursor().anchor(), 5);
+      QCOMPARE(repeat->textCursor().position(), 2);
+      QVERIFY(images->isVisible() && context->isChecked());
+      QCOMPARE(model.Requests.size(), 9);
+
+      // The restored image can be sent on its own. The empty caption
+      // must not hide either entry point for adding one to that turn.
+      repeat->clear();
+      QTRY_VERIFY(resend->isEnabled());
+      resend->click();
+      QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 10, 12000);
+      model.respond(9, answer("收到图片。"));
+      QTRY_VERIFY(restart->isEnabled());
+      QTRY_COMPARE(questions().size(), oldQuestions.size() + 1);
+      auto *photo = questions().last();
+      auto *caption =
+          photo->findChild<QToolButton *>("NeverDHarnessEditMessage");
+      auto *fromPhoto =
+          photo->findChild<QToolButton *>("NeverDHarnessReuseMessage");
+      QTRY_VERIFY(caption && caption->isVisible() && caption->isEnabled());
+      QVERIFY(fromPhoto && fromPhoto->isVisible() && fromPhoto->isEnabled());
+      repeat->setPlainText(unsent);
+      caption->click();
+      QVERIFY(repeat->toPlainText().isEmpty() && !resend->isEnabled());
+      repeat->setPlainText("描述这张图片。");
+      // The reader can scroll elsewhere while editing. On an accepted
+      // resend show the replacement, not an unrelated earlier version.
+      auto *scroll = transcript->verticalScrollBar();
+      QTRY_VERIFY(scroll->maximum() > 0);
+      scroll->setValue(0);
+      QTest::keyClick(repeat, Qt::Key_Return);
+      QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 11, 12000);
+      const auto captioned =
+          QJsonDocument(model.Requests.at(10)["input"].toArray()).toJson();
+      QCOMPARE(captioned.count("input_image"), 1);
+      QVERIFY(captioned.contains("描述这张图片。"));
+      QVERIFY(!captioned.contains("收到图片。"));
+      model.respond(10, answer("一块青色。"));
+      QTRY_VERIFY(restart->isEnabled());
+      QTRY_COMPARE(repeat->toPlainText(), unsent);
+      QCOMPARE(questions().size(), oldQuestions.size() + 1);
+      QTRY_COMPARE(scroll->value(), scroll->maximum());
+      captureChat(current, "compact-caption");
     }
   }
 
@@ -3742,6 +4016,9 @@ private slots:
     chooseQueued("Draft a follow-up", "down");
     chooseQueued("Another question", "edit");
     QTRY_COMPARE(prompt->toPlainText(), "Another question");
+    QCOMPARE(send->text(), "Save");
+    auto *saveOnly = panel->findChild<QToolButton *>("NeverDHarnessSaveEdit");
+    QVERIFY(saveOnly && !saveOnly->isVisible());
     prompt->setPlainText("Revised question");
     QTest::keyClick(prompt, Qt::Key_Return);
     QTRY_COMPARE(prompt->toPlainText(), "Draft a follow-up");
@@ -4422,26 +4699,41 @@ private slots:
       QCOMPARE(QGuiApplication::clipboard()->text(), "Continue");
     }
     reuse->click();
-    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft\n\nContinue");
-    reopenedPrompt->undo();
+    QCOMPARE(reopenedPrompt->toPlainText(), "Continue");
+    QCOMPARE(reuse->accessibleName(), "Send from here");
+    QCOMPARE(reopenedSend->text(), "Send from here");
+    auto *saveEdit =
+        reopened->findChild<QToolButton *>("NeverDHarnessSaveEdit");
+    QVERIFY(saveEdit && saveEdit->isVisible() && saveEdit->isEnabled());
+    QCOMPARE(saveEdit->text(), "Save");
+    QCOMPARE(model.Requests.size(), 6);
+    QTest::keyClick(reopenedPrompt, Qt::Key_Escape);
     QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
     quote->click();
     QVERIFY(reopenedPrompt->toPlainText().startsWith(
         "Keep this draft\n\n> Verified"));
     reopenedPrompt->undo();
     QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    auto *editReply =
+        previousReply->findChild<QToolButton *>("NeverDHarnessEditMessage");
+    QVERIFY(editReply && editReply->isVisible() && editReply->isEnabled());
+    editReply->click();
+    QCOMPARE(reopenedSend->text(), "Save");
+    QVERIFY(!saveEdit->isVisible());
+    QTest::keyClick(reopenedPrompt, Qt::Key_Escape);
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
     auto *edit =
         newestQuestion()->findChild<QToolButton *>("NeverDHarnessEditMessage");
     QVERIFY(edit && edit->isEnabled());
     edit->click();
     QTRY_COMPARE(reopenedPrompt->toPlainText(), "Continue");
-    QCOMPARE(reopenedSend->text(), "Save");
+    QCOMPARE(reopenedSend->text(), "Send from here");
     QTest::keyClick(reopenedPrompt, Qt::Key_Escape);
     QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
     edit->click();
     reopenedPrompt->setPlainText("Revised question");
     capture(reopened, "editing");
-    reopenedSend->click();
+    saveEdit->click();
     QTRY_COMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
     QTRY_COMPARE(newestQuestion()->findChild<QTextBrowser *>()->toPlainText(),
                  "Revised question");

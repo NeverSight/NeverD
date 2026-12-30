@@ -174,6 +174,8 @@ QString chatStyle(const Colors &color) {
   const auto bubble =
       contrast ? color("Window") : color.layer(color.dark() ? 0.093f : 0.063f);
   const auto outline = contrast ? color("Border") : QColor(Qt::transparent);
+  const auto editEdge =
+      contrast ? color("Focus") : mix(bubble, color("IconNavigation"), 0.42f);
   const auto hover = contrast ? color("ToolBarHover") : color.layer(0.115f);
   const auto raised =
       contrast ? color("ToolButtonChecked") : color.layer(0.155f);
@@ -219,7 +221,9 @@ QFrame#NeverDHarnessEvidence {
   background: %8; border: 1px solid %2; border-radius: 10px;
 }
 QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
-QLabel#NeverDHarnessEvidenceHint { color: %4; font-size: %12px; }
+QLabel#NeverDHarnessEvidenceHint, QLabel#NeverDHarnessAnswerVersion {
+  color: %4; font-size: %12px;
+}
 QPlainTextEdit#NeverDHarnessEvidenceText {
   background: transparent; border: none; color: %13; padding: 0;
 }
@@ -267,6 +271,7 @@ QScrollArea#NeverDHarnessWelcomeArea, QWidget#NeverDHarnessWelcome {
 QFrame#NeverDHarnessUserMessage {
   background: %5; border: %6px solid %9; border-radius: %3px;
 }
+QFrame#NeverDHarnessUserMessage[editingSource="true"] { border-color: %21; }
 QFrame#NeverDHarnessReply {
   background: transparent; border: 1px solid %9; border-radius: %3px;
 }
@@ -362,18 +367,21 @@ QFrame#NeverDHarnessScope QPushButton:focus, QPushButton#NeverDHarnessCancelProm
 QToolButton#NeverDHarnessResetPrompt:focus, QPushButton#NeverDHarnessSavePrompt:focus {
   border-color: %15;
 }
-QWidget#NeverDHarnessFollowUps QToolButton {
+QWidget#NeverDHarnessFollowUps QToolButton, QToolButton#NeverDHarnessSaveEdit {
   padding: 4px 5px; border-radius: 7px; min-height: 17px; min-width: 17px;
   border: 1px solid %9; background: transparent; color: %4;
 }
 QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"] {
   background: %5; color: %13;
 }
-QWidget#NeverDHarnessFollowUps QToolButton:hover,
+QToolButton#NeverDHarnessSaveEdit:enabled:hover, QWidget#NeverDHarnessFollowUps QToolButton:hover,
 QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:hover {
   background: %7; color: %13;
 }
-QWidget#NeverDHarnessFollowUps QToolButton:focus { border-color: %15; }
+QToolButton#NeverDHarnessSaveEdit:disabled { color: %18; }
+QWidget#NeverDHarnessFollowUps QToolButton:focus, QToolButton#NeverDHarnessSaveEdit:focus {
+  border-color: %15;
+}
 /* Local hover fills cover the host's pressed face. Keep a separate step
    while the pointer is still over the tool, without replacing its focus edge. */
 QFrame#NeverDHarnessEvidence QToolButton:pressed,
@@ -383,7 +391,8 @@ QToolButton#NeverDHarnessExecutionToggle:pressed, QToolButton#NeverDHarnessModel
 QToolButton#NeverDHarnessBackToReading:pressed, QToolButton#NeverDHarnessLatest:pressed,
 QToolButton#NeverDHarnessCopyCode:pressed, QToolButton#NeverDHarnessFindOptions:pressed,
 QToolButton#NeverDHarnessResetPrompt:pressed, QWidget#NeverDHarnessFollowUps QToolButton:pressed,
-QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:pressed {
+QWidget#NeverDHarnessFollowUps QToolButton[enterAction="true"]:pressed,
+QToolButton#NeverDHarnessSaveEdit:enabled:pressed {
   background: %14; color: %17;
 }
 /* Keep the shell local; WorkbenchStyle owns glyphs, checks and shortcuts. */
@@ -406,7 +415,8 @@ QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
            QString::number(qRound(pixels * 0.94)))
       .arg(text, raised.name(QColor::HexArgb), focusEdge.name(QColor::HexArgb),
            hex("Menu"), contrast ? hex("ToolButtonCheckedText") : text,
-           hex("DisabledText"), hex("IconError"), reading);
+           hex("DisabledText"), hex("IconError"), reading,
+           editEdge.name(QColor::HexArgb));
 }
 
 // Keep the 16-unit Codicons at vector resolution even at fractional scales.
@@ -711,6 +721,8 @@ public:
     Quote,
     Previous,
     Next,
+    PreviousAnswer,
+    NextAnswer,
     Check
   };
   GlyphButton(Glyph glyph, const AppearanceContext *appearance, QWidget *parent)
@@ -890,6 +902,12 @@ protected:
       if (Shape == Glyph::Next)
         painter.scale(1, -1);
       painter.drawPolyline(QPolygonF{{-5, 2}, {0, -3}, {5, 2}});
+      break;
+    case Glyph::PreviousAnswer:
+    case Glyph::NextAnswer:
+      if ((Shape == Glyph::NextAnswer) != isRightToLeft())
+        painter.scale(-1, 1);
+      painter.drawPolyline(QPolygonF{{2, -5}, {-3, 0}, {2, 5}});
       break;
     case Glyph::Check:
       painter.drawPolyline(QPolygonF{{-5, 0}, {-1, 4}, {6, -4}});
@@ -2003,6 +2021,9 @@ private:
         [this](ChatTranscript::Tool action, const QString &id,
                const QString &text) { messageCommand(action, id, text); },
         Body);
+    History->SelectReplyVersion = [this](const QString &key, int index) {
+      requestChat("selectReplyVersion", {ActiveChat, key, index});
+    };
     History->ReadPicture = [this](const QString &key, ReceiveImage receive) {
       if (Ready && ImageInputs && invoke("readImage", {key}))
         ImageReaders.insert(RequestId, std::move(receive));
@@ -2075,6 +2096,13 @@ private:
     EditingLabel->setTextFormat(Qt::PlainText);
     EditingLabel->setWordWrap(true);
     attachments->addWidget(EditingLabel, 1);
+    SaveEdit = new QToolButton(composer);
+    SaveEdit->setObjectName("NeverDHarnessSaveEdit");
+    SaveEdit->setFocusPolicy(Qt::TabFocus);
+    SaveEdit->setCursor(Qt::PointingHandCursor);
+    SaveEdit->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    connect(SaveEdit, &QToolButton::clicked, this, [this] { saveEdit(); });
+    attachments->addWidget(SaveEdit);
     CancelEdit =
         new GlyphButton(GlyphButton::Glyph::Close, Appearance, composer);
     CancelEdit->setObjectName("NeverDHarnessCancelEdit");
@@ -2148,12 +2176,12 @@ private:
     Picker = new ChatPicker(Appearance, Prompt, composer, Body);
     Picker->installEventFilter(this);
     connect(Prompt, &QPlainTextEdit::textChanged, this, [this] {
-      if (EditingKey.isEmpty() && ModelState == Options::Deferred &&
+      if (Editing == Edit::None && ModelState == Options::Deferred &&
           !Prompt->document()->isEmpty())
         requestOptions();
       updateControls();
       if (!Restoring && !Prompt->composing() && Prompt->hasFocus() &&
-          !Prompt->isReadOnly() && EditingKey.isEmpty())
+          !Prompt->isReadOnly() && Editing == Edit::None)
         Picker->complete();
     });
     compose->addWidget(Prompt);
@@ -2257,7 +2285,7 @@ private:
           closeEvidence();
       } else if (!CommandBar->isHidden())
         closeCommand();
-      else if (!EditingKey.isEmpty())
+      else if (Editing != Edit::None)
         endEdit();
       else
         hidePanel();
@@ -2421,6 +2449,15 @@ private:
   using Tool = ChatTranscript::Tool;
   QToolButton *messageButton(Tool action, QWidget *owner) {
     using Glyph = GlyphButton::Glyph;
+    if (action == Tool::PreviousAnswer || action == Tool::NextAnswer) {
+      const bool previous = action == Tool::PreviousAnswer;
+      auto *button =
+          new GlyphButton(previous ? Glyph::PreviousAnswer : Glyph::NextAnswer,
+                          Appearance, owner);
+      button->setObjectName(previous ? "NeverDHarnessPreviousAnswer"
+                                     : "NeverDHarnessNextAnswer");
+      return button;
+    }
     const auto shape = action == Tool::Copy    ? Glyph::Copy
                        : action == Tool::Edit  ? Glyph::Edit
                        : action == Tool::Quote ? Glyph::Quote
@@ -2479,11 +2516,16 @@ private:
 
   void updatePromptHint() {
     const auto editing = tr("Editing · Save without sending");
+    SaveEdit->setText(tr("Save"));
+    SaveEdit->setToolTip(
+        editing + " · " +
+        QKeySequence("Ctrl+Return").toString(QKeySequence::NativeText));
     EditingLabel->setText(
-        EditingQueue
+        Editing == Edit::Resend ? ChatTranscript::tr("Send from here")
+        : Editing == Edit::Queue
             ? QCoreApplication::translate("InputQueue", "Edit queued message")
             : editing);
-    Prompt->setHint(!EditingKey.isEmpty() ? tr("Edit message")
+    Prompt->setHint(Editing != Edit::None ? tr("Edit message")
                     : Document            ? tr("Ask about this code…")
                                           : tr("Ask about this function…"));
   }
@@ -2493,7 +2535,7 @@ private:
       QGuiApplication::clipboard()->setText(source);
       return;
     }
-    if (!EditingKey.isEmpty() || !PendingChat.isEmpty() || Running ||
+    if (Editing != Edit::None || !PendingChat.isEmpty() || Running ||
         QueueRequest || !Queue->empty())
       return;
     if (!CommandBar->isHidden())
@@ -2503,12 +2545,13 @@ private:
         confirmThread(action, id, source);
       return;
     }
-    if (action == Tool::Edit) {
+    if (action == Tool::Edit || action == Tool::SendFromHere) {
       if (!ChatControls || id.isEmpty())
         return;
       BeforeEdit = draft();
       Images->setPictures({});
       EditingKey = id;
+      Editing = action == Tool::SendFromHere ? Edit::Resend : Edit::Message;
       updatePromptHint();
       Prompt->setPlainText(source);
       Prompt->moveCursor(QTextCursor::End);
@@ -2531,9 +2574,10 @@ private:
   }
 
   void endEdit() {
-    if (EditingKey.isEmpty() || !PendingChat.isEmpty() || QueueRequest)
+    if (Editing == Edit::None || !PendingChat.isEmpty() || QueueRequest ||
+        !Pending.isEmpty())
       return;
-    EditingQueue = false;
+    Editing = Edit::None;
     EditingKey.clear();
     updatePromptHint();
     restoreDraft(std::exchange(BeforeEdit, {}));
@@ -2770,7 +2814,7 @@ private:
         if (Prompt->composing())
           break;
         const auto modifiers = key->modifiers() & ~Qt::KeypadModifier;
-        if (Prompt->document()->isEmpty() && EditingKey.isEmpty() &&
+        if (Prompt->document()->isEmpty() && Editing == Edit::None &&
             !History->empty() && !Prompt->isReadOnly()) {
           if (key->key() == Qt::Key_Up && !Running && Queue->empty() &&
               (modifiers == Qt::NoModifier ||
@@ -2805,11 +2849,13 @@ private:
         event->accept();
         if (event->type() == QEvent::ShortcutOverride || key->isAutoRepeat())
           return true;
-        if (modifiers != Qt::NoModifier)
+        if (Editing == Edit::Resend && modifiers == Qt::ControlModifier)
+          SaveEdit->click();
+        else if (modifiers != Qt::NoModifier)
           followUp(enqueue ? "queue" : "steer");
-        else if (EditingKey.isEmpty() && canFollowUp())
+        else if (Editing == Edit::None && canFollowUp())
           Queue->submitDefault();
-        else if (!Running || EditingQueue)
+        else if (!Running || Editing == Edit::Queue)
           sendOrStop();
         return true;
       }
@@ -3260,7 +3306,7 @@ private:
     connect(
         dialog, &QDialog::accepted, this,
         [this, apply = std::move(apply), chat = ActiveChat, binding = Binding] {
-          if (chat == ActiveChat && binding == Binding && EditingKey.isEmpty())
+          if (chat == ActiveChat && binding == Binding && Editing == Edit::None)
             apply();
         });
     cancel->setFocus(Qt::OtherFocusReason);
@@ -3410,7 +3456,7 @@ private:
   // put an action in the workbench menu or on the application shortcut map.
   ChatPicker::Options chatCommands(bool consumesInput = false) {
     ChatPicker::Options rows;
-    const bool writing = EditingKey.isEmpty() && PendingChat.isEmpty() &&
+    const bool writing = Editing == Edit::None && PendingChat.isEmpty() &&
                          !QueueRequest &&
                          (CommandBar->isHidden() || !Search->isHidden());
     const bool idle = writing && !Running && Queue->empty();
@@ -3742,7 +3788,7 @@ private:
   }
 
   void swapDraft() {
-    if (Prompt->composing() || Prompt->isReadOnly() || !EditingKey.isEmpty())
+    if (Prompt->composing() || Prompt->isReadOnly() || Editing != Edit::None)
       return;
     const auto current = draft();
     const auto saved = Stashed.take(ActiveChat);
@@ -3758,7 +3804,7 @@ private:
   }
 
   void saveLocalDraft() {
-    if (Prompt->composing() || Prompt->isReadOnly() || !EditingKey.isEmpty())
+    if (Prompt->composing() || Prompt->isReadOnly() || Editing != Edit::None)
       return;
     const auto saved = draft();
     if (saved.Text.trimmed().isEmpty())
@@ -3944,11 +3990,11 @@ private:
         action("usage");
       action("export");
     }
-    const bool showDraft = EditingKey.isEmpty() &&
+    const bool showDraft = Editing == Edit::None &&
                            (!Prompt->document()->isEmpty() ||
                             !Images->empty() || Stashed.contains(ActiveChat));
     const bool local =
-        DraftControls && EditingKey.isEmpty() && (showDraft || HasSavedDraft);
+        DraftControls && Editing == Edit::None && (showDraft || HasSavedDraft);
     if (local) {
       auto *drafts = MoreMenu->addMenu(chatIcon("save", ink), tr("Drafts"));
       if (showDraft) {
@@ -4145,9 +4191,14 @@ private:
       return;
     }
     HasSavedDraft = message["hasSavedDraft"].toBool();
-    if (next != ActiveChat) {
+    if (next != ActiveChat || action == "editAndResend" ||
+        action == "selectReplyVersion") {
+      // A different continuation can remove the evidence being previewed,
+      // even though the workbench session and the file stayed the same.
       closeEvidence();
       UsageRequest = 0;
+    }
+    if (next != ActiveChat) {
       Meter->reset();
       Drafts.insert(ActiveChat, draft());
       ActiveChat = next;
@@ -4155,8 +4206,12 @@ private:
         closeCommand();
       restoreDraft(Drafts.take(ActiveChat));
       History->scrollToTail();
-    } else if (action == "editMessage") {
+    } else if (action == "editMessage" || action == "editAndResend") {
       endEdit();
+      // Only a confirmed resend makes the edited turn the new end. Keep
+      // the reading position on Save or when browsing an older version.
+      if (action == "editAndResend")
+        History->scrollToTail();
     } else if (action == "renameChat") {
       closeCommand();
     }
@@ -4502,7 +4557,7 @@ private:
   void updateControls() {
     if (!Panel)
       return;
-    const bool editing = !EditingKey.isEmpty();
+    const bool editing = Editing != Edit::None;
     const bool renaming = !CommandBar->isHidden() && Search->isHidden();
     const bool pending =
         !PendingChat.isEmpty() || QueueRequest || !Pending.isEmpty();
@@ -4529,7 +4584,8 @@ private:
                                ->text()
                                .trimmed()
                                .isEmpty());
-    History->setCommandsEnabled(idle);
+    History->setCommandState(idle,
+                             Editing == Edit::Resend ? EditingKey : QString{});
     Prompt->setReadOnly(pending);
     const bool supportsImages = HasProject && Ready && ImageInputs && !editing;
     AddImages->setVisible(supportsImages);
@@ -4539,6 +4595,7 @@ private:
     IncludeContext->setVisible(!editing && HasProject);
     NoBinary->setVisible(!editing && !HasProject);
     EditingLabel->setVisible(editing);
+    SaveEdit->setVisible(Editing == Edit::Resend);
     CancelEdit->setVisible(editing);
     CancelEdit->setEnabled(!pending);
     const bool saved = !editing && Stashed.contains(ActiveChat);
@@ -4564,26 +4621,33 @@ private:
       EffortMenu->close();
     const auto text = Prompt->toPlainText().trimmed();
     const bool stop = Running && !editing;
+    const bool saving = editing && Editing != Edit::Resend;
     const bool hasInput = Images->empty() ? !text.isEmpty() : supportsImages;
     const bool followUp = canFollowUp();
     Queue->display(
         Running && followUp,
         followUp && !editing && hasInput && !ChatPicker::isCommand(text),
         !pending && !editing && !renaming, Images->empty(), SteerOnEnter);
-    Prompt->setToolTip(editing ? tr("Enter to save · Esc to cancel")
+    Prompt->setToolTip(saving ? tr("Enter to save · Esc to cancel")
                        : followUp && !Queue->enterSteers()
                            ? tr("%1 to queue · Shift+Enter for a new line")
                                  .arg(QKeySequence("Return").toString(
                                      QKeySequence::NativeText))
                            : tr("Enter to send · Shift+Enter for a new line"));
-    Send->setAction(stop, editing);
-    Send->setText(stop ? tr("Stop") : editing ? tr("Save") : tr("Send"));
+    Send->setAction(stop, saving);
+    Send->setText(stop ? tr("Stop")
+                  : Editing == Edit::Resend
+                      ? ChatTranscript::tr("Send from here")
+                  : saving ? tr("Save")
+                           : tr("Send"));
     Send->setToolTip(stop ? tr("Stop the current response")
                           : Prompt->toolTip());
-    Send->setEnabled(stop ||
-                     (!pending && !renaming && HasProject &&
-                      (editing ? ChatControls && Ready : Queue->empty()) &&
-                      hasInput));
+    const bool available = editing
+                               ? ChatControls && Ready && !EditingKey.isEmpty()
+                               : Queue->empty();
+    Send->setEnabled(
+        stop || (!pending && !renaming && HasProject && available && hasInput));
+    SaveEdit->setEnabled(Editing == Edit::Resend && Send->isEnabled());
     Ball->setBusy(Running);
   }
 
@@ -4648,7 +4712,7 @@ private:
   void followUp(const QString &mode) {
     const auto text = Prompt->toPlainText().trimmed();
     if (!canFollowUp() || QueueRequest || Prompt->isReadOnly() ||
-        Prompt->composing() || !EditingKey.isEmpty() ||
+        Prompt->composing() || Editing != Edit::None ||
         (text.isEmpty() && Images->empty()) ||
         (!Images->empty() && mode != "queue") || ChatPicker::isCommand(text) ||
         (mode == "steer" && !Running))
@@ -4681,7 +4745,7 @@ private:
       return;
     BeforeEdit = draft();
     Images->setPictures({});
-    EditingQueue = true;
+    Editing = Edit::Queue;
     EditingKey = key;
     updatePromptHint();
     Prompt->setPlainText(text);
@@ -4694,7 +4758,7 @@ private:
                    const QString &text = {}) {
     if (QueueRequest || !Queue->contains(key))
       return;
-    if (operation == "edit" && !EditingQueue) {
+    if (operation == "edit" && Editing != Edit::Queue) {
       if (Queue->paused())
         return editQueued(key);
       PausingToEdit = key;
@@ -4760,15 +4824,31 @@ private:
     updateControls();
   }
 
+  void saveEdit() {
+    if (Prompt->composing())
+      return;
+    if (Editing == Edit::Queue)
+      changeQueue(EditingKey, "edit", Prompt->toPlainText());
+    else
+      requestChat("editMessage",
+                  {ActiveChat, EditingKey, Prompt->toPlainText()});
+  }
+
   void sendOrStop() {
     if (!Send->isEnabled())
       return;
-    if (!EditingKey.isEmpty()) {
-      if (EditingQueue)
-        changeQueue(EditingKey, "edit", Prompt->toPlainText());
-      else
-        requestChat("editMessage",
-                    {ActiveChat, EditingKey, Prompt->toPlainText()});
+    if (Editing != Edit::None) {
+      if (Editing != Edit::Resend)
+        return saveEdit();
+      if (Prompt->composing())
+        return;
+      // A version replaces a suffix in place. Don't append a local echo,
+      // capture the hidden selection or consume either draft before a receipt.
+      if (AwaitingSettings)
+        settingsReturned();
+      Pending = {{"text", Prompt->toPlainText()}, {"context", Binding}};
+      updateControls();
+      preparePending();
       return;
     }
     if (Running) {
@@ -4854,6 +4934,22 @@ private:
 
   void submit() {
     const auto request = std::exchange(Pending, {});
+    if (Editing == Edit::Resend) {
+      // Preparation is asynchronous. Recheck the mounted analysis even
+      // when it was already attached, but never forward its live selection.
+      const auto current = Host.captureContext();
+      const auto bound = request["context"].toObject();
+      if (!current["loaded"].toBool() || current["epoch"] != bound["epoch"] ||
+          current["project_id"] != bound["project_id"] ||
+          current["document"] != bound["document"] ||
+          current["sha256"] != bound["sha256"] || Running || !Queue->empty()) {
+        setStatus(tr("The question could not be delivered."));
+        updateControls();
+        return;
+      }
+      requestChat("editAndResend", {ActiveChat, EditingKey, request["text"]});
+      return;
+    }
     QJsonArray arguments{request.value("text"), request.value("context")};
     if (SelectedEffort) {
       if (!ModelOptions.value("levels").toArray().contains(*SelectedEffort)) {
@@ -4898,6 +4994,7 @@ private:
       EvidencePreview = message.value("evidencePreview").toBool();
       Meter->setAvailable(UsageControls);
       History->setThreadControls(message.value("threadControls").toBool());
+      History->setReplyControls(message.value("replyControls").toBool());
       QueueControls = message.value("queueControls").toBool();
       SteeringControls = message.value("steeringControls").toBool();
       Queue->setTurn({}, !SteeringControls);
@@ -5000,7 +5097,8 @@ private:
       if (!Pending.isEmpty()) {
         if (type == "state")
           return;
-        if (Ready && !message.value("fatal").toBool()) {
+        if (Ready && Editing != Edit::Resend &&
+            !message.value("fatal").toBool()) {
           setStatus(message.value("text").toString());
           return;
         }
@@ -5192,6 +5290,7 @@ private:
     AwaitingSettings = RefreshModel = false;
     if (Panel) {
       History->setThreadControls(false);
+      History->setReplyControls(false);
       Picker->dismiss(false);
       if (!ModelId->isHidden()) {
         ModelId->finish();
@@ -5204,8 +5303,11 @@ private:
       Queue->setTurn({}, false);
       Queue->replace({}, false);
       History->setProgress({});
-      if (EditingQueue)
+      if (Editing == Edit::Queue)
         endEdit();
+      // Edit handles expire with the CLI. Keep the text and Cancel, but
+      // never reuse a stale handle or infer a new one from matching text.
+      EditingKey.clear();
       updatePromptHint();
       ChatMenu->close();
       ModelMenu->close();
@@ -5283,7 +5385,8 @@ private:
   bool SteerOnEnter = QSettings().value(FollowUpKey).toString() == "steer";
   qint64 QueueRequest = 0;
   QString QueueOperation, PausingToEdit;
-  bool EditingQueue = false;
+  enum class Edit { None, Message, Resend, Queue };
+  Edit Editing = Edit::None;
   bool PromptControls = false;
   bool ChatRowControls = false;
   bool DraftControls = false;
@@ -5301,6 +5404,7 @@ private:
   ContextChip *IncludeContext = nullptr;
   QLabel *NoBinary = nullptr;
   QLabel *EditingLabel = nullptr;
+  QToolButton *SaveEdit = nullptr;
   GlyphButton *CancelEdit = nullptr;
   GlyphButton *RestoreDraft = nullptr;
   bool ChatControls = false;

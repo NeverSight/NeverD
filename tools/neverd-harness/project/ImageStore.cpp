@@ -179,6 +179,9 @@ bool restoreFailedInput(QJsonObject &conversation, const QString &replyId) {
     return false;
   const auto input = messages.at(messages.size() - 2).toObject();
   if (input["role"] != "user" || input["status"] != "saved" ||
+      conversation.value("replyVersions")
+          .toObject()
+          .contains(input["id"].toString()) ||
       references(input["context"].toArray()).isEmpty())
     return false;
   conversation["draft"] = input["text"];
