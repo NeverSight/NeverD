@@ -2517,7 +2517,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     llvm::SmallVector<va_t, 1> OmittedResults;
     for (size_t I = 0; I < Total; ++I) {
       if (!Converted[I] || ConversionErrors[I]) {
-        const va_t Target = MIPSFrames[I].StoredResultTarget;
+        const va_t Target = MIPSFrames[I].NeededResultTarget;
         if (!Converted[I] && ConversionErrors[I] && Target != InvalidVA &&
             !SourceCalleeFunctions.contains(Target) &&
             !SourceCalleeHints.contains(Target))
@@ -2530,7 +2530,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         NonFrameResults.insert(Result.LowFuncs[I].Entry);
     }
     // A single-function request may omit the direct callee whose result the
-    // caller stores. Inspect at most one target per failed caller, once per
+    // caller needs. Inspect at most one target per failed caller, once per
     // entry. Neither the selection nor its published signatures change.
     if (!OmittedResults.empty()) {
       llvm::sort(OmittedResults);
@@ -2574,7 +2574,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
             ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
-             NonFrameResults.contains(MIPSFrames[I].StoredResultTarget))) {
+             NonFrameResults.contains(MIPSFrames[I].NeededResultTarget))) {
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
           MIPSFrames[I].NonFrameResults = &NonFrameResults;
           Pending.push_back(I);

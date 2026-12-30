@@ -41,7 +41,8 @@ struct MIPSReturnFrameFacts {
   /// or bound allocations. The caller still has to check its arguments.
   const std::set<va_t> *NonFrameResults = nullptr;
   bool ReturnsNonFrameWord = false;
-  va_t StoredResultTarget = InvalidVA;
+  /// Direct target needed for a value that could expose this frame.
+  va_t NeededResultTarget = InvalidVA;
 };
 
 /// Recover the SSA operands of exact private reloads used in PIC call setup

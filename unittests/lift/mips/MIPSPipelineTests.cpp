@@ -1765,13 +1765,17 @@ TEST(MIPSScalarCalls, PublishedStorageNeedsTheBoundAllocationSignature) {
   }
 }
 
-TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
+TEST(MIPSScalarCalls, WrapperResultNeedsEveryReturningPath) {
   enum class Case {
     Plain,
     Copied,
     TwoExits,
     BadExit,
     Fallback,
+    Pass,
+    PassFrame,
+    Write,
+    WriteScratch,
     Scratch,
     Frame,
     Replaced,
@@ -1787,17 +1791,22 @@ TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
     for (Case C :
          {Case::Plain, Case::Copied, Case::Fallback, Case::Scratch, Case::Frame,
           Case::Replaced, Case::Indirect, Case::PatchedBody, Case::PatchedSlot,
-          Case::Other, Case::Resize, Case::TwoExits, Case::BadExit}) {
+          Case::Other, Case::Resize, Case::TwoExits, Case::BadExit, Case::Pass,
+          Case::PassFrame, Case::Write, Case::WriteScratch}) {
       SCOPED_TRACE(int(C));
+      const bool Pass = C == Case::Pass || C == Case::PassFrame;
+      const bool Write = C == Case::Write || C == Case::WriteScratch;
+      const bool Scratch = C == Case::Scratch || C == Case::WriteScratch;
+      const bool Frame = C == Case::Frame || C == Case::PassFrame;
       // The caller can publish the allocation, or its own checked second
       // argument. A saved register unrelated to the arguments is opaque.
-      const uint32_t Caller[] = {
+      std::vector<uint32_t> Caller{
           0x67bdffd0,
           0xffbf0028,
           0xffb00020,
           0x00e08025,                                      // move s0,a3
           C == Case::Indirect ? 0x0320f809u : 0x0c004060u, // jal provide
-          C == Case::Frame ? 0x67a50010u : 0u,             // daddiu a1,sp,16
+          Frame ? 0x67a50010u : 0u,                        // daddiu a1,sp,16
           0x10400002,                                      // beqz v0,restore
           isMIPSN32(A) ? 0xae020000u : 0xfe020000u,
           0x90420000,
@@ -1805,16 +1814,26 @@ TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
           0xdfbf0028,
           0x03e00008,
           0x67bd0030};
+      if (Pass) {
+        // Forward the result in the delay slot of a typed call.
+        Caller[6] = 0x10400003; // beqz v0,done
+        Caller[7] = 0;
+        Caller[8] = 0x0c00405c;                                      // jal free
+        Caller.insert(Caller.begin() + 9, {0x00402025, 0x24020001}); // a0 = v0
+      } else if (Write) {
+        Caller[7] = 0;
+        Caller[8] = 0xa0400000; // sb zero,0(v0)
+      }
       std::vector<uint32_t> Wrapper{
           0x67bdffe0,
           0xffbf0018,
           0xffb00010,
           0x00a08025, // move s0,a1
           0x0c004058,
-          0,                                              // jal malloc
-          0x14400002,                                     // bnez v0,restore
-          C == Case::Copied ? 0x00408025u : 0u,           // move s0,v0
-          C == Case::Scratch ? 0x02201025u : 0x02001025u, // move v0,s1 or s0
+          0,                                    // jal malloc
+          0x14400002,                           // bnez v0,restore
+          C == Case::Copied ? 0x00408025u : 0u, // move s0,v0
+          Scratch ? 0x02201025u : 0x02001025u,  // move v0,s1 or s0
           0xdfb00010,
           0xdfbf0018,
           0x03e00008,
@@ -1826,8 +1845,8 @@ TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
         Wrapper.insert(Wrapper.end(),
                        {C == Case::TwoExits ? 0x02001025u : 0x02201025u,
                         0xdfb00010, 0xdfbf0018, 0x03e00008, 0x67bd0020});
-      } else if (C != Case::Copied && C != Case::Fallback && C != Case::Frame &&
-                 C != Case::Scratch)
+      } else if (C != Case::Copied && C != Case::Fallback && !Frame && !Pass &&
+                 !Write && !Scratch)
         Wrapper.erase(Wrapper.begin() + 6, Wrapper.begin() + 9);
       if (C == Case::Replaced) {
         Wrapper.insert(Wrapper.end() - 2, 0x67bd0020); // restore sp
@@ -1840,6 +1859,13 @@ TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
                                      Caller, Wrapper);
       ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
       Image->MIPS->FPABI = 1;
+      if (Pass) {
+        Import Release;
+        Release.Name = "free";
+        Release.IATAddr = 0x4010;
+        Image->ImportStubIndices[0x10170] = Image->Imports.size();
+        Image->Imports.push_back(Release);
+      }
       if (C == Case::PatchedBody)
         Image->BytePatchRanges.emplace_back(0x10190, 1);
       if (C == Case::PatchedSlot)
@@ -1857,6 +1883,7 @@ TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
           auto Result = Pipeline().run(*Image, Context, Options);
           EXPECT_EQ(Result.Success, C == Case::Plain || C == Case::Copied ||
                                         C == Case::Fallback ||
+                                        C == Case::Pass || C == Case::Write ||
                                         C == Case::TwoExits)
               << Result.Error;
           if (!Result.Success)

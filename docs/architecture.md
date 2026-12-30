@@ -29313,11 +29313,13 @@ allocation must also precede any possible escape of this frame.
 For a direct call, `MedMIPSAllocatedResult` follows the actual last definition
 of v0 on every return, including delay slots, complete PHIs and n32 word
 normalization. An allocation wrapper may return a bound malloc or calloc
-result, null or a checked incoming integer register. The caller checks every
-physical argument before storing that word. The pipeline shares facts from
-completed bodies for one retry. An omitted body gets the same import
-declarations privately, without being added to the selected output. A
-writable slot containing a local entry address gives no such call identity.
+result, null or a checked incoming integer register. Before using that word
+as a store address, stored value or argument to a later call, the caller
+checks every physical argument at the original transfer, including its delay
+slot. This check cannot borrow a guard from a later use. The pipeline shares
+facts from completed bodies for one retry. An omitted body gets the same
+import declarations privately, without being added to the selected output.
+A writable slot containing a local entry address gives no such call identity.
 
 On n32 and n64 an imported byte routine can borrow a local destination.
 Check the actual runtime load, the destination and length at transfer

@@ -611,7 +611,7 @@ bool hasMIPSSourceReturnTargets(
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
     Frames->ReturnsNonFrameWord = false;
-    Frames->StoredResultTarget = InvalidVA;
+    Frames->NeededResultTarget = InvalidVA;
   }
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
@@ -995,6 +995,34 @@ bool hasMIPSSourceReturnTargets(
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
   };
+  const auto DirectResultIsNonFrame = [&](const MedBlock &Block,
+                                          const MedOp &Call) {
+    if (!Frames || (!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
+        !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
+        Calls.contains(&Call) || Call.Opcode != NdOp::CALL ||
+        Call.NumInputs != 1 || !Call.Inputs[0].isConst() || !Call.CallSiteId ||
+        Call.SourceCallHint || Call.IsTailCall || Call.DoesNotReturn ||
+        Call.CalleeStackArgs > 0 || Call.CalleeVariadicFrom >= 0 ||
+        Call.CalleeVariadicRegisterFrom >= 0 ||
+        Call.Output.Kind != MedVar::Reg ||
+        Call.Output.RegOff != TRI.IntReturnReg ||
+        Call.Output.Size != TRI.addressRegisterBytes())
+      return false;
+    const auto TargetVA = Call.Inputs[0].ConstVal;
+    if (!Frames->NonFrameResults ||
+        !Frames->NonFrameResults->contains(TargetVA)) {
+      Frames->NeededResultTarget = TargetVA;
+      return false;
+    }
+    // The result may be any incoming argument. Check the physical values
+    // at this transfer, including the delay slot, before sharing its origin
+    // with a later call or memory access. A guard on a different use of the
+    // same value cannot establish that it is safe here.
+    mips::NativeCallSites Site;
+    Site[&Block].push_back(&Call - Block.Ops.data());
+    return nativeArgumentsAreNonFrame(Site, {}, TRI, Format, Graph, Remaining,
+                                      IsNonFrame);
+  };
   NonFrameBytes = [&](const MedVar &V, unsigned First, unsigned Bytes) {
     if (!Bytes || First + Bytes > V.Size)
       return false;
@@ -1158,7 +1186,8 @@ bool hasMIPSSourceReturnTargets(
           for (size_t I = 0; Safe && I < Call->second.Inputs.size(); ++I)
             Safe = NonFrameBytes(Op.Inputs[I + 1], 0,
                                  Call->second.Inputs[I].ValueBytes);
-        }
+        } else if (key(Op.Output) == key(V))
+          Safe = DirectResultIsNonFrame(*D.Block, Op);
         break;
       case NdOp::INT_EQUAL:
       case NdOp::INT_NOTEQUAL:
@@ -1279,8 +1308,7 @@ bool hasMIPSSourceReturnTargets(
   };
   // Check the possible publication at the actual store. Neither this nor
   // a callee's result proves that the saved link survived any given write.
-  const auto ResultStore = [&](const MedBlock &Block, const MedOp &Op,
-                               bool CheckAllArguments) {
+  const auto ResultStore = [&](const MedBlock &Block, const MedOp &Op) {
     if ((!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
         !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
         !Calls.empty())
@@ -1299,21 +1327,6 @@ bool hasMIPSSourceReturnTargets(
         (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
         !IsNonFrame(Op.Inputs[0]))
       return false;
-    // The callee may return an incoming argument, including as a fallback
-    // for a failed allocation. Require the unguarded argument walk for
-    // every call, including writes in its executed delay slot.
-    const auto &Call = *D.Op;
-    if (CheckAllArguments && Frames && Call.Opcode == NdOp::CALL &&
-        Call.NumInputs == 1 && Call.Inputs[0].isConst() && Call.CallSiteId &&
-        !Call.SourceCallHint && !Call.IsTailCall && !Call.DoesNotReturn &&
-        Call.CalleeStackArgs <= 0 && Call.CalleeVariadicFrom < 0 &&
-        Call.CalleeVariadicRegisterFrom < 0) {
-      const auto TargetVA = Call.Inputs[0].ConstVal;
-      if (Frames->NonFrameResults &&
-          Frames->NonFrameResults->contains(TargetVA))
-        return true;
-      Frames->StoredResultTarget = TargetVA;
-    }
     // A terminal publication cannot expose the frame to an earlier call.
     // An opaque result still requires a suffix that cannot observe it.
     if (!Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
@@ -1369,7 +1382,7 @@ bool hasMIPSSourceReturnTargets(
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
             !PrivateFrameStore(Op) && !Guarded.Spills.contains(&Op) &&
             !IsNonFrame(Op.Inputs[1]) &&
-            (TransferEnd || !ResultStore(Block, Op, Guarded.Arguments.empty())))
+            (TransferEnd || !ResultStore(Block, Op)))
           return false;
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -1573,7 +1586,7 @@ bool hasMIPSSourceReturnTargets(
   // and the full link save. Do not expose this fact for unbounded effects.
   if (Frames) {
     Frames->NeedsCallees = false;
-    Frames->StoredResultTarget = InvalidVA;
+    Frames->NeededResultTarget = InvalidVA;
   }
   if (CheckLeaf) {
     const auto &B = Function.Blocks.front();
