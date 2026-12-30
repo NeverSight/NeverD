@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.157"
+  version: "1.158"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep answer revisions in the same chat, distinguish Save from resend and reveal project files from their links."
+  changelog: "Keep standalone Harness commands neutral. Check current destinations, status and file icons separately."
 ---
 # Qt UI Design
 
@@ -142,7 +142,10 @@ narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
 Compare the project, object, conversation and add-view menus side by side.
-Keep the identity of explicit icon colors through hover, press and selection.
+In standalone Harness, compare Open with an actual folder. The command
+brightens on hover or keyboard focus, the folder keeps its identity.
+Check Copy before, during and after confirmation. Only one settings
+section should have an accent. Don't transfer this rule to the workbench.
 Sample the background while holding a row, on release and on pressing the
 selected row again. A settled screenshot can hide an intermediate flash.
 Inspect the painted glyph, not just its configured color. Check a disabled

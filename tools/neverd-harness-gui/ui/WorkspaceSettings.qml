@@ -206,6 +206,7 @@ Popup {
         rightPadding: 10
         font.weight: checked ? Font.DemiBold : Font.Normal
         checked: settings.page === number
+        glyphColor: checked && !Theme.highContrast ? Theme.navigationInk : commandInk
         visible: settings.matches(number, keywords)
         onClicked: settings.page = number
         Layout.minimumWidth: 0
@@ -306,7 +307,6 @@ Popup {
                             objectName: "settingsGeneral"
                             number: 0
                             glyph: "options"
-                            glyphColor: Theme.chrome("RowIconNavigation")
                             keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text,
                                        projectPermissionLabel.text, projectApprovalMode.labels.join(" "),
                                        followUpLabel.text, followUpChoice.labels.join(" "), "Enter",
@@ -317,7 +317,6 @@ Popup {
                             objectName: "settingsAppearance"
                             number: 1
                             glyph: "sun"
-                            glyphColor: Theme.chrome("RowIconSearch")
                             keywords: [qsTranslate("AppearanceSettings", "Language"), qsTranslate("AppearanceSettings", "Theme"),
                                        qsTranslate("AppearanceSettings", "Interface font size"),
                                        qsTranslate("AppearanceSettings", "Conversation font size"),
@@ -328,7 +327,6 @@ Popup {
                             objectName: "settingsPrompt"
                             number: 2
                             glyph: "quote"
-                            glyphColor: Theme.chrome("RowIconList")
                             keywords: promptDraft.keywords
                             onClicked: promptDraft.focusEditor()
                         }
@@ -345,7 +343,6 @@ Popup {
                             objectName: "settingsMemory"
                             number: 3
                             glyph: "bookmark"
-                            glyphColor: Theme.chrome("RowIconTransform")
                             keywords: [sharingCheck.title, useMemoryCheck.title, generateMemoryCheck.title].join(" ")
                         }
                         SectionButton {
@@ -353,7 +350,6 @@ Popup {
                             objectName: "settingsArchive"
                             number: 4
                             glyph: "archive"
-                            glyphColor: Theme.chrome("RowIconLibrary")
                         }
                         Caption {
                             Layout.topMargin: 16
@@ -448,7 +444,6 @@ Popup {
                             ActionButton {
                                 id: modelLink
                                 glyph: "options"
-                                glyphColor: Theme.activityInk
                                 text: qsTranslate("Conversation", "Configure model…")
                                 hint: qsTr("Model and analysis settings…")
                                 Layout.maximumWidth: content.availableWidth * 0.58
@@ -485,7 +480,6 @@ Popup {
                             }
                             ActionButton {
                                 id: toolLink
-                                glyphColor: Theme.activityInk
                                 objectName: "settingsToolCenter"
                                 glyph: "link"
                                 text: qsTr("Tool Center…")
@@ -580,7 +574,7 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Field { id: guiField; placeholderText: qsTr("Leave empty to search the adjacent directory and PATH"); Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                                ActionButton { glyph: "open"; glyphColor: Theme.folderInk; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
+                                ActionButton { glyph: "open"; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
                             }
                         }
                         Rule {}
@@ -626,7 +620,6 @@ Popup {
                                 id: updateCheck
                                 objectName: "settingsCheckUpdates"
                                 glyph: "sync"
-                                glyphColor: Theme.workspaceInk(glyph)
                                 text: qsTr("Check for Updates…")
                                 enabled: !settings.appWindow.updates.busy && !settings.channelEdited
                                 hint: settings.channelEdited ? qsTr("Save settings") : text

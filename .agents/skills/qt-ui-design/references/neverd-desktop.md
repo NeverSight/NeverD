@@ -2319,47 +2319,40 @@ a different hue for each position and a gray row of unrelated commands.
 - Give destinations a stable identity. Blue carries navigation, sea green
   carries Git and collections, and wheat identifies folders. Use the
   quieter row ink for repeated objects. Keep file type marks distinct.
-- In Harness, separate finding a destination from operating the current
-  view. In Files, accent the editor and Git, not search and refresh.
-  In side chat, keep Rename and New visible; inline Export can be quiet
-  while Export in a menu retains the file action ink. In Git, pick out
-  the branch and remote; a history clock is not an unsent draft. Leave
-  disclosure, overflow and ordinary Close neutral.
-- Removing an entry is not deleting a file. Use the same 16 px teal list
-  and circled minus (`list_remove`) in Quick Start and on both available and
-  unavailable Harness projects. Keep the shortcut in the menu on the platform
-  that owns it. An unavailable project gets the same muted rose as a
-  missing recent file, not a disabled glyph. Only its name recedes. Reopening it uses navigation
-  blue, unlike the neutral Refresh on an open file list.
+- In standalone Harness, distinguish a **command** from what it operates
+  on. Open has neutral ink; an actual project folder has wheat ink.
+  Check the command in the caption, Files toolbar and add-view menu
+  together. A Git branch keeps its identity; the Git command is quiet.
+- Removing an entry is not deleting a file. Use the same 16 px list and
+  circled minus (`list_remove`) in Quick Start and in the Harness project
+  menu. Keep the teal in Quick Start and the Harness confirmation heading,
+  not on a row of routine commands. An unavailable project gets the same
+  muted rose as a missing recent file, not a disabled glyph. Only its
+  name recedes. Reopen and Refresh both use normal command ink.
 - In the project confirmation put the path by the name, not between the
   explanation and the check box. When deletion is chosen, change the list
   mark to the rose bin used for deleting a conversation. Reserve the taller
   explanation and wider translated command so neither the check box nor
   Cancel moves. Dismiss and reopen: simple removal is the default again.
   In high contrast check the two silhouettes without relying on their ink.
-- The Harness title bar has two wayfinding marks: Files in the folder
-  row ink and Side chat in the conversation row ink. Echo these quieter
-  marks in the file tree, editor return button and conversation picker.
-  Keep search, the goal control, add-object and panel toggles neutral here.
-  Do not paint every plus, clock or cross by glyph name. Inline export
-  is secondary. Distinguish Restore (muted teal) from ordinary Refresh.
-  In a memory row, group the small edit pencil and forget bin. An ordinary
-  close cross must not stand for forgetting. Keep Stop and deletion in the
-  muted error ink. Use shape and accessible wording in addition to colour.
-  Compare a whole screen and the actual strip with the pointer over a
-  destination. A dark theme must not wash the hovered glyph to white;
-  an inverted high-contrast row still owns its paired foreground.
-- Match repeated destinations through `Theme.workspaceInk` in workspace
-  menus and slash commands. A folder stays wheat when the cursor moves.
-  Use the dashboard for effort and sliders for model settings. Match each
-  assignment sheet's heading to its command; the adjacent mode switch
-  shows the other command. Reuse the command glyph rather than copying
-  the string into the form.
-- Follow a message action into its confirmation sheet. Reuse both its
-  glyph and ink: a branching line for a branch, a conversation for a
-  new chat, a clock for rewind. Compare these at the same time, not
-  just one at a time. A model heading matches its sliders; the chevron
-  that expands advanced fields does not need a second accent.
+- Use `ActionButton.commandInk` for routine actions in standalone Harness,
+  including Files, Side chat, New, Rename and Export. Start at
+  `Theme.secondary`; brighten to `Theme.text` on hover, press and keyboard
+  focus. Checked, disabled and primary faces own their foreground. Don't
+  change layout, target size or label color on hover. Use the existing
+  fill and focus ring, not a colored outline.
+- Preserve state that matters: an unsent draft, a running task, pending
+  approval, Restore versus Refresh, or a red bin versus an ordinary Close.
+  Keep the check shape and result ink only while Copy is confirmed. Test
+  again after it clears, both under the pointer and with the pointer away.
+  Inverted high-contrast rows must use their paired foreground.
+- Match menu and slash commands by glyph, not by assigning a separate
+  hue to each. Reserve `Theme.workspaceInk` for headings and meaningful
+  marks. Carry the glyph into its confirmation sheet: a branching line for
+  a branch, a conversation for a new chat and a clock for rewind. A sheet
+  title can carry an accent without repeating it in the menu. Use the
+  dashboard for effort and sliders for model settings; don't accent the
+  chevron that expands advanced fields.
 - A conversation rename has the same pencil as its menu item, with
   the quieter context mark below it. For /compact put the title and
   usage in one row. Use the command's label and glyph. Let the title
@@ -3117,7 +3110,7 @@ the workbench.
   shrinks, preserve the chosen position on restore and recenter on a title
   double-click or a fresh open. Test both directions and a large font.
 - Match the workbench's folder inks in Harness. Use the stronger ink
-  for actions, headings and the active project. Opening a branch changes
+  for headings and the active project, not the Open command. Folding changes
   the drawing (`folder` to `open`), not the hue. Check collapsed, expanded
   and selected rows on both rails and in the picker. Keep text ink in
   high contrast. Leave draft markers, alerts and Git status alone.
@@ -3130,10 +3123,11 @@ the workbench.
   the centers at 332 px and a long title at 312 px, then hover across
   all four. Leave the tree row, tab and caption targets alone.
 - Use the same rhythm within the Git and side chat action groups and
-  on each side of the path in the Harness picker. Keep an action's ink
-  on hover, and let search and refresh stay quiet. Mirror the layout
-  and check a larger font without widening the strip.
-- In the editor use one wheat folder for Files and teal for Git. On the
+  on each side of the path in the Harness picker. Use the same neutral
+  actions for both. Mirror the layout and check a larger font without
+  widening the strip.
+- In the editor accent only the active destination: wheat for Files or
+  teal for Git. Leave the other command neutral. On the
   setup page align the project title with the path, without a second
   folder. A click selects the Git tab rather than focusing Trust. Check
   that Ctrl+Shift+G still places visible keyboard focus on Trust even
@@ -3175,8 +3169,7 @@ the workbench.
   scrollbar gutter and clip software glyphs at both edges. With duplicate
   names, check the first and last rows using Home and End, the selected
   foreground in high contrast, and the buttons below the list. In the
-  tab menu, colour commands by role (edit, navigation, history), not
-  the ordinary close actions.
+  tab menu, keep edit, navigation, history and close commands neutral.
 - Make right-click and the menu key act on the indicated tab, not
   necessarily the active one. Middle-click uses the ordinary close guard.
   Offer Reopen even after the last tab closes. Remember locations within
@@ -3427,8 +3420,8 @@ the workbench.
   both directions, keep the trigger, totals and actions visible. Scroll
   only the details. Test wheel, pointer exit, outside click, a second
   press and Escape. A hover preview must not take the draft's focus.
-- Let the meter show context use, not spend. Use the same link and meter
-  inks on the two actions and their sheet headings. In the source list,
+- Let the meter show context use, not spend. Repeat the link and meter
+  glyphs in the sheet headings; accent only the headings. In the source list,
   distinguish provenance from the excerpt with size and contrast, not
   another set of colored icons. Preserve the complete plain-text label.
   Mirror the bar gutter on headers **and** rows. Try a left-to-right
@@ -3784,7 +3777,8 @@ the workbench.
   the queue and side chat. Never dispatch a local action as a model request.
   Share the neutral popup selection with prompt history. Keep project
   navigation one surface lower. Keep the slash token brighter than its
-  description; use color on the glyph rather than tinting the whole row.
+  description. Keep ordinary command glyphs neutral. Check Stop and
+  the current option separately; don't tint the entire row.
   Use the two chat bubbles for switching chats (/resume and side chat
   history), a single bubble for chat and the history clock for /rewind.
   Keep a matching phrase visible in a clipped description, never a command
@@ -4171,12 +4165,12 @@ dense tool window; a window that holds a conversation takes these instead
 - Give the side list rows a list's behavior: the whole row answers the pointer
   with a quiet fill, and the open row takes `Theme.rowSelected` rather than
   the selection blue. Keep the disclosure and folder distinct. Show the menu
-  on engagement without replacing the row's icon. Carry explicit colors
-  through hover, press and selection: blue for conversation and pin, green
-  for rename, cyan for adding files, soft rose for removing a project.
-  Check the pin in both states and Remove on unavailable projects too.
-  Keep overflow, search, refresh and disclosure quiet. Color the glyph,
-  not the whole label. Primary, disabled and inverted states must retain
+  on engagement without replacing the row's icon. Use `Theme.navigationInk`
+  for the current conversation or selected settings section in regular
+  themes. Other rows brighten on interaction without gaining a second
+  accent. Keep draft, approval and activity marks distinct. Check both pin
+  states and Remove on unavailable projects. Keep overflow, search,
+  refresh and disclosure quiet. Primary, disabled and inverted states retain
   their own readable foreground. The same quiet fill marks a toggle and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.

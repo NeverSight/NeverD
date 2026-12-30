@@ -251,7 +251,7 @@ TextEdit {
             objectName: "copyCodeButton"
             inset: view.codeActionInset
             glyph: copied.running ? "check" : "copy"
-            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+            glyphColor: copied.running ? Theme.resultInk : commandInk
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy code block")
             onClicked: {
                 renderer.copyCodeAt(modelData.position)

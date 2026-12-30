@@ -163,7 +163,7 @@ ListView {
             readonly property MessageCommand sourceCommand: branch.rewinding ? rewindCommand
                                                            : branch.thread ? threadCommand : branchCommand
             glyph: sourceCommand.glyph
-            ink: sourceCommand.ink
+            ink: branch.rewinding ? Theme.draftInk : branch.thread ? Theme.activityInk : Theme.resultInk
             text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                  : branch.thread ? qsTr("Fork into a new chat")
                  : branch.selector ? qsTr("Branch from this message")
@@ -247,7 +247,6 @@ ListView {
     }
 
     component MessageCommand: ThemedMenuItem {
-        ink: Theme.activityInk
         font.pointSize: Theme.smallPointSize
         enabled: visible
     }
@@ -288,7 +287,6 @@ ListView {
             visible: messageMenu.assistant
             text: qsTr("Add to draft")
             glyph: "reuse"
-            ink: Theme.draftInk
             onTriggered: if (messageMenu.entry) messageList.reuseRequested(messageMenu.entry.text)
         }
         MessageCommand {
@@ -296,7 +294,6 @@ ListView {
             visible: !!messageMenu.entry?.replyQuestionId && messageList.canChangeAnswer
             text: qsTr("Edit and resend")
             glyph: "edit"
-            ink: Theme.workspaceInk(glyph)
             onTriggered: if (messageMenu.entry) messageList.editQuestion(messageMenu.entry.replyQuestionId)
         }
         MessageCommand {
@@ -311,7 +308,6 @@ ListView {
             objectName: "branchMessage:" + messageMenu.messageId
             text: qsTr("Branch from this message")
             glyph: "graph"
-            ink: Theme.resultInk
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
         }
         MessageCommand {
@@ -1453,7 +1449,6 @@ ListView {
                                                   || reuseButton.hovered || reuseButton.activeFocus
                     readonly property bool reply: messageRow.entry.role === "assistant"
                     readonly property bool showTools: shown || reply
-                    readonly property color toolInk: shown ? Theme.secondary : Theme.quiet
                     // Keep timing visible, and the full accounting one click
                     // away. Reserve the whole column for it, even in side chat.
                     ActionButton {
@@ -1503,7 +1498,7 @@ ListView {
                         visible: !actions.reply || !!messageRow.entry.text
                         clipGlyph: actions.clipped
                         glyph: copyTimer.running ? "check" : "copy"
-                        glyphColor: copyTimer.running ? Theme.resultInk : actions.toolInk
+                        glyphColor: copyTimer.running ? Theme.resultInk : commandInk
                         hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                         opacity: actions.showTools ? 1 : 0
                         onClicked: { messageText.copyMessage(); copyTimer.restart() }
@@ -1511,7 +1506,6 @@ ListView {
                     }
                     MessageTool {
                         id: editButton
-                        glyphColor: Theme.workspaceInk(glyph)
                         clipGlyph: actions.clipped
                         objectName: "editMessage:" + messageRow.entry.id
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
@@ -1540,7 +1534,7 @@ ListView {
                         visible: !!messageRow.entry.replyQuestionId
                         enabled: messageRow.retryable
                         glyph: "refresh"
-                        glyphColor: hovered || messageRow.errorAnswer ? Theme.activityInk : actions.toolInk
+                        glyphColor: messageRow.errorAnswer ? Theme.activityInk : commandInk
                         clipGlyph: actions.clipped
                         hint: qsTr("Regenerate answer")
                         onClicked: messageList.backend.regenerateAnswer(messageRow.entry.id, messageList.sideContext)
@@ -1551,14 +1545,12 @@ ListView {
                         objectName: "reusePrompt"
                         visible: messageList.isPrompt(messageRow.entry)
                         glyph: "reuse"
-                        glyphColor: Theme.activityInk
                         hint: qsTr("Add to draft")
                         opacity: parent.shown ? 1 : 0
                         onClicked: messageList.reuseRequested(messageRow.entry.text)
                     }
                     MessageTool {
                         id: quoteButton
-                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
                         glyph: "quote"
@@ -1568,7 +1560,6 @@ ListView {
                     }
                     MessageTool {
                         id: moreButton
-                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         objectName: "messageActions:" + messageRow.entry.id
                         glyph: "more"

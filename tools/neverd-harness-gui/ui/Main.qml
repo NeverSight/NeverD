@@ -641,7 +641,6 @@ ApplicationWindow {
                     // Large interface fonts grow the strip, not the width
                     // of icon-only tools at the expense of the conversation.
                     component TitleAction: ActionButton {
-                        glyphColor: Theme.highContrast ? Theme.secondary : Theme.quiet
                         Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
@@ -718,11 +717,8 @@ ApplicationWindow {
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
-                        // Only the two destinations echo the sidebar. Keep the
-                        // surrounding tools and window controls neutral.
                         TitleAction {
                             objectName: "projectFilesButton"
-                            glyphColor: Theme.folderRowInk
                             visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
@@ -731,7 +727,6 @@ ApplicationWindow {
                         TitleAction {
                             objectName: "sideChatButton"
                             glyph: "comment"
-                            glyphColor: Theme.chatRowInk
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
                             hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
@@ -768,7 +763,6 @@ ApplicationWindow {
                             visible: window.emptyWorkspace
                             focusPolicy: Qt.TabFocus
                             glyph: "settings"
-                            glyphColor: Theme.chrome("IconSettings")
                             hint: qsTranslate("ProjectSidebar", "Workspace settings…") + " · " + settingsShortcut.nativeText
                             Layout.rightMargin: Theme.spaceSmall
                             onClicked: window.showSettings()
@@ -1077,18 +1071,14 @@ ApplicationWindow {
     }
 
     readonly property var backend: controller
-    // A destination has the same color in the project tree and the
-    // add-view menu. The selection owns the foreground in high contrast.
     component WorkspaceMenuItem: ThemedMenuItem {
         objectName: "projectAction-" + glyph
-        ink: Theme.workspaceInk(glyph)
     }
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
     component PromptMenuItem: WorkspaceMenuItem {
         glyph: "quote"
-        ink: Theme.chrome("RowIconList")
         text: qsTr("Edit system prompt…")
     }
     ThemedMenu {
@@ -1129,7 +1119,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "archive"
-            ink: Theme.draftInk
             text: qsTr("Archive conversation")
             enabled: !sessionMenu.busy
             onTriggered: {
@@ -1141,6 +1130,8 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "trash"
+            ink: Theme.error
+            highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
             onTriggered: window.confirmDeleteSession(sessionMenu.projectId, sessionMenu.sessionId, sessionMenu.sessionTitle)
@@ -1164,7 +1155,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "code"
-            ink: Theme.chrome("IconView")
             text: qsTr("ARM/Thumb function modes…")
             visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
                      && !!backend.selectedObject.canSetFunctionModes
@@ -1211,7 +1201,6 @@ ApplicationWindow {
         WorkspaceMenuItem {
             // Reopens the project rather than refreshing the current view.
             glyph: "refresh"
-            ink: Theme.activityInk
             text: qsTr("Try opening again")
             onTriggered: backend.openProject(window.removeDirectory)
         }
@@ -1507,7 +1496,6 @@ ApplicationWindow {
                     id: browseProject
                     objectName: "browseNewProject"
                     glyph: "open"
-                    glyphColor: Theme.folderInk
                     hint: qsTr("Browse…")
                     text: createDialog.availableWidth >= Theme.baseMetrics.height * 20 ? hint : ""
                     Layout.maximumWidth: createDialog.availableWidth * 0.38

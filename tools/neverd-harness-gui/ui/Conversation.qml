@@ -182,7 +182,6 @@ Surface {
             ActionButton {
                 objectName: "editPreview"
                 glyph: "edit"
-                glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Edit file")
                 focusPolicy: Qt.TabFocus
                 onClicked: conversation.editRequested(conversation.backend.previewPath,
@@ -191,7 +190,7 @@ Surface {
             ActionButton {
                 objectName: "copyPreview"
                 glyph: copyTimer.running ? "check" : "copy"
-                glyphColor: copyTimer.running ? Theme.resultInk : Theme.secondary
+                glyphColor: copyTimer.running ? Theme.resultInk : commandInk
                 hint: copyTimer.running ? qsTranslate("ChatTranscript", "Copied")
                                         : qsTranslate("MarkdownView", "Copy original text")
                 focusPolicy: Qt.TabFocus
@@ -204,7 +203,6 @@ Surface {
             }
             ActionButton {
                 glyph: "link"
-                glyphColor: Theme.resultInk
                 hint: qsTr("Attach file")
                 text: fileHeading.width >= 520 && Theme.baseMetrics.advanceWidth(hint) + Theme.iconSize + 24 < fileHeading.width / 3 ? hint : ""
                 Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)

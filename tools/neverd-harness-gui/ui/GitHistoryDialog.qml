@@ -159,7 +159,7 @@ SheetDialog {
         required property string hash
         readonly property bool done: copied.running && copied.commitId === hash
         glyph: done ? "check" : "copy"
-        glyphColor: done ? Theme.resultInk : Theme.secondary
+        glyphColor: done ? Theme.resultInk : commandInk
         hint: done ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy commit ID")
         enabled: !!hash && !sheet.repo.busy
         onClicked: sheet.copyId(hash)

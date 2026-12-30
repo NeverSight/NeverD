@@ -209,6 +209,7 @@ Surface {
         TextMetrics { id: metrics; text: command.text; font: command.font }
         glyph: allow ? "check" : "close"
         ink: allow ? Theme.resultInk : Theme.secondary
+        highlightedInk: allow && !Theme.highContrast ? Theme.resultInk : Theme.menuSelectionText
         Accessible.description: persist
             ? qsTr("Applies to future requests in this project. Change it in Settings → General.") : ""
         onTriggered: if (choices.forRequest === card.requestId) card.choose(allow, persist)

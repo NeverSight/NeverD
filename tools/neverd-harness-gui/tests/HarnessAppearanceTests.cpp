@@ -87,6 +87,33 @@ class HarnessAppearanceTests : public QObject {
     return nullptr;
   }
 
+  // The face can change the painted color independently of glyphColor.
+  static void checkButtonInk(QQuickItem *button, const QVariant &ink) {
+    QVERIFY(button);
+    auto *body = button->property("contentItem").value<QQuickItem *>();
+    QVERIFY(body && !body->childItems().isEmpty());
+    QCOMPARE(body->childItems().first()->property("paint"), ink);
+  }
+
+  static void checkCommandInk(QQuickWindow &window, QQmlEngine &engine,
+                              QQuickItem *button) {
+    QVERIFY(button);
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    button->setProperty("hoverEnabled", true);
+    QTest::mouseMove(&window, {1, 1});
+    QTRY_VERIFY(!button->property("hovered").toBool());
+    checkButtonInk(button, theme->property("secondary"));
+    QTest::mouseMove(
+        &window, button->mapToScene(button->boundingRect().center()).toPoint());
+    QTRY_VERIFY(button->property("hovered").toBool());
+    checkButtonInk(button, theme->property("text"));
+    QTest::mouseMove(&window, {1, 1});
+    QTRY_VERIFY(!button->property("hovered").toBool());
+    checkButtonInk(button, theme->property("secondary"));
+  }
+
   static void checkNoteSelection(QQmlEngine &engine, QQuickItem *note) {
     QVERIFY(note);
     const auto *theme =
@@ -4249,8 +4276,12 @@ private:
     }
   }
 
-  static void checkCommandSelection(QQuickWindow *window,
+  static void checkCommandSelection(QQuickWindow *window, QQmlEngine &engine,
                                     WorkspaceClient &workspace) {
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    QTest::mouseMove(window, {1, 1});
     for (auto *name : {"requestComposer", "sideChatComposer"}) {
       auto *editor = visibleItem(window->contentItem(), name);
       QVERIFY(editor);
@@ -4275,7 +4306,7 @@ private:
       };
       QPointer<QQuickItem> first = currentGlyph();
       QVERIFY(first);
-      const QColor firstInk = first->property("paint").value<QColor>();
+      QCOMPARE(first->property("paint"), theme->property("pickerTitle"));
       // 'running' also notifies for progress and usage, between key presses.
       const auto progress = [&] {
         if (side)
@@ -4290,9 +4321,12 @@ private:
         key(Qt::Key_Down);
         QCOMPARE(index(), i);
         if (i == 1) {
-          // Selection belongs to the row, not the New conversation glyph.
+          // The brighter foreground follows keyboard selection in both menus.
           QVERIFY(first);
-          QCOMPARE(first->property("paint").value<QColor>(), firstInk);
+          QCOMPARE(first->property("paint"), theme->property("secondary"));
+          QVERIFY(currentGlyph());
+          QCOMPARE(currentGlyph()->property("paint"),
+                   theme->property("pickerTitle"));
         }
         if (!side && i == 2) {
           auto *effort = currentGlyph();
@@ -8289,28 +8323,10 @@ private:
       return;
     }
     if (check == WindowCheck::SideChat) {
-      // The two destinations keep their identity. Utility commands and
-      // window controls don't compete with them for attention.
-      auto *files = visibleItem(window->contentItem(), "projectFilesButton");
-      auto *chat = visibleItem(window->contentItem(), "sideChatButton");
-      auto *goal = visibleItem(window->contentItem(), "goalButton");
-      QVERIFY(files && chat && goal);
-      for (auto *button : {files, chat}) {
-        const auto role =
-            button == files ? "RowIconFolder" : "RowIconNavigation";
-        const auto ink = appearance.chromeColor(role, appearance.themeMode());
-        auto *body = button->property("contentItem").value<QQuickItem *>();
-        QVERIFY(body && !body->childItems().isEmpty());
-        const auto *icon = body->childItems().first();
-        QCOMPARE(icon->property("paint").value<QColor>(), ink);
-        button->setProperty("hoverEnabled", true);
-        QTest::mouseMove(
-            window,
-            button->mapToScene(button->boundingRect().center()).toPoint());
-        QTRY_VERIFY(button->property("hovered").toBool());
-        QCOMPARE(icon->property("paint").value<QColor>(), ink);
-        QVERIFY(goal->property("glyphColor").value<QColor>() != ink);
-      }
+      for (const auto *name :
+           {"projectFilesButton", "sideChatButton", "goalButton"})
+        checkCommandInk(*window, engine,
+                        visibleItem(window->contentItem(), name));
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       QVERIFY(main);
       main->forceActiveFocus();
@@ -8689,7 +8705,7 @@ private:
       return;
     }
     if (check == WindowCheck::Commands)
-      return checkCommandSelection(window, workspace);
+      return checkCommandSelection(window, engine, workspace);
     if (check == WindowCheck::Zoom) {
       auto prefs = appearance.preferences();
       prefs["conversationPx"] = 16;
@@ -9702,6 +9718,7 @@ private:
           QTest::mouseMove(window, {window->width() / 2, window->height() / 2});
       };
       checkCaption("main");
+      captureSheet(*window, engine, appearance, "workspace");
       QVERIFY(!QTest::currentTestFailed());
       QCOMPARE(center(toggle), QPoint(18, 18));
       QCOMPARE(center(title).y(), corner.y());
@@ -9765,47 +9782,51 @@ private:
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(find("openProjectFilesView"));
       QVERIFY(!window->property("sideOpen").toBool());
-      // Shared destinations keep the same ink in both menus.
-      constexpr std::pair<const char *, const char *> views[] = {
-          {"openProjectFilesView", "IconFolder"},
-          {"sideView-comment", "IconNavigation"},
-          {"sideView-sync", "IconList"},
-          {"sideView-outline", "IconSettings"},
-          {"sideView-link", "IconLibrary"},
-          {"sideView-review", "IconEdit"},
-          {"sideView-bookmark", "IconTransform"}};
-      const auto checkInk = [&](const char *name, const char *role) {
+      if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_UI_CAPTURES"))
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->property("noticeText").toString().isEmpty(), 8000);
+      captureSheet(*window, engine, appearance, "views-menu");
+      const auto *theme =
+          engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+      QVERIFY(theme);
+      const auto checkInk = [&](const char *name) {
         auto *entry = find(name);
         QVERIFY2(entry, name);
-        const auto ink = appearance.chromeColor(role, appearance.themeMode());
-        QCOMPARE(entry->property("ink").value<QColor>(), ink);
-        if (!appearance.highContrast())
-          QCOMPARE(entry->property("highlightedInk").value<QColor>(), ink);
+        QCOMPARE(entry->property("ink"), theme->property("secondary"));
+        QCOMPARE(entry->property("highlightedInk"),
+                 theme->property("menuSelectionText"));
       };
-      for (const auto &[name, role] : views)
-        checkInk(name, role);
+      for (const auto *name :
+           {"openProjectFilesView", "sideView-comment", "sideView-sync",
+            "sideView-outline", "sideView-link", "sideView-review",
+            "sideView-bookmark"})
+        checkInk(name);
       QTest::keyClick(window, Qt::Key_Escape);
       auto *menu = window->findChild<QObject *>("projectContextMenu");
       QVERIFY(menu);
       window->setProperty("menuObject", "example");
       QVERIFY(QMetaObject::invokeMethod(menu, "open"));
       QTRY_VERIFY(find("projectAction-float"));
-      checkInk("projectAction-float", "IconLibrary");
-      checkInk("projectAction-open", "IconFolder");
-      checkInk("projectAction-sync", "IconList");
-      checkInk("projectAction-bookmark", "IconTransform");
-      checkInk("projectAction-comment", "IconNavigation");
+      for (const auto *name :
+           {"projectAction-float", "projectAction-open", "projectAction-sync",
+            "projectAction-bookmark", "projectAction-comment"})
+        checkInk(name);
       QTest::keyClick(window, Qt::Key_Escape);
       window->setProperty("menuObject", "");
       QVERIFY(QMetaObject::invokeMethod(menu, "open"));
       QTRY_VERIFY(find("projectAction-list_remove"));
-      checkInk("projectAction-list_remove", "IconList");
+      checkInk("projectAction-list_remove");
       QTest::keyClick(window, Qt::Key_Escape);
       auto *sessions = window->findChild<QObject *>("sessionContextMenu");
       QVERIFY(sessions && QMetaObject::invokeMethod(sessions, "open"));
       QTRY_VERIFY(find("pinSession"));
-      checkInk("pinSession", "IconNavigation");
-      checkInk("renameSession", "IconEdit");
+      checkInk("pinSession");
+      checkInk("renameSession");
+      checkInk("editSessionPrompt");
+      checkInk("projectAction-archive");
+      auto *trash = find("projectAction-trash");
+      QVERIFY(trash);
+      QCOMPARE(trash->property("ink"), theme->property("error"));
       QTest::keyClick(window, Qt::Key_Escape);
       window->resize(800, 560);
       auto prefs = appearance.preferences();
@@ -10696,11 +10717,24 @@ Row {
     QQmlExpression ring(qmlContext(tool), tool, "background.border.width");
     QQmlExpression ink(qmlContext(tool), tool, "background.border.color");
     auto prefs = appearance.preferences();
-    tool->setProperty("checked", true);
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
     for (const auto *choice : {"dark", "light", "hc-dark", "hc-light"}) {
       prefs["theme"] = choice;
       QVERIFY(appearance.save(prefs).isEmpty());
       caption->forceActiveFocus(Qt::OtherFocusReason);
+      tool->setProperty("checked", false);
+      checkButtonInk(tool, theme->property("secondary"));
+      tool->forceActiveFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(tool->property("visualFocus").toBool());
+      checkButtonInk(tool, theme->property("text"));
+      tool->setEnabled(false);
+      checkButtonInk(tool, theme->property("disabledText"));
+      tool->setEnabled(true);
+      caption->forceActiveFocus(Qt::OtherFocusReason);
+      tool->setProperty("checked", true);
+      checkButtonInk(tool, tool->property("foreground"));
       QCOMPARE(ring.evaluate().toInt(), appearance.highContrast() ? 1 : 0);
       const auto *face = tool->property("background").value<QQuickItem *>();
       QVERIFY(face);
@@ -12756,6 +12790,18 @@ ChatTranscript {
       auto *copy = visibleItem(list, "copyMessage:a");
       auto *edit = visibleItem(list, "editMessage:a");
       QCOMPARE(qAbs(edit->mapToItem(copy, QPointF()).x()), copy->width());
+      checkCommandInk(window, engine, edit);
+      checkCommandInk(window, engine, copy);
+      if (hasIsolatedClipboard() && qstrcmp(theme, "dark") == 0) {
+        const auto *colors =
+            engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+        QVERIFY(colors);
+        QVERIFY(QMetaObject::invokeMethod(copy, "click"));
+        QCOMPARE(copy->property("glyph").toString(), "check");
+        checkButtonInk(copy, colors->property("resultInk"));
+        QTRY_COMPARE(copy->property("glyph").toString(), "copy");
+        checkButtonInk(copy, colors->property("secondary"));
+      }
       QTRY_VERIFY(visibleItem(list, "editMessage:u"));
       QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:u"),
                                         "click"));
@@ -12871,6 +12917,7 @@ ChatTranscript {
     update["status"] = "saved";
     root->setProperty("messages", QVariantList{update});
     QTRY_VERIFY(visibleItem(list, "editMessage:s"));
+    checkCommandInk(window, engine, visibleItem(list, "editMessage:s"));
     QTRY_VERIFY(visibleItem(list, "messageStatus"));
     update["edited"] = true;
     root->setProperty("messages", QVariantList{update});
@@ -14679,26 +14726,17 @@ ProjectSidebar {
     };
     checkHeading("objects:p", 1);
     checkHeading("sessions:p", 2);
-    // Inspect the rendered child: the button used to replace explicit
-    // colors with the label color only while the pointer was over it.
-    const auto hoverTool = [&](const char *name, const char *role) {
-      auto *button = find(name);
-      QVERIFY2(button, name);
-      auto *body = button->property("contentItem").value<QQuickItem *>();
-      QVERIFY(body && !body->childItems().isEmpty());
-      const auto *icon = body->childItems().first();
-      const auto ink = appearance.chromeColor(role, appearance.themeMode());
-      QCOMPARE(icon->property("paint").value<QColor>(), ink);
-      button->setProperty("hoverEnabled", true);
-      const auto center = button->mapToScene(button->boundingRect().center());
-      QTest::mouseMove(&window, center.toPoint());
-      QTRY_VERIFY(button->property("hovered").toBool());
-      QCOMPARE(icon->property("paint").value<QColor>(), ink);
-    };
-    hoverTool("sidebarNewProject", "IconFolder");
-    hoverTool("sidebarOpenProject", "IconFolder");
-    hoverTool("addObject:p", "IconFile");
-    hoverTool("newSession:p", "IconNavigation");
+    for (const auto *name : {"sidebarNewProject", "sidebarOpenProject",
+                             "addObject:p", "newSession:p", "sidebarSettings"})
+      checkCommandInk(window, engine, find(name));
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    QVERIFY(find("session:"));
+    QCOMPARE(find("session:")->property("glyphColor"),
+             theme->property("secondary"));
+    QCOMPARE(find("session:second")->property("glyphColor"),
+             theme->property("navigationInk"));
     QVERIFY(find("addObject:p") && find("newSession:p"));
     QCOMPARE(find("addObject:p")->mapToScene(QPointF()).x(),
              find("newSession:p")->mapToScene(QPointF()).x());
@@ -14738,6 +14776,7 @@ ProjectSidebar {
     QVERIFY(face);
     QTest::mouseMove(&window, point);
     QTRY_VERIFY(chat->property("engaged").toBool());
+    QCOMPARE(chat->property("glyphColor"), theme->property("text"));
     QTest::mousePress(&window, Qt::LeftButton, {}, point);
     QCOMPARE(face->property("color"), tree->property("hoverFill"));
     QTest::mouseRelease(&window, Qt::LeftButton, {}, point);
@@ -15023,15 +15062,12 @@ ApplicationWindow {
     const auto selectedHeight = general->height();
     const auto selectedInk = general->property("foreground");
     QVERIFY(general->property("checked").toBool());
-    // Inspect the painted icon, not only the row's configured color.
-    const auto checkSectionInk = [&](QQuickItem *button) {
-      QVERIFY(button);
-      auto *body = button->property("contentItem").value<QQuickItem *>();
-      QVERIFY(body && !body->childItems().isEmpty());
-      const auto *icon = body->childItems().first();
-      QCOMPARE(icon->property("paint"), button->property("glyphColor"));
-    };
-    checkSectionInk(general);
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    const auto selectedMark = theme->property(
+        appearance.highContrast() ? "rowSelectedText" : "navigationInk");
+    checkButtonInk(general, selectedMark);
     auto *save = find("saveWorkspaceSettings");
     QVERIFY(save);
     QTRY_VERIFY(save->width() > 0 &&
@@ -15039,6 +15075,7 @@ ApplicationWindow {
                     view->width() - 10);
     auto *look = find("settingsAppearance");
     QVERIFY(look);
+    checkButtonInk(look, theme->property("secondary"));
     look->setProperty("hoverEnabled", true);
     auto *selectedFace = general->property("background").value<QQuickItem *>();
     auto *face = look->property("background").value<QQuickItem *>();
@@ -15052,19 +15089,20 @@ ApplicationWindow {
           look->mapToScene(look->boundingRect().center()).toPoint();
       QTest::mouseMove(view, center);
       QTRY_VERIFY(look->property("hovered").toBool());
-      checkSectionInk(look);
+      const auto mark = i == 0 ? theme->property("text") : selectedMark;
+      checkButtonInk(look, mark);
       const auto fill = face->property("color");
       QTest::mousePress(view, Qt::LeftButton, {}, center);
       QVERIFY(waitForFrame(*view));
       QVERIFY(look->property("down").toBool());
       QCOMPARE(face->property("color"), fill);
-      checkSectionInk(look);
+      checkButtonInk(look, mark);
       QTest::mouseRelease(view, Qt::LeftButton, {}, center);
       QCOMPARE(face->property("color"), activeFill);
     }
     QTRY_VERIFY(find("harnessLanguage"));
-    checkSectionInk(look);
-    checkSectionInk(general);
+    checkButtonInk(look, selectedMark);
+    checkButtonInk(general, theme->property("secondary"));
     // Browse without committing: Escape dismisses only the list.
     auto *colors = find("harnessTheme");
     auto *sample = find("appearancePreview");
@@ -15092,7 +15130,7 @@ ApplicationWindow {
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
-    checkSectionInk(find("settingsMemory"));
+    checkButtonInk(find("settingsMemory"), selectedMark);
     QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
     find("settingsSearch")->setProperty("text", "archiv");
@@ -15103,23 +15141,21 @@ ApplicationWindow {
     QTest::keyClick(view, Qt::Key_Up);
     QTRY_VERIFY(find("additionalInstructions"));
     QVERIFY(find("settingsSearch")->hasActiveFocus());
-    checkSectionInk(find("settingsPrompt"));
+    checkButtonInk(find("settingsPrompt"), selectedMark);
     QTest::keyClick(view, Qt::Key_Up);
     QTRY_VERIFY(find("harnessLanguage"));
     find("settingsSearch")->setProperty("text", "archiv");
     QTRY_VERIFY(!find("settingsAppearance"));
     click("settingsArchive");
     QTRY_VERIFY(find("restoreConversation"));
-    checkSectionInk(find("settingsArchive"));
+    checkButtonInk(find("settingsArchive"), selectedMark);
     auto *restore = find("restoreConversation");
     auto *remove = find("deleteConversation");
     QVERIFY(restore && remove);
-    QCOMPARE(restore->property("glyphColor").value<QColor>(),
-             appearance.chromeColor("RowIconList", appearance.themeMode()));
-    QCOMPARE(remove->property("glyphColor").value<QColor>(),
-             appearance.chromeColor("IconError", appearance.themeMode()));
-    checkSectionInk(restore);
-    checkSectionInk(remove);
+    checkButtonInk(
+        restore, appearance.chromeColor("RowIconList", appearance.themeMode()));
+    checkButtonInk(remove,
+                   appearance.chromeColor("IconError", appearance.themeMode()));
     QVERIFY(!find("saveWorkspaceSettings"));
     click("exportConversation");
     QCOMPARE(window->property("action").toString(), "export:p/legacy");

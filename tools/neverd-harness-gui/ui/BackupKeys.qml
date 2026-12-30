@@ -116,7 +116,7 @@ FormScrollView {
             ActionButton {
                 id: chooseFolder
                 Layout.preferredWidth: keys.importing ? Math.max(implicitWidth, chooseKey.implicitWidth) : implicitWidth
-                glyph: "open"; glyphColor: Theme.folderInk
+                glyph: "open"
                 text: qsTr("Choose folder…")
                 objectName: "chooseBackupFolder"
                 onClicked: folderDialog.open()
@@ -136,7 +136,7 @@ FormScrollView {
             ActionButton {
                 id: chooseKey
                 Layout.preferredWidth: keys.importing ? Math.max(implicitWidth, chooseFolder.implicitWidth) : implicitWidth
-                glyph: "file"; glyphColor: Theme.chrome("IconFile")
+                glyph: "file"
                 text: qsTr("Choose key file…")
                 objectName: "chooseBackupKey"
                 onClicked: keyDialog.open()
