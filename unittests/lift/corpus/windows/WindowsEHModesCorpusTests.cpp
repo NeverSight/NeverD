@@ -18,6 +18,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -3811,6 +3812,40 @@ StringRef functionIn(StringRef Source, StringRef Address) {
   }
   ADD_FAILURE() << "no definition of sub_" << Address.str();
   return {};
+}
+
+TEST(WindowsEHModesCorpus, ThumbEmptyFinallyKeepsOnlyItsParentContinuation) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/arm/native/gs/o2/windows-seh-tests/"
+      "xcpt4-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  const auto *Parent = Image->ExceptionMetadata.findFunctionEntry(0x401308);
+  ASSERT_TRUE(Parent && Parent->SEH);
+  constexpr va_t Handler = 0x4041e0;
+  // The optimizer inlined the normal exit at 0x40211e. Its empty range
+  // must not invoke the outlined handler, even though the handler itself
+  // still carries a local unwind back to 0x402124.
+  EXPECT_TRUE(coff_loader::isEmptySEHFinally(*Image, *Parent, Handler));
+  EXPECT_FALSE(coff_loader::isEmptySEHFinally(*Image, *Parent, Handler + 2));
+  EXPECT_FALSE(coff_loader::isEmptySEHFinally(*Image, *Parent, 0x4041fc));
+  for (const auto &Scope : Parent->SEH->Scopes) {
+    EXPECT_NE(Scope.FilterOrFinallyVA, Handler);
+    EXPECT_TRUE(Scope.GuardedRange.isValid());
+  }
+  auto Output = decompileToSource(Input, 600, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Output)) << toString(Output.takeError());
+  EXPECT_FALSE(
+      StringRef(*Output).contains("neverd.not-decompiled: sub_4041E0"));
+  const StringRef Body = functionIn(*Output, "4041E0");
+  EXPECT_TRUE(Body.contains("return 0x402124;")) << Body.str();
+  EXPECT_FALSE(Body.contains("__jump_unwind("));
+  const StringRef Owner = functionIn(*Output, "401308");
+  EXPECT_FALSE(Owner.contains("sub_4041E0("));
+  EXPECT_TRUE(Owner.contains("sub_4041FC("));
 }
 
 TEST(WindowsEHModesCorpus, Arm64CallbackBeforeASavedPointerSlot) {

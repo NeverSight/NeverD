@@ -262,6 +262,56 @@ TEST(COFFExceptionParser, ReconstructsCSpecificScopeTable) {
   EXPECT_EQ(Decoded.SEH->Scopes[0].HandlerVA, Img.Base + 0x1080);
 }
 
+TEST(COFFExceptionParser, AnEmptyFinallyNamesCodeWithoutAddingAnActiveRange) {
+  auto Img = makeX64ExceptionImage();
+  addPersonalityImport(Img, Img.Base + 0x1100, "__C_specific_handler");
+  uint8_t *X = Img.Segments[1].Data.data();
+  writeLE<uint32_t>(X, 3);
+  auto Row = [&](unsigned I, uint32_t Begin, uint32_t End, uint32_t Handler,
+                 uint32_t Jump) {
+    auto *P = X + 4 + 16 * I;
+    writeLE<uint32_t>(P, Begin);
+    writeLE<uint32_t>(P + 4, End);
+    writeLE<uint32_t>(P + 8, Handler);
+    writeLE<uint32_t>(P + 12, Jump);
+  };
+  Row(0, 0x1010, 0x1020, 0x1140, 0);
+  Row(1, 0x1020, 0x1020, 0x1150, 0);
+  Row(2, 0x1030, 0x1030, 0x1160, 0x1040);
+  ExceptionFunction F;
+  F.CodeRange = {Img.Base + 0x1000, Img.Base + 0x1080};
+  F.Encoding = ExceptionEncoding::X64UnwindV1;
+  F.PersonalityVA = Img.Base + 0x1100;
+  F.HandlerDataVA = Img.Base + 0x3000;
+  Img.ExceptionMetadata.Functions.push_back(std::move(F));
+  coff_loader::resolveExceptionHandlers(Img);
+  const auto &Parent = Img.ExceptionMetadata.Functions.front();
+  ASSERT_EQ(Parent.ParseStatus, ExceptionParseStatus::Complete);
+  ASSERT_TRUE(Parent.SEH);
+  ASSERT_EQ(Parent.SEH->Scopes.size(), 1u);
+  EXPECT_EQ(Parent.SEH->Scopes.front().FilterOrFinallyVA, Img.Base + 0x1140);
+  const auto Names = [&](va_t RVA) {
+    return coff_loader::isEmptySEHFinally(Img, Parent, Img.Base + RVA);
+  };
+  EXPECT_FALSE(Names(0x1140));
+  EXPECT_TRUE(Names(0x1150));
+  EXPECT_FALSE(Names(0x1160));
+  Img.BytePatchRanges.emplace_back(Parent.HandlerDataVA, 4);
+  EXPECT_FALSE(Names(0x1150));
+  Img.BytePatchRanges.clear();
+  // A different active scope with the same count is a different table.
+  Row(0, 0x1010, 0x1020, 0x1180, 0);
+  EXPECT_FALSE(Names(0x1150));
+  Row(0, 0x1010, 0x1020, 0x1140, 0);
+  // A collapsed scope from another function or a malformed neighboring
+  // record cannot establish the owner of this callback.
+  Row(1, 0x1080, 0x1080, 0x1150, 0);
+  EXPECT_FALSE(Names(0x1150));
+  Row(1, 0x1020, 0x1020, 0x1150, 0);
+  Row(2, 0x1030, 0x1030, 0, 0);
+  EXPECT_FALSE(Names(0x1150));
+}
+
 TEST(COFFExceptionParser, MarksFunctionPartialForEmptySEHScope) {
   BinaryImage Img = makeX64ExceptionImage(0x200);
   addPersonalityImport(Img, Img.Base + 0x1100, "__C_specific_handler");
