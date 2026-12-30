@@ -72,6 +72,36 @@ MCP_TEST(CompactStackPlansBelongToOneFunction) {
   require(!compactStacks(*Compact), "compact output is stable");
 }
 
+MCP_TEST(CompactStackChecksBothEndsBeforeMovingAlignment) {
+  const auto view = [](const std::string &Tail) {
+    return neverd::reading::compactStacks(R"(void f(void) {
+    _Alignas(32) struct {
+        uint16_t var_m50;
+        uint8_t gap2[30];
+        uint32_t var_m30;
+        )" + Tail + R"(;
+    } frame0;
+    use(&frame0.var_m30);
+}
+)");
+  };
+  for (const auto *Tail : {"uint8_t var_m2C[28]", "int32_t var_m2C[7]"}) {
+    const auto Compact = view(Tail);
+    require(Compact && contains(*Compact, "_Alignas(32) uint32_t var_m30;") &&
+                contains(*Compact, Tail) && !contains(*Compact, "gap2"),
+            "a known 64-byte record needs no explicit inner padding");
+  }
+  for (const auto *Tail :
+       {"uint8_t var_m2C[24]", "int32_t var_m2C[6]", "Opaque var_m2C",
+        "uint64_t var_m2C[3]", "uint8_t var_m2C[034]"}) {
+    const auto Compact = view(Tail);
+    require(Compact && contains(*Compact, "_Alignas(32) struct") &&
+                contains(*Compact, "uint16_t var_m50;  uint8_t gap2[30];") &&
+                contains(*Compact, Tail),
+            "keep padding when the record would grow or its end is unknown");
+  }
+}
+
 MCP_TEST(CompactStackKeepsDeclarationRunsLocal) {
   const auto Compact = neverd::reading::compactStacks(R"(#define PTR uint64_t *
 void f(void) {

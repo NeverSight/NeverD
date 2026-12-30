@@ -305,8 +305,8 @@ private slots:
   void explicitAlignmentMayStandForUnusedPadding() {
     QFETCH(QString, header);
     QFETCH(QString, storage);
-    // The address passed out has to stay at +16. The writer has already
-    // distinguished unused padding from the reachable tail at +24.
+    // The address passed out has to stay at +16. The reachable tail at
+    // +24 ends on a boundary of the object's own alignment.
     const QString source = QStringLiteral("#include <stdint.h>\n"
                                           "void fill(uint64_t *);\n"
                                           "uint16_t f(uint16_t n) {\n"
@@ -314,7 +314,7 @@ private slots:
                                           "    uint16_t var_m158;\n"
                                           "    uint8_t gap2[14];\n"
                                           "    uint64_t var_m148;\n"
-                                          "    uint8_t var_m140[256];\n"
+                                          "    uint8_t var_m140[248];\n"
                                           "  } %2;\n"
                                           "  %2.var_m158 = n;\n"
                                           "  fill(&%2.var_m148);\n"
@@ -342,14 +342,39 @@ private slots:
     view.setStackLayoutVisible(false);
     QCOMPARE(view.text(), expected);
 
-    // Moving the alignment to a member can round up the record's size.
-    // Keep the exact declarations if the record itself is observable.
+    // A fixed-width array contributes its full size, but it is not a
+    // byte run that can be erased in favour of a shared pointer view.
+    const auto typedTail = [](QString unit) {
+      return unit.replace("uint8_t var_m140[248]", "uint16_t var_m140[124]")
+          .replace("fill(uint64_t *)", "fill(void *)")
+          .replace("fill(&", "fill((void *)&");
+    };
+    view.reset(typedTail(source), {}, {}, 0, false, true);
+    QCOMPARE(view.text(), typedTail(expected));
+    compileSource(view.text(), header.startsWith("alignas"));
+
+    // The same prefix with a different tail would round 280 up to 288.
+    // Measure the *projected* type: sizeof in the input would itself
+    // prevent the substitution.
+    const auto longer = QString(source).replace("[248]", "[256]");
+    view.reset(longer, {}, {}, 0, false, true);
+    QCOMPARE(view.text(), QString(longer)
+                              .replace(storage, "frame")
+                              .replace(";\n    uint8_t gap", ";  uint8_t gap"));
+    QCOMPARE(view.originalSelection(0, view.text().size()), longer);
+    compileSource(view.text().replace(
+                      "  fill(", "  typedef char check_size[sizeof(frame) == "
+                                 "280 ? 1 : -1];\n  fill("),
+                  header.startsWith("alignas"));
+
+    // Keep exact declarations for an observable record or an unknown end.
     for (const auto &other :
          {QString(source).replace("  return ", "  (void)sizeof(" + storage +
                                                    ");\n  return "),
           QString(source).replace("  return ",
                                   "  " + storage + ".gap2[0] = 1;\n  return "),
           QString(source).replace("gap2[14]", "gap2[30]"),
+          QString(source).replace("uint8_t var_m140", "Opaque var_m140"),
           QString(source).replace("uint16_t var_m158", "Opaque var_m158")}) {
       view.reset(other, {}, {}, 0, false, true);
       QCOMPARE(view.text().simplified(),
@@ -1211,6 +1236,28 @@ private slots:
     view.setAssemblyATT(true);
     // Never apply stale assembly to another line after an edit.
     const QString changed = QString(source).replace(intel, "other()");
+    view.reset(changed, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), changed);
+  }
+
+  void scalarInstructionCommentsLeaveTheirArgumentsEditable() {
+    const QString call = "__inbyte(port);";
+    const QString source = "  value = " + call + "\n  use(value);\n";
+    const QString intel = call + " /* in al, dx */";
+    const QString att = call + " /* inb %dx, %al */";
+    const QVariantMap spellings{
+        {"source", call}, {"intel", intel}, {"att", att}};
+    const QVariantList rows{QVariantMap{{"line", 0}, {"x86_asm", spellings}}};
+    LibraryCodeView view;
+    view.reset(source, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), QString(source).replace(call, intel));
+    QVERIFY(view.assemblySource(source.indexOf("port")).isEmpty());
+    view.setAssemblyATT(true);
+    QCOMPARE(view.text(), QString(source).replace(call, att));
+    QCOMPARE(view.originalPosition(view.text().indexOf("use(")),
+             source.indexOf("use("));
+    QCOMPARE(view.originalSelection(0, view.text().size()), source);
+    const QString changed = QString(source).replace("port", "other");
     view.reset(changed, rows, {}, 0, false, true);
     QCOMPARE(view.text(), changed);
   }

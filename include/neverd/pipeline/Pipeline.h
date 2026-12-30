@@ -401,6 +401,10 @@ struct OmittedCalleeBodies {
   /// bounded conversions; optimized MedIR cannot certify physical exit state.
   std::map<va_t, std::shared_ptr<const std::vector<LowBlock>>>
       SourceOriginalBlocks;
+  /// Direct borrowers admitted by the native call summary but absent from
+  /// the function inventory. Only the frame use proof may read these bodies;
+  /// they supply no signatures, declarations or further callees.
+  std::vector<std::shared_ptr<const MedFunc>> FrameBorrowers;
 };
 
 struct PipelineResult {
