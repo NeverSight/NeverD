@@ -706,21 +706,32 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
     NonAffine,
     ShortObject,
     Dispatch,
-    OutOfBounds
+    OutOfBounds,
+    Native,
+    NativeBefore,
+    NativeWide,
+    NativeUnscaled,
+    NativeHighBits
   };
-  for (Case C : {Case::Fallthrough,    Case::Taken,      Case::Swapped,
-                 Case::Before,         Case::Stripped,   Case::Mask,
-                 Case::OtherEdge,      Case::OtherIndex, Case::InteriorRoot,
-                 Case::ReferencedCode, Case::OtherPath,  Case::WrongOwner,
-                 Case::HighBits,       Case::WrongBase,  Case::Code,
-                 Case::Mutable,        Case::Relocated,  Case::NonAffine,
-                 Case::ShortObject,    Case::Dispatch,   Case::OutOfBounds}) {
+  for (Case C : {Case::Fallthrough,    Case::Taken,         Case::Swapped,
+                 Case::Before,         Case::Stripped,      Case::Mask,
+                 Case::OtherEdge,      Case::OtherIndex,    Case::InteriorRoot,
+                 Case::ReferencedCode, Case::OtherPath,     Case::WrongOwner,
+                 Case::HighBits,       Case::WrongBase,     Case::Code,
+                 Case::Mutable,        Case::Relocated,     Case::NonAffine,
+                 Case::ShortObject,    Case::Dispatch,      Case::OutOfBounds,
+                 Case::Native,         Case::NativeBefore,  Case::NativeWide,
+                 Case::NativeUnscaled, Case::NativeHighBits}) {
     SCOPED_TRACE(int(C));
     constexpr va_t Table = 0x402004;
-    const va_t Rows = C == Case::Before ? 0x401000 : 0x404000;
+    const bool Native = C == Case::Native || C == Case::NativeBefore ||
+                        C == Case::NativeWide || C == Case::NativeUnscaled ||
+                        C == Case::NativeHighBits;
+    const va_t Rows =
+        C == Case::Before || C == Case::NativeBefore ? 0x401000 : 0x404000;
     const unsigned Count = C == Case::Mask ? 2 : 3;
     BinaryImage Image;
-    Image.Arch = Arch::X64;
+    Image.Arch = Native ? Arch::AArch64 : Arch::X64;
     Image.Bits = Bitness::Bits64;
     Image.Format = BinaryFormat::ELF;
     Image.Base = 0x400000;
@@ -767,7 +778,8 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
     auto &Miss = Low.Blocks[2];
     Guard.Succs = {1, 2};
     Use.Preds = Miss.Preds = {0};
-    const auto Arg = NdVar::reg(x86reg::RDI, 8);
+    const auto &TRI = getTargetRegInfo(Image.Arch);
+    const auto Arg = NdVar::reg(TRI.IntParamRegs.front(), 8);
     const auto Key = NdVar::tmp(0x100, 4);
     const auto Skip = NdVar::tmp(0x108, 1);
     const auto Index = NdVar::tmp(0x110, 8);
@@ -775,7 +787,7 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
     const auto Slot = NdVar::tmp(0x120, 8);
     const auto Entry = NdVar::tmp(0x128, 4);
     const auto Distance = NdVar::tmp(0x130, 8);
-    const auto Result = NdVar::reg(x86reg::RAX, 8);
+    const auto Result = NdVar::reg(TRI.IntReturnReg, 8);
     auto Base = NdVar::address(Table, 8);
     if (C == Case::WrongOwner)
       Base.AddressOwnerVA = Rows;
@@ -797,15 +809,28 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
     else
       addAnchorOp(Use, NdOp::INT_ZEXT, Index,
                   {C == Case::OtherIndex ? NdVar::reg(x86reg::RSI, 4) : Key});
-    const auto Offset = C == Case::HighBits ? Arg : Index;
-    if (C == Case::Swapped) {
-      addAnchorOp(Use, NdOp::INT_LEFT, Bytes, {Offset, NdVar::scalar(2, 8)});
-      addAnchorOp(Use, NdOp::INT_ADD, Slot, {Bytes, Base});
+    if (Native) {
+      // LDRSW with a W register scaled by four, an X register, or no scale.
+      const bool Wide = C == Case::NativeWide || C == Case::NativeHighBits;
+      const uint32_t Word = Wide                        ? 0xb8a87928
+                            : C == Case::NativeUnscaled ? 0xb8a84928
+                                                        : 0xb8a85928;
+      const auto Input = C == Case::NativeHighBits ? Arg : (Wide ? Index : Key);
+      addAnchorOp(Use, NdOp::INTRINSIC, Entry,
+                  {NdVar::cst(uint64_t(Intrinsic::A64_LoadRegisterOffset),
+                              sizeof(Intrinsic)),
+                   Base, Input, NdVar::cst(Word, 4)});
     } else {
-      addAnchorOp(Use, NdOp::INT_MULT, Bytes, {Offset, NdVar::scalar(4, 8)});
-      addAnchorOp(Use, NdOp::INT_ADD, Slot, {Base, Bytes});
+      const auto Offset = C == Case::HighBits ? Arg : Index;
+      if (C == Case::Swapped) {
+        addAnchorOp(Use, NdOp::INT_LEFT, Bytes, {Offset, NdVar::scalar(2, 8)});
+        addAnchorOp(Use, NdOp::INT_ADD, Slot, {Bytes, Base});
+      } else {
+        addAnchorOp(Use, NdOp::INT_MULT, Bytes, {Offset, NdVar::scalar(4, 8)});
+        addAnchorOp(Use, NdOp::INT_ADD, Slot, {Base, Bytes});
+      }
+      addAnchorOp(Use, NdOp::LOAD, Entry, {Slot});
     }
-    addAnchorOp(Use, NdOp::LOAD, Entry, {Slot});
     addAnchorOp(Use, NdOp::INT_SEXT, Distance, {Entry});
     if (C == Case::Swapped)
       addAnchorOp(Use, NdOp::INT_ADD, Result, {Base, Distance});
@@ -848,7 +873,9 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
           ASSERT_TRUE(Object.isConst());
           const bool Expected = C == Case::Fallthrough || C == Case::Taken ||
                                 C == Case::Swapped || C == Case::Before ||
-                                C == Case::Stripped || C == Case::Mask;
+                                C == Case::Stripped || C == Case::Mask ||
+                                C == Case::Native || C == Case::NativeBefore ||
+                                C == Case::NativeWide;
           EXPECT_EQ(Object.ConstVal,
                     Expected ? Rows : Table + (C == Case::WrongBase ? 4 : 0));
           if (Object.ConstVal != Rows)
@@ -857,9 +884,21 @@ TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
           EXPECT_EQ(Object.AddressOwnerVA, Rows);
           const auto *Product = sumOf(Med, Sum->Inputs[1 - Side]);
           ASSERT_NE(Product, nullptr);
-          EXPECT_EQ(Product->Opcode, NdOp::INT_MULT);
           ASSERT_TRUE(Product->Inputs[1].isConst());
-          EXPECT_EQ(Product->Inputs[1].ConstVal, 24U);
+          if (!Native) {
+            EXPECT_EQ(Product->Opcode, NdOp::INT_MULT);
+            EXPECT_EQ(Product->Inputs[1].ConstVal, 24U);
+            continue;
+          }
+          EXPECT_EQ(Product->Opcode, NdOp::INT_SUB);
+          EXPECT_EQ(Product->Inputs[1].ConstVal, Rows - Table);
+          const auto *Extend = sumOf(Med, Product->Inputs[0]);
+          ASSERT_NE(Extend, nullptr);
+          ASSERT_EQ(Extend->Opcode, NdOp::INT_SEXT);
+          const auto *Original = sumOf(Med, Extend->Inputs[0]);
+          ASSERT_NE(Original, nullptr);
+          EXPECT_EQ(Original->Opcode, NdOp::INTRINSIC);
+          EXPECT_EQ(Original->Inputs[1].ConstVal, Table);
         }
     EXPECT_TRUE(Found);
   }

@@ -19,6 +19,7 @@
 #include "InsertPending.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
@@ -43,12 +44,18 @@ bool plain(const MedOp &Op) {
 
 enum class AccessKind { Section, ReadOnly, Relative };
 
+struct NativeOffset {
+  AArch64AddressMemoryInstruction Instruction;
+  unsigned Operand;
+};
+
 struct AccessPath {
   va_t Anchor;
   va_t Bias;
   va_t Owner;
   const MedVar *Index;
   AccessKind Kind;
+  std::optional<NativeOffset> Native = std::nullopt;
 };
 
 struct AddressMatcher {
@@ -146,9 +153,27 @@ struct AddressMatcher {
       return std::nullopt;
     const auto *Load = Def(Extend->Inputs[0]);
     const std::less<const MedOp *> Before;
-    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
-        Load->Output.Size != Word || Load->Inputs[0].Size != Width ||
-        !plain(*Load) || Before(Load, Block.Ops.data()) || !Before(Load, &Op))
+    if (!Load || Load->Output.Size != Word || !plain(*Load) ||
+        Before(Load, Block.Ops.data()) || !Before(Load, &Op))
+      return std::nullopt;
+    if (Image.Arch == Arch::AArch64 && Load->Opcode == NdOp::INTRINSIC &&
+        aarch64AddressMemoryMedShapeIsValid(*Load)) {
+      const auto Insn = aarch64AddressMemoryInstruction(
+          Load->Inputs[kAddressMemoryWordOperand + 1].ConstVal);
+      const auto &Base = copied(Load->Inputs[kAddressMemoryBaseOperand + 1]);
+      const auto &Index = Load->Inputs[kAddressMemoryIndexOperand + 1];
+      if (!Insn || !Insn->isLoad() || !Insn->hasRegisterIndex() ||
+          Insn->isVector() || Insn->stackBase() ||
+          Insn->accessBytes() != Word ||
+          Insn->indexShift() != llvm::Log2_32(Word) || !(Base == Table) ||
+          Index.isConst() || Index.Id < 0)
+        return std::nullopt;
+      return AccessPath{Table.ConstVal,       0,
+                        Table.AddressOwnerVA, &Index,
+                        AccessKind::Relative, NativeOffset{*Insn, 1 - Side}};
+    }
+    if (Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->Inputs[0].Size != Width)
       return std::nullopt;
     const auto *Sum = sumOf(Load->Inputs[0]);
     if (!Sum)
@@ -209,6 +234,7 @@ struct Access {
   va_t Owner;
   std::optional<size_t> Index;
   AccessKind Kind;
+  std::optional<NativeOffset> Native = std::nullopt;
 };
 } // namespace
 
@@ -247,7 +273,7 @@ void recoverIndexedMemory(
         At.push_back(A->Kind == AccessKind::Relative ? &Block : nullptr);
       }
       Uses.push_back({&Block, I, A->Anchor, A->Anchor + A->Bias, A->Owner,
-                      Index, A->Kind});
+                      Index, A->Kind, A->Native});
     }
   }
   if (Uses.empty())
@@ -289,20 +315,30 @@ void recoverIndexedMemory(
       };
       if (R.Kind == AccessKind::Relative) {
         const auto Count = llvm::checkedAddUnsigned(Last, uint64_t(1));
-        if (!Count || *Count > Remaining / sizeof(int32_t))
+        if (!Count || *Count > Remaining / sizeof(int32_t) ||
+            (R.Native && !R.Native->Instruction.controlIndependentAddressRange(
+                             R.Address, Last)))
           continue;
         Remaining -= *Count * sizeof(int32_t);
         const auto Rows = Data.relativeArray(R.Address, *Count, R.Owner);
         if (!Rows || InDispatchTable(R.Address, *Count * sizeof(int32_t)) ||
             InDispatchTable(Rows->Base, *Count * Rows->Stride))
           continue;
+        // Preserve the native register-offset read and its control and
+        // fault behavior. Only remove the distance between the two image
+        // objects from the sign-extended value it returned.
+        const auto Scalar = [&](uint64_t V) {
+          return MedVar::makeConst(V, Width, ConstantAddressProvenance::Scalar);
+        };
+        const auto Offset =
+            R.Native ? Insert(NdOp::INT_SUB, Op.Inputs[R.Native->Operand],
+                              Scalar(Rows->Base - R.Address))
+                     : Insert(NdOp::INT_MULT, Indices[*R.Index],
+                              Scalar(Rows->Stride));
         Op.Inputs[0] = MedVar::makeConst(Rows->Base, Width,
                                          ConstantAddressProvenance::DataAddress,
                                          Rows->Owner);
-        Op.Inputs[1] =
-            Insert(NdOp::INT_MULT, Indices[*R.Index],
-                   MedVar::makeConst(Rows->Stride, Width,
-                                     ConstantAddressProvenance::Scalar));
+        Op.Inputs[1] = Offset;
         continue;
       }
       const unsigned Size =
