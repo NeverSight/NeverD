@@ -2173,6 +2173,75 @@ TEST(WindowsEHModesCorpus, Arm64InterlockedRetriesOnlyTheProvedFeatureRead) {
   }
 }
 
+TEST(WindowsEHModesCorpus, ThumbCookieAccountsForTheSlotInItsCaller) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe/"
+                     "seh_probe-msvc-arm-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  constexpr size_t Text = 0x400;
+  ASSERT_EQ(Bytes.substr(Text + 0x13e, 4), StringRef("\xff\xf7\x5f\xff", 4));
+  ASSERT_EQ(Bytes.substr(Text + 0x1074, 4), StringRef("\x02\x20\xfb\xde", 4));
+  ASSERT_EQ(Bytes.substr(Text + 0x1a60, 4), StringRef("\xe5\xff\xff\xff", 4));
+
+  // Vary the save, the second MOV32T, the pop's branch, the wrapper, the
+  // verifier's literal, the reporting call, the caller's adjustment,
+  // the fast-fail reason or the bit that selects the aligned form.
+  for (size_t Offset : {0u, 0x14u, 0x1au, 0x2cu, 0x3cu, 0x5cu, 0x7eu, 0x1c4u,
+                        0x1074u, 0x1a60u}) {
+    SCOPED_TRACE(Offset);
+    auto Patched = Bytes.str();
+    if (Offset)
+      Patched[Text + Offset] ^= 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-arm-gs", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source =
+          decompileToSource(Path.str().str(), 120, {"--func=0x401134"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Body = StringRef(*Source).rsplit(" sub_401134(").second;
+      ASSERT_FALSE(Body.empty());
+      EXPECT_EQ(Body.contains("sub_401000("), Offset != 0);
+      EXPECT_EQ(Body.contains("sub_401018("), Offset != 0);
+      EXPECT_EQ(Body.count(LLVM ? "__atomic_store("
+                                : "neverd_mem_store_relaxed_i32("),
+                Offset ? 0u : 1u);
+      EXPECT_EQ(
+          Body.count(LLVM ? "__atomic_load(" : "neverd_mem_load_relaxed_i32("),
+          Offset ? 0u : 1u);
+      if (!Offset) {
+        EXPECT_EQ(Body.count("sub_401034("), 1u);
+        EXPECT_FALSE(Body.contains("no recovered"));
+        EXPECT_TRUE(Body.contains("__finally"));
+        EXPECT_TRUE(Body.contains("__except"));
+        for (const char *Func : {"--func=0x401034", "--func=0x401588"}) {
+          auto Check = decompileToSource(Path.str().str(), 120, {Func}, LLVM);
+          ASSERT_TRUE(static_cast<bool>(Check)) << toString(Check.takeError());
+          EXPECT_FALSE(StringRef(*Check).contains("sub_40104C("));
+          EXPECT_TRUE(StringRef(*Check).contains("sub_401060("));
+        }
+      }
+      if (!Offset || Offset == 0x1074) {
+        auto Failure =
+            decompileToSource(Path.str().str(), 120, {"--func=0x40206C"}, LLVM);
+        ASSERT_TRUE(static_cast<bool>(Failure))
+            << toString(Failure.takeError());
+        EXPECT_EQ(StringRef(*Failure).contains("movs r0, #2\\n\\tudf #0xFB"),
+                  !Offset);
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o0/"

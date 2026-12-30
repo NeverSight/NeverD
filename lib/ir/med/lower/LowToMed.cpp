@@ -63,6 +63,7 @@
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
@@ -2395,6 +2396,9 @@ MedFunc LowToMedConverter::convertFunction(
         StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
                              : nullptr);
   }
+  if (Image && TheArch == Arch::ARM && Fmt == BinaryFormat::COFF &&
+      SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = seh_local_unwind::projectArm32StackCookie(*Image, SourceLow);
   if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry) {
     Physical = seh_local_unwind::projectArm64StackCookie(*Image, SourceLow);
@@ -2405,7 +2409,8 @@ MedFunc LowToMedConverter::convertFunction(
   // The unwind protocol counts the original BL and its implicit allocation.
   // Reusing the expanded SP arithmetic would count the cookie slot twice.
   const LowFunc &UnwindEvidence =
-      TheArch == Arch::AArch64 && Physical ? SourceLow : Low;
+      (TheArch == Arch::AArch64 || TheArch == Arch::ARM) && Physical ? SourceLow
+                                                                     : Low;
   if (isPowerPC(TheArch))
     requirePPCConditionalReturnLinks(Low);
   const bool MIPS16Literals =

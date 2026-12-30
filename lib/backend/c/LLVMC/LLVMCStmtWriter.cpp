@@ -12,7 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CLogicalCondition.h"
-#include "../COFFArm64Break.h"
+#include "../COFFArmTrap.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -6139,6 +6139,14 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   }
 
   std::string AsmStr = IA->getAsmString().str();
+  if (Opts.TheArch == Arch::ARM && IA->hasSideEffects() && Call.arg_empty() &&
+      Call.getType()->isVoidTy() && Call.doesNotReturn())
+    if (auto Failure =
+            arm32CookieFailureC(Img, FunctionEntry.value_or(0), AsmStr)) {
+      emitIndent(Indent);
+      OS << *Failure << ";\n";
+      return true;
+    }
   if (llvm::StringRef(AsmStr).contains("rdssp"))
     llvm::report_fatal_error("unowned shadow stack read C projection");
   if (llvm::StringRef(AsmStr).contains("rcpss ") ||

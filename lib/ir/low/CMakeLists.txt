@@ -131,10 +131,12 @@ add_neverd_component_library(NeverDIRLow
   LowMaskedMerges.cpp
   X86/CFGBuilderX86Fpu.cpp
   SEHLocalUnwindProtocol.cpp
+  SEHArmCookie.cpp
   X86/SEHLocalUnwindX64.cpp
   AArch64/SEHLocalUnwindAArch64.cpp
   AArch64/WindowsLse.cpp
   ARM/SEHLocalUnwindARM.cpp
+  ARM/SEHStackCookie.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp
   AVR/CFGBuilderAVRPairs.cpp

@@ -18,7 +18,7 @@
 #include "../CFrameMemory.h"
 #include "../CLogicalCondition.h"
 #include "../CMemberCall.h"
-#include "../COFFArm64Break.h"
+#include "../COFFArmTrap.h"
 #include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
@@ -3586,8 +3586,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         std::string Asm =
             "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
         // The C compiler cannot infer the terminal edge from inline asm.
-        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn)
+        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn) {
+          if (auto Failure = arm32CookieFailureC(
+                  Opts.Image, CurrentFunc ? CurrentFunc->Entry : 0,
+                  Instruction))
+            Asm = *Failure;
           return "({ " + Asm + "; __builtin_unreachable(); })";
+        }
         return Asm;
       }
     }
