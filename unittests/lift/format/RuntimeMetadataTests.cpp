@@ -1102,9 +1102,13 @@ TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   AddSymbol("helper", 0x6000, true);
   AddSymbol("helper", 0x7000, true);
   AddSymbol("", 0x8000, true);
+  AddExport("", 0x500);
+  AddExport("later", 0x500);
+  AddSymbol(".data", 0x400, false, NameOrigin::Stated, /*IsSection=*/true);
+  AddSymbol("second_function", 0x2000, true);
   Img.numberSharedFunctionNames();
-  const std::set<va_t> Addrs = {0x1000, 0x2000, 0x3000, 0x4000, 0x5000,
-                                0x6000, 0x7000, 0x8000, 0x9000};
+  const std::set<va_t> Addrs = {0x400,  0x500,  0x1000, 0x2000, 0x3000, 0x4000,
+                                0x5000, 0x6000, 0x7000, 0x8000, 0x9000};
   std::map<va_t, std::string> Alone;
   for (va_t Addr : Addrs)
     Alone.emplace(Addr, Img.getFunctionNameAt(Addr));
@@ -1112,6 +1116,15 @@ TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   EXPECT_EQ(Alone.at(0x2000), "function");
   EXPECT_EQ(Alone.at(0x7000), "helper_0");
   EXPECT_EQ(Alone.at(0x9000), "sub_9000");
+
+  // An empty first export and a section symbol still put their addresses
+  // in the image index. Only the explicitly requested gap is absent.
+  Alone.erase(0x9000);
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
+  EXPECT_EQ(Alone.at(0x500), "sub_500");
+  EXPECT_EQ(Alone.at(0x400), "sub_400");
+  EXPECT_TRUE(imageFunctionNames(BinaryImage{}).empty());
+  EXPECT_TRUE(functionNamesAt(Img, {}).empty());
 }
 
 TEST(RuntimeMetadata, RecoveredNamesKeepTheirProducersOrigin) {

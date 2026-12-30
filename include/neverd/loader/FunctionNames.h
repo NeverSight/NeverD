@@ -41,63 +41,84 @@ inline llvm::StringRef functionNameBeforeNumbering(const BinaryImage &Img,
   return Name;
 }
 
-/// BinaryImage::getFunctionNameAt() for each of \p Addrs, from one pass over
-/// the exports and symbols rather than one per address: the first export
-/// there when it has a name, else the symbol of the highest functionNameRank
-/// (the first of equal rank), as the function is listed.
+namespace detail {
+
+/// The first export, even when unnamed, and the first symbol of highest
+/// rank. Both borrow the image until its listing has been built.
+struct FunctionNameSource {
+  const Export *First = nullptr;
+  const Symbol *Best = nullptr;
+
+  FunctionNameEvidence evidence(const BinaryImage &Img, va_t Addr) const {
+    if (First && !First->Name.empty())
+      return {First->Name, NameOrigin::Stated};
+    if (Best)
+      return {Img.functionListName(Addr, Best->Name), Best->Origin};
+    return {(kAutoFuncPrefix + llvm::utohexstr(Addr)).str(),
+            NameOrigin::Synthesized};
+  }
+};
+
+/// Select names in input order. A null selection admits every address,
+/// including those where only a section or an unnamed symbol occurs.
+inline std::map<va_t, FunctionNameSource>
+functionNameSources(const BinaryImage &Img, const std::set<va_t> *Addrs) {
+  std::map<va_t, FunctionNameSource> Sources;
+  if (Addrs) {
+    if (Addrs->empty())
+      return {};
+    for (va_t Addr : *Addrs)
+      Sources.try_emplace(Sources.end(), Addr);
+  }
+  const auto At = [&](va_t Addr) -> FunctionNameSource * {
+    if (!Addrs)
+      return &Sources.try_emplace(Sources.end(), Addr)->second;
+    const auto It = Sources.find(Addr);
+    return It == Sources.end() ? nullptr : &It->second;
+  };
+  for (const Export &Exp : Img.Exports)
+    if (auto *Source = At(Exp.Addr); Source && !Source->First)
+      Source->First = &Exp;
+  for (const Symbol &Sym : Img.Symbols) {
+    auto *Source = At(Sym.Addr);
+    if (!Source || Sym.Name.empty() || Sym.IsSection)
+      continue;
+    if (!Source->Best || BinaryImage::functionNameRank(Sym) >
+                             BinaryImage::functionNameRank(*Source->Best))
+      Source->Best = &Sym;
+  }
+  return Sources;
+}
+
+inline std::map<va_t, std::string>
+listedFunctionNames(const BinaryImage &Img, const std::set<va_t> *Addrs) {
+  std::map<va_t, std::string> Names;
+  for (const auto &[Addr, Source] : functionNameSources(Img, Addrs))
+    Names.emplace_hint(Names.end(), Addr, Source.evidence(Img, Addr).Name);
+  return Names;
+}
+
+} // namespace detail
+
+/// BinaryImage::getFunctionNameAt() and the origin of the selected name
+/// for each of \p Addrs, from one pass over the exports and symbols.
 inline std::map<va_t, FunctionNameEvidence>
 functionNameEvidenceAt(const BinaryImage &Img, const std::set<va_t> &Addrs) {
-  if (Addrs.empty())
-    return {};
-  std::map<va_t, const Export *> FirstExports;
-  for (const Export &Exp : Img.Exports)
-    if (Addrs.count(Exp.Addr))
-      FirstExports.try_emplace(Exp.Addr, &Exp);
-  std::map<va_t, const Symbol *> BestSymbols;
-  for (const Symbol &Sym : Img.Symbols) {
-    if (Sym.Name.empty() || Sym.IsSection || !Addrs.count(Sym.Addr))
-      continue;
-    auto [It, Inserted] = BestSymbols.try_emplace(Sym.Addr, &Sym);
-    if (!Inserted && BinaryImage::functionNameRank(Sym) >
-                         BinaryImage::functionNameRank(*It->second))
-      It->second = &Sym;
-  }
   std::map<va_t, FunctionNameEvidence> Names;
-  for (va_t Addr : Addrs) {
-    const auto Exp = FirstExports.find(Addr);
-    const auto Sym = BestSymbols.find(Addr);
-    if (Exp != FirstExports.end() && !Exp->second->Name.empty())
-      Names.emplace(
-          Addr, FunctionNameEvidence{Exp->second->Name, NameOrigin::Stated});
-    else if (Sym != BestSymbols.end())
-      Names.emplace(Addr, FunctionNameEvidence{
-                              Img.functionListName(Addr, Sym->second->Name),
-                              Sym->second->Origin});
-    else
-      Names.emplace(Addr, FunctionNameEvidence{
-                              (kAutoFuncPrefix + llvm::utohexstr(Addr)).str(),
-                              NameOrigin::Synthesized});
-  }
+  for (const auto &[Addr, Source] : detail::functionNameSources(Img, &Addrs))
+    Names.emplace_hint(Names.end(), Addr, Source.evidence(Img, Addr));
   return Names;
 }
 
 inline std::map<va_t, std::string>
 functionNamesAt(const BinaryImage &Img, const std::set<va_t> &Addrs) {
-  std::map<va_t, std::string> Names;
-  for (auto &[Addr, Evidence] : functionNameEvidenceAt(Img, Addrs))
-    Names.emplace(Addr, std::move(Evidence.Name));
-  return Names;
+  return detail::listedFunctionNames(Img, &Addrs);
 }
 
 /// functionNamesAt() for every address an export or a symbol of \p Img
 /// names; any other address is named `sub_` and its address.
 inline std::map<va_t, std::string> imageFunctionNames(const BinaryImage &Img) {
-  std::set<va_t> Named;
-  for (const Export &Exp : Img.Exports)
-    Named.insert(Exp.Addr);
-  for (const Symbol &Sym : Img.Symbols)
-    Named.insert(Sym.Addr);
-  return functionNamesAt(Img, Named);
+  return detail::listedFunctionNames(Img, nullptr);
 }
 
 /// A recovered entry does not itself supply a name. Preserve the image naming
