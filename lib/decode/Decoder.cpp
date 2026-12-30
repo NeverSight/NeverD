@@ -771,7 +771,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (!decodeOtherPhysical(Bytes, Len, Addr))
     return 0;
 
-  if (X86)
+  if (X86 && decoder_detail::isX86MpxInstruction(InsnBuf->id))
     fixupX86MpxDetail(InsnBuf);
   recordPhysicalInsn(InsnBuf, Out);
   if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
@@ -887,7 +887,8 @@ void Decoder::fixupDecodedInsn(cs_insn *I) const {
   if (!I)
     return;
   if (X86) {
-    fixupX86MpxDetail(I);
+    if (decoder_detail::isX86MpxInstruction(I->id))
+      fixupX86MpxDetail(I);
     X86Lifter::fixupDecodedInsn(I);
   } else if (AArch64)
     AArch64Lifter::fixupDecodedInsn(I);

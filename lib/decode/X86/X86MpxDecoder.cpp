@@ -101,20 +101,6 @@ bool Decoder::decodeX86MpxFallback(const uint8_t *Bytes, size_t Len,
 }
 
 void Decoder::fixupX86MpxDetail(cs_insn *Insn) const {
-  if (!X86 || !Insn)
-    return;
-  switch (Insn->id) {
-  case X86_INS_BNDCL:
-  case X86_INS_BNDCU:
-  case X86_INS_BNDCN:
-  case X86_INS_BNDMK:
-  case X86_INS_BNDMOV:
-  case X86_INS_BNDLDX:
-  case X86_INS_BNDSTX:
-    break;
-  default:
-    return;
-  }
   if (Insn->size > sizeof(Insn->bytes))
     return;
   const auto E = decodeX86MpxEncoding({Insn->bytes, Insn->size}, TargetArch);
