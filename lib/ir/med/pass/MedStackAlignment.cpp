@@ -33,6 +33,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -266,6 +267,30 @@ public:
     return FollowJoins && !OnlySeededRoots && !AllowedDefinitions
                ? cyclicStackOffset(Value)
                : std::nullopt;
+  }
+
+  std::optional<EntryStackOffsetProof::Alternatives>
+  fixedAlternatives(const MedVar &Value) {
+    // Follow only transparent edges. An arithmetic step must be exact even
+    // if the recurrence it belongs to has finite bounds.
+    Steps = 0;
+    bool HasCycle = false;
+    EntryStackOffsetProof::Alternatives Result;
+    const auto Edges = phiComponentBoundaries(
+        Value, 0, HasCycle, /*RangeQuery=*/false, &Result.Joins);
+    if (!Edges)
+      return std::nullopt;
+    llvm::SaveAndRestore Exact(ExactQuery, true);
+    for (const auto &[Arg, Depth] : *Edges) {
+      const auto At = resolve(Arg, Depth);
+      if (!At)
+        return std::nullopt;
+      Result.Offsets.push_back(*At);
+    }
+    auto &Offsets = Result.Offsets;
+    llvm::sort(Offsets);
+    Offsets.erase(std::unique(Offsets.begin(), Offsets.end()), Offsets.end());
+    return Result;
   }
 
   std::optional<int64_t> cyclicStackOffset(const MedVar &Value) {
@@ -1330,7 +1355,8 @@ private:
   /// and retain resolve()'s semantics.
   std::optional<std::vector<std::pair<MedVar, unsigned>>>
   phiComponentBoundaries(const MedVar &Root, unsigned Depth, bool &HasCycle,
-                         bool RangeQuery = false) {
+                         bool RangeQuery = false,
+                         std::vector<const PhiNode *> *Joins = nullptr) {
     std::set<Key> Visited, Active;
     std::vector<std::pair<MedVar, unsigned>> Boundaries;
     std::set<Key> Seeded;
@@ -1395,6 +1421,11 @@ private:
         return true;
       Active.insert(K);
       if (Phi) {
+        if (Joins) {
+          if (!hasCompleteIncoming(*Phi))
+            return false;
+          Joins->push_back(Phi);
+        }
         for (const auto &[Pred, Arg] : Phi->Args) {
           (void)Pred;
           if (!Self(Self, Arg, AtDepth + 1, K))
@@ -1426,6 +1457,18 @@ private:
     if (Seeded.size() != Visited.size())
       return std::nullopt;
     return Boundaries;
+  }
+
+  bool hasCompleteIncoming(const PhiNode &Join) {
+    if (!CompleteJoins) {
+      CompleteJoins = std::make_unique<llvm::DenseSet<const PhiNode *>>();
+      safety::detail::ExactPhiGraph Graph(Func);
+      for (auto [I, Block] : llvm::enumerate(Func.Blocks))
+        for (const PhiNode &Phi : Block.Phis)
+          if (Graph.hasCompleteIncoming(I, Phi))
+            CompleteJoins->insert(&Phi);
+    }
+    return CompleteJoins->contains(&Join);
   }
 
   std::optional<int64_t> joinPhiComponent(const MedVar &Root, unsigned Depth) {
@@ -1770,6 +1813,7 @@ private:
   // A realignment root must be established by the exact entry prefix already
   // executed before its mask. Ordinary entry-offset queries also follow joins.
   const std::set<const MedOp *> *AllowedDefinitions = nullptr;
+  std::unique_ptr<llvm::DenseSet<const PhiNode *>> CompleteJoins;
   // All definitions are inserted before queries begin, so their addresses stay
   // stable during traversal. Only read-only proofs follow joins. Their
   // completed traversals retain the exact occurrence, work and depth proved.
@@ -2192,14 +2236,27 @@ EntryStackOffsetProof::EntryStackOffsetProof(const MedFunc &Func,
 
 EntryStackOffsetProof::~EntryStackOffsetProof() = default;
 
-std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
+EntryStackOffsetProof::Proof *EntryStackOffsetProof::proof() {
   const auto &TRI = getTargetRegInfo(Architecture);
   if ((TRI.PointerSize != 4 && TRI.PointerSize != 8) || Func.Blocks.empty())
-    return std::nullopt;
+    return nullptr;
   if (!Built)
     Built = std::make_unique<Proof>(Func, Architecture, Format, Entry,
                                     /*FollowJoins=*/true);
-  return Built->offset(Value);
+  return Built.get();
+}
+
+std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
+  if (Proof *P = proof())
+    return P->offset(Value);
+  return std::nullopt;
+}
+
+std::optional<EntryStackOffsetProof::Alternatives>
+EntryStackOffsetProof::fixedAlternatives(const MedVar &Value) {
+  if (Proof *P = proof())
+    return P->fixedAlternatives(Value);
+  return std::nullopt;
 }
 
 int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,

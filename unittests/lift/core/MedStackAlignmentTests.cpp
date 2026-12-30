@@ -1483,6 +1483,57 @@ TEST(MedStackAlignment, ScaledDynamicAllocationsRetainMachineWidthBounds) {
   }
 }
 
+TEST(MedStackAlignment, FixedChoicesRequireAnOriginOnEveryPath) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const auto SP = reg(0, A);
+    const auto First = temp(1, A);
+    const auto Last = temp(2, A);
+    const auto Amount = temp(3, A);
+    const auto Dynamic = temp(4, A);
+    const auto Copy = temp(5, A);
+    const auto Join = temp(6, A);
+    auto F = frameWithEntrySP(A);
+    auto &Entry = F.Blocks.front();
+    Entry.Succs = {1};
+    Entry.Ops.push_back(
+        op(NdOp::INT_ADD, First, SP, MedVar::makeConst(4, SP.Size)));
+    Entry.Ops.push_back(
+        op(NdOp::INT_ADD, Last, SP, MedVar::makeConst(16, SP.Size)));
+    Entry.Ops.push_back(
+        op(NdOp::INT_ZEXT, Amount, MedVar::makeUnspecified(1, A)));
+    Entry.Ops.push_back(op(NdOp::INT_ADD, Dynamic, First, Amount));
+    MedBlock Loop;
+    Loop.Id = 1;
+    Loop.StartAddr = 0x1010;
+    Loop.Succs = {1};
+    Loop.Preds = {0, 1};
+    Loop.Phis = {{Join, {{0, First}, {1, Copy}}}};
+    Loop.Ops.push_back(op(NdOp::COPY, Copy, Last));
+    F.Blocks.push_back(std::move(Loop));
+    {
+      EntryStackOffsetProof Proof(F, A, BinaryFormat::ELF);
+      EXPECT_FALSE(Proof.offset(Join));
+      const auto Choices = Proof.fixedAlternatives(Join);
+      ASSERT_TRUE(Choices);
+      EXPECT_EQ(Choices->Offsets, (std::vector<int64_t>{4, 16}));
+      ASSERT_EQ(Choices->Joins.size(), 1u);
+      EXPECT_EQ(Choices->Joins.front(), &F.Blocks[1].Phis.front());
+      EXPECT_FALSE(Proof.offset(Join));
+    }
+    // An interval is not evidence of reading every argument in it.
+    F.Blocks[1].Ops.front().Inputs[0] = Dynamic;
+    ASSERT_TRUE(
+        entryStackOffsetRanges(F, {Join}, A, BinaryFormat::ELF).front());
+    EXPECT_FALSE(
+        EntryStackOffsetProof(F, A, BinaryFormat::ELF).fixedAlternatives(Join));
+    // A detached copy cycle still lacks its own entry origin.
+    F.Blocks[1].Ops.front().Inputs[0] = Copy;
+    EXPECT_FALSE(
+        EntryStackOffsetProof(F, A, BinaryFormat::ELF).fixedAlternatives(Join));
+  }
+}
+
 TEST(MedStackAlignment, EveryPhiComponentNeedsItsOwnOutsideOrigin) {
   for (bool Dynamic : {false, true})
     for (bool Unseeded : {false, true}) {

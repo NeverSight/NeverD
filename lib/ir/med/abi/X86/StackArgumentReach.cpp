@@ -62,7 +62,10 @@ private:
             V.RegOff == x86reg::RDX);
   }
 
-  void access(const MedVar &Address, unsigned Bytes, std::optional<int64_t> At);
+  void nameWords(int64_t At, unsigned Bytes, bool Selected);
+  void access(const MedVar &Address, unsigned Bytes, std::optional<int64_t> At,
+              bool Read);
+  void accountForJoins();
   void release(const MedVar &Address);
   void walk(const MedVar &Address);
   std::optional<int64_t> indexedFrom(const MedVar &Address, unsigned Depth);
@@ -75,6 +78,15 @@ private:
   EntryStackOffsetProof &Places;
   llvm::function_ref<std::optional<int64_t>(const MedVar &)> ReadOffset;
   llvm::DenseMap<ValueKey, const MedOp *> Definitions;
+  struct JoinedAddress {
+    const PhiNode *Phi;
+    unsigned Bytes = 0;
+    unsigned ReadBytes = 0;
+    bool Derived = false;
+    bool Escaped = false;
+    bool Covered = false;
+  };
+  llvm::DenseMap<ValueKey, JoinedAddress> Joins;
   StackArgumentReach Reach;
 };
 
@@ -128,16 +140,72 @@ std::optional<int64_t> ReachFinder::indexedFrom(const MedVar &Address,
   }
 }
 
+void ReachFinder::nameWords(int64_t At, unsigned Bytes, bool Selected) {
+  if (!isArgument(At))
+    return;
+  for (int64_t Word = wordOf(At); Word < At + int64_t(Bytes);
+       Word += WordBytes) {
+    Reach.Named.insert(Word);
+    if (Selected)
+      Reach.Selected.insert(Word);
+  }
+}
+
 void ReachFinder::access(const MedVar &Address, unsigned Bytes,
-                         std::optional<int64_t> At) {
+                         std::optional<int64_t> At, bool Read) {
   if (At) {
-    if (isArgument(*At))
-      for (int64_t Word = wordOf(*At); Word < *At + int64_t(Bytes);
-           Word += WordBytes)
-        Reach.Named.insert(Word);
+    nameWords(*At, Bytes, /*Selected=*/false);
     return;
   }
+  if (auto It = Joins.find(valueKey(Address)); It != Joins.end()) {
+    auto &Join = It->second;
+    const auto &Output = Join.Phi->Output;
+    if (Address.Size != Output.Size || Address.TheArch != Output.TheArch ||
+        Address.RenameTag != Output.RenameTag) {
+      Join.Derived = true;
+    } else {
+      Join.Bytes = std::max(Join.Bytes, Bytes);
+      if (Read)
+        Join.ReadBytes = std::max(Join.ReadBytes, Bytes);
+    }
+  }
   walk(Address);
+}
+
+/// A pointer that alternates between named arguments requires all of their
+/// homes, but selecting one is not an open-ended walk. Only retire the joins
+/// the read actually traversed. A separate indexed use can still walk them.
+void ReachFinder::accountForJoins() {
+  for (const auto &[Key, Join] : Joins) {
+    if (!Join.Bytes)
+      continue;
+    const auto Choices = Places.fixedAlternatives(Join.Phi->Output);
+    if (!Choices || Choices->Offsets.size() < 2 ||
+        !llvm::all_of(Choices->Offsets, isArgument))
+      continue;
+    bool Escaped = false;
+    for (const PhiNode *Phi : Choices->Joins)
+      if (auto It = Joins.find(valueKey(Phi->Output)); It != Joins.end()) {
+        if (Join.ReadBytes)
+          It->second.Covered = true;
+        Escaped |= It->second.Escaped;
+      }
+    for (int64_t At : Choices->Offsets) {
+      nameWords(At, Join.Bytes, /*Selected=*/true);
+      if (Join.ReadBytes) {
+        const int64_t Last = wordOf(At + Join.ReadBytes - 1);
+        Reach.LastSelectedRead =
+            std::max(Reach.LastSelectedRead.value_or(Last), Last);
+      }
+      if (Escaped)
+        Reach.Released.insert(wordOf(At));
+    }
+  }
+  for (const auto &[Key, Join] : Joins)
+    if (!Join.Covered || Join.Derived)
+      for (const auto &[Pred, Arg] : Join.Phi->Args)
+        if (!Arg.isConst())
+          walk(Arg);
 }
 
 void ReachFinder::release(const MedVar &Address) {
@@ -146,6 +214,8 @@ void ReachFinder::release(const MedVar &Address) {
       Reach.Released.insert(wordOf(*At));
     return;
   }
+  if (auto It = Joins.find(valueKey(Address)); It != Joins.end())
+    It->second.Escaped = true;
   walk(Address);
 }
 
@@ -221,12 +291,16 @@ StackArgumentReach ReachFinder::find() {
     for (const PhiNode &Phi : Block.Phis)
       if (!(Phi.Output.Kind == MedVar::Reg &&
             Phi.Output.RegOff == x86reg::RSP) &&
-          !Places.offset(Phi.Output))
-        for (const auto &[Pred, Arg] : Phi.Args) {
-          (void)Pred;
-          if (!Arg.isConst())
-            walk(Arg);
-        }
+          !Places.offset(Phi.Output)) {
+        if (Phi.Output.Kind == MedVar::Temp && Phi.Output.Size == WordBytes)
+          Joins.try_emplace(valueKey(Phi.Output), JoinedAddress{&Phi});
+        else
+          for (const auto &[Pred, Arg] : Phi.Args)
+            if (!Arg.isConst())
+              walk(Arg);
+      }
+  }
+  for (const MedBlock &Block : Func.Blocks) {
     // What a call may take in a register is no operand of it yet.
     llvm::DenseMap<uint64_t, MedVar> Registers;
     for (const MedOp &Op : Block.Ops) {
@@ -244,17 +318,17 @@ StackArgumentReach ReachFinder::find() {
           if (isX86FPStateMemoryIntrinsic(Id) &&
               Id != Intrinsic::X86F16CStoreState) {
             if (const auto Read = stackMemoryRead(Op))
-              access(In, Read->Bytes, ReadOffset(In));
+              access(In, Read->Bytes, ReadOffset(In), /*Read=*/true);
             continue;
           }
         }
         switch (stackAddressUse(Op, I)) {
         case StackAddressUse::Access:
-          access(In,
-                 Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
-                 : storesMXCSR(Op)        ? sizeof(uint32_t)
-                                          : stackMemoryRead(Op)->Bytes,
-                 Places.offset(In));
+          if (const auto Read = stackMemoryRead(Op))
+            access(In, Read->Bytes, Places.offset(In), /*Read=*/true);
+          else
+            access(In, storesMXCSR(Op) ? sizeof(uint32_t) : Op.Inputs[1].Size,
+                   Places.offset(In), /*Read=*/false);
           break;
         case StackAddressUse::Release:
           if (RecordsCaller && isStoredElsewhere(Op) &&
@@ -263,6 +337,8 @@ StackArgumentReach ReachFinder::find() {
           release(In);
           break;
         case StackAddressUse::Derive:
+          if (auto It = Joins.find(valueKey(In)); It != Joins.end())
+            It->second.Derived = true;
           if (Op.Opcode == NdOp::SELECT && !Places.offset(Op.Output))
             walk(In);
           break;
@@ -283,6 +359,7 @@ StackArgumentReach ReachFinder::find() {
       }
     }
   }
+  accountForJoins();
   releaseUnused(Held);
   return std::move(Reach);
 }

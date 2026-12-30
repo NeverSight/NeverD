@@ -37,6 +37,10 @@ bool storesMXCSR(const MedOp &Op);
 struct StackArgumentReach {
   /// The words it loads or stores by a place it names.
   std::set<int64_t> Named;
+  /// Words accessed through a choice of fixed argument addresses need
+  /// physical storage. Only reads establish the incoming parameter count.
+  std::set<int64_t> Selected;
+  std::optional<int64_t> LastSelectedRead;
   /// The words whose address it hands to something else.
   std::set<int64_t> Released;
   /// The lowest word it goes on from by an address it computes, as one that

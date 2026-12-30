@@ -34,6 +34,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace neverd {
 
@@ -325,14 +326,20 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   // Past a word it reaches by address, the function's own code does not say
   // how many it takes.  `ret N` does, where the ABI lets it pop nothing but
   // its arguments; elsewhere its callers do, as for a variadic function.
+  std::set<int64_t> MutableArgOffsets;
   std::optional<int64_t> AddressedFrom;
   if (!BoundStackWords && !Func.IsVariadic) {
     indexDefinitions();
-    const StackArgumentReach Reach =
-        stackArgumentReach(Func, *Places, traceRoot);
+    const auto wordIndex = [](int64_t Word) {
+      return static_cast<int>(Word / sizeof(uint32_t)) - 1;
+    };
+    auto Reach = stackArgumentReach(Func, *Places, traceRoot);
     AddressedFrom = Reach.addressedFrom();
+    MutableArgOffsets = std::move(Reach.Selected);
+    if (Reach.LastSelectedRead)
+      MaxIdx = std::max(MaxIdx, wordIndex(*Reach.LastSelectedRead));
     if (const auto Open = Reach.openFrom()) {
-      MaxIdx = std::max(MaxIdx, static_cast<int>((*Open - 4) / 4));
+      MaxIdx = std::max(MaxIdx, wordIndex(*Open));
       if (Format == BinaryFormat::COFF && Func.CalleePopBytes > 0) {
         MaxIdx = std::max(MaxIdx, Func.CalleePopBytes / 4 - 1);
       } else {
@@ -366,7 +373,6 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   // the argument under cdecl and is writable.  Read-only, non-escaping slots
   // keep the COPY rewrite.
   ReadOnlyOffsets.emplace();
-  std::set<int64_t> MutableArgOffsets;
   // Whoever has the address of one word reaches the words above it too: a
   // structure passed by value fills several.
   if (AddressedFrom)
