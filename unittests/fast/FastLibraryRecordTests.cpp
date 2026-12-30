@@ -401,6 +401,43 @@ TEST(FastLibraryRecords, IndependentReadsBorrowOnlyBoundSpellings) {
   EXPECT_EQ(Bound.Imports.size(), 2u);
 }
 
+TEST(FastLibraryRecords, OnlyDeclaredPairsPersistAcrossLocalReads) {
+  // Call a slot, then use the high or the low result. The same imported
+  // name occurs in both callers, only one of which consumes EDX.
+  // The first import is unknown. The compiler routine always returns
+  // two words. A third slot keeps the observations sparse.
+  constexpr uint8_t Code[] = {
+      0xff, 0x15, 0x00, 0x40, 0x40, 0x00, 0x89, 0xd0, 0xc3, 0xff, 0x15,
+      0x00, 0x40, 0x40, 0x00, 0xc3, 0xff, 0x15, 0x08, 0x40, 0x40, 0x00,
+      0x89, 0xd0, 0xc3, 0xff, 0x15, 0x08, 0x40, 0x40, 0x00, 0xc3,
+  };
+  const Entries Functions = {{Base, "upper_word"},
+                             {Base + 9, "lowest_word"},
+                             {Base + 16, "upper_product"},
+                             {Base + 25, "low_product"}};
+  BinaryImage Image = image(Code, Arch::X86, BinaryFormat::ELF,
+                            {"split_words", "__muldi3", "unused_word"});
+  Image.Bits = Bitness::Bits32;
+  Image.ELFMetadata.emplace();
+  const fast::FastViewReader Reader(Image, Functions);
+  for (unsigned Index : {1u, 0u, 2u, 3u, 1u, 2u, 0u}) {
+    const auto &[Address, Name] = Functions[Index];
+    SCOPED_TRACE(Name);
+    fast::FastDecompileOutput Single, Local;
+    auto Error = fast::fastDecompileFunction(Image, Functions, Address, Single);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Error = Reader.readLocal(Address, Local);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Local.Functions.size(), 1u);
+    ASSERT_EQ(Single.Functions.size(), 1u);
+    const auto &Text = Local.Functions.front().Text;
+    EXPECT_EQ(Text, Single.Functions.front().Text);
+    EXPECT_EQ(Text.find(">> 32") != std::string::npos, Index == 0 || Index == 2)
+        << Text;
+    EXPECT_EQ(Text.find("uint64_t") != std::string::npos, Index != 1) << Text;
+  }
+}
+
 TEST(FastLibraryRecords, LocalReadsKeepOnlyTheImagesImportDeclarations) {
   const auto Check = [](const BinaryImage &Image, const Entries &Functions) {
     const fast::FastViewReader Reader(Image, Functions);

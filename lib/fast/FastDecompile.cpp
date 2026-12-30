@@ -4378,6 +4378,19 @@ struct NativeFunctionIndex {
     return *Imports;
   }
 
+  /// Only the catalog part of a register pair decision is invariant.
+  /// Observed reads and owners of slots depend on the current view.
+  llvm::ArrayRef<va_t> doubleWordImports(
+      const ImageImports &Initial,
+      llvm::function_ref<bool(llvm::StringRef)> IsDoubleWord) const {
+    std::call_once(DoubleWordsOnce, [&] {
+      for (const auto &[Address, Name] : Initial.Imports)
+        if (IsDoubleWord(Name))
+          DoubleWords.push_back(Address);
+    });
+    return DoubleWords;
+  }
+
   /// Store only what the image and catalog say. Which stubs are bodies of
   /// the requested view, and which declarations win, depend on the read.
   llvm::ArrayRef<std::pair<va_t, NamedImport>> declaredImports(
@@ -4419,7 +4432,8 @@ private:
   llvm::ArrayRef<Export> Exports;
   mutable std::once_flag DefinitionsOnce;
   mutable DefinitionIndex Definitions;
-  mutable std::once_flag NamesOnce, DeclarationsOnce;
+  mutable std::once_flag NamesOnce, DeclarationsOnce, DoubleWordsOnce;
+  mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
   mutable std::vector<std::pair<va_t, NamedImport>> Declarations;
 };
@@ -6825,17 +6839,20 @@ llvm::Error run(const BinaryImage &Image,
     // An import: a compiler runtime routine the catalog lists as returning
     // a double word, or one whose callers read its second result where the
     // catalog does not say it returns a pointer or nothing.
+    const auto DoubleWord = [&](llvm::StringRef Name) {
+      return libc::returnsDoubleWord(
+          std::string_view(Name.data(), Name.size()),
+          Registers.cellBytes(Registers.IntegerResult));
+    };
     const auto ImportPair = [&](llvm::StringRef Name, bool ReadByCallers) {
-      const std::string_view Spelled(Name.data(), Name.size());
-      if (libc::returnsDoubleWord(Spelled,
-                                  Registers.cellBytes(Registers.IntegerResult)))
+      if (DoubleWord(Name))
         return true;
       // Reading RDX alone cannot establish a 16-byte return from an
       // unknown import. Require the definition or a stated double word.
       if (!ReadByCallers || JoinWideResults)
         return false;
       const std::optional<libc::LibCResult> Kind =
-          libc::libcResult(Spelled, Variant);
+          libc::libcResult(std::string_view(Name.data(), Name.size()), Variant);
       return !Kind || *Kind == libc::LibCResult::Value;
     };
     // A slot the image's own function of the import's name fills returns
@@ -6852,9 +6869,9 @@ llvm::Error run(const BinaryImage &Image,
       }
     // Additional thunks were named only for entries in IndexOf.
     // Their results are determined below as functions of this image.
-    for (const auto &[Address, Name] : Names.Bound.Imports) {
+    const auto ConsiderImport = [&](va_t Address, llvm::StringRef Name) {
       if (IndexOf.count(Address) || SlotOwner.count(Address))
-        continue;
+        return;
       if (std::binary_search(Names.Bound.ImportStubs.begin(),
                              Names.Bound.ImportStubs.end(), Address)) {
         if (!IndexedDefinition(Address) &&
@@ -6862,6 +6879,27 @@ llvm::Error run(const BinaryImage &Image,
           Facts.PairResults.insert(Address);
       } else if (ImportPair(Name, SlotRead.count(Address))) {
         Facts.SlotPairResults.insert(Address);
+      }
+    };
+    const auto &Imports = Names.Bound.Imports;
+    if (LocalIndex ||
+        (!JoinWideResults && Read.size() + SlotRead.size() >= Imports.size())) {
+      for (const auto &[Address, Name] : Imports)
+        ConsiderImport(Address, Name);
+    } else {
+      // A reusable reader need only revisit declared pairs and the
+      // addresses observed this time. Both sets can contain an address.
+      const auto Visit = [&](va_t Address) {
+        if (const auto I = Imports.find(Address); I != Imports.end())
+          ConsiderImport(Address, I->second);
+      };
+      for (va_t Address : Prepared->doubleWordImports(Names.Bound, DoubleWord))
+        Visit(Address);
+      if (!JoinWideResults) {
+        for (va_t Address : Read)
+          Visit(Address);
+        for (va_t Address : SlotRead)
+          Visit(Address);
       }
     }
     // The image's functions: one whose second result a caller reads, or
