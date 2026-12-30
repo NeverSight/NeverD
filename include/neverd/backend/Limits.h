@@ -21,8 +21,8 @@
 namespace neverd::limits::backend {
 
 // lib/backend/c/CLogicalCondition.h
-/// Keep room for both the loop test and its transfer in a source pane.
-inline constexpr size_t kCCompactLoopGuardColumns = 100;
+/// Keep room for both the condition and its transfer in a source pane.
+inline constexpr size_t kCCompactGuardColumns = 100;
 
 // lib/backend/c/COFFSEHHolds.cpp
 /// Statements inside each other that the edges of a `__try` are looked for in.

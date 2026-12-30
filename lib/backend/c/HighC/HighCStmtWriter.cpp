@@ -2604,23 +2604,41 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     }
     if (Condition.empty())
       Condition = condStr(*Stmt.Cond);
-    // A short guard with no copies does not need a separate scope.
-    // Keep the transfer itself as the source of its part of the line.
+    // Keep one short, copy-free transfer on the test line. A
+    // finally transfer, va_end or a returned call may require work
+    // before the return; those still need their normal scope.
     if (!Other && PlainArm(*Then) && &Stmt != FinallyTest) {
       const auto &Exit = Then->front();
-      if ((Exit.Kind == StmtKind::Break || Exit.Kind == StmtKind::Continue) &&
-          !Exit.AbnormalExit && !Exit.LeavesTry &&
+      const bool Loop =
+          Exit.Kind == StmtKind::Break || Exit.Kind == StmtKind::Continue;
+      const bool Leaf = Exit.Kind == StmtKind::Return &&
+                        (!Exit.RetVal || Exit.RetVal->Kind == ExprKind::Var ||
+                         Exit.RetVal->Kind == ExprKind::Const) &&
+                        !currentVaStart() && !FinallyReturns &&
+                        !ItaniumInvokes.count(&Exit);
+      if ((Loop || Leaf) && !Exit.AbnormalExit && !Exit.LeavesTry &&
           Exit.CxxContinuationReturnTargets.empty() &&
           !isLabelAddress(Exit.Addr) &&
           !SEHLandingsAtTest.count(ContinuedLoop) && !stmtHiddenFromC(Exit) &&
-          !stmtSuppressedAsDead(Exit) && Simple(Stmt.Cond) &&
-          fitsLoopGuard(Condition, Indent, ElseIf == &Stmt, SourceRecorder)) {
-        OS << "if (" << Condition << ") ";
-        writeStmt(Exit, 0);
-        break;
+          !stmtSuppressedAsDead(Exit) && Simple(Stmt.Cond)) {
+        if (Leaf) {
+          writeGuardedReturn(OS, Condition, Indent, ElseIf == &Stmt,
+                             SourceRecorder, [&](llvm::raw_ostream &Buffer) {
+                               auto *Saved = OS.redirect(&Buffer);
+                               llvm::scope_exit Restore(
+                                   [&] { OS.redirect(Saved); });
+                               writeStmtsIsolated(*Then, 0);
+                             });
+          break;
+        }
+        if (fitsShortGuard(Condition, Indent, ElseIf == &Stmt,
+                           SourceRecorder)) {
+          OS << "if (" << Condition << ") ";
+          writeStmt(Exit, 0);
+          break;
+        }
       }
     }
-
     if (FinallyTest == &Stmt) {
       OS << c_stub::ClangWinEH;
       emitIndent(Indent);

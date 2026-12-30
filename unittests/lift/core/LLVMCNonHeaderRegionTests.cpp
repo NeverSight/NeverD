@@ -625,6 +625,59 @@ exit:
 )"));
 }
 
+TEST(LLVMCImageRegions, GuardAnImmediateResultButKeepTheWorkOnItsOwnPath) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %q=icmp ne i32 %seed,0
+  br i1 %q, label %done, label %work
+done:
+  ret i32 %n
+work:
+  call void @observe(i32 1,i32 %seed)
+  ret i32 0
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_NE(C.find(") return n;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  std::string WideIR = IR;
+  const std::string Name(96, 'x');
+  replaceAll(WideIR, "%n", "%" + Name);
+  const auto Wide = emit(WideIR, &Image);
+  EXPECT_NE(Wide.find(") {\n        return " + Name + ";"), std::string::npos)
+      << Wide;
+  runOracle(IR, C, harness(R"(
+    if (!seed) expect(1,seed);
+    expected=seed?n:0;
+)"));
+
+  std::string SwitchIR = IR;
+  replaceAll(SwitchIR, "work:\n  call", R"(work:
+  switch i32 %n, label %slow [ i32 1, label %fast
+                                i32 4, label %fast ]
+fast:
+  call void @observe(i32 2,i32 %n)
+  ret i32 1
+slow:
+  call)");
+  const auto Branch = emit(SwitchIR, &Image);
+  EXPECT_NE(Branch.find("switch ("), std::string::npos) << Branch;
+  EXPECT_NE(Branch.find(") return n;"), std::string::npos) << Branch;
+  EXPECT_EQ(Branch.find("goto "), std::string::npos) << Branch;
+  runOracle(SwitchIR, Branch, harness(R"(
+    if (seed) expected=n;
+    else if (n==1 || n==4) {
+      expect(2,n);
+      expected=1;
+    } else {
+      expect(1,seed);
+      expected=0;
+    }
+)"));
+}
+
 TEST(LLVMCImageRegions, ShortBreaksStayBesideTheirConditions) {
   const std::string IR = R"(
 declare void @observe(i32, i32)

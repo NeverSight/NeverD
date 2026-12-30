@@ -869,13 +869,31 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
               !Arms[1].empty() && !CanJoin(Arms[1]) && CanJoin(Arms[0]);
           Test T = Current->Condition;
           auto Text = Condition(Flip ? T.inverted() : T);
+          // No PHI, edge copy or continuation may be hidden by a
+          // one-line guard. Let the normal instruction writer emit the return.
+          if (Arms[1].empty() && Arms[0].size() == 1 &&
+              Arms[0].front().K == Region::Body && !AfterCxxThrow &&
+              WrappedFinallyNormalExit.empty() && Simple(T)) {
+            const auto Id = Arms[0].front().Index;
+            const auto *BB = Layout[Original(Id)];
+            if (Active->local(Id, Blocks) && BB->size() == 1 &&
+                llvm::isa<llvm::ReturnInst>(BB->front())) {
+              writeGuardedReturn(
+                  OS.stream(), Text, Level, Current != &R, SourceRecorder,
+                  [&](llvm::raw_ostream &Buffer) {
+                    llvm::SaveAndRestore Redirect(OS, LLVMCOut(Buffer));
+                    Self(Self, Arms[0], 0);
+                  });
+              break;
+            }
+          }
           // Keep short loop guards on one line. An edge copy still
           // needs the whole arm and its original scope.
           if (Arms[1].empty() && Arms[0].size() == 1 &&
               (Arms[0].front().K == Region::Break ||
                Arms[0].front().K == Region::Continue) &&
               Simple(T) &&
-              fitsLoopGuard(Text, Level, Current != &R, SourceRecorder)) {
+              fitsShortGuard(Text, Level, Current != &R, SourceRecorder)) {
             OS << "if (" << Text << ") ";
             Self(Self, Arms[0], 0);
             break;

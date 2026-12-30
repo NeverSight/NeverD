@@ -1932,6 +1932,65 @@ TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
   EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
 }
 
+TEST(CSourcePresentation, ALeafReturnStaysWithItsGuardAndKeepsItsOwnSpan) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x7000;
+  F.Name = "take";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"result", Word}};
+  HighStmt Guard, Yes, No;
+  Yes.Addr = 0x7004;
+  Yes.Kind = No.Kind = StmtKind::Return;
+  Yes.RetVal = flowWord(1, 8, true);
+  No.RetVal = HighExpr::makeConst(0, 8);
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = flowWord(0, 8, true);
+  Guard.Body = {Yes};
+  F.Body = {Guard, No};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  for (bool Wide : {false, true}) {
+    const std::string Name = Wide ? std::string(96, 'x') : "result";
+    F.Params[1].Name = Name;
+    HighSourceMap Origins = {observeHighStatement(F.Entry, {Yes.Addr, 0}, Yes)};
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto C = Emit(&Map);
+    EXPECT_EQ(Emit(), C);
+    const std::string Ret = "return " + Name + ";";
+    EXPECT_NE(
+        C.find(Wide ? "if (ready) {\n        " + Ret : "if (ready) " + Ret),
+        std::string::npos)
+        << C;
+    ASSERT_EQ(Map.Anchors.size(), 1u) << C;
+    const auto &Span = Map.Anchors.front().Span;
+    EXPECT_EQ(Span.Begin, C.find(Ret)) << C;
+    EXPECT_GE(Span.End, Span.Begin + Ret.size());
+  }
+  F.Params[1].Name = "result";
+  F.Body.front().Body.front().RetVal = HighExpr::makeUndef(8);
+  const auto Unknown = Emit();
+  EXPECT_NE(Unknown.find("if (ready) {"), std::string::npos) << Unknown;
+  EXPECT_NE(Unknown.find("__builtin_trap()"), std::string::npos) << Unknown;
+  F.Body.front().Body.front() = Yes;
+  HighStmt Before;
+  Before.Kind = StmtKind::Call;
+  Before.CallExpr = HighExpr::makeCall("observe", 0x9000, {});
+  F.Body.front().Body.insert(F.Body.front().Body.begin(), Before);
+  const auto Busy = Emit();
+  EXPECT_NE(Busy.find("if (ready) {"), std::string::npos) << Busy;
+  EXPECT_LT(Busy.find("observe(", Busy.find("if (ready)")),
+            Busy.find("return result;"))
+      << Busy;
+}
+
 TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
