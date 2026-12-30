@@ -279,6 +279,15 @@ def enum_register(values):
         elif expr in previous:
             # An alias can reset the following implicit sequence.
             value = previous[expr]
+        elif "|" in expr:
+            # Timer modes combine flags from this same enum. A union of
+            # nonnegative 32-bit values has the same bits after promotion.
+            value = 0
+            for operand in expr.split("|"):
+                flag = previous.get(operand.strip())
+                if flag is None or flag < 0:
+                    return None
+                value |= flag
         elif literal := ENUM_LITERAL.fullmatch(expr):
             minus, digits, unsigned = literal.groups()
             value = int(digits, 0)

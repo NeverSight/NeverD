@@ -262,6 +262,17 @@ int no_mixed(enum mixed input);
             kernel.write_text(use + prototypes + "enum event { CONFLICT = -1 };\n")
             self.assertEqual(list(public_declarations(build, (), True)), [])
 
+    def test_enum_flags_can_only_combine_prior_nonnegative_enumerators(self):
+        flags = "DEFAULT = 0, SOFT = 1, REL = 2, CPU = 4, HIGH = 1U << 31, "
+        self.assertEqual(enum_register(flags + "BOTH = SOFT | REL, PIN = BOTH|CPU"), "j")
+        self.assertEqual(enum_register(flags + "ALL = DEFAULT | SOFT |\n CPU | HIGH"), "j")
+        self.assertIsNone(enum_register("LO = 0x7fffffff, HI = 1U << 31, X = LO|HI, NEXT"))
+        for expr in ("SOFT | 2", "SOFT || REL", "SOFT |", "SOFT | UNKNOWN",
+                     "SOFT | NEG", "SOFT | SOFT + REL", "SOFT | LATER"):
+            with self.subTest(expr=expr):
+                self.assertIsNone(enum_register(flags.replace("HIGH = 1U << 31", "NEG = -1") +
+                                                "X = " + expr + ", LATER"))
+
     def test_enum_literal_type_controls_negation_and_shift_limit(self):
         self.assertEqual(enum_register("A = -0x80000000, B = A"), "j")
         self.assertEqual(enum_register("A = -0xffffffff, B = -1"), "i")
