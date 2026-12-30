@@ -4,14 +4,16 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "neverd/loader/COFF/COFFUnwindARM.h"
-
 #include "COFFUnwindARMDetail.h"
+
+#include "neverd/Limits.h"
+#include "neverd/loader/COFF/COFFUnwindARM.h"
 
 #include "llvm/ADT/bit.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace neverd::coff_loader {
@@ -235,6 +237,53 @@ ARMUnwindDecode decodeARM32UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
     Builder.degrade(ExceptionParseStatus::Partial,
                     "unwind codes end without a terminator");
   return Result;
+}
+
+std::optional<uint32_t> thumbR7FrameBytes(const ExceptionFunction &F,
+                                          uint32_t LocalBytes,
+                                          uint16_t SavedMask, bool Homes) {
+  using Kind = UnwindOperationKind;
+  constexpr unsigned Word = sizeof(uint32_t), Half = sizeof(uint16_t);
+  constexpr uint16_t LR = 1u << kARMLinkRegister;
+  constexpr uint16_t FP = 1u << arm_unwind_detail::kARMFramePointer;
+  constexpr uint16_t R7 = 1u << 7;
+  // These frames save a subset of R4-R11 and LR. A high register needs
+  // a wide push. Saving R11 accompanies the setup of the frame chain.
+  if (F.Encoding != ExceptionEncoding::ARM32Unpacked ||
+      F.ParseStatus != ExceptionParseStatus::Complete ||
+      (SavedMask & (R7 | LR)) != (R7 | LR) || (SavedMask & ~(0x0ff0u | LR)) ||
+      !LocalBytes || LocalBytes % Word || LocalBytes > limits::kMaxFrameSize)
+    return {};
+  const bool Wide = (SavedMask & 0x0f00u) != 0;
+  const bool Guard = F.GSCookie.has_value();
+  const unsigned Saved = llvm::popcount(SavedMask) * Word;
+  const uint32_t Stack =
+      LocalBytes + Saved + (Homes ? 2 * Word : 0) + (Guard ? Word : 0);
+  const auto &Ops = F.UnwindOperations;
+  size_t I = 0;
+  unsigned Prologue = 0;
+  const auto Step = [&](Kind K, unsigned Bytes, unsigned Offset = 0,
+                        unsigned Mask = 0) {
+    if (I == Ops.size())
+      return false;
+    const auto &Op = Ops[I++];
+    Prologue += Bytes;
+    return Op.Kind == K && Op.InstructionSize == Bytes &&
+           Op.StackOffset == Offset &&
+           (!Mask || (Op.RegisterClass == UnwindRegisterClass::GeneralPurpose &&
+                      Op.RegisterMask == Mask));
+  };
+  if (Stack > limits::kMaxFrameSize || Stack % (2 * Word) ||
+      !Step(Kind::SetStackPointerFromRegister, Half, 0, R7) ||
+      !Step(Kind::AllocateStack, Half, LocalBytes) ||
+      (Guard && !Step(Kind::AllocateStack, Word, Word)) ||
+      ((SavedMask & FP) && !Step(Kind::Nop, Word)) ||
+      !Step(Kind::SaveRegisterPairPreIndexed, Wide ? Word : Half, Saved,
+            SavedMask) ||
+      (Homes && !Step(Kind::AllocateStack, Half, 2 * Word)) ||
+      !Step(Kind::End, 0) || Prologue != F.PrologueSize)
+    return {};
+  return Stack;
 }
 
 } // namespace neverd::coff_loader

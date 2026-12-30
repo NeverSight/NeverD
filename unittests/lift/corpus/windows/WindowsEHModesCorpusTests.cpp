@@ -14,6 +14,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -2295,6 +2296,68 @@ TEST(WindowsEHModesCorpus, ThumbCookieAccountsForTheSlotInItsCaller) {
                   !Offset);
       }
     }
+  }
+}
+
+TEST(WindowsEHModesCorpus, ThumbGuardWithoutArgumentHomesRestoresItsRegisters) {
+  for (bool Wide : {false, true}) {
+    const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                       "corpus/windows-eh/msvc" / (Wide ? "" : "vs2019") /
+                       "arm/native/gs/o2/windows-seh-tests/"
+                       "xcpt4-msvc-arm-native-gs-o2.exe";
+    SCOPED_TRACE(Input.string());
+    auto Reader = Loader::create(Input);
+    ASSERT_TRUE(Reader);
+    auto Image = Reader->load(Input);
+    ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    auto Low = Builder.build(*Image, Dec, 0x401308);
+    ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->GSCookie);
+    const auto Sites = [&] {
+      return seh_local_unwind::arm32CookieSites(*Image, Low);
+    };
+    auto Pair = Sites();
+    ASSERT_TRUE(Pair);
+    EXPECT_EQ(Pair->Save, Wide ? 0x40130cu : 0x40130au);
+    EXPECT_EQ(Pair->Check, Wide ? 0x4029ecu : 0x4029bau);
+    EXPECT_EQ(Pair->Offset, Wide ? -28 : -24);
+    // An equal stack delta does not certify which registers unwind restores.
+    auto &Codes = Low.ExceptionMetadata->UnwindOperations;
+    ASSERT_GE(Codes.size(), 5u);
+    ASSERT_EQ(Codes[3].RegisterMask, Wide ? 0x41f0u : 0x40f0u);
+    Codes[3].RegisterMask ^= 0x18;
+    EXPECT_FALSE(Sites());
+    Codes[3].RegisterMask ^= 0x18;
+    Codes[0].RegisterMask ^= 0xc0; // R6 in place of R7
+    EXPECT_FALSE(Sites());
+    Codes[0].RegisterMask ^= 0xc0;
+    Codes[1].StackOffset += 4;
+    Codes[2].StackOffset -= 4;
+    EXPECT_FALSE(Sites());
+    Codes[2].StackOffset += 4;
+    Codes[1].StackOffset -= 4;
+    EXPECT_TRUE(Sites());
+    // Exchange R4 for R3 without changing the number of words. Also try
+    // changing only the local deallocation immediately before the BL.
+    const va_t Mask = Wide ? 2 : 0;
+    for (va_t At :
+         {Low.Entry + Mask, Pair->Check + 4 + Mask, Pair->Check - 2}) {
+      const auto *Byte = Image->readVA(At, 1);
+      ASSERT_TRUE(Byte);
+      const uint8_t Original = *Byte;
+      const uint8_t Changed = Original ^ (At == Pair->Check - 2 ? 1 : 0x18);
+      ASSERT_TRUE(Image->writeVA(At, &Changed, 1));
+      EXPECT_FALSE(Sites()) << At;
+      ASSERT_TRUE(Image->writeVA(At, &Original, 1));
+    }
+    ASSERT_TRUE(Sites());
+    auto &GS = *Low.ExceptionMetadata->GSCookie;
+    GS.CookieOffset -= 4;
+    GS.Payload.front() = GS.CookieOffset | 1;
+    EXPECT_FALSE(Sites());
   }
 }
 

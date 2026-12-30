@@ -20,6 +20,7 @@
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFUnwindARM.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/object/COFFThumbMove.h"
 #include "neverd/support/BranchEncoding.h"
@@ -164,11 +165,16 @@ bool matchesBL(const BinaryImage &I, const LowBlock &B,
          Call.Output == NdVar::reg(armreg::R0, Word);
 }
 
-/// Both prologues save the two incoming values, the nonvolatile registers
-/// and LR, call the push helper, allocate locals and set R7. Require the
-/// matching pops and the same slot displacement in the unwind record.
-std::optional<CookiePair> owner(const BinaryImage &I, const LowFunc &F,
-                                va_t Cookie) {
+struct GuardFrame {
+  va_t Open;
+  va_t End;
+  unsigned StackBytes;
+};
+
+/// Match the register saves, the call of the push helper, the local
+/// allocation and R7. Require the inverse sequence on return and the
+/// same slot displacement in the unwind record.
+std::optional<GuardFrame> guardFrame(const BinaryImage &I, const LowFunc &F) {
   const auto &EH = *F.ExceptionMetadata;
   const auto &GS = *EH.GSCookie;
   // ARM's one-word aligned form decodes the word by subtracting it
@@ -176,39 +182,62 @@ std::optional<CookiePair> owner(const BinaryImage &I, const LowFunc &F,
   if (GS.ParseStatus != ExceptionParseStatus::Complete || !GS.HasAlignment ||
       GS.Alignment || GS.AlignmentBaseOffset || GS.Payload.size() != Word ||
       read32le(GS.Payload.data()) != (uint32_t(GS.CookieOffset) | 1u) ||
-      EH.Personality != ExceptionPersonality::GSHandlerCheckSEH ||
       EH.Encoding != ExceptionEncoding::ARM32Unpacked ||
       EH.CodeRange.size() < 18 || !EH.PrologueSize)
     return {};
+  if (EH.Personality != ExceptionPersonality::GSHandlerCheckSEH)
+    return {};
   const auto *Pro = I.readVA(F.Entry, 18);
-  if (!Pro || read16le(Pro) != 0xb403)
+  if (!Pro)
     return {};
-  const bool FP = matches(Pro + 2, {0xe92d, 0x4890, 0xf10d, 0x0b08});
-  if (!FP && read16le(Pro + 2) != 0xb590)
+  const bool Homes = read16le(Pro) == 0xb403;
+  auto Pair =
+      [&](uint16_t Mask, unsigned Prefix,
+          std::initializer_list<uint16_t> Pops) -> std::optional<GuardFrame> {
+    const unsigned Suffix = Pops.size() * sizeof(uint16_t);
+    if (EH.CodeRange.size() < Prefix + BLBytes + 4 + 2 + BLBytes + Suffix)
+      return {};
+    const va_t Open = F.Entry + Prefix;
+    const va_t End = EH.CodeRange.End - Suffix - BLBytes;
+    const auto *Epi = I.readVA(End - 2, 2 + BLBytes + Suffix);
+    const auto Sub = read16le(Pro + Prefix + BLBytes);
+    if (F.Blocks.front().EndAddr < Open + BLBytes || (Sub & 0xff80) != 0xb080 ||
+        !(Sub & 0x7f) || read16le(Pro + Prefix + BLBytes + 2) != 0x466f ||
+        !Epi || read16le(Epi) != (Sub ^ 0x80) ||
+        !matches(Epi + 2 + BLBytes, Pops))
+      return {};
+    const unsigned Locals = (Sub & 0x7f) * Word;
+    const auto Stack = coff_loader::thumbR7FrameBytes(EH, Locals, Mask, Homes);
+    if (!Stack || GS.CookieOffset != -int(*Stack - Locals))
+      return {};
+    return GuardFrame{Open, End, *Stack};
+  };
+  // With homes for R0-R1, the final LDR consumes both homes after LR.
+  if (matches(Pro, {0xb403, 0xe92d, 0x4890, 0xf10d, 0x0b08}))
+    return Pair(0x4890, 10, {0xe8bd, 0x0890, 0xf85d, 0xfb0c});
+  if (matches(Pro, {0xb403, 0xb590}))
+    return Pair(0x4090, 4, {0xbc90, 0xf85d, 0xfb0c});
+  // With no homes, the pop restores R4-R8 or R4-R7 and returns directly.
+  if (matches(Pro, {0xe92d, 0x41f0}))
+    return Pair(0x41f0, 4, {0xe8bd, 0x81f0});
+  if (read16le(Pro) == 0xb5f0)
+    return Pair(0x40f0, 2, {0xbdf0});
+  return {};
+}
+
+std::optional<CookiePair> owner(const BinaryImage &I, const LowFunc &F,
+                                va_t Cookie) {
+  const auto Layout = guardFrame(I, F);
+  if (!Layout)
     return {};
-  const unsigned Saved = FP ? 24 : 20;
-  const unsigned Prefix = FP ? 10 : 4;
-  const unsigned Suffix = FP ? 8 : 6;
-  const va_t Open = F.Entry + Prefix;
-  const va_t End = EH.CodeRange.End - Suffix - BLBytes;
-  const auto *Epi = I.readVA(End - 2, 2 + BLBytes + Suffix);
-  const auto Sub = read16le(Pro + Prefix + BLBytes);
-  if (End <= Open + BLBytes + 4 || F.Blocks.front().EndAddr < Open + BLBytes ||
-      (Sub & 0xff80) != 0xb080 || !(Sub & 0x7f) ||
-      read16le(Pro + Prefix + BLBytes + 2) != 0x466f || !Epi ||
-      read16le(Epi) != (Sub ^ 0x80) ||
-      !(FP ? matches(Epi + 6, {0xe8bd, 0x0890, 0xf85d, 0xfb0c})
-           : matches(Epi + 6, {0xbc90, 0xf85d, 0xfb0c})) ||
-      GS.CookieOffset != -int(Saved + Word))
-    return {};
+  const auto [Open, End, StackBytes] = *Layout;
   size_t Work = limits::kMaxSEHEstablisherFrameWork;
   auto Frame = sehLocalUnwindConvention(F, getTargetRegInfo(Arch::ARM), Work);
   if (!Frame) {
     llvm::consumeError(Frame.takeError());
     return {};
   }
-  if (!Frame->CookieInCallee ||
-      Frame->BodySP != -int(Saved + (Sub & 0x7f) * Word))
+  if (!Frame->CookieInCallee || Frame->BodySP != -int(StackBytes - Word))
     return {};
   auto Save = directBL(I, Open);
   if (!Save || directBL(I, End) != *Save + Pop || !runtime(I, *Save, Cookie))

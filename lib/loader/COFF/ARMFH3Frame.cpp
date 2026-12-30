@@ -11,8 +11,8 @@
 
 #include "neverd/loader/COFF/ARMFH3Frame.h"
 
-#include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFUnwindARM.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -99,7 +99,6 @@ const ExceptionFunction *armFH3Parent(const BinaryImage &Image,
 
 std::optional<ThumbFH3Frame> thumbFH3Frame(const BinaryImage &Image,
                                            const ExceptionFunction &Parent) {
-  using Kind = UnwindOperationKind;
   const auto Begin = Parent.CodeRange.Begin;
   const auto End = Parent.CodeRange.End;
   const bool Guard = Parent.GSCookie.has_value();
@@ -130,20 +129,6 @@ std::optional<ThumbFH3Frame> thumbFH3Frame(const BinaryImage &Image,
       End - Begin - Prologue < 2 * Word)
     return {};
 
-  // The unwinder works back from MOV R7,SP. Recover the inverse of each
-  // instruction, including the optional call that pushes one cookie word.
-  const auto &Ops = Parent.UnwindOperations;
-  size_t I = 0;
-  const auto Step = [&](Kind K, unsigned Bytes, unsigned Stack = 0,
-                        unsigned Mask = 0) {
-    if (I == Ops.size())
-      return false;
-    const auto &Op = Ops[I++];
-    return Op.Kind == K && Op.InstructionSize == Bytes &&
-           Op.StackOffset == Stack &&
-           (!Mask || (Op.RegisterClass == UnwindRegisterClass::GeneralPurpose &&
-                      Op.RegisterMask == Mask));
-  };
   size_t At = 0;
   const auto Take = [&](uint16_t Insn) {
     if (At >= Prologue || readLE<uint16_t>(Body + At) != Insn)
@@ -165,19 +150,11 @@ std::optional<ThumbFH3Frame> thumbFH3Frame(const BinaryImage &Image,
       readLE<uint16_t>(Body + At + Half) != 0x466f)
     return {};
   const auto Locals = (Sub & 0x7f) * Word;
-  const unsigned Saved = (FP ? 3u : 2u) * Word;
-  const unsigned Stack =
-      Locals + Saved + (Homes ? 2 * Word : 0) + (Guard ? Word : 0);
-  if (Stack > limits::kMaxFrameSize || Stack % (2 * Word) ||
-      !Step(Kind::SetStackPointerFromRegister, Half, 0, 1u << 7) ||
-      !Step(Kind::AllocateStack, Half, Locals) ||
-      (Guard && !Step(Kind::AllocateStack, Word, Word)) ||
-      (FP && !Step(Kind::Nop, Word)) ||
-      !Step(Kind::SaveRegisterPairPreIndexed, FP ? Word : Half, Saved,
-            FP ? 0x4880u : 0x4080u) ||
-      (Homes && !Step(Kind::AllocateStack, Half, 2 * Word)) ||
-      !Step(Kind::End, 0))
+  const auto Size =
+      thumbR7FrameBytes(Parent, Locals, FP ? 0x4880u : 0x4080u, Homes);
+  if (!Size)
     return {};
+  const unsigned Stack = *Size;
 
   // MSVC initializes the pair of unwind state words to -2. Their address
   // is stated relative to incoming SP in FuncInfo, and relative to R7 here.
