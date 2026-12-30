@@ -77,6 +77,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -111,17 +112,39 @@ namespace neverd {
 
 namespace {
 
-bool hasObjectFunctionNameAt(const BinaryImage *Img, BinaryFormat Format,
-                             va_t Address, llvm::StringRef Name) {
+/// Only the exact address and spelling prove that a leading underscore
+/// belongs to the object format. Index only the queries for this emission so
+/// memory stays bounded by the functions under consideration.
+using ObjectFunctionNames =
+    llvm::DenseMap<std::pair<va_t, llvm::StringRef>, bool>;
+
+ObjectFunctionNames
+collectObjectFunctionNames(const BinaryImage *Img, BinaryFormat Format,
+                           llvm::ArrayRef<MedFunc> Funcs,
+                           llvm::ArrayRef<MedFunc> Declarations) {
+  ObjectFunctionNames Names;
   if (!Img || Format != BinaryFormat::MachO)
-    return false;
-  for (const Symbol &Sym : Img->Symbols)
-    if (Sym.Addr == Address && Sym.Name == Name)
-      return true;
-  for (const Export &Exp : Img->Exports)
-    if (Exp.Addr == Address && Exp.Name == Name)
-      return true;
-  return false;
+    return Names;
+  for (auto Functions : {Funcs, Declarations})
+    for (const MedFunc &Func : Functions)
+      if (llvm_name::fromObjectSymbol(Func.Name, Format) != Func.Name)
+        Names.try_emplace({Func.Entry, Func.Name}, false);
+
+  size_t Missing = Names.size();
+  auto Match = [&](const auto &Symbols) {
+    for (const auto &Symbol : Symbols) {
+      if (!Missing)
+        return;
+      auto It = Names.find({Symbol.Addr, Symbol.Name});
+      if (It != Names.end() && !It->second) {
+        It->second = true;
+        --Missing;
+      }
+    }
+  };
+  Match(Img->Symbols);
+  Match(Img->Exports);
+  return Names;
 }
 
 /// Records on \p Func's function the blocks a termination handler's local
@@ -1669,6 +1692,8 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // named keeps the name, and a later one takes its entry address after it,
   // as an import's namesake does. Every shard names the same functions in
   // the same order, so all agree.
+  const ObjectFunctionNames ObjectNames =
+      collectObjectFunctionNames(Img, Fmt, Funcs, Declarations);
   std::map<std::string, va_t, std::less<>> NameOwners;
   const auto NameFunction = [&](const MedFunc &F) {
     std::string EmittedName = F.Name;
@@ -1687,7 +1712,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
          (!PersonalityObjectName.empty() &&
           SourceName == PersonalityObjectName)))
       EmittedName = (kAutoFuncPrefix + llvm::utohexstr(F.Entry)).str();
-    else if (hasObjectFunctionNameAt(Img, Fmt, F.Entry, F.Name))
+    else if (!ObjectNames.empty() && ObjectNames.lookup({F.Entry, F.Name}))
       EmittedName = llvm_name::fromObjectSymbol(F.Name, Fmt).str();
     // A function lifted under an import's name is not that import, which
     // keeps the name for its external declaration.  An import's stub
