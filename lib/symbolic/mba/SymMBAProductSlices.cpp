@@ -5280,6 +5280,199 @@ bool directFieldMix(const SymContext &Ctx, SymRef V) {
   return Product && Shift;
 }
 
+// For a product mixing extracted fields and data-dependent shifts,
+// keep one reading per (word, observed prefix) for this request only.
+// A fixed extract shortens its immediate input's live prefix, never
+// a different use of that input. Colliding keys are simply revisited.
+struct ShiftedProduct {
+  SymContext &Ctx;
+  using Children = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+  struct Reading {
+    SymRef Node, Result;
+    unsigned Live = 0;
+  };
+  using Readings = std::array<Reading, limits::kMaxBooleanBoundaryNodes>;
+  Readings Seen;
+  size_t Remaining, Work = 0;
+  bool Field = false, Shift = false;
+
+  unsigned prefix(SymRef Parent, SymRef V) const {
+    return Ctx.op(Parent) == SymOp::Extract
+               ? Ctx.width(Parent) + Ctx.node(Parent).Aux
+               : Ctx.width(V);
+  }
+
+  // Measure the same traversal used to rebuild. Charge a reference
+  // at every use, and the local reading and rebuild on a first visit.
+  bool measure(SymRef V, unsigned Live) {
+    if (!Remaining || Ctx.width(V) > 64 ||
+        Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+      return false;
+    --Remaining;
+    ++Work;
+    if (!Ctx.numOperands(V))
+      return true;
+    auto &Entry = Seen[V.index() % Seen.size()];
+    if (Entry.Node == V && Entry.Live == Live)
+      return true;
+    if (!Entry.Node)
+      Entry = {V, {}, Live};
+    Work += 2;
+    const auto Op = Ctx.op(V);
+    Field |= Op == SymOp::Extract;
+    // Leave masked sign extension and compound shifted values
+    // to the general reader; either may need a fresh projection.
+    if (Op == SymOp::And && Ctx.isConst(Ctx.operand(V, 0)) &&
+        llvm::any_of(Ctx.operands(V).drop_front(),
+                     [&](SymRef X) { return Ctx.op(X) == SymOp::SExt; }))
+      return false;
+    if ((Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
+        !Ctx.isConst(Ctx.operand(V, 1))) {
+      auto X = Ctx.operand(V, 0);
+      if (Ctx.op(X) == SymOp::Not)
+        X = Ctx.operand(X, 0);
+      if (!Ctx.isVar(X))
+        return false;
+      Shift = true;
+    }
+    return llvm::all_of(Ctx.operands(V),
+                        [&](SymRef X) { return measure(X, prefix(V, X)); });
+  }
+
+  SymRef inverted(SymRef V) {
+    if (Ctx.op(V) == SymOp::Not)
+      return Ctx.operand(V, 0);
+    if (Ctx.op(V) == SymOp::Xor && Ctx.numOperands(V) == 2)
+      for (unsigned I = 0; I < 2; ++I) {
+        auto X = Ctx.operand(V, I);
+        if (Ctx.op(X) == SymOp::Not)
+          return Ctx.mkXor(Ctx.operand(X, 0), Ctx.operand(V, 1 - I));
+      }
+    return {};
+  }
+
+  // A nested parity/carry pair may itself be the input to the
+  // shift. Check the original words, not just the operator names.
+  SymRef innerPair(SymRef A, SymRef B, uint64_t K) {
+    if (Ctx.op(A) == SymOp::And && K == 1)
+      std::swap(A, B);
+    if (Ctx.op(B) != SymOp::And || Ctx.numOperands(B) != 2 ||
+        Ctx.operands(A) != Ctx.operands(B))
+      return {};
+    const auto Op = Ctx.op(A);
+    auto X = Ctx.operand(B, 0), Y = Ctx.operand(B, 1);
+    if ((Op == SymOp::Or && K == 1) || (Op == SymOp::Xor && K == 2))
+      return Ctx.mkAdd(X, Y);
+    if (Op == SymOp::Xor && K == 1)
+      return Ctx.mkOr(X, Y);
+    return {};
+  }
+
+  SymRef sum(SymRef R, SymRef A, SymRef B, unsigned Live) {
+    const auto W = Ctx.width(R);
+    const auto Mask = llvm::maskTrailingOnes<uint64_t>(Live);
+    if (scaledAtom(Ctx, A))
+      std::swap(A, B);
+    uint64_t K = 1;
+    if (scaledAtom(Ctx, B)) {
+      K = Ctx.constWords(Ctx.operand(B, 0)).front() & Mask;
+      B = Ctx.operand(B, 1);
+      if (!K)
+        return A;
+    }
+    if (auto Joined = innerPair(A, B, K))
+      return Joined;
+    const bool Invert = Ctx.op(A) == SymOp::Not;
+    const auto X = Invert ? Ctx.operand(A, 0) : A;
+    // ~X - ~Y = Y - X. In one bit addition has the same residue.
+    if (Invert && K == Mask && Ctx.op(B) == SymOp::Not)
+      return Ctx.mkSub(Ctx.operand(B, 0), X);
+    // Collect X + k*(X+Y). If k reaches exactly the last live
+    // bit, XOR may replace addition without changing that parity.
+    if (Ctx.numOperands(B) != 2 ||
+        (Ctx.op(B) != SymOp::Add &&
+         !(Ctx.op(B) == SymOp::Xor && K == (uint64_t(1) << (Live - 1)))))
+      return R;
+    for (unsigned I = 0; I < 2; ++I) {
+      if (Ctx.operand(B, I) != X)
+        continue;
+      const auto Y = Ctx.operand(B, 1 - I);
+      auto U = Ctx.mkMul(Ctx.mkConst(W, (Invert ? K - 1 : K + 1) & Mask), X);
+      auto V = Ctx.mkMul(K == Mask ? Ctx.mkOnes(W) : Ctx.mkConst(W, K), Y);
+      return Invert ? Ctx.mkAdd({Ctx.mkOnes(W), U, V}) : Ctx.mkAdd(U, V);
+    }
+    return R;
+  }
+
+  SymRef fold(SymRef R, unsigned Live) {
+    const auto Op = Ctx.op(R);
+    if (isLogicalSelfShift(Ctx, R))
+      return Ctx.mkZero(Ctx.width(R));
+    if (Op == SymOp::Not)
+      if (auto A = inverted(Ctx.operand(R, 0)))
+        return A;
+    const auto N = Ctx.numOperands(R);
+    if (Op == SymOp::Add && N == 3)
+      for (unsigned I = 0; I < 3; ++I)
+        if (isDirectComplement(Ctx, Ctx.operand(R, I),
+                               Ctx.operand(R, (I + 1) % 3)))
+          return Ctx.mkAdd(Ctx.mkOnes(Ctx.width(R)),
+                           Ctx.operand(R, (I + 2) % 3));
+    if (N != 2)
+      return R;
+    auto A = Ctx.operand(R, 0), B = Ctx.operand(R, 1);
+    if (Op == SymOp::Add)
+      return sum(R, A, B, Live);
+    if (Op == SymOp::And || Op == SymOp::Or)
+      if (auto X = inverted(A))
+        if (auto Y = inverted(B))
+          return Ctx.mkNot(Op == SymOp::And ? Ctx.mkOr(X, Y) : Ctx.mkAnd(X, Y));
+    return R;
+  }
+
+  SymRef visit(SymRef V, unsigned Live) {
+    if (!Ctx.numOperands(V))
+      return V;
+    auto &Entry = Seen[V.index() % Seen.size()];
+    const bool Cached = Entry.Node == V && Entry.Live == Live;
+    if (Cached && Entry.Result)
+      return Entry.Result;
+    Children Ops(Ctx.operands(V));
+    bool Changed = false;
+    for (auto &X : Ops) {
+      auto Y = visit(X, prefix(V, X));
+      Changed |= X != Y;
+      X = Y;
+    }
+    auto R = fold(Changed ? Ctx.rebuild(V, Ops) : V, Live);
+    if (Cached)
+      Entry.Result = R;
+    return R;
+  }
+};
+
+SymRef readShiftedProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                          size_t Bytes) {
+  const auto Cost = readingCost(Ctx, Root);
+  if (Ctx.op(Root) != SymOp::Mul || Ctx.width(Root) > 64 ||
+      Cost > limits::kMaxBooleanBoundaryNodes || !Budget.canConsume(Cost) ||
+      Budget.available() / kFactorPasses >= limits::kStructuralFactorMaxEdges ||
+      sizeof(ShiftedProduct) > Bytes ||
+      Cost > (Bytes - sizeof(ShiftedProduct)) /
+                 (2 * sizeof(ShiftedProduct::Children)))
+    return {};
+  // Printed signs can hide a literal edge. Bound both recursion
+  // and the storage of owned operand lists before building nodes.
+  ShiftedProduct Pass{Ctx, {}, 2 * Cost};
+  const auto W = Ctx.width(Root);
+  if (!Pass.measure(Root, W) || !Pass.Field || !Pass.Shift ||
+      !Budget.canConsume(Pass.Work))
+    return {};
+  Budget.consume(Pass.Work);
+  auto R = Pass.visit(Root, W);
+  return readingScore(Ctx, R) < readingScore(Ctx, Root) ? R : Root;
+}
+
 // Equality of the weighted columns is an integer identity at every
 // bit, so multiplying by the same word preserves carries as well.
 SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5470,6 +5663,11 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             return product::finishProduct(Ctx, Out, Budget,
                                           Bytes - Work * sizeof(SymRef));
           }
+        }
+        if (auto Short = readShiftedProduct(Ctx, Out, Budget,
+                                            Bytes - Work * sizeof(SymRef))) {
+          Status = ProductFold::Local;
+          return Short;
         }
         return Out;
       }

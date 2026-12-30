@@ -1900,3 +1900,104 @@ TEST(SymMBAProductField, CarriesKeepTheirNativeOrWideResidualScale) {
     }
   }
 }
+
+static SymRef shiftedGateProduct(SymContext &C, SymRef X, SymRef Y, SymRef D) {
+  return C.mkAdd(C.mkMul(D, C.mkXor(X, Y)),
+                 C.mkMul({C.mkConst(C.width(X), 2), D, C.mkAnd(X, Y)}));
+}
+
+TEST(SymMBAProductField, ReadsTheTopXorWeightSeparatelyAtEachUse) {
+  for (unsigned W : {3u, 4u}) {
+    const unsigned High = 1u << (W - 1), Mask = 2 * High - 1;
+    for (unsigned K : {High, High / 2, High / 4}) {
+      SCOPED_TRACE(W);
+      SCOPED_TRACE(K);
+      SymContext C;
+      auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+      auto Scale = C.mkConst(W, K);
+      auto V = C.mkAdd(X, C.mkMul(Scale, C.mkXor(X, Y)));
+      auto D = C.mkAShr(Y, X);
+      auto Body = [&](SymRef Word, SymRef Low, SymRef Gates) {
+        auto Field = C.mkZExt(C.mkExtract(Low, 1, W - 2), W);
+        return C.mkXor({Word, Field, D, Gates});
+      };
+      auto In = shiftedGateProduct(C, X, Y,
+                                   Body(V, V, C.mkAnd(C.mkNot(X), C.mkNot(Y))));
+      // The same V feeds a whole word and a field ending one bit earlier.
+      // XOR acts as addition at the last observed bit, not the one below.
+      auto Line = C.mkAdd(C.mkMul(C.mkConst(W, K + 1), X), C.mkMul(Scale, Y));
+      auto Low = K == High ? X : K == High / 2 ? Line : V;
+      auto Expected = C.mkMul(C.mkAdd(X, Y), Body(K == High ? Line : V, Low,
+                                                  C.mkNot(C.mkOr(X, Y))));
+      MBAOptions O;
+      O.VerifySamples = 0;
+      for (unsigned Limit : {128u, 512u, 65536u}) {
+        O.MaxWork = Limit;
+        auto R = simplifyMBADeep(C, In, O);
+        EXPECT_LE(R.Work, Limit);
+        if (Limit == 512) {
+          EXPECT_EQ(R.Expr, Expected);
+          EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+          EXPECT_LT(R.Work, Limit);
+        }
+        SymEvalPlan Result(C, R.Expr);
+        for (unsigned A = 0; A <= Mask; ++A)
+          for (unsigned B = 0; B <= Mask; ++B) {
+            const unsigned U = (A + K * (A ^ B)) & Mask;
+            const unsigned Field = (U >> 1) & (High / 2 - 1);
+            const unsigned Shift = ((B & High) ? B | ~Mask : B) >> A;
+            const unsigned Value = U ^ Field ^ Shift ^ (~A & ~B);
+            ASSERT_EQ(Result.evalU64({A, B}), ((A + B) * Value) & Mask);
+          }
+      }
+    }
+  }
+}
+
+TEST(SymMBAProductField, ReopensShiftedFactorsAfterALocalCompletion) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4), D = C.mkAShr(X, Y);
+  auto V = C.mkAdd(X, C.mkXor(X, Y));
+  auto Field = C.mkZExt(C.mkExtract(V, 1, 2), 4);
+  auto Tail = C.mkAdd({X, D, C.mkNot(C.mkOr(X, D))});
+  auto In = shiftedGateProduct(C, X, Y, C.mkXor(Field, Tail));
+  MBARewriteCache Cache(C);
+  MBAOptions O;
+  O.VerifySamples = 0;
+  O.MaxWork = 512;
+  auto First = simplifyMBADeep(C, In, O, Cache);
+  EXPECT_LT(First.Work, O.MaxWork);
+  auto Same = simplifyMBADeep(C, In, O, Cache);
+  EXPECT_EQ(Same.Expr, First.Expr);
+  EXPECT_EQ(Same.Work, 1u);
+  EXPECT_EQ(Cache.reusedCompletions(), 1u);
+  O.MaxWork = 65536;
+  auto Cold = simplifyMBADeep(C, In, O);
+  auto Hot = simplifyMBADeep(C, In, O, Cache);
+  EXPECT_LT(Cold.SizeAfter, First.SizeAfter);
+  EXPECT_EQ(Hot.Expr, Cold.Expr);
+  EXPECT_EQ(Cache.reusedRoots(), 0u);
+}
+TEST(SymMBAProductField, KeepsInnerCarryAndSharedMaskSumsVisible) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Z = C.mkVar("z", 8);
+  auto A = C.mkVar("a", 8), B = C.mkVar("b", 8), T = C.mkVar("t", 8);
+  auto Count = C.mkZExt(C.mkExtract(T, 1, 3), 8);
+  auto Shift = C.mkShl(X, Count);
+  auto Both = C.mkAnd(A, B), Either = C.mkOr(A, B), Parity = C.mkXor(A, B);
+  auto Sum = C.mkAdd(A, B);
+  auto Check = [&](SymRef Inner, SymRef Reduced) {
+    auto In = shiftedGateProduct(C, Y, Z, C.mkXor(Inner, Shift));
+    auto Expected = C.mkMul(C.mkAdd(Y, Z), C.mkXor(Reduced, Shift));
+    for (unsigned Limit : {128u, 512u}) {
+      MBAOptions O;
+      O.MaxWork = Limit;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(Out.Expr, Expected);
+      EXPECT_LE(Out.Work, Limit);
+    }
+  };
+  Check(C.mkAdd(Parity, C.mkMul(C.mkConst(8, 2), Both)), Sum);
+  Check(C.mkAdd(Either, Both), Sum);
+  Check(C.mkAdd(Parity, Both), Either);
+}
