@@ -642,8 +642,10 @@ extern llvm::cl::opt<std::string> ArchitectureName;
 extern llvm::cl::opt<std::string> ArchitectureView;
 extern llvm::cl::opt<bool> ArchitectureList;
 extern llvm::cl::opt<bool> ArchitectureOptimize;
-using AddressOption =
-    llvm::cl::opt<uint64_t, false, NumericInputParser<uint64_t>>;
+// uint64_t aliases unsigned long on LP64, whose LLVM parser is final.
+// Use the extensible 64-bit specialization for decimal and hex addresses.
+using AddressOption = llvm::cl::opt<unsigned long long, false,
+                                    NumericInputParser<unsigned long long>>;
 extern AddressOption ArchitectureOffset;
 extern AddressOption ArchitectureEntry;
 extern llvm::cl::opt<bool> PluginList;
