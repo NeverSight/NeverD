@@ -86,6 +86,8 @@ En Windows se usan como mínimo 13 píxeles lógicos, Noto Sans SemiBold para el
 
 Hacer doble clic en el nombre de una función en una vista de código la sigue en la misma ventana. Atrás y Adelante permanecen en la ventana de código activa y vuelven a donde estaba: cada salto añade una parada al historial, los clics y las teclas posteriores a un salto no añaden ninguna, y la flecha junto al botón de la barra de herramientas enumera las paradas que alcanza. Hacer doble clic en una etiqueta goto pasa al bloque que etiqueta, y Atrás vuelve al goto.
 
+En el pseudocódigo, haga doble clic en el nombre de una función auxiliar integrada de NeverD, como `neverd_x86_write_mxcsr`. Las declaraciones se despliegan y la vista salta a la definición en el mismo panel. Pulse **Esc** para volver al punto exacto de la llamada y recuperar la posición de desplazamiento y el estado anterior de las declaraciones (plegadas o desplegadas). Para volver a la definición, elija **Saltar a la posición siguiente** en la barra de herramientas o pulse **Ctrl+Enter**.
+
 ## Disposición
 
 Un inicio sin archivo muestra solo el inicio rápido, y **Mostrar al iniciar** decide si el siguiente inicio lo vuelve a mostrar; **Archivo → Inicio rápido** lo muestra en cualquier momento. Cada archivo reciente muestra su formato (ELF, PE, Mach-O, base de datos NeverD o binario sin formato), su nombre, su carpeta y la hora de la última apertura. La posición, el tamaño y el estado maximizado de la ventana se restauran una vez al arrancar, la pantalla completa con F11 dura lo que dura la ejecución actual, y **Ventanas → Cargar escritorio** restaura también la geometría de ventana guardada. El escritorio predeterminado contiene:
