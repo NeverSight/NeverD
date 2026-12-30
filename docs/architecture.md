@@ -33369,7 +33369,11 @@ advances a separate clock.
 
 `LinuxFiles` owns poll/epoll admission, interest sets and non-consuming
 readiness. `LinuxSocketReadiness` is shared with select and receive; every wait
-uses the same `LinuxClock` and scheduler. Epoll registrations borrow description
+uses the same `LinuxClock` and scheduler. Poll scheduler queries check each
+slot up to the first unknown observation without building a result array.
+Only resumption collects per-slot readiness for copyout.
+
+Epoll registrations borrow description
 identity weakly while a pending epoll operation owns its set. No backend owns
 these semantics. `AndroidKernelCalls` adapts libc timeout-copy and errno rules.
 `NativeWait` gives `GuestThreads` only readiness, deadline and resume operations;

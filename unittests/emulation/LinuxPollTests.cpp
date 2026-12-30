@@ -344,6 +344,67 @@ TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
   EXPECT_EQ(word(Base + 104), 3u);
 }
 
+TEST_P(LinuxPoll, PendingErrorOutranksAnArrivalAndAFutureWake) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  Connections.front().Receive.clear();
+  Connections.front().ReceiveEOF = false;
+  Connections.resize(3, Connections.front());
+  Connections[0].ReceiveEvents = {{{1}, 0, 0, 30}};
+  Connections[1].ReceiveEvents = {{{2}, 0, 0, 7}};
+  Connections[2].ReceiveQuietAfterConnectNS = 6;
+  for (unsigned I = 0; I != 3; ++I) {
+    ASSERT_EQ(socket(), 3u + I);
+    entry(I, 3 + I, 1);
+  }
+  word(Base + 104, 20);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, 3, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_FALSE(Thread.Pending->ready());
+  EXPECT_EQ(Thread.Pending->nextWake(), 7u);
+
+  // The second slot is readable now, but the last has no observation.
+  ASSERT_TRUE(Kernel->clock().advanceTo(7, Report));
+  EXPECT_TRUE(Thread.Pending->ready());
+  EXPECT_FALSE(Thread.Pending->nextWake());
+  EXPECT_FALSE(require(Thread.Pending->resume(Report)));
+  EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
+                               "(TCP connection index 2, read readiness), "
+                               "receive quiet through 6 ns elapsed");
+  for (unsigned I = 0; I != 3; ++I)
+    EXPECT_EQ(events(I), 0xa5a5u);
+  EXPECT_EQ(word(Base + 104), 20u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 7u);
+}
+
+TEST_P(LinuxPoll, SuspendedAliasesKeepEverySlotAcrossALargeArray) {
+  constexpr unsigned Count = 65;
+  Options.LinuxFiles->DescriptorLimit = Count;
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  C.ReceiveEvents = {{{0x5a}, 0, 0, 9}};
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  constexpr int32_t FDs[] = {3, -1, 4, -1};
+  for (unsigned I = 0; I != Count; ++I)
+    entry(I, FDs[I % 4], 1);
+  word(Base + 104, 15);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, Count, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_EQ(Thread.Pending->nextWake(), 9u);
+  ASSERT_TRUE(Kernel->clock().advanceTo(9, Report));
+  EXPECT_TRUE(Thread.Pending->ready());
+  for (unsigned I = 0; I != Count; ++I)
+    EXPECT_EQ(events(I), 0xa5a5u);
+  EXPECT_EQ(require(Thread.Pending->resume(Report)), 33u);
+  for (unsigned I = 0; I != Count; ++I)
+    EXPECT_EQ(events(I), I % 2 ? 0u : 1u) << I;
+  EXPECT_EQ(word(Base + 104), 6u);
+  EXPECT_EQ(call(ServiceKind::Read, 4, Base + 128, 1), 1u);
+}
+
 TEST_P(LinuxPoll, StreamIOKeepsTheConnectRelativeQuietEnd) {
   auto &C = Options.LinuxNetwork->Connections.front();
   C.ReceiveEvents = {{C.Receive, 0, 0, 1000000}};

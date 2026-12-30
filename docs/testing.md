@@ -27544,6 +27544,12 @@ deadline; neither output changes while the call is still pending.
 `LinuxPoll.ReconnectingToSamePeerStartsNewSendAndQuietWindows` reuses the
 same FD and peer across a success, a refusal and another success. Only the
 last stream's bytes and absolute quiet deadline apply after reconnecting.
+`LinuxPoll.PendingErrorOutranksAnArrivalAndAFutureWake` puts an uncovered
+descriptor after a future event and a readable slot. The scheduler must
+report the missing observation, not an earlier event or the timeout; neither
+the result slots nor the remaining time may change.
+`LinuxPoll.SuspendedAliasesKeepEverySlotAcrossALargeArray` checks a suspended
+array of duplicate, aliased and ignored descriptors through final copyout.
 
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,
