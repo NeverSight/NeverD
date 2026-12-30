@@ -43,6 +43,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -389,6 +390,33 @@ TEST(SEHFaultCare, OnlyWhatFaultsByItselfNeedsCare) {
 )ir",
                             "  ret i32 %a")),
              Care::None, 0);
+}
+
+TEST(SEHFaultCare, FreezeReusesTheNormalResultOfAnInvoke) {
+  const auto Body = [](llvm::StringRef Argument) {
+    return oneTry("",
+                  (R"ir(
+  %got = invoke i32 @work(i32 )ir" +
+                   Argument + R"ir() to label %on unwind label %dispatch
+on:
+  %stable = freeze i32 %got
+  br label %end
+)ir")
+                      .str(),
+                  R"ir(
+  %result = phi i32 [ %stable, %end ], [ 7, %handler ]
+  ret i32 %result
+)ir");
+  };
+  const std::string C = printed(Body("%a"));
+  const llvm::StringRef Source(C);
+  EXPECT_EQ(Source.count("work("), 1u) << C;
+  EXPECT_TRUE(
+      Source.split("__try {").second.split("__except").first.contains("work("))
+      << C;
+  EXPECT_TRUE(Source.contains("__except")) << C;
+  // A normal-edge result does not make an unproved argument safe to pass.
+  EXPECT_THROW(printed(Body("poison")), std::runtime_error);
 }
 
 TEST(SEHFaultCare, ACallBesideTheFaultDoesNotKeepTheValue) {

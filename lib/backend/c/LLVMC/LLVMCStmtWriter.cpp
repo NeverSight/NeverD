@@ -275,28 +275,28 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       Anchors.push_back(Value);
       continue;
     }
-    if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(Value)) {
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value)) {
       const auto *Callee = Call->getCalledFunction();
       if (Call->hasOperandBundles() ||
           Call->getCallingConv() != llvm::CallingConv::C)
         return false;
-      // The exact supervisor-call lowering has a scalar C helper that
-      // captures the returned register once. Other assembly has no such
-      // contract and cannot acquire a defined result through this proof.
-      const bool Supervisor = modeledSyscallInlineAsm(Architecture, *Call);
-      // An AArch64 address-mode load writes its result register with the
-      // bytes it loads, which C reads as a load instruction's.
-      const bool AddressLoad =
-          !Call->getType()->isVoidTy() &&
-          validateAArch64AddressMemoryCall(Architecture, *Call);
-      // A locked addition or an exchange writes its result register with what
-      // memory held.
-      const bool LockedRead =
-          x86AtomicRmwCallPlan(Architecture, *Call).has_value();
-      if (Call->isInlineAsm() && !Supervisor && !AddressLoad && !LockedRead &&
-          !isAArch64SystemRegisterRead(Architecture, *Call) &&
-          !x86LinuxEntryRegister(Architecture, *Call))
+      // An invoke defines its scalar result only along its normal edge.
+      // writeInvokedCall assigns it there just as for an ordinary call.
+      // The intrinsic and assembly projections below are for calls only.
+      if (!llvm::isa<llvm::CallInst>(Call) &&
+          (!llvm::isa<llvm::InvokeInst>(Call) || Call->isInlineAsm() ||
+           (Callee && Callee->isIntrinsic())))
         return false;
+      if (Call->isInlineAsm()) {
+        const auto &Asm = llvm::cast<llvm::CallInst>(*Call);
+        // Only modeled assembly captures a register or loaded value once.
+        if (!modeledSyscallInlineAsm(Architecture, Asm) &&
+            !validateAArch64AddressMemoryCall(Architecture, Asm) &&
+            !x86AtomicRmwCallPlan(Architecture, Asm) &&
+            !isAArch64SystemRegisterRead(Architecture, Asm) &&
+            !x86LinuxEntryRegister(Architecture, Asm))
+          return false;
+      }
       if (Callee && Callee->isIntrinsic()) {
         // These integer intrinsics have total scalar C projections. Their
         // operands still need the same definedness proof as ordinary integer
@@ -338,7 +338,7 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       }
       // A called pointer is an operand like any other; assembly text is not
       // a value.
-      if (!Callee && !Supervisor && !Call->isInlineAsm()) {
+      if (!Callee && !Call->isInlineAsm()) {
         Users[Call->getCalledOperand()].push_back(Value);
         Work.push_back(Call->getCalledOperand());
       }
