@@ -436,6 +436,152 @@ void addAnchorOp(LowBlock &Block, NdOp Opcode, NdVar Result,
     Op.addInput(Value);
 }
 
+TEST(MedConstantPropagation, OnlyTheDereferenceCanUseAnUnrelocatedWord) {
+  constexpr va_t Slot = 0x404000;
+  constexpr va_t Cell = Slot + 16;
+  enum class Case {
+    Load,
+    Store,
+    Unnamed,
+    Relocatable,
+    Rebased,
+    Code,
+    WrongOwner,
+    Relocation,
+    PreviousFixup,
+    Patched,
+    ChangedTarget,
+    NoFileWord,
+    CrossesObject,
+    Beyond,
+    Dispatch,
+    DispatchTarget,
+    ShortWord
+  };
+  for (auto C : {Case::Load, Case::Store, Case::Unnamed, Case::Relocatable,
+                 Case::Rebased, Case::Code, Case::WrongOwner, Case::Relocation,
+                 Case::Patched, Case::CrossesObject, Case::Beyond,
+                 Case::Dispatch, Case::ShortWord, Case::ChangedTarget,
+                 Case::PreviousFixup, Case::NoFileWord, Case::DispatchTarget}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.LoadsAtLinkAddress = C != Case::Rebased;
+    Image.IsRelocatable = C == Case::Relocatable;
+    Segment Data;
+    Data.VA = Slot;
+    Data.Size = Data.FileSz = 24;
+    Data.Flags =
+        SegmentFlags::Readable |
+        (C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    Data.Data.resize(Data.Size);
+    writePtr(Data.Data.data(), C == Case::Beyond ? Cell + 8 : Cell, true);
+    Image.Segments.push_back(Data);
+    Section Storage;
+    Storage.VA = Slot;
+    Storage.Size = Storage.FileSz = Data.Size;
+    if (C == Case::NoFileWord)
+      Storage.FileSz = 7;
+    Storage.Name = ".data";
+    Storage.Flags = Data.Flags;
+    Storage.Type = llvm::ELF::SHT_PROGBITS;
+    Image.Sections.push_back(Storage);
+    if (C != Case::Unnamed) {
+      Image.Symbols.push_back({"word", Slot, 8});
+      Image.Symbols.push_back(
+          {"object", Cell, C == Case::CrossesObject ? 2U : 4U});
+    }
+    if (C == Case::Relocation)
+      Image.DataPtrRelocSlots.insert(Slot);
+    if (C == Case::PreviousFixup)
+      Image.CodePtrRelocSlots.insert(Slot - 7);
+    if (C == Case::Patched)
+      Image.BytePatchRanges.emplace_back(Slot + 7, 1);
+    if (C == Case::ChangedTarget)
+      Image.BytePatchRanges.emplace_back(Cell + 3, 1);
+
+    LowFunc Low;
+    Low.Entry = 0x401000;
+    Low.Name = "access_through_word";
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 32;
+    const auto Place =
+        NdVar::dataAddress(Slot, 8, C == Case::WrongOwner ? Cell : Slot);
+    const auto Raw = NdVar::reg(x86reg::RDX, 8);
+    const auto Value = NdVar::reg(x86reg::RAX, 4);
+    if (C == Case::ShortWord) {
+      const auto Part = NdVar::tmp(0x100, 4);
+      addAnchorOp(Block, NdOp::LOAD, Part, {Place});
+      addAnchorOp(Block, NdOp::INT_ZEXT, Raw, {Part});
+    } else
+      addAnchorOp(Block, NdOp::LOAD, Raw, {Place});
+    if (C == Case::Store)
+      addAnchorOp(Block, NdOp::STORE, {}, {Raw, NdVar::scalar(7, 4)});
+    else
+      addAnchorOp(Block, NdOp::LOAD, Value, {Raw});
+    // The integer observer must still see the unmodified slot bits.
+    addAnchorOp(Block, NdOp::RETURN, {}, {Raw});
+    if (C == Case::Dispatch || C == Case::DispatchTarget) {
+      JumpTable Table;
+      Table.InsnAddr = Low.Entry;
+      Table.AnalysisOnly = true;
+      Table.HasBaseAddr = true;
+      Table.BaseAddr = C == Case::Dispatch ? Slot : Cell;
+      Table.EntrySize = Table.EntryStride = 8;
+      Table.StorageRanges.push_back({Table.BaseAddr, 8, 8, 1});
+      Low.JumpTables.push_back(std::move(Table));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "unrelocated-word"));
+    const bool Expected =
+        C == Case::Load || C == Case::Store || C == Case::Unnamed;
+    unsigned Selects = 0, Reads = 0, Returns = 0, Accesses = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode == NdOp::LOAD && Op.Inputs[0].isConst())
+          ++Reads;
+        if ((Op.Opcode == NdOp::LOAD && !Op.Inputs[0].isConst()) ||
+            Op.Opcode == NdOp::STORE) {
+          ++Accesses;
+          const auto *Source = sumOf(Med, Op.Inputs[0]);
+          ASSERT_NE(Source, nullptr);
+          EXPECT_EQ(Source->Opcode == NdOp::SELECT, Expected);
+        }
+        if (Op.Opcode == NdOp::RETURN) {
+          ++Returns;
+          const auto *Source = sumOf(Med, Op.Inputs[0]);
+          ASSERT_NE(Source, nullptr);
+          EXPECT_NE(Source->Opcode, NdOp::SELECT);
+        }
+        if (Op.Opcode != NdOp::SELECT)
+          continue;
+        ++Selects;
+        ASSERT_EQ(Op.NumInputs, 3);
+        const auto *Compare = sumOf(Med, Op.Inputs[0]);
+        ASSERT_NE(Compare, nullptr);
+        ASSERT_EQ(Compare->Opcode, NdOp::INT_EQUAL);
+        EXPECT_EQ(Compare->Inputs[0], Op.Inputs[2]);
+        EXPECT_EQ(
+            Compare->Inputs[1],
+            MedVar::makeConst(Cell, 8, ConstantAddressProvenance::Scalar));
+        EXPECT_EQ(Op.Inputs[1],
+                  MedVar::makeConst(
+                      Cell, 8, ConstantAddressProvenance::DataAddress, Slot));
+      }
+    EXPECT_EQ(Selects, unsigned(Expected));
+    EXPECT_EQ(Reads, 1u);
+    EXPECT_EQ(Accesses, 1u);
+    EXPECT_EQ(Returns, 1u);
+  }
+}
+
 TEST(MedConstantPropagation, AnIndexedSectionAnchorNamesTheAccessedObject) {
   constexpr va_t Base = 0x402000, Array = Base + 4;
   enum class Case {

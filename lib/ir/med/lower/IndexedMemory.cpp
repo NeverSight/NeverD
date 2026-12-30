@@ -25,6 +25,7 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/MathExtras.h"
@@ -42,7 +43,7 @@ bool plain(const MedOp &Op) {
          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
 }
 
-enum class AccessKind { Section, ReadOnly, Relative };
+enum class AccessKind { Section, ReadOnly, Relative, Indirect };
 
 struct NativeOffset {
   AArch64AddressMemoryInstruction Instruction;
@@ -199,6 +200,47 @@ struct AddressMatcher {
                       AccessKind::Relative};
   }
 
+  // Only a memory address use makes a loaded integer a pointer here.
+  // Do not follow arbitrary arithmetic, narrower reads or an index that
+  // could change which word supplies the address.
+  std::optional<AccessPath> throughWord(const MedVar &Address) const {
+    const bool Extended = Address.Size != Width;
+    if (!Image.numbersAreAddresses() ||
+        (Extended && (!isMIPSN32(Image.Arch) || Address.Size != 8)))
+      return std::nullopt;
+    const auto SourceOf = [&](const MedVar &Input) -> const MedOp * {
+      const auto &V = copied(Input);
+      if (V.isConst() || V.Id < 0)
+        return nullptr;
+      const auto *Op = Def(V);
+      return Op && plain(*Op) && Op->Output == V ? Op : nullptr;
+    };
+    const auto *Source = SourceOf(Address);
+    // A zero displacement can still be explicit at this point.
+    if (Source && Source->Opcode == NdOp::INT_ADD && Source->NumInputs == 2 &&
+        Source->Inputs[0].Size == Address.Size &&
+        Source->Inputs[1].Size == Address.Size && Source->Inputs[1].isConst() &&
+        !Source->Inputs[1].ConstVal &&
+        !isAddressProvenance(Source->Inputs[1].Provenance))
+      Source = SourceOf(Source->Inputs[0]);
+    if (Extended) {
+      if (!Source || Source->Opcode != NdOp::INT_SEXT ||
+          Source->NumInputs != 1 || Source->Inputs[0].Size != Width)
+        return std::nullopt;
+      Source = SourceOf(Source->Inputs[0]);
+    }
+    if (!Source || Source->Opcode != NdOp::LOAD || Source->NumInputs != 1 ||
+        Source->Output.Size != Width || Source->Inputs[0].Size != Address.Size)
+      return std::nullopt;
+    const auto &Slot = copied(Source->Inputs[0]);
+    if (!Slot.isConst() ||
+        Slot.Provenance == ConstantAddressProvenance::CodeAddress ||
+        Slot.Provenance == ConstantAddressProvenance::AddressFragment)
+      return std::nullopt;
+    return AccessPath{Slot.ConstVal, 0, Slot.AddressOwnerVA, nullptr,
+                      AccessKind::Indirect};
+  }
+
   std::optional<AccessPath> match(const MedVar &V, bool Load) const {
     const auto &Ptr = copied(V);
     const MedOp *Sum = sumOf(Ptr);
@@ -259,11 +301,18 @@ void recoverIndexedMemory(
           Op.Inputs[0].Size == sizeof(int32_t) && Op.Output.Size == Width)
         HasOffset = true;
       const bool Relative = HasOffset && Op.Opcode == NdOp::INT_ADD;
-      if (!Relative && ((!Load && !Store) || !plain(Op) ||
-                        Op.Inputs[0].Size != Width || Op.Inputs[0].isConst()))
+      if (!Relative &&
+          ((!Load && !Store) || !plain(Op) || Op.Inputs[0].isConst()))
         continue;
-      const auto A = Relative ? Matcher.relative(Block, Op)
-                              : Matcher.match(Op.Inputs[0], Load);
+      std::optional<AccessPath> A;
+      if (Relative)
+        A = Matcher.relative(Block, Op);
+      else {
+        if (Op.Inputs[0].Size == Width)
+          A = Matcher.match(Op.Inputs[0], Load);
+        if (!A && !Func.SkippedSSA)
+          A = Matcher.throughWord(Op.Inputs[0]);
+      }
       if (!A || A->Anchor > Matcher.MaxVA - A->Bias)
         continue;
       std::optional<size_t> Index;
@@ -301,16 +350,17 @@ void recoverIndexedMemory(
       if (R.Index && !Bounds[*R.Index])
         continue;
       const uint64_t Last = R.Index ? *Bounds[*R.Index] : 0;
-      const auto Insert = [&](NdOp Opcode, MedVar L, MedVar Rhs) {
+      const auto Insert = [&](NdOp Opcode, unsigned Bytes,
+                              llvm::ArrayRef<MedVar> Inputs) {
         auto &New = Pending.emplace_back(AddressOp{R.Position, {}}).Op;
         New.Opcode = Opcode;
         New.Addr = Op.Addr;
         New.Output.Kind = MedVar::Temp;
         New.Output.TheArch = Image.Arch;
-        New.Output.Size = Width;
+        New.Output.Size = Bytes;
         New.Output.Id = NextVarId++;
-        New.addInput(L);
-        New.addInput(Rhs);
+        for (const auto &Input : Inputs)
+          New.addInput(Input);
         return New.Output;
       };
       if (R.Kind == AccessKind::Relative) {
@@ -331,10 +381,11 @@ void recoverIndexedMemory(
           return MedVar::makeConst(V, Width, ConstantAddressProvenance::Scalar);
         };
         const auto Offset =
-            R.Native ? Insert(NdOp::INT_SUB, Op.Inputs[R.Native->Operand],
-                              Scalar(Rows->Base - R.Address))
-                     : Insert(NdOp::INT_MULT, Indices[*R.Index],
-                              Scalar(Rows->Stride));
+            R.Native ? Insert(NdOp::INT_SUB, Width,
+                              {Op.Inputs[R.Native->Operand],
+                               Scalar(Rows->Base - R.Address)})
+                     : Insert(NdOp::INT_MULT, Width,
+                              {Indices[*R.Index], Scalar(Rows->Stride)});
         Op.Inputs[0] = MedVar::makeConst(Rows->Base, Width,
                                          ConstantAddressProvenance::DataAddress,
                                          Rows->Owner);
@@ -345,6 +396,30 @@ void recoverIndexedMemory(
           Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
       if (!Size)
         continue;
+      if (R.Kind == AccessKind::Indirect) {
+        const auto Target = Data.initialDataTarget(R.Address, Size, R.Owner);
+        if (!Target || InDispatchTable(R.Address, Width) ||
+            InDispatchTable(Target->Address, Size))
+          continue;
+        // Keep the original load and all integer users. Only translate
+        // the initial address at the dereference, and only when the word
+        // still holds it. A runtime store can have supplied another value.
+        const auto Raw = Op.Inputs[0];
+        const auto Bits =
+            Raw.Size == Width
+                ? Target->Address
+                : uint64_t(llvm::SignExtend64<32>(Target->Address));
+        const auto Number = MedVar::makeConst(
+            Bits, Raw.Size, ConstantAddressProvenance::Scalar);
+        auto Pointer = MedVar::makeConst(Target->Address, Width,
+                                         ConstantAddressProvenance::DataAddress,
+                                         Target->Owner);
+        if (Raw.Size != Width)
+          Pointer = Insert(NdOp::INT_SEXT, Raw.Size, {Pointer});
+        const auto Same = Insert(NdOp::INT_EQUAL, 1, {Raw, Number});
+        Op.Inputs[0] = Insert(NdOp::SELECT, Raw.Size, {Same, Pointer, Raw});
+        continue;
+      }
       const auto Span = llvm::checkedAddUnsigned(Last, uint64_t(Size));
       if (!Span || *Span - 1 > Matcher.MaxVA - R.Address)
         continue;
@@ -361,7 +436,7 @@ void recoverIndexedMemory(
         Op.Inputs[0] = Base;
         continue;
       }
-      Op.Inputs[0] = Insert(NdOp::INT_ADD, Base, Indices[*R.Index]);
+      Op.Inputs[0] = Insert(NdOp::INT_ADD, Width, {Base, Indices[*R.Index]});
     }
     insertPending(Block.Ops, Pending, &AddressOp::Position);
   }

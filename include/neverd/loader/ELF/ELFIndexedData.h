@@ -32,6 +32,16 @@ public:
   std::optional<va_t> sectionAnchorOwner(va_t Anchor, va_t Address,
                                          uint64_t Size, va_t OwnerVA) const;
 
+  struct DataTarget {
+    va_t Address;
+    va_t Owner;
+  };
+
+  /// Initial bits of an unrelocated word used to access Size bytes.
+  /// The word remains mutable. Use this target only on a runtime match.
+  std::optional<DataTarget> initialDataTarget(va_t Slot, uint64_t Size,
+                                              va_t OwnerVA) const;
+
   struct Array {
     va_t Base;
     uint64_t Stride;

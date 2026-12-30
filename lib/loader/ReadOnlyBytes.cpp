@@ -22,6 +22,7 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/object/ELFLayout.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -630,6 +631,29 @@ std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
   if (crossesObjectBoundary(Address, Size))
     return std::nullopt;
   return Sec->VA;
+}
+
+std::optional<ELFIndexedData::DataTarget>
+ELFIndexedData::initialDataTarget(va_t Slot, uint64_t Size,
+                                  va_t OwnerVA) const {
+  const unsigned Width = Image.getPointerSize();
+  if (!Image.numbersAreAddresses() || (Width != 4 && Width != 8) ||
+      !sectionAnchorOwner(Slot, Slot, Width, OwnerVA) ||
+      Image.getSectionFor(Slot)->Type != llvm::ELF::SHT_PROGBITS ||
+      Image.hasBytePatchIn(Slot, Width) ||
+      hasConflictingFixups(Image, Slot, Width, /*Pointer=*/false))
+    return std::nullopt;
+  const auto *Bytes = mappedBytes(Image, Slot, Width, /*Immutable=*/false);
+  if (!Bytes)
+    return std::nullopt;
+  const va_t Target = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+  const auto Owner = sectionAnchorOwner(Target, Target, Size, InvalidVA);
+  if (!Owner || Image.hasBytePatchIn(Target, Size))
+    return std::nullopt;
+  const auto Type = Image.getSectionFor(Target)->Type;
+  if (Type != llvm::ELF::SHT_PROGBITS && Type != llvm::ELF::SHT_NOBITS)
+    return std::nullopt;
+  return DataTarget{Target, *Owner};
 }
 
 std::optional<ELFIndexedData::Array>
