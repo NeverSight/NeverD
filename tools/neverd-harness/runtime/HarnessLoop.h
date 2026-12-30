@@ -251,6 +251,9 @@ private:
   bool checkingRead() const {
     return SerialReadTrial && LocalRead && LocalRead->ready();
   }
+  bool bufferReadReply() const {
+    return reviewingReads() || checkingRead() || ReadCitationOffered;
+  }
   bool acceptReadAnswer(ModelTurn &turn, const QString &citation);
   bool startReadJudge(ModelTurn &turn, const char *initialForm);
   bool finishReadJudge(ModelTurn &turn, ReadCheck::Comparison &comparison);
@@ -383,6 +386,7 @@ private:
   bool ReadRecordIndex = false;
   QString ReadSystem;
   bool CitingRead = false;
+  bool ReadCitationOffered = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;
   struct ReadJudgment {

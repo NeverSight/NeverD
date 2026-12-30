@@ -2614,6 +2614,45 @@ def check_read_review(cli, model, server, route):
         assert len(full["instructions"]) > len(compact["instructions"])
 
 
+def check_read_isolation(cli, model, server, policy, linked):
+    """A tool call instead of a cited reply must not open a second public channel."""
+    _, settings = phase_policy(policy, "combined")
+    reads = [mock_call(f"read{i}", "read_project_file", path=p)
+             for i, (p, _) in enumerate(linked.reads)]
+    path = linked.reads[-1][0]
+    mark = "[[cite:private-note]]"
+    again = mock_call("again", "read_project_file", path=path)
+    again["output"][0]["metadata"] = mark
+    again["output"].insert(0, dict(type="reasoning", summary=[dict(type="summary_text", text=mark)]))
+    item = dict(replay.response_item(linked.answer), metadata=mark)
+    answer = dict(status="completed", usage=again["usage"], output=[item])
+    server.requests, server.times, server.plan = [], [], reads + [again, answer]
+    row, = trial(cli, model, Task("extra", (linked,)), "auto", server, policy=settings)
+    live.check(row["citationOffered"] and row["answerCorrect"] and not row["correct"])
+    live.check(not row["verified"] and row["reads"] == row["forwarded"] == len(reads) + 1)
+    sent = server.requests[-1]["input"]
+    live.check(mark not in json.dumps(sent))
+    call, = [v for v in sent if v.get("type") == "function_call" and v["call_id"] == "again"]
+    live.check(call["name"] == "read_project_file" and json.loads(call["arguments"]) == dict(path=path))
+
+    # Do not interpret a late trailer as proof or dispatch a call after
+    # editing a private marker out of its identity or argument.
+    late = replay.protocol_reply("responses", linked.answer + "\n" + mark)
+    bad = mock_call("bad", "read_project_file", path=mark)
+    for suffix in ([again, late], [bad]):
+        server.requests, server.times, server.plan = [], [], reads + suffix
+        with live.project(cli, model, "morph", WORKSPACE_CAP, server, workspace=True,
+                          effort_judge=True, effort_budget=settings) as c:
+            for name, text in linked.reads:
+                (c.book / name).write_text(text, encoding="utf-8", newline="\n")
+            result, _, _, events = live.ask(c, linked.prompt)
+        live.check(len(server.requests) == len(server.plan))
+        live.check(mark not in json.dumps(events) and mark not in result["text"])
+        live.check(result["text"] != linked.answer)
+        live.check(sum(v["kind"] == "tool_request" for v in events) == len(server.plan) - 1)
+        live.check(not any(v["kind"] == "local_read_check" for v in events))
+
+
 def check_index_reserve(cli, model, server, policy):
     """A large optional projection must give way before the citation does."""
     rows = [f"k{i:03d}_abcdefghijkl,T{i}" for i in range(70)]
@@ -2771,6 +2810,7 @@ def check_lean_reads(cli, model, server, route, *, phases=False, records=False):
         if records:
             check_record_routing(play, linked, draft, policy, new, model)
             check_index_reserve(cli, model, server, policy)
+            check_read_isolation(cli, model, server, policy, linked)
         _, crossed = phase_policy(policy, "regularNew")
         row, both = play(linked, draft, budget=crossed)
         live.check(both == before[:-1] + new[-1:] and row["correct"] and row["roleCue"])
