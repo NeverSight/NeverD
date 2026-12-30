@@ -69,7 +69,16 @@ file offsets. Parameters in origins refer to the root signature. A load
 in `address.steps` reads a new base. A load at 8 followed by a read at 16
 describes two accesses, not one at 24. Integer transformations record the
 constant's operand index and bits. Arithmetic wraps at its own width.
-The memory instruction applies its displacement separately.
+The memory instruction's `displacement` is applied separately. When an
+i32 address has one scaled operand, the memory row can include `indexed`.
+Its `base`, `index` and byte `stride` describe the computation before
+`displacement`. `may_wrap` is true unless unsigned bounds exclude overflow
+of the multiply and add. This is address arithmetic evidence even when the
+element width differs from the stride. Match a
+`computed` value to operand rows by producing function, offset and call
+context. These are candidate fields. No structure name, alias relationship
+or value across a store is inferred. Bulk memory instructions remain in
+`instructions`.
 
 `complete` describes pagination. Check `analysis_complete` for traversal
 coverage and `unresolved_address_roots` for accesses whose base could not be
@@ -93,8 +102,24 @@ with reuse disabled. At a branch join only agreeing reachable inputs survive.
 A loop preserves an entry value only if every backedge carries it unchanged.
 A separate load of the same mutable location does not establish agreement.
 
+The bounds `base_max` and `index_max` are inclusive unsigned upper limits
+at the arithmetic instructions. `scale_may_wrap` describes multiplication
+alone. `may_wrap` covers multiplication and addition. Masks, shifts,
+unsigned comparisons, explicit loop bounds and direct-call bindings can
+supply limits. A maximum of 4294967295 provides no narrowing for an i32.
+Argument and return rows can include a narrower `unsigned_max`. A range is
+independent of the object's identity and does not prove an allocation size.
+
+An indirect call in `flow` keeps `resolution: runtime`. For a constant
+slot or an interval of at most 32 slots, `initial_candidates` lists initial
+entries compatible with the call signature. Masks can exclude slots inside
+the interval. Check `initial_issues` for null, unknown or incompatible slots.
+`initial_lookup` indicates a constant slot, bounded search, excessive range
+or exhausted lookup budget. An imported or modified table can differ at
+runtime. This query never adds these candidates to the direct call graph.
+
 Page with `offset` and `limit` in rows of the requested view. Continue at
-`next_offset`. For `slot` or `elements`, supply `table_base` when the
+`next_offset`. For `slot`, `elements` or `flow`, supply `table_base` when the
 value of the immutable i32 import `env.tableBase` is known. An unresolved
 slot is never mapped to a neighboring function. Inspecting an import as a
 body fails explicitly.

@@ -6,6 +6,7 @@
 
 #include "neverd/pipeline/WasmAnalysis.h"
 
+#include "neverd/ir/UnsignedBounds.h"
 #include "neverd/pipeline/Limits.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -183,8 +184,118 @@ searchCalls(const Module &M, llvm::ArrayRef<uint8_t> File, uint32_t Source,
 
 namespace {
 
+uint32_t scaleOf(const Origin *V) {
+  if (!V || V->Source != Origin::Transform)
+    return 0;
+  if (V->Code == 0x74 && V->Index == 1) // i32.shl
+    return uint32_t(1) << (V->Immediate & 31);
+  if (V->Code == 0x6c) // i32.mul
+    return uint32_t(V->Immediate);
+  return 0;
+}
+
 using Value = const Origin *;
-using Values = std::vector<Value>;
+struct Fact {
+  Value Node = nullptr;
+  uint32_t Max = UINT32_MAX;
+};
+using Values = std::vector<Fact>;
+
+// A restrictive edge can only be used for the very same SSA operand.
+// Swapping sides and negating an i32 comparison are exact at its width.
+Opcode invert(Opcode C) {
+  switch (C) {
+  case 0x46:
+    return 0x47;
+  case 0x47:
+    return 0x46;
+  case 0x48:
+    return 0x4e;
+  case 0x49:
+    return 0x4f;
+  case 0x4a:
+    return 0x4c;
+  case 0x4b:
+    return 0x4d;
+  case 0x4c:
+    return 0x4a;
+  case 0x4d:
+    return 0x4b;
+  case 0x4e:
+    return 0x48;
+  case 0x4f:
+    return 0x49;
+  default:
+    return 0;
+  }
+}
+
+Opcode swapSides(Opcode C) {
+  if (C >= 0x48 && C <= 0x4f)
+    return C ^ 2;
+  return C;
+}
+
+uint32_t constrainedUpper(Opcode C, uint32_t Left, uint32_t Right) {
+  switch (C) {
+  case 0x46: // eq
+    return std::min(Left, Right);
+  case 0x48: // lt_s
+  case 0x4c: // le_s
+    if (Left > INT32_MAX || Right > INT32_MAX)
+      return Left;
+    [[fallthrough]];
+  case 0x49: // lt_u
+  case 0x4d: // le_u
+    return std::min(Left, Right - unsigned(C == 0x48 || C == 0x49));
+  default:
+    return Left;
+  }
+}
+
+uint32_t resultUpper(Opcode C, llvm::ArrayRef<Fact> Args) {
+  if (C >= 0x45 && C <= 0x66)
+    return 1; // comparisons
+  if (C == 0x67 || C == 0x68 || C == 0x69)
+    return 32;
+  if (Args.size() != 2)
+    return UINT32_MAX;
+  const auto A = Args[0].Max, B = Args[1].Max;
+  const auto *R = Args[1].Node;
+  const bool Literal = R && R->Source == Origin::Integer;
+  NdOp Op;
+  switch (C) {
+  case 0x6a:
+    Op = NdOp::INT_ADD;
+    break;
+  case 0x6c:
+    Op = NdOp::INT_MULT;
+    break;
+  case 0x71:
+    Op = NdOp::INT_AND;
+    break;
+  case 0x72:
+    Op = NdOp::INT_OR;
+    break;
+  case 0x73:
+    Op = NdOp::INT_XOR;
+    break;
+  case 0x6e: // div_u: zero traps
+    return Literal && R->Immediate ? A / uint32_t(R->Immediate) : A;
+  case 0x70: // rem_u: every non-trapping result is below its divisor
+    return B ? std::min(A, B - 1) : UINT32_MAX;
+  case 0x74:
+  case 0x76:
+    if (!Literal)
+      return C == 0x76 ? A : UINT32_MAX;
+    Op = C == 0x74 ? NdOp::INT_LEFT : NdOp::INT_RIGHT;
+    return uint32_t(
+        *unsignedBinaryUpperBound(Op, A, R->Immediate & 31, UINT32_MAX));
+  default:
+    return UINT32_MAX;
+  }
+  return uint32_t(*unsignedBinaryUpperBound(Op, A, B, UINT32_MAX));
+}
 
 // Summaries name values by local slot number. Slot zero is unknown and
 // the next slots are parameters. Copies need no steps. Loads, calls and
@@ -193,11 +304,21 @@ using Values = std::vector<Value>;
 using Slot = uint32_t;
 using Slots = std::vector<Slot>;
 struct Step {
-  enum Kind { Evaluate, Merge, LoopInput, Exit };
+  enum Kind {
+    Evaluate,
+    Merge,
+    LoopInput,
+    LoopVarying,
+    AssumeTrue,
+    AssumeFalse,
+    Reset,
+    Exit
+  };
   Kind Action;
   uint32_t PC;
   Slot Output;
   llvm::SmallVector<Slot, 3> Inputs;
+  uint32_t BackedgeMax = 0;
 };
 
 struct Summary {
@@ -210,6 +331,8 @@ struct Summary {
 struct State {
   Slots Locals;
   Slots Tail;
+  Slot Test = 0;
+  bool Truth = false;
 };
 
 struct Builder {
@@ -225,6 +348,8 @@ struct Builder {
   };
   llvm::DenseMap<uint32_t, Loop> Loops;
   size_t Work = 0;
+  std::vector<uint32_t> Producers;
+  bool Guarded = false;
 
   Builder(const Module &M, Summary &S)
       : M(M), S(S), Locals(S.Body.Locals.size()), Ops(S.Body.Instructions) {
@@ -232,12 +357,14 @@ struct Builder {
     for (size_t N = 0; N < Arity; ++N)
       Locals[N] = S.Next++;
     Work = Locals.size();
+    Producers.resize(S.Next, UINT32_MAX);
   }
 
   Slot add(Step::Kind Action, uint32_t PC, llvm::ArrayRef<Slot> Inputs,
            unsigned Count = 1) {
     const auto First = S.Next;
     S.Next += Count;
+    Producers.insert(Producers.end(), Count, uint32_t(S.Steps.size()));
     S.Cost += std::max(1u, Count);
     if (Action == Step::Exit ||
         (Action == Step::Evaluate &&
@@ -245,6 +372,87 @@ struct Builder {
       S.Cost += Inputs.size();
     S.Steps.push_back({Action, PC, First, {Inputs.begin(), Inputs.end()}});
     return First;
+  }
+
+  const Step *producer(Slot Id) const {
+    return Id && Producers[Id] != UINT32_MAX ? &S.Steps[Producers[Id]]
+                                             : nullptr;
+  }
+
+  std::optional<uint32_t> literal(Slot Id) const {
+    const auto *P = producer(Id);
+    if (P && P->Action == Step::Evaluate && Ops[P->PC].Code == 0x41)
+      return uint32_t(Ops[P->PC].Constant);
+    return std::nullopt;
+  }
+
+  // Record the condition, not its answer. One cached function can receive
+  // different limits from different callers.
+  void guard(Slot Test, bool Truth) {
+    auto *P = producer(Test);
+    if (!P || P->Action != Step::Evaluate)
+      return;
+    if (Ops[P->PC].Code == 0x45) {
+      P = producer(P->Inputs[0]);
+      Truth = !Truth;
+    }
+    if (!P || P->Action != Step::Evaluate || Ops[P->PC].Code < 0x46 ||
+        Ops[P->PC].Code > 0x4f)
+      return;
+    S.Steps.push_back(
+        {Truth ? Step::AssumeTrue : Step::AssumeFalse, P->PC, 0, P->Inputs});
+    Guarded = true;
+  }
+
+  // Prove a bound at the next iteration. A comparison on the backedge
+  // directly bounds the carried value. For a sentinel loop additionally
+  // prove a unit step, the tested version and a non-wrapping initial side.
+  std::optional<uint32_t> backedgeBound(Slot Header, Slot Next,
+                                        Slot Test) const {
+    auto *P = producer(Test);
+    bool Truth = true;
+    if (P && P->Action == Step::Evaluate && Ops[P->PC].Code == 0x45) {
+      Test = P->Inputs.front();
+      P = producer(Test);
+      Truth = false;
+    }
+    Opcode C = Truth ? 0x47 : 0x46;
+    uint32_t Limit = 0;
+    if (P && P->Action == Step::Evaluate && Ops[P->PC].Code >= 0x46 &&
+        Ops[P->PC].Code <= 0x4f) {
+      C = Ops[P->PC].Code;
+      if (!Truth)
+        C = invert(C);
+      auto R = literal(P->Inputs[1]);
+      Test = P->Inputs[0];
+      if (!R) {
+        R = literal(P->Inputs[0]);
+        Test = P->Inputs[1];
+        C = swapSides(C);
+      }
+      if (!R)
+        return std::nullopt;
+      Limit = *R;
+    }
+    if (Test == Next && (C == 0x49 || C == 0x4d || C == 0x46))
+      return constrainedUpper(C, UINT32_MAX, Limit);
+    auto *Update = producer(Next);
+    if (!Update || Update->Action != Step::Evaluate ||
+        (Ops[Update->PC].Code != 0x6a && Ops[Update->PC].Code != 0x6b) ||
+        Update->Inputs.front() != Header)
+      return std::nullopt;
+    auto K = literal(Update->Inputs.back());
+    if (!K)
+      return std::nullopt;
+    const auto Delta = Ops[Update->PC].Code == 0x6a ? *K : 0u - *K;
+    if (Test == Header && C == 0x47 && !Limit && Delta == UINT32_MAX)
+      return 0; // while (old != 0) carry old - 1
+    if (Test == Next && C == 0x47 && Limit && Delta == 1) {
+      const auto Initial = literal(producer(Header)->Inputs.front());
+      if (Initial && *Initial < Limit)
+        return Limit - 1;
+    }
+    return std::nullopt;
   }
 
   void merge(Slots &Into, llvm::ArrayRef<Slot> Other) {
@@ -257,15 +465,19 @@ struct Builder {
 
   // Only reachable predecessors participate. A branch discards any extra
   // values between the carried results and the target's stack prefix.
-  void arrive(uint32_t Dest, llvm::ArrayRef<Slot> Tail) {
+  void arrive(uint32_t Dest, llvm::ArrayRef<Slot> Tail, Slot Test = 0,
+              bool Truth = false) {
     Work += Locals.size() + Tail.size();
     if (Work > kWasmFlowWork)
       return;
     auto [It, First] = Pending.try_emplace(Dest);
     if (First) {
+      It->second.Test = Test;
+      It->second.Truth = Truth;
       It->second.Locals = Locals;
       It->second.Tail.assign(Tail.begin(), Tail.end());
     } else {
+      It->second.Test = 0;
       merge(It->second.Locals, Locals);
       merge(It->second.Tail, Tail);
     }
@@ -299,13 +511,14 @@ struct Builder {
     }
   }
 
-  void branch(uint32_t B) {
+  void branch(uint32_t B, Slot Test = 0) {
     if (!B)
       return;
     const auto &Open = Ops[B];
     if (Open.Code != 0x03) {
       arrive(Open.End + 1,
-             llvm::ArrayRef<Slot>(Stack).take_back(Open.Type.Results.size()));
+             llvm::ArrayRef<Slot>(Stack).take_back(Open.Type.Results.size()),
+             Test, true);
       return;
     }
     const auto &L = Loops.find(B)->second;
@@ -314,8 +527,13 @@ struct Builder {
       return;
     const auto check = [&](size_t StepIndex, Slot Id) {
       auto &Input = S.Steps[StepIndex];
-      if (Id != Input.Output && Id != Input.Inputs.front())
-        Input.Inputs.front() = 0;
+      if (Id == Input.Output || Id == Input.Inputs.front())
+        return;
+      const auto Bound =
+          Test && Id ? backedgeBound(Input.Output, Id, Test) : std::nullopt;
+      Input.Action = Step::LoopVarying;
+      Input.BackedgeMax =
+          std::max(Input.BackedgeMax, Bound.value_or(UINT32_MAX));
     };
     for (auto [J, Index] : L.Written)
       check(Index, Locals[J]);
@@ -327,6 +545,14 @@ struct Builder {
     const auto &I = Ops[K];
     if (auto It = Pending.find(K); It != Pending.end()) {
       auto &State = It->second;
+      // Any other predecessor can bypass a dominating test. Forget the
+      // segment facts, then install a test only for a single incoming edge.
+      if (Guarded) {
+        S.Steps.push_back({Step::Reset, 0, 0, {}});
+        Guarded = false;
+      }
+      if (!Fallthrough && State.Test)
+        guard(State.Test, State.Truth);
       const auto Prefix = I.Height - State.Tail.size();
       if (Fallthrough) {
         merge(State.Locals, Locals);
@@ -337,8 +563,11 @@ struct Builder {
       Stack.insert(Stack.end(), State.Tail.begin(), State.Tail.end());
       Pending.erase(It);
     }
-    if (I.Code == 0x04 || I.Code == 0x0d || I.Code == 0x0e)
+    Slot Test = 0;
+    if (I.Code == 0x04 || I.Code == 0x0d || I.Code == 0x0e) {
+      Test = Stack.back();
       Stack.pop_back();
+    }
     if (Exits) {
       const auto Arity = Ops[0].Type.Results.size();
       if (Arity) {
@@ -352,7 +581,8 @@ struct Builder {
       break;
     case 0x04:
       arrive((I.Else ? I.Else : I.End) + 1,
-             llvm::ArrayRef<Slot>(Stack).take_back(I.Type.Params.size()));
+             llvm::ArrayRef<Slot>(Stack).take_back(I.Type.Params.size()), Test);
+      guard(Test, true);
       break;
     case 0x06: { // Handlers can see a partial try, with a new payload.
       if (I.Targets.empty())
@@ -377,8 +607,11 @@ struct Builder {
     case 0x07:
     case 0x19:
     case 0x0c:
-    case 0x0d:
       branch(I.Block);
+      break;
+    case 0x0d:
+      branch(I.Block, Test);
+      guard(Test, false);
       break;
     case 0x0e:
       for (auto B : I.Targets) {
@@ -460,12 +693,20 @@ struct Tracer {
       return failure("WASM flow locals exceed work budget");
     }
     Budget.Remaining -= Plan->Body.Locals.size();
+    // Guard refinements cost a separate pass. Do not displace an access
+    // from the caller because its callee carries extra control evidence.
+    // If proofs alone would outgrow a replay, keep the ordinary trace.
+    if (Plan->Steps.size() > 2 * Plan->Cost)
+      llvm::erase_if(Plan->Steps, [](const Step &S) {
+        return S.Action == Step::AssumeTrue || S.Action == Step::AssumeFalse ||
+               S.Action == Step::Reset;
+      });
     ++Stats.SummariesBuilt;
     return std::move(Plan);
   }
 
-  Value define(Origin::Kind Source, const Instruction &I, uint32_t Index = 0,
-               Value Base = nullptr, uint64_t Immediate = 0) {
+  Origin *define(Origin::Kind Source, const Instruction &I, uint32_t Index = 0,
+                 Value Base = nullptr, uint64_t Immediate = 0) {
     if (Base && Base->Steps >= kWasmOriginSteps) {
       Source = Origin::Truncated;
       Base = nullptr;
@@ -487,12 +728,16 @@ struct Tracer {
     return nullptr;
   }
 
-  llvm::Expected<Values> run(const Summary &Plan, llvm::ArrayRef<Value> Args);
-  llvm::Error call(const Instruction &I, llvm::ArrayRef<Value> Inputs,
+  Fact join(Fact A, Fact B) {
+    return {common(A.Node, B.Node), std::max(A.Max, B.Max)};
+  }
+
+  llvm::Expected<Values> run(const Summary &Plan, llvm::ArrayRef<Fact> Args);
+  llvm::Error call(const Instruction &I, llvm::ArrayRef<Fact> Inputs,
                    Values &Bound, Slot Output);
 };
 
-llvm::Error Tracer::call(const Instruction &I, llvm::ArrayRef<Value> Inputs,
+llvm::Error Tracer::call(const Instruction &I, llvm::ArrayRef<Fact> Inputs,
                          Values &Bound, Slot Output) {
   const bool Indirect = I.Code == 0x11;
   const auto &Type = Indirect ? M.Types[I.Index] : *M.functionType(I.Index);
@@ -551,10 +796,13 @@ llvm::Error Tracer::call(const Instruction &I, llvm::ArrayRef<Value> Inputs,
       Reason = "work_limit";
     }
   }
-  Emit({FlowEvent::Call, F, I, Via, Indirect ? Inputs.back() : nullptr, 0,
-        nullptr, nullptr, Reason});
-  for (uint32_t N = 0; N < Count; ++N)
-    Emit({FlowEvent::Argument, F, I, Via, Args[N], N});
+  Emit({FlowEvent::Call, F, I, Via, Indirect ? Inputs.back().Node : nullptr, 0,
+        nullptr, nullptr, Reason, Indirect ? Inputs.back().Max : UINT32_MAX});
+  for (uint32_t N = 0; N < Count; ++N) {
+    FlowEvent E{FlowEvent::Argument, F, I, Via, Args[N].Node, N};
+    E.ValueMax = Args[N].Max;
+    Emit(E);
+  }
   Values Returned(Results);
   if (Child) {
     Via.push_back(I.Offset);
@@ -565,15 +813,19 @@ llvm::Error Tracer::call(const Instruction &I, llvm::ArrayRef<Value> Inputs,
     Returned = std::move(*Return);
   }
   for (uint32_t N = 0; N < Results; ++N) {
-    auto V = Returned[N] ? Returned[N] : define(Origin::CallResult, I, N);
-    Emit({FlowEvent::Result, F, I, Via, V, N});
+    auto V = Returned[N];
+    if (!V.Node)
+      V.Node = define(Origin::CallResult, I, N);
+    FlowEvent E{FlowEvent::Result, F, I, Via, V.Node, N};
+    E.ValueMax = V.Max;
+    Emit(E);
     Bound[Output + N] = V;
   }
   return llvm::Error::success();
 }
 
 llvm::Expected<Values> Tracer::run(const Summary &Plan,
-                                   llvm::ArrayRef<Value> Args) {
+                                   llvm::ArrayRef<Fact> Args) {
   const auto F = Plan.Body.Function;
   ++Stats.Bodies;
   Active.push_back(F);
@@ -581,25 +833,58 @@ llvm::Expected<Values> Tracer::run(const Summary &Plan,
   std::copy(Args.begin(), Args.end(), Bound.begin() + 1);
   Values Returns(M.functionType(F)->Results.size());
   bool SawReturn = false;
-  llvm::SmallVector<Value, 4> Inputs;
+  llvm::SmallVector<Fact, 4> Inputs;
+  llvm::DenseMap<Slot, uint32_t> Guards;
+  auto limit = [&](Slot Id, uint32_t Upper) {
+    if (Id && Upper < Bound[Id].Max) {
+      auto [It, Inserted] = Guards.try_emplace(Id, Upper);
+      if (!Inserted)
+        It->second = std::min(It->second, Upper);
+    }
+  };
   for (const auto &S : Plan.Steps) {
     if (Cancelled())
       return failure("WASM inspection cancelled");
     const auto &I = Plan.Body.Instructions[S.PC];
+    if (S.Action == Step::Reset) {
+      Guards.clear();
+      continue;
+    }
     Inputs.clear();
-    for (auto Id : S.Inputs)
-      Inputs.push_back(Bound[Id]);
+    for (auto Id : S.Inputs) {
+      Fact V = Bound[Id];
+      if (!Guards.empty() && S.Action != Step::Merge) {
+        if (auto It = Guards.find(Id); It != Guards.end())
+          V.Max = It->second;
+      }
+      Inputs.push_back(V);
+    }
+    if (S.Action == Step::AssumeTrue || S.Action == Step::AssumeFalse) {
+      auto C = S.Action == Step::AssumeTrue ? I.Code : invert(I.Code);
+      limit(S.Inputs[0], constrainedUpper(C, Inputs[0].Max, Inputs[1].Max));
+      limit(S.Inputs[1],
+            constrainedUpper(swapSides(C), Inputs[1].Max, Inputs[0].Max));
+      continue;
+    }
     if (S.Action == Step::Exit) {
       for (uint32_t N = 0; N < Inputs.size(); ++N) {
-        Emit({FlowEvent::Return, F, I, Via, Inputs[N], N});
-        Returns[N] = SawReturn ? common(Returns[N], Inputs[N]) : Inputs[N];
+        FlowEvent E{FlowEvent::Return, F, I, Via, Inputs[N].Node, N};
+        E.ValueMax = Inputs[N].Max;
+        Emit(E);
+        Returns[N] = SawReturn ? join(Returns[N], Inputs[N]) : Inputs[N];
       }
       SawReturn = true;
       continue;
     }
-    if (S.Action == Step::Merge || S.Action == Step::LoopInput) {
+    if (S.Action == Step::Merge) {
+      Bound[S.Output] = join(Inputs[0], Inputs[1]);
+      continue;
+    }
+    if (S.Action == Step::LoopInput || S.Action == Step::LoopVarying) {
       Bound[S.Output] =
-          S.Action == Step::Merge ? common(Inputs[0], Inputs[1]) : Inputs[0];
+          S.Action == Step::LoopInput
+              ? Inputs.front()
+              : Fact{nullptr, std::max(Inputs[0].Max, S.BackedgeMax)};
       continue;
     }
     if (I.Code == 0x10 || I.Code == 0x11) {
@@ -607,55 +892,77 @@ llvm::Expected<Values> Tracer::run(const Summary &Plan,
         return std::move(E);
       continue;
     }
-    Value Out = nullptr;
+    Fact Out;
     if (I.AccessBytes) {
-      Emit({FlowEvent::Access, F, I, Via, Inputs.front(), 0,
-            !I.PushesValue || I.isAtomicRMW() ? Inputs.back() : nullptr,
-            I.Atomic == AtomicOp::CompareExchange ? Inputs[1] : nullptr});
+      Emit({FlowEvent::Access, F, I, Via, Inputs.front().Node, 0,
+            !I.PushesValue || I.isAtomicRMW() ? Inputs.back().Node : nullptr,
+            I.Atomic == AtomicOp::CompareExchange ? Inputs[1].Node : nullptr});
       if (I.PushesValue)
-        Out = define(Origin::Load, I, I.Index, Inputs.front(), I.Constant);
+        Out = {
+            define(Origin::Load, I, I.Index, Inputs.front().Node, I.Constant),
+            I.Code == 0x2d   ? UINT8_MAX
+            : I.Code == 0x2f ? UINT16_MAX
+                             : UINT32_MAX};
     } else {
       switch (I.Code) {
       case 0x23:
-        Out = define(Origin::Global, I, I.Index);
+        Out.Node = define(Origin::Global, I, I.Index);
         break;
       case 0x41:
       case 0x42:
-        Out = define(Origin::Integer, I, 0, nullptr, I.Constant);
+        Out = {define(Origin::Integer, I, 0, nullptr, I.Constant),
+               I.Code == 0x41 ? uint32_t(I.Constant) : UINT32_MAX};
         break;
       case 0x1b:
       case 0x1c:
-        if (Inputs[2] && Inputs[2]->Source == Origin::Integer)
-          Out = Inputs[Inputs[2]->Immediate ? 0 : 1];
+        if (Inputs[2].Node && Inputs[2].Node->Source == Origin::Integer)
+          Out = Inputs[Inputs[2].Node->Immediate ? 0 : 1];
         else
-          Out = common(Inputs[0], Inputs[1]);
+          Out = join(Inputs[0], Inputs[1]);
         break;
       default:
         if (!I.PushesValue)
           break;
+        Origin *Result = nullptr;
         // Preserve integer transformations as operations. Only the add and
         // subtract of two known bit patterns are folded, modulo their width.
         if ((I.Code >= 0x6a && I.Code <= 0x78) ||
             (I.Code >= 0x7c && I.Code <= 0x8a)) {
-          const auto A = Inputs[0], B = Inputs[1];
+          const auto A = Inputs[0].Node, B = Inputs[1].Node;
           const bool Left = A && A->Source == Origin::Integer;
           const bool Right = B && B->Source == Origin::Integer;
           const bool Add = I.Code == 0x6a || I.Code == 0x7c;
           if (Left && Right && (Add || I.Code == 0x6b || I.Code == 0x7d)) {
             const auto V =
                 Add ? A->Immediate + B->Immediate : A->Immediate - B->Immediate;
-            Out = define(Origin::Integer, I, 0, nullptr,
-                         I.Operand == ValueType::I32 ? uint32_t(V) : V);
+            Result = define(Origin::Integer, I, 0, nullptr,
+                            I.Operand == ValueType::I32 ? uint32_t(V) : V);
           } else if (Right || Left) {
-            Out = define(Origin::Transform, I, Right ? 1 : 0, Right ? A : B,
-                         (Right ? B : A)->Immediate);
+            Result = define(Origin::Transform, I, Right ? 1 : 0, Right ? A : B,
+                            (Right ? B : A)->Immediate);
           }
         }
-        if (!Out) {
-          Out = define(Origin::Computed, I);
+        if (!Result) {
+          Result = define(Origin::Computed, I);
           for (uint32_t N = 0; N < Inputs.size(); ++N)
-            Emit({FlowEvent::Operand, F, I, Via, Inputs[N], N});
+            Emit({FlowEvent::Operand, F, I, Via, Inputs[N].Node, N});
         }
+        if (I.Code == 0x6a && Result->Source != Origin::Integer) {
+          // Two scales cannot identify which operand is the base.
+          const bool A = scaleOf(Inputs[0].Node) > 1;
+          const bool B = scaleOf(Inputs[1].Node) > 1;
+          if (A != B) {
+            Result->Scale = Inputs[A ? 0 : 1].Node;
+            Result->Addend = Inputs[A ? 1 : 0].Node;
+            Result->BaseMax = Inputs[A ? 1 : 0].Max;
+          }
+        }
+        if (scaleOf(Result))
+          Result->IndexMax = Inputs[1 - Result->Index].Max;
+        Out = {Result,
+               Result->Source == Origin::Integer && I.Operand == ValueType::I32
+                   ? uint32_t(Result->Immediate)
+                   : resultUpper(I.Code, Inputs)};
         break;
       }
     }
@@ -667,6 +974,27 @@ llvm::Expected<Values> Tracer::run(const Summary &Plan,
 }
 
 } // namespace
+
+std::optional<IndexedAddress> indexedAddress(const Origin *Address) {
+  if (!Address)
+    return std::nullopt;
+  const auto *Scale = Address->Scale ? Address->Scale : Address;
+  const auto Stride = scaleOf(Scale);
+  if (Stride < 2)
+    return std::nullopt;
+  const auto *Index = Scale->Base;
+  const auto *Base = Address->Addend;
+  const auto MaxBase = Address->Scale ? Address->BaseMax : 0;
+  return IndexedAddress{
+      Base,
+      Index,
+      Stride,
+      Address->Scale != nullptr,
+      !unsignedScaleFits(MaxBase, Scale->IndexMax, Stride, UINT32_MAX),
+      Scale->IndexMax,
+      MaxBase,
+      !unsignedScaleFits(0, Scale->IndexMax, Stride, UINT32_MAX)};
+}
 
 llvm::Expected<AnalysisCoverage>
 traceValues(const Module &M, llvm::ArrayRef<uint8_t> File, uint32_t Root,
@@ -682,7 +1010,7 @@ traceValues(const Module &M, llvm::ArrayRef<uint8_t> File, uint32_t Root,
   Values Args;
   for (uint32_t N = 0; N < M.functionType(Root)->Params.size(); ++N)
     Args.push_back(
-        &T.Nodes.emplace_back(Origin{Origin::Parameter, Root, N, 0, 0, 0}));
+        {&T.Nodes.emplace_back(Origin{Origin::Parameter, Root, N, 0, 0, 0})});
   auto Result = T.run(**Plan, Args);
   if (!Result)
     return Result.takeError();

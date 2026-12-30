@@ -336,6 +336,61 @@ json::Object wasmOrigin(const wasm::Origin *V) {
   return Out;
 }
 
+// Inspect the initial table only. An imported table, a host or a later
+// write may change every entry. Never feed these rows into the call graph.
+void initialTargets(const wasm::Module &M, const wasm::FlowEvent &Call,
+                    std::optional<wasm::GlobalBinding> Binding,
+                    uint64_t &Budget, json::Object &Row) {
+  const auto &I = Call.Op;
+  const bool Exact = Call.Value && Call.Value->Source == wasm::Origin::Integer;
+  const uint32_t First = Exact ? uint32_t(Call.Value->Immediate) : 0;
+  const uint32_t Last = Exact ? First : Call.SlotMax;
+  Row["slot_max"] = Last;
+  if (Exact)
+    Row["slot"] = First;
+  const uint64_t Count = uint64_t(Last) - First + 1;
+  if (Count > kDefaultCallPaths) {
+    Row["initial_lookup"] = "range_too_wide";
+    return;
+  }
+  // The slot resolver visits active segments in reverse write order.
+  const auto Work = Count * (1 + M.Elements.size());
+  if (Work > Budget) {
+    Row["initial_lookup"] = "work_limit";
+    return;
+  }
+  Budget -= Work;
+  json::Array Matches, Issues;
+  for (uint64_t Slot = First; Slot <= Last; ++Slot) {
+    // A mask can have holes inside the interval.
+    if (Call.Value && Call.Value->Source == wasm::Origin::Transform &&
+        Call.Value->Code == 0x71 && (Slot & ~Call.Value->Immediate))
+      continue;
+    auto Target =
+        wasm::initialTableFunction(M, I.Table, uint32_t(Slot), Binding);
+    if (!Target) {
+      Issues.emplace_back(json::Object{
+          {"slot", Slot}, {"reason", llvm::toString(Target.takeError())}});
+      continue;
+    }
+    const auto Type = *M.functionTypeIndex(*Target);
+    if (M.TypeIdentities[Type] != M.TypeIdentities[I.Index]) {
+      Issues.emplace_back(json::Object{
+          {"slot", Slot}, {"reason", "type_mismatch"}, {"type_index", Type}});
+      continue;
+    }
+    Matches.emplace_back(
+        json::Object{{"slot", Slot},
+                     {"function_index", *Target},
+                     {"type_index", Type},
+                     {"imported", *Target < M.ImportedFunctions}});
+  }
+  Row["initial_lookup"] = Exact ? "constant" : "bounded";
+  Row["initial_candidates"] = std::move(Matches);
+  if (!Issues.empty())
+    Row["initial_issues"] = std::move(Issues);
+}
+
 json::Object wasmEvent(const wasm::Module &M, const wasm::FlowEvent &E) {
   using Event = wasm::FlowEvent;
   const auto &I = E.Op;
@@ -359,6 +414,17 @@ json::Object wasmEvent(const wasm::Module &M, const wasm::FlowEvent &E) {
       Row["lane"] = I.Lane;
     Row["type"] = wasm::valueTypeName(I.Operand);
     Row["address"] = wasmOrigin(E.Value);
+    if (const auto Index = wasm::indexedAddress(E.Value)) {
+      json::Object Formula{
+          {"stride", Index->Stride},    {"index", wasmOrigin(Index->Index)},
+          {"address_bits", 32},         {"index_max", Index->IndexMax},
+          {"base_max", Index->BaseMax}, {"scale_may_wrap", Index->ScaleMayWrap},
+          {"may_wrap", Index->MayWrap}};
+      Formula["base"] = Index->HasBase
+                            ? wasmOrigin(Index->Base)
+                            : json::Object{{"kind", "integer"}, {"bits", 0}};
+      Row["indexed"] = std::move(Formula);
+    }
     if (I.Atomic != wasm::AtomicOp::None)
       Row["memory_order"] = "seq_cst";
     const bool RMW = I.isAtomicRMW();
@@ -396,6 +462,10 @@ json::Object wasmEvent(const wasm::Module &M, const wasm::FlowEvent &E) {
     const bool Arg = E.What == Event::Argument;
     Row["kind"] = Arg ? "argument" : Exit ? "return" : "result";
     Row[Arg ? "parameter_index" : "result_index"] = E.Index;
+    if (E.ValueMax != UINT32_MAX &&
+        (Arg ? M.Types[Type].Params : M.Types[Type].Results)[E.Index] ==
+            wasm::ValueType::I32)
+      Row["unsigned_max"] = E.ValueMax;
     Row["type"] = wasm::valueTypeName(
         (Arg ? M.Types[Type].Params : M.Types[Type].Results)[E.Index]);
     Row["origin"] = wasmOrigin(E.Value);
@@ -427,7 +497,8 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
           (Part == "path" && Key == "target_index") ||
           ((Flow || Part == "path") && Key == "max_depth") ||
           (Slot && (Key == "slot" || Key == "table")) ||
-          ((Slot || Part == "elements") && Key == "table_base") ||
+          ((Slot || Part == "elements" || Part == "flow") &&
+           Key == "table_base") ||
           Key == "offset" || Key == "limit"))
       return fail("invalid WASM inspection option: " + Key.str());
     auto Number = Value.getAsUINT64();
@@ -574,6 +645,7 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
         Out["found"] = Search->Found;
     } else {
       uint64_t Unresolved = 0;
+      uint64_t TableBudget = kCallPathStepBudget;
       auto Trace = wasm::traceValues(
           M, File, uint32_t(*F), unsigned(Depth),
           [&](const wasm::FlowEvent &Event) {
@@ -588,8 +660,12 @@ llvm::Expected<json::Object> inspectWasm(llvm::ArrayRef<uint8_t> File,
             }
             if (Part == "fields" && Event.What != wasm::FlowEvent::Access)
               return;
-            if (include())
-              Rows.emplace_back(wasmEvent(M, Event));
+            if (!include())
+              return;
+            auto Row = wasmEvent(M, Event);
+            if (Event.What == wasm::FlowEvent::Call && Event.Op.Code == 0x11)
+              initialTargets(M, Event, Binding, TableBudget, Row);
+            Rows.emplace_back(std::move(Row));
           },
           Cancelled, Query.getBoolean("reuse_summaries").value_or(true));
       if (!Trace)

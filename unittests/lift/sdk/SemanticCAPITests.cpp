@@ -643,7 +643,7 @@ TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
   const Bytes Load{0x28, 2, 8, End};
   const auto Module =
       header() + section(1, vec({{FuncType, 2, I32, I32, 1, I32}})) +
-      section(3, vec({{0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}})) +
       section(5, vec({{0, 1}})) +
       section(
           10,
@@ -674,7 +674,13 @@ TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
                // Unreachable assignments after a jump are not predecessors.
                body({},
                     Bytes{0x02, 0x40, 0x0c, 0, 0x20, 1, 0x21, 0, End, 0x20, 0} +
-                        Load)}));
+                        Load),
+               // Dynamic base + (index << 2), then a separate displacement.
+               body({}, Bytes{0x20, 0, 0x20, 1, 0x41, 2, 0x74, 0x6a} + Load),
+               // 16 + (index & 31) * 4 cannot wrap.
+               body({}, Bytes{0x41, 16, 0x20, 1, 0x41, 31, 0x71, 0x41, 4, 0x6c,
+                              0x6a} +
+                            Load)}));
   llvm::SmallString<128> Path;
   ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("joins", "wasm", Path));
   llvm::FileRemover Remove(Path);
@@ -683,7 +689,7 @@ TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
   ASSERT_FALSE(Error);
   Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
   Out.close();
-  for (int F = 1; F <= 7; ++F) {
+  for (int F = 1; F <= 9; ++F) {
     SCOPED_TRACE(F);
     const auto Options = R"({"inspect":{"part":"fields","function_index":)" +
                          std::to_string(F) + "}}";
@@ -695,6 +701,20 @@ TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
     auto *Rows = Report.getArray("items");
     ASSERT_NE(Rows, nullptr);
     ASSERT_EQ(Rows->size(), F == 1 ? 2u : F == 6 ? 3u : 1u);
+    if (F >= 8) {
+      const auto *Item = Rows->front().getAsObject();
+      const auto *Index = Item->getObject("indexed");
+      ASSERT_NE(Index, nullptr);
+      EXPECT_EQ(Item->getInteger("displacement"), 8);
+      EXPECT_EQ(Index->getInteger("stride"), 4);
+      EXPECT_EQ(Index->getBoolean("may_wrap"), F == 8);
+      EXPECT_EQ(Index->getObject("index")->getInteger("parameter"), 1);
+      if (F == 8)
+        EXPECT_EQ(Index->getObject("base")->getInteger("parameter"), 0);
+      else
+        EXPECT_EQ(Index->getObject("base")->getInteger("bits"), 16);
+      continue;
+    }
     const auto &First = *Rows->front().getAsObject()->getObject("address");
     if (F == 4)
       EXPECT_EQ(First.getString("kind"), "unknown");
@@ -702,6 +722,103 @@ TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
       EXPECT_EQ(First.getInteger("parameter"), 0);
     EXPECT_EQ(Report.getInteger("unresolved_address_roots"),
               F == 1 || F == 4 || F == 6 ? 1 : 0);
+  }
+}
+
+TEST(NeverDSemanticCAPI, WasmRangesAreScopedToEdgesAndActivations) {
+  using namespace wasm_test;
+  // leaf(i) reads at 1024 + i * 4. Its caller guards just the first
+  // invocation. Both calls use the same summary and the same argument.
+  const auto Module =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {0}, {0}, {1}, {0}, {0}})) +
+      section(4, vec({{0x70, 0, 4}})) + section(5, vec({{0, 1}})) +
+      section(9, vec({{0, 0x41, 1, End, 3, 0, 1, 6}})) +
+      section(
+          10,
+          vec({body({}, {0x20, 0, 0x41, 2, 0x74, 0x41, 0x80, 8, 0x6a, 0x28, 2,
+                         0, End}),
+               body({}, {0x20, 0, 0x41, 32, 0x49, 0x04, 0x40, 0x20, 0, 0x10, 0,
+                         0x1a, End, 0x20, 0, 0x10, 0, End}),
+               // A signed less-than alone still permits negative inputs.
+               body({}, {0x20, 0, 0x41, 32, 0x48, 0x04, I32, 0x20, 0, 0x10, 0,
+                         0x05, 0x41, 0, End, End}),
+               // Increment to a sentinel. A larger step might skip the
+               // sentinel.
+               body({}, {0x41, 0,    0x21, 0,    0x03, 0x40, 0x20, 0,    0x10,
+                         0,    0x1a, 0x20, 0,    0x41, 1,    0x6a, 0x22, 0,
+                         0x41, 32,   0x47, 0x0d, 0,    End,  0x20, 0,    End}),
+               body({}, {0x41, 0,    0x21, 0,    0x03, 0x40, 0x20, 0,    0x10,
+                         0,    0x1a, 0x20, 0,    0x41, 2,    0x6a, 0x22, 0,
+                         0x41, 31,   0x47, 0x0d, 0,    End,  0x20, 0,    End}),
+               // A dynamic table index in [0,3], with one null and one
+               // mismatched slot.
+               body({}, {0x20, 0, 0x20, 0, 0x41, 3, 0x71, 0x11, 0, 0, End}),
+               // A write to the tested local invalidates the earlier bound.
+               body({}, {0x20, 0, 0x41, 32, 0x49, 0x04, I32, 0x20, 1,  0x21, 0,
+                         0x20, 0, 0x10, 0,  0x05, 0x41, 0,   End,  End}),
+               // Carry old - 1 only when old is nonzero.
+               body({{1, I32}},
+                    {0x41, 11,   0x21, 0,    0x03, 0x40, 0x20, 0,    0x10, 0,
+                     0x1a, 0x20, 0,    0x22, 1,    0x41, 1,    0x6b, 0x21, 0,
+                     0x20, 1,    0x0d, 0,    End,  0x20, 0,    End}),
+               body({}, {0x20, 0, 0x41, 1, 0x11, 0, 0, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("ranges", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  for (int F = 1; F <= 8; ++F) {
+    SCOPED_TRACE(F);
+    const bool Table = F == 5 || F == 8;
+    const std::string Query =
+        std::string(R"({"inspect":{"part":")") + (Table ? "flow" : "fields") +
+        R"(","function_index":)" + std::to_string(F) + "}}";
+    const auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Query.c_str(),
+                                                  nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    ASSERT_EQ(Report.getBoolean("ok"), true);
+    auto *Rows = Report.getArray("items");
+    ASSERT_NE(Rows, nullptr);
+    ASSERT_FALSE(Rows->empty());
+    const auto *First = Rows->front().getAsObject();
+    if (Table) {
+      EXPECT_EQ(First->getString("resolution"), "runtime");
+      EXPECT_FALSE(First->get("callee_index"));
+      const auto *Targets = First->getArray("initial_candidates");
+      ASSERT_NE(Targets, nullptr);
+      ASSERT_EQ(Targets->size(), F == 5 ? 2u : 1u);
+      EXPECT_EQ(Targets->front().getAsObject()->getInteger("function_index"),
+                0);
+      EXPECT_EQ(Report.getBoolean("analysis_complete"), false);
+      if (F == 5) {
+        const auto *Issues = First->getArray("initial_issues");
+        ASSERT_NE(Issues, nullptr);
+        ASSERT_EQ(Issues->size(), 2u);
+        EXPECT_EQ(Issues->back().getAsObject()->getString("reason"),
+                  "type_mismatch");
+      }
+      continue;
+    }
+    auto *Index = First->getObject("indexed");
+    ASSERT_NE(Index, nullptr);
+    const bool Guarded = F == 1 || F == 3 || F == 7;
+    EXPECT_EQ(Index->getBoolean("may_wrap"), !Guarded);
+    EXPECT_EQ(Index->getInteger("index_max"),
+              Guarded ? (F == 7 ? 11u : 31u) : UINT32_MAX);
+    if (F == 1) {
+      EXPECT_EQ(Report.getInteger("summary_hits"), 1);
+      ASSERT_EQ(Rows->size(), 2u);
+      EXPECT_EQ(Rows->back().getAsObject()->getObject("indexed")->getBoolean(
+                    "may_wrap"),
+                true);
+    }
   }
 }
 

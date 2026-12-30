@@ -71,7 +71,28 @@ struct Origin {
   Opcode Code;
   const Origin *Base = nullptr;
   unsigned Steps = 0;
+  // A scaled operand is independent evidence about an i32 address. It
+  // does not establish an address root for the ordinary value chain.
+  const Origin *Scale = nullptr;
+  const Origin *Addend = nullptr;
+  // Snapshot bounds at the arithmetic instruction. Later guards on a
+  // reused local cannot retroactively constrain an earlier computation.
+  uint32_t IndexMax = UINT32_MAX, BaseMax = UINT32_MAX;
 };
+
+struct IndexedAddress {
+  const Origin *Base;
+  const Origin *Index;
+  uint32_t Stride;
+  bool HasBase;
+  bool MayWrap;
+  uint32_t IndexMax, BaseMax;
+  bool ScaleMayWrap;
+};
+
+/// Identify i32 base + index * stride before applying the non-wrapping
+/// memory displacement. A lone scale has an implicit zero base.
+std::optional<IndexedAddress> indexedAddress(const Origin *Address);
 
 /// All references are valid for the duration of the callback only. Via
 /// contains the absolute offsets of the calls leading to this activation.
@@ -86,6 +107,10 @@ struct FlowEvent {
   const Origin *Stored = nullptr;
   const Origin *Expected = nullptr;
   llvm::StringRef Resolution;
+  /// Inclusive maximum for an indirect call's table operand.
+  uint32_t SlotMax = UINT32_MAX;
+  /// Upper bound of an argument, result or return, at this occurrence.
+  uint32_t ValueMax = UINT32_MAX;
 };
 
 /// Track immutable value provenance per call site, without equating repeated
