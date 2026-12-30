@@ -5128,6 +5128,8 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
   return Root;
 }
 
+SymRef readShiftedProduct(SymContext &, SymRef, WorkBudget &, size_t);
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5214,6 +5216,13 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         return Ctx.numOperands(F) == 2 && llvm::all_of(Ctx.operands(F), Direct);
       }))
     Status = ProductFold::Complete;
+  else if (!Correct && !Budget.unlimited() && Ctx.width(Result) <= 64) {
+    if (auto Short = readShiftedProduct(Ctx, Result, Budget,
+                                        Bytes - Work * sizeof(SymRef))) {
+      Status = ProductFold::Local;
+      return Short;
+    }
+  }
   return Result;
 }
 
@@ -5401,56 +5410,30 @@ struct ShiftedProduct {
   using Readings = std::array<Reading, limits::kMaxBooleanBoundaryNodes>;
   Readings Seen;
   size_t Remaining, Available, Work = 0;
-  bool Field = false, Shift = false;
+  bool Field = false, Shift = false, PolarityOnly = false;
 
-  unsigned prefix(SymRef Parent, SymRef V) const {
-    return Ctx.op(Parent) == SymOp::Extract
-               ? Ctx.width(Parent) + Ctx.node(Parent).Aux
-               : Ctx.width(V);
+  // Only operations whose output prefix is independent of higher
+  // input bits may propagate a short reading. The count of a shift
+  // and the source of a right shift always retain their full width.
+  unsigned prefix(SymRef Parent, SymRef V, unsigned Live) const {
+    const auto Op = Ctx.op(Parent);
+    auto W = Ctx.width(V);
+    if (Op == SymOp::Extract)
+      return Ctx.node(Parent).Aux + Live;
+    if (Op == SymOp::And && Ctx.isConst(Ctx.operand(Parent, 0))) {
+      auto Word = Ctx.constWords(Ctx.operand(Parent, 0)).front();
+      if (Word)
+        Live = std::min(Live, static_cast<unsigned>(std::bit_width(Word)));
+    }
+    if (isBitwise(Op) || Op == SymOp::Mul || Op == SymOp::Add ||
+        Op == SymOp::ZExt || Op == SymOp::SExt)
+      return std::min(W, Live);
+    return W;
   }
 
   bool terminal(SymRef V) const {
     return !Ctx.numOperands(V) ||
            (Ctx.op(V) == SymOp::Not && Ctx.isVar(Ctx.operand(V, 0)));
-  }
-
-  // Measure the same traversal used to rebuild. Charge a reference
-  // at every use, and the local reading and rebuild on a first visit.
-  bool measure(SymRef V, unsigned Live) {
-    if (!Remaining || Work >= Available || Ctx.width(V) > 64 ||
-        Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
-      return false;
-    --Remaining;
-    ++Work;
-    if (terminal(V))
-      return true;
-    auto &Entry = Seen[V.index() % Seen.size()];
-    if (Entry.Node == V && Entry.Live == Live)
-      return true;
-    if (Available - Work < 2)
-      return false;
-    if (!Entry.Node)
-      Entry = {V, {}, Live};
-    Work += 2;
-    const auto Op = Ctx.op(V);
-    Field |= Op == SymOp::Extract;
-    // Leave masked sign extension and compound shifted values
-    // to the general reader; either may need a fresh projection.
-    if (Op == SymOp::And && Ctx.isConst(Ctx.operand(V, 0)) &&
-        llvm::any_of(Ctx.operands(V).drop_front(),
-                     [&](SymRef X) { return Ctx.op(X) == SymOp::SExt; }))
-      return false;
-    if ((Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
-        !Ctx.isConst(Ctx.operand(V, 1))) {
-      auto X = Ctx.operand(V, 0);
-      if (Ctx.op(X) == SymOp::Not)
-        X = Ctx.operand(X, 0);
-      if (!Ctx.isVar(X))
-        return false;
-      Shift = true;
-    }
-    return llvm::all_of(Ctx.operands(V),
-                        [&](SymRef X) { return measure(X, prefix(V, X)); });
   }
 
   SymRef inverted(SymRef V) {
@@ -5538,6 +5521,24 @@ struct ShiftedProduct {
       if (auto A = inverted(Ctx.operand(R, 0)))
         return A;
     const auto N = Ctx.numOperands(R);
+    if (Op == SymOp::Xor && N <= limits::kMaxSliceProductFactors) {
+      Children Ops(Ctx.operands(R));
+      SymRef *Pending = nullptr;
+      bool Changed = false;
+      for (auto &X : Ops)
+        if (Ctx.op(X) == SymOp::Not) {
+          if (!Pending) {
+            Pending = &X;
+            continue;
+          }
+          *Pending = Ctx.operand(*Pending, 0);
+          X = Ctx.operand(X, 0);
+          Pending = nullptr;
+          Changed = true;
+        }
+      if (Changed)
+        return Ctx.mkXor(Ops);
+    }
     if (Op == SymOp::Add && N == 3)
       for (unsigned I = 0; I < 3; ++I) {
         auto A = Ctx.operand(R, I), B = Ctx.operand(R, (I + 1) % 3),
@@ -5557,6 +5558,21 @@ struct ShiftedProduct {
     auto A = Ctx.operand(R, 0), B = Ctx.operand(R, 1);
     if (Op == SymOp::Add)
       return sum(R, A, B, Live);
+    if (Op == SymOp::And && Ctx.isConst(A) && Ctx.constWords(A).front() == 1 &&
+        scaledAtom(Ctx, B)) {
+      if (!(Ctx.constWords(Ctx.operand(B, 0)).front() & 1))
+        return Ctx.mkZero(Ctx.width(R));
+      return Ctx.mkZExt(Ctx.mkExtract(Ctx.operand(B, 1), 0, 1), Ctx.width(R));
+    }
+    if (Op == SymOp::And && Ctx.isConst(A) && Ctx.op(B) == SymOp::SExt) {
+      auto K = Ctx.constWords(A).front();
+      auto Bits = static_cast<unsigned>(std::bit_width(K));
+      auto X = Ctx.operand(B, 0);
+      if (Bits && Bits <= Ctx.width(X)) {
+        auto Y = Ctx.mkZExt(Ctx.mkExtract(X, 0, Bits), Ctx.width(R));
+        return llvm::isMask_64(K) ? Y : Ctx.mkAnd(A, Y);
+      }
+    }
     if (Op == SymOp::And || Op == SymOp::Or)
       if (auto X = inverted(A))
         if (auto Y = inverted(B))
@@ -5564,23 +5580,55 @@ struct ShiftedProduct {
     return R;
   }
 
+  // Budget references once, a local fold on first use and a
+  // rebuild only for nodes whose children have changed. Keep the
+  // projected word private until its entire reading is available.
   SymRef visit(SymRef V, unsigned Live) {
+    if (!Remaining || Work >= Available || Ctx.width(V) > 64 ||
+        Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+      return {};
+    --Remaining;
+    ++Work;
     if (terminal(V))
       return V;
     auto &Entry = Seen[V.index() % Seen.size()];
-    const bool Cached = Entry.Node == V && Entry.Live == Live;
-    if (Cached && Entry.Result)
+    if (Entry.Node == V && Entry.Live == Live)
       return Entry.Result;
+    const auto Op = Ctx.op(V);
+    const bool Fold = !PolarityOnly || Op == SymOp::Xor;
+    if (Fold) {
+      if (Work >= Available)
+        return {};
+      ++Work;
+    }
+    Field |= Op == SymOp::Extract;
+    if ((Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
+        !Ctx.isConst(Ctx.operand(V, 1))) {
+      auto X = Ctx.operand(V, 0);
+      if (Ctx.op(X) == SymOp::Not)
+        X = Ctx.operand(X, 0);
+      if (!Ctx.isVar(X) && (!isBitwise(Ctx.op(X)) || Ctx.numOperands(X) != 2))
+        return {};
+      Shift = true;
+    }
     Children Ops(Ctx.operands(V));
     bool Changed = false;
     for (auto &X : Ops) {
-      auto Y = visit(X, prefix(V, X));
+      auto Y = visit(X, PolarityOnly ? Ctx.width(X) : prefix(V, X, Live));
+      if (!Y)
+        return {};
       Changed |= X != Y;
       X = Y;
     }
-    auto R = fold(Changed ? Ctx.rebuild(V, Ops) : V, Live);
-    if (Cached)
-      Entry.Result = R;
+    if (Changed) {
+      if (Work >= Available)
+        return {};
+      ++Work;
+    }
+    auto R = Changed ? Ctx.rebuild(V, Ops) : V;
+    if (Fold)
+      R = fold(R, Live);
+    Entry = {V, R, Live};
     return R;
   }
 };
@@ -5588,10 +5636,14 @@ struct ShiftedProduct {
 SymRef readShiftedProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
                           size_t Bytes) {
   const auto Cost = readingCost(Ctx, Root);
+  // Reopening the whole product can compare every pair of
+  // edges. Prefer the full walk if it has both a structural pass
+  // and that quadratic alignment available.
   if ((Ctx.op(Root) != SymOp::Mul && Ctx.op(Root) != SymOp::Add) ||
-      Ctx.width(Root) > 64 || Cost > limits::kMaxBooleanBoundaryNodes ||
-      !Budget.canConsume(Cost) ||
-      Budget.available() / kFactorPasses >= limits::kStructuralFactorMaxEdges ||
+      Ctx.width(Root) > 64 || Cost > limits::kStructuralFactorMaxEdges ||
+      (Budget.available() / kFactorPasses >=
+           limits::kStructuralFactorMaxEdges &&
+       Budget.available() >= Cost * Cost) ||
       sizeof(ShiftedProduct) > Bytes ||
       Cost > (Bytes - sizeof(ShiftedProduct)) /
                  (2 * sizeof(ShiftedProduct::Children)))
@@ -5599,15 +5651,13 @@ SymRef readShiftedProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   // Printed signs can hide a literal edge. Bound both recursion
   // and the storage of owned operand lists before building nodes.
   ShiftedProduct Pass{Ctx, {}, 2 * Cost, Budget.available()};
-  const auto W = Ctx.width(Root);
-  auto Measured = Pass.measure(Root, W);
-  // A rejected candidate still visited each measured reference.
-  if (!Measured || !Pass.Field || !Pass.Shift) {
-    Budget.consume(2 * Cost - Pass.Remaining);
-    return {};
-  }
+  // If even a flat read cannot fit, work only on XOR polarity.
+  // Its answer is valid at full width, so all uses share a reading.
+  Pass.PolarityOnly = !Budget.canConsume(Cost);
+  auto R = Pass.visit(Root, Ctx.width(Root));
   Budget.consume(Pass.Work);
-  auto R = Pass.visit(Root, W);
+  if (!R || !Pass.Field || !Pass.Shift)
+    return {};
   return readingScore(Ctx, R) < readingScore(Ctx, Root) ? R : Root;
 }
 
@@ -6101,8 +6151,14 @@ SymRef transferGate(SymContext &Ctx, SymRef Root, SymRef P, SymRef K,
     if (Ctx.op(Rest) != SymOp::Add || Ctx.numOperands(Rest) != 2)
       continue;
     // A full inner walk can find a better spelling for a nested
-    // field before the cancelling products disappear.
-    if (Budget.available() / kFactorPasses / Ctx.constWords(K).size() >=
+    // field. If each edge of a native gate could reopen a Boolean
+    // boundary and that walk no longer fits, transfer the gate first.
+    const auto Words = Ctx.constWords(K).size();
+    const bool Crowded =
+        Words == 1 && Budget.available() / limits::kMaxBooleanBoundaryNodes <
+                          readingCost(Ctx, H);
+    if (!Crowded &&
+        Budget.available() / kFactorPasses / Words >=
             limits::kStructuralFactorMaxEdges &&
         !directGate(Ctx, H))
       continue;
@@ -6115,7 +6171,6 @@ SymRef transferGate(SymContext &Ctx, SymRef Root, SymRef P, SymRef K,
           Ctx.operand(Negative, 0) != K || Ctx.isConst(A) ||
           Ctx.op(A) == SymOp::Mul)
         continue;
-      const auto Words = Ctx.constWords(K).size();
       size_t Work = 36 + Gates.Extra;
       if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work + Words))
         return Root;
@@ -6126,8 +6181,12 @@ SymRef transferGate(SymContext &Ctx, SymRef Root, SymRef P, SymRef K,
       auto Cost = readingCost(Ctx, Out);
       if (Cost >= readingCost(Ctx, Root))
         return Root;
-      if (!Budget.unlimited() && Budget.available() / kFactorPasses / Words <
-                                     limits::kStructuralFactorMaxEdges)
+      // A compound multiplier can reopen the structural search at
+      // each child. Keep the local product when that no longer fits.
+      const auto Reach = Budget.available() / kFactorPasses / Words;
+      if (!Budget.unlimited() &&
+          (Crowded ? Reach / readingCost(Ctx, A) : Reach) <
+              limits::kStructuralFactorMaxEdges)
         Status = ProductFold::Local;
       return Out;
     }
@@ -7134,6 +7193,16 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         ProjectOnly = true;
       SharedScale = Scale;
     }
+  }
+  // If the common multiplier is itself a window, the two gates
+  // still satisfy the same integer identity. Test it before a
+  // projection pushes their shared value into different columns.
+  if (Terms.size() == 2 && Partial.any() && !HasIsolated) {
+    auto Joined =
+        joinWeightedGates(Ctx, Root, Budget, Opts.MaxTableBytes, Status, false);
+    if (Joined != Root)
+      return Joined;
+    Terms = Ctx.operands(Root);
   }
   if (SharedScale &&
       (Partial.count() < 2 || !llvm::all_of(Terms, [&](SymRef T) {
