@@ -26,6 +26,143 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, TopBitProjectionAccountsForTheOuterGateStorage) {
+  SymContext C;
+  auto P = C.mkVar("p", 8), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto Odd = C.mkOr(P, C.mkOne(8));
+  auto A = C.mkMul(C.mkConst(8, 2), X);
+  auto B = C.mkMul(C.mkConst(8, 2), Y);
+  auto L = C.mkMul(Odd, C.mkXor(A, B));
+  auto R = C.mkMul(Odd, C.mkXor(C.mkNot(A), C.mkNot(B)));
+  auto In = C.mkAdd(L, C.mkMul(C.mkConst(8, 127), R));
+  auto Fold = [&](size_t Slots) {
+    MBAOptions O;
+    O.MaxWork = 128;
+    O.MaxTableBytes = Slots * sizeof(SymRef);
+    detail::WorkBudget Budget(O.MaxWork);
+    auto Status = detail::ProductFold::Partial;
+    auto V = detail::foldProductSlices(C, In, O, Budget, Status);
+    return std::make_pair(V, Budget.used());
+  };
+  // The outer column uses 36 slots and a second gate needs 12 more.
+  auto Almost = Fold(47);
+  for (size_t K = 36; K < 47; ++K)
+    EXPECT_EQ(Fold(K), Almost) << K;
+  auto Funded = Fold(48);
+  EXPECT_TRUE(C.isConstZero(Funded.first));
+  EXPECT_FALSE(C.isConstZero(Almost.first));
+  EXPECT_EQ(Funded.second, Almost.second + 12);
+}
+
+TEST(SymMBAProductField, TopDigitObservesParityRatherThanFullScales) {
+  SymContext C;
+  auto P = C.mkVar("p", 8), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto Odd = C.mkOr(P, C.mkOne(8));
+  MBAOptions O;
+  O.VerifySamples = 0;
+  O.MaxWork = 128;
+  for (auto Y1 : {X, Y})
+    for (unsigned K : {1u, 2u, 3u}) {
+      auto A = C.mkMul(C.mkConst(8, K), X);
+      auto B = C.mkMul(C.mkConst(8, K == 1 ? 3 : K), Y1);
+      auto L = C.mkMul(Odd, C.mkXor(A, B));
+      auto R = C.mkMul(Odd, C.mkXor(C.mkNot(A), C.mkNot(B)));
+      auto In = C.mkAdd(L, C.mkMul(C.mkConst(8, 127), R));
+      auto Result = simplifyMBADeep(C, In, O);
+      SCOPED_TRACE(C.toString(In));
+      if (K == 2 || X == Y1)
+        EXPECT_TRUE(C.isConstZero(Result.Expr));
+      SymEvalPlan Plan(C, Result.Expr);
+      for (unsigned I = 0; I < 256; ++I)
+        for (unsigned J = 0; J < 4; ++J) {
+          auto H = Y1 == X ? I : J;
+          ASSERT_EQ(Plan.evalU64({I ^ J, I, J}), (128u * K * (I ^ H)) & 255);
+        }
+    }
+}
+
+TEST(SymMBAProductField, ParityLeavesAnIndependentDisjointTail) {
+  SymContext C;
+  auto P = C.mkVar("p", 8), A = C.mkVar("a", 8), B = C.mkVar("b", 8);
+  auto T = C.mkVar("t", 8), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto F =
+      C.mkXor(C.mkAdd(A, C.mkMul(T, X)), C.mkAdd(B, C.mkMul(T, C.mkNot(X))));
+  auto Left = C.mkMul({C.mkConst(8, 131), P, F});
+  auto Right = C.mkMul({C.mkConst(8, 3), P, C.mkNot(F)});
+  auto Short = C.mkMul(
+      P, C.mkAdd(C.mkConst(8, 253),
+                 C.mkMul(C.mkConst(8, 128), C.mkAdd(T, C.mkXor(A, B)))));
+  for (auto U : {X, C.mkZExt(C.mkExtract(X, 2, 3), 8)}) {
+    auto H = C.mkXor(X, Y);
+    auto Tail = C.mkMul(H, C.mkAdd(U, C.mkAnd(C.mkNot(U), Y)));
+    auto Goal = C.mkAdd(Short, C.mkMul(H, C.mkOr(U, Y)));
+    auto In = C.mkAdd({Left, Right, Tail});
+    MBAOptions O;
+    O.MaxWork = 128;
+    O.VerifySamples = 0;
+    auto Result = simplifyMBADeep(C, In, O);
+    EXPECT_LE(Result.SizeAfter, C.readabilityCost(Goal));
+    EXPECT_LE(Result.Work, O.MaxWork);
+    SymEvalPlan Plan(C, Result.Expr), Expected(C, Goal), Before(C, In);
+    for (unsigned I = 0; I < 256; ++I)
+      for (unsigned J : {0u, 1u, 3u, 128u, 255u}) {
+        const uint64_t Values[] = {I, I ^ J, J, I + J, I, J};
+        EXPECT_EQ(Before.evalU64(Values), Expected.evalU64(Values));
+        ASSERT_EQ(Plan.evalU64(Values), Expected.evalU64(Values));
+      }
+  }
+}
+
+TEST(SymMBAProductField, ReopensMixedScalarSumsAfterCollapsingEqualColumns) {
+  SymContext C;
+  auto P = C.mkVar("p", 8), A = C.mkVar("a", 8), B = C.mkVar("b", 8);
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto H = C.mkXor(X, Y);
+  auto Tail = C.mkMul(C.mkAdd(X, C.mkAnd(C.mkNot(X), Y)), H);
+  auto Short = C.mkMul(C.mkOr(X, Y), H);
+  auto L = C.mkNot(C.mkOr(A, B));
+  auto R = C.mkAnd(C.mkNot(A), C.mkNot(B));
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  for (size_t Cap : {128u, 512u, 65536u}) {
+    Opts.MaxWork = Cap;
+    auto In = C.mkAdd({C.mkMul(P, L), C.mkNeg(C.mkMul(P, R)), Tail});
+    auto Result = simplifyMBADeep(C, In, Opts);
+    SCOPED_TRACE(Cap);
+    EXPECT_LE(Result.Work, Cap);
+    EXPECT_EQ(Result.Expr, Short);
+  }
+  auto Odd = C.mkOr(P, C.mkOne(8));
+  auto In =
+      C.mkAdd({C.mkMul(Odd, L), C.mkMul({C.mkConst(8, 127), Odd, R}), Tail});
+  auto Bound = C.mkAdd(Short, C.mkMul(C.mkConst(8, 128), L));
+  EXPECT_LE(simplifyMBADeep(C, In, Opts).SizeAfter, C.readabilityCost(Bound));
+}
+
+TEST(SymMBAProductField, UnitGateCoefficientsPreserveAllFactorsOfTheSurvivor) {
+  SymContext C;
+  auto P = C.mkVar("p", 4), X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  auto A = C.mkVar("a", 4), B = C.mkVar("b", 4);
+  auto Offset = C.mkAdd({C.mkOne(4), A, B});
+  auto Z = C.mkVar("z", 4);
+  auto Tail = C.mkMul({C.mkConst(4, 3), Offset, Z});
+  auto In = C.mkAdd({C.mkMul(P, C.mkNot(C.mkOr(X, Y))),
+                     C.mkMul(P, C.mkAnd(C.mkNot(X), C.mkNot(Y))), Tail});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  auto Out = detail::foldProductSlices(C, In, Opts, Budget, Status);
+  ASSERT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+  SymEvalPlan Plan(C, Out);
+  for (unsigned V = 0; V < 16; ++V)
+    for (unsigned I = 0; I < 16; ++I)
+      for (unsigned J = 0; J < 16; ++J) {
+        unsigned Expected = 2 * ~(I | J) + 3 * (1 + I + J) * V;
+        ASSERT_EQ(Plan.evalU64({1, I, J, I, J, V}), Expected & 15u);
+      }
+}
+
 TEST(SymMBAProductField, InteriorFieldsCannotUnpackAnUnpricedCoefficient) {
   SymContext C;
   auto W = C.mkVar("w", 8);
@@ -62,6 +199,49 @@ TEST(SymMBAProductField, InteriorFieldsCannotUnpackAnUnpricedCoefficient) {
   }
   auto Repeated = C.mkLShr(C.mkAnd(Vars), C.mkOne(8));
   Check(Repeated, Repeated);
+}
+
+TEST(SymMBAProductField, RecoversTheLiveColumnWhenAUnitScaleDisappears) {
+  for (unsigned W : {2u, 3u, 5u, 7u, 64u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    const uint64_t Top = uint64_t{1} << (W - 1);
+    const uint64_t Mask = Top | (Top - 1);
+    auto T = C.mkAdd(X, Y);
+    auto O = C.mkOr(C.mkConst(W, 1), T);
+    auto A = C.mkNot(C.mkOr(X, Y));
+    auto B = C.mkAnd(C.mkNot(X), C.mkNot(Y));
+    auto Tail = C.mkMul(T, C.mkXor(X, Y));
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    Opts.VerifySamples = 0;
+    for (auto P : {O, T}) {
+      for (auto K : {Top - 1, Top + 1, Mask}) {
+        auto In =
+            C.mkAdd({Tail, C.mkMul(P, A), C.mkMul({C.mkConst(W, K), P, B})});
+        auto R = simplifyMBADeep(C, In, Opts);
+        SCOPED_TRACE(C.toString(In));
+        EXPECT_LE(R.Work, Opts.MaxWork);
+        if (K == Top - 1) {
+          EXPECT_LT(R.Work, Opts.MaxWork);
+          EXPECT_LT(R.SizeAfter, R.SizeBefore);
+          if (P == O)
+            EXPECT_LE(R.SizeAfter, C.readabilityCost(C.mkAdd(
+                                       Tail, C.mkMul(C.mkConst(W, Top), A))));
+        }
+        SymEvalPlan Plan(C, R.Expr);
+        const auto Last = std::min<uint64_t>(Mask, 127);
+        for (uint64_t I = 0; I <= Last; ++I)
+          for (uint64_t J = 0; J <= Last; ++J) {
+            const auto U = I | ((W == 64 && (I & 1)) ? Top : 0);
+            const auto V = J;
+            const auto Word = (U + V) | uint64_t(P == O);
+            const auto Expected = (U + V) * (U ^ V) + (K + 1) * Word * ~(U | V);
+            ASSERT_EQ(Plan.evalU64({U, V}), Expected & Mask);
+          }
+      }
+    }
+  }
 }
 
 TEST(SymMBAProductField, RetainsEveryOverlappingBitOfAProductCover) {
