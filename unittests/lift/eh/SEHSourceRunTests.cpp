@@ -21,12 +21,15 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -124,9 +127,51 @@ std::optional<std::string> entryFunction(const std::string &Image) {
                               : COFF->getPE32Header()->AddressOfEntryPoint));
 }
 
+/// The same executable can observe a different exception code with the
+/// native runtime. Compare to the original again with that runtime, using
+/// exactly the binaries already checked with Wine's built-in handler.
+void replayWithNativeRuntime(const Lane &Tools, const Scratch &Dir,
+                             llvm::ArrayRef<std::string> Images,
+                             llvm::StringRef LastLines) {
+  const char *Runtime = std::getenv("NEVERD_TEST_WIN64_VCRUNTIME140");
+  if (!Runtime)
+    return;
+  SCOPED_TRACE(Runtime);
+  const std::string DLL = Dir.file("vcruntime140.dll");
+  const auto Error = llvm::sys::fs::copy_file(Runtime, DLL);
+  ASSERT_FALSE(Error) << Error.message();
+  auto File = llvm::object::ObjectFile::createObjectFile(DLL);
+  if (!File)
+    FAIL() << llvm::toString(File.takeError());
+  const auto *COFF =
+      llvm::dyn_cast<llvm::object::COFFObjectFile>(File->getBinary());
+  ASSERT_TRUE(COFF && COFF->getPE32PlusHeader() &&
+              COFF->getMachine() == llvm::COFF::IMAGE_FILE_MACHINE_AMD64 &&
+              (COFF->getCharacteristics() & llvm::COFF::IMAGE_FILE_DLL))
+      << "expected an x64 vcruntime140.dll";
+  ASSERT_FALSE(Images.empty());
+  std::string Original;
+  for (const auto &[Index, Image] : llvm::enumerate(Images)) {
+    SCOPED_TRACE(Image);
+    std::string Printed, Errors;
+    ASSERT_EQ(
+        runUnderWine(Tools, Image, Dir, Printed, Errors, WineVCRuntime::Native),
+        0)
+        << Printed << Errors;
+    if (Index == 0) {
+      ASSERT_TRUE(llvm::StringRef(Printed).ends_with(LastLines.str() + "\n"))
+          << Printed;
+      Original = Printed;
+    } else {
+      EXPECT_EQ(Printed, Original);
+    }
+  }
+}
+
 /// Builds \p P, exports it whole in both views, builds each export at three
-/// levels, and runs all: each must print what the original prints.
-void expectExportsRunAsOriginal(const Program &P) {
+/// levels, and compares each run to the original with the same runtime.
+void expectExportsRunAsOriginal(const Program &P,
+                                llvm::StringRef NativeLastLines = {}) {
 #if !defined(__linux__) || !defined(__x86_64__)
   GTEST_SKIP() << "runs Windows programs under Wine on x86-64 Linux";
 #else
@@ -192,6 +237,7 @@ void expectExportsRunAsOriginal(const Program &P) {
   const std::optional<std::string> Entry = entryFunction(Original);
   ASSERT_TRUE(Entry.has_value());
 
+  std::vector<std::string> Images{Original};
   for (const bool LLVMC : {false, true}) {
     SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
     const std::string Stem = LLVMC ? "llvm" : "high";
@@ -218,8 +264,14 @@ void expectExportsRunAsOriginal(const Program &P) {
       EXPECT_EQ(runUnderWine(*Tools, Image, Dir, Printed, Errors), 0)
           << Printed << Errors;
       EXPECT_EQ(Printed, Want) << Source.str();
+      Images.push_back(Image);
     }
   }
+  if (P.For == Machine::X64)
+    replayWithNativeRuntime(*Tools, Dir, Images,
+                            NativeLastLines.empty()
+                                ? llvm::StringRef(P.LastLine)
+                                : NativeLastLines);
 #endif
 }
 
@@ -245,9 +297,11 @@ TEST(SEHSourceRuns, AnUnwindRoutineOfTheImageItselfRunsTheSameHandlers) {
 /// only the jump reaches reads them, code the function's own flow reaches as
 /// well, and an `__except` body.
 TEST(SEHSourceRuns, AResumedFunctionFindsWhatTheRuntimeLeavesInRegisters) {
+  // A caught access violation contributes the low byte 5 of 0xc0000005.
+  // A local unwind to the very same instruction contributes zero.
   expectExportsRunAsOriginal(
-      {{"seh_resume_registers.c", "seh_resume_registers.s"},
-       "handled 9 1: 41"});
+      {{"seh_resume_registers.c", "seh_resume_registers.s"}, "handled 9 1: 41"},
+      "handled 9 0: 540\nhandled 9 1: 41");
 }
 
 /// Scopes in the part of a function laid out apart from its entry, a filter

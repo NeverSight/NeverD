@@ -25877,13 +25877,13 @@ Elsewhere it skips where clang, lld-link or Wine is missing.
 builds each fixture with clang and lld-link, exports the image whole in both
 views, builds the program again from that C alone at `-O0`, `-O1` and `-O2`, and
 requires the original's transcript under Wine. No function may be left out or
-lose its handlers on the way. Four fixtures hold their functions as assembler
-text, because clang builds no such code: `seh_local_unwinds` jumps out of
+lose its handlers on the way. Several fixtures use assembly to exercise
+particular instruction sequences. `seh_local_unwinds` jumps out of
 `__finally` blocks through `_local_unwind`, once imported and once with the
 routine linked into the image (`seh_own_unwind.s`), `seh_split` lays guarded code
 out in a cold part, `seh_switch` dispatches through a table of RVAs whose index
 nothing bounds, and `seh_x87` hands x87 state over at the calls of guarded code.
-The others are C: `seh_faults` reads what nobody uses, writes back what is there
+The C fixture `seh_faults` reads what nobody uses, writes back what is there
 and faults between two changes of what a handler reads, `seh_operations` guards
 divisions, repeated string operations and atomic updates and tests the code of
 the faults, `seh_callers` keeps values over callees whose handlers take a fault,
@@ -25891,11 +25891,41 @@ the faults, `seh_callers` keeps values over callees whose handlers take a fault,
 and `seh_filters` has filters that alone read or write a local. An optimized
 original can itself lose a value to the dispatch of a fault, so these functions
 read what a handler needs from volatile objects, and some run with an original
-built at `-O0` as well. Wine's own `__C_specific_handler` runs both programs,
-so the last line a test names holds no value that depends on it.
-Wine reports every divide error as a division by zero, so no run here tells
-STATUS_INTEGER_OVERFLOW from it. The lane skips where clang, lld-link or Wine is
-missing.
+built at `-O0` as well. The default run uses Wine's built-in runtime for
+the original and the six rebuilds. It cannot distinguish a divide overflow
+from a zero divisor when Wine reports both as division by zero. The tests
+skip where clang, lld-link or Wine is missing.
+
+On x86-64 Linux, set `NEVERD_TEST_WIN64_VCRUNTIME140` to a trusted local
+copy of the x64 Microsoft runtime DLL for a second pass. The test copies it
+into the temporary program directory and requests native loading of
+`vcruntime140` without a built-in fallback. It runs the same seven files
+again for each x64 program. Each rebuild must reproduce its own original's
+full output with each runtime. The x86 programs keep the default run.
+
+```sh
+cmake --build build --target NeverDSEHSourceRunTests
+NEVERD_TEST_WIN64_VCRUNTIME140=/path/to/x64/vcruntime140.dll \
+  build/bin/NeverDSEHSourceRunTests \
+  --gtest_filter=SEHSourceRuns.AResumedFunctionFindsWhatTheRuntimeLeavesInRegisters
+```
+
+In `seh_resume_registers.s`, two paths reach the same instruction with
+different values in AL. Catching the access violation supplies the low byte
+of `0xc0000005`. The native check requires `handled 9 0: 540` (5 × 100 + 40).
+A local unwind supplies zero, so the next line must be `handled 9 1: 41`.
+The built-in handler can yield 40 on the first path even in the original.
+Do not normalize the exception code or compare a rebuilt program to an
+original that used a different runtime.
+
+A separate Windows 10 x64 guest replay (build 19045.6456) used the 52
+programs from `4022bab670` with the strict link from `df2b65a9c3`. All
+40 x64 and 12 x86 originals matched their six rebuilds on Windows.
+The 364 executions included 280 x64 processes and 84 under WoW64.
+Compared with the built-in Wine run, only the seven copies of the
+resumed-register test differed, on that one line. Selecting the Microsoft
+DLL in Wine reproduced the Windows result for all seven.
+
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,

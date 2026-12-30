@@ -160,20 +160,24 @@ inline std::optional<Lane> findLane(std::string Clang, std::string &Missing) {
   return Tools;
 }
 
-/// Runs \p Image under Wine with Wine's own C++ runtime. A program that
-/// crashes ends at once rather than wait in winedbg.  \p Printed is what the
-/// program wrote to its standard output, and only that: the first program of a
-/// session starts Wine's services, which inherit its standard error and report
-/// their own faults there.  \p Errors is what stands there.
+enum class WineVCRuntime { Builtin, Native };
+
+/// Runs \p Image under Wine, by default with its own C++ runtime. A program
+/// that crashes ends at once rather than wait in winedbg.  \p Printed is what
+/// the program wrote to its standard output, and only that: the first program
+/// of a session starts Wine's services, which inherit its standard error and
+/// report their own faults there.  \p Errors is what stands there.
 inline int runUnderWine(const Lane &Tools, const std::string &Image,
                         const Scratch &Dir, std::string &Printed,
-                        std::string &Errors) {
+                        std::string &Errors,
+                        WineVCRuntime Runtime = WineVCRuntime::Builtin) {
+  const char *Overrides =
+      Runtime == WineVCRuntime::Native
+          ? "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140=n;msvcp140=b"
+          : "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140,msvcp140=b";
   const int Status =
-      run(Tools.Env,
-          {"WINEDEBUG=-all",
-           "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140,msvcp140=b", Tools.Wine,
-           Image},
-          Dir, Printed, &Errors);
+      run(Tools.Env, {"WINEDEBUG=-all", Overrides, Tools.Wine, Image}, Dir,
+          Printed, &Errors);
   Printed = withoutCarriageReturns(Printed);
   return Status;
 }
