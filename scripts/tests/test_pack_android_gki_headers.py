@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from scripts.pack_android_gki_headers import (
-    declarations, header_prototypes, module_versions, name_index, pack,
+    declarations, enum_register, header_prototypes, module_versions, name_index, pack,
     public_declarations, source_definitions,
 )
 
@@ -198,6 +198,34 @@ enum conditional {
                 self.assertEqual({n: t for n, t in registers.items() if t}, {
                     "open_channel": "iPvjPv", "reset_channel": "iij",
                 })
+
+    def test_enum_aliases_and_literal_shifts_only_establish_register_types(self):
+        with tempfile.TemporaryDirectory() as folder:
+            header = Path(folder) / "states.h"
+            header.write_text("""
+enum state { FIRST, LIMIT = 0xffffffff, OPEN = FIRST, READY = OPEN, DONE };
+enum status { ERROR = -1, FAILURE = ERROR, OK };
+enum event { NONE = (0 << 0), START = (1<<0), STOP = (1 << 1), HIGH = (1 << 30) };
+typedef enum event event_t;
+event_t update(enum state which, enum status what);
+int unknown(enum other type);
+enum other { BAD = FIRST };
+""", encoding="ascii")
+            registers = {}
+            self.assertEqual(header_prototypes([header], registers=registers), {})
+            self.assertEqual({n: t for n, t in registers.items() if t}, {"update": "jji"})
+
+    def test_enum_requires_local_names_and_bounded_int_shifts(self):
+        for values in (
+            "A = B, B", "A = A", "A, A = 2", "A = FOREIGN",
+            "A = 0xffffffff, B = A, C", "A = -1, B = 0x80000000",
+            "A = (1 << 31)", "A = (2 << 30)", "A = (1 << -1)",
+            "A = (-1 << 2)", "A = (01 << 1)", "A = (1 << 01)",
+            "A = (1 << WIDTH)", "A = BIT(3)", "A = (1 << 1) | 2",
+            "A = (1 << 999999999999999999)", "A = (4294967296 << 0)",
+        ):
+            with self.subTest(values=values):
+                self.assertIsNone(enum_register(values))
 
     def test_scalar_aliases_require_their_configured_width(self):
         with tempfile.TemporaryDirectory() as folder:

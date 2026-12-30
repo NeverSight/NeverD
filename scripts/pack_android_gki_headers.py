@@ -250,12 +250,15 @@ ANNOTATION = re.compile(
 
 # Resolve aliases only for a directly corroborated register signature. For
 # enums, require an ordinary unpacked definition and an explicit 32-bit
-# range. Do not evaluate expressions or directives in the build tree.
+# range. Never expand macros or interpret directives in the build tree.
 ENUM = re.compile(
     rf"\b(typedef\s+)?enum(?:\s+({IDENTIFIER}))?\s*\{{([^{{}}]*)\}}\s*([^;{{}}]*);"
 )
 ENUM_ITEM = re.compile(
-    rf"{IDENTIFIER}(?:\s*=\s*(-?(?:0[xX][\da-fA-F]+|0|[1-9]\d*)))?"
+    rf"({IDENTIFIER})(?:\s*=\s*(?:"
+    r"(-?(?:0[xX][0-9a-fA-F]+|0|[1-9][0-9]*))"
+    rf"|({IDENTIFIER})"
+    r"|\(\s*(0|[1-9][0-9]{0,9})\s*<<\s*(0|[1-9][0-9]?)\s*\)))?"
 )
 TYPEDEF = re.compile(rf"typedef (.+?[ *])({IDENTIFIER})")
 CALLBACK_ALIAS = re.compile(rf"typedef [\w *]+\(\s*\*\s*({IDENTIFIER})\s*\)\s*\([^()]*\)")
@@ -264,13 +267,36 @@ ALIAS = re.compile(rf"(?:const )?((?:enum )?{IDENTIFIER})(?: ({IDENTIFIER}))?")
 
 def enum_register(values):
     value, negative, high = -1, False, False
+    previous = {}
     for item in values.rstrip().removesuffix(",").split(","):
         m = ENUM_ITEM.fullmatch(item.strip())
-        if not m or (m[1] and len(m[1]) > 11):
+        if not m:
             return None
-        value = int(m[1], 0) if m[1] else value + 1
+        name, literal, alias, left, shift = m.groups()
+        if name in previous or name in KEYWORDS:
+            return None
+        if literal:
+            if len(literal) > 11:
+                return None
+            value = int(literal, 0)
+        elif alias:
+            # An alias can reset the following implicit sequence.
+            if alias not in previous:
+                return None
+            value = previous[alias]
+        elif shift:
+            # Unsuffixed decimal operands must fit a nonnegative signed
+            # int both before and after this one literal shift.
+            if int(shift) >= 31:
+                return None
+            value = int(left) << int(shift)
+            if value >= 1 << 31:
+                return None
+        else:
+            value += 1
         if not -(1 << 31) <= value < 1 << 32:
             return None
+        previous[name] = value
         negative |= value < 0
         high |= value >= 1 << 31
     if negative and high:

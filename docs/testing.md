@@ -7742,7 +7742,10 @@ library. When testing a changed archive, clear the cached probe with
 The Android 12 arm64 declaration generators can be tested independently
 of a kernel Image. The tests cover duplicate names, module versions and
 namespaces, type identity, conditional declarations and the configured
-width of address types. To inspect the generated tables,
+width of address types. Check enum aliases that reset an implicit
+sequence and flag values written as literal shifts. Reject references
+outside the enum, mixed ranges and shifts that overflow a signed int.
+To inspect the generated tables,
 use the module XML in the common kernel source tree or the configured
 build directory with its `source` link and matching headers.
 
