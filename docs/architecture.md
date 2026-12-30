@@ -19868,9 +19868,12 @@ edge that closes its loop, as the stack pointer's does; one that does not is
 dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
 and the function evaluated again. If `FunctionFlow::unprovedSlot` finds a
 slot that fails a check, the next evaluation drops that slot and rechecks
-the others. If a store changes the slot and the block has a successor,
-the block must restore the whole constant at a verified save before
-leaving, including on a loop back edge. A block that stores through a computed
+the others. The evaluator records which slots each block read on that
+assumption. A change to any byte of a slot invalidates the assumption if
+the change can reach such a read, including around a loop. A verified
+save of the whole constant stops the change from reaching later blocks.
+This lets a scratch word serve other purposes before the save and after
+the last read. A block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
 stack pointer a known address of the frame. At each call the slot must lie
 above the callee's frame, the home area for register arguments and the

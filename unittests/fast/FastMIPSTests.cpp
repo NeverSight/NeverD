@@ -1395,6 +1395,81 @@ TEST(FastMIPS, AFrameWordCanBeReusedOutsideItsSavedValue) {
   }
 }
 
+// A scratch word holds an argument before the guard saves a table address
+// there. Only an intervening overwrite can invalidate the later reload.
+TEST(FastMIPS, TracesAReusedTableSlotFromItsLastSaveOnEveryPath) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPS64(A);
+    const auto Read = [&](uint32_t Change, uint32_t Back = 0) {
+      const uint32_t Pop = Wide ? 0x67bd0020 : 0x27bd0020;
+      const uint32_t Words[] = {
+          Wide ? 0x67bdffe0u : 0x27bdffe0u,
+          Wide ? 0xffa60010u : 0xafa60010u, // save a2
+          0x10a0001b,
+          0,                                // beqz a1,other
+          Wide ? 0x67281000u : 0x27281000u, // t0 = t9 + 0x1000
+          Wide ? 0xffa80010u : 0xafa80010u, // store the table base
+          0x10e00003,
+          0, // beqz a3,check
+          Change,
+          0,
+          0x2c820004,
+          0x10400012,                       // check: default if a0 >= 4
+          Wide ? 0xdfa80010u : 0x8fa80010u, // reload in the slot
+          Wide ? 0x000420f8u : 0x00042080u,
+          Wide ? 0x0088202du : 0x00882021u,
+          Wide ? 0xdc820000u : 0x8c820000u,
+          0x00400008,
+          0,                                // jr v0
+          Back ? 0xa7a60012u : 0x2402000au, // case 0: overwrite half a word
+          Back ? Back : 0x03e00008u,
+          Back ? 0x00a02025u : Pop, // next index from a1
+          0x2402000b,
+          0x03e00008,
+          Pop,
+          0x2402000c,
+          0x03e00008,
+          Pop,
+          0x2402000d,
+          0x03e00008,
+          Pop,
+          0x24020000,
+          0x03e00008,
+          Pop, // other
+      };
+      BinaryImage Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      std::vector<uint8_t> Table;
+      const unsigned Width = Image.getPointerSize();
+      for (uint64_t Target : {0x401048, 0x401054, 0x401060, 0x40106c})
+        for (unsigned K = 0; K < Width; ++K)
+          Table.push_back(uint8_t(
+              Target >> (8 * (archLittleEndian(A) ? K : Width - 1 - K))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+    };
+    const auto Saved = Read(0);
+    EXPECT_NE(Saved.find("case 3:"), std::string::npos) << Saved;
+    EXPECT_EQ(Saved.find("runtime target"), std::string::npos) << Saved;
+    // A newly discovered case closes the loop. Going back to the save
+    // proves the next read. Returning straight to the check does not.
+    const auto Restored = Read(0, 0x1000fff0);
+    EXPECT_NE(Restored.find("case 3:"), std::string::npos) << Restored;
+    EXPECT_EQ(Restored.find("runtime target"), std::string::npos) << Restored;
+    const auto Reused = Read(0, 0x1000fff6);
+    EXPECT_NE(Reused.find("runtime target"), std::string::npos) << Reused;
+    EXPECT_EQ(Reused.find("case 3:"), std::string::npos) << Reused;
+    EXPECT_EQ(Reused.find("switch ("), std::string::npos) << Reused;
+    for (uint32_t Change : {0xa7a60012u, Wide ? 0xffa60010u : 0xafa60010u}) {
+      const auto Unproved = Read(Change);
+      EXPECT_NE(Unproved.find("runtime target"), std::string::npos) << Unproved;
+      EXPECT_EQ(Unproved.find("case 3:"), std::string::npos) << Unproved;
+    }
+  }
+}
+
 // The call and the computed jump use different slots. A partial
 // overwrite of the jump base rules out that assumption only.
 TEST(FastMIPS, RechecksAStoredBaseAfterAnotherSlotFails) {

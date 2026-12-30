@@ -1798,6 +1798,11 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
   // The stores the evaluation was given, of each slot, that store it.
   llvm::SmallVector<llvm::SmallVector<va_t, 4>, 2> Found(Slots.size());
   llvm::SmallVector<uint8_t, 4> Preserved(Slots.size());
+  static_assert(
+      fast::limits::kMaxAssumedSlots <=
+      std::numeric_limits<decltype(BlockBody::AssumedSlotReads)>::digits);
+  std::vector<uint8_t> Saved(Graph.Blocks.size()), Changed(Graph.Blocks.size());
+  llvm::SmallVector<uint32_t, 8> Work;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     // Every store and every call has to be placed in the frame. Where
@@ -1826,9 +1831,11 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
         }
         const int64_t At = Values.stackOffset(S.A);
         for (size_t K = 0; K < Slots.size(); ++K)
-          if (Slots[K].observeStore(Values, At, Word, S, Preserved[K]) &&
-              !llvm::is_contained(Found[K], S.Address))
-            Found[K].push_back(S.Address);
+          if (Slots[K].observeStore(Values, At, Word, S, Preserved[K])) {
+            Saved[Id] |= uint8_t(1u << K);
+            if (!llvm::is_contained(Found[K], S.Address))
+              Found[K].push_back(S.Address);
+          }
         if (S.Size == ArgumentWord)
           Stored.push_back(At);
         continue;
@@ -1879,18 +1886,33 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
       }
       Stored.clear();
     }
-    // In this block the evaluator stops using a changed word immediately.
-    // The coverage it computed for successors knows only the saves. No
-    // change may reach a successor, including a loop back to this block.
-    const Block &G = Graph.Blocks[Id];
-    if (G.Taken != NoBlock || G.Next != NoBlock || G.CaseCount)
-      for (size_t K = 0; K < Slots.size(); ++K)
-        if (!Preserved[K])
-          return K;
+    for (size_t K = 0; K < Slots.size(); ++K)
+      if (!Preserved[K])
+        Changed[Id] |= uint8_t(1u << K);
+    if (Changed[Id])
+      Work.push_back(Id);
   }
   for (size_t K = 0; K < Slots.size(); ++K)
     if (Found[K].size() != 1 + Slots[K].Others.size())
       return K;
+  // The evaluator stops using a changed word inside its block. Check all
+  // paths from each such exit to a speculative read, including back edges.
+  // A verified save cuts off the incoming change for successors. A later
+  // overwrite in the same block has already seeded a change of its own.
+  while (!Work.empty()) {
+    const uint32_t Id = Work.pop_back_val();
+    uint8_t Invalid = 0;
+    Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
+      Invalid |= Changed[Id] & Body.Blocks[To].AssumedSlotReads;
+      const uint8_t New = Changed[Id] & ~Saved[To] & ~Changed[To];
+      if (New) {
+        Changed[To] |= New;
+        Work.push_back(To);
+      }
+    });
+    if (Invalid)
+      return llvm::countr_zero(Invalid);
+  }
   // An address reaches up from where it points: none at or below a slot
   // is a value of its own.
   size_t Last = 0;

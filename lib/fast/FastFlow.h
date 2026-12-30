@@ -538,9 +538,9 @@ public:
   /// Index of a slot whose assumed constant cannot be proved, or
   /// std::nullopt when all hold. After removing a slot, evaluate the body
   /// again before checking the rest. If the frame itself is unknown,
-  /// any one slot can be rejected. For each slot, every store
-  /// to the slot, or to a part of it, is of the whole slot and of that
-  /// constant, the one the assumption names among them; a block that
+  /// any one slot can be rejected. For each slot, a conflicting write
+  /// must not reach a read of the assumed constant without an intervening
+  /// verified save of that whole word. A block that
   /// stores through a computed address, calls or runs an operation on
   /// memory starts and ends with the stack pointer a known address of the
   /// frame; at no call is the slot below the stack pointer, in the argument

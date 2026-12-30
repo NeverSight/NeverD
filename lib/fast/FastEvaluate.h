@@ -373,6 +373,8 @@ struct BlockBody {
   /// stored to in part counts as stored.
   uint32_t IncomingRead = 0;
   uint32_t IncomingStored = 0;
+  /// Bits of Given->Slots whose assumed values this block actually used.
+  uint8_t AssumedSlotReads = 0;
   bool Evaluated = false;
 };
 

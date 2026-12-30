@@ -1512,9 +1512,11 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
     // block that stores it.
     if (Given && Size == Registers.AddressBytes && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
-        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current])
+        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current]) {
+          Body->Blocks[Current].AssumedSlotReads |= uint8_t(1u << K);
           return Values.constant(Given->Slots[K].Bits, Size,
                                  Given->Slots[K].Address);
+        }
   }
   // An address the image's own table holds, which only moves with the
   // image.
@@ -3578,6 +3580,7 @@ static void drainCells(std::vector<uint64_t> &Mask, Fn Visit) {
 bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   const Block &B = Graph->Blocks[Id];
   BlockBody &Out = Body->Blocks[Id];
+  Out.AssumedSlotReads = 0;
   Current = Id;
   // Every path here passed the block that dominates it, and what a check
   // there found holds here too.
