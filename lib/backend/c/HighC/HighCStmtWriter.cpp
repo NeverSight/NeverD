@@ -3354,9 +3354,15 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
   // A detached, jump-only pad can name a later cleanup in this
   // list. Do not cross another entry in a nested scope, a protected
   // call or an exit which may absorb a following return.
-  std::map<va_t, llvm::SmallVector<const HighStmt *, 1>> CleanupNames;
+  struct Cleanup {
+    // Null for the cleanup itself. Otherwise share its last jump in
+    // this stretch, even if another landing uses the space in between.
+    const HighStmt *Jump = nullptr;
+    llvm::SmallVector<const HighStmt *, 1> Labels;
+  };
+  std::map<va_t, Cleanup> CleanupNames;
   size_t StraightEnd = 0;
-  auto CollectNames = [&](size_t I) {
+  auto CollectNames = [&](size_t I, auto PadJump) {
     if (I < StraightEnd)
       return;
     // Collect a stretch only when its first relay needs it.
@@ -3387,10 +3393,21 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       const HighStmt &T = Stmts[--Next];
       if (!T.Addr || !LandingPadLabels.count(T.Addr))
         continue;
-      if (T.Kind == StmtKind::Goto)
+      if (T.Kind == StmtKind::Goto) {
         CleanupNames.erase(T.Addr);
-      else if (Next + 1 == StraightEnd || T.Addr != Stmts[Next + 1].Addr)
-        CleanupNames.try_emplace(T.Addr);
+        // An action may have the same address as the jump after it.
+        // Only an empty marker can stand between a pad and its transfer.
+        const size_t FirstAt = Stmts[Next - 1].Addr == T.Addr ? Next - 1 : Next;
+        if ((FirstAt > I + 1 && Stmts[FirstAt - 1].Addr == T.Addr) ||
+            PadJump(FirstAt) != &T || T.Addr == T.GotoTarget ||
+            isFallthroughTryExit(T) || stmtSuppressedAsDead(T))
+          continue;
+        auto [Place, New] = CleanupNames.try_emplace(T.GotoTarget);
+        if (New)
+          Place->second.Jump = &T;
+      } else if (Next + 1 == StraightEnd || T.Addr != Stmts[Next + 1].Addr) {
+        CleanupNames[T.Addr].Jump = nullptr;
+      }
     }
   };
   if (FunctionBody && First == 0 && End == Stmts.size() &&
@@ -3760,16 +3777,22 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       DeferredFlagConstants.clear();
     };
     if (I < StraightEnd && !CleanupNames.empty()) {
-      if (auto K = CleanupNames.find(S.Addr); K != CleanupNames.end()) {
-        for (auto *Name : K->second)
+      auto Attach = [&](va_t At, const HighStmt *Jump) {
+        auto K = CleanupNames.find(At);
+        if (K == CleanupNames.end() || K->second.Jump != Jump)
+          return;
+        for (auto *Name : K->second.Labels)
           writeMappedStmt(*Name, [&] { EmitLabel(Name->Addr); });
         CleanupNames.erase(K);
-      }
+      };
+      Attach(S.Addr, nullptr);
+      if (S.Kind == StmtKind::Goto)
+        Attach(S.GotoTarget, &S);
     }
     // Keep the jump as the source of a pad's label, even when a
-    // no-op at the same address marks the entry. Only adjacent pads
-    // can share a transfer in place. A detached one may instead
-    // share the destination itself.
+    // no-op at the same address marks the entry. Adjacent pads can share a
+    // transfer in place. A detached one can also name a later
+    // cleanup or a jump to that cleanup in this same list.
     // Within a loop the same rule holds for two entries in this
     // exact list. Never look through the loop header or into an arm.
     if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) &&
@@ -3801,10 +3824,10 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         if (Detached && FunctionBody && First == 0 && S.GotoTarget != S.Addr &&
             Stmts[I + 1].Addr != S.Addr && IsGotoTarget(Stmts[I + 1].Addr) &&
             !EmittedLabels.count(S.GotoTarget)) {
-          CollectNames(I);
+          CollectNames(I, PadJump);
           if (auto K = CleanupNames.find(S.GotoTarget);
               K != CleanupNames.end()) {
-            K->second.push_back(&S);
+            K->second.Labels.push_back(&S);
             Closed = true;
             continue;
           }
