@@ -16,6 +16,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "CompareTreeSwitch.h"
+#include "MIPSAccessChecks.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -724,6 +725,7 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
     NextEmitted[Pos - 1] =
         TreeInterior.count(Order[Pos]) ? NextEmitted[Pos] : Order[Pos];
 
+  llvm::SmallVector<size_t, 8> ImpliedChecks;
   for (size_t Pos = 0; Pos < Order.size(); ++Pos) {
     const int BlkIdx = Order[Pos];
     // A compare tree's interior blocks run at its root, inside its switch.
@@ -736,6 +738,11 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
         TreeIt == TreeAt.end() ? nullptr : TreeIt->second;
     size_t BlkBodyStart = Func.Body.size();
     const size_t OpEnd = CurBlock.Ops.size() - (Tree ? 1 : 0);
+    // Keep the complete machine checks through argument and return
+    // recovery. Only their presentation in this SSA block can be shared.
+    if (isMIPS(TargetArch) && !Med.SkippedSSA)
+      findImpliedMIPSChecks(CurBlock, TargetArch, ImpliedChecks);
+    llvm::ArrayRef<size_t> Skip = ImpliedChecks;
     for (size_t OpIdx = 0; OpIdx < OpEnd; ++OpIdx) {
       auto &CurOp = CurBlock.Ops[OpIdx];
       if (ReturnProtectionOps.count(&CurOp) ||
@@ -756,6 +763,10 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
         lowerCall(Func, CurBlock, CurOp);
         break;
       case NdOp::INTRINSIC:
+        if (!Skip.empty() && Skip.front() == OpIdx) {
+          Skip = Skip.drop_front();
+          continue;
+        }
         lowerIntrinsic(Func, CurBlock, CurOp, OpIdx);
         break;
       case NdOp::INDIR_CALL:

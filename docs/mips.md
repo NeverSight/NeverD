@@ -1727,6 +1727,15 @@ comparison true. This includes `TEQ` of a register with itself and
 `TGEIU` against zero. A conditional comparison keeps its continuation.
 The scheduled evaluator retains the original comparison and exception timing.
 
+HighIR can omit a repeated alignment check after an unconditional check
+in the same SSA block. Both addresses must have the same base and the
+same low bits for the required alignment. For example, an aligned word at
+`p` also admits a halfword at `p + 2` but does not admit a word there.
+On MIPS64 the upper bits of a word operand must match its sign. A previous
+check of the same value or an explicit sign extension from a word proves
+that condition. Calls and opaque intrinsics end both proofs. The original
+checks remain in LowIR and MedIR, including during return recovery.
+
 On classic MIPS32 and MIPS64 before Release 6, `MADD`, `MADDU`, `MSUB`
 and `MSUBU` use HI and LO without requiring DSP. Only the other
 accumulator banks require that extension. The low words of HI and LO

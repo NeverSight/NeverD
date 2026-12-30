@@ -15,6 +15,7 @@ add_neverd_component_library(NeverDIRHigh
   lower/AArch64/CallArgCollectionAArch64.cpp
   lower/X86/CallArgCollectionWin64.cpp
   lower/CompareTreeSwitch.cpp
+  lower/MIPSAccessChecks.cpp
   lower/X86/I386PicAddresses.cpp
   lower/MedOpToExpr.cpp
   lower/MedToHighDynamicStack.cpp

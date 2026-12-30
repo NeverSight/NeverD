@@ -16,6 +16,7 @@
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/LowNoReturn.h"
@@ -77,6 +78,113 @@ LowFunc build(const BinaryImage &Image, bool TimingMarks = false) {
 }
 
 class MIPSControl : public ::testing::TestWithParam<Arch> {};
+
+unsigned sourceCheckCount(const MedFunc &Med, Arch Target, Intrinsic ID) {
+  auto High = MedToHighConverter().convert(Med, Target);
+  unsigned Count = 0;
+  walkStmts(High.Body, [&](const HighStmt &Stmt) {
+    if (Stmt.CallExpr && Stmt.CallExpr->IntrinsicId == ID)
+      ++Count;
+  });
+  return Count;
+}
+
+TEST(MIPSAccessChecks, AnEarlierCheckOnlyCoversTheSameAddressResidue) {
+  enum class Case {
+    Same,
+    Next,
+    Previous,
+    Half,
+    Stronger,
+    Misaligned,
+    Other,
+    Changed,
+    Join
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Case C :
+         {Case::Same, Case::Next, Case::Previous, Case::Half, Case::Stronger,
+          Case::Misaligned, Case::Other, Case::Changed, Case::Join}) {
+      SCOPED_TRACE(int(C));
+      std::vector<uint32_t> Code{0xac850000,
+                                 0xac860004}; // sw a1,0(a0); sw a2,4(a0)
+      if (C == Case::Same)
+        Code[1] = 0xac860000;
+      if (C == Case::Previous)
+        Code[1] = 0xac86fffc; // sw a2,-4(a0)
+      if (C == Case::Half)
+        Code[1] = 0xa4860002; // sh a2,2(a0)
+      if (C == Case::Stronger)
+        Code[0] = 0xa4850000; // sh a1,0(a0)
+      if (C == Case::Misaligned)
+        Code[1] = 0xac860002;
+      if (C == Case::Other)
+        Code[1] = 0xace60004; // sw a2,4(a3)
+      if (C == Case::Changed)
+        Code.insert(Code.begin() + 1, 0x38840001); // xori a0,a0,1
+      if (C == Case::Join)
+        Code.insert(Code.begin(), {0x10e00002, 0}); // skip the first store
+      Code.insert(Code.end(), {0x03e00008, 0});
+      const auto Low = build(image(Code, A));
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      for (bool Source : {false, true}) {
+        SCOPED_TRACE(Source);
+        LowToMedConverter Convert;
+        Convert.setSourceReturnProjectionEnabled(Source);
+        const auto Med = Convert.convert(Low, A, BinaryFormat::ELF);
+        ASSERT_FALSE(Med.SkippedSSA);
+        unsigned Guards = 0, Stores = 0;
+        for (const auto &B : Med.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+                Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned))
+              ++Guards;
+            if (Op.Opcode == NdOp::STORE) {
+              EXPECT_GT(Guards, 0u);
+              ++Stores;
+            }
+          }
+        const bool Covered = C == Case::Same || C == Case::Next ||
+                             C == Case::Previous || C == Case::Half;
+        EXPECT_EQ(Guards, 2u);
+        EXPECT_EQ(Stores, 2u);
+        EXPECT_EQ(sourceCheckCount(Med, A, Intrinsic::RequireAligned),
+                  Covered ? 1u : 2u);
+      }
+    }
+  }
+}
+
+TEST(MIPSAccessChecks, AWordResultAndARepeatedArgumentKeepTheirUpperBits) {
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (bool Change : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << Change);
+      std::vector<uint32_t> Code{0x00851021, // addu v0,a0,a1
+                                 0x00451023, // subu v0,v0,a1
+                                 0x03e00008, 0};
+      if (Change)
+        Code.insert(Code.begin() + 1, 0x00a6282d); // daddu a1,a1,a2
+      const auto Low = build(image(Code, A));
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      for (bool Source : {false, true}) {
+        LowToMedConverter Convert;
+        Convert.setSourceReturnProjectionEnabled(Source);
+        const auto Med = Convert.convert(Low, A, BinaryFormat::ELF);
+        unsigned Guards = 0;
+        for (const auto &B : Med.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+                Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+              ++Guards;
+        EXPECT_EQ(Guards, 4u);
+        EXPECT_EQ(sourceCheckCount(Med, A, Intrinsic::MIPSRequireWord),
+                  Change ? 3u : 2u);
+      }
+    }
+}
 
 TEST_P(MIPSControl, OnlyUnconditionalClassicTrapsEndTheDecodedPath) {
   for (const auto &[Word, Ends] : {
