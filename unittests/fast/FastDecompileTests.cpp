@@ -11179,6 +11179,103 @@ TEST(FastDecompile, PE64SeparatesAnEntryInsideAStoreLiteral) {
   EXPECT_NE(Render(9).find("runs into the function"), std::string::npos);
 }
 
+TEST(FastDecompile, PE64StoreStreamsRejoinAtTheEndOfASharedLiteral) {
+  // From the first entry the store at +2 contains the second entry at +5.
+  // From +5 the displacement takes in the addressing bytes at +8. Both
+  // stores use the same last four bytes and fall through to +15.
+  const std::vector<uint8_t> Code = {
+      0x31, 0xc0,                            // xor eax, eax
+      0xc7, 0x01, 0x79, 0xc7, 0x82, 0x05,    // mov dword ptr [rcx], 0x0582c779
+      0xc7, 0x41, 0x1c, 53,   0,    0,    0, // mov dword ptr [rcx+28], 53
+      0xb8, 37,   0,    0,    0,    0xc3};   // mov eax, 37 and ret
+  constexpr unsigned Inside = 5;
+  const auto Read = [](const BinaryImage &Image, bool Second = false,
+                       unsigned Next = 0, llvm::ArrayRef<size_t> Others = {}) {
+    std::vector<std::pair<va_t, std::string>> Listed = {
+        {Image.Entry, "write_pair"}, {Image.Entry + Inside, "write_one"}};
+    if (Next)
+      Listed.emplace_back(Image.Entry + Next, "separate");
+    for (size_t Offset : Others)
+      Listed.emplace_back(Image.Entry + Offset,
+                          "other_" + std::to_string(Offset));
+    fast::FastDecompileOutput Output;
+    if (auto Error = fast::fastDecompileFunction(
+            Image, Listed, Second ? Image.Entry + Inside : Image.Entry,
+            Output)) {
+      ADD_FAILURE() << llvm::toString(std::move(Error));
+      return std::string();
+    }
+    EXPECT_EQ(Output.Functions.size(), 1u);
+    return Output.Functions.empty() ? std::string()
+                                    : Output.Functions.front().Text;
+  };
+  const auto Image = win64Caller(Code, 1, "sample.dll", "unused");
+  const std::string Both = Read(Image);
+  EXPECT_NE(Both.find("inside a store immediate"), std::string::npos) << Both;
+  EXPECT_NE(Both.find("0x582c779"), std::string::npos) << Both;
+  EXPECT_NE(Both.find("0x35"), std::string::npos) << Both;
+  EXPECT_NE(Both.find("return 0x25;"), std::string::npos) << Both;
+  EXPECT_EQ(Both.find("Partial listing"), std::string::npos) << Both;
+
+  const std::string One = Read(Image, true);
+  EXPECT_EQ(One.find("0x582c779"), std::string::npos) << One;
+  EXPECT_NE(One.find("0x35"), std::string::npos) << One;
+  EXPECT_NE(One.find("return 0x25;"), std::string::npos) << One;
+
+  const auto Incomplete = [](const std::string &Text) {
+    EXPECT_NE(Text.find("runs into the function"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("inside a store immediate"), std::string::npos) << Text;
+  };
+  // A shorter displacement moves the end of the inner instruction.
+  auto Short = Image;
+  Short.Segments[0].Data[6] = 0x42;
+  Incomplete(Read(Short));
+  auto Add = Image;
+  Add.Segments[0].Data[5] = 0x81; // same length, adds instead of storing
+  Incomplete(Read(Add));
+  // A 16-bit store and a 32-bit store can end together but share only
+  // the last two bytes of the immediate.
+  auto Narrow = Image;
+  auto &Bytes = Narrow.Segments[0].Data;
+  Bytes[5] = 0x66;
+  Bytes[6] = 0xc7;
+  Bytes[7] = 0x82;
+  Bytes[9] = 0x01;
+  Incomplete(Read(Narrow));
+  auto Unresolved = Image;
+  Unresolved.UnappliedCodeRelocations.emplace(Image.Entry + 11, 4);
+  Incomplete(Read(Unresolved));
+  Incomplete(Read(Image, false, 10));
+  Incomplete(Read(Image, false, 15));
+  Incomplete(Read(win64Caller(llvm::ArrayRef(Code).take_front(13), 1,
+                              "sample.dll", "unused")));
+  auto Mutable = Image;
+  Mutable.Sections[0].Flags = Mutable.Segments[0].Flags =
+      SegmentFlags::Executable | SegmentFlags::Readable |
+      SegmentFlags::Writable;
+  Incomplete(Read(Mutable));
+
+  // Prove each crossing separately. A long chain must stop at the
+  // per-walk limit even when every individual pair could be read.
+  const auto Chain = [&](size_t Pairs) {
+    auto Data = Code;
+    std::vector<size_t> More;
+    for (size_t I = 1; I < Pairs; ++I) {
+      const size_t Offset = Data.size() - (Code.size() - 15);
+      More.push_back(Offset + Inside - 2);
+      Data.insert(Data.begin() + Offset, Code.begin() + 2, Code.begin() + 15);
+    }
+    return Read(win64Caller(Data, 1, "sample.dll", "unused"), false, 0, More);
+  };
+  const auto Limit = fast::limits::kMaxStoreEntryChecks;
+  const auto AtLimit = Chain(Limit);
+  EXPECT_EQ(AtLimit.find("Partial listing"), std::string::npos) << AtLimit;
+  EXPECT_NE(AtLimit.find("return 0x25;"), std::string::npos) << AtLimit;
+  const auto Beyond = Chain(Limit + 1);
+  EXPECT_NE(Beyond.find("runs into the function"), std::string::npos) << Beyond;
+  EXPECT_EQ(Beyond.find("return 0x25;"), std::string::npos) << Beyond;
+}
+
 TEST(FastDecompile, PE64UsesTheSavedPCForBothTableAndDestination) {
   // pop rcx; movsxd rax,[rcx+rdx*4+16]; add rcx,rax; jmp rcx
   uint8_t Code[] = {0x59, 0x48, 0x63, 0x44, 0x91, 0x10,

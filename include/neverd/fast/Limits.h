@@ -20,6 +20,9 @@ namespace neverd::fast::limits {
 /// Instructions one function may decode. A walk that reaches the bound has
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
+/// At most eight extra decodes per walk to verify that two x64 store
+/// streams rejoin. Each check reads one instruction on either side.
+inline constexpr size_t kMaxStoreEntryChecks = 4;
 /// The words an ARM function's instructions read by an offset from the
 /// program counter that its walk remembers, to end a path that runs into
 /// one right after a call. A function that reads more keeps the first.
