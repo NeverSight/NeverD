@@ -54,9 +54,23 @@ const MedVar *memoryAddress(const MedOp &Op) {
   return nullptr;
 }
 
+// An index is an incoming x86 word in a sum. Check the terms themselves
+// so mixed or standalone IR needs no architecture tag on the function.
+bool hasIndexCandidate(const MedFunc &Func) {
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+          ((x86(Op.Inputs[0]) && incoming(Op.Inputs[0])) ||
+           (x86(Op.Inputs[1]) && incoming(Op.Inputs[1]))))
+        return true;
+  return false;
+}
+
 } // namespace
 
 std::vector<MedVar> x86AddressIndexValues(const MedFunc &Func) {
+  if (!hasIndexCandidate(Func))
+    return {};
   std::map<std::pair<int, int>, const MedOp *> Definitions;
   for (const auto &Block : Func.Blocks)
     for (const auto &Op : Block.Ops)
