@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../COFFSEHTransfer.h"
 #include "../HighCWriter.h"
 #include "HighCWindowsStartup.h"
 
@@ -162,7 +163,16 @@ void HighCWriter::collectRegistrationStatements(const HighFunc &Func) {
   VarKeyMap<unsigned> Uses, Definitions;
   VarKeyMap<const HighStmt *> Links;
   std::map<int64_t, unsigned> Reads;
+  bool CapturesRegistration = false;
   const auto Observe = [&](auto &&Self, const HighExpr &E) -> void {
+    // _setjmp3 saves the head of the registration list. In a C++ frame,
+    // __CxxLongjmpUnwind subsequently reads the saved node and its live
+    // state. No source __try constructs a replacement node for this call.
+    if (!CapturesRegistration && E.Kind == ExprKind::Call &&
+        !E.IsIndirectCall && Func.ExceptionMetadata->Cxx &&
+        Func.ExceptionMetadata->Registration && Opts.Image &&
+        c_stub::isRegistrationImportThunk(*Opts.Image, E.CallAddr, "_setjmp3"))
+      CapturesRegistration = true;
     if (auto Key = Name(&E))
       ++Uses[*Key];
     if (auto At = Loaded(E))
@@ -189,6 +199,11 @@ void HighCWriter::collectRegistrationStatements(const HighFunc &Func) {
       Observe(Observe, *E);
     });
   });
+
+  if (CapturesRegistration) {
+    RegistrationStatements.clear();
+    return;
+  }
 
   // A matched restore may itself go through a temporary. A second use
   // of that temporary keeps the slot and the read that initialized it.

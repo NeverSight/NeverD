@@ -685,6 +685,32 @@ TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
   }
 }
 
+// _setjmp3 captures FS:[0] for __CxxLongjmpUnwind. The source registration
+// has to be installed before that call and unlinked on the ordinary exit.
+TEST(WindowsEHModesCorpus, Win32CxxJumpKeepsTheRegistrationItCaptures) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86/native";
+  for (auto [Image, Entry] :
+       {std::pair{"gs/o2/windows-seh-tests/xcpt4-msvc-x86-native-gs-o2.exe",
+                  "0x4057F0"},
+        std::pair{
+            "no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe",
+            "0x406A40"}}) {
+    SCOPED_TRACE(Image);
+    auto Source = decompileToSource(Root / Image, 120, {}, false, "c");
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const auto Marker = std::string("/* neverd.entry: ") + Entry + " */";
+    const auto Body =
+        StringRef(*Source).split(Marker).second.split("\n}\n").first;
+    const auto Capture = Body.find("_setjmp3(");
+    ASSERT_NE(Capture, StringRef::npos) << Body.str();
+    const auto Store = "neverd_mem_store_fs_";
+    EXPECT_TRUE(Body.take_front(Capture).contains(Store)) << Body.str();
+    EXPECT_TRUE(Body.drop_front(Capture).contains(Store)) << Body.str();
+    EXPECT_TRUE(Body.contains("_longjmpex(")) << Body.str();
+  }
+}
+
 // The optimized cdecl wrapper passes &arg2 directly to a helper.
 // Changing either the address or its destination invalidates the list.
 TEST(WindowsEHModesCorpus, Win32CxxStderrForwardsAllWords) {

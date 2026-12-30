@@ -7431,6 +7431,11 @@ A caller that consumes the value keeps the result. HighC lets `__try`
 supply the link and restore, hiding reads used only to save the link in
 the frame or put it back (`collectRegistrationStatements`). Reads with
 other uses, accesses to other fields and partial accesses remain visible.
+When a C++ frame calls a checked `_setjmp3` import thunk, the jump
+buffer captures the registration at `fs:[0]`. HighC keeps that node
+linked across the call and shows its removal on exit. The unwind
+callback needs the captured node and its state when a long jump crosses
+the frame.
 
 On linked ARM32 ELF, a guard in R0 is only evidence for an unused
 integer result. The return analysis checks the imported guard, its
