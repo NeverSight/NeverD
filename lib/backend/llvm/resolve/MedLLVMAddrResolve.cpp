@@ -113,6 +113,7 @@ struct IndexedPointerLaneSummary {
   std::vector<MedVar> IndexTerms;
   bool Recognized = false;
   bool Complete = false;
+  bool UsedStorageBounds = false;
 };
 
 template <typename LookupDefFn, typename TraceConstFn, typename FrameSourcesFn>
@@ -1162,6 +1163,7 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
     }
     uint64_t Slot = Origin;
     if (!LastBoundedSlot) {
+      Result.UsedStorageBounds = true;
       const uint64_t Residue = (Origin - OriginSection->VA) % Combined.Modulus;
       Slot = OriginSection->VA + Residue;
     } else if (*LastBoundedSlot < Origin || *LastBoundedSlot >= BoundEnd ||
@@ -6741,6 +6743,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
     if (StableTerms) {
       Domain.Seeds = Lane.Slots;
       Domain.Complete = true;
+      Result.UsedStorageBounds = Lane.UsedStorageBounds;
     }
   }
   if (!Domain.Complete || Domain.Seeds.empty()) {
@@ -6785,6 +6788,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
   if (!Domain.Step) {
     Result.Slots = Domain.Seeds;
   } else {
+    Result.UsedStorageBounds = !GuardedIterations;
     uint64_t BoundStart = RunStart;
     uint64_t BoundEnd = RunEnd;
     if (OwnerSection) {

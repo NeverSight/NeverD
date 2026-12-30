@@ -1873,6 +1873,8 @@ TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
   // where the program can write the table, where a number may be an address,
   // where a relocated word is none of the known pointers, where the call does
   // not go to the word itself, and where no word is a function's.
+  // With a bounded index, require a callable role for each selected slot.
+  // Check the same range through a temporary and a register.
   constexpr va_t TableVA = 0x6000, First = 0x1100, Second = 0x1200;
   enum Variant {
     Fixed,
@@ -1881,6 +1883,10 @@ TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
     UnknownRelocation,
     Adjusted,
     NoFunction,
+    BothFunctions,
+    Mixed,
+    MixedRegister,
+    Missing,
     Variants
   };
   for (Arch A : {Arch::AArch64, Arch::X64})
@@ -1909,7 +1915,7 @@ TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
         };
         if (V != NoFunction) {
           Word(First, &Image.CodePtrRelocSlots);
-          Word(Second, &Image.CodePtrRelocSlots);
+          Word(Second, V == Missing ? nullptr : &Image.CodePtrRelocSlots);
         }
         Word(TableVA + 0x38, &Image.DataPtrRelocSlots);
         Word(7);
@@ -1971,12 +1977,24 @@ TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
         F.CC = CC;
         F.ReturnType = NdType::makeInt(8, false);
         F.Params = {Parameter(0), Parameter(1)};
-        Add(F, NdOp::INT_MULT, Value(10), {F.Params[0], Number(8)});
-        Add(F, NdOp::INT_ADD, Value(11),
+        MedVar Index = F.Params[0];
+        if (V == BothFunctions || V == Mixed || V == MixedRegister ||
+            V == Missing) {
+          Index = Value(9);
+          const uint64_t Mask = V == Mixed || V == MixedRegister ? 3 : 1;
+          Add(F, NdOp::INT_AND, Index, {F.Params[0], Number(Mask)});
+        }
+        Add(F, NdOp::INT_MULT, Value(10), {Index, Number(8)});
+        MedVar Address = Value(11);
+        if (V == MixedRegister) {
+          Address.Kind = MedVar::Reg;
+          Address.RegOff = Registers[0];
+        }
+        Add(F, NdOp::INT_ADD, Address,
             {MedVar::makeConst(TableVA, 8,
                                ConstantAddressProvenance::DataAddress, TableVA),
              Value(10)});
-        Add(F, NdOp::LOAD, Value(12), {Value(11)});
+        Add(F, NdOp::LOAD, Value(12), {Address});
         MedVar Target = Value(12);
         if (V == Adjusted) {
           Target = Value(13);
@@ -2007,7 +2025,7 @@ TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
         testing::internal::CaptureStderr();
         auto Module = emit(Image, Functions, Context);
         const std::string Diagnostic = testing::internal::GetCapturedStderr();
-        if (V != Fixed) {
+        if (V != Fixed && V != BothFunctions) {
           EXPECT_EQ(Module, nullptr);
           EXPECT_NE(Diagnostic.find("has no complete code-slot role"),
                     std::string::npos)

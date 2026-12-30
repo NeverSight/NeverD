@@ -4482,10 +4482,11 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
         FatalCodePointerResolution = true;
         return nullptr;
       }
-      // A code-bearing mixed run may still have adjacent unknown/data slots.
-      // Preserve only an unadjusted value loaded through an architectural
-      // register address; getVar retains its relocation-safe runtime value.
-      if (SlotRoles.SawCode && SlotRoles.ValueAdjustment == 0 &&
+      // A walk bounded only by storage may include adjacent data. When
+      // the index itself bounds the walk, every selected slot must support
+      // a call, even if a register holds the address.
+      if (SlotRoles.UsedStorageBounds && SlotRoles.SawCode &&
+          !SlotRoles.SawConflict && SlotRoles.ValueAdjustment == 0 &&
           SlotRoles.Load && SlotRoles.Load->NumInputs >= 1 &&
           SlotRoles.Load->Inputs[0].Kind == MedVar::Reg)
         if (llvm::Value *Target = getVar(V, Builder))
@@ -4555,9 +4556,9 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
       // address of nothing in the image.  A jump table's words are rebuilt
       // empty (their switch reads none of them), so they show no function.
       const auto IsFixedByTheLoader = [&]() {
-        if (!SlotRoles.Complete || SlotRoles.SawConflict ||
-            SlotRoles.ValueAdjustment != 0 || !SlotRoles.Load ||
-            SlotRoles.Load->Output.Size != Width ||
+        if (!SlotRoles.UsedStorageBounds || !SlotRoles.Complete ||
+            SlotRoles.SawConflict || SlotRoles.ValueAdjustment != 0 ||
+            !SlotRoles.Load || SlotRoles.Load->Output.Size != Width ||
             !imageNamesObjectsOnlyByProvenance())
           return false;
         const auto IsRebuilt = [&](uint64_t Slot) {
