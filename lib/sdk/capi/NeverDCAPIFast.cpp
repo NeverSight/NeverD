@@ -26,7 +26,10 @@
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
@@ -38,6 +41,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -257,6 +261,42 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   }
 }
 
+// Stream the keys in the same order as json::Object. The fast route
+// answers many bounded requests without producing any text.
+const char *
+emptyFastPage(va_t Entry, llvm::StringRef Status,
+              std::optional<llvm::StringRef> Reason = std::nullopt) {
+  std::string Buf;
+  llvm::raw_string_ostream OS(Buf);
+  llvm::json::OStream J(OS);
+  J.object([&] {
+    J.attribute("address", vaHex(Entry));
+    J.attribute("mapping_status", Status);
+    if (Reason)
+      J.attribute("reason", *Reason);
+    J.attribute("representation", "fast");
+    J.attributeArray("rows", [] {});
+    J.attribute("schema_version", 1);
+  });
+  OS.flush();
+  return dupStr(Buf);
+}
+
+void writeFastRow(llvm::json::OStream &J, size_t Line,
+                  llvm::ArrayRef<va_t> Addresses) {
+  J.object([&] {
+    J.attributeArray("addresses", [&] {
+      for (va_t Address : Addresses)
+        J.value(vaHex(Address));
+    });
+    J.attribute("kind", Addresses.empty() ? "text" : "statement");
+    J.attribute("line", static_cast<int64_t>(Line));
+    J.attribute("mapping_status",
+                Addresses.empty() ? "unmapped" : "instruction_anchor");
+    J.attribute("object_id", static_cast<int64_t>(Line));
+  });
+}
+
 } // namespace
 
 const char *neverd::sdk::tryReadFastPEExport(
@@ -345,23 +385,14 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
                                       bool Local, bool Bounded) {
-  llvm::json::Object Result;
-  Result["schema_version"] = 1;
-  Result["address"] = vaHex(Entry);
-  Result["representation"] = "fast";
-  Result["rows"] = llvm::json::Array();
   if (!S.Loaded) {
     S.setError("no binary loaded");
     return nullptr;
   }
   // A program the route does not read says so, as another view does of an
   // architecture it does not take.
-  if (const std::optional<std::string> Why =
-          fast::fastDecompileRefusal(S.Img)) {
-    Result["mapping_status"] = "unsupported_architecture";
-    Result["reason"] = *Why;
-    return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
-  }
+  if (const std::optional<std::string> Why = fast::fastDecompileRefusal(S.Img))
+    return emptyFastPage(Entry, "unsupported_architecture", *Why);
   if (neverd_session_discover_functions(Handle) < 0)
     return nullptr;
   S.clearError();
@@ -405,10 +436,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
       }
     }
     if (!View.ByEntry.count(Entry)) {
-      if (Bounded) {
-        Result["mapping_status"] = "needs_full_fast_analysis";
-        return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
-      }
+      if (Bounded)
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
       if (!readWholeFastView(S, View))
         return nullptr;
     }
@@ -464,9 +493,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     return nullptr;
   }
   const size_t TextEnd = Position(End);
-  llvm::json::Array Rows;
   // The statement's own instruction first, then the others placed there.
-  std::vector<std::vector<va_t>> Into(End - Begin);
+  std::vector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
   Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {
     Into[Line - Begin].push_back(Address);
   });
@@ -477,38 +505,35 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!At.empty() && At.front() != Address)
       At.push_back(Address);
   });
-  for (size_t I = Begin; I < End; ++I) {
-    llvm::json::Object Row;
-    Row["line"] = static_cast<int64_t>(I);
-    Row["object_id"] = static_cast<int64_t>(I);
-    llvm::json::Array Addresses;
-    if (!Into[I - Begin].empty()) {
-      for (va_t Address : Into[I - Begin])
-        Addresses.push_back(vaHex(Address));
-      Row["kind"] = "statement";
-      Row["mapping_status"] = "instruction_anchor";
-    } else {
-      Row["kind"] = "text";
-      Row["mapping_status"] = "unmapped";
-    }
-    Row["addresses"] = std::move(Addresses);
-    Rows.push_back(std::move(Row));
-  }
-  Result["mapping_status"] = "instruction_anchors";
-  Result["provenance_complete"] = false;
-  Result["dialect"] = "c";
-  if (!Function.LeftOut.empty())
-    Result["left_out"] = Function.LeftOut;
-  Result["text"] = Text.substr(TextBegin, TextEnd - TextBegin).str();
-  Result["rows"] = std::move(Rows);
-  Result["offset"] = static_cast<int64_t>(Offset);
-  Result["total_lines"] = static_cast<int64_t>(Total);
-  Result["complete"] = End == Total;
-  if (End == Total)
-    Result["next_offset"] = nullptr;
-  else
-    Result["next_offset"] = static_cast<int64_t>(End);
-  return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+
+  // Write directly from the cached text and the anchors on this page.
+  std::string Buf;
+  llvm::raw_string_ostream OS(Buf);
+  llvm::json::OStream J(OS);
+  J.object([&] {
+    J.attribute("address", vaHex(Entry));
+    J.attribute("complete", End == Total);
+    J.attribute("dialect", "c");
+    if (!Function.LeftOut.empty())
+      J.attribute("left_out", Function.LeftOut);
+    J.attribute("mapping_status", "instruction_anchors");
+    if (End == Total)
+      J.attribute("next_offset", nullptr);
+    else
+      J.attribute("next_offset", static_cast<int64_t>(End));
+    J.attribute("offset", static_cast<int64_t>(Offset));
+    J.attribute("provenance_complete", false);
+    J.attribute("representation", "fast");
+    J.attributeArray("rows", [&] {
+      for (size_t I = Begin; I < End; ++I)
+        writeFastRow(J, I, Into[I - Begin]);
+    });
+    J.attribute("schema_version", 1);
+    J.attribute("text", Text.slice(TextBegin, TextEnd));
+    J.attribute("total_lines", static_cast<int64_t>(Total));
+  });
+  OS.flush();
+  return dupStr(Buf);
 }
 
 int neverd_prepare_fast_view(neverd_session_t Sess) {

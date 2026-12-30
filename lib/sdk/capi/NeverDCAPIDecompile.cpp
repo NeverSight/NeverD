@@ -2838,16 +2838,16 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
                   " view");
       return nullptr;
     }
-    llvm::json::Object Result;
-    Result["schema_version"] = 1;
-    Result["address"] = vaHex(FuncEntry);
-    Result["representation"] = Stage;
-    Result["rows"] = llvm::json::Array();
     // The fast route's text needs no analysis of the function.
     if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
       return fastViewPage(*S, Sess, FuncEntry, static_cast<size_t>(Offset),
                           Limit, Stage == "fast-local",
                           Stage == "fast-bounded");
+    llvm::json::Object Result;
+    Result["schema_version"] = 1;
+    Result["address"] = vaHex(FuncEntry);
+    Result["representation"] = Stage;
+    Result["rows"] = llvm::json::Array();
     // A missing prototype can itself prevent either C view from being built.
     // Expose the original occurrence from LowIR so that it can be typed.
     if (Stage == "call_sites") {
