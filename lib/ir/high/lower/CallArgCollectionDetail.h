@@ -271,6 +271,9 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
 /// then can a stack argument follow, after the setup of each register.
 void collectFullBankStackArgs(const CallArgScan &Scan,
                               std::vector<ExprPtr> &Found);
+/// Whether the caller pushed and reclaimed exactly the recovered stack
+/// list of an indirect Win32 call.
+bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info);
 void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args);
 void collectCallArgsARM(const CallArgScan &Scan, std::vector<ExprPtr> &Found,

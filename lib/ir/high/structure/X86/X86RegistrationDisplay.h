@@ -52,8 +52,10 @@ private:
   /// can of what it returns.
   std::map<va_t, ExprPtr> takeFilters(HighFunc &Func) const;
   /// The value of the filter at \p Root whose code is \p Body as one
-  /// expression, or null when it takes more than C can say in one.
-  ExprPtr filterValue(const std::vector<HighStmt> &Body, va_t Root) const;
+  /// expression, or null when it takes more than C can say in one.  It can keep
+  /// what it needs in the frame words below \p FreeBelow.
+  ExprPtr filterValue(const std::vector<HighStmt> &Body, va_t Root,
+                      std::optional<int64_t> FreeBelow) const;
   /// Print the reads of the exception pointers the runtime leaves in the frame
   /// as what they are in C.
   void nameExceptionReads(HighFunc &Func) const;
@@ -69,6 +71,7 @@ private:
   bool isFilterTemporary(int64_t Slot, va_t Root, bool OrExceptArms) const;
   /// What a finished `__finally` clause says of its body.
   struct SettledFinally {
+    va_t Root;
     std::vector<ExceptionAddressRange> Ranges;
     /// Whether it comes back to its `call`.
     bool Returns;
@@ -77,6 +80,8 @@ private:
   };
   std::optional<SettledFinally>
   settleClause(HighStmt &Try, const std::set<va_t> &Leaving) const;
+  /// Whether the function calls the code of the handler \p Root itself.
+  bool callsInto(va_t Root) const;
   /// Whether the code at \p Address runs past the scope of the handler \p Root,
   /// as the normal path's call of its outlined body does.
   bool hasLeftScope(va_t Address, va_t Root) const;

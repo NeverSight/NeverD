@@ -17,7 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -39,6 +39,7 @@
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
@@ -50,6 +51,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -179,15 +181,24 @@ MedLLVMEmitter::foldAuthenticatedI386PicAddress(const MedVar &Address) const {
   if (!CurMedFunc)
     return std::nullopt;
   const auto Definition = [&](const MedVar &Value) { return lookupDef(Value); };
-  // An image mirror symbolizes a spilled global base where it is stored
-  // (MedLLVMSpillPredicate.cpp). The original image's storage keeps its
-  // layout, so a reload there is the address the stores reaching it wrote.
-  if (!usesOriginalImageStorage())
-    return foldI386PicAddress(*CurMedFunc, Address, Definition);
+  const bool Original = usesOriginalImageStorage();
   return foldI386PicAddress(
       *CurMedFunc, Address, Definition,
       [&](const MedOp &Load, std::vector<MedVar> &Sources) {
-        return collectFrameReloadSources(Load, Sources);
+        // An image mirror normally symbolizes a global base where it is
+        // stored. A linked ELF's GOT is different: a private frame slot can
+        // hold the old GOT word across a PLT call, while a GOTOFF access
+        // belongs to another object. Prove the GOT at every reaching store
+        // and relocate the complete address once, at the memory operation.
+        if (Original)
+          return collectFrameReloadSources(Load, Sources);
+        const auto GOT =
+            Img ? Img->linkedI386GlobalOffsetTable() : std::nullopt;
+        if (!GOT || !collectFrameReloadSources(Load, Sources))
+          return false;
+        return llvm::all_of(Sources, [&](const MedVar &Stored) {
+          return foldI386PicAddress(*CurMedFunc, Stored, Definition) == GOT;
+        });
       });
 }
 

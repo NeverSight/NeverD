@@ -21,6 +21,7 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
@@ -32,6 +33,7 @@
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
+#include <initializer_list>
 
 using namespace neverd;
 
@@ -434,6 +436,37 @@ TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
     }
 }
 
+TEST(MedLLVMDirectData, ATaggedRelocatedSlotNamesOnlyAThumbEntry) {
+  constexpr va_t Target = CodeVA + 0x80;
+  for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
+                    InstructionMode::Default}) {
+    SCOPED_TRACE(static_cast<int>(Mode));
+    BinaryImage Image = image(Arch::ARM, BinaryFormat::ELF, true, Target | 1);
+    Image.Mode = InstructionMode::MixedARMThumb;
+    Image.ARMCodeModeEntries[CodeVA] = InstructionMode::ARM;
+    if (Mode != InstructionMode::Default)
+      Image.ARMCodeModeEntries[Target] = Mode;
+    MedFunc F = function(Image), G = function(Image, Target);
+    load(F, Image, DataVA + 8, Image.getPointerSize());
+    finish(F, Image);
+    finish(G, Image);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = emit(Image, {F, G}, Context);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    if (Mode != InstructionMode::Thumb) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("code pointer tag"), std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    const auto *Callee = Module->getFunction("target");
+    ASSERT_NE(Callee, nullptr);
+    EXPECT_FALSE(Callee->use_empty());
+  }
+}
+
 TEST(MedLLVMDirectData, ATaggedStoreNamesOnlyAThumbEntry) {
   constexpr va_t Target = CodeVA + 0x80;
   for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
@@ -729,6 +762,130 @@ TEST(MedLLVMDirectData, DeferredMirrorAddressNeedsCompleteMutableStorage) {
           finish(Target, Image);
           llvm::LLVMContext Context;
           EXPECT_EQ(emit(Image, {F, Target}, Context), nullptr);
+        }
+}
+
+/// The same read-only run holds two arrays and function pointers. A
+/// conditional return must carry the selected array into the new image.
+/// Neither the segment nor the bits make a numeric choice an address.
+TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
+  enum class Choice { Select, Copies, Phi };
+  for (Arch A : {Arch::X64, Arch::AArch64})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
+      for (bool Numeric : {false, true})
+        for (Choice Form : {Choice::Select, Choice::Copies, Choice::Phi}) {
+          SCOPED_TRACE(static_cast<int>(A));
+          SCOPED_TRACE(static_cast<int>(Format));
+          SCOPED_TRACE(Numeric);
+          SCOPED_TRACE(static_cast<int>(Form));
+          const bool Copies = Form == Choice::Copies;
+          BinaryImage Image = image(A, Format, /*Writable=*/false, CodeVA);
+          MedFunc F = function(Image);
+          if (A == Arch::AArch64)
+            F.CC = CallingConv::ARM_AAPCS;
+          else if (Format != BinaryFormat::COFF)
+            F.CC = CallingConv::SysV_AMD64;
+          const auto &TRI = getTargetRegInfo(A);
+          const auto Size = Image.getPointerSize();
+          auto Value = [&](int Id) {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = A;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Size;
+            return V;
+          };
+          auto Add = [&](NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs,
+                         unsigned Block = 0) {
+            MedOp Op;
+            Op.Opcode = Opcode;
+            Op.Output = Output;
+            Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+            for (const auto &Input : Inputs)
+              Op.addInput(Input);
+            F.Blocks[Block].Ops.push_back(Op);
+            return Output;
+          };
+          auto Arm = [&](int Id, va_t VA) {
+            const auto Role = Numeric ? ConstantAddressProvenance::Scalar
+                                      : ConstantAddressProvenance::Address;
+            const MedVar Constant = MedVar::makeConst(VA, Size, Role);
+            return Copies ? Add(NdOp::COPY, Value(Id), {Constant}) : Constant;
+          };
+          MedVar Arg = Value(0);
+          Arg.Kind = MedVar::Param;
+          Arg.RegOff = TRI.integerParamRegs(Format)[0];
+          F.Params.push_back(Arg);
+          const auto Left = Arm(1, DataVA + 0x20);
+          const auto Right = Arm(2, DataVA + 0x50);
+          MedVar Result = Value(4);
+          Result.Kind = MedVar::Reg;
+          Result.RegOff = TRI.IntReturnReg;
+          if (Form == Choice::Phi) {
+            F.Blocks.resize(4);
+            for (unsigned I = 1; I != F.Blocks.size(); ++I) {
+              F.Blocks[I].Id = I;
+              F.Blocks[I].StartAddr = F.Blocks[I - 1].EndAddr;
+              F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+            }
+            const auto Label = [&](unsigned Id) {
+              return MedVar::makeConst(F.Blocks[Id].StartAddr, Size,
+                                       ConstantAddressProvenance::Scalar);
+            };
+            F.Blocks[0].Succs = {1, 2};
+            Add(NdOp::COND_BR, {}, {Label(2), Arg});
+            for (unsigned I : {1u, 2u}) {
+              F.Blocks[I].Preds = {0};
+              F.Blocks[I].Succs = {3};
+              Add(NdOp::BRANCH, {}, {Label(3)}, I);
+            }
+            F.Blocks[3].Preds = {1, 2};
+            F.Blocks[3].Phis.push_back({Value(3), {{1, Left}, {2, Right}}});
+            Add(NdOp::COPY, Result, {Value(3)}, 3);
+            Add(NdOp::RETURN, {}, {Result}, 3);
+          } else {
+            const auto Selected = Add(NdOp::SELECT, Copies ? Value(3) : Result,
+                                      {Arg, Left, Right});
+            if (Copies)
+              Add(NdOp::COPY, Result, {Selected});
+            Add(NdOp::RETURN, {}, {Result});
+          }
+          F.ReturnType = NdType::makeInt(Size, false);
+          llvm::LLVMContext Context;
+          auto Module = emit(Image, {F}, Context);
+          ASSERT_TRUE(Module);
+          const auto *Probe = Module->getFunction("probe");
+          ASSERT_NE(Probe, nullptr);
+          bool SawReturn = false;
+          for (const auto &BB : *Probe) {
+            const auto *Return =
+                llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+            if (!Return)
+              continue;
+            SawReturn = true;
+            ASSERT_NE(Return->getReturnValue(), nullptr);
+            llvm::SmallVector<const llvm::Value *, 8> Work{
+                Return->getReturnValue()};
+            llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
+            bool FoundStorage = false;
+            while (!Work.empty()) {
+              const auto *V = Work.pop_back_val();
+              if (!Seen.insert(V).second)
+                continue;
+              if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(V)) {
+                FoundStorage |= GV->getName().starts_with("__nd_codeptr_");
+                continue;
+              }
+              if (const auto *U = llvm::dyn_cast<llvm::User>(V))
+                for (const auto &Operand : U->operands())
+                  Work.push_back(Operand.get());
+            }
+            EXPECT_EQ(FoundStorage, !Numeric);
+          }
+          EXPECT_TRUE(SawReturn);
         }
 }
 
@@ -1333,6 +1490,111 @@ TEST(MedLLVMDirectData, ANodeDisplacementMayShareAMergeWithAStaticSentinel) {
   }
 }
 
+// A nonvolatile register carries one address around a loop. At each
+// guarded call the normal edge supplies the register itself and the
+// handler supplies a copy. The number of paths doubles at every join.
+TEST(MedLLVMDirectData, AHandlerCopyKeepsTheSameLoopAddress) {
+  enum class Shape { NormalFirst, HandlerFirst, Changed, Exhausted };
+  for (Shape S : {Shape::NormalFirst, Shape::HandlerFirst, Shape::Changed,
+                  Shape::Exhausted}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image = image(Arch::X64, BinaryFormat::COFF, false);
+    Image.CodePtrRelocSlots.clear();
+    Image.LoadsAtLinkAddress = false;
+    Image.addSection(".rdata", DataVA, 0x80, SegmentFlags::Readable).FileSz =
+        0x80;
+    MedFunc F = function(Image);
+    F.ReturnType = NdType::makeInt(1, false);
+    constexpr int Joins = 8;
+    constexpr int Latch = 2 * Joins + 1;
+    F.Blocks.resize(Latch + 2);
+    for (int I = 0; I <= Latch + 1; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = CodeVA + I * 0x20;
+      F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+    }
+    int Id = 0;
+    const auto Value = [&](unsigned Size = 8) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Image.Arch;
+      V.Id = Id++;
+      V.SSAVer = 1;
+      V.Size = Size;
+      return V;
+    };
+    const auto Add = [&](int I, NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = F.Blocks[I].StartAddr + F.Blocks[I].Ops.size();
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      F.Blocks[I].Ops.push_back(Op);
+    };
+    const auto Edge = [&](int From, int To) {
+      F.Blocks[From].Succs.push_back(To);
+      F.Blocks[To].Preds.push_back(From);
+      return MedVar::makeConst(F.Blocks[To].StartAddr, 8);
+    };
+    MedVar Flag = Value();
+    Flag.Kind = MedVar::Param;
+    Flag.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params = {Flag};
+    Add(0, NdOp::BRANCH, {}, {Edge(0, 1)});
+    const MedVar First = Value();
+    MedVar Current = First;
+    for (int I = 1; I < Latch; I += 2) {
+      const MedVar Condition = Value(1);
+      Add(I, NdOp::INT_NOTEQUAL, Condition, {Flag, MedVar::makeConst(I, 8)});
+      Add(I, NdOp::COND_BR, {}, {Edge(I, I + 2), Condition});
+      Edge(I, I + 1);
+      const MedVar Copy = Value();
+      if (S == Shape::Changed && I == 1)
+        Add(I + 1, NdOp::INT_AND, Copy, {Current, MedVar::makeConst(0xff, 8)});
+      else
+        Add(I + 1, NdOp::COPY, Copy, {Current});
+      Add(I + 1, NdOp::BRANCH, {}, {Edge(I + 1, I + 2)});
+      const MedVar Next = Value();
+      F.Blocks[I + 2].Phis.push_back({Next, {{I, Current}, {I + 1, Copy}}});
+      if (S == Shape::HandlerFirst) {
+        auto &Args = F.Blocks[I + 2].Phis.back().Args;
+        std::reverse(Args.begin(), Args.end());
+      }
+      Current = Next;
+    }
+    F.Blocks[1].Phis.push_back(
+        {First, {{0, address(Image, DataVA)}, {Latch, Current}}});
+    const MedVar Byte = Value(1);
+    Add(Latch, NdOp::LOAD, Byte, {Current});
+    const MedVar More = Value(1);
+    Add(Latch, NdOp::INT_NOTEQUAL, More, {Byte, MedVar::makeConst(0, 1)});
+    Add(Latch, NdOp::COND_BR, {}, {Edge(Latch, 1), More});
+    Edge(Latch, Latch + 1);
+    Add(Latch + 1, NdOp::RETURN, {}, {Byte});
+
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    MedLLVMEmitterTestPeer::limitLiteralAudit(
+        Emitter, S == Shape::Exhausted ? 1 : 4 * Joins);
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit({F}, Context, "direct-data", Image.Arch, {},
+                               &Image, Image.Format);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (S == Shape::Changed || S == Shape::Exhausted) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("ambiguous reachable read-only table-base"),
+                std::string::npos)
+          << Diagnostic;
+    } else {
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    }
+  }
+}
+
 TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
   // libzstd's match finders read through a cursor, loaded from the caller's
   // record, that loop phis and selections merge many times over. Where only
@@ -1600,6 +1862,176 @@ TEST(MedLLVMDirectData, ASentinelWalkCallsOnlyTheRecordsBeforeTheSentinel) {
           continue;
         }
         ASSERT_NE(Module, nullptr) << Diagnostic;
+      }
+}
+
+TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
+  // `return table[index](x);`, where nothing in the function bounds the index
+  // and a data pointer and numbers follow the table.  The loader alone sets
+  // those words and names each object of the image by a relocation, so the
+  // rebuilt word is the original's whichever the index selects.  That fails
+  // where the program can write the table, where a number may be an address,
+  // where a relocated word is none of the known pointers, where the call does
+  // not go to the word itself, and where no word is a function's.
+  constexpr va_t TableVA = 0x6000, First = 0x1100, Second = 0x1200;
+  enum Variant {
+    Fixed,
+    Writable,
+    LinkedInPlace,
+    UnknownRelocation,
+    Adjusted,
+    NoFunction,
+    Variants
+  };
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (int V = Fixed; V != Variants; ++V) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(V);
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = V == LinkedInPlace;
+        Segment Table;
+        Table.VA = TableVA;
+        Table.Size = Table.FileSz = 0x40;
+        Table.Data.assign(Table.Size, 0);
+        Table.Flags = SegmentFlags::Readable;
+        if (V == Writable)
+          Table.Flags = Table.Flags | SegmentFlags::Writable;
+        unsigned Words = 0;
+        auto Word = [&](uint64_t Value, std::set<uint64_t> *Slots = nullptr) {
+          for (unsigned I = 0; I != 8; ++I)
+            Table.Data[Words * 8 + I] = static_cast<uint8_t>(Value >> (I * 8));
+          if (Slots)
+            Slots->insert(TableVA + Words * 8);
+          ++Words;
+        };
+        if (V != NoFunction) {
+          Word(First, &Image.CodePtrRelocSlots);
+          Word(Second, &Image.CodePtrRelocSlots);
+        }
+        Word(TableVA + 0x38, &Image.DataPtrRelocSlots);
+        Word(7);
+        if (V == UnknownRelocation) {
+          BaseRelocation Unknown;
+          Unknown.Address = TableVA + Words * 8;
+          Image.BaseRelocations.push_back(Unknown);
+        }
+        Image.Segments.push_back(Table);
+        Section Constants;
+        Constants.Name = ".constants";
+        Constants.VA = Table.VA;
+        Constants.Size = Constants.FileSz = Table.Size;
+        Constants.Flags = Table.Flags;
+        Image.Sections.push_back(Constants);
+
+        const auto Registers = getTargetRegInfo(A).integerParamRegs(Format);
+        const CallingConv CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                               : Format == BinaryFormat::COFF
+                                   ? CallingConv::Win64
+                                   : CallingConv::SysV_AMD64;
+        auto Parameter = [&](unsigned Position) {
+          MedVar P;
+          P.Kind = MedVar::Param;
+          P.TheArch = A;
+          P.Id = Position;
+          P.Size = 8;
+          P.RegOff = Registers[Position];
+          return P;
+        };
+        auto Value = [&](int Id) {
+          MedVar T;
+          T.Kind = MedVar::Temp;
+          T.TheArch = A;
+          T.Id = Id;
+          T.SSAVer = 1;
+          T.Size = 8;
+          return T;
+        };
+        auto Number = [](uint64_t N) {
+          return MedVar::makeConst(N, 8, ConstantAddressProvenance::Scalar);
+        };
+        auto Add = [](MedFunc &F, NdOp Opcode, MedVar Output,
+                      std::initializer_list<MedVar> Inputs) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          Op.Output = Output;
+          Op.Addr = F.Entry + 4 * F.Blocks.front().Ops.size();
+          for (const MedVar &Input : Inputs)
+            Op.addInput(Input);
+          F.Blocks.front().Ops.push_back(Op);
+        };
+        MedVar Result = Value(20);
+        Result.Kind = MedVar::Reg;
+        Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+
+        MedFunc F = function(Image);
+        F.Name = "through_table";
+        F.CC = CC;
+        F.ReturnType = NdType::makeInt(8, false);
+        F.Params = {Parameter(0), Parameter(1)};
+        Add(F, NdOp::INT_MULT, Value(10), {F.Params[0], Number(8)});
+        Add(F, NdOp::INT_ADD, Value(11),
+            {MedVar::makeConst(TableVA, 8,
+                               ConstantAddressProvenance::DataAddress, TableVA),
+             Value(10)});
+        Add(F, NdOp::LOAD, Value(12), {Value(11)});
+        MedVar Target = Value(12);
+        if (V == Adjusted) {
+          Target = Value(13);
+          Add(F, NdOp::INT_ADD, Target, {Value(12), Number(4)});
+        }
+        MedCallInfo Call;
+        Call.BlockId = 0;
+        Call.OpIdx = static_cast<int>(F.Blocks.front().Ops.size());
+        Call.IsIndirect = true;
+        Call.Args = {F.Params[1]};
+        F.CallInfos.push_back(Call);
+        Add(F, NdOp::INDIR_CALL, Result, {Target});
+        Add(F, NdOp::RETURN, {}, {Result});
+        std::vector<MedFunc> Functions{F};
+        for (const va_t Entry : {First, Second}) {
+          MedFunc Callee = function(Image, Entry);
+          Callee.Name = Entry == First ? "first" : "second";
+          Callee.CC = CC;
+          Callee.ReturnType = NdType::makeInt(8, false);
+          Callee.Params = {Parameter(0)};
+          Add(Callee, NdOp::INT_ADD, Result,
+              {Callee.Params[0], Number(Entry == First ? 1 : 100)});
+          Add(Callee, NdOp::RETURN, {}, {Result});
+          Functions.push_back(Callee);
+        }
+
+        llvm::LLVMContext Context;
+        testing::internal::CaptureStderr();
+        auto Module = emit(Image, Functions, Context);
+        const std::string Diagnostic = testing::internal::GetCapturedStderr();
+        if (V != Fixed) {
+          EXPECT_EQ(Module, nullptr);
+          EXPECT_NE(Diagnostic.find("has no complete code-slot role"),
+                    std::string::npos)
+              << Diagnostic;
+          continue;
+        }
+        ASSERT_NE(Module, nullptr) << Diagnostic;
+        CEmitterOptions Options;
+        Options.TheArch = A;
+        Options.Format = Format;
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        ASSERT_TRUE(
+            LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+        Out.flush();
+        Source += R"c(
+int main(void) {
+  return through_table(0, 10) != 11 || through_table(1, 10) != 110;
+}
+)c";
+        for (llvm::StringRef Level : {"-O0", "-O2"})
+          source_call_execution_test::compileAndRun(
+              Source, {Level, "-fsanitize=address,undefined",
+                       "-fno-sanitize-recover=all"});
       }
 }
 

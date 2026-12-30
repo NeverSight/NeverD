@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "HighDCEDetail.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -173,8 +174,8 @@ static bool eliminateDeadAssignsLocal(std::vector<HighStmt> &Stmts,
 }
 
 static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
-                                  const MedVar *SourceCapture) {
-  const std::set<va_t> Entered = enteredAddresses(Stmts);
+                                  const MedVar *SourceCapture,
+                                  const std::set<va_t> &Entered) {
   std::function<void(std::vector<HighStmt> &)> RemoveSelfAssigns;
   RemoveSelfAssigns = [&](std::vector<HighStmt> &Body) {
     eraseKeepingBranchEntries(Body, Entered, [](const HighStmt &S) {
@@ -255,12 +256,15 @@ static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
 }
 
 void postRenameCleanup(std::vector<HighStmt> &Stmts) {
-  postRenameCleanupImpl(Stmts, nullptr);
+  postRenameCleanupImpl(Stmts, nullptr, enteredAddresses(Stmts));
 }
 
 void postRenameCleanup(HighFunc &Func) {
+  std::set<va_t> Entered = enteredAddresses(Func.Body);
+  Entered.merge(runtimeEntries(Func));
   postRenameCleanupImpl(
-      Func.Body, Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr);
+      Func.Body, Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr,
+      Entered);
 }
 
 } // namespace neverd

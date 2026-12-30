@@ -15,10 +15,16 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/ir/low/X86/RegistrationDisplayFrame.h"
+#include "../../../lib/pipeline/PipelineLLVMDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -333,6 +339,51 @@ LowFunc displayFrameForRanges() {
   return Func;
 }
 
+TEST(X86SEHDisplay, ADeferredFrameDoesNotBindTheWholeUnitToTheOriginalImage) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  std::vector<MedFunc> Unit(2);
+  auto &Guarded = Unit.front();
+  Guarded.AnalysisOnly = Guarded.CompleteLiftCoverage = true;
+  Guarded.ExceptionMetadata.emplace()
+      .Registration.emplace()
+      .Scopes.emplace_back();
+  Guarded.RegistrationStates.emplace().Display.emplace();
+  const auto NeedsImage = [&] {
+    return pipeline_detail::needsOriginalImageStorage(Image, Unit);
+  };
+  EXPECT_FALSE(NeedsImage());
+  Guarded.ExceptionMetadata->Cxx.emplace();
+  EXPECT_TRUE(NeedsImage());
+  Guarded.ExceptionMetadata->Cxx.reset();
+  Guarded.CompleteLiftCoverage = false;
+  EXPECT_TRUE(NeedsImage());
+  Guarded.CompleteLiftCoverage = true;
+  Guarded.UnsafeIndirectBranchAddresses.insert(kText);
+  EXPECT_TRUE(NeedsImage());
+  Guarded.UnsafeIndirectBranchAddresses.clear();
+  Guarded.HasUnresolvedSEHFrame = true;
+  EXPECT_TRUE(NeedsImage());
+  Guarded.HasUnresolvedSEHFrame = false;
+  EXPECT_FALSE(NeedsImage());
+
+  // An unrelated analysis body or an unbounded physical dispatch still
+  // needs the same original storage in every shard.
+  auto &Other = Unit.back();
+  Other.AnalysisOnly = Other.CompleteLiftCoverage = true;
+  EXPECT_TRUE(NeedsImage());
+  auto &Table = Other.JumpTables.emplace_back();
+  Table.AnalysisOnly = Table.HasBaseAddr = Table.HasDispatchSlotMap = true;
+  Table.Targets = {kText, kText + 8};
+  EXPECT_TRUE(NeedsImage());
+  Other.AnalysisOnly = false;
+  EXPECT_FALSE(NeedsImage());
+  Guarded.RegistrationStates->Display.reset();
+  EXPECT_TRUE(NeedsImage());
+}
+
 TEST(X86SEHDisplay, FinallyCallMembershipPreservesRangeUnions) {
   constexpr va_t Root = kText + 0x100;
   // Nested, overlapping, adjacent and separated blocks in non-address ID
@@ -431,6 +482,92 @@ TEST(X86SEHDisplay, SingleBlockFinallyKeepsHalfOpenMembership) {
     x86_registration::prepareRegistrationDisplayFrame(Func, nullptr);
     ASSERT_TRUE(Func.RegistrationStates->Display);
     EXPECT_EQ(Func.RegistrationStates->Display->NoValueCalls, ExpectedCalls);
+  }
+}
+
+TEST(X86SEHDisplay, AFinallyInvalidatesOnlyItsUnprovedReturnRegisters) {
+  constexpr va_t Root = kText + 0x100;
+  constexpr va_t CallVA = kText + 0x200;
+  const auto Family = gprFamilyOf(Arch::X86, x86reg::RSI);
+  ASSERT_TRUE(Family);
+  for (unsigned Width : {1, 2, 4}) {
+    for (bool Known : {false, true}) {
+      SCOPED_TRACE(Width);
+      SCOPED_TRACE(Known);
+      LowFunc F = displayFrameForRanges();
+      F.AnalysisOnly = true;
+      F.ExceptionMetadata->Registration->Scopes.push_back({-1, 0, Root, true});
+      auto &Handler = F.Blocks.emplace_back();
+      Handler.Id = 1;
+      Handler.StartAddr = Root;
+      Handler.EndAddr = Root + 8;
+      auto &Change = Handler.Ops.emplace_back();
+      Change.Opcode = Known ? NdOp::COPY : NdOp::INT_ADD;
+      Change.Addr = Root;
+      Change.Output = NdVar::reg(x86reg::RSI, 4);
+      if (!Known)
+        Change.addInput(Change.Output);
+      Change.addInput(NdVar::scalar(7, 4));
+      auto &Back = Handler.Ops.emplace_back();
+      Back.Opcode = NdOp::RETURN;
+      Back.Addr = Root + 4;
+      auto &Site = F.Blocks.emplace_back();
+      Site.Id = 2;
+      Site.StartAddr = CallVA;
+      Site.EndAddr = CallVA + 12;
+      Site.Preds = {0};
+      F.Blocks[0].Succs = {Site.Id};
+      auto &Call = Site.Ops.emplace_back();
+      Call.Opcode = NdOp::CALL;
+      Call.Addr = CallVA;
+      Call.addInput(NdVar::scalar(Root, 4));
+      auto &Read = Site.Ops.emplace_back();
+      Read.Opcode = NdOp::STORE;
+      Read.Addr = CallVA + 5;
+      Read.addInput(NdVar::dataAddress(kText + 0x1000, 4));
+      Read.addInput(NdVar::reg(x86reg::RSI, Width));
+      auto &Return = Site.Ops.emplace_back();
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = CallVA + 11;
+      x86_registration::prepareRegistrationDisplayFrame(F, nullptr);
+      ASSERT_TRUE(F.RegistrationStates->Display);
+      auto &Facts = *F.RegistrationStates->Display;
+      ASSERT_TRUE(Facts.NoValueCalls.count(CallVA));
+      if (Known) {
+        EXPECT_TRUE(Facts.FinallyClobbers.empty());
+        EXPECT_TRUE(llvm::any_of(Site.Ops, [](const LowOp &Op) {
+          return Op.Addr == CallVA && Op.Opcode == NdOp::COPY &&
+                 Op.Output == NdVar::reg(x86reg::RSI, 4) &&
+                 Op.Inputs[0] == NdVar::scalar(7, 4);
+        }));
+        continue;
+      }
+      ASSERT_EQ(Facts.FinallyClobbers.size(), 1U);
+      auto &Changed = Facts.FinallyClobbers.at({CallVA, 0});
+      EXPECT_EQ(Changed.Target, Root);
+      EXPECT_EQ(Changed.Families, 1U << *Family);
+      LowToMedConverter Convert;
+      Convert.setSEHSourceProjectionEnabled(true);
+      auto Med = Convert.convert(F, Arch::X86, BinaryFormat::COFF);
+      const auto &TRI = getTargetRegInfo(Arch::X86);
+      const MedOp *Found = nullptr;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.Addr == CallVA)
+            Found = &Op;
+      ASSERT_NE(Found, nullptr);
+      EXPECT_TRUE(callClobbersRegister(*Found, x86reg::RSI, Width, TRI,
+                                       BinaryFormat::COFF));
+      EXPECT_FALSE(callClobbersRegister(*Found, x86reg::RDI, Width, TRI,
+                                        BinaryFormat::COFF));
+      EXPECT_TRUE(llvm::any_of(Med.CallClobbers, [&](const auto &C) {
+        return C.CallSiteId == Found->CallSiteId &&
+               C.Value.RegOff == x86reg::RSI && !C.PreservedPrefixSize;
+      }));
+      Changed.Target += 4;
+      EXPECT_THROW((void)Convert.convert(F, Arch::X86, BinaryFormat::COFF),
+                   LowToMedConversionError);
+    }
   }
 }
 
@@ -668,6 +805,63 @@ TEST(X86SEHDisplay, AnOutlinedFinallyIsOneCallInItsClause) {
   EXPECT_FALSE(has(Clause, "return")) << Text;
 }
 
+TEST(X86SEHDisplay, OnlyTheOutlinedCallOnTheWayOutRunsTheClause) {
+  enum class BeforeCall { None, Divide, Loop };
+  for (const auto Before :
+       {BeforeCall::None, BeforeCall::Divide, BeforeCall::Loop}) {
+    SCOPED_TRACE(int(Before));
+    Frame F;
+    F.slotPrologue();
+    F.slotLevel(0);
+    F.bytes({0x6a, 0x01});
+    F.call(kOther);
+    F.bytes({0x83, 0xc4, 0x04});
+    F.slotLevel(-1);
+    if (Before == BeforeCall::Divide)
+      F.bytes({0xf7, 0xf1}); // div ecx
+    if (Before == BeforeCall::Loop)
+      F.bytes({0x85, 0xc0, 0x75, 0xfc}); // test eax, eax; jne back
+    F.bytes({0x31, 0xc9, 0x89, 0xea});   // xor ecx, ecx; mov edx, ebp
+    const va_t Leaving = F.here();
+    const size_t Normal = F.callForward();
+    // The very same callee and arguments, but now the caller returns EAX.
+    F.bytes({0x31, 0xc9, 0x89, 0xea});
+    const va_t Later = F.here();
+    const size_t Ordinary = F.callForward();
+    F.slotEpilogue();
+    const va_t Handler = F.here();
+    F.bytes({0x55, 0x83, 0xec, 0x10, 0x83, 0xc5, 0x0c, 0xb9, 1, 0, 0, 0, 0x89,
+             0xea});
+    const va_t DuringUnwind = F.here();
+    const size_t Unwind = F.callForward();
+    F.bytes({0x83, 0xc4, 0x10, 0x5d, 0xc3});
+    F.landCall(Normal);
+    F.landCall(Ordinary);
+    F.landCall(Unwind);
+    F.bytes({0x01, 0x4a, 0xd8, 0x8b, 0x42, 0xd8, 0xc3});
+    F.scope(-1, 0, Handler);
+    const auto Img = F.build();
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    const auto R = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(R.Success) << R.Error;
+    const auto Entry = llvm::find_if(
+        R.LowFuncs, [](const LowFunc &Low) { return Low.Entry == kText; });
+    ASSERT_NE(Entry, R.LowFuncs.end());
+    ASSERT_TRUE(Entry->RegistrationStates &&
+                Entry->RegistrationStates->Display);
+    const auto &Facts = *Entry->RegistrationStates->Display;
+    EXPECT_TRUE(Facts.NoValueCalls.count(DuringUnwind));
+    EXPECT_FALSE(Facts.NoValueCalls.count(Later));
+    EXPECT_FALSE(Facts.OutlinedCalls.count(Later));
+    EXPECT_EQ(Facts.NoValueCalls.count(Leaving), Before == BeforeCall::None);
+    EXPECT_EQ(Facts.OutlinedCalls.count(Leaving), Before == BeforeCall::None);
+    EXPECT_EQ(Facts.UnwindOnlyBodies.count(Handler),
+              Before != BeforeCall::None);
+  }
+}
+
 // __try { other(); } __finally { }: the clause keeps its address, and says with
 // an empty statement that it does nothing.
 TEST(X86SEHDisplay, AFinallyThatDoesNothingKeepsItsAddress) {
@@ -765,8 +959,8 @@ TEST(X86SEHDisplay, FilterRunsItsCallsInOrder) {
   EXPECT_TRUE(has(Filter, "EXCEPTION_EXECUTE_HANDLER")) << Text;
 }
 
-// A call's value read after another call: one expression would run them the
-// other way round, so the filter is no expression.
+// The first call's result lives across the second. Store it before the
+// second call and make the saved result the disposition of the filter.
 TEST(X86SEHDisplay, FilterCannotReorderCalls) {
   const std::string Text = decompileGuarded(makeExcept([](Frame &F) {
     // push 1; call other; add esp, 4; mov esi, eax; push 2; call other;
@@ -780,9 +974,14 @@ TEST(X86SEHDisplay, FilterCannotReorderCalls) {
   const size_t At = Text.find("__except (");
   ASSERT_NE(At, std::string::npos) << Text;
   const std::string Filter = Text.substr(At, Text.find('\n', At) - At);
-  EXPECT_LE(count(Filter, "other("), 1u) << Text;
-  if (has(Filter, "other(2"))
-    EXPECT_LT(Filter.find("other(1"), Filter.find("other(2")) << Text;
+  EXPECT_EQ(count(Filter, "other("), 2u) << Text;
+  const size_t Begin = std::string("__except (").size();
+  const size_t Assign = Filter.find(" = other(1), ");
+  ASSERT_NE(Assign, std::string::npos) << Text;
+  ASSERT_GT(Assign, Begin) << Text;
+  const std::string Saved = Filter.substr(Begin, Assign - Begin);
+  EXPECT_TRUE(has(Filter, Saved + " = other(1), other(2), " + Saved + ")"))
+      << Text;
 }
 
 // __try { __try { *arg0 += 1; } __finally { *arg0 += 2; } }
@@ -1087,6 +1286,30 @@ TEST(X86SEHDisplay, AnArmStartsAtItsHandler) {
   EXPECT_FALSE(has(Text, "while (1)")) << Text;
 }
 
+// An arm that only sets what the code behind the region reads.
+// int r; __try { r = *arg0; } __except (1) { r = 100; } return r;
+TEST(X86SEHDisplay, AnArmThatOnlySetsAValueSetsIt) {
+  Frame F;
+  F.prologue();
+  F.level(0);
+  F.bytes({0x8b, 0x45, 0x08, 0x8b, 0x08}); // mov eax, [ebp + 8]; mov ecx, [eax]
+  const size_t Past = F.jumpForward();
+  const va_t Filter = F.here();
+  F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+  const va_t Handler = F.here();
+  // mov esp, [ebp - 0x18]; mov ecx, 100
+  F.bytes({0x8b, 0x65, 0xe8, 0xb9, 100, 0, 0, 0});
+  F.landJump(Past);
+  F.level(-1);
+  F.bytes({0x8b, 0xc1}); // mov eax, ecx
+  F.epilogue();
+  F.scope(-1, Filter, Handler);
+  const std::string Text = decompileGuarded(F.build());
+  const size_t Arm = Text.find("__except (EXCEPTION_EXECUTE_HANDLER)");
+  ASSERT_NE(Arm, std::string::npos) << Text;
+  EXPECT_NE(Text.find(" = 100;", Arm), std::string::npos) << Text;
+}
+
 // The body of a call that never returns: nothing calls the clause, and the
 // handler follows it directly.
 // __try { *arg0 += 1; other(); } __finally { *arg0 += 2; }
@@ -1308,15 +1531,16 @@ TEST(X86SEHDisplay, TheDivideErrorIsRaisedByAFunctionOfItsOwn) {
   EXPECT_TRUE(has(Text.substr(Line, Helper - Line), "__noinline__")) << Text;
 }
 
-// A rewrite proves what every instruction of a registration frame does to the
-// frame, and inline assembly has no such proof. The error stays a trap there.
+// A hardware divide can fault at the protected instruction. Its checked
+// LLVM intrinsic exposes the memory and register contract to the rewrite.
 TEST(X86SEHDisplay, ARewriteOfAFrameHoldsNoAssembly) {
   const std::string Text = rewritingViewOfGuarded(makeExcept(
       [](Frame &F) {
         F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
       },
       divideArguments));
-  EXPECT_TRUE(has(Text, "call void @llvm.trap()")) << Text;
+  EXPECT_EQ(count(Text, "@llvm.x86.sdivrem32("), 1u) << Text;
+  EXPECT_FALSE(has(Text, "call void @llvm.trap()")) << Text;
   EXPECT_FALSE(has(Text, " asm ")) << Text;
 }
 

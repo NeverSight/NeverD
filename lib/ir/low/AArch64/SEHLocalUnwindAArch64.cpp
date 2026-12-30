@@ -25,19 +25,20 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../SEHArmCookieDetail.h"
 #include "../SEHLocalUnwindProtocolDetail.h"
+#include "WindowsProcedure.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/ExceptionFunction.h"
-#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
-#include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
@@ -115,22 +116,13 @@ std::optional<CodedFrame> codedFrame(const ExceptionFunction &EH) {
   return Frame;
 }
 
-constexpr size_t InsnBytes = 4;
+using windows_arm64::adrpPage;
+using windows_arm64::codeWords;
+using windows_arm64::InsnBytes;
+using windows_arm64::procedure;
 
 /// What `__security_push_cookie` allocates.
 constexpr uint64_t kCookieSlotBytes = 16;
-
-/// The page an `adrp` at \p At names and the register it writes, or nullopt.
-std::optional<std::pair<va_t, uint32_t>> adrpPage(uint32_t Word, va_t At) {
-  if ((Word & 0x9f000000u) != 0x90000000u)
-    return std::nullopt;
-  int64_t Page = static_cast<int64_t>((((Word >> 5) & 0x7ffff) << 2) |
-                                      ((Word >> 29) & 0x3))
-                 << 12;
-  if (Page & (int64_t(1) << 32))
-    Page |= ~((int64_t(1) << 33) - 1);
-  return std::pair{(At & ~va_t(0xfff)) + static_cast<va_t>(Page), Word & 0x1f};
-}
 
 /// The address `adrp xN, page; ldr xT, [xN, #imm]` loads from, with the
 /// `adrp` at \p At, or nullopt.
@@ -141,33 +133,6 @@ std::optional<va_t> pageLoad(uint32_t Adrp, uint32_t Ldr, va_t At,
       ((Ldr >> 5) & 0x1f) != Page->second || (Ldr & 0x1f) != Loaded)
     return std::nullopt;
   return Page->first + ((Ldr >> 10) & 0xfff) * 8;
-}
-
-/// The words at \p Address, when they are code.
-std::optional<std::vector<uint32_t>> codeWords(const BinaryImage &Image,
-                                               va_t Address, size_t Count) {
-  if (Address % InsnBytes || !Image.isCodeRange(Address, Count * InsnBytes))
-    return std::nullopt;
-  const uint8_t *Bytes = Image.readVA(Address, Count * InsnBytes);
-  if (!Bytes)
-    return std::nullopt;
-  std::vector<uint32_t> Words(Count);
-  for (size_t I = 0; I < Count; ++I)
-    Words[I] = readLE<uint32_t>(Bytes + I * InsnBytes);
-  return Words;
-}
-
-/// Only accept complete, immutable procedure bodies. A branch inside the
-/// check routine is part of its contract, including the out-of-line failure.
-std::optional<std::vector<uint32_t>> procedure(const BinaryImage &Image,
-                                               va_t At, size_t Count) {
-  const auto *EH = Image.ExceptionMetadata.findFunctionEntry(At);
-  if (!EH || EH->CodeRange.Begin != At ||
-      EH->CodeRange.size() != Count * InsnBytes ||
-      EH->Kind != RuntimeFunctionKind::Primary || !EH->FragmentRanges.empty() ||
-      !Image.hasExecutableCodeOwnerRange(At, Count * InsnBytes))
-    return std::nullopt;
-  return codeWords(Image, At, Count);
 }
 
 std::optional<va_t> directBL(uint32_t Word, va_t At) {
@@ -251,11 +216,6 @@ std::optional<size_t> savedRegisters(llvm::ArrayRef<uint32_t> Words) {
   return std::nullopt;
 }
 
-struct CookiePair {
-  va_t Open, End, Check, Verify, Cookie;
-  uint64_t Fresh;
-};
-
 bool matchesBL(const LowBlock &B, const LowInstructionBoundary &A,
                va_t Target) {
   if (A.Size != 4 || A.OpCount != 2 || A.FirstOp >= B.Ops.size() ||
@@ -273,7 +233,9 @@ bool matchesBL(const LowBlock &B, const LowInstructionBoundary &A,
          Call.Output == NdVar::reg(a64reg::X0, 8);
 }
 
-std::optional<CookiePair> provePair(const BinaryImage &I, const LowFunc &F) {
+std::optional<CookiePair>
+provePair(const BinaryImage &I, const LowFunc &F,
+          std::optional<va_t> ProspectiveResume = std::nullopt) {
   if (!F.ExceptionMetadata || !F.ExceptionMetadata->GSCookie ||
       !I.DynInfo.SecurityCookieRVA ||
       I.DynInfo.SecurityCookieRVA > std::numeric_limits<va_t>::max() - I.Base ||
@@ -317,25 +279,14 @@ std::optional<CookiePair> provePair(const BinaryImage &I, const LowFunc &F) {
   uint64_t Fresh = 0;
   va_t End = 0, Ret = 0;
   unsigned Entries = 0, Exits = 0;
-  auto Note = [&](NdVar V) {
-    if (!V.isTemp())
-      return true;
-    if (V.Offset > std::numeric_limits<uint64_t>::max() - V.Size - 32)
-      return false;
-    Fresh = std::max(Fresh, V.Offset + V.Size);
-    return true;
-  };
   for (size_t Id = 0; Id < F.Blocks.size(); ++Id) {
     const auto &B = F.Blocks[Id];
     if (B.Id != int(Id) || B.InstructionBoundaries.empty() ||
         (B.StartAddr < Check + 44 && B.EndAddr > Check + 36))
       return std::nullopt;
     for (const auto &O : B.Ops) {
-      if (!Note(O.Output))
+      if (!reserveCookieTemps(O, Fresh))
         return std::nullopt;
-      for (unsigned J = 0; J < O.NumInputs; ++J)
-        if (!Note(O.Inputs[J]))
-          return std::nullopt;
       if (O.Opcode == NdOp::RETURN) {
         if (Ret || &O != &B.Ops.back())
           return std::nullopt;
@@ -358,10 +309,19 @@ std::optional<CookiePair> provePair(const BinaryImage &I, const LowFunc &F) {
       if (A.Control != LowInstructionControl::Return)
         continue;
       if (End || A.Address != Ret || B.EndAddr != Ret + 4 || !B.Succs.empty() ||
-          !B.ExceptionalSuccs.empty() || Ret < Open + 12 + *N * 4 ||
-          Ret + 4 > EH.CodeRange.End)
+          Ret < Open + 12 + *N * 4 || Ret + 4 > EH.CodeRange.End)
         return std::nullopt;
       End = Ret - *N * 4;
+      // A sparse synchronous map can extend the last throw state over
+      // pop_cookie. Its verified body only checks the saved cookie and
+      // either returns or fails fast. No other call or local exceptional
+      // entry may be discarded when that helper is expanded.
+      for (const auto &Edge : B.ExceptionalSuccs)
+        if (!EH.Cxx || !EH.Cxx->IsSynchronous || EH.Cxx->TryBlocks.empty() ||
+            Edge.SourceVA != End || Edge.BlockId != -1 ||
+            (Edge.Kind != ExceptionalEdgeKind::CxxCatch &&
+             Edge.Kind != ExceptionalEdgeKind::CxxCleanup))
+          return std::nullopt;
       if (B.StartAddr > End - 4 ||
           llvm::none_of(B.InstructionBoundaries, [&](const auto &Q) {
             return Q.Address == End && matchesBL(B, Q, Check);
@@ -369,7 +329,19 @@ std::optional<CookiePair> provePair(const BinaryImage &I, const LowFunc &F) {
         return std::nullopt;
     }
   }
-  if (Entries != 1 || Exits != 1 || !End ||
+  if (ProspectiveResume && !End) {
+    // Recovery of the root precedes decoding the disconnected result load.
+    // The same prologue, guard and complete epilogue checks apply below.
+    // No already decoded block may cover part of the prospective suffix.
+    if (Ret || Exits || llvm::any_of(F.Blocks, [&](const LowBlock &B) {
+          return B.EndAddr > *ProspectiveResume;
+        }))
+      return std::nullopt;
+    End = *ProspectiveResume + 2 * InsnBytes;
+  } else if (Exits != 1 || !End) {
+    return std::nullopt;
+  }
+  if (Entries != 1 ||
       llvm::none_of(F.Blocks.front().InstructionBoundaries,
                     [&](const auto &A) { return A.Address == Open; }))
     return std::nullopt;
@@ -387,107 +359,7 @@ std::optional<CookiePair> provePair(const BinaryImage &I, const LowFunc &F) {
       if (O.Output == NdVar::reg(a64reg::SP, 8) && O.Addr != F.Entry &&
           O.Addr != Open + 4 && O.Addr != End - 4 && O.Addr != Ret - 4)
         return std::nullopt;
-  return CookiePair{Open, End, Check, *Verify, Cookie, Fresh};
-}
-
-/// The stack slot is private to this activation. Mark the two accesses
-/// relaxed to retain the reload even across an otherwise opaque body. The
-/// comparison uses the current global, independent of the saved encoding.
-void expandCookiePair(LowFunc &F, const CookiePair &Pair) {
-  const auto [Open, End, Check, Verify, Cookie, Fresh] = Pair;
-  const auto SP = NdVar::reg(a64reg::SP, 8);
-  const auto Result = NdVar::reg(a64reg::X0, 8);
-  const auto Expected = NdVar::reg(a64reg::X17, 8);
-  const auto Actual = NdVar::reg(a64reg::X16, 8);
-  const auto Bytes = NdVar::scalar(kCookieSlotBytes, 8);
-  const auto Offset = NdVar::scalar(8, 8);
-  const auto Global = NdVar::dataAddress(Cookie, 8);
-  LowBlock Failure, Resume;
-  for (auto &B : F.Blocks) {
-    for (auto &A : B.InstructionBoundaries) {
-      if (A.Address != Open && A.Address != End)
-        continue;
-      const auto At = A.FirstOp;
-      std::vector<LowOp> Ops;
-      auto Emit = [&](NdOp Opcode, NdVar Out,
-                      std::initializer_list<NdVar> In) -> LowOp & {
-        auto &O = Ops.emplace_back();
-        O.Opcode = Opcode;
-        O.Addr = A.Address;
-        O.Output = Out;
-        O.Seq = int(Ops.size() - 1);
-        for (auto V : In)
-          O.addInput(V);
-        return O;
-      };
-      // The link assignment is real. The helper has no ordinary argument or
-      // result on the matching path. In particular X0 crosses the check.
-      Ops.push_back(B.Ops[At]);
-      const auto Slot = NdVar::tmp(Fresh + (A.Address == Open ? 0 : 8), 8);
-      if (A.Address == Open) {
-        Emit(NdOp::INT_SUB, SP, {SP, Bytes});
-        Emit(NdOp::LOAD, Expected, {Global});
-        Emit(NdOp::INT_SUB, Expected, {SP, Expected});
-        Emit(NdOp::INT_ADD, Slot, {SP, Offset});
-        Emit(NdOp::STORE, {}, {Slot, Expected}).MemoryOrdering =
-            NdMemoryOrdering::Relaxed;
-        A.Control = LowInstructionControl::None;
-        A.ControlFlags = LowInstructionControlFlag::None;
-        A.Immediate.reset();
-        auto Where =
-            B.Ops.erase(B.Ops.begin() + At, B.Ops.begin() + At + A.OpCount);
-        B.Ops.insert(Where, Ops.begin(), Ops.end());
-        for (auto &Q : B.InstructionBoundaries)
-          if (Q.FirstOp > At)
-            Q.FirstOp += Ops.size() - A.OpCount;
-        A.OpCount = Ops.size();
-        continue;
-      }
-
-      // Split just before the proven inverse epilogue. Use the real failure
-      // address for the taken edge and retain the second runtime comparison.
-      Failure.StartAddr = Check + 36;
-      Failure.EndAddr = Check + 44;
-      Failure.Id = int(F.Blocks.size());
-      Failure.Preds = {B.Id};
-      Resume.StartAddr = End + 4;
-      Resume.EndAddr = B.EndAddr;
-      Resume.Id = Failure.Id + 1;
-      Resume.Preds = {B.Id, Failure.Id};
-      Failure.Succs = {Resume.Id};
-      B.EndAddr = Resume.StartAddr;
-      B.Succs = {Failure.Id, Resume.Id};
-      const auto Cond = NdVar::tmp(Fresh + 16, 1);
-      Emit(NdOp::INT_ADD, Slot, {SP, Offset});
-      Emit(NdOp::LOAD, Actual, {Slot}).MemoryOrdering =
-          NdMemoryOrdering::Relaxed;
-      Emit(NdOp::LOAD, Expected, {Global});
-      Emit(NdOp::INT_SUB, Actual, {SP, Actual});
-      Emit(NdOp::INT_NOTEQUAL, Cond, {Expected, Actual});
-      Emit(NdOp::COND_BR, {}, {NdVar::codeAddress(Failure.StartAddr, 8), Cond});
-      auto Comparison = std::move(Ops);
-      Ops.clear();
-      Emit(NdOp::COPY, Result, {Actual});
-      Emit(NdOp::CALL, Result, {NdVar::codeAddress(Verify, 8)});
-      Emit(NdOp::BRANCH, {}, {NdVar::codeAddress(Resume.StartAddr, 8)});
-      Failure.Ops = std::move(Ops);
-      for (auto &O : Failure.Ops)
-        O.Addr = Failure.StartAddr;
-      Ops.clear();
-      Emit(NdOp::INT_ADD, SP, {SP, Bytes}).Addr = Resume.StartAddr;
-      Resume.Ops = std::move(Ops);
-      Resume.Ops.insert(Resume.Ops.end(), B.Ops.begin() + At + A.OpCount,
-                        B.Ops.end());
-      B.Ops.resize(At);
-      B.Ops.insert(B.Ops.end(), Comparison.begin(), Comparison.end());
-      // This split represents instructions in two procedures. Physical
-      // instruction ownership stays on the unmodified input.
-      B.InstructionBoundaries.clear();
-      break;
-    }
-  }
-  F.Blocks.push_back(std::move(Failure));
-  F.Blocks.push_back(std::move(Resume));
+  return CookiePair{Open, End, Check + 36, Check + 44, *Verify, Cookie, Fresh};
 }
 
 } // namespace
@@ -510,13 +382,183 @@ bool isArm64CookieFailure(const BinaryImage &Image, va_t Entry) {
          llvm::ArrayRef(*Code) == llvm::ArrayRef(Leaf);
 }
 
+namespace {
+std::optional<va_t> guardedResumeAddress(const LowFunc &Function) {
+  if (!Function.ExceptionMetadata || !Function.ExceptionMetadata->GSCookie ||
+      !Function.ExceptionMetadata->Cxx ||
+      Function.ExceptionMetadata->Cxx->TryBlocks.size() != 1 ||
+      Function.ExceptionMetadata->Cxx->TryBlocks.front().Handlers.size() != 1)
+    return {};
+  const auto &Range = Function.ExceptionMetadata->CodeRange;
+  // Load the result, deallocate locals, check the cookie, restore X19,
+  // restore FP/LR and return.
+  constexpr auto Tail = 6 * InsnBytes;
+  if (Range.End <= Range.Begin || Range.End - Range.Begin <= Tail)
+    return {};
+  return Range.End - Tail;
+}
+
+std::optional<uint32_t> guardedLocalBytes(const BinaryImage &Image,
+                                          const LowFunc &Function,
+                                          const CookiePair &Pair) {
+  const auto &EH = *Function.ExceptionMetadata;
+  if (!EH.Cxx)
+    return {};
+  // The fixed prologue saves X19 next to FP and LR, calls push_cookie,
+  // subtracts its local allocation and keeps the resulting SP in X19.
+  // Its unwind codes can stop before the BL or include its allocation.
+  auto Pro = codeWords(Image, Function.Entry, 6);
+  if (!Pro || (*Pro)[0] != 0xa9be7bfd || (*Pro)[1] != 0xf9000bf3 ||
+      (*Pro)[2] != 0x910003fd || Pair.Open != Function.Entry + 12 ||
+      (*Pro)[5] != 0x910003f3 ||
+      Function.Blocks.front().EndAddr < Function.Entry + 24)
+    return {};
+  const auto Init = Pair.Open + 8;
+  const auto Restore = Pair.End + 4;
+  // Every active cleanup needs the same base at the point of unwind.
+  for (const auto &IP : EH.Cxx->IPMap)
+    if (IP.State >= 0 && IP.IP <= Init)
+      return {};
+  bool Initialized = false;
+  for (const auto &B : Function.Blocks)
+    for (const auto &O : B.Ops) {
+      if (!O.Output.isReg() || O.Output.Offset != a64reg::X19)
+        continue;
+      if (O.Addr == Restore)
+        continue;
+      if (Initialized || &B != &Function.Blocks.front() || O.Addr != Init ||
+          O.Output.Size != 8)
+        return {};
+      Initialized = true;
+    }
+  if (!Initialized)
+    return {};
+  const uint32_t Local = ((*Pro)[4] >> 10) & 0xfff;
+  const auto Extent =
+      uint32_t(-int64_t(EH.GSCookie->CookieOffset)) + sizeof(uint64_t) + Local;
+  if (!EH.Cxx->TryBlocks.empty()) {
+    // LDR W0, [X19, #offset] must read local storage separate from the
+    // reference the dispatcher writes when constructing the catch object.
+    const auto Resume = guardedResumeAddress(Function);
+    if (!Resume || Pair.End != *Resume + 2 * InsnBytes)
+      return {};
+    const auto Load = codeWords(Image, *Resume, 1);
+    if (!Load || ((*Load)[0] & 0xffc003ffU) != 0xb9400260U)
+      return {};
+    const auto Offset = (((*Load)[0] >> 10) & 0xfff) * sizeof(uint32_t);
+    const auto &H = EH.Cxx->TryBlocks.front().Handlers.front();
+    const int64_t Result = int64_t(Offset) - int64_t(Extent);
+    const int64_t Object = H.CatchObjectOffset;
+    if (Offset >= Local || (Result < Object + int64_t(sizeof(uint64_t)) &&
+                            Object < Result + int64_t(sizeof(uint32_t))))
+      return {};
+  }
+  return Extent;
+}
+
+std::optional<uint32_t> decodedGuardFrame(const BinaryImage &Image,
+                                          const LowFunc &Function,
+                                          const CookiePair &Pair) {
+  const auto Local = guardedLocalBytes(Image, Function, Pair);
+  if (!Local || Function.ExceptionMetadata->Cxx->TryBlocks.empty())
+    return Local;
+  // A real catch must publish this exact disconnected root. Discovery
+  // alone cannot establish that the caller ever resumes at the epilogue.
+  if (Function.CxxContinuationEntries.size() != 1)
+    return {};
+  const auto &Entry = Function.CxxContinuationEntries.front();
+  const auto &EH = *Function.ExceptionMetadata;
+  const auto &H = EH.Cxx->TryBlocks.front().Handlers.front();
+  if (Entry.Target != Pair.End - 2 * InsnBytes ||
+      Entry.SourceEntry != H.HandlerVA || Entry.ReturnSeq < 0)
+    return {};
+  const auto *Child = coff_loader::arm64CatchRecord(Image, EH, H.HandlerVA);
+  if (!Child || Entry.ReturnAddr < Child->CodeRange.Begin ||
+      Entry.ReturnAddr >= Child->CodeRange.End ||
+      Child->CodeRange.End - Entry.ReturnAddr < InsnBytes ||
+      Entry.ReturnAddr % InsnBytes)
+    return {};
+  const auto Ret = codeWords(Image, Entry.ReturnAddr, 1);
+  if (!Ret || Ret->front() != 0xd65f03c0)
+    return {};
+  const auto B = llvm::find_if(Function.Blocks, [&](const LowBlock &Block) {
+    return Block.StartAddr == Entry.Target;
+  });
+  if (B == Function.Blocks.end() || !B->Preds.empty() ||
+      !B->ExceptionalPreds.empty() || B->EndAddr != EH.CodeRange.End)
+    return {};
+  return Local;
+}
+
+} // namespace
+
+std::optional<Arm64GuardedResume> arm64GuardedResume(const BinaryImage &Image,
+                                                     const LowFunc &Function) {
+  const auto Resume = guardedResumeAddress(Function);
+  if (!Resume)
+    return {};
+  const auto Pair = provePair(Image, Function, Resume);
+  if (!Pair)
+    return {};
+  const auto Local = guardedLocalBytes(Image, Function, *Pair);
+  if (!Local)
+    return {};
+  return Arm64GuardedResume{*Resume, *Local};
+}
+
+std::optional<uint32_t> arm64CxxGuardFrame(const BinaryImage &Image,
+                                           const LowFunc &Function) {
+  if (!Function.ExceptionMetadata || !Function.ExceptionMetadata->Cxx ||
+      !Function.ExceptionMetadata->GSCookie)
+    return {};
+  const auto Pair = provePair(Image, Function);
+  if (!Pair)
+    return {};
+  return decodedGuardFrame(Image, Function, *Pair);
+}
+
+void prependArm64FrameRegister(LowBlock &Block, uint64_t Reg, uint64_t Base,
+                               uint64_t Bytes, int Seq) {
+  constexpr uint16_t Width = sizeof(uint64_t);
+  LowOp Init;
+  Init.Addr = Block.StartAddr;
+  Init.Seq = Seq;
+  Init.Opcode = NdOp::INT_SUB;
+  Init.Output = NdVar::reg(Reg, Width);
+  Init.addInput(NdVar::reg(Base, Width));
+  Init.addInput(NdVar::scalar(Bytes, Width));
+  Block.Ops.insert(Block.Ops.begin(), Init);
+  for (auto &Boundary : Block.InstructionBoundaries)
+    ++Boundary.FirstOp;
+}
+
 std::optional<LowFunc> projectArm64StackCookie(const BinaryImage &Image,
                                                const LowFunc &Function) {
   auto Pair = provePair(Image, Function);
   if (!Pair)
     return std::nullopt;
   LowFunc Projection = Function;
-  expandCookiePair(Projection, *Pair);
+  expandCookiePair(Projection, *Pair, Arch::AArch64);
+  if (Function.ExceptionMetadata->Cxx &&
+      !Function.ExceptionMetadata->Cxx->TryBlocks.empty()) {
+    const auto Local = decodedGuardFrame(Image, Function, *Pair);
+    if (!Local)
+      return std::nullopt;
+    // Verify the unmodified caller before seeding the disconnected entry.
+    // FP is above the pair pushed by the cookie helper, X19 and SP below.
+    const auto Target = Function.CxxContinuationEntries.front().Target;
+    const auto Frame = codedFrame(*Function.ExceptionMetadata);
+    for (auto &Block : Projection.Blocks) {
+      if (Block.StartAddr != Target)
+        continue;
+      // provePair admitted only external edges from the now expanded BL.
+      Block.ExceptionalSuccs.clear();
+      prependArm64FrameRegister(Block, a64reg::SP, a64reg::SP, *Local, -1);
+      prependArm64FrameRegister(Block, a64reg::X19, a64reg::SP, *Local, -2);
+      prependArm64FrameRegister(Block, a64reg::X29, a64reg::SP,
+                                Frame->FramePointer, -3);
+    }
+  }
   return Projection;
 }
 

@@ -741,6 +741,7 @@ add_neverd_unittest(NeverDLiftTests
   eh/MachOExceptionPatchTests.cpp
   core/HighSymSimplifyTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/MedNoReturnTests.cpp
   core/InternalNoReturnTests.cpp
@@ -2059,6 +2060,7 @@ add_neverd_unittest(NeverDHighControlFlowTests
   core/HighControlFlowSemanticsTests.cpp
   core/SourceRegionsTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/HighIntegerSignednessTests.cpp
   core/HighNarrowLocalsTests.cpp
@@ -2485,12 +2487,15 @@ target_compile_definitions(NeverDCOFFExceptionIRTests PRIVATE
 # bodies the C routes print from them.
 add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/SEHTerminationHandlerTests.cpp
+  eh/SEHFilterValueTests.cpp
+  eh/SEHCallbackMemoryTests.cpp
   eh/SEHExitRoutingTests.cpp
   eh/ARMSEHFinallyBodyTests.cpp
   eh/ARM64SEHLocalUnwindTests.cpp
   eh/ARMSEHLocalUnwindTests.cpp
   eh/SEHDefinitionOrderTests.cpp
   eh/SEHFaultCareTests.cpp
+  eh/SEHHoldTests.cpp
   eh/ExceptionPadValueTests.cpp
   eh/SEHRangeExitTests.cpp
   eh/SEHSharedTryLayoutTests.cpp
@@ -2558,6 +2563,7 @@ add_neverd_unittest(NeverDMsvcSourceEHTests
 )
 target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDMsvcSourceEHTests neverd)
 
@@ -3244,6 +3250,16 @@ target_compile_definitions(NeverDByteCellScalarizationTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+)
+
+# Values a source view computes where their ways meet.
+add_neverd_unittest(NeverDEqualMergePassTests
+  pipeline/EqualMergePassTests.cpp
+  LINK_COMPONENTS Pipeline
+)
+target_include_directories(NeverDEqualMergePassTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${LLVM_INCLUDE_DIRS}
 )
 
 # The exact word identities a source view folds after InstCombine.
@@ -5224,11 +5240,12 @@ if(LLD_EXEC)
                               ${gcc_cold_x64_stripped})
 
   # A frameless function's isolated trap part, whose FDE begins with the
-  # entry rule, entry-like parts that stay functions, and a part only a
-  # switch's table enters; linked with their symbols and stripped.
+  # entry rule, entry-like parts that stay functions, a part only a switch's
+  # table enters, and one that begins with a landing pad; linked with their
+  # symbols and stripped.
   foreach(entry_like_fixture test_gcc_frameless_cold_x64
                              test_entry_like_parts_x64
-                             test_gcc_cold_case_x64)
+                             test_gcc_cold_case_x64 test_gcc_cold_pad_x64)
     set(entry_like_src
         "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/${entry_like_fixture}.s")
     set(entry_like_obj "${CMAKE_CURRENT_BINARY_DIR}/${entry_like_fixture}.o")
@@ -6134,6 +6151,9 @@ add_neverd_unittest(NeverDHighCFrameStorageTests
   core/HighCFrameStorageTests.cpp
   core/HighCResultNamesTests.cpp
   LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCObservedReadTests
+  core/HighCObservedReadTests.cpp
+  LINK_COMPONENTS BackendC IRHigh IRMed)
 add_neverd_unittest(NeverDCMemberCallTests
   core/CMemberCallTests.cpp
   LINK_COMPONENTS BackendC

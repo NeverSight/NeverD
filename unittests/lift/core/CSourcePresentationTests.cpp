@@ -32,14 +32,22 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
 
+#include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 using namespace neverd;
 
@@ -188,9 +196,20 @@ TEST(CSourcePresentation, AnImportSlotsPrototypeDeclaresItsRecords) {
   // `__imp_GetThreadContext`, whose prototype names `_CONTEXT`: the unit
   // spelled the record with no declaration, an unknown type to C.
   constexpr va_t Slot = 0x3000;
+  constexpr va_t CounterSlot = Slot + 16;
   class SlotDebug final : public NullDebugContext {
   public:
     std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address == CounterSlot) {
+        auto Counter = NdType::makeNamedRecord("_LARGE_INTEGER", 8);
+        Counter->IsUnion = true;
+        FunctionSym Function;
+        Function.Addr = Address;
+        Function.Name = "QueryPerformanceCounter";
+        Function.ReturnType = NdType::makeInt(4, true);
+        Function.Params = {{"counter", NdType::makePtr(Counter)}};
+        return Function;
+      }
       if (Address != Slot)
         return std::nullopt;
       auto Context = std::make_shared<NdType>();
@@ -243,6 +262,82 @@ TEST(CSourcePresentation, AnImportSlotsPrototypeDeclaresItsRecords) {
   const size_t Record = Text.find("typedef struct _CONTEXT _CONTEXT;");
   EXPECT_LT(Record, Slots) << Text;
   source_call_execution_test::checkSyntax(Text);
+
+  // Another object can require a backing for the entire section. The IAT
+  // word is a loader binding even then. Its on-disk value is only an RVA.
+  Segment Data;
+  Data.VA = Slot;
+  Data.Data = {0x50, 0x31, 0, 0, 0, 0, 0, 0, 'a', 'b', 0, 0, 5, 0, 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Section Storage;
+  Storage.VA = Data.VA;
+  Storage.Flags = Data.Flags;
+  Storage.Size = Storage.FileSz = Data.Size;
+  Image.Sections.push_back(Storage);
+  Image.Segments.push_back(std::move(Data));
+  Options.WholeProgram = true;
+  HighStmt Escape;
+  Escape.Kind = StmtKind::Call;
+  Escape.CallExpr = HighExpr::makeCall(
+      "consume_records", 0x1500,
+      {HighExpr::makeConst(Slot + 8, 8, ConstantAddressProvenance::DataAddress,
+                           Slot + 8)});
+  Function.Body.push_back(Escape);
+  std::string Backed;
+  llvm::raw_string_ostream WithBacking(Backed);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, WithBacking, Options, &Debug));
+  EXPECT_NE(Backed.find("g_3000_bytes"), std::string::npos) << Backed;
+  EXPECT_NE(Backed.find("(uint64_t)__imp_GetThreadContext"), std::string::npos)
+      << Backed;
+  source_call_execution_test::checkSyntax(Backed);
+
+  // MSVC ARM64 can use LDAR to fetch the function pointer, even in startup
+  // code. The acquire must read the linker-provided slot itself.
+  Image.Arch = Options.TheArch = Arch::AArch64;
+  Function.Body.front().StoreAddr->Var.TheArch = Image.Arch;
+  auto &Read = Function.Body.front().StoreVal;
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  for (bool Backing : {false, true}) {
+    Options.WholeProgram = Backing;
+    std::string Ordered;
+    llvm::raw_string_ostream Output(Ordered);
+    ASSERT_TRUE(HighCEmitter().emit({Function}, Output, Options, &Debug));
+    EXPECT_NE(Ordered.find("__imp_GetThreadContext"), std::string::npos)
+        << Ordered;
+    EXPECT_NE(
+        Ordered.find("load_acquire_u64((uintptr_t)(&__imp_GetThreadContext))"),
+        std::string::npos)
+        << Ordered;
+    source_call_execution_test::checkSyntax(Ordered);
+  }
+
+  Read->Type = NdType::makeInt(4, false);
+  std::string Partial;
+  llvm::raw_string_ostream Output(Partial);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, Output, Options, &Debug));
+  EXPECT_EQ(Partial.find("__imp_GetThreadContext"), std::string::npos)
+      << Partial;
+
+  // The only declaration of this opaque union comes from the IAT slot's
+  // signature. Its forward declaration must agree with the prototype.
+  Import Counter;
+  Counter.Module = "KERNEL32.dll";
+  Counter.Name = "QueryPerformanceCounter";
+  Counter.IATAddr = CounterSlot;
+  Image.Imports.push_back(Counter);
+  Read = HighExpr::makeLoad(HighExpr::makeConst(CounterSlot, 8),
+                            NdType::makeInt(8, false));
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  std::string Union;
+  llvm::raw_string_ostream WithUnion(Union);
+  ASSERT_TRUE(HighCEmitter().emit({Function}, WithUnion, Options, &Debug));
+  EXPECT_NE(Union.find("typedef union _LARGE_INTEGER _LARGE_INTEGER;"),
+            std::string::npos)
+      << Union;
+  EXPECT_NE(Union.find("__imp_QueryPerformanceCounter"), std::string::npos)
+      << Union;
+  source_call_execution_test::checkSyntax(Union);
 }
 
 TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {
@@ -274,6 +369,123 @@ TEST(CSourcePresentation, ExternalCallAddressesSurviveCProjection) {
                   Ambiguous ? std::nullopt : std::optional<va_t>(0x2000));
       }
     EXPECT_TRUE(Found) << Text;
+  }
+}
+
+TEST(CSourcePresentation, LLVMOffsetsUseSubtractionWithinTheSignedRange) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare void @use_offsets(i64, i64, i32)
+    define i64 @parent_frame(i64 %frame, i32 %index) {
+      %shared = add i64 %frame, -496
+      %local = add i64 %frame, -400
+      %earlier = add i32 %index, -24
+      call void @use_offsets(i64 %shared, i64 %local, i32 %earlier)
+      ret i64 %shared
+    }
+    define i32 @half_range(i32 %value) {
+      %next = add i32 %value, -2147483648
+      ret i32 %next
+    }
+    define i64 @wide_half_range(i64 %value) {
+      %next = add i64 %value, -9223372036854775808
+      ret i64 %next
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, CEmitterOptions{}));
+  const llvm::StringRef Code(Source);
+  EXPECT_TRUE(Code.contains(" = frame - 0x1F0;")) << Source;
+  EXPECT_TRUE(Code.contains("(frame - 400)")) << Source;
+  EXPECT_TRUE(Code.contains("(index - 0x18)")) << Source;
+  EXPECT_TRUE(Code.contains(" + (-2147483647 - 1)")) << Source;
+  EXPECT_TRUE(Code.contains(" + (-9223372036854775807LL - 1)")) << Source;
+}
+
+TEST(CSourcePresentation, IndexedDataSizesPreserveEveryContainingSymbol) {
+  BinaryImage Image;
+  const auto Add = [&](va_t Start, uint64_t Size) {
+    Symbol S;
+    S.Addr = Start;
+    S.Size = Size;
+    S.IsFunc = false;
+    Image.Symbols.push_back(S);
+  };
+  // Unsorted, with nested, adjacent, repeated and differently sized aliases.
+  Add(31, 1);
+  Add(24, 3);
+  Add(8, 8);
+  Add(24, 5);
+  Add(20, 4);
+  Add(12, 1);
+  Add(20, 4);
+  Add(21, 0);
+  Add(InvalidVA - 3, 8);
+  Image.Symbols.push_back(Symbol::makeFunc(19, 8));
+  CDataSymbolSizes Sizes;
+  const auto Check = [&](va_t Address) {
+    SCOPED_TRACE(Address);
+    EXPECT_EQ(Sizes.largestAt(Image, Address), Image.dataObjectSizeAt(Address));
+    for (uint64_t Size = 1; Size <= 10; ++Size) {
+      const bool Allowed = llvm::all_of(Image.Symbols, [&](const Symbol &S) {
+        return S.IsFunc || Address < S.Addr || Address - S.Addr >= S.Size ||
+               (Address == S.Addr && Size == S.Size);
+      });
+      EXPECT_EQ(Sizes.permitsLiteral(Image, Address, Size), Allowed);
+    }
+  };
+  for (va_t Address = 0; Address <= 32; ++Address)
+    Check(Address);
+  for (va_t Delta = 0; Delta <= 8; ++Delta)
+    Check(InvalidVA - Delta);
+  BinaryImage Empty;
+  EXPECT_TRUE(Sizes.permitsLiteral(Empty, 25, 3));
+  EXPECT_EQ(Sizes.largestAt(Empty, 24), 0u);
+  EXPECT_FALSE(Sizes.permitsLiteral(Image, 25, 3));
+}
+
+TEST(CSourcePresentation, IndexedLiteralsKeepTheWholeObjectAndTheTerminator) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data = {'a', 'b', 'c', 0, 0, 0, 'd', 0, 'e', 0, 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Section DataSection;
+  DataSection.VA = Data.VA;
+  DataSection.Flags = Data.Flags;
+  DataSection.Size = DataSection.FileSz = Data.Size;
+  Image.Sections.push_back(DataSection);
+  Image.Segments.push_back(std::move(Data));
+  for (unsigned Extent : {0u, 4u, 4u, 6u}) {
+    Symbol S;
+    S.Addr = 0x2000;
+    S.Size = Extent;
+    S.IsFunc = false;
+    Image.Symbols.push_back(S);
+    CDataSymbolSizes Sizes;
+    for (bool Empty : {false, true})
+      for (bool Narrow : {false, true})
+        for (va_t Address = 0x2000; Address < 0x200c; ++Address)
+          EXPECT_EQ(imageStringLiteral(&Image, Address, Empty, Narrow),
+                    imageStringLiteral(&Image, Address, Empty, Narrow, nullptr,
+                                       &Sizes));
+    EXPECT_EQ(
+        bool(stringLiteralAt(&Image, nullptr, 0x2000, false, nullptr, &Sizes)),
+        Extent != 6);
+    EXPECT_FALSE(
+        imageStringLiteral(&Image, 0x2004, false, false, nullptr, &Sizes));
+    EXPECT_EQ(
+        bool(imageStringLiteral(&Image, 0x2004, true, true, nullptr, &Sizes)),
+        Extent != 6);
   }
 }
 
@@ -390,6 +602,303 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
     // its one-byte prefix. The typed call above supplies the missing width.
     EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
   }
+}
+
+TEST(CSourcePresentation, OnlyTheEntireExtentCanBackAnUnnamedLiteral) {
+  for (const std::vector<uint8_t> &Text : std::vector<std::vector<uint8_t>>{
+           {'o', 'k', 0}, {'S', 0, 'A', 0, 0, 0}, {0, 0}}) {
+    for (bool Sectioned : {false, true})
+      for (unsigned Surround : {0u, 1u, 2u}) {
+        BinaryImage Image;
+        Image.Arch = Arch::X64;
+        Image.Format = BinaryFormat::COFF;
+        Image.Bits = Bitness::Bits64;
+        Segment S;
+        S.VA = 0x2000;
+        S.Flags = SegmentFlags::Readable;
+        if (Surround == 1)
+          S.Data.push_back(5);
+        const va_t Address = S.VA + S.Data.size();
+        S.Data.insert(S.Data.end(), Text.begin(), Text.end());
+        if (Surround == 2)
+          S.Data.push_back(7);
+        S.Size = S.FileSz = S.Data.size();
+        if (Sectioned) {
+          Section Sec;
+          Sec.VA = S.VA;
+          Sec.Flags = S.Flags;
+          Sec.Size = Sec.FileSz = S.Size;
+          Image.Sections.push_back(Sec);
+        }
+        Image.Segments.push_back(std::move(S));
+        CDataSymbolSizes Sizes;
+        ASSERT_TRUE(
+            stringLiteralAt(&Image, nullptr, Address, true, nullptr, &Sizes));
+        EXPECT_EQ(Sizes.identifiesLiteral(Image, nullptr, Address),
+                  Surround == 0);
+      }
+  }
+}
+
+TEST(CSourcePresentation, LiteralNamesStillRequireTheImageBytes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Segment S;
+  S.VA = 0x2000;
+  S.Flags = SegmentFlags::Readable;
+  S.Data = {'S', 0, 'A', 0, 0, 0, 'S', 0, 'B', 0, 0, 0};
+  S.Size = S.FileSz = S.Data.size();
+  Image.Segments.push_back(std::move(S));
+  constexpr auto Name = "??_C@_15OHIPBLFN@?$AAS?$AAA@";
+  for (va_t Address : {0x2006, 0x2000}) {
+    Symbol Sym;
+    Sym.Name = Name;
+    Sym.Addr = Address;
+    Sym.IsFunc = false;
+    Image.Symbols.push_back(Sym);
+  }
+  Symbol Alias = Image.Symbols.back();
+  Alias.Name = "??_C@_00CNPNBAHC@@";
+  Image.Symbols.push_back(Alias);
+  CDataSymbolSizes Sizes;
+  EXPECT_EQ(Sizes.literalNameAt(Image, 0x2000), Name);
+  EXPECT_TRUE(Sizes.literalNameAt(Image, 0x2002).empty());
+  EXPECT_TRUE(Sizes.identifiesLiteral(Image, nullptr, 0x2000));
+  EXPECT_FALSE(Sizes.identifiesLiteral(Image, nullptr, 0x2006));
+
+  struct TableDebug : NullDebugContext {
+    std::optional<DataObjectSym> resolveDataObject(va_t Addr) const override {
+      return DataObjectSym{"records", Addr, 12, false};
+    }
+  } Debug;
+  EXPECT_FALSE(Sizes.identifiesLiteral(Image, &Debug, 0x2000));
+}
+
+TEST(CSourcePresentation, AnEscapingTableAndTextCanShareOneAddressExpression) {
+  for (BinaryFormat Format :
+       {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+    SCOPED_TRACE(static_cast<int>(Format));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = Format;
+    Image.Bits = Bitness::Bits64;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Data = {'a', 'b', 0, 0, 5, 0, 0, 0, 'c', 'd', 0, 0, 7, 'e', 'f', 0};
+    Data.Size = Data.FileSz = Data.Data.size();
+    Data.Flags = SegmentFlags::Readable;
+    Section Storage;
+    Storage.VA = Data.VA;
+    Storage.Flags = Data.Flags;
+    Storage.Size = Storage.FileSz = Data.Size;
+    Image.Sections.push_back(Storage);
+    Image.Segments.push_back(std::move(Data));
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Format;
+    Options.Image = &Image;
+    Options.WholeProgram = true;
+
+    for (unsigned Offset : {0u, 8u, 13u}) {
+      SCOPED_TRACE(Offset);
+      const auto Shared = HighExpr::makeConst(
+          0x2000 + Offset, 8, ConstantAddressProvenance::DataAddress, 0x2000);
+      const auto Call = [&](const char *Name, va_t Callee) {
+        HighStmt S;
+        S.Kind = StmtKind::Call;
+        S.CallExpr = HighExpr::makeCall(Name, Callee, {Shared});
+        return S;
+      };
+      const HighStmt Text = Call("puts", 0x3000);
+      const HighStmt Escape = Call("consume_records", 0x4000);
+      HighFunc Function;
+      Function.Entry = 0x1000;
+      Function.Name = "render_table";
+      Function.ReturnType = NdType::makeVoid();
+      for (unsigned Order : {0u, 1u, 2u}) {
+        SCOPED_TRACE(Order);
+        Function.Body = {Text};
+        if (Order == 1)
+          Function.Body.push_back(Escape);
+        if (Order == 2)
+          Function.Body.insert(Function.Body.begin(), Escape);
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        ASSERT_TRUE(HighCEmitter().emit({Function}, Out, Options));
+        if (!Order) {
+          EXPECT_NE(Source.find(Offset == 13 ? "puts(\"ef\")"
+                                : Offset     ? "puts(\"cd\")"
+                                             : "puts(\"ab\")"),
+                    std::string::npos)
+              << Source;
+          EXPECT_EQ(Source.find("_bytes["), std::string::npos) << Source;
+          continue;
+        }
+        EXPECT_NE(Source.find("const unsigned char g_2000_bytes[16]"),
+                  std::string::npos)
+            << Source;
+        EXPECT_NE(Source.find("_bytes[" + std::to_string(Offset) + "]"),
+                  std::string::npos)
+            << Source;
+        EXPECT_EQ(Source.find("consume_records(\""), std::string::npos)
+            << Source;
+      }
+    }
+  }
+}
+
+TEST(CSourcePresentation, SelectedFunctionsShareAnImmutableTable) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Data = {'a', 'b', 0, 5, 'c', 'd', 0, 7};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Section Storage;
+  Storage.VA = Data.VA;
+  Storage.Flags = Data.Flags;
+  Storage.Size = Storage.FileSz = Data.Size;
+  Image.Sections.push_back(Storage);
+  Image.Segments.push_back(std::move(Data));
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Unit = [&](const char *Name, unsigned Offset) {
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = 0x1000 + Offset;
+    F.ReturnType = NdType::makeInt(8, false);
+    HighStmt &S = F.Body.emplace_back();
+    S.Kind = StmtKind::Return;
+    S.RetVal =
+        HighExpr::makeConst(Storage.VA + Offset, 8,
+                            ConstantAddressProvenance::DataAddress, Storage.VA);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_TRUE(HighCEmitter().emit({F}, Out, Options));
+    return Source;
+  };
+  const std::string First = Unit("table_begin", 0);
+  const std::string Next = Unit("table_next", 4);
+  for (const std::string *Source : {&First, &Next})
+    EXPECT_NE(Source->find("const unsigned char g_2000_bytes[8] = "),
+              std::string::npos)
+        << *Source;
+  EXPECT_NE(First.find("weak"), std::string::npos);
+#if defined(__ELF__)
+  // A private copy in each unit would link but change pointer identity.
+  llvm::SmallString<128> Other;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("neverd-table", "c", Other));
+  llvm::FileRemover Remove(Other);
+  {
+    std::error_code EC;
+    llvm::raw_fd_ostream File(Other, EC);
+    ASSERT_FALSE(EC);
+    File << Next;
+  }
+  source_call_execution_test::compileAndRun(First + R"C(
+extern uint64_t table_next(void);
+int main(void) {
+  const unsigned char *p = (const unsigned char *)(uintptr_t)table_begin();
+  return (uintptr_t)(p + 4) != table_next() || p[3] != 5 || p[7] != 7;
+}
+)C",
+                                            {"-O2", Other.str()});
+#endif
+  Options.WholeProgram = true;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Options.WholeProgram = false;
+  Image.IsRelocatable = true;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.IsRelocatable = false;
+  Image.RelDataPtrRelocSlots.insert(Storage.VA + 4);
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.RelDataPtrRelocSlots.clear();
+  Symbol Named;
+  Named.Name = "external_table";
+  Named.Addr = Storage.VA;
+  Named.IsFunc = false;
+  Image.Symbols.push_back(Named);
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+  Image.Symbols.clear();
+  Image.Sections.front().Flags = Storage.Flags | SegmentFlags::Writable;
+  Image.Segments.front().Flags = Image.Sections.front().Flags;
+  EXPECT_EQ(Unit("table_begin", 0).find("weak"), std::string::npos);
+}
+
+TEST(CSourcePresentation, OnlyAStringParameterCanShortenAnUnnamedTable) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Data = {'a', 'b', 0, 0, 5, 0, 0, 0, 'c', 'd', 0, 0, 7, 0, 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Section Storage;
+  Storage.VA = Data.VA;
+  Storage.Flags = Data.Flags;
+  Storage.Size = Storage.FileSz = Data.Size;
+  Image.Sections.push_back(Storage);
+  Image.Segments.push_back(std::move(Data));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i32 @puts(ptr)
+    declare void @consume_records(ptr)
+    define void @render_table() {
+      call i32 @puts(ptr inttoptr (i64 8192 to ptr))
+      call void @consume_records(ptr inttoptr (i64 8192 to ptr))
+      call void @consume_records(ptr inttoptr (i64 8200 to ptr))
+      ret void
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  EXPECT_NE(Source.find("puts(\"ab\")"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("consume_records(\"ab\")"), std::string::npos)
+      << Source;
+  source_call_execution_test::compileAndRun(Source + R"(
+static const unsigned char *first;
+static int seen;
+void consume_records(void *p) {
+  const unsigned char *bytes = p;
+  if (!first)
+    first = bytes;
+  if (bytes == first + 8 * seen && bytes[4] == 5 + 2 * seen)
+    ++seen;
+}
+int main(void) {
+  render_table();
+  return seen != 2;
+}
+)");
+
+  // A fixup after both text prefixes can still change the table.
+  Image.DataPtrRelocSlots.insert(0x200c);
+  std::string External;
+  llvm::raw_string_ostream Declarations(External);
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(*Module, Declarations, Options, nullptr, &Image));
+  EXPECT_EQ(External.find("static const uint8_t"), std::string::npos)
+      << External;
+  EXPECT_NE(External.find("consume_records(&"), std::string::npos) << External;
+  source_call_execution_test::checkSyntax(External);
 }
 
 TEST(CSourcePresentation, WindowsFormatsInCodeKeepTheirAddressesOnBothRoutes) {
@@ -528,6 +1037,95 @@ static BinaryImage windowsPrintfImage(std::u16string_view Format, bool Wide,
   Image.Sections.push_back(Sec);
   Image.Segments.push_back(std::move(Data));
   return Image;
+}
+
+TEST(CSourcePresentation, WindowsPrintfSeparatesTextFromPointerArguments) {
+  for (const unsigned Width : {4u, 8u}) {
+    SCOPED_TRACE(Width);
+    auto Image = windowsPrintfImage(u"%d %s %p", false, SegmentFlags::None);
+    if (Width == 4) {
+      Image.Arch = Arch::X86;
+      Image.Bits = Bitness::Bits32;
+    }
+    for (va_t VA : {0x3000, 0x4000}) {
+      auto Data = Image.Segments.front();
+      Data.VA = VA;
+      Data.Data = {'t', 'e', 'x', 't', 0, 1, 2, 3};
+      Data.Size = Data.FileSz = Data.Data.size();
+      Image.Segments.push_back(Data);
+      auto Sec = Image.Sections.front();
+      Sec.VA = VA;
+      Sec.Size = Sec.FileSz = Data.Size;
+      Image.Sections.push_back(Sec);
+    }
+    const auto Address = [&](va_t VA) {
+      return HighExpr::makeConst(VA, Width,
+                                 ConstantAddressProvenance::DataAddress, VA);
+    };
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr =
+        HighExpr::makeCall("printf", 0x5000,
+                           {Address(0x2000), HighExpr::makeConst(7, 4),
+                            Address(0x3000), Address(0x4000)});
+    Function.Body.push_back(std::move(Statement));
+    const std::string Bits = std::to_string(Width * 8);
+    const std::string IR = "target datalayout = \"e-p:" + Bits + ":" + Bits +
+                           "\"\n"
+                           "declare i32 @printf(ptr, ...)\n"
+                           "define void @render() {\n"
+                           "call i32 (ptr, ...) @printf(ptr inttoptr (i" +
+                           Bits + " 8192 to ptr), i32 7, ptr inttoptr (i" +
+                           Bits + " 12288 to ptr), ptr inttoptr (i" + Bits +
+                           " 16384 to ptr))\n ret void\n}";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = false;
+      Options.WholeProgram = true;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      const auto Start = Source.rfind("printf(");
+      ASSERT_NE(Start, std::string::npos) << Source;
+      auto Call = llvm::StringRef(Source).drop_front(Start).split(';').first;
+      ASSERT_EQ(Call.count(','), 3u) << Call.str();
+      Call = Call.split(',').second.split(',').second;
+      EXPECT_TRUE(Call.split(',').first.contains("\"text\"")) << Call.str();
+      EXPECT_TRUE(Call.split(',').second.contains("g_4000_bytes"))
+          << Call.str();
+      EXPECT_EQ(Source.find("g_3000_bytes"), std::string::npos) << Source;
+
+      if (Width == 4) {
+        // Here the first two words together are one integer. A partial
+        // proof would mark its upper half as a string.
+        auto &Bytes = Image.Segments.front().Data;
+        const auto Saved = Bytes;
+        Bytes = {'%', 'I', '6', '4', 'u', ' ', '%', 's', 0};
+        std::string Rejected;
+        llvm::raw_string_ostream RejectedOut(Rejected);
+        ASSERT_TRUE(
+            LLVM ? LLVMCEmitter().emit(*Module, RejectedOut, Options, nullptr,
+                                       &Image)
+                 : HighCEmitter().emit({Function}, RejectedOut, Options));
+        EXPECT_NE(Rejected.find("g_3000_bytes"), std::string::npos) << Rejected;
+        Bytes = Saved;
+      }
+    }
+  }
 }
 
 TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {

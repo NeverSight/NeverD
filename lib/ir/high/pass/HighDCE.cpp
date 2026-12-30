@@ -18,9 +18,11 @@
 
 #include "HighDCEDetail.h"
 #include "HighFrameAddress.h"
+#include "HighRuntimeEntries.h"
 #include "HighSemanticSimplifier.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/loader/BinaryImage.h"
@@ -411,6 +413,14 @@ referencedStatementEntries(const std::vector<HighStmt> &Stmts) {
   return Entries;
 }
 
+/// The addresses in \p Func that a jump or the exception runtime enters.
+static std::unordered_set<va_t> statementEntries(const HighFunc &Func) {
+  std::unordered_set<va_t> Entries = referencedStatementEntries(Func.Body);
+  const std::set<va_t> Runtime = runtimeEntries(Func);
+  Entries.insert(Runtime.begin(), Runtime.end());
+  return Entries;
+}
+
 static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
                                  const VarKeySet &Refs,
                                  const std::unordered_set<va_t> &Entries,
@@ -645,7 +655,7 @@ void eliminateUnusedValues(std::vector<HighStmt> &Stmts) {
 
 void eliminateUnusedValues(HighFunc &Func) {
   coalesceBranchEntryStatements(Func.Body);
-  preDCE(Func.Body, referencedStatementEntries(Func.Body),
+  preDCE(Func.Body, statementEntries(Func),
          Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr, &Func);
 }
 
@@ -777,7 +787,8 @@ static void eliminateDeadConditions(std::vector<HighStmt> &Stmts,
   for (size_t I = 0; I < Stmts.size();) {
     auto &S = Stmts[I];
     if ((S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse) &&
-        S.Body.empty() && S.ElseBody.empty() && !containsCall(S.Cond.get())) {
+        S.Body.empty() && S.ElseBody.empty() &&
+        !(S.Cond && highEvaluationActs(*S.Cond))) {
       // A skip-goto that lost its `goto` is `if (c) {} work;`. Erasing it
       // leaves `work` unconditional. invertSkipGotos still owns that shape.
       if (!followingHasObservableWork(Stmts, I)) {
@@ -907,7 +918,7 @@ void MedToHighConverter::eliminateDeadStmts(
   ExprRecurseDepth = 0;
   breakStmtCycles(Func.Body);
   coalesceBranchEntryStatements(Func.Body);
-  auto Entries = referencedStatementEntries(Func.Body);
+  auto Entries = statementEntries(Func);
   bool HasAlternateEntry = false;
   // A block no branch reaches is still entered from outside the CFG: an
   // __except handler or landing pad runs from the exception dispatcher.  It
@@ -1018,7 +1029,7 @@ void MedToHighConverter::eliminateDeadStmts(
   if (Semantics.SSANames)
     foldWordIdentities(Func.Body, HighSSAWords(Func.Body));
 
-  eliminateDeadConditions(Func.Body, referencedStatementEntries(Func.Body));
+  eliminateDeadConditions(Func.Body, statementEntries(Func));
 
   // A call argument equal to a stored value does not make the memory write
   // dead: the callee or a later load may still observe the frame slot.
@@ -1081,7 +1092,7 @@ void MedToHighConverter::eliminateDeadStmts(
                            /*AcrossJoins=*/ForwardedAcrossJoins);
   const bool Simplified = simplifyAllExprs(Func.Body);
   if (SymbolicSimplification)
-    Semantics.simplify(Func.Body, SemanticThreadLimit);
+    Semantics.simplify(Func.Body, SemanticThreadLimit, runtimeEntries(Func));
   const bool CyclesBroken = breakStmtCycles(Func.Body);
   // Symbolic word arithmetic may publish a negated sum for a difference.
   // Restore source comparisons without substituting any local definitions
@@ -1102,12 +1113,12 @@ void MedToHighConverter::eliminateDeadStmts(
       collectLiveRefs(Func.Body, Refs, Effects,
                       Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input
                                            : nullptr);
-      if (!eliminateDeadAssigns(Func.Body, Refs,
-                                referencedStatementEntries(Func.Body), Effects))
+      if (!eliminateDeadAssigns(Func.Body, Refs, statementEntries(Func),
+                                Effects))
         break;
     }
   }
-  eliminateDeadConditions(Func.Body, referencedStatementEntries(Func.Body));
+  eliminateDeadConditions(Func.Body, statementEntries(Func));
   // The last liveness pass can delete a frame read that still kept its
   // initialization live during the earlier private-store cleanup.
   elimUnreadPrivateFrameStores(Func, TargetArch);

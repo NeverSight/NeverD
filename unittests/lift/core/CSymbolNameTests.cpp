@@ -1330,6 +1330,58 @@ TEST(CSymbolNames, AThunkNamedLikeItsImportCallsThroughTheSlot) {
   }
 }
 
+TEST(CSymbolNames, Win32ImportSlotLinksWithTheStdcallByteCount) {
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x100, 0xC3);
+  Img.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Module = "KERNEL32.dll";
+  Imp.Name = "TerminateProcess";
+  Imp.IATAddr = 0x2000;
+  Img.Imports.push_back(Imp);
+  ASSERT_TRUE(Img.recordImportStub(0x1000, 0));
+  const auto Source = [&]() {
+    auto Thunk = slotThunk("_TerminateProcess", Imp.Name.c_str(), Arch::X86);
+    return emitFor({Thunk}, Img.Format, Img.Arch, &Img);
+  };
+  const std::string C = Source();
+  // The import library also defines _TerminateProcess@8. The translated
+  // stub has its own identity and still goes through the imported pointer.
+  EXPECT_NE(C.find("TerminateProcess_1000("), NotFound) << C;
+  EXPECT_NE(C.find("(*_imp__TerminateProcess)("), NotFound) << C;
+  EXPECT_NE(C.find("__asm__(\"__imp__TerminateProcess@8\")"), NotFound) << C;
+  EXPECT_NE(C.find("_imp__TerminateProcess(arg0, arg1)"), NotFound) << C;
+
+  // A real symbol takes precedence over the API table. A library may
+  // supply its own slot whose name carries no byte count.
+  Symbol Named;
+  Named.Name = "__imp__other_TerminateProcess";
+  Named.Addr = Imp.IATAddr;
+  Img.Symbols.push_back(Named);
+  const auto Other = Source();
+  EXPECT_NE(Other.find("(*_imp__other_TerminateProcess)("), NotFound) << Other;
+  EXPECT_EQ(Other.find("__imp__TerminateProcess@8"), NotFound) << Other;
+
+  Img.Symbols.back().Name = "__imp__other_TerminateProcess@8";
+  const auto Decorated = Source();
+  EXPECT_NE(Decorated.find("__asm__(\"__imp__other_TerminateProcess@8\")"),
+            NotFound)
+      << Decorated;
+
+  Img.Symbols.back().Name = "__imp__TerminateProcess@8";
+  Img.Symbols.back().Addr = 0x3000;
+  const auto Conflict = Source();
+  EXPECT_EQ(Conflict.find("(*_imp__TerminateProcess)("), NotFound) << Conflict;
+  EXPECT_EQ(Conflict.find("__imp__TerminateProcess@8"), NotFound) << Conflict;
+}
+
 TEST(CSymbolNames, AWrapperNamedLikeItsImportCallsTheSlotTheImageNames) {
   // MinGW's own `__getmainargs` (0x1000) calls msvcrt's through a stub
   // (0x3000) whose slot the linker named `__imp____msvcrt_getmainargs`, after
@@ -2010,6 +2062,88 @@ static BinaryImage imageWith(const char *Symbol) {
     Img.Symbols.push_back(std::move(Sym));
   }
   return Img;
+}
+
+// Clang lowers a 64-bit remainder to a call to __umoddi3 on i386. A
+// translated local copy that still has that linker name can call itself
+// instead of the compiler's runtime, even at -O0.
+TEST(CSymbolNames, APrivateDoubleWordRoutineLeavesTheCompilerItsName) {
+  BinaryImage Image = imageWith("__umoddi3");
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Word = NdType::makeInt(4, false);
+  auto Local = function("__umoddi3", 0x1100, {});
+  Local.Params = {{"low", Word}, {"high", Word}, {"d", Word}, {"upper", Word}};
+  const auto Caller =
+      returnsCall("caller", 0x1000,
+                  HighExpr::makeCall(
+                      "__umoddi3", 0x1100,
+                      {HighExpr::makeConst(19, 4), HighExpr::makeConst(0, 4),
+                       HighExpr::makeConst(7, 4), HighExpr::makeConst(0, 4)}));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+define i64 @__umoddi3(i32 %low, i32 %high, i32 %d, i32 %upper) {
+  ret i64 0
+}
+define i64 @caller() {
+  %value = call i64 @__umoddi3(i32 19, i32 0, i32 7, i32 0)
+  ret i64 %value
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Helper = Module->getFunction("__umoddi3");
+  ASSERT_NE(Helper, nullptr);
+  rewrite_source::setOriginalVA(*Helper, 0x1100);
+  const auto Check = [&](bool Private) {
+    std::string High, LLVM;
+    llvm::raw_string_ostream HighOS(High), LLVMOS(LLVM);
+    const bool Selected = !Options.WholeProgram;
+    std::vector<HighFunc> Funcs{Caller};
+    if (!Selected)
+      Funcs.push_back(Local);
+    ASSERT_TRUE(HighCEmitter().emit(Funcs, HighOS, Options));
+    // LLVMC selects a single function by pointer. Its full-module API
+    // can leave the HighC option at its default.
+    auto LLVMOptions = Options;
+    LLVMOptions.WholeProgram = false;
+    ASSERT_TRUE(LLVMCEmitter().emit(
+        *Module, LLVMOS, LLVMOptions, nullptr, &Image,
+        Selected ? Module->getFunction("caller") : nullptr));
+    for (const auto &Source : {High, LLVM}) {
+      const char *Expected = Private ? "__umoddi3_1100(" : "__umoddi3(";
+      const auto First = Source.find(Expected);
+      EXPECT_NE(First, NotFound) << Source;
+      if (First == NotFound)
+        continue;
+      EXPECT_NE(Source.find(Expected, First + 1), NotFound) << Source;
+      if (Private) {
+        EXPECT_EQ(Source.find("__umoddi3("), NotFound) << Source;
+        EXPECT_EQ(Source.find("__asm__(\"__umoddi3\")"), NotFound) << Source;
+      }
+    }
+  };
+  Check(false);
+  Options.WholeProgram = true;
+  Check(true);
+  Image.IsRelocatable = true;
+  Check(false);
+  Image.IsRelocatable = false;
+  Export Public;
+  Public.Name = "__umoddi3";
+  Public.Addr = 0x1100;
+  Image.Exports.push_back(Public);
+  Check(false);
+  Image.Exports.front().StaticOnly = true;
+  Check(true);
+  Image.Arch = Options.TheArch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Check(false);
 }
 
 TEST(CSymbolNames, DarwinOptionalArgumentStubsRequireTheExactImport) {

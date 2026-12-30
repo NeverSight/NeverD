@@ -4453,6 +4453,160 @@ TEST(LLVMCPointerAddresses, AModuleNamesTheDataOfAMirrorItsEnvironmentHolds) {
   expectCSyntax(Source);
 }
 
+TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
+  // One external mirror spans the GOT, a writable callback, an initialized
+  // word and a pair of words in BSS. Only the resolver needs the loader.
+  BinaryImage Img =
+      makeImageObjectFixture(0x3000, std::vector<uint8_t>(48), true);
+  Img.Format = BinaryFormat::ELF;
+  Img.Base = 0;
+  auto &Seg = Img.Segments.front();
+  Seg.FileSz = 32;
+  Seg.Data[17] = 0x10;
+  Seg.Data[24] = 7;
+  const auto AddSection = [&](va_t VA, const char *Name, unsigned Type) {
+    Section S;
+    S.Name = Name;
+    S.VA = VA;
+    S.Size = 16;
+    S.FileSz = Type == llvm::ELF::SHT_NOBITS ? 0 : S.Size;
+    S.Type = Type;
+    S.Flags = Seg.Flags;
+    Img.Sections.push_back(S);
+  };
+  AddSection(0x3000, ".got.plt", llvm::ELF::SHT_PROGBITS);
+  AddSection(0x3010, ".data", llvm::ELF::SHT_PROGBITS);
+  AddSection(0x3020, ".bss", llvm::ELF::SHT_NOBITS);
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3008, RuntimeCallablePointerSlotKind::ELFLazyResolver));
+  Img.CodePtrRelocSlots.insert(0x3010);
+  Img.Symbols = {{"callback", 0x1000, 1, true},
+                 {"through", 0x3010, 8},
+                 {"count", 0x3018, 8},
+                 {"kept", 0x3020, 16}};
+  Img.ExactDataObjects = {{0x3010, 8},
+                          {0x3018, 8},
+                          {0x3020, 16},
+                          {0x3020, 16}}; // .symtab and .dynsym agree.
+  llvm::LLVMContext Context;
+  llvm::Module Module("elf-resolver-neighbours", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *I64 = B.getInt64Ty();
+  auto *Storage = new llvm::GlobalVariable(
+      Module,
+      llvm::StructType::get(Context, {I64, I64, I64, I64, I64, I64}, true),
+      false, llvm::GlobalValue::ExternalLinkage, nullptr, "__nd_codeptr_3000");
+  const auto Function = [&](const char *Name, bool Argument) {
+    auto *F = llvm::Function::Create(
+        Argument ? llvm::FunctionType::get(I64, {I64}, false)
+                 : llvm::FunctionType::get(I64, false),
+        llvm::GlobalValue::ExternalLinkage, Name, Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    return F;
+  };
+  auto *Target = Function("callback", true);
+  rewrite_source::setOriginalVA(*Target, 0x1000);
+  B.CreateRet(B.CreateAdd(Target->getArg(0), B.getInt64(5)));
+  const auto At = [&](uint64_t Offset) {
+    return B.CreateConstGEP1_64(B.getInt8Ty(), Storage, Offset);
+  };
+  auto *Run = Function("run_callback", false);
+  auto *Pointer = B.CreateIntToPtr(B.CreateLoad(I64, At(16)), B.getPtrTy());
+  B.CreateRet(B.CreateCall(Target->getFunctionType(), Pointer,
+                           {B.CreateLoad(I64, At(24))}));
+  auto *Set = Function("set_callback", true);
+  B.CreateStore(Set->getArg(0), At(16));
+  B.CreateRet(B.CreateLoad(I64, At(24)));
+  auto *Save = Function("save_high", true);
+  auto *Address = B.CreatePtrToInt(At(32), I64);
+  auto *High =
+      B.CreateIntToPtr(B.CreateAdd(Address, B.getInt64(8)), B.getPtrTy());
+  B.CreateStore(Save->getArg(0), High);
+  B.CreateRet(Address);
+  auto *Read = Function("read_slot", true);
+  auto *Slot = B.CreateAlloca(I64);
+  B.CreateStore(Address, Slot);
+  auto *Masked = B.CreateAnd(Read->getArg(0), B.getInt64(1));
+  auto *Indexed = B.CreateGEP(I64, At(32), Masked);
+  auto *FromStart = B.CreateGEP(I64, Storage, Masked);
+  auto *LastOffset = B.CreateConstGEP1_64(B.getInt8Ty(), FromStart, 32);
+  auto *Upper = B.CreateConstGEP1_64(B.getInt8Ty(), FromStart, 36);
+  auto *First = B.CreateIntToPtr(B.CreateLoad(I64, Slot), B.getPtrTy());
+  auto *Pair =
+      B.CreateAdd(B.CreateLoad(I64, First), B.CreateLoad(I64, Indexed));
+  auto *LowBits = B.CreateZExt(B.CreateLoad(B.getInt32Ty(), LastOffset), I64);
+  auto *HighBits = B.CreateZExt(B.CreateLoad(B.getInt32Ty(), Upper), I64);
+  B.CreateRet(
+      B.CreateAdd(Pair, B.CreateOr(LowBits, B.CreateShl(HighBits, 32))));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+
+  const auto Print = [&](const BinaryImage &Image,
+                         const llvm::Function *Only = nullptr) {
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(Module, OS, Options, nullptr, &Image, Only));
+    return Source;
+  };
+  const auto Source = Print(Img);
+  EXPECT_TRUE(Storage->isDeclaration());
+  EXPECT_EQ(Module.global_size(), 1u);
+  EXPECT_EQ(Source.find("extern uint64_t through;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+static uint64_t other(uint64_t n) { return n * 3; }
+int main(void) {
+  if (run_callback() != 12) return 1;
+  if (set_callback((uintptr_t)&other) != 7 || run_callback() != 21) return 2;
+  uint64_t *p = (uint64_t *)(uintptr_t)save_high(43);
+  if (p[0] != 0 || p[1] != 43) return 3;
+  p[0] = 9;
+  if (read_slot(3) != 95 || read_slot(4) != 27) return 4;
+  save_high(UINT64_C(0x123456789));
+  if (read_slot(1) != 9 + p[1] * 2) return 5;
+  return save_high(17) != (uintptr_t)p || p[0] != 9 || p[1] != 17;
+}
+)c",
+                            /*TrapUndefined=*/true);
+
+  EXPECT_NE(Print(Img, Run).find("extern uint64_t through;"),
+            std::string::npos);
+  auto Partial = Img;
+  Partial.ExactDataObjects[0].Size = 4;
+  EXPECT_NE(Print(Partial).find("extern uint64_t through;"), std::string::npos);
+  auto Mixed = Img;
+  Mixed.DataPtrRelocSlots.insert(0x3010);
+  EXPECT_NE(Print(Mixed).find("extern uint64_t through;"), std::string::npos);
+  auto Runtime = Img;
+  ASSERT_TRUE(Runtime.recordRuntimeCallablePointerSlot(
+      0x3010, RuntimeCallablePointerSlotKind::ELFLazyResolver));
+  EXPECT_NE(Print(Runtime).find("extern uint64_t through;"), std::string::npos);
+  auto Overlap = Img;
+  Overlap.ExactDataObjects.push_back({0x3028, 8});
+  EXPECT_NE(Print(Overlap).find("extern uint64_t through;"), std::string::npos);
+  auto *Alias = new llvm::GlobalVariable(Module, I64, false,
+                                         llvm::GlobalValue::ExternalLinkage,
+                                         nullptr, "__nd_data_3028.bss");
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Alias->eraseFromParent();
+  // A bounded starting index alone is insufficient if the last word straddles
+  // a boundary. An unbounded address must also keep the original storage.
+  auto *Index = llvm::cast<llvm::GetElementPtrInst>(Indexed);
+  Index->setOperand(0, At(33));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Index->setOperand(0, At(32));
+  auto *Suffix = llvm::cast<llvm::GetElementPtrInst>(Upper);
+  Suffix->setOperand(1, B.getInt64(37));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+  Suffix->setOperand(1, B.getInt64(36));
+  Masked->replaceAllUsesWith(Read->getArg(0));
+  EXPECT_NE(Print(Img).find("extern uint64_t through;"), std::string::npos);
+}
+
 TEST(LLVMCPointerAddresses, FormatLiteralDropsTrailingClobber) {
   BinaryImage Img = makeImageObjectFixture(
       0x140003400, {0x25, 0x00, 0x73, 0x00, 0x00, 0x00}, false);
@@ -13010,6 +13164,80 @@ TEST(HighCPointerAddresses, X86SehRegistrationSlotIsHidden) {
   EXPECT_EQ(Source.find("var_m14"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("t24"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("fs:"), std::string::npos) << Source;
+
+  // If the caller reads the saved word, the assignment to that word and
+  // the segmented read it came from must both stay visible.
+  Func.Body.back().RetVal = HighExpr::makeVar(Restored);
+  const std::string Observed = emitFunctions({Func}, Arch::X86);
+  const size_t Body = Observed.rfind("probe(");
+  ASSERT_NE(Body, std::string::npos) << Observed;
+  EXPECT_NE(Observed.find("__readfsdword(", Body), std::string::npos)
+      << Observed;
+}
+
+// Only fs:[0] holds the exception registration. A function with one also reads
+// other fields of the thread block, and it may walk the list itself. Before,
+// every such read disappeared and its uses named an undeclared variable.
+TEST(HighCPointerAddresses, X86ThreadBlockReadsPrintBesideARegistration) {
+  const auto Temporary = [](int Id) {
+    MedVar Value;
+    Value.Kind = MedVar::Temp;
+    Value.Id = Id;
+    Value.Size = 4;
+    Value.TheArch = Arch::X86;
+    return Value;
+  };
+  const auto ReadsField = [&](uint64_t Offset, int Id) {
+    HighStmt Read;
+    Read.Kind = StmtKind::Assign;
+    Read.Dst = HighExpr::makeVar(Temporary(Id));
+    Read.Val =
+        HighExpr::makeLoad(HighExpr::makeConst(Offset, 4), NdType::makeInt(4),
+                           NdMemoryOrdering::None, NdMemoryAddressSpace::X86FS);
+    return Read;
+  };
+  const auto Returns = [&](int Id) {
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeVar(Temporary(Id));
+    return Return;
+  };
+  for (const uint64_t Offset : {uint64_t{0}, uint64_t{0x18}}) {
+    SCOPED_TRACE(Offset);
+    HighFunc Func;
+    Func.Name = "probe";
+    Func.Entry = 0x401040;
+    Func.FrameSize = 32;
+    Func.ReturnType = NdType::makeInt(4);
+    Func.ExceptionMetadata = ExceptionFunction{};
+    Func.Body = {ReadsField(Offset, 24), Returns(24)};
+    const std::string Source = emitFunctions({Func}, Arch::X86);
+    // The read stands in the function, not only in a helper's definition.
+    const size_t Body = Source.rfind("probe(");
+    ASSERT_NE(Body, std::string::npos) << Source;
+    EXPECT_NE(Source.find("__readfsdword(", Body), std::string::npos) << Source;
+  }
+}
+
+// A byte access at the same offset neither restores nor links a record.
+TEST(HighCPointerAddresses, APartialWriteDoesNotLinkARegistration) {
+  HighFunc Func;
+  Func.Name = "probe";
+  Func.Entry = 0x401040;
+  Func.ExceptionMetadata = ExceptionFunction{};
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  Store.StoreAddr = HighExpr::makeConst(0, 4);
+  Store.StoreVal = HighExpr::makeConst(77, 1);
+  Func.Body = {Store};
+  const std::string Source = emitFunctions({Func}, Arch::X86);
+  const size_t Body = Source.rfind("probe(");
+  ASSERT_NE(Body, std::string::npos) << Source;
+  const size_t Write = Source.find("neverd_mem_store_fs_u8(", Body);
+  ASSERT_NE(Write, std::string::npos) << Source;
+  const auto Call = llvm::StringRef(Source).drop_front(Write).split(';').first;
+  EXPECT_TRUE(Call.ends_with(", 77)") || Call.ends_with(", 0x4D)")) << Source;
 }
 
 TEST(HighCPointerAddresses, X86StdcallPushesBecomeCallArgs) {
@@ -45584,7 +45812,7 @@ static void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(
         Prelude + Source + Provider + Main,
-        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+        {Level, "-fdeclspec", "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
 TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
@@ -47035,6 +47263,90 @@ void fill(void *out) { kept = (int64_t *)out; *kept = 1; }
 void refill(void *out) { (void)out; *kept = 7; }
 )" + Source + R"(
 int main(void) { return stale_home() != 10; }
+)");
+}
+
+TEST(LLVMCPointerAddresses, ASlotReadPrintedAtALaterUseKeepsItsValue) {
+  // `y = (x ^ 13) >> 3; x = b; next(y); return y;`: the wide `y` a join takes
+  // has a statement of its own, but its low half prints the operand again,
+  // behind the store.  So does a test of `x` with two uses.  Each is read
+  // from the slot before that changes.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  const char *IR = R"(
+declare i32 @next(i32)
+define i64 @shifts(i32 %a, i32 %b) {
+entry:
+  %frame = alloca [64 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 40
+  %rsp_init = ptrtoint ptr %frame_end to i64
+  %at = sub i64 %rsp_init, 16
+  %home = inttoptr i64 %at to ptr
+  store i32 %a, ptr %home, align 4
+  %first = call i32 @next(i32 %b)
+  %x = load i32, ptr %home, align 4
+  %y = xor i32 %x, 13
+  %shifted = ashr i32 %y, 3
+  %wide = zext i32 %shifted to i64
+  store i32 %b, ptr %home, align 4
+  %low = trunc i64 %wide to i32
+  %then = call i32 @next(i32 %low)
+  %more = icmp eq i32 %then, 5
+  br i1 %more, label %again, label %out
+again:
+  %other = load i32, ptr %home, align 4
+  %otherwide = zext i32 %other to i64
+  br label %out
+out:
+  %result = phi i64 [ %wide, %entry ], [ %otherwide, %again ]
+  %thenwide = zext i32 %then to i64
+  %scaled = mul i64 %result, 1000
+  %sum = add i64 %scaled, %thenwide
+  ret i64 %sum
+}
+define i64 @tests(i32 %a, i32 %b) {
+entry:
+  %frame = alloca [64 x i8], align 16
+  %frame_end = getelementptr inbounds i8, ptr %frame, i64 40
+  %rsp_init = ptrtoint ptr %frame_end to i64
+  %at = sub i64 %rsp_init, 16
+  %home = inttoptr i64 %at to ptr
+  store i32 %a, ptr %home, align 4
+  %first = call i32 @next(i32 %b)
+  %x = load i32, ptr %home, align 4
+  %small = icmp ult i32 %x, 10
+  store i32 %b, ptr %home, align 4
+  %chosen = select i1 %small, i32 7, i32 9
+  %then = call i32 @next(i32 %chosen)
+  br i1 %small, label %low, label %high
+low:
+  %other = load i32, ptr %home, align 4
+  %plus = add i32 %other, %then
+  br label %high
+high:
+  %result = phi i32 [ %then, %entry ], [ %plus, %low ]
+  %wide = zext i32 %result to i64
+  ret i64 %wide
+}
+)";
+  auto Module = llvm::parseIR(
+      llvm::MemoryBuffer::getMemBuffer(IR)->getMemBufferRef(), Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  OS.flush();
+  compileAndRunCallOrdering("#include <stdint.h>\n"
+                            "uint32_t next(uint32_t v) { return v; }\n" +
+                            Source + R"(
+int main(void) {
+  if (shifts(100, 4) != 13013 || shifts(37, 1000) != 1000005)
+    return 1;
+  return tests(3, 50) != 57 || tests(50, 3) != 9 ? 2 : 0;
+}
 )");
 }
 
@@ -49961,6 +50273,57 @@ TEST(HighCPointerAddresses, NarrowStoreToAWiderSlotChangesOnlyItsBytes) {
           std::string::npos;
   EXPECT_TRUE(Interior || FrameBytes) << HighC;
   expectCompilesForMsvc(HighC);
+}
+
+TEST(HighCPointerAddresses, ATestReadsTheBytesOfASlotItsInstructionReads) {
+  // `long long x = c ? ~a : a; *out = x;`, then a test of `(int)x`: `x` is
+  // one 64-bit local, of which the instruction reads the low half.  All of
+  // `c` decides, not its low byte.
+  constexpr va_t Entry = 0x140001000;
+  const std::vector<uint8_t> Setup = {
+      0x48, 0x83, 0xec, 0x18,       // sub rsp, 18h
+      0x48, 0x89, 0x4c, 0x24, 0x08, // mov [rsp+8], rcx
+      0x45, 0x85, 0xc0,             // test r8d, r8d
+      0x74, 0x08,                   // je join
+      0x48, 0xf7, 0xd1,             // not rcx
+      0x48, 0x89, 0x4c, 0x24, 0x08, // mov [rsp+8], rcx
+      0x48, 0x8b, 0x44, 0x24, 0x08, // join: mov rax, [rsp+8]
+      0x49, 0x89, 0x01};            // mov [r9], rax
+  const std::vector<uint8_t> Return = {0x48, 0x83, 0xc4, 0x18, 0xc3};
+  const std::pair<std::vector<uint8_t>, const char *> Tests[] = {
+      // return (int)x == b >> 1;
+      {{0xd1, 0xfa,             // sar edx, 1
+        0x31, 0xc0,             // xor eax, eax
+        0x39, 0x54, 0x24, 0x08, // cmp [rsp+8], edx
+        0x0f, 0x94, 0xc0},      // sete al
+       R"(
+  if (!CALL(0x500000003, 6, 0) || x != 0x500000003 || CALL(3, 8, 0))
+    return 1;
+  return !CALL(~0x500000003, 6, 256) || x != 0x500000003 ? 2 : 0;
+)"},
+      // return (b | (int)x) > 0;
+      {{0x0b, 0x54, 0x24, 0x08, // or edx, [rsp+8]
+        0x31, 0xc0,             // xor eax, eax
+        0x85, 0xd2,             // test edx, edx
+        0x0f, 0x9f, 0xc0},      // setg al
+       R"(
+  if (CALL(0x500000000, 0, 0) || CALL(0xffffffff, 0, 0) || !CALL(1, 0, 0))
+    return 1;
+  return !CALL(~0x500000001, 0, 256) || x != 0x500000001 ? 2 : 0;
+)"}};
+  for (const auto &[Test, Calls] : Tests) {
+    std::vector<uint8_t> Code = Setup;
+    Code.insert(Code.end(), Test.begin(), Test.end());
+    Code.insert(Code.end(), Return.begin(), Return.end());
+    const std::string HighC =
+        highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
+    ASSERT_NE(HighC.find("int64_t var_m10;"), std::string::npos) << HighC;
+    compileAndRunCallOrdering("#include <stdint.h>\n" + HighC + R"(
+#define CALL(a, b, c) ((int)sub_140001000(a, b, c, &x))
+int main(void) {
+  int64_t x = 0;
+)" + Calls + "}\n");
+  }
 }
 
 TEST(HighCPointerAddresses, PartlyOverlappingSlotsShareOneStorage) {

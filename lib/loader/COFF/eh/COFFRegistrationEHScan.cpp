@@ -7,6 +7,7 @@
 #include "COFFRegistrationEHDetail.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -529,3 +531,68 @@ void expandPrologueHelpers(const BinaryImage &Img,
 }
 
 } // namespace neverd::coff_loader::registration_detail
+
+namespace neverd::coff_loader {
+
+std::set<va_t> getX86RegistrationCallbacks(const BinaryImage &Image) {
+  using namespace registration_detail;
+  std::set<va_t> Callbacks;
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.CodePtrRelocSlots.empty())
+    return Callbacks;
+  std::set<va_t> Tables;
+  std::set<va_t> Handlers;
+  for (const Segment &Seg : Image.Segments) {
+    if (!Seg.isExecutable())
+      continue;
+    const uint8_t *Data = Seg.Data.data();
+    const size_t Size = Seg.Data.size();
+    for (size_t I = 0; I < Size; ++I) {
+      const void *Prefix =
+          std::memchr(Data + I, x86::kFSSegmentPrefix, Size - I);
+      if (!Prefix)
+        break;
+      I = static_cast<size_t>(static_cast<const uint8_t *>(Prefix) - Data);
+      if (chainHeadReadLength(Data + I, Size - I) == 0)
+        continue;
+      for (const InstallOperand &Operand : collectInstallOperands(Seg, I)) {
+        if (isExecutableAddress(Image, Operand.Value))
+          Handlers.insert(Operand.Value);
+        else if (Image.readVA(Operand.Value, 12))
+          Tables.insert(Operand.Value);
+      }
+    }
+  }
+  const auto Take = [&](va_t Slot, va_t Target) {
+    if (Target && Image.CodePtrRelocSlots.count(Slot))
+      Callbacks.insert(Target);
+  };
+  for (const va_t Table : Tables) {
+    const auto Next = Tables.upper_bound(Table);
+    const va_t Limit = Next == Tables.end() ? 0 : *Next;
+    // The records follow `_except_handler4`'s four cookie words.
+    for (const bool IsEH4 : {false, true}) {
+      const va_t Records = Table + (IsEH4 ? 16 : 0);
+      std::vector<RegistrationScopeRecord> Scopes;
+      bool Exhausted = false;
+      decodeScopeRecords(Image, Records, Limit, IsEH4, Scopes, Exhausted);
+      for (size_t I = 0; I < Scopes.size(); ++I) {
+        Take(Records + I * 12 + 4, Scopes[I].FilterVA);
+        Take(Records + I * 12 + 8, Scopes[I].HandlerVA);
+      }
+    }
+  }
+  for (const va_t Handler : Handlers) {
+    HandlerIdentity Identity;
+    if (!decodeCxxHandlerThunk(Image, Handler, Identity))
+      continue;
+    ExceptionFunction Function;
+    std::map<va_t, va_t> Words;
+    decodeX86FuncInfo(Function, Image, Identity.CxxFuncInfoVA, &Words);
+    for (const auto &[Slot, Target] : Words)
+      Take(Slot, Target);
+  }
+  return Callbacks;
+}
+
+} // namespace neverd::coff_loader

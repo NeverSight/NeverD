@@ -330,6 +330,7 @@ add_neverd_unittest(NeverDSourceAnchorTests
   LINK_COMPONENTS Pipeline BackendC
 )
 target_include_directories(NeverDSourceDialectTests PRIVATE
+  "${CMAKE_SOURCE_DIR}/lib/backend/c"
   "${CMAKE_SOURCE_DIR}/lib/backend/c/dialect")
 target_compile_definitions(NeverDSourceDialectTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")

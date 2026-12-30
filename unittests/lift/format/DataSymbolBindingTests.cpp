@@ -2934,6 +2934,115 @@ nests:
   }
 }
 
+// `static const struct ops` holds the library's own routines, and the code
+// loads each into a register before it calls it.  Nothing changes the slots
+// once the loader is done, so each call is one of its routine and returns what
+// that does: a struct in two registers, of either kind or one of each, or in
+// memory, an `__int128`, a double and a float.  Called as a pointer nothing
+// describes, all of them returned RAX.
+TEST_F(DataSymbolBindingTest, CallsThroughConstantPointersReturnTheirResults) {
+  if (!CanRunX64ELF)
+    GTEST_SKIP() << "ELF execution requires a Linux x64 host";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  static constexpr const char *Code = R"(
+#define NI static __attribute__((noinline))
+typedef struct { long a, b; } pair_t;
+typedef struct { double a, b; } reals_t;
+typedef struct { long a; double b; } mixed_t;
+typedef struct { long a, b, c; } big_t;
+NI pair_t pair(long v) { return (pair_t){v + 1, v * 5}; }
+NI reals_t reals(double v) { return (reals_t){v + 1, v * 5}; }
+NI mixed_t mixed(long v) { return (mixed_t){v + 1, (double)v * 2}; }
+NI big_t big(long v) { return (big_t){v + 1, v * 5, v - 9}; }
+NI __int128 wide(long v) { return ((__int128)v << 70) + 7; }
+NI double half(double v) { return v / 2; }
+NI float times(float v, int k) { return v * k; }
+static const struct {
+  pair_t (*volatile pair)(long);
+  reals_t (*volatile reals)(double);
+  mixed_t (*volatile mixed)(long);
+  big_t (*volatile big)(long);
+  __int128 (*volatile wide)(long);
+  double (*volatile half)(double);
+  float (*volatile times)(float, int);
+} ops = {pair, reals, mixed, big, wide, half, times};
+long do_pair(long v) { pair_t p = ops.pair(v); return p.a * 100 + p.b; }
+double do_reals(double v) { reals_t p = ops.reals(v); return p.a * 100 + p.b; }
+double do_mixed(long v) { mixed_t p = ops.mixed(v); return p.a * 100 + p.b; }
+long do_big(long v) { big_t p = ops.big(v); return p.a * 100 + p.b * 10 + p.c; }
+long do_wide(long v) { __int128 p = ops.wide(v); return (long)(p >> 64) + (long)p; }
+double do_half(double v) { return ops.half(v) + 1; }
+float do_times(float v, int k) { return ops.times(v, k) + 1; }
+long tail_first(long v) { return ops.pair(v).a; }
+double tail_half(double v) { return ops.half(v); }
+)";
+  const auto Harness = tmpFile("constptr-main.c");
+  std::ofstream(Harness) << R"(
+#include <stdio.h>
+long do_pair(long);
+double do_reals(double);
+double do_mixed(long);
+long do_big(long);
+long do_wide(long);
+double do_half(double);
+float do_times(float, int);
+long tail_first(long);
+double tail_half(double);
+int main(void) {
+  printf("%ld %.2f %.2f %ld %ld\n", do_pair(3), do_reals(2.5), do_mixed(6),
+         do_big(4), do_wide(3));
+  printf("%.2f %.2f %ld %.2f\n", do_half(5), do_times(1.5f, 3), tail_first(4),
+         tail_half(9));
+}
+)";
+  static constexpr std::pair<const char *, const char *> Calls[] = {
+      {"do_pair", "pair("},   {"do_reals", "reals("}, {"do_mixed", "mixed("},
+      {"do_big", "big("},     {"do_wide", "wide("},   {"do_half", "half("},
+      {"do_times", "times("}, {"tail_first", "pair("}, {"tail_half", "half("}};
+  const auto Library = sharedLibrary("x86_64-linux-gnu", "constptr", Code);
+  auto Loaded = loadBinary(Library);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  const auto Build = [&](const std::string &Input, const std::string &Name) {
+    const auto Program = tmpFile(Name);
+    auto Compile =
+        exec(NEVERD_TEST_CLANG, {"-O2", "-fno-strict-aliasing", Input,
+                                 Harness.string(), "-o", Program.string()});
+    EXPECT_TRUE(Compile.ok()) << Compile.err;
+    const auto Run = exec(Program.string(), {});
+    EXPECT_TRUE(Run.ok()) << Name << Run.err;
+    return Run.out;
+  };
+  const auto Original = tmpFile("constptr-original.c");
+  std::ofstream(Original) << Code;
+  const std::string Expected = Build(Original.string(), "constptr-original");
+  EXPECT_FALSE(Expected.empty());
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto C =
+        source(*Loaded, LLVM,
+               {"pair", "reals", "mixed", "big", "wide", "half", "times",
+                "do_pair", "do_reals", "do_mixed", "do_big", "do_wide",
+                "do_half", "do_times", "tail_first", "tail_half"});
+    for (const auto &[Caller, Routine] : Calls) {
+      // A vector type of a parameter has parentheses of its own.
+      const std::string Name = " " + std::string(Caller) + "(";
+      size_t At = C.find(Name), Open;
+      while (At != std::string::npos &&
+             C[(Open = C.find_first_of("{;", At))] == ';')
+        At = C.find(Name, Open);
+      ASSERT_NE(At, std::string::npos) << Caller << C;
+      EXPECT_NE(C.substr(Open, C.find("\n}", Open) - Open).find(Routine),
+                std::string::npos)
+          << Caller << C;
+    }
+    const std::string Name = LLVM ? "constptr-llvm" : "constptr-high";
+    const auto Output = tmpFile(Name + ".c");
+    std::ofstream(Output) << C;
+    EXPECT_EQ(Build(Output.string(), Name), Expected) << C;
+  }
+}
+
 // FILD of an integer lowers to integer operations that build the binary80
 // exponent as 0x403E minus the leading zeros. In a shared library whose first,
 // read-only segment at VA 0 spans 0x403E, that bias is still a number: LLVM C

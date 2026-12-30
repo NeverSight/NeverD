@@ -140,6 +140,16 @@ TEST(ExceptionCFGSeed, CxxIpMapDoesNotSplitSameStateCallFromArgSetup) {
       << "first IP at a same-state call must stay with mov rcx, this";
 }
 
+std::vector<std::pair<va_t, int32_t>> catchSites(const LowFunc &Func) {
+  std::vector<std::pair<va_t, int32_t>> Sites;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Edge : Block.ExceptionalSuccs)
+      if (Edge.Kind == ExceptionalEdgeKind::CxxCatch)
+        for (const auto &Context : Edge.contexts())
+          Sites.emplace_back(Edge.SourceVA, Context.State);
+  return Sites;
+}
+
 TEST(ExceptionCFGSeed, SynchronousCxxUsesEachCallsReturnPC) {
   for (unsigned MarkerOffset : {0u, 1u}) {
     SCOPED_TRACE(MarkerOffset);
@@ -169,15 +179,89 @@ TEST(ExceptionCFGSeed, SynchronousCxxUsesEachCallsReturnPC) {
       Cxx.TryBlocks.push_back(Try);
     }
     const LowFunc Func = buildWith(Img, std::move(EH), Arch::X64);
-    std::vector<std::pair<va_t, int32_t>> Calls;
-    for (const auto &Block : Func.Blocks)
-      for (const auto &Edge : Block.ExceptionalSuccs)
-        if (Edge.Kind == ExceptionalEdgeKind::CxxCatch)
-          for (const auto &Context : Edge.contexts())
-            Calls.emplace_back(Edge.SourceVA, Context.State);
-    EXPECT_EQ(Calls, (std::vector<std::pair<va_t, int32_t>>{
-                         {kEntry, MarkerOffset ? 0 : 1}, {kEntry + 10, 1}}));
+    EXPECT_EQ(catchSites(Func),
+              (std::vector<std::pair<va_t, int32_t>>{
+                  {kEntry, MarkerOffset ? 0 : 1}, {kEntry + 10, 1}}));
   }
+}
+
+TEST(ExceptionCFGSeed, SynchronousArm64CxxUsesTheCallInstruction) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  // Each BL has a new state at its saved return address. The state of
+  // the trailing RET must not generate a third dispatch.
+  Img.Segments.front().Data = {
+      0x1f, 0x20, 0x03, 0xd5, // nop
+      0x7f, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0x7e, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = true;
+  Cxx.MaxState = 3;
+  Cxx.UnwindMap = {{-1, 0}, {-1, 0}, {-1, 0}};
+  Cxx.IPMap = {{kEntry, 0}, {kEntry + 8, 1}, {kEntry + 12, 0}};
+  CxxCatchHandler Catch;
+  Catch.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{0, 1, 2, {Catch}}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func), (std::vector<std::pair<va_t, int32_t>>{
+                                  {kEntry + 4, 0}, {kEntry + 8, 1}}));
+}
+
+TEST(ExceptionCFGSeed, Arm64SeparatedCatchOnlyDispatchesItsOwnTry) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.front().Data = {
+      0x80, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0x7f, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x1f, 0x20, 0x03, 0xd5, // nop
+  };
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = true;
+  Cxx.IsCatchFunclet = true;
+  Cxx.IsSeparated = true;
+  Cxx.MaxState = 5;
+  Cxx.UnwindMap = {{-1, 0}, {0, 0}, {0, 0}, {2, 0}, {2, 0}};
+  CxxCatchHandler Self, Local;
+  Self.HandlerVA = kEntry;
+  Local.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{1, 1, 4, {Self}}, {3, 3, 4, {Local}}};
+  // The last entry preceding this catch is a throw in its parent. Only
+  // the second call has a local try. The first cannot invoke itself.
+  Cxx.IPMap = {{kEntry - 0x20, 1}, {kEntry + 4, 3}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func),
+            (std::vector<std::pair<va_t, int32_t>>{{kEntry + 4, 3}}));
+}
+
+TEST(ExceptionCFGSeed, Arm64AsyncCxxKeepsTheFaultingLoadProtected) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.front().Data = {
+      0x00, 0x00, 0x40, 0xb9, // ldr w0, [x0]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  Img.Segments.front().Size = Img.Segments.front().Data.size();
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  EH.CodeRange.End = kEntry + 8;
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = false;
+  Cxx.MaxState = 2;
+  Cxx.UnwindMap = {{-1, 0}, {-1, 0}};
+  Cxx.IPMap = {{kEntry, 0}};
+  CxxCatchHandler Catch;
+  Catch.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{0, 0, 1, {Catch}}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func),
+            (std::vector<std::pair<va_t, int32_t>>{{InvalidVA, 0}}));
 }
 
 TEST(ExceptionCFGSeed, SkipsAnItaniumCallSiteThatNamesNoLandingPad) {
@@ -676,6 +760,110 @@ TEST(ExceptionCFGEdge, TerminatesOnAnActionChainThatPointsAtItself) {
   EXPECT_EQ(edgesFrom(Func, kEntry),
             (std::vector<std::pair<ExceptionalEdgeKind, va_t>>{
                 {ExceptionalEdgeKind::ItaniumCatchPad, kEntry + 1}}));
+}
+
+/// The blocks that raise into the one landing pad of an x86-64 function whose
+/// call-site row covers [\p Begin, \p End) of this code, by offset:
+///   0  push rbx; mov rbx, rdi
+///   4  call the routine at 0x40
+///   9  test eax, eax; jle 0x11
+///   d  mov [rbx], eax; pop rbx; ret
+///   11 call the routine at 0x40
+///   16 \p Exit
+std::vector<va_t> raisingBlocks(ExceptionPersonality Personality,
+                                const std::vector<uint8_t> &Exit, va_t Begin,
+                                va_t End) {
+  BinaryImage Img = makeImage(Arch::X64, BinaryFormat::ELF);
+  std::vector<uint8_t> &Text = Img.Segments.front().Data;
+  Text = {0x53, 0x48, 0x89, 0xfb, 0xe8, 0x37, 0,    0,    0, 0x85, 0xc0,
+          0x7e, 0x04, 0x89, 0x03, 0x5b, 0xc3, 0xe8, 0x2a, 0, 0,    0};
+  Text.insert(Text.end(), Exit.begin(), Exit.end());
+  const va_t Pad = kEntry + Text.size();
+  Text.insert(Text.end(), {0x89, 0x03, 0xc3}); // mov [rbx], eax; ret
+  const va_t CodeEnd = kEntry + Text.size();
+  Text.resize(0x41, 0x90);
+  Text.back() = 0xc3;
+  Img.Segments.front().Size = Text.size();
+
+  ExceptionFunction EH = makeRecord(ExceptionEncoding::DwarfFDE, Personality);
+  EH.CodeRange = {kEntry, CodeEnd};
+  ItaniumEHInfo Itanium;
+  ItaniumCallSite Site;
+  Site.GuardedRange = {kEntry + Begin, End ? kEntry + End : Pad};
+  Site.LandingPadVA = Pad;
+  Itanium.CallSites.push_back(Site);
+  EH.Itanium = std::move(Itanium);
+
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::X64);
+  std::vector<va_t> Sources;
+  for (const LowBlock &Block : Func.Blocks) {
+    const auto Edges = edgesFrom(Func, Block.StartAddr);
+    if (Edges.empty())
+      continue;
+    EXPECT_EQ(Edges, (std::vector<std::pair<ExceptionalEdgeKind, va_t>>{
+                         {ExceptionalEdgeKind::ItaniumCleanupPad, Pad}}));
+    Sources.push_back(Block.StartAddr - kEntry);
+  }
+  std::sort(Sources.begin(), Sources.end());
+  return Sources;
+}
+
+TEST(ExceptionCFGEdge, AnItaniumRowRetainsFaultsBesideCalls) {
+  // GCC -fnon-call-exceptions places a load or division in the same
+  // protected range as a later call. A separate block containing only a
+  // register restore and return cannot transfer to its landing pad.
+  const std::vector<uint8_t> Pop{0x5b, 0xc3};
+  constexpr auto P = ExceptionPersonality::GxxPersonalityV0;
+  EXPECT_EQ(raisingBlocks(P, Pop, 4, 0), (std::vector<va_t>{4, 0xd, 0x11}));
+  // A row without a call still says what its pad belongs to: to what may fault
+  // in it, or else to all of it.
+  EXPECT_EQ(raisingBlocks(P, Pop, 9, 0x11), (std::vector<va_t>{0xd}));
+  EXPECT_EQ(raisingBlocks(P, Pop, 9, 0xd), (std::vector<va_t>{9}));
+}
+
+TEST(ExceptionCFGEdge, LinksWhatMayFaultWhereAFaultRaises) {
+  // A language identity alone cannot rule out a fault in this row.
+  struct {
+    const char *Text;
+    std::vector<uint8_t> Exit;
+    bool Raises;
+  } const Exits[] = {
+      {"pop rbx; ret", {0x5b, 0xc3}, false},
+      {"mov rbx, [rsp + 8]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       false},
+      {"mov rbx, [rsp + 9]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0x09, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       true},
+      {"mov rbx, [rsp - 8]; add rsp, 16; ret",
+       {0x48, 0x8b, 0x5c, 0x24, 0xf8, 0x48, 0x83, 0xc4, 0x10, 0xc3},
+       true},
+      {"mov [rsp], rbx; add rsp, 8; ret",
+       {0x48, 0x89, 0x1c, 0x24, 0x48, 0x83, 0xc4, 0x08, 0xc3},
+       true},
+      {"pop rbx; pop r12; ret", {0x5b, 0x41, 0x5c, 0xc3}, false},
+      {"mov rcx, [rsp + 8]; mov eax, [rcx]; ret",
+       {0x48, 0x8b, 0x4c, 0x24, 0x08, 0x8b, 0x01, 0xc3},
+       true},
+      {"mov rax, fs:[rsp + 8]; ret",
+       {0x64, 0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3},
+       true},
+      {"mov eax, [esp]; ret", {0x67, 0x8b, 0x04, 0x24, 0xc3}, true},
+      {"div ecx; ret", {0xf7, 0xf1, 0xc3}, true},
+  };
+  for (const ExceptionPersonality Personality :
+       {ExceptionPersonality::GnatPersonalityV0, ExceptionPersonality::Unknown,
+        ExceptionPersonality::GxxPersonalityV0,
+        ExceptionPersonality::GccPersonalityV0,
+        ExceptionPersonality::ObjCPersonalityV0,
+        ExceptionPersonality::DRuntimeEhPersonality,
+        ExceptionPersonality::RustEhPersonality})
+    for (const auto &[Text, Exit, Raises] : Exits) {
+      std::vector<va_t> Sources{4, 0xd, 0x11};
+      if (Raises)
+        Sources.push_back(0x16);
+      EXPECT_EQ(raisingBlocks(Personality, Exit, 4, 0), Sources) << Text;
+    }
 }
 
 TEST(ExceptionCFGEdge, LeavesACallSiteWithNoLandingPadUnlinked) {

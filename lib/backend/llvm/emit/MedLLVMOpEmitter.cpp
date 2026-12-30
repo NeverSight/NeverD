@@ -13,7 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 
 #include "neverd/Limits.h"
 #include "neverd/backend/LLVMValueProvenance.h"

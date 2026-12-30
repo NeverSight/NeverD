@@ -303,6 +303,39 @@ TEST(CSourceDefinitions, PositionsFollowNestedBuffersAndKeepUserTextPlain) {
             Inner);
 }
 
+TEST(CSourceDefinitions, BytesThatGoIntoABufferMoveWhatLiesBehindThem) {
+  auto Function = returnsConstant("grown", 0x1000, 7);
+  Function.Body[0].Addr = 0x1010;
+  HighSourceMap Sources = {
+      {0x1000, {0x1010, 2}, {}, HighSourceKind::Statement, StmtKind::Return}};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  CSourceRecorder Recorder(Map, {}, CSourceRecorder::Recording::Positions);
+  Recorder.prepareHighSources();
+  const auto Event = Recorder.statement(Function.Entry, Function.Body[0]);
+  ASSERT_TRUE(Event);
+  // One of another buffer, then two behind each other and one around both.
+  Recorder.positionStatement(*Event, 4, 8);
+  const size_t Buffer = Recorder.positionBuffer();
+  Recorder.positionStatement(*Event, 0, 4);
+  Recorder.positionStatement(*Event, 4, 8);
+  Recorder.positionStatement(*Event, 0, 8);
+  Recorder.insertIntoPositionBuffer(Buffer, 4, 2);
+  ASSERT_TRUE(Recorder.finishPositions("0123xx4567"));
+  std::vector<std::pair<uint64_t, uint64_t>> Spans;
+  for (const CSourceAnchor &Anchor : Map.Anchors)
+    Spans.emplace_back(Anchor.Span.Begin, Anchor.Span.End);
+  EXPECT_EQ(Spans, (std::vector<std::pair<uint64_t, uint64_t>>{
+                       {4, 8}, {0, 4}, {6, 10}, {0, 10}}));
+}
+
+TEST(CSourceDefinitions, OnlyAWholeMarkIsOne) {
+  EXPECT_EQ(CSourceRecorder::markLength("\x1eND:0:0B\x1f = 7;"), 9u);
+  EXPECT_EQ(CSourceRecorder::markLength(" \x1eND:0:0B\x1f"), 0u);
+  EXPECT_EQ(CSourceRecorder::markLength("\x1eND:0:0B"), 0u);
+  EXPECT_EQ(CSourceRecorder::markLength("b = 7;"), 0u);
+}
+
 TEST(CSourceDefinitions, InvalidPositionsCannotPublishPartialNavigation) {
   for (unsigned Invalid = 0; Invalid < 6; ++Invalid) {
     SCOPED_TRACE(Invalid);

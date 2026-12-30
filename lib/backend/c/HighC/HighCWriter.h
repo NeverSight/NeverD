@@ -17,6 +17,7 @@
 #include "../../AArch64OriginalMemory.h"
 #include "../CFrameRecord.h"
 #include "../CIdentifier.h"
+#include "../COFFSEHHolds.h"
 #include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
@@ -382,13 +383,16 @@ public:
   /// Whether \p E reads the frame pointer an unwind action is entered with.
   bool isX86UnwindActionFrameEntry(const HighExpr &E) const;
   static bool preservesRegistrationMemory(const HighFunc &Func);
-  /// Whether the FS memory \p Func reads and writes is the x86 SEH
-  /// registration chain its exception metadata implies (FS:[0]), which the
-  /// C leaves out.  A function another platform's tables describe, as an
-  /// ELF function's DWARF FDE does, has none: its FS is the thread's, as
-  /// the stack protector's canary at FS:0x28 is
-  /// (exceptionEncodingIsOutsideWindows).
+  /// Whether the C leaves out how \p Func links its x86 SEH registration into
+  /// the list at FS:[0], which its exception metadata implies.  A function
+  /// another platform's tables describe, as an ELF function's DWARF FDE does,
+  /// has none (exceptionEncodingIsOutsideWindows).
   static bool hidesRegistrationMemory(const HighFunc &Func);
+  /// Finds the statements used only to maintain the registration of \p Func.
+  void collectRegistrationStatements(const HighFunc &Func);
+  /// Whether \p Stmt only links the function's registration into the list at
+  /// FS:[0] or takes it out again, so that the C leaves it out.
+  bool isRegistrationMaintenance(const HighStmt &Stmt) const;
   /// Use the same segmented-read spelling for declarations and expressions.
   bool useMsvcSegmentedRead(const TypeRef &Ty) const;
   bool isEmbeddedRegistrationCallback(const HighStmt &Stmt, size_t I) const;
@@ -449,6 +453,7 @@ public:
   void writeFunction(const HighFunc &Func);
   void writeAnalysisOnlyFunction(const HighFunc &Func);
   void writeFunctionProjection(const HighFunc &Func);
+  void renderFunctionProjection(const HighFunc &Func);
   /// What C shows \p Func returning: nothing, or the type its declaration
   /// gives, else its recovered return type.
   struct PrintedReturn {
@@ -464,8 +469,28 @@ public:
   void writeRegistrationAnnotation(const HighFunc &Func, int Indent = 0);
   void emitLocalDecls(const HighFunc &Func,
                       const std::set<std::string> &ParamNames);
+  /// Finds the names that hold one address of the frame wherever they are read
+  /// (FrameAliases), and those that hold several (AmbiguousFrameAliases).
+  void collectFrameAliases(const HighFunc &Func);
   void collectNamedFrameSlots(const HighFunc &Func);
   void invalidateJoinPhiFrameAliases(const HighFunc &Func);
+  /// The statements that assign each variable, by its name.
+  std::map<std::string, std::vector<const HighStmt *>>
+  definitionsByName(const HighFunc &Func) const;
+  /// The variables \p Func reads, by name, each with the type of the accesses
+  /// it is the address of. None where it is read otherwise as well, or for
+  /// accesses of two sizes.
+  std::map<std::string, TypeRef> accessedTypes(const HighFunc &Func) const;
+  /// Each variable \p Stmt reads, also for an address it stores to.
+  void forEachNameRead(const HighStmt &Stmt,
+                       llvm::function_ref<void(std::string)> Fn) const;
+  /// The variables that the statements for which \p Prints holds read, and
+  /// those that the \p Definitions of such variables read: a definition that
+  /// prints nothing itself may print where its variable is read.
+  std::set<std::string> namesRead(
+      const HighFunc &Func,
+      const std::map<std::string, std::vector<const HighStmt *>> &Definitions,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
   /// How many parameters \p Func's definition prints: its HighIR ones
   /// (emittedParamIndices), then the declared ones its code never reads
   /// (unreadDeclaredParams).
@@ -483,6 +508,8 @@ public:
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
+  /// Print the parts of \p E that do something, whose value nothing uses.
+  void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
@@ -497,8 +524,9 @@ public:
   /// defines, else one of CEmitterOptions::KnownCallees.
   const HighFunc *calleeFormAt(va_t Entry) const;
   std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
-  /// Whether the text of \p Func hands its frame to a filter's function.
-  bool sehFilterReadsFrame(const HighFunc &Func) const;
+  /// An out-of-line filter or termination handler reads the original layout.
+  bool sehCallbackReadsFrame(const HighStmt &Stmt) const;
+  bool sehCallbackReadsFrame(const HighFunc &Func) const;
   /// Whether the filter of \p Clause, a function of the unit, takes more than
   /// its call can pass: the frame of a function whose storage does not stand
   /// for it.
@@ -759,6 +787,9 @@ public:
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;
+  /// Prints the statements from \p First up to \p End, where they stand: what
+  /// the writer knows of a statement it knows by its address, so no caller
+  /// prints a copy of one.
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                   size_t End = static_cast<size_t>(-1), size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
@@ -898,6 +929,9 @@ public:
   /// importSlotIdentifier's answers, by call address: the image does not
   /// change while a unit is written.
   mutable std::unordered_map<va_t, std::string> ImportSlotIdentifierAt;
+  /// An i386 slot is a variable. Its stdcall pointer type does not decorate
+  /// the variable's name, so its declaration needs the actual link symbol.
+  mutable std::unordered_map<std::string, std::string> StdcallSlotSymbols;
   /// The physical dispatch bridge (x64DispatchFrame) at the entry of a
   /// function the unit writes, read once: a definition asks three times, and
   /// a bridge names two functions of the image.
@@ -972,6 +1006,8 @@ public:
       ComparisonTexts;
   llvm::DenseMap<const SwitchCase *, std::string> CaseTexts;
   const std::string *comparisonConstant(const HighExpr &E) const;
+  /// Only the format operand of the verified local UCRT forwarder.
+  std::optional<std::string> localPrintFormat(const HighExpr &Call) const;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;
@@ -1301,8 +1337,9 @@ public:
   const HighExpr *strictLessComparison(const HighExpr &E) const;
   /// The signed nonpositive comparison expressed as equality or sign.
   ExprPtr nonPositiveComparison(const HighExpr &E) const;
-  /// exprStr last printed the variable \p E as a name declared wider than its
-  /// value, so that reading only the value takes a cast.
+  /// exprStr last printed \p E as text of a wider C type than its value has,
+  /// so that reading only the value takes a cast: a name declared wider, a
+  /// load of a frame slot's low bytes, or arithmetic with such an operand.
   bool printsWiderThanItsValue(const HighExpr &E) const;
   /// The width a comparison of \p Value with the constant \p Zero tests: the
   /// narrower of the two, since a variable can be typed wider than its test and
@@ -1477,6 +1514,8 @@ public:
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
   /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);
+  /// The same for the single statement \p Stmt, not for those it holds.
+  void forgetProvedFlagsWrittenBy(const HighStmt &Stmt);
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
   bool isDeferredUnknownInput(const HighExpr *Op) const;
@@ -1642,7 +1681,7 @@ public:
   certifiedFrameStorageDisplacement(const HighExpr &E) const;
   /// Whether the ABI or the projected frame layout proves the alignment
   /// precondition \p Call without observing a C object's address.
-  bool frameStorageAlignmentHolds(const HighExpr &Call);
+  bool frameStorageAlignmentHolds(const HighExpr &Call) const;
   /// Whether the alignment precondition \p Call tests a fixed address of a
   /// linked image that is aligned there, and so wherever the image is loaded.
   bool imageAddressAlignmentHolds(const HighExpr &Call) const;
@@ -1796,6 +1835,9 @@ public:
   mutable va_t FileScopeNamesEntry = 0;
   mutable llvm::StringSet<> FileScopeNames;
   bool isAddressTakenSlot(llvm::StringRef Name) const;
+  /// Whether the slot \p Name may change where no statement writes it: through
+  /// its address, or in a filter.
+  bool slotChangesUnseen(llvm::StringRef Name) const;
   bool hidesAddressTakenParamHome(llvm::StringRef Slot,
                                   const HighExpr &Val) const;
   /// `item = result` / `item = v24` is register-home reuse, not a C
@@ -1828,7 +1870,6 @@ public:
   /// The read of the x86-64 register \p V names as the machine holds it, in
   /// either assembly dialect; empty for any other view.
   static std::string x64MachineRegisterText(const MedVar &V);
-  void hideX86SehRegistration(const HighFunc &Func);
   void hideIncrementOnlyLoads(const HighFunc &Func);
   void hideBitClearSlotCopies(const HighFunc &Func);
   void hideCleanupSlotCopyIntoCall(const HighFunc &Func);
@@ -2134,6 +2175,8 @@ public:
   bool declareNestedFinallies(const HighStmt &Try, const FinallyPlan &Plan,
                               int Indent);
   std::set<const HighExpr *> RegistrationCaptures;
+  /// The statements collectRegistrationStatements found.
+  std::set<const HighStmt *> RegistrationStatements;
   bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
   /// The variable that keeps whether the try whose body prints ended normally,
   /// or empty.
@@ -2147,8 +2190,26 @@ public:
   bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
   /// What \p Func, printed as C, asks of its compiler for a fault that enters
-  /// an `__except` (COFFSEHFaults.h).
-  c_stub::FaultCare careOverFaults(const HighFunc &Func) const;
+  /// an `__except` (COFFSEHFaults.h). Sets HeldHandlers.
+  c_stub::FaultCare careOverFaults(const HighFunc &Func);
+  /// The handlers whose `__try`s begin with a hold (COFFSEHHolds.h), and
+  /// those of them that a printed one did.
+  std::set<va_t> HeldHandlers;
+  std::set<va_t> PrintedHolds;
+  /// Whether the definition being written has a `__try` that its finished
+  /// text tells more of, and what it is finished by.
+  bool FinishesText = false;
+  std::optional<c_stub::HeldDefinition> Held;
+  /// Those of COFFSEHHolds.h that the definitions written since this was last
+  /// cleared say.
+  c_stub::SEHHoldNames HoldNames;
+  /// The names \p Func calls routines by.
+  llvm::StringSet<> calledRoutines(const HighFunc &Func) const;
+  /// Whether \p Func, printed as \p Tokens, computes with general registers
+  /// alone (X86/X64GeneralRegisters.h). It calls the \p Routines.
+  bool fitsGeneralRegisters(const HighFunc &Func,
+                            llvm::ArrayRef<csyntax::Token> Tokens,
+                            const llvm::StringSet<> &Routines) const;
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;
@@ -2346,6 +2407,8 @@ public:
     uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
     bool UsedAsMemory = false;
+    /// An `__except` expression writes it, whenever the body it guards raises.
+    bool FilterWrites = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
     /// picks this slot's address for accesses of the slot's width: it stays a
     /// named local whose address the choice takes, and its writes are kept.
@@ -2423,6 +2486,17 @@ public:
   void splitFrameStorage(llvm::ArrayRef<FrameRegion> Regions,
                          llvm::ArrayRef<uint64_t> Alignments,
                          uint64_t FrameBaseOffset, bool NamesBase);
+  /// Whether every byte \p Func goes to from a frame address through its
+  /// variables lies in the one of \p Runs the address points into. The
+  /// frame's regions hold that for each address that has several places.
+  /// Where the function showed that one has a single place, the address says
+  /// so itself: one that a variable still carries here is none the storage can
+  /// be divided under. Nor is one that moves by what nothing here follows,
+  /// unless the regions are \p Indexed: one of them then holds all it reaches.
+  /// \p Prints says whether a statement's text appears.
+  bool frameAddressesKeepTheirRuns(
+      const HighFunc &Func, llvm::ArrayRef<FrameRegion> Runs, bool Indexed,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
   /// Writes the record of the storage's members in \p Pieces, \p Size bytes.
   /// Up to the closing brace, and aligned to \p Alignment bytes.
   void writeFrameRecord(llvm::StringRef Tag, llvm::ArrayRef<FramePiece> Pieces,
@@ -2670,6 +2744,9 @@ public:
   bool InEHClauseBody = false;
   bool InSEHFinally = false;
   bool IndirectFrameRecord = false;
+  /// Whether the function prints a `__finally` on 32-bit x86. A frame that is
+  /// not split is then aligned by hand (win32AlignedStorage).
+  bool Win32Cleanup = false;
   std::string frameMemberName(const FrameRecordMember &Member) const {
     if (Member.Alone)
       return Member.Name;
@@ -2703,6 +2780,9 @@ public:
     bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
+    /// The code can walk from this address in either direction in a larger
+    /// object. Even the last text in the object must retain its offset.
+    bool NeedsEnclosingStorage = false;
     /// A string referenced by its address alone: declared as its array, with
     /// \ref ArrayBytes elements' bytes, initialized by the string.
     std::optional<ImageCString> String;
@@ -2793,6 +2873,14 @@ public:
   /// The address and size of the outermost data object, sized by its
   /// symbol, that holds \p Addr.
   std::optional<std::pair<va_t, uint64_t>> sizedObjectAt(va_t Addr) const;
+  /// A contiguous data range bounded by its section and neighboring objects.
+  struct DataStretch {
+    va_t Begin = InvalidVA;
+    va_t End = InvalidVA;
+    /// A symbol begins it, or the image says where it starts and ends.
+    bool Stated = false;
+  };
+  std::optional<DataStretch> dataStretchAt(va_t Addr) const;
   /// The object code indexes at \p Addr: one a symbol sizes, else the
   /// stretch of its data section between the sized objects around it (a
   /// table a compiler emits under an assembler-local label), cut at the data
@@ -3000,6 +3088,7 @@ public:
   /// asks of one address again and again; each answer reads the image's
   /// symbols and relocations.
   std::optional<std::string> stringLiteral(va_t Addr) const;
+  mutable CDataSymbolSizes SymbolSizes;
   mutable std::unordered_map<va_t, std::optional<std::string>> StringLiterals;
   /// The string literalInterior() finds an address inside: where it starts,
   /// its literal, and its array's bytes, the terminator included.

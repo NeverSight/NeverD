@@ -55,6 +55,7 @@
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/backend/ParameterSites.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
@@ -158,6 +159,9 @@ bool handlerResumesFunction(const llvm::Function &Fn) {
 
 /// Holds the frame record's place until the body has named its members.
 constexpr llvm::StringLiteral kFrameRecordMarker = "/*@neverd-frame-record@*/";
+
+/// Holds the place of the words the holds of a definition give it.
+constexpr llvm::StringLiteral kHeldWordsMarker = "/*@neverd-held-words@*/";
 
 /// Whether the C compiler for the original target lets a definition assume
 /// that its callers extended a char or short argument to a full int, as Clang
@@ -1718,15 +1722,27 @@ LLVMCWriter::collectWindowsEHWraps(const llvm::Function &Fn) {
   return AttachBodies({Fallback});
 }
 
-void LLVMCWriter::writeEHWrapOpen(const EHWrapClause &Clause, int Indent) {
+void LLVMCWriter::writeSEHTryOpen(const llvm::BasicBlock *Dispatch,
+                                  int Indent) {
   emitIndent(Indent);
+  OS << "__try {\n";
+  if (!Dispatch || !HeldDispatches.contains(Dispatch))
+    return;
+  PrintedHolds.insert(Dispatch);
+  emitIndent(Indent + 1);
+  OS << c_stub::SEHHold;
+}
+
+void LLVMCWriter::writeEHWrapOpen(const EHWrapClause &Clause, int Indent) {
   switch (Clause.Kind) {
   case EHWrapClause::Kind::SEHExcept:
   case EHWrapClause::Kind::SEHFinally:
-    OS << "__try {\n";
+    writeSEHTryOpen(Clause.Switch ? Clause.Switch->getParent() : nullptr,
+                    Indent);
     break;
   case EHWrapClause::Kind::CxxCatch:
   case EHWrapClause::Kind::CxxCleanup:
+    emitIndent(Indent);
     OS << "try {\n";
     break;
   }
@@ -1852,6 +1868,11 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     for (const llvm::BasicBlock *BB : Clause.Body)
       writeBasicBlock(*BB, Indent + 1);
   };
+  if (Clause.Kind == EHWrapClause::Kind::SEHFinally &&
+      !WrappedFinallyNormalExit.empty()) {
+    emitIndent(Indent + 1);
+    OS << WrappedFinallyNormalExit << " = 1;\n";
+  }
   emitIndent(Indent);
   switch (Clause.Kind) {
   case EHWrapClause::Kind::SEHExcept:
@@ -1868,10 +1889,6 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     // renderFunctionProjection checks, so AbnormalTermination() tells the two
     // apart. A try around every block also returns, and its returns set the
     // normal-exit flag.
-    if (!WrappedFinallyNormalExit.empty()) {
-      emitIndent(Indent + 1);
-      OS << WrappedFinallyNormalExit << " = 1;\n";
-    }
     OS << "} __finally {\n";
     emitIndent(Indent + 1);
     if (WrappedFinallyNormalExit.empty())
@@ -4576,7 +4593,7 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Msvc && Msvc->Kind == MsvcCalleeKind::Format && Have >= 2) {
     if (auto VA = imageDataVA(Call.getArgOperand(1))) {
       if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/false,
-                                     Relocations)) {
+                                     Relocations, &SymbolSizes)) {
         llvm::StringRef Body = *Lit;
         if (Body.consume_front("L"))
           Body.consume_front("\"");
@@ -6553,7 +6570,8 @@ bool LLVMCWriter::instructionIsPrinted(const llvm::Instruction &Inst) {
   if (const auto *Freeze = llvm::dyn_cast<llvm::FreezeInst>(&Inst))
     return !Freeze->use_empty() && !isCallClobberValue(Freeze);
   if (Analysis.Inlinable.count(&Inst) ||
-      Analysis.DeadFrameStores.count(&Inst) || isUnusedCallClobber(Inst))
+      Analysis.DeadFrameStores.count(&Inst) || isUnusedCallClobber(Inst) ||
+      isImportCalleeOnlyCast(Inst))
     return false;
   if ((llvm::isa<llvm::CastInst, llvm::FreezeInst>(&Inst) ||
        isUnknownCopyInst(Inst)) &&
@@ -9865,6 +9883,17 @@ bool LLVMCWriter::uncondBranchFallsIntoEHBoundary(
   return false;
 }
 
+/// Whether writeGoto prints the jump \p From ends in. A funclet's return is the
+/// end of its clause, and a call that unwinds to a funclet goes on with what
+/// prints next or with a goto of its own.
+static bool endsInPrintedJump(const llvm::BasicBlock &From) {
+  const llvm::Instruction *Term = From.getTerminator();
+  if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term))
+    return Invoke->getUnwindDest()->isLandingPad();
+  return llvm::isa<llvm::UncondBrInst, llvm::CondBrInst, llvm::SwitchInst>(
+      Term);
+}
+
 bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
   if (!BB || !BB->getParent() || BB->isLandingPad() || isCatchPadBlock(*BB) ||
       hasCleanupPad(*BB))
@@ -9875,7 +9904,8 @@ bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
   while (Pred && isPrintPassthrough(Pred) && Hops.insert(Pred).second)
     Pred = Pred->getSinglePredecessor();
   const auto *Br = llvm::dyn_cast<llvm::UncondBrInst>(BB->getTerminator());
-  if (!Pred || !Br || !Br->getSuccessor(0) || Br->getSuccessor(0) == BB)
+  if (!Pred || !endsInPrintedJump(*Pred) || !Br || !Br->getSuccessor(0) ||
+      Br->getSuccessor(0) == BB)
     return false;
   const llvm::BasicBlock *Succ = Br->getSuccessor(0);
   if (edgePrintsPhiCopy(BB, Succ))
@@ -10458,7 +10488,7 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
           continue;
         if (Analysis.DeadFrameStores.count(&Inst))
           continue;
-        if (isUnusedCallClobber(Inst))
+        if (isUnusedCallClobber(Inst) || isImportCalleeOnlyCast(Inst))
           continue;
         if ((llvm::isa<llvm::CastInst, llvm::FreezeInst, llvm::PHINode>(
                  &Inst) ||
@@ -10562,6 +10592,15 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       if (auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst)) {
+        // Which members the storage has, or whether the body names it at all,
+        // is known behind the body, and there it is declared.
+        if (AI == SyntheticFrame && (FrameRecord || IndirectFrameRecord)) {
+          CallDeclNames.push_back(rawSourceName(AI));
+          EmittedLocal = true;
+          emitIndent(1);
+          OS << kFrameRecordMarker << "\n";
+          continue;
+        }
         const bool RawFrame =
             Analysis.RawFrameAllocas.count(AI) ||
             (!Analysis.RawFrameLocations.empty() && AI == SyntheticFrame);
@@ -10572,19 +10611,12 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
               !isThisFieldValueHome(AI)) &&
             !isJoinCallArgAlloca(AI) && !allocaHasPrintedLoad(AI))
           continue;
-        auto AllocName = IndirectFrameRecord && AI == SyntheticFrame
-                             ? FrameRecordName
-                             : getName(AI);
+        auto AllocName = getName(AI);
         // Same rule as instruction temps: an alloca declared for a load that
         // the statement walk never prints is not a live local.
         CallDeclNames.push_back(AllocName);
         EmittedLocal = true;
         emitIndent(1);
-        // The body can still name members; the record is declared after it.
-        if (FrameRecord && AI == SyntheticFrame) {
-          OS << kFrameRecordMarker << "\n";
-          continue;
-        }
         OS << allocaAlignment(*AI);
         auto *AllocTy = AI->getAllocatedType();
         if (auto Type = argumentEnum(AI)) {
@@ -10933,6 +10965,26 @@ static bool isRegisterTailTransfer(
   return Return && Return->getReturnValue() == Call && I == End;
 }
 
+bool c_detail::needsWin32RuntimeStorage(const BinaryImage &Image, va_t Entry) {
+  if (!Entry || Image.Arch != Arch::X86 || !Image.isCOFF() ||
+      Image.Bits != Bitness::Bits32 || Image.IsRelocatable)
+    return false;
+  if (c_stub::Win32StackReport::read(Image, Entry) ||
+      c_stub::Win32RegistrationPrologue::read(Image, Entry) ||
+      c_stub::Win32Onexit::read(Image, Entry))
+    return true;
+  // A split prologue owns the report even if its tail, not the prologue,
+  // performs the stores. Check the complete layout at the original entry.
+  for (unsigned Args : {0u, 1u, 3u})
+    if (c_stub::Win32ContextReport::read(Image, Entry, Args))
+      return true;
+  for (unsigned Args : {0u, 1u})
+    if (auto Body = c_stub::win32CxxBody(Image, Entry, Args);
+        Body && Body->Word)
+      return true;
+  return false;
+}
+
 bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
   auto Plain = [&](llvm::Function &F) {
     return SelectedFunctions.contains(F) && !F.isDeclaration() &&
@@ -10988,7 +11040,7 @@ bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
       if (VA == Frame->Check)
         Check = &F;
     }
-    if (!Translate || !Plain(*Translate) || Translate->arg_size() != 2 ||
+    if (!Translate || !Plain(*Translate) || Translate->arg_size() != 1 ||
         !Check || Check->arg_size() != 1 || Check->isVarArg() ||
         Check->getCallingConv() != llvm::CallingConv::C ||
         !Check->getArg(0)->getType()->isIntegerTy(32) ||
@@ -12020,10 +12072,28 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
       }
     }
     if (!Misprinted) {
+      finishHolds(Fn, Text);
       OS << Text;
       return;
     }
   }
+}
+
+void LLVMCWriter::finishHolds(const llvm::Function &Fn, std::string &Text) {
+  const std::string Marker = (kHeldWordsMarker + "\n").str();
+  const size_t At = Text.find(Marker);
+  if (At == std::string::npos)
+    return;
+  Text.erase(At, Marker.size());
+  const llvm::StringSet<> Routines = calledRoutines(Fn);
+  const c_stub::HeldDefinition Held{
+      At, HeldCare, PrintedHolds.size() == HeldDispatches.size(),
+      Opts.TheArch == Arch::X86, &Routines};
+  const auto Finished = c_stub::finishHeldDefinition(
+      Text, Held, [&](llvm::ArrayRef<csyntax::Token> Tokens) {
+        return fitsGeneralRegisters(Fn, Tokens, Routines);
+      });
+  HoldNames |= Finished.Names;
 }
 
 void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
@@ -12055,12 +12125,18 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return E.second.NestedBegin != nullptr;
       });
   ExplicitSEHBlockScopes = BlockScopes.has_value();
+  HeldDispatches.clear();
+  PrintedHolds.clear();
   setupFunction(Fn);
   RegistrationReads.clear();
+  const bool Win32Cleanup =
+      EmitFunctionWrapper && Opts.TheArch == Arch::X86 &&
+      !functionIsCxxEH(Fn) &&
+      llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &Inst) {
+        return llvm::isa<llvm::CleanupPadInst>(Inst);
+      });
   const bool Win32HandlerCleanup =
-      EmitFunctionWrapper && BlockScopes && !HasNestedCleanup && Img &&
-      Opts.TheArch == Arch::X86 && Img->Format == BinaryFormat::COFF &&
-      Img->Bits == Bitness::Bits32 &&
+      Win32Cleanup && BlockScopes && !HasNestedCleanup &&
       llvm::any_of(BlockScopes->Clauses,
                    [](const auto &Entry) {
                      const auto *Pad = Entry.second.Pad;
@@ -12071,10 +12147,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
         return Entry.second.Cleanup != nullptr;
       });
+  // Any function that Clang expands into this one may hold an assembly.
   IndirectFrameRecord =
-      Win32HandlerCleanup && FrameRecord &&
+      Win32Cleanup && SyntheticFrame &&
       SyntheticFrame->getAlign().value() == kSyntheticStackAlignment &&
-      Analysis.RawFrameAllocas.size() == 1;
+      SyntheticFrame->getAllocatedType()->isArrayTy();
   if (Win32HandlerCleanup)
     for (const auto &[BB, Chain] : BlockScopes->Protected) {
       if (Chain.empty())
@@ -12324,13 +12401,23 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
           return Call && Call->getIntrinsicID() == llvm::Intrinsic::x86_fwait;
         });
-    c_stub::writeFaultCare(
-        OS, WaitsInFrame
-                ? c_stub::FaultCare::InMemory
-                : c_stub::careOverFaults(
-                      Fn, Opts.TheArch, [](const llvm::BasicBlock &Pad) {
-                        return llvmcHandlerResumeTarget(&Pad) != nullptr;
-                      }));
+    c_stub::FaultPlan Plan = c_stub::careOverFaults(
+        Fn, Opts.TheArch,
+        [](const llvm::BasicBlock &Pad) {
+          return llvmcHandlerResumeTarget(&Pad) != nullptr;
+        },
+        mayRaise,
+        [this](const llvm::CallBase &Call) { return printedCalleeName(Call); });
+    if (WaitsInFrame)
+      Plan.Care = c_stub::FaultCare::InMemory;
+    HeldDispatches = std::move(Plan.Held);
+    HeldCare = Plan.Care;
+    // On x86 the finished text tells what every `__try` needs.
+    if (Plan.Care == c_stub::FaultCare::Held ||
+        (Opts.TheArch == Arch::X86 && Fn.hasPersonalityFn()))
+      OS << kHeldWordsMarker << "\n";
+    else
+      c_stub::writeFaultCare(OS, Plan.Care);
     if (Fn.hasFnAttribute("neverd.x86_linux_frame")) {
       OS << "/* Physical Linux entry: incoming registers and stack, not a C "
             "call. */\n"
@@ -14560,8 +14647,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         if (!Exits.empty())
           c_stub::beginSEHTransfer(OS.stream(), Opts.TheArch, {Exits.size()},
                                    Exits, Depth);
-        emitIndent(Depth);
-        OS << "__try {\n";
+        writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
       }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       const auto *Next = Stay == Chain.size() ? Following : nullptr;
@@ -14933,14 +15019,20 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       Declarations += Decl;
     Buffered.insert(DeclInsertPos, Declarations);
   }
-  if (FrameRecord)
-    if (const size_t At = Buffered.find(kFrameRecordMarker);
-        At != std::string::npos) {
-      const size_t Start = Buffered.rfind('\n', At) + 1;
-      const size_t End = Buffered.find('\n', At);
-      Buffered.replace(Start, End + 1 - Start,
-                       frameRecordDeclaration(*SyntheticFrame));
+  if (const size_t At = Buffered.find(kFrameRecordMarker);
+      At != std::string::npos) {
+    const size_t Start = Buffered.rfind('\n', At) + 1;
+    const size_t End = Buffered.find('\n', At);
+    std::string Declaration;
+    if (FrameRecord) {
+      Declaration = frameRecordDeclaration(*SyntheticFrame);
+    } else if (const std::string Name = rawSourceName(SyntheticFrame);
+               firstNameUseOutsideDecl(Buffered, Name)) {
+      Declaration = c_stub::win32AlignedBytes(
+          SyntheticFrame->getAllocatedType()->getArrayNumElements(), Name);
     }
+    Buffered.replace(Start, End + 1 - Start, Declaration);
+  }
   std::vector<std::string> DropNames = CallDeclNames;
   DropNames.insert(DropNames.end(), FoldedLocalNames.begin(),
                    FoldedLocalNames.end());

@@ -7,14 +7,17 @@
 #include "COFFExceptionDetail.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFException.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace neverd::coff_loader::detail {
 
@@ -74,7 +77,9 @@ bool isCoveredByRuntimeFunction(const BinaryImage &Img,
   return false;
 }
 
-bool parseSEH(ExceptionFunction &F, const BinaryImage &Img) {
+static bool readScopes(ExceptionFunction &F, const BinaryImage &Img,
+                       SEHExceptionInfo &Info,
+                       std::vector<SEHScopeRecord> &Empty) {
   auto Count = readScalar<uint32_t>(Img, F.HandlerDataVA);
   if (!Count || *Count > MaxLanguageRecords) {
     diagnose(F, ExceptionParseStatus::Malformed,
@@ -96,9 +101,7 @@ bool parseSEH(ExceptionFunction &F, const BinaryImage &Img) {
     return false;
   }
 
-  SEHExceptionInfo Info;
   Info.Scopes.reserve(*Count);
-  std::vector<SEHScopeRecord> Empty;
   for (uint32_t I = 0; I < *Count; ++I) {
     const uint8_t *R = Records + uint64_t(I) * 16;
     uint32_t BeginRVA = readLE<uint32_t>(R);
@@ -178,6 +181,14 @@ bool parseSEH(ExceptionFunction &F, const BinaryImage &Img) {
     else
       Info.Scopes.push_back(std::move(Scope));
   }
+  return true;
+}
+
+bool parseSEH(ExceptionFunction &F, const BinaryImage &Img) {
+  SEHExceptionInfo Info;
+  std::vector<SEHScopeRecord> Empty;
+  if (!readScopes(F, Img, Info, Empty))
+    return false;
   for (const SEHScopeRecord &Scope : Empty) {
     const std::string Note = "SEH scope at 0x" +
                              llvm::utohexstr(Scope.GuardedRange.Begin) +
@@ -194,3 +205,47 @@ bool parseSEH(ExceptionFunction &F, const BinaryImage &Img) {
 }
 
 } // namespace neverd::coff_loader::detail
+
+namespace neverd::coff_loader {
+
+bool isEmptySEHFinally(const BinaryImage &Img, const ExceptionFunction &Parent,
+                       va_t Entry) {
+  if (!Parent.SEH || Parent.SEH->Scopes.empty() || !Parent.HandlerDataVA ||
+      Parent.ParseStatus != ExceptionParseStatus::Complete ||
+      (Parent.Personality != ExceptionPersonality::CSpecificHandler &&
+       Parent.Personality != ExceptionPersonality::GSHandlerCheckSEH) ||
+      Img.Format != BinaryFormat::COFF || Img.IsRelocatable ||
+      !Img.BytePatchRanges.empty())
+    return false;
+  // Only a table with omitted rows can answer this question. Decode those
+  // on demand, keeping empty ranges out of every active scope index.
+  const auto Count = detail::readScalar<uint32_t>(Img, Parent.HandlerDataVA);
+  if (!Count || *Count <= Parent.SEH->Scopes.size())
+    return false;
+  ExceptionFunction Probe;
+  Probe.CodeRange = Parent.CodeRange;
+  Probe.HandlerDataVA = Parent.HandlerDataVA;
+  SEHExceptionInfo Info;
+  std::vector<SEHScopeRecord> Empty;
+  // The live table must still match the one the loader accepted. Compare
+  // encoded fields, leaving later refinements of GuardedCodeEnd alone.
+  auto SameScope = [](const SEHScopeRecord &A, const SEHScopeRecord &B) {
+    return A.GuardedRange.Begin == B.GuardedRange.Begin &&
+           A.GuardedRange.End == B.GuardedRange.End && A.Kind == B.Kind &&
+           A.FilterOrFinallyVA == B.FilterOrFinallyVA &&
+           A.HandlerVA == B.HandlerVA && A.ContinuationVA == B.ContinuationVA &&
+           A.NormalizedFilterVA == B.NormalizedFilterVA &&
+           A.ParseStatus == B.ParseStatus;
+  };
+  if (!detail::readScopes(Probe, Img, Info, Empty) ||
+      Probe.ParseStatus != ExceptionParseStatus::Complete ||
+      !llvm::equal(Info.Scopes, Parent.SEH->Scopes, SameScope))
+    return false;
+  return llvm::any_of(Empty, [&](const SEHScopeRecord &Scope) {
+    return Scope.Kind == SEHScopeKind::Finally &&
+           Scope.FilterOrFinallyVA == Entry &&
+           Parent.ownsCode(Scope.GuardedRange.Begin);
+  });
+}
+
+} // namespace neverd::coff_loader

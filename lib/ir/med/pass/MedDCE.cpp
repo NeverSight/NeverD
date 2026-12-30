@@ -15,6 +15,7 @@
 
 #include "../X86/I386RegisterSetup.h"
 #include "../abi/MedABIPassDetail.h"
+#include "MedLiveValues.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -1221,11 +1222,14 @@ std::optional<FrameByteRuns> parentFrameReads(MedFunc &Callback, Arch TheArch,
       }))
     return std::nullopt;
   // What it keeps of the address in its own frame must rest there.
-  if (!Kept.empty() &&
-      unreadFrameStores(Callback, TheArch, Format, {}, [&](const MedOp &Op) {
-        return Kept.count(&Op) != 0;
-      }) != Kept)
-    return std::nullopt;
+  if (!Kept.empty()) {
+    const auto Readers = frameStoreReaders(Callback, TheArch, Format, {});
+    if (llvm::any_of(Kept, [&](const MedOp *Store) {
+          const auto Own = Readers.find(Store);
+          return Own == Readers.end() || !Own->second.empty();
+        }))
+      return std::nullopt;
+  }
   return Reads;
 }
 } // namespace
@@ -1247,14 +1251,21 @@ std::map<va_t, FrameByteRuns> callbackFrameReads(std::vector<MedFunc> &Funcs,
 }
 
 std::optional<FrameByteRuns>
-frameReadsByCallbacks(const MedFunc &Func,
+frameReadsByCallbacks(const MedFunc &Func, BinaryFormat Format,
                       const std::map<va_t, FrameByteRuns> &CallbackReads) {
   FrameByteRuns Reads;
   const auto &EH = Func.ExceptionMetadata;
-  if (!EH)
+  // A landing pad is code of the function itself.
+  if (!EH || Format != BinaryFormat::COFF || EH->Itanium)
     return Reads;
-  if (!EH->SEH || EH->Cxx)
+  if (EH->Cxx)
     return std::nullopt;
+  // __GSHandlerCheck only tests the stack guard.
+  if (!EH->SEH)
+    return EH->Personality == ExceptionPersonality::None ||
+                   EH->Personality == ExceptionPersonality::GSHandlerCheck
+               ? std::optional(Reads)
+               : std::nullopt;
   for (const SEHScopeRecord &Scope : EH->SEH->Scopes) {
     if (Scope.Kind == SEHScopeKind::CatchAll)
       continue;
@@ -1380,18 +1391,12 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
     for (MedOp &Op : Block.Ops)
       if (Op.Opcode == NdOp::LOAD)
         Op.SourceObserved = false;
-  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
   llvm::DenseMap<ValueId, llvm::SmallVector<MedOp *, 1>, DCEValueKeyInfo>
       OpDefs;
-  llvm::DenseMap<ValueId, const PhiNode *, DCEValueKeyInfo> PhiDefs;
-  for (MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      if (Phi.Output.Id >= 0)
-        PhiDefs.try_emplace(idOf(Phi.Output), &Phi);
+  for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
       if (Op.Output.Id >= 0)
         OpDefs[idOf(Op.Output)].push_back(&Op);
-  }
   // The load a value is a copy or a part of.
   const auto LoadOf = [&](MedVar V) -> MedOp * {
     for (int Depth = 0; Depth < limits::kMaxStackPtrTraceDepth; ++Depth) {
@@ -1416,60 +1421,17 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
         if (const MedOp *Load = LoadOf(Op.Inputs[1]);
             Load && Probes.isTouch(Block, I, *Load))
           Op.SourceObserved = true;
-  std::set<const MedOp *> Unread;
-  if (const auto Reads = frameReadsByCallbacks(Func, CallbackReads))
-    Unread =
-        unreadFrameStores(Func, TheArch, Format, *Reads, [&](const MedOp &Op) {
-          return LoadOf(Op.Inputs[1]) != nullptr;
-        });
-  llvm::DenseSet<ValueId, DCEValueKeyInfo> Read;
-  std::vector<ValueId> Worklist;
-  const auto MarkRead = [&](const MedVar &V) {
-    if (V.Id >= 0 && Read.insert(idOf(V)).second)
-      Worklist.push_back(idOf(V));
-  };
-  const auto MarkInputs = [&](const MedOp &Op) {
-    for (uint8_t I = 0; I < Op.NumInputs; ++I)
-      MarkRead(Op.Inputs[I]);
-  };
-  visitReturnedRegisters(Func, TRI, MarkRead);
-  for (const MedBlock &Block : Func.Blocks)
-    for (const MedOp &Op : Block.Ops)
-      if (Unread.count(&Op))
-        MarkRead(Op.Inputs[0]);
-      else if (readsInputsForEffect(Func, TRI, Op))
-        MarkInputs(Op);
-  for (const MedCallInfo &Call : Func.CallInfos)
-    for (const MedVar &Argument : Call.Args)
-      MarkRead(Argument);
-  for (const MedCallClobber &Clobber : Func.CallClobbers)
-    if (Clobber.PreservedPrefixSize > 0)
-      MarkRead(Clobber.PreservedInput);
-  const auto Propagate = [&] {
-    while (!Worklist.empty()) {
-      const ValueId Key = Worklist.back();
-      Worklist.pop_back();
-      if (const auto Phi = PhiDefs.find(Key); Phi != PhiDefs.end()) {
-        for (const auto &Incoming : Phi->second->Args)
-          MarkRead(Incoming.second);
-        if (Phi->second->ExceptionalEntry)
-          MarkRead(*Phi->second->ExceptionalEntry);
-      }
-      if (const auto Ops = OpDefs.find(Key); Ops != OpDefs.end())
-        for (const MedOp *Op : Ops->second)
-          MarkInputs(*Op);
-    }
-  };
-  Propagate();
+  const std::optional<FrameByteRuns> Reads =
+      frameReadsByCallbacks(Func, Format, CallbackReads);
+  LiveValues Live(Func, TheArch, Format, Reads ? &*Reads : nullptr);
   for (MedBlock &Block : llvm::reverse(Func.Blocks))
     for (size_t I = Block.Ops.size(); I-- > 0;) {
       MedOp &Op = Block.Ops[I];
       if (Op.Opcode != NdOp::LOAD || isEssential(Op) ||
-          Read.count(idOf(Op.Output)) || !Probes.mayFault(Block, I))
+          Live.contains(Op.Output) || !Probes.mayFault(Block, I))
         continue;
       Op.SourceObserved = true;
-      MarkInputs(Op);
-      Propagate();
+      Live.keep(Block, Op);
     }
 }
 } // namespace

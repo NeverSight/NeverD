@@ -317,7 +317,8 @@ void HighCWriter::writeX87ContextHelpers(const std::vector<HighFunc> &Funcs) {
     Visit(E->IndirectTarget);
   };
   for (const auto &F : Funcs)
-    walkStmts(F.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+    walkStmts(F.Body,
+              [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   for (auto &[K, Name] : X87ContextHelperNames) {
     Name = GlobalIdentifierAllocator.allocate(helperStem(K));
     const auto [Id, Selector, Space] = K;

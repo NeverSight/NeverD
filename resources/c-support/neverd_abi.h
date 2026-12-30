@@ -46,6 +46,12 @@ extern "C" {
    type, fn and the storage first: R (*)(void *, void *, A...). */
 void neverd_aarch64_call_with_result(void);
 
+#if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
+/* The Windows ARM64 interlocked helper's feature value. The caller owns the
+   shared state word and both stores that publish it. */
+unsigned int neverd_aarch64_windows_lse(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

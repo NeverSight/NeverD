@@ -28,6 +28,7 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/types/HeaderLibrary.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -8982,6 +8983,60 @@ TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
   const std::string Kept = body(Source, "keep");
   ASSERT_FALSE(Kept.empty()) << Source;
   EXPECT_EQ(Kept.find("))();"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AnOptionalTableIndexNeedsItsOwnArgumentSetup) {
+  // visit((i & 8) ? &table[i & 7] : 0, i). GCC uses RDX only as the
+  // scaled index on the non-null path. On the null path reading it as a
+  // third operand would trap. The other callers supply a third word or
+  // use the incoming RDX in their test, then forward it on the null path.
+  constexpr va_t Both = Text + 0x40, Forward = Text + 0x80;
+  constexpr va_t Stub = Text + 0xC0, Table = 0x402000;
+  std::vector<uint8_t> Code(0xE0, 0xCC);
+  for (va_t Entry : {Text, Both, Forward}) {
+    // mov rsi,rdi; xor edi,edi
+    std::vector<uint8_t> B = {0x48, 0x89, 0xFE, 0x31, 0xFF};
+    if (Entry == Both)
+      B.insert(B.end(), {0xBA, 17, 0, 0, 0}); // mov edx,17
+    if (Entry == Forward)
+      B.insert(B.end(), {0xF6, 0xC2, 8}); // test dl,8
+    else
+      B.insert(B.end(), {0x40, 0xF6, 0xC6, 8}); // test sil,8
+    // je join; mov rdx,rsi; lea rax,[rip+table]
+    B.insert(B.end(), {0x74, 17, 0x48, 0x89, 0xF2, 0x48, 0x8D, 0x05});
+    for (uint8_t Byte : rel32(Entry + B.size() + 4, Table))
+      B.push_back(Byte);
+    // and edx,7; lea rdi,[rax+rdx*4]; join: jmp visit@PLT
+    B.insert(B.end(), {0x83, 0xE2, 7, 0x48, 0x8D, 0x3C, 0x90, 0xE9});
+    for (uint8_t Byte : rel32(Entry + B.size() + 4, Stub))
+      B.push_back(Byte);
+    put(Code, Entry, B);
+  }
+  auto Img = makeImportImage(
+      std::move(Code),
+      {{Text, "pick"}, {Both, "both_paths"}, {Forward, "forward_word"}},
+      {{Stub, "neverd_visit"}});
+  addReadOnlyData(Img, Table, std::string(32, 'A'));
+  for (const auto Entry : {Text, Both, Forward}) {
+    SCOPED_TRACE(Entry);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Entry, Stub};
+    auto Result = Pipeline().run(Img, Ctx, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Caller = llvm::find_if(
+        Result.MedFuncs, [&](const auto &Func) { return Func.Entry == Entry; });
+    ASSERT_NE(Caller, Result.MedFuncs.end());
+    const auto &Calls = Caller->CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    EXPECT_EQ(Calls.front().Args.size(), Entry == Text ? 2u : 3u);
+  }
+  for (const auto &Source : {liftWhole(Img), liftWhole(Img, /*LLVM=*/true)}) {
+    const auto Caller = body(Source, "pick");
+    EXPECT_NE(Caller.find("neverd_visit("), std::string::npos) << Source;
+    EXPECT_EQ(Caller.find("__builtin_trap"), std::string::npos) << Caller;
+  }
 }
 
 TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {

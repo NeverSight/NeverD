@@ -232,7 +232,9 @@ void settleWindowsStartupCalls(const BinaryImage &Image, MedFunc &F,
         return nullptr;
       const auto &S = B.Ops[Call.OpIdx - Back];
       if (S.Dead || S.Opcode != NdOp::STORE || S.Addr != Op.Addr - Distance ||
-          S.NumInputs != 2 || S.Inputs[0].Kind != MedVar::Reg ||
+          S.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          S.MemoryOrdering != NdMemoryOrdering::None || S.NumInputs != 2 ||
+          S.Inputs[0].Kind != MedVar::Reg || S.Inputs[0].Size != 4 ||
           S.Inputs[0].RegOff != x86reg::RSP || S.Inputs[1].Size != 4)
         return nullptr;
       return &S.Inputs[1];
@@ -246,10 +248,11 @@ void settleWindowsStartupCalls(const BinaryImage &Image, MedFunc &F,
         Call.ArgumentsFromPrototype = true;
       }
     }
-    // An omitted application entry can otherwise receive an ECX clobber
-    // in place of the three words pushed by the CRT (envp, argv, argc).
-    if (Call.Args.size() == 1 && Call.Args[0].Kind == MedVar::Reg &&
-        Call.Args[0].RegOff == x86reg::RCX &&
+    // An omitted entry can have no observed parameter reads or only
+    // a spurious ECX input. The CRT still passes envp, argv and argc.
+    if ((Call.Args.empty() ||
+         (Call.Args.size() == 1 && Call.Args[0].Kind == MedVar::Reg &&
+          Call.Args[0].RegOff == x86reg::RCX)) &&
         llvm::support::endian::read32le(Code) == 0x30ff5657 &&
         Code[9] == 0x83 && Code[10] == 0xc4 && Code[11] == 12) {
       const auto *Count = Store(1, 2);

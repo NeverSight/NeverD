@@ -315,6 +315,8 @@ private:
   // function visit each definition once; a system over the limit refuses its
   // values.
   std::optional<JointOffset> jointStackOffset(const MedVar &Root) {
+    if (const MedVar *Native = containedAddress(Root))
+      return jointStackOffset(*Native);
     using Frame = detail::AffineFrameState;
     JointWork = {kMaxJointSteps, true};
     JointFrame.clearEquations();
@@ -817,21 +819,29 @@ private:
     if (!FollowJoins || AddressBytes != 4 || Op.Dead ||
         Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
         Op.Output.Size != AddressBytes ||
-        Op.Inputs[0].Size != sizeof(uint64_t) ||
         !stableScalarConstant(Op.Inputs[1]) || Op.Inputs[1].ConstVal != 0 ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         !Op.IntrinsicOutputs.empty())
       return nullptr;
-    const auto Carrier = scalarDefinition(Op.Inputs[0]);
-    if (!Carrier || !*Carrier || (*Carrier)->Opcode != NdOp::INT_ZEXT ||
-        (*Carrier)->NumInputs != 1 ||
-        (*Carrier)->Inputs[0].Size != AddressBytes || ++Steps > kMaxProofSteps)
-      return nullptr;
     // LEA returns the low native pointer from a zero-extended address
     // container. Charge the skipped extension and use this same relation in
     // exact, component and one-sided proofs, including loop backedges.
-    return &(*Carrier)->Inputs[0];
+    const MedVar *Native = containedAddress(Op.Inputs[0]);
+    return Native && ++Steps <= kMaxProofSteps ? Native : nullptr;
+  }
+
+  /// The native pointer in \p Container, the zero-extended 64-bit value a
+  /// 32-bit target's memory accesses take it in, or null.
+  const MedVar *containedAddress(const MedVar &Container) const {
+    if (!FollowJoins || AddressBytes != 4 || Container.Size != sizeof(uint64_t))
+      return nullptr;
+    const auto Carrier = scalarDefinition(Container);
+    return Carrier && *Carrier && (*Carrier)->Opcode == NdOp::INT_ZEXT &&
+                   (*Carrier)->NumInputs == 1 &&
+                   (*Carrier)->Inputs[0].Size == AddressBytes
+               ? &(*Carrier)->Inputs[0]
+               : nullptr;
   }
 
   llvm::ConstantRange scalarSlice(const MedVar &Value, unsigned Offset,

@@ -18,6 +18,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 
 #include "AArch64/UnsignedGuard.h"
+#include "ConstantSlotCalls.h"
 #include "InstructionConstants.h"
 #include "LowStackOffsets.h"
 #include "MachO/DarwinThreadLocalCalls.h"
@@ -39,6 +40,7 @@
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -2406,14 +2408,12 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
                           << llvm::utohexstr(Func.Entry) << "\n");
   Func.AnalysisOnly |= AnalysisRecoveryUsed;
   if (AnalysisRecoveryUsed)
-    for (auto &Table : Func.JumpTables) {
-      Table.AnalysisOnly = true;
-      Table.SuppressibleRelocationSlots.clear();
-      Table.AuthenticatedTableLoads.clear();
-    }
+    for (auto &Table : Func.JumpTables)
+      markX86AnalysisDispatch(Table);
   canonicalizePrologueStackAllocation(Img, Func, StackProbes);
   canonicalizeStackClashProbeLoops(Img, Func);
   liftDarwinThreadLocalCalls(Img, Func);
+  callConstantSlotsDirectly(Img, Func);
   return Func;
 }
 

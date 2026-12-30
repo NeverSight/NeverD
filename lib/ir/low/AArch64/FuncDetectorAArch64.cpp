@@ -176,10 +176,21 @@ struct CallbackArgument {
   size_t Length;
 };
 
+bool writablePointer(const BinaryImage &Img, va_t Base, uint64_t Offset) {
+  constexpr auto Width = sizeof(uint64_t);
+  if (InvalidVA - Base < Offset + Width - 1)
+    return false;
+  const va_t Slot = Base + Offset;
+  const Section *S = Img.getSectionFor(Slot);
+  return S && !S->isExecutable() && S->isWritable() &&
+         S->contains(Slot + Width - 1) && Img.readVA(Slot, Width);
+}
+
 // A linked Windows ARM64 leaf may have no unwind entry, even when a
 // different function passes its address as a callback. Only inspect the
 // selected callers' unwind ranges. The page base by itself names no code.
-std::optional<CallbackArgument> callbackArgument(const uint8_t *P, va_t PC,
+std::optional<CallbackArgument> callbackArgument(const BinaryImage &Img,
+                                                 const uint8_t *P, va_t PC,
                                                  size_t Left) {
   using namespace aarch64;
   const uint32_t Page = readLE<uint32_t>(P);
@@ -199,15 +210,32 @@ std::optional<CallbackArgument> callbackArgument(const uint8_t *P, va_t PC,
   // Follow only the exact page/load/call chain, never a clobber of X0.
   size_t At = 8;
   unsigned Reg = 0;
+  bool ExactSlot = false;
   if ((Next & kADRP_Mask) == kADRP_Op) {
     Reg = Next & kRdMask;
     if (!Reg || Reg == kRdMask || Left < 20)
       return std::nullopt;
     At += 4;
+    // A caller can keep the address of the pointer slot across calls:
+    // ADRP Xp; ADD Xs, Xp, #offset; LDR Xt, [Xs]; BLR Xt. Neither
+    // address calculation nor the load may overwrite the argument.
+    const auto Slot = readLE<uint32_t>(P + At);
+    if ((Slot & ~(branch::A64AddImm12.mask() | kRdMask)) ==
+        (0x91000000u | (Reg << 5))) {
+      const auto Offset = branch::A64AddImm12.extract(Slot);
+      Reg = Slot & kRdMask;
+      if (!Reg || Reg == kRdMask || Left < 24 || Offset % sizeof(uint64_t) ||
+          Img.hasBytePatchIn(PC, 24) ||
+          !writablePointer(Img, *decodePCRelativeAddress(Next, PC + 8), Offset))
+        return std::nullopt;
+      ExactSlot = true;
+      At += 4;
+    }
   }
   const uint32_t Load = readLE<uint32_t>(P + At);
   if ((Load & 0xFFC00000u) == 0xF9400000u) {
-    if (Left - At < 8 || (Reg && ((Load >> 5) & kRdMask) != Reg))
+    if (Left - At < 8 || (Reg && ((Load >> 5) & kRdMask) != Reg) ||
+        (ExactSlot && branch::A64AddImm12.extract(Load)))
       return std::nullopt;
     Reg = Load & kRdMask;
     if (!Reg || Reg == kRdMask)
@@ -247,14 +275,8 @@ bool isPointerTail(const BinaryImage &Img, va_t Start) {
       readLE<uint32_t>(P + 8) != (0xD61F0000u | (Loaded << 5)))
     return false;
   const va_t Base = *decodePCRelativeAddress(Page, Start);
-  constexpr auto Width = sizeof(uint64_t);
-  const auto Offset = branch::A64AddImm12.extract(Load) * Width;
-  if (InvalidVA - Base < Offset + Width - 1)
-    return false;
-  const va_t Slot = Base + Offset;
-  const Section *S = Img.getSectionFor(Slot);
-  return S && !S->isExecutable() && S->isWritable() &&
-         S->contains(Slot + Width - 1) && Img.readVA(Slot, Width);
+  return writablePointer(Img, Base,
+                         branch::A64AddImm12.extract(Load) * sizeof(uint64_t));
 }
 
 } // namespace
@@ -280,7 +302,7 @@ void FuncDetector::addWindowsArm64Callbacks(
     if (!P || !Img.hasExecutableCodeOwnerRange(Entry, Size))
       continue;
     for (size_t I = 0; Size - I >= 12; I += 4) {
-      const auto Arg = callbackArgument(P + I, Entry + I, Size - I);
+      const auto Arg = callbackArgument(Img, P + I, Entry + I, Size - I);
       if (!Arg || overlapsData(Img, Entry + I, Arg->Length))
         continue;
       const va_t Target = Arg->Target;

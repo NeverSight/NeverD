@@ -20,6 +20,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
+#include "neverd/ir/med/MedDispatchSlots.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -632,7 +633,10 @@ std::vector<int> highBlockLayout(const MedFunc &Med,
     Stack.pop_back();
   }
   std::vector<int> Order(Post.rbegin(), Post.rend());
-  for (int I = 0; I < Count; ++I)
+  // The walk only follows ordinary edges. A handler it did not visit can
+  // contain a split instruction too. Keep its effect next to the guard:
+  // a jump to the shared address would rerun the guard.
+  for (int I : AddressOrder)
     if (!Seen[I])
       Order.push_back(I);
   if (SEHOnly) {
@@ -711,6 +715,7 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
   }
 
   planDispatchSelectors(Med);
+  const auto DispatchReads = aarch64DispatchReads(Med, Image);
 
   std::set<int> Dispatched = TreeInterior;
   for (const auto &[Root, Tree] : TreeAt)
@@ -755,9 +760,12 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
         insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCall(Func, CurBlock, CurOp);
         break;
-      case NdOp::INTRINSIC:
-        lowerIntrinsic(Func, CurBlock, CurOp, OpIdx);
+      case NdOp::INTRINSIC: {
+        const auto It = DispatchReads.find(&CurOp);
+        lowerIntrinsic(Func, CurBlock, CurOp, OpIdx,
+                       It == DispatchReads.end() ? 0 : It->second);
         break;
+      }
       case NdOp::INDIR_CALL:
         insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCallInd(Func, CurBlock, CurOp);

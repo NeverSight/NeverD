@@ -7,6 +7,7 @@
 #include "RegistrationRoots.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
@@ -74,15 +75,30 @@ RegistrationRoots::RegistrationRoots(const LowFunc &Low, Arch Architecture,
                  (State && State->Display && State->Display->FrameFromEntry));
   Realigned = HasCxxFrame && Low.Entry == EH.CodeRange.Begin &&
               realignedRegistrationFrameCoordinate(EH, State).has_value();
-  // A handler prints in this frame, whatever stack the runtime runs it on.
+  // A handler prints in this frame, whatever stack the runtime runs it on: an
+  // `__except` body on the frame's own, a filter and a `__finally` body one
+  // call below it.  The return address that call pushes is no word of the
+  // frame, whose lowest one a filter may write.
   if (Direct && HasSEHFrame && State && State->Display &&
-      State->Display->StackFromEntry)
+      State->Display->StackFromEntry) {
+    const int32_t Stack = *State->Display->StackFromEntry;
+    const auto Enter = [&](va_t Root, bool Called) {
+      if (Root)
+        RestoredStacks.emplace(
+            Root, std::make_pair(va_t(0), Stack + (Called ? 0 : 4)));
+    };
+    for (const auto &Scope : Chain.Scopes) {
+      Enter(Scope.HandlerVA, Scope.IsFinally);
+      Enter(Scope.FilterVA, true);
+    }
+  }
+  if (HasSEHFrame && State && State->Display && State->Display->FrameFromEntry)
     for (const auto &Scope : Chain.Scopes)
-      for (const va_t Root : {Scope.HandlerVA, Scope.FilterVA})
-        if (Root)
-          RestoredStacks.emplace(
-              Root,
-              std::make_pair(va_t(0), *State->Display->StackFromEntry + 4));
+      if (Scope.FilterVA)
+        FilterFrames.emplace(
+            Scope.FilterVA,
+            static_cast<int32_t>(registration_display::runtimeFramePointer(
+                *State->Display, Chain)));
   if (!(Direct || Realigned) || !HasCxxFrame || !State)
     return;
   // The decompile view reads a direct frame's continuations from its catches'
@@ -223,7 +239,7 @@ RegistrationRoots::restoredStack(const MedBlock &Block) const {
 }
 
 void RegistrationRoots::initialize(
-    MedOp &Op, bool RuntimeRoot, bool Callback,
+    MedOp &Op, const MedBlock &Block, bool RuntimeRoot, bool Callback,
     std::optional<std::pair<va_t, int32_t>> RestoredSP) const {
   const auto &Value = Op.Output;
   if (!(Direct || Realigned) || !RuntimeRoot || Value.Kind != MedVar::Reg ||
@@ -236,7 +252,10 @@ void RegistrationRoots::initialize(
           : nullptr;
   if (Value.RegOff == TRI.FramePointer && Display && Display->FrameFromEntry) {
     Op.RegistrationRoot = MedOp::RegistrationRootKind::DisplayFramePointer;
-    Op.RegistrationStackOffset = *Display->FrameFromEntry;
+    const auto Filter = FilterFrames.find(Block.StartAddr);
+    Op.RegistrationStackOffset = Filter == FilterFrames.end()
+                                     ? *Display->FrameFromEntry
+                                     : Filter->second;
   } else if (Value.RegOff == TRI.FramePointer) {
     Op.RegistrationRoot =
         Realigned ? MedOp::RegistrationRootKind::RealignedFramePointer

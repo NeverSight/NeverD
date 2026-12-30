@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -57,6 +58,11 @@ std::optional<MedSlotKey> medAddressSlotKey(const MedVar &V,
                                             const MedDefLookup &DefOf,
                                             int Depth = 0,
                                             bool ThroughRegs = false);
+
+/// Byte extents proved for individual indexed reads of dense AArch64
+/// dispatch tables in a linked PE. Only the named occurrence has that bound.
+std::map<const MedOp *, uint32_t>
+aarch64DispatchReads(const MedFunc &Med, const BinaryImage *Image);
 
 /// The scaled index of the table load \p Target flows from within \p Blk,
 /// forwarding through a spill of the target to a slot of the same block.

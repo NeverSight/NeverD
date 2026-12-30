@@ -1294,18 +1294,30 @@ An ELF image's pointer slot that a single RELATIVE relocation starts at one
 of its function entries, inside PT_GNU_RELRO, holds that function once the
 dynamic linker has relocated it, and no instruction of the image can change
 it: `elf_loader::recordConstantCodeSlots` adds it to
-`BinaryImage::ConstantCodeSlots`, beside MinGW's `__imp_` variables. CFG
-construction lifts an x86 call through such a slot (`call *f@GOTPCREL(%rip)`)
-as the direct call of the function (`rewriteConstantCodeSlotCall`), before
-the no-return proof, its function's register summary or the conversion to
-MedIR reads the call; LowToMed's own rewrite of such calls came after the
-summaries had taken them for unknown ones. Rust calls its crates' routines
+`BinaryImage::ConstantCodeSlots`, beside MinGW's `__imp_` variables.
+`constantCodeSlotTarget` also recognizes a read-only pointer to a function
+entry when the loader can prove the relocated value or the image loads
+at its link address. Imports and runtime-owned slots keep their own bindings.
+
+On x86 the decoder resolves `call *f@GOTPCREL(%rip)` before the no-return
+proof (`rewriteConstantCodeSlotCall`). After block construction,
+`callConstantSlotsDirectly` can also resolve `mov rax, [slot]` followed by
+`call rax` before computing register summaries and return contracts. It
+requires an ordinary, full-width load. The reaching definition must be in
+the same block or on a chain of single predecessors without intervening
+calls or independent entries (`loadedCallSlot`). Mode-tagged transfers,
+PowerPC64 ELFv1 descriptors and Apple AArch64 calls retain their existing
+target proofs.
+
+`static const struct ops table = {pair, wide}` called so
+returned one register of the struct or `__int128` its routine returns, and Go
+lost the argument in RAX of a call through a closure that captures nothing,
+whose register was not the platform's. Rust calls its crates' routines
 through these slots: gimli's `Object::search_symtab` was refused for the
 high half of the record its forwarded call returns, in all eight Rust Linux
 images, and 2,952 placeholders went over the corpus (150 came, where a
 callee's contract now asks for an argument its caller cannot name). A slot
-outside RELRO or one another relocation also names stays a variable, as does
-a pointer loaded from a slot and called through a register.
+outside RELRO or one another relocation also names stays a variable.
 The no-return screen also sends to the proof a callee whose every return
 follows, in straight-line code no branch enters, a call that cannot come
 back: into a routine stated or known by name never to return, or into a
@@ -1731,9 +1743,12 @@ output finds that exact shape; the guard that turns interprocedural passes off
 in a module with an `optnone` definition (`registerOptNoneInterproceduralGuard`)
 leaves adapters out, since only the runtime takes an adapter's address. Any other callback keeps
 `llvm.localaddress()`, and the gate refuses one that uses the
-EstablisherFrame it is passed (`sehCallbackUsesOriginalFrame`). A helper a
-compiler outlined
-reads its parent's locals through `llvm.localrecover`, after
+EstablisherFrame it is passed (`sehCallbackUsesOriginalFrame`). Native IR marks
+callback definitions `optnone` to preserve the shape the gate checks. LLVM C
+optimizes each callback as a separate function. This exposes the bits the
+callback actually uses, so an unread part of a local cannot make the source
+trap on an unknown value. A helper outlined by the compiler reads its
+parent's locals through `llvm.localrecover`, after
 `llvm.eh.recoverfp` in a filter, which that frame is for, and stays accepted.
 Keeping the argument in a home (an alloca only loads and stores name, as a
 lifted register is) or in the callback's own frame is no use of it until a
@@ -6453,10 +6468,10 @@ calls through it. Such a variable of an x86 or x64 image's symbol table that
 holds one of the image's function entries is constant when nothing changes or
 lets it escape: every instruction a linear sweep of the code finds naming it,
 resynchronized at the entries the metadata gives, reads it, and no pointer in
-data or export names it (`recordConstantCodeSlots`, `ConstantCodeSlots`).
-LowToMed then lowers a call through it as a call to that function, which both
-C routes print. A lazy binding, which the function it starts at rewrites,
-stays a variable the call loads.
+data or export names it (`recordConstantCodeSlots`, `ConstantCodeSlots`). A
+call through it is then a call of that function (`constantCodeSlotTarget`),
+which both C routes print. A lazy binding, which the function it starts at
+rewrites, stays a variable the call loads.
 
 Whole-module LLVM C is one translation unit a C compiler builds. Every
 definition is declared before the bodies, one an unwind record marks for
@@ -6477,6 +6492,17 @@ as a body lifted under an import's name does; in a Windows program so does
 one named like a routine the mingw-w64 headers declare (`__mingw_printf`,
 `MinGWHeaderFunctions.inc`), and in a whole module `main`, which C holds to
 the signature it gives main.
+
+Both C emitters reserve a double-word compiler helper's linker name when
+translating a complete linked ELF containing a private copy. The helper
+table supplies the target word size. The function symbol must identify
+the translated entry, with no dynamic export or import binding.
+For example, an i386 compiler may lower a remainder in the translated
+body of `__umoddi3` to a call to `__umoddi3`. The image's copy takes an
+address suffix so this new call reaches the compiler runtime. Calls from
+the image keep targeting the translated copy. Selected functions retain
+their original linking convention.
+
 An address into a byte array the module defines is an offset into it, in a
 global's initializer as in code, and an import a global names is declared
 before the globals. A function with Windows exception handling includes
@@ -7396,6 +7422,15 @@ by the double it left in XMM0, and the return contracts read such a return
 as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
+
+A Win32 function that links an exception registration reads the head of the
+thread's list at `fs:[0]` on entry and restores it on exit. A complete
+pointer load or store can leave the link in EAX. The return analysis treats
+that link as a runtime value only for a function with its own registration.
+A caller that consumes the value keeps the result. HighC lets `__try`
+supply the link and restore, hiding reads used only to save the link in
+the frame or put it back (`collectRegistrationStatements`). Reads with
+other uses, accesses to other fields and partial accesses remain visible.
 
 On linked ARM32 ELF, a guard in R0 is only evidence for an unused
 integer result. The return analysis checks the imported guard, its
@@ -9749,6 +9784,13 @@ sets to an AND, OR or XOR of leaves nothing else writes (`HighSSAWords`), so
 an AND a register doubles in place or two identities share folds too.
 LLVM-to-C runs `WordIdentityPass` after each InstCombine of a source view,
 never of lifting or patching.
+A source view also computes a value where its ways meet instead of merging
+equal copies of it (`EqualMergePass`). GVN makes such copies: where one way
+into a block has computed an address the block needs, the others compute it
+too. Behind the merge nothing would tell that the address is a member of a
+parameter's record, so neither the member's name nor its type would print,
+and a call through it would not know how many arguments the member declares.
+Only computations of values move, no reads of memory, calls or freezes.
 
 The explicit source `symbolic` switch enables exact MBA derivations and
 proof-gated semantic synthesis in both HighC and LLVM-to-C. HighC tries
@@ -11252,6 +11294,15 @@ final label also places it before tail reduction. A short tail cannot
 copy through this entry, nor can a return take its value from an
 assignment that the dispatcher bypasses.
 
+An Itanium call-site row can cover calls, faulting operations and a return
+sequence. A personality name alone does not identify the compiler's fault
+policy. The low CFG keeps potential fault edges, including loads or division
+beside a call in the same row. A register restore can be excluded when the
+epilogue releases the entire range it reads. If no operation explains a row,
+the CFG keeps every covered block connected to the pad. Source passes
+preserve the values visible before a possible transfer, including frame
+bytes a later store overwrites.
+
 The C views enter the landing pads of `__gxx_personality_v0` as the C++
 runtime enters them. Each call that may unwind into one calls through
 `neverd_eh_invoke`, of the C support library in `resources/c-support`
@@ -11379,7 +11430,11 @@ jump disappears. This keeps a finally's local unwind ahead of the load
 that supplies its next comparison. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
-as the bytes it loaded, as it takes a load instruction's. LLVM C declares and
+as the bytes it loaded, as it takes a load instruction's. The freeze of a
+`float` or a `double`, or of a value computed from them, prints as the
+expression, since C gives each comparison, operation and conversion of them a
+value; only the conversion to an integer that need not hold the number has
+none and is refused. LLVM C declares and
 calls a callee by its debug signature's count of parameters only where each is
 one word or one floating value: a parameter two registers carry, as Rust's
 `Box<dyn Any>` to `resume_unwind`, passes both words its calls pass, where the
@@ -11499,9 +11554,21 @@ the loader relocates points to one, as a table of type_info pointers does,
 where it defined a copy under a name of its own; LLVM C rewrites, in its
 source clone, each address into the storage computed from literals that lies
 in such an object to an offset from a declaration of the symbol
-(`nameLinkedImageObjects`). A whole program's unit defines them as before. In
-the view of the original image that one function's LLVM C is built from, each
-use of a value takes it as the constant materializer gives it, which gave the
+(`nameLinkedImageObjects`). A whole program's unit defines them as before.
+
+In a linked ELF image a single writable segment can hold both the lazy
+resolver's GOT slot and the program's own data. Native code still uses the
+loader's mirror. In a whole program's LLVM C source clone,
+`defineELFImageObjects` can give the data its own definitions if every use
+of that mirror belongs to a disjoint, sized ELF object. An indexed load must
+fit even at the largest possible index, including both halves when a target
+reads a word in parts. A complete relocated function pointer names the
+corresponding function. Other relocations, overlapping views or an access
+whose extent is unknown keep the external storage. A selected function
+continues to use its provider.
+
+In the original image view used for one function's LLVM C, each use of a
+value takes it as the constant materializer gives it, which gave the
 address of a function entry the code took with a plain `lea` as its number, a
 stale address in a position-independent image: an authenticated entry is that
 function there, as an explicit code address is and as constant propagation
@@ -11540,12 +11607,14 @@ the Windows EH images not at all.
 A function with Microsoft C++ exception tables (`__CxxFrameHandler3` or
 `__CxxFrameHandler4`) is in a state at each instruction, by its IP-to-state
 map, and its catch blocks and unwind actions are funclets the runtime calls
-with its establisher frame. HighC calls each call that is in a state through
-`neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`),
-with the state the map gives the call's return address, as the runtime reads
-it, the function's tables, each funclet a C function, and the address in its C
-frame where the original's establisher frame lies: the frame storage, which
-mirrors the original frame, as far below the entry stack pointer as the unwind
+with its establisher frame. HighC routes protected calls through
+`neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`).
+Both C views use `coff_loader::msvcCxxCallIP` to look up the state. The x64
+runtime uses the return address. Windows ARM64 and Thumb unwinding adjust
+the saved PC back to the call itself. The invoke receives the state, the
+function's tables, each funclet as a C function and the location of the
+original establisher frame in C storage. On x64 this storage mirrors the
+original frame, as far below the entry stack pointer as the unwind
 codes allocate before the establisher frame (`decodeX64UnwindFrame`). Every
 slot of such a frame is the storage's memory, since a funclet reads the frame
 at any offset, a spill the body never reads back included. The trampoline's
@@ -11563,8 +11632,64 @@ enables the adjustment. A copy constructor can observe the difference
 through `std::uncaught_exceptions()`.
 
 The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
-Microsoft C++ dispatch. Windows arm64 needs its own funclet bridge. An x64
-GS-wrapped C++ handler with a fixed, bounded slot and a live load-config
+Microsoft C++ dispatch. On ARM64 a catch receives the parent's incoming SP.
+The first address in the shared FH3 state map can lie inside the parent.
+`armFH3Parent` finds the containing function and checks the matching
+handler and shared tables. A direct cleanup receives the parent's X29.
+`msvcCxxFuncletOffset` derives its displacement from the incoming SP using
+the owner's fixed unwind frame. Folded cleanup code can serve several
+parents with different displacements.
+
+Nested tries in one parent need a proved search order. A handler that
+resumes inside another catch also needs a local destination.
+`ARM64CxxCatch.cpp` checks the FH3 relationships and the instructions
+that construct the catch objects, clean up and return. A local continuation
+belongs in the enclosing catch's switch. A return to the parent belongs
+in the parent's switch.
+
+For ARM64 GS frames, `arm64CxxGuardFrame` verifies the fixed prologue,
+the cookie helpers and the local allocation below the saved registers.
+X19 addresses those locals. The bridge checks the slot against the unwind
+frame and the phase bits against the try and unwind tables before allowing
+`neverd_eh_msvc_invoke_gs`. A guarded continuation must also preserve the
+result through the cookie check and restore the saved registers.
+
+On Thumb, `thumbFH3SourceFrame` requires the prologue, unpacked unwind
+codes, FH3 state words and epilogue to describe the same R7 frame. It
+checks each reference slot against local storage, the order of nested
+tries and the instruction boundaries of the shared IP map. A catch can
+receive a reference or catch everything. A by-value catch still needs
+evidence for the object size and copy operation. A guarded parent must
+save and check the same word. Its value is the slot address minus the
+cookie. The guard applies to calls outside a try as well.
+
+The catch argument in R1 is the parent's incoming SP. Subtract the fixed
+frame size to recover R7. A direct cleanup receives R7 itself. The
+projection in `ThumbCxxFrame.cpp` requires a one-to-one match between
+catch returns and their resume sites, including the return instruction
+and sequence number. The returned address must reach R0 from the literal
+load or relocated MOVW/MOVT pair. Only the source copy uses the even
+address in the continuation switch. The machine return still uses the
+link register or saved PC. Selected functions need the same evidence for
+live registers across calls as a complete image. The session can lift an
+omitted leaf for this check without adding it to the exported funclets.
+
+The Thumb invoke in `neverd_eh_msvc_arm.S` protects exactly its BLX.
+The linker tags even local labels in the PE state map. Adding one again
+would move the start past the call. The C bridge and LLVM C tables use
+pointer-sized displacements, state and continuation values. Image-relative
+fields in ThrowInfo remain 32 bits on every supported Windows target.
+
+A continuation with an ordinary predecessor may share its final result
+load and epilogue. `sharedARM64CxxFrame` checks the handler return evidence,
+the allocation and corresponding saves, the reaching writes of SP and X29,
+and the location of the result outside those saves. MedSSA reconstructs
+both coordinates using the same incoming SP because the unwinder skips
+ordinary predecessor copies. An unproved join fails conversion. The pipeline
+records the diagnostic in the function audit or fails a requested function,
+so a failed conversion cannot publish an empty body.
+
+An x64 GS-wrapped C++ handler with a fixed, bounded slot and a live load-config
 cookie uses `neverd_eh_msvc_invoke_gs` at every call, including calls outside
 a try. The bridge reads the frame slot and the image word during both search
 and unwind, before dispatch. The record of a frame with destructors alone asks
@@ -11594,7 +11719,7 @@ the catch funclet cannot reach, and the invoke the block runs in asks it once
 the exception leaves the block. An unwind funclet's calls stay plain, whatever
 state the map gives its code: an exception that leaves an unwind action ends
 the program (`__FrameUnwindToState`). A throw states its ThrowInfo again with
-addresses (`coff_loader::readX64ThrowInfo`, `neverd_eh_msvc_throw_info`),
+addresses (`coff_loader::readMsvcThrowInfo`, `neverd_eh_msvc_throw_info`),
 because their original RVAs belong to the input image. The support library
 builds new runtime records in its own module on first use. A symbol stated by
 the image supplies the link address of a destructor or copy constructor, even
@@ -11742,6 +11867,18 @@ routine leaves alone. A function a source signature gives a Darwin
 entry (`reconstructDarwinAArch64Entry`) takes the storage as that signature
 says, and a call whose callee's declaration returns the record keeps C's own
 return.
+
+Windows ARM64 interlocked helpers can branch to a shared feature dispatcher
+with an internal retry address in X15. For a source view, LowToMed asks
+`projectWindowsArm64Lse` to check the caller's load, both tests, the
+dispatcher and the exception handler against executable bytes and their
+unwind records. The retry goes to the page load after any argument setup.
+The two stores of the feature state and the load on each visit remain
+relaxed memory operations. Only the feature query is a support call
+(`neverd_aarch64_windows_lse` in `neverd_abi_aarch64.S`). Its Windows language handler
+continues at the next instruction on an illegal CurrentEL read and leaves
+any other fault to the next handler. A changed dispatch path retains its
+original control flow. The physical LowIR always retains the original branch.
 
 DWARF subprogram extents are collected, sorted and swept once before publication
 instead of comparing every pair during ingestion. Duplicate entries, overlaps
@@ -15411,6 +15548,18 @@ identity or source ABI. Successful classification emits an explicit
 successorless `INDIR_BR`. An unresolved transfer without a usable switch
 remains an explicit failure path.
 
+A resumable AArch64 break preserves the register context. Its handler
+can change memory, so a live spill normally prevents this proof. For
+Windows `__debugbreak`, a saved LR can be part of the caller's unwind
+context. `coff_loader::arm64LinkEpilog` checks the current runtime function,
+native unwind codes, decoded operations and instructions for a paired
+nonvolatile save followed by a separate LR save. The one explicit epilogue
+must restore them in reverse order and end in the indirect branch. The
+transfer proof still needs the original LR in that exact private word,
+the same SP on every path and no other use of SP outside those saves and
+restores. This condition only carries the caller's link across the break.
+Outgoing arguments still require evidence after the break.
+
 An x86-64 candidate has no link register to restore: its caller's CALL left
 the return address on the stack, so `restoredX64IndirectTailFrames`
 (`X86/IndirectTailFrameX86.cpp`) requires every reaching path to leave RSP at
@@ -15963,12 +16112,34 @@ value and the immediate are scalars, so the target-role and displaced-base
 proofs accept the scalar GOT address besides an address constant, and still
 prove that the register holds it on every path. An object file keeps its
 relocation-authenticated GOT-base model instead.
+
+In a linked i386 ELF library, a get-PC thunk or a call/pop followed by a
+GOT adjustment can feed a separate LEA or an indexed memory operand.
+Before scalar propagation, `bindI386GotData` checks the thunk's exact COPY
+or the authenticated POP, the linked GOT value and the address calculation
+within that instruction. It combines the GOT and displacement and retains
+the variable index. Both halves of an element can then address the same
+defined ELF object. An unnamed read-only constant pool can supply an
+address without proving an object boundary. Conflicting owners, segmented
+accesses and literals with the same bits as the PC do not qualify.
+A call/pop may spill the GOT across a PLT call. The whole LLVM module follows a
+private reload only when every reaching store computes the GOT from the
+authenticated PC. The memory operation then addresses the final object.
+
 HighIR reads a value an authenticated get-PC rooted at data the image holds as
 that data, and one at the exact entry of a function the image authenticates
 (`hasAuthenticatedFunctionEntryAt`) as that function, as an x86-64 PC-relative
 address of either is (`i386PcRootedConstant`): C++ hands `__cxa_throw` its
 destructor this way. The PC itself, other code and the GOT address stay
 numbers.
+
+For an i386 PLT call whose caller reads EDX and EAX as a pair, the
+definition to check may be in the same image. `modelWideIntReturns` uses
+the loader binding already used for arguments. Only a split call result
+supplies the demand and the bound function must produce both words on
+every return path. The caller retains its PLT target when the pipeline
+rebuilds its SSA with the proved return width. User declarations take
+precedence over this inference.
 
 On 32-bit x86, ARM and MIPS a C record of two words returns through a hidden
 pointer, while the code returns two words in EDX:EAX, r0:r1 or v0:v1, as a Rust
@@ -16388,7 +16559,10 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   a format. Behind that, and for a pointer that may lead anywhere, they are the
   words the caller stored where a callee would look, and one may be a local's.
   It stays an object where an address the function hands on leads to it with no
-  reserved byte between, or an index may pick it.
+  reserved byte between, or an index may pick it. A word of the known ones that
+  has to stay in memory, because the function reads it too, stores only a part
+  of it, or brings the call another value on each way, is a region of its own:
+  what lies beside it still separates the objects above from it.
 - What counts is what something reads: a call, the caller, or an operation with
   an effect. A computation that ends nowhere hands no address on, whatever it is
   made of. ARM's predicated epilogues leave such computations: `cmp; addeq sp;
@@ -16408,7 +16582,11 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   rounding adds holds no object where the code is known to be Microsoft's: by
   the image's Rich header (`madeByMicrosoftTools`), a register saved in the
   caller's home area, or a frame pointer set below the stack pointer before the
-  prologue takes the room (`pointsFrameBelowStack`).
+  prologue takes the room (`pointsFrameBelowStack`). Where the header also
+  counts objects that name no tool, as the kernel's does, the function's own
+  code tells: an x64 instruction between two registers has two encodings, and
+  Microsoft's tools take the one LLVM's and GNU's do not
+  (`encodesLikeMicrosoft`).
 - An address that the function only mixes into a number, such as the stack
   cookie, keeps no bytes, and one it compares keeps its place. Where such a
   number goes to memory, to a callee, to the caller or into an indirect call,
@@ -16425,32 +16603,50 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   function's, the entry stack pointer separates the two, unless the ABI passes
   one argument partly in registers and gives those no words of their own (ARM32,
   RISC-V, MIPS n64): the callee stores that part right below the rest.
+- An address that a join chooses, or that a loop moves by a fixed step, points
+  into the object it starts in, and into what lies between that and everything
+  the function reaches from it by other steps (`FrameAddressWalk`): `p--` behind
+  a loop that copies a string comes back to the string's last byte. A loop that
+  only moves the address ahead comes to nothing before its start. An address so
+  reached that a call gets behind all that is the end of the object: no byte
+  there belongs to it.
 - A run-time index can reach every object, so an indexed frame keeps one region
-  for all but the stack guard's and a fence's word. The whole frame stays where
-  its layout is not fixed or something else describes it: a stack pointer that
-  moves by an unknown amount, an address outside the frame, from which a
-  compiler's index leads back to some object in it, the register save area of a
-  System V or Darwin variadic function, an interrupt or trap entry, a function
-  whose Microsoft C++ handlers run in it, and an analysis that runs past its
-  budget (`kFrameRegionWork`).
+  for all but the stack guard's word, a fence's and those of a call's arguments.
+  The whole frame stays where its layout is not fixed or something else
+  describes it: a stack pointer that moves by an unknown amount, an address
+  outside the frame, from which a compiler's index leads back to some object in
+  it, the register save area of a System V or Darwin variadic function, an
+  interrupt or trap entry, a function whose Microsoft C++ handlers run in it,
+  and an analysis that runs past its budget (`kFrameRegionWork`).
 
 `layOutFrameStorage` puts the regions behind each other. Each keeps the distance
 the original had from a multiple of its alignment, which is no more than an
-object of its size can need. An access of sixteen bytes needs that alignment
-only at an address that has it. Where an index, a mask or a number the function
-computes can lead to an aligned address, the regions keep the stack's own, and a
-mask that reads an address's low bits finds the bits the original's had. In a
-function that returns again, as after `setjmp`, no object of the storage becomes
-a local.
+object of its size can need. It takes the smaller of two orders, the frame's and
+the one that begins with the most aligned region, and in either puts next what
+needs the fewest bytes before it. An access of sixteen bytes needs that
+alignment only at an address that has it. Where an index or a number the
+function computes can lead to an aligned address, the regions keep the stack's
+own. A mask that reads or clears an address's low bits, or a tag that fills
+them, needs what keeps those bits as the original's address had them
+(`frameBitsAlignment`): `buffer | 1` moves no local to a multiple of sixteen. In
+a function that returns again, as after `setjmp`, no object of the storage
+becomes a local.
 
 HighC prints the objects of a region that no address leaves as separate locals,
 without the region's idle bytes, and the other regions as one record,
-`stack_storage`. An array or a record of the debug information prints under its
-name in either. A function that still names its frame by the original's layout
-keeps the record laid out exactly like the frame's bytes: one whose filter gets
-`frame_base - N`, a Microsoft C++ establisher frame, a Go activation with
-defers, and one with a rounded frame address. LLVM C splits the `frame`
-allocation the emitter made in the optimizer, before SROA
+`stack_storage`. A variable that holds one address wherever it is set prints as
+that place (`collectFrameAliases`), also where a loop sets it from itself: each
+handler of a `__try` sets the stack pointer anew, and a loop around the `__try`
+joins that with what it was. Through any other variable HighC follows the
+address to what the function reaches with it (`frameAddressesKeepTheirRuns`).
+It keeps the whole frame where that lies outside the region the address points
+into, and where the address moves by a distance it cannot follow, unless the
+regions are already indexed ones. An array or a record of the debug information
+prints under its name in either. A function that still names its frame by the
+original's layout keeps the record laid out exactly like the frame's bytes: one
+whose filter gets `frame_base - N`, a Microsoft C++ establisher frame, a Go
+activation with defers, and one with a rounded frame address. LLVM C splits the
+`frame` allocation the emitter made in the optimizer, before SROA
 (`SplitPrivateFramePass`): one allocation holds the regions whose address goes
 somewhere, each other object gets its own, and a frame with a use the regions do
 not explain stays whole. `frame0` prints the first. An allocation of its own
@@ -21338,8 +21534,24 @@ the machine call as an ordinary C floating-point call. Malformed operands and
 non-analysis source conversions retain the adapter refusal.
 Native LLVM emission rejects either marker before module construction. Private
 LLVM-to-C projection has a separate analysis opt-in and retains the function
-marker, original image storage and an explicit unknown-target exit. Its source
-cache cannot satisfy a native LLVM request. Analysis-derived code
+marker. A tentative dispatch keeps original image storage and an explicit
+unknown-target exit. A deferred PE32 registration proof alone does not require
+the original image. When every analysis body is complete and has a displayed
+SEH frame or independently bounded switches, the unit can own its ordinary
+data. All shards make that decision together. An incomplete frame or a missing
+selector binding in any copy of a switch keeps the original storage.
+A verified Win32 context report, stack report, registration prologue,
+onexit initializer or C++ body with an image word can also require that
+storage. The pipeline asks the C backend before sharding, using the same
+instruction and import checks as the corresponding writers. A context
+record addressed from one of its fields needs all its fields at their
+original relative offsets.
+`markX86AnalysisDispatch` clears relocation suppression unconditionally.
+It retains the resolver's exact load occurrence for a direct, bounded table
+so the source emitter can check the final SSA uses. Only a read feeding that
+switch alone, with its selector still bound, can disappear. A call, store or
+return that also consumes the value keeps the read. The source cache cannot
+satisfy a native LLVM request. Analysis-derived code
 references are not published into the shared image. Unsupported instruction
 semantics and malformed decoder inputs retain the same strict IR failures in
 both modes.
@@ -22153,6 +22365,12 @@ linked data slots. Both variants pass the resume address, CR3 and CR4
 features; only amd64 also passes the temporary root and page list.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
+For an unresolved Win32 pointer call, HighIR uses MedIR's stack argument
+list as complete when the matching pushes start at entry ESP and the caller
+immediately undoes all of them (`callerCleansI386Pushes`). This keeps the
+target or its base in ECX out of the argument list. Cleanup of padding
+beside a callee-popped argument does not meet these conditions. Known
+imports and declared calls retain their own contracts.
 For a separate x86 cold entry, a leading JNE can use the ZF from a
 parent's adjacent accumulator CMP and JBE. The taken unsigned bound is
 not an equality test. Rebuild the equality comparison from the entry AX
@@ -24007,9 +24225,17 @@ nothing of its divisor, which LLVM
 makes immediate undefined behavior when poison or zero, as C does: only the
 dividend can be the poison a freeze defines. A signed one also needs the
 dividend to be LLVM's own value or the divisor known not to be -1, since the
-overflow is undefined in LLVM only then. A floating-point conversion, whose
-out-of-range result is poison in LLVM and undefined in C, keeps its function
-refused.
+overflow is undefined in LLVM only then.
+
+An ordinary C `invoke` defines its scalar result on the normal edge. A
+`freeze` there can reuse the captured result once the call operands pass the
+same checks as for a `call`. The exceptional edge gets no result.
+
+Under the target's IEEE floating-point semantics, infinities and NaNs
+are values. A scalar saturation helper handles both before its integer cast.
+An unchecked floating-to-integer conversion outside the result's range can
+produce poison in LLVM and undefined behavior in C. It stays unsupported
+as a way of defining a frozen result.
 
 A saturating conversion of a half is the float's, to which a half converts
 exactly. AArch64's half-precision conversions to and from fixed point take 1
@@ -31265,19 +31491,59 @@ unwind and stays, as does any other value.
 
 With `-fasync-exceptions`, which SEH source needs for a fault to reach its
 handler, Clang enters an `__except` from the start of its `__try` and from the
-calls in it. Without a call in the `__try`, a value that is live after the
-`__except` can stay in a register that the dispatch of a fault overwrites. Both
-C views print such a definition `__attribute__((optnone))` for Clang on Windows
-(`c_stub::careOverFaults`), which keeps the value in memory. A value the
-`__try` itself reads or writes is safe without that, as Clang makes those
-accesses volatile. The value need not be one of the program: Clang computes the
-address of a function, a global or a local, or a number no instruction holds,
-once for all the code that needs it and before a loop that does not change it.
-`ConstantComputations` finds a constant that code before a fault and code behind
-its handler share, counting a call Clang may expand as code that needs any
-address. A definition that only a fault takes into an `__except`, but without
-such a value, prints `__declspec(noinline)`: its `__try` would do the same to the
-values of a caller it is expanded in.
+calls in it, and knows of no way there from an instruction that faults. A value
+that is live after the `__except` can stay in a register that the dispatch of a
+fault overwrites, or that the code behind the last call of the `__try` uses for
+something else. A value the `__try` itself reads or writes is safe, as Clang
+makes those accesses volatile. The value need not be one of the program: Clang
+computes the address of a function, a global or a local, or a number no
+instruction holds, once for all the code that needs it and before a loop that
+does not change it. `ConstantComputations` finds a constant that code before a
+fault and code behind its handler share, counting a call Clang may expand as
+code that needs any address.
+
+Both C views begin each `__try` that can fault by itself, and whose `__except`
+needs such a value, with a hold (`c_stub::careOverFaults`, `COFFSEHHolds.h`).
+`__neverd_seh_hold()` calls an empty function that keeps no register for its
+caller, and as the `__except` may be entered from that call, what it needs is in
+memory there. It stays so only while some way leads on to the `__except`: behind
+the last one Clang uses the memory for something else. `__neverd_seh_edge()`,
+assembly that may unwind and holds no instruction, is such a way. One stands
+before each jump out of the `__try` and each jump back, first in every loop, and
+before what control does not come back from, unless a call the compiler keeps
+comes directly before. `placeSEHEdges` finds these places in the finished text of
+the definition, which is what the compiler reads. Where it cannot tell them, as
+for a `return` whose operand may fault, and for a compiler that cannot make such a
+call, the definition is `__attribute__((optnone))` instead, which keeps every
+value in memory. A definition with a `__try` that can fault is
+`__declspec(noinline)` in any case: the `__try` would do the same to the values
+of a caller it is expanded in.
+
+A Win64 function that makes a call which keeps no register saves XMM6 to XMM15
+for its own caller, 160 bytes of its frame. One that computes with general
+registers alone is compiled for those (`fitsGeneralRegisters`) and saves none.
+
+On 32-bit x86 the runtime finds the handler by a number in the frame, which tells
+the `__try` the code is in, and Clang writes it only before what it has as a call
+that touches memory. `X86SEHStates.h` says what follows from that for printed C.
+Without a call in the `__try` Clang does not even save the registers its caller
+keeps there, so every `__try` with an `__except` that can fault by itself begins
+with a hold, whatever its handler needs. Behind the end of a `__try`, and behind
+an inline assembly or an intrinsic in one, the number is another one, and where a
+way comes from a loop that calls nothing or from a handler Clang writes the number
+of the next call too early. `placeSEHEdges` follows the number through the
+definition and puts an edge before what may raise with a wrong one; an access to
+a variable of the function itself raises nothing. An assembly in a `__try` that
+may raise itself is marked `"unwind"`, and `memcpy`, `memmove`, `memset` and
+`__debugbreak` become calls Clang knows nothing about, which a unit declares
+where it uses them (`X86SEHStates::makeUnwinding`).
+
+Up to version 23 Clang fails to compile some functions with a `__finally` that
+realign their frame and have an inline assembly, their own or that of a function
+Clang expands there. The edges of those are calls of the hold, and the frame,
+which other code may need aligned to 16 bytes where 32-bit Windows keeps the
+stack at 4, is aligned by hand within a larger storage (`win32AlignedStorage`):
+Clang then has nothing to realign.
 
 Clang also works out which `__try` guards a block from the blocks that lead to
 it, and a jump out of an `__except`'s `__try` takes that `__try`'s state along:
@@ -31305,6 +31571,20 @@ struct in both, because Clang moves a plain `volatile __int128` with instruction
 that fault for its alignment alone. ELF and Mach-O code keeps no such load, and neither
 does Go, whose own nil checks are one for nearly every pointer a function takes:
 a load nothing reads is dropped there, and so is the fault it could raise.
+
+A value may have a reader and still come to nothing. Code a compiler did not
+optimize sums into a local nobody looks at again, or compares and goes on to the
+same place either way, and an optimizer drops the load with all that. `LiveValues`
+(`lib/ir/med/pass/MedLiveValues.h`) finds what an effect of the function depends
+on. A store into the function's own frame counts where a load it reaches does, a
+branch where its ways come to different effects or bring different values to a join
+that counts; two blocks that do the same on the way to one place are one effect,
+and which way leads into a loop without an effect decides nothing, because C lets
+a compiler take such a loop for finite. A needless mark only prints a volatile
+access, so what the search does not settle counts as coming to nothing. HighC
+prints of an `if` whose ways print nothing just the parts of its condition that do
+something (`highActingParts`, `HighExprEvaluation.h`), and no HighIR pass removes
+an empty `if` that has any.
 
 DIV and IDIV raise the divide error where the quotient does not fit, and a
 handler may test its code. Windows reads the divisor of the instruction and
@@ -31378,6 +31658,13 @@ the handler reloads (`PipelineAnalysis`' `analysisFinallyInteriors` keeps those
 addresses from becoming functions). A body whose `ret`s all put the frame pointer
 back is a `return` in the clause, so nothing runs after its `call`; a register the
 normal path goes on using is read back from the frame word the body wrote it to.
+If the return value of a changed nonvolatile register is unknown, the
+decompile view records a clobber on that particular call. Low-to-Med
+conversion checks the address, sequence and direct callee before applying
+the effect. Other calls retain their own register contracts. The display
+analysis lives in `NeverDIRLow` with the CFG builder and shares its register
+families and fault classification.
+
 A `__finally` body that reloads the saved stack pointer has left its clause, as a
 `goto` or `return` out of it does, and what follows is the function's again; the
 call past a body that never comes back ends its path, and code that runs on into a
@@ -31594,10 +31881,15 @@ whatever order its statements were found in, since nothing but the runtime enter
 it, and statements at one address stay together, since a jump to it lands on the
 first. clang-cl keeps its record below what its prologue pushes after EBP, so the
 runtime enters each handler below the frame's EBP, and it outlines its filters and
-`__finally` bodies. `RegistrationDisplayFrame` takes the handlers' own frame code out
-of the way, so they read as MSVC's do, and the normal path's call of an outlined body
-goes the way a `call` of an inline one does, its flag being `AbnormalTermination()`.
-A handler of any other shape leaves the frame in the block view.
+`__finally` bodies. `RegistrationDisplayFrame` recognizes the handler's own
+frame setup and compares the arguments passed to its outlined body with
+those on the normal paths out of the scope. Only a matching call reached
+on exit can be replaced by the clause. An unrelated call of the same
+routine still has its own result. When normal paths contain independent
+copies, the clause runs only during abnormal termination and the copies
+stay on their paths. `SEHExitRouting` preserves the distinction between
+these exits through nested handlers. A frame with an unrecognized handler
+prologue stays in the block view.
 
 The loader finds a frame's entry from its own bytes where no symbol or padding says:
 clang-cl pads with no-ops, so `slotRecordEntry` reads the prologue that writes the
@@ -34586,6 +34878,21 @@ later accesses through the escaped address.
 The address constants of a walk are addresses of the one object walked, and the unit spells them so (`HighCWriter::WalkAddresses`): those the cursor starts at and the one a comparison holds it against, each as that object's address and an offset. The cursor is then as far from the address it is compared with as it was in the image, so the comparison holds exactly where it did. Spelled one by one they need not be: the address where a table ends is also where the next object begins, and an address of text is also a string of its own. bzip2's walk over its suffix table, which ends where `.dynamic` begins, was held against `.dynamic`'s address, which no pointer into the table equals once the unit lays its objects out, and ran off the table. The proof is the cursor's. Every value the compared operand may hold starts at an address constant, and only constants move it, through the registers and temporaries that copy it; a parameter, a loaded word, a varying step or a variable kept in memory proves nothing. Exactly one object, as the unit bounds it, then holds every such start and the compared constant among its bytes or one past their end: a walk up to a table's end and a walk down from it are both that table's. An address where one object ends and the next begins that another operation takes too keeps the reading of what begins there, and so does every address of a comparison that proves nothing. Where the unit can name no one object for a proven walk, the function is left out. An end address a function only passes on is not proven this way.
 
 Image storage classifies operand uses separately from shared expression nodes. A local memory use cannot hide a later escaping use, in either traversal order; the same classification controls bounded table extents.
+
+A terminator bounds a text argument but says nothing about the size of a
+table passed to an unknown callee. Both C writers preserve the surrounding
+storage and the byte offset when such a pointer escapes. A sized symbol,
+a checked literal name, or a read-only section or segment occupied by the
+entire literal can establish its extent. An ordinary debug declaration keeps
+the object's identity. A string argument and an escaping address may share
+the same constant, even when the last string ends at the end of the table.
+
+Separate HighC views of a linked ELF image can each define the same complete
+anonymous read-only byte array. For a byte-aligned stretch without fixups,
+the linker coalesces these definitions under a hidden weak symbol keyed by
+both ends of the stretch. This preserves pointer identity between callers.
+Named objects, partial views, writable bytes and whole-program definitions
+keep their ordinary linkage.
 
 An ELF image's entry for an import in its procedure linkage table is the linker's, not the program's: every call of it is the import's, and the link of the rebuilt program makes its own. A whole program's unit leaves such an entry out, with no note, as it leaves out a PE import veneer; a view of the entry alone still shows it. The unit wrote each as a function before, hundreds in a C++ program, and each called a name nothing defined, so no dynamically linked program linked again from its unit. The unit's calls name the import, which the unit declares as its header does: a record the header names by a typedef alone is spelled by that name (`HighCWriter::headerTypedefSpelling`), where the prototype's model gives it a tag (`struct glob_t`), which beside `<glob.h>` names another type than its `glob_t`. A main that never returns is still the program's main: C allows its declaration no function specifier, so the unit declares it without `_Noreturn` (`HighCWriter::isProgramMain`), where it named the function otherwise to keep the specifier and the program the unit builds had no main. A stripped gzip builds again from its unit and compresses as the original does, byte for byte.
 

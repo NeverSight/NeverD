@@ -7608,10 +7608,11 @@ public:
     Func.Blocks[From].Succs.push_back(To);
     Func.Blocks[To].Preds.push_back(From);
   }
-  void raise(int From, int To) {
+  void raise(int From, int To,
+             ExceptionalEdgeKind Kind = ExceptionalEdgeKind::SEHHandler) {
     ExceptionalEdge Edge;
     Edge.BlockId = To;
-    Edge.Kind = ExceptionalEdgeKind::SEHHandler;
+    Edge.Kind = Kind;
     Func.Blocks[From].ExceptionalSuccs.push_back(Edge);
     Edge.BlockId = From;
     Func.Blocks[To].ExceptionalPreds.push_back(Edge);
@@ -7765,6 +7766,54 @@ TEST(UndefinedScratchStores, AnExceptionReachesTheSlotFromAnyOperation) {
     P.raise(Body, Handler);
     EXPECT_EQ(P.leftOut(), HandlerFills);
   }
+}
+
+TEST(UndefinedScratchStores, AnItaniumPadSeesTheSlotAtTheFirstPossibleFault) {
+  // Exception personalities do not determine whether faults can propagate.
+  // When no operation explains the edge, preserve the incoming value.
+  enum class Body {
+    FillsThenCalls,
+    CallsThenFills,
+    OnlyFills,
+    DividesThenFills,
+    LoadsThenFills,
+    FillsThenDivides
+  };
+  for (const auto Personality : {ExceptionPersonality::GxxPersonalityV0,
+                                 ExceptionPersonality::GnatPersonalityV0})
+    for (Body Order : {Body::FillsThenCalls, Body::CallsThenFills,
+                       Body::OnlyFills, Body::DividesThenFills,
+                       Body::LoadsThenFills, Body::FillsThenDivides}) {
+      SCOPED_TRACE(int(Personality));
+      SCOPED_TRACE(int(Order));
+      ScratchPush P(x86reg::RAX, BinaryFormat::ELF);
+      auto &EH = P.Func.ExceptionMetadata.emplace();
+      EH.Personality = Personality;
+      EH.Itanium.emplace().IsCallSiteAddressForm = true;
+      const int Block = P.block();
+      const auto Divide = [&] {
+        P.add(op(NdOp::INT_DIV, temp(25), {ScratchPush::number(77), rcx(0)}));
+      };
+      if (Order == Body::DividesThenFills)
+        Divide();
+      if (Order == Body::LoadsThenFills)
+        P.add(op(NdOp::LOAD, temp(25), {rcx(0)}));
+      if (Order != Body::CallsThenFills)
+        P.store();
+      if (Order == Body::FillsThenDivides)
+        Divide();
+      if (Order != Body::OnlyFills)
+        P.call({});
+      if (Order == Body::CallsThenFills)
+        P.store();
+      P.ret();
+      const int Handler = P.block();
+      P.ret(P.load());
+      P.go(0, Block);
+      P.raise(Block, Handler, ExceptionalEdgeKind::ItaniumCleanupPad);
+      EXPECT_EQ(P.leftOut(), Order == Body::FillsThenCalls ||
+                                 Order == Body::FillsThenDivides);
+    }
 }
 
 TEST(UndefinedScratchStores, ARoutineFillsTheLocalItIsHanded) {
@@ -8149,6 +8198,15 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
   Low.Size = 4;
   MedVar Second = reg(4, getTargetRegInfo(Arch::X64).Win64ParamRegs[1], 0);
   const MedOp Other = op(NdOp::CALL, none(), {Constant(0x4000)});
+  // One whose callee is summarized lists the registers that callee reads.
+  MedOp ReadsNone = Other, ReadsOne = Other;
+  ReadsNone.CalleeRegisterArgs = 0;
+  ReadsOne.addInput(rcx(0));
+  ReadsOne.CalleeRegisterArgs = 1;
+  const MedOp Keep = op(NdOp::COPY, rbx(1), {rcx(0)});
+  const MedOp Clear = op(NdOp::COPY, rcx(1), {Constant(0)});
+  MedOp Stops = Other;
+  Stops.DoesNotReturn = true;
   struct Case {
     const char *Name;
     std::vector<MedOp> Body;
@@ -8182,22 +8240,49 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
        {op(NdOp::INT_ADD, temp(23), {rcx(0), Second}),
         op(NdOp::INT_ADD, temp(20), {temp(23), Constant(-8)}), Read},
        false},
-      {"keeps it in a register",
-       {op(NdOp::COPY, rbx(1), {rcx(0)}), At(-8), Read},
+      // A register calls preserve is not theirs to read, and the body gives
+      // it back before it returns.
+      {"keeps it in a register", {Keep, At(-8), Read}, true},
+      {"keeps it in a register over a call", {Keep, Clear, Other}, true},
+      {"keeps it in a scratch register over a call",
+       {op(NdOp::COPY, reg(6, x86reg::R10, 1), {rcx(0)}), Clear, Other},
+       false},
+      {"reads the save through its copy",
+       {Keep, op(NdOp::LOAD, temp(21), {rbx(1)})},
+       false},
+      {"runs an intrinsic while a register holds it",
+       {Keep, Clear, op(NdOp::INTRINSIC, none(), {Constant(1)})},
        false},
       {"stores it",
        {At(-8), op(NdOp::STORE, none(), {temp(20), rcx(0)})},
        false},
-      {"reads half of it", {op(NdOp::COPY, Word, {Low})}, false},
+      {"takes half of it", {op(NdOp::COPY, Word, {Low})}, true},
+      {"computes with half of it",
+       {op(NdOp::INT_AND, Word, {Low, MedVar::makeConst(7, 4)})},
+       false},
       {"compares it",
-       {op(NdOp::INT_EQUAL, Word, {rcx(0), Constant(0)})},
+       {op(NdOp::INT_LESS, Word, {Second, rcx(0)}),
+        op(NdOp::INT_SUB, temp(23), {rcx(0), Second}),
+        op(NdOp::INT_EQUAL, Word, {temp(23), Constant(0)})},
+       true},
+      // `mov al, [rcx + rdx]` after `sub rdx, rcx`, as a copy has it.
+      {"reads at its distance",
+       {op(NdOp::INT_SUB, temp(23), {rcx(0), Second}),
+        op(NdOp::INT_ADD, temp(20), {Second, temp(23)}), Read},
+       false},
+      {"counts from no address",
+       {op(NdOp::INT_SUB, temp(23), {rcx(0), Second}),
+        op(NdOp::INT_RIGHT, temp(24), {temp(23), Constant(3)})},
        false},
       {"hands it on",
        {op(NdOp::CALL, none(), {Constant(0x4000), rcx(0)})},
        false},
       {"calls while the register holds it", {At(-8), Read, Other}, false},
+      {"calls what reads no register", {ReadsNone}, true},
+      {"calls what reads the register", {ReadsOne}, false},
+      {"stops while the register holds it", {Clear, Stops}, true},
       {"calls after the register is written",
-       {At(-8), Read, op(NdOp::COPY, rcx(1), {Constant(0)}), Other},
+       {At(-8), Read, Clear, Other},
        true},
   };
   for (const Case &C : Cases) {
@@ -8225,7 +8310,7 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
     EXPECT_FALSE(save(Func).PrologueSave);
   }
   // Each operand is judged by its own register: the same address in a second
-  // one observes the save where the body keeps that register, and nothing
+  // one observes the save where the body stores that register, and nothing
   // where the body never reads it.
   const auto Caller = [&] {
     MedFunc Func = handsOutTheSave(
@@ -8238,16 +8323,16 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
                                  {{Target, &Callee}});
     return save(Func).PrologueSave;
   };
-  for (bool Kept : {false, true}) {
-    SCOPED_TRACE(Kept);
+  for (bool Stored : {false, true}) {
+    SCOPED_TRACE(Stored);
     std::vector<MedOp> Body = Below;
-    if (Kept)
-      Body.push_back(op(NdOp::COPY, rbx(1), {Second}));
+    if (Stored)
+      Body.push_back(op(NdOp::STORE, none(), {temp(20), Second}));
     const MedFunc Callee = takesFirstArgument(Target, Body);
     MedFunc Twice = Caller();
     Twice.CallInfos.front().Args.push_back(sp(1));
     markStackAccesses(Twice, Arch::X64, BinaryFormat::COFF);
-    EXPECT_EQ(LeftOut(Twice, Callee), !Kept);
+    EXPECT_EQ(LeftOut(Twice, Callee), !Stored);
     // An operand the operation itself lists has the position of its place.
     MedFunc Listed = Caller();
     MedOp &Call = Listed.Blocks[0].Ops[Listed.CallInfos.front().OpIdx];
@@ -8272,13 +8357,22 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
     MedFunc Leaves = Reader;
     Leaves.Blocks[0].Ops.back() = op(NdOp::BRANCH, none(), {Constant(0x5000)});
     EXPECT_FALSE(LeftOut(Func, Leaves));
-    // A value the address joins may be it.
-    MedFunc Joined = Reader;
-    PhiNode Phi;
-    Phi.Output = temp(24);
-    Phi.Args = {{0, rcx(0)}};
-    Joined.Blocks[0].Phis.push_back(Phi);
-    EXPECT_FALSE(LeftOut(Func, Joined));
+    // A value the address joins may be it, though nothing need read that.
+    for (const auto &[Through, Expected] :
+         {std::pair{MedOp(), true},
+          std::pair{op(NdOp::INT_LESS, Word, {temp(24), Second}), true},
+          std::pair{op(NdOp::LOAD, temp(25), {temp(24)}), false}}) {
+      SCOPED_TRACE(int(Through.Opcode));
+      std::vector<MedOp> Body = Below;
+      if (Through.NumInputs)
+        Body.push_back(Through);
+      MedFunc Joined = takesFirstArgument(Target, Body);
+      PhiNode Phi;
+      Phi.Output = temp(24);
+      Phi.Args = {{0, rcx(0)}};
+      Joined.Blocks[0].Phis.push_back(Phi);
+      EXPECT_EQ(LeftOut(Func, Joined), Expected);
+    }
     // An argument its call record names, though the operation lists none.
     MedFunc Hands = takesFirstArgument(
         Target, {At(-8), Read, op(NdOp::COPY, rcx(1), {Constant(0)}), Other});
@@ -8290,6 +8384,30 @@ TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
     Record.Args = {temp(20)};
     Hands.CallInfos.push_back(Record);
     EXPECT_FALSE(LeftOut(Func, Hands));
+  }
+  {
+    // The end of a table whose first entry is the other argument: `end - it`
+    // over an entry's size counts entries, which the body reaches from there.
+    // The difference itself leads from one address to the other.
+    const auto Counts = [&](NdOp Divide, uint64_t By) {
+      return takesFirstArgument(
+          Target, {op(NdOp::COPY, temp(26), {Second}),
+                   op(NdOp::INT_SUB, temp(23), {rcx(0), temp(26)}),
+                   op(NdOp::INT_ADD, temp(27), {temp(23), Constant(7)}),
+                   op(Divide, temp(28), {temp(27), Constant(int64_t(By))}),
+                   op(NdOp::STORE, none(), {Second, temp(28)})});
+    };
+    for (bool Address : {true, false}) {
+      SCOPED_TRACE(Address);
+      MedFunc Func = Caller();
+      Func.CallInfos.front().Args.push_back(Address ? sp(2) : Constant(64));
+      markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+      EXPECT_EQ(LeftOut(Func, Counts(NdOp::INT_RIGHT, 3)), Address);
+      EXPECT_EQ(LeftOut(Func, Counts(NdOp::INT_DIV, 24)), Address);
+      EXPECT_FALSE(LeftOut(Func, Counts(NdOp::INT_RIGHT, 0)));
+      EXPECT_FALSE(LeftOut(Func, Counts(NdOp::INT_DIV, 1)));
+      EXPECT_FALSE(LeftOut(Func, Counts(NdOp::INT_MULT, 8)));
+    }
   }
   {
     // An address four bytes into the save, which the body never uses.
@@ -8332,6 +8450,53 @@ TEST_P(MedPrologueSaves, AnAlignmentCheckReadsNothingOfTheSave) {
                                    0);
     markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
     EXPECT_EQ(save(Func).PrologueSave, Check == Intrinsic::RequireAligned);
+  }
+}
+
+TEST_P(MedPrologueSaves, ABarrierOnTheSaveReadsNothingOfIt) {
+  // MSVC makes a barrier of the stack's top: `push rbx; lock or [rsp], 0`.
+  // One that changes the word, or whose result is read, is an access.
+  enum class Atomic { Barrier, Changes, IsRead };
+  for (Atomic Kind : {Atomic::Barrier, Atomic::Changes, Atomic::IsRead}) {
+    SCOPED_TRACE(int(Kind));
+    MedVar Old = temp(30);
+    Old.Size = 4;
+    MedOp Add = op(NdOp::ATOMIC_ADD, Old,
+                   {sp(1), MedVar::makeConst(Kind == Atomic::Changes, 4)});
+    Add.MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+    MedFunc Func = handsOutTheSave(Add, 0);
+    if (Kind == Atomic::IsRead) {
+      auto &Ops = Func.Blocks.front().Ops;
+      Ops.insert(Ops.begin() + 7, op(NdOp::STORE, none(), {rcx(0), Old}));
+    }
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(save(Func).PrologueSave, Kind == Atomic::Barrier);
+  }
+}
+
+TEST(SourceStackSpills, GoCodeSavesTheRegistersAWriteBarrierKeeps) {
+  // A Go function keeps no register but the stack and frame pointers for its
+  // caller, and a write barrier every one but its result.
+  constexpr va_t Entry = 0x1000;
+  for (bool Barrier : {false, true}) {
+    SCOPED_TRACE(Barrier);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    GoModuleInfo Module;
+    Module.RegisterArguments = true;
+    Module.GoCode = {{Entry, Entry + 0x100}};
+    if (Barrier) {
+      GoWriteBarrier Buffer;
+      Buffer.Entry = Entry;
+      Buffer.Kind = GoWriteBarrierKind::Buffer;
+      Module.WriteBarriers = {Buffer};
+    }
+    Image.ExceptionMetadata.GoModule = std::move(Module);
+    MedFunc Func = pushedRbx();
+    markSourceStackAccesses(Func, Arch::X64, BinaryFormat::ELF,
+                            StackEntryKind::Call, &Image);
+    EXPECT_EQ(save(Func).PrologueSave, Barrier);
   }
 }
 

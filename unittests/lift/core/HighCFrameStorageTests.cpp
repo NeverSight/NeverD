@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -498,6 +499,414 @@ TEST(HighCFrameStorage, AnIndexReachesTheOneObjectThereIs) {
             "var_m20; uint8_t var_m18[16]; } stack_storage;");
 }
 
+TEST(HighCFrameStorage, AChoiceOnlyAccessesGoThroughLeavesALocal) {
+  // `p = a ? a : &local;` where two accesses share the address.
+  const TypeRef Half = NdType::makeInt(4, false);
+  const ExprPtr Address = P::variable(MedVar::Temp, 5);
+  const auto Reads = [&](ExprPtr Value, uint64_t Own, uint64_t Callers,
+                         bool Widely = false) {
+    ExprPtr Choice =
+        HighExpr::makeBinop(NdOp::SELECT, P::parameter(0), P::parameter(0));
+    Choice->Operands.push_back(P::at(-16));
+    Choice->Type = Word;
+    Printed C({{-16, -8}});
+    C.store(P::at(-16), number(7, 4))
+        .store(P::at(-12), number(9, 4))
+        .set(Address, Choice);
+    if (Widely)
+      C.set(P::load(Address), number(uint64_t{11} << 32 | 3));
+    C.store(Address,
+            P::step(NdOp::INT_ADD, P::load(Address, Half), number(1, 4), Half))
+        .returns(plus(plus(word(-16, 4), word(-12, 4)), std::move(Value)));
+    C.runs("int second(uintptr_t object) { return ((int *)object)[1]; }\n"
+           "int main(void) {\n  uint32_t x[2] = {5, 6};\n  return f(0, 0) != " +
+           std::to_string(Own) +
+           "u || f((uintptr_t)x, 0) != " + std::to_string(Callers) + "u;\n}\n");
+    return C.declares();
+  };
+  EXPECT_EQ(Reads(P::load(Address, Half), 25, 22),
+            "uint32_t var_m10; uint32_t var_mC; uint64_t t5;");
+  // Anything else reaches bytes next to the ones the local has.
+  const std::string Together =
+      "_Alignas(8) struct frame_1000 { uint32_t var_m10; uint32_t var_mC; } "
+      "stack_storage; uint64_t t5;";
+  EXPECT_EQ(Reads(P::load(Address, NdType::makeInt(1, false)), 25, 22),
+            Together);
+  EXPECT_EQ(Reads(P::load(Address), 25 + (uint64_t{9} << 32),
+                  22 + (uint64_t{6} << 32)),
+            Together);
+  EXPECT_EQ(Reads(P::load(plus(Address, number(4)), Half), 26, 22), Together);
+  EXPECT_EQ(Reads(P::called("second", {Address}, Half), 26, 22), Together);
+  EXPECT_EQ(Reads(P::load(Address, Half), 19, 20, true), Together);
+}
+
+/// The address of a frame's object in a variable that another way sets as well,
+/// and one that takes it from there.
+const ExprPtr Held = P::variable(MedVar::Temp, 5);
+const ExprPtr Taken = P::variable(MedVar::Temp, 6);
+
+ExprPtr from(int64_t Step) {
+  return plus(Held, number(static_cast<uint64_t>(Step)));
+}
+
+ExprPtr chosen(ExprPtr If, ExprPtr A, ExprPtr B) {
+  ExprPtr Choice = P::step(NdOp::SELECT, std::move(If), std::move(A));
+  Choice->Operands.push_back(std::move(B));
+  return Choice;
+}
+
+using Uses = std::function<void(Printed &)>;
+
+Uses reads(ExprPtr Place, TypeRef Type = Word) {
+  return [=](Printed &C) { C.does(P::called("take", {P::load(Place, Type)})); };
+}
+
+/// Reads \p Step bytes past \p Address through another variable.
+Uses through(ExprPtr Address, int64_t Step) {
+  return [=](Printed &C) {
+    C.set(Taken, P::parameter(1)).set(Taken, Address);
+    reads(plus(Taken, number(static_cast<uint64_t>(Step))))(C);
+  };
+}
+
+/// Whether a frame with two objects, [-40, -24) and [-16, 0), prints whole.
+/// The function does \p Then with \p Start, an address of the first one, in
+/// Held. The regions said which place that is, but the text no longer does.
+bool keepsWhole(const Uses &Then, ExprPtr Start = P::at(-40),
+                bool Indexed = false) {
+  Printed C({{-40, -24}, {-16, 0}});
+  C.F.ObjectRegions->Indexed = Indexed;
+  C.store(P::at(-40), number(1))
+      .store(P::at(-32), number(2))
+      .store(P::at(-16), number(3))
+      .store(P::at(-8), number(4))
+      .set(Held, P::parameter(0))
+      .set(Held, std::move(Start));
+  Then(C);
+  C.call("change", {P::at(-40)})
+      .call("change", {P::at(-16)})
+      .returns(plus(word(-32), word(-8)));
+  // The two objects lie next to each other unless it holds the whole frame.
+  return C.declares().find("var_m20; uint64_t var_m10;") == std::string::npos;
+}
+
+TEST(HighCFrameStorage, AVariableNamesItsPlaceWhereverItIsSet) {
+  // `for (p = &x; n; n--) { if (again) p = q; p[1] += 3; q = p; }` reads `q`
+  // ahead of what sets it, and no way gives either another address.
+  const auto Sums = [&](ExprPtr Next) {
+    const auto NotZero = [](int64_t Disp) {
+      return P::step(NdOp::INT_NOTEQUAL, word(Disp), number(0));
+    };
+    Printed C({{-40, -24}, {-16, 0}});
+    C.store(P::at(-40), number(1))
+        .store(P::at(-32), number(2))
+        .store(P::at(-16), P::parameter(0))
+        .store(P::at(-8), number(0))
+        .set(Held, P::at(-40))
+        .loops(
+            NotZero(-16),
+            Function()
+                .loops(NotZero(-8),
+                       Function().set(Held, Taken).store(P::at(-8), number(0)))
+                .store(plus(Held, number(8)),
+                       plus(P::load(plus(Held, number(8))), number(3)))
+                .set(Taken, std::move(Next))
+                .store(P::at(-8), number(1))
+                .store(P::at(-16),
+                       P::step(NdOp::INT_SUB, word(-16), number(1))))
+        .call("change", {P::at(-40)})
+        .returns(plus(word(-40), word(-32)));
+    return C;
+  };
+  const Printed Same = Sums(Held);
+  EXPECT_EQ(Same.declares(),
+            "_Alignas(16) struct frame_1000 { uint64_t var_m28; uint64_t "
+            "var_m20; } stack_storage; uint64_t var_m10; uint64_t var_m8;");
+  EXPECT_NE(Same.source().find("stack_storage.var_m20 += 3;"),
+            std::string::npos)
+      << Same.source();
+  Same.runs(std::string(kChange) +
+            "int main(void) { return f(4, 0) != 101 + 14; }\n");
+  // One that moves on is a variable.
+  const Printed Other = Sums(plus(Held, number(0)));
+  EXPECT_EQ(Other.source(), Same.source());
+  const Printed Moves = Sums(P::step(NdOp::INT_SUB, Held, number(8)));
+  EXPECT_NE(Moves.source().find("t5 = t6;"), std::string::npos)
+      << Moves.source();
+  // A frame pointer that lies in a record goes from there to other objects.
+  const TypeRef Pair = NdType::makeNamedRecord("pair", 16);
+  Pair->FieldDisplayNames = {"first", "second"};
+  Pair->FieldDisplayOffsets = {0, 8};
+  Pair->FieldDisplayTypes = {Word, Word};
+  Printed Inside({{-40, -24}, {-16, 0}});
+  Inside.store(P::at(-40), P::called("make", {}, Pair))
+      .set(Held, P::at(-32))
+      .store(Held, number(2))
+      .store(plus(Held, number(16)), number(3))
+      .store(plus(Held, number(24)), number(4))
+      .call("change", {P::at(-40)})
+      .call("change", {plus(Held, number(16))})
+      .returns(plus(word(-32), plus(word(-16), word(-8))));
+  EXPECT_EQ(Inside.source().find("t5"), std::string::npos) << Inside.source();
+  EXPECT_EQ(Inside.source().find("gap"), std::string::npos) << Inside.source();
+}
+
+TEST(HighCFrameStorage, AVariableHasAPlaceWhereEveryWayGivesItOne) {
+  // p = &x; if (b) p = &y; *p += 10;
+  const Function ToX = Function().set(Held, P::at(-40));
+  const Function ToY = Function().set(Held, P::at(-16));
+  const Function Nothing = Function().call("start", {});
+  const ExprPtr A = P::parameter(0), B = P::parameter(1);
+  const auto Adds = [&](const Uses &Sets) {
+    Printed C({{-40, -32}, {-16, -8}});
+    C.store(P::at(-40), number(1)).store(P::at(-16), number(2));
+    Sets(C);
+    C.store(Held, plus(P::load(Held), number(10)))
+        .call("change", {P::at(-40)})
+        .call("change", {P::at(-16)})
+        .returns(
+            plus(P::step(NdOp::INT_MULT, word(-40), number(1000)), word(-16)));
+    return C;
+  };
+  const auto Runs = [&](const Uses &Sets) {
+    Adds([&](Printed &C) {
+      C.set(Held, P::at(-40));
+      Sets(C);
+    }).runs(std::string(kChange) + R"(
+      int main(void) {
+        return f(0, 0) != 111102 || f(0, 1) != 101112 || f(1, 0) != 111102;
+      }
+    )");
+  };
+  Runs([&](Printed &C) { C.decides(B, ToY); });
+  Runs([&](Printed &C) {
+    C.decides(P::step(NdOp::INT_EQUAL, B, number(0)), Nothing, ToY);
+  });
+  Runs([&](Printed &C) { C.switches(B, {Nothing, ToY}, Nothing); });
+  Runs([&](Printed &C) { C.switches(B, {Nothing}, ToY); });
+  Runs([&](Printed &C) { C.decides(B, ToY).decides(A, ToX); });
+  // A handler sets the function's variable, a cleanup one of its own.
+  const auto Moves = [&](StmtKind Kind, HighEHClauseKind Clause) {
+    const std::string Source = Adds([&](Printed &C) {
+                                 HighStmt Try;
+                                 Try.Kind = Kind;
+                                 Try.EHIsReducible = true;
+                                 Try.Body = Nothing.F.Body;
+                                 Try.EHClauses.emplace_back().Kind = Clause;
+                                 Try.EHClauseBodies.push_back(ToY.F.Body);
+                                 C.set(Held, P::at(-40)).add(std::move(Try));
+                               }).source();
+    return Source.find("stack_storage.var_m28 += 10;") == std::string::npos;
+  };
+  EXPECT_TRUE(Moves(StmtKind::SEHTry, HighEHClauseKind::SEHExcept));
+  EXPECT_FALSE(Moves(StmtKind::CxxTry, HighEHClauseKind::CxxCleanup));
+  // A parameter holds what the caller passed first.
+  Printed Passed({{-40, -32}, {-16, -8}});
+  Passed.store(P::at(-40), number(1))
+      .store(P::at(-16), A)
+      .set(A, P::at(-40))
+      .store(A, plus(P::load(A), number(10)))
+      .call("change", {P::at(-40)})
+      .call("change", {P::at(-16)})
+      .returns(plus(word(-40), word(-16)));
+  Passed.runs(std::string(kChange) +
+              "int main(void) { return f(5, 0) != 111 + 105; }\n");
+}
+
+TEST(HighCFrameStorage, WhatAVariableLeadsToLiesInItsObject) {
+  const TypeRef Half = NdType::makeInt(4, false);
+  EXPECT_FALSE(keepsWhole(reads(Held)));
+  EXPECT_FALSE(keepsWhole(reads(from(8))));
+  EXPECT_FALSE(keepsWhole(reads(from(12), Half)));
+  EXPECT_TRUE(keepsWhole(reads(from(12))));
+  EXPECT_TRUE(keepsWhole(reads(from(16), Half)));
+  EXPECT_TRUE(keepsWhole(reads(from(24))));
+  EXPECT_TRUE(keepsWhole(reads(from(-1), Half)));
+  EXPECT_TRUE(keepsWhole(reads(P::step(NdOp::INT_SUB, Held, number(8)))));
+  EXPECT_FALSE(keepsWhole(reads(P::step(NdOp::INT_SUB, from(16), number(8)))));
+  EXPECT_FALSE(
+      keepsWhole(reads(plus(from(16), number(uint32_t(-8), /*Size=*/4)))));
+  EXPECT_FALSE(keepsWhole(reads(plus(number(8), Held))));
+  EXPECT_TRUE(keepsWhole(reads(plus(number(24), Held))));
+  // It starts where the function takes it, past the object's first byte too.
+  EXPECT_TRUE(keepsWhole(reads(from(16), Half), P::at(-32)));
+  EXPECT_FALSE(keepsWhole(reads(from(-8)), P::at(-32)));
+  // Another variable takes it from there, or a choice.
+  EXPECT_FALSE(keepsWhole(through(Held, 8)));
+  EXPECT_TRUE(keepsWhole(through(Held, 24)));
+  EXPECT_FALSE(keepsWhole(through(from(16), -8)));
+  EXPECT_TRUE(keepsWhole(through(from(16), 8)));
+  const ExprPtr A = P::parameter(0), B = P::parameter(1);
+  EXPECT_FALSE(keepsWhole(through(chosen(B, A, Held), 8)));
+  EXPECT_TRUE(keepsWhole(through(chosen(B, A, Held), 24)));
+  EXPECT_TRUE(keepsWhole(through(chosen(B, Held, A), 24)));
+  // So does one that begins in either object.
+  const ExprPtr Either = chosen(B, P::at(-40), P::at(-16));
+  EXPECT_FALSE(keepsWhole(reads(plus(Either, number(8)))));
+  EXPECT_TRUE(keepsWhole(reads(plus(Either, number(12)))));
+  // A loop that moves it ahead only comes back to what it left.
+  const auto Loops = [](int64_t Step, int64_t Last) {
+    return [=](Printed &C) {
+      C.loops(P::load(Held), Function().set(Held, from(Step)));
+      reads(from(Last))(C);
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Loops(8, 0)));
+  EXPECT_FALSE(keepsWhole(Loops(8, -8)));
+  EXPECT_TRUE(keepsWhole(Loops(-8, -8)));
+  EXPECT_TRUE(keepsWhole(Loops(8, 24)));
+  // One with more places than the walk follows may lead anywhere.
+  const auto Moves = [&](std::initializer_list<uint64_t> Steps) {
+    return [=](Printed &C) {
+      C.set(Taken, B).set(Taken, Held);
+      for (const uint64_t Step : Steps)
+        C.set(Taken, chosen(B, Taken, plus(Held, number(Step))));
+      reads(Taken, NdType::makeInt(1, false))(C);
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Moves({1, 2, 3, 4, 5, 6, 7})));
+  EXPECT_TRUE(keepsWhole(Moves({1, 2, 3, 4, 5, 6, 7, 8})));
+}
+
+TEST(HighCFrameStorage, EveryUseOfAnAddressCounts) {
+  const ExprPtr B = P::parameter(1), Past = from(24);
+  // The function writes there, copies, adds to it, or hands the address on.
+  EXPECT_FALSE(keepsWhole([](Printed &C) { C.store(from(8), number(5)); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) { C.store(Past, number(5)); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) { C.set(P::load(Past), B); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) { C.store(B, Past); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) { C.set(P::load(B), Past); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) {
+    C.set(HighExpr::makeBitCast(P::load(Past), Word), B);
+  }));
+  const auto Updates = [](ExprPtr Place, ExprPtr By) {
+    return [=](Printed &C) {
+      const ExprPtr Update = P::step(NdOp::ATOMIC_XCHG, Place, By);
+      Update->MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+      C.does(Update);
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Updates(from(8), number(5))));
+  EXPECT_TRUE(keepsWhole(Updates(from(12), number(5))));
+  EXPECT_TRUE(keepsWhole(Updates(B, Past)));
+  EXPECT_FALSE(keepsWhole([](Printed &C) { C.call("take", {from(16)}); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) { C.call("take", {Past}); }));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) {
+    const ExprPtr Call = P::called("", {});
+    Call->IndirectTarget = Past;
+    C.does(Call);
+  }));
+  EXPECT_TRUE(
+      keepsWhole([&](Printed &C) { C.decides(B, Function().returns(Past)); }));
+  // It chooses a way by what lies there, or reads it in a filter.
+  const Function Nothing = Function().call("start", {});
+  EXPECT_TRUE(
+      keepsWhole([&](Printed &C) { C.decides(P::load(Past), Nothing); }));
+  EXPECT_TRUE(keepsWhole(
+      [&](Printed &C) { C.switches(P::load(Past), {Nothing}, Nothing); }));
+  const auto Filters = [&](ExprPtr Value) {
+    return [=](Printed &C) { C.tries(Nothing, Value, Nothing); };
+  };
+  const auto Stores = [](ExprPtr Place, ExprPtr Value) {
+    const ExprPtr Store = P::called("", {Place, Value});
+    Store->Kind = ExprKind::Store;
+    return Store;
+  };
+  EXPECT_FALSE(keepsWhole(Filters(P::load(from(8)))));
+  EXPECT_TRUE(keepsWhole(Filters(P::load(Past))));
+  EXPECT_TRUE(keepsWhole(Filters(Stores(Past, B))));
+  EXPECT_TRUE(keepsWhole(Filters(Stores(B, Past))));
+  EXPECT_TRUE(
+      keepsWhole(Filters(P::called("handles", {Past}, NdType::makeInt(4)))));
+  // Of one it compares or chooses by only the number matters.
+  EXPECT_FALSE(keepsWhole([&](Printed &C) {
+    C.call("take", {P::step(NdOp::INT_EQUAL, Past, B)});
+  }));
+  EXPECT_FALSE(keepsWhole(
+      [&](Printed &C) { C.call("take", {chosen(Past, B, number(5))}); }));
+  // A part of one may be put together again.
+  const auto Parts = [](ExprPtr Whole) {
+    return [=](Printed &C) {
+      C.call("take", {P::step(NdOp::SUBBYTES, Whole, number(4),
+                              NdType::makeInt(4, false))});
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Parts(from(8))));
+  EXPECT_TRUE(keepsWhole(Parts(Past)));
+  // One that nothing reads leads nowhere.
+  EXPECT_FALSE(keepsWhole([&](Printed &C) { C.set(Taken, Past); }));
+  // A check of its alignment that the frame's layout answers prints nothing.
+  const auto Checks = [](ExprPtr Place) {
+    return [=](Printed &C) {
+      const ExprPtr Check = P::called("", {Place, number(16)});
+      Check->IntrinsicId = Intrinsic::RequireAligned;
+      C.does(Check);
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Checks(P::at(-56))));
+  EXPECT_TRUE(keepsWhole(Checks(Past)));
+}
+
+TEST(HighCFrameStorage, AnAddressThatMovesByAnythingMayLeaveItsObject) {
+  // Unless the regions tell that one of them holds all it reaches.
+  const ExprPtr B = P::parameter(1);
+  const auto Moves = [](ExprPtr Place) {
+    const Uses Reads = reads(Place);
+    EXPECT_FALSE(keepsWhole(Reads, P::at(-40), /*Indexed=*/true));
+    return keepsWhole(Reads);
+  };
+  EXPECT_TRUE(Moves(plus(from(8), B)));
+  EXPECT_TRUE(Moves(plus(B, from(8))));
+  EXPECT_TRUE(Moves(plus(chosen(B, P::at(-40), P::at(-16)), B)));
+  EXPECT_TRUE(Moves(plus(P::step(NdOp::INT_SUB, from(8), B), number(8))));
+  EXPECT_TRUE(Moves(P::step(NdOp::INT_AND, Held, number(~uint64_t(15)))));
+  EXPECT_TRUE(Moves(P::step(NdOp::INT_OR, Held, number(1))));
+  EXPECT_TRUE(Moves(P::step(NdOp::INT_OR, Held, B)));
+  EXPECT_TRUE(keepsWhole([&](Printed &C) {
+    C.set(Taken, B).set(Taken, plus(Held, B));
+    reads(Taken)(C);
+  }));
+  const ExprPtr Far = number(INT64_MAX);
+  EXPECT_TRUE(keepsWhole(reads(plus(plus(plus(Held, Far), Far), number(10)))));
+  // The distance of two addresses is a number, and what is taken from one.
+  const auto Counts = [](ExprPtr From, ExprPtr To) {
+    return [=](Printed &C) {
+      C.set(Taken, P::parameter(0)).set(Taken, P::at(-16));
+      reads(P::step(NdOp::INT_SUB, From, To))(C);
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Counts(from(8), P::at(-40))));
+  EXPECT_FALSE(keepsWhole(Counts(from(8), Taken)));
+  EXPECT_TRUE(keepsWhole(Counts(from(8), B)));
+  EXPECT_TRUE(keepsWhole(Counts(Held, from(24))));
+  EXPECT_FALSE(keepsWhole(Counts(number(24), Held)));
+  // So are the low bits of one. A mask that clears those keeps an address.
+  const auto Masks = [](ExprPtr Place, uint64_t Bits) {
+    return [=](Printed &C) {
+      C.call("take", {P::step(NdOp::INT_AND, Place, number(Bits))});
+    };
+  };
+  EXPECT_FALSE(keepsWhole(Masks(from(24), 15)));
+  EXPECT_TRUE(keepsWhole(Masks(from(24), ~uint64_t(15))));
+  Printed Masked({{-48, -40}, {-16, -8}});
+  Masked.store(P::at(-48), number(1))
+      .store(P::at(-16), number(2))
+      .call("change", {P::at(-48)})
+      .call("change", {P::at(-16)})
+      .returns(plus(P::step(NdOp::INT_AND, P::at(-56), number(15)),
+                    plus(word(-48), word(-16))));
+  EXPECT_EQ(Masked.declares(),
+            "_Alignas(16) struct frame_1000 { uint64_t var_m10; uint64_t "
+            "var_m30; } stack_storage; const uintptr_t frame_base = "
+            "(uintptr_t)&stack_storage + 56;");
+  Masked.runs(std::string(kChange) +
+              "int main(void) { return f(0, 0) != 203; }\n");
+  // A tag in the bits the stack's alignment leaves clear is a distance.
+  const ExprPtr Tagged = P::step(NdOp::INT_OR, P::at(-40), number(1));
+  EXPECT_FALSE(keepsWhole(through(Tagged, 7)));
+  EXPECT_TRUE(keepsWhole(through(Tagged, 23)));
+}
+
 TEST(HighCFrameStorage, AnAddressMovesByWhatIsAddedToIt) {
   const auto Index = [] {
     return P::step(NdOp::INT_MULT, P::parameter(0), number(8));
@@ -563,6 +972,55 @@ TEST(HighCFrameStorage, AnAddressMovesByWhatIsAddedToIt) {
     }
     int main(void) { return f(5, 7) != 112; }
   )");
+}
+
+TEST(HighCFrameStorage, ATagLeavesAnAddressInItsObject) {
+  const auto Tags = [](int64_t Disp, uint64_t Bits, int64_t End,
+                       uint64_t Again = 0, bool Read = true) {
+    Printed C({{Disp, End}, {-16, -8}});
+    const ExprPtr Tagged = P::step(NdOp::INT_OR, P::at(Disp), number(Bits));
+    C.store(P::at(Disp), number(1, 4)).store(P::at(-16), P::parameter(1));
+    if (!Read)
+      C.set(P::variable(MedVar::Temp, 1), Tagged);
+    C.call("take", {Read ? Tagged : P::at(Disp), P::at(-16)});
+    if (Again)
+      C.call("take",
+             {P::step(NdOp::INT_OR, P::at(Disp), number(Again)), P::at(-16)});
+    C.returns(plus(word(Disp, 4), word(-16)));
+    // The entry stack pointer is 8 past a multiple of 16.
+    if (Bits < 16 && !((Disp + 8) & Bits) && !Again && Read)
+      C.runs("#define TAG " + std::to_string(Bits) + R"(
+  int take(uintptr_t tagged, uintptr_t other) {
+    if (tagged % 16 % (2 * TAG) != TAG) return 1;
+    *(uint32_t *)(tagged - TAG) += 100;
+    *(uint64_t *)other += 1000;
+    return 0;
+  }
+  int main(void) { return f(1, 2) != 1103; }
+)");
+    return C.declares();
+  };
+  EXPECT_EQ(Tags(-40, 1, -36), "struct frame_1000 { uint64_t var_m10; uint32_t "
+                               "var_m28; } stack_storage;");
+  // The object lies where the bits the tag takes are clear.
+  EXPECT_EQ(Tags(-40, 4, -36), "struct frame_1000 { uint64_t var_m10; uint32_t "
+                               "var_m28; } stack_storage;");
+  for (const uint64_t Again : {0, 1})
+    EXPECT_EQ(Tags(-40, 8, -24, Again),
+              "_Alignas(16) struct frame_1000 { uint32_t var_m28; uint8_t "
+              "var_m24[12]; uint64_t var_m10; } stack_storage;")
+        << Again;
+  // Not where nothing reads the address with its tag.
+  EXPECT_EQ(Tags(-40, 8, -36, 0, /*Read=*/false),
+            "struct frame_1000 { uint64_t var_m10; uint32_t var_m28; } "
+            "stack_storage;");
+  // What the stack's alignment does not tell of the address may be set.
+  EXPECT_EQ(Tags(-32, 8, -28),
+            "_Alignas(16) struct frame_1000 { uint8_t gap0[8]; uint32_t "
+            "var_m20; uint8_t var_m1C[12]; uint64_t var_m10; } stack_storage;");
+  EXPECT_EQ(Tags(-40, 16, -36),
+            "_Alignas(16) struct frame_1000 { uint32_t var_m28; uint8_t "
+            "var_m24[20]; uint64_t var_m10; } stack_storage;");
 }
 
 TEST(HighCFrameStorage, AnAddressReachesToTheEndOfItsObject) {
@@ -646,25 +1104,40 @@ TEST(HighCFrameStorage, AnAlignedObjectStaysAligned) {
 TEST(HighCFrameStorage, BetweenTwoObjectsLiesOnlyPadding) {
   // The storage has its objects in another order than the frame. Before the
   // second of the frame lie the bytes of the first there, but not here.
-  Printed Moved({{-32, -24}, {-24, -8}, {-8, -4}});
-  Moved.store(P::at(-32), P::parameter(0))
+  Printed Moved({{-44, -36}, {-36, -24}, {-20, -12}});
+  Moved.store(P::at(-44), number(1, 4))
+      .store(P::at(-36), number(1, 4))
+      .store(P::at(-20), number(2, 4))
+      .call("change", {P::at(-44)})
+      .call("change", {P::at(-36)})
+      .call("halve", {P::at(-20)})
+      .returns(plus(plus(word(-44, 4), word(-36, 4)), word(-20, 4)));
+  EXPECT_EQ(
+      Moved.declares(),
+      "_Alignas(8) struct frame_1000 { uint32_t var_m2C; uint8_t var_m28[4]; "
+      "uint32_t var_m14; uint8_t var_m10[4]; uint8_t gap10[4]; uint32_t "
+      "var_m24; uint8_t var_m20[8]; } stack_storage;");
+  Moved.runs(std::string(kChange) + kHalve +
+             "int main(void) { return f(1, 2) != 101 + 101 + 1; }\n");
+  // The most aligned object comes first where that saves the bytes.
+  Printed Dense({{-32, -24}, {-24, -8}, {-8, -4}});
+  Dense.store(P::at(-32), P::parameter(0))
       .store(P::at(-24), number(1, 4))
       .store(P::at(-8), number(2, 4))
       .call("change", {P::at(-32)})
       .call("change", {P::at(-24)})
       .call("halve", {P::at(-8)})
       .returns(plus(plus(word(-32), word(-24, 4)), word(-8, 4)));
-  EXPECT_EQ(Moved.declares(),
-            "_Alignas(16) struct frame_1000 { uint64_t var_m20; uint32_t "
-            "var_m8; uint8_t gapC[4]; uint32_t var_m18; uint8_t "
-            "var_m14[12]; } stack_storage;");
-  Moved.runs(std::string(kChange) + kHalve +
+  EXPECT_EQ(Dense.declares(),
+            "_Alignas(16) struct frame_1000 { uint32_t var_m18; uint8_t "
+            "var_m14[12]; uint64_t var_m20; uint32_t var_m8; } "
+            "stack_storage;");
+  Dense.runs(std::string(kChange) + kHalve +
              "int main(void) { return f(1, 2) != 101 + 101 + 1; }\n");
   // The end of the first says nothing of what the second begins with, which
   // is a value that lies across the beginning of an array.
-  OneObject Debug("floats", -20,
-                  NdType::makeArray(NdType::makeFloat(4), 3, 12));
-  Printed Ends({{-56, -44}, {-44, -24}, {-24, -8}});
+  OneObject Debug("floats", -20, NdType::makeArray(NdType::makeFloat(4), 2, 8));
+  Printed Ends({{-56, -44}, {-44, -24}, {-24, -12}});
   Ends.Debug = &Debug;
   Ends.store(P::at(-56), P::parameter(1))
       .call("memset", {P::at(-56), number(0), number(4)})
@@ -675,7 +1148,7 @@ TEST(HighCFrameStorage, BetweenTwoObjectsLiesOnlyPadding) {
       .returns(plus(plus(word(-56, 4), word(-40)), word(-24)));
   EXPECT_EQ(Ends.declares(),
             "struct frame_1000 { uint64_t var_m38; uint8_t gap8[8]; uint8_t "
-            "var_m18[4]; uint8_t floats[12]; } stack_storage; uint64_t "
+            "var_m18[4]; uint8_t floats[8]; } stack_storage; uint64_t "
             "var_m28;");
   Ends.runs(std::string(kHalve) +
             "int main(void) { return f(1, 2) != 1 + 0x400000003; }\n");
@@ -822,6 +1295,110 @@ TEST(HighCFrameStorage, AnAnalystNamesWhatACallInAnAddressGets) {
   )");
 }
 
+TEST(HighCFrameStorage, ACopyNothingReadsNamesNoPlace) {
+  // `mov rax, rsp` leaves the place of the return address, which holds no
+  // object, in registers. Where nothing reads one, no address prints.
+  const ExprPtr Entry = P::at(0);
+  const ExprPtr Rax = P::variable(MedVar::Temp, 1);
+  const ExprPtr Kept = P::variable(MedVar::Temp, 2);
+  const ExprPtr Low = P::variable(MedVar::Temp, 3);
+  const ExprPtr Indexed = plus(plus(Entry, number(8)), P::parameter(1));
+  const auto Declares = [&](const std::function<void(Printed &)> &Then) {
+    Printed C({{-32, -24}, {-16, -8}});
+    C.set(Rax, Entry);
+    for (const int64_t Object : {-32, -16})
+      C.store(P::at(Object), P::parameter(0)).call("change", {P::at(Object)});
+    Then(C);
+    if (C.F.Body.back().Kind != StmtKind::Return)
+      C.returns(word(-16));
+    return C.declares();
+  };
+  const std::string Alone = "struct frame_1000 { uint64_t var_m20; uint64_t "
+                            "var_m10; } stack_storage;";
+  const std::string Frame =
+      "_Alignas(16) struct frame_1000 { uint8_t gap0[40]; uint64_t var_m20; "
+      "uint8_t gap30[8]; uint64_t var_m10; uint8_t gap40[8]; } stack_storage; ";
+  const std::string Base = "const uintptr_t frame_base = (uintptr_t)("
+                           "(uint8_t *)&stack_storage + 72);";
+  const std::string Whole = Frame + Base;
+  EXPECT_EQ(Declares([&](Printed &) {}), Alone);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(Rax, number(8)))
+                  .set(Low, P::step(NdOp::INT_AND, Kept, number(15)));
+            }),
+            Alone);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, P::step(NdOp::INT_XOR, Entry, P::parameter(1)));
+            }),
+            Alone);
+  for (const ExprPtr &Address : {Entry, Rax}) {
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, HighExpr::makeUnary(NdOp::INT_NEGATE, Address));
+              }),
+              Alone);
+    const ExprPtr Either = P::step(NdOp::SELECT, P::parameter(1), Address);
+    Either->Operands.push_back(P::parameter(0));
+    EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Either); }), Alone);
+    // Not even one that leads to an object.
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, Either)
+                    .returns(
+                        P::load(plus(Address, number(uint64_t(-16))), Word));
+              }),
+              Alone);
+    EXPECT_EQ(Declares([&](Printed &C) {
+                C.set(Kept, Either).call("change", {Kept});
+              }),
+              Frame + "uint64_t t2; " + Base);
+  }
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Indexed); }), Alone);
+  // Nor does an address inside an object whose bytes an unread sum may leave
+  // join it with the next one.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(P::at(-32), P::parameter(1)));
+            }),
+            Alone);
+  // And no tag it would hold asks for a place whose bits are clear.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, P::step(NdOp::INT_OR, P::at(-32), number(8)));
+            }),
+            Alone);
+  // A call that sets the register again does not read it.
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Rax, P::called("start", {})); }),
+            Alone);
+  EXPECT_EQ(Declares([&](Printed &C) { C.call("change", {Rax}); }), Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, plus(Rax, number(8))).call("change", {Kept});
+            }),
+            Whole);
+  // These print where their variable is read.
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).call("change", {Kept});
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed)
+                  .set(Low, P::step(NdOp::INT_MULT, Kept, number(3)))
+                  .call("change", {Low});
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) { C.set(Kept, Indexed).returns(Kept); }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).store(Kept, number(1));
+            }),
+            Whole);
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.set(Kept, Indexed).set(P::load(Kept, Word), number(1));
+            }),
+            Frame + "uint64_t t2;");
+  EXPECT_EQ(Declares([&](Printed &C) {
+              C.F.ReturnType = NdType::makeVoid();
+              C.set(Kept, Indexed).returns(P::called("change", {Kept}));
+            }),
+            Whole);
+}
+
 TEST(HighCFrameStorage, BytesNoMemberHoldsHaveTheirPlace) {
   // One value lies across the end of an array of the debug information.
   OneObject Debug("floats", -40,
@@ -834,8 +1411,8 @@ TEST(HighCFrameStorage, BytesNoMemberHoldsHaveTheirPlace) {
       .call("change", {P::at(-16)})
       .returns(plus(word(-28), word(-16)));
   EXPECT_EQ(C.declares(),
-            "struct frame_1000 { uint8_t floats[16]; "
-            "uint8_t var_m18[4]; uint64_t var_m10; } stack_storage;");
+            "struct frame_1000 { uint64_t var_m10; uint8_t floats[16]; "
+            "uint8_t var_m18[4]; } stack_storage;");
   C.runs(std::string(kChange) + "int main(void) { return f(1, 2) != 103; }\n");
 }
 

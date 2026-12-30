@@ -27,6 +27,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -188,6 +189,10 @@ struct LoadedCallSlotProof {
   /// position-independent code reaches an exported function pointer:
   /// `mov rax, [rip + hook@GOTPCREL]; call [rax]`.
   const std::map<va_t, va_t> *BoundCells = nullptr;
+  /// A direct-call rewrite needs the exact loaded pointer, including
+  /// its width and address space. Independent entries may bypass the
+  /// definition even when the block has one ordinary predecessor.
+  const LowFunc *DirectCallBody = nullptr;
 };
 
 /// The register an instruction keeps the bits of under a mask, and the
@@ -266,6 +271,14 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
   const LowBlock *Cur = &Block;
   if (Index >= Block.Ops.size())
     return std::nullopt;
+  const LowFunc *Body = Proof ? Proof->DirectCallBody : nullptr;
+  const uint16_t Width = Var.Size;
+  if (Body && ((Width != sizeof(uint32_t) && Width != sizeof(uint64_t)) ||
+               Proof->Reload || Proof->Preserves || Proof->BoundCells ||
+               Proof->AllowAlignmentChecks))
+    return std::nullopt;
+  const uint64_t AddressMax =
+      Width == sizeof(uint32_t) ? UINT32_MAX : UINT64_MAX;
   va_t Instruction = Block.Ops[Index].Addr;
   size_t End = Index;
   bool Loaded = false;
@@ -285,6 +298,9 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
                            : Var.Offset;
       if (Merged)
         Value = (Value & Merged->KeptMask) | Merged->Bits;
+      if (Body && (Value > AddressMax || Addend > AddressMax - Value ||
+                   Width - 1U > AddressMax - Value - Addend))
+        return std::nullopt;
       if (!ThroughCell)
         return static_cast<va_t>(Value + Addend);
       const auto Cell = Proof->BoundCells->find(Value + Addend);
@@ -336,10 +352,20 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
       if (Var.isTemp() || Cur->Preds.size() != 1 ||
           !Cur->ExceptionalPreds.empty())
         return std::nullopt;
+      if (Body && (Cur->StartAddr == Body->Entry ||
+                   Body->ModuleAnalysisRoots.count(Cur->StartAddr)))
+        return std::nullopt;
       const int Pred = Cur->Preds.front();
+      if (Body && Proof->WorkRemaining) {
+        if (Blocks.size() > *Proof->WorkRemaining) {
+          *Proof->WorkRemaining = 0;
+          return std::nullopt;
+        }
+        *Proof->WorkRemaining -= Blocks.size();
+      }
       auto It = std::find_if(Blocks.begin(), Blocks.end(),
                              [&](const LowBlock &B) { return B.Id == Pred; });
-      if (It == Blocks.end())
+      if (It == Blocks.end() || (Body && !It->hasSucc(Cur->Id)))
         return std::nullopt;
       Cur = &*It;
       End = Cur->Ops.size();
@@ -347,7 +373,14 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
     }
     if (Def->NumInputs < 1)
       return std::nullopt;
+    if (Body && (Def->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+                 Def->MemoryOrdering != NdMemoryOrdering::None))
+      return std::nullopt;
     if (!Loaded && Def->Opcode == NdOp::LOAD) {
+      if (Body && (Def->NumInputs != 1 || Def->Output.Size != Width ||
+                   Def->Inputs[0].Size < Width ||
+                   Def->Inputs[0].Size > sizeof(uint64_t)))
+        return std::nullopt;
       if (Proof && Proof->Reload && !Def->Inputs[0].isConst())
         if (const auto Source = Proof->Reload(Cur->Id, End)) {
           const auto Producer = std::find_if(
@@ -383,7 +416,8 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
       continue;
     }
     if (Def->Opcode == NdOp::COPY && (Loaded || !Def->Inputs[0].isConst())) {
-      if (LiteralBits && Def->Inputs[0].Size != Def->Output.Size)
+      if ((Body && Def->NumInputs != 1) ||
+          ((LiteralBits || Body) && Def->Inputs[0].Size != Def->Output.Size))
         return std::nullopt;
       Var = Def->Inputs[0];
       continue;
@@ -395,12 +429,18 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
     if (Loaded && !LiteralBits && !Merged && Def->Opcode == NdOp::INT_ZEXT &&
         Def->NumInputs == 1 && Def->Inputs[0].Size > 0 &&
         Def->Inputs[0].Size < Def->Output.Size && Def->Output.Size <= 8) {
+      if (Body && Def->Inputs[0].Size != Width)
+        return std::nullopt;
       LiteralBits = Def->Inputs[0].Size * 8;
       Var = Def->Inputs[0];
       continue;
     }
     if (Loaded && Def->Opcode == NdOp::INT_ADD && Def->NumInputs == 2 &&
         Def->Inputs[1].isConst() && !LiteralBits && !Merged) {
+      if (Body && (Def->Inputs[0].Size != Def->Output.Size ||
+                   Def->Inputs[1].Size != Def->Output.Size ||
+                   Def->Inputs[1].Offset > AddressMax - Addend))
+        return std::nullopt;
       Addend += Def->Inputs[1].Offset;
       Var = Def->Inputs[0];
       continue;
@@ -409,7 +449,8 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
     // (`movw r12, #lo; movt r12, #hi; ldr pc, [r12]`, an MSVC import
     // thunk): the walk follows the register the movt kept the low half of.
     // An addition the walk meets after would act on the kept half alone.
-    if (Loaded && !LiteralBits && !Merged && Def->Output.Size == Var.Size)
+    if (!Body && Loaded && !LiteralBits && !Merged &&
+        Def->Output.Size == Var.Size)
       if (const std::optional<MergedRegisterBits> Bits =
               mergedRegisterBits(*Cur, End)) {
         Merged = *Bits;

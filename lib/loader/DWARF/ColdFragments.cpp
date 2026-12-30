@@ -12,6 +12,8 @@
 /// jump from `foo` with `foo`'s frame rather than by a call.  As a function
 /// of its own, the fragment reads its parent's registers and frame as
 /// unknown values.
+/// A fragment whose first code is a landing pad begins with a `nop`, and its
+/// frame's rules after that.
 ///
 /// A fragment is bound to its parent the way an x64 chained unwind record is
 /// (COFFUnwind.cpp): the parent owns its range, its start continues the
@@ -145,11 +147,10 @@ struct Frame {
     return Row;
   }
 
-  /// Whether no rule of the frame's own takes effect at its first address, as
-  /// in most frames.
-  bool startsAsItsCIE() const {
+  /// Whether no rule of the frame's own takes effect by \p Address.
+  bool startsAsItsCIE(va_t Address) const {
     for (const CFIInstruction &I : Function->Dwarf->Instructions) {
-      if (I.CodeOffset > 0)
+      if (I.CodeOffset > Address - Function->CodeRange.Begin)
         break;
       if (I.Kind != CFIOpKind::Nop && I.Kind != CFIOpKind::SetLoc &&
           I.Kind != CFIOpKind::AdvanceLoc && I.Kind != CFIOpKind::GnuArgsSize)
@@ -171,14 +172,27 @@ const Frame *frameContaining(const std::vector<const Frame *> &Sorted,
   return F->Function->CodeRange.contains(Address) ? F : nullptr;
 }
 
+/// Where the code of \p F's first row begins.  A landing pad that starts a
+/// cold part would have offset zero from its table's base, which says there is
+/// none, so GCC puts a `nop` ahead of it, and the frame's rules take effect
+/// after that.
+va_t firstRuledAddress(const BinaryImage &Img, const Frame &F) {
+  constexpr uint8_t X86Nop = 0x90;
+  const ExceptionAddressRange &Code = F.Function->CodeRange;
+  const uint8_t *First = Img.readVA(Code.Begin, 1);
+  const bool Padded = First && *First == X86Nop && Code.End - Code.Begin > 1;
+  return Code.Begin + (Padded ? 1 : 0);
+}
+
 /// Whether \p F begins inside an established frame: its first row puts the
 /// CFA elsewhere than its CIE's entry rules do, or saves a register they do
 /// not (other than the return address).  `_start`'s rule that the return
 /// address is undefined is no frame.
-bool beginsMidFrame(const Frame &F) {
-  if (F.CIE->IsSignalFrame || F.startsAsItsCIE())
+bool beginsMidFrame(const BinaryImage &Img, const Frame &F) {
+  const va_t Start = firstRuledAddress(Img, F);
+  if (F.CIE->IsSignalFrame || F.startsAsItsCIE(Start))
     return false;
-  const std::optional<CFIRow> First = F.rowAt(F.Function->CodeRange.Begin);
+  const std::optional<CFIRow> First = F.rowAt(Start);
   if (!First)
     return false;
   if (First->CFARegister != F.Initial->CFARegister ||
@@ -456,7 +470,7 @@ void bindColdFragments(BinaryImage &Img) {
   // direct call, a RIP-relative address or a relocated code pointer.
   std::set<va_t> TrapParts;
   for (const Frame &F : Frames)
-    if (!beginsMidFrame(F) && !hasLandingPads(*F.Function) &&
+    if (!beginsMidFrame(Img, F) && !hasLandingPads(*F.Function) &&
         endsInTrap(Img, F))
       TrapParts.insert(F.Function->CodeRange.Begin);
   if (!TrapParts.empty()) {
@@ -482,7 +496,7 @@ void bindColdFragments(BinaryImage &Img) {
   // pads only when the parent takes its call sites too (below).
   std::vector<const Frame *> Fragments;
   for (const Frame &F : Frames)
-    if (beginsMidFrame(F) || TrapParts.count(F.Function->CodeRange.Begin))
+    if (beginsMidFrame(Img, F) || TrapParts.count(F.Function->CodeRange.Begin))
       Fragments.push_back(&F);
   if (Fragments.empty())
     return;

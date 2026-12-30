@@ -1,11 +1,29 @@
+//===- HighFrameAddress.h - Entry-relative frame addresses ------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Recognize frame addresses through constant arithmetic and aliases proved
+/// by a caller in its own variable namespace.
+///
+//===----------------------------------------------------------------------===//
+
 #ifndef NEVERD_IR_HIGH_FRAMEADDRESS_H
 #define NEVERD_IR_HIGH_FRAMEADDRESS_H
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/Support/MathExtras.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
 namespace neverd::high_detail {
 /// Dead-store cleanup retains empty blocks as address/label anchors. They do
 /// not end an entry address prefix, but must remain in the statement stream.
@@ -27,8 +45,7 @@ inline bool isEmptyBlockAnchor(const HighStmt &S) {
 /// and prove that each variable evaluates to the same immutable frame address
 /// at every use.
 inline std::optional<int64_t> frameAddressOffsetFrom(
-    const ExprPtr &E, const HighFunc &Func, Arch Architecture, size_t &Budget,
-    unsigned Depth,
+    const HighExpr *E, Arch Architecture, size_t &Budget, unsigned Depth,
     llvm::function_ref<std::optional<int64_t>(const MedVar &, unsigned)>
         VariableOffset) {
   const unsigned AddressBytes =
@@ -40,9 +57,6 @@ inline std::optional<int64_t> frameAddressOffsetFrom(
       !Budget)
     return std::nullopt;
   --Budget;
-  if (E->Kind == ExprKind::Var && E->Var.Size == AddressBytes &&
-      isSyntheticEntryStackPointer(E->Var, Func, Architecture))
-    return 0;
   if (VariableOffset && E->Kind == ExprKind::Var && E->Var.Size == AddressBytes)
     if (const auto Known = VariableOffset(E->Var, Depth))
       return Known;
@@ -59,7 +73,7 @@ inline std::optional<int64_t> frameAddressOffsetFrom(
        (E->CastTo && E->CastTo->Kind == NdTypeKind::Int &&
         E->CastTo->Size == AddressBytes &&
         E->CastTo->IsSigned == E->Type->IsSigned)))
-    return frameAddressOffsetFrom(E->Operands[0], Func, Architecture, Budget,
+    return frameAddressOffsetFrom(E->Operands[0].get(), Architecture, Budget,
                                   Depth + 1, VariableOffset);
   if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
       (E->Op != NdOp::INT_ADD && E->Op != NdOp::INT_SUB))
@@ -77,7 +91,7 @@ inline std::optional<int64_t> frameAddressOffsetFrom(
   if (!llvm::isUIntN(OffsetBits, OffsetExpr->ConstVal) &&
       !llvm::isIntN(OffsetBits, int64_t(OffsetExpr->ConstVal)))
     return std::nullopt;
-  const auto Base = frameAddressOffsetFrom(BaseExpr, Func, Architecture, Budget,
+  const auto Base = frameAddressOffsetFrom(BaseExpr.get(), Architecture, Budget,
                                            Depth + 1, VariableOffset);
   if (!Base)
     return std::nullopt;
@@ -91,6 +105,22 @@ inline std::optional<int64_t> frameAddressOffsetFrom(
   if (AddressBytes == 4 && Result != int64_t(int32_t(Result)))
     return std::nullopt;
   return Result;
+}
+
+/// For a function's ordinary statements its synthetic entry stack pointer
+/// is the origin, before any aliases the caller supplies.
+inline std::optional<int64_t> frameAddressOffsetFrom(
+    const ExprPtr &E, const HighFunc &Func, Arch Architecture, size_t &Budget,
+    unsigned Depth,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &, unsigned)>
+        VariableOffset) {
+  return frameAddressOffsetFrom(
+      E.get(), Architecture, Budget, Depth,
+      [&](const MedVar &V, unsigned At) -> std::optional<int64_t> {
+        if (isSyntheticEntryStackPointer(V, Func, Architecture))
+          return 0;
+        return VariableOffset ? VariableOffset(V, At) : std::nullopt;
+      });
 }
 
 /// The same offset through expressions \p Alias supplies for variables.

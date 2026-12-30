@@ -200,7 +200,7 @@ void HighCWriter::collectVirtualCallees(
       E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
     };
     walkStmts(Function.Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &E) { Find(Find, E); });
+      forEachExprAndFilter(S, [&](const ExprPtr &E) { Find(Find, E); });
     });
     if (!HasVirtualShape)
       continue;
@@ -375,11 +375,11 @@ void HighCWriter::collectVirtualCallees(
           E->forEachChildExpr(
               [&](const ExprPtr &Child) { Inspect(Inspect, Child); });
         };
-        forEachExpr(S, [&](const ExprPtr &E) { Inspect(Inspect, E); });
+        forEachExprAndFilter(S, [&](const ExprPtr &E) { Inspect(Inspect, E); });
         if (Effects || Calls > 1)
           Copies.clear();
         Seen.clear();
-        forEachExpr(S, [&](const ExprPtr &E) { Visit(Visit, E); });
+        forEachExprAndFilter(S, [&](const ExprPtr &E) { Visit(Visit, E); });
         if (Effects || Calls || !Straight)
           Copies.clear();
         else if (StoreAddress)

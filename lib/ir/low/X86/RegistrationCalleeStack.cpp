@@ -1014,14 +1014,7 @@ stackPopForPreparedBody(StackBody &Body, va_t Entry,
           PreservesWithCallerWord = PreservesEntryImports = false;
           continue;
         }
-        if (Op.NumInputs &&
-            Op.Inputs[0] ==
-                NdVar::cst(
-                    static_cast<uint64_t>(Intrinsic::X86RequireDivPrecondition),
-                    2) &&
-            intrinsicX86DivPreconditionShapeIsValid(
-                Intrinsic::X86RequireDivPrecondition,
-                x86DivPreconditionLowShape(Op, Arch::X86))) {
+        if (registration_state::isRegisterDivideCheck(Op)) {
           // Normal continuation preserves the physical integer coordinates.
           // A continuing divide-fault handler can still replace an IAT by
           // repairing memory alone. Keep earlier resident callable identities,

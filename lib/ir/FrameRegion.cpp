@@ -10,6 +10,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/bit.h"
 
 #include <algorithm>
 #include <iterator>
@@ -55,10 +56,42 @@ uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
   return Alignment;
 }
 
+uint64_t frameBitsAlignment(uint64_t Bits) {
+  return llvm::bit_ceil(std::min(Bits, kSyntheticStackAlignment - 1) + 1);
+}
+
+namespace {
+
+/// Puts the pieces one behind the other, each time the one that needs the
+/// fewest bytes before it, and of those the first.
+FrameStorage pack(std::vector<FramePiece> Pieces, uint64_t EntryOffset) {
+  FrameStorage Storage;
+  for (auto Free = Pieces.begin(); Free != Pieces.end(); ++Free) {
+    const auto Padding = [&](const FramePiece &Piece) {
+      return (EntryOffset + static_cast<uint64_t>(Piece.Region.Begin) -
+              Storage.Size) %
+             Piece.Alignment;
+    };
+    const auto Next = std::min_element(
+        Free, Pieces.end(), [&](const FramePiece &A, const FramePiece &B) {
+          return Padding(A) < Padding(B);
+        });
+    // The others keep their order.
+    std::rotate(Free, Next, std::next(Next));
+    Free->Offset = Storage.Size + Padding(*Free);
+    Storage.Alignment = std::max(Storage.Alignment, Free->Alignment);
+    Storage.Size = Free->Offset + Free->size();
+  }
+  Storage.Pieces = std::move(Pieces);
+  return Storage;
+}
+
+} // namespace
+
 FrameStorage layOutFrameStorage(std::vector<FramePiece> Pieces,
                                 uint64_t EntryOffset, bool NamesEntry) {
-  FrameStorage Storage;
   if (Pieces.empty()) {
+    FrameStorage Storage;
     if (NamesEntry) {
       Storage.Size = Storage.Alignment = kSyntheticStackAlignment;
       Storage.EntryPlace =
@@ -81,26 +114,23 @@ FrameStorage layOutFrameStorage(std::vector<FramePiece> Pieces,
     Told->Alignment = kSyntheticStackAlignment;
   const FrameRegion Teller = Told->Region;
 
-  for (auto Free = Pieces.begin(); Free != Pieces.end(); ++Free) {
-    const auto Padding = [&](const FramePiece &Piece) {
-      return (EntryOffset + static_cast<uint64_t>(Piece.Region.Begin) -
-              Storage.Size) %
-             Piece.Alignment;
-    };
-    const auto Next = std::min_element(
-        Free, Pieces.end(), [&](const FramePiece &A, const FramePiece &B) {
-          return Padding(A) < Padding(B);
-        });
-    // The others keep their order.
-    std::rotate(Free, Next, std::next(Next));
-    Free->Offset = Storage.Size + Padding(*Free);
-    Storage.Alignment = std::max(Storage.Alignment, Free->Alignment);
-    Storage.Size = Free->Offset + Free->size();
-    if (Free->Region == Teller)
+  FrameStorage Storage = pack(Pieces, EntryOffset);
+  // Small pieces that come first may leave a larger one no place it fits, and
+  // one with an odd end leaves none behind it.
+  const auto Fits = [](const FramePiece &Piece) {
+    return std::pair(Piece.Alignment, Piece.size() % Piece.Alignment == 0);
+  };
+  std::stable_sort(Pieces.begin(), Pieces.end(),
+                   [&](const FramePiece &A, const FramePiece &B) {
+                     return Fits(A) > Fits(B);
+                   });
+  if (FrameStorage Other = pack(std::move(Pieces), EntryOffset);
+      Other.Size < Storage.Size)
+    Storage = std::move(Other);
+  for (const FramePiece &Piece : Storage.Pieces)
+    if (Piece.Region == Teller)
       Storage.EntryPlace =
-          static_cast<int64_t>(Free->Offset) - Free->Region.Begin;
-  }
-  Storage.Pieces = std::move(Pieces);
+          static_cast<int64_t>(Piece.Offset) - Piece.Region.Begin;
   return Storage;
 }
 

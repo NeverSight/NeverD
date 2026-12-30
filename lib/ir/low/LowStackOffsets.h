@@ -70,6 +70,19 @@ struct StackFrameModel {
 void transferStackOffsets(const StackFrameModel &M, const LowOp &Op,
                           StackOffsetState &S);
 
+/// Can the original i386 bodies be proved to access no stack arguments
+/// beyond the first \p ArgumentBytes bytes on any direct call path?
+bool usesOnlyStackArguments(const BinaryImage &Image,
+                            const std::map<va_t, const LowFunc *> &Bodies,
+                            va_t Target, int64_t ArgumentBytes);
+
+/// A direct i386 call receives a pointer to a local as its first stack
+/// argument. On entry there are \p ArgumentBytes bytes of pushed arguments
+/// below that local, excluding the return address. Does the original entry
+/// block initialize the whole word before any possible read of its bytes?
+bool initializesFirstStackPointee(const BinaryImage &Image, const LowFunc &F,
+                                  int64_t ArgumentBytes);
+
 /// A matching SP at RET is insufficient if any reaching effect may replace
 /// the physical PC. Only writes disjoint from this invocation's entire slot
 /// preserve it. ABI register preservation does not bound a callee's stores.

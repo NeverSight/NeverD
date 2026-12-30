@@ -59,7 +59,7 @@ add_neverd_component_library(NeverDIRRegistrationState
   X86/RegistrationStateSEHThread.cpp
   X86/RegistrationStateLocalUnwind.cpp
   X86/RegistrationStateLocalUnwindReceipt.cpp
-  X86/RegistrationDisplayFrame.cpp
+  X86/OutlinedFilterFrame.cpp
   X86/RegistrationStateTryLevel.cpp
   X86/RegistrationUnwindFrame.cpp
   X86/RegistrationJumpContinuation.cpp
@@ -113,6 +113,7 @@ add_neverd_component_library(NeverDIRLow
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp
+  X86/RegistrationDisplayFrame.cpp
   CFGBuilderBlocks.cpp
   X86/CFGBuilderX86BoundedLeaf.cpp
   AArch64/AArch64AddressResult.cpp
@@ -130,9 +131,13 @@ add_neverd_component_library(NeverDIRLow
   LowMaskedMerges.cpp
   X86/CFGBuilderX86Fpu.cpp
   SEHLocalUnwindProtocol.cpp
+  SEHArmCookie.cpp
   X86/SEHLocalUnwindX64.cpp
   AArch64/SEHLocalUnwindAArch64.cpp
+  AArch64/WindowsLse.cpp
   ARM/SEHLocalUnwindARM.cpp
+  ARM/SEHStackCookie.cpp
+  ARM/ThumbCxxFrame.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp
   AVR/CFGBuilderAVRPairs.cpp
@@ -146,6 +151,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86PushedReturn.cpp
   ArgumentRegisterOrigins.cpp
   CallArgumentSetup.cpp
+  ConstantSlotCalls.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp

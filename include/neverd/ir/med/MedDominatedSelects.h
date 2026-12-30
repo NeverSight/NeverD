@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Fold a selection whose condition a dominating conditional branch, or its
-/// own operands, decide.
+/// own operands, decide, and a branch whose condition the branches above it
+/// decide.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_IR_MED_MEDDOMINATEDSELECTS_H
@@ -40,6 +41,17 @@ bool foldDominatedSelects(MedFunc &Func);
 /// stack pointer without naming it.  Requires SSA; returns whether any read
 /// was replaced.
 bool readDecidedStackPointers(MedFunc &Func, Arch Architecture);
+
+/// Replace each conditional branch of \p Func whose condition the branches
+/// that dominate it decide by a jump to the successor it always takes.  They
+/// decide it where it is the same comparison, another comparison of the same
+/// two values, or one of a value they compared with another constant: a
+/// compiler leaves `cmp r15d, 0x59; jg` after `cmp r15d, 0x5a; jge` where it
+/// threads no jumps, and spills nothing and sets no result on the way the
+/// second test never takes.  The edge goes only where another way still
+/// reaches its block, and a test above a computed jump, the bound of its
+/// table, stays.  Requires SSA; returns whether any branch was replaced.
+bool foldDecidedBranches(MedFunc &Func);
 /// At a settled scalar ARM source call, whether every path discards the
 /// second argument. Requires a complete body with a single-word result.
 bool armSourceSecondArgumentUnread(MedFunc &Func);

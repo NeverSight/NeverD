@@ -12,7 +12,7 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AArch64OriginalMemory.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -27,13 +27,14 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/MachO/FunctionBody.h"
 #include "neverd/loader/RelocationProvenance.h"
@@ -1084,11 +1085,10 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     PtrSlotKind Kind = Slot.Kind;
     std::string ImportName = Slot.ImportName;
     if (Kind == PtrSlotKind::Code) {
-      TargetVA = nativePPC64DescriptorEntry(*Img, TargetVA).value_or(TargetVA);
-      const auto Target = mips::serializedCodeTarget(*Img, TargetVA);
+      const auto Target = relocatedCodePointerEntry(*Img, TargetVA);
       if (!Target) {
-        syncError() << "med_llvm_emitter: MIPS code pointer tag conflicts with "
-                       "its destination mode\n";
+        syncError() << "med_llvm_emitter: " << codePointerTagConflict(*Img)
+                    << '\n';
         FatalCodePointerResolution = true;
         return nullptr;
       }
@@ -1609,13 +1609,23 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
     // never needs its slots suppressed.
     const bool AmongCode =
         JT.HasBaseAddr && Img->DataInCode.count(JT.BaseAddr) != 0;
+    // Analysis never suppresses a relocation. A PE32 source switch can
+    // still consume its own immutable read once the exact branch, index
+    // and every use agree. A target comparison needs the original load.
+    const bool DisplayIndex =
+        RequireTerminalExclusive && AnalysisRecoveryForSource &&
+        TargetArch == Arch::X86 && TargetFormat == BinaryFormat::COFF &&
+        CurMedFunc->AnalysisOnly && CurMedFunc->CompleteLiftCoverage &&
+        !CurMedFunc->SkippedSSA && JT.AnalysisOnly &&
+        !usesOriginalImageStorage() && hasIndexedX86Dispatch(JT) &&
+        !CurMedFunc->UnsafeIndirectBranchAddresses.count(JT.InsnAddr);
     const bool CompactIndex =
         RequireTerminalExclusive && JT.TwoLevelIndex &&
         (Load.Output.Size == 1 || Load.Output.Size == 2) &&
         Load.Output.Size < JT.EntrySize;
     if ((!CompactIndex && JT.EntrySize != Load.Output.Size) ||
         JT.Targets.empty() || JT.MutatedUnsafe ||
-        (JT.SuppressibleRelocationSlots.empty() && !AmongCode))
+        (JT.SuppressibleRelocationSlots.empty() && !AmongCode && !DisplayIndex))
       continue;
 
     // The resolver authenticated a concrete Low LOAD occurrence.  Addr alone
@@ -1958,7 +1968,9 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
             continue;
 
           if (Op.Opcode == NdOp::INDIR_BR && Op.Addr == JT.InsnAddr) {
-            if (Item.MayReachTerminal && !CompactIndex) {
+            if (Item.MayReachTerminal && !CompactIndex &&
+                (!DisplayIndex ||
+                 directSwitchSelector(*CurMedFunc, JT, Block.Id))) {
               ReachesTerminalBranch = true;
               continue;
             }
@@ -4535,6 +4547,43 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
           !SlotRoles.SawRuntimeCallable &&
           IsWritableNullField(*SlotRoles.Slots.begin()))
         return getVar(V, Builder);
+      // An index that nothing here bounds selects any word of the storage
+      // with its table's residue, the neighbours of the table included.  Where
+      // the loader alone sets that storage and names the image's objects only
+      // by relocations, each rebuilt word is what the original's was: the
+      // rebuilt identity of what a relocation named, or a number that is the
+      // address of nothing in the image.  A jump table's words are rebuilt
+      // empty (their switch reads none of them), so they show no function.
+      const auto IsFixedByTheLoader = [&]() {
+        if (!SlotRoles.Complete || SlotRoles.SawConflict ||
+            SlotRoles.ValueAdjustment != 0 || !SlotRoles.Load ||
+            SlotRoles.Load->Output.Size != Width ||
+            !imageNamesObjectsOnlyByProvenance())
+          return false;
+        const auto IsRebuilt = [&](uint64_t Slot) {
+          return Img->CodePtrRelocSlots.count(Slot) ||
+                 Img->DataPtrRelocSlots.count(Slot) ||
+                 EffectiveImportStorageSlots.count(Slot) ||
+                 ExternalFunctionPointerSlots.count(Slot) ||
+                 Img->hasRuntimeCallablePointerSlotAt(Slot) ||
+                 !hasRelocationProvenanceIn(
+                     *Img, Slot - std::min<uint64_t>(Slot, Width - 1),
+                     Slot + Width);
+        };
+        return llvm::all_of(SlotRoles.Slots,
+                            [&](uint64_t Slot) {
+                              return Img->readOnlyAfterRelocations(Slot,
+                                                                   Width) &&
+                                     IsRebuilt(Slot);
+                            }) &&
+               llvm::any_of(SlotRoles.Slots, [&](uint64_t Slot) {
+                 return Img->CodePtrRelocSlots.count(Slot) &&
+                        !currentJumpTableSuppressesRelocationSlot(Slot);
+               });
+      };
+      if (IsFixedByTheLoader())
+        if (llvm::Value *Target = getVar(V, Builder))
+          return Target;
 
       // arm64 nVHE's __hyp_pa(fn) adds a live scalar displacement to a
       // function address. The displacement shares a segment with relocated

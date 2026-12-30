@@ -238,6 +238,87 @@ gcc_lookup:
 	.cfi_endproc
 	.size	gcc_lookup, .-gcc_lookup
 
+// A string in a merged constant pool has no STT_OBJECT of its own.
+	.p2align 4
+	.globl	gcc_message
+	.type	gcc_message, @function
+gcc_message:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	leal	.Lmessage@GOTOFF(%edx), %eax
+	ret
+	.cfi_endproc
+	.size	gcc_message, .-gcc_message
+
+// GCC can also form the table address first, then read the two words of
+// an element through that one register.
+	.p2align 4
+	.globl	gcc_lookup_split
+	.type	gcc_lookup_split, @function
+gcc_lookup_split:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	leal	table@GOTOFF(%edx), %edx
+	movl	4(%esp), %ecx
+	andl	$3, %ecx
+	movl	(%edx,%ecx,8), %eax
+	addl	4(%edx,%ecx,8), %eax
+	ret
+	.cfi_endproc
+	.size	gcc_lookup_split, .-gcc_lookup_split
+
+// A PLT reader and a provider must agree on both halves of a return.
+	.macro pic_value name, writes_high
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	movl	$23, %eax
+	.if \writes_high
+	movl	$17, %edx
+	.endif
+	ret
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	pic_value pair_value, 1
+	pic_value low_value, 0
+	pic_value low_only, 1
+
+	.macro pic_read name, target, reads_high
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	pushl	%ebx
+	.cfi_adjust_cfa_offset 4
+	.cfi_offset %ebx, -8
+	subl	$8, %esp
+	.cfi_adjust_cfa_offset 8
+	call	__x86.get_pc_thunk.bx
+	addl	$_GLOBAL_OFFSET_TABLE_, %ebx
+	call	\target@PLT
+	.if \reads_high
+	xorl	%edx, %eax
+	.else
+	addl	$1, %eax
+	.endif
+	addl	$8, %esp
+	.cfi_adjust_cfa_offset -8
+	popl	%ebx
+	.cfi_adjust_cfa_offset -4
+	ret
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	pic_read use_pair, pair_value, 1
+	pic_read use_low, low_value, 1
+	pic_read ignore_high, low_only, 0
+
 	.p2align 4
 	.globl	clang_lookup
 	.type	clang_lookup, @function
@@ -256,6 +337,99 @@ clang_lookup:
 	retl
 	.cfi_endproc
 	.size	clang_lookup, .-clang_lookup
+
+// The displacement comes after the index. A condition may select the
+// resulting address or zero before the caller sees the pointer.
+	.p2align 4
+	.globl	clang_optional
+	.type	clang_optional, @function
+clang_optional:
+	.cfi_startproc
+	calll	.Loptional_pc
+	.cfi_adjust_cfa_offset 4
+.Loptional_pc:
+	popl	%ecx
+	.cfi_adjust_cfa_offset -4
+.Loptional_got:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Loptional_got-.Loptional_pc), %ecx
+	movl	4(%esp), %edx
+	movl	%edx, %eax
+	andl	$7, %eax
+	leal	(%ecx,%eax,4), %eax
+	addl	$table@GOTOFF, %eax
+	shll	$28, %edx
+	sarl	$31, %edx
+	andl	%edx, %eax
+	retl
+	.cfi_endproc
+	.size	clang_optional, .-clang_optional
+
+// At -O0 clang saves the GOT before the test and reloads it in just one
+// arm. A write to even one byte of the saved word invalidates the proof.
+	.macro optional_spill name, overwrite
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	pushl	%ebp
+	.cfi_def_cfa_offset 8
+	.cfi_offset %ebp, -8
+	movl	%esp, %ebp
+	.cfi_def_cfa_register %ebp
+	subl	$8, %esp
+	calll	.Lpc_\name
+.Lpc_\name:
+	popl	%eax
+.Lgot_\name:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Lgot_\name-.Lpc_\name), %eax
+	movl	%eax, -4(%ebp)
+	movl	8(%ebp), %ecx
+	testl	$8, %ecx
+	je	.Lnull_\name
+	.if \overwrite == 2
+	testl	$16, %ecx
+	je	.Lreuse_\name
+	.endif
+	.if \overwrite
+	movb	%cl, -3(%ebp)
+	.endif
+.Lreuse_\name:
+	movl	-4(%ebp), %eax
+	andl	$7, %ecx
+	leal	table@GOTOFF(%eax), %eax
+	shll	$2, %ecx
+	addl	%ecx, %eax
+	movl	%eax, -8(%ebp)
+	jmp	.Ljoin_\name
+.Lnull_\name:
+	movl	$0, -8(%ebp)
+.Ljoin_\name:
+	movl	-8(%ebp), %eax
+	leave
+	.cfi_def_cfa %esp, 4
+	retl
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	optional_spill clang_optional_spill, 0
+	optional_spill clang_changed_spill, 1
+	optional_spill clang_joined_spill, 2
+
+	.p2align 4
+	.globl	index_first
+	.type	index_first, @function
+index_first:
+	.cfi_startproc
+	call	__x86.get_pc_thunk.dx
+	addl	$_GLOBAL_OFFSET_TABLE_, %edx
+	movl	4(%esp), %eax
+	andl	$28, %eax
+	addl	%edx, %eax
+	addl	$table@GOTOFF, %eax
+	retl
+	.cfi_endproc
+	.size	index_first, .-index_first
 
 	.p2align 4
 	.globl	clang_set_factor
@@ -769,6 +943,8 @@ DW.ref.__gxx_personality_v0:
 	.size	table, 32
 table:
 	.long	3, 1, 4, 1, 5, 9, 2, 6
+.Lmessage:
+	.asciz	"lookup result"
 
 	.data
 	.p2align 2

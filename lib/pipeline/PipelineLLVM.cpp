@@ -12,9 +12,12 @@
 #include "PipelineLLVMDetail.h"
 
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -42,6 +45,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -124,8 +128,62 @@ bool isFatalOptimizationStop(OptimizationStopReason Stop) {
 // Parallel LLVM emission + optimization
 //===----------------------------------------------------------------------===//
 
+/// A missing binding in any clone can make that branch compare original
+/// target addresses. All shards have to agree on their storage before the
+/// first one is emitted.
+static bool hasOnlyIndexedDispatches(const MedFunc &Func) {
+  if (Func.JumpTables.empty())
+    return true;
+  std::map<va_t, const JumpTable *> Tables;
+  for (const JumpTable &Table : Func.JumpTables)
+    if (!hasIndexedX86Dispatch(Table) ||
+        !Tables.try_emplace(Table.InsnAddr, &Table).second)
+      return false;
+  std::set<va_t> Bound;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::INDIR_BR)
+        continue;
+      const auto It = Tables.find(Op.Addr);
+      if (It == Tables.end() || Op.NumInputs != 1 || Op.Inputs[0].isConst() ||
+          !directSwitchSelector(Func, *It->second, Block.Id))
+        return false;
+      Bound.insert(Op.Addr);
+    }
+  return Bound.size() == Tables.size();
+}
+
 bool pipeline_detail::needsOriginalImageStorage(
     const BinaryImage &Img, const std::vector<MedFunc> &Funcs) {
+  // A displayed PE32 registration defers the native frame proof. Its
+  // structured C still owns ordinary program data, including format strings.
+  // Preserve linked storage for incomplete bodies, C++ continuations and
+  // dispatches that may need to compare original target addresses.
+  if (Img.Arch == Arch::X86 && Img.isCOFF() && Img.Bits == Bitness::Bits32 &&
+      !Img.IsRelocatable) {
+    const auto DisplayedSEH = [](const MedFunc &F) {
+      return F.AnalysisOnly && F.ExceptionMetadata &&
+             F.ExceptionMetadata->Registration && !F.ExceptionMetadata->Cxx &&
+             !F.ExceptionMetadata->Registration->Scopes.empty() &&
+             F.RegistrationStates && F.RegistrationStates->Display;
+    };
+    if (llvm::any_of(Funcs, DisplayedSEH))
+      return llvm::any_of(Funcs, [&](const MedFunc &F) {
+        // A runtime routine may be complete in its own right and still
+        // observe the shared layout of several fields through one pointer.
+        if (c_detail::needsWin32RuntimeStorage(Img, F.Entry))
+          return true;
+        if (!F.AnalysisOnly)
+          return false;
+        if (!F.CompleteLiftCoverage || F.SkippedSSA ||
+            F.HasUnresolvedSEHFrame || !F.TruncatedPathAddresses.empty() ||
+            !F.UnsafeIndirectBranchAddresses.empty() ||
+            (!DisplayedSEH(F) && (F.JumpTables.empty() || F.ExceptionMetadata ||
+                                  F.RegistrationStates)))
+          return true;
+        return !hasOnlyIndexedDispatches(F);
+      });
+  }
   // Like the single-entry source view, a kernel unit references the linked
   // image, including per-CPU and zero-fill storage, not a process copy.
   return ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Img.isELF() &&

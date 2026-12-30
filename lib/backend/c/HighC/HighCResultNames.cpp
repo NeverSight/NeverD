@@ -85,14 +85,14 @@ HighCWriter::overwrittenInUse(const HighFunc &Func,
   std::vector<std::optional<unsigned>> Assigns(Flow.Nodes.size());
   // The statements each handler guards, and the calls that unwind into each
   // landing pad.
-  std::vector<std::pair<size_t, size_t>> Guarded;
+  std::vector<HighFlowGraph::Raise> Raises;
   for (const auto &[Call, Invoke] : ItaniumInvokes) {
     if (!Invoke.Landing)
       continue;
     const auto Pad = Flow.labelEntry(Invoke.Landing);
     if (!Pad)
       return std::nullopt;
-    Guarded.push_back({Flow.NodeOf.at(Call), *Pad});
+    Raises.push_back({Flow.NodeOf.at(Call), *Pad, std::nullopt});
   }
   walkStmts(Func.Body, [&](const HighStmt &S) {
     const size_t N = Flow.NodeOf.at(&S);
@@ -109,23 +109,16 @@ HighCWriter::overwrittenInUse(const HighFunc &Func,
     else if (S.Dst)
       if (const auto It = Locals.find(varName(S.Dst->Var)); It != Locals.end())
         Assigns[N] = It->second;
-    for (size_t I = 0; I < S.EHClauseBodies.size(); ++I)
-      walkStmts(S.Body, [&](const HighStmt &Raises) {
-        const size_t From = Flow.NodeOf.at(&Raises);
-        Guarded.push_back({From, Flow.handlerEntry(S, I)});
-        if (const ExprPtr &Filter = S.EHClauses[I].FilterValue)
-          Read(Filter, Reads[From]);
-      });
+    for (size_t I = 0; I < S.EHClauseBodies.size(); ++I) {
+      Flow.addRaises(S, I, std::nullopt, Raises);
+      if (const ExprPtr &Filter = S.EHClauses[I].FilterValue)
+        walkStmts(S.Body, [&](const HighStmt &Guarded) {
+          Read(Filter, Reads[Flow.NodeOf.at(&Guarded)]);
+        });
+    }
   });
-  // A handler finds the variables as they were before the statement that
-  // raised.
-  std::vector<Set> Live;
-  for (bool Grew = true; Grew;) {
-    Live = Flow.liveBefore(Reads, Assigns);
-    Grew = false;
-    for (const auto &[From, Handler] : Guarded)
-      Grew |= (Reads[From] |= Live[Handler]);
-  }
+  const std::vector<Set> Live =
+      Flow.liveBefore(std::move(Reads), Assigns, Raises);
   std::set<std::pair<unsigned, unsigned>> InUse;
   for (size_t N = 0; N < Flow.Nodes.size(); ++N)
     if (Assigns[N])

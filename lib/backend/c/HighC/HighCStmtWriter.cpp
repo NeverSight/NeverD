@@ -23,6 +23,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
@@ -963,23 +964,25 @@ void HighCWriter::forgetProvedFlagsWrittenIn(
   // whole region; skip it until a constant flag actually exists.
   if (DeferredFlagConstants.empty() || DeferredUnknownFlags.empty())
     return;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (DeferredFlagConstants.empty())
-      return;
-    // An edge into the region also bypasses the prefix before it.
-    // Even a read-only arm can leave with a different flag value.
-    if (isLabelAddress(S.Addr) ||
-        (S.Kind == StmtKind::While && isLabelAddress(S.LoopHeaderAddr))) {
-      DeferredFlagConstants.clear();
-      return;
-    }
-    if (stmtSuppressedAsDead(S) || S.Kind != StmtKind::Assign || !S.Dst ||
-        (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
-      return;
-    const auto Flag = DeferredUnknownFlags.find(varName(S.Dst->Var));
-    if (Flag != DeferredUnknownFlags.end())
-      DeferredFlagConstants.erase(Flag->second);
-  });
+  walkStmts(Stmts, [&](const HighStmt &S) { forgetProvedFlagsWrittenBy(S); });
+}
+
+void HighCWriter::forgetProvedFlagsWrittenBy(const HighStmt &S) {
+  if (DeferredFlagConstants.empty())
+    return;
+  // An edge into the region also bypasses the prefix before it.
+  // Even a read-only arm can leave with a different flag value.
+  if (isLabelAddress(S.Addr) ||
+      (S.Kind == StmtKind::While && isLabelAddress(S.LoopHeaderAddr))) {
+    DeferredFlagConstants.clear();
+    return;
+  }
+  if (stmtSuppressedAsDead(S) || S.Kind != StmtKind::Assign || !S.Dst ||
+      (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
+    return;
+  const auto Flag = DeferredUnknownFlags.find(varName(S.Dst->Var));
+  if (Flag != DeferredUnknownFlags.end())
+    DeferredFlagConstants.erase(Flag->second);
 }
 
 // The statement writer recurses once per level of nesting. This body's
@@ -1073,6 +1076,12 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
   }
   emitIndent(Indent);
   OS << "__try {\n";
+  if (Clause.Kind == HighEHClauseKind::SEHExcept &&
+      HeldHandlers.count(Clause.HandlerVA)) {
+    PrintedHolds.insert(Clause.HandlerVA);
+    emitIndent(Indent + 1);
+    OS << c_stub::SEHHold;
+  }
   if (Clause.Kind == HighEHClauseKind::SEHExcept ||
       (Clause.Kind == HighEHClauseKind::SEHFinally &&
        Stmt.EHClauseBodies.front().empty()))
@@ -1199,6 +1208,17 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
     c_stub::endSEHTransfer(OS, Indent);
 }
 
+void HighCWriter::writeActingParts(const HighExpr &E, int Indent) {
+  for (const HighExpr *Part : highActingParts(E)) {
+    emitIndent(Indent);
+    if (Part->SourceObservedLoad && !Part->Operands.empty())
+      OS << "(void)"
+         << observedObjectText(Part->Type, *Part->Operands[0], false) << ";\n";
+    else
+      OS << "(void)(" << exprStr(*Part) << ");\n";
+  }
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -1230,11 +1250,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       return;
     }
   }
-  const bool HideEHRuntimeMemory =
-      CurrentFunc && hidesRegistrationMemory(*CurrentFunc);
-  auto IsEHRuntimeSpace = [&](NdMemoryAddressSpace Space) {
-    return HideEHRuntimeMemory && Space == NdMemoryAddressSpace::X86FS;
-  };
+  if (isRegistrationMaintenance(Stmt))
+    return;
   switch (Stmt.Kind) {
   case StmtKind::Assign: {
     if (!Stmt.Dst || !Stmt.Val)
@@ -1288,9 +1305,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       OS << ";\n";
       break;
     }
-    if (Stmt.Val->Kind == ExprKind::Load &&
-        IsEHRuntimeSpace(Stmt.Val->MemoryAddressSpace))
-      return;
     if (Stmt.Val->Kind == ExprKind::Call) {
       auto Rendered = renderMemoryIntrinsicStatement(
           Opts.TheArch, *Stmt.Val, Stmt.Dst.get(),
@@ -1361,7 +1375,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         if (&Use == &Stmt || Analysis.DeadStmts.count(&Use) ||
             (InferredVoid && Use.Kind == StmtKind::Return))
           return;
-        forEachRhsExpr(Use, [&](const ExprPtr &E) {
+        forEachRhsExprAndFilter(Use, [&](const ExprPtr &E) {
           if (E)
             FindUse(*E);
         });
@@ -1437,8 +1451,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Load && !Stmt.Dst->Operands.empty()) {
-      if (IsEHRuntimeSpace(Stmt.Dst->MemoryAddressSpace))
-        return;
       if (Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
           Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (auto Slot =
@@ -1857,8 +1869,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           break;
       }
     }
-    if (IsEHRuntimeSpace(Stmt.MemoryAddressSpace))
-      return;
     if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       break;
     {
@@ -2313,8 +2323,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     const bool HasBody = !stmtsEffectivelyEmpty(Stmt.Body);
     const bool HasElse =
         Stmt.Kind == StmtKind::IfElse && !stmtsEffectivelyEmpty(Stmt.ElseBody);
-    if (!HasBody && !HasElse)
+    if (!HasBody && !HasElse) {
+      writeActingParts(*Stmt.Cond, Indent);
       return;
+    }
 
     // An actual label or a replacement statement still needs its own line.
     // Only join the keywords: print the child through writeStmts as usual,
@@ -2330,7 +2342,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (!PlainArm(Arm))
         return false;
       const auto &First = Arm.front();
+      // One whose ways print nothing prints as what its condition does.
       return (First.Kind == StmtKind::If || First.Kind == StmtKind::IfElse) &&
+             (!stmtsEffectivelyEmpty(First.Body) ||
+              !stmtsEffectivelyEmpty(First.ElseBody)) &&
              !GotoTargets.count(First.Addr);
     };
     if (ElseIf != &Stmt)
@@ -2717,10 +2732,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
           Stmt.Val->SourceObservedLoad) {
-        emitIndent(Indent);
-        OS << "(void)"
-           << observedObjectText(Stmt.Val->Type, *Stmt.Val->Operands[0], false)
-           << ";\n";
+        writeActingParts(*Stmt.Val, Indent);
         break;
       }
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
@@ -3397,16 +3409,18 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       if (PhiCount > 0 && TargetOk && KeepsLabels) {
         emitIndent(Indent);
         OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
-        std::vector<HighStmt> Taken(S.ElseBody.begin(), S.ElseBody.end() - 1);
-        writeStmtsIsolated(Taken, Indent + 1);
+        writeStmtsIsolated(S.ElseBody, Indent + 1, /*FreshEntry=*/false,
+                           S.ElseBody.size() - 1);
         emitIndent(Indent);
         OS << "} else {\n";
-        std::vector<HighStmt> Phis;
+        const auto ProvedAtBranch = DeferredFlagConstants;
         for (size_t K = I + 1; K < PrefixEnd; ++K)
           if (!stmtHiddenFromC(Stmts[K]) && Stmts[K].Kind != StmtKind::Nop &&
               Stmts[K].Kind != StmtKind::Block)
-            Phis.push_back(Stmts[K]);
-        writeStmtsIsolated(Phis, Indent + 1);
+            writeStmts(Stmts, Indent + 1, K + 1, K);
+        DeferredFlagConstants = ProvedAtBranch;
+        for (size_t K = I + 1; K < PrefixEnd; ++K)
+          forgetProvedFlagsWrittenBy(Stmts[K]);
         emitIndent(Indent);
         OS << "}\n";
         I = PrefixEnd - 1;
@@ -3783,10 +3797,14 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         Call && Opts.TheArch == Arch::ARM && Opts.Format == BinaryFormat::ELF
             ? calledDefinition(*Call)
             : nullptr;
+    // An empty anchor at the end of a list prints nothing but its label: a
+    // jump, or the unwinder at a landing pad, enters there and runs on.
     AfterNoReturn =
         (Definition && Definition->DoesNotReturn) || isNoReturnCallStmt(S) ||
         stmtAlwaysExit(
-            [this](const HighStmt &Stmt) { return stmtHiddenFromC(Stmt); },
+            [this](const HighStmt &Stmt) {
+              return stmtHiddenFromC(Stmt) && !isLabelAddress(Stmt.Addr);
+            },
             [this](const HighStmt &Exit) { return isFallthroughTryExit(Exit); },
             S);
   }
@@ -4186,7 +4204,7 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
         };
         Rec(*E);
       };
-      forEachRhsExpr(Stmt, NoteLoads);
+      forEachRhsExprAndFilter(Stmt, NoteLoads);
 
       auto ApplyNamedSlot = [&](const std::optional<std::string> &Slot,
                                 const HighExpr &Val) {
@@ -4197,7 +4215,7 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
         // integer load would drop a bitcast (`return arg0` for float→int).
         if (Nested || SharedFrameStorage.count(*Slot) ||
             SeenLoad.count(*Slot) || SlotStores[*Slot] != 1 ||
-            isAddressTakenSlot(*Slot) || !isParamCopy(Val) || !Val.Type ||
+            slotChangesUnseen(*Slot) || !isParamCopy(Val) || !Val.Type ||
             Val.Type->Kind != NdTypeKind::Int) {
           CopyForward.erase(*Slot);
           Analysis.DeadVars.erase(*Slot);
@@ -4372,6 +4390,9 @@ void HighCWriter::collectCopyForward(const HighFunc &Func) {
       FindEscapes(*Stmt.CallExpr, false);
     if (Stmt.SwitchExpr)
       FindEscapes(*Stmt.SwitchExpr, false);
+    for (const HighEHClause &Clause : Stmt.EHClauses)
+      if (Clause.FilterValue)
+        FindEscapes(*Clause.FilterValue, false);
   });
   // `if (p) v = member; else v = 0` is a join, not a copy. Other
   // multi-assigns (GS return PHI, unknown-only zeros) still forward.
@@ -4721,7 +4742,8 @@ void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {
   walkStmts(Func.Body, [&](const HighStmt &S) {
     std::set<std::string> Names;
     VarNames Collect{this, &Names};
-    forEachRhsExpr(S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
+    forEachRhsExprAndFilter(S,
+                            [&](const ExprPtr &E) { Collect.visit(E.get()); });
     if (S.Kind == StmtKind::Assign && S.Dst)
       Collect.visit(S.Dst.get());
     for (const std::string &Name : Names)
@@ -4873,7 +4895,8 @@ void HighCWriter::hideBitClearSlotCopies(const HighFunc &Func) {
     for (const HighStmt &S : Stmts) {
       std::set<std::string> Names;
       VarNames Collect{this, &Names};
-      forEachRhsExpr(S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
+      forEachRhsExprAndFilter(
+          S, [&](const ExprPtr &E) { Collect.visit(E.get()); });
       if (S.Kind == StmtKind::Assign && S.Dst)
         Collect.visit(S.Dst.get());
       for (const std::string &Name : Names)
@@ -5078,7 +5101,7 @@ void HighCWriter::hideCleanupSlotCopyIntoCall(const HighFunc &Func) {
               continue;
             }
             bool Hit = false;
-            forEachRhsExpr(S, [&](const ExprPtr &E) {
+            forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
               if (UsesName(E.get(), Name))
                 Hit = true;
             });

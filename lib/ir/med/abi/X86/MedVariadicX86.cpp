@@ -519,6 +519,15 @@ bool hasI386VariadicPrologue(VariadicScan &S, const BinaryImage *Image) {
 
 } // namespace med_variadic_detail
 
+bool med_calling_conv_detail::windowsPrintForwarder(const BinaryImage &Image,
+                                                    va_t Entry) {
+  if (!Entry || Image.IsRelocatable)
+    return false;
+  if (Image.Arch == Arch::X86)
+    return med_variadic_detail::win32PrintForwarder(Image, Entry);
+  return win64PrintForwarder(Image, Entry);
+}
+
 // A System V caller sets AL to the number of vector registers it passes a
 // variadic function, which saves them to its register save area only when AL
 // is not zero.  A function that takes every vector argument register as a

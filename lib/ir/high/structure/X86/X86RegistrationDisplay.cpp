@@ -10,6 +10,7 @@
 #include "../HighCFSimplifyDetail.h"
 #include "../SEHFilterValues.h"
 #include "../SEHFinallyBodiesDetail.h"
+#include "RegistrationFilterBody.h"
 #include "X86RegistrationRegions.h"
 
 #include "neverd/Limits.h"
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace neverd {
 
@@ -33,8 +35,8 @@ using seh_filter::callsNamed;
 using seh_filter::ExceptionReads;
 using seh_filter::kExceptionCode;
 using seh_filter::peelViews;
+using seh_finally::kAbnormalTermination;
 
-constexpr llvm::StringLiteral kAbnormalTermination = "AbnormalTermination";
 /// Where MSVC keeps the registration record, from the frame pointer.
 constexpr int32_t kMSVCRecordFromFrame = -16;
 /// How many times a function's statements are read for what its variables hold:
@@ -203,6 +205,56 @@ std::map<VarKey, int64_t> runtimeFrames(const MedFunc &Med) {
   return Frames;
 }
 
+/// The stack the runtime calls the filter at \p Root of \p Med on, where the
+/// filter uses it: its pointer addresses the word the filter returns to.
+std::optional<seh_filter::FilterStack> stackAt(const MedFunc &Med, va_t Root) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  for (const MedBlock &Block : Med.Blocks)
+    if (Block.StartAddr == Root)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.RegistrationRoot != MedOp::RegistrationRootKind::None &&
+            Op.Output.RegOff == TRI.StackPointer)
+          if (const auto Return = registrationRootEntryStackOffset(Op))
+            return seh_filter::FilterStack{varKey(Op.Output),
+                                           *Return + TRI.PointerSize};
+  return std::nullopt;
+}
+
+/// The lowest frame word the statements of \p Func name, as a distance from the
+/// entry stack pointer, or \p Floor where that is lower.  \p Frames gives the
+/// names the frame goes by at the runtime's entries.
+int64_t lowestNamedWord(const HighFunc &Func, std::map<VarKey, int64_t> Frames,
+                        int64_t Floor) {
+  std::map<VarKey, unsigned> Definitions;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
+      ++Definitions[varKey(S.Dst->Var)];
+  });
+  const auto At = [&](const ExprPtr &E) {
+    return seh_filter::frameDistance(E.get(), Frames, Arch::X86);
+  };
+  for (unsigned Pass = 0; Pass < kFrameAddressPasses; ++Pass)
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+          S.Val && Definitions[varKey(S.Dst->Var)] == 1)
+        if (const auto Address = At(S.Val))
+          Frames.emplace(varKey(S.Dst->Var), *Address);
+    });
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E || E->Kind == ExprKind::Const)
+      return;
+    if (const auto Address = At(E)) {
+      Floor = std::min(Floor, *Address);
+      return;
+    }
+    E->forEachChildExpr(Visit);
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    forEachExpr(S, [&](const ExprPtr &E) { Visit(E); });
+  });
+  return Floor;
+}
+
 bool hasLabelAddress(const HighStmt &S) {
   return S.Addr && S.Addr != InvalidVA;
 }
@@ -315,7 +367,7 @@ RegistrationDisplay::settleClause(HighStmt &Try,
   if (Try.Kind != StmtKind::SEHTry || !Try.EHIsReducible ||
       Try.EHClauses.size() != 1 || Try.EHClauseBodies.size() != 1 ||
       Try.EHClauses[0].Kind != HighEHClauseKind::SEHFinally ||
-      Try.EHClauses[0].FinallyKind == HighEHClause::FinallyBody::WholeBody)
+      Try.EHClauses[0].FinallyKind != HighEHClause::FinallyBody::OutOfLine)
     return std::nullopt;
   HighEHClause &Clause = Try.EHClauses[0];
   auto Ranges = bodyAt(Clause.FilterOrActionVA);
@@ -332,10 +384,33 @@ RegistrationDisplay::settleClause(HighStmt &Try,
   ExprPtr Returned = returnedValue(Body, Facts->FinallyReturns);
   if (!seh_finally::settleHandlerReturns(Body, &Leaving))
     return std::nullopt;
+  if (Facts->UnwindOnlyBodies.count(Clause.FilterOrActionVA)) {
+    // The function's own code says what its other ways out do.
+    std::vector<HighStmt> Abnormal = std::exchange(Body, {});
+    if (!Abnormal.empty())
+      Body.push_back(seh_finally::guardAbnormalWork(std::move(Abnormal)));
+    Clause.FinallyKind = HighEHClause::FinallyBody::AbnormalWork;
+    return std::nullopt;
+  }
   nameAbnormalTermination(Body, Clause.FilterOrActionVA);
   Clause.FinallyKind = HighEHClause::FinallyBody::WholeBody;
   BodyResults[Clause.FilterOrActionVA] = Returned;
-  return SettledFinally{std::move(*Ranges), Returns, std::move(Returned)};
+  return SettledFinally{Clause.FilterOrActionVA, std::move(*Ranges), Returns,
+                        std::move(Returned)};
+}
+
+bool RegistrationDisplay::callsInto(va_t Root) const {
+  const auto Ranges = bodyAt(Root);
+  return Ranges &&
+         llvm::any_of(Med->Blocks, [&](const MedBlock &Block) {
+           return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+             return Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                    Op.Inputs[0].isConst() &&
+                    llvm::any_of(*Ranges, [&](const ExceptionAddressRange &R) {
+                      return R.contains(Op.Inputs[0].ConstVal);
+                    });
+           });
+         });
 }
 
 bool RegistrationDisplay::hasLeftScope(va_t Address, va_t Root) const {
@@ -393,11 +468,15 @@ void RegistrationDisplay::takeNormalPath(std::vector<HighStmt> &List,
       return R.contains(Address);
     });
   };
+  auto IsOutlined = [&](va_t Site, va_t Statement) {
+    const auto It = Facts->OutlinedCalls.find(Site ? Site : Statement);
+    return It != Facts->OutlinedCalls.end() && It->second == Finally.Root;
+  };
   size_t Call = Index + 1;
   for (; Call < List.size(); ++Call) {
     const HighStmt &S = List[Call];
     if (const HighExpr *E = wholeCall(S);
-        E && (InBody(E->CallAddr) || Facts->NoValueCalls.count(S.Addr)))
+        E && (InBody(E->CallAddr) || IsOutlined(E->CallSiteAddr, S.Addr)))
       break;
     // A jump to the call, past what runs nowhere.
     if (S.Kind == StmtKind::Goto) {
@@ -489,7 +568,9 @@ va_t RegistrationDisplay::ownerOf(va_t Address) const {
 
 bool RegistrationDisplay::isFilterTemporary(int64_t Slot, va_t Root,
                                             bool OrExceptArms) const {
-  const int64_t FromFrame = Slot - Facts->FrameFromEntry.value_or(-4);
+  if (!Facts->FrameFromEntry)
+    return false;
+  const int64_t FromFrame = Slot - *Facts->FrameFromEntry;
   if (FromFrame != static_cast<int32_t>(FromFrame) ||
       Facts->FrameAddressesTaken.count(static_cast<int32_t>(FromFrame)))
     return false;
@@ -647,10 +728,16 @@ std::map<va_t, ExprPtr> RegistrationDisplay::takeFilters(HighFunc &Func) const {
         List = std::move(Kept);
       };
   Take(Func.Body);
+  // The runtime calls a filter on a stack far below the frame, whose words from
+  // the lowest one the function names on down no one uses meanwhile.
+  std::optional<int64_t> FreeBelow;
+  if (Facts->StackFromEntry &&
+      llvm::any_of(Bodies, [](const auto &B) { return !B.second.empty(); }))
+    FreeBelow = lowestNamedWord(Func, Frames, *Facts->StackFromEntry);
   std::map<va_t, ExprPtr> Values;
   for (const auto &[Root, Body] : Bodies)
     if (!Body.empty())
-      Values[Root] = filterValue(Body, Root);
+      Values[Root] = filterValue(Body, Root, FreeBelow);
   return Values;
 }
 
@@ -670,6 +757,8 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
   const std::vector<HighStmt> Unsettled = seh_finally::cloneStmts(Func.Body);
   const std::function<bool(const HighStmt &)> NeverComesBack =
       [&](const HighStmt &S) {
+        if (leavesByItsTable(Func, S))
+          return true;
         const HighExpr *Call = wholeCall(S);
         if (!Call)
           return false;
@@ -685,6 +774,11 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
                });
       };
   std::set<va_t> Blocks;
+  // A body the function also calls is its own code, which has no name in C:
+  // only the clause can run it.
+  for (const va_t Root : Facts->UnwindOnlyBodies)
+    if (callsInto(Root))
+      Blocks.insert(Root);
   for (size_t Round = 0; Round <= Scopes.size(); ++Round) {
     const RegistrationRegionFacts In{Scopes,          *Facts,       ScopeOfRoot,
                                      EH->ParseStatus, FilterValues, Blocks,
@@ -703,8 +797,8 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
         if (S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
             S.EHClauses.front().Kind == HighEHClauseKind::SEHFinally &&
             !S.EHClauseBodies.front().empty() &&
-            S.EHClauses.front().FinallyKind !=
-                HighEHClause::FinallyBody::WholeBody)
+            S.EHClauses.front().FinallyKind ==
+                HighEHClause::FinallyBody::OutOfLine)
           Refused = S.EHClauses.front().HandlerVA;
       });
     if (!Refused)
@@ -720,10 +814,11 @@ void RegistrationDisplay::structure(HighFunc &Func) const {
   nameExceptionReads(Func);
 }
 
-ExprPtr RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body,
-                                         va_t Root) const {
+ExprPtr
+RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body, va_t Root,
+                                 std::optional<int64_t> FreeBelow) const {
   std::set<int64_t> Codes;
-  seh_filter::FilterFrame Frame;
+  seh_filter::RegistrationFilterFrame Frame;
   Frame.TargetArch = Arch::X86;
   Frame.Frames = &Frames;
   Frame.PointersSlot = exceptionPointersSlot();
@@ -736,9 +831,13 @@ ExprPtr RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body,
     Codes.insert(Slot);
     return true;
   };
-  if (Facts->StackFromEntry)
-    Frame.StackFloor = *Facts->StackFromEntry;
-  ExprPtr Value = seh_filter::foldFilterBody(Body, Frame);
+  Frame.IsReachable = [&](int64_t Slot) {
+    return !Facts->FrameFromEntry || registration_display::isFrameWordReachable(
+                                         *Facts, Slot - *Facts->FrameFromEntry);
+  };
+  Frame.FreeBelow = FreeBelow;
+  Frame.Stack = stackAt(*Med, Root);
+  ExprPtr Value = seh_filter::foldRegistrationFilterBody(Body, Frame);
   if (Value)
     CodeSlots.insert(Codes.begin(), Codes.end());
   return Value;

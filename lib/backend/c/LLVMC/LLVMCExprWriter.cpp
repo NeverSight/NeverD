@@ -505,6 +505,59 @@ LLVMCWriter::imageObjectSymbol(va_t Addr) const {
       std::pair<std::string, std::string>());
 }
 
+std::optional<std::string> LLVMCWriter::imageTextAddress(va_t Address) const {
+  if (!Img || !CurMod || OnlyFunction || Img->IsRelocatable ||
+      !synthesizedImageObject(Address))
+    return std::nullopt;
+  const auto *Seg = Img->getSegmentFor(Address);
+  if (!Seg || !Seg->isReadable() || Seg->isWritable() || Seg->isExecutable())
+    return std::nullopt;
+  const auto *Sec = Img->getSectionFor(Address);
+  if (Sec && (!Sec->isReadable() || Sec->isWritable() || Sec->isExecutable()))
+    return std::nullopt;
+  const va_t Base = Sec ? Sec->VA : Seg->VA;
+  const uint64_t Size = Sec ? Sec->Size : Seg->Size;
+  if (!Size || Size > limits::kMaxEmbeddedDataLen ||
+      Base % limits::kMaxEmbeddedDataAlignment || Size > InvalidVA - Base ||
+      Address < Base || Address - Base >= Size)
+    return std::nullopt;
+  auto [It, New] = ImageTextArrays.try_emplace(Base);
+  auto &Array = It->second;
+  if (New) {
+    // Do not give a memory access, an existing image global or a runtime
+    // fixup a second identity. An empty cache entry records a failed proof.
+    const auto *Bytes = Img->readVA(Base, Size);
+    const auto Use = ImageDataUses.lower_bound(Base);
+    const auto Width = Img->getPointerSize();
+    const auto First = Width && Base >= Width ? Base - (Width - 1) : 0;
+    if (!Bytes || !Width || !Img->readOnlyAfterRelocations(Base, Size) ||
+        Img->hasBytePatchIn(Base, Size) || Img->imageBaseOffset(Base) ||
+        (Use != ImageDataUses.end() && Use->first < Base + Size) ||
+        overlapsRuntimeCallablePointerSlot(*Img, Base, Size, Relocations) ||
+        hasRelocationProvenanceIn(*Img, First, Base + Size, Relocations))
+      return std::nullopt;
+    for (const auto &Global : CurMod->globals()) {
+      auto VA = parseNdDataSymbol(Global.getName());
+      if (!VA)
+        VA = parseNdCodePtrSymbol(Global.getName());
+      if (!VA || *VA >= Base + Size)
+        continue;
+      auto *Type = Global.getValueType();
+      if (*VA >= Base || !Type->isSized())
+        return std::nullopt;
+      const auto Extent = CurMod->getDataLayout().getTypeAllocSize(Type);
+      if (Extent.isScalable() || Extent.getFixedValue() > Base - *VA)
+        return std::nullopt;
+    }
+    Array.Name = ImageIdentifierAllocator.allocate(
+        "g_" + llvm::utohexstr(Base) + "_bytes", "g");
+    Array.Bytes = llvm::ArrayRef<uint8_t>(Bytes, Size);
+  }
+  if (Array.Bytes.size() != Size)
+    return std::nullopt;
+  return "(void *)&" + Array.Name + "[" + std::to_string(Address - Base) + "]";
+}
+
 std::string LLVMCWriter::namedImageObject(va_t Addr) const {
   if (auto It = ImageObjectNames.find(Addr); It != ImageObjectNames.end())
     return It->second;
@@ -1176,8 +1229,17 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
       if (auto *CI = llvm::dyn_cast<llvm::ConstantInt>(CE->getOperand(0));
           CI && CI->getBitWidth() <= 64)
         if (auto Lit = stringLiteralAt(Img, Dbg, CI->getZExtValue(),
-                                       /*AllowEmpty=*/true, Relocations))
+                                       /*AllowEmpty=*/true, Relocations,
+                                       &SymbolSizes)) {
+          const va_t Address = CI->getZExtValue();
+          if (isImageDataAddress(Address) &&
+              !SymbolSizes.identifiesLiteral(*Img, Dbg, Address)) {
+            if (auto Storage = imageTextAddress(Address))
+              return AddressText(*Storage);
+            return AddressText("&" + namedImageObject(Address));
+          }
           return AddressText(*Lit);
+        }
     }
     if (CE->getOpcode() == llvm::Instruction::BitCast ||
         CE->getOpcode() == llvm::Instruction::IntToPtr) {
@@ -1203,7 +1265,8 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
                        Type, Type);
       };
       return castStr(llvm::Instruction::Trunc,
-                     binopStr(CE->getOpcode(), Operand(0), Operand(1), Type),
+                     binopStr(CE->getOpcode(), Operand(0), Operand(1), Type,
+                              CE->getOperand(1)),
                      Type, Type);
     }
     std::string Detail;
@@ -4107,9 +4170,20 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   // A string-looking prefix at an interior address cannot replace that
   // object: a later access may read bytes beyond the first terminator.
   if (auto VA = declaredImageDataVA(V))
-    if (auto Lit =
-            stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/true, Relocations))
-      return AddressText(*Lit);
+    if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/true,
+                                   Relocations, &SymbolSizes)) {
+      if (!isImageDataAddress(*VA) ||
+          SymbolSizes.identifiesLiteral(*Img, Dbg, *VA))
+        return AddressText(*Lit);
+      if (llvm::isa<llvm::Constant>(V) &&
+          (V->getType()->isPointerTy() ||
+           V->getType()->isIntegerTy(Img->getPointerSize() * 8))) {
+        if (auto Storage = imageTextAddress(*VA))
+          return AddressText(*Storage);
+        if (V->getType()->isPointerTy())
+          return AddressText("&" + namedImageObject(*VA));
+      }
+    }
   if (!llvm::isa<llvm::LoadInst>(V)) {
     if (auto Acc = frameSlotAccess(V, 0, /*AddressOf=*/true))
       return AddressText(Acc->Text);
@@ -4365,7 +4439,8 @@ std::string LLVMCWriter::blockLabel(const llvm::BasicBlock *BB) {
 }
 
 std::string LLVMCWriter::binopStr(unsigned Opcode, const std::string &LHS,
-                                  const std::string &RHS, llvm::Type *Ty) {
+                                  const std::string &RHS, llvm::Type *Ty,
+                                  const llvm::Value *Right) {
   auto Unsigned = [&](const std::string &Text) {
     const std::string Cast = "(" + typeToCLLVM(Ty) + ")";
     // Keep an existing cast at the operation's width. A generic unsigned
@@ -4412,6 +4487,14 @@ std::string LLVMCWriter::binopStr(unsigned Opcode, const std::string &LHS,
   case llvm::Instruction::FDiv:
     return Floating(" / ");
   case llvm::Instruction::Add:
+    // Spell a negative displacement as subtraction only when the operand
+    // is the bare literal and its magnitude still fits the signed carrier.
+    if (Ty->isIntegerTy(32) || Ty->isIntegerTy(64))
+      if (const auto *C = llvm::dyn_cast_or_null<llvm::ConstantInt>(Right);
+          C && C->getType() == Ty && C->isNegative() &&
+          !C->getValue().isMinSignedValue() &&
+          RHS == integerConstantText(C->getValue()))
+        return LHS + " - " + integerConstantText(-C->getValue());
     return Modular(" + ");
   case llvm::Instruction::Sub:
     return Modular(" - ");
@@ -4937,8 +5020,9 @@ std::string LLVMCWriter::gepExpr(const llvm::GEPOperator &GEP) {
   if (Variables.empty())
     if (const auto Function = functionAddress(GEP.getPointerOperand())) {
       const llvm::APInt Address = llvm::APInt(Bits, *Function) + Offset;
-      if (auto Literal = stringLiteralAt(Img, Dbg, Address.getZExtValue(),
-                                         /*AllowEmpty=*/true, Relocations))
+      if (auto Literal =
+              stringLiteralAt(Img, Dbg, Address.getZExtValue(),
+                              /*AllowEmpty=*/true, Relocations, &SymbolSizes))
         return *Literal;
     }
   const std::string Carrier = "uint" + std::to_string(Bits) + "_t";
@@ -5072,7 +5156,10 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
     const std::string RHS = NeedsIntegerPointerOperand
                                 ? argumentOperand(Inst, Inst.getOperand(1))
                                 : valueStr(Inst.getOperand(1));
-    return "(" + binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType()) + ")";
+    return "(" +
+           binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType(),
+                    Inst.getOperand(1)) +
+           ")";
   }
   if (const auto *Trunc = llvm::dyn_cast<llvm::TruncInst>(&Inst)) {
     // Widen, arithmetic, then trunc back to that width. At 32 bits or
@@ -5116,7 +5203,8 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
           operandIsUnsignedWidth(L, DestW) && operandIsUnsignedWidth(R, DestW))
         return "(" + valueStr(L) + Token + valueStr(R) + ")";
       if (L && R && (DestW == 32 || DestW == 64 || DestW == 128))
-        return "(" + binopStr(Op, valueStr(L), valueStr(R), Trunc->getType()) +
+        return "(" +
+               binopStr(Op, valueStr(L), valueStr(R), Trunc->getType(), R) +
                ")";
       if (L && R) {
         llvm::Type *CarrierTy = BinW >= 32

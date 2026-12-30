@@ -346,6 +346,21 @@ std::set<va_t>
 getX86RegistrationBodyInstructions(const BinaryImage &Image,
                                    const ExceptionFunction &Function);
 
+/// The addresses inside \p Function's `__finally` bodies that have only
+/// register setups before them, such as `mov r, [ebp + k]` and `xor r, r`: the
+/// handler starts with what the runtime's way in does not have, and an
+/// optimized normal path, which has it, calls in past that.  None of them
+/// starts a function.
+std::set<va_t> getX86FinallyInteriors(const BinaryImage &Image,
+                                      const ExceptionFunction &Function);
+
+/// The filters, handlers and catches named by the tables \p Image's code
+/// installs with a registration record. Only the runtime enters them, so no
+/// function's flow leads there. Known before any function is: each is the
+/// value of a relocated word of a table beside a read of the chain's head,
+/// which says that code begins there and nothing about a frame.
+std::set<va_t> getX86RegistrationCallbacks(const BinaryImage &Image);
+
 } // namespace neverd::coff_loader
 
 #endif // NEVERD_LOADER_COFF_COFFREGISTRATIONEH_H

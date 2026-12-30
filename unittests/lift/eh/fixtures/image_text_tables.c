@@ -1,0 +1,51 @@
+/* The linked image has no sizes for these tables. Their first bytes alone
+   would read as L"A", "ab" and "one". */
+extern int printf(const char *Format, ...);
+extern void exit(int);
+extern void *memcpy(void *, const void *, unsigned long long);
+
+#define APART __declspec(noinline)
+struct Entry {
+  char Name[4];
+  unsigned Count;
+};
+static const unsigned Words[] = {65, 66, 67, 68};
+static const struct Entry Entries[] = {{"ab", 5}, {"cd", 7}, {"ef", 11}};
+static const char Names[][8] = {"one", "two", "three"};
+
+APART unsigned sum(const unsigned *P, int N) {
+  unsigned S = 0;
+  for (int I = 0; I < N; ++I)
+    S = S * 3 + P[I];
+  return S;
+}
+
+APART unsigned counts(const struct Entry *P, int N) {
+  unsigned S = 0;
+  for (int I = 0; I < N; ++I)
+    S += P[I].Count;
+  return S;
+}
+
+static const unsigned *volatile Saved;
+unsigned (*volatile Indirect)(const unsigned *, int) = sum;
+
+APART unsigned copied(int N) {
+  unsigned Local[4];
+  memcpy(Local, Words, N * sizeof *Words);
+  return sum(Local, N);
+}
+
+APART void show(int N) {
+  Saved = Words;
+  printf("%s %u %u\n", Names[N - 1], sum(Words, N), counts(Entries, N));
+  printf("held %u %u %u\n", copied(N), sum(Saved, N), Indirect(Words, N));
+}
+
+int main(void) {
+  for (int N = 1; N <= 3; ++N)
+    show(N);
+  return 0;
+}
+
+void mainCRTStartup(void) { exit(main()); }

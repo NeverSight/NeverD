@@ -78,6 +78,24 @@ bool isRegistrationDisplayRuntimeReturn(const MedFunc &Func, va_t Address) {
                       });
 }
 
+const MedVar *x86RegistrationLink(const MedOp &Op) {
+  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::X86FS ||
+      Op.MemoryOrdering != NdMemoryOrdering::None)
+    return nullptr;
+  const MedVar *Link;
+  if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1)
+    Link = &Op.Output;
+  else if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2)
+    Link = &Op.Inputs[1];
+  else
+    return nullptr;
+  const MedVar &Address = Op.Inputs[0];
+  if (!Address.Size || !Address.isConst() || Address.ConstVal != 0 ||
+      Link->Size != getTargetRegInfo(Arch::X86).PointerSize)
+    return nullptr;
+  return Link;
+}
+
 const RegistrationCxxContinuation *registrationCatchReturn(const MedFunc &Func,
                                                            const MedOp &Op) {
   if (Op.Opcode != NdOp::RETURN || Op.OriginSeq < 0 ||

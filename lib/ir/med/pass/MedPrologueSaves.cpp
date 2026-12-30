@@ -8,6 +8,7 @@
 
 #include "../../AffineFrameState.h"
 #include "../abi/MedABIPassDetail.h"
+#include "MedArgumentReach.h"
 #include "MedEntryStackOffsets.h"
 #include "MedFrameBorrowReads.h"
 
@@ -23,6 +24,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -440,237 +442,6 @@ bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
   return true;
 }
 
-/// The bytes \p Callee reaches through the address its integer argument
-/// register \p Register holds at entry: the extent, relative to that address,
-/// of the loads and stores that add a constant to it. There is no answer
-/// unless those are its only uses. A body that copies the address into a
-/// register, reads a narrower part of it, stores, joins, compares or returns
-/// it, adds a run-time index, or reaches a call, an intrinsic or a jump out
-/// while the register still holds it may hand the address on. Operations that
-/// source elimination marked dead still ran in the original, so they count.
-std::optional<std::pair<int64_t, int64_t>>
-reachedThroughArgument(const MedFunc &Callee, const TargetRegInfo &TRI,
-                       uint64_t Register, size_t &Budget) {
-  if (Callee.Blocks.empty() || Callee.SkippedSSA || Callee.AnalystStackFrame ||
-      Callee.SourceParametersBound ||
-      Callee.EntryKind != StackEntryKind::Call ||
-      !Callee.Blocks.front().Preds.empty() ||
-      Callee.Blocks.front().StartAddr != Callee.Entry)
-    return std::nullopt;
-  const auto Holds = [&](const MedVar &V) {
-    return V.Kind == MedVar::Reg &&
-           V.RegOff / TRI.PointerSize == Register / TRI.PointerSize;
-  };
-  const auto Whole = [&](const MedVar &V) {
-    return V.RegOff == Register && V.Size == TRI.PointerSize;
-  };
-  // An entry seed copies the incoming register (`COPY RCX.1 = RCX`).
-  const auto IsSeed = [&](const MedBlock &Block, size_t Index) {
-    if (&Block != &Callee.Blocks.front())
-      return false;
-    for (size_t I = 0; I <= Index; ++I) {
-      const MedOp &Op = Block.Ops[I];
-      if (Op.Opcode != NdOp::COPY)
-        return false;
-      if (I == Index)
-        return Op.Output.Kind == MedVar::Reg && Op.NumInputs == 1 &&
-               Op.Inputs[0].Kind == MedVar::Reg &&
-               Op.Inputs[0].Id == Op.Output.Id &&
-               Op.Inputs[0].RegOff == Op.Output.RegOff &&
-               Op.Inputs[0].Size == Op.Output.Size && Op.Inputs[0].SSAVer == 0;
-    }
-    return false;
-  };
-  llvm::DenseSet<ValueKey, ValueKeyInfo> Defined, Narrow;
-  // Each value that holds the address, with its distance from it.
-  llvm::DenseMap<ValueKey, int64_t, ValueKeyInfo> Derived;
-  std::map<int, size_t> Index;
-  for (size_t B = 0; B < Callee.Blocks.size(); ++B) {
-    const MedBlock &Block = Callee.Blocks[B];
-    if (!Index.emplace(Block.Id, B).second || !Block.ExceptionalPreds.empty() ||
-        !Block.ExceptionalSuccs.empty())
-      return std::nullopt;
-    for (const PhiNode &Phi : Block.Phis)
-      Defined.insert(keyOf(Phi.Output));
-    for (size_t I = 0; I < Block.Ops.size(); ++I) {
-      if (!Budget)
-        return std::nullopt;
-      --Budget;
-      const MedOp &Op = Block.Ops[I];
-      if (IsSeed(Block, I) && Holds(Op.Output)) {
-        if (Whole(Op.Output)) {
-          Derived.try_emplace(keyOf(Op.Output), 0);
-          Derived.try_emplace(keyOf(Op.Inputs[0]), 0);
-        } else {
-          Narrow.insert(keyOf(Op.Output));
-          Narrow.insert(keyOf(Op.Inputs[0]));
-        }
-        continue;
-      }
-      if (Op.Output.Size && !Op.Output.isConst())
-        Defined.insert(keyOf(Op.Output));
-    }
-  }
-  // An unseeded read of the incoming register names its version zero.
-  const auto Incoming = [&](const MedVar &V) {
-    return Holds(V) && V.SSAVer == 0 && !Defined.count(keyOf(V));
-  };
-  const auto DistanceOf = [&](const MedVar &V) -> std::optional<int64_t> {
-    if (const auto At = Derived.find(keyOf(V)); At != Derived.end())
-      return At->second;
-    if (Incoming(V) && Whole(V))
-      return 0;
-    return std::nullopt;
-  };
-  const auto IsNarrow = [&](const MedVar &V) {
-    return Narrow.count(keyOf(V)) || (Incoming(V) && !Whole(V));
-  };
-  const auto Constant = [&](const MedVar &V) {
-    return llvm::SignExtend64(
-        V.ConstVal, V.Size && V.Size < sizeof(uint64_t) ? V.Size * 8 : 64);
-  };
-  // The distance an operation gives its output: a copy, or a constant added
-  // or subtracted.
-  const auto Formed = [&](const MedOp &Op) -> std::optional<int64_t> {
-    int64_t Distance;
-    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
-      return DistanceOf(Op.Inputs[0]);
-    if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2) {
-      const unsigned Base = Op.Inputs[0].isConst() ? 1 : 0;
-      const auto From = DistanceOf(Op.Inputs[Base]);
-      if (!From || !Op.Inputs[1 - Base].isConst() ||
-          llvm::AddOverflow(*From, Constant(Op.Inputs[1 - Base]), Distance))
-        return std::nullopt;
-      return Distance;
-    }
-    if (Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2) {
-      const auto From = DistanceOf(Op.Inputs[0]);
-      if (!From || !Op.Inputs[1].isConst() ||
-          llvm::SubOverflow(*From, Constant(Op.Inputs[1]), Distance))
-        return std::nullopt;
-      return Distance;
-    }
-    return std::nullopt;
-  };
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (const MedBlock &Block : Callee.Blocks)
-      for (size_t I = 0; I < Block.Ops.size(); ++I) {
-        if (!Budget)
-          return std::nullopt;
-        --Budget;
-        const MedOp &Op = Block.Ops[I];
-        if (IsSeed(Block, I))
-          continue;
-        const auto Distance = Formed(Op);
-        if (!Distance)
-          continue;
-        // Only a temporary may hold the address: a register would carry it
-        // into a call that reads the register unasked.
-        if (Op.Output.Kind != MedVar::Temp || Op.Output.Size != TRI.PointerSize)
-          return std::nullopt;
-        const auto [At, New] = Derived.try_emplace(keyOf(Op.Output), *Distance);
-        if (!New && At->second != *Distance)
-          return std::nullopt;
-        Changed |= New;
-      }
-  }
-  const auto Carries = [&](const MedVar &V) {
-    return DistanceOf(V).has_value() || IsNarrow(V);
-  };
-  int64_t Begin = 0, End = 0;
-  for (const MedBlock &Block : Callee.Blocks) {
-    for (const PhiNode &Phi : Block.Phis) {
-      if (Phi.ExceptionalEntry && Carries(*Phi.ExceptionalEntry))
-        return std::nullopt;
-      for (const auto &[Pred, Value] : Phi.Args)
-        if (Carries(Value))
-          return std::nullopt;
-    }
-    for (size_t I = 0; I < Block.Ops.size(); ++I) {
-      if (!Budget)
-        return std::nullopt;
-      --Budget;
-      const MedOp &Op = Block.Ops[I];
-      if (IsSeed(Block, I))
-        continue;
-      for (unsigned K = 0; K < Op.NumInputs; ++K) {
-        const MedVar &Input = Op.Inputs[K];
-        if (IsNarrow(Input))
-          return std::nullopt;
-        const auto Distance = DistanceOf(Input);
-        if (!Distance)
-          continue;
-        const bool Access =
-            (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1) ||
-            (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && K == 0);
-        if (!Access) {
-          if (!Formed(Op))
-            return std::nullopt;
-          continue;
-        }
-        const uint64_t Bytes =
-            Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
-        int64_t Last;
-        if (!Bytes || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-            Op.MemoryOrdering != NdMemoryOrdering::None ||
-            llvm::AddOverflow(*Distance, int64_t(Bytes), Last))
-          return std::nullopt;
-        if (Begin == End) {
-          Begin = *Distance;
-          End = Last;
-        } else {
-          Begin = std::min(Begin, *Distance);
-          End = std::max(End, Last);
-        }
-      }
-    }
-  }
-  for (const MedCallInfo &Call : Callee.CallInfos)
-    for (const MedVar &Arg : Call.Args)
-      if (Carries(Arg))
-        return std::nullopt;
-  for (const MedCallClobber &Clobber : Callee.CallClobbers)
-    if (Carries(Clobber.PreservedInput))
-      return std::nullopt;
-  // Where the register still holds the address.
-  std::vector<bool> Held(Callee.Blocks.size(), false);
-  std::vector<size_t> Pending{0};
-  Held[0] = true;
-  while (!Pending.empty()) {
-    const MedBlock &Block = Callee.Blocks[Pending.back()];
-    Pending.pop_back();
-    bool Holding = true;
-    for (size_t I = 0; I < Block.Ops.size() && Holding; ++I) {
-      if (!Budget)
-        return std::nullopt;
-      --Budget;
-      const MedOp &Op = Block.Ops[I];
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR ||
-          Op.IsTailCall)
-        return std::nullopt;
-      Holding = IsSeed(Block, I) || !Holds(Op.Output);
-    }
-    if (!Holding)
-      continue;
-    // A block that ends the body any other way than by returning leaves it.
-    if (Block.Succs.empty() &&
-        (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN))
-      return std::nullopt;
-    for (int Succ : Block.Succs) {
-      const auto At = Index.find(Succ);
-      if (At == Index.end())
-        return std::nullopt;
-      if (!Held[At->second]) {
-        Held[At->second] = true;
-        Pending.push_back(At->second);
-      }
-    }
-  }
-  return std::pair{Begin, End};
-}
-
 /// Whether \p Address is a filter or a termination handler of \p Func's own
 /// SEH scopes, which run on its frame.
 bool isOwnSEHCallback(const MedFunc &Func, va_t Address) {
@@ -693,7 +464,7 @@ struct FrameObserver {
   /// code it is handed on to.
   bool ReadsHere = false;
   /// The bytes around the address that the direct callee it is handed to
-  /// reaches through it, where that body proves them (reachedThroughArgument):
+  /// reaches through it, where that body proves them (argumentReach):
   /// the observer then reads those and no others.
   std::optional<std::pair<int64_t, int64_t>> Reach;
 };
@@ -711,13 +482,15 @@ using CalleeBodies = std::map<va_t, const MedFunc *>;
 /// A call of the function's own SEH callback hands it the frame base, whatever
 /// object lies there, and the callback reads the parent's locals from it: such
 /// an operand observes no save. With \p Bodies, a Win64 register operand of a
-/// direct call observes the bytes that callee's body reaches through it.
+/// direct call observes the bytes that callee's body reaches through it. With
+/// \p Reads, a barrier observes nothing: a locked operation that changes no
+/// byte and whose result nothing reads, which MSVC makes of the stack's top.
 std::optional<std::vector<FrameObserver>> calleeSaveObservers(
     const MedFunc &Func, Arch Architecture, BinaryFormat Format,
     StackEntryKind Entry, const TargetRegInfo &TRI,
     llvm::ArrayRef<FrameAccess> Loads, llvm::ArrayRef<FrameAccess> Stores,
     const MedOp *Root = nullptr, llvm::ArrayRef<ProvenStackOffset> Seeds = {},
-    const CalleeBodies *Bodies = nullptr) {
+    const CalleeBodies *Bodies = nullptr, const ValueReads *Reads = nullptr) {
   FrameAccessMap Accesses;
   for (const FrameAccess &Access : Loads)
     Accesses.emplace(Access.Op, &Access);
@@ -741,13 +514,14 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
   std::vector<Observing> Observers;
   const IntegerArgumentLayout Arguments =
       TRI.integerArgumentLayout(BinaryFormat::COFF);
-  std::map<std::pair<va_t, unsigned>,
+  std::map<std::tuple<va_t, size_t, std::vector<unsigned>>,
            std::optional<std::pair<int64_t, int64_t>>>
       Reaches;
   // Win64 gives each position its register, whatever the others hold.
-  const auto ReachOf =
-      [&](va_t Target,
-          size_t Position) -> std::optional<std::pair<int64_t, int64_t>> {
+  // Operands holds the register arguments, in their positions.
+  const auto ReachOf = [&](va_t Target, size_t Position,
+                           llvm::ArrayRef<MedVar> Operands)
+      -> std::optional<std::pair<int64_t, int64_t>> {
     if (!Bodies || Func.CC != CallingConv::Win64 ||
         Position >= Arguments.Registers.size())
       return std::nullopt;
@@ -755,10 +529,14 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
     if (Body == Bodies->end() || Body->second->CC != CallingConv::Win64 ||
         Body->second->Entry != Target)
       return std::nullopt;
-    const auto [At, New] = Reaches.try_emplace({Target, unsigned(Position)});
+    std::vector<unsigned> Addresses;
+    for (const auto &[Other, Operand] : llvm::enumerate(Operands))
+      if (Derived(Operand))
+        Addresses.push_back(Other);
+    const auto [At, New] = Reaches.try_emplace({Target, Position, Addresses});
     if (New)
-      At->second = reachedThroughArgument(
-          *Body->second, TRI, Arguments.Registers[Position], Budget);
+      At->second =
+          argumentReach(*Body->second, TRI, Position, Addresses, Budget);
     return At->second;
   };
   for (const MedCallInfo &Call : Func.CallInfos)
@@ -769,7 +547,7 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
               {Arg, false,
                Call.IsIndirect || Call.ArgumentsInCalleeRegisterOrder
                    ? std::nullopt
-                   : ReachOf(Call.TargetAddr, Position)});
+                   : ReachOf(Call.TargetAddr, Position, Call.Args)});
   std::map<ValueKey, const MedOp *> Definitions;
   for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops) {
@@ -791,19 +569,26 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
             static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
                 Intrinsic::RequireAligned)
           break;
-        for (unsigned I = 0; I < Op.NumInputs; ++I)
-          if (Derived(Op.Inputs[I]))
-            Observers.push_back({Op.Inputs[I], Op.Opcode == NdOp::INTRINSIC,
-                                 // The register operands a summarized callee
-                                 // reads follow the target in their order.
-                                 Op.Opcode == NdOp::CALL &&
-                                         Op.Inputs[0].isConst() && I &&
-                                         int(I) <= Op.CalleeRegisterArgs
-                                     ? ReachOf(Op.Inputs[0].ConstVal, I - 1)
-                                     : std::nullopt});
+        for (unsigned I = 0; I < Op.NumInputs; ++I) {
+          if (!Derived(Op.Inputs[I]))
+            continue;
+          Observing Handed{Op.Inputs[I], Op.Opcode == NdOp::INTRINSIC};
+          // The register operands a summarized callee reads follow the
+          // target in their order.
+          if (Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst() && I &&
+              int(I) <= Op.CalleeRegisterArgs)
+            Handed.Reach = ReachOf(
+                Op.Inputs[0].ConstVal, I - 1,
+                llvm::ArrayRef(Op.Inputs.begin() + 1, Op.CalleeRegisterArgs));
+          Observers.push_back(Handed);
+        }
         break;
-      case NdOp::LOAD:
       case NdOp::ATOMIC_ADD:
+        if (Reads && isNeutralAtomic(Op, TRI.PointerSize) &&
+            Reads->unread(Op.Output))
+          break;
+        [[fallthrough]];
+      case NdOp::LOAD:
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_CMPXCHG:
         if (Derived(Op.Inputs[0]) && !Accesses.count(&Op))
@@ -1247,6 +1032,26 @@ bool homesUnreadArgument(const MedFunc &Func, const TargetRegInfo &TRI,
          isUnknownSourceInput(Func, TRI, Architecture, Format, Saved);
 }
 
+/// Whether \p Func keeps the register \p Saved names for its caller. Go code
+/// keeps none but the stack and frame pointers, as its calls keep none
+/// (callRegisterContractOf): an incoming RBX, R12 or X19 is a parameter or
+/// scratch there, and a store of it, such as a closure's captured string
+/// length, is no save. A Go write barrier keeps every general-purpose register
+/// but the one it returns buffer space in (GoWriteBarrierKind).
+bool keepsRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                   Arch Architecture, BinaryFormat Convention,
+                   const BinaryImage *Image, const MedVar &Saved) {
+  if (TRI.isFramePointer(Saved.RegOff) || TRI.isLinkRegister(Saved.RegOff))
+    return true;
+  if (Image && isGoCode(*Image, Func.Entry)) {
+    const GoWriteBarrier *Barrier = goWriteBarrierAt(*Image, Func.Entry);
+    return Barrier &&
+           goWriteBarrierKeeps(Architecture, Barrier->Kind, Saved.RegOff);
+  }
+  return Func.PreservesAllRegisters ||
+         TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention);
+}
+
 void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                       StackEntryKind Entry, llvm::ArrayRef<FrameAccess> Loads,
                       llvm::ArrayRef<FrameAccess> Stores,
@@ -1305,11 +1110,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const MedVar &Saved = Save.Op->Inputs[1];
     if (Save.Op->PrologueSave || Saved.Kind != MedVar::Reg || !Saved.Size ||
         !isEntryLiveInValue(Func, Saved, Saved.RegOff) ||
-        !((!KeepsOnlyFrame &&
-           (Func.PreservesAllRegisters ||
-            TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention))) ||
-          TRI.isFramePointer(Saved.RegOff) ||
-          TRI.isLinkRegister(Saved.RegOff) ||
+        !(keepsRegister(Func, TRI, Architecture, Convention, Image, Saved) ||
           (!Root && homesUnreadArgument(Func, TRI, Architecture, Convention,
                                         Layout, Save))))
       continue;
@@ -1473,7 +1274,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     return;
   const auto Observers =
       calleeSaveObservers(Func, Architecture, Format, Entry, TRI, Loads, Stores,
-                          Root, Seeds, Bodies);
+                          Root, Seeds, Bodies, &Reads);
   if (!Observers)
     return;
   const auto InSave = [&](const ProvenSave &Save, int64_t At) {
@@ -2455,6 +2256,9 @@ struct ScratchSlotFlow {
   std::map<std::pair<int, int>, const MedCallInfo *> Calls;
   /// The entry offsets of the frame addresses calls receive.
   std::map<ValueKey, int64_t> Addresses;
+  /// For Itanium ranges, where control can leave before an operation
+  /// finishes. Leave unproved blocks to the block-entry rule.
+  std::map<size_t, std::vector<size_t>> Raising;
 
   ScratchSlotFlow(const MedFunc &Func, Arch Architecture, BinaryFormat Format,
                   llvm::ArrayRef<FrameAccess> Loads,
@@ -2468,12 +2272,35 @@ struct ScratchSlotFlow {
       Calls.emplace(std::pair{Call.BlockId, Call.OpIdx}, &Call);
     // The call operands that may be frame addresses, all by one proof.
     std::vector<MedVar> Values;
+    const auto Layout =
+        getTargetRegInfo(Architecture).integerArgumentLayout(Format);
+    const auto MayRaise = [&](const MedOp &Op) {
+      if (Op.Dead || !opcodeMayRaise(Op.Opcode))
+        return false;
+      const auto At = Accesses.find(&Op);
+      return At == Accesses.end() ||
+             Op.MemoryOrdering != NdMemoryOrdering::None ||
+             Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+             !isPrivateFrameAccess(Func, Layout, At->second->Offset,
+                                   At->second->Size);
+    };
     for (size_t B = 0; B < Func.Blocks.size(); ++B) {
       const MedBlock &Block = Func.Blocks[B];
       BlockIndex.emplace(Block.Id, B);
+      const bool Itanium =
+          Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
+          Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+          !Block.ExceptionalSuccs.empty() &&
+          llvm::all_of(Block.ExceptionalSuccs, [](const ExceptionalEdge &E) {
+            return E.Kind == ExceptionalEdgeKind::ItaniumCleanupPad ||
+                   E.Kind == ExceptionalEdgeKind::ItaniumCatchPad ||
+                   E.Kind == ExceptionalEdgeKind::ItaniumSpecPad;
+          });
       for (size_t I = 0; I < Block.Ops.size(); ++I) {
         const MedOp &Op = Block.Ops[I];
         Positions.emplace(&Op, std::pair{B, I});
+        if (Itanium && MayRaise(Op))
+          Raising[B].push_back(I);
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
           for (unsigned K = 0; K < Op.NumInputs; ++K)
             if (!Op.Inputs[K].isConst())
@@ -2544,10 +2371,23 @@ bool readsBackStoredBytes(
       continue;
     Visited |= Pending;
     const MedBlock &Block = Flow.Func.Blocks[B];
-    // Any operation of the block may raise, the first one too.
-    for (const ExceptionalEdge &Edge : Block.ExceptionalSuccs)
-      if (!Follow(Edge.BlockId, Pending))
-        return true;
+    const auto Raise = [&](uint64_t Bytes) {
+      return llvm::all_of(Block.ExceptionalSuccs,
+                          [&](const ExceptionalEdge &Edge) {
+                            return Follow(Edge.BlockId, Bytes);
+                          });
+    };
+    // A fault and a call may share one LSDA row. Follow every pad at
+    // the first possible exception after the store. Pending only shrinks,
+    // so a later exception in this block cannot expose any further bytes.
+    size_t FirstRaise = Block.Ops.size();
+    if (const auto It = Flow.Raising.find(B); It != Flow.Raising.end()) {
+      const auto At = llvm::lower_bound(It->second, First);
+      if (At != It->second.end())
+        FirstRaise = *At;
+    } else if (!Raise(Pending)) {
+      return true;
+    }
     bool Ended = false;
     for (size_t I = First; Pending && !Ended && I < Block.Ops.size(); ++I) {
       if (!Budget)
@@ -2556,6 +2396,8 @@ bool readsBackStoredBytes(
       const MedOp &Op = Block.Ops[I];
       if (Op.Dead)
         continue;
+      if (I == FirstRaise && !Raise(Pending))
+        return true;
       switch (Op.Opcode) {
       case NdOp::LOAD:
       case NdOp::STORE: {
@@ -5049,22 +4891,23 @@ public:
     }
   }
 
-  /// The stores whose bytes all lie in the function's own frame.
+  /// The stores whose bytes all lie in the function's own frame or in the
+  /// words its caller keeps free for its arguments.
   std::vector<FrameAccess> ownStores() const {
+    const IntegerArgumentLayout Layout =
+        getTargetRegInfo(Architecture).integerArgumentLayout(Format);
     std::vector<FrameAccess> Own;
     llvm::copy_if(Stores, std::back_inserter(Own), [&](const FrameAccess &S) {
-      return S.Offset >= -Func.FrameSize && S.Offset < 0 &&
-             int64_t(S.Size) <= -S.Offset;
+      return isPrivateFrameAccess(Func, Layout, S.Offset, S.Size);
     });
     return Own;
   }
 
-  /// Whether the body reads a byte of \p Store back. \p CallsFill as for
-  /// readsBackStoredBytes; with \p Escapes, code that is handed an address in
-  /// the slot reads it too. With \p Pushed, a `pop` that only releases the
-  /// word reads nothing (discards).
+  /// Whether the body reads a byte of \p Store back. \p CallsFill and
+  /// \p Discards as for readsBackStoredBytes; with \p Escapes, code that is
+  /// handed an address in the slot reads it too.
   bool reads(const FrameAccess &Store, bool CallsFill, bool Escapes,
-             bool Pushed = false) {
+             llvm::function_ref<bool(const MedOp &)> Discards = nullptr) {
     const int64_t End = Store.Offset + Store.Size;
     if (llvm::any_of(VariableReads, [&](const auto &Read) {
           return Store.overlaps(Read.first, Read.second);
@@ -5089,12 +4932,13 @@ public:
                  (!By.Indexed || Store.overlaps(By.Base, By.Base + 1));
         }))
       return true;
-    const auto Discards = [&](const MedOp &Load) { return discards(Load); };
     return Loaded &&
-           readsBackStoredBytes(
-               *Flow, Store, CallsFill, Budget,
-               Pushed ? llvm::function_ref<bool(const MedOp &)>(Discards)
-                      : nullptr);
+           readsBackStoredBytes(*Flow, Store, CallsFill, Budget, Discards);
+  }
+
+  /// A load reached by reads() can feed only unused copies and views.
+  bool hasOnlyDeadCopies(const MedOp &Load) {
+    return Flow && Flow->Reads.onlyDeadCopiesAndExtensions(Load.Output, Budget);
   }
 
   /// Whether nothing takes the value \p Load reads: every copy, view and
@@ -5104,7 +4948,7 @@ public:
   /// reads that register only where its callee may take it as an argument,
   /// which the counts of a call through a pointer do not say (passedOn).
   bool discards(const MedOp &Load) {
-    if (!Flow->Reads.onlyDeadCopiesAndExtensions(Load.Output, Budget))
+    if (!hasOnlyDeadCopies(Load))
       return false;
     const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
     const IntegerArgumentLayout Layout = TRI.integerArgumentLayout(Format);
@@ -5290,33 +5134,49 @@ private:
 };
 } // namespace
 
-std::set<const MedOp *>
-unreadFrameStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
-                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere,
-                  llvm::function_ref<bool(const MedOp &)> Candidate) {
-  std::set<const MedOp *> Unread;
-  if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
-      Func.FrameSize <= 0 ||
-      llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
-        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
-          return Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && Candidate(Op);
-        });
-      }))
-    return Unread;
+std::map<const MedOp *, std::vector<const MedOp *>>
+frameStoreReaders(MedFunc &Func, Arch Architecture, BinaryFormat Format,
+                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere) {
+  std::map<const MedOp *, std::vector<const MedOp *>> Readers;
+  if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame)
+    return Readers;
   FrameReadBack ReadBack(Func, Architecture, Format);
-  for (const FrameAccess &Store : ReadBack.ownStores())
-    if (Candidate(*Store.Op) &&
-        llvm::none_of(Elsewhere,
-                      [&](const auto &Read) {
-                        return Store.overlaps(Read.first, Read.second);
-                      }) &&
-        !ReadBack.reads(Store, /*CallsFill=*/false, /*Escapes=*/true))
-      Unread.insert(Store.Op);
-  return Unread;
+  for (const FrameAccess &Store : ReadBack.ownStores()) {
+    if (llvm::any_of(Elsewhere, [&](const auto &Read) {
+          return Store.overlaps(Read.first, Read.second);
+        }))
+      continue;
+    std::vector<const MedOp *> Loads;
+    const auto Note = [&](const MedOp &Load) {
+      Loads.push_back(&Load);
+      return true;
+    };
+    if (!ReadBack.reads(Store, /*CallsFill=*/false, /*Escapes=*/true, Note))
+      Readers.emplace(Store.Op, std::move(Loads));
+  }
+  return Readers;
 }
 
 bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format) {
   return Architecture == Arch::X64 && Format != BinaryFormat::COFF;
+}
+
+void markRegistrationFilterSaves(MedFunc &Func) {
+  if (!Func.RegistrationStates || !Func.RegistrationStates->Display ||
+      Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
+      Func.FrameSize <= 0)
+    return;
+  // The runtime supplies no incoming value for these registers. A read
+  // through an alias or a live copy still makes their spill observable.
+  FrameReadBack ReadBack(Func, Arch::X86, BinaryFormat::COFF);
+  for (const FrameAccess &Store : ReadBack.ownStores())
+    if (Store.Op->NumInputs == 2 && !Store.Op->PrologueSave &&
+        Store.Op->Inputs[1].Kind == MedVar::Unspecified &&
+        !ReadBack.reads(Store, /*CallsFill=*/true, /*Escapes=*/true,
+                        [&](const MedOp &Load) {
+                          return ReadBack.hasOnlyDeadCopies(Load);
+                        }))
+      Store.Op->PrologueSave = true;
 }
 
 void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
@@ -5337,8 +5197,10 @@ void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
   FrameReadBack ReadBack(Func, Architecture, Format);
   for (const FrameAccess &Push : ReadBack.ownStores())
     if (Pushes.count(Push.Op) &&
-        !ReadBack.reads(Push, /*CallsFill=*/false, /*Escapes=*/true,
-                        /*Pushed=*/true) &&
+        // A `pop` that only releases the word reads nothing.
+        !ReadBack.reads(
+            Push, /*CallsFill=*/false, /*Escapes=*/true,
+            [&](const MedOp &Load) { return ReadBack.discards(Load); }) &&
         !ReadBack.passedOn(Push)) {
       Push.Op->PrologueSave = true;
       // The word holds nothing the program reads, so it reads no register:
@@ -5532,22 +5394,6 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
   const auto &TRI = getTargetRegInfo(Architecture);
   const BinaryFormat Convention =
       Func.CC == CallingConv::Win64 ? BinaryFormat::COFF : BinaryFormat::ELF;
-  // Go code keeps no register for its caller but the stack and frame
-  // pointers (markCalleeSavePrologueSaves).  A Go write barrier keeps every
-  // general-purpose register but the one it returns buffer space in
-  // (GoWriteBarrierKind).
-  const bool KeepsOnlyFrame = Image && isGoCode(*Image, Func.Entry);
-  const GoWriteBarrier *Barrier =
-      Image ? goWriteBarrierAt(*Image, Func.Entry) : nullptr;
-  const auto Keeps = [&](const MedVar &Saved) {
-    if (TRI.isFramePointer(Saved.RegOff) || TRI.isLinkRegister(Saved.RegOff))
-      return true;
-    if (Barrier)
-      return goWriteBarrierKeeps(Architecture, Barrier->Kind, Saved.RegOff);
-    return !KeepsOnlyFrame &&
-           (Func.PreservesAllRegisters ||
-            TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention));
-  };
   // Only a join brings a reload back to its save.
   std::map<ValueKey, const PhiNode *> Joins;
   for (const MedBlock &Block : Func.Blocks)
@@ -5558,7 +5404,9 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
   const auto Candidate = [&](const MedOp &Op) {
     return Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && !Op.PrologueSave &&
            Op.Inputs[1].Kind == MedVar::Reg && Op.Inputs[1].Size &&
-           Joins.count(keyOf(Op.Inputs[1])) && Keeps(Op.Inputs[1]);
+           Joins.count(keyOf(Op.Inputs[1])) &&
+           keepsRegister(Func, TRI, Architecture, Convention, Image,
+                         Op.Inputs[1]);
   };
   if (Joins.empty() || llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
         return llvm::any_of(Block.Ops, Candidate);

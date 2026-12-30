@@ -281,11 +281,40 @@ static bool reusesWin32StreamSlot(const AbiCallContext &C,
          C.CallStackOffset(Push.Inputs[0]) == 0;
 }
 
+bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
+                               MedDefSiteIndex &Definitions) {
+  std::vector<MedVar> Pending{V};
+  std::set<std::tuple<int, int, int, uint64_t>> Seen;
+  while (!Pending.empty()) {
+    const MedVar Cur = Pending.back();
+    Pending.pop_back();
+    if (Cur.isConst() || !Seen.emplace(static_cast<int>(Cur.Kind), Cur.Id,
+                                       Cur.SSAVer, Cur.RegOff)
+                              .second)
+      continue;
+    if (Seen.size() > limits::kCallArgStoreAddressDepth ||
+        (Cur.Kind == MedVar::Reg && TRI.isStackPointer(Cur.RegOff)))
+      return true;
+    const MedDefSite Site = Definitions.find(Cur);
+    if (Site.Ambiguous)
+      return true;
+    if (Site.Phi)
+      for (const auto &[Pred, Arg] : Site.Phi->Args)
+        Pending.push_back(Arg);
+    if (Site.Op && Site.Op->Opcode != NdOp::LOAD &&
+        Site.Op->Opcode != NdOp::CALL && Site.Op->Opcode != NdOp::INDIR_CALL)
+      for (uint8_t I = 0; I < Site.Op->NumInputs; ++I)
+        Pending.push_back(Site.Op->Inputs[I]);
+  }
+  return false;
+}
+
 // The Win32 stack and a mapped image occupy separate storage. Only a
 // complete ordinary write with image provenance can cross the setup scan.
-static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
+bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
-      Image.Bits != Bitness::Bits32 || Op.NumInputs != 2 ||
+      Image.Bits != Bitness::Bits32 || Op.Opcode != NdOp::STORE ||
+      Op.NumInputs != 2 || Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const MedVar &Address = Op.Inputs[0];
@@ -1788,6 +1817,13 @@ static StackDeltaWalk stackPtrDeltaUncached(const MedFunc &Func,
   const MedOp *Def = Site.Op;
   const MedBlock &DefBlock = *Site.Block;
 
+  // The runtime enters a filter or a handler with a stack pointer it knows:
+  // no copy of the function's own at entry, whatever the operation reads.
+  if (Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
+    if (const auto Root = registrationRootEntryStackOffset(*Def)) {
+      Walk.Delta = *Root;
+      return Walk;
+    }
   if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1) {
     const MedVar &In = Def->Inputs[0];
     // The entry stack-pointer self-copy (`COPY ESP, ESP`, the live-in marker)

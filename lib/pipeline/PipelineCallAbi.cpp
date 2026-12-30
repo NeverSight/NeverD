@@ -22,6 +22,7 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/InternalNoReturn.h"
@@ -1098,7 +1099,8 @@ private:
       Converter.setRuntimeRoutineCalls(&runtimeRoutineCalls());
       Converter.setCodePointerTargets(&codePointerTargets());
       Converter.setStackProbeIndex(Result.StackProbeIndex.get());
-      MedFunc Med = Converter.convert(Lifted, Img.Arch, Img.abiFormat());
+      MedFunc Med =
+          Converter.convertCallSignature(Lifted, Img.Arch, Img.abiFormat());
       size_t MedOperations = 0;
       for (const auto &Block : Med.Blocks)
         MedOperations += Block.Ops.size();
@@ -1715,6 +1717,55 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
 void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {
   if (const auto Bound = argumentBoundOf(Callee))
     boundRecoveredArguments(Call, *Bound);
+}
+
+/// A Windows ARM64 caller can carry a W argument through a full X-register
+/// PHI. The entry edge of a loop can have just the incoming word, while the
+/// back edge has a zero-extended result. Ask the callee's entry reads for
+/// the width only after argument recovery has identified the positions.
+/// A read of Xn on any path rules out a Wn view.
+void bindWindowsArm64WordReads(const BinaryImage &Image,
+                               PipelineResult &Result) {
+  const auto &EntryReads = Result.CallEntryReadGPRs.get();
+  if (Image.Arch != Arch::AArch64 || Image.abiFormat() != BinaryFormat::COFF ||
+      EntryReads.empty() || Image.ExceptionMetadata.GoModule)
+    return;
+  const auto Registers =
+      getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  for (auto &F : Result.MedFuncs) {
+    if (F.SkippedSSA)
+      continue;
+    for (auto &Call : F.CallInfos) {
+      if (Call.IsIndirect || Call.SourceCallHint || Call.SourceCalleeType ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.VarArgFixedCount >= 0 || Call.FloatingRegisterArgCount > 0 ||
+          Call.IndirectResultArgument || Call.Args.empty() ||
+          Call.BlockId < 0 || size_t(Call.BlockId) >= F.Blocks.size() ||
+          Result.CallPrototypeArguments.count(Call.TargetAddr) ||
+          Result.CallEntryFloatingArguments.count(Call.TargetAddr))
+        continue;
+      const auto &Block = F.Blocks[Call.BlockId];
+      if (Block.Id != Call.BlockId || Block.Phis.empty())
+        continue;
+      const auto Reads = EntryReads.find(Call.TargetAddr);
+      if (Reads == EntryReads.end() || Image.findImportAt(Call.TargetAddr))
+        continue;
+      for (size_t I = 0; I < std::min(Registers.size(), Call.Args.size());
+           ++I) {
+        auto &Arg = Call.Args[I];
+        if (Arg.Kind != MedVar::Reg || Arg.Size != sizeof(uint64_t) ||
+            Arg.RegOff != Registers[I] || Arg.SSAVer < 0)
+          continue;
+        const auto Family = gprFamilyOf(Image.Arch, Arg.RegOff);
+        if (Family && Reads->second[*Family] == sizeof(uint32_t) &&
+            llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+              return Phi.Output == Arg && !Phi.ExceptionalEntry &&
+                     Phi.Args.size() == Block.Preds.size();
+            }))
+          Arg.Size = sizeof(uint32_t);
+      }
+    }
+  }
 }
 
 /// Keep the typed spelling of an unchanged scalar C projection. FP inputs
@@ -3950,6 +4001,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
+  bindWindowsArm64WordReads(Img, Result);
   readReturnedArguments(Img, Result, AllFuncNames,
                         Memo ? &Memo->functionNames() : nullptr, Dbg);
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&

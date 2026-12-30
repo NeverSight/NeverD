@@ -42,8 +42,10 @@ inline std::optional<int64_t> checkedAffineOffset(int64_t Base, int64_t Delta,
 /// Must-equality equations for frame coordinates. A coordinate is an offset
 /// from an anchor: anchor 0 is the incoming stack pointer, and every other
 /// anchor is the value one alignment (`and sp, -2^k`) produced from an exact
-/// coordinate. Two anchors are a distance apart that is known only within
-/// that alignment, so coordinates of different anchors are never equal;
+/// coordinate, or the stack or frame pointer another entry of the code came
+/// with. Two anchors are a distance apart that is known only within that
+/// alignment, or not at all, so coordinates of different anchors are never
+/// equal;
 /// anchorBounds() gives the incoming-SP offsets an anchor may lie at.
 /// A node is equal to every incoming value, optionally after a checked offset
 /// or an alignment. References allow cyclic definitions without recursively
@@ -79,6 +81,25 @@ public:
   static Result constant(int64_t Offset) { return {Kind::Value, Offset}; }
   static Result anchored(uint32_t Anchor, int64_t Offset) {
     return {Kind::Value, Offset, 0, Anchor};
+  }
+
+  /// The stack or frame pointer \p Id, that an entry other than the one of
+  /// anchor 0 comes with: an anchor of its own, at no known distance from the
+  /// others.
+  Result otherEntry(uint32_t Id) {
+    const auto Anchor = intern({NoAnchor, Id, 1});
+    return Anchor ? anchored(*Anchor, 0) : invalid();
+  }
+
+  /// Which of those \p Anchor goes back to, if not to anchor 0.
+  std::optional<uint32_t> otherEntryOf(uint32_t Anchor) const {
+    while (Anchor != 0 && Anchor <= Anchors.size()) {
+      const Origin &From = Anchors[Anchor - 1];
+      if (From.Anchor == NoAnchor)
+        return static_cast<uint32_t>(From.Offset);
+      Anchor = From.Anchor;
+    }
+    return std::nullopt;
   }
 
   Result reference() {
@@ -159,7 +180,8 @@ public:
     return S.K == StateKind::Value ? anchored(S.Anchor, S.Offset) : invalid();
   }
 
-  /// The incoming-SP offsets, inclusive, that \p Anchor may lie at.
+  /// The incoming-SP offsets, inclusive, that \p Anchor may lie at: none known
+  /// for another entry's pointer.
   std::optional<std::pair<int64_t, int64_t>>
   anchorBounds(uint32_t Anchor) const {
     int64_t Low = 0;
@@ -224,7 +246,9 @@ private:
     size_t Source;
     User Target;
   };
-  /// The exact coordinate an anchor aligned, and the alignment.
+  static constexpr uint32_t NoAnchor = std::numeric_limits<uint32_t>::max();
+  /// The exact coordinate an anchor aligned, and the alignment. Another
+  /// entry's pointer has NoAnchor, its number and 1.
   struct Origin {
     uint32_t Anchor;
     int64_t Offset;
@@ -277,19 +301,24 @@ private:
              Source.Offset & -static_cast<int64_t>(U.Alignment), Source.Anchor};
       return true;
     }
-    const Origin From{Source.Anchor, Source.Offset, U.Alignment};
-    if (!Consume(Anchors.size() + 1))
+    const auto Anchor = intern({Source.Anchor, Source.Offset, U.Alignment});
+    if (!Anchor)
       return false;
-    for (size_t I = 0; I < Anchors.size(); ++I)
-      if (Anchors[I] == From) {
-        Out = {StateKind::Value, 0, static_cast<uint32_t>(I + 1)};
-        return true;
-      }
-    if (Anchors.size() >= std::numeric_limits<uint32_t>::max())
-      return true;
-    Anchors.push_back(From);
-    Out = {StateKind::Value, 0, static_cast<uint32_t>(Anchors.size())};
+    Out = {StateKind::Value, 0, *Anchor};
     return true;
+  }
+
+  /// The anchor \p From names. None only when the work budget is exhausted.
+  std::optional<uint32_t> intern(const Origin &From) {
+    if (!Consume(Anchors.size() + 1))
+      return std::nullopt;
+    for (size_t I = 0; I < Anchors.size(); ++I)
+      if (Anchors[I] == From)
+        return static_cast<uint32_t>(I + 1);
+    if (Anchors.size() >= NoAnchor - 1)
+      return std::nullopt;
+    Anchors.push_back(From);
+    return static_cast<uint32_t>(Anchors.size());
   }
 
   bool defineInputs(Result Target, llvm::ArrayRef<Result> Inputs,

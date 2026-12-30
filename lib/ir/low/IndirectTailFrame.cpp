@@ -11,9 +11,11 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/ExceptionForwarding.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
@@ -97,6 +99,21 @@ class TailFrameGuard {
   /// The function's frame description; a branch out of the frame must leave
   /// an unwind from it nothing of the frame to run.
   const ExceptionFunction *Unwind = nullptr;
+  std::optional<coff_loader::ARM64LinkEpilog> DebugLink;
+
+  bool preservesDebugLink(const LowOp &Op, const FrameState &State) const {
+    if (!DebugLink || State.Escaped || State.Spills.size() != 1 ||
+        !isAArch64DebugBreakCode(Op.Inputs[1].Offset) ||
+        !Unwind->CodeRange.contains(Op.Addr))
+      return false;
+    const auto &[Slot, Link] = *State.Spills.begin();
+    const auto SP = lookup(State, NdVar::reg(TRI.StackPointer, 8));
+    const auto *Code = Image->readVA(Op.Addr, aarch64::kInsnSize);
+    return Slot == -int64_t(DebugLink->LinkBytes) &&
+           Link.K == FrameWord::Link && SP.K == FrameWord::Stack &&
+           SP.Offset == -int64_t(DebugLink->StackBytes) && Code &&
+           readLE<uint32_t>(Code) == (0xd4200000u | (Op.Inputs[1].Offset << 5));
+  }
 
   bool localCode(uint64_t Address) const {
     return Address != Entry &&
@@ -509,6 +526,22 @@ class TailFrameGuard {
         if (lowIntrinsicHasOnlyValueEffects(Op) ||
             lowIntrinsicIsUnconditionalTrap(Op))
           break;
+        // A resumed BRK keeps the register context, including SP and LR.
+        // It may expose arbitrary data. An unwind-owned return link in
+        // a register-save-only frame is part of the caller's context.
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+            Op.Inputs[0].isConst() && Op.Inputs[0].Size == sizeof(uint16_t) &&
+            Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Brk) &&
+            Op.Inputs[1].isConst() && Op.Inputs[1].Size == sizeof(uint16_t) &&
+            isAArch64ResumableBreakCode(Op.Inputs[1].Offset) &&
+            !Op.Output.Size && Op.MemoryOrdering == NdMemoryOrdering::None &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+          if (State.Spills.empty())
+            State.Escaped = true;
+          else if (!preservesDebugLink(Op, State))
+            return false;
+          break;
+        }
         // A read of state no analysis tracks writes only its output.
         if (lowIntrinsicWritesOnlyItsOutput(Op)) {
           Result = {};
@@ -634,6 +667,8 @@ public:
         Described = {};
     }
     Entry = Function.Entry;
+    if (Image && Unwind && !GoCode && Unwind->CodeRange.Begin == Entry)
+      DebugLink = coff_loader::arm64LinkEpilog(*Image, *Unwind);
     std::vector<std::optional<FrameState>> Seeds(Count), In(Count), Out(Count);
     int Entry = -1;
     std::set<va_t> Starts;
@@ -655,9 +690,28 @@ public:
           return {};
         if (!charge(Boundary.OpCount))
           return {};
-        for (uint64_t J = 0; J < Boundary.OpCount; ++J)
-          if (Block.Ops[NextOp + J].Addr != Boundary.Address)
+        for (uint64_t J = 0; J < Boundary.OpCount; ++J) {
+          const auto &Op = Block.Ops[NextOp + J];
+          if (Op.Addr != Boundary.Address)
             return {};
+          // A local, an outgoing stack argument or a pointer into this
+          // frame would let resumed code observe more than the saved link.
+          if (!DebugLink || Op.Addr == DebugLink->SavePair ||
+              Op.Addr == DebugLink->SavePair + aarch64::kInsnSize ||
+              Op.Addr == DebugLink->RestoreLink ||
+              Op.Addr == DebugLink->RestoreLink + aarch64::kInsnSize)
+            continue;
+          const auto TouchesSP = [&](const NdVar &V) {
+            return V.isReg() && V.Size &&
+                   (!validRange(V) ||
+                    (V.Offset < TRI.StackPointer + sizeof(uint64_t) &&
+                     TRI.StackPointer < V.Offset + V.Size));
+          };
+          if ((Op.Opcode == NdOp::INDIR_BR && Op.Addr != DebugLink->Branch) ||
+              TouchesSP(Op.Output) || Op.NumInputs > std::size(Op.Inputs) ||
+              std::any_of(Op.Inputs, Op.Inputs + Op.NumInputs, TouchesSP))
+            DebugLink.reset();
+        }
         NextOp += Boundary.OpCount;
       }
       if (NextOp != Block.Ops.size())

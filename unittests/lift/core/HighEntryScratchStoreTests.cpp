@@ -223,6 +223,45 @@ TEST(HighEntryScratchStores, ALoadAtAnUnknownFrameOffsetMayReadThePush) {
   }
 }
 
+// A call or fault can reach the landing pad before the later call.
+TEST(HighEntryScratchStores, ALandingPadSeesThePushAtTheFirstPossibleFault) {
+  const Frame X(Arch::X64);
+  for (const auto Op : {NdOp::CALL, NdOp::LOAD, NdOp::INT_DIV, NdOp::INT_ADD})
+    for (const bool OverwrittenFirst : {true, false}) {
+      SCOPED_TRACE(ndOpName(Op));
+      SCOPED_TRACE(OverwrittenFirst);
+      const HighStmt Overwrite = X.store(X.slot(8), X.temp(5, 8));
+      HighStmt Step = X.call();
+      if (Op == NdOp::LOAD)
+        Step = X.assign(X.temp(8, 8), X.load(X.temp(6, 8), 8));
+      else if (Op != NdOp::CALL)
+        Step = X.assign(
+            X.temp(8, 8),
+            HighExpr::makeBinop(Op, HighExpr::makeConst(77, 8), X.temp(6, 8)));
+      std::vector<HighStmt> Body{X.store(X.slot(8), X.rax()), Step, Overwrite,
+                                 X.call(),
+                                 X.returning(HighExpr::makeConst(0, 8))};
+      if (OverwrittenFirst)
+        std::swap(Body[1], Body[2]);
+      for (size_t I = 1; I <= 3; ++I)
+        Body[I].Addr = 0x1010 + I;
+      Body.push_back(X.assign(X.temp(7, 8), X.load(X.slot(8), 8)));
+      Body.back().Addr = 0x1040;
+      Body.push_back(X.returning(X.temp(7, 8)));
+      HighFunc F = X.function(std::move(Body));
+      auto &EH = F.ExceptionMetadata.emplace();
+      EH.Personality = ExceptionPersonality::GxxPersonalityV0;
+      EH.Itanium.emplace();
+      EH.Itanium->IsCallSiteAddressForm = true;
+      ItaniumCallSite Site;
+      Site.GuardedRange = {0x1010, 0x1015};
+      Site.LandingPadVA = 0x1040;
+      EH.Itanium->CallSites.push_back(Site);
+      elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
+      EXPECT_EQ(removed(F), OverwrittenFirst || Op == NdOp::INT_ADD);
+    }
+}
+
 // A function that stores both R10 and R11 as it was entered with them was not
 // called: it keeps the registers of the code it interrupted, RAX among them,
 // for whom its call may show them to.

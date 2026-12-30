@@ -59,19 +59,21 @@ namespace neverd {
 //===----------------------------------------------------------------------===//
 
 namespace {
-/// Every address a jump or handler enters, and how many statements begin an
-/// address group at each address. C labels the first statement printed at an
-/// address, so a jump lands on a given statement only when that statement is
-/// the one start there. A first child sharing its parent's address prints
-/// under the parent's label.
+/// Every address a jump, a handler or the exception dispatcher enters, and how
+/// many statements begin an address group at each address. C labels the first
+/// statement printed at an address, so a jump lands on a given statement only
+/// when that statement is the one start there. A first child sharing its
+/// parent's address prints under the parent's label.
 class LabelStarts {
   std::set<va_t> Entered;
-  std::map<va_t, unsigned> Starts;
+  StatementStarts Starts;
 
-  void count(const std::vector<HighStmt> &L, va_t Parent) {
-    for (size_t I = 0; I < L.size(); ++I) {
-      const HighStmt &S = L[I];
-      if (beginsGroup(L, I, Parent))
+public:
+  explicit LabelStarts(const std::vector<HighStmt> &Body,
+                       const std::set<va_t> &DispatcherEntries = {})
+      : Entered(DispatcherEntries) {
+    walkAddressGroups(Body, [&](const HighStmt &S, bool StartsGroup) {
+      if (StartsGroup)
         ++Starts[S.Addr];
       if (S.Kind == StmtKind::Goto)
         Entered.insert(S.GotoTarget);
@@ -80,24 +82,7 @@ class LabelStarts {
         Entered.insert(Clause.ContinuationVAs.begin(),
                        Clause.ContinuationVAs.end());
       }
-      count(S.Body, S.Addr);
-      count(S.ElseBody, 0);
-      for (const auto &C : S.Cases)
-        count(C.Body, 0);
-      count(S.DefaultBody, 0);
-      for (const auto &ClauseBody : S.EHClauseBodies)
-        count(ClauseBody, 0);
-    }
-  }
-
-public:
-  explicit LabelStarts(const std::vector<HighStmt> &Body) { count(Body, 0); }
-
-  static bool beginsGroup(const std::vector<HighStmt> &L, size_t I,
-                          va_t Parent) {
-    const va_t Addr = L[I].Addr;
-    return Addr != 0 && Addr != InvalidVA &&
-           Addr != (I == 0 ? Parent : L[I - 1].Addr);
+    });
   }
 
   const std::set<va_t> &entered() const { return Entered; }
@@ -237,8 +222,9 @@ bool shareLandingPadCopies(HighFunc &Function) {
   return Changed;
 }
 
-bool dropJumpsToTheNextStatement(std::vector<HighStmt> &Body) {
-  const LabelStarts Labels(Body);
+bool dropJumpsToTheNextStatement(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries) {
+  const LabelStarts Labels(Body, DispatcherEntries);
   return removeTrivialGotos(Body, Labels.entered(), Labels, /*Late=*/true);
 }
 
@@ -755,77 +741,91 @@ static TryContext bodyTryContext(const TryContext &Outer, const HighStmt &S) {
 /// Whether evaluating \p E may raise an exception.  Only integer and boolean
 /// arithmetic on registers and constants cannot, and a load \p Quiet names:
 /// any other load may fault, a division may trap, a call may do anything, and
-/// floating point stays out of the claim.
-static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr) {
+/// floating point stays out of the claim.  Of a call \p Apart names only what
+/// it is given counts.
+static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr,
+                         HighApartCall Apart = nullptr) {
   if (!E)
     return false;
-  if (E->MemoryOrdering != NdMemoryOrdering::None ||
-      E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
-    return true;
-  switch (E->Kind) {
-  case ExprKind::Var:
-  case ExprKind::Phi:
-  case ExprKind::Const:
-  case ExprKind::Undef:
-  case ExprKind::IncomingStack:
-  case ExprKind::EntryRegister:
-  case ExprKind::Addr:
-    break;
-  case ExprKind::BinOp:
-  case ExprKind::UnaryOp:
-  case ExprKind::Cast:
-  case ExprKind::BitCast:
-    switch (E->Op) {
-    case NdOp::NOP:
-    case NdOp::COPY:
-    case NdOp::CAST:
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-    case NdOp::INT_AND:
-    case NdOp::INT_OR:
-    case NdOp::INT_XOR:
-    case NdOp::INT_LEFT:
-    case NdOp::INT_RIGHT:
-    case NdOp::INT_ASHR:
-    case NdOp::INT_MULT:
-    case NdOp::INT_EQUAL:
-    case NdOp::INT_NOTEQUAL:
-    case NdOp::INT_LESS:
-    case NdOp::INT_SLESS:
-    case NdOp::INT_LESSEQUAL:
-    case NdOp::INT_SLESSEQUAL:
-    case NdOp::INT_ZEXT:
-    case NdOp::INT_SEXT:
-    case NdOp::INT_NEGATE:
-    case NdOp::INT_NOT:
-    case NdOp::INT_NEG2:
-    case NdOp::BOOL_AND:
-    case NdOp::BOOL_OR:
-    case NdOp::BOOL_XOR:
-    case NdOp::BOOL_NOT:
-    case NdOp::CONCAT:
-    case NdOp::SUBBYTES:
-    case NdOp::SELECT:
+  // Multiple operands can share the same subexpression. A fault in any
+  // one of them suffices, so visit each node only once.
+  llvm::SmallVector<const HighExpr *, 8> Work{E};
+  llvm::SmallPtrSet<const HighExpr *, 16> Seen;
+  while (!Work.empty()) {
+    E = Work.pop_back_val();
+    if (!Seen.insert(E).second)
+      continue;
+    E->forEachChildExpr(
+        [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+    if (E->Kind == ExprKind::Call && Apart && Apart(*E))
+      continue;
+    if (E->MemoryOrdering != NdMemoryOrdering::None ||
+        E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return true;
+    switch (E->Kind) {
+    case ExprKind::Var:
+    case ExprKind::Phi:
+    case ExprKind::Const:
+    case ExprKind::Undef:
+    case ExprKind::IncomingStack:
+    case ExprKind::EntryRegister:
+    case ExprKind::Addr:
+      break;
+    case ExprKind::BinOp:
+    case ExprKind::UnaryOp:
+    case ExprKind::Cast:
+    case ExprKind::BitCast:
+      switch (E->Op) {
+      case NdOp::NOP:
+      case NdOp::COPY:
+      case NdOp::CAST:
+      case NdOp::INT_ADD:
+      case NdOp::INT_SUB:
+      case NdOp::INT_AND:
+      case NdOp::INT_OR:
+      case NdOp::INT_XOR:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_RIGHT:
+      case NdOp::INT_ASHR:
+      case NdOp::INT_MULT:
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_NOTEQUAL:
+      case NdOp::INT_LESS:
+      case NdOp::INT_SLESS:
+      case NdOp::INT_LESSEQUAL:
+      case NdOp::INT_SLESSEQUAL:
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+      case NdOp::INT_NEGATE:
+      case NdOp::INT_NOT:
+      case NdOp::INT_NEG2:
+      case NdOp::BOOL_AND:
+      case NdOp::BOOL_OR:
+      case NdOp::BOOL_XOR:
+      case NdOp::BOOL_NOT:
+      case NdOp::CONCAT:
+      case NdOp::SUBBYTES:
+      case NdOp::SELECT:
+        break;
+      default:
+        return true;
+      }
+      break;
+    case ExprKind::Load:
+      if (!Quiet || E->Operands.size() != 1 || !E->Operands.front() ||
+          !E->Type ||
+          !Quiet(*E->Operands.front(), E->Type->Size, /*Write=*/false))
+        return true;
       break;
     default:
       return true;
     }
-    break;
-  case ExprKind::Load:
-    if (!Quiet || E->Operands.size() != 1 || !E->Operands.front() || !E->Type ||
-        !Quiet(*E->Operands.front(), E->Type->Size, /*Write=*/false))
-      return true;
-    break;
-  default:
-    return true;
   }
-  for (const auto &Operand : E->Operands)
-    if (exprMayFault(Operand.get(), Quiet))
-      return true;
   return false;
 }
 
-bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet) {
+bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet,
+                      HighApartCall Apart) {
   switch (S.Kind) {
   case StmtKind::Nop:
   case StmtKind::Block:
@@ -839,24 +839,26 @@ bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet) {
   case StmtKind::Assign:
     return !S.Dst ||
            (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi) ||
-           exprMayFault(S.Val.get(), Quiet);
+           exprMayFault(S.Val.get(), Quiet, Apart);
+  case StmtKind::Call:
+    return !S.CallExpr || exprMayFault(S.CallExpr.get(), Quiet, Apart);
   case StmtKind::Store:
     return S.MemoryOrdering != NdMemoryOrdering::None ||
            S.MemoryAddressSpace != NdMemoryAddressSpace::Default || !Quiet ||
            !S.StoreAddr || !S.StoreVal || !S.StoreVal->Type ||
            !Quiet(*S.StoreAddr, S.StoreVal->Type->Size, /*Write=*/true) ||
-           exprMayFault(S.StoreAddr.get(), Quiet) ||
-           exprMayFault(S.StoreVal.get(), Quiet);
+           exprMayFault(S.StoreAddr.get(), Quiet, Apart) ||
+           exprMayFault(S.StoreVal.get(), Quiet, Apart);
   case StmtKind::Return:
-    return exprMayFault(S.RetVal.get(), Quiet);
+    return exprMayFault(S.RetVal.get(), Quiet, Apart);
   case StmtKind::If:
   case StmtKind::IfElse:
   case StmtKind::While:
   case StmtKind::DoWhile:
   case StmtKind::For:
-    return exprMayFault(S.Cond.get(), Quiet);
+    return exprMayFault(S.Cond.get(), Quiet, Apart);
   case StmtKind::Switch:
-    return exprMayFault(S.SwitchExpr.get(), Quiet);
+    return exprMayFault(S.SwitchExpr.get(), Quiet, Apart);
   default:
     return true;
   }
@@ -927,7 +929,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
         for (size_t I = 0; I < L.size(); ++I) {
           const va_t X = L[I].Addr;
           if (!Addressed(X) || Pinned.count(X) || UsesOf(X) < 2 ||
-              !Starts.unique(X) || !LabelStarts::beginsGroup(L, I, Parent) ||
+              !Starts.unique(X) || !beginsAddressGroup(L, I, Parent) ||
               Tails.count(X))
             continue;
           size_t Before = I;
@@ -1045,9 +1047,12 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
   return Changed;
 }
 
-/// The addresses a jump or an exception handler entry reaches.
-static std::set<va_t> collectEntryTargets(const std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
+/// The addresses a jump, an exception handler entry or the exception
+/// dispatcher reaches.
+static std::set<va_t>
+collectEntryTargets(const std::vector<HighStmt> &Body,
+                    const std::set<va_t> &DispatcherEntries) {
+  std::set<va_t> Targets = DispatcherEntries;
   walkStmts(Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
         S.GotoTarget != InvalidVA)
@@ -1058,6 +1063,29 @@ static std::set<va_t> collectEntryTargets(const std::vector<HighStmt> &Body) {
   return Targets;
 }
 
+/// The count of an address that something other than a jump enters.
+static constexpr unsigned kEnteredWithoutAJump = ~0u;
+
+/// How many jumps reach each address; kEnteredWithoutAJump for one that an
+/// exception handler or the exception dispatcher enters.
+static std::map<va_t, unsigned>
+countEntryJumps(const std::vector<HighStmt> &Body,
+                const std::set<va_t> &DispatcherEntries = {}) {
+  std::map<va_t, unsigned> Uses;
+  std::set<va_t> Handlers = DispatcherEntries;
+  walkStmts(Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
+        S.GotoTarget != InvalidVA)
+      ++Uses[S.GotoTarget];
+    for (const HighEHClause &Clause : S.EHClauses)
+      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
+        Handlers.insert(Clause.HandlerVA);
+  });
+  for (va_t Handler : Handlers)
+    Uses[Handler] = kEnteredWithoutAJump;
+  return Uses;
+}
+
 /// `__try { ...; goto L; } __except (...) { ...; return; }` leaves the
 /// protected body through its last jump just as falling off its end would
 /// reach a `goto L` after the statement.  The jump moves there, where the
@@ -1065,8 +1093,9 @@ static std::set<va_t> collectEntryTargets(const std::vector<HighStmt> &Body) {
 /// never move code into a protected body.  An `__except` body that falls
 /// through, or that has no statements of its own, keeps the jump in place,
 /// and so does a target inside the try statement.
-bool hoistTryExitJumps(std::vector<HighStmt> &Body) {
-  const std::set<va_t> Targets = collectEntryTargets(Body);
+bool hoistTryExitJumps(std::vector<HighStmt> &Body,
+                       const std::set<va_t> &DispatcherEntries) {
+  const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -1283,7 +1312,7 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
           const va_t Label = Stmts[I].Addr;
           if (Starts.unique(Label) && !Tails.count(Label) &&
               !DispatcherEntries.count(Label) &&
-              LabelStarts::beginsGroup(Stmts, I, Parent))
+              beginsAddressGroup(Stmts, I, Parent))
             if (auto Tail = TailAt(Stmts, I, Cont, Ctx)) {
               Tails.emplace(Label, std::move(*Tail));
               TailContexts.emplace(Label, Ctx);
@@ -1483,7 +1512,8 @@ static bool hasLooseBreakOrContinue(llvm::ArrayRef<HighStmt> Stmts,
   return false;
 }
 
-bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body) {
+bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses, Starts;
   std::function<void(const std::vector<HighStmt> &)> Count =
       [&](const std::vector<HighStmt> &L) {
@@ -1504,6 +1534,8 @@ bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body) {
         }
       };
   Count(Body);
+  for (va_t Entry : DispatcherEntries)
+    ++Uses[Entry];
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -1568,7 +1600,8 @@ bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body) {
+bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses, Starts;
   std::function<void(const std::vector<HighStmt> &)> Count =
       [&](const std::vector<HighStmt> &L) {
@@ -1591,6 +1624,8 @@ bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body) {
         }
       };
   Count(Body);
+  for (va_t Entry : DispatcherEntries)
+    ++Uses[Entry];
   // Turn the jumps to \p X in \p L into `continue` of a loop around \p L:
   // those reached through if/else arms, blocks and switch cases, since a
   // switch owns no continue.  A jump carrying an entered label leaves an
@@ -1718,7 +1753,8 @@ bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body) {
+bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses, Starts;
   std::function<void(const std::vector<HighStmt> &, va_t)> Count =
       [&](const std::vector<HighStmt> &L, va_t Parent) {
@@ -1746,6 +1782,8 @@ bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body) {
         }
       };
   Count(Body, 0);
+  for (va_t Entry : DispatcherEntries)
+    ++Uses[Entry];
   auto Unique = [&](va_t Addr) {
     return Addr != 0 && Addr != InvalidVA && Starts[Addr] == 1;
   };
@@ -2137,6 +2175,18 @@ static bool anyAddressEntered(const HighStmt &S, const Pred &Entered) {
   return false;
 }
 
+/// Moving a suffix past another occurrence of one of its labels can change
+/// which statement a jump or the exception dispatcher reaches first.
+static bool hasSharedEntry(llvm::ArrayRef<HighStmt> Stmts,
+                           const LabelStarts &Labels) {
+  return llvm::any_of(Stmts, [&](const HighStmt &S) {
+    return anyAddressEntered(S, [&](va_t Addr) {
+      return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr) &&
+             !Labels.unique(Addr);
+    });
+  });
+}
+
 /// A statement after which control never reaches the next one: a return or
 /// jump, a call to a known noreturn function (KeBugCheckEx, ExRaiseStatus...),
 /// a terminating trap such as the fail-fast, or an endless loop.
@@ -2217,8 +2267,28 @@ static bool armNeverFallsOut(const std::vector<HighStmt> &Arm) {
   return Last != Arm.rend() && stmtNeverFallsOut(*Last);
 }
 
-/// Two statement lists of assignments, stores, returns and gotos that do the
-/// same thing and contain no entered label.
+bool leavesByItsTable(const HighFunc &Func, const HighStmt &S) {
+  if (S.Kind != StmtKind::Switch || !S.DefaultBody.empty() || S.Cases.empty() ||
+      S.Cases.back().FallsThrough)
+    return false;
+  // A table whose guard shares a case's target prints that case as the default.
+  const auto Table = Func.SwitchLabelsByJump.find(S.Addr);
+  if (Table == Func.SwitchLabelsByJump.end() ||
+      Table->second.DefaultPosition >= 0)
+    return false;
+  std::set<uint64_t> Values;
+  for (const SwitchCase &C : S.Cases) {
+    if (!C.FallsThrough &&
+        (!armNeverFallsOut(C.Body) || hasSwitchBreak(C.Body)))
+      return false;
+    Values.insert(C.Value);
+  }
+  return llvm::all_of(Table->second.Values,
+                      [&](uint64_t Value) { return Values.count(Value) != 0; });
+}
+
+/// Two straight-line statement lists that do the same thing. The caller must
+/// check for labels before discarding either list.
 static bool sameStraightLineBody(const std::vector<HighStmt> &A,
                                  const std::vector<HighStmt> &B) {
   if (A.size() != B.size())
@@ -2473,15 +2543,7 @@ bool flattenBlocks(std::vector<HighStmt> &Body,
 }
 
 bool hoistLoopEntryLabels(std::vector<HighStmt> &Body) {
-  std::map<va_t, unsigned> Uses;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
-        Uses[Clause.HandlerVA] = ~0u;
-  });
+  std::map<va_t, unsigned> Uses = countEntryJumps(Body);
   bool Changed = false;
   walkStmts(Body, [&](HighStmt &S) {
     // Entering `while (1)` or a do-while at the top of its body is
@@ -2494,7 +2556,8 @@ bool hoistLoopEntryLabels(std::vector<HighStmt> &Body) {
       return;
     const va_t X = S.Body.front().Addr;
     auto It = Uses.find(X);
-    if (X == 0 || X == InvalidVA || It == Uses.end() || It->second == ~0u)
+    if (X == 0 || X == InvalidVA || It == Uses.end() ||
+        It->second == kEnteredWithoutAJump)
       return;
     unsigned Inside = 0;
     walkStmts(S.Body, [&](const HighStmt &C) {
@@ -2528,18 +2591,11 @@ static bool loopTopEntered(const HighStmt &Loop, const Pred &Entered) {
   return false;
 }
 
-bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body) {
-  std::map<va_t, unsigned> Uses;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
-        Uses[Clause.HandlerVA] = ~0u;
-  });
+bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries) {
+  const LabelStarts Labels(Body, DispatcherEntries);
   auto Entered = [&](va_t Addr) {
-    return Addr != 0 && Addr != InvalidVA && Uses.count(Addr);
+    return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr);
   };
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
@@ -2568,7 +2624,8 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body) {
                  !(Entered(Loop.Body[J].Addr) &&
                    Loop.Body[J - 1].Addr != Loop.Body[J].Addr))
             ++J;
-          if (J >= Loop.Body.size())
+          if (J >= Loop.Body.size() ||
+              hasSharedEntry(llvm::ArrayRef(Loop.Body).drop_front(J), Labels))
             continue;
           std::rotate(Loop.Body.begin(), Loop.Body.begin() + J,
                       Loop.Body.end());
@@ -2594,7 +2651,7 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body) {
           if (J == Loop.Body.size() || J == 0)
             continue;
           const va_t X = Loop.Body[J].Addr;
-          if (!Entered(X) || Loop.Body[J - 1].Addr == X)
+          if (!Entered(X) || !Labels.unique(X) || Loop.Body[J - 1].Addr == X)
             continue;
           bool OnlyX = true;
           for (size_t Q = J; Q < Loop.Body.size(); ++Q)
@@ -2781,24 +2838,17 @@ bool recoverHighLoopTests(HighFunc &Function,
   return Changed;
 }
 
-bool hoistLoopExitTests(std::vector<HighStmt> &Body) {
-  std::map<va_t, unsigned> Uses;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
-        Uses[Clause.HandlerVA] = ~0u;
-  });
+bool hoistLoopExitTests(std::vector<HighStmt> &Body,
+                        const std::set<va_t> &DispatcherEntries) {
+  const LabelStarts Labels(Body, DispatcherEntries);
   auto Entered = [&](va_t Addr) {
-    return Addr != 0 && Addr != InvalidVA && Uses.count(Addr);
+    return Addr != 0 && Addr != InvalidVA && Labels.entered().count(Addr);
   };
   auto ExitTest = [&](const HighStmt &S) {
     return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
            S.Body.size() == 1 && S.Body[0].Kind == StmtKind::Goto &&
            S.Body[0].GotoTarget != 0 && S.Body[0].GotoTarget != InvalidVA &&
-           !Entered(S.Addr);
+           !Entered(S.Addr) && !hasSharedEntry(S.Body, Labels);
   };
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
@@ -2903,8 +2953,10 @@ static HighStmt *findOnlyLoopBreak(std::vector<HighStmt> &Stmts,
   return Count == 1 ? Found : nullptr;
 }
 
-bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body) {
-  const std::set<va_t> Targets = collectEntryTargets(Body);
+bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
+                               const std::set<va_t> &DispatcherEntries) {
+  const LabelStarts Labels(Body, DispatcherEntries);
+  const auto &Targets = Labels.entered();
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -2937,7 +2989,7 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body) {
             JumpsBack |=
                 S.Kind == StmtKind::Goto && LoopLabels.count(S.GotoTarget);
           });
-          if (!JumpsBack)
+          if (!JumpsBack || hasSharedEntry(Tail, Labels))
             continue;
           unsigned Breaks = 0;
           HighStmt *Break = findOnlyLoopBreak(Loop.Body, Breaks);
@@ -2985,8 +3037,9 @@ static const HighStmt *lastLeafStatement(const std::vector<HighStmt> &Body) {
   return nullptr;
 }
 
-bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body) {
-  const std::set<va_t> Targets = collectEntryTargets(Body);
+bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body,
+                                const std::set<va_t> &DispatcherEntries) {
+  const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
   auto lastStatement = [](llvm::ArrayRef<HighStmt> L) -> const HighStmt * {
     for (auto It = L.rbegin(); It != L.rend(); ++It)
       if (!isEmptyAnchor(*It) || (It->Addr != 0 && It->Addr != InvalidVA))
@@ -3214,8 +3267,9 @@ static bool sameStatements(const std::vector<HighStmt> &AllA,
   return true;
 }
 
-bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body) {
-  const std::set<va_t> Targets = collectEntryTargets(Body);
+bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries) {
+  const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
   auto Entered = [&](const std::vector<HighStmt> &L) {
     return std::any_of(L.begin(), L.end(), [&](const HighStmt &T) {
       return anyAddressEntered(T,
@@ -3324,7 +3378,8 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body) {
+bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries) {
   auto IsTry = [](const HighStmt &S) {
     return S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
            S.Kind == StmtKind::ItaniumTry;
@@ -3366,9 +3421,11 @@ bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body) {
   bool Changed = false;
   for (unsigned Round = 0;
        Round < ::neverd::limits::ir::kHighCFSimplifyMaxRounds; ++Round) {
-    const LabelStarts Labels(Body);
+    const LabelStarts Labels(Body, DispatcherEntries);
     std::map<va_t, unsigned> AllJumps, AllHandlers;
     CountEntries(Body, AllJumps, AllHandlers);
+    for (va_t Entry : DispatcherEntries)
+      ++AllHandlers[Entry];
     // The addresses a jump can name to reach L[N]: those of the empty
     // anchors before the first statement, of that statement, and of a
     // block's first statements.  False when L ends first.
@@ -3674,8 +3731,9 @@ bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool breakToTheLoopFollow(std::vector<HighStmt> &Body) {
-  const LabelStarts Labels(Body);
+bool breakToTheLoopFollow(std::vector<HighStmt> &Body,
+                          const std::set<va_t> &DispatcherEntries) {
+  const LabelStarts Labels(Body, DispatcherEntries);
   const std::set<va_t> None;
   // The addresses a jump can name to reach what runs after L[N - 1]: the
   // next statement, through removed statements, empty anchors and the start
@@ -3955,8 +4013,9 @@ bool breakToTheLoopFollow(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body) {
-  const std::set<va_t> Targets = collectEntryTargets(Body);
+bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body,
+                                const std::set<va_t> &DispatcherEntries) {
+  const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -4006,17 +4065,13 @@ bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool hoistSharedArmTails(std::vector<HighStmt> &Body) {
+bool hoistSharedArmTails(std::vector<HighStmt> &Body,
+                         const std::set<va_t> &DispatcherEntries) {
   bool Changed = false;
-  // Addresses a jump enters: a removed jump that carries one leaves an empty
-  // anchor so its label still exists.
-  std::set<va_t> Entered;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto)
-      Entered.insert(S.GotoTarget);
-    for (const HighEHClause &Clause : S.EHClauses)
-      Entered.insert(Clause.HandlerVA);
-  });
+  // A removed jump at an entered address leaves an empty anchor so its label
+  // still exists.
+  const LabelStarts Labels(Body, DispatcherEntries);
+  const auto &Entered = Labels.entered();
   // The index of the statement that starts label \p X at the top of \p Arm,
   // past its first statement; 0 when there is none.
   auto SuffixAt = [](const std::vector<HighStmt> &Arm, va_t X) -> size_t {
@@ -4048,7 +4103,8 @@ bool hoistSharedArmTails(std::vector<HighStmt> &Body) {
         if (Other.empty() || Other.back().Kind != StmtKind::Goto)
           continue;
         const size_t K = SuffixAt(Owner, Other.back().GotoTarget);
-        if (K == 0)
+        if (K == 0 ||
+            hasSharedEntry(llvm::ArrayRef(Owner).drop_front(K), Labels))
           continue;
         std::vector<HighStmt> Suffix(std::make_move_iterator(Owner.begin() + K),
                                      std::make_move_iterator(Owner.end()));
@@ -4078,16 +4134,9 @@ bool hoistSharedArmTails(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body) {
-  std::map<va_t, unsigned> Uses;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
-        Uses[Clause.HandlerVA] = ~0u;
-  });
+bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,
+                              const std::set<va_t> &DispatcherEntries) {
+  std::map<va_t, unsigned> Uses = countEntryJumps(Body, DispatcherEntries);
   auto isJump = [](const HighStmt &S) {
     return S.Kind == StmtKind::Return || S.Kind == StmtKind::Goto ||
            S.Kind == StmtKind::Break || S.Kind == StmtKind::Continue;
@@ -4104,6 +4153,8 @@ bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body) {
               Test.Kind != StmtKind::If || !Test.Cond ||
               !Test.ElseBody.empty() || Test.Body.size() != 1 ||
               Test.Body[0].Kind != StmtKind::Goto ||
+              (Test.Body[0].Addr != 0 && Test.Body[0].Addr != InvalidVA &&
+               Uses.count(Test.Body[0].Addr)) ||
               (Test.Addr != 0 && Test.Addr != InvalidVA &&
                Uses.count(Test.Addr)))
             continue;
@@ -4150,16 +4201,10 @@ bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool groupSwitchCases(std::vector<HighStmt> &Body) {
-  std::map<va_t, unsigned> Uses;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
-      if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
-        Uses[Clause.HandlerVA] = ~0u;
-  });
+bool groupSwitchCases(std::vector<HighStmt> &Body,
+                      const std::set<va_t> &DispatcherEntries) {
+  std::map<va_t, unsigned> Uses = countEntryJumps(Body, DispatcherEntries);
+  const LabelStarts Labels(Body);
   auto labeled = [&](const HighStmt &S) {
     return S.Addr != 0 && S.Addr != InvalidVA && Uses.count(S.Addr) != 0;
   };
@@ -4214,8 +4259,10 @@ bool groupSwitchCases(std::vector<HighStmt> &Body) {
             Visit(ClauseBody);
           if (S.Kind != StmtKind::Switch || S.Cases.empty())
             continue;
-          if (I + 1 < L.size() && L[I + 1].Addr != 0 &&
-              L[I + 1].Addr != InvalidVA && L[I + 1].Addr != S.Addr) {
+          // A case can start at the address of the switch follow. The
+          // first label then belongs to that case and a break bypasses it.
+          if (I + 1 < L.size() && L[I + 1].Addr != S.Addr &&
+              Labels.unique(L[I + 1].Addr)) {
             const va_t Next = L[I + 1].Addr;
             for (SwitchCase &C : S.Cases)
               Changed |= GotoNextToBreak(C.Body, Next);
@@ -4316,9 +4363,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
         S.GotoTarget != InvalidVA)
       ++Uses[S.GotoTarget];
-    for (const HighEHClause &Clause : S.EHClauses)
+    for (const HighEHClause &Clause : S.EHClauses) {
       if (Clause.HandlerVA != 0 && Clause.HandlerVA != InvalidVA)
         Pinned.insert(Clause.HandlerVA);
+      Pinned.insert(Clause.ContinuationVAs.begin(),
+                    Clause.ContinuationVAs.end());
+    }
   });
   // The jumps that enter \p Addr, whatever else enters it.
   auto jumpsTo = [&](va_t Addr) -> unsigned {
@@ -4334,9 +4384,10 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     return It == Uses.end() ? 0 : It->second;
   };
   auto isTerminator = [](const HighStmt &S) { return endsItsBlock(S); };
-  auto isCondGoto = [](const HighStmt &S) {
+  auto isCondGoto = [&](const HighStmt &S) {
     return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
            S.Body.size() == 1 && S.Body[0].Kind == StmtKind::Goto &&
+           (S.Body[0].Addr == S.Addr || !usesOf(S.Body[0].Addr)) &&
            S.Body[0].GotoTarget != 0 && S.Body[0].GotoTarget != InvalidVA;
   };
   // A statement starts an entered label when its address is referenced and
@@ -4348,24 +4399,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
   // Statements starting each address anywhere in the tree.  A copied tail
   // keeps its addresses, so a jump names one statement only when exactly one
   // starts its target.
-  std::unordered_map<va_t, unsigned> AddressStarts;
-  std::function<void(const std::vector<HighStmt> &)> CountStarts =
-      [&](const std::vector<HighStmt> &L) {
-        for (size_t I = 0; I < L.size(); ++I) {
-          const HighStmt &S = L[I];
-          if (S.Addr != 0 && S.Addr != InvalidVA &&
-              (I == 0 || L[I - 1].Addr != S.Addr))
-            ++AddressStarts[S.Addr];
-          CountStarts(S.Body);
-          CountStarts(S.ElseBody);
-          for (const auto &C : S.Cases)
-            CountStarts(C.Body);
-          CountStarts(S.DefaultBody);
-          for (const auto &ClauseBody : S.EHClauseBodies)
-            CountStarts(ClauseBody);
-        }
-      };
-  CountStarts(Body);
+  StatementStarts AddressStarts = statementStarts(Body);
+  // A search within one list cannot resolve a jump whose label also
+  // occurs in another arm. Keep its first entry in place.
+  for (const auto &[Address, Count] : AddressStarts)
+    if (Count > 1 && jumpsTo(Address))
+      Pinned.insert(Address);
 
   VarKeyMap<int> Reads;
   auto CountFast = [&](auto &&Self, const ExprPtr &E, size_t &Remaining,
@@ -4694,8 +4733,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     });
   };
 
-  std::function<void(std::vector<HighStmt> &)> Visit = [&](std::vector<HighStmt>
-                                                               &L) {
+  std::function<void(std::vector<HighStmt> &, va_t)> Visit;
+  Visit = [&](std::vector<HighStmt> &L, va_t Parent) {
     // The addresses of statements L has held. A label search for an address
     // L has none of need not rescan the rest of L for every jump to it:
     // statements leave L freely, and the rewrites that bring one in add it.
@@ -4704,17 +4743,23 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       Held.insert(S.Addr);
     // The first label at Addr after L[I], or L.size().
     const auto labelAfter = [&](size_t I, va_t Addr) {
+      if (AddressStarts[Addr] != 1)
+        return L.size();
       size_t J = Held.count(Addr) ? I + 1 : L.size();
       while (J < L.size() && !(L[J].Addr == Addr && labelStart(L, J)))
         ++J;
       return J;
     };
     // One past the last label at Addr before L[I], or 0.
-    const auto labelBefore = [&](size_t I, va_t Addr) {
+    const auto labelBefore = [&](size_t I, va_t Addr) -> size_t {
+      if (AddressStarts[Addr] != 1)
+        return 0;
       size_t K = Held.count(Addr) ? I : 0;
       while (K > 0 && !(L[K - 1].Addr == Addr && labelStart(L, K - 1)))
         --K;
-      return K;
+      // The first instruction of an arm can belong to its enclosing test.
+      // A jump to that instruction repeats the test as well.
+      return K && beginsAddressGroup(L, K - 1, Parent) ? K : 0;
     };
     for (size_t I = 0; I < L.size(); ++I) {
       // `if (c) {} else { A }`  ->  `if (!c) { A }`.
@@ -4849,7 +4894,9 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
              !labelStart(L, I + 1) && !L[I].Body.empty() &&
              (L[I].Body.back().Kind == StmtKind::Return ||
               L[I].Body.back().Kind == StmtKind::Goto) &&
-             sameStraightLineBody(L[I].Body, L[I + 1].Body)) {
+             sameStraightLineBody(L[I].Body, L[I + 1].Body) &&
+             llvm::none_of(L[I + 1].Body,
+                           [&](const HighStmt &S) { return usesOf(S.Addr); })) {
         ExprPtr Merged =
             HighExpr::makeBinop(NdOp::BOOL_OR, L[I].Cond, L[I + 1].Cond);
         Merged->Type = NdType::makeInt(1, false);
@@ -4949,6 +4996,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
           L[I + 1].Kind == StmtKind::If && L[I + 1].Cond &&
           L[I + 1].ElseBody.empty() && !L[I + 1].Body.empty() &&
           !labelStart(L, I + 1) &&
+          AddressStarts[L[I].Body[0].GotoTarget] == 1 &&
+          beginsAddressGroup(L[I + 1].Body, 0, L[I + 1].Addr) &&
           L[I + 1].Body.front().Addr == L[I].Body[0].GotoTarget) {
         --Uses[L[I].Body[0].GotoTarget];
         ExprPtr Merged =
@@ -5062,7 +5111,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
         while (J < Else.size() &&
                !(Else[J].Addr == Y && (J == 0 || Else[J - 1].Addr != Y)))
           ++J;
-        if (J < Else.size()) {
+        if (J < Else.size() && AddressStarts[Y] == 1) {
           --Uses[Y];
           popGoto(L[I].Body);
           std::vector<HighStmt> Tail(std::make_move_iterator(Else.begin() + J),
@@ -5114,6 +5163,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       // back into T becomes the fall-through out of the if.
       if (SpliceRegions && L[I].Kind == StmtKind::If && L[I].Cond &&
           L[I].ElseBody.empty() && !L[I].Body.empty() && I + 1 < L.size() &&
+          beginsAddressGroup(L[I].Body, 0, L[I].Addr) &&
           labelStart(L[I].Body, 0) && usesOf(L[I].Body.front().Addr) != ~0u) {
         // A label after the last jump still runs past the end.
         auto LastOf = [&](const std::vector<HighStmt> &Stmts,
@@ -5147,7 +5197,9 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
               };
           Collect(L, I + 1);
           walkStmts(L[I].Body, [&](const HighStmt &S) {
-            TEntersR |= S.Kind == StmtKind::Goto && RLabels.count(S.GotoTarget);
+            // Putting R first must not redirect an entry shared with T.
+            TEntersR |= RLabels.count(S.Addr) || (S.Kind == StmtKind::Goto &&
+                                                  RLabels.count(S.GotoTarget));
           });
           if (!TEntersR) {
             std::vector<HighStmt> T = std::move(L[I].Body);
@@ -5215,16 +5267,16 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       }
     }
     for (HighStmt &S : L) {
-      Visit(S.Body);
-      Visit(S.ElseBody);
+      Visit(S.Body, S.Addr);
+      Visit(S.ElseBody, 0);
       for (auto &C : S.Cases)
-        Visit(C.Body);
-      Visit(S.DefaultBody);
+        Visit(C.Body, 0);
+      Visit(S.DefaultBody, 0);
       for (auto &ClauseBody : S.EHClauseBodies)
-        Visit(ClauseBody);
+        Visit(ClauseBody, 0);
     }
   };
-  Visit(Body);
+  Visit(Body, 0);
 
   // T1g: a block entered only by one goto anywhere in the tree, placed after
   // a terminator and ending in one, is spliced in place of that goto.  The
@@ -5714,8 +5766,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       }
       if (GotoSite.List == &LL && GotoSite.Index >= K && GotoSite.Index <= M)
         Bad = true;
-      if (Bad || hasLooseBreakOrContinue(
-                     llvm::ArrayRef<HighStmt>(LL).slice(K, M - K + 1)))
+      const auto Region = llvm::ArrayRef<HighStmt>(LL).slice(K, M - K + 1);
+      if (Bad || hasLooseBreakOrContinue(Region) ||
+          llvm::any_of(Region, [&](const HighStmt &S) {
+            return anyAddressEntered(
+                S, [&](va_t A) { return usesOf(A) && AddressStarts[A] > 1; });
+          }))
         continue;
       std::vector<HighStmt> &GL = *GotoSite.List;
       Splice Record;
@@ -5906,8 +5962,12 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
           // The next statement starts a label only when it begins its
           // address group; otherwise a goto to that address lands earlier.
           va_t Next = Follow;
-          if (I + 1 < End)
-            Next = L[I + 1].Addr != L[I].Addr ? L[I + 1].Addr : InvalidVA;
+          if (I + 1 < End) {
+            const va_t Following = L[I + 1].Addr;
+            Next = Following != L[I].Addr && AddressStarts[Following] == 1
+                       ? Following
+                       : InvalidVA;
+          }
           HighStmt &S = L[I];
           switch (S.Kind) {
           case StmtKind::If:
@@ -6001,10 +6061,10 @@ void MedToHighConverter::simplifyControlFlow(HighFunc &Func,
           ? limits::kIfElseLargeCfgPasses
           : limits::kIfElseStructuringPasses;
   auto TIfElse = Now();
-  structureIfElse(Func, IfElseMaxPasses, &Med);
+  structureIfElse(Func, IfElseMaxPasses, &Med, dispatcherEntries());
   auto TPost = Now();
 
-  const LabelStarts Starts(Func.Body);
+  const LabelStarts Starts(Func.Body, dispatcherEntries());
   removeTrivialGotos(Func.Body, Starts.entered(), Starts, /*Late=*/false);
   simplifyNestedGotos(Func.Body);
 

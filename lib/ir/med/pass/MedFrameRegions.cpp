@@ -10,6 +10,7 @@
 #include "../abi/MedABIPassDetail.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/ir/FrameAddressWalk.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -202,17 +203,18 @@ private:
   bool keptForCaller(const MedVar &V) const;
   bool pushes(const MedOp &Store) const;
   bool collectReserved();
+  bool madeByMicrosoft() const;
   bool collectTouches();
   void collectUse(const MedOp &Op, unsigned Input);
   void follow(const MedVar &V, int64_t Source);
   bool addressesByNumber();
-  bool reachesPassingCall(const MedBlock &Block, size_t Index, int64_t Disp,
-                          uint64_t Bytes);
+  bool callsTell(const MedBlock &Block, size_t Index, int64_t Disp,
+                 uint64_t Bytes);
   struct ArgumentWord;
   void collectArgumentWords();
   bool findPassedValue(ArgumentWord &Load);
-  bool isCallees(const ArgumentWord &Word) const;
-  void settleArgumentWords();
+  bool calleesTake(int64_t Begin, int64_t End) const;
+  std::vector<FrameRegion> settleArgumentWords();
   bool isGuard(const MedVar &V) const;
   bool readsGuard(const MedOp &Mix, unsigned Address);
   void collectGuards();
@@ -278,6 +280,8 @@ private:
     int64_t Stack;
     int64_t Home;
     int64_t End;
+    /// Whether that is all the callee takes.
+    bool Counted = false;
   };
   std::map<const MedOp *, Outgoing> Passed;
   /// How far the bytes reach, by stack pointer, that callees are known to
@@ -600,12 +604,8 @@ bool RegionFinder::collectReserved() {
   const int64_t Homes = Layout.EntryStackBase - Layout.CallStackBase;
   if (Homes > 0)
     Reserved.push_back({0, Homes});
-  // Only Microsoft's compiler saves a register of the caller's in the home
-  // area, or points the frame pointer below the stack.
-  bool Microsoft =
-      (Image.COFFRichHeader && madeByMicrosoftTools(*Image.COFFRichHeader)) ||
-      (hasHomeSlots() && !Original.empty() &&
-       pointsFrameBelowStack(Original.front()));
+  // Only Microsoft's compiler does that.
+  bool SavesInHomes = false;
   const auto Stacks = sourceCallStackPointers(Func, Image.Arch, Budget);
   for (MedBlock &Block : Func.Blocks)
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
@@ -624,7 +624,7 @@ bool RegionFinder::collectReserved() {
         const auto Slot = at(Op.Inputs[0]);
         if (Slot && keptForCaller(Saved)) {
           Reserved.push_back({*Slot, *Slot + int64_t(Saved.Size)});
-          Microsoft |= Homes > 0 && *Slot >= Homes;
+          SavesInHomes |= hasHomeSlots() && *Slot >= Homes;
         }
         continue;
       }
@@ -654,24 +654,47 @@ bool RegionFinder::collectReserved() {
       int64_t &Taken = Counted.try_emplace(Area.Stack, Area.Home).first->second;
       if (Known)
         Taken = std::max(Taken, Area.End);
+      Area.Counted = Known;
       Passed.emplace(&Op, Area);
     }
   // Its areas are as large as the stack is aligned, and its objects start
   // behind them. Other compilers put one right behind the last argument.
-  Microsoft &= Format == BinaryFormat::COFF &&
-               (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64);
+  const bool Rounds =
+      llvm::any_of(Counted,
+                   [&](const auto &Area) {
+                     return Area.second > Area.first &&
+                            Area.second != stackAligned(Area.second);
+                   }) &&
+      (SavesInHomes || madeByMicrosoft());
   for (auto &[Stack, End] : Counted)
     if (End > Stack) {
-      if (Microsoft)
+      if (Rounds)
         End = stackAligned(End);
       Areas.push_back({Stack, End});
     }
   return true;
 }
 
-/// Whether a store at \p Disp comes before a call that passes the word there.
-bool RegionFinder::reachesPassingCall(const MedBlock &Block, size_t Index,
-                                      int64_t Disp, uint64_t Bytes) {
+/// Whether the function can only be Microsoft's compiler's.
+bool RegionFinder::madeByMicrosoft() const {
+  if (Format != BinaryFormat::COFF ||
+      (Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64))
+    return false;
+  // Where others made code of the image as well, the function's own tells.
+  if (const auto &Header = Image.COFFRichHeader;
+      Header && (madeByMicrosoftTools(*Header) ||
+                 (Image.Arch == Arch::X64 && hasMicrosoftCode(*Header) &&
+                  encodesLikeMicrosoft(Original, Image))))
+    return true;
+  return hasHomeSlots() && !Original.empty() &&
+         pointsFrameBelowStack(Original.front());
+}
+
+/// Whether it is certain what the calls behind a store at \p Disp do with the
+/// word there: one takes it, or none does.
+bool RegionFinder::callsTell(const MedBlock &Block, size_t Index, int64_t Disp,
+                             uint64_t Bytes) {
+  bool Certain = true;
   std::set<int> Seen;
   std::vector<std::pair<const MedBlock *, size_t>> Work{{&Block, Index + 1}};
   while (!Work.empty()) {
@@ -681,46 +704,37 @@ bool RegionFinder::reachesPassingCall(const MedBlock &Block, size_t Index,
       if (!Budget)
         return false;
       --Budget;
-      if (const auto Call = Passed.find(&At->Ops[I]);
-          Call != Passed.end() && Disp >= Call->second.Home &&
-          Disp + int64_t(Bytes) <= Call->second.End)
+      const auto Call = Passed.find(&At->Ops[I]);
+      if (Call == Passed.end() || Disp < Call->second.Home)
+        continue;
+      if (Disp + int64_t(Bytes) <= Call->second.End)
         return true;
+      Certain &= Call->second.Counted;
     }
     for (const int Next : At->Succs)
       if (Seen.insert(Next).second)
         if (const auto Found = BlockIndex.find(Next); Found != BlockIndex.end())
           Work.push_back({&Func.Blocks[Found->second], 0});
   }
-  return false;
+  return Certain;
 }
 
 /// An address that two ways choose between, or a loop moves, points into the
-/// object it starts in: where the first turn reaches a byte through it, that
-/// byte and the start lie in one.
+/// object it starts in: a byte reached through it and the start lie in one.
 void RegionFinder::follow(const MedVar &V, int64_t Source) {
-  ValueSet Seen;
-  std::vector<std::pair<MedValueKey, int64_t>> Work{{medValueKey(V), Source}};
-  const auto Reach = [&](int64_t Disp, uint64_t Bytes) {
-    const int64_t Begin = std::min(Source, Disp);
-    const int64_t End =
-        std::max(Source + 1, Disp + int64_t(std::max<uint64_t>(Bytes, 1)));
-    Touches.push_back({Begin, End, false});
-  };
-  while (!Work.empty()) {
+  FrameAddressWalk<MedValueKey, MedValueKeyInfo> Walk(medValueKey(V), Source);
+  while (const auto Place = Walk.next()) {
     if (!Budget) {
       Indexed = true;
       return;
     }
     --Budget;
-    const auto [Key, Disp] = Work.back();
-    Work.pop_back();
-    if (!Seen.insert(Key).second)
-      continue;
+    const auto &[Key, Disp] = *Place;
     if (Arguments.contains(Key))
-      Reach(Disp, 1);
+      Walk.reaches(Disp, 0);
     if (const auto At = Joins.find(Key); At != Joins.end())
       for (const PhiNode *Phi : At->second)
-        Work.push_back({medValueKey(Phi->Output), Disp});
+        Walk.leadsTo(medValueKey(Phi->Output), Disp);
     const auto At = Uses.find(Key);
     if (At == Uses.end())
       continue;
@@ -728,11 +742,11 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
       const MedOp &Op = *U.Op;
       switch (Op.Opcode) {
       case NdOp::COPY:
-        Work.push_back({medValueKey(Op.Output), Disp});
+        Walk.leadsTo(medValueKey(Op.Output), Disp);
         break;
       case NdOp::SELECT:
         if (U.Input)
-          Work.push_back({medValueKey(Op.Output), Disp});
+          Walk.leadsTo(medValueKey(Op.Output), Disp);
         break;
       case NdOp::INT_ADD:
       case NdOp::INT_SUB: {
@@ -745,7 +759,7 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
                         : llvm::AddOverflow(Disp, Step, Next))
             Indexed = true;
           else
-            Work.push_back({medValueKey(Op.Output), Next});
+            Walk.leadsTo(medValueKey(Op.Output), Next);
         } else if (!derived(Other)) {
           Indexed = true;
         }
@@ -753,20 +767,25 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
       }
       case NdOp::LOAD:
         if (!idle(Op.Output))
-          Reach(Disp, Op.Output.Size);
+          Walk.reaches(Disp, Op.Output.Size);
         break;
       case NdOp::STORE:
-        Reach(Disp, U.Input ? 1 : Op.Inputs[1].Size);
+        Walk.reaches(Disp, U.Input ? 0 : Op.Inputs[1].Size);
         break;
       default:
         if (const auto Update = lockedUpdate(Op, U.Input))
-          Reach(Disp, Update->Bytes);
+          Walk.reaches(Disp, Update->Bytes);
         else if (!readsFrameNumber(Op.Opcode))
-          Reach(Disp, 1);
+          Walk.reaches(Disp, 0);
         break;
       }
     }
   }
+  Indexed |= !Walk.complete();
+  // An address behind what the object holds is its end.
+  for (const FrameRegion &Run : Walk.reached())
+    Touches.push_back(
+        {std::min(Source, Run.Begin), std::max(Source + 1, Run.End), false});
 }
 
 /// Whether a number the function makes of a frame address, a part of one or a
@@ -864,7 +883,8 @@ bool RegionFinder::addressesByNumber() {
 }
 
 /// Finds the words arguments travel in: each store that a call takes for one,
-/// and each read that stands before a call for the callee's.
+/// or that no call takes where others find theirs, and each read that stands
+/// before a call for the callee's.
 void RegionFinder::collectArgumentWords() {
   std::vector<FrameRegion> Taken;
   for (const auto &[Call, Area] : Passed)
@@ -887,8 +907,9 @@ void RegionFinder::collectArgumentWords() {
           Op.Inputs[1].Size) {
         const auto Slot = at(Op.Inputs[0]);
         const int64_t Bytes = Op.Inputs[1].Size;
-        if (Slot && *Slot < 0 && MayPass(*Slot, *Slot + Bytes) &&
-            reachesPassingCall(Block, I, *Slot, Op.Inputs[1].Size))
+        if (!Slot || *Slot >= 0 || !MayPass(*Slot, *Slot + Bytes))
+          continue;
+        if (callsTell(Block, I, *Slot, Op.Inputs[1].Size))
           ArgumentWords.push_back({&Op, &Block, I, *Slot, *Slot + Bytes});
         continue;
       }
@@ -972,22 +993,22 @@ bool RegionFinder::findPassedValue(ArgumentWord &Load) {
   return Load.Value.has_value();
 }
 
-/// Whether no object of the function's lies where \p Word does: a callee is
-/// known to take those bytes, or the store itself takes them from the stack.
-bool RegionFinder::isCallees(const ArgumentWord &Word) const {
-  if (Word.Op->Opcode == NdOp::STORE && pushes(*Word.Op))
-    return true;
+/// Whether a callee is known to take the bytes from \p Begin to \p End: no
+/// object of the function's lies there.
+bool RegionFinder::calleesTake(int64_t Begin, int64_t End) const {
   return llvm::any_of(Counted, [&](const auto &Area) {
-    return Word.Begin >= Area.first + int64_t(Layout.CallStackBase) &&
-           Word.End <= Area.second;
+    return Begin >= Area.first + int64_t(Layout.CallStackBase) &&
+           End <= Area.second;
   });
 }
 
 /// An argument's word nothing else reaches belongs to the call, which names
 /// what it passes. The others are bytes of the frame like any: those of a
 /// record a call seems to pass whose address goes to it, or that an index
-/// picks one of.
-void RegionFinder::settleArgumentWords() {
+/// picks one of. Returns those among them that no object spans and no address
+/// leads to, which the function no longer touches: each is an object of its
+/// own.
+std::vector<FrameRegion> RegionFinder::settleArgumentWords() {
   const std::vector<FrameRegion> Kept = joined(Reserved);
   std::vector<int64_t> Handed;
   for (const Touch &T : Touches)
@@ -1018,8 +1039,12 @@ void RegionFinder::settleArgumentWords() {
       End = std::max(End, ArgumentWords[Last].End);
     const auto Words =
         llvm::MutableArrayRef(ArgumentWords).slice(First, Last - First);
-    const bool Callees = llvm::all_of(
-        Words, [&](const ArgumentWord &Word) { return isCallees(Word); });
+    // Whether no object lies there: a callee is known to take those bytes, or
+    // the store itself takes them from the stack.
+    const bool Callees = llvm::all_of(Words, [&](const ArgumentWord &Word) {
+      return (Word.Op->Opcode == NdOp::STORE && pushes(*Word.Op)) ||
+             calleesTake(Word.Begin, Word.End);
+    });
     if (!HandlerReads || touches(Begin, End) || (Indexed && !Callees) ||
         Leads(Begin, End, Callees) ||
         !llvm::all_of(Words, [&](ArgumentWord &Word) {
@@ -1054,6 +1079,32 @@ void RegionFinder::settleArgumentWords() {
       }
     }
   }
+  const auto IsIn = [](const Touch &T, const FrameRegion &R) {
+    return R.Begin <= T.Begin && T.End <= R.End;
+  };
+  std::vector<FrameRegion> Own;
+  for (const auto &[Stack, End] : Counted) {
+    // Above a stack pointer that moves on, a later object can lie over what a
+    // call passed before.
+    const bool Lowest = Stack == LowestStack;
+    const FrameRegion Area{Stack + (Lowest ? 0 : Layout.CallStackBase), End};
+    std::vector<FrameRegion> Words;
+    // An address at the end of a word is that of the next one.
+    for (const Touch &T : Touches)
+      if (!T.Address && IsIn(T, Area))
+        Words.push_back({T.Begin, T.End});
+    for (const FrameRegion &Run : joined(std::move(Words)))
+      if (!Leads(Run.Begin, Run.End, Lowest) &&
+          llvm::none_of(Touches, [&](const Touch &T) {
+            return T.Begin < Run.End && Run.Begin < T.End && !IsIn(T, Run);
+          }))
+        Own.push_back(Run);
+    llvm::erase_if(Touches, [&](const Touch &T) {
+      return llvm::any_of(Own,
+                          [&](const FrameRegion &R) { return IsIn(T, R); });
+    });
+  }
+  return Own;
 }
 
 /// Whether \p V is the image's security cookie mixed with a frame address,
@@ -1471,9 +1522,9 @@ bool RegionFinder::pointsOutside() const {
 
 /// Divides the frame where reserved bytes lie between its objects.
 std::vector<FrameRegion> RegionFinder::partition() {
-  settleArgumentWords();
-  const std::vector<FrameRegion> Guarding = takeGuardWords();
-  llvm::append_range(Reserved, Guarding);
+  std::vector<FrameRegion> Own = settleArgumentWords();
+  llvm::append_range(Own, takeGuardWords());
+  llvm::append_range(Reserved, Own);
   std::vector<FrameRegion> Regions;
   if (!Touches.empty()) {
     llvm::sort(Touches);
@@ -1497,7 +1548,7 @@ std::vector<FrameRegion> RegionFinder::partition() {
     if (Indexed && Regions.size() > 1)
       Regions = {{Regions.front().Begin, Regions.back().End}};
   }
-  for (const FrameRegion &Word : Guarding)
+  for (const FrameRegion &Word : Own)
     if (llvm::none_of(Regions, [&](const FrameRegion &R) {
           return R.Begin < Word.End && Word.Begin < R.End;
         }))
@@ -1572,31 +1623,14 @@ FrameRegions RegionFinder::settle() {
   return Objects;
 }
 
-/// What the routines an exception enters read of \p Func's frame, or no
-/// answer.
-std::optional<FrameByteRuns>
-handlerReads(const MedFunc &Func, const BinaryImage &Image,
-             const std::map<va_t, FrameByteRuns> &CallbackReads) {
-  const auto &EH = Func.ExceptionMetadata;
-  // A landing pad is code of the function itself.
-  if (!EH || Image.abiFormat() != BinaryFormat::COFF || EH->Itanium)
-    return FrameByteRuns{};
-  if (EH->SEH || EH->Cxx)
-    return frameReadsByCallbacks(Func, CallbackReads);
-  // __GSHandlerCheck only tests the stack guard.
-  if (EH->Personality == ExceptionPersonality::None ||
-      EH->Personality == ExceptionPersonality::GSHandlerCheck)
-    return FrameByteRuns{};
-  return std::nullopt;
-}
-
 } // namespace
 
 FrameRegions
 settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
                    const BinaryImage &Image,
                    const std::map<va_t, FrameByteRuns> &CallbackReads) {
-  const auto Reads = handlerReads(Func, Image, CallbackReads);
+  const auto Reads =
+      frameReadsByCallbacks(Func, Image.abiFormat(), CallbackReads);
   return RegionFinder(Func, Original, Image, Reads).settle();
 }
 

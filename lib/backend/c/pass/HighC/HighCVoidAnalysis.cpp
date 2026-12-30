@@ -86,7 +86,7 @@ void forEachPrintedRhsExpr(const HighCAnalysisState &State, const HighStmt &S,
       Fn(*Call);
     return;
   }
-  forEachRhsExpr(S, [&](const ExprPtr &E) {
+  forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
     if (E)
       Fn(*E);
   });
@@ -172,7 +172,7 @@ void analyzeVoidDeadChain(HighCAnalysisState &State, const HighFunc &Func,
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Return || State.DeadStmts.count(&S))
       return;
-    forEachRhsExpr(S, [&](const ExprPtr &E) {
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         CollectUse(*E);
     });
@@ -207,7 +207,7 @@ void analyzeVoidDeadChain(HighCAnalysisState &State, const HighFunc &Func,
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Return || State.DeadStmts.count(&S))
       return;
-    forEachRhsExpr(S, [&](const ExprPtr &E) {
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         CollectRead(*E);
     });

@@ -263,6 +263,29 @@ TEST(MedFrameRegions, ACallBoundsOnlyTheObjectsAliveAtIt) {
   }
 }
 
+TEST(MedFrameRegions, OnlyAWindowsPersonalityHandsOutTheFrame) {
+  // An unknown one may give any handler the address of the frame, while on ELF
+  // the landing pads are code of the function itself.
+  const auto Regions = [](BinaryFormat Format, bool Handled) {
+    Frame F;
+    if (Format == BinaryFormat::ELF)
+      F.Func.CC = CallingConv::SysV_AMD64;
+    if (Handled)
+      F.Func.ExceptionMetadata.emplace().Personality =
+          ExceptionPersonality::Unknown;
+    F.moveStack(-0x48);
+    // The first word past the registers and the words kept free for them.
+    F.store(F.place(Format == BinaryFormat::ELF ? -0x48 : -0x28), number(5));
+    F.pass({}, 1);
+    F.pass({F.place(-0x10)});
+    return regions(F, image(Format));
+  };
+  EXPECT_EQ(Regions(BinaryFormat::ELF, true), "[-64,0)");
+  EXPECT_EQ(Regions(BinaryFormat::ELF, false), "[-64,0)");
+  EXPECT_EQ(Regions(BinaryFormat::COFF, false), "[-32,0)");
+  EXPECT_EQ(Regions(BinaryFormat::COFF, true), "[-40,-32)[-32,0)");
+}
+
 TEST(MedFrameRegions, TheAddressPastAnObjectIsStillItsOwn) {
   // `f(buffer, buffer + 32)`, with saved registers right behind the buffer.
   Frame F;
@@ -334,6 +357,24 @@ LowBlock prologue(int64_t Distance, uint64_t Pointer = reg::RBP,
   return Block;
 }
 
+/// \p Block with the \p Instructions of its code, which \p Image holds.
+LowBlock coded(LowBlock Block, BinaryImage &Image,
+               std::initializer_list<std::vector<uint8_t>> Instructions) {
+  const va_t Begin = 0x140001000 + 0x1000 * Image.Segments.size();
+  Segment &Code = Image.Segments.emplace_back();
+  Code.VA = Begin;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  for (const std::vector<uint8_t> &Bytes : Instructions) {
+    LowInstructionBoundary At;
+    At.Address = Code.VA + Code.Data.size();
+    At.Size = static_cast<uint16_t>(Bytes.size());
+    Block.InstructionBoundaries.push_back(At);
+    llvm::append_range(Code.Data, Bytes);
+  }
+  Code.Size = Code.FileSz = Code.Data.size();
+  return Block;
+}
+
 TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
   // Eight bytes lie between an argument area of five words, or of six, and
   // the first byte the function touches. Microsoft's compiler rounds the area
@@ -348,7 +389,16 @@ TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
     OtherLow,
     Header,
     Unnamed,
-    Bad
+    Bad,
+    Loads,
+    LoadsBare,
+    LoadsForeign,
+    LoadsUnread,
+    Stores,
+    Both,
+    Clears,
+    Narrow,
+    Neither
   };
   const auto Regions = [](unsigned Words, Evidence Has) {
     Frame F;
@@ -359,24 +409,54 @@ TEST(MedFrameRegions, MicrosoftsArgumentAreaIsAsLargeAsTheStackIsAligned) {
     // The C compiler, and what another one's objects are counted under.
     if (Has == Header || Has == Bad)
       Image.COFFRichHeader = rich({0x0104, 0x0001});
-    if (Has == Unnamed)
+    if (Has == Unnamed || (Has >= Loads && Has != LoadsBare))
       Image.COFFRichHeader = rich({0x0104, 0x0001, 0x0000});
+    // Imported names alone are no code.
+    if (Has == LoadsForeign)
+      Image.COFFRichHeader = rich({0x0001, 0x0000});
     if (Has == Bad)
       Image.COFFRichHeader->ChecksumMatches = false;
     const int64_t Behind = -0x68 + 0x20 + 8 * int64_t(Words);
     F.pass({F.place(Behind + 8)}, Words);
     F.add(NdOp::RETURN, none(), {});
-    const LowBlock Original =
+    LowBlock Original =
         prologue(Has == LowFrame || Has == OtherLow ? -0x20 : 0x20,
                  Has == OtherLow ? x86reg::R11 : reg::RBP, Has == LateFrame);
+    // `mov [rax], ecx; mov [rsp+8], rbx; test eax, eax; and al, 0C0h;
+    // jo; call rax; bswap ecx; mov eax, ds`: these have one encoding, or none
+    // to choose.
+    Original = coded(std::move(Original), Image,
+                     {{0x89, 0x08},
+                      {0x48, 0x89, 0x5C, 0x24, 0x08},
+                      {0x85, 0xC0},
+                      {0x24, 0xC0},
+                      {0x70, 0xC0},
+                      {0xFF, 0xD0},
+                      {0x0F, 0xC9},
+                      {0x8C, 0xD8}});
+    // `xor eax, eax; mov rbx, rcx; mov ax, cx`, from the second operand.
+    if (Has >= Loads && Has != Stores && Has != Neither)
+      Original = coded(std::move(Original), Image,
+                       {{0x33, 0xC0}, {0x48, 0x8B, 0xD9}, {0x66, 0x8B, 0xC1}});
+    // The image does not hold all of the function.
+    if (Has == LoadsUnread)
+      Image.Segments.erase(Image.Segments.end() - 2);
+    // `mov rbx, rcx`, `xor eax, eax` and `mov ax, cx`, to the first one.
+    if (Has == Stores || Has == Both)
+      Original = coded(std::move(Original), Image, {{0x48, 0x89, 0xCB}});
+    if (Has == Clears)
+      Original = coded(std::move(Original), Image, {{0x31, 0xC0}});
+    if (Has == Narrow)
+      Original = coded(std::move(Original), Image, {{0x66, 0x89, 0xC8}});
     return text(settleFrameRegions(F.Func, Original, Image, {})->Regions);
   };
   for (const Evidence Has :
-       {None, HighFrame, LateFrame, OtherLow, Unnamed, Bad}) {
+       {None, HighFrame, LateFrame, OtherLow, Unnamed, Bad, LoadsBare,
+        LoadsForeign, LoadsUnread, Stores, Both, Clears, Narrow, Neither}) {
     EXPECT_EQ(Regions(1, Has), "[-64,0)") << Has;
     EXPECT_EQ(Regions(2, Has), "[-56,0)") << Has;
   }
-  for (const Evidence Has : {HomeSave, LowFrame, Header}) {
+  for (const Evidence Has : {HomeSave, LowFrame, Header, Loads}) {
     EXPECT_EQ(Regions(1, Has), "[-56,0)") << Has;
     EXPECT_EQ(Regions(2, Has), "[-56,0)") << Has;
   }
@@ -629,6 +709,9 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
     ByPosition,
     Overwritten,
     Reused,
+    ReusedByGuess,
+    ReusedLater,
+    ReusedAsHome,
     Reads,
     Returns,
     ReturnsEither,
@@ -663,9 +746,17 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
     F.Func.ReturnsNoValue = K != Returns && K != ReturnsEither;
     if (K == Returns)
       F.add(NdOp::LOAD, Result, {Word});
-    if (K == Reused)
+    if (K >= Reused && K <= ReusedAsHome)
       F.store(Word, number(6));
-    F.pass({F.place(-0x10)});
+    if (K == ReusedLater)
+      F.block({0});
+    if (K == ReusedAsHome) {
+      F.moveStack(-0x40);
+      F.pass({First});
+      F.moveStack(-0x48);
+    }
+    F.pass({F.place(-0x10)}, 0, "sub_140009000",
+           K < ReusedByGuess || K > ReusedAsHome);
     if (K == ReturnsEither) {
       const MedVar Read = F.load(Word);
       const int Then = F.block({0});
@@ -684,18 +775,93 @@ TEST(MedFrameRegions, AWordACallPassesIsNoObject) {
   EXPECT_EQ(Built(Passes), "[-32,0) hidden");
   EXPECT_EQ(Built(ByPosition), "[-32,0) hidden");
   EXPECT_EQ(Built(Overwritten), "[-32,0) hidden hidden");
-  // Not where the function goes on to use the word.
-  EXPECT_EQ(Built(Reads), "[-40,0) kept");
-  EXPECT_EQ(Built(Returns), "[-40,0) kept");
-  EXPECT_EQ(Built(ReturnsEither), "[-40,0) kept");
-  // Nor once the call is over, where a store reaches no other that passes it.
-  EXPECT_EQ(Built(Reused), "[-40,0) kept kept");
+  // Nor does a store matter there that reaches no call which takes the word,
+  // as far as the calls say what they take.
+  EXPECT_EQ(Built(Reused), "[-32,0) hidden hidden");
+  // Where the function goes on to use the word, it is an object of its own.
+  EXPECT_EQ(Built(ReusedByGuess), "[-40,-32)[-32,0) kept kept");
+  EXPECT_EQ(Built(ReusedLater), "[-40,-32)[-32,0) kept kept");
+  // The home slots of a callee are no words it takes.
+  EXPECT_EQ(Built(ReusedAsHome), "[-40,-32)[-32,0) kept kept");
+  EXPECT_EQ(Built(Reads), "[-40,-32)[-32,0) kept");
+  EXPECT_EQ(Built(Returns), "[-40,-32)[-32,0) kept");
+  EXPECT_EQ(Built(ReturnsEither), "[-40,-32)[-32,0) kept");
   // A handler no one knows may read the frame, one that only tests the stack
   // guard does not, and of a filter it is known.
   EXPECT_EQ(Built(CookieHandler), "[-32,0) hidden");
-  EXPECT_EQ(Built(UnknownHandler), "[-40,0) kept");
+  EXPECT_EQ(Built(UnknownHandler), "[-40,-32)[-32,0) kept");
   EXPECT_EQ(Built(Filter), "[-32,0) hidden");
-  EXPECT_EQ(Built(ReadingFilter), "[-40,0) kept");
+  EXPECT_EQ(Built(ReadingFilter), "[-40,-32)[-32,0) kept");
+}
+
+TEST(MedFrameRegions, WhatStaysWhereACalleeTakesWordsStandsAlone) {
+  // The function reads the fifth argument back, or part of it: a word that
+  // stays in memory, and that nothing else is part of.
+  enum Kind {
+    Alone,
+    Indexes,
+    Part,
+    Pair,
+    Across,
+    HandsIt,
+    HandsBelow,
+    HandsNext,
+    Later,
+    LaterHome,
+    LaterHands,
+    Guessed
+  };
+  const auto Regions = [](Kind K) {
+    Frame F;
+    F.moveStack(-0x48);
+    const MedVar Word = F.place(-0x28);
+    if (K == Part)
+      F.store(Word, MedVar::makeConst(5, 1));
+    else
+      F.store(Word, number(5));
+    if (K == Pair)
+      F.store(F.place(-0x20), number(6));
+    if (K == Across)
+      F.store(F.place(-0x24), number(6));
+    F.pass({First, Second, number(3), number(4), number(5)},
+           K == Pair || K == HandsNext ? 2 : 1, "sub_140009000", K != Guessed);
+    F.store(number(Variables), F.load(Word));
+    if (K == Pair)
+      F.store(number(Variables), F.load(F.place(-0x20)));
+    if (K == HandsIt || K == HandsBelow)
+      F.pass({F.place(K == HandsIt ? -0x28 : -0x48)});
+    if (K == HandsNext)
+      F.pass({F.place(-0x20)});
+    // More room may be an object's that reaches over the words of before.
+    if (K == Later || K == LaterHome || K == LaterHands)
+      F.moveStack(-0x68);
+    if (K == LaterHome)
+      F.store(number(Variables), F.load(F.place(-0x40)));
+    if (K == Later || K == LaterHome)
+      F.pass({First});
+    else
+      F.pass({F.place(-0x10)});
+    if (K == Indexes)
+      F.store(F.plus(F.place(-0x10), Second), number(1));
+    return regions(F);
+  };
+  EXPECT_EQ(Regions(Alone), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Part), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Pair), "[-40,-24)[-24,0)");
+  // No index leads there either.
+  EXPECT_EQ(Regions(Indexes), "[-40,-32)[-32,0)");
+  // Not a word that reaches past what the callee takes, or that an address
+  // may lead to.
+  EXPECT_EQ(Regions(Across), "[-40,0)");
+  EXPECT_EQ(Regions(HandsIt), "[-40,0)");
+  EXPECT_EQ(Regions(HandsBelow), "[-72,0)");
+  // The address of the next word is no address of this one.
+  EXPECT_EQ(Regions(HandsNext), "[-40,-32)[-32,0)");
+  EXPECT_EQ(Regions(Later), "[-40,-32)");
+  // Nor what the callee may have left below it.
+  EXPECT_EQ(Regions(LaterHome), "[-64,-40)[-40,-32)");
+  EXPECT_EQ(Regions(LaterHands), "[-40,0)");
+  EXPECT_EQ(Regions(Guessed), "[-40,0)");
 }
 
 TEST(MedFrameRegions, WhatAHandlerReadsIsAnObject) {
@@ -847,12 +1013,13 @@ TEST(MedFrameRegions, ACallsReadOfAWordFindsWhatEveryWayStoredThere) {
   EXPECT_EQ(Built(Once), "[-32,0) copies the first");
   EXPECT_EQ(Built(Narrow), "[-32,0) cuts the first");
   EXPECT_EQ(Built(SameEachWay), "[-32,0) copies the first");
-  EXPECT_EQ(Built(OtherEachWay), "[-40,0) loads");
-  EXPECT_EQ(Built(Part), "[-40,0) loads");
+  // A word that stays in memory is an object of its own.
+  EXPECT_EQ(Built(OtherEachWay), "[-40,-32)[-32,0) loads");
+  EXPECT_EQ(Built(Part), "[-40,-32)[-32,0) loads");
   // The callee owns the word it was passed.
-  EXPECT_EQ(Built(Called), "[-40,0) loads");
+  EXPECT_EQ(Built(Called), "[-40,-32)[-32,0) loads");
   // Which stores a throwing call left behind no one says.
-  EXPECT_EQ(Built(Pad), "[-40,0) loads");
+  EXPECT_EQ(Built(Pad), "[-40,-32)[-32,0) loads");
 }
 
 TEST(MedFrameRegions, TheStackGuardIsNoNeighbourOfTheBufferItGuards) {
@@ -1120,12 +1287,13 @@ TEST(MedFrameRegions, APredicatedEpilogueLeavesTheFrameItsPlaces) {
 }
 
 TEST(MedFrameRegions, AFenceLocksAWordOfItsOwn) {
-  // `lock or dword ptr [rsp], 0` changes nothing there. One whose flags are
-  // read is an intrinsic, any other an atomic addition.
+  // `lock or dword ptr [rsp + 20h], 0` changes nothing there. One whose flags
+  // are read is an intrinsic, any other an atomic addition.
   const auto Regions = [](std::optional<Intrinsic> Logic, uint64_t Value,
-                          int64_t Disp = -0x48, bool Returning = false) {
+                          int64_t Disp = -0x28, bool Returning = false) {
     Frame F;
     F.moveStack(-0x48);
+    F.save(x86reg::RBX, -0x20);
     F.pass({F.place(-0x10)});
     const MedVar Address = F.place(Disp), By = MedVar::makeConst(Value, 4);
     if (Logic)
@@ -1137,17 +1305,21 @@ TEST(MedFrameRegions, AFenceLocksAWordOfItsOwn) {
       F.Func.Blocks[0].Ops.back().SourceReturnSlotOffset = 0;
     return regions(F);
   };
-  const std::string Own = "[-72,-68)[-40,0)", Object = "[-72,0)";
+  const std::string Own = "[-40,-36)[-24,0)", Object = "[-40,-32)[-24,0)";
   EXPECT_EQ(Regions(std::nullopt, 0), Own);
   EXPECT_EQ(Regions(std::nullopt, 1), Object);
   EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 0), Own);
   EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 1), Object);
   EXPECT_EQ(Regions(Intrinsic::X86LockedAnd, 0xFFFFFFFF), Own);
   EXPECT_EQ(Regions(Intrinsic::X86LockedAnd, 0), Object);
+  // Where the stack pointer is, a callee keeps what it wants, and no object
+  // lies: Microsoft's compiler takes any register that holds zero.
+  EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 0, -0x48), "[-72,-68)[-24,0)");
+  EXPECT_EQ(Regions(Intrinsic::X86LockedOr, 1, -0x48), "[-72,-68)[-24,0)");
   // An object's bytes serve, and those of the return address are the compiled
   // function's.
-  EXPECT_EQ(Regions(std::nullopt, 0, -0x10), "[-40,0)");
-  EXPECT_EQ(Regions(std::nullopt, 0, 0, true), "[-40,0)");
+  EXPECT_EQ(Regions(std::nullopt, 0, -0x10), "[-24,0)");
+  EXPECT_EQ(Regions(std::nullopt, 0, 0, true), "[-24,0)");
 }
 
 TEST(MedFrameRegions, OnlyAReadCountsAsOne) {
@@ -1395,6 +1567,115 @@ TEST(MedFrameRegions, WhatAJoinLeadsToIsOneObject) {
   }
 }
 
+TEST(MedFrameRegions, ALoopHasToComeToWhatLiesBehindItsStart) {
+  // `do *p++ = c; while (more); p[-1] = 0;` ends its string in the array that
+  // begins right above a saved register.
+  enum End { Direct, Chosen, ChosenFirst, Joined };
+  const auto Regions = [](std::initializer_list<int64_t> Moves, int64_t Last,
+                          End How, uint16_t Bytes = 1, bool Fills = true) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x30), number(1));
+    const MedVar Start = F.place(-0x18);
+    const int Loop = F.block({0});
+    const MedVar P = F.join({{0, Start}});
+    if (Fills)
+      F.store(P, MedVar::makeConst(1, 1));
+    MedVar Next = P;
+    for (const int64_t Move : Moves) {
+      Next = F.plus(P, number(uint64_t(Move)));
+      F.Func.Blocks[Loop].Phis.back().Args.push_back({Loop, Next});
+    }
+    F.Func.Blocks[Loop].Succs.push_back(Loop);
+    F.Func.Blocks[Loop].Preds.push_back(Loop);
+    int Out = F.block({Loop});
+    MedVar There = F.plus(P, number(uint64_t(Last)));
+    const MedVar Which = MedVar::makeConst(1, 1);
+    if (How == Chosen)
+      There = F.add(NdOp::SELECT, F.value(), {Which, There, P});
+    if (How == ChosenFirst)
+      There = F.add(NdOp::SELECT, F.value(), {Which, P, There});
+    if (How == Joined) {
+      const int Then = F.block({Out});
+      F.block({Out, Then});
+      There = F.join({{Out, P}, {Then, There}});
+    }
+    F.store(There, MedVar::makeConst(0, Bytes));
+    return regions(F);
+  };
+  // Of an access that begins before it the object holds the rest.
+  EXPECT_EQ(Regions({2}, -2, Direct, 2, false), "[-88,-32)[-24,0)");
+  EXPECT_EQ(Regions({2}, -2, Direct, 32, false), "[-88,-32)[-24,6)");
+  for (const End How : {Direct, Chosen, ChosenFirst, Joined}) {
+    EXPECT_EQ(Regions({2}, -2, How), "[-88,-32)[-24,0)") << How;
+    EXPECT_EQ(Regions({2, 4}, -2, How), "[-88,-32)[-24,0)") << How;
+    // One that goes the other way was there before.
+    EXPECT_EQ(Regions({-2}, -2, How), "[-88,0)") << How;
+    EXPECT_EQ(Regions({2, -2}, -2, How), "[-88,0)") << How;
+    EXPECT_EQ(Regions({}, -2, How), "[-88,0)") << How;
+    // What lies ahead the first turn reaches as well.
+    EXPECT_EQ(Regions({2}, 0x18, How), "[-88,-32)[-24,1)") << How;
+  }
+}
+
+TEST(MedFrameRegions, AnAddressHandedOnMayBeTheEndOfItsObject) {
+  // `do take(p); while (next(&p));` keeps p in two registers. What the second
+  // turn finds in one of them is the end of an object of a single element,
+  // where the saved register lies.
+  enum Use { Passes, Stores, Works };
+  const auto Regions = [](int64_t Step, bool Writes, Use How = Passes) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x10), number(1));
+    const MedVar Start = F.place(-0x30);
+    const int Loop = F.block({0});
+    const MedVar P = F.join({{0, Start}});
+    const MedVar There = F.join({{0, Start}});
+    const MedVar Next = F.plus(P, number(uint64_t(Step)));
+    for (PhiNode &Phi : F.Func.Blocks[Loop].Phis)
+      Phi.Args.push_back({Loop, Next});
+    F.Func.Blocks[Loop].Succs.push_back(Loop);
+    F.Func.Blocks[Loop].Preds.push_back(Loop);
+    if (Writes)
+      F.store(There, number(1));
+    if (How == Passes)
+      F.pass({There});
+    else if (How == Stores)
+      F.store(number(Variables), There);
+    else
+      F.add(NdOp::INTRINSIC, none(), {There});
+    return regions(F);
+  };
+  EXPECT_EQ(Regions(0x10, false), "[-56,-32)[-24,0)");
+  // Without a call there are no words for a callee either.
+  for (const Use How : {Stores, Works})
+    EXPECT_EQ(Regions(0x10, false, How), "[-88,-32)[-24,0)") << How;
+  // One that lies behind the register is no end, nor one it goes through.
+  EXPECT_EQ(Regions(0x18, false), "[-56,0)");
+  EXPECT_EQ(Regions(0x10, true), "[-56,0)");
+}
+
+TEST(MedFrameRegions, AnAddressWithTooManyPlacesMayLeadAnywhere) {
+  // Each choice adds to the address or does not.
+  const auto Regions = [](std::initializer_list<int64_t> Steps) {
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RSI, -0x20);
+    F.store(F.place(-0x30), number(1));
+    MedVar P = F.place(-0x18);
+    for (const int64_t Step : Steps)
+      P = F.add(
+          NdOp::SELECT, F.value(),
+          {MedVar::makeConst(1, 1), P, F.plus(P, number(uint64_t(Step)))});
+    F.store(P, MedVar::makeConst(1, 1));
+    return regions(F);
+  };
+  EXPECT_EQ(Regions({1, 2, 4, 8}), "[-88,-32)[-24,0)");
+  EXPECT_EQ(Regions({1, 2, 4, 8, 3}), "[-88,0)");
+}
+
 TEST(MedFrameRegions, SetjmpReturnsToWhatMemoryHolds) {
   enum Callee { Other, Named, Imported };
   for (const Callee Calls : {Other, Named, Imported}) {
@@ -1503,6 +1784,19 @@ std::string laidOut(const Runs &Regions, bool NamesEntry = false) {
          std::to_string(Storage.EntryPlace);
 }
 
+TEST(FrameStorage, AMaskAsksForTheBitsItTakes) {
+  EXPECT_EQ(frameBitsAlignment(0), 1u);
+  EXPECT_EQ(frameBitsAlignment(1), 2u);
+  EXPECT_EQ(frameBitsAlignment(2), 4u);
+  EXPECT_EQ(frameBitsAlignment(3), 4u);
+  EXPECT_EQ(frameBitsAlignment(7), 8u);
+  EXPECT_EQ(frameBitsAlignment(8), 16u);
+  EXPECT_EQ(frameBitsAlignment(15), 16u);
+  // The stack is no more aligned than that.
+  EXPECT_EQ(frameBitsAlignment(16), 16u);
+  EXPECT_EQ(frameBitsAlignment(~uint64_t{0}), 16u);
+}
+
 TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   EXPECT_EQ(laidOut({}), "size 0 entry 0");
   EXPECT_EQ(laidOut({{-0x18, -8}}), "-24@0 size 16 entry 24");
@@ -1510,6 +1804,10 @@ TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   // begin at one.
   EXPECT_EQ(laidOut({{-0x40, -0x20}, {-0x18, -8}}),
             "-24@0 -64@24 size 56 entry 88");
+  // A small one that comes first would leave the aligned one behind it eight
+  // bytes too early.
+  EXPECT_EQ(laidOut({{-0x58, -0x50}, {-0x48, -0x28}}),
+            "-72@0 -88@32 size 40 entry 72");
   // The one the entry stack pointer ends tells its place.
   EXPECT_EQ(laidOut({{-0x38, -0x18}, {-8, 0}}), "-56@0 -8@32 size 40 entry 40");
   // A number of the frame differs from every other activation's, even where
@@ -1517,6 +1815,26 @@ TEST(FrameStorage, RegionsLieWithTheFewestBytesBetweenThem) {
   EXPECT_EQ(laidOut({}, true), "size 16 entry 8");
   // It is as aligned as the stack, however small the region that tells it.
   EXPECT_EQ(laidOut({{-0x10, -8}}, true), "-16@8 size 16 entry 24");
+}
+
+TEST(FrameStorage, TheirOrderIsTheFramesUnlessAnotherOneSavesBytes) {
+  const auto Order = [](std::vector<FramePiece> Pieces) {
+    const FrameStorage Storage =
+        layOutFrameStorage(std::move(Pieces), 0x30, /*NamesEntry=*/false);
+    std::string Text;
+    for (const FramePiece &Piece : Storage.Pieces)
+      Text += std::to_string(Piece.Region.Begin) + "@" +
+              std::to_string(Piece.Offset) + " ";
+    return Text + std::to_string(Storage.Size);
+  };
+  EXPECT_EQ(Order({{{-0x30, -0x20}, 8}, {{-0x20, -0x10}, 16}}),
+            "-48@0 -32@16 32");
+  // The aligned one leaves the small one a place, not the other way round.
+  EXPECT_EQ(Order({{{-0x30, -0x28}, 8}, {{-0x20, -0x10}, 16}}),
+            "-32@0 -48@16 24");
+  // Of two as aligned the one with an odd end goes last.
+  EXPECT_EQ(Order({{{-0x30, -0x2C}, 8}, {{-0x28, -0x20}, 8}}),
+            "-40@0 -48@8 12");
 }
 
 TEST(FrameStorage, AnAddressPastARegionIsThatRegions) {

@@ -157,6 +157,10 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
 /// local va_list helper to a UCRT stdio import.
 bool win64PrintForwarder(const BinaryImage &Image, va_t Entry);
 
+/// The first parameter reaches the narrow format slot of the UCRT
+/// formatter. Verify the same forwarding chain as for variadic recovery.
+bool windowsPrintForwarder(const BinaryImage &Image, va_t Entry);
+
 /// Bound recovered source arguments before sizing variadic overflow.
 void boundSourcePrintCalls(const BinaryImage &Image,
                            std::vector<MedFunc> &Funcs);
@@ -190,10 +194,14 @@ void settleI386OnexitInputs(const BinaryImage &Image,
 void exposeARMHandlerInputs(const BinaryImage &Image,
                             std::vector<MedFunc> &Funcs);
 
-/// Remove the store of a prologue's `push ecx` that only makes room for a local
-/// the function writes before it reads, and the register's live-in if nothing
+/// Remove the store of each `push ecx` that only makes room on the stack: for a
+/// local the function or whoever has its address writes before it reads, or for
+/// an argument stored there next.  The register's live-in goes too if nothing
 /// else reads it: it is no parameter.  i386 only.
-void dropReservingPushes(MedFunc &Func, const BinaryImage *Image = nullptr);
+void dropReservingPushes(
+    MedFunc &Func, const BinaryImage *Image = nullptr,
+    bool ForCallSignature = false,
+    const std::map<va_t, const LowFunc *> *Bodies = nullptr);
 
 /// Additional i386 integer inputs read through EBX, ESI or EDI. A saved
 /// register alone supplies no evidence: its incoming bits must reach a value

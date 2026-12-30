@@ -997,7 +997,10 @@ complete image object, a variable of the C runtime, and the frame and exception
 records the dispatcher hands a callback are always there, through joins, loops
 and long chains of either. A second look at a place asks nothing new, a
 read-modify-write faults at its write, and a store that writes back what is
-there is a touch unless a call came between. `NeverDCloneModuleTests` copies a
+there is a touch unless a call came between. A value also needs a mark where it
+only decides between ways that do the same, or rests in a local nobody reads.
+`NeverDHighCObservedReadTests` builds what HighC prints for such reads and runs
+it with good and bad pointers. `NeverDCloneModuleTests` copies a
 module in which a function names a block of a later one.
 Replaced-PC and recursive fixtures execute both C routes at O0/O2 with independent callbacks or return
 values; malformed return-slot and arbitrary-write controls remain refused.
@@ -15182,6 +15185,15 @@ call/pop and a GOTOFF displacement compute (`test_pic_library_i386.s`), and
 requires HighC to pass the function, not the number of its entry: a
 PC-rooted value at a function entry the image authenticates is that function's
 (`i386PcRootedConstant`), as C++ hands `__cxa_throw` its destructor.
+`X86_32PICLibrary.HighCIndexesTheGOTOFFObject` and
+`AStringAtAGOTOFFDisplacementSurvivesTheLEA` check the actual table
+reference and an unnamed constant, including an equal immediate with no
+PC evidence. `APLTCallNeedsBothAReaderAndAPairDefinition` requires both a
+caller reading the pair and a bound definition producing it.
+`CSymbolNames.APrivateDoubleWordRoutineLeavesTheCompilerItsName` checks the
+two C emitters with a local compiler helper, a static-only global, a
+dynamic export, a relocatable object, a selected caller and another word
+size.
 `LLVMCValues.ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger` and
 `ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt` emit i386 IR whose
 routine returns two words, as a Rust function returns a fat pointer, and
@@ -19255,6 +19267,15 @@ indirect branch, as does a computed jump into the function's own code
 function's own reloaded address stays one. `ExceptionFunctionUnwindOnly`
 checks that an LSDA, a personality routine, handler data or a partial parse
 each count as a handler.
+
+`IndirectTailFrame.ResumingABreakPreservesOnlyTheRegisterFrame` exercises
+both resumable AArch64 breaks and rejects an ordinary spilled link or a
+changed LR. In `NeverDWindowsEHCorpusTests` the two
+`WindowsEHModesCorpus.Arm64DebugBreak*` tests use the optimized clang-cl
+`xframe_eh_exe` lookup. They check the tail callback and retained breaks
+in both C routes, then vary the stack escape, saved word, reload,
+writeback, native scope and decoded unwind operations. Moving the link
+slot works only when the instructions and both unwind descriptions agree.
 
 `IndirectTailFrame.RestoredNativeFrameRetainsItsFunctionPointerTailCall` also
 covers libc++'s `__shared_weak_count::__release_weak` (an acquire load and an
@@ -24308,6 +24329,15 @@ runtime writes, overwritten pointer cells and pointer escapes (including an
 extra unindexed pointer-slot read). These are native reconstruction checks;
 they do not grant arbitrary context access or a nonlocal continuation contract.
 
+The PE32 registration cases `divide-error`, `divide-overflow` and
+`divide-results` cover EH3, EH4 and EH4 with a GS cookie. The two faulting
+cases discard both results and check the exception code in the filter.
+The normal path checks both results of signed and unsigned 8-, 16- and
+32-bit divides, including dividends with a nonzero high half.
+`WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract`
+requires one hardware divide per guarded instruction. It rejects an operand
+derived from the private frame and a call declared to return unconditionally.
+
 PE32 LowIR branch
 targets use 64-bit code-address constants; they must still fit the 32-bit address
 space. Data-pointer width is not the branch-address representation.
@@ -25401,8 +25431,14 @@ runs it, where every way out does: calls, stores and results must agree in order
 `SEHFaultCareTests.cpp` holds what a fault without a call can show.
 `SEHStateFlow.*` finds the landings of a jump out of a `__try` that Clang would
 still guard, `SEHFaultConstants.*` the constants one computation serves on both
-sides of a fault, over graphs of a few points, and `SEHFaultCare.*` reads the
-`optnone`, the `noinline` or neither that LLVM C prints for a small function.
+sides of a fault, over graphs of a few points, and `SEHFaultCare.*` and
+`SEHFaultCareHighC.*` read which `__try`s of a small function begin with a hold,
+and the words before the function, in LLVM C and in HighC. `SEHFrameAlignment.*`
+checks which 32-bit x86 functions align their frame by hand.
+`SEHHoldTests.cpp` works on text alone: `SEHHolds.*` finds where the edges of a
+hold go and what has no certain place, `SEHNumbers.*` what makes the number of a
+`__try` wrong on 32-bit x86 and where it is put right, and
+`SEHGeneralRegisters.*` tells the definitions that need no vector register.
 `SEHGuardedAccesses.*` checks which accesses of protected IR become volatile: a
 handler sees the bytes its own code reads, an indexed read the whole frame, and
 a callback every byte. `SEHGuardedCalls.OnlyAssemblyThatCallsNeedsALandingPad` gives
@@ -25415,7 +25451,8 @@ error for COFF and the trap elsewhere.
 guarded division in a 32-bit registration frame inside the `__try` of both views,
 `AFilterThatDividesKeepsItsTry` the `__try` of a filter that divides,
 `TheDivideErrorIsRaisedByAFunctionOfItsOwn` a helper Clang does not expand, and
-`ARewriteOfAFrameHoldsNoAssembly` the plain trap where the image is rewritten.
+`ARewriteOfAFrameHoldsNoAssembly` one checked hardware divide intrinsic
+in the rewritten function, free of inline assembly and trap substitution.
 `SEHLocalUnwind.AHandlerThatUnwindsGoesOnInItsParent` requires a call of the handler
 to return although the routine the handler calls never does.
 `SEHLocalUnwind.*` imports `_local_unwind` and
@@ -26716,7 +26753,8 @@ checks 36 verifier-clean changes to capture, private storage, aliases, FS:[0],
 selectors, source destinations and retained callback ABI. Callback-to-parent
 PHI copies require the exact authenticated edge, including recovered scalar
 slots shared by multiple destinations. The complete source replay profile
-includes all 243 reconstruction cases and requires 4,860 runtime observations.
+includes all 252 reconstruction cases and requires 5,040 runtime observations.
+The archived `r5`, `r4` and `seh3-eh4` profiles exclude the new divides.
 `RegistrationSEHRuntimeFrame.ParentResumeUsesTheBoundCallbackSpill` checks a
 parent pointer spill written by its callback and read after a bound parent
 resumption. Missing jump or edge bindings, full and partial pointer overwrites,
@@ -29265,6 +29303,11 @@ See [Windows patch export](windows-patch-export.md) for the public reproducer.
 
 `NeverDSelfCompareFlagTests` executes original and reconstructed x86, x64, ARM32 and AArch64 functions. Run its default lifted-code route and each of `NEVERD_SEMANTIC_HIGHC=1` and `NEVERD_SEMANTIC_LLVMC=1` separately. The matrix covers self-CMP/SUB flags, branches and conditional values, with logical and shifted-operand controls; it also runs the existing signed-overflow regressions.
 
+`I386CallContract.ACallerCleanedPointerCallStartsWithItsPushedWord`
+checks one and two pushed arguments with ECX holding the record or the
+callee. Both C projections compile for Win32 and run on Linux x86 at
+-O0 and -O2. `FreeingPaddingKeepsAnIndirectCallsReceiver` keeps ECX
+when the same cleanup frees only padding.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either
@@ -32123,10 +32166,66 @@ fixed, unpacked FH3 frames with a known parent X29. The test
 `WindowsEHCorpus.AnArm64CatchRestoresTheParentsStackAndFramePointers`
 checks the return in X0, the saved pair relative to SP and the result
 relative to X29. Without the restored SP, the continuation reads the saved
-registers as extra stack arguments. Nested protected ranges,
-GS wrappers on ARM64 and computed continuation addresses without a proven
-return still require a diagnostic. The test exercises the C projections
+registers as extra stack arguments. The test exercises the C projections
 only. It supplies no evidence for PE rewriting.
+
+`WindowsEHModesCorpus.Arm64Guarded*` checks the parent's local base, the
+cookie and the instructions that return the result from a protected frame.
+`WindowsEHModesCorpus.Arm64NestedHandlersTakeTheFrameTheirParentTook`
+checks the frame across nested handlers. An ambiguous parent, unproved
+search order or unknown continuation must still produce a diagnostic.
+
+`MsvcSourceEH.Arm64*` builds scalar and class catches, destructors, throws
+and rethrows for Windows ARM64 at -O0 and -O2. It links both C views with
+their generated support library and the ARM64 trampoline. The optimized
+scalar fixture shares a result load between a normal predecessor and a catch
+continuation. Windows ARM64 hosts also execute the programs and compare them
+with the original. Other hosts check compilation and linking. The class
+copy observes the uncaught exception count of the runtime being tested.
+Include the catch that resumes in an enclosing handler, a second throw
+to an outer try and the loop whose arguments change before the catch.
+
+A separate local run under QEMU with a Windows ARM64 guest compared the
+16 ARM64 `cxx_eh_probe` images with both whole-image C views. To exercise
+two other returns, change one comparison immediate in a copy of the
+fixture before both execution and export. Changing 7 to 6 selects the
+ordinary early return in 14 builds. Two optimized builds omit that
+comparison. Changing 31 to 30 selects the outer return in all 16. Check
+the diagnostic for the nested result (`-100` or `-200`), the cleanup sum
+of 11 (10 for the inner object and 1 for the outer) and both remaining
+results of 42. All 92 comparisons matched the exit code,
+stdout and stderr, including the expected status 1 on the altered copies.
+The harness supplied import thunks and image storage for linking. These
+observations cover the paths taken in the guest. The whole-image files
+still carry analysis-only diagnostics.
+
+`MsvcSourceLinker.ThumbInvokeProtectsExactlyTheIndirectCall` links the
+Thumb support files and reads the final PE state map. The protected PC
+must name the BLX with its Thumb bit set and the next state must begin at
+the following instruction. `CSupport.ThumbWindowsNamesItsOwnCxxTrampoline`
+checks the matching file set. Compare the files written by
+`--support-dir` with `resources/c-support` for both C views.
+
+`WindowsEHCorpus.ThumbFH3*` checks the shared state boundaries and the
+parent frame. `ARM32_SavedRegisters.ThumbCatch*` changes the reaching R0,
+the resume site and the physical return. `WindowsEHCorpus.ThumbCxx*`
+checks nested continuations, the optimized leaf omitted by a function
+selection and the guarded parent. Reading a different argument home
+must retain the unknown input. Changing the frame register must leave
+the dispatch diagnostic in the C even after removing comments.
+
+In a separate Windows ARM64 guest run, all eight MSVC Thumb
+`cxx_eh_probe` builds exercised both comparisons described above.
+The original, HighC and LLVM C programs matched on all three paths
+(72 executions). An independent Thumb caller checked the unwind floor
+of a matching and a different jump destination at both `-O0` and `-O2`.
+Corrupting its saved guard word produced status `0xc0000409` at both
+levels. These checks used the guest's Windows runtime under QEMU.
+
+`COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
+parent and catch from ARM64 instructions. Its negative cases change the
+result load, saved registers, stack adjustment, path to the return,
+or handler identity. Each change must invalidate the shared frame.
 
 The expanded arm64 runs include five Go configurations. In the initial
 Android replay ten normal paths failed because defer function values

@@ -5,8 +5,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/backend/llvm/X86/MedLLVMRegistrationSEHProof.h"
+#include "../../../lib/backend/llvm/X86/WindowsRegistrationFramePrivate.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/WindowsRegistrationFrame.h"
 #include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 
@@ -100,6 +104,122 @@ TEST(RegistrationSEHFrameProof, CookieExemptionRequiresItsExactSourceCall) {
       break;
     }
     EXPECT_FALSE(provesFramePrivacy(Function));
+  }
+}
+
+TEST(RegistrationSEHFrameProof, SourceFilterMayPassOnlyProvenScratch) {
+  enum class Change {
+    None,
+    Native,
+    MissingPush,
+    ExternalPush,
+    ReadPush,
+    WrongArgument,
+    Uninitialized,
+    PastEntry,
+    Capture,
+    ReturnAddress,
+    ReturnLocal,
+    ReturnBits,
+    WrongTarget,
+    Volatile,
+    IndirectAccess,
+    NoDefinition,
+    Budget
+  };
+  for (Change C :
+       {Change::None, Change::Native, Change::MissingPush, Change::ExternalPush,
+        Change::ReadPush, Change::WrongArgument, Change::Uninitialized,
+        Change::PastEntry, Change::Capture, Change::ReturnAddress,
+        Change::ReturnLocal, Change::ReturnBits, Change::WrongTarget,
+        Change::Volatile, Change::IndirectAccess, Change::NoDefinition,
+        Change::Budget}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    llvm::LLVMContext Context;
+    llvm::Module Module("filter-argument", Context);
+    Module.setDataLayout("e-m:x-p:32:32-i64:64-n8:16:32-S32");
+    llvm::IRBuilder<> B(Context);
+    auto *Word = B.getInt32Ty();
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(Word, {Word}, false),
+        llvm::GlobalValue::ExternalLinkage, "helper", Module);
+    F->setDSOLocal(true);
+    rewrite_source::setOriginalVA(*F, C == Change::WrongTarget ? 0x100002000ULL
+                                                               : 0x2000);
+    if (C != Change::NoDefinition) {
+      B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+      auto *Arg = F->getArg(0);
+      auto *Ptr = B.CreateIntToPtr(Arg, B.getPtrTy());
+      auto *V = B.CreateAlignedLoad(Word, Ptr, llvm::Align(1));
+      V->setVolatile(C == Change::Volatile);
+      auto *Field =
+          B.CreateAdd(Arg, B.getInt32(C == Change::PastEntry ? 8 : 4));
+      auto *Destination = B.CreateIntToPtr(
+          C == Change::IndirectAccess ? static_cast<llvm::Value *>(V) : Field,
+          B.getPtrTy());
+      B.CreateAlignedStore(
+          C == Change::Capture ? static_cast<llvm::Value *>(Arg) : V,
+          Destination, llvm::Align(1));
+      // The high bytes may retain the address until a narrow result
+      // discards them. Losing bits from the low byte is also observable.
+      auto *Bits = B.CreateAnd(
+          Arg, B.getInt32(C == Change::ReturnBits ? 0xffffff01 : 0xffffff00));
+      auto *Low = B.CreateTrunc(B.CreateOr(Bits, V), B.getInt8Ty());
+      if (C == Change::ReturnLocal)
+        B.CreateRet(B.CreatePtrToInt(B.CreateAlloca(Word), Word));
+      else
+        B.CreateRet(C == Change::ReturnAddress ? Arg : B.CreateZExt(Low, Word));
+    }
+    auto *Parent = llvm::Function::Create(
+        llvm::FunctionType::get(B.getVoidTy(), false),
+        llvm::GlobalValue::ExternalLinkage, "parent", Module);
+    auto *Entry = llvm::BasicBlock::Create(Context, "entry", Parent);
+    B.SetInsertPoint(Entry);
+    auto *Slot = B.CreateAlloca(Word);
+    B.CreateRetVoid();
+    auto *Body = llvm::BasicBlock::Create(Context, "callback", Parent);
+    B.SetInsertPoint(Body);
+    auto *Seed = B.CreateStore(B.getInt32(0), Slot);
+    auto *SP = B.CreateLoad(Word, Slot);
+    auto *Base = B.CreateAdd(SP, B.getInt32(-8));
+    auto *Second = B.CreateAdd(SP, B.getInt32(-4));
+    auto AsPtr = [&](llvm::Value *V) {
+      return B.CreateIntToPtr(V, B.getPtrTy());
+    };
+    B.CreateStore(B.getInt32(7), AsPtr(Base));
+    if (C != Change::Uninitialized)
+      B.CreateStore(B.getInt32(0), AsPtr(Second));
+    auto *Push = AsPtr(B.CreateAdd(SP, B.getInt32(-12)));
+    if (C != Change::MissingPush)
+      B.CreateStore(C == Change::WrongArgument ? Second : Base,
+                    C == Change::ExternalPush ? AsPtr(B.getInt32(0x123400))
+                                              : Push);
+    auto *Call = B.CreateCall(F, {Base});
+    auto *VA = B.getInt64(0x1234);
+    Call->setMetadata(
+        language_eh_md::InternalSourceCallAttachment,
+        llvm::MDNode::get(Context, llvm::ConstantAsMetadata::get(VA)));
+    if (C == Change::ReadPush)
+      B.CreateLoad(Word, Push);
+    B.CreateRetVoid();
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    X86RegistrationCallbackFrame Frame;
+    Frame.InferStackBounds = true;
+    Frame.StackBytes = limits::kMaxRegistrationEHStateWork;
+    Frame.StackPointerOffset = Frame.StackBytes;
+    size_t Work = C == Change::Budget ? limits::kMaxRegistrationEHStateWork : 0;
+    std::set<llvm::AllocaInst *> Slots;
+    auto Error = x86_registration::checkPrivateStack(
+        Module.getDataLayout(), *Body, {Body},
+        {{Seed, X86RegistrationRootKind::StackPointer}}, Frame, Slots, Work,
+        nullptr, {}, nullptr, C != Change::Native);
+    if (C == Change::None) {
+      ASSERT_FALSE(Error) << llvm::toString(std::move(Error));
+      EXPECT_EQ(Frame.StackBytes, 16U);
+    } else {
+      EXPECT_TRUE(bool(Error));
+      llvm::consumeError(std::move(Error));
+    }
   }
 }
 

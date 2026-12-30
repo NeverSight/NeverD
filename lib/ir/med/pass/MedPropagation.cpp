@@ -14,6 +14,7 @@
 #include "AVR/MedAVRDataAddress.h"
 #include "MedCarryChains.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -419,39 +420,54 @@ void LowToMedConverter::propagate(MedFunc &Func) {
            (C.Size == 0 || PointerSize == 0 || C.Size >= PointerSize) &&
            C.ConstVal == Image->Base;
   };
-  // Whether the function has that base in hand at all. The folds below ask
-  // the solver about no other constant, and about none where it is absent.
-  bool ImageBaseInHand = false;
+  // A PE exception handler can restore the page from ADRP and meet an
+  // ordinary path holding that same page. The page by itself is incomplete.
+  const auto IsPage = [&](const MedVar &C) {
+    return TargetArch == Arch::AArch64 && Image->Arch == TargetArch &&
+           Image->isCOFF() && Image->is64Bit() && !Image->IsRelocatable &&
+           C.isConst() && C.Size == PointerSize &&
+           C.Provenance == ConstantAddressProvenance::AddressFragment &&
+           C.ConstVal % kPageSize4K == 0;
+  };
+  const auto IsBase = [&](const MedVar &C) {
+    return IsImageBase(C) || IsPage(C);
+  };
+  // Only ask about bases the function can hold.
+  bool BaseInHand = false;
   if (Image && Image->PEHeaderBytes)
     for (const auto &Blk : Func.Blocks) {
       for (const PhiNode &Phi : Blk.Phis)
         for (const auto &Arm : Phi.Args)
-          ImageBaseInHand |= IsImageBase(Arm.second);
+          BaseInHand |= IsBase(Arm.second);
       for (const auto &Op : Blk.Ops)
         for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          ImageBaseInHand |= IsImageBase(Op.Inputs[I]);
+          BaseInHand |= IsBase(Op.Inputs[I]);
     }
   // The values that hold it on every path, each with the constant it holds:
   // the invariant constants of the function as one round of the folds below
   // finds it. A fold makes the constant an instruction forms, so the solver
   // that ran before them has not seen it, and a join that carries it around
   // a loop is no copy of it.
-  llvm::DenseMap<DefKey, MedVar> ImageBaseHolders;
-  int ImageBaseRound = -1;
-  const auto imageBaseHeldBy = [&](const MedVar &V) -> const MedVar * {
-    if (!ImageBaseInHand || V.isConst() || V.Size != PointerSize)
+  llvm::DenseMap<DefKey, MedVar> BaseHolders;
+  int BaseRound = -1;
+  const auto baseHeldBy = [&](const MedVar &V) -> const MedVar * {
+    if (!BaseInHand || V.isConst() || V.Size != PointerSize)
       return nullptr;
-    if (ImageBaseRound != Iters) {
-      ImageBaseRound = Iters;
-      ImageBaseHolders.clear();
+    if (BaseRound != Iters) {
+      BaseRound = Iters;
+      BaseHolders.clear();
       forEachInvariantConstant(
           Func, [&](const MedVar &Value, const MedVar &Constant) {
-            if (Value.Size == PointerSize && IsImageBase(Constant))
-              ImageBaseHolders.try_emplace(keyOf(Value), Constant);
+            if (Value.Size == PointerSize && IsBase(Constant))
+              BaseHolders.try_emplace(keyOf(Value), Constant);
           });
     }
-    const auto Held = ImageBaseHolders.find(keyOf(V));
-    return Held == ImageBaseHolders.end() ? nullptr : &Held->second;
+    const auto Held = BaseHolders.find(keyOf(V));
+    return Held == BaseHolders.end() ? nullptr : &Held->second;
+  };
+  const auto holdsImageBase = [&](const MedVar &V) {
+    const auto *Held = baseHeldBy(V);
+    return Held && IsImageBase(*Held);
   };
   // Whether \p Address lies in a table one of the function's own dispatches
   // reads. The switch stands for those reads, and names them as they are.
@@ -693,14 +709,23 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           continue;
         }
         auto B = ResolveConst(Op.Inputs[1]);
-        // A register that holds the base of the image through copies and
-        // joins adds to a number as the base written out does: the address
-        // at that distance, by the canonical adjustment below.
+        // Complete a page only at the adjustment to a mapped data address.
+        // Neither a separate use of the page nor the image-relative table
+        // logic below may treat the fragment as an image base.
         if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
             A.has_value() != B.has_value() && (A ? A : B)->IsStableScalar)
-          if (const MedVar *Held = imageBaseHeldBy(Op.Inputs[A ? 1 : 0]);
-              Held && !inDispatchTable(Held->ConstVal + (A ? A : B)->Value))
-            (A ? B : A) = Describe(*Held);
+          if (const MedVar *Held = baseHeldBy(Op.Inputs[A ? 1 : 0])) {
+            const auto Offset = (A ? A : B)->Value;
+            const auto Address = Held->ConstVal + Offset;
+            const auto *Data = IsPage(*Held) && Offset < kPageSize4K &&
+                                       Op.Output.Size == PointerSize
+                                   ? Image->getSegmentFor(Address)
+                                   : nullptr;
+            if ((IsImageBase(*Held) ||
+                 (Data && Data->isReadable() && !Data->isExecutable())) &&
+                !inDispatchTable(Address))
+              (A ? B : A) = Describe(*Held);
+          }
         // An absorbing scalar mask observes none of the other operand's bits.
         // Keep that operand's producer and memory effects for ordinary DCE;
         // only this pure value operation becomes a constant. An address
@@ -804,8 +829,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             } else {
               // A register may hold the base through copies and joins.
               for (int T = 0; T < 3; ++T) {
-                if (T == Distance || !Addresses(T) ||
-                    !imageBaseHeldBy(Terms[T]))
+                if (T == Distance || !Addresses(T) || !holdsImageBase(Terms[T]))
                   continue;
                 Base = Base < 0 ? T : 3;
               }
@@ -1008,8 +1032,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         Op.Inputs[0] = MedVar::makeConst(Result, ConstantSize, ResultProvenance,
                                          ResultOwnerVA);
         Op.NumInputs = 1;
-        if (Image && Image->PEHeaderBytes && IsImageBase(Op.Inputs[0]))
-          ImageBaseInHand = true;
+        if (Image && Image->PEHeaderBytes && IsBase(Op.Inputs[0]))
+          BaseInHand = true;
         Changed = true;
       }
     }

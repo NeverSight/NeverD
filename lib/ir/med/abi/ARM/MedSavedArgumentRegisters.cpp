@@ -33,6 +33,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
@@ -40,6 +41,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionEncoding.h"
@@ -769,7 +771,7 @@ public:
   // the r7 established in the protected prologue. Admit fixed addresses,
   // the checked byte subscript and the word the runtime binds by reference.
   bool localAccesses(va_t Entry, int64_t Base, int64_t Object, uint64_t Mask,
-                     bool Cleanup) {
+                     bool Cleanup, bool ProjectedCleanup = false) {
     const auto It = Callees.find(Entry);
     if (It == Callees.end())
       return Cleanup && cleanupThunk(Entry, Base);
@@ -788,6 +790,12 @@ public:
       if (V.isConst())
         return std::nullopt;
       if (V.Kind == MedVar::Reg && V.RegOff == armreg::R7 && !V.SSAVer)
+        return Base;
+      // For a certified direct thunk the only object argument is R7 +
+      // a fixed displacement. Source projection seeds R7 from incoming
+      // R1 and copy propagation can leave just that operand.
+      if (ProjectedCleanup && V.Kind == MedVar::Reg && V.RegOff == armreg::R1 &&
+          !V.SSAVer && V.Size == Word)
         return Base;
       const auto At = Addresses.find(valueKey(V));
       return At != Addresses.end() ? std::optional(At->second) : std::nullopt;
@@ -857,6 +865,21 @@ public:
         if (!Op.Output.Size || !Op.NumInputs)
           continue;
         const auto Key = valueKey(Op.Output);
+        if (Op.Addr == Entry && Op.OriginSeq < 0 &&
+            Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == armreg::R7 &&
+            Op.Output.Size == Word && Op.Inputs[0].Size == Word &&
+            Op.Inputs[0].Kind == MedVar::Reg &&
+            Op.Inputs[0].RegOff == armreg::R1 && !Op.Inputs[0].SSAVer &&
+            ((Cleanup && ProjectedCleanup && Op.Opcode == NdOp::COPY &&
+              Op.NumInputs == 1) ||
+             (!Cleanup && F.ArmCxxLocalBytes && Op.Opcode == NdOp::INT_SUB &&
+              Op.NumInputs == 2 && Op.Inputs[1].Size == Word &&
+              Op.Inputs[1].isConst() &&
+              Op.Inputs[1].ConstVal == F.ArmCxxLocalBytes &&
+              Base == -int64_t(F.ArmCxxLocalBytes)))) {
+          Addresses[Key] = Base;
+          continue;
+        }
         if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
           if (Op.Inputs[0].isConst())
             Literal[Key] = Op.Inputs[0].ConstVal;
@@ -916,10 +939,21 @@ public:
         Store.Addr >= EH.CodeRange.End || Store.Addr < Func.Entry)
       return false;
     // The frame register is a copy of the body SP throughout the try.
+    // A resumed path can now also expose the matching epilogue. Only the
+    // certified POP restores the caller's R7, after all protected accesses.
+    const auto Layout = Func.ArmCxxLocalBytes
+                            ? coff_loader::thumbFH3SourceFrame(Image, EH)
+                            : std::nullopt;
     std::optional<va_t> Established;
     for (const auto &B : Low.Blocks)
       for (const auto &Op : B.Ops) {
         if (Op.Output.isReg() && Op.Output.Offset == armreg::R7) {
+          if (Established && Layout &&
+              Layout->StackBytes == Func.ArmCxxLocalBytes &&
+              B.EndAddr == EH.CodeRange.End && Op.Addr == Layout->RestoreR7 &&
+              Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+              Op.Inputs[0].isTemp() && B.Ops.back().Opcode == NdOp::RETURN)
+            continue;
           if (Established || &B != &Low.Blocks.front() ||
               Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
               Op.Inputs[0] != NdVar::reg(armreg::SP, Word) ||
@@ -947,7 +981,9 @@ public:
     for (const auto &Action : Cxx.UnwindMap)
       if (Action.ActionVA &&
           (Action.Kind != CxxUnwindAction::ActionKind::Direct ||
-           !localAccesses(Action.ActionVA, Base, Object, Mask, true)))
+           !localAccesses(Action.ActionVA, Base, Object, Mask, true,
+                          Layout && Base == -int64_t(Layout->StackBytes) &&
+                              Layout->StackBytes == Func.ArmCxxLocalBytes)))
         return false;
     return true;
   }
@@ -1131,6 +1167,26 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   // frame bytes read indirectly by a local call.
   std::map<const MedOp *, int64_t> Borrowed;
   ValueSet Passed;
+  const auto Used = [&](const MedVar &V) {
+    if (!V.Size)
+      return false;
+    llvm::SmallVector<ValueKey, 4> Work{valueKey(V)};
+    ValueSet Seen;
+    while (!Work.empty()) {
+      const auto Key = Work.pop_back_val();
+      if (!Seen.insert(Key).second)
+        continue;
+      if (Passed.contains(Key))
+        return true;
+      if (auto It = Reads.find(Key); It != Reads.end())
+        for (const auto &R : It->second) {
+          if (!R.Phi)
+            return true;
+          Work.push_back(valueKey(R.Phi->Output));
+        }
+    }
+    return false;
+  };
   if (Settled) {
     std::map<std::pair<int, int>, const MedCallInfo *> Calls;
     for (const auto &Call : Func.CallInfos) {
@@ -1140,26 +1196,6 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (!Arg.isConst())
           Passed.insert(valueKey(Arg));
     }
-    const auto Used = [&](const MedVar &V) {
-      if (!V.Size)
-        return false;
-      llvm::SmallVector<ValueKey, 4> Work{valueKey(V)};
-      ValueSet Seen;
-      while (!Work.empty()) {
-        const auto Key = Work.pop_back_val();
-        if (!Seen.insert(Key).second)
-          continue;
-        if (Passed.contains(Key))
-          return true;
-        if (auto It = Reads.find(Key); It != Reads.end())
-          for (const auto &R : It->second) {
-            if (!R.Phi)
-              return true;
-            Work.push_back(valueKey(R.Phi->Output));
-          }
-      }
-      return false;
-    };
     size_t Listed = 0;
     for (const auto &Block : Func.Blocks)
       for (size_t I = 0; I < Block.Ops.size(); ++I) {
@@ -1432,6 +1468,101 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       Dropped.insert(S.Saves.front());
       Result.insert(S.Register);
     }
+  // The checked Thumb helper pair stores SP - cookie and later subtracts
+  // that word from SP. Neither subtraction hands an address of a saved
+  // argument to the callee. Keep checking the individual slot accesses and
+  // every other use of SP, including those made by handlers.
+  std::optional<seh_local_unwind::Arm32CookieSites> Cookie;
+  if (Settled && Image && Bodies && TargetArch == Arch::ARM &&
+      Func.ExceptionMetadata && Func.ExceptionMetadata->GSCookie)
+    if (const auto Owner = Bodies->find(Func.Entry);
+        Owner != Bodies->end() && Owner->second)
+      Cookie = seh_local_unwind::arm32CookieSites(*Image, *Owner->second);
+  const auto UsesCookieSlot = [&](const MedBlock &Block, size_t K) {
+    const auto &Op = Block.Ops[K];
+    if (!Cookie || (Op.Addr != Cookie->Save && Op.Addr != Cookie->Check) ||
+        Op.Opcode != NdOp::INT_SUB || Op.NumInputs != 2 || Op.OriginSeq < 2 ||
+        K < 2 || K + 1 >= Block.Ops.size())
+      return false;
+    const bool Save = Op.Addr == Cookie->Save;
+    const auto Register = [](const MedVar &V, uint64_t Reg) {
+      return V.Kind == MedVar::Reg && V.RegOff == Reg &&
+             V.Size == sizeof(uint32_t);
+    };
+    const auto &SP = Op.Inputs[0];
+    const auto &Global = Block.Ops[K - 1];
+    const auto &Load = Save ? Global : Block.Ops[K - 2];
+    const auto &Use = Block.Ops[K + 1];
+    const auto Reg = Save ? armreg::R12 : armreg::R3;
+    for (const auto *Step : {&Load, &Global, &Op, &Use})
+      if (Step->Dead ||
+          Step->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+    if (!Register(SP, armreg::SP) || FrameOffset(SP) != Cookie->Offset ||
+        !Register(Op.Output, Reg) || !Register(Op.Inputs[1], Reg) ||
+        Op.MemoryOrdering != NdMemoryOrdering::None || Global.Addr != Op.Addr ||
+        Global.OriginSeq != Op.OriginSeq - 1 || Global.Opcode != NdOp::LOAD ||
+        Global.NumInputs != 1 ||
+        Global.MemoryOrdering != NdMemoryOrdering::None ||
+        !Register(Global.Output, armreg::R12) || !Global.Inputs[0].isConst() ||
+        Global.Inputs[0].Size != Word ||
+        Global.Inputs[0].ConstVal != Cookie->Global || Load.Addr != Op.Addr ||
+        Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+        !Register(Load.Output, Reg) || Load.Output != Op.Inputs[1] ||
+        Use.Addr != Op.Addr || Use.OriginSeq <= 0 ||
+        Use.OriginSeq - 1 != Op.OriginSeq || Use.NumInputs != 2 ||
+        !Register(Use.Inputs[1], Reg) || Use.Inputs[1] != Op.Output)
+      return false;
+    const auto It = Reads.find(valueKey(Op.Output));
+    if (It == Reads.end())
+      return false;
+    if (Save)
+      return !Passed.contains(valueKey(Op.Output)) &&
+             Use.Opcode == NdOp::STORE && Register(Use.Inputs[0], armreg::SP) &&
+             Use.Inputs[0] == SP &&
+             Use.MemoryOrdering == NdMemoryOrdering::Relaxed &&
+             It->second.size() == 1;
+    if (Load.OriginSeq != Op.OriginSeq - 2 ||
+        !Register(Load.Inputs[0], armreg::SP) || Load.Inputs[0] != SP ||
+        Load.MemoryOrdering != NdMemoryOrdering::Relaxed ||
+        Use.Opcode != NdOp::INT_NOTEQUAL ||
+        Use.MemoryOrdering != NdMemoryOrdering::None ||
+        !Register(Use.Inputs[0], armreg::R12) || Use.Inputs[0] != Global.Output)
+      return false;
+    // Call binding may forward R3 through the mismatch block's MOV R0,R3.
+    // The only possible consumer is that block's call to the verifier.
+    const auto OnlyVerifier = [&](const MedVar &V) {
+      if (!Passed.contains(valueKey(V)))
+        return true;
+      for (const auto &Call : Func.CallInfos)
+        for (const auto &Arg : Call.Args) {
+          if (Arg.isConst() || valueKey(Arg) != valueKey(V))
+            continue;
+          if (Call.IsIndirect || Call.TargetAddr != Cookie->Verifier ||
+              Call.Args.size() != 1 || Arg.Size != Word || Call.BlockId < 0 ||
+              size_t(Call.BlockId) >= Func.Blocks.size())
+            return false;
+          const auto &Site = Func.Blocks[Call.BlockId];
+          if (Site.Id != Call.BlockId || Call.OpIdx < 0 ||
+              size_t(Call.OpIdx) >= Site.Ops.size() ||
+              Site.Ops[Call.OpIdx].Addr != Cookie->Mismatch)
+            return false;
+        }
+      return true;
+    };
+    return OnlyVerifier(Op.Output) &&
+           llvm::all_of(It->second, [&](const Read &R) {
+             if (R.Phi)
+               return !Used(R.Phi->Output);
+             return (R.Op == &Use && R.Input == 1) ||
+                    (R.Op && R.Op->Addr == Cookie->Mismatch && R.Input == 0 &&
+                     R.Op->Opcode == NdOp::COPY && R.Op->NumInputs == 1 &&
+                     Register(R.Op->Inputs[0], Reg) &&
+                     Register(R.Op->Output, armreg::R0) &&
+                     OnlyVerifier(R.Op->Output) &&
+                     !Reads.count(valueKey(R.Op->Output)));
+           });
+  };
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis)
       for (const auto &[Pred, Arg] : Phi.Args)
@@ -1445,6 +1576,8 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (!FrameOffset(Op.Inputs[I]))
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
+          continue;
+        if (I == 0 && UsesCookieSlot(Block, K))
           continue;
         // SSA names the unwinder's restored frame registers with
         // copies at handler entry. A copy with no observer, including

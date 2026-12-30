@@ -108,18 +108,21 @@ using FrameByteRuns = std::vector<std::pair<int64_t, int64_t>>;
 std::map<va_t, FrameByteRuns> callbackFrameReads(std::vector<MedFunc> &Funcs,
                                                  const BinaryImage &Image);
 
-/// The bytes of \p Func's frame its filters and handlers read, from the stack
-/// pointer at its entry, or no answer.
+/// The bytes of \p Func's frame that the routines an exception enters read,
+/// from the stack pointer at its entry, or no answer: its filters and
+/// handlers, but not its own code there.
 std::optional<FrameByteRuns>
-frameReadsByCallbacks(const MedFunc &Func,
+frameReadsByCallbacks(const MedFunc &Func, BinaryFormat Format,
                       const std::map<va_t, FrameByteRuns> &CallbackReads);
 
 /// Set SourceObserved on each load of \p Funcs that may fault (ProbingLoads)
-/// and whose value nothing reads, and on the store of a touch, which writes
+/// and whose value comes to nothing, and on the store of a touch, which writes
 /// back to its place just what is there: it asks whether the page can be
-/// written, and a compiler drops it as doing nothing. What a function keeps in
-/// its own frame counts as read only where the function or a filter or
-/// handler of its scopes looks there again.
+/// written, and a compiler drops it as doing nothing. A value comes to nothing
+/// where no effect of the function depends on it: nothing reads it, or it is
+/// only kept in the function's own frame, where neither the function nor a
+/// filter or handler of its scopes looks again, or it only decides between
+/// ways that do the same.
 /// The functions' calls and returns must be settled: before that, dead code
 /// elimination counts every value a register may carry out of a block as
 /// read, and marks only what no register carries either. Its marks keep such

@@ -16,6 +16,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/MachO/MachOArm64e.h"
@@ -1003,6 +1004,151 @@ TEST(MedLLVMFrameReloadInitialization, NarrowStoresCoverAPointerWidthReload) {
                   Emitter, Func, Image, Load),
               Stored == 4)
         << Stored << " of 4 bytes stored";
+  }
+}
+
+TEST(MedLLVMRecoveredTargetLoadBoundary,
+     OnlyAnIndexedPE32SourceSwitchCanConsumeItsTableRead) {
+  const char *Cases[] = {
+      "direct selector", "no domain",           "wrong load",
+      "changed table",   "missing plan",        "wrong width",
+      "native",          "original image",      "side return",
+      "side store",      "side call",           "unsafe branch",
+      "guessed entries", "wrong block",         "ordered read",
+      "thread read",     "no address evidence", "incomplete body",
+      "unbound operand", "wrong selector role"};
+  for (unsigned Case = 0; Case < std::size(Cases); ++Case) {
+    SCOPED_TRACE(Cases[Case]);
+    AuthenticatedTargetLoadFixture Fixture;
+    BinaryImage &Image = Fixture.Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    MedFunc &Func = Fixture.Func;
+    Func.AnalysisOnly = Func.CompleteLiftCoverage = true;
+    MedBlock &Block = Func.Blocks.front();
+    JumpTable &Table = Func.JumpTables.front();
+    Table.IndexDomainAuthenticated = true;
+    Table.TableLoadAddr = Fixture.load().Addr;
+    Table.EntrySize = Table.EntryStride = sizeof(uint32_t);
+    Table.StorageRanges = {{Table.BaseAddr, 4, 4, 2}};
+    auto &Use = Table.SelectorUseRefs.emplace_back();
+    Use.ExpectedOpcode = NdOp::INT_MULT;
+    Use.Addr = Table.TableLoadAddr;
+    Use.Seq = 1;
+    Use.ExpectedSize = 4;
+    Table.AuthenticatedTableLoads.front().Size = 4;
+    Image.CodePtrRelocSlots = {Table.BaseAddr, Table.BaseAddr + 4};
+    Table.SuppressibleRelocationSlots = {Table.BaseAddr, Table.BaseAddr + 4};
+    const uint32_t Entries[] = {0x300, 0x310};
+    std::memcpy(Image.Segments.back().Data.data(), Entries, sizeof(Entries));
+
+    MedVar &Index = Func.Params.front();
+    Index.TheArch = Arch::X86;
+    Index.Size = 4;
+    MedSwitchSelectorPlan &Plan =
+        Func.SwitchSelectorPlans.at({Table.InsnAddr, Block.Id});
+    Plan.Selector = Index;
+    Plan.ResultSize = Index.Size;
+    MedOp Scale;
+    Scale.Opcode = NdOp::INT_MULT;
+    Scale.Addr = Use.Addr;
+    Scale.OriginSeq = Use.Seq;
+    Scale.Output = Fixture.load().Output;
+    Scale.Output.Id = 2;
+    Scale.Output.Size = 4;
+    Scale.Output.TheArch = Arch::X86;
+    Scale.addInput(Index);
+    Scale.addInput(MedVar::makeConst(4, 4));
+    MedOp Address;
+    Address.Opcode = NdOp::INT_ADD;
+    Address.Output = Scale.Output;
+    Address.Output.Id = 3;
+    Address.addInput(Scale.Output);
+    Address.addInput(MedVar::makeConst(Table.BaseAddr, 4,
+                                       ConstantAddressProvenance::DataAddress,
+                                       Table.BaseAddr));
+    MedOp Read = Fixture.load();
+    Read.Output.Size = 4;
+    Read.Output.TheArch = Arch::X86;
+    Read.Inputs[0] = Address.Output;
+    MedOp Branch = Block.Ops.back();
+    Branch.Inputs[0] = Read.Output;
+    Block.Ops = {Scale, Address, Read, Branch};
+    MedLLVMEmitter Emitter;
+    Emitter.setAnalysisRecoveryForSource(true);
+    switch (Case) {
+    case 0:
+      break;
+    case 1:
+      Table.IndexDomainAuthenticated = false;
+      break;
+    case 2:
+      ++Table.AuthenticatedTableLoads.front().Seq;
+      break;
+    case 3:
+      Table.MutatedUnsafe = true;
+      break;
+    case 4:
+      Func.SwitchSelectorPlans.clear();
+      break;
+    case 5:
+      Plan.ResultSize = 8;
+      break;
+    case 6:
+      Emitter.setAnalysisRecoveryForSource(false);
+      break;
+    case 7:
+      Emitter.setOriginalImageStorageForSource(true);
+      break;
+    case 8:
+      Func.Blocks[1].Ops.back().addInput(Read.Output);
+      break;
+    case 9:
+    case 10: {
+      MedOp Use;
+      Use.Opcode = Case == 9 ? NdOp::STORE : NdOp::CALL;
+      Use.addInput(MedVar::makeConst(0x5000, 4));
+      Use.addInput(Read.Output);
+      Block.Ops.insert(Block.Ops.end() - 1, Use);
+      break;
+    }
+    case 11:
+      Func.UnsafeIndirectBranchAddresses.insert(Table.InsnAddr);
+      break;
+    case 12:
+      Table.AuthenticatedTableLoads.clear();
+      break;
+    case 13:
+      ++Block.Id;
+      break;
+    case 14:
+      Block.Ops[2].MemoryOrdering = NdMemoryOrdering::Acquire;
+      break;
+    case 15:
+      Block.Ops[2].MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+      break;
+    case 16:
+      Block.Ops[1].Inputs[1] = MedVar::makeConst(Table.BaseAddr, 4);
+      break;
+    case 17:
+      Func.CompleteLiftCoverage = false;
+      break;
+    case 18:
+      Table.SelectorUseRefs.front().Seq = -1;
+      break;
+    case 19:
+      Plan.PlanKind = MedSwitchSelectorPlan::Kind::EdgeMerged;
+      break;
+    }
+    markX86AnalysisDispatch(Table);
+    ASSERT_TRUE(Table.AnalysisOnly);
+    EXPECT_TRUE(Table.SuppressibleRelocationSlots.empty());
+    if (Case == 1 || Case == 3 || Case == 12)
+      EXPECT_TRUE(Table.AuthenticatedTableLoads.empty());
+    EXPECT_EQ(MedLLVMProvenanceTestPeer::recoveredTargetLoadIsFullyConsumed(
+                  Emitter, Func, Image, Block.Ops[2]),
+              Case == 0);
   }
 }
 

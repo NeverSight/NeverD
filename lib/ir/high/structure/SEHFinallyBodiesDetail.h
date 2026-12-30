@@ -13,6 +13,7 @@
 #ifndef NEVERD_IR_HIGH_STRUCTURE_SEHFINALLYBODIESDETAIL_H
 #define NEVERD_IR_HIGH_STRUCTURE_SEHFINALLYBODIESDETAIL_H
 
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighIR.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -105,6 +106,8 @@ MedVar entryStackPointer(const HighFunc &Parent, Arch TargetArch,
 bool renameFuncletLocals(std::vector<HighStmt> &Body, FuncletNames &Names);
 
 /// `AbnormalTermination()`, the <excpt.h> intrinsic.
+inline constexpr llvm::StringLiteral kAbnormalTermination =
+    "AbnormalTermination";
 ExprPtr makeAbnormalTermination();
 
 /// The largest rename tag \p Stmts use, or -1.
@@ -196,6 +199,19 @@ void dropFallthroughExits(HighStmt &Try, const std::set<va_t> &Continuation,
 void restoreFallingUnwindJumps(HighStmt &Try,
                                const std::set<va_t> &Continuation,
                                const UnwindExits &Exits);
+
+/// Whether \p Value is made of variables and numbers alone: evaluated before
+/// or after a handler runs, it reads nothing the handler writes.
+bool readsNothing(const ExprPtr &Value);
+
+/// Where control goes past \p List[\p I], past the list's end to
+/// \p Continuation.
+std::set<va_t> nextAddresses(const std::vector<HighStmt> &List, size_t I,
+                             const std::set<va_t> &Continuation);
+
+/// Gives arm \p K of \p Try the jump that it makes without a body: to its
+/// handler.  An arm that holds a handler without statements makes none.
+void spellEmptyArm(HighStmt &Try, size_t K);
 
 /// How control leaves a try's protected body.
 struct ProtectedExits {
@@ -292,9 +308,14 @@ public:
                 FuncletNames &Names) = 0;
 };
 
+/// The unit's function that starts at an address some scope table names as a
+/// callback; null when the unit does not hold it.
+using CallbackLookup = std::function<const HighFunc *(va_t)>;
+
 /// Each architecture's projection (X86/X64SEHFinallyBodies.cpp,
-/// ARM/ARMSEHFinallyBodies.cpp).
-std::unique_ptr<HandlerProjection> makeX64Projection(HighFunc &Parent);
+/// ARM/ARMSEHFinallyBodies.cpp).  \p Callback outlives the projection.
+std::unique_ptr<HandlerProjection>
+makeX64Projection(HighFunc &Parent, const CallbackLookup &Callback);
 std::unique_ptr<HandlerProjection> makeARMProjection(HighFunc &Parent,
                                                      Arch TargetArch);
 

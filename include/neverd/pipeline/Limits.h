@@ -208,6 +208,10 @@ inline constexpr uint64_t kPipelineLowIRMaxDecodeWeight = 1ull << 20;
 // a degenerate image, which gets the answers no assumption supports.
 inline constexpr unsigned kPipelineReturnContractsMaxRounds = 8;
 inline constexpr unsigned kPipelineReturnContractsClassifyMaxDepth = 32;
+/// Blocks walked back from one return, and on from one write of the return
+/// register, for an instruction that computes the result for a return alone.
+/// Past it the function shows no such instruction.
+inline constexpr unsigned kReturnComputationWalkBlocks = 256;
 /// SSA count definitions and PHI inputs inspected for one variable-shift arm.
 inline constexpr unsigned kPipelineReturnShiftCountWork = 128;
 

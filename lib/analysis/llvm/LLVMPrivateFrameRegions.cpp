@@ -8,6 +8,8 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/backend/LLVMValueProvenance.h"
+#include "neverd/ir/FrameAddressWalk.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -175,18 +177,24 @@ private:
   /// What is taken from an address, and whether a run-time value moves one.
   std::vector<const llvm::Value *> Subtrahends;
   bool Indexed = false;
+  /// The values made of an address some join chooses.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Chosen;
   /// What nothing observes: values made of an address, and stores to bytes
   /// that hold no object.
   llvm::SmallSetVector<llvm::Instruction *, 8> Idle;
 };
 
 /// Whether \p I does nothing but make a value, and nothing except others that
-/// do no more reads that.
+/// do no more reads that. Nor does the caller read what is left in the return
+/// register of a function that returns no value.
 bool unobserved(const llvm::Instruction &I) {
+  const bool NoValue = llvm_value_provenance::returnsNoValue(*I.getFunction());
   llvm::SmallPtrSet<const llvm::Instruction *, 16> Seen{&I};
   llvm::SmallVector<const llvm::Instruction *, 16> Work{&I};
   while (!Work.empty()) {
     const llvm::Instruction *Value = Work.pop_back_val();
+    if (NoValue && llvm::isa<llvm::ReturnInst>(Value))
+      continue;
     if (!llvm::wouldInstructionBeTriviallyDead(Value) ||
         Seen.size() > kMaxReturnVisited)
       return false;
@@ -196,6 +204,23 @@ bool unobserved(const llvm::Instruction &I) {
         Work.push_back(Next);
   }
   return true;
+}
+
+/// The lowest bits of an address that the user of \p Operand reads or clears
+/// with a mask, or fills with a tag.
+uint64_t bitsTold(const llvm::Use &Operand) {
+  const auto *Mix = llvm::dyn_cast<llvm::BinaryOperator>(Operand.getUser());
+  if (!Mix || (Mix->getOpcode() != llvm::Instruction::And &&
+               Mix->getOpcode() != llvm::Instruction::Or))
+    return 0;
+  const auto *Literal = llvm::dyn_cast<llvm::ConstantInt>(
+      Mix->getOperand(1 - Operand.getOperandNo()));
+  if (!Literal || Literal->getBitWidth() > 64)
+    return kSyntheticStackAlignment - 1;
+  const auto Bits = static_cast<uint64_t>(Literal->getSExtValue());
+  return Mix->getOpcode() == llvm::Instruction::And && Literal->isNegative()
+             ? ~Bits
+             : Bits;
 }
 
 /// The displacement of what the user of \p Operand makes of the address
@@ -338,9 +363,15 @@ FrameSplitter::classify(llvm::Use &Operand, int64_t Disp) {
     Indexed = true;
     return As(Reads::Address);
   }
-  case llvm::Instruction::Or:
-    Indexed = true;
+  case llvm::Instruction::Or: {
+    // A tag goes into bits the stack's alignment leaves clear.
+    const auto *Tag = llvm::dyn_cast<llvm::ConstantInt>(
+        Binary->getOperand(1 - Operand.getOperandNo()));
+    Indexed |= !Tag || Tag->getValue().uge(kSyntheticStackAlignment) ||
+               (Tag->getZExtValue() &
+                (Frame.EntryOffset + static_cast<uint64_t>(Disp)));
     return As(Reads::Address);
+  }
   default:
     return std::nullopt;
   }
@@ -419,14 +450,10 @@ bool FrameSplitter::collect() {
 /// between, or a loop moves, points into the object it starts in.
 bool FrameSplitter::staysIn(size_t Region, llvm::Instruction &Choice,
                             int64_t Disp) {
-  llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
-  llvm::SmallVector<std::pair<llvm::Instruction *, int64_t>, 16> Work{
-      {&Choice, Disp}};
-  while (!Work.empty()) {
-    const auto [Value, At] = Work.pop_back_val();
-    if (!Seen.insert(Value).second)
-      continue;
-    for (llvm::Use &Operand : Value->uses()) {
+  FrameAddressWalk<llvm::Instruction *> Walk(&Choice, Disp);
+  while (const auto At = Walk.next()) {
+    Chosen.insert(At->Value);
+    for (llvm::Use &Operand : At->Value->uses()) {
       auto *User = llvm::dyn_cast<llvm::Instruction>(Operand.getUser());
       if (!User || !Budget)
         return false;
@@ -434,20 +461,23 @@ bool FrameSplitter::staysIn(size_t Region, llvm::Instruction &Choice,
       const bool Joins =
           llvm::isa<llvm::PHINode>(User) ||
           (llvm::isa<llvm::SelectInst>(User) && Operand.getOperandNo());
-      if (const auto Next = Joins ? std::optional(At) : step(Operand, At)) {
-        Work.push_back({User, *Next});
+      if (const auto Next =
+              Joins ? std::optional(At->Disp) : step(Operand, At->Disp)) {
+        Walk.leadsTo(User, *Next);
         continue;
       }
-      const auto Use = classify(Operand, At);
+      const auto Use = classify(Operand, At->Disp);
       if (!Use)
         return false;
-      if (Use->Kind == Reads::Bytes
-              ? !holds(Region, At, Use->Bytes)
-              : Use->Kind == Reads::Address && !holds(Region, At, 0))
-        return false;
+      if (Use->Kind == Reads::Bytes || Use->Kind == Reads::Address)
+        Walk.reaches(At->Disp, Use->Bytes);
     }
   }
-  return true;
+  return Walk.complete() &&
+         llvm::all_of(Walk.reached(), [&](const FrameRegion &Run) {
+           return holds(Region, Run.Begin,
+                        static_cast<uint64_t>(Run.End - Run.Begin));
+         });
 }
 
 /// Finds the region of each use. Fails where one reaches past them.
@@ -482,9 +512,10 @@ bool FrameSplitter::settle() {
       return false;
     Use.Kind = Reads::Number;
   }
-  // An index may start outside its object.
+  // An index may start outside its object. The distance of two addresses is
+  // none.
   Indexed |= llvm::any_of(Subtrahends, [&](const llvm::Value *Taken) {
-    return !Known.contains(Taken);
+    return !Known.contains(Taken) && !Chosen.contains(Taken);
   });
   return !Indexed || Objects.Indexed || Regions.size() < 2;
 }
@@ -512,9 +543,9 @@ void FrameSplitter::rewrite() {
   // A mask or an index can lead to an address as aligned as the stack from
   // one that is not.
   std::vector<bool> Handed(Regions.size(), KeepsAll),
-      TellsLowBits(Handed.size()),
       FullyAligned(Regions.size(),
                    Indexed || Objects.Indexed || Objects.ByNumber);
+  std::vector<uint64_t> Told(Regions.size(), 1);
   bool NamesEntry = false, NamesEnds = false;
   for (const FrameUse &Use : Uses) {
     if (!Use.Region) {
@@ -524,10 +555,8 @@ void FrameSplitter::rewrite() {
     if (Use.Kind != Reads::Bytes) {
       Handed[*Use.Region] = true;
       NamesEnds |= Use.Disp == Regions[*Use.Region].End;
-      const auto *Mask =
-          llvm::dyn_cast<llvm::BinaryOperator>(Use.Operand->getUser());
-      if (Mask && Mask->getOpcode() == llvm::Instruction::And)
-        TellsLowBits[*Use.Region] = true;
+      Told[*Use.Region] = std::max(Told[*Use.Region],
+                                   frameBitsAlignment(bitsTold(*Use.Operand)));
     }
     if (AsStack(Use))
       FullyAligned[*Use.Region] = true;
@@ -538,10 +567,9 @@ void FrameSplitter::rewrite() {
   for (size_t I = 0; I < Regions.size(); ++I)
     if (Handed[I])
       Pieces.push_back(
-          {Regions[I], TellsLowBits[I]
-                           ? kSyntheticStackAlignment
-                           : frameRegionAlignment(Regions[I], Frame.EntryOffset,
-                                                  FullyAligned[I])});
+          {Regions[I],
+           std::max(Told[I], frameRegionAlignment(Regions[I], Frame.EntryOffset,
+                                                  FullyAligned[I]))});
   const FrameStorage Storage =
       layOutFrameStorage(std::move(Pieces), Frame.EntryOffset, NamesEntry);
 
@@ -671,8 +699,16 @@ void FrameSplitter::rewrite() {
     }
     Use.Operand->set(Address);
   }
-  for (llvm::Instruction *Access : Idle)
-    Steps.push_back(Access);
+  // The return register of a function without a value holds a constant where
+  // the leftovers go, as where it was never set.
+  if (!Idle.empty() && llvm_value_provenance::returnsNoValue(F))
+    for (llvm::BasicBlock &BB : F)
+      if (auto *Return = llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+          Return && Return->getReturnValue())
+        Return->setOperand(0, llvm::Constant::getNullValue(F.getReturnType()));
+  for (llvm::Instruction *Reader : Idle)
+    if (!Reader->isTerminator())
+      Steps.push_back(Reader);
   for (llvm::Instruction *Old : Steps)
     if (!Old->use_empty())
       Old->replaceAllUsesWith(llvm::PoisonValue::get(Old->getType()));

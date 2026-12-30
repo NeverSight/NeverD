@@ -8,6 +8,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
 #include <map>
@@ -57,6 +58,35 @@ bool pointsFrameBelowStack(const LowBlock &Entry) {
       return true;
   }
   return false;
+}
+
+bool encodesLikeMicrosoft(llvm::ArrayRef<LowBlock> Code,
+                          const BinaryImage &Image) {
+  bool Loads = false;
+  for (const LowBlock &Block : Code)
+    for (const LowInstructionBoundary &At : Block.InstructionBoundaries) {
+      const uint8_t *Bytes = Image.readVA(At.Address, At.Size);
+      if (!Bytes)
+        return false;
+      llvm::ArrayRef<uint8_t> Left(Bytes, At.Size);
+      // The operand size, and a REX prefix.
+      if (!Left.empty() && Left.front() == 0x66)
+        Left = Left.drop_front();
+      if (!Left.empty() && (Left.front() & 0xF0) == 0x40)
+        Left = Left.drop_front();
+      // An opcode and the byte that names two registers.
+      if (Left.size() != 2 || Left[1] < 0xC0)
+        continue;
+      const bool Moves = (Left[0] & 0xFC) == 0x88;
+      const bool Computes = (Left[0] & 0xC4) == 0;
+      if (!Moves && !Computes)
+        continue;
+      // This bit tells which of the two is written.
+      if (!(Left[0] & 0x02))
+        return false;
+      Loads = true;
+    }
+  return Loads;
 }
 
 } // namespace neverd

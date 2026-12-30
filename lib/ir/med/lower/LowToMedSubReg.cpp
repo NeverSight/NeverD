@@ -591,9 +591,15 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
       // us cross more than one sub-register level (EAX→AL), and also still
       // covers the RAX→EAX case used by c_gcd (bug #157e / #154).
       for (const auto &[NKey, Reachable] : BlocksReachingUpwardRead) {
+        // An edge into a landing pad counts as one: a write ahead of a call
+        // may reach no read but the pad's.
         const bool NeededAcrossEdge =
             std::any_of(MB.Succs.begin(), MB.Succs.end(),
-                        [&](int Succ) { return Reachable.count(Succ) != 0; });
+                        [&](int Succ) { return Reachable.count(Succ) != 0; }) ||
+            std::any_of(MB.ExceptionalSuccs.begin(), MB.ExceptionalSuccs.end(),
+                        [&](const ExceptionalEdge &Edge) {
+                          return Reachable.count(Edge.BlockId) != 0;
+                        });
         if (!NeededAcrossEdge)
           continue;
         uint64_t NarOff = NKey.first;

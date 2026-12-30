@@ -6,6 +6,7 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/ir/high/HighSourceFlow.h"
 
+#include "pass/HighRuntimeEntries.h"
 #include "structure/HighSourceRegions.h"
 
 #include "neverd/ir/Limits.h"
@@ -1561,7 +1562,8 @@ class SourceFlow {
     }
     auto Candidate = [&](size_t Local) {
       return !Excluded[Local] && !Frame[Local] && !Unknown[Local] &&
-             Definitions[Local] && !AddressTaken.count(Local);
+             Definitions[Local] && !AddressTaken.count(Local) &&
+             !ExceptionUses.count(Local);
     };
     std::vector<std::pair<size_t, RegisterCopy>> Copies;
     std::vector<bool> Involved(Count);
@@ -1683,6 +1685,47 @@ class SourceFlow {
         (*Merges)[*Identity[L]] = *Identity[Root];
   }
 
+  // Pads still emitted out of line have implicit unwinder entry edges.  A
+  // local that their paths observe must not lose a reaching definition, nor
+  // share its storage with another value, merely because ordinary source
+  // control flow cannot enter them.  Conservatively protect every local
+  // observed on their paths, including continuations into the body.  Several
+  // statements may carry a pad's address, and its label precedes the first.
+  // Returns false for a pad that neither a statement nor a clause shows.
+  bool protectLandingPads() {
+    std::set<va_t> Pads = landingPads(Function);
+    if (Pads.empty())
+      return true;
+    std::set<va_t> Shown;
+    std::vector<size_t> Pending;
+    for (size_t I = 0; I < Nodes.size(); ++I) {
+      spend();
+      if (!Pads.count(Nodes[I].Address))
+        continue;
+      Shown.insert(Nodes[I].Address);
+      Pending.push_back(I);
+    }
+    std::vector<bool> Seen(Nodes.size());
+    while (!Pending.empty()) {
+      spend();
+      const size_t I = Pending.back();
+      Pending.pop_back();
+      if (Seen[I])
+        continue;
+      Seen[I] = true;
+      spend(Nodes[I].Uses.size() + Nodes[I].Next.size());
+      ExceptionUses.insert(Nodes[I].Uses.begin(), Nodes[I].Uses.end());
+      Pending.insert(Pending.end(), Nodes[I].Next.begin(), Nodes[I].Next.end());
+    }
+    walkStmts(Function.Body, [&](const HighStmt &S) {
+      for (const HighEHClause &Clause : S.EHClauses) {
+        Shown.insert(Clause.HandlerVA);
+        Shown.insert(Clause.LandingPadVAs.begin(), Clause.LandingPadVAs.end());
+      }
+    });
+    return std::includes(Shown.begin(), Shown.end(), Pads.begin(), Pads.end());
+  }
+
   std::optional<size_t> build() {
     node(); // Node zero is the emitted function's fallthrough exit.
     size_t Entry = block(Function.Body, 0, {}, 1);
@@ -1705,31 +1748,9 @@ class SourceFlow {
     // The outer validator can still inventory independent expressions.
     if (MissingTarget)
       return std::nullopt;
-    if (DeadCopies && Function.ExceptionMetadata &&
-        Function.ExceptionMetadata->Itanium) {
-      // Pads still emitted out of line have implicit unwinder entry edges.
-      // They must not lose a reaching definition merely because ordinary
-      // source control flow cannot enter them. Conservatively protect every
-      // local observed on their paths, including continuations into the body.
-      std::vector<size_t> Pending;
-      for (const auto &Site : Function.ExceptionMetadata->Itanium->CallSites)
-        if (Site.LandingPadVA)
-          if (auto It = Labels.find(Site.LandingPadVA);
-              It != Labels.end() && It->second != NoNode)
-            Pending.push_back(It->second);
-      std::vector<bool> Seen(Nodes.size());
-      while (!Pending.empty()) {
-        spend();
-        const size_t I = Pending.back();
-        Pending.pop_back();
-        if (Seen[I])
-          continue;
-        Seen[I] = true;
-        spend(Nodes[I].Uses.size() + Nodes[I].Next.size());
-        ExceptionUses.insert(Nodes[I].Uses.begin(), Nodes[I].Uses.end());
-        Pending.insert(Pending.end(), Nodes[I].Next.begin(),
-                       Nodes[I].Next.end());
-      }
+    if ((DeadCopies || Merges) && !protectLandingPads()) {
+      Diagnostics.Complete = false;
+      return std::nullopt;
     }
     // Refinement can bypass a repeated test. A rewrite needs its actual
     // occurrence and both edges, even when one has no feasible execution.

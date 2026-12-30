@@ -152,6 +152,45 @@ catch:
   EXPECT_EQ(Clause.find("goto"), llvm::StringRef::npos) << Function;
 }
 
+// A handler that only calls, laid out right before the block it goes on at.
+// A block of one call that only a jump from later text reaches prints with that
+// jump. The pad's return, which lies at the end of the function, is no jump of
+// the text. Before, the call printed nowhere.
+TEST(SEHRangeExit, AHandlersOnlyCallPrints) {
+  const std::string Function = printedFunction(R"ir(
+define void @once(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  br label %begin
+begin:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %dispatch
+body:
+  invoke void @work(i32 %a) to label %end unwind label %dispatch
+end:
+  invoke void @llvm.seh.try.end() to label %out unwind label %dispatch
+handler:
+  call void @work(i32 41)
+  br label %out
+out:
+  call void @work(i32 99)
+  ret void
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "once");
+  ASSERT_FALSE(Function.empty());
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+  const llvm::StringRef Text(Function);
+  EXPECT_EQ(Text.count("work(41)") + Text.count("work(0x29)"), 1u) << Function;
+  EXPECT_EQ(Text.count("work(99)") + Text.count("work(0x63)"), 1u) << Function;
+  const llvm::StringRef Clause = braced(Function, "__except (");
+  EXPECT_TRUE(Clause.contains("work(41)") || Clause.contains("work(0x29)"))
+      << Function;
+}
+
 // The handler goes on at a block printed later than the one after the
 // statement, which the try's end goes on at. Before, the clause printed
 // nothing and the handler returned the try's value.

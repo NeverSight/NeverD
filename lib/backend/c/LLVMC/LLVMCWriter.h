@@ -15,6 +15,7 @@
 #define NEVERD_LIB_BACKEND_C_LLVMC_LLVMCWRITER_H
 
 #include "../CIdentifier.h"
+#include "../COFFSEHHolds.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
 #include "../CallArgumentConstants.h"
@@ -256,6 +257,17 @@ public:
   void writeAnalysisOnlyFunction(llvm::Function &Fn);
   void writeFunctionProjection(llvm::Function &Fn);
   void renderFunctionProjection(llvm::Function &Fn);
+  /// Put what the `__try`s of \p Fn need into its finished text.
+  void finishHolds(const llvm::Function &Fn, std::string &Text);
+  /// The names \p Fn calls routines by.
+  llvm::StringSet<> calledRoutines(const llvm::Function &Fn) const;
+  /// Whether \p Fn, printed as \p Tokens, computes with general registers
+  /// alone (X86/X64GeneralRegisters.h). It calls the \p Routines.
+  bool fitsGeneralRegisters(const llvm::Function &Fn,
+                            llvm::ArrayRef<csyntax::Token> Tokens,
+                            const llvm::StringSet<> &Routines) const;
+  /// Begin the `__try` whose handler \p Dispatch enters.
+  void writeSEHTryOpen(const llvm::BasicBlock *Dispatch, int Indent);
   void setupFunction(llvm::Function &Fn);
   void emitFunctionDecls(llvm::Function &Fn);
   void scanReferencedBlocks(llvm::Function &Fn);
@@ -746,6 +758,9 @@ public:
   prototypedParamCount(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
+  /// Whether the local function passes its first argument to the UCRT
+  /// narrow formatter without using it as a data address.
+  bool forwardsPrintFormat(const llvm::CallBase &Call) const;
   /// The C library routine \p Call reaches, directly or through its import,
   /// whose declaration types its arguments and result: one a header the unit
   /// includes declares, or one the runtime's tables type (Prototype), which
@@ -950,6 +965,8 @@ public:
   const llvm::LoadInst *n32ExtendedCalleeLoad(const llvm::Value *Callee) const;
   /// resolveImportCalleeName before UserImportIdentifiers renames it.
   std::string importCalleeCName(const llvm::Value *Callee) const;
+  bool isNamedImportCalleeUse(const llvm::Use &U) const;
+  bool isImportCalleeOnlyCast(const llvm::Instruction &Inst) const;
   bool isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const;
   bool isInlineFrameFill(const llvm::CallBase &Call) const;
   /// The routine that a copy or a fill LLVM knows by itself prints as a call
@@ -1105,7 +1122,8 @@ public:
                               const llvm::Value *Operand);
   std::string blockLabel(const llvm::BasicBlock *BB);
   std::string binopStr(unsigned Opcode, const std::string &LHS,
-                       const std::string &RHS, llvm::Type *Ty);
+                       const std::string &RHS, llvm::Type *Ty,
+                       const llvm::Value *Right);
   std::string integerPointerOperandStr(const llvm::Value *Operand,
                                        const llvm::CallBase *Call = nullptr,
                                        unsigned ArgIdx = 0);
@@ -1192,6 +1210,7 @@ public:
   CSourceRecorder *SourceRecorder = nullptr;
   const LLVMCInstructionAddresses *SourceAddresses = nullptr;
   const RelocationProvenanceIndex *Relocations = nullptr;
+  mutable CDataSymbolSizes SymbolSizes;
   /// The operation currently consuming an unavailable value. Inline rendering
   /// establishes its own context, so cached expressions never inherit a
   /// caller's address or the unknown seed's definition site.
@@ -1270,6 +1289,14 @@ public:
   // Shared SEH handlers can resume a loop across several protected ranges.
   // Preserve their individual block scopes and explicit CFG edges.
   bool ExplicitSEHBlockScopes = false;
+  /// The dispatches whose `__try`s begin with a hold (COFFSEHHolds.h), and
+  /// those of them that a printed one did.
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 4> HeldDispatches;
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 4> PrintedHolds;
+  /// What the definition being written asks for besides.
+  c_stub::FaultCare HeldCare = c_stub::FaultCare::None;
+  /// Those of COFFSEHHolds.h that the unit's definitions say.
+  c_stub::SEHHoldNames HoldNames;
   /// Protected memory reads that need their own Win32 unwind edge.
   llvm::SmallPtrSet<const llvm::LoadInst *, 8> RegistrationReads;
   /// Original Win32 CRT captures used by a nested source cleanup.
@@ -1406,6 +1433,14 @@ public:
     return Header && IncludedHeaders.count(Header);
   }
   mutable CProjectionIdentifierAllocator ImageIdentifierAllocator;
+  // Raw inttoptr constants can address an unnamed read-only table when
+  // there is no LLVM global for it. All offsets share the same storage.
+  struct ImageTextStorage {
+    std::string Name;
+    llvm::ArrayRef<uint8_t> Bytes;
+  };
+  mutable std::map<va_t, ImageTextStorage> ImageTextArrays;
+  std::optional<std::string> imageTextAddress(va_t Address) const;
   mutable std::map<va_t, std::string> ImageObjectNames;
   /// The name the image's data symbol at \p Addr gives the object there, and
   /// the symbol as C spells it, which namedImageObject spells an identifier

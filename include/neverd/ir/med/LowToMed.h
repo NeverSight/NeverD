@@ -58,6 +58,10 @@ public:
   /// the caller. Ordinary machine conversion uses the three-argument form.
   MedFunc convert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
                   const FixedIntegerCallArguments *BoundEntry);
+  /// Inspect a callee omitted from the unit. The temporary body is used
+  /// only to infer its signature and must never be emitted.
+  MedFunc convertCallSignature(const LowFunc &Low, Arch TheArch,
+                               BinaryFormat Fmt);
 
   /// Provide the fully loaded image while converting pipeline-owned LowIR.
   /// Constant propagation uses this immutable layout evidence to avoid
@@ -573,7 +577,7 @@ private:
                                    uint16_t PointerSize);
   void detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                 const FixedIntegerCallArguments *BoundEntry,
-                const X86LinuxCall *LinuxEntry);
+                const X86LinuxCall *LinuxEntry, bool ForCallSignature);
   void simplifyCfg(MedFunc &Func);
   /// Split an ARM instruction-local predicate guard from the effects it
   /// controls before SSA construction.  The skip and effect edges then receive
@@ -630,9 +634,14 @@ private:
   /// jumps leaves them runtime calls: the conversion runs again without them.
   bool SEHLocalUnwindExitsEnabled = true;
   bool ModeledSEHLocalUnwindExits = false;
+  MedFunc convertWithUnwindFallback(const LowFunc &SourceLow, Arch TheArch,
+                                    BinaryFormat Fmt,
+                                    const FixedIntegerCallArguments *BoundEntry,
+                                    bool ForCallSignature);
   MedFunc convertFunction(const LowFunc &SourceLow, Arch TheArch,
                           BinaryFormat Fmt,
-                          const FixedIntegerCallArguments *BoundEntry);
+                          const FixedIntegerCallArguments *BoundEntry,
+                          bool ForCallSignature);
   const LowSEHRuntimeMemory *SEHRuntimeMemory = nullptr;
   const std::map<va_t, ObjCBlockCaptureCallFields> *ObjCBlockCaptureFields =
       nullptr;

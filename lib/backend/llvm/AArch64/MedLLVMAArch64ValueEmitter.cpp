@@ -26,10 +26,12 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
@@ -38,6 +40,7 @@
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
@@ -54,6 +57,28 @@ llvm::Value *
 MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                                           llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+
+  if (IC == I::A64_WindowsLseProbe) {
+    if (!AnalysisRecoveryForSource || !Img ||
+        Img->Format != BinaryFormat::COFF || !Op.NumInputs ||
+        !aarch64WindowsLseShapeIsValid(Op.NumInputs - 1, Op.Output.Size,
+                                       Op.IntrinsicOutputs.size()))
+      throw std::invalid_argument(kMalformedAArch64WindowsLse);
+    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(), false);
+    const llvm::StringRef Name = intrinsicCName(IC);
+    llvm::Function *Probe = Mod->getFunction(Name);
+    if (Mod->getNamedValue(Name)) {
+      if (!Probe || !Probe->isDeclaration() ||
+          Probe->getFunctionType() != Type ||
+          !Probe->hasFnAttribute(kAArch64WindowsLseAttribute))
+        throw std::invalid_argument("conflicting Windows ARM64 LSE routine");
+    } else {
+      Probe = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                     Name, *Mod);
+      Probe->addFnAttr(kAArch64WindowsLseAttribute);
+    }
+    return Builder.CreateCall(Probe, {}, "lse.feature");
+  }
 
   if (IC == I::A64_LinuxAlternativeApplied) {
     if (Op.Output.Size != 4 || Op.NumInputs < 2 || !Op.Inputs[1].isConst())

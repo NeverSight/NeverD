@@ -1267,10 +1267,12 @@ struct CxxFixture {
   std::vector<std::string> Flags;
   /// Whether each of \p Functions calls through the support routine.
   bool Bridged = true;
+  /// The levels the fixture is built at.
+  std::vector<std::string> Levels = {"-O0", "-O2"};
 };
 
-/// Builds \p F's fixture at -O0 and -O2, translates its functions to LLVM C
-/// and to HighC with their closure (Translation), and runs, for each
+/// Builds \p F's fixture at each of its levels, translates its functions to
+/// LLVM C and to HighC with their closure (Translation), and runs, for each
 /// argument list, the program built from that C, the support library the
 /// CLI writes and the rest of the fixture: it must print what the original
 /// prints and end as it ends.
@@ -1312,7 +1314,7 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
   const std::string Support = Dir.file("support");
   const std::string Source = Dir.file("fixture.cpp");
   ASSERT_TRUE(writeFile(Source, F.Source));
-  for (const char *Level : {"-O0", "-O2"})
+  for (const std::string &Level : F.Levels)
     for (const bool LLVMC : {true, false}) {
       SCOPED_TRACE(Level);
       SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
@@ -1333,7 +1335,8 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
       ASSERT_EQ(Want.front().first, 0) << Want.front().second;
       ASSERT_EQ(Want.front().second, F.Expected);
 
-      Translation Translated(Clang, Original, LLVMC, Level, Dir, Support);
+      Translation Translated(Clang, Original, LLVMC, Level.c_str(), Dir,
+                             Support);
       Translated.add(F.Functions, F.Bridged);
       if (testing::Test::HasFatalFailure())
         return;
@@ -2139,6 +2142,105 @@ TEST(ItaniumSourceEH, APadReadsTheRegistersOfTheCallThatThrewWithGCC) {
   expectTranslatedRunsAsOriginal(F);
 }
 
+/// Two translated functions whose one call-site range also holds a way out of
+/// them: `marked` writes what its inlined destructor writes and restores its
+/// caller's registers between its two calls, and `noted` restores them alone.
+/// Their landing pads read registers of the call that threw, and `noted`'s an
+/// array whose address its calls take.
+constexpr const char *WayOutFixture = R"cpp(
+#include <cstdio>
+
+extern "C" __attribute__((noinline)) int step(int at, int fail, int *note) {
+    note[at & 1] = at * 10;
+    if (at == fail)
+        throw at;
+    return at + fail;
+}
+
+extern "C" __attribute__((noinline)) int sum(const int *note, int more) {
+    return note[0] * 100 + note[1] + more;
+}
+
+#ifndef NEVERD_TRANSLATED
+struct Mark {
+    int *left;
+    int mark;
+    ~Mark() { *left = mark; }
+};
+
+extern "C" __attribute__((noinline)) int marked(int mark, int fail, int *left) {
+    int notes[2] = {mark, mark};
+    Mark guard{left, mark};
+    const int first = step(1, fail, notes);
+    if (__builtin_expect(first > 5, 1))
+        return first;
+    return first * step(2, fail, notes) + notes[0];
+}
+
+extern "C" __attribute__((noinline)) int noted(int mark, int fail, int *left) {
+    int notes[2] = {mark, mark};
+    try {
+        const int first = step(1, fail, notes);
+        if (__builtin_expect(first > 5, 1))
+            return first;
+        return first * step(2, fail, notes);
+    } catch (...) {
+        *left = sum(notes, mark);
+        throw;
+    }
+}
+#else
+extern "C" int marked(int mark, int fail, int *left);
+extern "C" int noted(int mark, int fail, int *left);
+#endif
+
+int main() {
+    int (*const runs[])(int, int, int *) = {marked, noted};
+    for (auto *run : runs)
+        for (int fail = 1; fail <= 5; fail += fail < 3 ? 1 : 2) {
+            int left = 0;
+            try {
+                const int got = run(40, fail, &left);
+                std::printf("%d: %d, left %d\n", fail, got, left);
+            } catch (int at) {
+                std::printf("%d: failed at %d, left %d\n", fail, at, left);
+            }
+        }
+}
+)cpp";
+
+constexpr const char *WayOutExpected = "1: failed at 1, left 40\n"
+                                       "2: failed at 2, left 40\n"
+                                       "3: 40, left 40\n"
+                                       "5: 6, left 40\n"
+                                       "1: failed at 1, left 4050\n"
+                                       "2: failed at 2, left 2050\n"
+                                       "3: 20, left 0\n"
+                                       "5: 6, left 0\n";
+
+TEST(ItaniumSourceEH, APadSeesNoRegisterAWayOutRestored) {
+  // Before, the pad joined what the way out leaves in the registers: LLVM C
+  // took the stores that save them for ones the pad reads, whose values only
+  // the caller knows, and stopped at the function's entry.
+  CxxFixture F;
+  F.Source = WayOutFixture;
+  F.Functions = {"marked", "noted"};
+  F.Expected = WayOutExpected;
+  F.Compiler = CxxCompiler::Clang;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+TEST(ItaniumSourceEH, APadSeesNoRegisterAWayOutRestoredWithGCC) {
+  CxxFixture F;
+  F.Source = WayOutFixture;
+  F.Functions = {"marked", "noted"};
+  F.Expected = WayOutExpected;
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
 TEST(ItaniumSourceEH, TheGraphDrawsTheCallsOfOneRowAsOneBlock) {
   // The CFG ends a block at each call that unwinds into a landing pad, so the
   // pad reads the state at that call; the graph, as IDA's, draws the three
@@ -2317,6 +2419,564 @@ TEST(ItaniumSourceEH, AColdPartThrowsPastItsHotPartWithGCC) {
   // At -O2 the hot part calls nothing through the support routine.
   F.Bridged = false;
   expectTranslatedRunsAsOriginal(F);
+}
+
+/// GCC at -O2 begins the cold part of `relay` with the landing pad that ends
+/// its handler, behind a `nop`. What the handler throws runs the guard and
+/// passes on to the caller.
+constexpr const char *ColdPadFixture = R"cpp(
+#include <cstdio>
+
+int fails;
+extern "C" __attribute__((noinline)) int step(int at) {
+    std::printf(" step %d", at);
+    if (fails >> at & 1)
+        throw at * 10;
+    return at + 5;
+}
+extern "C" __attribute__((noinline)) void leave(int id) noexcept {
+    std::printf(" leave %d", id);
+}
+
+#ifndef NEVERD_TRANSLATED
+struct Guard {
+    int id;
+    ~Guard() { leave(id); }
+};
+extern "C" __attribute__((noinline)) int relay(int first) {
+    Guard guard{first};
+    int sum = step(first);
+    try {
+        sum += step(first + 1);
+    } catch (...) {
+        sum ^= step(first + 2);
+    }
+    return sum;
+}
+#else
+extern "C" int relay(int first);
+#endif
+
+int main() {
+    const int sets[] = {0, 2, 4, 8, 12};
+    for (int set : sets) {
+        fails = set;
+        try {
+            const int sum = relay(1);
+            std::printf(": %d\n", sum);
+        } catch (int at) {
+            std::printf(": failed at %d\n", at);
+        }
+    }
+}
+)cpp";
+
+TEST(ItaniumSourceEH, AColdPartThatBeginsWithAPadIsItsFunctionsWithGCC) {
+  CxxFixture F;
+  F.Source = ColdPadFixture;
+  F.Functions = {"relay"};
+  F.Expected = " step 1 step 2 leave 1: 13\n"
+               " step 1 leave 1: failed at 10\n"
+               " step 1 step 2 step 3 leave 1: 14\n"
+               " step 1 step 2 leave 1: 13\n"
+               " step 1 step 2 step 3 leave 1: failed at 30\n";
+  F.Compiler = CxxCompiler::Gnu;
+  F.Flags = {};
+  expectTranslatedRunsAsOriginal(F);
+}
+
+/// Small shapes of `try`, handler, loop and guard, each called with every one
+/// of its calls throwing in turn.  A sum over what the calls print stands for
+/// it; any argument prints the text itself.
+constexpr const char *SmallShapesFixture = R"cpp(
+#include <cstdarg>
+#include <cstdio>
+
+struct Err {
+    int code;
+};
+struct Sub : Err {
+    int more;
+};
+
+int fails, calls;
+bool all;
+unsigned sum;
+void say(const char *format, ...) {
+    char text[64];
+    va_list rest;
+    va_start(rest, format);
+    std::vsnprintf(text, sizeof text, format, rest);
+    va_end(rest);
+    for (const char *at = text; *at; ++at)
+        sum = (sum ^ (unsigned char)*at) * 16777619u;
+    if (all)
+        std::printf("%s", text);
+}
+
+/// The call that counts to `fails` throws what `id` says.
+extern "C" __attribute__((noinline)) int step(int id, int v) {
+    say(" s%d:%d", id, v);
+    if (++calls == fails) {
+        switch (id % 4) {
+        case 0:
+            throw id;
+        case 1:
+            throw Err{id};
+        case 2:
+            throw Sub{{id}, v};
+        default:
+            throw (long)id;
+        }
+    }
+    return v * 3 + id;
+}
+extern "C" __attribute__((noinline)) void leave(int id, int v) {
+    say(" l%d:%d", id, v);
+}
+
+#ifndef NEVERD_TRANSLATED
+#define FN extern "C" __attribute__((noinline)) int
+struct Ref {
+    int id;
+    int &v;
+    ~Ref() { leave(id, v); }
+};
+struct Add {
+    int id;
+    int &v;
+    ~Add() {
+        v += id;
+        if (v & 1)
+            leave(id, v * 2);
+    }
+};
+
+// The handler throws on, or makes two calls.
+FN throwsOn(int a, int b) {
+    int x = a, y = a * 7;
+    Ref guard{2, y};
+    try {
+        y ^= step(15, 1);
+    } catch (long) {
+        y = -6;
+        if (x > y)
+            throw;
+        y = step(20, x);
+        x ^= step(22, a);
+    }
+    return x + y;
+}
+// Handlers in a handler, some of them empty.
+FN handlersInside(int a, int b) {
+    int x = a, y = 26, z = a + b;
+    try {
+        x ^= step(4, x);
+    } catch (Sub &) {
+        try {
+            y += step(6, y);
+        } catch (const Err &) {
+        } catch (int) {
+            try {
+                y = step(8, z);
+            } catch (const Err &) {
+            }
+            step(23, x);
+        }
+    }
+    return x + y + z;
+}
+// The innermost of three handlers loops.
+FN loopInside(int a, int b) {
+    int x = a + b, y = a, z = a * 7;
+    try {
+        x += step(2, y);
+    } catch (int) {
+        try {
+            step(11, z);
+        } catch (Sub &) {
+            x = step(12, a);
+            try {
+                step(13, 48);
+            } catch (long) {
+                for (int i = 0; i < 2; ++i)
+                    y += step(16, y);
+            }
+        }
+    }
+    return x + y + z + 11;
+}
+// A guard outlives a loop that returns.
+FN returnsInALoop(int a, int b) {
+    int x = b, y = b, z = 21, w = a;
+    Add guard{1, x};
+    for (int i = 0; i < (w & 3) + 1; ++i) {
+        if (x < a)
+            return w & 42;
+        x = step(4, 81);
+        x = b ^ x;
+        z += i;
+    }
+    return x + y + z + w;
+}
+// One `try` around two loops.
+FN twoLoops(int a, int b) {
+    int x = 6, y = b, z = a + b;
+    try {
+        for (int i = 0; i < (b & 3) + 1; ++i)
+            y ^= step(10, 2);
+        for (int i = 0; i < (x & 1) + 1; ++i) {
+            y = step(15, x);
+            x = y;
+            z += i;
+        }
+    } catch (const Err &) {
+    }
+    return x + y + z;
+}
+// One around a loop and a `return`.
+FN returnsBehindALoop(int a, int b) {
+    int x = a + b, y = (a - a) * a;
+    try {
+        for (int i = 0; i < 4; ++i)
+            x ^= step(3, a);
+        if (y >= b)
+            return 78;
+        x = step(6, x);
+    } catch (const Err &) {
+    }
+    return x + y;
+}
+// The handler finds a value as it was before the call that threw.
+FN countsBefore(int a, int b) {
+    int x = a, y = a, z = a;
+    try {
+        for (int i = 0; i < 4; ++i) {
+            z += step(3, 2);
+            y = (y ^ 13) & -9;
+        }
+    } catch (int) {
+    }
+    return x + y + z;
+}
+// The same with the value in a slot of the frame.
+FN keepsInItsFrame(int a, int b) {
+    int x = 98, y = b, z = 21;
+    try {
+        x ^= step(7, 78);
+    } catch (Sub &) {
+        try {
+            if (x < b) {
+                x += step(25, z);
+            } else {
+                x = a;
+                z = step(26, a);
+            }
+        } catch (const Err &e) {
+            y = e.code;
+        }
+        z += step(31, a);
+        y ^= step(33, b);
+        if (a < 4) {
+            try {
+                step(41, -2);
+            } catch (const Err &) {
+                y = 83;
+            } catch (...) {
+                z = b;
+            }
+        }
+    }
+    return x + y + z;
+}
+// A value read from the frame before a call writes there, used behind it.
+FN readsBeforeACall(int a, int b) {
+    int x = 25, y = a, z = a * 7;
+    for (int i = 0; i < 4; ++i) {
+        if (a > a + a)
+            step(3, b);
+        if (x + b < x) {
+            z = a;
+            x = y * 77;
+        }
+        y += i;
+    }
+    if (x < a) {
+        try {
+            z ^= step(35, b);
+        } catch (int) {
+            for (int i = 0; i < 2; ++i)
+                y += step(44, z - (a + b));
+        }
+    } else {
+        z = x >> 1;
+        x = step(67, z);
+    }
+    x = z * x;
+    return x + y + z;
+}
+FN shiftsBeforeACall(int a, int b) {
+    int x = b, y = a + b, z = a * 7;
+    try {
+        step(5, y);
+    } catch (long) {
+        for (int i = 0; i < (x & 1) + 1; ++i)
+            step(25, x);
+    }
+    try {
+        z = z >> 4;
+        z = step(40, z);
+    } catch (long) {
+        Add guard{49, z};
+        step(50, y);
+    }
+    return x + y + z;
+}
+// The guard reads what the calls before the throw left of its sum.
+FN guardsASum(int a, int b) {
+    int x = a * 7, y = b, z = a * 7;
+    Add guard{2, x};
+    x += step(3, z);
+    y += step(4, 72);
+    return x + y + z;
+}
+#else
+#define FN extern "C" int
+FN throwsOn(int, int);
+FN handlersInside(int, int);
+FN loopInside(int, int);
+FN returnsInALoop(int, int);
+FN twoLoops(int, int);
+FN returnsBehindALoop(int, int);
+FN countsBefore(int, int);
+FN keepsInItsFrame(int, int);
+FN readsBeforeACall(int, int);
+FN shiftsBeforeACall(int, int);
+FN guardsASum(int, int);
+#endif
+
+void run(const char *name, int (*function)(int, int)) {
+    constexpr int inputs[][2] = {{1, 2}, {6, -3}, {0, 11}, {-5, 40}, {3, 5}};
+    sum = 2166136261u;
+    for (const auto &[a, b] : inputs)
+        for (fails = 0; fails < 15; ++fails) {
+            calls = 0;
+            say("%s(%d, %d) %d:", name, a, b, fails);
+            try {
+                say(" = %d", function(a, b));
+            } catch (int value) {
+                say(" int %d", value);
+            } catch (Sub &error) {
+                say(" sub %d %d", error.code, error.more);
+            } catch (Err &error) {
+                say(" err %d", error.code);
+            } catch (long value) {
+                say(" long %ld", value);
+            }
+            say("\n");
+            if (calls < fails)
+                break;
+        }
+    std::printf("%s %08x\n", name, sum);
+}
+
+int main(int argc, char **) {
+    all = argc > 1;
+#define RUN(name) run(#name, name)
+    RUN(throwsOn);
+    RUN(handlersInside);
+    RUN(loopInside);
+    RUN(returnsInALoop);
+    RUN(twoLoops);
+    RUN(returnsBehindALoop);
+    RUN(countsBefore);
+    RUN(keepsInItsFrame);
+    RUN(readsBeforeACall);
+    RUN(shiftsBeforeACall);
+    RUN(guardsASum);
+}
+)cpp";
+
+/// The shapes at the levels that keep them in the registers and slots of one
+/// frame.
+CxxFixture smallShapes(CxxCompiler Compiler) {
+  CxxFixture F;
+  F.Source = SmallShapesFixture;
+  F.Functions = {"throwsOn",          "handlersInside",  "loopInside",
+                 "returnsInALoop",    "twoLoops",        "returnsBehindALoop",
+                 "countsBefore",      "keepsInItsFrame", "readsBeforeACall",
+                 "shiftsBeforeACall", "guardsASum"};
+  F.Expected = "throwsOn eaeccd21\n"
+               "handlersInside 18c19faf\n"
+               "loopInside 05c214dd\n"
+               "returnsInALoop d995f2a9\n"
+               "twoLoops 88cdb586\n"
+               "returnsBehindALoop 3782c57f\n"
+               "countsBefore 49e2c648\n"
+               "keepsInItsFrame 4973c844\n"
+               "readsBeforeACall 9fbcdf75\n"
+               "shiftsBeforeACall 3fbf73f2\n"
+               "guardsASum 83dd8009\n";
+  F.Compiler = Compiler;
+  F.Levels = {"-O1", "-O2"};
+  return F;
+}
+
+TEST(ItaniumSourceEH, SmallShapesRunAsWritten) {
+  expectTranslatedRunsAsOriginal(smallShapes(CxxCompiler::Clang));
+}
+
+TEST(ItaniumSourceEH, SmallShapesRunAsWrittenWithGCC) {
+  expectTranslatedRunsAsOriginal(smallShapes(CxxCompiler::Gnu));
+}
+
+/// Functions with ways that end in the process: the pad all of their calls
+/// share finds the guarded value as each call left it, on those ways too.
+constexpr const char *EndingWaysFixture = R"cpp(
+#include <cstdio>
+#include <cstdlib>
+
+/// Throws its number where the caller asks for that.
+extern "C" __attribute__((noinline)) void step(int id, int thrown) {
+    if (id == thrown)
+        throw id;
+    std::printf(" %d", id);
+}
+extern "C" __attribute__((noinline)) void leave(int v) {
+    std::printf(" left %d", v);
+}
+
+#ifndef NEVERD_TRANSLATED
+#define FN extern "C" __attribute__((noinline)) int
+struct Guard {
+    int &v;
+    ~Guard() { leave(v); }
+};
+FN work(int n, int thrown) {
+    int v = 0;
+    Guard guard{v};
+    step(1, thrown);
+    v = 1;
+    step(2, thrown);
+    v = 2;
+    if (n > 5) {
+        v = 7;
+        step(3, thrown);
+        std::fflush(nullptr);
+        std::abort();
+    }
+    step(4, thrown);
+    v = 3 + n;
+    step(5, thrown);
+    return v;
+}
+FN loops(int n, int thrown) {
+    int v = 0;
+    Guard guard{v};
+    for (int i = 0; i < n; ++i) {
+        step(10 + i, thrown);
+        v += i * 3;
+        if (v > 30) {
+            v = -1;
+            step(9, thrown);
+            __builtin_trap();
+        }
+    }
+    return v;
+}
+FN picks(int n, int thrown) {
+    int v = 5;
+    Guard guard{v};
+    switch (n) {
+    case 0:
+        step(20, thrown);
+        v = 50;
+        step(21, thrown);
+        break;
+    case 1:
+        v = 60;
+        step(22, thrown);
+        v = 61;
+        step(23, thrown);
+        std::abort();
+    case 2:
+        v = 70;
+        step(24, thrown);
+        v = 71;
+        break;
+    default:
+        v = 80;
+        step(25, thrown);
+        std::abort();
+    }
+    step(26, thrown);
+    return v + n;
+}
+#else
+extern "C" int work(int, int);
+extern "C" int loops(int, int);
+extern "C" int picks(int, int);
+#endif
+
+void run(int (*function)(int, int), int n, int thrown) {
+    try {
+        std::printf(" = %d\n", function(n, thrown));
+    } catch (int id) {
+        std::printf(" threw %d\n", id);
+    }
+}
+
+int main() {
+    run(work, 2, 0);
+    run(work, 2, 2);
+    run(work, 2, 5);
+    run(work, 9, 1);
+    run(work, 9, 2);
+    run(work, 9, 3);
+    run(loops, 4, 0);
+    run(loops, 4, 12);
+    run(loops, 9, 9);
+    run(picks, 0, 0);
+    run(picks, 0, 21);
+    run(picks, 1, 22);
+    run(picks, 1, 23);
+    run(picks, 2, 24);
+    run(picks, 2, 26);
+    run(picks, 3, 25);
+}
+)cpp";
+
+CxxFixture endingWays(CxxCompiler Compiler) {
+  CxxFixture F;
+  F.Source = EndingWaysFixture;
+  F.Functions = {"work", "loops", "picks"};
+  F.Expected = " 1 2 4 5 left 5 = 5\n"
+               " 1 left 1 threw 2\n"
+               " 1 2 4 left 5 threw 5\n"
+               " left 0 threw 1\n"
+               " 1 left 1 threw 2\n"
+               " 1 2 left 7 threw 3\n"
+               " 10 11 12 13 left 18 = 18\n"
+               " 10 11 left 3 threw 12\n"
+               " 10 11 12 13 14 15 left -1 threw 9\n"
+               " 20 21 26 left 50 = 50\n"
+               " 20 left 50 threw 21\n"
+               " left 60 threw 22\n"
+               " 22 left 61 threw 23\n"
+               " left 70 threw 24\n"
+               " 24 left 71 threw 26\n"
+               " left 80 threw 25\n";
+  F.Compiler = Compiler;
+  F.Levels = {"-O1", "-O2"};
+  return F;
+}
+
+TEST(ItaniumSourceEH, APadSeesItsValueOnWaysThatEnd) {
+  expectTranslatedRunsAsOriginal(endingWays(CxxCompiler::Clang));
+}
+
+TEST(ItaniumSourceEH, APadSeesItsValueOnWaysThatEndWithGCC) {
+  expectTranslatedRunsAsOriginal(endingWays(CxxCompiler::Gnu));
 }
 
 /// C compiled with -fexceptions: a frame whose cleanup __gcc_personality_v0

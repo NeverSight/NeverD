@@ -1796,6 +1796,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // discard that prefix, including any address-taken frame input.
       const bool CompleteSetup =
           CI->ArgumentsFromPrototype ||
+          (TargetArch == Arch::X86 && !ResolvedSlot &&
+           call_args_detail::callerCleansI386Pushes(Scan, *CI)) ||
           (TargetArch == Arch::X86 && CI->IsIndirect &&
            CI->ArgumentsInCalleeRegisterOrder && CI->SourceCalleeType &&
            !CI->SourceCallHint) ||
@@ -1850,14 +1852,25 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         // The scan gives such a call its stack arguments, though not the
         // incoming ones a tail jump passes on untouched, which recovery
         // promotes to stack parameters.
+        size_t Checked = Recovered;
         if (Convention->RegparmOnlyForInternalCalls) {
-          Recovered = 0;
-          while (Recovered < CI->Args.size() &&
-                 CI->Args[Recovered].Kind == MedVar::Param &&
-                 CI->Args[Recovered].RegOff == kNoParamReg)
-            ++Recovered;
+          size_t Scanned = 0;
+          while (Scanned < Found.size() && Found[Scanned])
+            ++Scanned;
+          // Nor the words pushed before the call that computes another
+          // argument, where recovery finds every word of the list.
+          if (Convention->ArgumentsPushed && Recovered > Scanned) {
+            Checked = 0;
+          } else {
+            Recovered = 0;
+            while (Recovered < CI->Args.size() &&
+                   CI->Args[Recovered].Kind == MedVar::Param &&
+                   CI->Args[Recovered].RegOff == kNoParamReg)
+              ++Recovered;
+            Checked = Recovered;
+          }
         }
-        for (size_t K = 0; K < Recovered; ++K) {
+        for (size_t K = 0; K < Checked; ++K) {
           JoinsSeen.clear();
           if (!SetInFunction(CI->Args[K])) {
             Recovered = K;

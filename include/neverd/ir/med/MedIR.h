@@ -295,6 +295,9 @@ struct MedOp {
   /// Which registers this call keeps where that is not the platform
   /// convention's (CallRegisterContract, decided by callRegisterContractOf).
   CallRegisterContract RegisterContract = CallRegisterContract::Platform;
+  /// Register families changed by a direct call to an i386 finally body
+  /// with no proved value on normal return. Source projection only.
+  uint8_t FinallyClobberedGPRs = 0;
   /// GPR families (see CallRegisterEffects.h) the direct callee provably
   /// never writes, so SSA keeps their pre-call values across this call.
   uint32_t CallPreservedGPRs = 0;
@@ -670,6 +673,10 @@ struct MedFunc {
   SourceImageByteObservations ImageBytes;
   bool AnalystStackFrame = false;
   bool AnalysisOnly = false;
+  /// Distance below incoming SP to the parent base used by Microsoft C++
+  /// callbacks (R7 on Thumb, X19 on guarded ARM64). The source view must
+  /// prove the frame and any cookie helper pair before setting it.
+  uint32_t ArmCxxLocalBytes = 0;
   va_t Entry = 0;
   uint64_t OriginalSize = 0;
   std::string Name;

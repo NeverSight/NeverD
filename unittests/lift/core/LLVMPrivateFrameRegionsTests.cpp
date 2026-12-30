@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/analysis/LLVMPrivateFrameRegions.h"
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/debug/DebugContext.h"
@@ -386,6 +387,12 @@ TEST(LLVMFrameRegions, ANumberTellsOneActivationFromAnother) {
   // Its lowest bits are those the original's had.
   EXPECT_EQ(Uses("  %x = and i64 %p.n, 15\n", true),
             "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
+  // Of several masks the widest one tells.
+  for (const char *Masks :
+       {"  %l = and i64 %p.n, 15\n  %o = and i64 %p.n, 1\n",
+        "  %l = and i64 %p.n, 1\n  %o = and i64 %p.n, 15\n"})
+    EXPECT_EQ(Uses(std::string(Masks) + "  %x = add i64 %l, %o\n", true),
+              "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
   EXPECT_EQ(Uses("  %x = lshr i64 %p.n, 4\n"), Own);
   EXPECT_EQ(Uses("  %x = lshr i64 %p.n, 4\n", true), Kept);
   // How far two objects lie apart is one, and needs both.
@@ -397,6 +404,22 @@ TEST(LLVMFrameRegions, ANumberTellsOneActivationFromAnother) {
   EXPECT_EQ(Uses("  %x = ptrtoint ptr %frame_end to i64\n", true), Own);
   EXPECT_EQ(Uses("  %x = xor i64 %rsp_init, %p.n\n", true),
             "frame:[16 x i8]/16{-16,-8@8} var_m20:i64/8@-32");
+
+  // What a mask leaves of an address lies in the one object there is, and
+  // has the bits of the original's.
+  const auto Masks = [](const std::string &Mask) {
+    Lifted L("i64 @f(i64 %a)", at("p", -16) + R"(
+  store i64 %a, ptr %p
+  %x = and i64 %p.n, )" + Mask + R"(
+  %held = load i64, ptr %p
+  %all = xor i64 %held, %x
+  ret i64 %all
+)");
+    return L.split(objects({{-16, -8}})) ? L.allocations() : "whole";
+  };
+  EXPECT_EQ(Masks("%a"), "frame:[16 x i8]/16{-16,-8@8}");
+  // Where it clears a bit, that one counts, and not the others.
+  EXPECT_EQ(Masks("-5"), "frame:[8 x i8]/8{-16,-8@0}");
 }
 
 TEST(LLVMFrameRegions, APartOfAnAddressIsNone) {
@@ -522,6 +545,192 @@ out:
   EXPECT_TRUE(L.split(objects({{-40, -24}, {-16, 0}})));
   EXPECT_EQ(L.allocations(), "frame:[32 x i8]/16{-40,-24@0}{-16,0@16}");
   L.runs("\nvoid use(void *p) {}\nint main(void) { return f(2) != 54; }\n");
+}
+
+TEST(LLVMFrameRegions, ALoopComesBackToWhatItPassed) {
+  // `while (left--) *p++ = 'A'; if (full) p--; *p = 0;`
+  const auto Walks = [](int64_t Move, const std::string &Last) {
+    Lifted L("i32 @f(i32 %n)",
+             at("start", -40) + at("q", -16) + R"(
+  store i32 7, ptr %q
+  call void @use(ptr %start)
+  br label %loop
+loop:
+  %p = phi ptr [ %start, %frame_setup ], [ %next, %body ]
+  %left = phi i32 [ %n, %frame_setup ], [ %less, %body ]
+  %done = icmp eq i32 %left, 0
+  br i1 %done, label %out, label %body
+body:
+  store i8 65, ptr %p
+  %next = getelementptr i8, ptr %p, i64 )" +
+                 std::to_string(Move) + R"(
+  %less = add i32 %left, -1
+  br label %loop
+out:
+  %back = getelementptr i8, ptr %p, i64 -1
+  %full = icmp ugt i32 %n, 3
+  %last = )" + Last +
+                 R"(
+  store i8 0, ptr %last
+  call void @use(ptr %start)
+  %r = load i32, ptr %q
+  ret i32 %r
+)",
+             "declare void @use(ptr)");
+    const bool Split = L.split(objects({{-40, -24}, {-16, 0}}));
+    if (Split && llvm::StringRef(Last).starts_with("select i1 %full"))
+      L.runs(R"(
+static int calls;
+static char seen[5];
+void use(void *p) {
+  if (calls++ % 2 == 0)
+    __builtin_memcpy(p, "xxxxx", 5);
+  else
+    __builtin_memcpy(seen, p, 5);
+}
+int main(void) {
+  return f(4) != 7 || __builtin_memcmp(seen, "AAA\0x", 5) || f(2) != 7 ||
+         __builtin_memcmp(seen, "AA\0xx", 5);
+}
+)");
+    return Split ? L.allocations() : "whole";
+  };
+  const std::string Lasts[] = {"select i1 %full, ptr %back, ptr %p",
+                               "select i1 %done, ptr %p, ptr %back",
+                               "getelementptr i8, ptr %back, i64 0"};
+  for (const std::string &Last : Lasts) {
+    EXPECT_EQ(Walks(1, Last), "frame:[16 x i8]/16{-40,-24@0} var_m10:i32/4@-16")
+        << Last;
+    // One that goes the other way was there before.
+    EXPECT_EQ(Walks(-1, Last), "whole") << Last;
+  }
+}
+
+TEST(LLVMFrameRegions, AnAddressWithTooManyPlacesMayLeadAnywhere) {
+  // Each bit of the number moves the address or does not.
+  const auto Steps = [](unsigned Bits) {
+    std::string Body = at("p0", -56) + at("q", -16) + R"(
+  call void @use(ptr %p0)
+  call void @use(ptr %q)
+)";
+    for (unsigned I = 0; I < Bits; ++I) {
+      const std::string N = std::to_string(I), Next = std::to_string(I + 1);
+      Body += "  %b" + N + " = lshr i32 %n, " + N + "\n  %c" + N +
+              " = trunc i32 %b" + N + " to i1\n  %m" + N +
+              " = getelementptr i8, ptr %p" + N + ", i64 " +
+              std::to_string(1u << I) + "\n  %p" + Next + " = select i1 %c" +
+              N + ", ptr %m" + N + ", ptr %p" + N + "\n";
+    }
+    Lifted L("void @f(i32 %n)",
+             Body + "  store i8 1, ptr %p" + std::to_string(Bits) +
+                 "\n  ret void\n",
+             "declare void @use(ptr)");
+    return L.split(objects({{-56, -24}, {-16, 0}}));
+  };
+  EXPECT_TRUE(Steps(4));
+  EXPECT_FALSE(Steps(5));
+}
+
+TEST(LLVMFrameRegions, TheDistanceToAWalkedPlaceIsNoIndex) {
+  // A number is written backwards from the end of an array.
+  Lifted L("i64 @f(i32 %n)", at("end", -24) + at("q", -16) + R"(
+  store i64 7, ptr %q
+  call void @take(ptr %q, i64 0)
+  br label %loop
+loop:
+  %p = phi ptr [ %end, %frame_setup ], [ %next, %loop ]
+  %v = phi i32 [ %n, %frame_setup ], [ %rest, %loop ]
+  %next = getelementptr i8, ptr %p, i64 -1
+  %digit = urem i32 %v, 10
+  %low = trunc i32 %digit to i8
+  %letter = add i8 %low, 48
+  store i8 %letter, ptr %next
+  %rest = udiv i32 %v, 10
+  %done = icmp eq i32 %rest, 0
+  br i1 %done, label %out, label %loop
+out:
+  %first = ptrtoint ptr %next to i64
+  %length = sub i64 %end.n, %first
+  call void @take(ptr %next, i64 %length)
+  %r = load i64, ptr %q
+  ret i64 %r
+)",
+           "declare void @take(ptr, i64)");
+  EXPECT_TRUE(L.split(objects({{-40, -24}, {-16, 0}})));
+  EXPECT_EQ(L.allocations(), "frame:[32 x i8]/16{-40,-24@0}{-16,0@16}");
+  L.runs(R"(
+static char seen[4];
+void take(void *p, uint64_t length) {
+  if (length == 3)
+    __builtin_memcpy(seen, p, 3);
+}
+int main(void) { return f(905) != 7 || __builtin_memcmp(seen, "905", 4); }
+)");
+}
+
+TEST(LLVMFrameRegions, ATagLeavesAnAddressInItsObject) {
+  const auto Tags = [](int64_t Disp, int64_t Bits, int64_t End = -24) {
+    Lifted L("i64 @f()",
+             at("p", Disp) + at("q", -16) + "  %tagged = or i64 %p.n, " +
+                 std::to_string(Bits) + R"(
+  store i64 5, ptr %p
+  store i64 7, ptr %q
+  %r = call i64 @take(i64 %tagged, ptr %q)
+  ret i64 %r
+)",
+             "declare i64 @take(i64, ptr)");
+    const bool Split = L.split(objects({{Disp, End}, {-16, 0}}));
+    if (Split)
+      L.runs("#define TAG " + std::to_string(Bits) + R"(
+uint64_t take(uint64_t tagged, void *q) {
+  return tagged % 16 % (2 * TAG) == TAG
+             ? *(uint64_t *)(tagged - TAG) + *(uint64_t *)q
+             : 0;
+}
+int main(void) { return f() != 12; }
+)");
+    return Split ? L.allocations() : "whole";
+  };
+  EXPECT_EQ(Tags(-40, 1), "frame:[32 x i8]/16{-40,-24@0}{-16,0@16}");
+  // Only the bits it takes have to be clear where the object lies now.
+  EXPECT_EQ(Tags(-32, 1), "frame:[24 x i8]/8{-32,-24@0}{-16,0@8}");
+  EXPECT_EQ(Tags(-32, 4), "frame:[24 x i8]/8{-32,-24@0}{-16,0@8}");
+  EXPECT_EQ(Tags(-40, 8, -32), "frame:[24 x i8]/16{-40,-32@0}{-16,0@8}");
+  // What the stack's alignment does not tell of the address may be set.
+  EXPECT_EQ(Tags(-40, 16), "whole");
+  EXPECT_EQ(Tags(-56, 16), "whole");
+  EXPECT_EQ(Tags(-32, 8), "whole");
+}
+
+TEST(LLVMFrameRegions, NoCallerReadsWhatIsLeftInTheReturnRegister) {
+  // `mov rax, rsp` in the prologue of a function without a value.
+  const auto Leaves = [](const std::string &End, bool Returns) {
+    Lifted L("i64 @f(i1 %c)", at("p", -40) + at("q", -16) + R"(
+  call void @use(ptr %p)
+  call void @use(ptr %q)
+  br i1 %c, label %one, label %both
+one:
+  %r = call i64 @next()
+  br label %both
+both:
+)" + End,
+             "declare void @use(ptr)\ndeclare i64 @next()");
+    if (!Returns)
+      llvm_value_provenance::markReturnsNoValue(*L.F);
+    if (!L.split(objects({{-40, -24}, {-16, -8}})))
+      return std::string("whole");
+    EXPECT_NE(L.text().find("ret i64 0"), std::string::npos) << L.text();
+    return L.allocations();
+  };
+  for (const char *End : {R"(
+  %left = phi i64 [ %rsp_init, %frame_setup ], [ %r, %one ]
+  %out = freeze i64 %left
+  ret i64 %out
+)",
+                          "  ret i64 %rsp_init\n"}) {
+    EXPECT_EQ(Leaves(End, true), "whole");
+    EXPECT_EQ(Leaves(End, false), "frame:[24 x i8]/16{-40,-24@0}{-16,-8@16}");
+  }
 }
 
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {
@@ -789,10 +998,10 @@ TEST(LLVMFrameRegions, ThePaddingBehindAnObjectIsNoneOfItsBytes) {
   ret void
 )",
            "declare void @use(ptr, ptr)");
-  EXPECT_TRUE(L.split(objects({{-56, -44}, {-24, -8}})));
+  EXPECT_TRUE(L.split(objects({{-56, -44}, {-24, -12}})));
   EXPECT_EQ(L.members(), "uint64_t var_m38; uint8_t var_m30[4]; "
                          "uint8_t gapC[4]; uint32_t var_m18; "
-                         "uint8_t var_m14[12];");
+                         "uint8_t var_m14[8];");
 }
 
 TEST(LLVMFrameRegions, WhatLeavesTheFramePrintsUnderItsPlace) {
@@ -1853,6 +2062,35 @@ TEST(LLVMFrameRegions, AnEnumerationIsANumber) {
   L.runs(R"(
     void use(void *state) { *(uint32_t *)state += 1; }
     int main(void) { return f(1) != 6; }
+  )");
+}
+
+TEST(LLVMFrameRegions, AnEnumerationBehindAPointerIsNoRecord) {
+  struct Signature : NullDebugContext {
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x1000)
+        return std::nullopt;
+      auto State = NdType::makeNamedRecord("State", 4);
+      State->IsEnum = true;
+      FunctionSym Function;
+      Function.Addr = Address;
+      Function.Name = "f";
+      Function.ReturnType = NdType::makeInt(4, false);
+      Function.Params = {{"state", NdType::makePtr(State)}};
+      return Function;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  Lifted L("i32 @f(ptr %state)", "store i32 1, ptr %state\nret i32 0\n");
+  L.Debug = &Debug;
+  L.Enumerations["State"] = "Off, On";
+  L.prints({"typedef enum State State;\n", "f(State* state)"});
+  EXPECT_EQ(L.source().find("struct State"), std::string::npos) << L.source();
+  L.runs(R"(
+    int main(void) {
+      State state = Off;
+      return f(&state) != 0 || state != On;
+    }
   )");
 }
 

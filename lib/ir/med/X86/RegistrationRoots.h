@@ -48,7 +48,10 @@ public:
   bool isCxxHandler(const MedBlock &Block) const;
   std::optional<std::pair<va_t, int32_t>>
   restoredStack(const MedBlock &Block) const;
-  void initialize(MedOp &Op, bool RuntimeRoot, bool Callback,
+  /// Say what the runtime leaves in the register \p Op defines where it enters
+  /// \p Block.
+  void initialize(MedOp &Op, const MedBlock &Block, bool RuntimeRoot,
+                  bool Callback,
                   std::optional<std::pair<va_t, int32_t>> RestoredSP) const;
 
 private:
@@ -67,6 +70,9 @@ private:
   bool Direct = false;
   bool Realigned = false;
   std::map<va_t, std::optional<std::pair<va_t, int32_t>>> RestoredStacks;
+  /// EBP at each filter of a frame the decompile view reads.  The handlers
+  /// start by setting their frame's own where that is another.
+  std::map<va_t, int32_t> FilterFrames;
 };
 
 } // namespace neverd::x86_registration

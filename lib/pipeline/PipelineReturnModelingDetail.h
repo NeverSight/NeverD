@@ -31,6 +31,7 @@
 namespace neverd {
 
 struct BinaryImage;
+struct LowFunc;
 struct MedFunc;
 struct MedReturnReg;
 struct MedOp;
@@ -235,6 +236,11 @@ void settleReturnContracts(
 std::vector<MedVar> integerReturnValues(const MedFunc &Func,
                                         const TargetRegInfo &TRI,
                                         const BinaryImage &Img);
+
+/// Whether an instruction of \p Low computes the integer return register for a
+/// return alone: from registers, not as a constant or as what another register
+/// held on entry, and read by nothing before the return.
+bool computesResultForReturn(const LowFunc &Low, const TargetRegInfo &TRI);
 
 /// Source signature probe of one complete arm64 Linux idle poll body. Require
 /// an exit that supplies no result. Untyped calls and full-width scratch used

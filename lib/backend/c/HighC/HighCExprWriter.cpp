@@ -11,13 +11,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
+#include "../../RelocatedCodePointer.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
 #include "../CFrameMemory.h"
 #include "../CLogicalCondition.h"
 #include "../CMemberCall.h"
-#include "../COFFArm64Break.h"
+#include "../COFFArmTrap.h"
 #include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
@@ -74,6 +75,7 @@
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X87Context.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
@@ -100,7 +102,6 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -717,10 +718,30 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   // lowest bits of, and each whose alignment an access that needs it was
   // proved to have.
   std::vector<int64_t> Numbers, LowBits, AlignedAddresses;
+  // The alignment that keeps what a mask or a tag says of an address.
+  std::map<int64_t, uint64_t> Told;
   // The bytes a call fills or copies by a count it is passed as a constant.
   std::vector<std::pair<int64_t, int64_t>> Transfers;
   // Whether a run-time value moves an address.
   bool Indexed = false;
+  // A prologue leaves copies of the stack pointer in registers that nothing
+  // reads. The address in such a copy prints nowhere: neither the statement
+  // being read prints nor another that reads its variable.
+  const HighStmt *Reading = nullptr;
+  std::optional<std::set<std::string>> Read;
+  const auto StatementPrints = [&](const HighStmt &Statement) {
+    const auto OnlyDefines = [&](const HighStmt &S) {
+      return S.Kind == StmtKind::Assign && S.Dst && isNamedValueExpr(*S.Dst) &&
+             stmtHiddenFromC(S);
+    };
+    if (!OnlyDefines(Statement))
+      return true;
+    if (!Read)
+      Read = namesRead(Func, definitionsByName(Func),
+                       [&](const HighStmt &S) { return !OnlyDefines(S); });
+    return Read->count(varName(Statement.Dst->Var)) != 0;
+  };
+  const auto Prints = [&] { return StatementPrints(*Reading); };
   // A va_start forwarder's va_list, register save area and overflow homes
   // are C's va_start's: recognizeVaStartForwarder proved nothing else uses
   // them, and no member holds them.
@@ -800,7 +821,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
         ProjectFrameAliasesIntoStorage)
       if (const auto Alias = FrameAliases.find(varName(E.Var));
           Alias != FrameAliases.end()) {
-        if (!VaStartArea(Alias->second)) {
+        if (!VaStartArea(Alias->second) && Prints()) {
           Addresses.insert(Alias->second);
           ++AddressUses[Alias->second];
         }
@@ -809,7 +830,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi ||
         E.Kind == ExprKind::BinOp)
       if (const auto Disp = certifiedFrameStorageDisplacement(E)) {
-        if (!VaStartArea(*Disp)) {
+        if (!VaStartArea(*Disp) && Prints()) {
           Addresses.insert(*Disp);
           ++AddressUses[*Disp];
         }
@@ -833,30 +854,51 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                  : std::nullopt;
     };
     if (E.Kind == ExprKind::BinOp) {
-      // The bits a mask without the highest keeps of an address are a number.
-      const auto KeepsLowBits = [&] {
+      // The constant a mask or a tag is.
+      std::optional<uint64_t> Bits;
+      if ((E.Op == NdOp::INT_AND || E.Op == NdOp::INT_OR) && E.Type &&
+          E.Type->Size && E.Type->Size <= sizeof(uint64_t))
         for (const ExprPtr &Operand : E.Operands)
-          if (const HighExpr *Mask =
+          if (const HighExpr *Literal =
                   Operand ? unwrapIntegerView(Operand.get()) : nullptr;
-              Mask && Mask->Kind == ExprKind::Const && E.Type && E.Type->Size &&
-              E.Type->Size <= sizeof(uint64_t))
-            return !(Mask->ConstVal >> (8 * E.Type->Size - 1) & 1);
-        return false;
+              !Bits && Literal && Literal->Kind == ExprKind::Const)
+            Bits = Literal->ConstVal;
+      const auto Tells = [&](int64_t Disp, uint64_t Low) {
+        uint64_t &Alignment = Told[Disp];
+        Alignment = std::max(Alignment, frameBitsAlignment(Low));
       };
-      const bool Masks = E.Op == NdOp::INT_AND && KeepsLowBits();
+      // The bits a mask without the highest keeps of an address are a number.
+      const bool Masks = E.Op == NdOp::INT_AND && Bits &&
+                         !(*Bits >> (8 * E.Type->Size - 1) & 1);
       if (readsFrameNumber(E.Op) || Masks) {
         for (size_t I = 0; I < E.Operands.size(); ++I)
-          if (const auto Disp = FrameOperand(I))
+          if (const auto Disp = FrameOperand(I)) {
+            if (!Prints())
+              continue;
             (Masks ? LowBits : Numbers).push_back(*Disp);
-          else if (E.Operands[I])
+            if (Masks)
+              Tells(*Disp, *Bits);
+          } else if (E.Operands[I]) {
             Value(*E.Operands[I]);
+          }
         return;
       }
-      // The distance of two addresses is a number as well, of both.
-      Indexed |= ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
-                   E.Op == NdOp::INT_OR) &&
-                  (FrameOperand(0) || FrameOperand(1))) ||
-                 (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+      // A tag goes into bits the stack's alignment leaves clear. The distance
+      // of two addresses is a number as well, of both.
+      const auto Tagged = FrameOperand(0) ? FrameOperand(0) : FrameOperand(1);
+      if (E.Op == NdOp::INT_OR && Bits && Tagged &&
+          *Bits < kSyntheticStackAlignment &&
+          !(static_cast<uint64_t>(FrameBaseOffset + *Tagged) & *Bits)) {
+        if (Prints())
+          Tells(*Tagged, *Bits);
+      } else {
+        const bool Moves =
+            ((E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_AND ||
+              E.Op == NdOp::INT_OR) &&
+             Tagged) ||
+            (E.Op == NdOp::INT_SUB && FrameOperand(0) && !FrameOperand(1));
+        Indexed |= Moves && Prints();
+      }
     }
     E.forEachChildExpr([&](const ExprPtr &Child) {
       if (Child)
@@ -867,6 +909,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     // va_start's own stores leave no member: C's va_start does them.
     if (vaStartStatement(S))
       return;
+    Reading = &S;
     // A frame alias's own assignments print nothing: each use prints the
     // address it holds. Every other statement counts, a dead one too, whose
     // value can print where it is forwarded.
@@ -929,9 +972,12 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       llvm::all_of(
           Addresses,
           [&](int64_t Disp) { return RunOfAddress(Disp) != Runs.end(); }) &&
-      llvm::all_of(Transfers, [&](const auto &Bytes) {
-        return RunHolding(Bytes.first, Bytes.second) != Runs.end();
-      });
+      llvm::all_of(Transfers,
+                   [&](const auto &Bytes) {
+                     return RunHolding(Bytes.first, Bytes.second) != Runs.end();
+                   }) &&
+      frameAddressesKeepTheirRuns(Func, Runs, Regions->Indexed,
+                                  StatementPrints);
   if (!Splits)
     for (const std::vector<int64_t> *Kept :
          {&Numbers, &LowBits, &AlignedAddresses})
@@ -1214,9 +1260,14 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
                              : 0);
   // The stack's alignment tells the lowest bits of an address, whatever the
   // size of its object.
-  for (const int64_t Disp : LowBits)
-    if (const auto Run = RunOfAddress(Disp); Run != Runs.end())
-      Alignments[Run - Runs.begin()] = kSyntheticStackAlignment;
+  for (const auto &[Disp, Alignment] : Told)
+    if (const auto At = RunOfAddress(Disp); At != Runs.end()) {
+      const size_t Run = At - Runs.begin();
+      Alignments[Run] =
+          std::max({Alignments[Run], Alignment,
+                    frameRegionAlignment(Runs[Run], FrameBaseOffset,
+                                         FullyAligned[Run])});
+    }
   splitFrameStorage(Runs, Alignments, FrameBaseOffset,
                     !Numbers.empty() || !LowBits.empty());
 }
@@ -2431,25 +2482,38 @@ std::string HighCWriter::importSlotIdentifier(const HighExpr &E) const {
         break;
       }
   }
+  std::string Link;
   if (SlotSymbol.empty()) {
     SlotSymbol =
         (Prefix + symbolOfImportName(Imp->Name, Opts.Format, Opts.TheArch))
             .str();
-    const Symbol *Other = nullptr;
-    if (!SharedNameIndex)
-      Other = Opts.Image->findSymbol(SlotSymbol);
-    else if (const auto Named =
-                 SharedNameIndex->ImportSlotNamed.find(SlotSymbol);
-             Named != SharedNameIndex->ImportSlotNamed.end())
-      Other = Named->second;
-    if (Other && Other->Addr != Imp->IATAddr)
+    if (auto Bytes = c_library::win32ImportBytes(*Opts.Image, *Imp))
+      Link = SlotSymbol + "@" + std::to_string(*Bytes);
+    // Another object can own either the plain name or the decorated
+    // symbol that this declaration would actually link against.
+    auto Taken = [&](const std::string &Name) {
+      const Symbol *Other = nullptr;
+      if (!SharedNameIndex)
+        Other = Opts.Image->findSymbol(Name);
+      else if (const auto Named = SharedNameIndex->ImportSlotNamed.find(Name);
+               Named != SharedNameIndex->ImportSlotNamed.end())
+        Other = Named->second;
+      return Other && Other->Addr != Imp->IATAddr;
+    };
+    if (Taken(SlotSymbol) || (!Link.empty() && Taken(Link)))
       return {};
-  }
+  } else if (stdcallArgumentBytes(SlotSymbol, Opts.Format, Opts.TheArch))
+    Link = SlotSymbol;
   std::string Identifier =
       cNameOfSymbol(SlotSymbol, Opts.Format, Opts.TheArch).str();
   for (char &Ch : Identifier)
     if (!isCProjectionIdentifierByte(static_cast<unsigned char>(Ch)))
       Ch = '_';
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF) {
+    const auto [At, Added] = StdcallSlotSymbols.try_emplace(Identifier, Link);
+    if (!Added && At->second != Link)
+      At->second.clear();
+  }
   Answer = Identifier;
   return Identifier;
 }
@@ -2797,7 +2861,7 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
     Refuse("a call that passes it yields a record");
   const std::string Return =
       E.Type && E.Type->Kind != NdTypeKind::Void ? typeToC(E.Type) : "void";
-  noteAArch64ResultSupport(Opts);
+  noteAArch64ABISupport(Opts);
   return aarch64ResultCallC(Return, Callee,
                             "(uintptr_t)(" + exprStr(*E.Operands.back()) + ")",
                             Types, Arguments);
@@ -3539,8 +3603,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         std::string Asm =
             "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
         // The C compiler cannot infer the terminal edge from inline asm.
-        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn)
+        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn) {
+          if (auto Failure = arm32CookieFailureC(
+                  Opts.Image, CurrentFunc ? CurrentFunc->Entry : 0,
+                  Instruction))
+            Asm = *Failure;
           return "({ " + Asm + "; __builtin_unreachable(); })";
+        }
         return Asm;
       }
     }
@@ -3882,7 +3951,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     bool Reads = false;
     HighExprSet Seen;
     walkStmts(Callee.Body, [&](const HighStmt &Stmt) {
-      forEachExpr(Stmt, [&](const ExprPtr &Root) {
+      forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
         std::vector<const HighExpr *> Pending{Root.get()};
         while (!Reads && !Pending.empty()) {
           const HighExpr *Value = Pending.back();
@@ -4430,7 +4499,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       S += exprStrAsTypedArg(*Op, FloatParam);
       continue;
     }
-    std::string Arg = exprStr(Imm ? *Imm : *Op);
+    // A separate store of the outgoing word can require the image's
+    // original array. Its format use still reads exactly the literal.
+    const auto Format = I == 0 && Source == 0 && !RecordCall &&
+                                !E.Operands.empty() && Op == E.Operands[0].get()
+                            ? localPrintFormat(E)
+                            : std::nullopt;
+    if (Format)
+      Note.clear();
+    std::string Arg = Format ? *Format : exprStr(Imm ? *Imm : *Op);
     if (PointerArgument)
       PointerArgumentOperands.erase(PointerArgument);
     // A signed result of at least an int's width passes the same register
@@ -4995,8 +5072,10 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   if (Inner->Kind == ExprKind::Const) {
     // A number is no address, and a literal shows its text itself.
     if (Inner->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        Inner->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
-        stringLiteral(Inner->ConstVal))
+        Inner->ConstProvenance == ConstantAddressProvenance::AddressFragment)
+      return {};
+    if (auto Text = stringLiteral(Inner->ConstVal);
+        Text && !objectOutgrowsLiteral(Inner->ConstVal, *Text))
       return {};
     Target = Inner->ConstVal;
     if (Inner->Type && Inner->Type->Size == Opts.Image->getPointerSize())
@@ -5203,7 +5282,8 @@ HighPointerTypeFacts HighCWriter::pointerTypeFacts(
     }
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Function.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  walkStmts(Function.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   auto Found = inferHighPointerLocations(Function, Opts.TheArch, Parameters,
                                          Origins, Uses);
   HighPointerTypeFacts Types;
@@ -9120,7 +9200,7 @@ void HighCWriter::collectEntryVectorSpills(const HighFunc &Func) {
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Store)
       Mark(S.StoreVal.get());
-    forEachExpr(S, [&](const ExprPtr &E) { Walk(Walk, E.get()); });
+    forEachExprAndFilter(S, [&](const ExprPtr &E) { Walk(Walk, E.get()); });
   });
 }
 
@@ -9950,7 +10030,9 @@ unsigned HighCWriter::lowBytesRead(const HighExpr *E) const {
 }
 
 bool HighCWriter::printsWiderThanItsValue(const HighExpr &E) const {
-  if (E.Kind != ExprKind::Var && E.Kind != ExprKind::Phi)
+  // A test is 0 or 1, and where only its truth counts its text can be what it
+  // tests, all of which it reads: `x` for `x != 0`.
+  if (printsTruthValue(E))
     return false;
   const auto Printed = printedIntegerType(E);
   return Printed && E.Type && E.Type->Kind == NdTypeKind::Int && E.Type->Size &&
@@ -10440,7 +10522,7 @@ HighCWriter::certifiedFrameStorageDisplacement(const HighExpr &E) const {
   return frameDisplacement(E, /*RequireKnownRoot=*/true);
 }
 
-bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) {
+bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) const {
   if (!CurrentFunc || Call.IntrinsicId != Intrinsic::RequireAligned ||
       Call.Operands.size() != 2 || !Call.Operands[0] || !Call.Operands[1] ||
       Call.Operands[1]->Kind != ExprKind::Const ||
@@ -10529,7 +10611,7 @@ bool HighCWriter::vaStartJunkPassed(const HighFunc &Func) const {
     });
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExpr(S, [&](const ExprPtr &E) {
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         Visit(*E);
     });
@@ -11039,7 +11121,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (NarrowStringOperands.count(&E))
       Literal = imageStringLiteral(Opts.Image, E.ConstVal,
                                    /*AllowEmpty=*/false, /*Narrow=*/true,
-                                   SharedRelocations);
+                                   SharedRelocations, &SymbolSizes);
     if (!Literal)
       Literal = stringLiteral(E.ConstVal);
     if (!Literal) {
@@ -11163,7 +11245,18 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       return "(" + typeToC(E.Type) + ")" + *Address;
     if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*E.Operands[0])) {
-        if (imageBackingAddress(*VA)) {
+        // A section backing contains the on-disk import lookup word. An
+        // ordered read must perform that same access to the live slot.
+        const bool ImportRead = E.Type && Opts.Image &&
+                                E.Type->Size == Opts.Image->getPointerSize() &&
+                                ImportDataSlotNames.count(*VA);
+        if (ImportRead && E.MemoryOrdering != NdMemoryOrdering::None)
+          return bareLoad(memoryLoadExpr(E.Type,
+                                         "&" + ImportDataSlotNames.at(*VA),
+                                         E.MemoryOrdering, E.MemoryAddressSpace,
+                                         false, Destination),
+                          ParentPrec);
+        if (!ImportRead && imageBackingAddress(*VA)) {
           // A plain read of the image's read-only data is its value whether
           // a backing holds the bytes or none does, as a read no backing
           // covers folds below.  Instruction bytes are no image data, so a
@@ -12251,12 +12344,8 @@ HighCWriter::sizedObjectAt(va_t Addr) const {
   return Outermost;
 }
 
-std::optional<std::pair<va_t, uint64_t>>
-HighCWriter::indexedObjectAt(va_t Addr) const {
-  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
-    return std::nullopt;
-  if (auto Object = sizedObjectAt(Addr))
-    return Object;
+std::optional<HighCWriter::DataStretch>
+HighCWriter::dataStretchAt(va_t Addr) const {
   if (!Opts.Image)
     return std::nullopt;
   const Section *Sec = Opts.Image->getSectionFor(Addr);
@@ -12303,17 +12392,24 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   // public does: the table runs from the nearest one at or before it to the
   // next, as a disassembler bounds an item, not across every unsized object
   // in the section.
+  bool Stated = false;
+  const auto BeginsAt = [&](va_t Start) {
+    if (Start < Begin)
+      return;
+    Begin = Start;
+    Stated = true;
+  };
   const auto NextSymbol = llvm::upper_bound(DataSymbolStarts, Addr);
   if (NextSymbol != DataSymbolStarts.end() && *NextSymbol < End)
     End = *NextSymbol;
-  if (NextSymbol != DataSymbolStarts.begin() && *std::prev(NextSymbol) > Begin)
-    Begin = *std::prev(NextSymbol);
+  if (NextSymbol != DataSymbolStarts.begin())
+    BeginsAt(*std::prev(NextSymbol));
   if (Dbg) {
     const auto [Before, After] = Dbg->dataSymbolsAround(Addr);
     if (After && *After > Addr && *After < End)
       End = *After;
-    if (Before && *Before <= Addr && *Before > Begin)
-      Begin = *Before;
+    if (Before && *Before <= Addr)
+      BeginsAt(*Before);
   }
   // Among code, the object starts where the image says, and the next function
   // ends it as a next object would.  A literal pool is its mapping interval:
@@ -12321,21 +12417,36 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   if (Pool) {
     Begin = std::max(Begin, Pool->Start);
     End = std::min(End, Pool->End);
+    Stated = true;
   } else if (AmongCode) {
     Begin = std::max(Begin, Addr);
+    Stated = true;
     const auto &CodeStarts = dataObjects().CodeSymbolStarts;
     const auto NextCode = llvm::upper_bound(CodeStarts, Addr);
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
+  if (Begin > Addr || End <= Addr)
+    return std::nullopt;
+  return DataStretch{Begin, End, Stated};
+}
+
+std::optional<std::pair<va_t, uint64_t>>
+HighCWriter::indexedObjectAt(va_t Addr) const {
+  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
+    return std::nullopt;
+  if (auto Object = sizedObjectAt(Addr))
+    return Object;
+  const auto Stretch = dataStretchAt(Addr);
+  if (!Stretch)
+    return std::nullopt;
+  va_t Begin = Stretch->Begin, End = Stretch->End;
   // C writes an initializer only up to the last nonzero byte: the bound
   // is on those bytes, however long the zeros after them.
   const auto Holds = [&](uint64_t Longest) {
     return End - Begin <= Longest ||
            imageBytesEnd(Begin, End) - Begin <= Longest;
   };
-  if (Begin > Addr || End <= Addr)
-    return std::nullopt;
   if (Holds(limits::kMaxSingleGlobalEmbedLen))
     return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
   // A unit of selected functions defines no longer an object. A whole
@@ -12385,16 +12496,9 @@ void HighCWriter::readUnnamedCodeSlots() {
       continue;
     va_t Target =
         readPtr(Bytes, SlotBytes == 8, archLittleEndian(Opts.TheArch));
-    Target = nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
-    // A Thumb function's address carries its mode in bit 0, and a compressed
-    // MIPS one its own tag (relocatedSlotTarget).
-    if (hasCompressedMIPSCode(Opts.Image->Mode)) {
-      if (const auto Entry = mips::serializedCodeTarget(*Opts.Image, Target);
-          Entry && Begins(*Entry))
-        continue;
-    } else if (Begins(Target) || Begins(Target & ~va_t{1})) {
+    if (const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
+        Entry && Begins(*Entry))
       continue;
-    }
     UnnamedCodeSlots.push_back(Slot);
   }
 }
@@ -12433,6 +12537,8 @@ bool HighCWriter::objectOutgrowsLiteral(va_t Addr,
   if (!Opts.Image || Object == ImageObjects.end() || Object->second.String)
     return false;
   const ImageObject &Held = Object->second;
+  if (Held.NeedsEnclosingStorage)
+    return true;
   uint64_t Extent =
       std::max<uint64_t>({Held.Type ? Held.Type->Size : uint64_t{0},
                           Held.ArrayBytes, Held.IndexedBytes});
@@ -12786,7 +12892,7 @@ void HighCWriter::noteImageAddress(va_t Addr) {
   // The address alone stands in with an integer as wide as the object its
   // symbol sizes, else as the accesses that name it, or the pointer a
   // relocated slot holds, which the type of any access replaces.
-  uint64_t Size = Opts.Image ? Opts.Image->dataObjectSizeAt(Addr) : 0;
+  uint64_t Size = Opts.Image ? SymbolSizes.largestAt(*Opts.Image, Addr) : 0;
   if (!Size)
     if (const auto *Widths = Opts.dataAccessWidths())
       Size = Widths->at(Addr).value_or(0);
@@ -12827,6 +12933,13 @@ bool HighCWriter::isAddressTakenSlot(llvm::StringRef Name) const {
     if (Slot.AddressTaken && Slot.Name == Name)
       return true;
   return false;
+}
+
+bool HighCWriter::slotChangesUnseen(llvm::StringRef Name) const {
+  return !Name.empty() && llvm::any_of(FrameSlots, [&](const auto &Entry) {
+    const NamedFrameSlot &Slot = Entry.second;
+    return (Slot.AddressTaken || Slot.FilterWrites) && Slot.Name == Name;
+  });
 }
 
 bool HighCWriter::hidesAddressTakenParamHome(llvm::StringRef Slot,
@@ -13372,13 +13485,8 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
   if (Stmt.Kind == StmtKind::Block)
     return stmtsEffectivelyEmpty(Stmt.Body);
 
-  const bool HideEHRuntimeMemory =
-      CurrentFunc && hidesRegistrationMemory(*CurrentFunc);
-  auto HiddenEH = [&](NdMemoryAddressSpace Space) {
-    // x86 SEH registration is FS:[0].  x64 GS holds the TEB/TLS pointer and
-    // must print when the value is used (NtCurrentTeb / __readgsqword).
-    return HideEHRuntimeMemory && Space == NdMemoryAddressSpace::X86FS;
-  };
+  if (isRegistrationMaintenance(Stmt))
+    return true;
   auto IsForeignFuncletParam = [&](const HighExpr &E) {
     if (!InEHClauseBody || !CurrentFunc || exceptionClausesUseFunctionFrame() ||
         !isParamCopy(E))
@@ -13393,11 +13501,12 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
     return true;
   };
 
-  if (Stmt.Kind == StmtKind::If)
-    return !Stmt.Cond || stmtsEffectivelyEmpty(Stmt.Body);
-  if (Stmt.Kind == StmtKind::IfElse)
+  // A choice between ways that print nothing prints what its condition does.
+  if (Stmt.Kind == StmtKind::If || Stmt.Kind == StmtKind::IfElse)
     return !Stmt.Cond || (stmtsEffectivelyEmpty(Stmt.Body) &&
-                          stmtsEffectivelyEmpty(Stmt.ElseBody));
+                          (Stmt.Kind == StmtKind::If ||
+                           stmtsEffectivelyEmpty(Stmt.ElseBody)) &&
+                          !highEvaluationActs(*Stmt.Cond));
 
   if (Stmt.Kind == StmtKind::Assign) {
     if (!Stmt.Dst || !Stmt.Val)
@@ -13406,12 +13515,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
       return true;
     if (IsForeignFuncletParam(*Stmt.Val))
       return true;
-    if (Stmt.Val->Kind == ExprKind::Load &&
-        HiddenEH(Stmt.Val->MemoryAddressSpace))
-      return true;
     if (Stmt.Dst->Kind == ExprKind::Load) {
-      if (HiddenEH(Stmt.Dst->MemoryAddressSpace))
-        return true;
       if (!Stmt.Dst->Operands.empty() &&
           Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None &&
           Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
@@ -13471,8 +13575,6 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
     if (!Stmt.StoreAddr || !Stmt.StoreVal)
       return true;
     if (IsForeignFuncletParam(*Stmt.StoreVal))
-      return true;
-    if (HiddenEH(Stmt.MemoryAddressSpace))
       return true;
     if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       return true;

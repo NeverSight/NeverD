@@ -13,6 +13,7 @@
 #include "PipelineAnalysis.h"
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -90,25 +91,9 @@ std::set<va_t> analysisFinallyInteriors(const BinaryImage &Image,
   std::set<va_t> Interiors;
   if (!enabled(Image, Options))
     return Interiors;
-  for (const ExceptionFunction &Owner : Image.ExceptionMetadata.Functions) {
-    if (!Owner.Registration || Owner.Cxx)
-      continue;
-    for (const RegistrationScopeRecord &Scope : Owner.Registration->Scopes) {
-      if (!Scope.IsFinally)
-        continue;
-      // Each `mov r, [ebp + disp]` the handler starts with, of either width.
-      for (va_t At = Scope.HandlerVA; Owner.ownsCode(At);) {
-        const auto Code = readImmutableCodeBytes(Image, At, 2);
-        if (!Code || ((*Code)[0] != 0x8b && (*Code)[0] != 0x8a))
-          break;
-        const uint8_t Form = (*Code)[1] & 0xc7;
-        if (Form != 0x45 && Form != 0x85)
-          break;
-        At += Form == 0x45 ? 3 : 6;
-        Interiors.insert(At);
-      }
-    }
-  }
+  for (const ExceptionFunction &Owner : Image.ExceptionMetadata.Functions)
+    if (Owner.Registration && !Owner.Cxx)
+      Interiors.merge(coff_loader::getX86FinallyInteriors(Image, Owner));
   return Interiors;
 }
 
@@ -155,11 +140,8 @@ void prepareAnalysisBody(const BinaryImage &Image,
         if (Operation.X87ImportArguments)
           Function.AnalysisOnly = true;
   if (Function.AnalysisOnly)
-    for (auto &Table : Function.JumpTables) {
-      Table.AnalysisOnly = true;
-      Table.AuthenticatedTableLoads.clear();
-      Table.SuppressibleRelocationSlots.clear();
-    }
+    for (auto &Table : Function.JumpTables)
+      markX86AnalysisDispatch(Table);
 }
 
 } // namespace neverd::pipeline_detail

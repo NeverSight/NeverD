@@ -98,7 +98,8 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body,
 /// Move the jump that ends a `__try` body after the try statement when every
 /// `__except` body ends in a jump or return of its own, so the protected code
 /// is unchanged.  Returns true when a jump moved.
-bool hoistTryExitJumps(std::vector<HighStmt> &Body);
+bool hoistTryExitJumps(std::vector<HighStmt> &Body,
+                       const std::set<va_t> &DispatcherEntries = {});
 
 /// Late goto reduction: merge conditional jumps to one target, move a block
 /// entered by a single forward jump into that `if`, and turn a jump over the
@@ -113,7 +114,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body,
                           const std::set<va_t> &DispatcherEntries = {});
 /// Share one body among switch cases that go to the same place, and drop
 /// cases that go where `default` goes.
-bool groupSwitchCases(std::vector<HighStmt> &Body);
+bool groupSwitchCases(std::vector<HighStmt> &Body,
+                      const std::set<va_t> &DispatcherEntries = {});
 /// Splice the statements of each non-empty block into the list holding it;
 /// a block entered by a jump or the dispatcher keeps an anchor ahead of them.
 /// Returns true when a block went.
@@ -129,7 +131,8 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
 /// Remove a goto whose target is exactly the next statement in its list,
 /// when no other statement starts at that address. Returns true when a goto
 /// was removed.
-bool dropJumpsToTheNextStatement(std::vector<HighStmt> &Body);
+bool dropJumpsToTheNextStatement(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries = {});
 /// A goto at loop or switch level whose target is what runs after the loop
 /// or switch, exactly as falling out of it would, becomes `break`. Code that
 /// runs only after a loop's one break or a switch's one falling case moves
@@ -141,8 +144,10 @@ bool dropJumpsToTheNextStatement(std::vector<HighStmt> &Body);
 /// end of its list where nothing else falls into what follows: a block's
 /// body, or an if/else arm whose other arm never falls out.  Nothing outside
 /// the switch and C may enter C.  Returns true when a switch changed.
-bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body);
-bool breakToTheLoopFollow(std::vector<HighStmt> &Body);
+bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries = {});
+bool breakToTheLoopFollow(std::vector<HighStmt> &Body,
+                          const std::set<va_t> &DispatcherEntries = {});
 /// `X: S...` where jumps from inside S return to X becomes
 /// `while (1) { S...; break; }` with those jumps as `continue`. A jump to X
 /// from elsewhere still lands on the first statement of the loop body. Where
@@ -154,24 +159,29 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body);
 bool hoistLoopEntryLabels(std::vector<HighStmt> &Body);
 /// `while (1) { S1; X: S2 }` whose top is reached neither by fall-through nor
 /// by a jump, entered at X, becomes `while (1) { X: S2; S1 }`.
-bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body);
+bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries = {});
 /// An endless loop that begins with `if (c) goto X;` becomes
 /// `while (!c) {..} goto X;`; one that ends with it, `do {..} while (!c);`.
-bool hoistLoopExitTests(std::vector<HighStmt> &Body);
+bool hoistLoopExitTests(std::vector<HighStmt> &Body,
+                        const std::set<va_t> &DispatcherEntries = {});
 /// `while (1) { ..break..; X: .. } T...` where T never falls through and
 /// jumps back to X: T moves to the break, its only way in.
-bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body);
+bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
+                               const std::set<va_t> &DispatcherEntries = {});
 /// `switch (..) { ..break.. default: .. } T...` where one break, or one
 /// case running off its end, is the switch's only way out and T never falls
 /// through: T moves there, so `case 18: break; } return f();` reads
 /// `case 18: return f(); }`.  T is straight-line code that nothing jumps
 /// into.
-bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body);
+bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body,
+                                const std::set<va_t> &DispatcherEntries = {});
 /// `if (c) { switch (x) {..} } D...` where every case label passes c and the
 /// default runs D (a jump to it or a copy of it): a value that fails c
 /// matches no case and reaches D through the default anyway, so the switch
 /// alone does the same.  This drops the range check a jump table needs.
-bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body);
+bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries = {});
 /// `t = e; S...; x = t;` where t has no other use and S neither touches x
 /// nor t, nor leaves nor is entered: `x = e; S...;`.  Out of SSA a loop
 /// update reads `t = i + 1; ...; i = t;`; it reads `i = i + 1;`.
@@ -183,30 +193,39 @@ bool foldCopiesIntoDefinitions(HighFunc &Func);
 bool inlineAdjacentLoads(HighFunc &Func);
 /// A loop whose body never reaches its end and has no break or continue
 /// runs its body once: the body replaces the loop.
-bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body);
+bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body,
+                                const std::set<va_t> &DispatcherEntries = {});
+/// invertSkipGotos (HighIR.h) in a function that something other than a jump
+/// enters at \p DispatcherEntries.
+void invertSkipGotos(HighFunc &Func, const std::set<va_t> &DispatcherEntries);
 /// Run the join-default sink of structureIfElse again on the late tree.
-bool sinkJoinDefaultsLate(HighFunc &Func);
+bool sinkJoinDefaultsLate(HighFunc &Func,
+                          const std::set<va_t> &DispatcherEntries = {});
 
 /// Once the other rewrites have settled: `if (c) { T; goto L; } S...` ending
 /// a list whose fall-through is L, such as a __try body or an __except
 /// handler followed by L, becomes `if (c) { T } else { S... }`.
-bool elseArmsForFallthroughJumps(HighFunc &Func);
+bool elseArmsForFallthroughJumps(HighFunc &Func,
+                                 const std::set<va_t> &DispatcherEntries = {});
 
 /// Once the other rewrites have settled: `X: S...; if (c) { T...; goto X; }`
 /// becomes `while (1) { S...; if (c) { T...; continue; } break; }`, where X
 /// starts exactly one statement and S and T hold no loose break or continue.
-bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body);
+bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries = {});
 
 /// The same for jumps nested deeper: `X: S...; T` where T holds `goto X`
 /// inside if/else arms, blocks or switch cases becomes `while (1) { S...; T;
 /// break; }` with those jumps turned into `continue`.  X starts exactly one
 /// statement and the region holds no loose break or continue.
-bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body);
+bool loopsForNestedJumpsBack(std::vector<HighStmt> &Body,
+                             const std::set<va_t> &DispatcherEntries = {});
 
 /// Jumps inside a loop that leave it for the statement after it become
 /// `break`, and jumps to a while loop's test, or to the top of an always-true
 /// loop's body, become `continue`; each target starts exactly one statement.
-bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body);
+bool loopJumpsAsBreakAndContinue(std::vector<HighStmt> &Body,
+                                 const std::set<va_t> &DispatcherEntries = {});
 
 /// In a run of plain assignments ending in a return, a temporary assigned in
 /// the run can only be read in the run, even when copies of the run assign it
@@ -227,7 +246,8 @@ void reportUnprotectedGuardedCode(const HighFunc &Func, const char *Stage);
 /// whose then arm opens with L becomes `if (c || b)`, and one whose else arm
 /// opens with L becomes `if (!c && b)`.  L must start exactly one statement,
 /// and nothing but the first test may jump to the second if.
-bool mergeJumpsIntoNextIfArms(HighFunc &Func);
+bool mergeJumpsIntoNextIfArms(HighFunc &Func,
+                              const std::set<va_t> &DispatcherEntries = {});
 /// Declares a register or temporary local only as wide as its reads take,
 /// when every read takes at most its low N bytes and every definition is an
 /// extension from at most N bytes, a call or a constant.  The upper bytes no
@@ -254,10 +274,12 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func,
 void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture);
 /// `if (a) {..} else { ..; jump; X: S.. }` followed by `if (c) goto X;`
 /// becomes `while (c) { S.. }` in place of the test.
-bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body);
+bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,
+                              const std::set<va_t> &DispatcherEntries = {});
 /// `if (c) { A; X: B } else { C; goto X; }` (or the mirror image) becomes
 /// `if (c) { A } else { C }` followed by B.
-bool hoistSharedArmTails(std::vector<HighStmt> &Body);
+bool hoistSharedArmTails(std::vector<HighStmt> &Body,
+                         const std::set<va_t> &DispatcherEntries = {});
 /// The order structureControlFlow emits \p Med's blocks in: reverse
 /// postorder from the entry, visiting each block's successors from the
 /// highest address down.  Code laid out in source order keeps that order,
@@ -626,7 +648,7 @@ private:
   void lowerStore(HighFunc &Func, const MedOp &CurOp);
   void lowerCall(HighFunc &Func, const MedBlock &CurBlock, const MedOp &CurOp);
   void lowerIntrinsic(HighFunc &Func, const MedBlock &CurBlock,
-                      const MedOp &CurOp, size_t OpIdx);
+                      const MedOp &CurOp, size_t OpIdx, uint32_t DispatchBytes);
   void lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
                     const MedOp &CurOp);
   void lowerCBranch(HighFunc &Func, const MedOp &CurOp);
@@ -718,6 +740,8 @@ private:
   /// The start of each CurMed block that the exception dispatcher enters:
   /// a landing pad, a handler or a cleanup.  No jump in the body names one.
   std::set<va_t> dispatcherEntries() const;
+  /// The addresses that a jump of \p Func or the exception dispatcher enters.
+  std::set<va_t> enteredAddresses(const HighFunc &Func) const;
   /// Give each such block whose start address no statement carries an empty
   /// anchor ahead of its first top-level statement, so its label stays.
   void anchorDispatcherEntries(HighFunc &Func) const;

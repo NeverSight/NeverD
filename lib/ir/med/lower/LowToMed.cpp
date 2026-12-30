@@ -14,6 +14,7 @@
 #include "neverd/ir/med/LowToMed.h"
 
 #include "../ARM/WindowsGuardCheck.h"
+#include "../X86/I386GOTData.h"
 #include "../X86/RegistrationEpilogue.h"
 #include "../X86/RegistrationPhysicalFrame.h"
 #include "../X86/RegistrationPrologue.h"
@@ -47,6 +48,7 @@
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86SgxLeaves.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
+#include "neverd/ir/low/AArch64WindowsLse.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -62,6 +64,7 @@
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
@@ -2336,21 +2339,36 @@ MedFunc
 LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                            BinaryFormat Fmt,
                            const FixedIntegerCallArguments *BoundEntry) {
+  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
+                                   /*ForCallSignature=*/false);
+}
+
+MedFunc LowToMedConverter::convertCallSignature(const LowFunc &Low,
+                                                Arch TheArch,
+                                                BinaryFormat Fmt) {
+  return convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
+                                   /*ForCallSignature=*/true);
+}
+
+MedFunc LowToMedConverter::convertWithUnwindFallback(
+    const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   SEHLocalUnwindExitsEnabled = true;
   ModeledSEHLocalUnwindExits = false;
   try {
-    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry,
+                           ForCallSignature);
   } catch (const LowToMedConversionError &) {
     if (!ModeledSEHLocalUnwindExits)
       throw;
   }
   SEHLocalUnwindExitsEnabled = false;
-  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
 }
 
 MedFunc LowToMedConverter::convertFunction(
     const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
-    const FixedIntegerCallArguments *BoundEntry) {
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   TargetArch = TheArch;
   TargetFormat = Fmt;
   auto Physical = Image && TheArch == Arch::X86 && Fmt == BinaryFormat::COFF
@@ -2379,14 +2397,21 @@ MedFunc LowToMedConverter::convertFunction(
         StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
                              : nullptr);
   }
-  if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
+  if (Image && TheArch == Arch::ARM && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = seh_local_unwind::projectArm32StackCookie(*Image, SourceLow);
+  if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
+      SourceReturnProjectionEnabled && !BoundEntry) {
     Physical = seh_local_unwind::projectArm64StackCookie(*Image, SourceLow);
+    if (!Physical)
+      Physical = projectWindowsArm64Lse(*Image, SourceLow);
+  }
   const LowFunc &Low = Physical ? *Physical : SourceLow;
   // The unwind protocol counts the original BL and its implicit allocation.
   // Reusing the expanded SP arithmetic would count the cookie slot twice.
   const LowFunc &UnwindEvidence =
-      TheArch == Arch::AArch64 && Physical ? SourceLow : Low;
+      (TheArch == Arch::AArch64 || TheArch == Arch::ARM) && Physical ? SourceLow
+                                                                     : Low;
   if (isPowerPC(TheArch))
     requirePPCConditionalReturnLinks(Low);
   const bool MIPS16Literals =
@@ -2860,6 +2885,10 @@ MedFunc LowToMedConverter::convertFunction(
   Func.TruncatedPathAddresses.insert(Low.TruncatedPathAddresses.begin(),
                                      Low.TruncatedPathAddresses.end());
   Func.ExceptionMetadata = Low.ExceptionMetadata;
+  if (TheArch == Arch::AArch64 && Physical && Image && Low.ExceptionMetadata &&
+      Low.ExceptionMetadata->Cxx && Low.ExceptionMetadata->GSCookie)
+    Func.ArmCxxLocalBytes =
+        seh_local_unwind::arm64CxxGuardFrame(*Image, SourceLow).value_or(0);
   Func.SEHTerminationFrameBytes = collectLowSEHTerminationFrames(Low, TheArch);
   Func.SEHHomedArguments = collectLowSEHHomedArguments(Low, TheArch);
   Func.EntryMachineFrameBytes = x64EntryMachineFrameBytes(Low, TheArch);
@@ -3258,8 +3287,6 @@ MedFunc LowToMedConverter::convertFunction(
         ++ShadowAccess;
         continue;
       }
-      // A call through a slot that always holds one of the image's own
-      // functions calls that function (BinaryImage::ConstantCodeSlots).
       std::optional<LowOp> ResolvedCall;
       std::optional<MedCallTarget> CachedTarget;
       if (const auto &Call = LB.Ops[LowOpIndex];
@@ -3330,10 +3357,11 @@ MedFunc LowToMedConverter::convertFunction(
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
+      // A MIPS target also requires the call instruction's mode contract.
+      // The normalized slot address alone cannot authorize a mode change.
       if (const LowOp &Call = LB.Ops[LowOpIndex];
-          Image && !isPowerPC64ELFv1(TheArch) &&
-          Call.Opcode == NdOp::INDIR_CALL && Call.NumInputs >= 1 &&
-          Call.Inputs[0].isConst())
+          Image && isMIPS(TheArch) && Call.Opcode == NdOp::INDIR_CALL &&
+          Call.NumInputs >= 1 && Call.Inputs[0].isConst())
         if (auto It = Image->ConstantCodeSlots.find(Call.Inputs[0].Offset);
             It != Image->ConstantCodeSlots.end()) {
           const auto Target =
@@ -3470,6 +3498,20 @@ MedFunc LowToMedConverter::convertFunction(
       }
       if (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) {
         MOp.CallSiteId = NextCallSiteId++;
+        if (TheArch == Arch::X86 && Low.AnalysisOnly &&
+            Low.RegistrationStates && Low.RegistrationStates->Display) {
+          const auto &Display = *Low.RegistrationStates->Display;
+          if (const auto It = Display.FinallyClobbers.find({LOp.Addr, LOp.Seq});
+              It != Display.FinallyClobbers.end()) {
+            if (LOp.Opcode != NdOp::CALL || LOp.NumInputs != 1 ||
+                !LOp.Inputs[0].isConst() ||
+                LOp.Inputs[0].Offset != It->second.Target ||
+                !Display.NoValueCalls.count(LOp.Addr))
+              throw LowToMedConversionError(
+                  "mismatched i386 finally call register effects");
+            MOp.FinallyClobberedGPRs = It->second.Families;
+          }
+        }
         if (Image)
           MOp.RegisterContract = callRegisterContractOf(
               *Image, Low.Entry,
@@ -5090,6 +5132,15 @@ MedFunc LowToMedConverter::convertFunction(
     mergeLoopCarriedVectorReads(Func);
     debugVerifyMedFunc(Func, "mergeLoopCarriedVectorReads");
 
+    if (TheArch == Arch::X86 && Image && !Low.I386GetPcOccurrences.empty())
+      if (const auto GOT = Image->linkedI386GlobalOffsetTable()) {
+        // Use the same POP witnesses here and on the final SSA below. The
+        // bindings at this point must not survive the intervening rewrites.
+        resolveI386GetPcModels(Func, Low.I386GetPcOccurrences);
+        x86::bindI386GotData(Func, Low, *Image, *GOT);
+        Func.I386GetPcModels.clear();
+      }
+
     // A selection a dominating branch decides takes its arm before ABI
     // discovery, so the arm it never takes reads no register: `bsf` keeps
     // its destination where its source is zero, which a test before it
@@ -5222,7 +5273,7 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
-    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry, ForCallSignature);
     if (XenBridge)
       Func.IsVariadic = true;
     // An interrupt handler takes no arguments: what it reads of the
@@ -5259,6 +5310,13 @@ MedFunc LowToMedConverter::convertFunction(
     if (getTargetRegInfo(TheArch).ArithmeticWritesFlags) {
       runDce(Func);
       debugVerifyMedFunc(Func, "runDce");
+    }
+    // Each condition is now one comparison.  A way no run takes goes before
+    // anything asks what reaches a return or a read of the frame.
+    if (SourceReturnProjectionEnabled && foldDecidedBranches(Func)) {
+      propagate(Func);
+      runDce(Func);
+      debugVerifyMedFunc(Func, "foldDecidedBranches");
     }
 
     // Compiled Go code reads the goroutine its ABI keeps in a register.  On

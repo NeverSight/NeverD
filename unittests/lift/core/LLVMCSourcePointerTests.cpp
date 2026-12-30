@@ -226,6 +226,18 @@ define i32 @only_call(ptr %handle) {
   %r = call i32 %callee(ptr %handle)
   ret i32 %r
 }
+define i32 @two_calls(ptr %first, ptr %second, i1 %again) {
+  %shared_slot = load volatile i64, ptr getelementptr (i8, ptr @__nd_data_180000000.image, i64 8640), align 8
+  %shared_callee = inttoptr i64 %shared_slot to ptr
+  %a = call i32 %shared_callee(ptr %first)
+  br i1 %again, label %both, label %one
+one:
+  ret i32 %a
+both:
+  %b = call i32 %shared_callee(ptr %second)
+  %r = add i32 %a, %b
+  ret i32 %r
+}
 define i32 @also_pass_pointer() {
   %slot = load volatile i64, ptr getelementptr (i8, ptr @__nd_data_180000000.image, i64 8640), align 8
   %callee = inttoptr i64 %slot to ptr
@@ -257,6 +269,13 @@ define i32 @also_pass_pointer() {
     Out.flush();
     EXPECT_NE(Source.find("IcmpCloseHandle("), std::string::npos) << Source;
     const bool ReadAsValue = Fn.getName() == "also_pass_pointer";
+    if (Fn.getName() == "two_calls") {
+      // The emitter can rename both temporaries. Even when the cast feeds
+      // different blocks there is no materialized slot for it to convert.
+      EXPECT_EQ(Source.find(" = (void*)"), std::string::npos) << Source;
+      EXPECT_GE(llvm::StringRef(Source).count("IcmpCloseHandle("), 2u)
+          << Source;
+    }
     // Calling through the import does not itself need a data read.
     // Passing the slot as a value needs one volatile i64, not eight bytes.
     EXPECT_EQ(llvm::StringRef(Source).count(

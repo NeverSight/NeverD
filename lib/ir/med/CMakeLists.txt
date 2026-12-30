@@ -4,6 +4,7 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64ReturnProtection.cpp
   AArch64/AArch64SVEContextRestore.cpp
   AArch64/AArch64SVEState.cpp
+  AArch64/ARM64CxxFrame.cpp
   X86/X86CpuidSubleaf.cpp
   X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp
@@ -94,6 +95,9 @@ add_neverd_component_library(NeverDIRMed
   abi/ARM/MedSavedArgumentRegisters.cpp
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
+  abi/X86/PushedCallWords.cpp
+  abi/X86/ReservedPushes.cpp
+  abi/X86/StackArgumentReach.cpp
   flags/MedFlags.cpp
   flags/MedFlagConditions.cpp
   flags/ARM/MedFlagsARM.cpp
@@ -122,6 +126,7 @@ add_neverd_component_library(NeverDIRMed
   lower/X86/LowToMedX86.cpp
   lower/X86/LowToMedX86CrossBlock.cpp
   lower/LowToMedMachineFlags.cpp
+  pass/MedArgumentReach.cpp
   pass/MedBoundCallStackArguments.cpp
   pass/MedCallReturnReads.cpp
   pass/MedByteDemand.cpp
@@ -133,6 +138,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp
   pass/MedHandlerResumes.cpp
+  pass/MedLiveValues.cpp
   pass/MedProbingLoads.cpp
   pass/MedDominatedSelects.cpp
   pass/MedFrameRegions.cpp

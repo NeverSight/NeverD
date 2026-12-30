@@ -2137,4 +2137,246 @@ TEST(MedDominatedSelects, NarrowWritePreservesSignExtendedArgumentAtCall) {
     EXPECT_EQ(Merge.Phis.front().Args.front().second, F.Incoming);
   }
 }
+
+/// Whether comparing the bytes \p L and \p R by \p Opcode holds.
+bool byteComparison(NdOp Opcode, uint8_t L, uint8_t R) {
+  const auto SL = static_cast<int8_t>(L), SR = static_cast<int8_t>(R);
+  switch (Opcode) {
+  case NdOp::INT_EQUAL:
+    return L == R;
+  case NdOp::INT_NOTEQUAL:
+    return L != R;
+  case NdOp::INT_LESS:
+    return L < R;
+  case NdOp::INT_LESSEQUAL:
+    return L <= R;
+  case NdOp::INT_SLESS:
+    return SL < SR;
+  case NdOp::INT_SLESSEQUAL:
+    return SL <= SR;
+  default:
+    ADD_FAILURE() << "no comparison";
+    return false;
+  }
+}
+
+constexpr NdOp Comparisons[] = {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL,
+                                NdOp::INT_LESS,  NdOp::INT_LESSEQUAL,
+                                NdOp::INT_SLESS, NdOp::INT_SLESSEQUAL};
+
+MedVar byteEntry(int Id) {
+  MedVar V = entry(Id);
+  V.Size = 1;
+  return V;
+}
+
+/// Two comparisons, the second one below an edge of the first:
+///   block 0 (0x1000): a = First; branch to block 2 (0x1020) where a
+///   block 1 (0x1010): b = Second; branch to block 3 (0x1030) where b
+///   block 2 (0x1020): z = w == 0; branch to block 3 where z
+///   block 3 (0x1030): r = phi(1, 2); ret r
+///   block 4 (0x1040): s = phi(3, 4); ret s
+/// Blocks 1 and 2 fall into block 4.  Block 1 is entered where a fails, or
+/// where it holds if \p Taken.
+struct Pair {
+  MedFunc Func;
+  const MedVar A = value(20, 1), B = value(21, 1), Z = value(22, 1);
+  const MedVar R = value(23, 8), S = value(24, 8);
+
+  Pair(MedOp First, MedOp Second, bool Taken) {
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(5);
+    for (int I = 0; I < 5; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    MedBlock &B0 = Func.Blocks[0], &B1 = Func.Blocks[1], &B2 = Func.Blocks[2],
+             &B3 = Func.Blocks[3], &B4 = Func.Blocks[4];
+    First.Output = A;
+    Second.Output = B;
+    B0.Succs = {1, 2};
+    B0.Ops = {First, branch(Taken ? 0x1010 : 0x1020, A)};
+    B1.Preds = {0};
+    B1.Succs = {4, 3};
+    B1.Ops = {Second, branch(0x1030, B)};
+    B2.Preds = {0};
+    B2.Succs = {4, 3};
+    B2.Ops = {
+        operation(NdOp::INT_EQUAL, Z, {entry(9), MedVar::makeConst(0, 8)}),
+        branch(0x1030, Z)};
+    const auto Merge = [&](MedBlock &Block, MedVar Output, uint64_t Value) {
+      Block.Preds = {1, 2};
+      PhiNode Phi;
+      Phi.Output = Output;
+      Phi.Args = {{1, MedVar::makeConst(Value, 8)},
+                  {2, MedVar::makeConst(Value + 1, 8)}};
+      Block.Phis.push_back(Phi);
+      Block.Ops = {ret(Output)};
+    };
+    Merge(B3, R, 1);
+    Merge(B4, S, 3);
+  }
+
+  /// The block the second branch always takes, or 0 where it still tests.
+  int settled() const {
+    const MedOp &Last = Func.Blocks[1].Ops.back();
+    if (Last.Opcode == NdOp::COND_BR)
+      return 0;
+    return Last.Inputs[0].ConstVal == 0x1030 ? 3 : 4;
+  }
+};
+
+/// \p Values that make the first comparison come out as \p Taken decide the
+/// second one where it comes out the same for them all, and only there.
+template <typename FirstTest, typename SecondTest, typename Range>
+void expectDecidedAsRun(Pair &F, bool Taken, const Range &Values,
+                        FirstTest First, SecondTest Second) {
+  bool Holds = false, Fails = false;
+  for (const auto &V : Values)
+    if (First(V) == Taken)
+      (Second(V) ? Holds : Fails) = true;
+  if (!Holds && !Fails)
+    return;
+  const int Expected = Holds && Fails ? 0 : Holds ? 3 : 4;
+  EXPECT_EQ(foldDecidedBranches(F.Func), Expected != 0);
+  EXPECT_EQ(F.settled(), Expected);
+}
+
+TEST(MedDecidedBranches, ConstantsDecideWhatEveryValueLeftDecides) {
+  constexpr uint8_t Constants[] = {0,    1,    2,    0x59, 0x5a, 0x5b,
+                                   0x7e, 0x7f, 0x80, 0x81, 0xfe, 0xff};
+  std::vector<uint8_t> Values;
+  for (unsigned V = 0; V < 256; ++V)
+    Values.push_back(static_cast<uint8_t>(V));
+  const MedVar X = byteEntry(1);
+  const auto Test = [&](NdOp Opcode, bool Swapped, uint8_t C) {
+    const MedVar Constant = MedVar::makeConst(C, 1);
+    return Swapped ? operation(Opcode, {}, {Constant, X})
+                   : operation(Opcode, {}, {X, Constant});
+  };
+  const auto Run = [](NdOp Opcode, bool Swapped, uint8_t C) {
+    return [=](uint8_t V) {
+      return Swapped ? byteComparison(Opcode, C, V)
+                     : byteComparison(Opcode, V, C);
+    };
+  };
+  for (NdOp First : Comparisons)
+    for (NdOp Second : Comparisons)
+      for (uint8_t C : Constants)
+        for (uint8_t D : Constants)
+          for (unsigned Form = 0; Form < 8; ++Form) {
+            const bool Taken = Form & 1, SwapC = Form & 2, SwapD = Form & 4;
+            Pair F(Test(First, SwapC, C), Test(Second, SwapD, D), Taken);
+            expectDecidedAsRun(F, Taken, Values, Run(First, SwapC, C),
+                               Run(Second, SwapD, D));
+            ASSERT_FALSE(::testing::Test::HasFailure())
+                << static_cast<int>(First) << " " << unsigned(C) << " then "
+                << static_cast<int>(Second) << " " << unsigned(D) << " form "
+                << Form;
+          }
+}
+
+TEST(MedDecidedBranches, TwoValuesDecideTheirOtherComparisons) {
+  std::vector<std::pair<uint8_t, uint8_t>> Values;
+  for (uint8_t L : {0, 1, 0x7f, 0x80, 0xff})
+    for (uint8_t R : {0, 1, 0x7f, 0x80, 0xff})
+      Values.emplace_back(L, R);
+  const MedVar X = byteEntry(1), Y = byteEntry(2);
+  const auto Test = [&](NdOp Opcode, bool Swapped) {
+    return operation(Opcode, {}, {Swapped ? Y : X, Swapped ? X : Y});
+  };
+  const auto Run = [](NdOp Opcode, bool Swapped) {
+    return [=](const std::pair<uint8_t, uint8_t> &V) {
+      return Swapped ? byteComparison(Opcode, V.second, V.first)
+                     : byteComparison(Opcode, V.first, V.second);
+    };
+  };
+  for (NdOp First : Comparisons)
+    for (NdOp Second : Comparisons)
+      for (unsigned Form = 0; Form < 8; ++Form) {
+        const bool Taken = Form & 1, SwapA = Form & 2, SwapB = Form & 4;
+        Pair F(Test(First, SwapA), Test(Second, SwapB), Taken);
+        expectDecidedAsRun(F, Taken, Values, Run(First, SwapA),
+                           Run(Second, SwapB));
+        ASSERT_FALSE(::testing::Test::HasFailure())
+            << static_cast<int>(First) << " then " << static_cast<int>(Second)
+            << " form " << Form;
+      }
+}
+
+/// `cmp x, 0x5a; jl` and then `cmp x, 0x59; jg`, which always jumps.
+Pair decided() {
+  const MedVar X = byteEntry(1);
+  return Pair(operation(NdOp::INT_SLESS, {}, {X, MedVar::makeConst(0x5a, 1)}),
+              operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 1), X}),
+              /*Taken=*/false);
+}
+
+TEST(MedDecidedBranches, TheWayNoRunTakesLeavesItsBlock) {
+  Pair F = decided();
+  ASSERT_TRUE(foldDecidedBranches(F.Func));
+  const MedBlock &Test = F.Func.Blocks[1], &Live = F.Func.Blocks[3],
+                 &Left = F.Func.Blocks[4];
+  EXPECT_EQ(Test.Ops.back().Opcode, NdOp::BRANCH);
+  ASSERT_EQ(Test.Ops.back().NumInputs, 1u);
+  EXPECT_EQ(Test.Ops.back().Inputs[0], MedVar::makeConst(0x1030, 8));
+  EXPECT_EQ(Test.Succs, std::vector<int>{3});
+  EXPECT_EQ(Live.Preds, (std::vector<int>{1, 2}));
+  EXPECT_EQ(Live.Phis.front().Args.size(), 2u);
+  EXPECT_EQ(Left.Preds, std::vector<int>{2});
+  ASSERT_EQ(Left.Phis.front().Args.size(), 1u);
+  EXPECT_EQ(Left.Phis.front().Args.front().first, 2);
+}
+
+TEST(MedDecidedBranches, ABlockNothingElseReachesKeepsItsEdge) {
+  // Block 2 returns: only the second test's edge still enters block 4.
+  Pair F = decided();
+  MedBlock &Other = F.Func.Blocks[2], &Left = F.Func.Blocks[4];
+  Other.Succs = {3};
+  Other.Ops = {operation(NdOp::COPY, F.Z, {MedVar::makeConst(0, 1)})};
+  Left.Preds = {1};
+  Left.Phis.front().Args.pop_back();
+  EXPECT_FALSE(foldDecidedBranches(F.Func));
+  EXPECT_EQ(F.settled(), 0);
+}
+
+TEST(MedDecidedBranches, TheBoundOfAJumpTableStays) {
+  for (int Dispatch : {3, 4}) {
+    SCOPED_TRACE(Dispatch);
+    Pair F = decided();
+    F.Func.Blocks[Dispatch].Ops = {operation(NdOp::INDIR_BR, {}, {entry(5)})};
+    EXPECT_FALSE(foldDecidedBranches(F.Func));
+    EXPECT_EQ(F.settled(), 0);
+  }
+}
+
+TEST(MedDecidedBranches, AJoinAboveTheTestDecidesNothing) {
+  // Block 1 is also entered from block 2, where the first test failed.
+  Pair F = decided();
+  MedBlock &Test = F.Func.Blocks[1], &Other = F.Func.Blocks[2],
+           &Left = F.Func.Blocks[4];
+  Other.Succs = {1, 3};
+  Test.Preds = {0, 2};
+  Left.Preds = {1};
+  Left.Phis.front().Args.pop_back();
+  EXPECT_FALSE(foldDecidedBranches(F.Func));
+  EXPECT_EQ(F.settled(), 0);
+}
+
+TEST(MedDecidedBranches, AnotherWidthOrValueDecidesNothing) {
+  const MedVar X = byteEntry(1), Y = byteEntry(2);
+  MedVar Wide = entry(1);
+  Wide.Size = 2;
+  const auto First = [&] {
+    return operation(NdOp::INT_SLESS, {}, {X, MedVar::makeConst(0x5a, 1)});
+  };
+  for (const MedOp &Second :
+       {operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 1), Y}),
+        operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 2), Wide}),
+        operation(NdOp::INT_SLESS, {}, {Y, X})}) {
+    Pair F(First(), Second, /*Taken=*/false);
+    EXPECT_FALSE(foldDecidedBranches(F.Func));
+    EXPECT_EQ(F.settled(), 0);
+  }
+}
 } // namespace

@@ -65,6 +65,11 @@ public:
   /// spelling from operand text must read this, or the delimiters change the
   /// source it reproduces.
   llvm::StringRef plain(llvm::StringRef Text, std::string &Storage) const;
+  /// The bytes of the delimiter \p Text begins with, whichever recorder wrote
+  /// it, or zero.
+  static size_t markLength(llvm::StringRef Text);
+  /// The bytes of those that \p Text begins with and that end something.
+  static size_t endMarksLength(llvm::StringRef Text);
   /// A delimiter where a top-level function definition begins.
   std::string definition(std::optional<va_t> Entry);
   std::string definition(const llvm::Function &Function);
@@ -76,6 +81,8 @@ public:
   size_t positionBuffer() const { return PositionAnchors.size(); }
   /// Move a completed body's anchors to where its unchanged bytes are appended.
   void appendPositionBuffer(size_t First, uint64_t Size, uint64_t Offset);
+  /// Move a buffer's anchors as \p Size bytes go in before its byte \p At.
+  void insertIntoPositionBuffer(size_t First, uint64_t At, uint64_t Size);
   /// Publish only complete, in-bounds positions in this emission's exact text.
   bool finishPositions(llvm::StringRef Ordinary);
 

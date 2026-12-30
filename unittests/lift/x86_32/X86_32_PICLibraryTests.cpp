@@ -14,9 +14,12 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BinaryLoading.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -55,16 +58,18 @@ std::optional<BinaryImage> loadLibrary() {
   return loadFixture("test_pic_library_i386.so");
 }
 
-/// The HighC source of the library's function \p Name, lifted with the
+/// The C source of the library's function \p Name, lifted with the
 /// functions \p With so that the contracts between them settle.
 std::string decompile(const BinaryImage &Img, llvm::StringRef Name,
-                      llvm::ArrayRef<llvm::StringRef> With = {}) {
+                      llvm::ArrayRef<llvm::StringRef> With = {},
+                      bool LLVM = false) {
   const Symbol *Function = Img.findSymbol(Name);
   if (!Function)
     return "no symbol " + Name.str();
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
+  Opts.LiftMode = LLVM;
   Opts.OnlyFunctionEntries = {Function->Addr};
   for (llvm::StringRef Other : With) {
     const Symbol *Each = Img.findSymbol(Other);
@@ -81,7 +86,11 @@ std::string decompile(const BinaryImage &Img, llvm::StringRef Name,
   Options.TheArch = Img.Arch;
   Options.Format = Img.Format;
   Options.Image = &Img;
-  if (!HighCEmitter().emit(Result.HighFuncs, OS, Options))
+  if (LLVM) {
+    if (!Result.LlvmModule ||
+        !LLVMCEmitter().emit(*Result.LlvmModule, OS, Options))
+      return "LLVM C emission failed";
+  } else if (!HighCEmitter().emit(Result.HighFuncs, OS, Options))
     return "emission failed";
   return Source;
 }
@@ -168,6 +177,45 @@ TEST(X86_32PICLibrary, ReloadedGOTAddressNamesItsData) {
       Source, std::regex("\\b0x" + llvm::utohexstr(GOT->Addr) + "\\b")))
       << Source;
   EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+// The whole program still has the slot that holds the old GOT address.
+// A read after the PLT call must reach the same factor as the direct reads.
+TEST(X86_32PICLibrary, TheLLVMModuleRebasesDataAfterAGOTReload) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Factor = Img->findSymbol("factor");
+  ASSERT_NE(Factor, nullptr);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = true;
+  const auto Result = Pipeline().run(*Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_NE(Result.LlvmModule, nullptr);
+  const auto *Reload = Result.LlvmModule->getFunction("clang_reload");
+  ASSERT_NE(Reload, nullptr);
+  const auto &Layout = Result.LlvmModule->getDataLayout();
+  unsigned Reads = 0;
+  for (const auto &Block : *Reload)
+    for (const auto &Inst : Block) {
+      const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
+      if (!Load || !Load->getType()->isIntegerTy(32))
+        continue;
+      int64_t Offset = 0;
+      const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
+          llvm::GetPointerBaseWithConstantOffset(Load->getPointerOperand(),
+                                                 Offset, Layout));
+      if (!Global || Offset < 0)
+        continue;
+      auto Base = parseNdCodePtrSymbol(Global->getName());
+      if (!Base)
+        Base = parseNdDataSymbol(Global->getName());
+      if (Base && *Base + Offset == Factor->Addr)
+        ++Reads;
+    }
+  EXPECT_EQ(Reads, 1u);
 }
 
 // The address of a function the call/pop and a GOTOFF displacement compute is
@@ -409,8 +457,9 @@ TEST(X86_32PICLibrary, GOTRelativeTableReadsItsGlobal) {
   const PipelineResult Result = Pipeline().run(*Img, Ctx, Opts);
   ASSERT_TRUE(Result.Success) << Result.Error;
   ASSERT_NE(Result.LlvmModule, nullptr);
-  for (const char *Name : {"gcc_lookup", "clang_lookup"}) {
-    SCOPED_TRACE(Name);
+  for (llvm::StringRef Name :
+       {"gcc_lookup", "clang_lookup", "gcc_lookup_split"}) {
+    SCOPED_TRACE(Name.str());
     const llvm::Function *Lifted = Result.LlvmModule->getFunction(Name);
     ASSERT_NE(Lifted, nullptr);
     unsigned TableLoads = 0;
@@ -426,7 +475,185 @@ TEST(X86_32PICLibrary, GOTRelativeTableReadsItsGlobal) {
         EXPECT_TRUE(Global->isConstant());
         ++TableLoads;
       }
-    EXPECT_EQ(TableLoads, 1u);
+    EXPECT_EQ(TableLoads, Name == "gcc_lookup_split" ? 2u : 1u);
+  }
+}
+
+TEST(X86_32PICLibrary, HighCIndexesTheGOTOFFObject) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const Symbol *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (llvm::StringRef Name : {"gcc_lookup", "clang_lookup"}) {
+    SCOPED_TRACE(Name.str());
+    const auto Source = decompile(*Img, Name);
+    EXPECT_TRUE(
+        std::regex_search(Source, std::regex("return [^;]*\\btable\\b")))
+        << Source;
+    EXPECT_FALSE(std::regex_search(
+        Source,
+        std::regex("return [^;]*\\b0x" + llvm::utohexstr(Table->Addr) + "\\b",
+                   std::regex::icase)))
+        << Source;
+  }
+}
+
+TEST(X86_32PICLibrary, AnIndexBeforeTheDisplacementStillNamesTheTable) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (bool LLVM : {false, true})
+    for (llvm::StringRef Name : {"clang_optional", "index_first"}) {
+      SCOPED_TRACE(Name.str());
+      SCOPED_TRACE(LLVM);
+      const auto Source = decompile(*Img, Name, {}, LLVM);
+      const auto Value =
+          llvm::StringRef(Source).rsplit("return ").second.split(';').first;
+      // LLVM C can emit the enclosing read-only run that starts at VA zero.
+      const std::string Offset =
+          "(unk_0) + 0x" + llvm::utohexstr(Table->Addr) + "U";
+      EXPECT_TRUE(Value.contains("table") || (LLVM && Value.contains(Offset)))
+          << Source;
+    }
+
+  // A matching immediate presents the same number without a PC witness.
+  const auto *F = Img->findSymbol("index_first");
+  ASSERT_NE(F, nullptr);
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, F->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(F->Addr, Immediate, sizeof(Immediate)));
+  const auto Scalar = decompile(*Img, "index_first");
+  EXPECT_NE(Scalar.find("return "), std::string::npos) << Scalar;
+  EXPECT_FALSE(std::regex_search(Scalar, std::regex("return [^;]*\\btable\\b")))
+      << Scalar;
+}
+
+TEST(X86_32PICLibrary, AReloadedGOTBindsOnlyTheUnmodifiedAddress) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  for (llvm::StringRef Name :
+       {"clang_optional_spill", "clang_changed_spill", "clang_joined_spill"}) {
+    SCOPED_TRACE(Name.str());
+    const auto *F = Img->findSymbol(Name);
+    ASSERT_NE(F, nullptr);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.EmitLiftedLLVM = false;
+    Opts.OnlyFunctionEntries = {F->Addr};
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_FALSE(Result.MedFuncs.empty());
+    bool Bound = false;
+    for (const auto &Func : Result.MedFuncs)
+      if (Func.Entry == F->Addr)
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Op : Block.Ops)
+            for (unsigned I = 0; I < Op.NumInputs; ++I) {
+              const auto &V = Op.Inputs[I];
+              Bound |= V.isConst() && V.ConstVal == Table->Addr &&
+                       V.Provenance == ConstantAddressProvenance::DataAddress;
+            }
+    EXPECT_EQ(Bound, Name == "clang_optional_spill");
+  }
+}
+
+TEST(X86_32PICLibrary, AStringAtAGOTOFFDisplacementSurvivesTheLEA) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto Source = decompile(*Img, "gcc_message");
+  EXPECT_NE(Source.find("\"lookup result\""), std::string::npos) << Source;
+  const auto *Function = Img->findSymbol("gcc_message");
+  ASSERT_NE(Function, nullptr);
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, Function->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(Function->Addr, Immediate, sizeof(Immediate)));
+  const auto Scalar = decompile(*Img, "gcc_message");
+  EXPECT_NE(Scalar.find("return "), std::string::npos) << Scalar;
+  EXPECT_EQ(Scalar.find("\"lookup result\""), std::string::npos) << Scalar;
+}
+
+TEST(X86_32PICLibrary, AnEqualImmediateIsNotAGetPCThunk) {
+  auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Lookup = Img->findSymbol("gcc_lookup_split");
+  const auto *Table = Img->findSymbol("table");
+  ASSERT_NE(Lookup, nullptr);
+  ASSERT_NE(Table, nullptr);
+  const auto Check = [&](bool IsAddress) {
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.EmitLiftedLLVM = false;
+    Opts.OnlyFunctionEntries = {Lookup->Addr};
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    bool Found = false;
+    for (const auto &Func : Result.MedFuncs)
+      if (Func.Entry == Lookup->Addr)
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Op : Block.Ops)
+            for (unsigned I = 0; I < Op.NumInputs; ++I) {
+              const auto &V = Op.Inputs[I];
+              if (V.isConst() && V.ConstVal == Table->Addr) {
+                Found = true;
+                EXPECT_EQ(isAddressProvenance(V.Provenance), IsAddress);
+              }
+            }
+    EXPECT_TRUE(Found);
+  };
+  Check(true);
+  // mov $return_address,%edx has the call's length and produces the same
+  // value in this image, independent of where the image is loaded.
+  uint8_t Immediate[5] = {0xba};
+  writeLE<uint32_t>(Immediate + 1, Lookup->Addr + sizeof(Immediate));
+  ASSERT_TRUE(Img->writeVA(Lookup->Addr, Immediate, sizeof(Immediate)));
+  Check(false);
+}
+
+TEST(X86_32PICLibrary, APLTCallNeedsBothAReaderAndAPairDefinition) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  for (bool NoOpt : {false, true}) {
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.NoOpt = NoOpt;
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_NE(Result.LlvmModule, nullptr);
+    const auto &Module = *Result.LlvmModule;
+    for (llvm::StringRef Name : {"pair_value", "low_value", "low_only"}) {
+      SCOPED_TRACE(Name.str());
+      const auto *Function = Module.getFunction(Name);
+      ASSERT_NE(Function, nullptr);
+      EXPECT_TRUE(Function->getReturnType()->isIntegerTy(
+          Name == "pair_value" ? 64 : 32));
+    }
+    const auto *Caller = Module.getFunction("use_pair");
+    ASSERT_NE(Caller, nullptr);
+    unsigned Pairs = 0;
+    for (const auto &Block : *Caller)
+      for (const auto &Inst : Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+            Call &&
+            Call->getCalledFunction() == Module.getFunction("pair_value") &&
+            Call->getType()->isIntegerTy(64))
+          ++Pairs;
+    EXPECT_EQ(Pairs, 1u);
   }
 }
 

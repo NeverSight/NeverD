@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "HighDCEDetail.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -148,7 +149,7 @@ std::vector<ExprPtr *> evaluatedOnce(HighStmt &S) {
 
 class Namer {
 public:
-  explicit Namer(HighFunc &Func) : Func(Func) {
+  explicit Namer(HighFunc &Func) : Func(Func), Targets(runtimeEntries(Func)) {
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
           S.GotoTarget != InvalidVA)

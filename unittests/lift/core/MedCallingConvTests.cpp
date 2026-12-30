@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/low/LowStackOffsets.h"
 #include "../../../lib/ir/med/abi/MedABIPassDetail.h"
 #include "gtest/gtest.h"
 
@@ -107,6 +108,8 @@ TEST(MedCallABI, FixedImportCanInitializeAReservedWord) {
   enum class Change {
     None,
     UnknownImport,
+    DelayedImport,
+    PatchedImport,
     MissingContract,
     MoreArguments,
     Pointer,
@@ -121,7 +124,8 @@ TEST(MedCallABI, FixedImportCanInitializeAReservedWord) {
     Incomplete,
     Unwind
   };
-  for (Change C : {Change::None, Change::UnknownImport, Change::MissingContract,
+  for (Change C : {Change::None, Change::UnknownImport, Change::DelayedImport,
+                   Change::PatchedImport, Change::MissingContract,
                    Change::MoreArguments, Change::Pointer, Change::MissingLoad,
                    Change::WrongSlot, Change::WrongInput, Change::WrongPop,
                    Change::Partial, Change::PrecedingRead, Change::Atomic,
@@ -131,15 +135,21 @@ TEST(MedCallABI, FixedImportCanInitializeAReservedWord) {
     BinaryImage Image;
     Image.Arch = A;
     Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
     Import Imported;
     Imported.Name = "GetStdHandle";
     Imported.IATAddr = 0x2000;
+    Imported.IsDelayImport = C == Change::DelayedImport;
+    if (C == Change::PatchedImport)
+      Image.BytePatchRanges.emplace_back(Imported.IATAddr + 1, 1);
     if (C != Change::UnknownImport)
       Image.Imports.push_back(Imported);
     MedFunc F;
     F.Entry = 0x1000;
     F.CompleteLiftCoverage = C != Change::Incomplete;
     MedBlock &Entry = F.Blocks.emplace_back();
+    Entry.Id = 0;
+    Entry.StartAddr = F.Entry;
     if (C == Change::Unwind)
       Entry.ExceptionalSuccs.emplace_back();
     auto &Ops = Entry.Ops;
@@ -215,6 +225,8 @@ TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
     MedFunc F;
     F.Entry = 0x1000;
     MedBlock &Entry = F.Blocks.emplace_back();
+    Entry.Id = 0;
+    Entry.StartAddr = F.Entry;
     auto &Ops = Entry.Ops;
     const MedVar ECX = reg(1, 0, 4, x86reg::RCX, Arch::X86);
     const MedVar SP = reg(2, 0, 4, x86reg::RSP, Arch::X86);
@@ -259,6 +271,258 @@ TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
                                  Op, x86reg::RCX);
                            }),
               Action != Before::None);
+  }
+}
+
+TEST(MedCallABI, OnlyACompleteStateSaveInitializesTheReservedWord) {
+  enum class Save { Plain, Segmented, Ordered, BadId, Partial, Narrow, Reads };
+  for (Save S : {Save::Plain, Save::Segmented, Save::Ordered, Save::BadId,
+                 Save::Partial, Save::Narrow, Save::Reads}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    MedFunc F;
+    F.Entry = 0x1000;
+    MedBlock &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const auto SP = reg(1, 0, 4, x86reg::RSP, Arch::X86);
+    const auto Slot = reg(1, 1, 4, x86reg::RSP, Arch::X86);
+    const auto ECX = reg(2, 0, 4, x86reg::RCX, Arch::X86);
+    addLiveIn(B, SP);
+    addLiveIn(B, ECX);
+    B.Ops.push_back(binary(NdOp::INT_SUB, Slot, SP, MedVar::makeConst(4, 4)));
+    B.Ops.push_back(binary(NdOp::STORE, {}, Slot, ECX));
+    const auto Address = temp(3, 1, 4, Arch::X86);
+    B.Ops.push_back(binary(NdOp::INT_ADD, Address, Slot,
+                           MedVar::makeConst(S == Save::Partial, 4)));
+    const auto Linear = temp(5, 1, 8, Arch::X86);
+    B.Ops.push_back(unary(NdOp::INT_ZEXT, Linear, Address));
+    const auto Id = S == Save::Reads ? Intrinsic::Ldmxcsr : Intrinsic::Stmxcsr;
+    MedOp Op = binary(NdOp::INTRINSIC, {},
+                      MedVar::makeConst(unsigned(Id), S == Save::BadId ? 1 : 2),
+                      S == Save::Narrow ? Address : Linear);
+    if (S == Save::Segmented)
+      Op.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    if (S == Save::Ordered)
+      Op.MemoryOrdering = NdMemoryOrdering::Release;
+    B.Ops.push_back(Op);
+    B.Ops.push_back(unary(NdOp::LOAD, temp(4, 1, 4, Arch::X86), Slot));
+    med_calling_conv_detail::dropReservingPushes(F);
+    EXPECT_EQ(
+        llvm::any_of(B.Ops,
+                     [](const MedOp &O) { return O.Opcode == NdOp::STORE; }),
+        S != Save::Plain);
+  }
+}
+
+TEST(MedCallABI, ACalledInitializerMustWriteBeforeAnyAliasingRead) {
+  enum class Body {
+    Fills,
+    Missing,
+    Reads,
+    PastArgs,
+    Short,
+    Ordered,
+    Unwind,
+    ChangedPointer,
+    Unsupported
+  };
+  for (Body Kind :
+       {Body::Fills, Body::Missing, Body::Reads, Body::PastArgs, Body::Short,
+        Body::Ordered, Body::Unwind, Body::ChangedPointer, Body::Unsupported}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    LowFunc Callee;
+    Callee.Entry = 0x2000;
+    LowBlock &Entry = Callee.Blocks.emplace_back();
+    Entry.Id = 0;
+    Entry.StartAddr = Callee.Entry;
+    Entry.EndAddr = Callee.Entry + 16;
+    if (Kind == Body::Unwind)
+      Entry.ExceptionalSuccs.emplace_back();
+    if (Kind == Body::Unsupported)
+      Callee.UnsupportedInstructionAddresses.push_back(Callee.Entry);
+    auto Emit = [&](NdOp Code, NdVar Out, std::initializer_list<NdVar> Inputs) {
+      LowOp &Op = Entry.Ops.emplace_back();
+      Op.Addr = Entry.StartAddr + Entry.Ops.size() - 1;
+      Op.Opcode = Code;
+      Op.Output = Out;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    const auto ESP = NdVar::reg(x86reg::RSP, 4);
+    const auto Address = NdVar::reg(x86reg::RDX, 4);
+    const auto Pointer = NdVar::reg(x86reg::RAX, 4);
+    const auto Data = NdVar::reg(x86reg::RCX, 4);
+    Emit(NdOp::INT_ADD, Address, {ESP, NdVar::cst(4, 4)});
+    Emit(NdOp::LOAD, Pointer, {Address});
+    if (Kind == Body::Reads)
+      Emit(NdOp::LOAD, Data, {Pointer});
+    Emit(NdOp::INT_ADD, Address,
+         {ESP, NdVar::cst(Kind == Body::PastArgs ? 12 : 8, 4)});
+    Emit(NdOp::LOAD, Data, {Address});
+    if (Kind == Body::ChangedPointer)
+      Emit(NdOp::COPY, Pointer, {Data});
+    Emit(NdOp::STORE, {},
+         {Pointer, Kind == Body::Short ? NdVar::cst(1, 2) : Data});
+    if (Kind == Body::Ordered)
+      Entry.Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    Emit(NdOp::RETURN, {}, {});
+
+    MedFunc F;
+    F.Entry = 0x1000;
+    MedBlock &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const auto SP = [](int I) { return reg(1, I, 4, x86reg::RSP, Arch::X86); };
+    const auto EAX = reg(2, 0, 4, x86reg::RAX, Arch::X86);
+    addLiveIn(B, SP(0));
+    addLiveIn(B, EAX);
+    const auto Push = [&](int I, MedVar V) {
+      const auto Word = MedVar::makeConst(4, 4);
+      B.Ops.push_back(binary(NdOp::INT_SUB, SP(I), SP(I - 1), Word));
+      B.Ops.back().Addr = F.Entry + I;
+      B.Ops.push_back(binary(NdOp::STORE, {}, SP(I), V));
+      B.Ops.back().Addr = F.Entry + I;
+    };
+    Push(1, EAX);
+    Push(2, MedVar::makeConst(10, 4));
+    Push(3, SP(1));
+    B.Ops.push_back(unary(NdOp::CALL, {}, MedVar::makeConst(Callee.Entry, 4)));
+    B.Ops.push_back(unary(NdOp::LOAD, temp(3, 1, 4, Arch::X86), SP(1)));
+    std::map<va_t, const LowFunc *> Bodies;
+    if (Kind != Body::Missing)
+      Bodies.emplace(Callee.Entry, &Callee);
+    med_calling_conv_detail::dropReservingPushes(F, &Image, false, &Bodies);
+    EXPECT_EQ(llvm::any_of(B.Ops,
+                           [&](const MedOp &Op) {
+                             return Op.Opcode == NdOp::STORE &&
+                                    Op.Inputs[1] == EAX;
+                           }),
+              Kind != Body::Fills);
+  }
+}
+
+TEST(MedCallABI, CallerCleanupDoesNotBoundWhatTheCalleeReads) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  LowFunc Leaf;
+  Leaf.Entry = 0x2000;
+  auto &B = Leaf.Blocks.emplace_back();
+  B.Id = 0;
+  B.StartAddr = Leaf.Entry;
+  B.EndAddr = Leaf.Entry + 5;
+  const auto ESP = NdVar::reg(x86reg::RSP, 4);
+  const auto Offset = NdVar::tmp(0x10000, 4);
+  const auto Address = NdVar::tmp(0x10008, 8);
+  const auto Value = NdVar::reg(x86reg::RAX, 4);
+  auto Emit = [&](NdOp Code, NdVar Output,
+                  std::initializer_list<NdVar> Inputs) {
+    auto &Op = B.Ops.emplace_back();
+    Op.Opcode = Code;
+    Op.Addr = Leaf.Entry;
+    Op.Output = Output;
+    for (const auto &V : Inputs)
+      Op.addInput(V);
+  };
+  Emit(NdOp::INT_ADD, Offset, {ESP, NdVar::cst(4, 4)});
+  Emit(NdOp::INT_ZEXT, Address, {Offset});
+  Emit(NdOp::LOAD, Value, {Address});
+  Emit(NdOp::RETURN, {}, {Value});
+  B.Ops.back().Addr += 4;
+  std::map<va_t, const LowFunc *> Bodies{{Leaf.Entry, &Leaf}};
+  auto Bound = [&](int64_t Bytes = 4) {
+    return usesOnlyStackArguments(Image, Bodies, Leaf.Entry, Bytes);
+  };
+  EXPECT_TRUE(Bound());
+  B.Ops[0].Inputs[1] = NdVar::cst(5, 4);
+  EXPECT_FALSE(Bound());
+  EXPECT_TRUE(Bound(8));
+  B.Ops[0].Inputs[1] = NdVar::cst(0, 4);
+  EXPECT_FALSE(Bound());
+  B.Ops[0].Inputs[1] = NdVar::cst(4, 4);
+  B.Ops[2].Inputs[0] = NdVar::reg(x86reg::RBP, 4);
+  EXPECT_FALSE(Bound());
+  B.Ops[2].Inputs[0] = Address;
+  B.Ops[2].MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  EXPECT_FALSE(Bound());
+  B.Ops[2].MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  B.Ops.back().Inputs[0] = ESP;
+  EXPECT_FALSE(Bound());
+  B.Ops.back().Inputs[0] = Value;
+  EXPECT_TRUE(Bound());
+  B.Ops[0].Output = Value;
+  EXPECT_FALSE(Bound());
+  B.Ops[0].Output = Offset;
+
+  // The callee also pushes a word and calls itself. Recursion must never
+  // spend a saved return address as an argument or lose track of ESP.
+  B.Ops.pop_back();
+  const auto Word = NdVar::cst(4, 4);
+  Emit(NdOp::INT_SUB, ESP, {ESP, Word});
+  Emit(NdOp::STORE, {}, {ESP, Value});
+  Emit(NdOp::CALL, Value, {NdVar::cst(Leaf.Entry, 4)});
+  Emit(NdOp::INT_ADD, ESP, {ESP, Word});
+  Emit(NdOp::RETURN, {}, {Value});
+  for (size_t I = 3; I < B.Ops.size(); ++I)
+    B.Ops[I].Addr += I - 2;
+  B.EndAddr = B.Ops.back().Addr + 1;
+  EXPECT_TRUE(Bound());
+  EXPECT_FALSE(Bound(8));
+  B.Ops[5].Inputs[0] = NdVar::cst(0x3000, 4);
+  EXPECT_FALSE(Bound());
+  B.Ops[5].Inputs[0] = NdVar::cst(Leaf.Entry, 4);
+  B.Ops[6].Inputs[1] = NdVar::cst(0, 4);
+  EXPECT_FALSE(Bound());
+  B.Ops[6].Inputs[1] = Word;
+  EXPECT_TRUE(Bound());
+  Leaf.CalleePopBytes = 4;
+  EXPECT_FALSE(Bound());
+}
+
+TEST(MedCallABI, PushedWordNeedsSeparateProofAtCxxSavedESP) {
+  for (const int Registration : {-12, -24}) {
+    for (const int Delta : {-8, -4, 0}) {
+      SCOPED_TRACE(Registration);
+      SCOPED_TRACE(Delta);
+      MedFunc F;
+      F.Entry = 0x1000;
+      auto &EH = F.ExceptionMetadata.emplace();
+      EH.Encoding = ExceptionEncoding::X86CxxFuncInfo;
+      EH.Registration.emplace().RegistrationOffset = Registration;
+      auto &Entry = F.Blocks.emplace_back();
+      Entry.Id = 0;
+      Entry.StartAddr = F.Entry;
+      auto &Ops = Entry.Ops;
+      const auto SP = [](int Version) {
+        return reg(2, Version, 4, x86reg::RSP, Arch::X86);
+      };
+      const auto ECX = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+      addLiveIn(Entry, SP(0));
+      addLiveIn(Entry, ECX);
+      // Entry ESP is one word above EBP. Allocate down to the registration
+      // and push the candidate word immediately below it or farther down.
+      Ops.push_back(binary(NdOp::INT_SUB, SP(1), SP(0),
+                           MedVar::makeConst(4 - Registration - Delta, 4)));
+      Ops.push_back(
+          binary(NdOp::INT_SUB, SP(2), SP(1), MedVar::makeConst(4, 4)));
+      Ops.back().Addr = F.Entry + 3;
+      Ops.push_back(binary(NdOp::STORE, {}, SP(2), ECX));
+      Ops.back().Addr = F.Entry + 3;
+      Ops.push_back(binary(NdOp::STORE, {}, SP(2), MedVar::makeConst(1, 4)));
+      Ops.back().Addr = F.Entry + 4;
+      med_calling_conv_detail::dropReservingPushes(F);
+      EXPECT_EQ(llvm::any_of(Ops,
+                             [&](const MedOp &Op) {
+                               return Op.Opcode == NdOp::STORE &&
+                                      Op.Inputs[1] == ECX;
+                             }),
+                Delta == 0);
+    }
   }
 }
 
@@ -4461,6 +4725,7 @@ struct CallStackProofCase {
     F.Entry = 0x1000;
     F.Blocks.resize(1);
     F.Blocks[0].Id = 0;
+    F.Blocks[0].StartAddr = F.Entry;
     EntrySP = reg(10, 0, TRI.PointerSize, TRI.StackPointer, A);
     addLiveIn(block(), EntrySP);
   }
@@ -4989,9 +5254,22 @@ TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr va_t Callee = 0x2000;
   constexpr va_t Global = 0x4040b0;
   const auto &TRI = getTargetRegInfo(A);
-  enum class Write { Object, Scalar, PastEnd, Unmapped, Executable, Atomic };
-  for (Write W : {Write::Object, Write::Scalar, Write::PastEnd, Write::Unmapped,
-                  Write::Executable, Write::Atomic}) {
+  enum class Write {
+    Object,
+    Scalar,
+    PastEnd,
+    Unmapped,
+    Executable,
+    Atomic,
+    Ordered,
+    BeyondBudget,
+    DuplicateEdge,
+    MissingEdge
+  };
+  for (Write W :
+       {Write::Object, Write::Scalar, Write::PastEnd, Write::Unmapped,
+        Write::Executable, Write::Atomic, Write::Ordered, Write::BeyondBudget,
+        Write::DuplicateEdge, Write::MissingEdge}) {
     SCOPED_TRACE(static_cast<int>(W));
     BinaryImage Img;
     Img.Arch = A;
@@ -5030,12 +5308,21 @@ TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
     Store.Inputs[1] = MedVar::makeConst(0, 4);
     if (W == Write::Atomic)
       Store.Opcode = NdOp::ATOMIC_XCHG;
+    if (W == Write::Ordered)
+      Store.MemoryOrdering = NdMemoryOrdering::Release;
     Entry.Ops.push_back(Store);
+    if (W == Write::BeyondBudget)
+      Entry.Ops.insert(Entry.Ops.end(), limits::kMaxCallSetupStackProofWork,
+                       MedOp{});
 
     MedBlock &Next = F.Blocks.back();
     Next.Id = 1;
     Next.StartAddr = F.Entry + 0x10;
     Next.Preds = {0};
+    if (W == Write::DuplicateEdge)
+      Next.Preds.push_back(0);
+    if (W == Write::MissingEdge)
+      Entry.Succs.clear();
     MedOp Call;
     Call.Opcode = NdOp::CALL;
     Call.Addr = Next.StartAddr;

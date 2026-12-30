@@ -303,8 +303,12 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         After.Frame.ImportBindingsIntact = false;
     }
 
-    if ((EH4 || CxxCookies) && Op.Opcode == NdOp::INTRINSIC &&
-        !isFramePreservingIntrinsic(Op))
+    // The divide check itself cannot read an image word or change the
+    // stack cookies. Its possible fault still invalidates bindings below.
+    const bool UnknownFrameEffect = Op.Opcode == NdOp::INTRINSIC &&
+                                    !isFramePreservingIntrinsic(Op) &&
+                                    !isRegisterDivideCheck(Op);
+    if ((EH4 || CxxCookies) && UnknownFrameEffect)
       CompleteCookies = false;
     if ((EH4 || CxxCookies) && Memory.Address &&
         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
@@ -385,7 +389,7 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
     }
     if (!validateSEHParentChainUse(After, Op, Transfer))
       Result.SEHParentChainComplete = false;
-    if (Op.Opcode == NdOp::INTRINSIC && !isFramePreservingIntrinsic(Op)) {
+    if (UnknownFrameEffect) {
       CompleteImageReads = false;
       if (CheckCalls) {
         CompleteCalls = false;

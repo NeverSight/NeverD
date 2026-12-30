@@ -50,7 +50,7 @@ void expectServed(const std::string &Name) {
 
 TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
   // The Itanium bridge's files for each of its targets, and the Microsoft
-  // one's for x64 and ARM64 Windows.
+  // one's for x64, ARM64 and Thumb Windows.
   const std::pair<neverd::Arch, neverd::BinaryFormat> Targets[] = {
       {neverd::Arch::X64, neverd::BinaryFormat::ELF},
       {neverd::Arch::X86, neverd::BinaryFormat::ELF},
@@ -64,15 +64,33 @@ TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
          neverd::itaniumCExceptionSupportFiles(Target, Format))
       expectServed(Name);
   }
-  for (const neverd::Arch Target : {neverd::Arch::X64, neverd::Arch::AArch64})
+  for (const neverd::Arch Target :
+       {neverd::Arch::X64, neverd::Arch::AArch64, neverd::Arch::ARM}) {
+    EXPECT_TRUE(
+        neverd::hasMsvcCExceptionSupport(Target, neverd::BinaryFormat::COFF));
+    EXPECT_FALSE(
+        neverd::hasMsvcCExceptionSupport(Target, neverd::BinaryFormat::ELF));
     for (const std::string &Name : neverd::msvcCExceptionSupportFiles(Target))
       expectServed(Name);
+  }
   // The Go routines, whatever the target.
   for (const std::string &Name : neverd::goExceptionSupportFiles())
     expectServed(Name);
   // AArch64's result storage in X8.
-  for (const std::string &Name : neverd::aarch64ResultSupportFiles())
+  for (const std::string &Name : neverd::aarch64ABISupportFiles())
     expectServed(Name);
+}
+
+TEST(CSupport, ThumbWindowsNamesItsOwnCxxTrampoline) {
+  EXPECT_FALSE(neverd::hasMsvcCExceptionSupport(neverd::Arch::X86,
+                                                neverd::BinaryFormat::COFF));
+  const auto Files = neverd::msvcCExceptionSupportFiles(neverd::Arch::ARM);
+  EXPECT_EQ(Files,
+            (std::set<std::string>{"neverd_eh_msvc.c", "neverd_eh_msvc.h",
+                                   "neverd_eh_msvc_arm.S"}));
+  const auto Note = neverd::sdk::supportNote(Files);
+  EXPECT_NE(Note.find("clang for Thumb Windows"), std::string::npos) << Note;
+  EXPECT_EQ(Note.find("neverd_eh_msvc_x86_64.S"), std::string::npos) << Note;
 }
 
 TEST(CSupport, NoOtherNameHasAFile) {
@@ -94,6 +112,7 @@ TEST(CSupport, TheNoteReadsBackTheFilesItWasPrintedWith) {
       {"neverd_eh.h", "neverd_eh_arm.S", "neverd_eh_itanium.cpp"},
       {"neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_mingw_x86_64.S"},
       {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_aarch64.S"},
+      {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_arm.S"},
       {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_x86_64.S"},
       {"neverd_abi.h", "neverd_abi_aarch64.S"},
       {"neverd_abi.h", "neverd_abi_aarch64.S", "neverd_go.c", "neverd_go.h"}};

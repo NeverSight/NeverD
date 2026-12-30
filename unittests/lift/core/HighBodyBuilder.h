@@ -41,6 +41,7 @@ inline ExprPtr number(uint64_t Value, uint16_t Size = 8) {
 struct Function {
   HighFunc F;
   DebugContext *Debug = nullptr;
+  const BinaryImage *Image = nullptr;
   /// The names and types an analyst gave to places of the frame.
   std::map<int64_t, CEmitterOptions::FrameVariable> Edits;
 
@@ -118,6 +119,27 @@ struct Function {
     return add(std::move(S));
   }
 
+  Function &decides(ExprPtr If, Function Then, Function Else = {}) {
+    HighStmt S;
+    S.Kind = Else.F.Body.empty() ? StmtKind::If : StmtKind::IfElse;
+    S.Cond = std::move(If);
+    S.Body = std::move(Then.F.Body);
+    S.ElseBody = std::move(Else.F.Body);
+    return add(std::move(S));
+  }
+
+  /// Runs the one of \p Cases that \p On counts to, or \p Default.
+  Function &switches(ExprPtr On, std::vector<Function> Cases,
+                     Function Default = {}) {
+    HighStmt S;
+    S.Kind = StmtKind::Switch;
+    S.SwitchExpr = std::move(On);
+    for (Function &Case : Cases)
+      S.Cases.push_back({S.Cases.size(), std::move(Case.F.Body)});
+    S.DefaultBody = std::move(Default.F.Body);
+    return add(std::move(S));
+  }
+
   Function &tries(Function Body, ExprPtr Filter, Function Handler) {
     HighStmt S;
     S.Kind = StmtKind::SEHTry;
@@ -128,12 +150,13 @@ struct Function {
     return add(std::move(S));
   }
 
-  std::string source() const {
+  std::string source(Arch TheArch = Arch::X64) const {
     std::string Source;
     llvm::raw_string_ostream OS(Source);
     CEmitterOptions Options;
-    Options.TheArch = Arch::X64;
+    Options.TheArch = TheArch;
     Options.Format = BinaryFormat::COFF;
+    Options.Image = Image;
     if (!Edits.empty())
       Options.FrameVariables = &Edits;
     EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options, Debug));

@@ -5,21 +5,23 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// With `-fasync-exceptions` Clang enters an `__except` from the start of its
-/// `__try` and from every call the `__try` makes.  Only a call moves what is
-/// live in the `__except` out of the registers a call may change.  Where the
-/// `__try` makes none, such a value can stay in one of those registers, which
-/// the exception dispatch overwrites, and the code after the fault reads it
-/// there.  A value the `__try` itself reads or writes is safe: Clang makes
-/// those accesses volatile, so it lives in memory.
+/// `__try` and from every call the `__try` makes, and knows of no way there
+/// from an instruction that faults.  What is live in the `__except` can stay in
+/// a register that the exception dispatch overwrites, or that code of the
+/// `__try` behind the last call uses for something else, and the code after
+/// the fault reads that.  A value the `__try` itself reads or writes is safe:
+/// Clang makes those accesses volatile, so it lives in memory.
 ///
 /// Such a value need not be one of the program: Clang computes the address of
 /// a table or a wide number once for all the code that needs it, and what a
 /// loop does not change once before the loop.
 ///
-/// A definition with such a value is printed `optnone`, which keeps every
-/// value that is live over a block's end in memory. One without is printed
-/// `noinline`: expanded in a caller, its `__try` would do the same to the
-/// caller's values.
+/// A `__try` with such a value begins with a hold (COFFSEHHolds.h), which
+/// keeps in memory what its handler needs. Where that cannot be told, the
+/// definition is printed `optnone`, which keeps there every value that is live
+/// over a block's end. A definition with a `__try` that can fault is
+/// `noinline` in any case: expanded in a caller, the `__try` would do the same
+/// to the caller's values.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_BACKEND_C_COFFSEHFAULTS_H
@@ -30,17 +32,21 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace llvm {
 class BasicBlock;
+class CallBase;
 class Function;
+class Instruction;
 } // namespace llvm
 
 namespace neverd::c_stub {
@@ -98,17 +104,31 @@ enum class FaultCare : uint8_t {
   None,
   /// Not to expand it in a caller.
   NoInline,
-  /// To keep its values in memory, which rules out its expansion too.
+  /// That, and what the holds that begin some of its `__try`s say
+  /// (finishHeldDefinition).
+  Held,
+  /// To keep all its values in memory, which rules out its expansion too.
   InMemory
 };
 
-/// What \p Fn needs, printed as C for \p TheArch. \p EndsFinally tells the
-/// dispatches that print as the end of a `__finally` instead.
-FaultCare
-careOverFaults(const llvm::Function &Fn, Arch TheArch,
-               llvm::function_ref<bool(const llvm::BasicBlock &)> EndsFinally);
+/// What a function needs, printed as C, and the dispatches of the `__try`s
+/// that begin with a hold.
+struct FaultPlan {
+  FaultCare Care = FaultCare::None;
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 4> Held;
+};
 
-/// Print \p Care before the definition it is for.
+/// The plan for \p Fn, printed for \p TheArch. \p EndsFinally tells the
+/// dispatches that print as the end of a `__finally` instead, \p MayRaise the
+/// instructions that, printed, may raise an exception, and \p CalleeName the
+/// name a call prints its callee by, if it prints one.
+FaultPlan careOverFaults(
+    const llvm::Function &Fn, Arch TheArch,
+    llvm::function_ref<bool(const llvm::BasicBlock &)> EndsFinally,
+    llvm::function_ref<bool(const llvm::Instruction &)> MayRaise,
+    llvm::function_ref<std::string(const llvm::CallBase &)> CalleeName);
+
+/// Print \p Care, which is not Held, before the definition it is for.
 template <typename Stream> void writeFaultCare(Stream &OS, FaultCare Care) {
   if (Care == FaultCare::InMemory)
     OS << ClangWinEH << "__attribute__((optnone))\n#endif\n";

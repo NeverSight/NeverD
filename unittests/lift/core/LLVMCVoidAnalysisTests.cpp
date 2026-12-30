@@ -633,6 +633,102 @@ int main(void) {
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(LLVMCVoidAnalysis, FreezeAfterBoundedFloatingPointAndSaturation) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare double @llvm.experimental.constrained.sitofp.f64.i32(i32, metadata, metadata)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i32 @llvm.fptoui.sat.i32.f32(float)
+define i64 @scaled_signed(ptr %p, i64 %factor) {
+  %i = load volatile i32, ptr %p, align 4
+  %x = call double @llvm.experimental.constrained.sitofp.f64.i32(i32 %i, metadata !"round.dynamic", metadata !"fpexcept.strict")
+  %scaled = fmul nnan double %x, 8589934592.0
+  %offset = fadd double %scaled, 1.25
+  %high = fcmp uge double %offset, 0x43E0000000000000
+  %sat = call i64 @llvm.fptosi.sat.i64.f64(double %offset)
+  %value = select i1 %high, i64 -9223372036854775808, i64 %sat
+  %product = mul i64 %value, %factor
+  %stable = freeze i64 %product
+  ret i64 %stable
+}
+define i32 @scaled_unsigned(ptr %p) {
+  %i = load volatile i64, ptr %p, align 8
+  %x = uitofp i64 %i to float
+  %offset = fsub float %x, 2.0
+  %sat = call i32 @llvm.fptoui.sat.i32.f32(float %offset)
+  %stable = freeze i32 %sat
+  ret i32 %stable
+}
+define i64 @saturated_ratio(double %x, double %y) {
+  %ratio = fdiv double %x, %y
+  %sat = call i64 @llvm.fptosi.sat.i64.f64(double %ratio)
+  %stable = freeze i64 %sat
+  ret i64 %stable
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  Source += R"(
+int main(void) {
+  int32_t a[] = {INT32_MIN, -1073741824, -3, 0, 9, 1073741824, INT32_MAX};
+  for (unsigned i = 0; i < sizeof(a) / sizeof(*a); ++i) {
+    double x = (double)a[i] * 0x1p33 + 1.25;
+    uint64_t expected = x >= 0x1p63 || x <= -0x1p63
+                            ? (UINT64_C(1) << 63) : (uint64_t)(int64_t)x;
+    if (scaled_signed(&a[i], 7) != expected * 7) return 1;
+  }
+  uint64_t b[] = {0, 1, 3, 9, UINT32_MAX, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(b) / sizeof(*b); ++i) {
+    float x = (float)b[i] - 2.0f;
+    uint32_t expected = x <= 0 ? 0 : x >= 0x1p32f ? UINT32_MAX : (uint32_t)x;
+    if (scaled_unsigned(&b[i]) != expected) return 2;
+  }
+  if (saturated_ratio(1.0, 0.0) != INT64_MAX ||
+      saturated_ratio(-1.0, 0.0) != (UINT64_C(1) << 63) ||
+      saturated_ratio(0.0, 0.0) != 0) return 3;
+  return 0;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source,
+                  {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeRejectsUnprovedInputsToSaturation) {
+  // A saturating outer conversion cannot fix an earlier unchecked cast.
+  for (const char *Expression :
+       {"%arg = sitofp i64 poison to double",
+        "%arg = uitofp i64 undef to double",
+        "%n = fptosi double %x to i64\n  %arg = sitofp i64 %n to double",
+        "%n = fptoui double %x to i64\n  %arg = uitofp i64 %n to double"}) {
+    SCOPED_TRACE(Expression);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(std::string(R"ir(
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+define i64 @unproved_sat(ptr %p) {
+  %i = load volatile i64, ptr %p, align 8
+  %x = bitcast i64 %i to double
+  )ir") + Expression + R"ir(
+  %sat = call i64 @llvm.fptosi.sat.i64.f64(double %arg)
+  %stable = freeze i64 %sat
+  ret i64 %stable
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_THROW(neverd::LLVMCEmitter().emit(*Module, Out, {}),
+                 std::runtime_error);
+  }
+}
+
 TEST(LLVMCVoidAnalysis, FreezeOfIntegerCallRejectsUnprovedOperands) {
   for (unsigned Case = 0; Case != 3; ++Case) {
     llvm::LLVMContext Context;
@@ -1358,6 +1454,104 @@ int main(void) {
   for (const char *Level : {"-O0", "-O2"})
     compileAndRun(Source,
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeReadsFloatingValues) {
+  // A float or a double has a value in C under every comparison, operation
+  // and conversion here, a NaN and an infinity among them: a freeze of an
+  // expression over them prints as the expression. An integer that need not
+  // hold the number is the one conversion without a value.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare double @llvm.experimental.constrained.sitofp.f64.i64(i64, metadata, metadata)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare double @llvm.fabs.f64(double)
+declare double @llvm.sqrt.f64(double)
+declare double @number_service(double)
+define i32 @ordered(i64 %a, i64 %b) strictfp {
+  %x = call double @llvm.experimental.constrained.sitofp.f64.i64(i64 %a, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
+  %y = call double @llvm.experimental.constrained.sitofp.f64.i64(i64 %b, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
+  %less = fcmp olt double %x, %y
+  %chosen = freeze i1 %less
+  %result = zext i1 %chosen to i32
+  ret i32 %result
+}
+define i64 @walked(ptr %p, i64 %bits, i32 %rounds) {
+entry:
+  %first = bitcast i64 %bits to double
+  br label %loop
+loop:
+  %index = phi i32 [ 0, %entry ], [ %next.index, %loop ]
+  %value = phi double [ %first, %entry ], [ %next, %loop ]
+  %loaded = load double, ptr %p, align 1
+  %sum = fadd double %value, %loaded
+  %root = call double @llvm.sqrt.f64(double %sum)
+  %next = call double @number_service(double %root)
+  %image = bitcast double %next to i64
+  %stepped = add nsw i64 %image, 1
+  %chosen = freeze i64 %stepped
+  %next.index = add i32 %index, 1
+  %again = icmp ult i32 %next.index, %rounds
+  br i1 %again, label %loop, label %exit
+exit:
+  ret i64 %chosen
+}
+define i64 @clamped(double %x, i32 %n) {
+  %size = call double @llvm.fabs.f64(double %x)
+  %count = sitofp i32 %n to double
+  %ratio = fdiv double %size, %count
+  %whole = call i64 @llvm.fptosi.sat.i64.f64(double %ratio)
+  %next = add nsw i64 %whole, 1
+  %chosen = freeze i64 %next
+  ret i64 %chosen
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  Source += R"(
+double number_service(double x) { return x * 0.5 + 3; }
+static uint64_t image(double x) {
+  uint64_t bits;
+  __builtin_memcpy(&bits, &x, sizeof(bits));
+  return bits;
+}
+int main(void) {
+  const int64_t numbers[] = {0, 1, -1, 5, INT64_MIN, INT64_MAX, INT64_MAX - 1};
+  for (unsigned i = 0; i < 7; ++i)
+    for (unsigned j = 0; j < 7; ++j)
+      if (ordered(numbers[i], numbers[j]) !=
+          ((double)numbers[i] < (double)numbers[j]))
+        return 1;
+  double step = 2.25;
+  const double starts[] = {0.0, 4.0, -1000.0, __builtin_inf()};
+  for (unsigned i = 0; i < 4; ++i)
+    for (unsigned rounds = 1; rounds < 6; ++rounds) {
+      double value = starts[i];
+      for (unsigned n = 0; n < rounds; ++n)
+        value = number_service(__builtin_sqrt(value + step));
+      const uint64_t got = walked(&step, image(starts[i]), rounds);
+      if (value != value) {
+        const uint64_t before = got - 1;
+        double held;
+        __builtin_memcpy(&held, &before, sizeof(held));
+        if (held == held) return 2;
+      } else if (got != image(value) + 1)
+        return 3;
+    }
+  if (clamped(-7.5, 2) != 4 || clamped(0.0, 0) != 1 ||
+      clamped(9.0, -4) != UINT64_MAX)
+    return 4;
+  return 0;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source, {Level, "-fno-math-errno", "-fsanitize=undefined",
+                           "-fsanitize-trap=all"});
 }
 
 TEST(LLVMCVoidAnalysis, ASelectStatementConvertsAPointerSpelledArm) {

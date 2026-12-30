@@ -7,6 +7,9 @@
 #include "X86RegistrationRegions.h"
 
 #include "../HighCFSimplifyDetail.h"
+#include "../SEHExitRouting.h"
+
+#include "neverd/ir/high/X86/X86RegistrationFrame.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -209,9 +212,11 @@ public:
     // A phi's copy carries the address of the jump it runs before, and
     // structuring can leave it in an arm with that jump after the `if`.  No
     // jump lands on it, and it names nothing: it runs right after the statement
-    // before it.
+    // before it.  But the runtime enters a handler with no jump, and the copies
+    // are all that is left of one that only sets what the code behind it reads.
     walkStmts(Stmts, [&](HighStmt &S) {
-      if (S.IsPhiCopy && !Targets.count(S.Addr))
+      if (S.IsPhiCopy && !Targets.count(S.Addr) &&
+          !In.ScopeOfRoot.count(S.Addr))
         S.Addr = 0;
     });
     std::vector<HighStmt> Function;
@@ -1101,54 +1106,55 @@ void dropJumpsIn(std::vector<HighStmt> &List, const std::set<va_t> &After) {
 
 /// Jumps to a jump go where it goes, and to a `return` of nothing to be read
 /// are that `return`.  The epilogue's restore of `FS:[0]` before it is the
-/// runtime's business, which no C says.
+/// runtime's business, which no C says.  A `__try` whose clause asks how it was
+/// left stays between them: the two may leave it in different ways.
 class JumpThreader {
 public:
   explicit JumpThreader(std::vector<HighStmt> &Function) {
-    index(Function);
-    apply(Function);
+    index(Function, 0);
+    apply(Function, 0);
   }
 
 private:
   struct Site {
     const std::vector<HighStmt> *List;
     size_t Index;
+    /// The innermost such `__try` around it.
+    va_t Around;
   };
   std::map<va_t, Site> Sites;
 
-  void index(const std::vector<HighStmt> &List) {
+  /// The innermost such `__try` around the protected body of \p S.
+  static va_t within(const HighStmt &S, va_t Around) {
+    return seh_finally::tellsWaysOutApart(S) ? S.EHClauses.front().HandlerVA
+                                             : Around;
+  }
+
+  void index(const std::vector<HighStmt> &List, va_t Around) {
     for (size_t I = 0; I < List.size(); ++I) {
       const HighStmt &S = List[I];
       if (hasLabel(S))
-        Sites.try_emplace(S.Addr, Site{&List, I});
-      index(S.Body);
-      index(S.ElseBody);
+        Sites.try_emplace(S.Addr, Site{&List, I, Around});
+      index(S.Body, within(S, Around));
+      index(S.ElseBody, Around);
       for (const SwitchCase &Case : S.Cases)
-        index(Case.Body);
-      index(S.DefaultBody);
+        index(Case.Body, Around);
+      index(S.DefaultBody, Around);
       for (const std::vector<HighStmt> &Clause : S.EHClauseBodies)
-        index(Clause);
+        index(Clause, Around);
     }
   }
 
-  static bool writesRuntimeChain(const HighStmt &S) {
-    return (S.Kind == StmtKind::Store &&
-            S.MemoryAddressSpace == NdMemoryAddressSpace::X86FS) ||
-           (S.Kind == StmtKind::Assign && S.Dst &&
-            S.Dst->Kind == ExprKind::Load &&
-            S.Dst->MemoryAddressSpace == NdMemoryAddressSpace::X86FS);
-  }
-
   /// What runs from \p Target on, when it is one jump or `return` past what no
-  /// C says.
-  const HighStmt *leaveAt(va_t Target) const {
+  /// C says, and stands where a jump within \p Around does.
+  const HighStmt *leaveAt(va_t Target, va_t Around) const {
     const auto At = Sites.find(Target);
-    if (At == Sites.end())
+    if (At == Sites.end() || At->second.Around != Around)
       return nullptr;
     const std::vector<HighStmt> &List = *At->second.List;
     for (size_t I = At->second.Index; I < List.size(); ++I) {
       const HighStmt &S = List[I];
-      if (isEmptyAnchor(S) || writesRuntimeChain(S))
+      if (isEmptyAnchor(S) || writesX86RegistrationList(S))
         continue;
       // The read of the chain's old head: a label can hold it in a block.
       const bool ReadsTheHead =
@@ -1158,7 +1164,7 @@ private:
              return Inner.Kind == StmtKind::Assign;
            }));
       if (ReadsTheHead && I + 1 < List.size() &&
-          writesRuntimeChain(List[I + 1]))
+          writesX86RegistrationList(List[I + 1]))
         continue;
       if (S.Kind == StmtKind::Goto)
         return &S;
@@ -1171,33 +1177,35 @@ private:
     return nullptr;
   }
 
-  void apply(std::vector<HighStmt> &List) {
+  void apply(std::vector<HighStmt> &List, va_t Around) {
     for (HighStmt &S : List) {
       if (S.Kind == StmtKind::Goto && !S.LeavesTry) {
         // Bounded: the jumps of a loop that does nothing lead round.
         for (size_t Step = 0; Step < Sites.size(); ++Step) {
-          const HighStmt *Leave = leaveAt(S.GotoTarget);
+          const HighStmt *Leave = leaveAt(S.GotoTarget, Around);
           if (!Leave || Leave == &S ||
               (Leave->Kind == StmtKind::Goto &&
                Leave->GotoTarget == S.GotoTarget))
             break;
           if (Leave->Kind == StmtKind::Return) {
             const va_t Addr = S.Addr;
+            const bool Unwinds = S.AbnormalExit;
             S = *Leave;
             S.Addr = Addr;
+            S.AbnormalExit |= Unwinds;
             break;
           }
           S.AbnormalExit |= Leave->AbnormalExit;
           S.GotoTarget = Leave->GotoTarget;
         }
       }
-      apply(S.Body);
-      apply(S.ElseBody);
+      apply(S.Body, within(S, Around));
+      apply(S.ElseBody, Around);
       for (SwitchCase &Case : S.Cases)
-        apply(Case.Body);
-      apply(S.DefaultBody);
+        apply(Case.Body, Around);
+      apply(S.DefaultBody, Around);
       for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
-        apply(Clause);
+        apply(Clause, Around);
     }
   }
 };

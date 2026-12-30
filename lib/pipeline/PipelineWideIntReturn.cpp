@@ -489,6 +489,13 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     const auto LinuxCalls =
         Img.Arch == Arch::X86 ? x86LinuxCalls(Img) : nullptr;
     ARMStubObservations Stubs;
+    // Keep only calls whose results were already split by the i386
+    // register-pair analysis. Later guesses from an adjacent call or loop
+    // merge do not establish demand through a PLT entry.
+    const bool I386PLT = Img.Arch == Arch::X86 && Img.isELF() &&
+                         !Img.IsRelocatable &&
+                         !Result.callArgumentSources().empty();
+    std::map<va_t, va_t> I386SplitCalls;
     std::set<va_t> WideRetCallees;
     bool HasIndirectWideRet = false;
     for (const auto &MF : Result.MedFuncs)
@@ -498,9 +505,27 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
               Op.Output.Size != 2 * TRI.integerReturnWordBytes())
             continue;
           if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
-              Op.Inputs[0].isConst())
-            WideRetCallees.insert(Op.Inputs[0].ConstVal);
-          else if (Op.Opcode == NdOp::INDIR_CALL)
+              Op.Inputs[0].isConst()) {
+            const auto Target = Op.Inputs[0].ConstVal;
+            WideRetCallees.insert(Target);
+            if (!I386PLT || Op.NumInputs != 1 || Op.SourceCallHint || Op.Dead ||
+                !MF.CompleteLiftCoverage ||
+                !Img.ImportStubIndices.count(Target) ||
+                I386SplitCalls.count(Target) ||
+                Img.functionHasBytePatch(MF.Entry) ||
+                Img.functionHasBytePatch(Target) ||
+                Result.CallUserPrototypes.count(Target))
+              continue;
+            const auto *Stub = Img.findImportStubAt(Target);
+            if (!Stub || Result.CallUserPrototypes.count(Stub->IATAddr) ||
+                Img.hasBytePatchIn(Stub->IATAddr, TRI.PointerSize))
+              continue;
+            if (const auto Own = importOwnRoutine(
+                    Img, &Result.callArgumentSources(), Target);
+                Own && !Img.functionHasBytePatch(*Own) &&
+                !Result.CallUserPrototypes.count(*Own))
+              I386SplitCalls.emplace(Target, *Own);
+          } else if (Op.Opcode == NdOp::INDIR_CALL)
             HasIndirectWideRet = true;
         }
 
@@ -909,6 +934,15 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
+      // The caller names the stub, which may have its own lifted body.
+      // Ask the linked definition to prove both words at every return.
+      std::erase_if(I386SplitCalls, [&](const auto &Binding) {
+        const auto It = ByEntry.find(Binding.second);
+        return It == ByEntry.end() || !It->second->CompleteLiftCoverage ||
+               !canInferPair(*It->second);
+      });
+      for (const auto &[Stub, Entry] : I386SplitCalls)
+        WideRetCallees.insert(Entry);
       // A selected i386 definition may have no caller to observe EDX.
       // A checked helper ABI or an exact C definition supplies the demand,
       // not the high word: every exit must still prove that word below.
@@ -1137,6 +1171,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     // reliable signal, so the high 32 bits reach the next call instead of
     // resolving to a stale pre-call value (acc = f(acc, ...) i64 threading).
     std::set<va_t> I64RetCallees;
+    for (const auto &[Stub, Entry] : I386SplitCalls)
+      if (WideRetCallees.count(Entry))
+        I64RetCallees.insert(Stub);
     // A caller of a checked forwarder has read both returned words.
     // Keep the same pair when another caller passes it straight
     // on, without introducing any demand on an unobserved stub.

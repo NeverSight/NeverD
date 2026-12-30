@@ -24,6 +24,7 @@
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/low/X64ProbedAllocations.h"
+#include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -228,7 +229,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     MedVar IncomingSP;
     uint64_t Bytes;
   };
-  std::map<int, SharedFrame> SharedStackFrames;
+  std::map<int, llvm::SmallVector<SharedFrame, 2>> SharedStackFrames;
   std::vector<bool> IsRoot(N, false);
   auto AddRoot = [&](int Root) {
     if (Root < 0 || Root >= N || IsRoot[Root])
@@ -911,12 +912,70 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               if (V != VarOfId.end() && V->second.Kind == MedVar::Reg &&
                   V->second.RegOff == TRI.FramePointer &&
                   V->second.Size == TRI.PointerSize) {
-                SharedStackFrames.emplace(
-                    B, SharedFrame{V->second, SP->second, Plan->FPBelowSP});
+                SharedStackFrames.try_emplace(
+                    B, 1, SharedFrame{V->second, SP->second, Plan->FPBelowSP});
                 break;
               }
             }
           }
+      } else if (SEHFrameUse == LowSEHFrameUse::SourceProjection) {
+        if (!Plan && Low.ExceptionMetadata->Cxx &&
+            Low.ExceptionMetadata->Cxx->IsCatchFunclet) {
+          const auto Resume = Low.CxxContinuationEntries.front().Target;
+          const auto Parent = TRI.integerParamRegs(BinaryFormat::COFF)[1];
+          for (int B = 1; B < N; ++B) {
+            if (Func.Blocks[B].StartAddr != Resume)
+              continue;
+            for (int Id : LiveIn[B]) {
+              const auto It = VarOfId.find(Id);
+              if (It != VarOfId.end() && It->second.Kind == MedVar::Reg &&
+                  It->second.RegOff != TRI.StackPointer &&
+                  It->second.RegOff != TRI.FramePointer &&
+                  !(IsRoot[B] && It->second.RegOff == Parent))
+                throw LowToMedConversionError(
+                    "a volatile input reaches an ARM64 C++ catch continuation");
+            }
+          }
+        }
+        if (const auto Frame = sharedARM64CxxFrame(Low, *Image)) {
+          const auto SP = llvm::find_if(RegVarOfId, [&](const auto &V) {
+            return IsFullStackPointer(V.second);
+          });
+          const auto FP = llvm::find_if(RegVarOfId, [&](const auto &V) {
+            return V.second.Kind == MedVar::Reg &&
+                   V.second.RegOff == TRI.FramePointer &&
+                   V.second.Size == TRI.PointerSize;
+          });
+          if (SP == RegVarOfId.end() || FP == RegVarOfId.end())
+            throw LowToMedConversionError(
+                "missing ARM64 C++ shared parent frame registers");
+          std::set<va_t> Resumes;
+          for (const auto &E : Low.CxxContinuationEntries)
+            Resumes.insert(E.Target);
+          for (int B = 1; B < N; ++B) {
+            if (!Resumes.erase(Func.Blocks[B].StartAddr))
+              continue;
+            // No predecessor executes its PHI copies on a direct resume.
+            // Each loop arm may reload a stack slot, but none inherits
+            // temporaries, status flags or registers besides SP and X29.
+            for (int Id : LiveIn[B]) {
+              const auto V = VarOfId.find(Id);
+              if (V == VarOfId.end() || (V->second.Kind != MedVar::Stack &&
+                                         Id != SP->first && Id != FP->first))
+                throw LowToMedConversionError(
+                    "unproved input to a shared ARM64 C++ continuation");
+            }
+            if (Func.Blocks[B].Preds.empty())
+              continue; // already seeded at its separate entry
+            auto &Bases = SharedStackFrames[B];
+            Bases.push_back({SP->second, SP->second, Frame->StackBytes});
+            Bases.push_back(
+                {FP->second, SP->second, *Frame->FramePointerBytes});
+          }
+          if (!Resumes.empty())
+            throw LowToMedConversionError(
+                "missing ARM64 C++ shared continuation");
+        }
       }
     }
     if (TargetArch == Arch::X64 && Low.ExceptionMetadata &&
@@ -946,8 +1005,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               const auto V = VarOfId.find(Id);
               if (V == VarOfId.end() || !IsFullStackPointer(V->second))
                 continue;
-              SharedStackFrames.emplace(
-                  B, SharedFrame{V->second, V->second, *FrameBytes});
+              SharedStackFrames.try_emplace(
+                  B, 1, SharedFrame{V->second, V->second, *FrameBytes});
               break;
             }
           continue;
@@ -1057,8 +1116,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           if (UnresolvedEntries && (IsSEHHandler || !Resumed(B)))
             SharedSourceSPRoots.insert(B);
           else if (FrameBytes && LiveSP)
-            SharedStackFrames.emplace(
-                B, SharedFrame{*LiveSP, *LiveSP, *FrameBytes});
+            SharedStackFrames.try_emplace(
+                B, 1, SharedFrame{*LiveSP, *LiveSP, *FrameBytes});
           continue;
         }
         if (FrameBytes)
@@ -1299,7 +1358,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                           return Edge.Kind == ExceptionalEdgeKind::SEHFilter ||
                                  Edge.Kind == ExceptionalEdgeKind::SEHFinally;
                         });
-        RegistrationRoots.initialize(Init, IsWindowsRuntimeRoot, Callback,
+        RegistrationRoots.initialize(Init, Func.Blocks[Root],
+                                     IsWindowsRuntimeRoot, Callback,
                                      RestoredCxxSP);
         if (IsItaniumEHRoot && Input.Kind == MedVar::Reg &&
             Input.RegOff == EHExceptionReg) {
@@ -1367,16 +1427,17 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     PhiLiveIn = std::move(LiveIn);
   }
 
-  for (const auto &[BlockId, Frame] : SharedStackFrames) {
-    const auto &[Output, IncomingSP, FrameBytes] = Frame;
+  for (const auto &[BlockId, Frames] : SharedStackFrames) {
     MedBlock &Block = Func.Blocks[BlockId];
-    MedOp Restore;
-    Restore.Opcode = NdOp::INT_SUB;
-    Restore.Output = Output;
-    Restore.addInput(IncomingSP);
-    Restore.addInput(MedVar::makeConst(FrameBytes, TRI.PointerSize));
-    Restore.Addr = Block.StartAddr;
-    Block.Ops.insert(Block.Ops.begin(), Restore);
+    for (const auto &[Output, IncomingSP, FrameBytes] : Frames) {
+      MedOp Restore;
+      Restore.Opcode = NdOp::INT_SUB;
+      Restore.Output = Output;
+      Restore.addInput(IncomingSP);
+      Restore.addInput(MedVar::makeConst(FrameBytes, TRI.PointerSize));
+      Restore.Addr = Block.StartAddr;
+      Block.Ops.insert(Block.Ops.begin(), Restore);
+    }
   }
   RegistrationRoots.seedSEHParentFrames(Func);
 
@@ -1644,6 +1705,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       for (int Id : SEHFuncletTrackedIds)
         SEHFuncletEntryVersions[F.B][Id] =
             VarStack[Id].empty() ? -1 : VarStack[Id].back();
+    const auto Restores = SharedStackFrames.find(F.B);
+    const size_t RestoreCount =
+        Restores == SharedStackFrames.end() ? 0 : Restores->second.size();
     for (size_t OpIndex = 0; OpIndex < Blk.Ops.size(); ++OpIndex) {
       auto &Op = Blk.Ops[OpIndex];
       // The entry prefix is only the live-in copies inserted above. An
@@ -1658,8 +1722,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         for (int Id : SEHTrackedIds)
           CxxCallVersions[{F.B, Op.Addr}][Id] = GetVersion(Id);
       const bool RuntimeCoordinate =
-          hasValidRegistrationRootShape(Op) ||
-          (OpIndex == 0 && SharedStackFrames.count(F.B));
+          hasValidRegistrationRootShape(Op) || OpIndex < RestoreCount;
       for (uint8_t I = 0; I < Op.NumInputs; ++I) {
         // A runtime coordinate defines a new frame value independently of an
         // incoming machine register, including at a resumed parent block.

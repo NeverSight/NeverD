@@ -36,7 +36,10 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
+#include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -53,6 +56,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
@@ -61,7 +65,6 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
-#include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -77,6 +80,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1296,6 +1300,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     }
     markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat(),
                                Result.UnreadHomeSpills.get());
+    if (Image.Arch == Arch::X86 && Image.abiFormat() == BinaryFormat::COFF)
+      markRegistrationFilterSaves(Func);
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
     // Some lockdep builds never consume the historical nested argument
     // in x1, but still consume the return address in x2. Keep its position.
@@ -1668,76 +1674,145 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
 }
 
 /// The ARM64 unwinder restores the parent X29 when entering a funclet.
-/// The C bridge passes the parent's incoming SP in its second parameter.
+/// The C bridge passes the parent's incoming SP to catches. A direct
+/// cleanup receives X29, adjusted by the calling parent's state table.
 /// A continuation already has that function's entry register identities.
 struct ARM64SourceFrames {
-  std::map<va_t, std::optional<uint64_t>> Funclets;
+  struct ParentRegisters {
+    uint64_t X29;
+    std::optional<uint64_t> X19;
+
+    bool operator==(const ParentRegisters &) const = default;
+  };
+  std::map<va_t, std::optional<ParentRegisters>> Funclets;
   std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
 
   std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
 
-  void collect(const BinaryImage &Image, bool OnlyNested) {
+  void collect(const BinaryImage &Image, llvm::ArrayRef<LowFunc> Functions) {
+    // The unwind table describes the parent's X29. The local base in
+    // X19 also includes its out-of-line push and the body allocation.
+    std::map<va_t, uint32_t> Guarded;
+    for (const auto &F : Functions)
+      if (auto Bytes = seh_local_unwind::arm64CxxGuardFrame(Image, F))
+        Guarded.emplace(F.Entry, *Bytes);
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
+      const auto Guard = Guarded.find(EH.CodeRange.Begin);
+      const auto Local = Guard == Guarded.end() ? 0 : Guard->second;
       if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
           !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
           coff_loader::msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role !=
               coff_loader::MsvcCxxRole::Parent ||
-          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
+          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image, Local)
+               .empty())
         continue;
       const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
-      if (OnlyNested && !Plan)
-        continue;
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
-      const uint64_t Bytes = *Frame->FramePointerBytes;
+      ParentRegisters Registers{*Frame->FramePointerBytes, std::nullopt};
+      if (EH.GSCookie)
+        Registers.X19 = Local;
       Parents.emplace(EH.CodeRange.Begin, *Frame);
       if (Plan) {
         Nested.emplace(Plan->Catch, *Plan);
         Nested.emplace(Plan->Parent, *Plan);
       }
       auto Add = [&](va_t Entry) {
-        const auto [It, New] = Funclets.emplace(Entry, Bytes);
-        if (!New && It->second != Bytes)
+        const auto [It, New] = Funclets.emplace(Entry, Registers);
+        if (!New && It->second != Registers)
           It->second.reset();
       };
       for (const auto &Try : EH.Cxx->TryBlocks)
         for (const auto &Catch : Try.Handlers)
           Add(Catch.HandlerVA);
+      // The linker can fold one cleanup used by parents with different
+      // stack sizes. Each table supplies the correct X29 at invocation.
+      // An X19 base still needs the same displacement from X29 in every
+      // parent, and a catch cannot silently change its calling convention.
+      if (Registers.X19)
+        *Registers.X19 -= Registers.X29;
+      Registers.X29 = 0;
       for (const auto &Action : EH.Cxx->UnwindMap)
         if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
           Add(Action.ActionVA);
     }
   }
 
-  std::unique_ptr<LowFunc> project(const LowFunc &Low) const {
+  std::unique_ptr<LowFunc> project(const LowFunc &Low,
+                                   const BinaryImage &Image) const {
     const auto Child = Funclets.find(Low.Entry);
     const auto Parent = Parents.find(Low.Entry);
     if (Low.Blocks.empty() ||
         (Child == Funclets.end() &&
          (Parent == Parents.end() || Low.CxxContinuationEntries.empty())))
       return {};
+    // Cookie expansion verifies the original SP and X19 writes before
+    // restoring the local base, FP and SP in a guarded parent's epilogue.
+    if (Parent != Parents.end() && Child == Funclets.end() &&
+        Low.ExceptionMetadata && Low.ExceptionMetadata->GSCookie)
+      return {};
     const auto &TRI = getTargetRegInfo(Arch::AArch64);
-    const auto Seed = [&](LowBlock &Block, uint64_t Reg, uint64_t Base,
-                          uint64_t Bytes, int Seq) {
-      LowOp Init;
-      Init.Addr = Block.StartAddr;
-      Init.Seq = Seq;
-      Init.Opcode = NdOp::INT_SUB;
-      Init.Output = NdVar::reg(Reg, TRI.PointerSize);
-      Init.addInput(NdVar::reg(Base, TRI.PointerSize));
-      Init.addInput(NdVar::scalar(Bytes, TRI.PointerSize));
-      Block.Ops.insert(Block.Ops.begin(), Init);
-      for (auto &Boundary : Block.InstructionBoundaries)
-        ++Boundary.FirstOp;
-    };
+    const auto Seed = seh_local_unwind::prependArm64FrameRegister;
     auto Result = std::make_unique<LowFunc>(Low);
     const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
       if (!Child->second || Parent != Parents.end())
-        throw std::runtime_error("ambiguous ARM64 C++ parent frame");
+        throw LowToMedConversionError("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
-           TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+           TRI.integerParamRegs(BinaryFormat::COFF)[1], Child->second->X29, -1);
+      if (Child->second->X19)
+        Seed(Result->Blocks.front(), a64reg::X19,
+             TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second->X19,
+             -2);
+      if (Group == Nested.end() && !Low.CxxContinuationEntries.empty()) {
+        // The frame the local catch re-enters is already live. An ordinary
+        // edge keeps the inherited X29. A disconnected branch needs the
+        // same two coordinates as that edge, relative to different inputs.
+        const auto &Resume = Low.CxxContinuationEntries.front();
+        const auto Frame = Low.ExceptionMetadata
+                               ? coff_loader::arm64LocalCatchResume(
+                                     Image, *Low.ExceptionMetadata,
+                                     Resume.SourceEntry, Resume.Target)
+                               : std::nullopt;
+        if (!Frame ||
+            !llvm::all_of(Low.CxxContinuationEntries, [&](const auto &E) {
+              return E.Target == Resume.Target &&
+                     E.SourceEntry == Resume.SourceEntry;
+            }))
+          throw LowToMedConversionError(
+              "unproved ARM64 C++ catch continuation");
+        bool Found = false;
+        for (auto &B : Result->Blocks) {
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR)
+              throw LowToMedConversionError(
+                  "unknown ARM64 catch frame effects");
+            if (!Op.Output.isReg() || Op.Seq < 0 ||
+                (Op.Output.Offset != TRI.StackPointer &&
+                 Op.Output.Offset != TRI.FramePointer))
+              continue;
+            if (Op.Addr == Low.Entry && Op.Output.Offset == TRI.StackPointer)
+              continue;
+            if (B.Ops.back().Opcode != NdOp::RETURN ||
+                B.Ops.back().Addr != Op.Addr + 4 || !B.Succs.empty())
+              throw LowToMedConversionError("changed ARM64 catch frame");
+          }
+          if (B.StartAddr != Resume.Target)
+            continue;
+          if (Found)
+            throw LowToMedConversionError("ambiguous ARM64 catch continuation");
+          Found = true;
+          if (B.Preds.empty()) {
+            Seed(B, TRI.StackPointer, TRI.StackPointer, Frame->StackBytes, -1);
+            Seed(B, TRI.FramePointer,
+                 TRI.integerParamRegs(BinaryFormat::COFF)[1],
+                 Child->second->X29, -2);
+          }
+        }
+        if (!Found)
+          throw LowToMedConversionError("missing ARM64 catch continuation");
+      }
       // Recreate the address in the successor, after the void constructor.
       // X29 is nonvolatile. The constructor and its base were both proved
       // to leave the object address in X0. Keep the call and its EH state.
@@ -1750,21 +1825,30 @@ struct ARM64SourceFrames {
       }
       // Project the proven ABI value, not the LR used to transfer control.
       if (Low.CxxContinuationExitAnalysisComplete) {
-        std::map<std::pair<va_t, int>, va_t> Returns;
-        for (const auto &E : Low.CxxContinuationExits)
-          if (auto Target = E.uniqueTarget())
-            Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), *Target);
+        std::map<std::pair<va_t, int>, NdVar> Returns;
+        for (const auto &E : Low.CxxContinuationExits) {
+          if (!E.Complete || E.Targets.empty())
+            continue;
+          // A shared RET observes the incoming X0 of the selected path.
+          // Leave the join to SSA, including on a runtime resume.
+          const auto Target = E.uniqueTarget();
+          const auto Value =
+              Target ? NdVar::codeAddress(*Target, TRI.PointerSize)
+                     : NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+          Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), Value);
+        }
         for (auto &B : Result->Blocks)
           for (auto &Op : B.Ops)
             if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1)
               if (const auto It = Returns.find({Op.Addr, Op.Seq});
                   It != Returns.end())
-                Op.Inputs[0] = NdVar::codeAddress(It->second, TRI.PointerSize);
+                Op.Inputs[0] = It->second;
       }
     } else {
       std::set<va_t> Entries;
       for (const auto &Entry : Low.CxxContinuationEntries)
         Entries.insert(Entry.Target);
+      std::optional<bool> Shared;
       for (auto &B : Result->Blocks)
         if (Entries.count(B.StartAddr)) {
           if (!B.Preds.empty()) {
@@ -1772,7 +1856,12 @@ struct ARM64SourceFrames {
             if (Group != Nested.end() &&
                 B.StartAddr == Group->second.SharedReturn)
               continue;
-            throw std::runtime_error("shared ARM64 C++ continuation entry");
+            if (!Shared)
+              Shared = sharedARM64CxxFrame(Low, Image).has_value();
+            if (*Shared)
+              continue;
+            throw LowToMedConversionError(
+                "shared ARM64 C++ continuation entry");
           }
           // Both registers are relative to the incoming SP. Prepend the
           // FP definition last so it reads SP before the stack allocation.
@@ -1857,9 +1946,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
   ARM64SourceFrames CxxFrames;
+  std::map<va_t, ThumbCxxFrame> ThumbFrames;
+  // Use the same source-mode gate as continuation discovery in LowIR. A
+  // whole-image LLVMC run also needs the parent's registers at those roots.
   if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
       Img.isCOFF())
-    CxxFrames.collect(Img, Opts.usesMachineMedIR());
+    CxxFrames.collect(Img, Result.LowFuncs);
+  if (Opts.usesSourceDeclarations() && Img.Arch == Arch::ARM && Img.isCOFF())
+    ThumbFrames = thumbCxxFrames(Img, Result.LowFuncs);
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.
@@ -2276,32 +2370,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           ? Total
           : 0);
   std::set<va_t> ConfinedCallees;
-  auto FallbackOne = [&](size_t I) {
+  // The shape of a LowIR CFG is not a converted body. Publishing empty
+  // blocks here would let a source emitter invent a default return value.
+  auto RefuseConversion = [&](size_t I, const char *Reason) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
-    syncWarning() << "pipeline: low->med threw on " << Result.LowFuncs[I].Name
-                  << "\n";
-    const LowFunc &LF = Result.LowFuncs[I];
-    MedFunc Fallback;
-    Fallback.AnalysisOnly = LF.AnalysisOnly;
-    Fallback.Name = LF.Name;
-    Fallback.Entry = LF.Entry;
-    Fallback.OriginalSize = LF.OriginalSize;
-    Fallback.DebugName = LF.DebugName;
-    Fallback.SourceFile = LF.SourceFile;
-    Fallback.SourceLine = LF.SourceLine;
-    Fallback.ExceptionMetadata = LF.ExceptionMetadata;
-    Fallback.JumpTables = LF.JumpTables;
-    for (const auto &LB : LF.Blocks) {
-      MedBlock MB;
-      MB.Id = LB.Id;
-      MB.StartAddr = LB.StartAddr;
-      MB.EndAddr = LB.EndAddr;
-      MB.Succs = LB.Succs;
-      MB.Preds = LB.Preds;
-      Fallback.Blocks.push_back(std::move(MB));
-    }
-    Result.MedFuncs[I] = std::move(Fallback);
+    ConversionErrors[I] = Reason;
   };
   const auto BoundEntries = Opts.usesSourceDeclarations() && Dbg &&
                                     Img.Arch == Arch::AArch64 &&
@@ -2333,7 +2407,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       auto &Projected = ProjectedFunctions[I];
       Projected.reset();
       if (!CxxFrames.Parents.empty())
-        Projected = CxxFrames.project(Result.LowFuncs[I]);
+        Projected = CxxFrames.project(Result.LowFuncs[I], Img);
+      const auto Thumb = ThumbFrames.find(Result.LowFuncs[I].Entry);
+      // A guarded parent needs its raw SP and helper calls until the
+      // physical prologue and epilogue have been certified together.
+      if (Thumb != ThumbFrames.end() && !Thumb->second.Guarded) {
+        Projected = std::make_unique<LowFunc>(Result.LowFuncs[I]);
+        projectThumbCxxFrame(*Projected, Thumb->second);
+      }
       if (!MIPS16Runtime.empty()) {
         auto &Mapped = ProjectedMIPSSites[I];
         Mapped.clear();
@@ -2351,7 +2432,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             projectSourceStackFrame(Projected ? *Projected : Result.LowFuncs[I],
                                     Img.Arch, Frame->second, Error);
         if (!FrameSource)
-          throw std::runtime_error(Error);
+          throw LowToMedConversionError(Error);
         Projected = std::make_unique<LowFunc>(std::move(*FrameSource));
       }
       // A source view gives each path that shares a formatted call its own:
@@ -2387,6 +2468,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           BoundEntry = &It->second;
       Result.MedFuncs[I] =
           Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      if (Thumb != ThumbFrames.end() && !BoundEntry)
+        Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =
           !Opts.usesMachineMedIR() && Frame != Opts.SourceStackFrames.end();
       auto &MF = Result.MedFuncs[I];
@@ -2407,10 +2490,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         MF.SourceTypeHint =
             linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
       Converted[I] = 1;
-    } catch (const LowToMedConversionError &Error) {
-      ConversionErrors[I] = Error.what();
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error during LowIR conversion");
     }
   };
   MedCallReturnRanges CallReturns;
@@ -2440,8 +2523,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     } catch (const LowToMedConversionError &Error) {
       ConversionErrors[I] = Error.what();
       PendingStackProof[I] = !StackPrepared;
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error while preparing MedIR");
     }
     if (!PendingStackProof[I])
       ProjectedFunctions[I].reset();

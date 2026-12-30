@@ -15,6 +15,7 @@
 
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 
+#include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
 #include "../FloatConversion.h"
@@ -67,6 +68,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/DataAccessWidths.h"
+#include "neverd/Limits.h"
 #include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
@@ -110,6 +112,7 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
@@ -535,18 +538,25 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
           Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
-                        SpelledCopy ||
-                        (libc::libcPrototype(CName, Opts.Format) &&
-                         ImportCNames.count(CName.str()));
-      if (Copy || (!OnlyFunction && CName == "main")) {
+      const auto Runtime =
+          OnlyFunction
+              ? std::nullopt
+              : privateDoubleWordRoutine(CName, Img ? Img : Opts.Image);
+      bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) || SpelledCopy ||
+                  (libc::libcPrototype(CName, Opts.Format) &&
+                   ImportCNames.count(CName.str()));
+      const bool Main = !OnlyFunction && CName == "main";
+      if (Copy || Main || Runtime) {
         auto VA = rewrite_source::getOriginalVA(Fn);
         if (!VA)
           llvm::consumeError(VA.takeError());
-        else if (*VA)
-          Stem = ((SpelledCopy ? llvm::StringRef(Spelled) : CName) + "_" +
-                  llvm::utohexstr(**VA))
-                     .str();
+        else if (*VA) {
+          Copy |= Runtime == **VA;
+          if (Copy || Main)
+            Stem = ((SpelledCopy ? llvm::StringRef(Spelled) : CName) + "_" +
+                    llvm::utohexstr(**VA))
+                       .str();
+        }
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
@@ -970,10 +980,12 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       DefinedAccessedRecords.insert(Name);
   }
   // A header the unit includes names some records by a typedef alone, which
-  // the unit spells them by.
+  // the unit spells them by. An enumeration only pointers name is no record.
   std::set<std::string> Typedefs(Spelled.begin(), Spelled.end());
   Typedefs.insert(Definitions.HeaderTypedefs.begin(),
                   Definitions.HeaderTypedefs.end());
+  Typedefs.insert(Definitions.Enumerations.begin(),
+                  Definitions.Enumerations.end());
   DeclareIncomplete(Typedefs);
   for (const std::string &Name : Spelled)
     if (Held(Name) || libc::isKnownFunction(Name) ||
@@ -1107,14 +1119,19 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     });
   };
   const auto NoteSupport = [&](const llvm::Function &Fn) {
-    // A call that passes AArch64 result storage in X8 through the support
-    // routine (AArch64ResultStorageC.h).
+    // A call through the result-storage carrier or the verified Windows
+    // feature probe. A symbol with just the same name proves neither.
     if (Opts.TheArch == Arch::AArch64 &&
         llvm::any_of(llvm::instructions(Fn), [](const llvm::Instruction &I) {
           const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
-          return Call && callsThroughAArch64ResultRoutine(*Call);
+          if (!Call)
+            return false;
+          const auto *Callee = Call->getCalledFunction();
+          return callsThroughAArch64ResultRoutine(*Call) ||
+                 (Callee &&
+                  Callee->hasFnAttribute(kAArch64WindowsLseAttribute));
         }))
-      noteAArch64ResultSupport(Opts);
+      noteAArch64ABISupport(Opts);
     for (const llvm::Function *Routine : GoSupportRoutines)
       if (Calls(*Routine, Fn)) {
         noteGoExceptionSupport(Opts);
@@ -1206,7 +1223,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     }
     PendingDefinitionDeclarations.clear();
     writeReferencedImageObjects(SelectedFunctions.selected(), Tail, Globals);
-    OS << Declarations << Globals << Tail;
+    OS << Declarations << Globals;
+    c_stub::SEHHoldNames Declared;
+    c_stub::declareSEHHoldNames(OS, HoldNames, Declared);
+    OS << Tail;
     recordSourceNames(Mod);
     return;
   }
@@ -1239,7 +1259,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     if (!Fn.isDeclaration())
       Defined.push_back(&Fn);
   writeReferencedImageObjects(Defined, Functions, Globals);
-  OS << Globals << "\n" << Functions;
+  OS << Globals << "\n";
+  c_stub::SEHHoldNames Declared;
+  c_stub::declareSEHHoldNames(OS, HoldNames, Declared);
+  OS << Functions;
   recordSourceNames(Mod);
 }
 
@@ -2771,9 +2794,11 @@ void LLVMCWriter::writeReferencedImageObjects(
     // the callee's identifier in the call does not establish a data use.
     if (Img && DeclaredCalleeNames.count(Name) && Img->findImportAt(Addr))
       return;
-    if (!Name.empty() &&
-        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations) &&
-        Spelled(Name))
+    if (!Name.empty() && Spelled(Name) &&
+        (!stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations,
+                          &SymbolSizes) ||
+         (isImageDataAddress(Addr) &&
+          !SymbolSizes.identifiesLiteral(*Img, Dbg, Addr))))
       Declare(Name, AddressType(Addr), /*Widen=*/false);
   };
   llvm::SmallPtrSet<const llvm::Constant *, 32> Seen;
@@ -2824,6 +2849,22 @@ void LLVMCWriter::writeReferencedImageObjects(
           EmittedGlobalNames.insert(Name);
           Declared = true;
         }
+  for (const auto &[Base, Array] : ImageTextArrays) {
+    if (Array.Bytes.empty() || !Spelled(Array.Name))
+      continue;
+    OS << "/* neverd.image: 0x" << llvm::utohexstr(Base) << " */\n"
+       << "_Alignas(" << limits::kMaxEmbeddedDataAlignment
+       << ") static const uint8_t " << Array.Name << "[" << Array.Bytes.size()
+       << "] = {";
+    std::string Elements;
+    for (const auto [I, Byte] : llvm::enumerate(Array.Bytes))
+      if (Byte)
+        Elements += (Elements.empty() ? "[" : ", [") + std::to_string(I) +
+                    "] = " + std::to_string(Byte);
+    OS << (Elements.empty() ? "0" : wrapInitializer(std::move(Elements)))
+       << "};\n";
+    Declared = true;
+  }
   for (const auto &[Name, Ty] : Objs) {
     OS << imageObjectSymbolLine(Name) << "extern " << typeToCLLVM(Ty) << " "
        << Name << ";\n";
@@ -4712,6 +4753,11 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
               isDiscardableX86FlagRead(Opts.TheArch, *Call))
             Call->eraseFromParent();
         }
+  // Dead address computations no longer count as uses of a GOT mirror.
+  // The source clone alone can replace the run's ordinary data objects.
+  if (!ProjectionOnly)
+    if (const BinaryImage *Image = Img ? Img : Opts.Image)
+      llvmc::defineELFImageObjects(*Projection, *Image);
   if (llvm::verifyModule(*Projection, &llvm::errs())) {
     // A source pass left a definition's IR invalid. Leave it out as above,
     // from the caller's module, so that no pass runs on its body again.
