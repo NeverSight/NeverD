@@ -875,6 +875,47 @@ TEST(ItaniumHandlerBodies, SuccessWorkInTheTryIsNotPartOfTheCallRecord) {
   }
 }
 
+TEST(ItaniumHandlerBodies, OnlySuccessSeesTheLastAssignmentInsideTheTry) {
+  for (bool Available : {false, true}) {
+    SCOPED_TRACE(Available);
+    auto F = function({},
+                      {assign(6, exception()),
+                       statement(call("failed", kRelease, {use(7)}, true)),
+                       resume(use(6))},
+                      {0});
+    auto &Try = F.Body.front();
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(
+        assign(7, Available ? constant(37) : HighExpr::makeUndef(8)));
+    F.Body[1] = ret(call("consume", kDtor, {use(7)}));
+    F.Body[1].Addr = kLater;
+    F.Body.insert(F.Body.begin(),
+                  assign(7, Available ? HighExpr::makeUndef(8) : constant(11)));
+
+    const auto Source = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef C(Source);
+    const auto Success = C.find("consume(");
+    const auto Leave = C.find("} while (0);");
+    const auto Handler = C.find("failed(");
+    ASSERT_LT(C.find("break;"), Success) << Source;
+    ASSERT_LT(Success, Leave) << Source;
+    ASSERT_LT(Leave, Handler) << Source;
+    ASSERT_NE(Handler, llvm::StringRef::npos) << Source;
+    const auto Read = C.slice(Success, C.find(';', Success));
+    EXPECT_EQ(Read.contains("__builtin_trap"), !Available) << Source;
+    EXPECT_FALSE(Read.contains("_known")) << Source;
+    EXPECT_EQ(Read.contains("t7"), Available) << Source;
+    // In particular, a failed call never made the new assignment.
+    const auto Unwind = C.slice(Handler, C.find(';', Handler));
+    // When success clears the flag, the incoming value was known.
+    // In the opposite direction only success has the new value.
+    EXPECT_EQ(Unwind.contains("_known"), Available) << Source;
+    EXPECT_EQ(Unwind.contains("__builtin_trap"), Available) << Source;
+    if (!Available)
+      EXPECT_EQ(Unwind, "failed(t7)") << Source;
+  }
+}
+
 TEST(ItaniumHandlerBodies, AContinuationDoesNotInheritTheTryAddress) {
   for (bool Work : {false, true}) {
     SCOPED_TRACE(Work);

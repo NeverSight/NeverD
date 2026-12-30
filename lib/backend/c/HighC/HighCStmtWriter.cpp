@@ -910,7 +910,15 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
   if (Transfer.Availability == c_availability::FlagWrite::Copy) {
     const std::string &InputFlag = DeferredUnknownFlags.at(Transfer.Source);
     const auto Proof = DeferredFlagConstants.find(InputFlag);
-    if (Proof == DeferredFlagConstants.end() || !Proof->second) {
+    if (Proof != DeferredFlagConstants.end() && !Proof->second) {
+      // A cleared flag supplies no bytes. Like the original unknown,
+      // carry just that fact; the actual read is still a trap.
+      emitIndent(Indent);
+      OS << Flag->second << " = 0;\n";
+      DeferredFlagConstants[Flag->second] = false;
+      return true;
+    }
+    if (Proof == DeferredFlagConstants.end()) {
       const auto InputWidth = DeferredPartialWidths.find(Transfer.Source);
       Available = deferredReadTest(Transfer.Source);
       Written = Bytes ? Available + " ? " + std::to_string(Bytes) + " : 0"
@@ -2916,10 +2924,18 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // of nested success arms, a copied cleanup or a state variable.
       emitIndent(Indent);
       OS << (Exit ? "do {\n" : "{\n");
-      writeTryBody(Stmt.Body, Indent + 1);
       if (Exit) {
+        // A failure breaks before the continuation. The normal edge
+        // still knows which assignments in the try supplied a value;
+        // the landing outside the scope cannot rely on those facts.
+        llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+        llvm::SaveAndRestore Fields(ReachingCatchFields);
+        writeTryBodyUnisolated(Stmt.Body, Indent + 1);
         writeStmts(Exit->Statements, Indent + 1, Exit->End, Exit->Begin);
+        DeferredFlagConstants.clear();
         Exit->Printed = true;
+      } else {
+        writeTryBody(Stmt.Body, Indent + 1);
       }
       emitIndent(Indent);
       OS << (Exit ? "} while (0);\n" : "}\n");

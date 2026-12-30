@@ -165,6 +165,27 @@ TEST(HighCValueAvailability, AClearedFlagTrapsWithoutReadingItsPayload) {
                   {Level, "-Werror=uninitialized"});
 }
 
+TEST(HighCValueAvailability, AClearedCopyDoesNotNameAnUnavailableCarrier) {
+  HighFunc F = diamond();
+  const auto X = local(100), Y = local(101);
+  // On this path a copy reaches a read, but the write to its source
+  // was on a different path which already returned.
+  F.Body = {condition(param(0), {assign(X, HighExpr::makeConst(37, 1)),
+                                 assign(Y, X), result(Y)}),
+            assign(X, HighExpr::makeUndef(1)), assign(Y, X), result(Y, 0x1010)};
+  const auto Source = emit(F);
+  EXPECT_EQ(Source.find("t100_known ? (t100)"), std::string::npos) << Source;
+  EXPECT_TRUE(hasGuard(Source)) << Source;
+  const auto Last = Source.rfind("return ");
+  ASSERT_NE(Last, std::string::npos) << Source;
+  const auto Tail = Source.substr(Last, Source.find(';', Last) - Last);
+  EXPECT_NE(Tail.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_EQ(Tail.find("_known"), std::string::npos) << Source;
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source + trapHarness("0, 1", "1, 0"),
+                  {Level, "-Werror=uninitialized"});
+}
+
 TEST(HighCValueAvailability, NestedEntryBypassesAFlagWriteBeforeTheIf) {
   for (const bool JumpHasValue : {true, false}) {
     auto F = diamond();
