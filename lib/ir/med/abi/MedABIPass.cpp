@@ -89,6 +89,70 @@ namespace neverd {
 namespace {
 using EntrySpKey = std::tuple<uint8_t, int, int, uint64_t, uint16_t>;
 
+/// In a call of visit(cond ? &table[i] : nullptr, ...), a trailing
+/// register can hold the index on one edge and an unbound entry value on
+/// the other. Require both joins at this call and pair their incoming
+/// values by edge. A forwarded parameter or a separately prepared argument
+/// still owns its position.
+bool optionalTableIndex(const MedFunc &Func, const MedBlock &Block,
+                        MedDefSiteIndex &Defs, uint64_t Reg,
+                        llvm::ArrayRef<MedVar> Args) {
+  if (Args.size() < 2 || Block.Preds.size() != 2 || Block.isRuntimeEntry() ||
+      Block.Preds.front() == Block.Preds.back() ||
+      llvm::any_of(Func.Params,
+                   [&](const MedVar &P) { return P.RegOff == Reg; }))
+    return false;
+  const auto Incoming = [&](const MedVar &V, int Pred) -> const MedVar * {
+    const auto Site = Defs.find(V);
+    if (Site.Ambiguous || Site.Block != &Block || !Site.Phi ||
+        Site.Phi->ExceptionalEntry || Site.Phi->Args.size() != 2)
+      return nullptr;
+    for (const auto &[From, Value] : Site.Phi->Args)
+      if (From == Pred)
+        return &Value;
+    return nullptr;
+  };
+  int Empty = Block.Preds.front(), Indexed = Block.Preds.back();
+  const auto Unset = [&](int Pred) {
+    const auto *V = Incoming(Args.back(), Pred);
+    return V && V->Kind == MedVar::Reg && V->RegOff == Reg && V->SSAVer < 0;
+  };
+  if (!Unset(Empty))
+    std::swap(Empty, Indexed);
+  const auto *Index = Incoming(Args.back(), Indexed);
+  if (!Unset(Empty) || !Index || Index->Kind != MedVar::Reg ||
+      Index->RegOff != Reg || Index->SSAVer < 0)
+    return false;
+  const auto Producer = [&](const MedVar &V) -> const MedOp * {
+    const auto Site = Defs.find(V);
+    return !Site.Ambiguous && Site.Block && Site.Block->Id == Indexed ? Site.Op
+                                                                      : nullptr;
+  };
+  if (!Producer(*Index))
+    return false;
+  for (const auto &Arg : Args.drop_back()) {
+    const auto *Null = Incoming(Arg, Empty);
+    const auto *Value = Incoming(Arg, Indexed);
+    if (!Null || !Null->isConst() || Null->ConstVal || !Value)
+      continue;
+    const auto *Sum = Producer(*Value);
+    if (Sum && Sum->Opcode == NdOp::COPY && Sum->NumInputs == 1)
+      Sum = Producer(Sum->Inputs[0]);
+    if (!Sum || Sum->Opcode != NdOp::INT_ADD || Sum->NumInputs != 2 ||
+        !Sum->Inputs[0].isConst() ||
+        !isAddressProvenance(Sum->Inputs[0].Provenance))
+      continue;
+    const auto &Offset = Sum->Inputs[1];
+    if (Offset == *Index)
+      return true;
+    const auto *Scale = Producer(Offset);
+    if (Scale && Scale->Opcode == NdOp::INT_MULT && Scale->NumInputs == 2 &&
+        Scale->Inputs[0] == *Index && Scale->Inputs[1].isConst())
+      return true;
+  }
+  return false;
+}
+
 // A partial PHI does not invalidate a later, independently prepared
 // argument. For a kernel dispatch, distinguish actual setup from the
 // scratch words used to select the method and prepare its operands.
@@ -6864,6 +6928,10 @@ void recoverCallAbi(
               !CI.ArgumentsInCalleeRegisterOrder && !UseExternalArity &&
               !UseVariableArity && !IntegerSummary && !HeaderVariadic &&
               (leftOnlyGarbage(Argument, Register) ||
+               (IsDirectImport && I + 1 == IntPart.size() &&
+                StackPart.empty() && Op.VariadicVectorCount < 0 &&
+                !Op.IntegerCallSignature &&
+                optionalTableIndex(Func, Blk, DefSites, Register, IntPart)) ||
                ((IntPartSlots[I] == 0 ||
                  Op.VariadicVectorCount == MedOp::NoVectorCount) &&
                 leftGarbageOnSomeWay(Argument, Register)) ||
