@@ -419,12 +419,14 @@ TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
 }
 
 /// A table beginning with printable text is still one object when passed,
-/// copied, stored or indexed beyond its first terminator.
+/// copied, stored or indexed beyond its first terminator. An interior
+/// pointer returned or saved separately sees a later change through either
+/// alias, including when the reader is the external printf.
 TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
   for (const char *Level : {"-O0", "-O1"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
-        {{"image_text_tables.c"}, "held 850 850 850", Level});
+        {{"image_text_tables.c"}, "held 850 850 850\nvia 1 1 Xcd Xcd", Level});
   }
 }
 

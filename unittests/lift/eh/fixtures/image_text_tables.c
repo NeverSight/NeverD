@@ -42,9 +42,25 @@ APART void show(int N) {
   printf("held %u %u %u\n", copied(N), sum(Saved, N), Indirect(Words, N));
 }
 
+static char Message[] = "abcd";
+/* Reload the saved address as well as consuming the one a call returns. */
+static char *volatile Held;
+
+APART char *address(void) { return Message + 1; }
+
+APART void save_address(void) { Held = Message + 1; }
+
+APART void show_address(char *FromCall) {
+  Message[1] = 'X';
+  printf("via %d %d %s %s\n", FromCall == Message + 1, FromCall == Held,
+         FromCall, Held);
+}
+
 int main(void) {
   for (int N = 1; N <= 3; ++N)
     show(N);
+  save_address();
+  show_address(address());
   return 0;
 }
 
