@@ -4110,6 +4110,115 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
     }
 }
 
+TEST(MIPSSourceReturnTargets, EntryArgumentMaySurviveOnePredecessor) {
+  enum class Case {
+    Value,
+    Omitted,
+    Refused,
+    Frame,
+    PriorFrame,
+    DelayFrame,
+    Patched
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C : {Case::Value, Case::Omitted, Case::Refused, Case::Frame,
+                   Case::PriorFrame, Case::DelayFrame, Case::Patched}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
+      // One arm leaves a2 at its entry value. The other writes an integer.
+      // A write of the caller's stack pointer on either arm disqualifies it.
+      std::array<uint32_t, 11> Caller{
+          0x67bdffe0, 0xffbf0018, 0,          // save ra
+          0x10800002, 0,          0x24060007, // beqz a0,call; nop; li a2,7
+          0x0c004060, 0,                      // jal target; nop
+          0xdfbf0018, 0x03e00008, 0x67bd0020};
+      constexpr uint32_t Frame = 0x03a03025; // move a2,sp
+      if (C == Case::Frame)
+        Caller[5] = Frame;
+      if (C == Case::PriorFrame)
+        Caller[2] = Frame;
+      if (C == Case::DelayFrame)
+        Caller[4] = Frame;
+      // The pair of xori instructions restores ra but cannot prove a
+      // return link. Even without a body, the entry still reads a0..a2.
+      const bool Refused = C == Case::Refused;
+      const std::array<uint32_t, 5> Target{
+          0x0085102d, Refused ? 0x3bff0003u : 0u, Refused ? 0x3bff0003u : 0u,
+          0x03e00008, 0x0046102d};
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      File.abiFlags();
+      if (isMIPSN32(A)) {
+        File.put(36, 0x80000020, 4);
+        File.Bytes[0xe2] = 64;
+        File.Bytes[0xe4] = 2;
+      }
+      File.Bytes[0xe5] = 2;
+      File.Bytes[0xe7] = 1;
+      File.Bytes.resize(0x194);
+      const size_t P = File.Is64 ? 64 : 52;
+      File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
+      for (unsigned I = 0; I < Caller.size(); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      for (unsigned I = 0; I < Target.size(); ++I)
+        File.put(0x180 + 4 * I, Target[I], 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(
+          {"caller", Image->Entry, 4 * Caller.size(), true});
+      Image->Symbols.push_back({"target", 0x10180, 4 * Target.size(), true});
+      if (C == Case::Patched)
+        Image->BytePatchRanges.emplace_back(0x10114, 4);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        if (C != Case::Omitted && !Refused)
+          Options.OnlyFunctionEntries.insert(0x10180);
+        Options.LiftMode = LLVM;
+        Options.OmitRefusedFunctions = Refused;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success,
+                  C == Case::Value || C == Case::Omitted || Refused)
+            << Result.Error;
+        if (!Result.Success)
+          EXPECT_NE(Result.Error.find("MIPS source return target"),
+                    std::string::npos)
+              << Result.Error;
+        else {
+          EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+          ASSERT_EQ(Result.MedFuncs.size(), Options.OnlyFunctionEntries.size());
+          const auto &Body = Result.MedFuncs.front();
+          ASSERT_EQ(Body.Entry, Image->Entry);
+          EXPECT_EQ(Body.Params.size(), 3u);
+          if (Body.Params.size() == 3) {
+            EXPECT_EQ(Body.Params[2].RegOff, mipsreg::r(6));
+            EXPECT_EQ(Body.Params[2].Size, 8u);
+          }
+          ASSERT_EQ(Body.CallInfos.size(), 1u);
+          const auto &Call = Body.CallInfos.front();
+          EXPECT_EQ(Call.TargetAddr, 0x10180u);
+          EXPECT_EQ(Call.Args.size(), 3u);
+          if (Call.Args.size() == 3) {
+            EXPECT_EQ(Call.Args[2].Kind, MedVar::Reg);
+            EXPECT_EQ(Call.Args[2].RegOff, mipsreg::r(6));
+          }
+          if (LLVM) {
+            ASSERT_TRUE(Result.LlvmModule);
+            auto *CallerIR = Result.LlvmModule->getFunction("caller");
+            ASSERT_TRUE(CallerIR);
+            EXPECT_EQ(CallerIR->arg_size(), 3u);
+            EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+          }
+        }
+      }
+    }
+}
+
 TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
   enum class Case {
     Register,

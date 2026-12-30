@@ -112,10 +112,11 @@ uint32_t unreadGPRs(const MedOp &Op, const MIPSReturnFrameFacts *Frames,
 /// Follow the physical arguments observed at each unbound call back to their
 /// reaching writes. At a join any successor may observe an incoming value.
 bool nativeArgumentsAreNonFrame(
-    const mips::NativeCallSites &NativeCalls, const mips::GuardedCalls &Guarded,
-    const MIPSReturnFrameFacts *Frames, const TargetRegInfo &TRI,
-    BinaryFormat Format, const safety::detail::ExactPhiGraph &Graph,
-    size_t &Remaining, llvm::function_ref<bool(const MedVar &)> IsNonFrame) {
+    const MedFunc &Function, const mips::NativeCallSites &NativeCalls,
+    const mips::GuardedCalls &Guarded, const MIPSReturnFrameFacts *Frames,
+    const TargetRegInfo &TRI, BinaryFormat Format,
+    const safety::detail::ExactPhiGraph &Graph, size_t &Remaining,
+    llvm::function_ref<bool(const MedVar &)> IsNonFrame) {
   if (NativeCalls.empty())
     return true;
   // One bit per physical argument register, at most eight GPRs and eight
@@ -190,8 +191,28 @@ bool nativeArgumentsAreNonFrame(
       continue;
     // A PHI describes the incoming register. Only a physical write in a
     // predecessor can discard bytes that still reach the block entry.
+    const auto EntryArgument = [&](const PhiNode &Phi) {
+      const auto &V = Phi.Output;
+      if (!Frames || Format != BinaryFormat::ELF ||
+          (!isMIPSN32(V.TheArch) && !isMIPSN64(V.TheArch)) ||
+          V.TheArch != TRI.TheArch || V.Size != TRI.FullRegWidth ||
+          !llvm::is_contained(TRI.integerArgumentLayout(Format).Registers,
+                              V.RegOff) ||
+          !incomingArgumentOnPhiEdge(Function, *Block, Phi, Graph, Remaining))
+        return false;
+      // This register arrived before the current frame existed. Every
+      // definition on another arm must still be independent of the frame,
+      // and the predecessor walk must account for all written bytes.
+      auto Entry = V;
+      Entry.SSAVer = -1;
+      for (const auto &[Pred, Arg] : Phi.Args)
+        if (!safety::detail::sameRegisterOccurrence(Entry, Arg) &&
+            !IsNonFrame(Arg))
+          return false;
+      return true;
+    };
     for (const auto &Phi : Block->Phis)
-      if (!Check(Phi.Output, nullptr))
+      if (!Check(Phi.Output, nullptr) && !EntryArgument(Phi))
         return false;
     for (int Id : Block->Preds) {
       const auto *Pred = Graph.blockById(Id);
@@ -1306,8 +1327,8 @@ bool hasMIPSSourceReturnTargets(
     // same value cannot establish that it is safe here.
     mips::NativeCallSites Site;
     Site[&Block].push_back(&Call - Block.Ops.data());
-    return nativeArgumentsAreNonFrame(Site, {}, Frames, TRI, Format, Graph,
-                                      Remaining, IsNonFrame);
+    return nativeArgumentsAreNonFrame(Function, Site, {}, Frames, TRI, Format,
+                                      Graph, Remaining, IsNonFrame);
   };
   NonFrameBytes = [&](const MedVar &V, unsigned First, unsigned Bytes) {
     if (!Bytes || First + Bytes > V.Size)
@@ -1739,8 +1760,9 @@ bool hasMIPSSourceReturnTargets(
           }
         }
       }
-    return nativeArgumentsAreNonFrame(NativeCalls, Guarded, Frames, TRI, Format,
-                                      Graph, Remaining, IsNonFrame);
+    return nativeArgumentsAreNonFrame(Function, NativeCalls, Guarded, Frames,
+                                      TRI, Format, Graph, Remaining,
+                                      IsNonFrame);
   };
   // Register-only returns never need a frame exposure proof. Cache it for
   // functions that restore the incoming link from more than one stack load.

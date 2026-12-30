@@ -7478,19 +7478,23 @@ void recoverCallAbi(
           }
         }
       }
+      // A refused body can still prove a prefix of physical reads at the
+      // original entry. It never overrides a recovered signature.
+      const int RequiredRegisters =
+          std::max(DirectRegisterArguments, ReadPrefix);
       // A complete PHI can supply a known internal call with the untouched
       // argument along one edge. Keep the PHI as the operand: only its
       // unwritten input denotes a parameter of this caller.
       if ((isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
-          Fmt == BinaryFormat::ELF && DirectRegisterArguments > 0 &&
-          !ExternalArity && !Op.SourceCallHint && !Op.IntegerCallSignature &&
+          Fmt == BinaryFormat::ELF && RequiredRegisters > 0 && !ExternalArity &&
+          !Op.SourceCallHint && !Op.IntegerCallSignature &&
           !Op.ScalarCallSignature && !Func.SourceTypeHint &&
           !Func.ExactRegisterParameters && !Blk.Phis.empty() &&
           IntPartSlots.size() == IntPart.size()) {
         for (size_t I = 0; I < IntPart.size(); ++I) {
           const int K = IntPartSlots[I];
           const auto &V = IntPart[I];
-          if (K < 0 || K >= DirectRegisterArguments || K >= NumIntParamRegs ||
+          if (K < 0 || K >= RequiredRegisters || K >= NumIntParamRegs ||
               V.Kind != MedVar::Reg || V.RegOff != IntParamRegs[K] ||
               K != DefaultIntegerLayout.registerIndex(V.RegOff) ||
               V.Size != TRI.FullRegWidth || V.TheArch != TheArch ||
