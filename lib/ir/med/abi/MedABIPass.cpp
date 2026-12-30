@@ -7492,15 +7492,23 @@ void recoverCallAbi(
         StackPart.clear();
         StackPartOffsets.clear();
       }
-      // A fixed positional call with a proved, full integer register prefix
-      // also has an unambiguous stack tail. Retain its observed byte offsets
-      // for source records passed after the Win64 home area.
+      // With a full integer prefix the trailing positions have unambiguous
+      // byte offsets. Retain the observations even for an import stub with
+      // no declaration: the positions describe this call, not its arity.
+      const bool ImportSetup = Win64Stack && IsDirectImport && !PatchedCallee &&
+                               !OpenVariadicArity && !Op.SourceCallHint &&
+                               Op.NumInputs == 1 && !Op.CalleeVectorSlots &&
+                               StackPartOffsets.size() == StackPart.size() &&
+                               llvm::none_of(IntPart, [](const MedVar &Arg) {
+                                 return Arg.Kind == MedVar::Unspecified;
+                               });
       const bool IntegerOnlyTail =
-          CI.ArgumentsFromPrototype && NoVectorArguments && !HeaderVariadic &&
-          !CI.ArgumentsInCalleeRegisterOrder && !HasResultPointer &&
-          Op.CalleeRegisterArgs == static_cast<int>(IntParamRegs.size()) &&
-          IntPart.size() == IntParamRegs.size() && FoundFP.empty() &&
-          !StackPart.empty();
+          ((CI.ArgumentsFromPrototype && NoVectorArguments &&
+            Op.CalleeRegisterArgs == static_cast<int>(IntParamRegs.size())) ||
+           ImportSetup) &&
+          !HeaderVariadic && !CI.ArgumentsInCalleeRegisterOrder &&
+          !HasResultPointer && IntPart.size() == IntParamRegs.size() &&
+          FoundFP.empty() && !StackPart.empty();
       if (!PositionalSlots || IntegerOnlyTail) {
         CI.IntegerRegisterArgCount = static_cast<int>(IntPart.size());
         CI.FloatingRegisterArgCount =
