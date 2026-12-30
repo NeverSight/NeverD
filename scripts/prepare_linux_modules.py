@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Write a Linux module catalogue for NeverD execution to standard output.
 
-Select a primary file, a .ko basename inside --package or one driver using
---modules-alias with --modalias or --dtb and --node. Extra directories
+Select a primary file, a .ko basename inside --package, a modules.load request
+or one driver using --modules-alias with --modalias or --dtb and --node. Extra directories
 and --provider-package images supply possible providers. The helper reads
 module headers only for names reached through .modinfo.
 The catalogue uses linux.target, optional linux.core and normalized provider IDs.
@@ -28,6 +28,7 @@ if __package__:
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver, select_modalias
+    from .linux_module_load import load_lists, load_target
     from .linux_module_package import module_package
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
@@ -36,6 +37,7 @@ else:
     from linux_image import image_headers, kernel_exports, module_imports, module_records
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver, select_modalias
+    from linux_module_load import load_lists, load_target
     from linux_module_package import module_package
     from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
@@ -61,6 +63,11 @@ def main():
                          help="show the vendor_boot table in --package and exit without staging")
     listing.add_argument("--list-partitions", action="store_true",
                          help="show the super partition table in --package and exit without staging")
+    listing.add_argument("--list-loads", action="store_true",
+                         help="show modules.load requests in the primary package without staging")
+    parser.add_argument("--load-list", help="exact modules.load path relative to --package-root")
+    parser.add_argument("--load-index", type=int,
+                        help="select a zero-based request from modules.load or --load-list")
     parser.add_argument("--partition", action="append", default=[],
                         help="exact super partition name, repeat for dependency partitions")
     parser.add_argument("--metadata-slot", type=int,
@@ -81,6 +88,12 @@ def main():
     parser.add_argument("--modalias", help="select a driver by literal device alias")
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
+    by_load = args.list_loads or args.load_index is not None
+    if args.load_list is not None and not by_load:
+        parser.error("--load-list requires --list-loads or --load-index")
+    if args.load_index is not None and (args.load_index < 0 or args.list_loads or
+                                        args.list_ramdisks or args.list_partitions):
+        parser.error("use a nonnegative --load-index without a listing option")
     if args.check_symbols and not args.kernel:
         parser.error("--check-symbols requires --kernel")
     if args.partition and (not args.package or args.ramdisk_index):
@@ -110,7 +123,14 @@ def main():
             return 1
         return 0
     tree_selection = any(arg is not None for arg in (args.dtb, args.dtb_index, args.node))
-    if args.primary is None:
+    if by_load:
+        if (not args.package or args.primary or tree_selection or args.modules_alias or
+                args.modalias is not None):
+            parser.error("select a module load list in --package without other driver selection")
+        if args.list_loads and (args.kernel or args.stage_dir or args.provider_package or
+                                args.module_dir or len(args.partition) > 1):
+            parser.error("list loads from a single source without staging, providers or kernel")
+    elif args.primary is None:
         if args.modalias is not None and tree_selection:
             parser.error("--modalias cannot be combined with a device tree")
         if not args.modules_alias or not (args.modalias or (args.dtb and args.node)):
@@ -120,10 +140,10 @@ def main():
     elif tree_selection or args.modules_alias or args.modalias is not None:
         parser.error("choose an explicit primary .ko or driver selection")
     cli = shutil.which(args.neverd)
-    if not cli or args.timeout < 1:
+    if (not cli and not args.list_loads) or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
     packaged = bool(args.package or args.provider_package)
-    if packaged != bool(args.stage_dir):
+    if (packaged and not args.list_loads) != bool(args.stage_dir):
         parser.error("--stage-dir is required exactly when using a package")
     if args.package_root is not None and not args.package:
         parser.error("--package-root requires --package")
@@ -155,14 +175,19 @@ def main():
             with args.dtb.open("rb") as source, args.modules_alias.open("rb") as aliases:
                 driver = select_driver(read_tree(source, args.dtb_index), args.node, aliases)
         source = (module_package(args.package, args.package_root or "lib/modules",
-                                 args.stage_dir, args.timeout, args.ramdisk_index, headers,
+                                 args.stage_dir, args.timeout, args.ramdisk_index, headers if cli else None,
                                  providers=args.provider_package, partitions=args.partition,
                                  metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata)
                   if packaged else nullcontext())
         with source as package:
-            result = catalogue(args.primary, args.kernel, args.module_dir, headers, package,
-                               driver=driver, records=records,
-                               verify=verify if args.check_symbols else None)
+            if args.list_loads:
+                result = {"load_lists": load_lists(package, args.load_list)}
+            else:
+                primary = (load_target(package, args.load_list, args.load_index)
+                           if args.load_index is not None else args.primary)
+                result = catalogue(primary, args.kernel, args.module_dir, headers, package,
+                                   driver=driver, records=records,
+                                   verify=verify if args.check_symbols else None)
     except (OSError, EOFError, tarfile.TarError, zlib.error, ValueError, KeyError,
             subprocess.TimeoutExpired) as error:
         print(error, file=sys.stderr)

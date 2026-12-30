@@ -342,8 +342,8 @@ def ramdisk_entries(source, extents, stack, max_bytes, max_entries):
 
 def write_extent(extent, limit, output):
     source, offset, size = extent
-    if not 0 < size <= limit:
-        raise ValueError("invalid or oversized ramdisk module")
+    if not 0 <= size <= limit:
+        raise ValueError("invalid or oversized ramdisk file")
     source.seek(offset)
     while source.tell() < offset + size:
         output.write(_read(source, min(CHUNK, offset + size - source.tell()), offset + size))

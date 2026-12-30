@@ -4179,6 +4179,30 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 支持 [Linux 初始内存盘](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)开头的零填充、早期未压缩 CPIO 与后续压缩归档的组合。gzip、bzip2、旧式 LZMA 和 XZ 使用标准库，Zstd 需要 Python 3.14 或 `backports.zstd`，旧式 LZ4 需要 Python `lz4` 包且须位于片段末尾。所选片段合计最多占 512 MiB，解压后合计最多 512 MiB，最多包含 128 个压缩成员与 65,536 个 CPIO 条目。只提取普通单链接文件，遇到校验不符或截断时停止。
 
+### 查看 Android 的 modules.load 清单
+
+先查看启动内存盘或 DLKM 包里的 [Android 加载清单](https://source.android.com/docs/core/architecture/kernel/kernel-module-support)。这一步无需暂存模块。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package vendor_boot.img \
+  --ramdisk-index 1 --list-loads --load-list modules.load.recovery
+```
+
+`load_lists` 列出 `--package-root`（默认 `lib/modules`）下的普通文件 `modules.load` 和 `modules.load.*`。`path` 为相对路径。`requests` 里的 `index` 从 0 开始，`line` 从 1 开始，`entry` 保留原始条目，`name` 为规范化名称。`matches` 给出该目录树中的匹配文件数，0 表示缺失，大于 1 表示重名。空文件与未找到清单分别表示。每行写一个名称或路径，忽略空行和注释，保留重复请求。
+
+可以按序号选择一个模块，生成单目标执行清单。
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package system_dlkm.img --load-index 0 --stage-dir ./first-module \
+  --kernel ./Image --check-symbols > modules.json
+```
+
+默认要求唯一的 `modules.load`。需要其他文件时，用 `--load-list` 指定上面列出的完整相对路径。查看 `super` 镜像时用 `--partition` 选择一个主分区。准备模块时还可用其他分区提供依赖。
+
+工具沿用 [Android libmodprobe](https://github.com/aosp-mirror/platform_system_core/blob/main/libmodprobe/libmodprobe.cpp#L38-L56) 的基本文件名匹配规则，还能识别支持的压缩后缀。清单中的路径不会用于打开宿主文件。主包只在清单所在目录及其子目录查找模块，显式提供的依赖来源仍然有效。暂存时会复核模块名并跟踪 `.modinfo` 依赖。请求顺序可能与初始化顺序不同。该入口不应用软依赖、屏蔽清单、模块参数或别名，也不会向宿主内核加载模块。
+
 ### 免挂载读取 Android DLKM
 
 用 `--package` 指定本地分区镜像或构建归档，用 `--stage-dir` 指定尚不存在的目录。最后一个参数是目标模块的文件名。脚本只把目标及其依赖写入新目录。使用清单期间请保留该目录。

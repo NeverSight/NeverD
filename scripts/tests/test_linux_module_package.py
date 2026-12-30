@@ -106,6 +106,128 @@ class LinuxModulePackageTests(unittest.TestCase):
         with package.module_package(self.source, root, self.stage, 30, index) as files:
             return catalogue(Path(primary), None, extras, self.headers, files)
 
+    def load_command(self, *args, failure=None, no_cli=False):
+        program = "no-neverd-needed-to-list" if no_cli else sys.executable
+        argv = ["prepare_linux_modules.py", "--neverd", program, "--package", str(self.source),
+                *map(str, args)]
+        out, err = io.StringIO(), io.StringIO()
+        with (patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err),
+              patch.object(cli, "image_headers", side_effect=lambda _, path, t: self.headers(path))):
+            self.assertEqual(cli.main(), int(failure is not None), err.getvalue())
+        if failure:
+            self.assertIn(failure, err.getvalue())
+            self.assertFalse(out.getvalue())
+            self.assertFalse(self.stage.exists())
+        else:
+            return json.loads(out.getvalue())
+
+    def test_module_load_list_preserves_requests_without_opening_module_files(self):
+        self.archive([("./lib/modules/6.12/modules.load", b"# early\r\n\nkernel/a-b.ko\r\n"
+                      b" a_b \t# repeated\n/system/lib/modules/absent.ko\nother.ko\n"),
+                      ("lib/modules/6.12/modules.load.recovery", b""),
+                      ("lib/modules/6.12/kernel/a-b.ko.zst", b"unreadable"),
+                      ("lib/modules/6.12/kernel/other.ko", b"data"),
+                      ("lib/modules/6.12/extra/other.ko", b"data"),
+                      ("lib/modules/6.12/modules.load.link", None),
+                      ("unrelated/modules.load", b"ignored")])
+        self.assertEqual(self.load_command("--list-loads", no_cli=True), {"load_lists": [
+            {"path": "6.12/modules.load", "requests": [
+                {"index": 0, "line": 3, "name": "a_b", "entry": "kernel/a-b.ko", "matches": 1},
+                {"index": 1, "line": 4, "name": "a_b", "entry": "a_b", "matches": 1},
+                {"index": 2, "line": 5, "name": "absent",
+                 "entry": "/system/lib/modules/absent.ko", "matches": 0},
+                {"index": 3, "line": 6, "name": "other", "entry": "other.ko", "matches": 2}]},
+            {"path": "6.12/modules.load.recovery", "requests": []}]})
+        self.assertFalse(self.read)
+        self.assertFalse(self.stage.exists())
+        for i, failure in [(2, "missing absent"), (3, "ambiguous"), (4, "outside")]:
+            self.load_command("--stage-dir", self.stage, "--load-index", i, failure=failure)
+
+    def test_load_index_uses_modinfo_and_the_normal_dependency_checks(self):
+        self.archive([("lib/modules/modules.load", b"a-b.ko\nfaulty\n"),
+                      ("lib/modules/modules.load.recovery", b"wrong.ko"),
+                      ("lib/modules/a-b.ko", module("a_b", "bus")),
+                      ("lib/modules/faulty.ko", module("different")),
+                      ("lib/modules/bus.ko", module("bus"))])
+        self.load_command("--load-index", 1, "--stage-dir", self.stage, failure="provides different")
+        self.read.clear()
+        result = self.load_command("--load-index", 0, "--stage-dir", self.stage)
+        self.assertEqual([r["id"] for r in result["modules"]], ["linux.target", "bus"])
+        self.assertEqual(self.read, ["00-a-b.ko", "01-bus.ko"])
+
+    def test_load_list_requires_an_unambiguous_source_and_stays_in_the_primary(self):
+        self.archive([("lib/modules/a/modules.load", b"a-b.ko\n"),
+                      ("lib/modules/b/modules.load", b"wrong\n"),
+                      ("lib/modules/a/a-b.ko", module("a_b"))])
+        self.load_command("--load-index", 0, "--stage-dir", self.stage, failure="expected one")
+        self.load_command("--load-index", 0, "--load-list", "../modules.load",
+                          "--stage-dir", self.stage, failure="missing module load list")
+        index = "a/modules.load"
+        data = self.load_command("--list-loads", "--load-list", index)
+        self.assertEqual([f["path"] for f in data["load_lists"]], [index])
+        self.load_command("--load-index", 0, "--load-list", index, "--stage-dir", self.stage)
+        self.assertEqual(self.read, ["00-a-b.ko"])
+
+    def test_load_list_does_not_borrow_a_module_from_a_sibling_kernel(self):
+        self.archive([("lib/modules/v1/modules.load", b"leaf\nmissing\n"),
+                      ("lib/modules/v1/leaf.ko", module("leaf", "bus", "external")),
+                      ("lib/modules/v1/kernel/bus.ko", module("bus")),
+                      ("lib/modules/v10/modules.load", b"other"),
+                      ("lib/modules/v10/missing.ko", module("missing")),
+                      ("lib/modules/v10/leaf.ko", b"other release"),
+                      ("lib/modules/v10/bus.ko", b"other release"),
+                      ("lib/modules/v10/external.ko", b"other release")])
+        provider = self.root / "external.tar"
+        with tarfile.open(provider, mode="w") as stream:
+            for name, data in (("modules.load", b"external"), ("external.ko", module("external"))):
+                member = tarfile.TarInfo("lib/modules/" + name)
+                member.size = len(data)
+                stream.addfile(member, io.BytesIO(data))
+        data = self.load_command("--list-loads")
+        rows = data["load_lists"][0]["requests"]
+        self.assertEqual([r["matches"] for r in rows], [1, 0])
+        args = ["--stage-dir", self.stage, "--load-list", "v1/modules.load"]
+        self.load_command(*args, "--load-index", 1, failure="missing missing")
+        self.load_command(*args, "--load-index", 0, failure="external")
+        self.read.clear()
+        result = self.load_command(*args, "--load-index", 0, "--provider-package", provider)
+        self.assertEqual([r["id"] for r in result["modules"]], ["linux.target", "bus", "external"])
+        self.assertEqual(self.read, ["00-leaf.ko", "01-bus.ko", "02-external.ko"])
+
+    def test_vendor_load_lists_use_only_selected_fragments(self):
+        normal = newc("lib/modules/modules.load", b"normal\n") + newc("TRAILER!!!")
+        rescue = (newc("lib/modules/modules.load.recovery", b"rescue-driver\n") +
+                  newc("lib/modules/rescue-driver.ko", module("rescue_driver")) + newc("TRAILER!!!"))
+        self.source.write_bytes(vendor_boot(4, [(b"normal", 1, normal), (b"rescue", 2, rescue)]))
+        args = ["--ramdisk-index", 1]
+        data = self.load_command("--list-loads", *args)
+        self.assertEqual([f["path"] for f in data["load_lists"]], ["modules.load.recovery"])
+        self.load_command("--load-index", 0, "--load-list", "modules.load.recovery",
+                          "--stage-dir", self.stage, *args)
+        self.assertEqual(self.read, ["00-rescue-driver.ko"])
+
+    def test_invalid_module_load_lists_and_empty_modules_leave_nothing_staged(self):
+        path = "lib/modules/modules.load"
+        for data in (b"bad.ko\x00", b"\xff\n", b"foo bar\n", b".ko", b"a" * 4097):
+            self.archive([(path, data)])
+            self.load_command("--list-loads", failure="line 1")
+        self.archive([(path, b"one"), (path, b"two")])
+        self.load_command("--list-loads", failure="duplicate")
+        self.archive([(path, b"empty"), ("lib/modules/empty.ko", b"")])
+        self.load_command("--load-index", 0, "--stage-dir", self.stage, failure="empty module")
+        self.assertFalse(self.read)
+
+    def test_load_arguments_exclude_other_targets_and_writes_while_listing(self):
+        for extra in (["--load-index", "0", "leaf.ko"], ["--load-index", "-1"],
+                      ["--list-loads", "--stage-dir", str(self.stage)],
+                      ["--list-loads", "--ramdisk-index", "-1"],
+                      ["--load-list", "modules.load"], ["--load-index", "1", "--list-loads"],
+                      ["--list-partitions", "--load-index", "0"]):
+            with (self.subTest(extra=extra), patch.object(sys, "argv",
+                  ["prepare", "--package", str(self.source), *extra]),
+                  redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
+                cli.main()
+
     def test_strict_symbol_check_is_optional_and_rolls_back_the_whole_package(self):
         kernel = self.root / "Image"
         kernel.write_text(json.dumps({"arch": "aarch64", "target_profile": {"domain": "kernel"}}))
@@ -758,7 +880,7 @@ class LinuxModulePackageTests(unittest.TestCase):
                     return {"lib/modules": root, 12: child}[target]
 
                 reader.query = query
-                self.assertEqual(list(reader.entries("lib/modules")), [("leaf.ko", 21)])
+                self.assertEqual(list(reader.entries("lib/modules")), [("kernel/leaf.ko", 21)])
                 self.assertEqual(seen, ["lib/modules", 12])
 
 

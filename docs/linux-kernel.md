@@ -1038,6 +1038,48 @@ conflicting settings. To use a [linked kernel](#bind-a-bus-driver-to-a-linked-ke
 pass `--kernel-id` and omit standalone layouts and synthetic imports.
 The command supplies no missing functions, packet contents or devices.
 
+### Inspect an Android modules.load file
+
+To see which modules a boot ramdisk or DLKM package requests, read its
+[Android load lists](https://source.android.com/docs/core/architecture/kernel/kernel-module-support)
+without extracting any module files.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package vendor_boot.img \
+  --ramdisk-index 1 --list-loads --load-list modules.load.recovery
+```
+
+`load_lists` contains the relative `path` of each regular `modules.load` or
+`modules.load.*` file under `--package-root` (default `lib/modules`).
+Each `requests` row has its zero-based `index`, one-based `line`, original
+`entry`, normalized `name` and number of matching module files in that
+tree. A `matches` value of zero means no file was found. A value above
+one means the name is ambiguous. An empty list and a missing file are
+distinct. Use one name or path per line. Comments and blank lines are
+ignored, and repeated requests retain their positions.
+
+Choose one request to prepare a normal single-target execution catalogue.
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package system_dlkm.img --load-index 0 --stage-dir ./first-module \
+  --kernel ./Image --check-symbols > modules.json
+```
+
+The default selection needs a single `modules.load`. Use `--load-list`
+with the exact relative path from the listing to select another file.
+For a `super` image choose a primary `--partition` for listing. When
+preparing a target, additional partitions may provide dependencies.
+As in [Android libmodprobe](https://github.com/aosp-mirror/platform_system_core/blob/main/libmodprobe/libmodprobe.cpp#L38-L56),
+a request selects a normalized basename. NeverD also recognizes supported
+compression suffixes. Paths in the list never become host paths. Each list
+searches its own directory and descendants in the primary package.
+Explicit dependency sources remain available. Staging rechecks the
+module name and follows `.modinfo` dependencies. Request order can differ
+from initialization order. This command does not apply soft dependencies,
+blocklists, options or aliases, and loads nothing into the host kernel.
+
 ### Select Android DLKM modules without mounting a filesystem
 
 Use `--package` and `--stage-dir` together. The positional argument

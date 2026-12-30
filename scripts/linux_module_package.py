@@ -6,7 +6,8 @@ host paths. Only the files selected by the catalogue are materialized.
 from __future__ import annotations
 
 from collections import deque
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
+from typing import Callable, NamedTuple
 import gzip
 import hashlib
 import os
@@ -29,6 +30,7 @@ else:
 
 
 MODULE_FILE = re.compile(r"([a-zA-Z0-9_-]+)\.ko(?:\.(?:gz|bz2|xz|zst|lz4|lzma))?")
+LOAD_FILE = re.compile(r"modules\.load(?:\.[a-zA-Z0-9_+.-]+)?")
 # Bound the expanded tar, all staged files together, and metadata enumeration.
 MAX_BYTES = 512 << 20
 MAX_ENTRIES = 65536
@@ -55,7 +57,7 @@ def module_entries(entries, prefix):
         parts = path.split("/")
         if any(part in ("", ".", "..") or "\\" in part for part in parts):
             raise ValueError(f"invalid module archive path {path!r}")
-        yield parts[-1], member
+        yield path[len(prefix):], member
 
 
 def archive_entries(file):
@@ -102,7 +104,7 @@ class Partition:
                         raise ValueError("module directory listing too large")
                 else:
                     result = copy_bounded(process.stdout, output, limit)
-                if process.wait() or not result:
+                if process.wait() or (listing and not result):
                     raise ValueError(f"cannot read {target} in {self.image} with {self.tool}")
                 return result
             finally:
@@ -134,21 +136,31 @@ class Partition:
                 yield int(inode), directory, name
 
     def entries(self, root):
-        pending = deque([root])
+        pending = deque([(root, "")])
         directories = {root}
         count = 0
         while pending:
-            for inode, directory, name in self.listing(pending.popleft()):
+            target, prefix = pending.popleft()
+            for inode, directory, name in self.listing(target):
                 count += 1
                 if count > MAX_ENTRIES:
                     raise ValueError("too many module filesystem entries")
+                if not name or "/" in name or "\\" in name or len(prefix) + len(name) > 4096:
+                    raise ValueError("invalid module filesystem path")
                 if not directory:
-                    yield name, inode
+                    yield prefix + name, inode
                 elif inode not in directories:
                     if len(directories) >= MAX_DIRECTORIES:
                         raise ValueError("too many module directories")
                     directories.add(inode)
-                    pending.append(inode)
+                    pending.append((inode, prefix + name + "/"))
+
+
+class ModuleEntry(NamedTuple):
+    relative: str
+    source: object
+    write: Callable
+    primary: bool
 
 
 class ModulePackage:
@@ -157,6 +169,7 @@ class ModulePackage:
     def __init__(self, stage):
         self.index = {}
         self.primary = None
+        self.load_files = {}
         self.stage = stage
         self.written = []
         self.remaining = MAX_BYTES
@@ -164,27 +177,56 @@ class ModulePackage:
     def add(self, entries, write, *, primary=False):
         if primary:
             self.primary = {}
-        for filename, source in entries:
+        for relative, source in entries:
+            filename = relative.rsplit("/", 1)[-1]
+            if primary and LOAD_FILE.fullmatch(filename):
+                self.load_files.setdefault(relative, []).append((source, write))
             match = MODULE_FILE.fullmatch(filename)
             if match:
                 name = match[1].replace("-", "_")
-                entry = filename, source, write
+                entry = ModuleEntry(relative, source, write, primary)
                 self.index.setdefault(name, []).append(entry)
                 if primary:
                     self.primary.setdefault(name, []).append(entry)
 
+    def load_tree(self, path, *, select=False):
+        """Keep the list's own release directory and any explicit providers."""
+        prefix = path[:path.rfind("/") + 1]
+        if not prefix:
+            return self.primary
+
+        def subtree(index):
+            result = {}
+            for name, choices in index.items():
+                kept = [m for m in choices if not m.primary or m.relative.startswith(prefix)]
+                if kept:
+                    result[name] = kept
+            return result
+
+        modules = subtree(self.primary)
+        if select:
+            self.primary = modules
+            self.index = subtree(self.index)
+        return modules
+
     def materialize(self, name, *, primary=False):
+        if self.stage is None:
+            raise ValueError("materializing modules requires a staging directory")
         choices = (self.primary if primary else self.index).get(name, [])
         if not choices:
             raise ValueError(f"missing {name} in module package")
         if len(choices) != 1:
             raise ValueError(f"ambiguous files for {name} in module package")
-        filename, source, write = choices[0]
+        entry = choices[0]
+        filename = entry.relative.rsplit("/", 1)[-1]
         # A numeric prefix also avoids platform-reserved filenames.
         path = self.stage / f"{len(self.written):02d}-{filename}"
         with path.open("xb") as output:
             self.written.append(path)
-            self.remaining -= write(source, self.remaining, output)
+            size = entry.write(entry.source, self.remaining, output)
+            if not size:
+                raise ValueError(f"empty module {filename} in package")
+            self.remaining -= size
         return path
 
     @contextmanager
@@ -305,7 +347,7 @@ def package_source(path, root, timeout, ramdisk_index, headers, *, filesystem_on
             archive = stack.enter_context(tarfile.open(fileobj=raw, mode="r:"))
 
             def write(member, limit, output):
-                if not 0 < member.size <= limit:
+                if not 0 <= member.size <= limit:
                     raise ValueError("invalid or oversized module archive file")
                 with archive.extractfile(member) as source:
                     return copy_bounded(source, output, limit)
@@ -321,7 +363,7 @@ def module_package(path, root, stage, timeout, ramdisk_index=None, headers=None,
         raise ValueError("super metadata selection requires a partition")
     if len(providers) + (len(partitions) or int(path is not None)) > MAX_PACKAGES:
         raise ValueError(f"at most {MAX_PACKAGES} module packages can be open together")
-    package = ModulePackage(stage.parent.resolve(strict=True) / stage.name)
+    package = ModulePackage(stage.parent.resolve(strict=True) / stage.name if stage is not None else None)
     with ExitStack() as stack:
         if partitions:
             if path is None or not path.is_file() or ramdisk_index is not None:
@@ -340,5 +382,5 @@ def module_package(path, root, stage, timeout, ramdisk_index=None, headers=None,
         for provider in providers:
             source = package_source(provider, "lib/modules", timeout, None, headers)
             package.add(*stack.enter_context(source))
-        with package.staging():
+        with package.staging() if stage is not None else nullcontext():
             yield package
