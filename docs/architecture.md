@@ -11607,11 +11607,13 @@ the Windows EH images not at all.
 A function with Microsoft C++ exception tables (`__CxxFrameHandler3` or
 `__CxxFrameHandler4`) is in a state at each instruction, by its IP-to-state
 map, and its catch blocks and unwind actions are funclets the runtime calls
-with its establisher frame. HighC calls each call that is in a state through
-`neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`),
-with the state the map gives the call's return address, as the runtime reads
-it, the function's tables, each funclet a C function, and the address in its C
-frame where the original's establisher frame lies: the frame storage, which
+with its establisher frame. HighC routes protected calls through
+`neverd_eh_msvc_invoke` (`neverd_eh_msvc.h`, `COFF/HighCMsvcExceptions.cpp`).
+Both C views use `coff_loader::msvcCxxCallIP` to look up the state. The x64
+runtime uses the return address. ARM64 unwinding adjusts the saved PC back
+to the call itself. The invoke receives the state, the function's tables,
+each funclet as a C function and the location of the original establisher
+frame in C storage. On x64 this storage
 mirrors the original frame, as far below the entry stack pointer as the unwind
 codes allocate before the establisher frame (`decodeX64UnwindFrame`). Every
 slot of such a frame is the storage's memory, since a funclet reads the frame
@@ -11630,9 +11632,28 @@ enables the adjustment. A copy constructor can observe the difference
 through `std::uncaught_exceptions()`.
 
 The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
-Microsoft C++ dispatch. The ARM64 trampoline passes the parent's incoming
-SP to each funclet. The source projection uses that SP and the verified
-fixed unwind frame to derive X29.
+Microsoft C++ dispatch. On ARM64 a catch receives the parent's incoming SP.
+The first address in the shared FH3 state map can lie inside the parent.
+`armFH3Parent` finds the containing function and checks the matching
+handler and shared tables. A direct cleanup receives the parent's X29.
+`msvcCxxFuncletOffset` derives its displacement from the incoming SP using
+the owner's fixed unwind frame. Folded cleanup code can serve several
+parents with different displacements.
+
+Nested tries in one parent need a proved search order. A handler that
+resumes inside another catch also needs a local destination.
+`ARM64CxxCatch.cpp` checks the FH3 relationships and the instructions
+that construct the catch objects, clean up and return. A local continuation
+belongs in the enclosing catch's switch. A return to the parent belongs
+in the parent's switch.
+
+For ARM64 GS frames, `arm64CxxGuardFrame` verifies the fixed prologue,
+the cookie helpers and the local allocation below the saved registers.
+X19 addresses those locals. The bridge checks the slot against the unwind
+frame and the phase bits against the try and unwind tables before allowing
+`neverd_eh_msvc_invoke_gs`. A guarded continuation must also preserve the
+result through the cookie check and restore the saved registers.
+
 A continuation with an ordinary predecessor may share its final result
 load and epilogue. `sharedARM64CxxFrame` checks the handler return evidence,
 the allocation and corresponding saves, the reaching writes of SP and X29,
@@ -11672,7 +11693,7 @@ the catch funclet cannot reach, and the invoke the block runs in asks it once
 the exception leaves the block. An unwind funclet's calls stay plain, whatever
 state the map gives its code: an exception that leaves an unwind action ends
 the program (`__FrameUnwindToState`). A throw states its ThrowInfo again with
-addresses (`coff_loader::readX64ThrowInfo`, `neverd_eh_msvc_throw_info`),
+addresses (`coff_loader::readMsvcThrowInfo`, `neverd_eh_msvc_throw_info`),
 because their original RVAs belong to the input image. The support library
 builds new runtime records in its own module on first use. A symbol stated by
 the image supplies the link address of a destructor or copy constructor, even

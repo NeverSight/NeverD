@@ -32139,10 +32139,14 @@ fixed, unpacked FH3 frames with a known parent X29. The test
 `WindowsEHCorpus.AnArm64CatchRestoresTheParentsStackAndFramePointers`
 checks the return in X0, the saved pair relative to SP and the result
 relative to X29. Without the restored SP, the continuation reads the saved
-registers as extra stack arguments. Nested protected ranges,
-GS wrappers on ARM64 and computed continuation addresses without a proven
-return still require a diagnostic. The test exercises the C projections
+registers as extra stack arguments. The test exercises the C projections
 only. It supplies no evidence for PE rewriting.
+
+`WindowsEHModesCorpus.Arm64Guarded*` checks the parent's local base, the
+cookie and the instructions that return the result from a protected frame.
+`WindowsEHModesCorpus.Arm64NestedHandlersTakeTheFrameTheirParentTook`
+checks the frame across nested handlers. An ambiguous parent, unproved
+search order or unknown continuation must still produce a diagnostic.
 
 `MsvcSourceEH.Arm64*` builds scalar and class catches, destructors, throws
 and rethrows for Windows ARM64 at -O0 and -O2. It links both C views with
@@ -32151,6 +32155,22 @@ scalar fixture shares a result load between a normal predecessor and a catch
 continuation. Windows ARM64 hosts also execute the programs and compare them
 with the original. Other hosts check compilation and linking. The class
 copy observes the uncaught exception count of the runtime being tested.
+Include the catch that resumes in an enclosing handler, a second throw
+to an outer try and the loop whose arguments change before the catch.
+
+A separate local run under QEMU with a Windows ARM64 guest compared the
+16 ARM64 `cxx_eh_probe` images with both whole-image C views. To exercise
+two other returns, change one comparison immediate in a copy of the
+fixture before both execution and export. Changing 7 to 6 selects the
+ordinary early return in 14 builds. Two optimized builds omit that
+comparison. Changing 31 to 30 selects the outer return in all 16. Check
+the diagnostic for the nested result (`-100` or `-200`), the cleanup sum
+of 11 (10 for the inner object and 1 for the outer) and both remaining
+results of 42. All 92 comparisons matched the exit code,
+stdout and stderr, including the expected status 1 on the altered copies.
+The harness supplied import thunks and image storage for linking. These
+observations cover the paths taken in the guest. The whole-image files
+still carry analysis-only diagnostics.
 
 `COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
 parent and catch from ARM64 instructions. Its negative cases change the
