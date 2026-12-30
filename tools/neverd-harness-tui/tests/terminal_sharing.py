@@ -220,7 +220,11 @@ def inbox(view, board):
     assert len(board.posts) == 2 and board.posts[0] == board.posts[1]
     key, body = board.posts[0]
     assert key and body == dict(body="Reviewed answer", kind="answer", reply_to=1)
-    view.write(b"mark as read\r")
+    # Both labels below are already visible. Wait for the filtered selection
+    # so a partial ConPTY redraw cannot satisfy the check after Enter.
+    view.write(b"mark as read")
+    view.expect("Filter  mark as read", "› Mark as read", "Enter Select")
+    view.write(b"\r")
     assert "Mark as read" not in view.expect("Latest", "Reviewed answer")
     view.write(b"open questions\r")
     view.expect("No messages", "Latest")
@@ -305,6 +309,8 @@ def exercise(tui, cli, root, server):
                 automatic(view)
                 local_peers(view)
                 inbox(view, board)
+                cursor, = (root / "home" / "collab").glob("*.json")
+                assert json.loads(cursor.read_bytes())["seen"] == 2
                 agent(view, board, server)
                 view.quit()
         finally:
