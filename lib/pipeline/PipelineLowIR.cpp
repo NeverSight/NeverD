@@ -2738,7 +2738,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     bool CompleteModule = true,
     const std::vector<std::pair<va_t, va_t>> *FH4Candidates = nullptr,
     const LowSEHWritableImageRanges *SEHWritable = nullptr,
-    bool SourceProjection = true, bool OnlyNestedARM64 = false) {
+    bool SourceProjection = true) {
   EHContinuationRootDiscovery Result;
   Result.CxxContinuationExitsByFunction.assign(Funcs.size(), {});
   Result.CxxContinuationExitAnalysisCompleteByFunction.assign(Funcs.size(),
@@ -3192,15 +3192,13 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
       if (ARM64) {
         const auto Entry = Owner->CodeRange.Begin;
         const auto Part = coff_loader::msvcCxxPart(*Owner->Cxx, Entry);
-        if (OnlyNestedARM64 || Part.Role != coff_loader::MsvcCxxRole::Parent) {
+        if (Part.Role != coff_loader::MsvcCxxRole::Parent) {
           const auto Plan = coff_loader::arm64NestedCatch(Img, *Owner);
-          const bool Planned = Plan && (Entry == Plan->Parent ||
-                                        (Entry == Plan->Catch &&
-                                         SourceLow.Entry == Plan->Inner &&
-                                         Target == Plan->InnerResume));
-          if (!Planned &&
-              (OnlyNestedARM64 || !coff_loader::arm64LocalCatchResume(
-                                      Img, *Owner, SourceLow.Entry, Target)))
+          const bool Planned = Plan && Entry == Plan->Catch &&
+                               SourceLow.Entry == Plan->Inner &&
+                               Target == Plan->InnerResume;
+          if (!Planned && !coff_loader::arm64LocalCatchResume(
+                              Img, *Owner, SourceLow.Entry, Target))
             continue;
         }
         if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty())
@@ -7599,8 +7597,7 @@ void Pipeline::buildLowIR(
               Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions &&
                   Opts.FunctionEdits.empty(),
               Shared ? &Inventory->fh4ContinuationCandidates(Img) : nullptr,
-              Inputs.SEHWritable.get(), Opts.usesSourceDeclarations(),
-              Opts.usesMachineMedIR());
+              Inputs.SEHWritable.get(), Opts.usesSourceDeclarations());
       if (!Discovered.AnalysisComplete) {
         clearContinuationRoots();
         return false;

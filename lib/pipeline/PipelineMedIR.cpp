@@ -1687,15 +1687,13 @@ struct ARM64SourceFrames {
 
   std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
 
-  void collect(const BinaryImage &Image, llvm::ArrayRef<LowFunc> Functions,
-               bool OnlyNested) {
+  void collect(const BinaryImage &Image, llvm::ArrayRef<LowFunc> Functions) {
     // The unwind table describes the parent's X29. The local base in
     // X19 also includes its out-of-line push and the body allocation.
     std::map<va_t, uint32_t> Guarded;
-    if (!OnlyNested)
-      for (const auto &F : Functions)
-        if (auto Bytes = seh_local_unwind::arm64CxxGuardFrame(Image, F))
-          Guarded.emplace(F.Entry, *Bytes);
+    for (const auto &F : Functions)
+      if (auto Bytes = seh_local_unwind::arm64CxxGuardFrame(Image, F))
+        Guarded.emplace(F.Entry, *Bytes);
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
       const auto Guard = Guarded.find(EH.CodeRange.Begin);
       const auto Local = Guard == Guarded.end() ? 0 : Guard->second;
@@ -1707,8 +1705,6 @@ struct ARM64SourceFrames {
                .empty())
         continue;
       const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
-      if (OnlyNested && !Plan)
-        continue;
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
@@ -1940,9 +1936,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
   ARM64SourceFrames CxxFrames;
+  // Use the same source-mode gate as continuation discovery in LowIR. A
+  // whole-image LLVMC run also needs the parent's registers at those roots.
   if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
       Img.isCOFF())
-    CxxFrames.collect(Img, Result.LowFuncs, Opts.usesMachineMedIR());
+    CxxFrames.collect(Img, Result.LowFuncs);
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.

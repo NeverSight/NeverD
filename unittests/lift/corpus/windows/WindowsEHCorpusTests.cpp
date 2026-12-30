@@ -510,6 +510,25 @@ TEST(WindowsEHCorpus, AnArm64CatchRestoresTheParentsStackAndFramePointers) {
   }
 }
 
+TEST(WindowsEHCorpus, Arm64CatchResumesInWholeImageLLVMC) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+                     "abi-probe/cxx_eh_probe-clang-cl-aarch64-native-gs-o2.exe";
+  // Whole-image LLVMC runs the lift pipeline with source projection enabled.
+  // Both the rethrow and the ordinary catch need their original parent frame
+  // and a reachable continuation, even without a selected function.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Probe.string(), {}, true, Source));
+  const StringRef C(Source);
+  EXPECT_FALSE(C.contains("requires an ARM64 funclet bridge"));
+  EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400011C8_eh_call_"));
+  EXPECT_TRUE(C.contains("return 0x1400011F8;"));
+  EXPECT_TRUE(C.contains("sub_14000123C() {"));
+  EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_14000123C_eh_call_"));
+  EXPECT_TRUE(C.contains("return 0x1400012A4;"));
+}
+
 TEST(WindowsEHCorpus, Arm64CatchThrowsFromParentAndResumesInsideCatch) {
   const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                     "corpus/windows-eh/clang-cl/aarch64/native";
@@ -578,6 +597,12 @@ TEST(WindowsEHCorpus, Arm64CatchRejectsClobberedObjectRegister) {
     EXPECT_FALSE(
         StringRef(Source).contains("neverd_eh_msvc_invoke(sub_140001128"));
   }
+  std::string Whole;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Path.str().str(), {}, true, Whole));
+  EXPECT_FALSE(
+      StringRef(Whole).contains("neverd_eh_msvc_invoke(sub_140001128"));
+  EXPECT_TRUE(StringRef(Whole).contains("neverd_eh_msvc_invoke(sub_14000123C"));
 }
 
 // MSVC's optimized __local_stdio_printf_options returns the address whose
