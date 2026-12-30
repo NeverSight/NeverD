@@ -4097,14 +4097,57 @@ TEST(WindowsEHModesCorpus, EveryScopeTableEntryIsATry) {
     // frame, whose address a guarded epilogue that cannot fault gives up.
     if (Selector.Toolchain == "clang-cl")
       EXPECT_FALSE(StringRef(HighC).contains("no recovered semantics"));
-    // LLVM C says so where it has no `__try` for a table.  The other targets
-    // still have some.
-    if (Selector.Architecture == "x86_64") {
-      const std::string LLVMC = sourceOf(Selector, /*LLVMC=*/true);
-      EXPECT_FALSE(StringRef(LLVMC).contains("neverd.seh: not lowered"));
-      EXPECT_FALSE(StringRef(LLVMC).contains("neverd.not-decompiled"));
-    }
+    const std::string LLVMC = sourceOf(Selector, /*LLVMC=*/true);
+    EXPECT_FALSE(StringRef(LLVMC).contains("neverd.seh: not lowered"));
+    EXPECT_FALSE(StringRef(LLVMC).contains("neverd.not-decompiled"));
   }
+}
+
+// Each pair of crossing filters in these functions guards one more byte
+// of the other range. Check the actual filter call in the parent. Counting
+// clauses in the unit would include filters from unrelated functions.
+TEST(WindowsEHModesCorpus, Arm64CrossingFiltersKeepTheirHandlersInLLVMC) {
+  auto Check = [](StringRef Text, StringRef Entry, StringRef Filter) {
+    SCOPED_TRACE(Entry.str());
+    const auto Body = Text.split(("code=[0x" + Entry + ",").str())
+                          .second.split("\n}\n")
+                          .first;
+    ASSERT_TRUE(Body.contains("__try {"));
+    EXPECT_TRUE(Body.contains(("} __except (sub_" + Filter + "(").str()));
+    EXPECT_TRUE(Body.contains("} __finally {"));
+    EXPECT_FALSE(Body.contains("neverd.seh: not lowered"));
+  };
+  for (bool GS : {false, true}) {
+    SCOPED_TRACE(GS);
+    const auto Source = [GS](StringRef Name) {
+      return sourceOf({Name, "clang-cl", "aarch64", "native", GS, "o2"},
+                      /*LLVMC=*/true);
+    };
+    const std::string Tests = Source("xcpt4");
+    Check(Tests, "140001424", GS ? "140003040" : "140003024");
+    Check(Tests, GS ? "14000358C" : "140003570",
+          GS ? "1400035E0" : "1400035C4");
+    const std::string Dll = Source("xframe_eh_dll");
+    Check(Dll, "18000104C", "1800010B8");
+    Check(Dll, "180001104", "180001184");
+    Check(Source("xframe_eh_exe"), "140001258", "140001218");
+  }
+}
+
+TEST(WindowsEHModesCorpus, ClangClX86NestedFiltersKeepTheRegisteredFrame) {
+  for (bool GS : {false, true})
+    for (StringRef Opt : {"o0", "o2"}) {
+      SCOPED_TRACE(GS);
+      SCOPED_TRACE(Opt.str());
+      const auto Text =
+          sourceOf({"nested_collided", "clang-cl", "x86", "native", GS, Opt},
+                   /*LLVMC=*/true);
+      const auto Body = functionIn(Text, Opt == "o0" ? "4012F0" : "401270");
+      EXPECT_FALSE(Body.contains("neverd.seh: not lowered"));
+      EXPECT_GE(Body.count("} __except ("), 2u);
+      EXPECT_EQ(Body.count("GetExceptionInformation(), &frame"),
+                Body.count("} __except ("));
+    }
 }
 
 /// Whether \p Source holds each of \p Parts after the one before it.
