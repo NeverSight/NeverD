@@ -333,6 +333,26 @@ TEST(WindowsEHModesCorpus, DecompilesRegistrationCalleeProofCycles) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Win32ImportStubsLeaveTheApiDeclared) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o0/"
+                     "abi-probe/seh_probe-clang-cl-x86-native-gs-o0.exe";
+  auto Source = decompileToSource(Input, 120, {}, false, "c");
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef C(*Source);
+  const auto Decl =
+      C.find("extern __attribute__((stdcall)) void RaiseException(");
+  const auto Stub = C.find("void RaiseException_");
+  const auto Call = C.find("    RaiseException(");
+  ASSERT_NE(Decl, StringRef::npos);
+  ASSERT_NE(Stub, StringRef::npos);
+  ASSERT_NE(Call, StringRef::npos);
+  EXPECT_LT(Decl, Call);
+  EXPECT_LT(Decl, Stub);
+  EXPECT_EQ(C.count("extern __attribute__((stdcall)) void RaiseException("),
+            1u);
+}
+
 TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/clang-cl/x86/native/gs/o0/"

@@ -1357,7 +1357,12 @@ TEST(CSymbolNames, Win32ImportSlotLinksWithTheStdcallByteCount) {
   EXPECT_NE(C.find("TerminateProcess_1000("), NotFound) << C;
   EXPECT_NE(C.find("(*_imp__TerminateProcess)("), NotFound) << C;
   EXPECT_NE(C.find("__asm__(\"__imp__TerminateProcess@8\")"), NotFound) << C;
-  EXPECT_NE(C.find("_imp__TerminateProcess(arg0, arg1)"), NotFound) << C;
+  EXPECT_NE(C.find("return _imp__TerminateProcess((void *)arg0, arg1)"),
+            NotFound)
+      << C;
+  EXPECT_EQ(C.find("extern __attribute__((stdcall)) int32_t TerminateProcess("),
+            NotFound)
+      << C;
 
   // A real symbol takes precedence over the API table. A library may
   // supply its own slot whose name carries no byte count.

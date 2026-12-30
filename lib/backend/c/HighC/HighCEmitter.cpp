@@ -404,6 +404,18 @@ static bool isImageCursorBase(const HighExpr &E) {
           E.ConstProvenance == ConstantAddressProvenance::DataAddress);
 }
 
+// The import library's stdcall jump owns the API's name. The translated
+// stub needs a different identifier even if it calls the API directly.
+static bool namesWin32Import(const CEmitterOptions &Opts, const HighFunc &Func,
+                             llvm::StringRef Name) {
+  if (!Func.Entry || !Opts.Image || Opts.TheArch != Arch::X86 ||
+      Opts.Format != BinaryFormat::COFF)
+    return false;
+  const auto *Imp = Opts.Image->findImportStubAt(Func.Entry);
+  return Imp && Imp->Name == Name &&
+         c_library::win32ImportBytes(*Opts.Image, *Imp);
+}
+
 void HighCWriter::prepareFunctionIdentifiers(
     const std::vector<HighFunc> &Funcs) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
@@ -553,15 +565,8 @@ void HighCWriter::prepareFunctionIdentifiers(
     else if (Opts.WholeProgram && Func.Entry && Stem == "main" &&
              !takesMainSignature(Func))
       Stem += "_" + llvm::utohexstr(Func.Entry);
-    // Linking the i386 IAT slot also pulls in the import library's
-    // identically named stdcall jump. Keep the translated thunk distinct.
-    else if (Func.Entry && Opts.Image && Opts.TheArch == Arch::X86 &&
-             Opts.Format == BinaryFormat::COFF) {
-      if (const auto *Imp = Opts.Image->findImportStubAt(Func.Entry);
-          Imp && Imp->Name == Stem &&
-          c_library::win32ImportBytes(*Opts.Image, *Imp))
-        Stem += "_" + llvm::utohexstr(Func.Entry);
-    }
+    else if (namesWin32Import(Opts, Func, Stem))
+      Stem += "_" + llvm::utohexstr(Func.Entry);
     std::string Identifier = GlobalIdentifierAllocator.allocateVerbatim(Stem);
     FunctionIdentifiers.emplace(&Func, Identifier);
     DefinedFunctionsByIdentifier.emplace(Identifier, &Func);
@@ -2935,7 +2940,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         HeaderRoutineCopies.count(Defined->second) &&
         (!copiesHeaderRoutine(Name, Opts.Format) || externalPrototype(Name)) &&
         headerRoutineOfStub(*Defined->second) == Name;
-    if ((DefinedFuncs.count(Name) ||
+    // A renamed import stub defines only its own identifier. A call
+    // spelled with the original API name still needs its declaration.
+    const bool Imported = Defined != DefinedFuncs.end() && Defined->second &&
+                          namesWin32Import(Opts, *Defined->second, Name);
+    if (((Defined != DefinedFuncs.end() && !Imported) ||
          DefinedFunctionsByIdentifier.count(Name)) &&
         !SourceRuntimeLinkNames.count(Name) && !CopiedRoutine)
       continue;
