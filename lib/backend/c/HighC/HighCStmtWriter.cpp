@@ -1899,6 +1899,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << *Member << " = " << exprStr(*Stmt.StoreVal->Operands[0]) << ";\n";
         break;
       }
+    if (Stmt.StoreAddr->SourcePointerType &&
+        Stmt.StoreAddr->Kind == ExprKind::BinOp &&
+        Stmt.StoreAddr->Op == NdOp::INT_ADD && Stmt.StoreVal &&
+        Stmt.StoreVal->Type && Stmt.StoreVal->Type->Kind == NdTypeKind::Int &&
+        Stmt.MemoryOrdering == NdMemoryOrdering::None &&
+        Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+      if (auto Index =
+              typedIndexAccess(*Stmt.StoreAddr, Stmt.StoreVal->Type->Size,
+                               NdAccessClass::Integer)) {
+        emitIndent(Indent);
+        OS << Index->text() << " = " << exprStr(*Stmt.StoreVal) << ";\n";
+        break;
+      }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (auto Member = renderMemberAccess(*Stmt.StoreAddr,

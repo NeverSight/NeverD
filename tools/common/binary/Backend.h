@@ -112,7 +112,7 @@ class FileBackend final : public Backend {
   /// Its functions and data segments, once listed.
   std::optional<Json> WasmContents;
   /// The C read, as lines, and what it left out: the whole module's under
-  /// "", and the latest single functions' under their names.
+  /// "", and single functions' under separate index and name keys.
   struct WasmSource {
     std::vector<std::string> Lines;
     Json LeftOut;
@@ -136,7 +136,8 @@ class FileBackend final : public Backend {
   std::optional<PythonCode> PythonRead;
 
   const Json &wasmContents();
-  const WasmSource &wasmSource(const std::string &Function);
+  const WasmSource &wasmSource(const std::string &Function,
+                               std::optional<uint32_t> Index, bool InferFields);
   Json wasmSourcePage(const Json &Payload);
   Json wasmModulePage(const Json &Payload);
   const PythonCode &pythonCode();

@@ -63,6 +63,9 @@ struct Instruction {
   /// No path reaches it: it follows a branch, return or unreachable in its
   /// block.
   bool Dead = false;
+  /// Whether validation pushed any value. For a single-result instruction
+  /// this identifies the preserved stack prefix even for SIMD and atomics.
+  bool PushesValue = false;
   /// A local, global, function, type, data segment or memory index, or a
   /// branch's label depth.
   uint32_t Index = 0;
@@ -82,6 +85,10 @@ struct Instruction {
   /// A memory access's alignment, as a power of two.
   uint32_t Align = 0;
   AtomicOp Atomic = AtomicOp::None;
+  bool isAtomicRMW() const {
+    return Atomic != AtomicOp::None && Atomic != AtomicOp::Load &&
+           Atomic != AtomicOp::Store;
+  }
   /// For block, loop and if: their types, and the instruction indices of
   /// their else (if one) and end. For else and end: the index of the block,
   /// loop or if they close. For br and br_if: the index of the block, loop

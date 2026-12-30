@@ -44,7 +44,7 @@ class UnifiedCLI(unittest.TestCase):
 
     def test_command_help_and_option_isolation(self):
         commands = {
-            "wasm": ["--inventory", "--function", "--json"],
+            "wasm": ["--inventory", "--function", "--inspect", "--infer-fields", "--json"],
             "cil": ["--reference", "--json"],
             "bytecode": ["--profile", "--functions", "--llvm", "--check", "--json"],
             "bytecode-observe": ["--annotate-c"],
@@ -221,6 +221,24 @@ class UnifiedCLI(unittest.TestCase):
         for flags in [("--function", "absent"), ("--function", "0", "--inventory")]:
             self.cli("wasm", module, *flags, "-o", self.output, status=1)
             self.assertEqual(self.output.read_text(), whole)
+
+    def test_wasm_inspection_uses_module_indices_and_json(self):
+        module = self.root / "two.wasm"
+        module.write_bytes(MODULE)
+        query = json.dumps({"part": "flow", "function_index": 0})
+        report = json.loads(self.cli("wasm", module, "--inspect", query).stdout)
+        self.assertTrue(report["analysis_complete"])
+        self.assertEqual(report["items"][-1]["origin"]["opcode"], "i32.add")
+        self.assertEqual([v["origin"]["parameter"] for v in report["items"]
+                          if v["kind"] == "operand"], [0, 1])
+        for invalid in [(query, "--inventory"), (query, "--function=add"), ("{",),
+                        (query, "--infer-fields"), ("null",),
+                        ('{"part":"path","function_index":0}',)]:
+            self.cli("wasm", module, "--inspect", *invalid, status=1)
+        self.cli("wasm", module, "--inventory", "--infer-fields", status=1)
+        # Arithmetic alone does not establish an object layout.
+        self.assertEqual(self.cli("wasm", module, "--infer-fields").stdout,
+                         self.cli("wasm", module).stdout)
 
     def test_wasm_partial_keeps_reason_and_valid_function(self):
         module = self.root / "partial.wasm"

@@ -55,6 +55,9 @@ struct WasmRecoveryOptions {
   /// Polled before each function and before the C is written: true stops
   /// the recovery, which then fails as cancelled.
   std::function<bool()> Cancelled;
+  /// Project unambiguous linear-memory field evidence at individual
+  /// HighIR uses. Leave the integer ABI of wasm32 addresses unchanged.
+  bool InferFields = false;
 };
 
 struct WasmRecoveryResult {

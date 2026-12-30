@@ -233,8 +233,15 @@ For native images the worker makes `inspect_binary_overview`, `search`,
 first request, and `assume_arm_modes` once NeverD named a function of a
 32-bit ARM object it could not decode for want of a mode. Once an object's
 session says it is a WebAssembly module the native loader does not read,
-`list_wasm_module` and `read_wasm_source` are available too: its functions and
-data segments, and the C NeverD recovers from them. Python bytecode likewise
+`list_wasm_module` and `read_wasm_source` are available too. Inspect the
+module with `{"part":"summary"}`, then use the exact `function_index` for
+instructions, calls, exceptions or C. Use `callers` and `path` (with
+`target_index`) for direct edges. Use `flow` for argument and return
+origins and `fields` for memory evidence. Ask `read_wasm_source` with
+`infer_fields: true` for a C view with candidate offset-based field names.
+Check `analysis_complete` and
+`unresolved_address_roots`. An initial table slot is a separate query. See the [Wasm inspection views](../../docs/wasm.md).
+Python bytecode likewise
 offers `list_python_code` and `read_python_code`. The first look at such an
 object (`inspect_binary_overview`) names these readers, and so does the
 refusal of an image tool. Instructions and mapped bytes are what a doubtful decompilation is

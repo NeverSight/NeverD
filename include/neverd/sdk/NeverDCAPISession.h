@@ -134,6 +134,15 @@ NEVERD_API const char *neverd_vm_document_json_v1(const char *Path,
 /// as "neverd wasm" does (docs/wasm.md). \p Options is NULL or a JSON object:
 /// "functions", an array of C names and function indices, reads only those
 /// functions; "source": false names the functions without reading code.
+/// Alternatively pass only "inspect", a query object as documented in
+/// docs/wasm.md. Its "part" selects a module view, an initial slot, or a
+/// function's instructions/calls/exceptions by exact "function_index".
+/// Callers, direct paths (with "target_index"), value flow and field
+/// evidence use that same index. Check "analysis_complete" independently
+/// of the page and "unresolved_address_roots" for flow and fields.
+/// A page returns "items", "total", "offset", "next_offset" and "complete".
+/// Inspection never decompiles the module. "summary" and "slot" return a
+/// single object with no pagination.
 /// The owned report is {"ok":true,"source"?,"functions":[{"index","name",
 /// "code_offset","body_size","entry","selected"?,"refusal"?}],"data":[{
 /// "file_offset","size","active","memory"?,"address"?,"global"?,"addend"?}]}:
