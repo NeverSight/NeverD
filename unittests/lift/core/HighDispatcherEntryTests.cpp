@@ -23,6 +23,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 
 #include <array>
+#include <bit>
 #include <functional>
 #include <map>
 #include <optional>
@@ -243,9 +244,20 @@ public:
       At[I] = 0xA0 + I;
     std::vector<uint64_t> Trace;
     size_t PC = Pad && !Raises ? Labels.at(*Pad) : 0, Calls = 0;
+    // Between calls, revisiting the same instruction with the same locals
+    // repeats forever. No event can then precede the fuel marker. Sample one
+    // state at powers of two so a long cycle needs no table of visited states.
+    size_t SavedPC = PC, SavedCalls = Calls;
+    Values Saved = At;
     for (unsigned Fuel = 0; PC < Steps.size(); ++Fuel) {
-      if (Fuel == 3000)
+      if (Fuel == 3000 ||
+          (Fuel && PC == SavedPC && Calls == SavedCalls && At == Saved))
         return Trace.push_back(~uint64_t(0)), Trace;
+      if (std::has_single_bit(Fuel)) {
+        SavedPC = PC;
+        SavedCalls = Calls;
+        Saved = At;
+      }
       const Step &Now = Steps[PC++];
       switch (Now.Kind) {
       case Step::Do:
@@ -281,6 +293,30 @@ public:
     return Trace;
   }
 };
+
+TEST(HighDispatcherEntries, CycleCheckIncludesLocalsAndCalls) {
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = number(1);
+  EXPECT_EQ(Machine({Loop}).run(0), std::vector<uint64_t>{~uint64_t(0)});
+
+  HighStmt Event;
+  Event.Kind = StmtKind::Call;
+  Event.CallExpr = HighExpr::makeCall("event", 0x9000, {variable(Input)});
+  Loop.Body = {Event};
+  EXPECT_EQ(Machine({Loop}).run(7), std::vector<uint64_t>(10, 7));
+
+  HighStmt Increment, Return;
+  Increment.Kind = StmtKind::Assign;
+  Increment.Dst = variable(1);
+  Increment.Val = HighExpr::makeBinop(NdOp::INT_ADD, variable(1), number(1));
+  Loop.Body = {Increment};
+  Loop.Cond =
+      HighExpr::makeBinop(NdOp::INT_NOTEQUAL, variable(1), number(0xA9));
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = variable(1);
+  EXPECT_EQ(Machine({Loop, Return}).run(0), std::vector<uint64_t>{0xA9});
+}
 
 /// A random body and the addresses in it that the unwinder enters.
 class Program {
