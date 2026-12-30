@@ -450,6 +450,8 @@ inline constexpr size_t kWasmFlowWork = 256u << 10;
 inline constexpr unsigned kWasmOriginSteps = 16;
 
 // lib/pipeline/WasmRecovery.cpp
+/// Through a forwarding wrapper and its accessor when projecting fields.
+inline constexpr unsigned kWasmFieldCallDepth = 2;
 /// The most bytes of a WebAssembly module's linear memory data that the C
 /// writer's image maps, run by run in address order; later runs are left
 /// unmapped.

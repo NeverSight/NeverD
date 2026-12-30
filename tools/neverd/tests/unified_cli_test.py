@@ -44,7 +44,7 @@ class UnifiedCLI(unittest.TestCase):
 
     def test_command_help_and_option_isolation(self):
         commands = {
-            "wasm": ["--inventory", "--function", "--inspect", "--json"],
+            "wasm": ["--inventory", "--function", "--inspect", "--infer-fields", "--json"],
             "cil": ["--reference", "--json"],
             "bytecode": ["--profile", "--functions", "--llvm", "--check", "--json"],
             "bytecode-observe": ["--annotate-c"],
@@ -232,8 +232,13 @@ class UnifiedCLI(unittest.TestCase):
         self.assertEqual([v["origin"]["parameter"] for v in report["items"]
                           if v["kind"] == "operand"], [0, 1])
         for invalid in [(query, "--inventory"), (query, "--function=add"), ("{",),
-                        ("null",), ('{"part":"path","function_index":0}',)]:
+                        (query, "--infer-fields"), ("null",),
+                        ('{"part":"path","function_index":0}',)]:
             self.cli("wasm", module, "--inspect", *invalid, status=1)
+        self.cli("wasm", module, "--inventory", "--infer-fields", status=1)
+        # Arithmetic alone does not establish an object layout.
+        self.assertEqual(self.cli("wasm", module, "--infer-fields").stdout,
+                         self.cli("wasm", module).stdout)
 
     def test_wasm_partial_keeps_reason_and_valid_function(self):
         module = self.root / "partial.wasm"

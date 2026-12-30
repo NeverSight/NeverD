@@ -20,6 +20,9 @@ namespace neverd::cli {
 namespace {
 Expected<std::string> options(bool Wasm) {
   json::Object Request;
+  if (WasmInferFields && (WasmInspect.getNumOccurrences() || WasmInventory))
+    return createStringError(inconvertibleErrorCode(),
+                             "--infer-fields requires source recovery");
   if (WasmInspect.getNumOccurrences()) {
     if (WasmInventory || !WasmFunctions.empty())
       return createStringError(
@@ -34,6 +37,8 @@ Expected<std::string> options(bool Wasm) {
     Request["inspect"] = std::move(*Query);
   } else if (Wasm) {
     Request["source"] = !WasmInventory;
+    if (WasmInferFields)
+      Request["infer_fields"] = true;
     json::Array Selected;
     for (StringRef Name : WasmFunctions) {
       uint32_t Index;

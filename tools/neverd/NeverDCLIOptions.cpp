@@ -169,6 +169,10 @@ cl::SubCommand SigmakerCmd("sigmaker",
 cl::SubCommand BenchCmd("bench",
                         "Measure decode and analysis and write JSON reports");
 
+cl::opt<bool> WasmInferFields(
+    "infer-fields",
+    cl::desc("Project proven wasm32 address paths as candidate record fields"),
+    cl::sub(WasmCmd));
 cl::opt<bool> WasmInventory(
     "inventory",
     cl::desc("List functions and data as JSON without reading code"),

@@ -1176,6 +1176,11 @@ const char *neverd_wasm_recover_json_v1(const char *Path, const char *Options,
           if (!Read)
             return Failed("options: source must be a boolean");
           Recovery.ReadCode = *Read;
+        } else if (Key == "infer_fields") {
+          auto Infer = Value.getAsBoolean();
+          if (!Infer)
+            return Failed("options: infer_fields must be a boolean");
+          Recovery.InferFields = *Infer;
         } else if (Key == "functions") {
           const auto *Selected = Value.getAsArray();
           if (!Selected)
@@ -1216,6 +1221,8 @@ const char *neverd_wasm_recover_json_v1(const char *Path, const char *Options,
                       "smaller limit");
       return Text;
     }
+    if (Recovery.InferFields && !Recovery.ReadCode)
+      return Failed("infer_fields requires source recovery");
     auto Result = neverd::recoverWasmSource(Bytes, Recovery);
     if (!Result) {
       if (Recovery.Cancelled())

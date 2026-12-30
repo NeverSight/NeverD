@@ -11,6 +11,7 @@ python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd wasm module.wasm --inventory
 build-release/bin/neverd wasm module.wasm --inspect='{"part":"calls","function_index":0}'
 build-release/bin/neverd wasm module.wasm --function=add --function=1 --json
+build-release/bin/neverd wasm module.wasm --function=2 --infer-fields
 build-release/bin/neverd wasm module.wasm -o module.c
 ```
 
@@ -172,6 +173,55 @@ for the base of a segment. This describes initialization only. An indirect
 call still reads the runtime table and checks its signature.
 
 ## How the C reads
+
+### Optional field views
+
+Use `neverd wasm module.wasm --function=2 --infer-fields`. In
+the SDK source request, set `"infer_fields":true`.
+The default keeps ordinary scalar addresses. The option is separate from
+inventory and inspection. Use `fields` with `max_depth` 2 to inspect the
+corresponding access evidence.
+
+For eligible wasm32 accesses, the recovery binds a display record to the
+exact widened address use in HighIR. Names encode the function index, root
+parameter and any intervening load offsets. For example `nd_record_f2_p0_at8`
+views a value read at offset 8 through parameter 0 of function 2. Member
+`field_16` is at byte 16 of that view. These are sparse candidate layouts,
+not source class names or evidence of allocation size. Gaps stay opaque.
+When recovering several functions together, the same candidate layout can
+appear in a caller and its direct callees. Every observed direct binding
+in that selection must identify the same caller parameter and dereference
+path. The caller's layout must already cover each callee field at its exact
+width. Different object paths, unknown arguments or overlapping widths
+prevent that association. Sharing a layout does not assert runtime identity.
+Selecting a function alone uses its own view.
+
+An unchanged address can use a named local. An adjacent single-use read
+can initialize it directly. An integer address needed elsewhere remains
+a separate value. For example, to compare two views of a helper and a
+caller, use `neverd wasm module.wasm --function=0 --function=2 --infer-fields`.
+The original
+integer ABI and 32-bit address loads are preserved. Unknown roots,
+unsupported address computations, conflicting widths, overlapping fields,
+and atomic accesses retain raw memory operations. Limited evidence may
+leave part or all of a function in the default form.
+
+### Indexed memory
+
+Field mode can display a constant-base, width-matched load or store as a C
+subscript. An index previously saved in a temporary must still identify
+the same scalar. A masked index such as `i & 255` can prove that adding its
+scaled value to a constant base stays in 32 bits. When only the scale wraps
+and the base is the later memory displacement, the index retains a width
+mask. For example a four-byte scale keeps the low 30 bits. If the addition
+itself might wrap, the code retains the original arithmetic. Inspect
+`fields` for the base, stride and index even in that case.
+
+When the stride exceeds the access width, a non-wrapping access to a
+constant-base table can use an element record. Its size matches the
+stride, with opaque bytes between members and at the end. Separate
+displacements on a shared product can name members of one element when
+they fit its stride. Conflicts or a possible wrap preserve scalar accesses.
 
 ### SIMD subset
 

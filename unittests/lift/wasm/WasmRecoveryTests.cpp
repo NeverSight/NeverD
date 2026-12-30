@@ -551,6 +551,146 @@ int main(void){
   }
 }
 
+TEST(WasmRecovery, FieldViewsPreserveIntegerAddressesCallsAndAmbiguity) {
+  const auto File =
+      header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}})) + section(5, vec({{0, 1}})) +
+      section(
+          7,
+          vec({name("link") + Bytes{0, 0}, name("difference") + Bytes{0, 1},
+               name("update") + Bytes{0, 2}, name("overlap") + Bytes{0, 3}})) +
+      section(10, vec({body({}, {Get, 0, 0x28, 2, 8, End}),
+                       body({{1, I32}}, {Get, 0, 0x10, 0, 0x22, 1, 0x28, 2, 16,
+                                         Get, 1, 0x28, 2, 24, 0x6b, End}),
+                       body({}, {Get, 0, Const32, 42, 0x36, 2, 4, Get, 0, 0x28,
+                                 2, 8, End}),
+                       body({}, {Get, 0, 0x28, 2, 8, Get, 0, 0x2f, 1, 10, 0x6a,
+                                 End})}));
+  auto Original = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Original)) << llvm::toString(Original.takeError());
+  EXPECT_EQ(Original->Source.find("->field_"), std::string::npos);
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto &C = R->Source;
+  EXPECT_NE(C.find("int32_t difference(int32_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_16"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_24"), std::string::npos) << C;
+  EXPECT_NE(C.find("->field_4 = 42"), std::string::npos) << C;
+  // Only one pointer conversion at the definition, no repeated casts at
+  // the two reads of the returned object.
+  EXPECT_NE(C.find("nd_record_f1_p0_at8* record"), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_record_f3_"), std::string::npos) << C;
+  auto Raw = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Raw)) << llvm::toString(Raw.takeError());
+  EXPECT_EQ(Original->Source, Raw->Source);
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+  EXPECT_TRUE(P.build(C, "-O2", false)) << P.Error << C;
+}
+
+TEST(WasmRecovery, FieldLayoutsShareOnlyUniqueDirectBindings) {
+  // Three definitions read the same incoming object at 8, 16 and 24.
+  // A fourth reads either of two objects and must retain its own view.
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {1}})) + section(5, vec({{0, 1}})) +
+      section(10, vec({body({}, {Get, 0, 0x28, 2, 8, End}),
+                       body({}, {Get, 0, 0x28, 2, 16, End}),
+                       body({}, {Get, 0, 0x10, 0, Get, 0, 0x10, 1, 0x6a, Get, 0,
+                                 0x28, 2, 24, 0x6a, End}),
+                       body({}, {Get, 0, 0x28, 2, 4, End}),
+                       body({}, {Get,  0,    0x10, 3,    Get,  1,  0x10, 3,
+                                 0x6a, Get,  0,    0x28, 2,    8,  0x6a, Get,
+                                 1,    0x28, 2,    12,   0x6a, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  const auto &C = R->Source;
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  EXPECT_EQ(C.find("nd_record_f0_"), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_record_f1_"), std::string::npos) << C;
+  for (const auto *Name :
+       {"nd_record_f2_p0", "nd_record_f3_p0", "nd_record_f4_p0",
+        "nd_record_f4_p1", "->field_8", "->field_16", "->field_24"})
+    EXPECT_NE(C.find(Name), std::string::npos) << C;
+  Options.Functions = {0};
+  auto Alone = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(Alone)) << llvm::toString(Alone.takeError());
+  EXPECT_NE(Alone->Source.find("nd_record_f0_p0"), std::string::npos);
+  EXPECT_EQ(Alone->Source.find("field_24"), std::string::npos);
+}
+
+TEST(WasmRecovery, IndexedMemoryRetainsWasm32WrapAndAccessWidth) {
+  // The address is evaluated modulo 2^32 before applying the memarg.
+  const Bytes Scale{Get, 0, Const32, 2, 0x74};
+  const Bytes Read = Bytes{0x28, 2} + unsignedLEB(0x20000) + Bytes{End};
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {1}})) + section(5, vec({{0, 3}})) +
+      section(10, vec({body({}, Scale + Read),
+                       body({}, Bytes{Get, 0, Const32, 3, 0x74} + Read),
+                       body({}, Scale + Bytes{Get, 1, 0x6a} + Read)}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  for (unsigned N = 0; N < 3; ++N) {
+    Options.Functions = {N};
+    auto R = neverd::recoverWasmSource(File, Options);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    ASSERT_TRUE(R->Functions[N].Refusal.empty());
+    const auto &C = R->Source;
+    if (!N)
+      EXPECT_NE(C.find("[a0 & 0x3FFFFFFF]"), std::string::npos) << C;
+    else
+      EXPECT_EQ(C.find(")["), std::string::npos) << C;
+  }
+}
+
+TEST(WasmRecovery, GuardedRecordArrayRetainsStrideAndMemberWidths) {
+  // Two stores share one scaled address, with the higher field first.
+  // The element contains a 64-bit word, a byte and three bytes of padding.
+  const auto File =
+      header() + section(1, vec({{FuncType, 1, I32, 0}})) +
+      section(3, vec({{0}, {0}})) + section(5, vec({{0, 1}})) +
+      section(10,
+              vec({body({{1, I32}},
+                        {Get,  0,       Const32, 32,   0x49, 0x04, 0x40,    Get,
+                         0,    Const32, 12,      0x6c, 0x22, 1,    Const32, 1,
+                         0x3a, 0,       0x88,    8,    Get,  1,    0x42,    2,
+                         0x37, 3,       0x80,    8,    End,  End}),
+                   // Same stride without the unsigned guard. Multiplication can
+                   // wrap.
+                   body({}, {Get, 0, Const32, 12, 0x6c, Const32, 1, 0x3a, 0,
+                             0x88, 8, End})}));
+  neverd::WasmRecoveryOptions Options;
+  Options.InferFields = true;
+  auto R = neverd::recoverWasmSource(File, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  const auto &C = R->Source;
+  EXPECT_NE(C.find("uint64_t field_0;"), std::string::npos) << C;
+  EXPECT_NE(C.find("uint8_t field_8;"), std::string::npos) << C;
+  EXPECT_NE(C.find("_gap_9[3]"), std::string::npos) << C;
+  EXPECT_NE(C.find("].field_8 ="), std::string::npos) << C;
+  EXPECT_NE(C.find("].field_0 ="), std::string::npos) << C;
+  EXPECT_EQ(C.find("nd_element_f1_"), std::string::npos) << C;
+  auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+  EXPECT_TRUE(P.build(C, "-O2", false)) << P.Error << C;
+}
+
 TEST(WasmRecovery, VectorResultsSurviveBothKindsOfCall) {
   const Bytes Args{Get, 0, Get, 1, Get, 2, Get, 3};
   const Bytes V{Get, 0,    0xfd, 0x11, Get, 1, 0xfd, 0x1c, 1, Get,
