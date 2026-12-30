@@ -1473,15 +1473,86 @@ TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {
   EXPECT_NE(C.find("_Unwind_Resume("), std::string::npos) << C;
 
   const auto Nonempty = Source(true, false);
-  EXPECT_LT(Nonempty.find("L_401040:"), Nonempty.rfind("goto L_401060;"))
-      << Nonempty;
-  EXPECT_LT(Nonempty.rfind("goto L_401060;"), Nonempty.find("release_first("))
-      << Nonempty;
-  EXPECT_NE(Nonempty.find("release_first("), std::string::npos) << Nonempty;
+  // Only the middle landing performs the release. The first one
+  // enters the resume directly, just like the last.
+  const llvm::StringRef Part(Nonempty);
+  EXPECT_EQ(Part.count("neverd_eh_invoke("), 3u) << Nonempty;
+  EXPECT_EQ(Part.count("release_first("), 1u) << Nonempty;
+  EXPECT_EQ(Part.count("goto L_401040;"), 1u) << Nonempty;
+  EXPECT_EQ(Part.count("goto L_401050;"), 1u) << Nonempty;
+  EXPECT_EQ(Part.count("goto L_401060;"), 1u) << Nonempty;
+  EXPECT_LT(Part.find("L_401050:"), Part.find("release_first(")) << Nonempty;
+  EXPECT_LT(Part.find("release_first("), Part.find("L_401040:")) << Nonempty;
+  EXPECT_TRUE(Part.contains("L_401040:\nL_401060:")) << Nonempty;
+  EXPECT_LT(Part.find("L_401060:"), Part.find("_Unwind_Resume(")) << Nonempty;
+  EXPECT_EQ(Part.count("_Unwind_Resume("), 1u) << Nonempty;
 
   const auto Back = Source(false, true);
   EXPECT_LT(Back.find("L_401040:"), Back.rfind("goto L_401040;")) << Back;
   EXPECT_NE(Back.rfind("goto L_401040;"), std::string::npos) << Back;
+}
+
+TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
+  constexpr va_t LastCall = kEntry + 0x30;
+  constexpr va_t Relay = kPad + 0x10, Other = kPad + 0x20, Shared = kPad + 0x30;
+  auto Source = [&](bool FallsThrough, bool Marked, bool EmptyFirst = false) {
+    auto Sites = cleanupSites(
+        {{kCall, kPad}, {kOther, Relay}, {kLater, Other}, {LastCall, Shared}});
+    auto First = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto Third = statement(callAt("third", kRelease, kLater, true), kLater);
+    auto Fourth =
+        assign(1, callAt("fourth", kRelease + 16, LastCall), LastCall);
+    auto Jump = anchor(Relay);
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Shared;
+    auto F = cleanupFunction(std::move(Sites),
+                             {First, Second, Third, Fourth, ret(use(1))},
+                             {statement(call("handle", kDtor, {}, true))});
+    if (EmptyFirst) {
+      F.Body.pop_back();
+      auto &ToRelay = F.Body.back();
+      ToRelay.Kind = StmtKind::Goto;
+      ToRelay.GotoTarget = Relay;
+    } else if (!FallsThrough)
+      F.Body.push_back(ret(constant(7)));
+    if (Marked) {
+      auto Marker = anchor(Relay);
+      Marker.Kind = StmtKind::Nop;
+      F.Body.push_back(Marker);
+    }
+    F.Body.push_back(Jump);
+    F.Body.push_back(anchor(Other));
+    F.Body.push_back(statement(call("release_other", kBeginCatch, {}, true)));
+    F.Body.push_back(anchor(Shared));
+    F.Body.push_back(resume(exception()));
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  for (bool Marker : {false, true}) {
+    const auto C = Source(false, Marker);
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("L_401050:"), 1u) << C;
+    EXPECT_EQ(Text.count("L_401070:"), 1u) << C;
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 4u) << C;
+    EXPECT_TRUE(Text.contains("L_401050:\nL_401070:")) << C;
+    EXPECT_LT(C.find("release_other("), C.find("L_401050:")) << C;
+    // The first pad jumps to its neighbour. That jump may have
+    // disappeared already, so the second must still skip release_other.
+    const auto Neighbour = Source(false, Marker, true);
+    const llvm::StringRef Path(Neighbour);
+    EXPECT_LT(Path.find("L_401040:"), Path.find("L_401050:")) << Neighbour;
+    EXPECT_LT(Path.find("L_401050:"), Path.rfind("goto L_401070;"))
+        << Neighbour;
+    EXPECT_LT(Path.rfind("goto L_401070;"), Path.find("release_other("))
+        << Neighbour;
+    EXPECT_LT(Path.find("release_other("), Path.find("L_401070:")) << Neighbour;
+    EXPECT_EQ(Path.count("release_other("), 1u) << Neighbour;
+    const auto Keep = Source(true, Marker);
+    EXPECT_LT(Keep.find("L_401050:"), Keep.find("release_other(")) << Keep;
+    EXPECT_LT(Keep.find("L_401050:"), Keep.rfind("goto L_401070;")) << Keep;
+    EXPECT_LT(Keep.rfind("goto L_401070;"), Keep.find("release_other("))
+        << Keep;
+  }
 }
 
 TEST(ItaniumHandlerBodies, NestedLoopEntryIsNotAnAdjacentLanding) {

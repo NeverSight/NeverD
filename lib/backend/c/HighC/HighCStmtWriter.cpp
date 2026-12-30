@@ -52,6 +52,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace neverd {
 
@@ -3280,8 +3281,35 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       Start = Words.size();
     }
   }
+  // In the straight tail, a pad reached only by jumps and doing
+  // nothing but jumping forward is another name for its destination.
+  // Do not schedule labels across nested bodies or a protected call:
+  // those can print some of what follows in a different scope.
+  std::map<va_t, llvm::SmallVector<const HighStmt *, 1>> CleanupNames;
+  size_t Tail = End;
+  if (FunctionBody && First == 0 && End == Stmts.size() &&
+      !ItaniumInvokes.empty() && !GoLowered) {
+    while (Tail > Start) {
+      const HighStmt &T = Stmts[Tail - 1];
+      if ((T.Kind != StmtKind::Nop && T.Kind != StmtKind::Goto &&
+           T.Kind != StmtKind::Call && T.Kind != StmtKind::Store &&
+           T.Kind != StmtKind::Assign && T.Kind != StmtKind::Return &&
+           !(T.Kind == StmtKind::Block && T.Body.empty())) ||
+          ItaniumInvokes.count(&T))
+        break;
+      --Tail;
+      if (!T.Addr || !LandingPadLabels.count(T.Addr))
+        continue;
+      if (T.Kind == StmtKind::Goto)
+        CleanupNames.erase(T.Addr);
+      else if (Tail + 1 == End || T.Addr != Stmts[Tail + 1].Addr)
+        CleanupNames.try_emplace(T.Addr);
+    }
+  }
+  bool Closed = false;
   for (size_t I = Start; I < End; ++I) {
     const HighStmt &S = Stmts[I];
+    const bool Detached = std::exchange(Closed, false);
     if (Opts.StructuredExceptionSyntax && S.Kind == StmtKind::If && S.Cond &&
         I + 1 < End && Stmts[I + 1].Kind == StmtKind::CxxTry) {
       const va_t NameAt = SoleLiveGoto(S.Body);
@@ -3641,9 +3669,17 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       // not hold for an edge that jumps here.
       DeferredFlagConstants.clear();
     };
+    if (I >= Tail && !CleanupNames.empty()) {
+      if (auto K = CleanupNames.find(S.Addr); K != CleanupNames.end()) {
+        for (auto *Name : K->second)
+          writeMappedStmt(*Name, [&] { EmitLabel(Name->Addr); });
+        CleanupNames.erase(K);
+      }
+    }
     // Keep the jump as the source of a pad's label, even when a
     // no-op at the same address marks the entry. Only adjacent pads
-    // with the same visible transfer can share that transfer.
+    // can share a transfer in place. A detached one may instead
+    // share the destination itself.
     if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) && FunctionBody &&
         End == Stmts.size() && I + 1 < End && !ItaniumInvokes.empty() &&
         !GoLowered && LandingPadLabels.count(S.Addr)) {
@@ -3665,8 +3701,20 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         return &Jump;
       };
       if (const auto *Here = PadJump(I)) {
-        if (Here != &S)
+        if (Here != &S) {
+          Closed = Detached;
           continue;
+        }
+        if (Detached && I >= Tail && S.GotoTarget != S.Addr &&
+            Stmts[I + 1].Addr != S.Addr && IsGotoTarget(Stmts[I + 1].Addr) &&
+            !EmittedLabels.count(S.GotoTarget)) {
+          if (auto K = CleanupNames.find(S.GotoTarget);
+              K != CleanupNames.end()) {
+            K->second.push_back(&S);
+            Closed = true;
+            continue;
+          }
+        }
         if (const auto *Next = PadJump(I + 1);
             Next && Next->Addr != S.Addr && Next->GotoTarget == S.GotoTarget) {
           writeMappedStmt(S, [&] { EmitLabel(S.Addr); });
@@ -3900,6 +3948,11 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
             },
             [this](const HighStmt &Exit) { return isFallthroughTryExit(Exit); },
             S);
+    // An exit in the IR may have become a fallthrough. In particular,
+    // an empty pad followed by the pad it jumps to prints just a label.
+    Closed = !Printed && AfterNoReturn &&
+             (S.Kind == StmtKind::Return || S.Kind == StmtKind::Goto ||
+              isNoReturnCallStmt(S));
   }
 }
 
