@@ -350,13 +350,18 @@ existing fault boundary, including instruction-prefix stores and completed REP
 iterations. It does not abandon those effects through an OS exception transfer.
 Direct/native opaque execution does not enable this resource policy yet.
 
-The software Unicorn x64 adapter admits instruction-fetch boundaries, scalar
-integer MOV/MOVZX/MOVSX/MOVSXD memory loads, and exact `REP MOVSB` byte iterations.
-After Unicorn returns, it verifies the expected status and actual PC before
-publishing a resource exit. Other software operand shapes, protection failures,
-MMIO/model failures and terminal faults retain their existing behavior. Software
-ARM64 rejects resource hooks; checked ARM64 uses its architectural preflight.
-The adapter never clears `FirstFault` to resume a terminal CPU.
+The software Unicorn adapter admits instruction-fetch boundaries for x86, x64
+and ARM64. On x86 and x64 it can also restart scalar integer MOV/MOVZX/MOVSX/MOVSXD
+memory loads and exact `REP MOVSB` byte iterations. ARM64 accepts a four-byte
+fetch at the aligned PC or a naturally aligned, single-register integer load
+from the LDR/LDUR families without base writeback. Signed loads use the source
+width. Paired, vector and exclusive transfers, stores and unaligned ARM64 reads
+remain ineligible. Checked ARM64 uses its architectural preflight.
+
+After Unicorn returns, the adapter verifies the expected status and actual PC
+before publishing a resource exit. Protection failures, MMIO/model failures
+and terminal faults retain their existing behavior. The adapter never clears
+`FirstFault` to resume a terminal CPU.
 
 While a resource pause is pending, CPU mutation and snapshots are rejected.
 The owner repairs memory through the address-space/module transaction while

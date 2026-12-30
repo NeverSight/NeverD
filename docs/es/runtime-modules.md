@@ -6,7 +6,7 @@
 
 > Esta página resume la [guía en inglés](../runtime-modules.md); los contratos completos, los límites y todas las operaciones permanecen allí.
 
-`NeverDModules` gestiona un catálogo, independiente del formato, de archivos binarios y de depuración aportados por el llamante, y los archivos del sistema y los módulos construidos de forma privada usan la misma interfaz. La preparación es inmediata o diferida, la identidad de depuración se verifica de forma estricta, los mapeos del invitado son transaccionales y los recursos pueden repararse en paradas de CPU validadas. El SDK de C, el binding de Python y la CLI JSON Lines exponen el mismo propietario de ejecución persistente sobre búfer sin procesar. Su único entorno registrado es `buffer`; los demás tipos fallan de forma explícita, y los adaptadores de controladores de Windows y de Ring3 son consumidores independientes.
+`NeverDModules` gestiona un catálogo, independiente del formato, de archivos binarios y de depuración aportados por el llamante, y los archivos del sistema y los módulos construidos de forma privada usan la misma interfaz. La preparación es inmediata o diferida, la identidad de depuración se verifica de forma estricta, los mapeos del invitado son transaccionales y los recursos pueden repararse en paradas de CPU validadas. El SDK de C, la interfaz de Python y la CLI JSON Lines comparten un contexto de ejecución persistente para `buffer` y `linux-kernel`. Los adaptadores de controladores de Windows y de Ring3 se mantienen separados.
 
 ## Declarar y preparar las entradas
 
@@ -69,13 +69,15 @@ La preparación lee bytes de origen acotados y conserva copias privadas de solo 
 
 `BackendHooks::ResourcePause` es una política de admisión opcional y pura que no debe hacer E/S de archivo, resolver módulos ni ejecutar CPU. Solo un `ExecutionExitKind::ResourcePause` tipado, que llega después, publica la validación final del backend, y `ResourcePause` registra el fallo, el acceso, el `ResumePC` real, la clase de reinicio y la máscara completa de permisos requeridos. El adaptador de software Unicorn x64 admite los límites de obtención de instrucciones, las cargas enteras escalares MOV/MOVZX/MOVSX/MOVSXD y las iteraciones exactas de `REP MOVSB`, y las demás formas conservan su comportamiento actual. Mientras una pausa está pendiente, se rechazan las modificaciones de CPU y las instantáneas, y `ExecutionSession::acknowledgeResourcePause()` conserva un PC de continuación obligatorio que la siguiente ejecución debe usar. `ExecutionEnvironment::prepareExecution` completa los metadatos del adaptador, `ExecutionEnvironment::prepareCPUEntry` actualiza las proyecciones de SO de la RAM confirmada antes de cada entrada en la CPU, y `SessionModelHooks` añade un límite de admisión de SO independiente con `Stop`, `Emulate` y `Defer`.
 
+En ARM64, Unicorn puede reanudar la lectura de instrucciones en una dirección alineada o reintentar una carga de un único entero con alineación natural mediante LDR o LDUR y sus variantes, sin actualizar el registro base.
+
 ## Política de tiempo a través de las pausas
 
 `ExecutionBudget::create()` conserva la política de plazo absoluto, y `createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)` cuenta el trabajo activo acumulado mediante ámbitos `enterWork()`, de modo que los intervalos detenidos no cuestan nada. Los créditos de instrucciones y eventos persisten y nunca se reponen. No es un límite estricto de tiempo de reloj para callbacks arbitrarios del host.
 
 ## API C de ejecución persistente
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) ofrece 15 exportaciones de ejecución independientes de las sesiones de análisis. La estructura `neverd_execution_options_v1`, de tamaño exacto, contiene `struct_size`, un identificador `module_set` válido y el `configuration_json` obligatorio, y una ejecución conserva su estado de origen después de que el llamante destruya ese identificador. La configuración tiene un `environment` explícito y controles `run` y `bindings` opcionales. El tipo `buffer` acepta bytes de instrucciones y de datos aportados por el llamante sin cargador de SO, y cualquier otro tipo falla como no admitido en lugar de recurrir a una alternativa.
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) ofrece 15 exportaciones de ejecución independientes de las sesiones de análisis. La estructura `neverd_execution_options_v1`, de tamaño exacto, contiene `struct_size`, un identificador `module_set` válido y el `configuration_json` obligatorio, y una ejecución conserva su estado de origen después de que el llamante destruya ese identificador. La configuración tiene un `environment` explícito y controles `run` y `bindings` opcionales. El tipo `buffer` acepta bytes de instrucciones y de datos aportados por el llamante sin cargador de SO. Con [`linux-kernel`](../linux-kernel.md) se pueden ejecutar funciones del núcleo y módulos. Los tipos desconocidos producen un error.
 
 ```json
 {

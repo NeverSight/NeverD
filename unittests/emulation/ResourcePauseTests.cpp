@@ -13,6 +13,8 @@
 #include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/ExecutionSession.h"
 
+#include "llvm/Support/Endian.h"
+
 #include <stdexcept>
 
 using namespace neverd::emulation;
@@ -744,20 +746,180 @@ TEST(ResourcePauseArchitecture, CheckedARM64UsesItsArchitecturalLoadBoundary) {
   EXPECT_EQ(Exit->Kind, SessionExitKind::ExecutionWatch);
   EXPECT_EQ(*(*Session)->cpu().reg(AArch64Register::X0), 42u);
 }
-TEST(ResourcePauseArchitecture, SoftwareARM64RejectsUnverifiedPauseHooks) {
-  auto Available = queryExecutionBackendBuild(ExecutionBackendKind::Unicorn,
-                                              GuestArchitecture::AArch64);
-  ASSERT_TRUE(bool(Available));
-  if (Available->Availability != BackendAvailability::Available)
-    GTEST_SKIP() << Available->Reason;
-  auto Selected = createExecutionBackend(ExecutionBackendKind::Unicorn,
-                                         ExecutionContract::Software, 32 * Page,
-                                         GuestArchitecture::AArch64);
-  ASSERT_TRUE(bool(Selected)) << llvm::toString(Selected.takeError());
-  EXPECT_FALSE(Selected->CPU->supportsResourcePause());
-  BackendHooks Hooks;
-  Hooks.ResourcePause = [](const ResourcePause &) { return true; };
-  EXPECT_NE(llvm::toString(Selected->CPU->installHooks(std::move(Hooks))), "");
+class ArmResourceCPU : public ResourceCPU {
+protected:
+  ArmResourceCPU() : ResourceCPU(GuestArchitecture::AArch64) {}
+  static constexpr uint64_t Original = 0xE17F0605AABBCCDDULL;
+
+  void prepare(uint32_t Word, uint64_t Base = Missing, bool Enable = true) {
+    uint8_t Bytes[8];
+    llvm::support::endian::write32le(Bytes, Word);
+    llvm::support::endian::write32le(Bytes + 4, 0xD503201F); // NOP
+    start(Bytes, Code + 4, Enable);
+    ASSERT_TRUE(Session);
+    auto &CPU = Session->cpu();
+    llvm::cantFail(CPU.setReg(AArch64Register::X0, Original));
+    llvm::cantFail(CPU.setReg(AArch64Register::X1, Base));
+    llvm::cantFail(CPU.setReg(AArch64Register::X2, 8));
+  }
+  uint64_t reg(AArch64Register R) {
+    return llvm::cantFail(Session->cpu().reg(R));
+  }
+  void load(uint32_t Word, uint64_t Base, unsigned Width, uint64_t Expected) {
+    ASSERT_NO_FATAL_FAILURE(prepare(Word, Base));
+    auto Exit = llvm::cantFail(Session->run(Code, 1000));
+    ASSERT_TRUE(Exit.CPU);
+    ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+    ASSERT_TRUE(Exit.CPU->Resource);
+    const auto &P = *Exit.CPU->Resource;
+    EXPECT_EQ(P.Restart, ResourceRestartKind::ArchitecturalRetry);
+    EXPECT_EQ(P.RequiredPermissions, Read);
+    EXPECT_EQ(P.ResumePC, Code);
+    EXPECT_EQ(P.InstructionPC, Code);
+    EXPECT_EQ(P.Fault.Address, Missing);
+    EXPECT_EQ(P.Fault.Size, Width);
+    EXPECT_FALSE(P.MemoryEffectsMayExist);
+    EXPECT_EQ(reg(AArch64Register::X0), Original);
+    EXPECT_EQ(reg(AArch64Register::X1), Base);
+    EXPECT_EQ(reg(AArch64Register::SP), SP);
+    EXPECT_NE(llvm::toString(Session->acknowledgeResourcePause()), "");
+    EXPECT_NE(llvm::toString(Session->cpu().setReg(AArch64Register::X0, 0)),
+              "");
+    const uint8_t Input[] = {0xFE, 0xCA, 0x17, 0x80, 5, 6, 7, 8};
+    map(Missing, Input, Read);
+    resumed(Code);
+    EXPECT_EQ(reg(AArch64Register::X0), Expected);
+    EXPECT_EQ(reg(AArch64Register::X1), Base);
+    EXPECT_EQ(Observed.size(), 1u);
+  }
+  void terminal(uint32_t Word, uint64_t Base = Missing, bool Enable = true) {
+    ASSERT_NO_FATAL_FAILURE(prepare(Word, Base, Enable));
+    auto Exit = llvm::cantFail(Session->run(Code, 1000));
+    ASSERT_TRUE(Exit.CPU);
+    EXPECT_EQ(Exit.CPU->Kind, ExecutionExitKind::GuestFault);
+    EXPECT_TRUE(Observed.empty());
+    EXPECT_TRUE(Session->cpu().fault());
+    EXPECT_FALSE(Session->cpu().pendingResourcePause());
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(Unicorn, ArmResourceCPU,
+                         testing::Values(ExecutionContract::Software));
+
+TEST_P(ArmResourceCPU, LoadDoubleword) {
+  load(0xF9400020, Missing, 8, 0x080706058017CAFEULL); // LDR X0, [X1]
+}
+TEST_P(ArmResourceCPU, LoadWordWithScaledOffset) {
+  load(0xB9400420, Missing - 4, 4, 0x8017CAFE); // LDR W0, [X1, #4]
+}
+TEST_P(ArmResourceCPU, LoadSignedWord) {
+  load(0xB9800020, Missing, 4, 0xFFFFFFFF8017CAFEULL); // LDRSW X0, [X1]
+}
+TEST_P(ArmResourceCPU, LoadSignedByte) {
+  load(0x39800020, Missing, 1, UINT64_MAX - 1); // LDRSB X0, [X1]
+}
+TEST_P(ArmResourceCPU, LoadHalfword) {
+  load(0x79400020, Missing, 2, 0xCAFE); // LDRH W0, [X1]
+}
+TEST_P(ArmResourceCPU, UnscaledNegativeOffset) {
+  load(0xF85F8020, Missing + 8, 8, 0x080706058017CAFEULL); // LDUR X0, [X1, #-8]
+}
+TEST_P(ArmResourceCPU, LoadWithIndexRegister) {
+  load(0xF8626820, Missing - 8, 8, 0x080706058017CAFEULL); // LDR X0, [X1, X2]
+}
+TEST_P(ArmResourceCPU, LoadByte) {
+  load(0x39400020, Missing, 1, 0xFE); // LDRB W0, [X1]
+}
+TEST_P(ArmResourceCPU, LoadSignedHalfword) {
+  load(0x79800020, Missing, 2, 0xFFFFFFFFFFFFCAFEULL); // LDRSH X0, [X1]
+}
+TEST_P(ArmResourceCPU, UnscaledByte) {
+  load(0x385FF020, Missing + 1, 1, 0xFE); // LDURB W0, [X1, #-1]
+}
+TEST_P(ArmResourceCPU, UnscaledHalfword) {
+  load(0x785FC020, Missing + 4, 2, 0xCAFE); // LDURH W0, [X1, #-4]
+}
+TEST_P(ArmResourceCPU, UnscaledSignedByte) {
+  load(0x389FF020, Missing + 1, 1, UINT64_MAX - 1); // LDURSB X0, [X1, #-1]
+}
+TEST_P(ArmResourceCPU, UnscaledSignedHalfwordIntoWord) {
+  load(0x78DFE020, Missing + 2, 2, 0xFFFFCAFE); // LDURSH W0, [X1, #-2]
+}
+TEST_P(ArmResourceCPU, UnscaledSignedWord) {
+  load(0xB8804020, Missing - 4, 4,
+       0xFFFFFFFF8017CAFEULL); // LDURSW X0, [X1, #4]
+}
+TEST_P(ArmResourceCPU, LiteralDoubleword) {
+  load(0x58200000, 0, 8, 0x080706058017CAFEULL); // LDR X0, PC + 0x40000
+}
+TEST_P(ArmResourceCPU, LiteralSignedWord) {
+  load(0x98200000, 0, 4, 0xFFFFFFFF8017CAFEULL); // LDRSW X0, PC + 0x40000
+}
+TEST_P(ArmResourceCPU, DestinationCanAlsoHoldTheAddress) {
+  ASSERT_NO_FATAL_FAILURE(prepare(0xF9400021)); // LDR X1, [X1]
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  EXPECT_EQ(reg(AArch64Register::X1), Missing);
+  map(Missing, {42}, Read);
+  resumed(Code);
+  EXPECT_EQ(reg(AArch64Register::X1), 42u);
+}
+TEST_P(ArmResourceCPU, FetchResumesAtBranchTargetWithCommittedLink) {
+  ASSERT_NO_FATAL_FAILURE(prepare(0xD63F0020)); // BLR X1
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  ASSERT_TRUE(Exit.CPU->Resource);
+  const auto &P = *Exit.CPU->Resource;
+  EXPECT_EQ(P.Restart, ResourceRestartKind::FetchBoundary);
+  EXPECT_EQ(P.RequiredPermissions, Execute);
+  EXPECT_EQ(P.ResumePC, Missing);
+  EXPECT_EQ(P.InstructionPC, Code);
+  EXPECT_EQ(reg(AArch64Register::X30), Code + 4);
+  const uint8_t Return[] = {0xC0, 0x03, 0x5F, 0xD6};
+  map(Missing, Return, Read | Execute);
+  resumed(Missing);
+  EXPECT_EQ(reg(AArch64Register::X30), Code + 4);
+  EXPECT_EQ(Budget->instructions(), 2u);
+}
+TEST_P(ArmResourceCPU, BranchTargetNeedsExecutePermission) {
+  ASSERT_NO_FATAL_FAILURE(prepare(0xD63F0020)); // BLR X1
+  auto Exit = llvm::cantFail(Session->run(Code, 1000));
+  ASSERT_TRUE(Exit.CPU);
+  ASSERT_EQ(Exit.CPU->Kind, ExecutionExitKind::ResourcePause);
+  map(Missing, {}, Read);
+  EXPECT_NE(llvm::toString(Session->acknowledgeResourcePause()), "");
+  EXPECT_TRUE(Session->cpu().pendingResourcePause());
+  EXPECT_EQ(reg(AArch64Register::X30), Code + 4);
+}
+TEST_P(ArmResourceCPU, NoPolicyRetainsLoadFault) {
+  terminal(0xF9400020, Missing, false);
+}
+TEST_P(ArmResourceCPU, PreIndexIsNotRestarted) {
+  terminal(0xF8408C20); // LDR X0, [X1, #8]!
+}
+TEST_P(ArmResourceCPU, PostIndexIsNotRestarted) {
+  terminal(0xF8408420); // LDR X0, [X1], #8
+}
+TEST_P(ArmResourceCPU, StoreIsNotRestarted) {
+  terminal(0xF9000020); // STR X0, [X1]
+}
+TEST_P(ArmResourceCPU, PairIsNotRestarted) {
+  terminal(0xA9400820); // LDP X0, X2, [X1]
+}
+TEST_P(ArmResourceCPU, VectorIsNotRestarted) {
+  terminal(0x3DC00020); // LDR Q0, [X1]
+}
+TEST_P(ArmResourceCPU, ExclusiveLoadIsNotRestarted) {
+  terminal(0xC85F7C20); // LDXR X0, [X1]
+}
+TEST_P(ArmResourceCPU, UnalignedLoadIsNotRestarted) {
+  terminal(0xF9400020, Missing + 1);
+}
+TEST_P(ArmResourceCPU, ProtectionFaultIsNotRestarted) {
+  map(Missing, {}, Execute);
+  terminal(0xF9400020);
 }
 INSTANTIATE_TEST_SUITE_P(
     SoftwareAndChecked, ResourceCPU,

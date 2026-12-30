@@ -3906,6 +3906,45 @@ class ExecutionCLI(unittest.TestCase):
         cli.request("quit", "quit")
         cli.finish()
 
+    def test_arm64_buffer_supplies_a_missing_integer_load_before_retry(self):
+        image = bytearray(self.image.read_bytes())
+        struct.pack_into("<H", image, 18, 183)  # EM_AARCH64
+        self.image.write_bytes(image)
+        modules = self.write("modules.json", {"modules": [{"id": "data", "image": "data.elf", "load": "lazy"}]})
+        # mov x1, #0x50000; ldr x0, [x1]; mov x2, #0x60000; str x0, [x2]; nop
+        config = self.config("A100A0D2200040F9C200A0D2400000F91F2003D5", 0x10010)
+        config["environment"]["cpu"].update(architecture="aarch64", contract="software-cpu-v1")
+        direct = self.direct(config, modules)
+        cli = self.live(config, modules)
+
+        def exercise(command):
+            event = command("fault", "run")
+            self.assertEqual(event["state"], "awaiting_resource")
+            request = event["request"]
+            self.assertEqual((request["address"], request["size"], request["access"]), ("0x50000", "0x8", "read"))
+            self.assertEqual(event["resource"]["resume_pc"], "0x10004")
+            before = command("before", "inspect")["instructions"]
+            command("resolve", "supply", supply={"token": request["token"], "bindings": [self.binding()]})
+            self.assertEqual(command("after", "inspect")["instructions"], before)
+            done = command("retry", "run")
+            self.assertEqual(done["stage"], "stopped")
+            self.assertEqual(command("value", "read", address="0x60000", size=8)["bytes_hex"], "2a00000000000000")
+            # Each independent run must supply its own token.
+            self.assertNotEqual(request["token"].pop("owner"), "0x0")
+            return event, before, done
+
+        def sdk(identity, op, **fields):
+            result, error = self.direct_command(direct, identity, op, **fields)
+            self.assertIsNone(error)
+            return result["result"]
+
+        expected = exercise(sdk)
+        self.assertEqual(exercise(lambda *a, **kw: cli.request(*a, **kw)["result"]), expected)
+        with Execution(config, modules=modules, host=self.api) as guest:
+            self.assertEqual(exercise(lambda _, op, **kw: guest.command(op, **kw)), expected)
+        cli.request("quit", "quit")
+        cli.finish()
+
     def test_i386_buffer_and_regparm_invocations_agree_with_the_sdk(self):
         config = self.config("4890", 0x10001)  # dec eax in 32-bit mode
         env = config["environment"]

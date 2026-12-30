@@ -93,7 +93,8 @@ public:
   std::optional<BackendFault> takeRecoverableFault() override;
   bool supportsResourcePause() const override {
     return architecture() == GuestArchitecture::X64 ||
-           architecture() == GuestArchitecture::X86;
+           architecture() == GuestArchitecture::X86 ||
+           architecture() == GuestArchitecture::AArch64;
   }
   std::optional<ResourcePause> pendingResourcePause() const override;
   llvm::Error acknowledgeResourcePause() override;

@@ -6,7 +6,7 @@
 
 > 本頁是[英文指南](../runtime-modules.md)的精簡版；完整契約、上限與所有操作請見英文指南。
 
-`NeverDModules` 維護一份與格式無關的清單，登記呼叫端提供的二進位與除錯檔案；系統檔案與私有建置的模組使用同一介面。準備可以即時或延遲進行，除錯身分嚴格驗證，客體映射具有交易性，資源可在經過驗證的 CPU 停止點修復。C SDK、Python 繫結與 JSON Lines CLI 公開同一個持久的原始緩衝區執行擁有者。它唯一註冊的環境是 `buffer`，其他類型會明確失敗；Windows 驅動程式與 Ring3 配接器是獨立的使用者。
+`NeverDModules` 維護一份與格式無關的清單，登記呼叫端提供的二進位與除錯檔案；系統檔案與私有建置的模組使用同一介面。準備可以即時或延遲進行，除錯身分嚴格驗證，客體映射具有交易性，資源可在經過驗證的 CPU 停止點修復。C SDK、Python 繫結與 JSON Lines CLI 共用持久執行介面，支援 `buffer` 與 `linux-kernel` 兩種環境。Windows 驅動程式與 Ring3 配接器彼此獨立。
 
 ## 宣告並準備輸入
 
@@ -69,13 +69,15 @@ CLI 只呼叫這些函式：`inspect` 回報宣告而不準備輸入，`validate
 
 `BackendHooks::ResourcePause` 是可選的純粹受理策略，不得進行檔案 IO、解析模組或執行 CPU。只有隨後帶型別的 `ExecutionExitKind::ResourcePause` 才會發布最終的後端驗證，而 `ResourcePause` 記錄錯誤、存取、實際的 `ResumePC`、重新啟動種類與完整的所需權限遮罩。軟體 Unicorn x64 配接器受理取指邊界、純量整數 MOV/MOVZX/MOVSX/MOVSXD 載入，以及精確的 `REP MOVSB` 迭代，其他形態維持現有行為。暫停擱置期間會拒絕 CPU 修改與快照，`ExecutionSession::acknowledgeResourcePause()` 保留一個強制的接續 PC，下一次執行必須使用它。`ExecutionEnvironment::prepareExecution` 完成配接器中繼資料，`ExecutionEnvironment::prepareCPUEntry` 在每次進入 CPU 之前重新整理已提交 RAM 的 OS 投影，`SessionModelHooks` 則透過 `Stop`、`Emulate` 與 `Defer` 增加獨立的 OS 受理邊界。
 
+ARM64 的 Unicorn 支援在對齊的位址恢復取指。對於 LDR 或 LDUR 系列的整數載入，若只讀取一個自然對齊的整數且不回寫基底暫存器，則可重試。
+
 ## 跨暫停的時間策略
 
 `ExecutionBudget::create()` 維持絕對截止時間策略，`createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)` 透過 `enterWork()` 範圍累計作用中的工作時間，因此停止的間隔不消耗時間。指令與事件額度會保留，且永不補充。這並不是對任意主機回呼的嚴格牆上時鐘上限。
 
 ## 持久執行 C API
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) 提供 15 個獨立於分析工作階段的執行匯出。大小精確的 `neverd_execution_options_v1` 包含 `struct_size`、有效的 `module_set` 控制代碼與必要的 `configuration_json`，呼叫端銷毀該控制代碼後，執行仍保有其來源狀態。設定包含明確的 `environment`，以及可選的 `run` 控制項與 `bindings`。`buffer` 類型接受呼叫端提供的指令與資料位元組，無需 OS 載入器，其他任何類型都會因不受支援而失敗，而不會退回。
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) 提供 15 個獨立於分析工作階段的執行匯出。大小精確的 `neverd_execution_options_v1` 包含 `struct_size`、有效的 `module_set` 控制代碼與必要的 `configuration_json`，呼叫端銷毀該控制代碼後，執行仍保有其來源狀態。設定包含明確的 `environment`，以及可選的 `run` 控制項與 `bindings`。`buffer` 類型接受呼叫端提供的指令與資料位元組，無需 OS 載入器。[`linux-kernel`](../linux-kernel.md) 環境可執行核心函式與模組。指定未知類型會回報錯誤。
 
 ```json
 {
