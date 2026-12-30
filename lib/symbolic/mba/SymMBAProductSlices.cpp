@@ -6667,10 +6667,11 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
 
 // The common product can repeat a shifted field many times. Reopening
 // every copy as an independent word polynomial loses the benefit of
-// joining the rows. Project only explicit single-bit masks and factor
-// plain units. Keep every other shift and its original count intact.
+// joining the rows. Project explicit masks and aligned slices, and
+// factor plain units. Keep variable shifts and their counts intact.
 struct GateFields {
-  using List = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+  static constexpr auto Max = limits::kMaxSliceProductFactors;
+  using List = llvm::SmallVector<SymRef, Max + 1>;
   struct Entry {
     SymRef Input, Output;
   };
@@ -6681,6 +6682,79 @@ struct GateFields {
   size_t Parents = 0;
   bool Shifted = false;
   std::array<Entry, limits::kMaxBooleanBoundaryNodes> Seen{};
+
+  static bool extension(const SymContext &Ctx, SymRef V) {
+    return Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt;
+  }
+  static bool directField(const SymContext &Ctx, SymRef E) {
+    if (!extension(Ctx, E))
+      return false;
+    auto X = Ctx.operand(E, 0);
+    return Ctx.isVar(X) ||
+           (Ctx.op(X) == SymOp::Extract && Ctx.isVar(Ctx.operand(X, 0)));
+  }
+  static bool variableShift(const SymContext &Ctx, SymRef V) {
+    const auto Op = Ctx.op(V);
+    return (Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
+           !Ctx.isConst(Ctx.operand(V, 1));
+  }
+
+  // Two cancelled rows can leave a shifted field XORed with
+  // another extended word. Visit the fields once without opening
+  // unrelated arithmetic tails or their products.
+  static bool shiftedFields(const SymContext &Ctx, SymRef V) {
+    if (Ctx.op(V) != SymOp::Xor || Ctx.numOperands(V) != 2)
+      return false;
+    auto X = Ctx.operand(V, 0), Y = Ctx.operand(V, 1);
+    if (!extension(Ctx, X))
+      std::swap(X, Y);
+    return extension(Ctx, X) && variableShift(Ctx, Y) &&
+           directField(Ctx, Ctx.operand(Y, 0));
+  }
+
+  // extract((2^L * extend(x)) ^ extend(y), L, N) observes
+  // the low N bits of x and only the fill of y when L >= width(y).
+  // Match the entire scale, including any partial last limb.
+  SymRef projectScale(SymRef V) {
+    auto A = Ctx.operand(V, 0);
+    const auto Width = Ctx.width(V);
+    const auto Low = Ctx.node(V).Aux;
+    if (!Low)
+      return V;
+    SymRef Fill;
+    if (Ctx.op(A) == SymOp::Xor && Ctx.numOperands(A) == 2) {
+      Fill = Ctx.operand(A, 0);
+      A = Ctx.operand(A, 1);
+      if (Ctx.op(A) != SymOp::Mul)
+        std::swap(A, Fill);
+      if (!directField(Ctx, Fill) || Low < Ctx.width(Ctx.operand(Fill, 0)))
+        return V;
+    }
+    if (Ctx.op(A) != SymOp::Mul || Ctx.numOperands(A) != 2)
+      return V;
+    auto K = Ctx.operand(A, 0), Ext = Ctx.operand(A, 1);
+    if (!Ctx.isConst(K) || !directField(Ctx, Ext))
+      return V;
+    auto X = Ctx.operand(Ext, 0);
+    if (Ctx.width(X) > Width)
+      return V;
+    const auto Words = Ctx.constWords(K);
+    const size_t Work = gateRowWork(Words.size()) + (Fill ? 6 : 3);
+    if (!Budget.canConsume(Parents + Work))
+      return V;
+    Budget.consume(Work);
+    for (size_t I = 0; I < Words.size(); ++I)
+      if (Words[I] != (I == Low / 64 ? uint64_t{1} << (Low % 64) : 0))
+        return V;
+    auto R = Ctx.op(Ext) == SymOp::ZExt ? Ctx.mkZExt(X, Width)
+                                        : Ctx.mkSExt(X, Width);
+    if (Fill && Ctx.op(Fill) == SymOp::SExt) {
+      auto Y = Ctx.operand(Fill, 0);
+      auto Sign = Ctx.mkExtract(Y, Ctx.width(Y) - 1, 1);
+      R = Ctx.mkXor(R, Ctx.mkSExt(Sign, Width));
+    }
+    return R;
+  }
 
   SymRef simplify(SymRef V) {
     const auto N = Ctx.numOperands(V);
@@ -6707,11 +6781,10 @@ struct GateFields {
           Ctx.isConst(Ctx.operand(T, 0)))
         continue;
       for (auto X : Ctx.operands(T)) {
-        if ((Ctx.op(X) != SymOp::SExt && Ctx.op(X) != SymOp::ZExt) ||
-            !llvm::is_contained(Ctx.operands(V), X))
+        if (!extension(Ctx, X) || !llvm::is_contained(Ctx.operands(V), X))
           continue;
         auto Y = Ctx.operand(T, Ctx.operand(T, 0) == X ? 1 : 0);
-        if (Ctx.op(Y) != SymOp::SExt && Ctx.op(Y) != SymOp::ZExt)
+        if (!extension(Ctx, Y))
           continue;
         const auto Width = Ctx.width(V);
         const size_t Work =
@@ -6734,9 +6807,12 @@ struct GateFields {
   SymRef visit(SymRef V, unsigned Depth) {
     // Reserve one rebuild for each open parent, charging it only
     // if needed. On refusal retain this child, not the whole tree.
-    if (!Depth || !Left ||
-        Ctx.numOperands(V) > limits::kMaxSliceProductFactors ||
-        !Budget.canConsume(Parents + 3))
+    if (!Depth || !Left || !Budget.canConsume(Parents + 3))
+      return V;
+    // The leading scalar is not a factor of the symbolic product.
+    const auto Count = Ctx.numOperands(V);
+    if (Count > Max && (Count != Max + 1 || Ctx.op(V) != SymOp::Mul ||
+                        !Ctx.isConst(Ctx.operand(V, 0))))
       return V;
     --Left;
     Budget.consume();
@@ -6751,6 +6827,15 @@ struct GateFields {
       return R;
     };
     const auto Op = Ctx.op(V);
+    // Direct variable fields are leaves of this pass, even when
+    // several products observe the same input at different widths.
+    if (directField(Ctx, V))
+      return Remember(V);
+    if (Op == SymOp::Extract) {
+      auto R = projectScale(V);
+      if (R != V && readingCost(Ctx, R) < readingCost(Ctx, V))
+        return Remember(R);
+    }
     if (Op == SymOp::And) {
       // extractWindow already projects the entire low arithmetic
       // cone. Do not pay again at every nested single-bit mask.
@@ -6758,8 +6843,7 @@ struct GateFields {
       if (readingCost(Ctx, Low) < readingCost(Ctx, V))
         return Remember(Low);
     }
-    if ((Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
-        !Ctx.isConst(Ctx.operand(V, 1)))
+    if (variableShift(Ctx, V))
       Shifted = true;
     // A failed full-width mask check might have spent all
     // unreserved work. Do not descend against an empty allowance.
@@ -7268,7 +7352,10 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     return {};
   if (!Budget.unlimited()) {
     bool Shifted = false;
-    if (Base)
+    if (Base ||
+        (Tail == OriginalTail &&
+         Budget.available() / kFactorPasses / Words >= readingCost(Ctx, Out) &&
+         GateFields::shiftedFields(Ctx, Out)))
       Out = GateFields::finish(Ctx, Out, Budget,
                                Bytes - Slots - 8 * Words * sizeof(uint64_t),
                                Shifted);

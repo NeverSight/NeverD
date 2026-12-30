@@ -26,6 +26,76 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, RecoversShiftedWindowsAtFullDegreeWithoutDividing) {
+  for (unsigned W : {17u, 66u, 67u, 130u, 131u}) {
+    SymContext C;
+    auto X = C.mkVar("x", 2), Y = C.mkVar("y", 2), M = C.mkVar("m", 2),
+         N = C.mkVar("n", 2);
+    auto U = C.mkZExt(Y, W), Odd = C.mkOr(U, C.mkOne(W));
+    auto A = C.mkShl(U, N);
+    const unsigned Low = W - 3;
+    auto Exact = llvm::APInt::getOneBitSet(W, Low);
+    auto Higher = Exact | llvm::APInt::getOneBitSet(W, Low + 1);
+    for (bool Fill : {false, true}) {
+      auto P =
+          Fill ? C.mkMul({U, Odd, U, Odd, Odd, U, Odd}) : C.mkMul({U, Odd, U});
+      auto Wrapped = Fill ? C.mkZExt(X, W) : C.mkSExt(X, W);
+      auto Sign = C.mkSExt(C.mkExtract(M, 1, 1), 3);
+      auto Small = Fill ? C.mkXor(C.mkZExt(X, 3), Sign) : C.mkSExt(X, 3);
+      auto Goal = C.mkMul({C.mkConst(W, 3), P, C.mkAdd(A, C.mkSExt(Small, W))});
+      for (auto K : {Exact, Higher}) {
+        auto Packed = C.mkMul(C.mkConst(K), Wrapped);
+        if (Fill)
+          Packed = C.mkXor(C.mkSExt(M, W), Packed);
+        auto B = C.mkSExt(C.mkExtract(Packed, Low, 3), W);
+        auto E = C.mkAdd(C.mkMul({C.mkConst(W, 3), P, C.mkXor(A, B)}),
+                         C.mkMul({C.mkConst(W, 6), P, C.mkAnd(B, A)}));
+        MBAOptions O;
+        O.VerifySamples = 0;
+        O.MaxWork = 65536;
+        auto R = simplifyMBADeep(C, E, O);
+        ASSERT_LT(R.Work, O.MaxWork);
+        ASSERT_LT(R.SizeAfter, R.SizeBefore);
+        if (K == Exact)
+          EXPECT_LE(R.SizeAfter, C.readabilityCost(Goal));
+        bool Diff = false;
+        for (unsigned I = 0; I < 256; ++I) {
+          const llvm::APInt Values[] = {
+              llvm::APInt(2, I & 3), llvm::APInt(2, (I >> 2) & 3),
+              llvm::APInt(2, (I >> 4) & 3), llvm::APInt(2, I >> 6)};
+          auto Val = C.eval(E, Values);
+          ASSERT_EQ(C.eval(R.Expr, Values), Val);
+          Diff |= Val != C.eval(Goal, Values);
+        }
+        EXPECT_EQ(Diff, K != Exact);
+      }
+    }
+  }
+}
+
+TEST(SymMBAProductField, DoesNotSpendTheRemainingBudgetOnACancelledShiftTail) {
+  for (unsigned W : {17u, 65u, 129u}) {
+    SymContext C;
+    auto Part = [&](const char *Name) {
+      return C.mkExtract(C.mkVar(Name, W), 1, 2);
+    };
+    auto X = C.mkZExt(Part("x"), W), Y = C.mkSExt(Part("y"), W);
+    auto Z = C.mkSExt(Part("z"), W), M = C.mkZExt(Part("m"), W);
+    auto Count = C.mkAnd(C.mkAdd(C.mkMul(X, Y), M), C.mkConst(W, 63));
+    auto Low = C.mkExtract(C.mkAdd(C.mkMul(X, M), Y), 0, W - 2);
+    auto Tail = C.mkXor(C.mkZExt(Low, W), C.mkLShr(Z, Count));
+    auto P = C.mkMul({M, Y, Z, M});
+    auto A = C.mkNot(C.mkAnd(X, Y)), B = C.mkOr(C.mkNot(X), C.mkNot(Y));
+    auto E = C.mkAdd({Tail, C.mkMul(P, A), C.mkNeg(C.mkMul(B, P))});
+    MBAOptions O;
+    O.VerifySamples = 0;
+    O.MaxWork = 512;
+    auto R = simplifyMBADeep(C, E, O);
+    EXPECT_EQ(R.Expr, Tail);
+    EXPECT_LT(R.Work, O.MaxWork);
+  }
+}
+
 TEST(SymMBAProductField, DoesNotFlattenAnExposedProductInTheGateBuilder) {
   SymContext C;
   constexpr unsigned W = 65;
