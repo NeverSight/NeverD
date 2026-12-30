@@ -17,9 +17,10 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import linux_module_package as package
+import match_linux_drivers as match
 import prepare_linux_modules as cli
 from linux_device_tree import read_tree
-from linux_module_catalogue import catalogue, select_driver
+from linux_module_catalogue import catalogue, select_driver, select_modalias
 from linux_module_symbols import check_module_symbols
 
 
@@ -176,6 +177,60 @@ class LinuxModulePackageTests(unittest.TestCase):
                                driver=driver, records=lambda path: records)
         self.assertEqual([x["id"] for x in result["modules"]], ["linux.target", "base"])
         self.assertEqual(self.read, ["00-k-bus.ko", "01-base.ko"])
+
+    def test_cli_matches_multiple_device_aliases_without_a_tree_or_cli_binary(self):
+        index = self.root / "modules.alias"
+        index.write_text("alias acpi*:DEMO1234:* acpi-demo\nalias usb:v0123pABCDd0[2-5]* usb_demo\n")
+        out = io.StringIO()
+        argv = ["match_linux_drivers.py", "--modules-alias", str(index), "--neverd", "missing",
+                "--modalias", "acpi:DEMO1234:", "--modalias", "usb:v0123pABCDd0300", "--modalias", "pci:v00"]
+        with patch.object(sys, "argv", argv), redirect_stdout(out):
+            self.assertEqual(match.main(), 0)
+        rows = json.loads(out.getvalue())["aliases"]
+        self.assertEqual([r["modalias"] for r in rows], argv[6::2])
+        self.assertEqual([[c["name"] for c in r["candidates"]] for r in rows],
+                         [["acpi_demo"], ["usb_demo"], []])
+
+    def test_pci_selection_checks_the_packaged_module_and_rolls_back_stale_lookups(self):
+        index = self.root / "modules.alias"
+        index.write_text("alias pci:v00001234d00005678sv*sd*bc*sc*i* demo-bus\n")
+        key = "pci:v00001234d00005678sv00000001sd00000002bc02sc00i00"
+        self.archive([("lib/modules/demo-bus.ko", module("demo_bus", "core", arch="x86_64")),
+                      ("lib/modules/core.ko", module("core", arch="x86_64")),
+                      ("lib/modules/other.ko", b"unreadable")])
+        argv = ["prepare_linux_modules.py", "--neverd", sys.executable,
+                "--package", str(self.source), "--stage-dir", str(self.stage),
+                "--modules-alias", str(index), "--modalias", key]
+        for pattern, expected in (("pci:v00000000*", 1), ("pci:v00001234d00005678*", 0)):
+            records = [{"key": "name", "value": "demo_bus"}, {"key": "alias", "value": pattern}]
+            out, err = io.StringIO(), io.StringIO()
+            with (patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err),
+                  patch.object(cli, "image_headers", side_effect=lambda _, path, t: self.headers(path)),
+                  patch.object(cli, "module_records", return_value=records)):
+                self.assertEqual(cli.main(), expected, err.getvalue())
+            if expected:
+                self.assertIn("expected PCI alias", err.getvalue())
+                self.assertFalse(out.getvalue())
+                self.assertFalse(self.stage.exists())
+            else:
+                self.assertEqual([r["id"] for r in json.loads(out.getvalue())["modules"]], ["linux.target", "core"])
+                self.assertTrue(self.stage.is_dir())
+
+    def test_modalias_requires_one_match_and_one_mode(self):
+        for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
+                             (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
+            with self.assertRaisesRegex(ValueError, reason):
+                select_modalias("i2c:demo", io.BytesIO(text))
+        for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
+                            (match, ["--node", "/soc", "--modules-alias", "index"]),
+                            (cli, ["--modalias", "pci:v00", "driver.ko"]),
+                            (cli, ["--modalias", "pci:v00", "--dtb", "board.dtb"]),
+                            (cli, ["--modalias", "pci:v00", "--module-dir", "."]),
+                            (cli, ["--modalias", "pci:v00", "--package", "super", "--list-partitions"])):
+            with (patch.object(sys, "argv", ["program", *args]), redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as error):
+                entry.main()
+            self.assertEqual(error.exception.code, 2)
 
     def test_driver_lookup_rejects_disabled_missing_and_ambiguous_nodes(self):
         tree = {"/": {"compatible": b"demo,key\0"}}

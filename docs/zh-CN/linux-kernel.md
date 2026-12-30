@@ -158,6 +158,25 @@ python3 scripts/prepare_linux_modules.py --dtb /images/board.dtb \
 
 第三条命令要求选中的节点可用且模块名唯一，并在解析依赖前用文件实际的 `.modinfo` 复核。也可以把 `--module-dir` 换成 `--package` 和新的 `--stage-dir`，从包内选择主模块。索引过期、候选缺失或重复时停止。
 
+### 用设备别名查找驱动
+
+已有 PCI、USB、ACPI、I²C 或 SPI 等设备标识时，配合相同构建的文本 `modules.alias` 使用 `--modalias`，无需设备树。下面的 PCI 标识可在把 `virtio_pci` 编译为模块的 GKI 发行包中选中这个驱动。
+
+```sh
+ALIAS='pci:v00001AF4d00001000sv00001AF4sd00000001bc02sc00i00'
+python3 scripts/match_linux_drivers.py --modules-alias /gki/modules.alias \
+  --modalias "$ALIAS" --modalias 'acpi:BCM2E00:'
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --check-symbols --module-dir /gki \
+  --modules-alias /gki/modules.alias --modalias "$ALIAS" > modules.json
+```
+
+第一条命令不需要 NeverD 可执行文件。输出的 `aliases` 按输入顺序保留全部候选。最多可指定 256 个不同的设备标识，必须包含总线前缀。也可以把 `--modules-alias` 换成最多 64 个 `--module` 文件，直接读取模块并列出固件声明。
+
+匹配区分大小写，按 [kmod 的规则](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)把字符组外的连字符转为下划线。除设备树别名外，[模块声明](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c)可含 `*`、`?` 和 `[0-9A-E]` 一类的字母数字范围。不支持转义、POSIX 字符类和查询中的通配符。
+
+第二条命令要求唯一的模块名。它会先复核模块自身的 `.modinfo` 别名，再跟踪依赖。可以用 `--package` 和 `--stage-dir` 代替 `--module-dir`。需要检查节点是否启用时，单独用设备树和 `--node`。这两种方式均不探测设备、不应用宿主的 modprobe 规则，也不选择内建驱动。
+
 ### 从 Android super 镜像读取 DLKM 分区
 
 先列出[逻辑分区](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)，再按列表中的准确名称选择。列出分区只需 Python 标准库。

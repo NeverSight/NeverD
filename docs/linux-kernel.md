@@ -378,6 +378,42 @@ duplicate or stale candidates stop selection. See
 [package inputs](#select-android-dlkm-modules-without-mounting-a-filesystem)
 for additional provider partitions.
 
+### Match a device alias without a device tree
+
+For a saved PCI, USB, ACPI, I²C, SPI or other device identifier, use a
+literal `--modalias` with the matching build's text `modules.alias`.
+For example, this PCI ID can select `virtio_pci` in a GKI distribution
+that ships it as a module.
+
+```sh
+ALIAS='pci:v00001AF4d00001000sv00001AF4sd00000001bc02sc00i00'
+python3 scripts/match_linux_drivers.py --modules-alias /gki/modules.alias \
+  --modalias "$ALIAS" --modalias 'acpi:BCM2E00:'
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --check-symbols --module-dir /gki \
+  --modules-alias /gki/modules.alias --modalias "$ALIAS" > modules.json
+```
+
+The first command needs no NeverD binary. Its `aliases` array preserves
+query order and lists all matching candidates. Supply up to 256 distinct
+literal aliases with a bus prefix. To query up to 64 individual modules
+instead, replace `--modules-alias` with repeated `--module` options.
+That mode also reports the module path and firmware declarations.
+
+The matcher applies [kmod's dash normalization](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)
+and case-sensitive matching. Outside OF it understands `*`, `?` and
+alphanumeric classes such as `[0-9A-E]` in [module patterns](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c).
+Wildcards belong in the module's declaration. A query must give a
+literal identifier. Escape sequences and POSIX character classes are
+unsupported.
+
+The second command requires exactly one matching module name. It checks
+the selected file's own `.modinfo` aliases before following dependencies.
+It also accepts `--package` and `--stage-dir` in place of `--module-dir`.
+Use `--node` with a device tree separately to check node availability.
+Neither mode probes a device, applies host modprobe rules or selects
+built-in drivers.
+
 ### Read DLKM partitions from an Android super image
 
 List the [logical partitions](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)

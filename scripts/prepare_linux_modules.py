@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Write a Linux module catalogue for NeverD execution to standard output.
 
-Select a primary file, a .ko basename inside --package or one OF driver
-using --dtb, --node and --modules-alias together. Extra directories
+Select a primary file, a .ko basename inside --package or one driver using
+--modules-alias with --modalias or --dtb and --node. Extra directories
 and --provider-package images supply possible providers. The helper reads
 module headers only for names reached through .modinfo.
 The catalogue uses linux.target, optional linux.core and normalized provider IDs.
@@ -27,7 +27,7 @@ if __package__:
     from .linux_device_tree import read_tree
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
     from .linux_initramfs import vendor_manifest
-    from .linux_module_catalogue import catalogue, select_driver
+    from .linux_module_catalogue import catalogue, select_driver, select_modalias
     from .linux_module_package import module_package
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
@@ -35,7 +35,7 @@ else:
     from linux_device_tree import read_tree
     from linux_image import image_headers, kernel_exports, module_imports, module_records
     from linux_initramfs import vendor_manifest
-    from linux_module_catalogue import catalogue, select_driver
+    from linux_module_catalogue import catalogue, select_driver, select_modalias
     from linux_module_package import module_package
     from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
@@ -78,6 +78,7 @@ def main():
     parser.add_argument("--dtb-index", type=int, help="zero-based tree index")
     parser.add_argument("--node", help="absolute node path for --dtb")
     parser.add_argument("--modules-alias", type=Path, help="matching text modules.alias from depmod")
+    parser.add_argument("--modalias", help="select a driver by literal device alias")
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
     if args.check_symbols and not args.kernel:
@@ -93,7 +94,7 @@ def main():
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
                                     args.dtb, args.dtb_index is not None, args.node, args.modules_alias,
-                                    args.partition)):
+                                    args.modalias is not None, args.partition)):
             parser.error("list a --package without staging or module selection")
         try:
             if not args.package.is_file():
@@ -108,13 +109,16 @@ def main():
             print(error, file=sys.stderr)
             return 1
         return 0
+    tree_selection = any(arg is not None for arg in (args.dtb, args.dtb_index, args.node))
     if args.primary is None:
-        if not (args.dtb and args.node and args.modules_alias):
-            parser.error("provide a primary .ko or --dtb, --node and --modules-alias")
+        if args.modalias is not None and tree_selection:
+            parser.error("--modalias cannot be combined with a device tree")
+        if not args.modules_alias or not (args.modalias or (args.dtb and args.node)):
+            parser.error("provide a primary .ko or --modules-alias with --modalias or --dtb and --node")
         if not args.package and not args.module_dir:
-            parser.error("select an OF driver from --module-dir or --package")
-    elif any(arg is not None for arg in (args.dtb, args.dtb_index, args.node, args.modules_alias)):
-        parser.error("choose an explicit primary .ko or device tree selection")
+            parser.error("select a driver from --module-dir or --package")
+    elif tree_selection or args.modules_alias or args.modalias is not None:
+        parser.error("choose an explicit primary .ko or driver selection")
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
@@ -144,7 +148,10 @@ def main():
 
     try:
         driver = None
-        if args.dtb:
+        if args.modalias:
+            with args.modules_alias.open("rb") as aliases:
+                driver = select_modalias(args.modalias, aliases)
+        elif args.dtb:
             with args.dtb.open("rb") as source, args.modules_alias.open("rb") as aliases:
                 driver = select_driver(read_tree(source, args.dtb_index), args.node, aliases)
         source = (module_package(args.package, args.package_root or "lib/modules",

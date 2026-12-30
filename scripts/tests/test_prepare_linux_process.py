@@ -17,7 +17,7 @@ from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_layouts, 
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
-from linux_module_catalogue import DriverAliases, of_node
+from linux_module_catalogue import DriverAliases, device_bus, of_node
 
 
 def images(arch="aarch64"):
@@ -206,6 +206,49 @@ class DriverAliasTests(unittest.TestCase):
         for key, name in (("acme,high_temp", "a_b"), ("acme,high-tempCother", "c"),
                           ("vendor,caseCOne", "d")):
             self.assertEqual([c["name"] for c in aliases.match("of:NxT(null)C" + key)], [name])
+
+    def test_device_alias_ranges_and_firmware_keep_the_original_patterns(self):
+        key = "usb:v1234p00ABd020Bdc01"
+        aliases = DriverAliases([device_bus(key), "i2c"])
+        patterns = ["usb:v1234p00ABd0[1-3]0[0-9A-E]dc*", "usb:v1234p00ABd020?dc*"]
+        aliases.load_module("driver.ko", [
+            {"key": "name", "value": "demo-chip"}, {"key": "firmware", "value": "vendor/blob"},
+            *({"key": "alias", "value": p} for p in patterns + ["i2c:demo-chip", "pci:v00*"])])
+        self.assertEqual(aliases.match(key), [{"name": "demo_chip", "image": "driver.ko",
+                                               "firmware": ["vendor/blob"], "aliases": sorted(patterns)}])
+        self.assertEqual(aliases.match("i2c:demo_chip")[0]["name"], "demo_chip")
+        self.assertEqual(aliases.match("usb:v1234p00ABd040Bdc01"), [])
+        self.assertEqual(aliases.match("usb:v1234p00abd020Bdc01"), [])
+        self.assertEqual(aliases.match("pci:v00"), [])
+
+    def test_device_alias_prefix_keeps_long_patterns_and_ambiguous_matches(self):
+        prefix = "hid:" + "A" * 80
+        aliases = DriverAliases(["hid", "acpi"])
+        aliases.add("a-b", prefix + "*")
+        aliases.add("a_b", prefix + "F")
+        aliases.add("z", prefix + "[EF]")
+        aliases.add("dev", "acpi*:ABCD0001:*")
+        self.assertEqual(aliases.match(prefix + "F"), [
+            {"name": "a_b", "aliases": [prefix + "*", prefix + "F"]},
+            {"name": "z", "aliases": [prefix + "[EF]"]}])
+        self.assertEqual(aliases.match("acpi:ABCD0001:")[0]["name"], "dev")
+
+    def test_depmod_preserves_embedded_spaces_in_board_aliases(self):
+        key = "platform: mt8365-mt6357"
+        stream = b"alias board soc card unrelated\nalias platform: mt8365_mt6357 board_audio\n"
+        aliases = DriverAliases([device_bus(key)])
+        aliases.load_index(io.BytesIO(stream))
+        self.assertEqual(aliases.match(key), [{"name": "board_audio", "aliases": ["platform: mt8365_mt6357"]}])
+        self.assertEqual(aliases.match("platform:mt8365_mt6357"), [])
+        DriverAliases().load_index(io.BytesIO(stream))
+
+    def test_device_alias_rejects_nonliteral_queries_and_malformed_patterns(self):
+        for key in ("pci", ":v0000", "usb:", "pci:v*", "i2c:?", "hid:a[bc]", "a:b\n", "spi:" + "s" * 4096):
+            with self.assertRaisesRegex(ValueError, "literal device"):
+                device_bus(key)
+        for pattern in ("usb:[1", "usb:[9-0]", "usb:a]", "usb:[]", "usb:[[:digit:]]", "usb:x\\*"):
+            with self.assertRaises(ValueError):
+                DriverAliases(["usb"]).add("demo", pattern)
 
     def test_bad_of_properties_and_alias_records_fail_closed(self):
         for key, value in (("device_type", b"two\0types\0"), ("status", b"bad"),
