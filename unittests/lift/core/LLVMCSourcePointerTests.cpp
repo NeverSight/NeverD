@@ -392,6 +392,41 @@ define i32 @read_control() {
   EXPECT_EQ(Text.count("_controlfp_s((uint32_t *)(uintptr_t)("), 2u) << Source;
 }
 
+TEST(LLVMCSourcePointers, Win32ThrowKeepsTheObjectAndItsDescriptor) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:32:32"
+declare void @__CxxThrowException(ptr, ptr) noreturn
+define void @raise_value(ptr %info) {
+  %object = alloca i32, align 4
+  store i32 17, ptr %object, align 4
+  call void @__CxxThrowException(ptr %object, ptr %info)
+  unreachable
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.Format = BinaryFormat::COFF;
+  for (bool Structured : {false, true}) {
+    SCOPED_TRACE(Structured);
+    Options.StructuredExceptionSyntax = Structured;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+    llvm::StringRef Text(Source);
+    EXPECT_FALSE(Text.contains("throw ")) << Source;
+    EXPECT_TRUE(
+        Text.contains("stdcall)) void _CxxThrowException(void *, void *)"))
+        << Source;
+    EXPECT_EQ(Text.count("_CxxThrowException("), 2u) << Source;
+    EXPECT_TRUE(Text.contains(", (void *)(uintptr_t)(info)")) << Source;
+    EXPECT_TRUE(Text.contains("__builtin_unreachable()")) << Source;
+  }
+}
+
 TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

@@ -7139,11 +7139,19 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
   // it reads as C++ spells it.
   const auto StatedThrow = [&] {
     const llvm::Function *Caller = Call.getFunction();
-    if (Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
+    if (!Opts.StructuredExceptionSyntax ||
+        Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
         Caller->hasFnAttribute(LLVMSourceBody))
       return true;
     if (Call.arg_size() < 2)
       return false;
+    // The Win32 runtime takes the address of an object and its ThrowInfo.
+    // Throwing that address as C++ would throw a pointer of a different
+    // type. A closed C++ frame has already emitted its typed throw, so
+    // preserve both arguments of a remaining runtime call.
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+        Call.arg_size() == 2 && libraryCallee(Call).Prototype)
+      return true;
     const llvm::Value *Info = Call.getArgOperand(1)->stripPointerCasts();
     if (const auto *Cast = llvm::dyn_cast<llvm::PtrToIntInst>(Info))
       Info = Cast->getOperand(0);
