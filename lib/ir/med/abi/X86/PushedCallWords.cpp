@@ -25,6 +25,26 @@ PushedCallWords::PushedCallWords(
       Routine(Routine), Win32Image(Win32Image),
       Word(static_cast<int64_t>(TRI.PointerSize)) {}
 
+std::optional<int64_t> PushedCallWords::frameTarget(const MedBlock &Block,
+                                                    size_t Index,
+                                                    int64_t CallStack) const {
+  if (!Win32Image || !Index || Index >= Block.Ops.size())
+    return std::nullopt;
+  const auto &Call = Block.Ops[Index];
+  const auto &Load = Block.Ops[Index - 1];
+  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 || Load.Dead ||
+      Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+      Load.Addr != Call.Addr || Load.Output != Call.Inputs[0] ||
+      Load.Output.Size != Word ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.MemoryOrdering != NdMemoryOrdering::None)
+    return std::nullopt;
+  const auto Slot = Deltas.query(Load.Inputs[0]);
+  if (!Slot || *Slot <= CallStack || *Slot > -Word)
+    return std::nullopt;
+  return Slot;
+}
+
 void PushedCallWords::record(const MedBlock &Block, size_t Index,
                              std::optional<int64_t> Bytes, bool CallerCleans) {
   Callees.insert_or_assign({position(Block), Index},

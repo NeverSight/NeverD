@@ -69,6 +69,11 @@ public:
   PushedCallWords(const PushedCallWords &) = delete;
   PushedCallWords &operator=(const PushedCallWords &) = delete;
 
+  /// A Win32 call can read its target from a local just above its arguments.
+  /// Return that word's entry-relative position only for a load by the call.
+  std::optional<int64_t> frameTarget(const MedBlock &Block, size_t Index,
+                                     int64_t CallStack) const;
+
   /// What recovery found at the call at \p Index: the bytes of stack words it
   /// takes, where their number is fixed, and whether its callee is known to
   /// leave them to its caller where no pop is modelled behind it.

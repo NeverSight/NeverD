@@ -246,6 +246,92 @@ int main(void) {
     }
 }
 
+TEST(I386CallContract, ACheckedCallTargetIsNotAnotherPushedWord) {
+  for (bool PassTarget : {false, true}) {
+    std::vector<uint8_t> Code = {
+        0x55, 0x8b, 0xec,             // push ebp; mov ebp, esp
+        0x83, 0xec, 0x08,             // sub esp, 8
+        0x8b, 0x45, 0x08,             // mov eax, [ebp+8]
+        0x8b, 0x08, 0x89, 0x4d, 0xf8, // mov ecx, [eax]; mov [ebp-8], ecx
+        0x89, 0x45, 0xfc,             // mov [ebp-4], eax
+        0x83, 0x7d, 0xf8, 0x00,       // cmp dword [ebp-8], 0
+        0x75, 0x06, 0x31, 0xc0,       // jne setup; xor eax, eax
+        0x8b, 0xe5, 0x5d, 0xc3};      // mov esp, ebp; pop ebp; ret
+    if (PassTarget)
+      Code.push_back(0x51); // push ecx
+    Code.insert(
+        Code.end(),
+        {0x0f, 0xb6, 0x48,
+         0x0c, 0x51, // movzx ecx, byte [eax+12]; push ecx
+         0x8b, 0x48, 0x08,
+         0x51, // mov ecx, [eax+8]; push ecx
+         0x8b, 0x50, 0x04,
+         0x52,             // mov edx, [eax+4]; push edx
+         0xff, 0x55, 0xf8, // call [ebp-8]
+         0x83, 0xc4, uint8_t(PassTarget ? 16 : 12), // add esp, pushed bytes
+         0x8b, 0xe5, 0x5d,
+         0xc3}); // mov esp, ebp; pop ebp; ret
+    auto Image = makeImage(std::move(Code), {});
+    addTextSection(Image);
+    for (bool LLVM : {false, true})
+      for (bool NoOpt : {false, true}) {
+        SCOPED_TRACE(testing::Message()
+                     << PassTarget << ':' << LLVM << ':' << NoOpt);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        Options.OnlyFunctionEntries = {Text};
+        Options.LiftMode = LLVM;
+        Options.SourceProjection = true;
+        Options.NoOpt = NoOpt;
+        const auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        const auto &Calls = Result.MedFuncs.front().CallInfos;
+        ASSERT_EQ(Calls.size(), 1u);
+        EXPECT_EQ(Calls.front().Args.size(), PassTarget ? 4u : 3u);
+      }
+  }
+}
+
+TEST(I386CallContract, AReservedArgumentAreaCanBeAddressedThroughEBP) {
+  for (bool Slot : {false, true}) {
+    std::vector<uint8_t> Code = {0x55, 0x8b, 0xec,  // push ebp; mov ebp, esp
+                                 0x83, 0xec, 0x0c,  // sub esp, 12
+                                 0x8b, 0x45, 0x08}; // mov eax, [ebp+8]
+    if (Slot)
+      Code.insert(Code.end(), {0x89, 0x45, 0xfc}); // mov [ebp-4], eax
+    Code.insert(Code.end(),
+                {0xc7, 0x45, 0xf4, 53, 0, 0, 0,   // mov dword [ebp-12], 53
+                 0xc7, 0x45, 0xf8, 11, 0, 0, 0}); // mov dword [ebp-8], 11
+    if (Slot)
+      Code.insert(Code.end(), {0xff, 0x55, 0xfc}); // call [ebp-4]
+    else
+      Code.insert(Code.end(), {0xff, 0xd0}); // call eax
+    Code.insert(Code.end(),
+                {0x83, 0xc4, 0x08,         // add esp, 8
+                 0x8b, 0xe5, 0x5d, 0xc3}); // mov esp, ebp; pop ebp; ret
+    auto Image = makeImage(std::move(Code), {});
+    addTextSection(Image);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    Options.SourceProjection = true;
+    const auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    const auto &Args = Calls.front().Args;
+    EXPECT_EQ(Args.size(), 2u) << Slot;
+    if (Args.size() == 2) {
+      EXPECT_TRUE(Args[0].isConst() && Args[0].ConstVal == 53);
+      EXPECT_TRUE(Args[1].isConst() && Args[1].ConstVal == 11);
+    }
+  }
+}
+
 void checkIndirectReceiver(const BinaryImage &Image) {
   llvm::LLVMContext Context;
   PipelineOptions Opts;

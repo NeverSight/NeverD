@@ -4187,7 +4187,18 @@ void recoverCallAbi(
       // not give it the frame local stored beside the last push.
       const bool OpenKernelTail = KernelRegparm && !CI.IsIndirect &&
                                   (HeaderVariadic || OpenVariadicArity);
+      // A store into the call's own target slot does not prove another
+      // argument. Keep a separate push of the same value, and keep stores
+      // through the frame pointer into a reserved argument area.
+      std::optional<int64_t> TargetSlot;
+      if (PushedWords && HaveCallSpDelta && CI.IsIndirect &&
+          !IsIndirectImport && !Op.SourceCallHint && CalleeArgs < 0 &&
+          !Op.IsTailCall && !IsTailJump)
+        TargetSlot = PushedWords->frameTarget(Blk, OI, CallSpDelta);
       auto IsFrameLocal = [&](const MedVar &Address) {
+        if (!OpenKernelTail &&
+            (!TargetSlot || StackDeltas.query(Address) != TargetSlot))
+          return false;
         return addressedBelowItsStackPointer(Func, TRI, Address, &DefSites);
       };
       auto CallRelativeStackOffset = [&](const MedVar &Address) {
@@ -4271,7 +4282,7 @@ void recoverCallAbi(
                          CallRelativeStackOffset,
                          &BlockIds};
       Ctx.Definitions = &DefSites;
-      if (OpenKernelTail)
+      if (OpenKernelTail || TargetSlot)
         Ctx.IsFrameLocal = IsFrameLocal;
 
       // A variadic routine of the image keeps its arity open for the
@@ -4324,7 +4335,7 @@ void recoverCallAbi(
           if (auto Rel = CallRelativeStackOffset(Prev.Inputs[0]);
               Rel && *Rel >= 0) {
             if (*Rel < CallLayout.CallStackBase ||
-                (OpenKernelTail && IsFrameLocal(Prev.Inputs[0])) ||
+                IsFrameLocal(Prev.Inputs[0]) ||
                 UndefinedScratchSlot(Prev.Inputs[1]))
               continue;
             HasStackArg = true;
@@ -5270,8 +5281,7 @@ void recoverCallAbi(
 
         const auto &AddrVar = Prev.Inputs[0];
         const auto RelativeOffset = CallRelativeStackOffset(AddrVar);
-        if (!RelativeOffset || *RelativeOffset < 0 ||
-            (OpenKernelTail && IsFrameLocal(AddrVar)))
+        if (!RelativeOffset || *RelativeOffset < 0 || IsFrameLocal(AddrVar))
           continue;
         const int64_t StackOff = *RelativeOffset;
 
