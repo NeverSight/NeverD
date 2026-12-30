@@ -436,6 +436,161 @@ int main(void) {
   }
 }
 
+TEST(WasmRecovery, VectorMasksAndConversionsUseTheWholeLane) {
+  const Bytes A{Get, 0, 0xFD, 0x11}, B{Get, 1, 0xFD, 0x11};
+  const Bytes First{0xFD, 0x1B, 0, End};
+  const auto File = module(
+      {{0, NoLocals, A + B + Bytes{0xFD, 0x4F, 0xFD, 0x4D} + First},
+       {0, NoLocals, A + B + Bytes{0xFD, 0x43, 0xFD, 0xA4, 1, End}},
+       {0, NoLocals, A + B + Bytes{0xFD, 0x44} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xE1, 1} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xF8, 1} + First},
+       {1, NoLocals, A + Bytes{0xFD, 0xF9, 1} + First},
+       {0, NoLocals, A + Bytes{Get, 1, 0xFD, 0x1C, 2, 0xFD, 0xA4, 1, End}}},
+      {"inverted", "below", "above", "flip", "tosigned", "tounsigned",
+       "signs"});
+  auto Result = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (inverted(0x55,0x13) != ~(0x55 & ~0x13)) return 1;
+  if (below(0xbf800000,0) != 15 || below(0x7fc00000,0) != 0 ||
+      above(0x3f800000,0) != -1 || above(0,0x7fc00000)) return 2;
+  if ((uint32_t)flip(0x7fc12345) != 0xffc12345u || flip(0x80000000) != 0) return 3;
+  if (tosigned(0x7fc00000) || tosigned(0x7f800000)!=INT32_MAX ||
+      tosigned(0xff800000)!=INT32_MIN || tosigned(0xc0300000)!=-2) return 4;
+  if (tounsigned(0x7fc12345) || tounsigned(0xbf800000) ||
+      tounsigned(0x7f800000)!=-1 || tounsigned(0x40300000)!=2) return 5;
+  if (signs(0,-1)!=4 || signs(-1,0)!=11) return 6;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, WideningKeepsLaneOrderAndSignAndSqrtKeepsNegativeZero) {
+  const Bytes A{Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 3};
+  const Bytes Last{0xfd, 0x1b, 3, End};
+  const auto File =
+      module({{0, NoLocals, A + Bytes{0xfd, 0x87, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0x8a, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0x88, 1, 0xfd, 0xa8, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xa7, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xaa, 1} + Last},
+              {0, NoLocals, A + Bytes{0xfd, 0xe3, 1} + Last}},
+             {"signedPair", "unsignedPair", "widenTwice", "lowWord", "highWord",
+              "sqrtLast"});
+  auto R = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (signedPair(0x7f800000,0)!=0x007fff80) return 1;
+  if (unsignedPair(0,0xff810000)!=0x00ff0081) return 2;
+  if (widenTwice(0,0x80000000)!=-128) return 3;
+  if (lowWord(0x80010000,0)!=-32767 || highWord(0,0xff810000)!=0xff81) return 4;
+  if (sqrtLast(0,0x41100000)!=0x40400000 ||
+      (uint32_t)sqrtLast(0,0x80000000)!=0x80000000u) return 5;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
+TEST(WasmRecovery, WideVectorLanesPreserveBothHalves) {
+  const Bytes Types = section(1, vec({{FuncType, 2, I32, I32, 1, I64}}));
+  const Bytes V{Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 3};
+  const auto Input =
+      header() + Types + section(3, vec({{0}, {0}, {0}})) +
+      section(7,
+              vec({name("pairbits") + Bytes{0, 0}, name("paired") + Bytes{0, 1},
+                   name("promoted") + Bytes{0, 2}})) +
+      section(10, vec({body({}, V + Bytes{0xfd, 0x1d, 1, End}),
+                       body({}, V + Bytes{Get, 0, 0xfd, 0x11, 0xfd, 0xd6, 1,
+                                          0xfd, 0x1d, 1, End}),
+                       body({}, {Get, 0, 0xfd, 0x11, Get, 1, 0xfd, 0x1c, 1,
+                                 0xfd, 0x5f, 0xfd, 0x1d, 1, End})}));
+  auto R = neverd::recoverWasmSource(Input);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void){
+  if ((uint64_t)pairbits(0x89abcdef,0x01234567)!=0x0123456789abcdefULL) return 1;
+  if (paired(0x1234,0x1235)!=0 || paired(-1,-1)!=-1) return 2;
+  if ((uint64_t)promoted(0,0x3fc00000)!=0x3ff8000000000000ULL) return 3;
+  if ((uint64_t)promoted(0,0x80000000)!=0x8000000000000000ULL) return 4;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
+TEST(WasmRecovery, VectorResultsSurviveBothKindsOfCall) {
+  const Bytes Args{Get, 0, Get, 1, Get, 2, Get, 3};
+  const Bytes V{Get, 0,    0xfd, 0x11, Get, 1, 0xfd, 0x1c, 1, Get,
+                2,   0xfd, 0x1c, 2,    Get, 3, 0xfd, 0x1c, 3, End};
+  const auto File =
+      header() +
+      section(1, vec({{FuncType, 4, I32, I32, I32, I32, 1, 0x7b},
+                      {FuncType, 4, I32, I32, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {1}})) + section(4, vec({{0x70, 0, 2}})) +
+      section(7, vec({name("four") + Bytes{0, 0}, name("relay") + Bytes{0, 1},
+                      name("viaTable") + Bytes{0, 2},
+                      name("lastWord") + Bytes{0, 3}})) +
+      section(9, vec({{0, Const32, 1, End, 1, 0}})) +
+      section(10, vec({body({}, V), body({}, Args + Bytes{0x10, 0, End}),
+                       body({}, Args + Bytes{Const32, 1, 0x11, 0, 0, End}),
+                       body({}, Args + Bytes{0x10, 1, 0xfd, 0x1b, 3, End})}));
+  auto R = neverd::recoverWasmSource(File);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  for (const auto &F : R->Functions)
+    ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+  const auto Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  unsigned __int128 expected = ((unsigned __int128)0x89abcdef01234567ULL << 64)
+                               | 0x800000007fc12345ULL;
+  if (relay(0x7fc12345,0x80000000,0x01234567,0x89abcdef)!=expected) return 1;
+  if (viaTable(0x7fc12345,0x80000000,0x01234567,0x89abcdef)!=expected) return 2;
+  if (lastWord(1,2,3,-4)!=-4) return 3;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(R->Source + Driver, Level)) << P.Error << R->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << R->Source;
+  }
+}
+
 TEST(WasmRecovery, VectorArgumentsCrossTheRegisterLimitWithTheirType) {
   // The last word of the second vector and the final scalar live on the
   // stack. A function with ten plain i32s has the same C shape but must
@@ -502,17 +657,17 @@ TEST(WasmRecovery, ZeroLoadsReadOnlyTheirLowWordsAndTrapBeforeStores) {
                      0x28, 0, Offset, End});
   };
   const Bytes Module =
-      header() + Types + section(3, vec({{0}, {0}, {0}})) +
+      header() + Types + section(3, vec({{0}, {0}, {0}, {0}})) +
       section(5, vec({{0, 2}})) +
-      section(7,
-              vec({name("zero32") + Bytes{0, 0}, name("zero64") + Bytes{0, 1},
-                   name("high") + Bytes{0, 2}})) +
-      section(10,
-              vec({copy(0x5C, 0), copy(0x5D, 4),
-                   body({}, {Get, 1, 0xFD, 0x5D, 0, 1, 0xFD, 0x1B, 3, End})}));
+      section(
+          7, vec({name("zero32") + Bytes{0, 0}, name("zero64") + Bytes{0, 1},
+                  name("high") + Bytes{0, 2}, name("splat32") + Bytes{0, 3}})) +
+      section(10, vec({copy(0x5C, 0), copy(0x5D, 4),
+                       body({}, {Get, 1, 0xFD, 0x5D, 0, 1, 0xFD, 0x1B, 3, End}),
+                       copy(0x09, 12)}));
   auto Result = neverd::recoverWasmSource(Module);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Functions.size(), 3u);
+  ASSERT_EQ(Result->Functions.size(), 4u);
   for (const auto &F : Result->Functions)
     ASSERT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
   const std::string Compiler = clang();
@@ -536,6 +691,7 @@ int main(int argc, char **argv) {
   case 1: return zero32(0, 0x20000 - 4);
   case 2: return zero64(0, 0x20000 - 8);
   case 3: return high(0, -1);
+  case 4: return splat32(0, 0x20000 - 4);
   }
 #if defined(__linux__) || defined(_WIN32)
   unsigned char *m = 0;
@@ -557,6 +713,8 @@ int main(int argc, char **argv) {
   if (zero32(base, base + 0xfffb) != 0x08070605) return 2;
   if (zero64(base + 16, base + 0xfff7) != 0x08070605) return 3;
   if (high(0, base + 0xfff7)) return 4;
+  if (splat32(base+32,base+0xfffb)!=0x08070605) return 9;
+  for(int i=0;i<16;++i) if(m[32+i]!=5+i%4) return 10;
   for (int i = 0; i < 16; ++i) {
     if (m[i] != (i < 4 ? i + 5 : 0)) return 5;
     if (m[16 + i] != (i < 8 ? i + 1 : 0)) return 6;
@@ -575,7 +733,7 @@ int main(int argc, char **argv) {
     ASSERT_TRUE(P.build(Result->Source + Driver, Level))
         << P.Error << Result->Source;
     EXPECT_EQ(P.run("0"), 0) << P.Error << Result->Source;
-    for (auto Bad : {"1", "2", "3"})
+    for (auto Bad : {"1", "2", "3", "4"})
       EXPECT_EQ(P.run(Bad), 99) << Bad << Result->Source;
   }
 }
