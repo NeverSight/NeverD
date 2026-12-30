@@ -32236,6 +32236,19 @@ of a matching and a different jump destination at both `-O0` and `-O2`.
 Corrupting its saved guard word produced status `0xc0000409` at both
 levels. These checks used the guest's Windows runtime under QEMU.
 
+For MSVC Thumb `xcpt4`, compare stdout as well as the exit code and
+stderr. An optimized build can select the offset of a status string in a
+read-only segment that starts with an import slot. The original and both
+whole-image C views must print the same labels, including tests 79 through
+85. `CSourcePresentation.LLVMSelectedImageTextKeepsBothAddresses` also
+executes both arms and checks the boundary of the backing object.
+
+The Windows ARM64 guest ran the eight original Thumb images (both MSVC
+toolsets, with and without GS, at both optimization levels) and the 16
+rebuilt programs. All 16 comparisons matched, including the original
+skips of tests 58, 61 and 62. The rebuilt units retained their analysis
+annotations. This run checks these inputs only.
+
 `COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
 parent and catch from ARM64 instructions. Its negative cases change the
 result load, saved registers, stack adjustment, path to the return,

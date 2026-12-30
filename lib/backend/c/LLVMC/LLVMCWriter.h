@@ -279,6 +279,8 @@ public:
   static bool isNativeVectorIntrinsic(const llvm::CallBase &Call, Arch TheArch);
   std::string fcmpInlineText(const llvm::FCmpInst &Compare);
   std::string gepExpr(const llvm::GEPOperator &GEP);
+  std::optional<std::pair<va_t, va_t>>
+  selectedImageAddresses(const llvm::GEPOperator &GEP) const;
   bool writeRawMemoryCopy(llvm::Instruction &Inst, int Indent);
   void planRawMemoryUpdates(llvm::Function &Fn);
   bool writeRawMemoryUpdate(const llvm::StoreInst &Store, int Indent);

@@ -5004,6 +5004,56 @@ std::string LLVMCWriter::fcmpInlineText(const llvm::FCmpInst &Compare) {
          valueStr(Compare.getOperand(1)) + ")";
 }
 
+// LLVM can factor two image addresses into a single GEP with a selected
+// displacement. A PE read-only segment can start at the IAT. Taking the
+// address of either string must not require the import slot and the text
+// to be supplied as one contiguous object at link time.
+std::optional<std::pair<va_t, va_t>>
+LLVMCWriter::selectedImageAddresses(const llvm::GEPOperator &GEP) const {
+  if (!Img || Img->IsRelocatable || Img->Format != BinaryFormat::COFF ||
+      GEP.getPointerAddressSpace() || GEP.getNumIndices() != 1 ||
+      !GEP.getSourceElementType()->isIntegerTy(8))
+    return std::nullopt;
+  const auto *Choice = llvm::dyn_cast<llvm::SelectInst>(GEP.getOperand(1));
+  const auto *Global =
+      llvm::dyn_cast<llvm::GlobalVariable>(GEP.getPointerOperand());
+  if (!Choice || !Choice->hasOneUse() || !Global || !Global->isDeclaration() ||
+      Global->isThreadLocal() || llvm_original_image::isMarked(*Global) ||
+      !Global->getValueType()->isSized())
+    return std::nullopt;
+  const auto Base = parseNdCodePtrSymbol(Global->getName());
+  const auto &Layout = CurMod->getDataLayout();
+  const unsigned Bits = Layout.getIndexSizeInBits(0);
+  if (!Base || (Bits != 32 && Bits != 64) || *Base > llvm::maxUIntN(Bits) ||
+      Bits != Img->getPointerSize() * 8 ||
+      !Choice->getType()->isIntegerTy(Bits))
+    return std::nullopt;
+  const auto Bytes = Layout.getTypeAllocSize(Global->getValueType());
+  const auto *Seg = Img->getSegmentFor(*Base);
+  if (Bytes.isScalable() || !Seg || !Seg->isReadable() || Seg->isWritable() ||
+      Seg->isExecutable())
+    return std::nullopt;
+  auto Address = [&](const llvm::Value *V) -> std::optional<va_t> {
+    const auto *C = llvm::dyn_cast<llvm::ConstantInt>(V);
+    if (!C || C->isNegative() || C->isZero() ||
+        C->getZExtValue() >= Bytes.getFixedValue() ||
+        C->getZExtValue() > llvm::maxUIntN(Bits) - *Base)
+      return std::nullopt;
+    const va_t VA = *Base + C->getZExtValue();
+    if (Img->getSegmentFor(VA) != Seg || !isImageDataAddress(VA) ||
+        !stringLiteralAt(Img, Dbg, VA, /*AllowEmpty=*/false, Relocations,
+                         &SymbolSizes) ||
+        SymbolSizes.identifiesLiteral(*Img, Dbg, VA))
+      return std::nullopt;
+    return VA;
+  };
+  const auto Yes = Address(Choice->getTrueValue());
+  const auto No = Address(Choice->getFalseValue());
+  if (!Yes || !No)
+    return std::nullopt;
+  return std::pair{*Yes, *No};
+}
+
 std::string LLVMCWriter::gepExpr(const llvm::GEPOperator &GEP) {
   const auto &Layout = CurMod->getDataLayout();
   const unsigned AddressSpace = GEP.getPointerAddressSpace();
@@ -5011,6 +5061,13 @@ std::string LLVMCWriter::gepExpr(const llvm::GEPOperator &GEP) {
   if (AddressSpace != 0 || (Bits != 32 && Bits != 64) ||
       Bits != Layout.getPointerSizeInBits(AddressSpace))
     throw std::runtime_error("unsupported LLVM C GEP pointer layout");
+  if (const auto Addresses = selectedImageAddresses(GEP)) {
+    const auto *Choice = llvm::cast<llvm::SelectInst>(GEP.getOperand(1));
+    if (Analysis.Inlinable.count(Choice))
+      return "((" + valueStr(Choice->getCondition()) + ") ? (void*)&" +
+             namedImageObject(Addresses->first) + " : (void*)&" +
+             namedImageObject(Addresses->second) + ")";
+  }
   llvm::SmallMapVector<llvm::Value *, llvm::APInt, 4> Variables;
   llvm::APInt Offset(Bits, 0);
   if (!GEP.collectOffset(Layout, Bits, Variables, Offset))

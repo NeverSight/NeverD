@@ -2825,9 +2825,14 @@ void LLVMCWriter::writeReferencedImageObjects(
   };
   for (const llvm::Function *Fn : Fns)
     for (const auto &BB : *Fn)
-      for (const auto &Inst : BB)
+      for (const auto &Inst : BB) {
+        if (const auto *GEP = llvm::dyn_cast<llvm::GEPOperator>(&Inst))
+          if (const auto Pair = selectedImageAddresses(*GEP))
+            for (const auto VA : {Pair->first, Pair->second})
+              DeclareAddressed(VA, namedImageObject(VA));
         for (const llvm::Use &Op : Inst.operands())
           NoteAddresses(NoteAddresses, Op.get());
+      }
   // Initializers can name an interior image alias through a constant GEP,
   // even when no function names that alias. Its declaration precedes the
   // initializer as well as the function bodies, without copying their text.

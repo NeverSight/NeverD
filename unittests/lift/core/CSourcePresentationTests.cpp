@@ -41,6 +41,7 @@
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -3169,6 +3170,63 @@ TEST(CSourcePresentation, RuntimeCallableRangesStayDistinctFromRelocations) {
             overlapsRuntimeCallablePointerSlot(Image, Address, Size, &Index),
             Overlap);
       }
+  }
+}
+
+TEST(CSourcePresentation, LLVMSelectedImageTextKeepsBothAddresses) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = Data.FileSz = 40;
+  Data.Data.resize(Data.Size);
+  for (auto Offset : {8u, 16u, 32u}) {
+    const std::string Word = Offset == 8 ? "passed" : "failed";
+    std::copy(Word.begin(), Word.end(), Data.Data.begin() + Offset);
+  }
+  Image.Segments.push_back(std::move(Data));
+  Import Imp;
+  Imp.Name = "RaiseException";
+  Imp.IATAddr = 0x2000;
+  Image.Imports.push_back(Imp);
+  for (unsigned Offset : {16u, 32u}) {
+    SCOPED_TRACE(Offset);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(
+        "target datalayout = \"e-p:64:64\"\n"
+        "@__nd_codeptr_2000 = external global <{ ptr, [24 x i8] }>\n"
+        "define ptr @message(i32 %status) {\n"
+        "  %ok = icmp eq i32 %status, 0\n"
+        "  %index = select i1 %ok, i64 8, i64 " +
+            std::to_string(Offset) +
+            "\n  %ptr = getelementptr i8, ptr @__nd_codeptr_2000, i64 %index\n"
+            "  ret ptr %ptr\n"
+            "}\n",
+        Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+    if (Offset == 32) {
+      // The next string in the same segment lies outside this mirror.
+      EXPECT_NE(Text.find("&__nd_codeptr_2000"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("&unk_2020"), std::string::npos) << Text;
+      continue;
+    }
+    ASSERT_EQ(Text.find("&__nd_codeptr_2000"), std::string::npos) << Text;
+    source_call_execution_test::compileAndRun(Text + R"(
+uint8_t unk_2008, unk_2010;
+int main(void) {
+  return message(0) != &unk_2008 || message(1) != &unk_2010;
+}
+)");
   }
 }
 
