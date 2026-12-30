@@ -5435,6 +5435,118 @@ SymRef joinCoveredProduct(SymContext &Ctx, llvm::ArrayRef<SymRef> L,
   return Ctx.mkMul(P, X);
 }
 
+// Let Y = H + b, with b the low bit. When every nonzero H shifts
+// the whole live part of X out, both shifts below then vanish. At H=0
+// the factor X|~Y is -1 except when b=1 and X is even: it is then -2,
+// and doubling X>>1 restores X exactly. Thus in the full word ring
+//   (X >> Y) * (X | ~Y) = -(X >> (Y & (X | ~1))).
+// Dropping H from the replacement count would resurrect overshifts.
+SymRef absorbShiftWeight(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                         size_t Bytes, ProductFold &Status) {
+  const unsigned Width = Ctx.width(Root);
+  if (Width == 1)
+    return {};
+  for (unsigned I = 0; I < 2; ++I) {
+    const auto Term = Ctx.operand(Root, I);
+    if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) != 2)
+      continue;
+    auto Shift = Ctx.operand(Term, 0), Gate = Ctx.operand(Term, 1);
+    if (Ctx.op(Shift) != SymOp::LShr)
+      std::swap(Shift, Gate);
+    if (Ctx.op(Shift) != SymOp::LShr)
+      continue;
+    const auto X = Ctx.operand(Shift, 0), Y = Ctx.operand(Shift, 1);
+    if (Ctx.width(Y) != Width)
+      continue;
+    // Accept either polarity of the same gate, never just a count
+    // agreeing on the low bit.
+    const bool Inverse = Ctx.op(Gate) == SymOp::Not;
+    if (Inverse)
+      Gate = Ctx.operand(Gate, 0);
+    if (Ctx.op(Gate) != (Inverse ? SymOp::And : SymOp::Or) ||
+        Ctx.numOperands(Gate) != 2)
+      continue;
+    const auto A = Inverse ? Y : X, B = Inverse ? X : Y;
+    auto P = Ctx.operand(Gate, 0), Q = Ctx.operand(Gate, 1);
+    if (A != P)
+      std::swap(P, Q);
+    if (A != P || !isDirectComplement(Ctx, B, Q))
+      continue;
+    auto Masked = [&](SymRef V) {
+      return Ctx.op(V) == SymOp::And && Ctx.numOperands(V) == 2 &&
+             Ctx.isConst(Ctx.operand(V, 0)) && Ctx.isVar(Ctx.operand(V, 1));
+    };
+    if (!Ctx.isVar(X) && !Masked(X))
+      continue;
+    const bool Bit =
+        (Ctx.op(Y) == SymOp::ZExt && Ctx.width(Ctx.operand(Y, 0)) == 1 &&
+         Ctx.isVar(Ctx.operand(Y, 0))) ||
+        (Ctx.op(Y) == SymOp::LShr && Ctx.isVar(Ctx.operand(Y, 0)) &&
+         Ctx.isConst(Ctx.operand(Y, 1)) &&
+         Ctx.constWords(Ctx.operand(Y, 1)).front() == Width - 1);
+    if (!Bit && !Ctx.isVar(Y) && !Masked(Y))
+      continue;
+
+    // Only low count bits can shift less than a word. For a multi-limb
+    // data mask use the word width as a conservative live-bit bound.
+    const uint64_t Live =
+        Width <= 64 && Masked(X)
+            ? std::bit_width(Ctx.constWords(Ctx.operand(X, 0)).front())
+            : Width;
+    const uint64_t Possible = Bit ? 1
+                              : Masked(Y)
+                                  ? Ctx.constWords(Ctx.operand(Y, 0)).front()
+                                  : UINT64_MAX;
+    if (Possible & (std::bit_ceil(Live) - 1) & ~uint64_t(1))
+      continue;
+    const auto Peer = Ctx.operand(Root, 1 - I);
+    if (Ctx.numOperands(Peer) > limits::kMaxSliceProductFactors)
+      continue;
+    // Two root alignments, two gate edges, two scalar mask views,
+    // the count, shift and subtraction. Include the peer edge checks
+    // and reserve limb passes for the masks and the signed addition.
+    const size_t Words = llvm::APInt::getNumWords(Width);
+    const size_t Work = 32 + 12 * Words;
+    if (Work > Bytes / sizeof(uint64_t) || !Budget.canConsume(Work))
+      return {};
+    Budget.consume(Work);
+    SymRef Reduced = Shift;
+    if (Possible & 1) {
+      auto Keep = X;
+      if (!Bit && (Width > 64 || Possible != 1)) {
+        const auto High =
+            Ctx.mkConst(llvm::APInt::getHighBitsSet(Width, Width - 1));
+        Keep = Ctx.mkOr(X, High);
+      }
+      Reduced = Ctx.mkLShr(X, Ctx.mkAnd(Y, Keep));
+    }
+    auto Result = Ctx.mkSub(Peer, Reduced);
+    if (readingCost(Ctx, Result) >= readingCost(Ctx, Root))
+      continue;
+
+    // Do not close over a nested product or opaque peer. A larger
+    // allowance may still revisit the surviving scalar fields.
+    auto Scalar = [&](SymRef V) {
+      return Ctx.isVar(V) || Ctx.isConst(V) ||
+             (Ctx.numOperands(V) <= 2 && simpleWord(Ctx, V));
+    };
+    auto Direct = [&](SymRef V) {
+      return Scalar(V) ||
+             ((isBitwise(Ctx.op(V)) || Ctx.op(V) == SymOp::LShr ||
+               Ctx.op(V) == SymOp::AShr) &&
+              Ctx.numOperands(V) == 2 && llvm::all_of(Ctx.operands(V), Scalar));
+    };
+    if (Budget.available() / kFactorPasses <
+            limits::kStructuralFactorMaxEdges &&
+        (Direct(Peer) ||
+         (Ctx.op(Peer) == SymOp::Mul && Ctx.numOperands(Peer) == 2 &&
+          llvm::all_of(Ctx.operands(Peer), Direct))))
+      Status = ProductFold::Local;
+    return Result;
+  }
+  return {};
+}
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -7569,6 +7681,9 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         joinPartitionedProducts(Ctx, Root, Budget, Opts.MaxTableBytes, Status);
     if (Joined != Root)
       return Joined;
+    if (auto Shifted =
+            absorbShiftWeight(Ctx, Root, Budget, Opts.MaxTableBytes, Status))
+      return Shifted;
   }
   if (auto Joined =
           joinTopPowers(Ctx, Root, Budget, Opts.MaxTableBytes, Status))

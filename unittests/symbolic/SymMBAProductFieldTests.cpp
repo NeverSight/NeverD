@@ -113,6 +113,102 @@ TEST(SymMBAProductField, ParityLeavesAnIndependentDisjointTail) {
   }
 }
 
+TEST(SymMBAProductField, AbsorbsAUnitShiftWeightButPreservesOverwideCounts) {
+  auto Check = [](unsigned W, unsigned DataMask, unsigned CountMask,
+                  bool Inverse, bool Change) {
+    SCOPED_TRACE(W);
+    SCOPED_TRACE(DataMask);
+    SCOPED_TRACE(CountMask);
+    const auto M = (1u << W) - 1;
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto V = C.mkAnd(X, C.mkConst(W, DataMask));
+    auto K = C.mkAnd(Y, C.mkConst(W, CountMask));
+    auto F = Inverse ? C.mkNot(C.mkAnd(C.mkNot(V), K)) : C.mkOr(V, C.mkNot(K));
+    auto E = C.mkAdd(Z, C.mkMul(F, C.mkLShr(V, K)));
+    auto Try = [&](size_t Work, size_t Bytes) {
+      MBAOptions O;
+      O.MaxTableBytes = Bytes;
+      detail::WorkBudget Budget(Work);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, E, O, Budget, Status);
+      EXPECT_LE(Budget.used(), Work);
+      if (Out != E)
+        EXPECT_GT(Budget.used(), 0u);
+      return Out;
+    };
+    EXPECT_EQ(Try(1, 4096), E);
+    EXPECT_EQ(Try(128, 1), E);
+    auto Out = Try(128, 4096);
+    if (Change)
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(E));
+    SymEvalPlan Plan(C, Out);
+    for (unsigned A = 0; A <= M; ++A)
+      for (unsigned B = 0; B <= M; ++B) {
+        const unsigned V = A & DataMask, N = B & CountMask;
+        const unsigned Tail = (A ^ B) & M;
+        const unsigned Logical = N >= W ? 0 : V >> N;
+        const unsigned Expected = (Tail + Logical * (V | ~N)) & M;
+        ASSERT_EQ(Plan.evalU64({A, B, Tail}), Expected);
+      }
+  };
+  Check(2, 3, 3, false, true);
+  Check(2, 3, 3, true, true);
+  Check(3, 7, 1, false, true);
+  Check(5, 31, 9, false, true);
+  Check(5, 3, 31, false, true);
+  Check(6, 63, 8, false, true);
+  // For X=4,Y=2 the product is -3, not -1. A nonzero bit of
+  // the high part of the count is still an in-range shift.
+  Check(3, 7, 3, false, false);
+  Check(5, 31, 5, false, false);
+}
+
+TEST(SymMBAProductField, KeepsTheUpperLimbOfAUnitShiftWeight) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  const auto High = llvm::APInt::getSignMask(W);
+  const auto One = llvm::APInt(W, 1);
+  auto K = C.mkAnd(Y, C.mkConst(High | One));
+  auto E = C.mkAdd(Y, C.mkMul(C.mkOr(X, C.mkNot(K)), C.mkLShr(X, K)));
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  auto Out = detail::foldProductSlices(C, E, {}, Budget, Status);
+  EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(E));
+  for (auto A : {High, High | One})
+    for (auto B : {llvm::APInt(W, 0), One, High, High | One}) {
+      auto Expected = B;
+      if (!B.isNegative())
+        Expected += A.lshr(B.isZero() ? 0 : 1) * (A | ~B);
+      EXPECT_EQ(C.eval(Out, {A, B}), Expected);
+    }
+}
+
+TEST(SymMBAProductField, PreservesTheIndependentSignOfTheOtherProduct) {
+  for (bool Signed : {false, true}) {
+    SymContext C;
+    auto X = C.mkVar("x", 2), Y = C.mkVar("y", 2);
+    auto S = Signed ? C.mkAShr(C.mkNot(X), Y) : C.mkLShr(C.mkNot(X), Y);
+    auto E = C.mkAdd(C.mkMul(S, C.mkOr(C.mkAdd(X, Y), C.mkOne(2))),
+                     C.mkMul(C.mkLShr(X, Y), C.mkOr(X, C.mkNot(Y))));
+    MBAOptions O;
+    O.MaxWork = 128;
+    O.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, E, O);
+    EXPECT_LT(R.Work, O.MaxWork);
+    EXPECT_LT(R.SizeAfter, R.SizeBefore);
+    SymEvalPlan Plan(C, R.Expr);
+    for (unsigned A = 0; A < 4; ++A)
+      for (unsigned B = 0; B < 4; ++B) {
+        unsigned Inverted = A ^ 3;
+        unsigned Left = Signed && (Inverted & 2) ? 3 - (A >> B) : Inverted >> B;
+        unsigned Expected = Left * ((A + B) | 1) + (A >> B) * (A | ~B);
+        ASSERT_EQ(Plan.evalU64({A, B}), Expected & 3u);
+      }
+  }
+}
+
 TEST(SymMBAProductField, ReopensMixedScalarSumsAfterCollapsingEqualColumns) {
   SymContext C;
   auto P = C.mkVar("p", 8), A = C.mkVar("a", 8), B = C.mkVar("b", 8);
