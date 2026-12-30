@@ -10735,10 +10735,10 @@ TEST(Win64CallContract, ASmallRecordByReferenceBindsItsResultPointer) {
 }
 
 /// The C source of both views of the functions at \p Entries of \p Img.
-/// Check the caller's object before a view chooses names for its members.
+/// Check the caller's objects before a view chooses names or forwards loads.
 std::vector<std::pair<const char *, std::string>>
 bothViews(const BinaryImage &Img, const std::set<va_t> &Entries,
-          std::optional<FrameRegion> Object = std::nullopt) {
+          const std::vector<FrameRegion> &Objects = {}) {
   std::vector<std::pair<const char *, std::string>> Views;
   for (const bool LLVM : {false, true}) {
     llvm::LLVMContext Ctx;
@@ -10749,19 +10749,14 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries,
     Opts.SourceProjection = LLVM;
     const PipelineResult Lifted = Pipeline().run(Img, Ctx, Opts);
     EXPECT_TRUE(Lifted.Success) << Lifted.Error;
-    if (Object) {
+    if (!Objects.empty()) {
       SCOPED_TRACE(LLVM);
       const auto Caller = llvm::find_if(
           Lifted.MedFuncs, [](const MedFunc &F) { return F.Entry == Text; });
-      if (Caller == Lifted.MedFuncs.end() || !Caller->ObjectRegions ||
-          Caller->ObjectRegions->Regions.size() != 1) {
-        ADD_FAILURE() << "Expected a single caller object";
-      } else {
-        const auto &Actual = Caller->ObjectRegions->Regions.front();
-        EXPECT_EQ(Actual.Begin, Object->Begin);
-        EXPECT_EQ(Actual.End, Object->End);
-        EXPECT_EQ(Actual.BorrowAlignment, Object->BorrowAlignment);
-      }
+      if (Caller == Lifted.MedFuncs.end() || !Caller->ObjectRegions)
+        ADD_FAILURE() << "Expected caller frame objects";
+      else
+        EXPECT_EQ(Caller->ObjectRegions->Regions, Objects);
     }
     std::string Source;
     llvm::raw_string_ostream Out(Source);
@@ -10842,13 +10837,23 @@ TEST(Win64CallContract, FrameStorageDoesNotImplementTheSameArgumentTwice) {
     auto Image =
         makeImage(Code, {{Text, "send_record"}, {Reader, "sum_record"}}, {});
     describeSavedFrame(Image, Text + Caller.size(), 0x60);
-    for (const auto &[Route, Source] : bothViews(Image, {Text, Reader})) {
+    // A caller reload needs the complete word in MedIR. Once it is separate
+    // from the borrowed record, LLVM can forward the stored value across
+    // the call. Check the regions here and the result below, not whether
+    // optimization kept a name for the temporary.
+    std::vector<FrameRegion> Objects;
+    if (Kind == Reload)
+      Objects = {{-72, -68}, {-56, -8}};
+    else if (Kind == Argument)
+      Objects = {{-56, -8}};
+    for (const auto &[Route, Source] :
+         bothViews(Image, {Text, Reader}, Objects)) {
       SCOPED_TRACE(Route);
       EXPECT_NE(Source.find("var_m38"), std::string::npos) << Source;
       if (Kind == Argument || Kind == StackRecord) {
         EXPECT_EQ(Source.find("var_m48"), std::string::npos) << Source;
         EXPECT_EQ(Source.find("gap0["), std::string::npos) << Source;
-      } else
+      } else if (Kind == Borrow || Kind == StackBorrow)
         ASSERT_NE(Source.find("var_m48"), std::string::npos) << Source;
       const int Expected = Kind == Argument      ? 43
                            : Kind == StackRecord ? 62
@@ -10888,7 +10893,7 @@ TEST(Win64CallContract, FrameStorageIsIndependentOfListingAnImportStub) {
     if (!Whole)
       Entries.insert(Text);
     for (const auto &[Route, Source] :
-         bothViews(Image, Entries, FrameRegion{-16, 0, 16}))
+         bothViews(Image, Entries, {{-16, 0, 16}}))
       EXPECT_NE(body(Source, "wrap").find("__getmainargs("), std::string::npos)
           << Route << "\n"
           << Source;
@@ -10927,7 +10932,7 @@ TEST(Win64CallContract, AByteTransferCanEndBeforeTheTopOfTheFrame) {
     // neither address has another reader. Preserve the entire copy but
     // don't impose an address-value constraint on either operand.
     for (const auto &[Route, Source] :
-         bothViews(Image, {Text}, FrameRegion{-88, -44, 0})) {
+         bothViews(Image, {Text}, {{-88, -44, 0}})) {
       SCOPED_TRACE(Route);
       // A pointer to the source is not a pointer-sized memory access.
       // An eight-byte member would round the 44-byte record up to 48.
@@ -11054,7 +11059,7 @@ TEST(Win64CallContract, FrameStorageKeepsInteriorPointersAndObservedHomes) {
     describeSavedFrame(Image, Text + Caller.size(), 0x50);
     const FrameRegion Object{First - 0x58, -8, 16};
     for (const auto &[Route, Source] :
-         bothViews(Image, {Text, Reader}, Object)) {
+         bothViews(Image, {Text, Reader}, {Object})) {
       SCOPED_TRACE(Route);
       EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
       EXPECT_NE(Source.find("_Alignas(16)"), std::string::npos) << Source;
@@ -11116,11 +11121,11 @@ TEST(Win64CallContract, FrameStorageRequiresABoundedCursor) {
     describeSavedFrame(Image, Text + 0x4D, 0x60);
     // The lower bound excludes the home slots. The count alone does not
     // narrow the upper margin, which ends where the saved register starts.
-    std::optional<FrameRegion> Object;
+    std::vector<FrameRegion> Objects;
     if (Kind == Forward)
-      Object = FrameRegion{-72, -8};
+      Objects.push_back({-72, -8});
     for (const auto &[Route, Source] :
-         bothViews(Image, {Text, Count}, Object)) {
+         bothViews(Image, {Text, Count}, Objects)) {
       SCOPED_TRACE(Route);
       EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
       EXPECT_EQ(Source.find("gap0[") == std::string::npos, Kind == Forward)

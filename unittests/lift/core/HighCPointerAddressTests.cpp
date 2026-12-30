@@ -40079,7 +40079,7 @@ TEST(HighCPointerAddresses, ACatchContinuationFollowsItsTry) {
   OS.flush();
   EXPECT_NE(Source.find("region [0x140001268, 0x14000126E)"), std::string::npos)
       << Source;
-  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Throw = Source.find("_CxxThrowException((void *)");
   const size_t Return = Source.find("return stack_storage.var_8;");
   ASSERT_NE(Throw, std::string::npos) << Source;
   ASSERT_NE(Return, std::string::npos) << Source;
@@ -40160,7 +40160,7 @@ TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
   for (const char *Value :
        {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
     EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
-  const size_t Throw = Source.rfind("_CxxThrowException((uintptr_t)");
+  const size_t Throw = Source.rfind("_CxxThrowException((void *)");
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
 }
@@ -40177,7 +40177,7 @@ TEST(HighCPointerAddresses, AnFH4ContinuationRunsInItsParentsFrame) {
   EXPECT_NE(Source.find("int32_t sub_140001220(void) {"), std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("frame_base"), std::string::npos) << Source;
-  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Throw = Source.find("_CxxThrowException((void *)");
   const size_t Return = Source.find("return stack_storage.var_8;");
   ASSERT_NE(Throw, std::string::npos) << Source;
   ASSERT_NE(Return, std::string::npos) << Source;
@@ -40203,7 +40203,7 @@ TEST(HighCPointerAddresses, EveryFH4ContinuationKeepsItsCode) {
   for (const char *Value :
        {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
     EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
-  const size_t Throw = Source.rfind("_CxxThrowException((uintptr_t)");
+  const size_t Throw = Source.rfind("_CxxThrowException((void *)");
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
 }
@@ -40224,7 +40224,7 @@ TEST(HighCPointerAddresses, AContinuationAfterAThrowKeepsItsValue) {
       << Source;
   EXPECT_NE(Source.find("region [0x1400020AF, 0x1400020B5)"), std::string::npos)
       << Source;
-  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Throw = Source.find("_CxxThrowException((void *)");
   ASSERT_NE(Throw, std::string::npos) << Source;
   const size_t Zero = Source.find("v2 = 0;", Throw);
   const size_t One = Source.find("v2 = 1;");
