@@ -29,5 +29,9 @@ struct ExecutionRunFactoryResult {
 llvm::Expected<ExecutionRunFactoryResult>
     createBufferExecution(ExecutionCreationInput,
                           std::shared_ptr<modules::ModuleSet>);
+/// Checked supervisor calls in a caller-selected Linux kernel image or module.
+llvm::Expected<ExecutionRunFactoryResult>
+    createLinuxKernelExecution(ExecutionCreationInput,
+                               std::shared_ptr<modules::ModuleSet>);
 } // namespace neverd::emulation
 #endif

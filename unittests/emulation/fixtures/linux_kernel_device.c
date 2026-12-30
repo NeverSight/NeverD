@@ -1,0 +1,89 @@
+//===- linux_kernel_device.c - Managed buffers and device logs -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+typedef unsigned long Word;
+#define section(name) __attribute__((used, section(name)))
+section(".modinfo") static const
+    char info[] = "vermagic=6.12.0-neverd\0name=guest_device\0depends=";
+section(".gnu.linkonce.this_module") Word descriptor;
+
+struct Device;
+extern void *devm_kmalloc(struct Device *, Word, unsigned);
+extern void *devm_kmemdup(struct Device *, const void *, Word, unsigned);
+extern char *devm_kstrdup(struct Device *, const char *, unsigned);
+extern char *devm_kasprintf(struct Device *, unsigned, const char *, ...);
+extern void devm_kfree(struct Device *, void *);
+extern char *kasprintf(unsigned, const char *, ...);
+extern void kfree(void *);
+extern int sprintf(char *, const char *, ...);
+extern int strcmp(const char *, const char *);
+extern int memcmp(const void *, const void *, Word);
+extern void _dev_err(struct Device *, const char *, ...);
+extern void _dev_info(struct Device *, const char *, ...);
+extern void _dev_printk(const char *, struct Device *, const char *, ...);
+extern void _dev_emerg(struct Device *, const char *, ...);
+
+extern void __dynamic_pr_debug(void *, const char *, ...);
+extern void __dynamic_dev_dbg(void *, struct Device *, const char *, ...);
+
+int guest_debug(void *Site, struct Device *Dev) {
+  __dynamic_pr_debug(Site, "\0012trace %s %d\n", "in", -3);
+  __dynamic_dev_dbg(Site, Dev, "dev %d:%d:%d:%d:%d:%d:%d %x\n", 1, 2, 3, 4, 5,
+                    6, 7, 42);
+  __dynamic_dev_dbg(Site, 0, "no device");
+  return 42;
+}
+
+int guest_device(struct Device *Dev) {
+  unsigned char source[] = {0xff, 0x00, 0x01};
+  if ((Word)devm_kmalloc(Dev, 0, 0) != 16 || devm_kstrdup(Dev, 0, 0))
+    return 1;
+  devm_kfree(Dev, (void *)16);
+  devm_kfree(Dev, 0);
+  if (devm_kmalloc(Dev, 4097, 0))
+    return 2;
+  unsigned char *buffer = devm_kmalloc(Dev, 31, 0x100);
+  unsigned char *copy = devm_kmemdup(Dev, source, sizeof(source), 0);
+  char *label = devm_kstrdup(Dev, "sensor", 0);
+  if (!buffer || buffer[0] || buffer[30] || !copy || !label)
+    return 3;
+  if (memcmp(copy, source, sizeof(source)) || strcmp(label, "sensor"))
+    return 4;
+  source[0] = 0;
+  char *name = devm_kasprintf(Dev, 0, "%s-%u", label, copy[0]);
+  char *value = kasprintf(0, "%s=%d", name, -3);
+  if (!name || !value || strcmp(value, "sensor-255=-3"))
+    return 5;
+  if (sprintf((char *)buffer, "%s/%02x", name, 9) != 13 ||
+      strcmp((char *)buffer, "sensor-255/09"))
+    return 6;
+  _dev_info(Dev, "%s\n", value);
+  _dev_err(Dev, "%s %d %u %u %u %u %u %u\n", buffer, -5, 1, 2, 3, 4, 5, 6);
+  _dev_printk("\0014", Dev, "\0016%s", label);
+  _dev_emerg(0, "missing\n");
+  kfree(value);
+  devm_kfree(Dev, buffer);
+  devm_kfree(Dev, copy);
+  devm_kfree(Dev, label);
+  devm_kfree(Dev, name);
+  return 0;
+}
+
+int guest_bad_device(struct Device *Dev, Word Mode) {
+  char *p = Mode == 2 ? kasprintf(0, "plain") : devm_kmalloc(Dev, 8, 0);
+  if (!p)
+    return 1;
+  if (Mode == 0)
+    kfree(p);
+  else if (Mode == 1)
+    devm_kfree((struct Device *)0x4560, p);
+  else if (Mode == 2)
+    devm_kfree(Dev, p);
+  else if (Mode == 3)
+    _dev_printk("bad", Dev, "unreachable");
+  else if (Mode == 4)
+    _dev_err(Dev, "%p", p);
+  return 0;
+}

@@ -1,0 +1,167 @@
+//===- linux_kernel_memory.c - Memory pages and heap calls ---------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+typedef unsigned long Word;
+#define section(name) __attribute__((used, section(name)))
+section(".modinfo") static const
+    char info[] = "vermagic=6.12.0-neverd\0name=guest_memory\0depends=";
+section(".gnu.linkonce.this_module") Word descriptor;
+
+struct sysinfo {
+  Word uptime, loads[3];
+  Word totalram, freeram, sharedram, bufferram;
+  Word totalswap, freeswap;
+  unsigned short procs, pad;
+  Word totalhigh, freehigh;
+  unsigned mem_unit;
+  unsigned char tail[8];
+};
+extern void si_meminfo(struct sysinfo *);
+extern void *__kmalloc_node(Word, unsigned, int);
+extern void *kvmalloc_node(Word, unsigned, int);
+extern void *kvmalloc_node_noprof(Word, unsigned, int);
+extern void kvfree(void *);
+extern void kvfree_sensitive(void *, Word);
+
+// Different kernel configurations emit these prototypes under the same names.
+extern void *km_plain(Word, unsigned, int) __asm__("__kmalloc_node_noprof");
+extern void *km_bucket(Word, void *, unsigned,
+                       int) __asm__("__kmalloc_node_noprof");
+extern void *kv_plain(Word, unsigned, int) __asm__("__kvmalloc_node_noprof");
+extern void *kv_bucket(Word, void *, unsigned,
+                       int) __asm__("__kvmalloc_node_noprof");
+extern void *kv_align(Word, Word, unsigned,
+                      int) __asm__("__kvmalloc_node_noprof");
+extern void *kv_both(Word, void *, Word, unsigned,
+                     int) __asm__("__kvmalloc_node_noprof");
+
+Word guest_heap_nodes(Word mode) {
+  void *p;
+  if (mode == 0)
+    p = __kmalloc_node(23, 0x100, -1);
+  else if (mode == 1)
+    p = kvmalloc_node(23, 0x100, -1);
+  else if (mode == 2)
+    p = kvmalloc_node_noprof(23, 0x100, -1);
+  else if (mode == 3)
+    p = kv_plain(23, 0x100, -1);
+  else if (mode == 4)
+    p = kv_bucket(23, 0, 0x100, -1);
+  else if (mode == 5)
+    p = kv_align(23, 8, 0x100, -1);
+  else if (mode == 7)
+    p = km_plain(23, 0x100, -1);
+  else if (mode == 8)
+    p = km_bucket(23, 0, 0x100, -1);
+  else
+    p = kv_both(23, mode == 9 ? &descriptor : 0, mode == 10 ? 3 : 16,
+                mode == 12 ? 0x200100 : 0x100, mode == 11 ? 1 : -1);
+  if (!p || ((Word)p & 15))
+    return 1;
+  volatile unsigned char *bytes = p;
+  for (unsigned i = 0; i < 23; ++i) {
+    if (bytes[i])
+      return 2;
+    bytes[i] = 0x83;
+  }
+  kvfree_sensitive(p, mode == 13 ? 24 : 7);
+  return 42;
+}
+
+Word guest_heap_edges(void) {
+  kvfree(0);
+  kvfree_sensitive((void *)16, 4);
+  if ((Word)kvmalloc_node(0, 0, -1) != 16 || __kmalloc_node(65536, 0, -1))
+    return 1;
+  void *p = kvmalloc_node(23, 0, -1);
+  if (!p || *(volatile unsigned char *)p != 0xa5)
+    return 2;
+  kvfree(p);
+  return 42;
+}
+
+extern void *kmalloc_order(Word, unsigned, unsigned);
+extern void *kmalloc_order_trace(Word, unsigned, unsigned);
+extern void *kmalloc_large(Word, unsigned);
+extern void *__kmalloc_large_noprof(Word, unsigned);
+extern void *kmalloc_large_node(Word, unsigned, int);
+extern void *__kmalloc_large_node_noprof(Word, unsigned, int);
+extern void kfree(void *);
+
+Word guest_large_alloc(Word page, Word mode) {
+  unsigned char *p;
+  Word bytes = page * 3;
+  unsigned flags = mode & 1 ? 0 : 0x100;
+  if (mode == 0)
+    p = kmalloc_order(bytes, flags, 2);
+  else if (mode == 1) {
+    bytes = page * 2;
+    p = kmalloc_order_trace(bytes, flags, 1);
+  } else if (mode == 2)
+    p = kmalloc_large(bytes, flags);
+  else if (mode == 3) {
+    bytes = 17;
+    p = __kmalloc_large_noprof(bytes, flags);
+  } else if (mode == 4)
+    p = kmalloc_large_node(bytes, flags, -1);
+  else if (mode == 5)
+    p = __kmalloc_large_node_noprof(bytes, flags, -1);
+  else if (mode == 6)
+    p = kmalloc_order_trace(bytes, 0, 1);
+  else if (mode == 7)
+    p = kmalloc_order(page, 0, ~0U);
+  else if (mode == 8)
+    p = kmalloc_large(0, 0);
+  else if (mode == 9)
+    p = kmalloc_large_node(bytes, 0, 0);
+  else if (mode == 10)
+    p = __kmalloc_large_node_noprof(bytes, 0x200000, -1);
+  else if (mode == 11) {
+    p = kmalloc_large_node(17, 0, -1);
+    kvfree_sensitive(p, 18);
+    return 1;
+  } else if (mode == 12) {
+    if (kmalloc_large(~0UL, 0) || __kmalloc_large_noprof(page * 4 + 1, 0))
+      return 2;
+    return 42;
+  } else {
+    bytes = page + 1;
+    p = kmalloc_order_trace(bytes, flags, 1);
+  }
+  unsigned char initial = flags ? 0 : 0xa5;
+  if (!p || (Word)p % page || p[0] != initial || p[bytes - 1] != initial)
+    return 3;
+  p[0] = 42;
+  kfree(p);
+  return 42;
+}
+
+Word guest_memory_pages(Word page, Word destination) {
+  if (destination) {
+    si_meminfo((struct sysinfo *)destination);
+    return 1;
+  }
+  static struct sysinfo s;
+  volatile unsigned char *bytes = (volatile unsigned char *)&s;
+  for (unsigned i = 0; i < sizeof(s); ++i)
+    bytes[i] = 0xa5;
+  si_meminfo(&s);
+  if (s.totalram != 1024 || s.freeram != 512 || s.sharedram != 6 ||
+      s.bufferram != 12 || s.totalhigh != 128 || s.freehigh != 64 ||
+      s.mem_unit != page)
+    return 2;
+  // The syscall fills more fields than this internal kernel helper.
+  for (unsigned i = 0; i < sizeof(s); ++i) {
+    if (i >= __builtin_offsetof(struct sysinfo, totalram) &&
+        i < __builtin_offsetof(struct sysinfo, totalswap))
+      continue;
+    if (i >= __builtin_offsetof(struct sysinfo, totalhigh) &&
+        i < __builtin_offsetof(struct sysinfo, tail))
+      continue;
+    if (bytes[i] != 0xa5)
+      return 3;
+  }
+  return 42;
+}

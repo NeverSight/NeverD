@@ -1,0 +1,156 @@
+//===- LinuxKernelDelay.cpp - Observed module delay calls ----------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Replay a single caller's waits. The requested delay is an ABI argument,
+/// not a measurement of the elapsed time or the phase of the tick counter.
+
+#include "../../../runtime/ExecutionJSONParsing.h"
+#include "LinuxKernelImage.h"
+
+#include "neverd/emulation/CPU.h"
+
+#include "llvm/Support/Endian.h"
+
+namespace neverd::emulation::linux_supervisor {
+namespace {
+namespace j = llvm::json;
+using namespace execution_json;
+
+constexpr size_t MaxDelays = 4096;
+constexpr uint32_t TaskUninterruptible = 2;
+constexpr uint32_t TaskIdle = TaskUninterruptible | 0x400;
+constexpr uint64_t NSPerUS = 1000, NSPerMS = 1000000;
+
+llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
+                        const linux_model::GKIContract *GKI) {
+  auto Name = O.getString("op").value_or("");
+  D.Function = Name.str();
+  auto Elapsed = number(O.get("elapsed_ns"), "elapsed_ns");
+  if (!Elapsed)
+    return Elapsed.takeError();
+  if (*Elapsed > INT64_MAX)
+    return failure("delay elapsed_ns exceeds signed ktime");
+  uint64_t MinimumTicks = 0;
+  if (Name == "usleep_range" || Name == "usleep_range_state") {
+    if (auto E =
+            keys(O, {"op", "min_us", "max_us", "state", "elapsed_ns", "ticks"}))
+      return E;
+    auto Min = number(O.get("min_us"), "min_us");
+    if (!Min)
+      return Min.takeError();
+    auto Max = number(O.get("max_us"), "max_us");
+    if (!Max)
+      return Max.takeError();
+    if (*Min > *Max || *Max > INT64_MAX / NSPerUS || *Elapsed < *Min * NSPerUS)
+      return failure("invalid delay range or elapsed_ns below min_us");
+    D.First = *Min;
+    D.Second = *Max;
+    if (Name == "usleep_range_state") {
+      auto State = number(O.get("state"), "state");
+      if (!State)
+        return State.takeError();
+      if (*State != TaskUninterruptible && *State != TaskIdle)
+        return failure("unsupported delay state");
+      D.State = *State;
+    } else if (O.get("state"))
+      return failure("usleep_range has no state argument");
+  } else {
+    llvm::StringRef Key;
+    if (Name == "msleep")
+      Key = "msecs";
+    else if (Name == "__udelay")
+      Key = "usecs";
+    else if (Name == "__ndelay")
+      Key = "nsecs";
+    else if (Name == "__const_udelay")
+      Key = "xloops";
+    else
+      return failure("unsupported delay operation");
+    if (auto E = keys(O, {"op", Key, "elapsed_ns", "ticks"}))
+      return E;
+    auto Value = number(O.get(Key), Key);
+    if (!Value)
+      return Value.takeError();
+    D.First = *Value;
+    if (Name == "msleep") {
+      if (*Value > INT32_MAX || *Elapsed < *Value * NSPerMS)
+        return failure("invalid msleep duration or elapsed_ns below msecs");
+      MinimumTicks = D.After.minimumSleepTicks(*Value);
+      if (GKI && GKI->ExtraSleepTick)
+        ++MinimumTicks;
+    }
+  }
+  if (D.After.Jiffies) {
+    auto Ticks = number(O.get("ticks"), "ticks");
+    if (!Ticks)
+      return Ticks.takeError();
+    if (*Ticks < MinimumTicks)
+      return failure("delay ticks below msleep timeout");
+    // Linux unsigned long jiffies wraps, unlike ktime_t observations.
+    *D.After.Jiffies += *Ticks;
+  } else if (O.get("ticks"))
+    return failure("delay ticks require jiffies");
+  for (auto *Clock : {&D.After.MonotonicNS, &D.After.RealtimeNS,
+                      &D.After.BoottimeNS, &D.After.TAINs, &D.After.RawNS}) {
+    if (!*Clock)
+      continue;
+    if (**Clock > INT64_MAX - *Elapsed)
+      return failure("delay overflows a kernel clock");
+    **Clock += *Elapsed;
+  }
+  return llvm::Error::success();
+}
+} // namespace
+
+llvm::Expected<std::vector<KernelDelay>>
+decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
+             const linux_model::GKIContract *GKI) {
+  const auto *A = Input.getAsArray();
+  if (!A || A->empty() || A->size() > MaxDelays)
+    return failure("delays requires 1 to 4096 records");
+  std::vector<KernelDelay> Records;
+  Records.reserve(A->size());
+  for (const auto &V : *A) {
+    const auto *O = V.getAsObject();
+    if (!O)
+      return failure("expected a delay object");
+    KernelDelay D;
+    D.After = Records.empty() ? Initial : Records.back().After;
+    if (auto E = decodeDelay(*O, D, GKI))
+      return std::move(E);
+    Records.push_back(std::move(D));
+  }
+  return Records;
+}
+
+llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
+                                      llvm::StringRef Name, uint64_t First,
+                                      uint64_t Second, uint32_t State) {
+  if (NextDelay == Delays.size())
+    return failure("kernel delay observations exhausted");
+  const auto &D = Delays[NextDelay];
+  if (Name == "msleep")
+    First = uint32_t(First);
+  if (Name != D.Function || First != D.First ||
+      ((Name == "usleep_range" || Name == "usleep_range_state") &&
+       Second != D.Second) ||
+      (Name == "usleep_range_state" && State != D.State))
+    return failure("kernel delay does not match observation");
+  if (D.After.Jiffies) {
+    uint8_t Bytes[8];
+    if (sizeof(Bytes) >
+        limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
+      return failure("kernel memory helper budget exhausted");
+    llvm::support::endian::write64le(Bytes, *D.After.Jiffies);
+    if (auto E = CPU.writeBacking(JiffiesBase, Bytes))
+      return E;
+    Transferred += sizeof(Bytes);
+  }
+  Time = D.After;
+  ++NextDelay;
+  return llvm::Error::success();
+}
+} // namespace neverd::emulation::linux_supervisor

@@ -18,6 +18,22 @@
 
 namespace neverd::limits::emulation {
 
+/// Supervisor image, module sections, service gates and two private stacks.
+inline constexpr uint64_t kLinuxKernelDefaultRAM = 128ULL << 20;
+inline constexpr uint64_t kLinuxKernelMaxRAM = 512ULL << 20;
+inline constexpr uint64_t kLinuxKernelStackBytes = 64ULL << 10;
+inline constexpr uint64_t kLinuxKernelMaxTaskBytes = 64ULL << 10;
+inline constexpr uint64_t kLinuxKernelMaxPerCPUBytes = 1ULL << 20;
+inline constexpr uint64_t kLinuxKernelMaxImports = 4096;
+inline constexpr uint64_t kLinuxKernelMaxDependencies = 64;
+inline constexpr uint64_t kLinuxKernelMaxRelocations = 1ULL << 20;
+inline constexpr uint64_t kLinuxKernelMaxServiceBytes = 64ULL << 20;
+inline constexpr uint64_t kLinuxKernelMaxHeap = 64ULL << 20;
+inline constexpr uint64_t kLinuxKernelMaxAllocations = 4096;
+inline constexpr uint64_t kLinuxKernelMaxLogRecords = 128;
+inline constexpr uint64_t kLinuxKernelMaxLogBytes = 512;
+inline constexpr uint64_t kLinuxKernelMaxFormatBytes = 4096;
+
 /// Bytes a Linux process's file catalogue holds: declared file and link
 /// contents, every declared path with its terminator, write reservations,
 /// device state and standard input.

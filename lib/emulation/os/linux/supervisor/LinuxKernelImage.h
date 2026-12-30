@@ -1,0 +1,685 @@
+//===- LinuxKernelImage.h - Supervisor image layout -------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_EMULATION_LINUXKERNELIMAGE_H
+#define NEVERD_EMULATION_LINUXKERNELIMAGE_H
+
+#include "../LinuxGKI.h"
+#include "LinuxKernelDMI.h"
+#include "LinuxKernelDrivers.h"
+#include "LinuxKernelTimers.h"
+
+#include "neverd/emulation/IntegerABI.h"
+#include "neverd/emulation/Limits.h"
+#include "neverd/emulation/ModuleBinding.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelExports.h"
+
+#include "llvm/ADT/StringMap.h"
+#include "llvm/Support/JSON.h"
+
+#include <set>
+
+namespace llvm::json {
+class Value;
+}
+
+namespace neverd::emulation::linux_supervisor {
+constexpr uint64_t PageSize = 4096;
+constexpr uint64_t LowModuleBase = 0x40000000;
+constexpr uint64_t Arm64GuestBase = LowModuleBase;
+constexpr uint64_t StackBytes = limits::emulation::kLinuxKernelStackBytes;
+constexpr uint64_t StackBase = 0x70000000;
+constexpr uint64_t HeapBase = 0x60000000;
+// Within signed PC32 range of standalone x86 modules and ADRP range of
+// arm64 modules. Handles are opaque and deliberately have no mapped bytes.
+constexpr uint64_t CacheTableBase = 0x30000000;
+constexpr uint64_t CacheHandleBase = CacheTableBase + 2 * PageSize;
+constexpr uint64_t JiffiesBase = CacheHandleBase + 2 * PageSize;
+constexpr uint64_t TimerBucketBase = JiffiesBase + 2 * PageSize;
+// One unmapped page per opaque external object. The module area and
+// private helpers have disjoint ranges, also at the largest import count.
+constexpr uint64_t OpaqueBase = 0x32000000;
+static_assert(OpaqueBase +
+                  limits::emulation::kLinuxKernelMaxImports * PageSize <=
+              Arm64GuestBase);
+constexpr uint64_t CallStackBase = StackBase + StackBytes + PageSize;
+constexpr uint64_t ReturnPC = CallStackBase + StackBytes + PageSize;
+constexpr uint64_t CallReturnPC = ReturnPC + 16;
+constexpr uint64_t CallbackReturnPC = ReturnPC + 32;
+constexpr uint64_t ReservedBytes = 2 * StackBytes + PageSize;
+constexpr uint64_t GateStride = 16;
+
+struct ImageRange {
+  uint64_t Original, Guest, Size, CodeSize;
+};
+
+struct ExportTarget {
+  uint64_t Address;
+  std::optional<uint32_t> Version;
+  bool Code;
+};
+
+// BusFunction is internal. Only an explicit bus registration on a module
+// with a linked kernel may select this kind.
+enum class ImportKind { Function, Opaque, Data, PerCPU, BusFunction };
+struct KernelImport {
+  ImportKind Kind;
+  // PerCPU relocations use an offset from the guest's GS or TPIDR_EL1 base.
+  uint64_t Address = 0;
+  uint64_t Size = 0;
+  bool Writable = false;
+  // Only explicitly selected i386 data pages use a direct-map address.
+  uint32_t I386PageOffset = 0;
+};
+
+/// Earlier supplied images and explicit standalone module observations.
+struct KernelProviders {
+  llvm::StringMap<ExportTarget> Exports;
+  llvm::StringMap<KernelImport> Declarations;
+  bool QSpinlocks = false;
+  bool QRWLocks = false;
+  // In shared mode, check for unused names once after the primary link.
+  bool ShareImports = false;
+  llvm::Error
+  checkDeclarations(const std::map<std::string, KernelImport> &Used) const;
+  bool empty() const {
+    return Exports.empty() && Declarations.empty() && !QSpinlocks && !QRWLocks;
+  }
+  uint64_t NextModule = 0;
+  llvm::Error append(Arch ISA, const ModuleMappingPlan &Plan);
+};
+
+/// Machine-order register for a standalone __x86_indirect_thunk_<reg>.
+/// The gate executes the register jump on the checked guest CPU.
+std::optional<uint8_t> x86IndirectThunkRegister(llvm::StringRef Name,
+                                                bool I386);
+
+/// The service runs before the instruction at ServiceOffset. Both values
+/// are byte counts in immutable, guest-executed import text.
+struct KernelGateCode {
+  unsigned Size;
+  unsigned ServiceOffset = 0;
+};
+struct KernelGate {
+  std::string Name;
+  KernelGateCode Code;
+};
+
+bool isCompletionWait(llvm::StringRef Name);
+inline bool isRWSpin(llvm::StringRef Name) {
+  return Name.starts_with("_raw_read_") || Name.starts_with("_raw_write_");
+}
+std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
+                                           uint8_t *Gate);
+
+/// Owned by the published instance. Only original file-backed code may start
+/// a call. A module may have a different translation for every allocated
+/// section.
+struct KernelLayout final : ModuleRuntimeData {
+  bool Relocatable = false;
+  std::optional<uint64_t> AnalysisBase;
+  std::optional<uint32_t> KernelPageSize;
+  std::optional<ImageRange> PerCPU;
+  std::vector<ImageRange> Ranges;
+  /// Sorted arm64 literal slots can share an executable page with code.
+  std::vector<uint64_t> BootPointers;
+  std::map<uint64_t, KernelGate> Imports;
+  std::map<std::string, KernelImport> DeclaredImports;
+  llvm::StringMap<ExportTarget> Exports;
+  uint64_t Relocations = 0;
+  uint64_t BoundSymbols = 0, CheckedVersions = 0;
+  const void *typeID() const override {
+    static const char Kind = 0;
+    return &Kind;
+  }
+  bool executable(uint64_t Address, uint64_t Size = 1) const;
+  const ImageRange *range(uint64_t Address) const;
+  void recordExports(Arch ISA, llvm::ArrayRef<LinuxKernelExport> Entries,
+                     ModuleMappingPlan &Plan);
+  llvm::Expected<std::optional<uint64_t>>
+  resolveSymbol(llvm::StringRef,
+                const std::optional<modules::ModuleSymbol> &) const override;
+};
+
+/// The CPU seen by x86_match_cpu. Neither CPUID on the host nor the
+/// release string determines the layout of kernel match tables.
+struct KernelX86CPU {
+  enum class IDLayout { Legacy, Flags, Typed, Platform };
+  IDLayout Format = IDLayout::Legacy;
+  unsigned Vendor = 0, Family = 0, Model = 0, Stepping = 0;
+  unsigned Type = 0, PlatformID = 0;
+  bool Hybrid = false;
+  std::set<unsigned> Features;
+  bool typed() const {
+    return Format == IDLayout::Typed || Format == IDLayout::Platform;
+  }
+  static llvm::Expected<KernelX86CPU> decode(const llvm::json::Value &Input);
+  llvm::json::Object report() const;
+  llvm::Expected<uint64_t> match(ExecutionBackend &CPU, uint64_t Address,
+                                 uint64_t &Transferred) const;
+};
+
+/// An explicit si_meminfo observation in guest pages. It does not change
+/// the allocation arena or report the host's RAM.
+struct KernelMemoryPages {
+  LinuxSystemInfo Info;
+  static llvm::Expected<KernelMemoryPages>
+  decode(const llvm::json::Value &Input, bool I386, uint32_t PageBytes);
+  llvm::json::Object report() const;
+  llvm::Error write(ExecutionBackend &CPU, uint64_t Address,
+                    uint64_t &Transferred) const;
+};
+
+/// A deterministic workload-owned allocator. The caller supplies the size
+/// and initial contents of ordinary allocations. No host pointers escape.
+struct KernelHeap {
+  // CONFIG_SLAB_BUCKETS inserts an argument after size. Newer kvmalloc
+  // also takes an alignment. Neither change renames the import.
+  struct NodeABI {
+    std::optional<bool> SlabBuckets, KVMallocAlign;
+  } Node;
+  uint64_t Size = 0;
+  uint8_t Fill = 0;
+  uint64_t InUse = 0, Peak = 0, Allocations = 0, Frees = 0, Failed = 0;
+  enum class Allocator {
+    Guest,
+    TTY,
+    USB,
+    DeviceClass,
+    Slab,
+    URB,
+    IRQDomain,
+    BucketTable,
+    NetworkNamespace,
+    NetDevice
+  };
+  struct Allocation {
+    uint64_t Block, Requested;
+    Allocator Source;
+    std::optional<uint64_t> Device;
+  };
+  uint64_t Managed = 0, ManagedLive = 0;
+  std::map<uint64_t, Allocation> Live;
+  std::map<uint64_t, std::set<uint64_t>> Free;
+  /// Byte offsets of guest pointers in kmalloc_caches to object sizes.
+  std::map<uint64_t, uint64_t> Caches;
+  llvm::Expected<uint64_t>
+  allocateNode(ExecutionBackend &CPU, const IntegerABI &ABI,
+               llvm::StringRef Name, const uint64_t (&Args)[3],
+               uint64_t &Transferred, uint64_t Minimum = 0);
+  llvm::Expected<uint64_t> allocateFromCache(ExecutionBackend &CPU,
+                                             uint64_t Handle, uint32_t Flags,
+                                             std::optional<uint64_t> Count,
+                                             uint64_t &Transferred);
+  /// Minimum controls the physical block, Count the valid request length.
+  llvm::Expected<uint64_t> allocate(ExecutionBackend &CPU, uint64_t Count,
+                                    uint32_t Flags, uint64_t &Transferred,
+                                    std::optional<uint64_t> Device = {},
+                                    Allocator Source = Allocator::Guest,
+                                    uint64_t Minimum = 0);
+  /// ZeroBytes is a prefix of the request. Only kfree_sensitive clears the
+  /// entire allocator block, represented by std::nullopt.
+  llvm::Error release(ExecutionBackend &CPU, uint64_t Address,
+                      std::optional<uint64_t> ZeroBytes, uint64_t &Transferred,
+                      std::optional<uint64_t> Device = {},
+                      Allocator Source = Allocator::Guest);
+};
+
+/// Clock observations. An initial jiffies offset and clock offsets
+/// cannot be recovered from the tick frequency.
+struct KernelTime {
+  std::optional<uint64_t> Jiffies, TickHz;
+  std::optional<uint64_t> MonotonicNS, RealtimeNS, BoottimeNS, TAINs, RawNS;
+  uint64_t minimumSleepTicks(uint32_t Msecs) const;
+};
+
+/// One closed Open Firmware property set per node. A device, its fwnode
+/// and its device_node are distinct typed guest identities.
+struct KernelDeviceTree {
+  static constexpr uint64_t Base = 0x31000000;
+  enum class Handle { Device, FirmwareNode, OFNode };
+  struct Property {
+    size_t Offset, Length;
+  };
+  std::map<std::pair<Handle, uint64_t>, size_t> Handles;
+  std::vector<llvm::StringMap<Property>> Nodes;
+  std::vector<uint8_t> Data;
+  uint64_t Properties = 0, Bytes = 0;
+  bool EmptyOFStringIsMalformed = false;
+};
+llvm::Expected<KernelDeviceTree>
+decodeDeviceTree(const llvm::json::Value &Input);
+
+/// Ordered __request_module calls in a standalone module. Borrow the kernel
+/// format grammar, never run a host loader or infer module availability.
+class KernelModuleRequests {
+  struct Request {
+    std::string Name;
+    bool Wait;
+    int32_t Result;
+  };
+  std::vector<Request> Items;
+  size_t Next = 0;
+
+public:
+  static llvm::Expected<KernelModuleRequests> decode(const llvm::json::Value &V,
+                                                     bool I386);
+  bool empty() const { return Items.empty(); }
+  llvm::Expected<uint64_t> consume(uint8_t Wait, llvm::StringRef Name);
+  llvm::json::Object report() const;
+};
+
+/// Read-only snapshots of page-aligned guest I/O memory. Each successful
+/// mapping owns private backing until the matching iounmap.
+class KernelIOMappings {
+public:
+  static constexpr uint64_t Base = 0x3c000000;
+  static bool handles(llvm::StringRef Name);
+  static llvm::Expected<KernelIOMappings> decode(const llvm::json::Value &Input,
+                                                 GuestArchitecture ISA,
+                                                 uint32_t Granule);
+  bool empty() const { return Requests.empty(); }
+  bool contains(uint64_t Address) const;
+  unsigned addressBits() const { return empty() ? 0 : AddressBits; }
+  uint64_t reserved() const { return Reserved; }
+  llvm::Error enter(ExecutionBackend &CPU, const IntegerABI &ABI,
+                    llvm::StringRef Name, const uint64_t (&Args)[3]);
+  llvm::json::Object report() const;
+
+private:
+  struct Request {
+    std::string Function;
+    uint64_t Physical, Size, Page, Offset;
+    std::optional<uint64_t> Protection;
+    std::vector<uint8_t> Storage;
+    bool Active = false;
+    uint64_t address() const { return Storage.empty() ? 0 : Page + Offset; }
+  };
+  std::vector<Request> Requests;
+  uint64_t Reserved = 0, Next = 0, Released = 0;
+  unsigned AddressBits = 64;
+};
+
+/// Ordered synchronous firmware requests. Successful calls own separate
+/// read-only mappings until the module releases their descriptor.
+struct KernelFirmware {
+  static constexpr uint64_t Base = 0x38000000;
+  struct Request {
+    std::string Function, Name;
+    uint64_t Device = 0, Error = 0, Address = 0;
+    std::vector<uint8_t> Storage;
+    bool Active = false;
+  };
+  std::vector<Request> Requests;
+  uint64_t Reserved = 0, Next = 0, Active = 0, Released = 0;
+  static bool isRequest(llvm::StringRef Name);
+  llvm::Error release(ExecutionBackend &CPU, uint64_t Address);
+};
+llvm::Expected<KernelFirmware> decodeFirmware(const llvm::json::Value &Input,
+                                              bool I386);
+
+/// An observed delay at the module ABI boundary. Only a matching call
+/// commits the validated clock samples and guest jiffies word.
+struct KernelDelay {
+  std::string Function;
+  uint64_t First = 0, Second = 0;
+  uint32_t State = 0;
+  KernelTime After;
+};
+llvm::Expected<std::vector<KernelDelay>>
+decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
+             const linux_model::GKIContract *GKI);
+
+/// One observed access to a driver-owned register map. Map identifies
+/// the opaque guest pointer, never an address to access on the host.
+struct RegmapTransaction {
+  std::string Function;
+  uint64_t Map = 0;
+  uint32_t Register = 0, Value = 0, Mask = 0, Error = 0;
+  bool Force = false, Changed = false;
+  uint32_t Width = 1;
+  std::vector<uint8_t> Bytes;
+};
+llvm::Expected<std::vector<RegmapTransaction>>
+decodeRegmap(const llvm::json::Value &Input, bool I386);
+
+/// Only this window represents user memory for the module's uaccess
+/// helpers. File offsets remain kernel loff_t values on every ABI.
+struct KernelUserBuffer {
+  static constexpr uint64_t Base = 0x68000000;
+  uint64_t Size = 0;
+  uint64_t ToUser = 0, FromUser = 0, ZeroFilled = 0, Faults = 0;
+  enum class Operation {
+    None,
+    Read,
+    Write,
+    MemoryRead,
+    CopyTo,
+    CopyFrom,
+    RawCopyFrom
+  };
+  Operation operation(llvm::StringRef Name, bool Arm64) const;
+  uint64_t prefix(uint64_t Address, uint64_t Count) const;
+  bool overlaps(uint64_t Address, uint64_t Count) const;
+};
+static_assert(HeapBase + limits::emulation::kLinuxKernelMaxHeap <
+              KernelUserBuffer::Base);
+static_assert(KernelUserBuffer::Base +
+                  limits::emulation::kLinuxKernelMaxServiceBytes <
+              StackBase);
+
+/// An observation at i2c_transfer, __i2c_transfer or the single-buffer
+/// client wrapper. The handle is compared without following it.
+struct I2CTransaction {
+  struct Message {
+    uint16_t Address = 0, Flags = 0, Length = 0;
+    std::vector<uint8_t> Bytes;
+    bool input() const { return Flags & 0x0001; }
+    bool receiveLength() const { return Flags & 0x0400; }
+  };
+  std::string Function;
+  uint64_t Handle = 0;
+  std::vector<Message> Messages;
+  uint16_t Completed = 0, Error = 0;
+};
+llvm::Expected<std::vector<I2CTransaction>>
+decodeI2C(const llvm::json::Value &Input, bool I386);
+
+/// One transaction at the Linux i2c_smbus_* API boundary. Client is an
+/// opaque guest i2c_client pointer. Word values already use CPU byte order.
+struct SMBusTransaction {
+  enum class Protocol { Byte, ByteData, WordData, Block, I2CBlock };
+  Protocol Kind = Protocol::Byte;
+  std::string Function;
+  uint64_t Client = 0;
+  bool IsRead = false;
+  uint8_t Command = 0, Length = 0;
+  uint16_t Value = 0, Error = 0;
+  std::vector<uint8_t> Bytes;
+};
+llvm::Expected<std::vector<SMBusTransaction>>
+decodeSMBus(const llvm::json::Value &Input, bool I386);
+
+/// An ordered observation at the synchronous Linux USB control API.
+/// The device is a guest pointer. The supervisor never follows it.
+struct USBControlTransaction {
+  std::string Function;
+  uint64_t Device = 0;
+  uint32_t PipeOrEndpoint = 0, Timeout = 0, MemFlags = 0;
+  uint16_t Value = 0, Index = 0, Length = 0, Error = 0, Transferred = 0;
+  uint8_t Request = 0, RequestType = 0;
+  std::vector<uint8_t> Bytes;
+  bool input() const { return RequestType & 0x80; }
+};
+llvm::Expected<std::vector<USBControlTransaction>>
+decodeUSBControl(const llvm::json::Value &Input, bool I386);
+
+/// Explicit initializer writes for a non-RT, non-debug LP64 mutex.
+/// The presence of vendor fields alone does not imply they are cleared.
+enum class KernelMutexLayout { LP64OSQ, LP64OSQClearOEM };
+
+/// Non-RT rw_semaphore with an optimistic spin queue and wait_list.
+/// The initializer may clear three additional Android words on LP64.
+enum class KernelRWSemLayout { ListOSQ, ListOSQClearAndroid };
+
+/// Byte offsets from the selected kernel's LP64 struct sk_buff. A kernel
+/// release alone cannot determine them, even for the same architecture.
+struct KernelSocketBufferLayout {
+  uint32_t Size, Length, DataLength, Tail, End, Head, Data;
+  static llvm::Expected<KernelSocketBufferLayout>
+  decode(const llvm::json::Value &Input);
+  llvm::json::Object report() const;
+};
+
+/// Only decoded, admitted supervisor inputs can cross a model boundary.
+/// Inspecting the instruction leaves its state unchanged until it is charged.
+struct KernelX86Instruction {
+  enum class Kind { CPUID, In, Out };
+  Kind Operation;
+  uint32_t Size;
+  unsigned Bytes;
+  std::optional<uint8_t> Immediate;
+  static llvm::Expected<std::optional<KernelX86Instruction>>
+  inspect(ExecutionBackend &CPU, uint64_t PC, uint32_t Size);
+  llvm::Error advance(ExecutionBackend &CPU, uint64_t &PC) const;
+};
+
+struct KernelServices;
+class KernelCPUID {
+public:
+  static constexpr uint64_t ReturnGate = ReturnPC + 48;
+  static llvm::Expected<KernelCPUID> decode(const llvm::json::Value &Input,
+                                            KernelImports &Imports, bool I386);
+  bool empty() const { return Queries.empty(); }
+  bool paravirtual() const { return Slot.has_value(); }
+  llvm::json::Object report() const;
+  llvm::Error execute(ExecutionBackend &CPU, const KernelX86Instruction &I,
+                      uint64_t &PC);
+  llvm::Error call(KernelServices &Services, ExecutionBackend &CPU,
+                   const IntegerABI &ABI);
+
+private:
+  struct Query {
+    bool PV;
+    uint32_t Leaf, Subleaf, A, B, C, D;
+  };
+  llvm::Expected<Query> match(bool PV, uint32_t Leaf, uint32_t Subleaf) const;
+  std::vector<Query> Queries;
+  size_t Next = 0;
+  std::optional<uint64_t> Slot;
+};
+
+/// Ordered guest port transactions. The same records serve x86 IN/OUT
+/// instructions and the arm64 logic_pio helper ABI.
+class KernelPortIO {
+public:
+  static llvm::Expected<KernelPortIO> decode(const llvm::json::Value &Input);
+  bool empty() const { return Transactions.empty(); }
+  llvm::json::Object report() const;
+
+  llvm::Error logic(ExecutionBackend &CPU, const IntegerABI &ABI,
+                    llvm::StringRef Name, uint64_t First, uint64_t Second);
+
+  llvm::Error execute(ExecutionBackend &CPU, const KernelX86Instruction &I,
+                      uint64_t &PC);
+
+private:
+  struct Transaction {
+    bool Input;
+    unsigned Bytes;
+    uint16_t Port;
+    uint32_t Value;
+  };
+  llvm::Expected<uint32_t> match(bool Input, unsigned Bytes, uint64_t Port,
+                                 uint64_t Value) const;
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+
+/// Requests allocated by the guest and still idle, with no USB device.
+struct KernelURBs {
+  unsigned Size = 0;
+  static bool handles(llvm::StringRef Name);
+  llvm::Error enter(KernelServices &Services, ExecutionBackend &CPU,
+                    const IntegerABI &ABI, llvm::StringRef Name, uint64_t First,
+                    uint32_t Flags);
+  llvm::json::Object report() const;
+
+private:
+  std::map<uint64_t, uint32_t> Live;
+  uint64_t Allocated = 0, Freed = 0, Failed = 0;
+};
+
+/// Imported helpers are bounded by this workload's guest memory and budget.
+struct KernelServices {
+  KernelTime Time;
+  KernelDeviceTree Tree;
+  KernelFirmware Firmware;
+  KernelIOMappings IOMappings;
+  KernelPortIO Ports;
+  KernelCPUID CPUID;
+  KernelURBs URBs;
+  KernelModuleRequests ModuleRequests;
+  KernelDrivers Drivers;
+  KernelDeferredWork DeferredWork;
+  KernelTimers Timers;
+  std::optional<KernelDriverPolicy> DriverPolicy;
+  std::optional<KernelDMI> DMI;
+  KernelUserBuffer UserBuffer;
+  /// Explicit byte stream shared by scalar and buffer random helpers.
+  std::vector<uint8_t> RandomBytes;
+  size_t NextRandomByte = 0;
+  std::vector<KernelDelay> Delays;
+  size_t NextDelay = 0;
+  /// Kernel ABI granule for helpers such as sysfs_emit. The checked
+  /// execution backend still validates memory in its own mapping units.
+  std::optional<uint32_t> KernelPageSize;
+  std::vector<RegmapTransaction> Regmap;
+  size_t NextRegisterAccess = 0;
+  std::vector<I2CTransaction> I2C;
+  size_t NextI2CAccess = 0;
+  std::vector<SMBusTransaction> SMBus;
+  size_t NextSMBusAccess = 0;
+  std::vector<USBControlTransaction> USBControl;
+  size_t NextUSBControl = 0;
+  /// Single caller identity shared by explicitly selected non-RT locks.
+  std::optional<uint64_t> MutexOwner;
+  std::optional<KernelMutexLayout> MutexLayout;
+  std::optional<KernelRWSemLayout> RWSemLayout;
+  std::optional<bool> ClearRWSemReader;
+  std::optional<KernelSocketBufferLayout> SocketBuffer;
+  bool QSpinlocks = false;
+  bool QRWLocks = false;
+  unsigned XArrayMarkShift = 0;
+  std::optional<linux_model::WaitQueueABI> WaitQueue;
+  bool WaitForCompletionState = true;
+  std::optional<linux_model::BoolPrefixes> Kstrtobool;
+  std::optional<bool> StackMatchNumber;
+  std::optional<bool> MemscanByte;
+  std::map<std::string, uint64_t> Calls;
+  uint64_t Transferred = 0;
+  KernelHeap Heap;
+  std::optional<KernelMemoryPages> MemoryPages;
+  linux_model::BitmapABI Bitmap;
+  std::optional<KernelX86CPU> X86CPU;
+  struct LogRecord {
+    std::string Text;
+    std::optional<unsigned> Level;
+    std::optional<unsigned> DRMCategory;
+    std::optional<uint64_t> Device, DebugDescriptor;
+    bool Newline = false, Continuation = false;
+  };
+  std::vector<LogRecord> Log;
+  llvm::Error enter(ExecutionBackend &CPU, const IntegerABI &ABI,
+                    llvm::StringRef Name);
+  llvm::Error timeCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                       llvm::StringRef Name, uint64_t Argument);
+  llvm::Expected<uint64_t> propertyCall(ExecutionBackend &CPU,
+                                        const IntegerABI &ABI,
+                                        llvm::StringRef Name, uint64_t Handle,
+                                        uint64_t Key, uint64_t Third);
+  llvm::Expected<uint64_t> requestFirmware(ExecutionBackend &CPU,
+                                           llvm::StringRef Function,
+                                           uint64_t Output, uint64_t Name,
+                                           uint64_t Device);
+  llvm::Error delayCall(ExecutionBackend &CPU, llvm::StringRef Name,
+                        uint64_t First, uint64_t Second, uint32_t State);
+  llvm::Error initRWSem(ExecutionBackend &CPU, const IntegerABIInfo &Info,
+                        uint64_t Address);
+  llvm::Error rwsemCall(ExecutionBackend &CPU, const IntegerABIInfo &Info,
+                        llvm::StringRef Name, uint64_t Address);
+  llvm::Error mutexCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                        llvm::StringRef Name, uint64_t Address);
+  llvm::Error spinCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                       llvm::StringRef Name, uint64_t Address);
+  llvm::Expected<uint64_t> arrayCall(ExecutionBackend &CPU, uint64_t Address,
+                                     llvm::StringRef Name, uint32_t Min = 0,
+                                     uint32_t Max = 0);
+  llvm::Error completionCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                             llvm::StringRef Name, uint64_t Address,
+                             uint64_t Timeout);
+  llvm::Expected<uint64_t> socketBufferCall(ExecutionBackend &CPU,
+                                            llvm::StringRef Name,
+                                            uint64_t Address, uint32_t Count);
+  llvm::Expected<uint64_t> socketQueueCall(ExecutionBackend &CPU,
+                                           llvm::StringRef Name, uint64_t Head,
+                                           uint64_t Packet);
+  llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
+                                         llvm::StringRef Name, uint64_t Head,
+                                         uint64_t Entry);
+  llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,
+                                      const IntegerABI &ABI,
+                                      llvm::StringRef Name, uint64_t Map,
+                                      uint32_t Register, uint64_t Value);
+  llvm::Expected<uint64_t> smbusCall(ExecutionBackend &CPU,
+                                     const IntegerABI &ABI,
+                                     llvm::StringRef Name, uint64_t Client,
+                                     uint8_t Second, uint64_t Third);
+  llvm::Expected<uint64_t> bufferCall(ExecutionBackend &CPU,
+                                      const IntegerABI &ABI,
+                                      KernelUserBuffer::Operation Op,
+                                      llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> i2cCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                                   llvm::StringRef Name,
+                                   llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> usbControlCall(ExecutionBackend &CPU,
+                                          const IntegerABI &ABI,
+                                          llvm::StringRef Name,
+                                          llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<bool> matchesInput(ExecutionBackend &CPU, uint64_t Address,
+                                    llvm::ArrayRef<uint8_t> Expected,
+                                    llvm::StringRef Kind);
+  llvm::Expected<std::string> string(ExecutionBackend &CPU, uint64_t Address,
+                                     uint64_t Count);
+  llvm::Expected<uint64_t> duplicateText(ExecutionBackend &CPU,
+                                         std::string Text, uint32_t Flags,
+                                         std::optional<uint64_t> Device);
+  llvm::Expected<uint64_t> stringCall(ExecutionBackend &CPU,
+                                      llvm::StringRef Name, uint64_t A,
+                                      uint64_t B, uint64_t C);
+  static bool bitmapHelper(llvm::StringRef Name);
+  llvm::Expected<uint64_t> bitmapCall(ExecutionBackend &CPU,
+                                      const IntegerABI &ABI,
+                                      llvm::StringRef Name, uint64_t A,
+                                      uint64_t B, uint64_t C);
+  llvm::Expected<uint64_t> numberCall(ExecutionBackend &CPU,
+                                      const IntegerABI &ABI,
+                                      llvm::StringRef Name, uint64_t A,
+                                      uint64_t B, uint64_t C);
+  llvm::Expected<uint64_t> print(ExecutionBackend &CPU, const IntegerABI &ABI,
+                                 llvm::StringRef Name);
+  struct WordOutput {
+    uint64_t Address;
+    uint32_t Value;
+  };
+  llvm::Error storePatches(ExecutionBackend &CPU,
+                           llvm::ArrayRef<BackingPatch> Patches);
+  llvm::Error storeWords(ExecutionBackend &CPU,
+                         llvm::ArrayRef<WordOutput> Outputs);
+  llvm::Error store(ExecutionBackend &CPU, uint64_t Address,
+                    llvm::ArrayRef<uint8_t> Bytes);
+};
+
+llvm::Expected<ModuleMappingPlan>
+mapKernelImage(const BinaryImage &Image, uint64_t Available,
+               const KernelProviders *Provider = nullptr);
+llvm::Expected<ModuleMappingPlan>
+linkKernelModule(const BinaryImage &Image, uint64_t Available,
+                 const KernelProviders *Provider = nullptr);
+llvm::Expected<uint64_t> checkModuleVersions(const BinaryImage &Image,
+                                             const KernelProviders &Provider);
+
+/// Apply one fully resolved ELF64 RELA entry to its original guest field.
+llvm::Expected<unsigned> relocationWidth(Arch ISA, uint32_t Type);
+llvm::Error relocate(Arch ISA, uint32_t Type,
+                     llvm::MutableArrayRef<uint8_t> Field, uint64_t Place,
+                     uint64_t Symbol, int64_t Addend);
+inline llvm::Error failure(const llvm::Twine &Text) {
+  return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                 "linux-kernel: " + Text);
+}
+} // namespace neverd::emulation::linux_supervisor
+#endif
