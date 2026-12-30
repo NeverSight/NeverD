@@ -508,6 +508,7 @@ extern llvm::cl::opt<std::string> X64XbeginObservation;
 extern llvm::cl::opt<std::string> X86LegacySource;
 extern llvm::cl::opt<std::string> ContinuationReport;
 extern llvm::cl::opt<bool> SourceSymbolic;
+extern llvm::cl::opt<bool> StackLayout;
 extern llvm::cl::opt<bool> StackFrameInfo;
 extern llvm::cl::opt<std::string> StackFrameFile;
 extern llvm::cl::opt<bool> SourceLLVMControlFlow;
@@ -1022,6 +1023,8 @@ int runUnpack();
 bool configureAnalysisSession(neverd_session_t Sess);
 int runPlugins(const char *Argv0);
 int runLift(neverd_session_t Sess);
+/// Ordinary C text is both a reading view and a possible compiler input.
+bool decompileCToStdout();
 int runDecompile(neverd_session_t Sess);
 int runFastDecompile(neverd_session_t Sess, const char *OwnedSource);
 std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,

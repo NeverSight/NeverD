@@ -555,11 +555,162 @@ private slots:
     server.respond(9, ModelProtocol::Responses,
                    "Automatic dependency inspected");
     QTRY_VERIFY(!workspace.running());
+
+    QJsonObject defaults;
+    QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), defaults,
+                                   error));
+    QVERIFY(defaults["autoAddAnalysisObjects"].toBool());
+
+    // An explicit project prompt takes precedence over a permissive default.
+    // The ordinary decisions above did not silently change that default.
+    const auto mode = [&] {
+      return workspace.activeProject()["objectApprovalMode"].toString();
+    };
+    QCOMPARE(mode(), "inherit");
+    QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                     firstId, "ask"));
+    workspace.setDraft("Decide for this project");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 11);
+    propose(10, "cancelled.dll");
+    QTRY_COMPARE(workspace.analysisObjectApprovals().size(), 1);
+    const auto remembered = pending()["id"].toString();
+    QVERIFY(workspace.selectProject(secondId));
+    QVERIFY(!workspace.rememberAnalysisObjectApproval(cancelledId, false));
+    QVERIFY(workspace.rememberAnalysisObjectApproval(remembered, false));
+    QVERIFY(!workspace.rememberAnalysisObjectApproval(remembered, true));
+    QTRY_COMPARE(server.Requests.size(), 12);
+    QVERIFY(output(11, "add_analysis_object")["error"].toString().contains(
+        "declined"));
+    QCOMPARE(mode(), "inherit");
+    QCOMPARE(workspace.activeId(), secondId);
+    server.respond(11, ModelProtocol::Responses,
+                   "Staying with existing objects");
+    QVERIFY(workspace.selectProject(firstId));
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(mode(), "deny");
+    // A denied import remains an error to the model, not a failed tool
+    // in the user's activity summary. Check saved as well as live decisions.
+    const auto checkDeclined = [&] {
+      const auto message = workspace.messages().last().toMap();
+      const auto usage = message["turnUsage"].toMap();
+      QCOMPARE(usage["failedTools"].toInt(), 0);
+      QCOMPARE(usage["effort"].toMap()["reason"].toString(), "object_declined");
+      const auto records = workspace.execution(message["runId"].toString());
+      QCOMPARE(records.size(), 1);
+      const auto row = records.first().toMap();
+      QCOMPARE(row["state"].toString(), "skipped");
+      QCOMPARE(row["result"].toMap()["error_code"].toString(), "denied");
+    };
+    checkDeclined();
+
+    // Subsequent requests are declined, without a second prompt or a write.
+    workspace.setDraft("Use the saved preference");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 13);
+    propose(12, "denied.dll");
+    QTRY_COMPARE(server.Requests.size(), 14);
+    QVERIFY(output(13, "add_analysis_object")["error"].toString().contains(
+        "declined"));
+    QVERIFY(workspace.analysisObjectApprovals().isEmpty());
+    QCOMPARE(objectCount(first), 3);
+    server.respond(13, ModelProtocol::Responses, "Not added");
+    QTRY_VERIFY(!workspace.running());
+    checkDeclined();
+
+    // Explicitly revert to the default ask policy, then opt in on a side chat.
+    QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                     firstId, "inherit"));
+    QVERIFY(!workspace.autoAddAnalysisObjects());
+    QVERIFY(workspace.selectSideChat(sideId));
+    workspace.sideChat()->setDraft("Remember this decision");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 15);
+    propose(14, "denied.dll");
+    QTRY_COMPARE(workspace.analysisObjectApprovals().size(), 1);
+    QCOMPARE(pending()["sideChatId"].toString(), sideId);
+    QVERIFY(workspace.rememberAnalysisObjectApproval(pending()["id"].toString(),
+                                                     true));
+    QTRY_COMPARE(server.Requests.size(), 16);
+    QCOMPARE(output(15, "add_analysis_object")["decision"].toString(),
+             "approved");
+    server.respond(15, ModelProtocol::Responses, "This addition was approved");
+    QTRY_VERIFY(!workspace.sideChat()->running());
+    QCOMPARE(mode(), "allow");
+    QCOMPARE(objectCount(first), 4);
+    QVERIFY(!workspace.autoAddAnalysisObjects());
+    workspace.setDraft("Apply the project's saved choice");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 17);
+    propose(16, "cancelled.dll");
+    QTRY_COMPARE(server.Requests.size(), 18);
+    QCOMPARE(output(17, "add_analysis_object")["decision"].toString(),
+             "automatic");
+    QVERIFY(workspace.analysisObjectApprovals().isEmpty());
+    QCOMPARE(objectCount(first), 5);
+    server.respond(17, ModelProtocol::Responses, "Done");
+    QTRY_VERIFY(!workspace.running());
     QVERIFY(workspace.prepareClose());
     QJsonObject config;
     QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), config,
                                    error));
-    QVERIFY(config["autoAddAnalysisObjects"].toBool());
+    QVERIFY(!config["autoAddAnalysisObjects"].toBool());
+    QCOMPARE(config["projectObjectApprovals"].toObject().size(), 1);
+  }
+
+  void projectObjectApprovalIsPrivateAndResettable() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto home = directory.filePath("settings");
+    const auto project = directory.filePath("project");
+    const auto other = directory.filePath("other");
+    QString error;
+    QString projectId;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Report", project));
+      projectId = workspace.activeId();
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QVERIFY(!workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                        projectId, "invalid"));
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "allow"));
+      QVERIFY(workspace.createProject("Report", other));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      // A stale settings form may not write to another project.
+      QVERIFY(!workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                        projectId, "deny"));
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QVERIFY(workspace.prepareClose());
+    }
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.selectProject(projectId));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "allow");
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "inherit"));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QJsonObject config;
+      QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), config,
+                                     error));
+      QVERIFY(config["projectObjectApprovals"].toObject().isEmpty());
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "deny"));
+      QVERIFY(workspace.removeProject(project));
+      QVERIFY(workspace.openProject(project));
+      QCOMPARE(workspace.activeId(), projectId);
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QVERIFY(workspace.prepareClose());
+    }
   }
 
   void projectHasIndependentConversations() {
@@ -691,6 +842,420 @@ private slots:
     QCOMPARE(sent.size(), 6);
     QCOMPARE(sent[4].toMap()["context"].toList(), context);
     QVERIFY(reopened.prepareClose());
+  }
+
+  void resendWithinConversation_data() { editTranscript_data(); }
+  void resendWithinConversation() {
+    QFETCH(bool, side);
+    QTemporaryDir temporary;
+    ModelServer server;
+    const auto home = temporary.filePath("home");
+    const auto project = temporary.filePath("project");
+    const auto protocol = ModelProtocol::Responses;
+    QString error, session, sideId;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      if (side)
+        QVERIFY(workspace.createSideChat());
+      auto *chat = side ? workspace.sideChat() : nullptr;
+      QCOMPARE(bool(chat), side);
+      session = workspace.activeProject()["sessionId"].toString();
+      if (chat)
+        sideId = chat->id();
+      const auto rows = [&] {
+        return chat ? chat->messages() : workspace.messages();
+      };
+      const auto running = [&] {
+        return chat ? chat->running() : workspace.running();
+      };
+      const auto draft = [&](const QString &text) {
+        if (chat)
+          chat->setDraft(text);
+        else
+          workspace.setDraft(text);
+      };
+      const auto send = [&](const QString &text) {
+        draft(text);
+        return side ? workspace.sendSideRequest() : workspace.sendRequest("");
+      };
+      const auto id = [&](int i) {
+        return rows().at(i).toMap()["id"].toString();
+      };
+      workspace.attachSelection("Recorded deadline", "Project notes", side);
+      QVERIFY(send("A question"));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      QTRY_COMPARE(rows().size(), 2);
+      QVERIFY(!workspace.regenerateAnswer(id(1), side));
+      server.respond(0, protocol, "Original answer");
+      QTRY_VERIFY(!running());
+      QVERIFY(send("Follow-up"));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, protocol, "Later answer");
+      QTRY_VERIFY(!running());
+      const auto old = rows();
+      QCOMPARE(old.size(), 4);
+      const auto prompt = id(0);
+      const auto answer = id(1);
+      draft("My unsent draft");
+      workspace.attachPassage("reply", "Later answer", side, id(3), 0);
+      const auto attachments =
+          chat ? chat->draftContext() : workspace.draftContext();
+      QCOMPARE(attachments.size(), 1);
+      QVERIFY(!workspace.editAndResend(prompt, "  ", side));
+      QVERIFY(!workspace.editAndResend(answer, "Wrong role", side));
+      QVERIFY(!workspace.regenerateAnswer(prompt, side));
+      QVERIFY(workspace.editAndResend(prompt, "Edited question", side));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QVERIFY(!workspace.regenerateAnswer(answer, side));
+      const auto input =
+          QJsonDocument(server.Requests[2]["input"].toArray()).toJson();
+      QVERIFY(input.contains("Edited question"));
+      QVERIFY(input.contains("Recorded deadline"));
+      QVERIFY(!input.contains("A question"));
+      QVERIFY(!input.contains("Original answer"));
+      QVERIFY(!input.contains("Later answer"));
+      QVERIFY(!input.contains("My unsent draft"));
+      server.sendJson(
+          2, {{"error", QJsonObject{{"message", "Unavailable choice"}}}}, 400);
+      QTRY_VERIFY(!running());
+      QTRY_COMPARE(rows().size(), 2);
+      QCOMPARE(rows().last().toMap()["status"].toString(), "failed");
+      QCOMPARE(rows().last().toMap()["replyVersion"].toInt(), 2);
+      const auto failed = id(1);
+      QVERIFY(workspace.regenerateAnswer(failed, side));
+      QTRY_COMPARE(server.Requests.size(), 4);
+      QVERIFY(!workspace.selectReplyVersion(id(1), 0, side));
+      const auto retry =
+          QJsonDocument(server.Requests[3]["input"].toArray()).toJson();
+      QVERIFY(retry.contains("Edited question"));
+      QVERIFY(retry.contains("Recorded deadline"));
+      QVERIFY(!retry.contains("Unavailable choice"));
+      server.respond(3, protocol, "New answer");
+      QTRY_VERIFY(!running());
+      QTRY_COMPARE(rows().last().toMap()["text"].toString(), "New answer");
+      QCOMPARE(rows().last().toMap()["replyVersion"].toInt(), 3);
+      QCOMPARE(rows().last().toMap()["replyVersionCount"].toInt(), 3);
+      QVERIFY(!workspace.selectReplyVersion(failed, 0, side));
+      QVERIFY(!workspace.selectReplyVersion(id(1), 3, side));
+      QVERIFY(!workspace.selectReplyVersion(id(1), -1, side));
+
+      // A failed publication must not leave the router following a
+      // different answer from the one still visible to the user.
+      const auto owner = side ? sideId : session;
+      const auto root = QDir(project).filePath(".nd-harness");
+      const auto directory =
+          owner.isEmpty() ? root : root + "/sessions/" + owner;
+      const auto record = directory + "/router/conversation.json";
+      const auto context = directory + "/router/context.json";
+      QJsonObject history, restored;
+      QVERIFY2(ProjectStore::readJson(context, history, error),
+               qPrintable(error));
+      const auto visible = rows();
+      QVERIFY(QFile::rename(record, record + ".saved"));
+      QVERIFY(QDir().mkdir(record));
+      QVERIFY(!workspace.selectReplyVersion(id(1), 0, side));
+      QCOMPARE(rows(), visible);
+      QVERIFY(ProjectStore::readJson(context, restored, error));
+      QCOMPARE(restored, history);
+      QVERIFY(QDir().rmdir(record));
+      QVERIFY(QFile::rename(record + ".saved", record));
+      QVERIFY(workspace.selectReplyVersion(id(1), 0, side));
+      QTRY_COMPARE(rows().size(), 4);
+      QCOMPARE(id(0), prompt);
+      QCOMPARE(id(1), answer);
+      QCOMPARE(rows().mid(2), old.mid(2));
+      QVERIFY(workspace.selectReplyVersion(answer, 1, side));
+      QTRY_COMPARE(rows().size(), 2);
+      QCOMPARE(id(1), failed);
+      QVERIFY(workspace.selectReplyVersion(failed, 2, side));
+      QCOMPARE(chat ? chat->draft() : workspace.draft(), "My unsent draft");
+      QCOMPARE(chat ? chat->draftContext() : workspace.draftContext(),
+               attachments);
+      QCOMPARE(server.Requests.size(), 4);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    auto *chat = side ? reopened.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    QCOMPARE(reopened.activeProject()["sessionId"].toString(), session);
+    if (chat)
+      QCOMPARE(chat->id(), sideId);
+    const auto restored = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(restored.size(), 2);
+    QCOMPARE(restored.last().toMap()["text"].toString(), "New answer");
+    QCOMPARE(restored.last().toMap()["replyVersionCount"].toInt(), 3);
+    QCOMPARE(chat ? chat->draft() : reopened.draft(), "My unsent draft");
+    // Export the displayed thread, never the flattened on-disk alternatives.
+    const auto markdown = [&] {
+      return reopened.sessionMarkdown(reopened.activeId(), session, sideId);
+    };
+    const auto latest = markdown();
+    QVERIFY(latest.contains("New answer"));
+    QVERIFY(!latest.contains("Original answer"));
+    QVERIFY(!latest.contains("Later answer"));
+    QVERIFY(!latest.contains("Unavailable choice"));
+    QVERIFY(!latest.contains("My unsent draft"));
+    QVERIFY(reopened.selectReplyVersion(
+        restored.last().toMap()["id"].toString(), 0, side));
+    const auto earlier = markdown();
+    QVERIFY(earlier.contains("Original answer"));
+    QVERIFY(earlier.contains("Later answer"));
+    QVERIFY(!earlier.contains("New answer"));
+    QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    const auto request =
+        QJsonDocument(server.Requests.last()["input"].toArray()).toJson();
+    QVERIFY(request.contains("Original answer"));
+    QVERIFY(request.contains("Recorded deadline"));
+    QVERIFY(request.contains("Follow-up"));
+    QVERIFY(!request.contains("New answer"));
+    QVERIFY(!request.contains("Edited question"));
+    QVERIFY(!request.contains("Unavailable choice"));
+    server.respond(4, protocol, "Done");
+    QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    QVERIFY(reopened.prepareClose());
+  }
+
+  void editSteeredTurn_data() { editTranscript_data(); }
+  void editSteeredTurn() {
+    QFETCH(bool, side);
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("project");
+    QString error;
+    const QString prompt = "When is the meeting?";
+    const QString updated = "Move it to Friday.";
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateMemorySettings(true, false));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      if (side)
+        QVERIFY(workspace.createSideChat());
+      auto *chat = side ? workspace.sideChat() : nullptr;
+      QCOMPARE(bool(chat), side);
+      const auto draft = [&](const QString &text) {
+        if (chat)
+          chat->setDraft(text);
+        else
+          workspace.setDraft(text);
+      };
+      const auto rows = [&] {
+        return side ? chat->messages() : workspace.messages();
+      };
+      draft(prompt);
+      QVERIFY(side ? workspace.sendSideRequest() : workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto run = rows()[1].toMap()["runId"].toString();
+      // Identical text, different row. In storage both updates follow the
+      // answer, while the transcript draws both of them before the answer.
+      draft(prompt);
+      workspace.attachSelection("Original notes", "Calendar", side);
+      QVERIFY(workspace.steerDraft("", run, side));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QTRY_COMPARE(rows().size(), 3);
+      const auto id = rows()[2].toMap()["id"].toString();
+      QVERIFY(!workspace.editMessage(id, "While running", side));
+      // The model already received this input. Even before the next
+      // autosave, reopening must not mistake it for an undelivered update.
+      const auto stored = ProjectStore::open(project, error);
+      QVERIFY2(stored, qPrintable(error));
+      const auto session =
+          chat ? chat->id() : workspace.activeProject()["sessionId"].toString();
+      QJsonObject record;
+      QVERIFY2(ProjectStore::readConversation(*stored, record, error, session),
+               qPrintable(error));
+      const auto applied = record["messages"].toArray().at(2).toObject();
+      QCOMPARE(applied["id"].toString(), id);
+      QCOMPARE(applied["status"].toString(), "saved");
+      draft("Send two invitations.");
+      QVERIFY(workspace.steerDraft("", run, side));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      server.respond(2, ModelProtocol::Responses, "Schedule");
+      QTRY_VERIFY(!(chat ? chat->running() : workspace.running()));
+      const auto before = rows();
+      QCOMPARE(before.size(), 4);
+      draft("Keep my draft.");
+      QVERIFY(!workspace.editMessage(id, "  ", side));
+      QVERIFY(workspace.editMessage(id, updated, side));
+      auto expected = before;
+      auto revised = before[2].toMap();
+      revised["text"] = updated;
+      revised["edited"] = true;
+      expected[2] = revised;
+      QTRY_COMPARE(rows(), expected);
+      QVERIFY(workspace.editMessage(before[1].toMap()["id"].toString(),
+                                    "Edited answer", side));
+      const auto preview = workspace.previewNextContext(side);
+      const auto sources = preview["sources"].toList();
+      QCOMPARE(sources.size(), 4);
+      QCOMPARE(sources[2].toMap()["id"].toString(), id);
+      QCOMPARE(sources[2].toMap()["kind"].toString(), "full");
+      QVERIFY(sources[2].toMap()["edited"].toBool());
+      QCOMPARE(server.Requests.size(), 3);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    auto *chat = side ? reopened.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto restored = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(restored.size(), 4);
+    QCOMPARE(restored[2].toMap()["text"].toString(), updated);
+    QCOMPARE(chat ? chat->draft() : reopened.draft(), "Keep my draft.");
+    QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const auto request =
+        QJsonDocument(server.Requests.last()["input"].toArray()).toJson();
+    QCOMPARE(request.count(prompt.toUtf8()), 1);
+    QCOMPARE(request.count(updated.toUtf8()), 1);
+    QCOMPARE(request.count("Original notes"), 1);
+    QCOMPARE(request.count("Send two invitations."), 1);
+    QVERIFY(request.indexOf(prompt.toUtf8()) <
+            request.indexOf(updated.toUtf8()));
+    QVERIFY(request.indexOf(updated.toUtf8()) <
+            request.indexOf("Send two invitations."));
+    QVERIFY(request.indexOf("Send two invitations.") <
+            request.indexOf("Edited answer"));
+    server.respond(3, ModelProtocol::Responses, "All set");
+    QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    QVERIFY(reopened.prepareClose());
+  }
+
+  void restoreSteeredAnswer_data() { editTranscript_data(); }
+  void restoreSteeredAnswer() {
+    QFETCH(bool, side);
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateMemorySettings(true, false));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto draft = [&](const QString &text) {
+      if (side)
+        chat->setDraft(text);
+      else
+        workspace.setDraft(text);
+    };
+    const auto rows = [&] {
+      return side ? chat->messages() : workspace.messages();
+    };
+    const auto running = [&] {
+      return side ? chat->running() : workspace.running();
+    };
+    const auto send = [&] {
+      return side ? workspace.sendSideRequest() : workspace.sendRequest("");
+    };
+    draft("Plan a meeting");
+    QVERIFY(send());
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, ModelProtocol::Responses, "Initial calendar");
+    QTRY_VERIFY(!running());
+    const auto first = rows().last().toMap()["id"].toString();
+    QVERIFY(workspace.regenerateAnswer(first, side));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto active = rows().last().toMap();
+    draft("Use the new deadline");
+    workspace.attachSelection("Friday morning", "Notes", side);
+    QVERIFY(workspace.steerDraft("", active["runId"].toString(), side));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    server.respond(2, ModelProtocol::Responses, "Revised calendar");
+    QTRY_VERIFY(!running());
+    QTRY_COMPARE(rows().size(), 3);
+    QVERIFY(workspace.selectReplyVersion(active["id"].toString(), 0, side));
+    QTRY_COMPARE(rows().size(), 2);
+    QVERIFY(workspace.selectReplyVersion(first, 1, side));
+    QTRY_COMPARE(rows().size(), 3);
+    // Restored public history is indexed by message, not by run.
+    QVERIFY(workspace.editMessage(rows()[2].toMap()["id"].toString(),
+                                  "Use the revised deadline", side));
+    QVERIFY(workspace.editMessage(rows()[0].toMap()["id"].toString(),
+                                  "Plan a workshop", side));
+    const auto sources = workspace.previewNextContext(side)["sources"].toList();
+    QCOMPARE(sources.size(), 3);
+    QCOMPARE(sources[0].toMap()["kind"].toString(), "request");
+    QCOMPARE(sources[1].toMap()["kind"].toString(), "full");
+    QCOMPARE(sources[2].toMap()["kind"].toString(), "full");
+    draft("Write an invitation");
+    QVERIFY(send());
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const auto request =
+        QJsonDocument(server.Requests.last()["input"].toArray()).toJson();
+    QVERIFY(!request.contains("Plan a meeting"));
+    QVERIFY(!request.contains("Use the new deadline"));
+    QCOMPARE(request.count("Plan a workshop"), 1);
+    QCOMPARE(request.count("Use the revised deadline"), 1);
+    QCOMPARE(request.count("Friday morning"), 1);
+    QVERIFY(request.contains("Revised calendar"));
+    QVERIFY(request.indexOf("Use the revised deadline") <
+            request.indexOf("Revised calendar"));
+    QVERIFY(!request.contains("Initial calendar"));
+    server.respond(3, ModelProtocol::Responses, "Invitation");
+    QTRY_VERIFY(!running());
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void projectFileLinkActions() {
+    QTemporaryDir temp;
+    WorkspaceClient workspace(temp.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    const auto project = temp.filePath("First project");
+    QVERIFY(workspace.createProject("One", project));
+    const auto write = [](const QString &name) {
+      QFile file(name);
+      return file.open(QIODevice::WriteOnly) &&
+             file.write("Only test data") > 0;
+    };
+    const QString relative = QString::fromUtf8("notes/文件 name.bat");
+    QVERIFY(QDir(project).mkpath("notes"));
+    const auto path = QDir(project).filePath(relative);
+    QVERIFY(write(path));
+    const auto expected =
+        QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
+    const auto local = QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+    QCOMPARE(workspace.fileLinkPath(local), expected);
+    QCOMPARE(workspace.fileLinkPath(relative), expected);
+    QCOMPARE(workspace.fileLinkPath(QDir::toNativeSeparators(path)), expected);
+    QCOMPARE(workspace.fileLinkPath(QDir::toNativeSeparators(relative)),
+             expected);
+    QCOMPARE(
+        workspace.fileLinkPath(QString::fromUtf8("notes/文件%20name.bat#L30")),
+        expected);
+    QVERIFY(write(temp.filePath("outside.txt")));
+    QVERIFY(write(QDir(project).filePath(".nd-harness/hidden.txt")));
+    for (const auto &bad : {"notes", "notes/missing.txt", "../outside.txt",
+                            ".nd-harness/hidden.txt", "file://host/remote",
+                            "https://example.invalid/link", "//host/path",
+                            "nd-evidence://id", "%2F%2Fhost/path", "%00path"})
+      QVERIFY2(workspace.fileLinkPath(bad).isEmpty(), bad);
+#ifndef Q_OS_WIN
+    const auto alias = QDir(project).filePath("notes/alias");
+    QVERIFY(QFile::link(temp.filePath("outside.txt"), alias));
+    QVERIFY(workspace.fileLinkPath("notes/alias").isEmpty());
+#endif
+    QVERIFY(workspace.createProject("Two", temp.filePath("Two")));
+    QVERIFY(workspace.fileLinkPath(local).isEmpty());
+    // The project changed while the context menu was open. Never launch
+    // the desktop or the file on a stale click.
+    QVERIFY(!workspace.revealFileLink(relative, expected));
+    QVERIFY(workspace.prepareClose());
   }
 
   void restoreUnsentDrafts() {
@@ -2974,6 +3539,20 @@ private slots:
                    {"tool", "read_cfg"},
                    {"result", QJsonObject{{"skipped", true}}}});
     QCOMPARE(trace.rows()[1].toMap()["state"].toString(), "skipped");
+
+    const auto outcome = [&](const QString &tool, const QString &code) {
+      const auto index =
+          trace.observe({{"kind", "tool_result"},
+                         {"agentId", "analyst"},
+                         {"callId", tool + code},
+                         {"tool", tool},
+                         {"result", QJsonObject{{"error_code", code},
+                                                {"error", "unchanged"}}}});
+      return trace.record(*index)["state"].toString();
+    };
+    QCOMPARE(outcome("add_analysis_object", "denied"), "skipped");
+    QCOMPARE(outcome("add_analysis_object", "object_import"), "failed");
+    QCOMPARE(outcome("other", "denied"), "failed");
   }
   void contextDistanceUsesCurrentOccupation() {
     ModelProfile profile;

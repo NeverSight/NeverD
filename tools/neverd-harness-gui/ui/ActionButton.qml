@@ -10,9 +10,11 @@ import NeverD.Harness
 ToolButton {
     id: control
     property string glyph: ""
-    // Neutral tools follow the label. An explicit ink identifies the
-    // command, so hover and selection change the face, not that ink.
-    property color glyphColor: checked ? foreground : hovered ? Theme.text : Theme.secondary
+    // Ordinary commands brighten on interaction. File types and status
+    // marks can keep their own ink until the state clears.
+    readonly property color commandInk: checked ? foreground
+                                       : hovered || down || visualFocus ? Theme.text : Theme.secondary
+    property color glyphColor: commandInk
     // Adjacent tools share a strip with no layout gap. A 24 px hover
     // face leaves 4 px between faces without any dead space for clicks.
     property bool groupedTool: false

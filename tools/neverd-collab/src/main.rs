@@ -1,6 +1,7 @@
 // NeverD Collab. Port of the message / long-poll subset of msgboard/server.py.
 // Modified 2026-12-29, see NOTICE and MSGBOARD-LICENSE.
 mod accounts;
+mod listeners;
 mod snapshot;
 mod store;
 
@@ -84,12 +85,19 @@ impl IntoResponse for ApiError {
     }
 }
 
+// Only configured channel memberships allocate signals. A manual post
+// must not interrupt all the agent listeners on a busy channel.
+struct Channel {
+    inbox: watch::Sender<()>,
+    agents: HashMap<String, watch::Sender<()>>,
+}
+
 struct Board {
     accounts: Accounts,
     db: Database,
-    // Only authorized channel names allocate wakeups. Never retain message bodies here.
-    changes: HashMap<String, watch::Sender<()>>,
+    changes: HashMap<String, Channel>,
     polls: Semaphore,
+    listeners: listeners::Listeners,
     stop: watch::Sender<bool>,
 }
 
@@ -145,11 +153,14 @@ async fn read(
         || q.before.is_some_and(|n| n <= 0)
         || (q.after.is_some() && (q.before.is_some() || q.tasks))
         || (q.peer.is_some() && (q.before.is_some() || q.tasks))
+        || ((q.await_peer || q.accepting.is_some()) && (q.peer.is_none() || q.wait == 0))
+        || (q.await_peer && q.accepting == Some(false))
         || q.wait > MAX_WAIT
         || (q.wait > 0 && q.after.is_none())
     {
         return Err(ApiError::Invalid);
     }
+    let tracked = q.tracked_ids()?;
     if let Some(peer) = &q.peer {
         board.peer(actor, &channel, peer)?;
         if q.after.is_none() {
@@ -167,30 +178,52 @@ async fn read(
                 .await?;
             return Ok(Json(
                 json!({"board":board.db.board,"channel":channel,"actor":actor.name,
-                "owner":actor.owner,"peer":peer,"messages":[],"next_cursor":cursor,"has_more":false}),
+                "owner":actor.owner,"peer":peer,"messages":[],"next_cursor":cursor,"has_more":false,
+                "peer_listening":board.listeners.active(&channel, &actor.name, peer)}),
             ));
         }
     }
     // Subscribe before reading: a commit between SELECT and wait must not be lost.
-    let mut changes = board.changes[&channel].subscribe();
+    let signals = &board.changes[&channel];
+    let mut changes = if q.peer.is_some() {
+        signals.agents[&actor.name].subscribe()
+    } else {
+        signals.inbox.subscribe()
+    };
     let mut stop = board.stop.subscribe();
     let page = || {
         let name = channel.clone();
         let actor = actor.clone();
         let query = q.clone();
-        board
-            .db
-            .call(move |db| store::page(db, &name, &actor, &query))
+        let ids = tracked.clone();
+        board.db.call(move |db| {
+            let messages = store::page(db, &name, &actor, &query)?;
+            let accepted = match &query.peer {
+                Some(peer) if !ids.is_empty() => store::claimed(db, &name, &actor, peer, &ids)?,
+                _ => Vec::new(),
+            };
+            Ok((messages, accepted))
+        })
     };
-    let mut messages = page().await?;
-    if messages.is_empty() && q.wait > 0 && !*stop.borrow() {
+    let (mut messages, mut accepted) = page().await?;
+    let mut met = false;
+    if messages.is_empty() && accepted.is_empty() && q.wait > 0 && !*stop.borrow() {
         let _permit = board.polls.try_acquire().map_err(|_| ApiError::Busy)?;
+        let mut listener = q
+            .peer
+            .as_ref()
+            .filter(|_| q.accepting != Some(false))
+            .map(|peer| board.listeners.join(&channel, &actor.name, peer));
+        // Only an explicit rendezvous wakes on presence. Two idle listeners
+        // must not keep each other in a loop of immediate empty responses.
         tokio::select! {
+            _ = async { if let Some(poll) = &mut listener { poll.meet().await } }, if q.await_peer => {},
             _ = changes.changed() => {},
             _ = tokio::time::sleep(Duration::from_secs(q.wait)) => {},
             _ = stop.changed() => {},
         }
-        messages = page().await?;
+        met = listener.is_some_and(|poll| poll.met());
+        (messages, accepted) = page().await?;
     }
     let more = messages.len() > store::PAGE;
     messages.truncate(store::PAGE);
@@ -201,7 +234,12 @@ async fn read(
     let mut response = json!({"board":board.db.board,"channel":channel,"actor":actor.name,
         "owner":actor.owner,"messages":messages,"next_cursor":cursor,"has_more":more});
     if let Some(peer) = q.peer {
+        response["peer_listening"] =
+            json!(met || board.listeners.active(&channel, &actor.name, &peer));
         response["peer"] = json!(peer);
+        if !tracked.is_empty() {
+            response["claimed"] = json!(accepted);
+        }
     }
     Ok(Json(response))
 }
@@ -231,7 +269,9 @@ async fn send(
     if !post.dispatch.is_empty() || headers.contains_key("if-match") {
         board.check_board(&headers)?;
     }
-    let wake = board.changes[&channel].clone();
+    let signals = &board.changes[&channel];
+    let wake = signals.inbox.clone();
+    let recipient = signals.agents.get(&post.recipient).cloned();
     let (message, created) = board
         .db
         .call(move |db| {
@@ -239,6 +279,9 @@ async fn send(
             // Wake even if the HTTP caller disconnected during commit.
             if result.1 {
                 wake.send_replace(());
+                if let Some(delivery) = recipient {
+                    delivery.send_replace(());
+                }
             }
             Ok(result)
         })
@@ -267,9 +310,14 @@ async fn claim(
     if id <= 0 {
         return Err(ApiError::Invalid);
     }
+    let wake = board.changes[&channel].agents[&request.peer].clone();
     board
         .db
-        .call(move |db| store::claim(db, &channel, &actor, &request))
+        .call(move |db| {
+            store::claim(db, &channel, &actor, &request)?;
+            wake.send_replace(());
+            Ok(())
+        })
         .await?;
     Ok(Json(json!({"id":id,"board":board.db.board})))
 }
@@ -286,6 +334,7 @@ async fn source() -> Json<Value> {
         "MSGBOARD-LICENSE": include_str!("../MSGBOARD-LICENSE"),
         "src/main.rs": include_str!("main.rs"),
         "src/accounts.rs": include_str!("accounts.rs"),
+        "src/listeners.rs": include_str!("listeners.rs"),
         "src/store.rs": include_str!("store.rs"),
         "src/schema.sql": include_str!("schema.sql"),
         "src/agents.sql": include_str!("agents.sql"),
@@ -351,9 +400,15 @@ async fn main() -> Result<()> {
     let mut changes = HashMap::new();
     for actor in accounts.values() {
         for channel in &actor.channels {
-            changes
-                .entry(channel.clone())
-                .or_insert_with(|| watch::channel(()).0);
+            let signals = changes.entry(channel.clone()).or_insert_with(|| Channel {
+                inbox: watch::channel(()).0,
+                agents: HashMap::new(),
+            });
+            if !actor.owner.is_empty() {
+                signals
+                    .agents
+                    .insert(actor.name.clone(), watch::channel(()).0);
+            }
         }
     }
     let shutdown = watch::channel(false).0;
@@ -362,6 +417,7 @@ async fn main() -> Result<()> {
         db,
         changes,
         polls: Semaphore::new(MAX_POLLS),
+        listeners: listeners::Listeners::default(),
         stop: shutdown.clone(),
     });
     let app = Router::new()

@@ -336,7 +336,6 @@ TextArea {
                     visible: !!composer.contextUsage.beforeTurnId && !composer.intent
                     text: qsTranslate("ChatTranscript", "Branch before last compaction")
                     glyph: "graph"
-                    glyphColor: Theme.resultInk
                     onClicked: {
                         compactDialog.close()
                         composer.branchBeforeRequested()

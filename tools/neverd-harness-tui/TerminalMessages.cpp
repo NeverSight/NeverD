@@ -462,7 +462,8 @@ void WorkspaceScreen::copyText(const QString &value, Action back) {
             QByteArray("\x1b]52;c;") + value.toUtf8().toBase64() + '\a';
         std::fwrite(data.data(), 1, static_cast<size_t>(data.size()), stdout);
         std::fflush(stdout);
-        chat();
+        if (!CheckingSubscription)
+          chat();
         if (back)
           back();
         Feedback = guiText("ChatTranscript", "Copy") + "  ·  OSC 52";

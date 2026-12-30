@@ -1011,10 +1011,6 @@
         <translation>Определить инструкции, начиная с текущего адреса</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>&amp;Проверка пакетов офлайн...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>Просмотреть локальные свидетельства о пакетах и заключения аналитиков</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>Статическое значение регистра...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>Сравнить б&amp;инарные файлы…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>Сравнить два бинарных файла, изучить изменения и соответствие функций</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>Прослеживать функции и изучать противоречивые свидетельства в сохранённых сравнениях</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>&amp;Граф сравнения версий…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>Добавить секцию анализа...</translation>
     </message>
@@ -1487,16 +1475,28 @@
         <translation>Исследовать объектный файл…</translation>
     </message>
     <message>
-        <source>Inspect an object file or artifact folder</source>
-        <translation>Проверить объектный файл или папку артефактов</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>Инспектор объектов</translation>
     </message>
     <message>
         <source>Jump to a line or instruction PC</source>
         <translation>Перейти к строке или PC инструкции</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>Сравнить б&amp;инарные файлы</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Проверить объектный файл или папку артефактов</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>&amp;Проверка пакетов офлайн</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>&amp;Граф сравнения версий</translation>
     </message>
 </context>
 <context>
@@ -7236,6 +7236,38 @@ After:
         <source>Bytecode</source>
         <translation>Байт-код</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>Сравнение бинарных файлов</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>Отпустите, чтобы сравнить файлы</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>Отпустите, чтобы проверить папку</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>Отпустите, чтобы проверить объект</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>Отпустите, чтобы открыть проверку пакета офлайн</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>Отпустите, чтобы открыть граф версий</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>Проверка пакетов офлайн</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>Граф сравнения версий</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7258,6 +7290,10 @@ Raw bytes: %1</source>
 Необработанные байты: %1</translation>
     </message>
     <message>
+        <source>%1 bytes</source>
+        <translation>%1 байт</translation>
+    </message>
+    <message>
         <source>%1–%2 of %3</source>
         <translation>%1–%2 из %3</translation>
     </message>
@@ -7276,6 +7312,14 @@ Raw bytes: %1</source>
     <message>
         <source>Cancelled</source>
         <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>Изменения могут сделать подпись копии недействительной. Исходный файл останется без изменений.</translation>
+    </message>
+    <message>
+        <source>Compare with original</source>
+        <translation>Сравнить с оригиналом</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7304,6 +7348,10 @@ Raw bytes: %1</source>
     <message>
         <source>Enter %1 hexadecimal byte pairs.</source>
         <translation>Введите шестнадцатеричные пары. Количество: %1.</translation>
+    </message>
+    <message>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>Введите число от 0 до %1 в десятичном или шестнадцатеричном формате (0x…).</translation>
     </message>
     <message>
         <source>Entry %1</source>
@@ -7642,10 +7690,6 @@ Target: %1</source>
         <translation>Введите печатные символы ASCII. Количество: %1.</translation>
     </message>
     <message>
-        <source>Enter a number from 0 to 65535.</source>
-        <translation>Введите число от 0 до 65535.</translation>
-    </message>
-    <message>
         <source>Modified fields: %1</source>
         <translation>Изменено полей: %1</translation>
     </message>
@@ -7682,6 +7726,10 @@ Target: %1</source>
         <translation>Сохранить изменённый файл %1 под новым именем?</translation>
     </message>
     <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>Сохранено: %1 · Подпись может быть недействительна</translation>
+    </message>
+    <message>
         <source>Saved a validated copy: %1</source>
         <translation>Проверенная копия сохранена: %1</translation>
     </message>
@@ -7700,6 +7748,36 @@ Target: %1</source>
     <message>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>Используйте печатные символы ASCII без кавычек и обратных косых черт.</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Адрес</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Изменить адрес</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Изменить размер</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Изменить все %1 байт</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Восстановить исходную запись</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Размер: %2 (%3 байт)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Исходная цель: %1</translation>
     </message>
 </context>
 <context>
@@ -9006,10 +9084,6 @@ Target: %1</source>
         <translation>Чтение офлайн-свидетельств в установленных пределах…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Предпросмотр: артефактов — %1, байтов — %2. При захвате читаются локальные байты; исходный код и имена не раскрываются.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>Результатов: %1 · решений аналитика: %2 · охват неполный · вершина %3</translation>
     </message>
@@ -9052,6 +9126,158 @@ Target: %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>Отбросить несохранённые утверждения аналитика и продолжить?</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>Перетащите сюда пакет, манифест или папку</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>Предпросмотр: %1. Результаты проверки ниже не изменятся до сбора данных.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>Бюллетень</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>Сопоставление бюллетеней</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>Утверждение аналитика</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>Оцените выбранные свидетельства, чтобы увидеть результаты.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>Подтверждение</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>Метаданные подтверждения</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>Поведение</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>Сравнение поведения</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Сравнение</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>Конфликт идентификаторов</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>Охват</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>Только декларация</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Подробности</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>Идентификатор указан</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>Неполный идентификатор</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Входные данные</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>Проверьте архив, затем выберите манифест.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>Установка</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>Следы установки</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>Целостность</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>Состав</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>Сравнение составов</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>Элемент состава</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>Исходный хеш в подтверждении</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>Целостность оригинала</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>Частичные данные</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>Только выбор</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>Поведение исходного кода</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>Бюллетени без совпадений</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>Артефакты: %1 · Байт: %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>При сборе читаются локальные данные. Исходный код и имена не раскрываются.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>Элемент архива</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>Собранный файл</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>Файл блокировки npm</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>Решение</translation>
     </message>
 </context>
 <context>
@@ -10722,10 +10948,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 Записывает выбранное соответствие. Отмена восстанавливает предыдущие пары.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>Функций: %1 · Выберите строку, чтобы проверить текущую пару.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 уже образует пару с этой функцией.</translation>
     </message>
@@ -10836,14 +11058,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>Сортировка функций</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>Сравнение изменилось. Закройте это окно и выберите функцию снова.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>Рабочий процесс сравнения недоступен. Закройте это окно и повторите сравнение.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>У этой функции нет сохранённой группы неоднозначности. Выберите «Все функции» для выбора соответствия.</translation>
     </message>
@@ -10854,6 +11068,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>дополнительный</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>Сравнение изменилось. Выберите функцию заново.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>Рабочий процесс сравнения недоступен. Повторите сравнение.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>Функции: %1 · Выберите строку, чтобы проверить текущее соответствие.</translation>
     </message>
 </context>
 <context>
@@ -10903,6 +11129,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>Совпадений: %1  ·  изменённых: %2  ·  неоднозначных: %3  ·  без соответствия: %4 / %5  ·  неполных: %6 / %7  ·  %8 неопределённых</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>Добавить в граф версий</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11115,6 +11345,10 @@ Coverage: %7</source>
         <translation>Сравнение NeverD (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>Следующее изменение</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>Принятого соответствия нет. Изучите неоднозначных кандидатов или выберите пару вручную.</translation>
     </message>
@@ -11125,6 +11359,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>Образовать пару с…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Предыдущее изменение</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11229,6 +11467,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>Запуск рабочего процесса сравнения…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>Поменять стороны</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11389,6 +11631,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>Расширять общие области через прямые вызовы с сопоставленными целями. Результаты зависят от текущих пар функций и пересчитываются при их изменении. Поведение вызовов при этом не проверяется.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>Отменить несохранённые изменения в этом сравнении?</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>Сохраните текущее сравнение, прежде чем заменять его.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>Копировать инструкцию из основного файла</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>Копировать инструкцию из второго файла</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Входные данные</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>Сопоставление</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Проверка</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
     </message>
 </context>
 <context>
@@ -12575,6 +12849,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>Совпадает позиция вызова в уникальных полных базовых блоках независимо сопоставленных вызывающих функций</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>Место взятия адреса</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>Граф снизу вверх</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>Инверсия ветвления</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>Позиция в графе вызовов</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>Место вызова</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>Место вызова в блоке</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>Роли вызывающей и вызываемой функций</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>Вызовы</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>Вызовы импортированных функций</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>Изменена константа</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>Константы</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>Рёбра потока управления</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>Инициализатор данных</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>Ссылки на данные</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Удалена</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>Входной блок</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>Окрестность графа</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>Совпадает</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>Совпадение байтов</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>Имя импорта</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>Контекст инициализации</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>Встроенный хвостовой вызов</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>Вставлена</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>Циклы</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>Частоты мнемоник</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>Мнемоники и граф</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>Перемещена</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>Нормализованное тело функции</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>Изменён операнд</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>Операнды</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>Ссылки</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>Релокация</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>Заменена</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>Роли в стеке</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>Ссылки на строки</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>Имя символа</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>Граф сверху вниз</translation>
     </message>
 </context>
 <context>
@@ -13933,10 +14363,6 @@ Secondary SHA-256: %3
         <translation> · не сохранено</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>Снимки: %1 · исходные сравнения: %2 · функции: %3 · группы конфликтов: %4 · неполные отчёты: %5%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>&amp;Добавить сравнения…</translation>
     </message>
@@ -14063,6 +14489,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>Диаграмма текущей страницы исходных отчётов; расположение не обозначает порядок версий.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>Только различия</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14499,6 +14929,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>Все фрагменты SSA</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>Редакция анализа</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>Сравнить снимки</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>В этом отчёте совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Путь</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>Не удалось найти сохранённую пару.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>Количество функций</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>Снимки: %1 · Исходные отчёты: %2 · Функции: %3 · Группы конфликтов: %4 · Неполные отчёты: %5%6</translation>
     </message>
 </context>
 <context>

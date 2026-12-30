@@ -47,14 +47,27 @@ Right-click a writable row and choose **Edit value**, double-click the row,
 or press **F2** or **Enter**. Edit the value in place. Enter confirms it;
 Esc cancels. For fixed-width text, keep the same number of printable ASCII
 characters. **Edit as hex** accepts byte pairs of the same total width.
-**Find editable field** checks the current page and the first page of each
-visible table. A miss does not rule out later pages.
+Enter a numeric header field in decimal or with a 0x prefix. The inspector
+checks its width and uses the file's byte order. An entire record, such as
+a section header, opens as hexadecimal bytes, not as the area it describes.
+On mixed tables, **Find editable field** checks the current page and the
+first page of each visible table. A miss does not rule out later pages.
+
+In **Data Directories** for a PE file, each 8-byte entry holds two 4-byte
+numbers: an RVA (a file offset for the certificate table) and a size in bytes.
+For example, `00 50 00 00 b0 01 00 00` means RVA `0x5000` and size `0x1b0`
+(432 bytes).
+Double-click the address or the size to edit just that number. On a writable
+entry, right-click and choose **Edit all 8 bytes** to edit the entire record.
+The target ranges still refer to the original file until you open the copy.
 
 **Details** marks original bytes with `−` and changed bytes with `+`.
 **File Hex** still reads the file on disk. Use **Undo**, **Redo** or
 **Restore original value** to revise a change. **Save As…** validates
 and writes a new file, never over the source. A prompt protects unsaved
-changes even when the inspector tab is hidden.
+changes even when the inspector tab is hidden. On supported native inputs,
+**Compare with original** sends the saved pair to Binary comparison. That
+view compares code; **Details** shows the actual field bytes.
 
 **Filter tables** accepts the displayed title, its English equivalent, or
 the table ID. For example, `Dynamic Libraries` and `dylibs` find the same
@@ -214,22 +227,36 @@ The CLI still accepts explicit plans. Exports require a new destination.
 The exporter reopens its temporary output before publication and leaves
 the input unchanged.
 
+Rows with a `copy_edit` descriptor support a separate fixed-width copy operation.
+Use `kind: "stored_field"` with its `table` and the field ID and byte strings
+above. The worker looks the field up again; the client cannot choose a file
+offset or redirect the operation to the field's target. This applies to
+stored headers and supported records of standalone PE, COFF, ELF and thin
+Mach-O inputs. Derived values, ambiguous storage and certificate data are
+not writable fields. Changing a header does not convert a file to another
+format. An invalid reparse or changed file identity prevents publication.
+
+For a PE with a certificate table, confirm each export in the workbench.
+The request (not the plan) must set `acknowledge_signature_impact` to true.
+A changed copy reports `signature_impact: "may_be_invalid"`. The operation
+neither verifies nor renews a signature. Other signed inputs are excluded.
+The original `editable` flag continues to describe the metadata operation.
+
 In a supported unsigned PE, the optional header's `MajorImageVersion` and
 `MinorImageVersion` accept values from 0 to 65535. In eligible version
 resources, the fixed `FileVersion` and `ProductVersion` accept `a.b.c.d`
 with each part in the same range. This changes only the fixed numbers,
-not the similarly named strings. Header fields affecting loading remain
-read-only.
+not the similarly named strings.
 
 The native structured writers admit an unsigned PE NeverD overlay record, a
 linker-removed COFF metadata section, a nonallocated ELF NeverD note, and an
 unsigned Mach-O NeverD note in a qualified thin file or selected universal
 slice. A `mapped_bytes` operation supplies a `va` and equal-width old and new
 hexadecimal bytes. Mapped edits use the existing loader and byte overlay for
-admission, including its relocation and mapping checks. Nonempty writes to
-signed native artifacts are refused. Read the
-`changes` list for the exact differing bytes, including a nonzero PE checksum
-when it needs recomputing. An empty byte-preserving plan copies the entire
+admission, including its relocation and mapping checks. Metadata and mapped
+operations cannot modify signed native files. Read the `changes` list for the
+exact differing bytes. A nonzero PE checksum is refreshed unless explicitly
+edited. An empty byte-preserving plan copies the entire
 original, including its padding and trailing bytes.
 
 SBF v0 notes require a successful comparison of the legacy VM image, entry,
@@ -249,8 +276,9 @@ offline source rewrite proof and exports to a fresh directory.
 
 `neverd objdump --capabilities` prints the versioned release matrix. Each row
 identifies the input family, container, profile, architecture and file kind,
-with separate inspection, extraction, preview, and write columns. Structured
-writes apply only within the scope listed on their row. Existing domain tools
+with separate inspection, extraction, preview, and write columns. For a
+fixed-width copy, check each field's `copy_edit` descriptor separately; the
+matrix below describes the original metadata writers. Existing domain tools
 remain available for their specialized operations.
 
 Raw inputs require an explicit map. Archive member selection requires an

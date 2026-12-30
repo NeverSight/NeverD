@@ -61,7 +61,6 @@ SheetDialog {
                 objectName: "addContextObject"
                 visible: !objects.count
                 glyph: "file_load"
-                glyphColor: Theme.activityInk
                 text: qsTranslate("Main", "Add analysis object…")
                 wrapLabel: true
                 onClicked: picker.addObjectRequested()
@@ -103,7 +102,6 @@ SheetDialog {
             ContextAction {
                 visible: !!picker.backend.evidence.id
                 glyph: "link"
-                glyphColor: Theme.resultInk
                 text: qsTr("Attach the evidence being viewed")
                 wrapLabel: true
                 onClicked: { picker.backend.attachEvidence(picker.backend.evidence.id, picker.side); picker.close() }

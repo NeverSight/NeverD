@@ -12,6 +12,7 @@
 #include <QList>
 #include <QObject>
 #include <QRect>
+#include <QSet>
 #include <functional>
 
 class QAction;
@@ -42,6 +43,9 @@ public:
   /// themselves when the surface is destroyed.
   void lendViews(QWidget &surface, std::function<QRect()> available);
   void returnViews();
+  /// Default launchers must leave page actions accessible. A manually
+  /// positioned view stays where it was placed.
+  void keepClear(QWidget &control);
 
 private:
   class Binding;
@@ -49,6 +53,7 @@ private:
   void moveViews(QWidget &surface, std::function<QRect()> available);
   void scheduleLayout();
   void layoutViews();
+  void clearActions(QRect &geometry, int gap, int top) const;
 
   QWidget &Workbench;
   QWidget *Surface;
@@ -59,6 +64,7 @@ private:
   QMetaObject::Connection SurfaceGone;
   Navigate Jump;
   QList<Binding *> Bindings;
+  QSet<QWidget *> Controls;
   bool LayoutQueued = false;
 };
 } // namespace neverd::gui

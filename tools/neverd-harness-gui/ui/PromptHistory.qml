@@ -282,7 +282,7 @@ Popup {
                         glyph: "forward"
                         glyphSize: Theme.iconSize - 2
                         glyphColor: Theme.highContrast ? (row.highlighted ? Theme.rowSelectedText : Theme.menuText)
-                                                       : Theme.chatRowInk
+                                                       : Theme.navigationInk
                         hint: qsTr("Go to question") + " · " + history.jumpShortcut
                         opacity: row.highlighted || row.hovered || hovered ? 1 : 0
                         focusPolicy: Qt.NoFocus

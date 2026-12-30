@@ -72,9 +72,8 @@ void peAddress(Report &Out, Field &Row, ArrayRef<Mapping> Sections,
     Out.target(Row, Coordinate::VA, ImageBase + RVA, Size);
 }
 
-// Keep editing limited to descriptive version metadata on supported
-// images with separate header and section storage. The report also
-// excludes signed files and archive members when encoding the row.
+// The metadata writer requires separate header and section storage.
+// The inspector's fixed-width field copy is a separate operation.
 bool supportsMetadata(const COFFObjectFile &Obj) {
   const auto Machine = coff_loader::objectArchitecture(Obj);
   return Machine == Arch::X86 || Machine == Arch::X64 || Machine == Arch::ARM ||
@@ -704,6 +703,18 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
           ? "present_unverified"
           : "absent";
 
+  if (Cert) {
+    Out.CertificateDirectory = Out.fileSpan(Cert, sizeof(*Cert));
+    const uint64_t At = Cert->RelativeVirtualAddress;
+    const uint64_t EndOfHeaders =
+        Obj.is64() ? uint32_t(Obj.getPE32PlusHeader()->SizeOfHeaders)
+                   : uint32_t(Obj.getPE32Header()->SizeOfHeaders);
+    if (At && Cert->Size && At >= EndOfHeaders && Out.CertificateDirectory &&
+        At >=
+            Out.CertificateDirectory->Start + Out.CertificateDirectory->Size &&
+        Out.fileSpan(At, Cert->Size))
+      Out.CertificateOffset = At;
+  }
   Out.tables({{"headers", "Headers"},
               {"sections", "Sections"},
               {"symbols", "Symbols"},

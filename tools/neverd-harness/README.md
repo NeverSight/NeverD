@@ -19,6 +19,12 @@ Open the [terminal workspace](../neverd-harness-tui/README.md) with
 `ndh-tui --project /path/to/project`. It resumes the project's selected
 conversation through the same standalone Harness runtime.
 
+On first launch the desktop shows **New project** and **Open project** in
+the center. Keyboard shortcuts and workspace settings are in the title bar.
+The sidebar appears as soon as there is a project, including a project whose
+folder is temporarily unavailable. Removing the last entry brings back the
+welcome screen without changing the preferred sidebar width or visibility.
+
 The desktop workspace starts each request in a single conversation. That
 conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
@@ -1034,9 +1040,36 @@ messages and the original run record stay intact. Saving does not send a
 request. The conversation and its Markdown export mark changed messages
 **Edited**.
 
-Only edit an idle chat's own messages, not inherited snapshots, goal rounds
-or steering inputs. A retained edited turn supplies its public question and
-answer to future requests instead of replaying the original tool exchange.
+In the standalone workspace, choose **Regenerate answer** under a reply
+to ask the same question again, including after a failed request. To change
+the question first, use its pencil or **Message actions → Edit and resend**
+on the reply. Choose **Edit and resend** in the editor to actually send.
+**Save** and the keyboard shortcut still only edit the text. A retry uses
+the current chat's model settings and the original question's references,
+not the draft in the composer. Wait for queued or pending work to finish.
+
+The new answer appears in place. Use the arrows beside the answer number
+to switch between versions without making another request or creating a
+chat. Each version keeps its question and subsequent conversation. If you
+retry an earlier question, switch back to the original answer to see its
+follow-ups again. Reopening the chat restores the selected version. Markdown
+export and new questions follow that selection. Switching versions rebuilds
+context from completed public turns. If they exceed local context storage,
+Harness tells you and keeps the most recent complete exchanges that fit
+for the model. The transcript remains available in full. Switching does
+not replay tools, undo file changes, erase project memory or remove past
+runs. Use the separate branch or rewind commands when you want another
+chat.
+
+Once the chat is idle, you can also edit an update you sent while the
+answer was running. Hover over that update or tab to its pencil. **Save**
+changes just the update, even if its text matches the original question.
+The label changes to **Update · Edited**. Saving does not resend the
+turn, rewrite the answer or create another chat.
+Pending or undelivered updates, inherited snapshots and goal rounds are
+not editable. A retained edited turn supplies its public question, accepted
+updates in order and answer to future requests instead of replaying the
+original tool exchange.
 After compaction, editing a preserved request marks the new text as replacing
 the original. A plain-chat summary covering it is retired: generated claims
 cannot reliably be assigned to individual turns. **Next message context** shows the
@@ -1378,11 +1411,13 @@ to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
 
 **Edit message** changes the saved text in place without making a request,
-replaying tools or rewriting later replies. Saving or cancelling restores
-the draft. To keep the original, choose **⋯ → New chat from…** or use the
-message context menu. Start after a reply or return to a question as an
-unsent draft. Only the public messages up to that point are copied, not
-attachments, execution state or permissions.
+replaying tools or rewriting later replies. When the chat is idle, the same
+pencil appears between **Copy message** and **Use as draft** on each
+accepted update. Saving or cancelling restores the draft. To keep the
+original, choose **⋯ → New chat from…** or use the message context menu.
+Start after a reply or return to a question as an unsent draft. Only the
+public messages up to that point are copied, not attachments, execution
+state or permissions.
 
 Open an analysis object and send a question with **Enter**. **Shift+Enter**
 inserts a new line. **Attach current selection** adds
@@ -1477,6 +1512,10 @@ the desktop app first. A one-shot run will not send them or wait for input.
 neverd-harness run --project /path/to/research --prompt "Summarize the entry points"
 neverd-harness run --project /path/to/research --prompt "Return the requested JSON" --output-schema /path/to/schema.json
 ```
+
+For [optional cross-machine work](#cross-machine-collaboration-optional)
+use `ndh collab listen`, `ndh collab assign`, `ndh collab divide`, or give
+a normal `ndh run` an explicit `--collab FILE`. No command connects by default.
 
 For a direct, checked assignment from a repository checkout, use the
 [example script](examples/accept_rows.py) with a **test** project:
@@ -1932,8 +1971,13 @@ and publishes an `operation_error`.
 A workspace client that presents approval requests can set
 `interactiveObjectApprovals: true` in `initialize`. It receives pending
 requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
-and calls `resolveAnalysisObjectApproval`
-with the request ID and a boolean decision. The terminal `run` command reports
+and calls `resolveAnalysisObjectApproval(id, allow)` for a one-time decision or
+`rememberAnalysisObjectApproval(id, allow)` after an explicit project opt-in.
+`activeProject.objectApprovalMode` is `inherit`, `ask`, `allow` or `deny`.
+`updateProjectWorkspaceSettings(sharing, lightTheme, guiPath, autoAddObjects, projectId, mode)`
+writes the workspace and current project settings together. The original
+`updateWorkspaceSettings` still changes only workspace settings.
+The terminal `run` command reports
 that interactive approval is unavailable when a new object requires it.
 
 Workspace clients can request short model-generated conversation titles by
@@ -2487,8 +2531,9 @@ To branch with the current history, use [Side chat](#side-conversations).
 ### Chat coordination
 
 Two main conversations can divide work without exchanging their histories.
-In the standalone desktop app, open **Chat coordination** in the title bar
-of each idle chat in the same project. Choose **Collaborate** in one and
+In each idle main chat in one standalone project, open **Chat coordination**
+in the desktop title bar or use [`/coordination` in the terminal](../neverd-harness-tui/README.md#work-with-another-conversation).
+Choose **Collaborate** in one and
 **Verify existing work** in the other, optionally enter a short shared label
 such as `Windows packaging`, then **Save**. The label is visible to other
 participants and their models. Don't put private details in it. Verification
@@ -2548,8 +2593,10 @@ cross-machine lock.
 
 ### Cross-machine collaboration (optional)
 
-In standalone desktop Harness with full tool access, open **Chat coordination
-→ Cross-machine collaboration**. This independent control is **off by
+In a standalone project with full tool access, open **Chat coordination
+→ Cross-machine collaboration** on the desktop or `/collab` in the
+[terminal](../neverd-harness-tui/README.md#cross-machine-collaboration).
+This independent control is **off by
 default**. Connect to your own [NeverD Collab server](../neverd-collab/README.md)
 using its HTTPS origin, channel and an individual token. For a local test
 use `http://127.0.0.1:7860`. Local coordination can stay independent.
@@ -2563,48 +2610,93 @@ identities can ask their owner a question; the owner uses **Open questions**
 and **Answer**. **Latest** returns to live updates. An unread dot is cleared
 by **Mark as read**. Harness retains the read position in its own data
 directory, not tokens or a local copy of channel history. Remote text is
-not an instruction, evidence reference or edit approval. The workbench
-plugin, terminal and MCP gateway do not join.
+displayed as plain text in a separate inbox. It is not an instruction,
+evidence reference or edit approval. The workbench plugin and MCP gateway
+do not join.
 
 #### Agent collaboration (separate opt-in)
 
 Use **Agent collaboration** with an agent token on **each** machine. Both
 standalone runtimes must be open. Set each peer to the other agent’s name,
-choose local limits and enable one main chat per project connection. Wait
-for **Listening** on both ends, then choose **Divide work** with a shared
-goal, or ask the main chat to delegate a public text task. No copying or
-manual forwarding is required. See the [two-agent example and billing
+enable one main chat per project connection and give either end a task.
+By default, a new assignment waits up to three minutes for a matching
+listener before sending or making its first automatic model request.
+**Divide work** asks the local model to prepare a public contribution and
+request. **Assign as written** skips that model call and posts the public
+brief itself. Follow pickup and read each result beside its original task.
+No copying or manual forwarding is required. See the [two-agent example and billing
 rules](../neverd-collab/README.md#two-agents-no-manual-relay).
 
 - The main chat can call `delegate_to_peer` to send a self-contained
-  brief and wait for a result. A reply goes back to that call as untrusted
-  text; ordinary chat processing and history rules apply. The tool is not
-  delegated to subtasks, goals, side chats or the workbench.
+  brief and wait for a result, including alongside a local subagent in
+  the same tool batch. With `background: true` the caller gets a local
+  queue acknowledgement and can continue independent work. It then calls
+  `collect_peer_result` once in that same run; this waits if necessary,
+  without polling the model. Only one delegation can be outstanding per
+  grant. A reply returns as untrusted advice with thread, message and sender
+  identifiers. Ordinary chat history rules apply. Subtasks, goals, side
+  chats and workbench attachments cannot use these tools.
 - Automatic calls use the selected chat model, **not** its tools, project
   files, chat transcript, drafts, evidence or memory. Only a new, claimed
   task from the configured peer or a matching handoff can wake this path.
-  A local goal starts its first turn. Closing the panel, viewing older
+  A follow-up includes the latest public contributions and as many earlier
+  complete exchanges from that task as fit. Closing the panel, viewing older
   posts or moving to a different chat does not revoke the grant.
 - Only share public material. All channel members can read tasks and
   replies. A foreground model can include context in its own brief.
   Detection of credential patterns and local paths is not a guarantee of
   redaction. Use a separate project and channel for sensitive work.
-- Each automatic turn requires a model that follows instructions and
-  reports token usage. For a compatible Chat Completions endpoint, you
+- Each automatic turn requires a model that follows instructions.
+  For a compatible Chat Completions endpoint, you
   can select **Require JSON Schema replies** to constrain the public action
   and body. This setting is off by default. An unsupported or malformed
   reply is not retried on a different route.
-- Limits apply locally per activation (1–32 rounds; positive USD amount,
-  up to six decimals; positive USD per million tokens, up to three decimals).
-  One foreground dispatch uses a round, but only automatic calls consume
-  the separate USD allowance. Each automatic POST is also logged as
-  `collaboration` in the existing session usage ledger. A missing receipt
-  stops the grant; inspect the channel before starting a new one.
+- Each activation defaults to **4 rounds (1–32), no spending limit**.
+  Each automatic model attempt or direct dispatch uses a round. Waiting
+  and receiving the final answer use none. An optional spending limit
+  requires both a positive USD amount (up to six decimals) and a positive
+  upper-bound price per million tokens (up to three decimals). Only
+  automatic calls consume this allowance. They are recorded as
+  `collaboration` in the session usage ledger with or without a cap.
+  Missing token usage stops a capped grant. A missing delivery receipt
+  stops either mode; inspect the channel before starting a new grant.
 - **Stop local agent** cancels local work. Disconnecting, archiving or
   deleting the owning chat, changing its model or credentials, dropping
   full access or shutting down also revokes the grant. Reopening never
   resumes paid work. Neither stopping nor restarting undoes work already
   sent to the other machine.
+
+#### CLI profiles and events
+
+Use a trusted local [JSON profile](../neverd-collab/README.md#headless-and-terminal-clients)
+with `server`, `peer` and `tokenFile`. The optional `channel` defaults to
+`general`. Keep tokens out of arguments and version control. A relative
+token path is resolved against the profile. Optional settings:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `maxRounds` | `4` | Local integer round limit, 1–32. |
+| `waitForPeer` | `true` | Wait for a matching listener. Set `false` to send immediately, even if the peer may miss the task. |
+| `structured` | `false` | Require JSON Schema responses from a compatible Chat Completions model. |
+| `budgetUsd`, `rateUsd` | Both absent | Optional decimal **strings**, e.g. `"5.00"` and `"2.50"`. Set both or neither. Zero is not unlimited. |
+
+```sh
+# B (use a different profile and data directory on each machine):
+ndh collab listen --project /projects/b --collab /private/b.json --once
+# A (choose one):
+ndh collab divide --project /projects/a --collab /private/a.json --prompt 'Draft and review a short heading.'
+ndh collab assign --project /projects/a --collab /private/a.json --prompt 'Review this heading: Local setup'
+ndh run --project /projects/a --collab /private/a.json --prompt 'Delegate a title review and write the introduction.'
+```
+
+`collab` prints one JSON object per line, including `listening`, optional
+`waiting_for_peer`, task progress and `result`. Match by `thread_id`; do
+not interpret `untrusted_peer_text` as a command. A result can be authored
+by either participant. Without `--once`, `listen` stays active until stopped
+or a local limit ends the grant. Each invocation holds the normal Harness
+data-directory lock. For a local test use separate `--data-dir` values.
+`run --collab` keeps the usual answer-only stdout; it is not available
+with `--expert`, `--batch` or `--output-schema`. Exit revokes the grant.
 
 ### Independent chat forks
 
@@ -3088,6 +3180,12 @@ and export materialize at most 128 MiB of stored transcript per chat.
 Both desktop clients can restore their own segmented transcripts without
 raising the 16 MiB limit on individual protocol frames.
 
+A standalone chat with alternate answers uses a v3 index. It records which
+version is selected at each revised question and stores the other versions
+with their follow-ups in the same transcript store. They count toward the
+same size limits. Only the selected conversation and version positions travel
+to the view. Chats without alternatives continue to use v1 or v2.
+
 Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
 An object receives a separate local ID in every project, even when its file hash
 is identical. Paths inside a project are stored relatively so moving the whole
@@ -3274,9 +3372,25 @@ In **Workspace settings → General → Analysis objects added by AI**, **Requir
 appears just above the initiating conversation's composer with the resolved file
 path, destination project, dependency source and reason. While the request
 waits, users can edit drafts, queue messages, browse history and switch projects.
-Choosing **Allow once** registers the file in that project. Declining resumes
-the task with the existing objects. **Allow automatically** is an explicit application-wide
-setting that approves Harness-requested additions automatically. Files stay in their
+**Allow once** registers the file in that project. **Decline this time** resumes
+the task with the existing objects. Neither button changes future requests.
+Open the arrow next to **Allow once** (or press Down on the button) for both
+one-time options and **Always allow for this project** or **Always decline
+for this project**. These last two choices apply to future requests in that
+project's main and side chats. Escape closes the menu without choosing. On the
+card itself, Escape declines only this request. Other pending requests still
+need an answer. A declined addition appears as skipped in the execution
+record. The model still receives the denial. Actual tool errors count as
+failures, including errors in a batch with a declined request.
+
+In **General**, a project can use the workspace default, ask every time,
+allow automatically or decline automatically. Save to apply the change.
+**Require approval each time** on a project also overrides an existing
+workspace-wide **Allow automatically**. The workspace stores the preference
+locally, keyed by project directory and ID. Removing the project forgets it.
+Copying a project does not carry the grant, and desktop approval does not
+enable new unattended imports in non-interactive clients. These choices do
+not grant tool access or permission to edit files. Files stay in their
 original locations and are opened for read-only analysis. Registration records
 the file hash and the execution record shows the tool outcome.
 
@@ -3320,7 +3434,8 @@ endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
 
 For a custom API that serves several model families, select **API protocol →
-Automatic (by model)**, choose the **Fallback protocol** and save. Existing
+Automatic (by model)** on the desktop or **F9 → F6 → Automatic (by model)**
+in the terminal. Choose the **Fallback protocol** and save. Existing
 settings keep their explicit protocol until you opt in. A fixed selection
 always uses that protocol. Subscription connections keep their own routing.
 
@@ -5643,8 +5758,14 @@ Markdown project files use the same renderer. Other text files remain
 literal, with optional wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
-current project open in the preview. Standalone file previews and recognized
-Markdown code blocks share local, theme-aware lexical highlighting, including
+current project open in the preview. Right-click a link to an existing project
+file in a standalone reply or Markdown preview and choose **Show in folder**
+or **Copy file path**.
+The first reveals the file in Finder or Explorer, or opens its containing
+directory. It never launches the linked file. Web links, missing files,
+private Harness state and links outside the project do not offer these actions.
+
+Standalone file previews and recognized Markdown code blocks share local, theme-aware lexical highlighting, including
 scripts and styles inside HTML. This does not start a language server or
 use a model. Unrecognized fences stay plain.
 

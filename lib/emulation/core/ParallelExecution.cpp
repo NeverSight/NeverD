@@ -162,18 +162,21 @@ llvm::Error MemoryProjection::prepareTransportRead(uint64_t Address,
                                                    uint64_t Size) {
   if (!TransportRAM.base())
     return llvm::Error::success();
-  if (Space->State->check(Address, Size, 0) ||
-      Space->State->overlapsDevice(Address, Size))
+  const auto Range = Space->State->checkPages(Address, Size, 0);
+  if (!Range.isRAM())
     return diagnostic::error(diagnostic::RAMTransactionRange);
+  auto I = Range.Begin;
   while (Size) {
     const uint64_t Offset = Address % memory::PageSize;
-    const auto &Page = mappings().at(Address - Offset);
+    const uint64_t Physical = I->second.Physical + Offset;
     const uint64_t Count = std::min(Size, memory::PageSize - Offset);
-    std::memcpy(static_cast<uint8_t *>(TransportRAM.base()) + Page.Physical -
-                    memory::ProjectionReserve + Offset,
-                physicalPointer(Page.Physical + Offset), Count);
+    std::memcpy(static_cast<uint8_t *>(TransportRAM.base()) +
+                    (Physical - memory::ProjectionReserve),
+                physicalPointer(Physical), Count);
     Address += Count;
     Size -= Count;
+    if (Size)
+      ++I;
   }
   return llvm::Error::success();
 }

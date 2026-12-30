@@ -78,6 +78,16 @@ struct CSourceAnchor {
   std::vector<sigs::LibraryOccurrence> Occurrences;
 };
 
+/// A nonvolatile zero fill emitted from an LLVM intrinsic, not a call
+/// identified by its C spelling. Offsets are relative to the printed record.
+struct CSourceFrameZero {
+  va_t Function;
+  CSourceSpan Span;
+  uint64_t RecordBytes;
+  uint64_t Offset;
+  uint64_t Bytes;
+};
+
 /// A virtual call's declaration under its receiver's static type. The native
 /// call still loads its runtime target; this is not a proven direct edge.
 struct CSourceVirtualCall {
@@ -104,6 +114,8 @@ struct CSourceMap {
   std::vector<CSourceRegion> Regions;
   /// Replaced on every emit; published only with byte-identical source text.
   std::vector<CSourceAnchor> Anchors;
+  /// Presentation only. Published under the same byte-identity check.
+  std::vector<CSourceFrameZero> FrameZeros;
   /// The top-level definitions in text order, replaced on every emit. Text
   /// before the first is the translation unit's prelude: includes, support
   /// types and declarations.

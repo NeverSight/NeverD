@@ -2260,6 +2260,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 `NeverDGuiBytecode` также проверяет переходы к строкам и точным значениям PC, отказ при попадании между командами и историю переходов. Тесты рабочего процесса проверяют страницы после фильтрации, фрагменты Unicode и повторное чтение найденной строки. В `NeverDHarness.Appearance` тест `scriptSearchReadsTheExactSavedHit` проверяет управление с клавиатуры, переключение вкладок и возврат к сохранённому результату.
 
+`NeverDGuiController` проверяет быстрый запуск, четыре вкладки проверки и порядок перетаскивания файлов. Запустите `reviewInputsShareTheDesktop` с реальным рабочим процессом и укажите пустой каталог в `NEVERD_REVIEW_CAPTURES`, чтобы увидеть все пять тем. Для отдельных инструментов запустите `NeverDGuiObjectInspector`, `NeverDGuiWebReview`, `NeverDGuiComparison` и `NeverDGuiLineage`.
+
 Выполните `gh workflow run gui.yml --ref BRANCH`, указав проверяемую ветку. Если обе опции
 выключены, выполняется полный набор тестов интерфейса с тестовым SDK. Действия мыши в оконной
 системе проверяются до запуска CTest без вывода на экран: системный диалог, открытый фоновым

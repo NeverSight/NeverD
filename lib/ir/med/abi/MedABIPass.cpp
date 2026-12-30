@@ -17,6 +17,7 @@
 #include "MedABIPassDetail.h"
 #include "MedStackDeltaCache.h"
 #include "MedVariadicDetail.h"
+#include "Win64WideFormat.h"
 #include "X86/PushedCallWords.h"
 
 #include "neverd/ArchSupport.h"
@@ -60,9 +61,7 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
-#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/RelocationProvenance.h"
-#include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -1272,44 +1271,20 @@ std::optional<size_t> armPrintWords(const BinaryImage &Image, const MedVar &V,
   return Words;
 }
 
-// A wide format must be read as whole code units. Looking for a zero byte
-// instead of a terminator would stop in the first ASCII character.
 std::optional<size_t>
 win64WidePrintWords(const BinaryImage &Image, va_t Address,
                     const RelocationProvenanceIndex &Relocations) {
-  if (!Address || Address % 2)
+  const auto Units = win64WideFormat(Image, Address, &Relocations);
+  if (!Units)
     return std::nullopt;
-  const bool InCode = Image.isCodeAddress(Address);
-  if (InCode && !paddedWideLiteralAt(Image, Address, &Relocations))
+  const auto Types =
+      objcFormatArgumentTypes(*Units, SourceCallTypeHint::FormatSyntax::Printf);
+  if (!Types || !llvm::all_of(*Types, [](const TypeRef &T) {
+        return T && (T->Kind == NdTypeKind::Ptr ||
+                     (T->Kind == NdTypeKind::Int && T->Size && T->Size <= 8));
+      }))
     return std::nullopt;
-
-  llvm::SmallVector<uint16_t, 32> Units;
-  for (uint32_t I = 0; I <= limits::loader::kObjCFormattedCallsMaxUnits; ++I) {
-    const uint32_t Size = 2 * (I + 1);
-    if (Address > InvalidVA - Size)
-      return std::nullopt;
-    const auto *Word = Image.readVA(Address + 2 * I, 2);
-    if (!Word)
-      return std::nullopt;
-    const uint16_t Unit = llvm::support::endian::read16le(Word);
-    if (Unit) {
-      Units.push_back(Unit);
-      continue;
-    }
-    if (Units.empty() || Image.hasBytePatchIn(Address, Size) ||
-        !(InCode ? readImmutableCodeBytes(Image, Address, Size)
-                 : readImmutableImageBytes(Image, Address, Size)))
-      return std::nullopt;
-    const auto Types = objcFormatArgumentTypes(
-        Units, SourceCallTypeHint::FormatSyntax::Printf);
-    if (!Types || !llvm::all_of(*Types, [](const TypeRef &T) {
-          return T && (T->Kind == NdTypeKind::Ptr ||
-                       (T->Kind == NdTypeKind::Int && T->Size && T->Size <= 8));
-        }))
-      return std::nullopt;
-    return Types->size();
-  }
-  return std::nullopt;
+  return Types->size();
 }
 
 // A nearby zero-initialized local can look like extra arguments in the

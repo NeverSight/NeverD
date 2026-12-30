@@ -62,7 +62,6 @@ ColumnLayout {
         ActionButton {
             groupedTool: true
             glyph: "edit"
-            glyphColor: Theme.chrome("IconEdit")
             hint: qsTranslate("Main", "Rename conversation")
             enabled: !!view.chat
             onClicked: view.renameRequested(view.chat.id, view.chat.title, "")
@@ -77,7 +76,6 @@ ColumnLayout {
         ActionButton {
             groupedTool: true
             glyph: "plus"
-            glyphColor: Theme.activityInk
             hint: qsTr("New side chat from the main conversation")
             onClicked: view.backend.createSideChat()
         }
@@ -171,7 +169,10 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.bottomMargin: Theme.spaceSmall - view.spacing
         request: view.objectApproval
-        onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
+        onDecision: (id, allow, remember) => {
+            if (remember) view.backend.rememberAnalysisObjectApproval(id, allow)
+            else view.backend.resolveAnalysisObjectApproval(id, allow)
+        }
     }
     FollowUpActions {
         editor: composer

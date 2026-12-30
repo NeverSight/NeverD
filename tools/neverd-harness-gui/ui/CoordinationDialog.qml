@@ -71,7 +71,7 @@ SheetDialog {
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: SheetHeading {
         glyph: "chats"
-        ink: Theme.chatRowInk
+        ink: Theme.navigationInk
         text: qsTr("Chat coordination")
     }
 
@@ -127,7 +127,7 @@ SheetDialog {
             }
             Detail {
                 visible: !!dialog.work?.peer && !dialog.work.peers.length
-                text: qsTr("No other shared work yet. Enable coordination in another main chat to see it here.")
+                text: qsTr("Enable coordination in another main chat, then ask a question there.")
             }
             Repeater {
                 model: dialog.work?.peers || []

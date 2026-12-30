@@ -7377,6 +7377,78 @@ private slots:
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
   }
+  void rememberedObjectApprovalRequiresCurrentFileAndDurableDecision() {
+    Server server;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto home = directory.filePath("home");
+    const auto root = directory.filePath("project");
+    const auto config = QDir(home).filePath("config.json");
+    QString error;
+    HarnessController controller(home);
+    controller.enableInteractiveObjectApprovals();
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("Report", root));
+    const auto project = controller.activeId();
+    QFile file(QDir(root).filePath("manifest.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("original");
+    file.close();
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    controller.setDraft("Register the manifest");
+    QVERIFY(controller.sendRequest(""));
+    QVERIFY(server.waitForRequest(0));
+    server.respond(0, response({toolCall("add_analysis_object", "import",
+                                         {{"path", "manifest.txt"},
+                                          {"reason", "Review manifest"}})}));
+    QTRY_COMPARE(controller.analysisObjectApprovals().size(), 1);
+    const auto id =
+        controller.analysisObjectApprovals().first().toMap()["id"].toString();
+    const auto record = QDir(home).filePath("object-approvals/" + id + ".json");
+    const auto mode = [&] {
+      return controller.activeProject()["objectApprovalMode"].toString();
+    };
+    QCOMPARE(mode(), "inherit");
+    // A failed decision write must leave this exact prompt actionable.
+    QVERIFY(QFile::rename(record, record + ".saved"));
+    QVERIFY(QDir().mkdir(record));
+    QVERIFY(!controller.rememberAnalysisObjectApproval(id, true));
+    QCOMPARE(mode(), "inherit");
+    QCOMPARE(controller.analysisObjectApprovals().size(), 1);
+    QVERIFY(QDir().rmdir(record));
+    QVERIFY(QFile::rename(record + ".saved", record));
+    QVERIFY(file.open(QIODevice::Append));
+    file.write("changed");
+    file.close();
+    QVERIFY(!controller.rememberAnalysisObjectApproval(id, true));
+    QCOMPARE(mode(), "inherit");
+    QCOMPARE(controller.analysisObjectApprovals().size(), 1);
+
+    // A settings failure cannot leave a broader grant in memory. A decision
+    // already saved for this one request still takes effect exactly once.
+    QVERIFY(QFile::rename(config, config + ".saved"));
+    QVERIFY(QDir().mkdir(config));
+    QVERIFY(!controller.updateProjectWorkspaceSettings(false, false, "", true,
+                                                       project, "allow"));
+    QCOMPARE(mode(), "inherit");
+    QVERIFY(!controller.autoAddAnalysisObjects());
+    QSignalSpy errors(&controller, &HarnessController::operationError);
+    QVERIFY(controller.rememberAnalysisObjectApproval(id, false));
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(controller.analysisObjectApprovals().isEmpty());
+    QCOMPARE(mode(), "inherit");
+    QVERIFY(QDir().rmdir(config));
+    QVERIFY(QFile::rename(config + ".saved", config));
+    QVERIFY(server.waitForRequest(1));
+    server.respond(1, response(answer("Not registered")));
+    QTRY_VERIFY(!controller.running());
+    QCOMPARE(controller.activeProject()["objects"].toList().size(), 0);
+  }
+
   void interruptedObjectApproval_data() {
     QTest::addColumn<QString>("cut");
     for (const auto *cut :
@@ -12418,6 +12490,12 @@ private slots:
             NphTools::succeed(call, {{"text", "deadlock: prove this"}});
         },
         error));
+    // A declined registration and an unrelated access error can have
+    // the same code. Only the former is a user decision.
+    for (const auto *name : {"add_analysis_object", "unavailable"})
+      QVERIFY(loop.tools().add(
+          name, "Fixture", {},
+          [](auto call) { call->fail({"denied", "Declined"}); }, error));
     QSignalSpy done(&loop, &HarnessLoop::finished);
     loop.start("Test", "Hello", {});
     const auto step = [&](int i, const QString &level, const QString &reason,
@@ -12437,10 +12515,14 @@ private slots:
     step(1, "high", "failure", {toolCall("inspect", "retry")});
     step(2, "medium", "tool",
          {toolCall("inspect", "a"), toolCall("inspect", "b")});
-    step(3, "high", "tools", answer("done"));
+    step(3, "high", "tools", {toolCall("add_analysis_object", "add")});
+    step(4, "high", "object_declined",
+         {toolCall("add_analysis_object", "other"),
+          toolCall("unavailable", "failed")});
+    step(5, "high", "failure", answer("done"));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(calls, 4);
-    QCOMPARE(server.Requests.size(), 4);
+    QCOMPARE(server.Requests.size(), 6);
   }
   void automaticEffortCapabilities() {
     using Task = ModelProfile::EffortTask;

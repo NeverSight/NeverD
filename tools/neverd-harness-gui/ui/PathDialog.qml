@@ -389,14 +389,12 @@ Dialog {
                 enabled: !form.question
                 ActionButton {
                     groupedTool: true
-                    glyphColor: Theme.activityInk
                     glyph: "back"; hint: qsTr("Back")
                     enabled: form.previous.length > 0
                     onClicked: form.back()
                 }
                 ActionButton {
                     groupedTool: true
-                    glyphColor: Theme.activityInk
                     glyph: "parent_dir"; hint: qsTr("Parent folder")
                     enabled: directory.ancestors.length > 1
                     onClicked: form.navigate("..")
@@ -449,7 +447,6 @@ Dialog {
                     id: makeFolder
                     objectName: "pickerNewFolder"
                     glyph: "folder_new"; hint: qsTr("New folder")
-                    glyphColor: Theme.folderInk
                     onClicked: {
                         form.problem = ""
                         folderName.clear()

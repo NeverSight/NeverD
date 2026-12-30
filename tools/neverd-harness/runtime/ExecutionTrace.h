@@ -15,6 +15,8 @@
 namespace neverd::harness {
 class ExecutionTrace {
 public:
+  static bool declinedObjectAddition(const QString &tool,
+                                     const QJsonObject &result);
   std::optional<qsizetype> observe(const QJsonObject &event);
   QJsonObject record(qsizetype index) const {
     return Rows.at(index).toObject();

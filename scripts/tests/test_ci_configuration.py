@@ -241,6 +241,42 @@ find() { return 0; }
                 cases = {name: (17, name in serial) for name in names}
                 self._check_process_scheduling(execution, "NeverDWindowsProcessTests", cases, 17)
 
+    def test_android_batch_timeouts_preserve_neighbor_cases(self):
+        execution = ROOT / "unittests" / "emulation" / "AndroidTestExecution.cmake"
+        prefix = "OptimizationPackingAndBackend/AndroidSemaphore."
+        wake = "MultipleWaitersRecheckTokensAfterEveryWake"
+        pending = "PendingWaitsKeepFailureAndDeadlockVisible"
+        cases = {
+            prefix + wake + "/semaphore_O0_none_hvf": (390, False),
+            prefix + wake + "/semaphore_O2_relr_unicorn": (390, False),
+            prefix + pending + "/semaphore_O0_android_hvf  # GetParam() = 5": (150, False),
+            prefix + pending + "/semaphore_O2_none_unicorn": (150, False),
+            prefix + wake + "Extra/0": (30, False),
+            "Compiled/AndroidSemaphore." + pending + "/0": (30, False),
+            prefix + "DisabledWaitAndUnsupportedTimedWaitDoNotSucceed/0": (30, False),
+            "Compiled/AndroidDevices.SustainedGPUCommandsPreserveTimeAndContextOwnership/1": (150, False),
+            "Compiled/AndroidDevices.GPUObjectsShareMemoryAndRetireOnlyTheirFinalOwner/1": (300, True),
+        }
+        self._check_process_scheduling(execution, "NeverDAndroidNativeTests", cases, 30)
+
+    def test_android_jni_batches_budget_each_call_form(self):
+        execution = ROOT / "unittests" / "emulation" / "AndroidTestExecution.cmake"
+        prefix = "Backends/AndroidJNI."
+        modes = {
+            "BinderObjectsRetainProxyIdentityAndDriverOwnership": 6,
+            "JavaBinderDispatchUsesPoolAndIncomingNativeContinuations": 7,
+            "ParcelBorrowedRepliesGrowWithSharedBinderOwnership": 18,
+            "EventLogOverloadsAndTruncationShareOneWriteTranscript": 4,
+        }
+        cases = {prefix + "VMThreadAttachmentAndVersions/1": (30, False)}
+        for method, count in modes.items():
+            budget = count * 3 * 30 + 30
+            cases[prefix + method + "/1"] = (budget, False)
+            cases[prefix + method + "/17  # GetParam() = 17"] = (budget, False)
+            cases[prefix + method + "Extra/1"] = (30, False)
+            cases["Compiled/AndroidJNI." + method + "/1"] = (30, False)
+        self._check_process_scheduling(execution, "NeverDAndroidNativeTests", cases, 30)
+
     def test_linux_sustained_gpu_isolates_only_whp_x64(self):
         execution = ROOT / "unittests" / "emulation" / "LinuxProcessTestExecution.cmake"
         prefix = "Backends/LinuxProcess.SustainedGPUCommandsPreserveTimeAndContextOwnership/"

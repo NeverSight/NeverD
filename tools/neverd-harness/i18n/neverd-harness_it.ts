@@ -702,6 +702,10 @@
         <translation>Breve messaggio iniziale</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Aggiunta dell’oggetto rifiutata</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Errore dello strumento</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Modifica messaggio</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Integrazione · Modificata</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Modificato</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Scambi completati: %1 · Messaggi non copiati: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Rigenera risposta</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Modifica e reinvia</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Risposta precedente</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Risposta successiva</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Risposta %1 di %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Non è stato possibile reinviare la domanda.</translation>
     </message>
 </context>
 <context>
@@ -1784,6 +1816,14 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 turni · Nessun limite di spesa · %3 in attesa · %4 completati</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Imposta un limite di spesa locale (predefinito: illimitato)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 turni · %3/%4 USD · %5 in attesa · %6 completati</translation>
     </message>
@@ -1808,12 +1848,24 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Chiedi a %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Assegna così com’è</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>In attesa di accettazione</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>Server non leggibile. Controlla l’indirizzo e aggiorna.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Canale</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Verifica il modello della chat, l’agente remoto e il limite di turni.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1880,16 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Collaborazione tra computer</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Affida al modello la ripartizione del lavoro o invia il testo così com’è. Tutti nel canale vedono l’incarico e il risultato.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Dividi il lavoro</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Attiva per questa chat</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Inserisci qui un obiettivo comune o lascia che la chat principale deleghi un’attività. I risultati appaiono nel canale.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1920,10 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Server NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Attività successiva</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>Nessun messaggio</translation>
     </message>
@@ -1892,12 +1948,20 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Domande aperte</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>Accettata dall’altro agente</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Agente remoto</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Token personale o dell’agente</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Attività precedente</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +2020,24 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Canale modificato. Aggiorna prima di inviare.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>L’altro agente non si è messo in ascolto. L’attività in coda non è stata inviata.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Aggiorna il server di collaborazione per poter attendere l’altro agente.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Usa la tariffa più alta tra input, output e cache. Questo budget copre solo le chiamate automatiche locali. La chat normale e l’altro dispositivo sono fatturati separatamente.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Attendi che l’altro agente sia in ascolto prima di avviare un’attività</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>In attesa che %1 si metta in ascolto prima dell’invio</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2075,8 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Indipendente · nessuna condivisione</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>Nessun altro lavoro condiviso. Attiva il coordinamento in un’altra chat principale per vederlo qui.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Attiva il coordinamento in un’altra chat principale, poi fai una domanda in quella chat.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -2831,6 +2911,14 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Approfondisci in una chat laterale</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Mostra nella cartella</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copia percorso del file</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3318,12 +3406,28 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>%1 · Da %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Rifiuta</translation>
+        <source>Decline this time</source>
+        <translation>Rifiuta questa volta</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Consenti una volta</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Altre opzioni di approvazione</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Si applica alle prossime richieste di questo progetto. Puoi modificarlo in Impostazioni → Generali.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Rifiuta sempre per questo progetto</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Consenti sempre per questo progetto</translation>
     </message>
 </context>
 <context>
@@ -4541,6 +4645,18 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Scegli «API personalizzata» per modificare la connessione API.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Questa scelta vale solo per questa volta. Impossibile salvare la preferenza del progetto: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Completa l’azione in sospeso prima di cambiare risposta.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>La conversazione completa è ancora visibile. I messaggi meno recenti non rientrano più nel contesto del modello.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4778,6 +4894,14 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Profilo JSON attendibile per run o collab listen|divide|assign. Disattivato per impostazione predefinita. Nessun limite di spesa se non specificato.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Esci da collab listen dopo un’attività completata.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Inizializzazione di NeverD Harness CLI incompatibile o ripetuta.</translation>
@@ -5682,6 +5806,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Impossibile creare la directory: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Non è stato possibile mostrare il file nella cartella.</translation>
     </message>
 </context>
 <context>
@@ -6716,6 +6844,22 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Invio durante un’attività</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Impostazione predefinita dell’area di lavoro</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Questo progetto: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Usa valore predefinito</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Rifiuta automaticamente</translation>
     </message>
 </context>
 <context>

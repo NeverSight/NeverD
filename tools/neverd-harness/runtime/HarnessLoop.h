@@ -154,6 +154,7 @@ public:
   bool joiningPreview() const { return PreviewWait.isValid(); }
   void resolvePreview(const QString &summary);
   QString RejectedPrompt, StopReason;
+  static constexpr QLatin1StringView FollowUpSeparator{"\n\nUser follow-up:\n"};
   static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
   QString ReplyRecovery;
   QJsonObject RecoveryDetail;
@@ -362,7 +363,7 @@ private:
   bool JudgingEffort = false;
   QString EffortVerdict;
   QString EffortJudgeModel;
-  enum class ToolBatch { None, Single, Multiple, Failed };
+  enum class ToolBatch { None, Single, Multiple, Declined, Failed };
   ToolBatch LastBatch = ToolBatch::None;
   bool FileReadsOnly = true;
   bool SerialReadTrial = false;

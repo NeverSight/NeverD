@@ -161,11 +161,12 @@ NEVERD_CHROME_COLOR(CommandCenterBorder, "#00000000", "#00000000", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(CommandCenterHover, "#DCDCDD", "#444445", "#FFFFFF",
                     "#000000")
-NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#00000000", "#00000000", "#006BBD",
-                    "#F38518")
+NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#00000000", "#00000000",
+                    "#006BBD", "#F38518")
 // Key hints are not buttons. Only the contrast themes outline them.
 NEVERD_CHROME_COLOR(KeyHint, "#0D000000", "#14FFFFFF", "#00000000", "#00000000")
-NEVERD_CHROME_COLOR(KeyHintBorder, "#00000000", "#00000000", "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(KeyHintBorder, "#00000000", "#00000000", "#0F4A85",
+                    "#6FC3DF")
 // Under Wayland GNOME draws no shadow for such a window, so it draws its own:
 // a hairline at its visible edge over a shadow that fades outward (#AARRGGBB).
 NEVERD_CHROME_COLOR(WindowEdge, "#38000000", "#B3000000", "#0F4A85", "#6FC3DF")
@@ -177,7 +178,8 @@ NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabHover, "#EFEFEF", "#29292A", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabHoverText, "#4D5862", "#B8C1CB", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929",
+                    "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveText, "#242424", "#FFFFFF", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabInactiveText, "#606B76", "#A3ACB6", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveBorder, "#587F9F", "#6487A7", "#006BBD", "#F38518")

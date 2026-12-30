@@ -2164,6 +2164,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 `NeverDGuiBytecode` 还验证按显示行号和实际指令 PC 跳转、拒绝指令间的空位及前进后退。工作进程测试覆盖筛选分页、Unicode 摘录及命中行回读。`NeverDHarness.Appearance` 中的 `scriptSearchReadsTheExactSavedHit` 验证键盘操作、切换标签页及返回原搜索结果。
 
+`NeverDGuiController` 覆盖快速开始、四个审查页签和拖入顺序。使用真实工作进程运行 `reviewInputsShareTheDesktop`，设置 `NEVERD_REVIEW_CAPTURES` 指向空目录可查看五种主题。分别运行 `NeverDGuiObjectInspector`、`NeverDGuiWebReview`、`NeverDGuiComparison`、`NeverDGuiLineage` 验证各工具。
+
 将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 即可在 Windows、Linux 和 macOS 上用真实引擎验证交接。
 
 从本仓库的分支向 `dev` 提交 PR 时，若改动命中[指定路径](../../.github/workflows/harness-handoff-pr.yml)，GitHub 会自动请求交接测试。请确认 PR 最新提交的三端任务全部通过，不能只看调度任务是否成功。手动运行时将 `handoff_head` 留空。

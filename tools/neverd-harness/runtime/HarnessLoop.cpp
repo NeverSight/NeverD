@@ -10,6 +10,7 @@
 #include "HarnessLoop.h"
 
 #include "AnswerSchema.h"
+#include "ExecutionTrace.h"
 #include "ProjectWork.h"
 #include "project/EvidenceStore.h"
 #include "project/ImageStore.h"
@@ -3896,12 +3897,19 @@ void HarnessLoop::invokeNext() {
       }
       if (result.contains("error") || result["isError"].toBool() ||
           result.contains("error_code") || result["exit_code"].toInt() != 0) {
-        batch = ToolBatch::Failed;
         FileReadsOnly = false;
+        // A refusal is final for this request, but not a tool malfunction.
+        // A genuine failure anywhere in the same batch still takes priority.
+        if (ExecutionTrace::declinedObjectAddition(Calls.at(i).Name, result)) {
+          batch = ToolBatch::Declined;
+          continue;
+        }
+        batch = ToolBatch::Failed;
         break;
       }
-      batch =
-          batch == ToolBatch::None ? ToolBatch::Single : ToolBatch::Multiple;
+      if (batch != ToolBatch::Declined)
+        batch =
+            batch == ToolBatch::None ? ToolBatch::Single : ToolBatch::Multiple;
       if (Calls.at(i).Name != "read_project_file")
         FileReadsOnly = false;
     }
@@ -4331,7 +4339,8 @@ bool HarnessLoop::applySteering() {
     Current.append(ProviderCodec::message("user", input.second));
     // The compaction retention anchor must contain every accepted correction,
     // including when the correction arrived after the original prompt.
-    Prompt += "\n\nUser follow-up:\n" + input.second;
+    Prompt += FollowUpSeparator;
+    Prompt += input.second;
     emit steeringApplied(input.first);
   }
   return true;

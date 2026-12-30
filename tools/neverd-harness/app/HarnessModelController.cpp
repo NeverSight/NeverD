@@ -41,6 +41,11 @@ namespace {
 QVariantMap publicSettings(const ModelProfile &profile) {
   auto value = profile.toJson();
   value.remove("credentialId");
+  // The public form also advertises support while the setting is off.
+  // Clients connected to an older runtime must not silently save a fallback
+  // protocol as the only protocol.
+  if (!profile.subscribed())
+    value["autoProtocol"] = profile.ProtocolDefault.has_value();
   value["hasKey"] = !profile.subscribed() && !profile.CredentialId.isEmpty();
   return value.toVariantMap();
 }
@@ -1132,7 +1137,8 @@ bool HarnessController::startCompaction(bool side,
 bool HarnessController::beginRequest(const SessionKey &session,
                                      const QString &prompt,
                                      const QString &objectId, bool goalRound,
-                                     const QJsonObject &input) {
+                                     const QJsonObject &input,
+                                     const QJsonObject &revision) {
   const auto *project = findProject(session.ProjectId);
   const auto *existing = Runtimes.value(session);
   if (!project || WritingProjects.contains(session.ProjectId) ||
@@ -1155,9 +1161,10 @@ bool HarnessController::beginRequest(const SessionKey &session,
   }
   const auto goalId = goalRound ? Goals.value(session).Id : QString{};
   const auto messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  auto conversation = Conversations.value(session);
+  auto conversation =
+      revision.isEmpty() ? Conversations.value(session) : revision;
   auto messages = conversation["messages"].toArray();
-  const bool firstQuestion = messages.isEmpty();
+  const bool firstQuestion = revision.isEmpty() && messages.isEmpty();
   if (!input.isEmpty()) {
     const auto captured = ConversationInput::fromJson(input, error);
     if (!captured) {
@@ -1190,7 +1197,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
       {"createdAt",
        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}});
   conversation["messages"] = messages;
-  if (!commitConversation(session, conversation))
+  if (!commitConversation(session, conversation, !revision.isEmpty()))
     return false;
   auto *runtime = ensureRuntime(session);
   runtime->disconnect(this);

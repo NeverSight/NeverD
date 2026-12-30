@@ -702,6 +702,10 @@
         <translation>رسالة افتتاحية قصيرة</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>رُفضت إضافة الكائن</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>فشل استدعاء الأداة</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>تعديل الرسالة</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>إضافة · معدّلة</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>تم التعديل</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>إعادة إنشاء الإجابة</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>تعديل وإعادة إرسال</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>الإجابة %1 من %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>تعذّرت إعادة إرسال هذا السؤال.</translation>
     </message>
 </context>
 <context>
@@ -1784,6 +1816,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 جولات · دون حد للإنفاق · %3 قيد الانتظار · %4 مكتملة</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>تحديد سقف للإنفاق المحلي (غير محدود افتراضيًا)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 جولات · %3/%4 دولار · %5 قيد الانتظار · اكتمل %6</translation>
     </message>
@@ -1808,12 +1848,24 @@ Analysis revision %3 · %4</source>
         <translation>اسأل %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>تفويض النص كما هو</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>بانتظار القبول</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>تعذرت قراءة الخادم. تحقق من العنوان ثم حدّث.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>القناة</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>تحقق من نموذج المحادثة والوكيل النظير والحد الأقصى للجولات.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1880,16 @@ Analysis revision %3 · %4</source>
         <translation>التعاون بين الأجهزة</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>دع النموذج يوزّع العمل أو أرسل النص كما هو. يمكن لجميع أعضاء القناة قراءة المهمة والنتيجة.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>تقسيم العمل</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>تفعيل لهذه المحادثة</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>حدّد هدفًا مشتركًا هنا أو دع المحادثة الرئيسية تفوّض مهمة. تظهر النتائج في القناة.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1920,10 @@ Analysis revision %3 · %4</source>
         <translation>خادم NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>المهمة التالية</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>لا رسائل</translation>
     </message>
@@ -1892,12 +1948,20 @@ Analysis revision %3 · %4</source>
         <translation>أسئلة معلّقة</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>قبِل الوكيل الآخر المهمة</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>الوكيل الآخر</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>رمز شخصي أو رمز الوكيل</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>المهمة السابقة</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +2020,24 @@ Analysis revision %3 · %4</source>
         <translation>تغيّرت القناة. حدّث قبل الإرسال.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>لم يبدأ الوكيل الآخر الاستماع. لم تُرسل المهمة المنتظرة.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>حدّث خادم التعاون لتتمكن من انتظار الوكيل الآخر.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>استخدم أعلى سعر للإدخال أو الإخراج أو التخزين المؤقت. تنطبق الميزانية فقط على الاستدعاءات التلقائية المحلية. تُحسب المحادثة العادية والجهاز الآخر بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>انتظار بدء الوكيل الآخر الاستماع قبل بدء المهمة</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>بانتظار بدء %1 الاستماع قبل الإرسال</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2075,8 @@ Analysis revision %3 · %4</source>
         <translation>عمل مستقل · بلا مشاركة</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>لا توجد أعمال أخرى مشتركة بعد. فعّل التنسيق في محادثة رئيسية أخرى لعرض عملها هنا.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>فعّل التنسيق في محادثة رئيسية أخرى، ثم اطرح سؤالًا فيها.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -2831,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>المتابعة في دردشة جانبية</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>إظهار في المجلد</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>نسخ مسار الملف</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3318,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · من %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>رفض</translation>
+        <source>Decline this time</source>
+        <translation>رفض هذه المرة</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>السماح مرة واحدة</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>خيارات موافقة إضافية</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>ينطبق على الطلبات اللاحقة في هذا المشروع. يمكنك تغييره من الإعدادات ← عام.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>الرفض دائمًا في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>السماح دائمًا في هذا المشروع</translation>
     </message>
 </context>
 <context>
@@ -4541,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>اختر «واجهة API مخصصة» لتغيير اتصال API.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>يسري هذا القرار مرة واحدة فقط. تعذّر حفظ تفضيل المشروع: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>أكمل الإجراء المعلّق قبل تبديل الإجابات.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>لا تزال المحادثة كاملة ظاهرة. لم تعد هناك مساحة للرسائل الأقدم في سياق النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4778,6 +4894,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>ملف JSON موثوق لأمر run أو collab listen|divide|assign. معطّل افتراضيًا. لا حدّ للإنفاق ما لم تحدّده.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>إنهاء collab listen بعد إكمال مهمة واحدة.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>تهيئة NeverD Harness CLI غير متوافقة أو مكررة.</translation>
@@ -5682,6 +5806,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>تعذّر إنشاء المجلد: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>تعذّر إظهار هذا الملف في مجلده.</translation>
     </message>
 </context>
 <context>
@@ -6716,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>الإعداد الافتراضي لمساحة العمل</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>المشروع الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>اتباع إعداد مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>الرفض تلقائيًا</translation>
     </message>
 </context>
 <context>

@@ -53,6 +53,8 @@ public:
   std::string expression(va_t Function, const HighExpr &Expr, std::string Text);
   std::string expression(const llvm::Instruction &Value, std::string Text);
   std::optional<size_t> instruction(const llvm::Instruction &Value);
+  std::optional<size_t> frameZero(va_t Function, uint64_t RecordBytes,
+                                  uint64_t Offset, uint64_t Bytes);
   std::optional<size_t> statement(va_t Function, const HighStmt &Stmt);
   std::optional<size_t> function(va_t Entry);
   std::optional<size_t> function(const llvm::Function &Function);
@@ -98,6 +100,7 @@ private:
     std::optional<va_t> Function;
   };
   std::vector<Event> Events;
+  std::map<size_t, CSourceFrameZero> FrameZeros;
   std::vector<std::optional<va_t>> DefinitionEntries;
   std::vector<CSourceDefinition> PositionDefinitions;
   std::vector<CSourceAnchor> PositionAnchors;

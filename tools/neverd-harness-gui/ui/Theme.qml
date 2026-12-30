@@ -102,13 +102,13 @@ QtObject {
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
     readonly property color workbenchInk: chrome("IconLibrary")
-    // Commands and headings lead; repeated directories use the quieter row ink.
+    // The project itself keeps its identity; commands that open it stay neutral.
     readonly property color folderInk: chrome("IconFolder")
     readonly property color folderRowInk: chrome("RowIconFolder")
-    readonly property color chatRowInk: chrome("RowIconNavigation")
+    readonly property color navigationInk: chrome("RowIconNavigation")
     function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
-    // The workspace menus and / commands lead to the same places. Keep
-    // their marks stable; search, history and other utility tools recede.
+    // Marks for headings and meaningful states, not a palette for toolbars.
+    // A folder in a file tree and an Open command use different ink.
     function workspaceInk(glyph) {
         switch (glyph) {
         case "plus":
@@ -170,11 +170,11 @@ QtObject {
     // Keep color in the glyph. Derive ink from the current workbench, once
     // per theme, so a selected file doesn't lose its identity on a gray row.
     readonly property var filePalette: ({
-        blue: chrome("RowIconNavigation"),
+        blue: navigationInk,
         cyan: chrome("RowIconLibrary"),
         jade: Qt.tint(chrome("RowIconList"), tint(resultInk, 0.55)),
         green: chrome("RowIconEdit"),
-        violet: Qt.tint(chrome("LinkVisited"), tint(chrome("RowIconNavigation"), 0.4)),
+        violet: Qt.tint(chrome("LinkVisited"), tint(navigationInk, 0.4)),
         sand: Qt.tint(chrome("RowIconTransform"), tint(secondary, 0.22)),
         copper: chrome("RowIconSearch"),
         rose: Qt.tint(chrome("IconAnalysis"), tint(chrome("LinkVisited"), 0.4)),

@@ -1011,10 +1011,6 @@
         <translation>從目前位址開始定義指令</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>離線套件審查(&amp;R)...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>檢視本機套件證據與分析師審查</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>暫存器靜態值...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>比較二進位檔案(&amp;B)…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>比較兩個二進位檔案，檢查更改並審查函式對應關係</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>跨已儲存的比較追蹤函式並檢查衝突證據</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>版本比較圖(&amp;G)…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>新增分析區段...</translation>
     </message>
@@ -1487,16 +1475,28 @@
         <translation>檢查物件檔案…</translation>
     </message>
     <message>
-        <source>Inspect an object file or artifact folder</source>
-        <translation>檢查目的檔或成品資料夾</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>物件檢查器</translation>
     </message>
     <message>
         <source>Jump to a line or instruction PC</source>
         <translation>跳至指定行或指令 PC</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>比較二進位檔案(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>檢查目的檔或成品資料夾</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>離線套件審查(&amp;R)</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>版本比較圖(&amp;G)</translation>
     </message>
 </context>
 <context>
@@ -7224,6 +7224,38 @@ After:
         <source>Bytecode</source>
         <translation>位元組碼</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>二進位比較</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>放開以比較這兩個檔案</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>放開以檢查此資料夾</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>放開以檢查目的檔</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>放開以開啟離線套件審查</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>放開以開啟版本比較圖</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>離線套件審查</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>版本比較圖</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7246,6 +7278,10 @@ Raw bytes: %1</source>
 原始位元組 %1</translation>
     </message>
     <message>
+        <source>%1 bytes</source>
+        <translation>%1 位元組</translation>
+    </message>
+    <message>
         <source>%1–%2 of %3</source>
         <translation>第 %1–%2 項，共 %3 項</translation>
     </message>
@@ -7264,6 +7300,14 @@ Raw bytes: %1</source>
     <message>
         <source>Cancelled</source>
         <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>修改可能使副本的簽章失效。原始檔案不會變更。</translation>
+    </message>
+    <message>
+        <source>Compare with original</source>
+        <translation>與原始檔比較</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7292,6 +7336,10 @@ Raw bytes: %1</source>
     <message>
         <source>Enter %1 hexadecimal byte pairs.</source>
         <translation>請輸入 %1 對十六進位數字。</translation>
+    </message>
+    <message>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>請輸入 0 到 %1 之間的整數，支援十進位或十六進位（0x…）。</translation>
     </message>
     <message>
         <source>Entry %1</source>
@@ -7630,10 +7678,6 @@ Target: %1</source>
         <translation>請輸入 %1 個可列印的 ASCII 字元。</translation>
     </message>
     <message>
-        <source>Enter a number from 0 to 65535.</source>
-        <translation>請輸入 0 到 65535 之間的整數。</translation>
-    </message>
-    <message>
         <source>Modified fields: %1</source>
         <translation>已修改 %1 個欄位</translation>
     </message>
@@ -7670,6 +7714,10 @@ Target: %1</source>
         <translation>要將對 %1 的變更另存新檔嗎？</translation>
     </message>
     <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>已儲存副本：%1 · 簽章可能已失效</translation>
+    </message>
+    <message>
         <source>Saved a validated copy: %1</source>
         <translation>已儲存經驗證的副本：%1</translation>
     </message>
@@ -7688,6 +7736,36 @@ Target: %1</source>
     <message>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>僅限可列印的 ASCII 字元，不含引號或反斜線。</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>位址</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>編輯位址</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>編輯大小</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>編輯全部 %1 個位元組</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>還原整個目錄項目</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · 大小：%2（%3 個位元組）</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+原始目標：%1</translation>
     </message>
 </context>
 <context>
@@ -8990,10 +9068,6 @@ Target: %1</source>
         <translation>正在依限額讀取離線證據…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>預覽：%1 個成品，%2 位元組。擷取僅讀取本機位元組；原始碼與名稱保持私密。</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>%1 個發現項目 · %2 筆分析師判定 · 涵蓋範圍不完整 · 審查鏈頭 %3</translation>
     </message>
@@ -9036,6 +9110,158 @@ Target: %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>是否捨棄未儲存的分析師判定並繼續？</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>將套件、資訊清單或資料夾拖曳到這裡</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>預覽：%1。擷取前，下方仍顯示原審查結果。</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>公告</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>公告比對</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>分析師聲明</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>評估所選證據後，結果會顯示在這裡。</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>證明</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>證明中繼資料</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>行為</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>行為比較</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>比較</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>身分宣告衝突</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>涵蓋範圍</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>僅依據宣告</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>詳細資料</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>身分已宣告</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>身分資訊不完整</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>輸入設定</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>請先檢查封存檔，再選擇資訊清單。</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>安裝</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>安裝記錄</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>完整性</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>元件清單</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>清單比較</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>清單項目</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>尚未審查</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>證明中的原始摘要</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>原始檔案完整性</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>部分證據</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>僅反映選取範圍</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>原始碼行為</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>未比對到的公告</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>成品數：%1 · 位元組數：%2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>擷取時只會讀取本機資料，不會公開原始碼與名稱。</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>封存檔項目</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>已擷取檔案</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>npm 鎖定檔</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>處置狀態</translation>
     </message>
 </context>
 <context>
@@ -10648,10 +10874,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 這將記錄您選擇的對應關係。撤銷可恢復先前的配對。</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 個函式 · 選擇一行以審查其當前配對。</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 已與此函式配對。</translation>
     </message>
@@ -10762,14 +10984,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>函式排序</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>比較已更改。請關閉此視窗並重新選擇函式。</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>比較工作程序不可用。請關閉此視窗並重試比較。</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>此函式沒有保留的歧義組。請選擇「全部函式」以選擇對應函式。</translation>
     </message>
@@ -10780,6 +10994,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>次要檔案</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>比對結果已變更，請重新選取函式。</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>比對程序無法使用，請重新比對。</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>%1 個函式 · 選取一列檢視目前的配對。</translation>
     </message>
 </context>
 <context>
@@ -10829,6 +11055,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>%1 個已匹配 · %2 個已更改 · %3 個有歧義 · %4 / %5 個未匹配 · %6 / %7 個不完整  ·  %8 不確定</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>加入版本比較圖</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11041,6 +11271,10 @@ Coverage: %7</source>
         <translation>NeverD 比較 (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>下一處差異</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>沒有已接受的對應函式。請檢查歧義候選項或手動選擇配對。</translation>
     </message>
@@ -11051,6 +11285,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>配對到…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>上一處差異</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11155,6 +11393,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>正在啟動比較工作程序…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>交換兩側</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11315,6 +11557,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>允許共用區域跨越目標已配對的直接呼叫。結果取決於目前的函式配對，並在配對變更時重新計算。這不驗證呼叫行為。</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>要捨棄此比較中尚未儲存的變更嗎？</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>請先儲存目前的比較結果，再取代檔案。</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>複製主檔案指令</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>複製次檔案指令</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>輸入設定</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>配對</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>審查</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
     </message>
 </context>
 <context>
@@ -12501,6 +12775,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>在獨立配對的呼叫端中，呼叫在唯一且完整的基本區塊內的位置相同</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>取得位址的位置</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>由下而上比對圖結構</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>分支條件反轉</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>呼叫圖位置</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>呼叫點</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>區塊內呼叫點</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>呼叫端與被呼叫端角色</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>呼叫</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>匯入函式呼叫</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>常數變更</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>常數</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>控制流程邊</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>資料初始設定式</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>資料參照</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>已刪除</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>進入區塊</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>圖鄰域</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>相同</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>位元組完全相同</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>匯入符號名稱</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>初始化脈絡</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>行內展開的尾端呼叫</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>已插入</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>迴圈</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>手動配對</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>助記符出現次數</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>助記符與流程圖</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>已移動</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>正規化函式主體</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>運算元變更</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>運算元</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>參照</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>重定位</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>已取代</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>堆疊框架中的用途</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>字串參照</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>符號名稱</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>由上而下比對圖結構</translation>
     </message>
 </context>
 <context>
@@ -13859,10 +14289,6 @@ Secondary SHA-256: %3
         <translation> · 尚未儲存</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>%1 個快照 · %2 份來源比較 · %3 個函式 · %4 組衝突 · %5 份不完整報告%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>新增比較(&amp;A)…</translation>
     </message>
@@ -13989,6 +14415,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>目前來源報告頁的關係圖；配置不代表版本順序。</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>只看差異</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14425,6 +14855,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>全部 SSA 片段</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>分析版本</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>比較快照</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>此報告中沒有相符項目。</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>路徑</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>找不到已儲存的配對。</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>函式總數</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>、</translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>%1 個快照 · %2 份來源報告 · %3 個函式 · %4 組衝突 · %5 份不完整報告%6</translation>
     </message>
 </context>
 <context>

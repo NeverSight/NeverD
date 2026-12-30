@@ -10,6 +10,7 @@
 #include "../core/MachineRunControl.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -72,13 +73,16 @@ public:
     Armed = true;
     CancelIssued = false;
     ++Generation;
-    Changed.notify_one();
+    // A pending stop poll is already due within one retry interval.
+    // Only reuse the wake time, never the previous entry's stop token.
+    if (!NextStopPoll || Control.Deadline < *NextStopPoll ||
+        Control.stopRequested())
+      Changed.notify_one();
   }
   bool disarm() {
     std::lock_guard Lock(Mutex);
     Armed = false;
     Control.Stop = nullptr;
-    Changed.notify_one();
     return CancelIssued;
   }
 
@@ -104,9 +108,12 @@ private:
       const auto Wake = CancelIssued   ? Now + Poll
                         : Control.Stop ? std::min(Now + Poll, Control.Deadline)
                                        : Control.Deadline;
+      if (Control.Stop)
+        NextStopPoll = Wake;
       Changed.wait_until(Lock, Wake, [&] {
         return Shutdown || !Armed || Generation != CurrentGeneration;
       });
+      NextStopPoll.reset();
     }
   }
 
@@ -114,6 +121,7 @@ private:
   std::mutex Mutex;
   std::condition_variable Changed;
   MachineRunControl Control{};
+  std::optional<std::chrono::steady_clock::time_point> NextStopPoll;
   uint64_t Generation = 0;
   bool Armed = false, Shutdown = false, CancelIssued = false;
   std::thread Worker;

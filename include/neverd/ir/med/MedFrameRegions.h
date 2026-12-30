@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace neverd {
 
@@ -54,6 +55,40 @@ struct SourceFrameSuffix {
   /// original record's alignment even when its scalar can be separated.
   unsigned Alignment = 0;
 };
+
+/// Read-only evidence for keeping a whole object in place. The minimum
+/// covers every fixed access, not the number of bytes copied. ElementBytes
+/// is nonzero only for uniform word accesses to an address-only byte run.
+/// This never authorizes a split.
+struct SourceFrameAlignment {
+  int64_t Bytes;
+  unsigned Alignment;
+  unsigned ElementBytes;
+};
+
+std::optional<SourceFrameAlignment>
+sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
+                     llvm::function_ref<const MedFunc *(va_t)> Lookup);
+
+/// One proven start in a single settled record, in ascending byte order.
+/// A wide view is an interior address of the preceding wide storage, not
+/// permission to shorten the latter at this offset.
+struct SourceFrameObject {
+  enum class Kind { Handle, UnicodeString, WideBuffer, WideView };
+  Kind Type;
+  int64_t Offset;
+};
+
+/// A partition for the reading view only. Empty means no separation proof.
+std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
+                                                  const BinaryImage &Image);
+
+/// Ranges (record offset -> byte count) written by consecutive, ordinary
+/// scalar zero stores before LLVM optimization. Not proof of a rendered
+/// fill: the reading view also needs an exact intrinsic source span.
+std::map<uint64_t, uint64_t> sourceFrameZeroRuns(const MedFunc &Func,
+                                                 const BinaryImage &Image,
+                                                 uint64_t RecordBytes);
 
 /// Whether a leaf's ordinary indexed accesses must be emitted as byte copies
 /// so that its C does not impose an extra alignment on a borrowed buffer.

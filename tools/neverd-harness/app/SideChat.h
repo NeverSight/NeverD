@@ -28,7 +28,11 @@ public:
             QJsonArray sharedMemory, QString &error,
             const QString &mode = "queue");
   bool startNext(const ModelProfile &profile, QString key, QString mcp,
-                 QJsonArray sharedMemory, QString &error);
+                 QJsonArray sharedMemory, QString &error,
+                 const QJsonObject &revision = {});
+  QJsonObject revisionSource() const { return Conversation; }
+  bool commitRevision(const ModelProfile &profile, const QJsonObject &revision,
+                      QString &error);
   bool compact(const ModelProfile &profile, const QString &key, QString &error,
                const QJsonObject &selection);
   QString projectId() const { return ProjectValue.Id; }

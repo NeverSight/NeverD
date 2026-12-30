@@ -313,7 +313,8 @@ Popup {
                     name: row.modelData.icon
                     opacity: row.modelData.token && name !== "check" ? 0 : 1
                     color: Theme.highContrast ? (row.highlighted ? Theme.pickerTitle : Theme.menuText)
-                         : name === "clock" ? Theme.draftInk : Theme.workspaceInk(name)
+                         : name === "stop" ? Theme.error : name === "check" ? Theme.activityInk
+                         : row.highlighted ? Theme.pickerTitle : row.hovered ? Theme.menuText : Theme.secondary
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {

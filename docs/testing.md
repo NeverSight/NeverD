@@ -5856,7 +5856,10 @@ with ordinary, Android-packed and RELR relocations on available CPU backends.
 It checks full object bytes, reserved padding, errno, overflow, aliasing,
 read-only tails, dynamic provider lifetimes, multiple consumers, token
 competition after wake, deadlock and failed resumption. Timed waits remain an
-explicit unsupported boundary.
+explicit unsupported boundary. CTest allows 390 seconds for the wake batch
+(three instruction quanta by four modes) and 150 seconds for the four pending
+wait outcomes. Both include 30 seconds for host setup and teardown; each guest
+keeps its own 30-second deadline and instruction limit.
 
 `AndroidRandom.*` compares 64-value sequences with answers produced by a
 separate Android 9 BSD implementation, including zero/high-bit seeds, aliases,
@@ -6614,6 +6617,24 @@ executable path. The former targets and wrapper programs are gone.
 Unlike the probe, `emulate` distinguishes guest failures and incomplete stops
 from a successful return. Keep the JSON report for exits 2 and 3; see
 [process exit codes](process-emulation.md). No separate probe is required.
+
+`ProcessReport.HexTraceKeepsEmptyArraysAndFullWidthWords` checks the
+compact hexadecimal array spelling shared by register captures, traces and
+call arguments. Empty arrays stay empty; zero, repeated words and all 64 bits
+must retain their order and lowercase digits. The cross-profile stream test
+also checks canonical JSON and escaping of names and diagnostics.
+`ProcessReport.DisplayWritesKeepUTF8CodePointsWhole` checks unbuffered
+display writes with two-, three- and four-byte UTF-8 characters. For a
+terminal, the writer publishes the whole document so that Windows decodes
+complete characters. Files and pipes receive the same bytes incrementally.
+
+`ProcessPublic.CLIResponsePreservesLargeJSONAndQuotedEnvironment` checks
+that `emulate` writes exactly the SDK's report and a single newline to
+redirected stdout and to `-o`. A rejected request leaves a previous report intact.
+Publishing to an occupied directory must return a CLI error, not the guest
+status, and discard the temporary file. The CLI selects its exit code from
+the typed process result, without building a second JSON tree to read the
+stop reason.
 
 With a Release test build, exercise the real executable without any sibling
 language, signature, benchmark or probe drivers:
@@ -7816,6 +7837,15 @@ tabs and returning to the saved result. In `NeverDGuiNativeUi`, run
 `NeverDHarness.Interactions`, `longDocumentJsonPagesKeepTheStoredBytes`
 compares a multi-page preview and the original stored result separately.
 
+`NeverDGuiController` covers Quick Start, the four review tabs and drop
+order. With a real worker, `reviewInputsShareTheDesktop` follows local
+fixtures from a file and folder through package preview, explicit comparison
+and a saved report in the version graph. Set `NEVERD_REVIEW_CAPTURES` to an
+empty output directory to inspect the five themes. Run `NeverDGuiObjectInspector`,
+`NeverDGuiWebReview`, `NeverDGuiComparison` and `NeverDGuiLineage` for each
+tool. Check that hiding a tab preserves work and cancelling exit keeps
+unsaved changes.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
@@ -8510,6 +8540,27 @@ simplified record with extra tail padding. Check the required alignment
 against actual accesses, not one compiler's choice of a stack address.
 Check pointer arguments, loads and stores at their original byte offsets
 in optimized IR. Run cross-view write/read tests on synthetic input only.
+`NeverDWorkerCLIStackFrame` compares default C on stdout, `-o -` and `-o file`
+to `--stack-layout`, `--exact` and original JSON page text on both routes.
+`SourceFrameObjects.*` checks argument binding, import identity, aliases
+and the termination boundary. `SourceFrameZeroRuns.*` checks the input
+stores. `StackFillRequiresWholeOrdinaryFields` tests the rendered bounds;
+`intrinsicZerosNeedTheirExactOriginalStatement` checks the UTF-8 span,
+one-to-many row mapping and restoration. The CLI fixture passes two
+different output slots with one retained name. Wrong-module imports and
+overlong writes must keep the record even when the fill can be expanded.
+Compile the compact file too. A unit with several functions cannot borrow
+a single function's separation proof. `SourceFrameAlignment.*` checks whole
+objects, register and stack arguments, bounded byte transfers and rejection
+of escapes, invalid bindings, misaligned displacements and stack reloads.
+`wholeFrameEvidenceCanRelaxButNeverSeparate`,
+`wholeFrameKeepsRelativeAddresses` and
+`aCheckedOffsetArgumentStillUsesTheWholeFrame` exercise the shared reading
+plan, including a non-ASCII prefix and the original selection.
+`sharedFrameCombinesAdjacentDeclarationsWithoutReordering` checks that
+the second name still maps to its original declaration on both routes,
+array lengths stay with their names, and pointer stars are not lost.
+
 `SourceFrameSuffix.*` in `NeverDMedFrameRegionsTests` exercises direct
 register and stack borrows, guarded index bounds, forward scans and
 counterexamples (capture, backward access, different bases and missing
@@ -16950,7 +17001,12 @@ ctest --test-dir build-cpu -L '^NeverD(IntegerABI|ExecutionBudget)Tests$' --outp
 `NeverDRunControlTests` runs with or without Unicorn and without a hypervisor.
 It checks cancellation before host entry, repeated requests until acknowledgement,
 stop tokens with distant deadlines, cancellation versus a new entry, and worker
-teardown before resource retirement. Injected x64/ARM64 machine entries also
+teardown before resource retirement.
+`RunControl.TokenPollingResumesAfterATokenlessWait` switches from a stop
+token to a distant deadline alone and back to a different token. It checks
+that the old token cannot interrupt the wait, the new stop still triggers
+repeated requests, and a subsequent entry starts with no outstanding interrupt.
+Injected x64/ARM64 machine entries also
 check CPU-to-transport stop propagation and terminal failures retaining elapsed
 deadline facts. `NeverDKvmRunTests` intercepts only its own `ioctl` calls to check
 entry/retry admission, active-entry cancellation, initialization failure,
@@ -17057,6 +17113,14 @@ skips on an x64 host; software profiles do not run reserved-monitor-range checks
 These tests establish cooperative CPU sharing, not parallel SMP or complete OS
 process compatibility. Changes here also require the Windows driver suites,
 whose MMIO, backing access, alias and context contracts use the same RAM.
+
+`MemoryLifecycle.RAMTransfersRequireEveryVirtualPageInOrder` checks a missing
+page before another valid mapping, noncontiguous physical aliases and a denied
+write on the second page. Reads and writes must not expose a prefix on failure.
+`RAMEffects` checks the first fault's address and length, mixed RAM and MMIO,
+and a range that ends at the highest guest byte. `ParallelMemory` checks that
+private transport copies follow the same page order and reject holes before
+copying a prefix.
 
 `KernelPhysicalMemoryTests.cpp` also checks pins surviving canonical address reuse
 and source-space destruction, different processes using the same VA, shared-region
@@ -22391,6 +22455,14 @@ The native `binder_object_transaction` control checks that target lookup precede
 an unreadable object table, then checks BR_FAILED_REPLY for an invalid object
 after a live manager is registered. All relocation/backend variants and
 `AndroidBinderProtocolMatchesSDKAndCLI` share this literal driver-response oracle.
+
+For the Android JNI batches covering Binder proxy identity, Java Binder
+dispatch, borrowed reply growth and EventLog overloads, one CTest case runs
+all three call forms for each mode. `AndroidTestExecution.def` budgets 18,
+21, 54 and 12 guests respectively, plus 30 seconds for setup and teardown.
+Each guest keeps its own 30-second deadline and instruction and event limits.
+The cases can still run in parallel.
+
 `AndroidJNI.BinderObjectsRetainProxyIdentityAndDriverOwnership` executes an original
 guest service through ordinary/V/A JNI at O0/O2 and all relocation/backend variants.
 It checks proxy reuse after recycle, forwarding a borrowed object table, null Binder
@@ -22435,8 +22507,11 @@ data-capacity growth provide successful strong-write controls.
 buffers/cursors, owner retention and missing allocator services.
 `AndroidAllocation.ReallocChecksOwnershipBeforeReadingStorage` contrasts external,
 interior, freed and unreadable foreign pointers with an unreadable owned allocation.
-`ProcessPublic.AndroidParcelBorrowedGrowthMatchesSDKAndCLI` compares 108 complete
-reports at O0/O2, including all explicit failure outcomes.
+`CallForms/AndroidParcelPublic.AndroidParcelBorrowedGrowthMatchesSDKAndCLI`
+compares 108 complete reports, including all explicit failure outcomes.
+Each of the three JNI forms runs as its own CTest case, keeping one session
+across 18 modes at both O0 and O2. Neither the per-case CTest timeout nor
+the guest deadline changes.
 `AndroidParcelExceptionTest` checks seven literal exception tags, nullable UTF-16
 messages, retained tail bytes, unknown-runtime identity rethrow, checked/null
 cause boundaries, and virtual native message suspension/failure. Incoming
@@ -26616,7 +26691,12 @@ checks that focused loading preserves the LowIR protected range and MedIR finall
 returns even when the native parent-chain gate fails. The parent-exit tests require
 both native preparation and independent COFF binding to reject that unsafe chain.
 
-`RAMReservationTests.cpp` checks public write witnesses across identical-value and ABA stores, retained slices, address reuse, sibling mappings, rollback, cancellation, fault-prefix commits and opaque execution. `UnpackDriver.RelocationFactsRequireUninterruptedLoaderWrites` checks owned loader facts at preferred, downward and kernel load addresses: restored bytes do not restore invalidated provenance. `DriverGuardExecution.SessionFixupsInvalidateOriginalLoaderFacts` distinguishes active CFG pointer replacement from dormant fallback retention.
+`RAMReservationTests.cpp` checks public write witnesses across identical-value and ABA stores, retained slices, address reuse, sibling mappings, rollback, cancellation, fault-prefix commits and opaque execution.
+With a reservation and initialization watch active together, a zero-length
+notification affects neither. A same-value store through an alias invalidates
+the reservation and marks only the committed bytes initialized.
+
+`UnpackDriver.RelocationFactsRequireUninterruptedLoaderWrites` checks owned loader facts at preferred, downward and kernel load addresses: restored bytes do not restore invalidated provenance. `DriverGuardExecution.SessionFixupsInvalidateOriginalLoaderFacts` distinguishes active CFG pointer replacement from dormant fallback retention.
 
 `UnpackDriver.SnapshotPreservesOnlyUnmodifiedLoaderRelocationFacts` checks PE output, an independent DIR64 reader, model rebasing and exclusion of rewritten debug records. `UnpackDriver.SnapshotRelocationFactsBindSourceAndFormatWrites` rejects source/base/order mismatches and excludes formatting replacements even when bytes match. These checks certify diagnostic metadata, not native recovery.
 
@@ -27432,6 +27512,13 @@ by exactly the accepted count.
 seconds of silence into 2999 and 3001 ms, then waits the full 6000 ms on a
 recycled FD. It checks both parts of the millisecond conversion and a
 deadline beyond the range of 32-bit nanoseconds.
+`LinuxPoll.AliasConsumptionAndFDReuseKeepThePendingDeadline` checks a raw
+`ppoll` after a competing reader consumes the event and its descriptor is
+reused for a readable connection. The watched alias waits until the original
+deadline; neither output changes while the call is still pending.
+`LinuxPoll.ReconnectingToSamePeerStartsNewSendAndQuietWindows` reuses the
+same FD and peer across a success, a refusal and another success. Only the
+last stream's bytes and absolute quiet deadline apply after reconnecting.
 
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,

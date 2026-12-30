@@ -29,6 +29,7 @@ class ComparisonReviewDialog final : public QDialog {
 public:
   ComparisonReviewDialog(ComparisonSession &Session, QWidget *Parent);
   void review(const QString &Side, const QString &Address);
+  bool hasDraftNote() const;
 signals:
   void saveComparison();
 

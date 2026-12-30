@@ -10,6 +10,7 @@
 #include "TerminalScreen.h"
 #include "models/Subscription.h"
 
+#include <QScopedValueRollback>
 #include <QUrl>
 #include <QUuid>
 namespace neverd::harness::terminal {
@@ -165,6 +166,18 @@ void WorkspaceScreen::providerOptions() {
   choose(guiText("ModelSettings", "Check server limits"),
          [this] { checkModelContext(); });
   const auto active = field(ProviderConfig, "subscription");
+  if (active.isEmpty() && ProviderConfig.contains("autoProtocol")) {
+    const bool automatic = ProviderConfig.value("autoProtocol").toBool();
+    choose((automatic ? "[✓] " : "[ ] ") +
+               guiText("ModelSettings", "Automatic (by model)"),
+           [this, automatic] {
+             ProviderConfig["autoProtocol"] = !automatic;
+             ProviderConfig.remove("capabilities");
+             PickedModel.clear();
+             returnToProvider();
+             ProviderInputs[0]->TakeFocus();
+           });
+  }
   if (active.isEmpty() &&
       field(Client.modelSettings(), "subscription").isEmpty())
     choose(guiText("ModelSettings", "Reload key from system keychain"), [this] {
@@ -463,32 +476,60 @@ void WorkspaceScreen::configureAdvisor(QString model) {
        [this] { advisor(); }});
 }
 
+void WorkspaceScreen::showSubscription() {
+  if (!CheckingSubscription)
+    return;
+  const auto login = Client.subscriptionLogin();
+  const auto status = field(login, "status");
+  const auto id = field(login, "provider");
+  const auto name = subscriptionName(subscriptionFor(id));
+  if (status == "approved") {
+    CheckingSubscription = false;
+    Body.clear();
+    provider(login.value("settings").toMap());
+    Feedback = guiText("SubscriptionConnection", "Save to use %1.").arg(name);
+    return;
+  }
+  // Replacing the code page (including a stale copy confirmation) must
+  // keep the device flow alive. Leaving it through Esc still cancels.
+  QScopedValueRollback rendering(CheckingSubscription, false);
+  reader(guiText("SubscriptionConnection", "Sign in with %1").arg(name),
+         guiText("SubscriptionConnection", "Requesting a code from %1…")
+             .arg(name));
+  Back = [this] { returnToProvider(); };
+  if (status == "waiting") {
+    const auto code = field(login, "code");
+    const auto address = field(login, "url");
+    Body = guiText("SubscriptionConnection",
+                   "Confirm this code at %1. Do not share it.")
+               .arg(address) +
+           "\n\n" + code;
+    if (id == "opencode-go")
+      Body +=
+          "\n\n" + guiText("SubscriptionConnection",
+                           "Choose a workspace with Go. If Use balance is on, "
+                           "excess usage may be charged to your balance.");
+    // Only open the provider's public verification page. A pre-filled
+    // URL would put the user's code in the browser launch arguments.
+    MoreLabel = guiText("SubscriptionConnection", "Open browser");
+    More = [this, address] { openDesktop(QUrl(address)); };
+    ReaderKeys.push_back(
+        {Event::CtrlY,
+         "Ctrl-Y " + guiText("SubscriptionConnection", "Copy code"),
+         [this, code] {
+           QScopedValueRollback reviewing(CheckingSubscription, false);
+           copyText(code, [this] { showSubscription(); });
+         }});
+  } else if (status == "failed") {
+    Body = field(login, "message");
+    MoreLabel = guiText("SubscriptionConnection", "Try again");
+    More = [this, id] { Client.beginSubscriptionLogin(id); };
+  }
+}
+
 void WorkspaceScreen::auxiliarySignals() {
   connect(&Client, &WorkspaceClient::subscriptionLoginChanged, this, [this] {
-    if (!CheckingSubscription)
-      return;
-    const auto login = Client.subscriptionLogin();
-    const auto status = field(login, "status");
-    if (status == "waiting") {
-      Body = guiText("SubscriptionConnection",
-                     "Confirm this code at %1. Do not share it.")
-                 .arg(field(login, "url")) +
-             "\n\n" + field(login, "code");
-      if (field(login, "provider") == "opencode-go")
-        Body += "\n\n" +
-                guiText("SubscriptionConnection",
-                        "Choose a workspace with Go. If Use balance is on, "
-                        "excess usage may be charged to your balance.");
-    } else if (status == "failed") {
-      Body = field(login, "message");
-    } else if (status == "approved") {
-      CheckingSubscription = false;
-      Body.clear();
-      provider(login.value("settings").toMap());
-      Feedback =
-          guiText("SubscriptionConnection", "Save to use %1.")
-              .arg(subscriptionName(subscriptionFor(field(login, "provider"))));
-    }
+    showSubscription();
     Screen.PostEvent(Event::Custom);
   });
   connect(&Client, &WorkspaceClient::modelContextResolved, this,

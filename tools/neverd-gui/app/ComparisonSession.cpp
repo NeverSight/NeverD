@@ -22,7 +22,7 @@ ComparisonSession::ComparisonSession(const QString &Worker, QObject *Parent)
   connect(&Client, &EngineClient::message, this, &ComparisonSession::receive);
   connect(&Client, &EngineClient::failure, this,
           [this](const QString &Message) {
-            Ready = Busy = false;
+            Ready = Busy = Editing = false;
             Cancellable.clear();
             Requests.clear();
             emit changed();
@@ -122,17 +122,20 @@ void ComparisonSession::command(const QString &Operation,
   Busy = true;
   OperationMessage.clear();
   CancelRequested = false;
-  emit changed();
   const bool Restore =
       Operation == "comparison_restore" ||
       (Operation == "comparison_start" && Payload.contains("restore_path"));
   const bool Edit = Operation == "comparison_override" ||
                     Operation == "comparison_undo" ||
                     Operation == "comparison_redo";
+  Editing = Edit || Operation == "comparison_review_record";
+  emit changed();
   request(
       Operation, Payload, this,
       [this, Operation, Restore, Edit](const auto &Message) {
         Busy = false;
+        const bool WasEditing = Editing;
+        Editing = false;
         if (Message["status"] != QJsonValue("ok")) {
           const auto Error = Message["error"].toObject();
           if ((Operation == "comparison_start" || Restore || Edit) &&
@@ -167,6 +170,11 @@ void ComparisonSession::command(const QString &Operation,
           emit failed(OperationMessage);
           return;
         }
+        if (WasEditing)
+          Edited = true;
+        else if (Operation == "comparison_save" ||
+                 Operation == "comparison_start" || Restore)
+          Edited = false;
         const auto Result = Message["payload"].toObject();
         if (Result["schema"] == QJsonValue("neverd.bindiff.summary")) {
           const auto Previous = revision();

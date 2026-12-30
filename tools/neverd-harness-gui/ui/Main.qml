@@ -58,7 +58,12 @@ ApplicationWindow {
     readonly property var updates: (typeof updater !== "undefined" && updater)
                                    ? updater : fallbackUpdates
     readonly property bool compactColumns: width < 1100
-    property bool projectsVisible: true
+    // An empty workspace has one set of start actions. A missing folder
+    // still needs its entry in the list for retry and removal.
+    readonly property bool emptyWorkspace: !backend.activeId && backend.projects.length === 0
+                                           && backend.unavailableProjects.length === 0
+    property bool projectsExpanded: true
+    readonly property bool projectsVisible: !emptyWorkspace && projectsExpanded
     property bool sideOpen: false
     onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
     property string menuObject: ""
@@ -402,7 +407,12 @@ ApplicationWindow {
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
-    Shortcut { enabled: !window.editingFiles; sequence: "Ctrl+,"; onActivated: window.showSettings() }
+    Shortcut {
+        id: settingsShortcut
+        enabled: !window.editingFiles
+        sequence: "Ctrl+,"
+        onActivated: window.showSettings()
+    }
     Shortcut {
         enabled: !!backend.activeId && !window.editingFiles && !settingsDialog.visible
         sequence: "Ctrl+B"
@@ -411,7 +421,7 @@ ApplicationWindow {
     }
     Shortcut {
         id: toggleProjects
-        enabled: !window.editingFiles && !settingsDialog.visible && !startupError
+        enabled: !window.emptyWorkspace && !window.editingFiles && !settingsDialog.visible && !startupError
         sequence: "Ctrl+Shift+B"
         onActivated: projectToggle.click()
     }
@@ -543,7 +553,8 @@ ApplicationWindow {
                     Item {
                         id: heading
                         anchors.left: parent.left
-                        anchors.leftMargin: window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
+                        anchors.leftMargin: window.emptyWorkspace ? Theme.spaceMedium
+                                            : window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
                         anchors.right: titleActions.left
                         anchors.rightMargin: Theme.spaceMedium
                         anchors.verticalCenter: parent.verticalCenter
@@ -599,7 +610,7 @@ ApplicationWindow {
                             anchors.leftMargin: projectLabel.anchors.leftMargin + (projectLabel.visible ? heading.prefixWidth : 0)
                             width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
                             anchors.verticalCenter: parent.verticalCenter
-                            text: heading.session || heading.path
+                            text: window.emptyWorkspace ? window.title : heading.session || heading.path
                             color: window.active ? Theme.text : Theme.secondary
                             font.weight: Font.Medium
                             font.pointSize: Theme.basePointSize
@@ -607,7 +618,7 @@ ApplicationWindow {
                             HoverHandler { id: titleHover }
                             ThemedToolTip {
                                 visible: titleHover.hovered && (titleLabel.truncated || !heading.fits)
-                                text: heading.path
+                                text: window.emptyWorkspace ? window.title : heading.path
                                 margins: windowFrame.shadowMargin + Theme.spaceTiny
                             }
                         }
@@ -630,7 +641,6 @@ ApplicationWindow {
                     // Large interface fonts grow the strip, not the width
                     // of icon-only tools at the expense of the conversation.
                     component TitleAction: ActionButton {
-                        glyphColor: Theme.highContrast ? Theme.secondary : Theme.quiet
                         Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
@@ -707,11 +717,8 @@ ApplicationWindow {
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
-                        // Only the two destinations echo the sidebar. Keep the
-                        // surrounding tools and window controls neutral.
                         TitleAction {
                             objectName: "projectFilesButton"
-                            glyphColor: Theme.folderRowInk
                             visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
@@ -720,7 +727,6 @@ ApplicationWindow {
                         TitleAction {
                             objectName: "sideChatButton"
                             glyph: "comment"
-                            glyphColor: Theme.chatRowInk
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
                             hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
@@ -744,6 +750,24 @@ ApplicationWindow {
                             onClicked: updateSheet.open()
                         }
                         TitleAction {
+                            objectName: "welcomeShortcuts"
+                            visible: window.emptyWorkspace
+                            enabled: showShortcuts.enabled
+                            focusPolicy: Qt.TabFocus
+                            glyph: "keyboard"
+                            hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + showShortcuts.nativeText
+                            onClicked: shortcuts.open()
+                        }
+                        TitleAction {
+                            objectName: "welcomeSettings"
+                            visible: window.emptyWorkspace
+                            focusPolicy: Qt.TabFocus
+                            glyph: "settings"
+                            hint: qsTranslate("ProjectSidebar", "Workspace settings…") + " · " + settingsShortcut.nativeText
+                            Layout.rightMargin: Theme.spaceSmall
+                            onClicked: window.showSettings()
+                        }
+                        TitleAction {
                             id: panelToggle
                             glyph: "subviews"
                             hint: qsTr("Show or hide the sidebar · %1").arg(backend.shortcutText("Ctrl+B"))
@@ -753,7 +777,7 @@ ApplicationWindow {
                             onClicked: window.toggleSide()
                         }
                         Rectangle {
-                            visible: !!backend.activeId
+                            visible: !!backend.activeId || window.emptyWorkspace
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: Theme.iconSize
                             Layout.rightMargin: Theme.spaceSmall
@@ -959,6 +983,7 @@ ApplicationWindow {
     ActionButton {
         id: projectToggle
         objectName: "projectSidebarToggle"
+        visible: !window.emptyWorkspace
         anchors.left: shell.left
         anchors.top: shell.top
         width: Theme.captionButtonSize
@@ -969,7 +994,7 @@ ApplicationWindow {
         // The projects pane is opposite the details pane in both directions.
         transform: Scale { origin.x: projectToggle.width / 2; xScale: -1 }
         hint: (window.projectsVisible ? qsTr("Hide projects · %1") : qsTr("Show projects · %1")).arg(toggleProjects.nativeText)
-        onClicked: window.projectsVisible = !window.projectsVisible
+        onClicked: window.projectsExpanded = !window.projectsExpanded
     }
     SidePanel {
         id: details
@@ -1046,18 +1071,14 @@ ApplicationWindow {
     }
 
     readonly property var backend: controller
-    // A destination has the same color in the project tree and the
-    // add-view menu. The selection owns the foreground in high contrast.
     component WorkspaceMenuItem: ThemedMenuItem {
         objectName: "projectAction-" + glyph
-        ink: Theme.workspaceInk(glyph)
     }
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
     component PromptMenuItem: WorkspaceMenuItem {
         glyph: "quote"
-        ink: Theme.chrome("RowIconList")
         text: qsTr("Edit system prompt…")
     }
     ThemedMenu {
@@ -1098,7 +1119,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "archive"
-            ink: Theme.draftInk
             text: qsTr("Archive conversation")
             enabled: !sessionMenu.busy
             onTriggered: {
@@ -1110,6 +1130,8 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "trash"
+            ink: Theme.error
+            highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
             onTriggered: window.confirmDeleteSession(sessionMenu.projectId, sessionMenu.sessionId, sessionMenu.sessionTitle)
@@ -1133,7 +1155,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "code"
-            ink: Theme.chrome("IconView")
             text: qsTr("ARM/Thumb function modes…")
             visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
                      && !!backend.selectedObject.canSetFunctionModes
@@ -1180,7 +1201,6 @@ ApplicationWindow {
         WorkspaceMenuItem {
             // Reopens the project rather than refreshing the current view.
             glyph: "refresh"
-            ink: Theme.activityInk
             text: qsTr("Try opening again")
             onTriggered: backend.openProject(window.removeDirectory)
         }
@@ -1476,7 +1496,6 @@ ApplicationWindow {
                     id: browseProject
                     objectName: "browseNewProject"
                     glyph: "open"
-                    glyphColor: Theme.folderInk
                     hint: qsTr("Browse…")
                     text: createDialog.availableWidth >= Theme.baseMetrics.height * 20 ? hint : ""
                     Layout.maximumWidth: createDialog.availableWidth * 0.38

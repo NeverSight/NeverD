@@ -15,6 +15,7 @@
 
 #include <QJsonArray>
 #include <QTimer>
+#include <algorithm>
 
 namespace neverd::gui {
 LineageSession::LineageSession(const QString &Worker, QObject *Parent)
@@ -23,6 +24,7 @@ LineageSession::LineageSession(const QString &Worker, QObject *Parent)
   connect(&Client, &EngineClient::failure, this, [this](const QString &Error) {
     Ready = false;
     ReleaseEditing = false;
+    CancelRequested = false;
     Requests.clear();
     Cancellable.clear();
     Message = tr("Version graph worker: %1").arg(Error);
@@ -60,7 +62,19 @@ void LineageSession::receive(const QJsonObject &Value) {
     return;
   const auto Pending = std::move(It.value());
   Requests.erase(It);
-  Cancellable.removeAll(ID);
+  const bool Requested = Cancellable.removeAll(ID) > 0 && CancelRequested;
+  if (Value["status"] != QJsonValue("ok")) {
+    // An active job reports its stop on the response, a queued one in
+    // its payload. Both must refer to the job we actually asked to stop.
+    const bool Active =
+        Value["status"] == QJsonValue("error") &&
+        Value["error"].toObject()["code"] == QJsonValue("cancelled") &&
+        Value["calculation_stopped"].toBool();
+    const bool Queued =
+        Value["status"] == QJsonValue("cancelled") &&
+        Value["payload"].toObject()["calculation_stopped"].toBool();
+    emit requestInterrupted(Requested && (Active || Queued));
+  }
   if (Cancellable.isEmpty())
     CancelRequested = false;
   if (Pending.Owner && Pending.Complete)
@@ -94,7 +108,13 @@ void LineageSession::request(const QString &Operation, QJsonObject Payload,
     Payload["query"] = Q;
   }
   const auto ID = Client.request(Operation, Payload);
-  Requests.insert(ID, Pending{Owner, std::move(Complete)});
+  // Snapshot label changes also use lineage_load. Unlike reading a file,
+  // appending or editing a collection can carry an unsaved user decision.
+  const bool ReadOnly =
+      Operation == "lineage_query" ||
+      (Operation == "lineage_load" && !Payload.value("append").toBool() &&
+       !Payload.contains("version_updates"));
+  Requests.insert(ID, Pending{Owner, std::move(Complete), ReadOnly});
   if (CancellableOperations.contains(Operation)) {
     if (Cancellable.isEmpty())
       CancelRequested = false;
@@ -107,8 +127,8 @@ void LineageSession::load(const QJsonObject &Payload) {
     return;
   Message.clear();
   request("lineage_load", Payload, this,
-          [this, Appended = Payload.value("append").toBool()](
-              const QJsonObject &Value) {
+          [this, Appended = Payload.value("append").toBool(),
+           Path = Payload.value("path").toString()](const QJsonObject &Value) {
             if (Value["status"] != QJsonValue("ok")) {
               const auto Error = Value["error"].toObject();
               if (Error["code"] == QJsonValue("cancelled"))
@@ -127,7 +147,7 @@ void LineageSession::load(const QJsonObject &Payload) {
             }
             Summary = Value["payload"].toObject();
             Message = tr("Version graph loaded.");
-            emit collectionChanged(Appended);
+            emit collectionChanged(Appended, Path);
           });
 }
 void LineageSession::save(const QString &Path, const QString &Report) {
@@ -137,7 +157,8 @@ void LineageSession::save(const QString &Path, const QString &Report) {
   if (!Report.isEmpty())
     Payload["report"] = Report;
   request(Report.isEmpty() ? "lineage_save" : "lineage_save_report", Payload,
-          this, [this](const QJsonObject &Value) {
+          this,
+          [this, SourceReport = !Report.isEmpty()](const QJsonObject &Value) {
             if (Value["status"] != QJsonValue("ok")) {
               Message = workerFailureText(Value);
               emit failed(Message);
@@ -145,7 +166,7 @@ void LineageSession::save(const QString &Path, const QString &Report) {
             }
             const auto Path = Value["payload"].toObject()["path"].toString();
             Message = tr("Saved %1").arg(Path);
-            emit saved(Path);
+            emit saved(Path, SourceReport);
           });
 }
 void LineageSession::editReleases(QJsonObject Edit, const QJsonObject &Options,
@@ -166,8 +187,12 @@ void LineageSession::editReleases(QJsonObject Edit, const QJsonObject &Options,
             Summary = Value["payload"].toObject();
             Message = tr("Release metadata saved in the current graph.");
             emit releasesEdited(Focus);
-            emit collectionChanged(true);
+            emit collectionChanged(true, {});
           });
+}
+bool LineageSession::onlyReadsPending() const {
+  return std::all_of(Requests.cbegin(), Requests.cend(),
+                     [](const auto &Job) { return Job.ReadOnly; });
 }
 void LineageSession::cancel() {
   if (CancelRequested || Cancellable.isEmpty())

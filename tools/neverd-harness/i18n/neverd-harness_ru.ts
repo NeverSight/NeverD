@@ -702,6 +702,10 @@
         <translation>Короткое первое сообщение</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Добавление объекта отклонено</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Ошибка инструмента</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Изменить сообщение</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Уточнение · Изменено</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Изменено</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Завершено обменов: %1 · Не скопировано сообщений: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Ответить заново</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Изменить и отправить снова</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Предыдущий ответ</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Следующий ответ</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Ответ %1 из %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Не удалось отправить вопрос повторно.</translation>
     </message>
 </context>
 <context>
@@ -1784,6 +1816,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 раундов · Без ограничения расходов · В ожидании: %3 · Завершено: %4</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Задать местный лимит расходов (по умолчанию нет)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>Раунды: %1/%2 · %3/%4 USD · в ожидании: %5 · завершено: %6</translation>
     </message>
@@ -1808,12 +1848,24 @@ Analysis revision %3 · %4</source>
         <translation>Спросить %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Поручить как есть</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Ожидает принятия</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>Сервер недоступен. Проверьте адрес и обновите страницу.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Канал</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Проверьте модель чата, удалённого агента и лимит раундов.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1880,16 @@ Analysis revision %3 · %4</source>
         <translation>Совместная работа с разных устройств</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Поручите модели разделить работу или отправьте текст как есть. Задание и результат видны всем участникам канала.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Разделить работу</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Включить для этого чата</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Укажите здесь общую цель или поручите основному чату делегировать задачу. Результаты появятся в канале.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1920,10 @@ Analysis revision %3 · %4</source>
         <translation>Сервер NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Следующая задача</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>Нет сообщений</translation>
     </message>
@@ -1892,12 +1948,20 @@ Analysis revision %3 · %4</source>
         <translation>Открытые вопросы</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>Другой агент принял задачу</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Второй агент</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Личный токен или токен агента</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Предыдущая задача</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +2020,24 @@ Analysis revision %3 · %4</source>
         <translation>Канал изменился. Обновите перед отправкой.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>Другой агент не начал приём. Задача из очереди не отправлена.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Обновите сервер совместной работы, чтобы можно было дождаться другого агента.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Укажите самую высокую цену за ввод, вывод или кеш. Бюджет ограничивает только местные автоматические вызовы. Обычный чат и другая машина оплачиваются отдельно.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Начинать задачу, когда другой агент готов к приёму</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Отправка отложена, пока %1 не начнёт приём</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2075,8 @@ Analysis revision %3 · %4</source>
         <translation>Независимая работа · без обмена</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>Других общих задач пока нет. Чтобы увидеть их здесь, включите координацию в другом основном чате.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Включите координацию в другом основном чате и задайте там вопрос.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -2831,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>Уточнить в побочном чате</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Показать в папке</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Копировать путь к файлу</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3318,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · Источник: %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Отклонить</translation>
+        <source>Decline this time</source>
+        <translation>Отклонить в этот раз</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Разрешить один раз</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Другие варианты подтверждения</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Применяется к будущим запросам в этом проекте. Изменить можно в разделе «Настройки → Основные».</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Всегда отклонять в этом проекте</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Всегда разрешать в этом проекте</translation>
     </message>
 </context>
 <context>
@@ -4541,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Чтобы изменить подключение к API, выберите «Свой API».</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Решение действует только один раз. Не удалось сохранить настройку проекта: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Завершите ожидающее действие, прежде чем менять ответ.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>Вся беседа доступна для просмотра. Ранние сообщения больше не помещаются в контекст модели.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4778,6 +4894,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Доверенный профиль JSON для run или collab listen|divide|assign. По умолчанию отключено. Лимита расходов нет, пока вы его не зададите.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Завершить collab listen после выполнения одной задачи.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Несовместимая или повторная инициализация NeverD Harness CLI.</translation>
@@ -5682,6 +5806,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Не удалось создать каталог: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Не удалось показать файл в папке.</translation>
     </message>
 </context>
 <context>
@@ -6716,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>Клавиша Enter во время задачи</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>По умолчанию в рабочей области</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Текущий проект: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Как в рабочей области</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Отклонять автоматически</translation>
     </message>
 </context>
 <context>

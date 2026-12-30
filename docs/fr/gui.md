@@ -41,7 +41,24 @@ La compilation exige C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, 
 
 ## Ouverture des fichiers
 
-Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichier sur le démarrage rapide, sur l’atelier ou sur une vue flottante ; les répertoires et les URL web ne sont pas ouverts, et le fichier source reste en place. **Fichier → Nouvelle instance** démarre un autre atelier avec son propre worker. Un fichier déjà ouvert dans un autre atelier n’est pas ouvert deux fois, car son verrou d’écriture le limite à un seul atelier. Lorsqu’un programme est ouvert, **Fichier → Ouvrir**, un fichier récent et un fichier déposé démarrent un atelier distinct, comme IDA par défaut, sans toucher à celui-ci ni à ses modifications non enregistrées ; **Ouvrir les autres fichiers dans une nouvelle instance** dans **Options → Général** désactive ce comportement.
+Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichier sur le démarrage rapide, sur l’atelier ou sur une vue flottante. Le fichier source reste en place. Les URL web ne sont pas acceptées. **Fichier → Nouvelle instance** démarre un autre atelier avec son propre worker. Un fichier déjà ouvert dans un autre atelier n’est pas ouvert deux fois, car son verrou d’écriture le limite à un seul atelier. Si un programme est déjà ouvert, l’ouverture d’un autre programme via **Fichier → Ouvrir**, les fichiers récents ou un glisser-déposer lance par défaut un atelier distinct, comme dans IDA. L’atelier actuel et ses modifications non enregistrées restent intacts ; **Ouvrir les autres fichiers dans une nouvelle instance** dans **Options → Général** désactive ce comportement.
+
+Les outils du menu **Affichage → Outils d’examen** sont aussi accessibles dans le menu du même nom du **Démarrage rapide**. Ils s’ouvrent dans des onglets ancrables, sans remplacer le programme actif ni ouvrir de fenêtre séparée. Fermer un onglet le masque. Pour le retrouver, utilisez le même menu. Vous pouvez aussi déposer des fichiers ou dossiers locaux sur le démarrage rapide ou dans l’atelier :
+
+- **Inspecteur d’objets** : si aucun projet n’est ouvert, déposez un seul fichier `.o`, `.obj`, `.a` ou `.lib`, ou un dossier d’artefacts. Pour charger un fichier objet comme programme, utilisez **Fichier → Ouvrir**.
+- **Examen hors ligne des paquets** : déposez `package.json`, `package-lock.json`, `npm-shrinkwrap.json` ou une archive TAR, TGZ ou ZIP pour en voir un aperçu, sans écriture automatique. Un fichier `.ndreview` permet de consulter un examen enregistré. Ses décisions ne s’appliquent qu’après confirmation de la restauration.
+- **Comparer des binaires** : déposez ensemble deux fichiers distincts, par exemple deux fichiers `.o`. Le premier remplit le champ **Principal**, le second le champ **Secondaire**. Vérifiez l’ordre, puis cliquez sur **Comparer** pour lancer la comparaison.
+- **Graphe de comparaison des versions** : déposez un ou plusieurs rapports `.nddiff` ou un seul graphe `.ndlineage`. Pour restaurer une comparaison précise, sélectionnez les deux entrées d’origine dans l’onglet **Comparaison binaire**, déposez-y un fichier `.nddiff`, puis cliquez sur **Rouvrir la comparaison**.
+
+**Inverser les côtés** échange les chemins, les formats et les adresses de base. Dans chaque liste, **F8** et **Shift+F8** parcourent en boucle les changements de la paire de fonctions. **Différences uniquement** compare les valeurs complètes et masque les champs identiques des deux côtés.
+
+**Ajouter au graphe des versions** ouvre la comparaison enregistrée sans envoyer les brouillons.
+
+Dans l’onglet d’examen hors ligne, les commandes de sélection des éléments de preuve apparaissent après la capture de l’aperçu. Le nom de fichier suggère le format du conteneur ou du manifeste. Vérifiez ce choix avant d’inspecter une archive ou d’évaluer un manifeste. Le simple aperçu d’un autre paquet ne modifie pas le rapport en cours.
+
+Après la comparaison des binaires, sélectionnez une paire de fonctions. Les deux listes d’instructions défilent ensemble. Pour les rapports enregistrés, **Comparer les instantanés** montre les deux versions du rapport sélectionné. Dans l’évaluation d’un paquet, sélectionnez un résultat pour consulter les **Détails** ou le JSON. **Entrées** affiche de nouveau les réglages.
+
+Le détail de la revue s’ouvre dans le même onglet de comparaison. Cliquez sur **Retour** ou appuyez sur Échap pour revenir à la page précédente. Le brouillon est conservé sans être envoyé.
 
 Déposez un fichier [Lua](lua-recovery.md), [Java](jvm-recovery.md) ou [Python](python-recovery.md) sur le démarrage rapide ou dans l’atelier. Pour une archive JAR ou un paquet Python, choisissez le membre au-dessus du désassemblage. Sélectionnez une fonction à gauche : **Bytecode** affiche les instructions d’origine de la machine virtuelle et **Pseudo-code** le code source reconstruit. Si les lignes sont associées, la sélection se répercute dans l’autre vue. Les fichiers source s’affichent tels quels, sans générer de bytecode. Fermer le document rétablit la disposition précédente.
 

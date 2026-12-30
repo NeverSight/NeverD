@@ -2218,6 +2218,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 يتحقق `NeverDGuiBytecode` أيضاً من الانتقال إلى أرقام الأسطر الظاهرة وقيم PC الدقيقة ورفض المواضع بين التعليمات ومن سجل التنقل. تشمل اختبارات العملية العاملة تصفح النتائج المصفّاة ومقتطفات Unicode وإعادة قراءة السطر المطابق. يختبر `scriptSearchReadsTheExactSavedHit` ضمن `NeverDHarness.Appearance` التنقل بلوحة المفاتيح وتبديل علامات التبويب والعودة إلى النتيجة المحفوظة.
 
+يتحقق `NeverDGuiController` من البدء السريع وعلامات تبويب المراجعة الأربع وترتيب الملفات المُفلتة. شغّل `reviewInputsShareTheDesktop` مع عملية العمل الفعلية وحدّد مجلدًا فارغًا في `NEVERD_REVIEW_CAPTURES` لمعاينة السمات الخمس. لاختبار الأدوات شغّل `NeverDGuiObjectInspector` و`NeverDGuiWebReview` و`NeverDGuiComparison` و`NeverDGuiLineage`.
+
 شغّل `gh workflow run gui.yml --ref BRANCH` مع تحديد الفرع المراد مراجعته. اترك الخيارين
 معطّلين لتشغيل مجموعة اختبارات سطح المكتب كاملة باستخدام حزمة التطوير التجريبية. تُختبر حركات
 الفأرة في نظام النوافذ قبل تشغيل CTest خارج الشاشة، لأن مربع حوار يفتحه اختبار في الخلفية قد

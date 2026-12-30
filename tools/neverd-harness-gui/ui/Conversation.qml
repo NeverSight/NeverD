@@ -182,7 +182,6 @@ Surface {
             ActionButton {
                 objectName: "editPreview"
                 glyph: "edit"
-                glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Edit file")
                 focusPolicy: Qt.TabFocus
                 onClicked: conversation.editRequested(conversation.backend.previewPath,
@@ -191,7 +190,7 @@ Surface {
             ActionButton {
                 objectName: "copyPreview"
                 glyph: copyTimer.running ? "check" : "copy"
-                glyphColor: copyTimer.running ? Theme.resultInk : Theme.secondary
+                glyphColor: copyTimer.running ? Theme.resultInk : commandInk
                 hint: copyTimer.running ? qsTranslate("ChatTranscript", "Copied")
                                         : qsTranslate("MarkdownView", "Copy original text")
                 focusPolicy: Qt.TabFocus
@@ -204,7 +203,6 @@ Surface {
             }
             ActionButton {
                 glyph: "link"
-                glyphColor: Theme.resultInk
                 hint: qsTr("Attach file")
                 text: fileHeading.width >= 520 && Theme.baseMetrics.advanceWidth(hint) + Theme.iconSize + 24 < fileHeading.width / 3 ? hint : ""
                 Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)
@@ -270,6 +268,7 @@ Surface {
                 FilePreview {
                     id: previewBody
                     objectName: "previewDocument"
+                    fileLinkClient: conversation.backend
                     viewport: readerViewport
                     Keys.onEscapePressed: {
                         if (findBar.opened) findBar.dismiss(true)
@@ -298,6 +297,7 @@ Surface {
             findBar: findBar
         }
         Item {
+            id: welcomePane
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -310,6 +310,18 @@ Surface {
                 width: Math.min(parent.width, 600)
                 height: Math.min(parent.height, implicitHeight)
                 spacing: Theme.spaceMedium - Theme.spaceTiny
+                // Keep the project mark out of a conversation. On a short
+                // window make room for the localized text and both actions.
+                Icon {
+                    name: "open"
+                    color: Theme.highContrast ? Theme.text : Theme.folderInk
+                    implicitWidth: 2 * Theme.iconSize
+                    implicitHeight: implicitWidth
+                    visible: !conversation.backend.activeId
+                             && welcomePane.height >= introText.implicitHeight + start.implicitHeight + 3 * implicitHeight
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: Theme.spaceTiny
+                }
                 ScrollPane {
                     id: introduction
                     objectName: "welcomeIntroduction"
@@ -426,6 +438,7 @@ Surface {
         }
         ChatTranscript {
             id: messageList
+            objectName: "requestTranscript"
             sessionKey: composer.conversationKey
             readingInset: parent.anchors.leftMargin
             navigationDock: composerFooter
@@ -467,7 +480,10 @@ Surface {
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.spaceSmall - Theme.spaceMedium
             request: conversation.objectApproval
-            onDecision: (id, allow) => conversation.backend.resolveAnalysisObjectApproval(id, allow)
+            onDecision: (id, allow, remember) => {
+                if (remember) conversation.backend.rememberAnalysisObjectApproval(id, allow)
+                else conversation.backend.resolveAnalysisObjectApproval(id, allow)
+            }
         }
         FollowUpActions {
             id: followUps

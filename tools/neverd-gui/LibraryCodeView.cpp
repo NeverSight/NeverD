@@ -1,5 +1,6 @@
 #include "LibraryCodeView.h"
 
+#include "../common/reading/StackLayout.h"
 #include "ResourceLimits.h"
 
 #include <QClipboard>
@@ -7,9 +8,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
-#include <bit>
-#include <cmath>
-#include <limits>
+#include <string_view>
 
 namespace {
 QString summaryText(QString text) {
@@ -19,41 +18,15 @@ QString summaryText(QString text) {
   return text.simplified().replace("*/", "* /").left(512);
 }
 
-// Include parameters on earlier lines when checking the name of a new
-// local, but not members of unrelated records in the prelude.
-int declarationStart(QStringView source, int brace) {
-  while (brace > 0 && source[brace - 1] != ';' && source[brace - 1] != '}')
-    --brace;
-  return brace;
-}
-
-// Use the same declaration boundary for stack projection and for finding
-// a leading local list. A qualified use or a similarly named object is not
-// a stack declaration.
-struct StackDeclaration {
-  QRegularExpressionMatch open, close;
-};
-
-std::optional<StackDeclaration> stackDeclaration(QStringView first,
-                                                 QStringView last) {
-  static const QRegularExpression header(QStringLiteral(
-      R"(^([ \t]+)((?:_Alignas|alignas)\(([1-9][0-9]*)\) )?struct (?:frame_([0-9A-Fa-f]+) )?\{$)"));
-  static const QRegularExpression closing(
-      QStringLiteral(R"(^[ \t]+\} (stack_storage|frame[0-9]+);$)"));
-  const auto open = header.matchView(first);
-  const auto close = closing.matchView(last);
-  if (!open.hasMatch() || !close.hasMatch() ||
-      open.hasCaptured(4) != (close.capturedView(1) == u"stack_storage"))
-    return std::nullopt;
-  return StackDeclaration{open, close};
-}
 } // namespace
 
 void LibraryCodeView::reset(const QString &original,
                             const QVariantList &mappings,
                             const QJsonArray &regions, qint64 byteOffset,
                             bool keepFolded, bool sourceBlocks,
-                            const QJsonObject &frameSuffix) {
+                            const QJsonObject &frameSuffix,
+                            const QJsonObject &frameAlignment,
+                            const QJsonObject &frameViews) {
   if (!keepFolded)
     folded_.clear();
   original_ = original;
@@ -182,7 +155,7 @@ void LibraryCodeView::reset(const QString &original,
   // Local brace folds are presentation ranges, not worker semantic evidence.
   // Keep the existing validation and wire budget for library regions intact.
   if (sourceBlocks)
-    addSourceBlocks(frameSuffix);
+    addSourceBlocks(bytes, frameSuffix, frameAlignment, frameViews);
   QSet<QString> valid;
   for (const auto &region : regions_)
     if (region.available)
@@ -232,7 +205,10 @@ LibraryCodeView::localDeclarations(int begin, int end, int owner) const {
   return block;
 }
 
-void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
+void LibraryCodeView::addSourceBlocks(const QByteArray &bytes,
+                                      const QJsonObject &frameSuffix,
+                                      const QJsonObject &frameAlignment,
+                                      const QJsonObject &frameViews) {
   struct Open {
     int position, ordinal, locals;
   };
@@ -243,16 +219,6 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
   int metadataOrdinal = 0;
   int remaining = ::neverd::limits::gui::kMaxLibraryViewOrdinal;
   const int size = int(original_.size());
-  // Only an emitted frame can introduce these qualifications. Reuse the
-  // brace scanner's treatment of strings and comments for its identifiers.
-  const bool mayHaveArray = original_.contains(u") uint8_t stack_storage[") ||
-                            original_.contains(u") uint8_t frame");
-  const bool mayHaveFrame = mayHaveArray ||
-                            original_.contains(u"} stack_storage;") ||
-                            original_.contains(u"} frame");
-  QVector<Span> names;
-  int record = -1;
-  Span scope;
   for (int i = 0; i < size;) {
     const QChar c = original_[i];
     if (QStringView(original_).mid(i, 2) == QLatin1String("//")) {
@@ -356,15 +322,6 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
       if (c != '\'')
         return;
     }
-    if (mayHaveFrame && (c == '_' || c.isLetter()) &&
-        (i == 0 ||
-         (original_[i - 1] != '_' && !original_[i - 1].isLetterOrNumber()))) {
-      int end = i + 1;
-      while (end < size &&
-             (original_[end] == '_' || original_[end].isLetterOrNumber()))
-        ++end;
-      names.append({i, end});
-    }
     if (c == '{') {
       if (--remaining < 0)
         return;
@@ -374,8 +331,6 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
       if (stack.isEmpty())
         return;
       const auto open = stack.takeLast();
-      if (open.position == scope.begin)
-        scope.end = i;
       structure += '}';
       const int firstNewline = int(original_.indexOf('\n', open.position));
       const auto closingLine =
@@ -391,21 +346,22 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
         block.library = false;
         block.available = true;
         block.details = {{"id", block.id}, {"kind", "source-block"}};
-        if (mayHaveFrame && !stack.isEmpty() &&
+        if (stack.size() == 1 && firstNewline == open.position + 1 &&
             (QStringView(original_).mid(i).startsWith(u"} stack_storage;") ||
              QStringView(original_).mid(i).startsWith(u"} frame"))) {
-          record = open.position;
           auto &owner = stack.back();
-          scope = {owner.position, 0};
           // The layout switch owns the record. Only a separate list of
           // locals immediately after that declaration can fold by default.
           const int end = int(original_.indexOf('\n', i));
           const QStringView text(original_);
-          if (stack.size() == 1 && firstNewline == open.position + 1 &&
-              owner.locals <= open.position && end >= 0 &&
-              stackDeclaration(
-                  text.mid(owner.locals, firstNewline - owner.locals),
-                  text.mid(*closingLine, end - *closingLine)))
+          if (owner.locals <= open.position && end >= 0 &&
+              neverd::reading::isStackDeclaration(
+                  text.mid(owner.locals, firstNewline - owner.locals)
+                      .toUtf8()
+                      .toStdString(),
+                  text.mid(*closingLine, end - *closingLine)
+                      .toUtf8()
+                      .toStdString()))
             owner.locals = end + 1;
         }
         blocks.append(std::move(block));
@@ -442,687 +398,91 @@ void LibraryCodeView::addSourceBlocks(const QJsonObject &frameSuffix) {
             block.available = false;
         }
     }
-    if (record >= 0 && block.header == record && block.available &&
-        scope.end > block.spans.front().end)
-      readStackLayout(block, scope, names, frameSuffix);
     regions_.append(std::move(block));
   }
-  if (mayHaveArray && frame_.edits.isEmpty())
-    readStackArray(names);
+  readStackLayout(bytes, frameSuffix, frameAlignment, frameViews);
 }
 
-void LibraryCodeView::readStackArray(const QVector<Span> &names) {
-  // If no typed slot could be recovered, the byte array itself is live.
-  // Keep its extent and every index. A byte subscript alone is not proof
-  // of a byte access: &a[i] can expose the address to a wider operation.
-  static const QRegularExpression array(
-      QStringLiteral(
-          R"(^[ \t]+((?:_Alignas|alignas)\([0-9]+\) )uint8_t (stack_storage|frame[0-9]+)\[[0-9]+\];$)"),
-      QRegularExpression::MultilineOption);
-  static const QRegularExpression byteAccess(QStringLiteral(
-      R"(^[ \t]*([a-zA-Z_]\w* = |return )?(\w+)\[[0-9]+\](;| = .+;)$)"));
-  const auto match = array.match(original_);
-  if (!match.hasMatch())
+void LibraryCodeView::readStackLayout(const QByteArray &bytes,
+                                      const QJsonObject &frameSuffix,
+                                      const QJsonObject &frameAlignment,
+                                      const QJsonObject &frameViews) {
+  neverd::reading::StackProof proof{
+      frameSuffix.value("bytes").toInteger(),
+      frameSuffix.value("scalar_bytes").toInteger(),
+      frameSuffix.value("offset").toInteger(),
+      frameSuffix.value("alignment").toInteger()};
+  if (frameSuffix.isEmpty() && !frameAlignment.isEmpty())
+    proof = {frameAlignment.value("bytes").toInteger(),
+             0,
+             0,
+             frameAlignment.value("alignment").toInteger(),
+             true,
+             frameAlignment.value("element_bytes").toInteger()};
+  if (!frameViews.isEmpty()) {
+    proof = {};
+    proof.Bytes = frameViews.value("bytes").toInteger();
+    if (proof.Bytes <= 0 || !frameViews.value("objects").isArray() ||
+        !frameViews.value("zeros").isArray())
+      return;
+    const auto objects = frameViews.value("objects").toArray();
+    for (const auto &value : objects) {
+      const auto part = value.toObject();
+      proof.Objects.push_back({part.value("offset").toInteger(-1),
+                               part.value("kind").toString().toStdString()});
+    }
+    const auto zeros = frameViews.value("zeros").toArray();
+    for (const auto &value : zeros) {
+      const auto zero = value.toObject();
+      proof.Zeros.push_back({zero.value("begin").toInteger(-1),
+                             zero.value("end").toInteger(-1),
+                             zero.value("offset").toInteger(-1),
+                             zero.value("bytes").toInteger()});
+    }
+  }
+  const auto plan = neverd::reading::stackLayout(
+      std::string_view(bytes.constData(), bytes.size()), proof);
+  if (!plan)
     return;
-  const int at = int(match.capturedStart(2));
+
+  // UTF-8 here is produced from original_, never external byte offsets.
+  // The edits are disjoint and in order. Count each non-ASCII byte only
+  // once, including the second UTF-16 unit for a supplementary character.
+  size_t cursor = 0;
+  int units = 0;
+  const auto position = [&](size_t end) {
+    if (bytes.size() == original_.size())
+      return int(end);
+    while (cursor < end) {
+      const auto c = static_cast<unsigned char>(bytes[cursor++]);
+      units += int((c & 0xc0) != 0x80) + int(c >= 0xf0);
+    }
+    return units;
+  };
+  const int header = position(plan->Header);
   const auto owner = std::find_if(
-      regions_.cbegin(), regions_.cend(), [at](const Region &block) {
-        return block.header >= 0 && block.header < at &&
-               block.spans.front().end > at;
-      });
-  if (owner == regions_.cend())
+      regions_.cbegin(), regions_.cend(),
+      [header](const Region &block) { return block.header == header; });
+  if (owner == regions_.cend() || !owner->available)
     return;
-  Frame frame;
-  frame.storage = match.captured(2);
-  frame.keepStorage = true;
-  bool bytesOnly = true;
-  const int signature = declarationStart(original_, owner->header);
-  for (const auto &name : names) {
-    if (name.begin < signature)
-      continue;
-    if (name.begin >= owner->spans.front().end)
-      break;
-    const auto word =
-        QStringView(original_).mid(name.begin, name.end - name.begin);
-    if (word == u"frame")
-      return;
-    if (word == frame.storage) {
-      if ((frame.edits.isEmpty() && name.begin != at) ||
-          original_[name.begin - 1] == '.' || original_[name.end] == '.' ||
-          QStringView(original_).mid(name.begin - 2, 2) == u"->")
-        return;
-      if (bytesOnly && name.begin != at) {
-        const auto next = std::upper_bound(sourceLines_.cbegin(),
-                                           sourceLines_.cend(), name.begin);
-        const int start = *(next - 1);
-        const int end =
-            next == sourceLines_.cend() ? original_.size() : *next - 1;
-        const auto use = byteAccess.matchView(
-            QStringView(original_).mid(start, end - start));
-        bytesOnly = use.hasMatch() &&
-                    start + use.capturedStart(2) == name.begin &&
-                    use.hasCaptured(1) == (use.capturedView(3) == u";");
-      }
-      frame.edits.push_back({name, QStringLiteral("frame")});
-    }
-  }
-  if (frame.edits.isEmpty())
-    return;
-  if (bytesOnly)
-    frame.edits.prepend(
-        {{int(match.capturedStart(1)), int(match.capturedEnd(1))}, {}});
-  frame_ = std::move(frame);
-}
-
-namespace {
-struct StackField {
-  quint64 begin, size;
-  QString name;
-  // Empty for a named byte run, which is not a scalar load/store target.
-  QStringView type;
-};
-
-struct MemberAccess {
-  QString member, text;
-  int begin, end;
-  QStringView type;
-  quint64 delta;
-};
-
-// Only a complete fixed-width load or store gives the size of the byte
-// access. A pointer argument, for example, does not. Never choose a member
-// by proximity or by interpreting its generated name as an offset.
-std::optional<MemberAccess> containedAccess(QStringView line, int root,
-                                            const QVector<StackField> &fields) {
-  static const QRegularExpression access(QStringLiteral(
-      R"(^[ \t]*([a-zA-Z_]\w* = |return )?(\*\((u?int(8|16|32|64)_t) \*\)\(\((?:char|u?int8_t) ?\*\)&(\w+) \+ (0|[1-9][0-9]*))\)(;| = .+;)$)"));
-  const auto match = access.matchView(line);
-  if (!match.hasMatch() || match.capturedStart(5) != root ||
-      match.hasCaptured(1) != (match.capturedView(7) == u";"))
-    return std::nullopt;
-  bool ok;
-  const quint64 offset = match.capturedView(6).toUInt(&ok);
-  const quint64 width = match.capturedView(4).toUInt() / 8;
-  if (!ok || offset % width)
-    return std::nullopt;
-  const auto next = std::upper_bound(
-      fields.cbegin(), fields.cend(), offset,
-      [](quint64 at, const StackField &field) { return at < field.begin; });
-  if (next == fields.cbegin())
-    return std::nullopt;
-  const auto &field = *(next - 1);
-  const auto delta = offset - field.begin;
-  if (field.type.isEmpty() || delta + width > field.size)
-    return std::nullopt;
-  QString text = field.name;
-  if (delta)
-    text += QStringLiteral(" + ") + QString::number(delta);
-  return MemberAccess{field.name,
-                      text,
-                      int(match.capturedStart(2)),
-                      int(match.capturedEnd(2)),
-                      match.capturedView(3),
-                      delta};
-}
-} // namespace
-
-// One array, not separate objects placed next to each other by chance.
-// The first integer supplies the element type. A wider member may have
-// only narrow accesses of that same type. A corresponding signed/unsigned
-// view can name one element, but must not be indexed as a second array.
-struct LibraryCodeView::StackViews {
-  enum class Access { Scalar, Narrow, AddressOnly };
-  struct Element {
-    QStringView type;
-    quint64 index;
-    Access access;
+  const auto text = [](std::string_view s) {
+    return QString::fromUtf8(s.data(), qsizetype(s.size()));
   };
-  struct ValueUse {
-    QString member;
-    Span span;
-    int identifier; // -1 for a contained byte-offset access.
-    quint64 index;
-    int cast = 0;
-    bool wrapped = false;
-  };
-  QHash<QString, Element> elements;
-  QVector<StackEdit> edits;
-  QVector<ValueUse> values;
-  QString suffix;
-  QStringView type;
-  quint64 first = 0;
-  bool address = false;
-  bool interior = false;
-
-  void prepare(const QVector<StackField> &fields, quint64 bytes,
-               unsigned alignment) {
-    if (fields.size() < 2 || fields.front().begin ||
-        fields.front().type.isEmpty() || !std::has_single_bit(alignment))
-      return;
-    const auto &base = fields.front();
-    type = base.type;
-    if (!fields[1].type.isEmpty()) {
-      suffix = fields[1].name;
-      first = fields[1].begin / base.size;
-    }
-    for (const auto &field : fields) {
-      const quint64 index = field.begin / base.size;
-      if (field.type.isEmpty()) {
-        // A byte run may also be an address in its own right. Its
-        // length contributes to the extent, never to the alignment.
-        if (field.begin % base.size == 0)
-          elements.insert(field.name, {u"uint8_t", index, Access::AddressOnly});
-        continue;
-      }
-      // No implicit member or tail padding. All views must start at an
-      // element boundary, and the object must retain its alignment.
-      if (field.size > alignment || bytes % field.size ||
-          field.size < base.size) {
-        elements.clear();
-        return;
-      }
-      const bool whole = field.size == base.size;
-      elements.insert(field.name, {whole ? field.type : base.type, index,
-                                   whole ? Access::Scalar : Access::Narrow});
-    }
-  }
-
-  void contained(const MemberAccess &use, int start, const StackField &base) {
-    if (use.type != base.type || elements.value(use.member).type != base.type) {
-      elements.clear();
-      return;
-    }
-    const auto index = elements.value(use.member).index + use.delta / base.size;
-    interior |= index > first;
-    values.push_back(
-        {use.member, {start + use.begin, start + use.end + 1}, -1, index});
-  }
-
-  void member(const QString &name, QStringView prefix, QStringView before,
-              QStringView after, int at, bool erased) {
-    const auto it = elements.constFind(name);
-    // No live gap, array decay or subscript on the original byte run.
-    // &array[index] and &array are not interchangeable.
-    if (it == elements.cend() ||
-        (it->access == Access::AddressOnly &&
-         (!erased || !QStringView(u",);").contains(after.front())))) {
-      elements.clear();
-      return;
-    }
-    int begin = int(prefix.size());
-    if (erased) {
-      // The local holds the original address. &local would point at
-      // the pointer itself.
-      address = true;
-      if (name != suffix)
-        suffix.clear();
-      edits.push_back({{begin - 1, at}, {}});
-      return;
-    }
-    if (before.contains('&')) {
-      const auto load = QStringLiteral("*(%1 *)&").arg(it->type);
-      if (prefix.endsWith(load))
-        begin -= int(load.size());
-      else if (it->access != Access::Scalar || before.trimmed() != u"&&") {
-        elements.clear();
-        return;
-      }
-    } else if (it->access != Access::Scalar) {
-      elements.clear();
-      return;
-    }
-    // '*' has lower precedence than a postfix increment. Don't turn
-    // division into a comment or a value update into a pointer update.
-    const auto rest = after.trimmed();
-    if (prefix[begin - 1] == '/' || rest.startsWith(u"++") ||
-        rest.startsWith(u"--") || rest.startsWith(u"/*") ||
-        rest.startsWith(u"//")) {
-      elements.clear();
-      return;
-    }
-    ValueUse use{name, {begin, at + int(name.size())}, at, it->index};
-    if (it->index && !suffix.isEmpty()) {
-      // Changing a signed view to the array's unsigned type is sound
-      // only under an immediate conversion to that same unsigned type.
-      // In particular, never index a cast pointer as a second array.
-      const auto cast = QStringLiteral("(%1)").arg(type);
-      const auto left = prefix.left(begin);
-      use.wrapped = left.endsWith(cast + '(') && after.startsWith(')');
-      if (use.wrapped || left.endsWith(cast)) {
-        use.cast = int(cast.size()) + int(use.wrapped);
-        // In return(T)x the cast is also the token separator.
-        const int previous = begin - use.cast - 1;
-        if (previous >= 0 &&
-            (left[previous].isLetterOrNumber() || left[previous] == '_')) {
-          use.cast = 0;
-          use.wrapped = false;
-        }
-        if (it->type != type && !type.startsWith('u'))
-          suffix.clear();
-      } else if (it->type != type) {
-        suffix.clear();
-      }
-      interior |= it->index > first;
-    }
-    values.push_back(use);
-  }
-
-  // Indexing within a single backing array needs no callee information.
-  // Moving the suffix into its own object also requires the source IR's
-  // proof, tied to the complete layout, never to the spelling of a slot.
-  bool project(Frame &frame, const QVector<StackField> &fields, quint64 bytes,
-               unsigned alignment, const QJsonObject &proof) {
-    if (!interior)
-      suffix.clear();
-    const auto &base = fields.front();
-    const bool split =
-        !suffix.isEmpty() && fields[1].begin > base.size &&
-        fields[1].begin % alignment == 0 &&
-        proof.value("bytes").toInteger(-1) == qint64(bytes) &&
-        proof.value("scalar_bytes").toInteger(-1) == qint64(base.size) &&
-        proof.value("offset").toInteger(-1) == qint64(fields[1].begin);
-    if (!suffix.isEmpty()) {
-      frame.array = suffix;
-      for (const auto &field : fields)
-        if (field.begin)
-          frame.arrayUses += frame.uses.value(field.name);
-      std::sort(frame.arrayUses.begin(), frame.arrayUses.end());
-    }
-    for (const auto &use : std::as_const(values)) {
-      const auto index = elements.value(use.member).index;
-      const bool indexed = index && !suffix.isEmpty();
-      if (use.identifier < 0) {
-        if (split && !index)
-          edits.push_back({use.span, base.name});
-        else
-          edits.push_back(
-              {use.span, QStringLiteral("%1[%2]")
-                             .arg(indexed ? suffix : use.member)
-                             .arg(use.index - (indexed ? first : index))});
-      } else if (indexed) {
-        // Keep the replacement bound to the original member token, not
-        // the cast or the frame qualifier that disappears before it.
-        edits.push_back({{use.span.begin - use.cast, use.identifier}, {}});
-        edits.push_back(
-            {{use.identifier, use.span.end},
-             QStringLiteral("%1[%2]").arg(suffix).arg(index - first)});
-        if (use.wrapped)
-          edits.push_back({{use.span.end, use.span.end + 1}, {}});
-      } else {
-        edits.push_back({{use.span.begin, use.identifier},
-                         split ? QString{} : QStringLiteral("*")});
-      }
-    }
-    frame.edits = std::move(edits);
-    return split;
-  }
-
-  bool complete(const Frame &frame, const QVector<StackField> &fields) const {
-    if (!address || elements.isEmpty())
-      return false;
-    // Retain unused scalar declarations. A lone address and an unnamed
-    // use of its tail do not establish a second view.
-    int live = 0;
-    for (const auto &field : fields) {
-      if (!frame.uses.value(field.name).isEmpty())
-        ++live;
-      else if (!field.type.isEmpty())
-        return false;
-    }
-    return live > 1;
-  }
-};
-
-void LibraryCodeView::readStackLayout(const Region &record, Span scope,
-                                      const QVector<Span> &names,
-                                      const QJsonObject &frameSuffix) {
-  // HighC names the record after the function, LLVM C names its instance.
-  // Require the whole local declaration, not just a spelling such as "gap0".
-  const QStringView source(original_);
-  const auto lineOf = [&](int at) {
-    return int(std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(),
-                                at) -
-               sourceLines_.cbegin()) -
-           1;
-  };
-  const auto line = [&](int row) {
-    return source.mid(sourceLines_[row],
-                      sourceLines_[row + 1] - sourceLines_[row] - 1);
-  };
-  const int first = lineOf(record.header);
-  const int last = lineOf(record.spans.front().end);
-  if (last + 1 >= sourceLines_.size())
-    return;
-  const auto layout = stackDeclaration(line(first), line(last));
-  if (!layout)
-    return;
-  const auto &[open, close] = *layout;
-
-  Frame frame;
-  frame.id = record.id;
-  frame.storage = close.captured(1);
-  const auto tag = open.hasCaptured(4)
-                       ? QStringLiteral("frame_") + open.captured(4)
-                       : QString{};
-  const int indent = int(open.capturedLength(1));
-  const auto alignment = open.capturedView(3).toUInt();
-  static const QRegularExpression field(QStringLiteral(
-      R"(^([ \t]+)[A-Za-z_][\w *]*[ *]([A-Za-z_]\w*)(?:\[[0-9]+\])*;$)"));
-  static const QRegularExpression slot(
-      QStringLiteral(R"(^var_m?[0-9A-Fa-f]+_*$)"));
-  static const QRegularExpression padding(
-      QStringLiteral(R"(^uint8_t gap[0-9A-Fa-f]+_*\[([1-9][0-9]*)\];$)"));
-  static const QRegularExpression scalar(
-      QStringLiteral(R"(^u?int(8|16|32|64)_t [A-Za-z_]\w*;$)"));
-  static const QRegularExpression bytesAtPlace(
-      QStringLiteral(R"(^uint8_t \w+\[([1-9][0-9]*)\];$)"));
-  // LLVM C omits _Alignas at natural alignment. Look for a generated
-  // slot or padding in an anonymous record, not just a name like frame0.
-  bool generated = open.hasCaptured(4);
-  bool generatedMembers = true;
-  bool memberAddress = false;
-  QVector<QString> members;
-  QSet<QString> arrays;
-  QSet<int> alignmentGaps;
-  QHash<QString, quint64> buffers;
-  QVector<StackField> fields;
-  std::optional<quint64> offset = 0;
-  for (int row = first + 1; row < last; ++row) {
-    const auto declaration = field.matchView(line(row));
-    if (!declaration.hasMatch() || declaration.capturedLength(1) <= indent)
-      return;
-    const QString member = declaration.captured(2);
-    const auto text = line(row).trimmed();
-    const auto gap = padding.matchView(text);
-    const bool atPlace = slot.match(member).hasMatch() || gap.hasMatch();
-    generated |= atPlace;
-    generatedMembers &= atPlace;
-    if (frame.uses.contains(member))
-      return;
-    // An integer followed immediately by a byte gap may represent the
-    // beginning of a larger address-only buffer. The two declarations
-    // have no implicit padding between them, even after an opaque type.
-    if (gap.hasMatch() && !members.isEmpty() && open.hasCaptured(2)) {
-      const auto previous = scalar.matchView(line(row - 1).trimmed());
-      const auto bytes = gap.capturedView(1).toUInt();
-      if (previous.hasMatch() && bytes &&
-          slot.match(members.back()).hasMatch()) {
-        const quint64 width = previous.capturedView(1).toUInt() / 8;
-        if (bytes % width == 0)
-          buffers.insert(members.back(), width + bytes);
-      }
-    }
-    frame.uses.insert(member, {});
-    members.append(member);
-    if (text.contains('['))
-      arrays.insert(member);
-    // One subscript on a multidimensional field can still yield an array.
-    memberAddress |= text.contains(u"][");
-    // Only count an exact prefix with no possible implicit alignment
-    // bytes. A pointer, aggregate or unknown declaration ends that proof.
-    if (!offset)
-      continue;
-    // An address can reach a named byte tail even when its name never
-    // occurs again. Count its full extent, never just the scalar before it.
-    const auto run = bytesAtPlace.matchView(text);
-    if (run.hasMatch() && atPlace) {
-      const auto bytes = run.capturedView(1).toUInt();
-      if (bytes) {
-        if (!gap.hasMatch())
-          fields.push_back({*offset, bytes, member, {}});
-        *offset += bytes;
-      } else {
-        offset.reset();
-      }
-      continue;
-    }
-    const auto integer = scalar.matchView(text);
-    const auto bytes =
-        integer.hasMatch() ? integer.capturedView(1).toUInt() / 8 : 0;
-    if (!bytes || *offset % bytes) {
-      offset.reset();
-      continue;
-    }
-    // The object's own alignment can produce exactly this member offset
-    // when the entire preceding gap is shorter than one alignment unit.
-    // Never infer a boundary from a name, or cross an unknown type.
-    if (std::has_single_bit(alignment) && alignment >= bytes &&
-        *offset % alignment == 0 && row > first + 1) {
-      const auto previous = padding.matchView(line(row - 1).trimmed());
-      if (previous.hasMatch() && previous.capturedView(1).toUInt() < alignment)
-        alignmentGaps.insert(row - 1);
-    }
-    fields.push_back({*offset, bytes, member, text.left(text.indexOf(' '))});
-    *offset += bytes;
-  }
-  if (!generated || members.isEmpty())
-    return;
-
-  StackViews views;
-  if (generatedMembers && offset)
-    views.prepare(fields, *offset, alignment);
-
-  // A later use of the base can require every earlier use to stay
-  // qualified. Collect the names first and decide for the whole record.
-  bool frameTaken = false;
-  bool unboundedBase = false;
-  const int signature = declarationStart(source, scope.begin);
-  for (int i = 0; i < names.size() && names[i].begin < scope.end; ++i) {
-    const auto [begin, end] = names[i];
-    const auto name = source.mid(begin, end - begin);
-    // Never introduce pointer initializers that a jump can bypass.
-    if (!views.elements.isEmpty() && begin < sourceLines_[first] &&
-        (name == u"goto" || name == u"switch"))
-      views.elements.clear();
-    if (begin < signature ||
-        (begin >= sourceLines_[first] && begin < sourceLines_[last + 1]))
-      continue;
-    if (name != frame.storage) {
-      frameTaken |= name == u"frame";
-      // A subobject boundary or an unparenthesized member expression
-      // can itself be observable even when the value has the same width.
-      unboundedBase |= name == u"__builtin_object_size" ||
-                       name == u"__builtin_dynamic_object_size" ||
-                       name == u"decltype";
-      // Do not conflate a member with a local, or remove a live type tag.
-      if (frame.uses.contains(name) || name == tag)
-        return;
-      continue;
-    }
-    if (begin < sourceLines_[first] || source[begin - 1] == '.' ||
-        source.mid(begin - 2, 2) == u"->")
-      return;
-    const int row = lineOf(begin);
-    if (source[end] != '.') {
-      const int start = sourceLines_[row];
-      if (const auto use = containedAccess(line(row), begin - start, fields)) {
-        buffers.remove(use->member);
-        frame.edits.push_back({{begin, start + use->end}, use->text});
-        frame.uses[use->member].append(row);
-        if (!views.elements.isEmpty())
-          views.contained(*use, start, fields.front());
-      } else {
-        unboundedBase = true;
-        frame.edits.push_back({{begin, end}, {}});
-      }
-      continue;
-    }
-    const auto before = source.mid(names[i - 1].end, begin - names[i - 1].end);
-    if (++i >= names.size() || names[i].begin != end + 1)
-      return;
-    const auto member = source.mid(end + 1, names[i].end - end - 1);
-    auto uses = frame.uses.find(member);
-    if (uses == frame.uses.end())
-      return;
-    // The address of a member can expose its neighbours just as surely
-    // as &frame. A caller copying 32 bytes from an 8-byte first member
-    // needs the following 24 bytes too. An array can decay without '&'.
-    memberAddress |= before.contains('&') || (arrays.contains(uses.key()) &&
-                                              source[names[i].end] != '[');
-    if (buffers.contains(uses.key()) || !views.elements.isEmpty()) {
-      const auto prefix = source.left(begin);
-      // In (uintptr_t)(&member + n) the addition still uses the
-      // original pointer's stride; only the final result is erased.
-      const bool erased =
-          (prefix.endsWith(u"(uintptr_t)(&") && source[names[i].end] == ')') ||
-          prefix.endsWith(u"(uintptr_t)&") || prefix.endsWith(u"(void *)&") ||
-          prefix.endsWith(u"(const void *)&");
-      if (!erased || !QStringView(u",);").contains(source[names[i].end]))
-        buffers.remove(uses.key());
-      if (!views.elements.isEmpty())
-        views.member(uses.key(), prefix, before, source.mid(names[i].end),
-                     end + 1, erased);
-    }
-    uses->append(row);
-    frame.edits.push_back({{begin, end + 1}, {}});
-  }
-  // Keep an unaccounted base use byte-for-byte. Otherwise a member used
-  // solely as a byte address can include its following, unnamed bytes.
-  // Do not use a call's length or a slot's name to invent an extent.
-  if (unboundedBase)
-    buffers.clear();
-  for (int n = 1; n < members.size() && !buffers.isEmpty(); ++n)
-    if (frame.uses.value(members[n - 1]).isEmpty() ||
-        !frame.uses.value(members[n]).isEmpty())
-      buffers.remove(members[n - 1]);
-  const bool singleBuffer =
-      members.size() == 2 && buffers.contains(members.front());
-  const bool sharedArray = !unboundedBase && views.complete(frame, fields);
-  frame.keepStorage =
-      !sharedArray &&
-      (unboundedBase || (memberAddress && members.size() > 1 && !singleBuffer));
-  const bool split = sharedArray && views.project(frame, fields, *offset,
-                                                  alignment, frameSuffix);
-  // The old record's alignment is a guarantee, not necessarily a requirement.
-  // Only the detached array has a separately proved minimum. Older source
-  // pages, shared storage and padding that fixes an offset keep the original.
-  QString arrayAlignment = open.captured(2);
-  if (split) {
-    const qint64 required = frameSuffix.value("alignment").toInteger();
-    if (required > 0 && required <= alignment &&
-        std::has_single_bit(quint64(required)))
-      arrayAlignment = quint64(required) <= fields.front().size
-                           ? QString{}
-                           : QStringLiteral("%1(%2) ")
-                                 .arg(arrayAlignment.section('(', 0, 0))
-                                 .arg(required);
-  }
-  if (frame.keepStorage) {
-    // The whole record is needed. Keep the qualifications and preserve
-    // the offsets even of accesses before the first escaping address.
-    if (frameTaken || frame.uses.contains(QStringLiteral("frame")))
-      return;
-    const int at = sourceLines_[last] + int(close.capturedStart(1));
-    frame.edits.push_back({{at, at + int(frame.storage.size())}, {}});
-    for (auto &edit : frame.edits) {
-      if (!unboundedBase && !edit.text.isEmpty()) {
-        edit.text.prepend(QStringLiteral("frame."));
-        continue;
-      }
-      edit.span.end = edit.span.begin + int(frame.storage.size());
-      edit.text = QStringLiteral("frame");
-    }
-  }
-  bool hasMember = frame.keepStorage;
-  bool movedAlignment = false;
-  for (int row = first + 1; row < last; ++row) {
-    const int start = sourceLines_[row];
-    const auto declaration = line(row).trimmed();
-    const auto &member = members[row - first - 1];
-    const int semicolon = sourceLines_[row + 1] - 2;
-    const int typeStart = semicolon + 1 - int(declaration.size());
-    const bool unused = frame.uses.value(member).isEmpty();
-    const bool gap = unused && padding.matchView(declaration).hasMatch();
-    if (!frame.keepStorage &&
-        (gap || (sharedArray && unused && arrays.contains(member)) ||
-         (!frame.array.isEmpty() && member != frame.array &&
-          member != fields.front().name))) {
-      frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
-      continue;
-    }
-    if (sharedArray) {
-      // Leave every surviving declaration's identifier in its own
-      // source span. Pointer initializers don't read the array.
-      const auto &base = fields.front();
-      const auto element = views.elements.value(member);
-      const int at = typeStart + int(declaration.indexOf(' ')) + 1;
-      QString prefix, suffix;
-      if (split && !element.index) {
-        frame.edits.push_back({{start + indent, typeStart}, {}});
-        hasMember = true;
-        continue;
-      }
-      if (!element.index || split) {
-        prefix = arrayAlignment + base.type + ' ';
-        suffix =
-            QStringLiteral("[%1];").arg(*offset / base.size - element.index);
-      } else {
-        const auto type = frame.array.isEmpty() ? element.type : base.type;
-        prefix = QStringLiteral("%1 *const ").arg(type);
-        const QString cast =
-            type == base.type ? QString{} : QStringLiteral("(%1 *)").arg(type);
-        suffix = QStringLiteral(" = %1&%2[%3];")
-                     .arg(cast, base.name)
-                     .arg(element.index);
-      }
-      frame.edits.push_back({{start + indent, at}, prefix});
-      frame.edits.push_back({{at + int(member.size()), semicolon + 1}, suffix});
-    } else if (const auto extent = buffers.value(member)) {
-      // Preserve the scalar's natural alignment inside a shared record,
-      // or the original object's explicit alignment for a lone buffer.
-      const int at = semicolon - int(member.size());
-      const auto type = declaration.left(declaration.indexOf(' '));
-      const int from = frame.keepStorage ? typeStart : start + indent;
-      const QString prefix =
-          frame.keepStorage ? QStringLiteral("%1(%2) ").arg(
-                                  open.captured(2).section('(', 0, 0), type)
-                            : open.captured(2);
-      frame.edits.push_back({{from, at}, prefix + QStringLiteral("uint8_t ")});
-      frame.edits.push_back(
-          {{semicolon, semicolon + 1}, QStringLiteral("[%1];").arg(extent)});
-      ++row;
-      frame.edits.push_back(
-          {{sourceLines_[row], sourceLines_[row + 1]}, {}, true});
-    } else if (frame.keepStorage) {
-      // CFrameRecordMembers gives reachable bytes their own name. Move
-      // the explicit alignment onto the next integer only for an unused
-      // gap. This preserves every member offset and object alignment but
-      // can round up sizeof, so an observable record precludes the move.
-      if (gap && !unboundedBase && alignmentGaps.contains(row) &&
-          !buffers.contains(members[row - first])) {
-        movedAlignment = true;
-        frame.edits.push_back({{start, sourceLines_[row + 1]}, {}, true});
-        const auto next = line(++row);
-        const auto spaces = next.left(next.size() - next.trimmed().size());
-        const int at = sourceLines_[row];
-        frame.edits.push_back({{at, at + int(spaces.size())},
-                               spaces.toString() + open.captured(2)});
-        continue;
-      }
-      // These bytes are observable. Keep their real C declaration next
-      // to the preceding member rather than taking a row of their own.
-      if (gap && row > first + 1)
-        frame.edits.push_back(
-            {{start - 1, typeStart}, QStringLiteral("  "), true});
-      continue;
-    } else {
-      frame.edits.push_back({{start + indent, typeStart},
-                             memberAddress ? open.captured(2) : QString{}});
-    }
-    hasMember = true;
-  }
-  if (!hasMember)
-    return;
-  if (movedAlignment) {
-    const int at = sourceLines_[first] + indent;
-    frame.edits.push_back({{at, at + int(open.capturedLength(2))}, {}});
-  } else if (!frame.keepStorage) {
-    frame.edits.push_back(
-        {{sourceLines_[first], sourceLines_[first + 1]}, {}, true});
-    frame.edits.push_back(
-        {{sourceLines_[last], sourceLines_[last + 1]}, {}, true});
-  }
-  frame_ = std::move(frame);
+  if (plan->Record)
+    frame_.id = owner->id;
+  frame_.storage = text(plan->Storage);
+  frame_.keepStorage = plan->KeepStorage;
+  frame_.array = text(plan->Array);
+  for (const auto &[name, rows] : plan->Uses)
+    frame_.uses.insert(text(name), QVector<int>(rows.begin(), rows.end()));
+  frame_.arrayUses =
+      QVector<int>(plan->ArrayUses.begin(), plan->ArrayUses.end());
+  cursor = 0;
+  units = 0;
+  for (const auto &edit : plan->Edits)
+    frame_.edits.push_back({{position(edit.Begin), position(edit.End)},
+                            text(edit.Text),
+                            edit.RemovesRow});
 }
 
 void LibraryCodeView::setStackLayoutVisible(bool visible) {
@@ -1390,6 +750,7 @@ void LibraryCodeView::rebuild() {
   });
   text_.clear();
   segments_.clear();
+  extraStackLines_.clear();
   int cursor = 0;
   auto append = [&](int begin, int end, const QString &text, const QString &id,
                     bool block = false, bool replacement = false,
@@ -1407,6 +768,18 @@ void LibraryCodeView::rebuild() {
     // folded range. Expanding the parent reveals the child as it was.
     if (fold.span.begin < cursor)
       continue;
+    // Count only substitutions that actually survive surrounding folds.
+    // A repeated mapping is still the original row, not a new instruction.
+    if (fold.id.isEmpty() && !fold.assembly) {
+      if (const int extra = int(fold.summary.count('\n'))) {
+        const int row =
+            int(std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(),
+                                 fold.span.begin) -
+                sourceLines_.cbegin()) -
+            1;
+        extraStackLines_[row] += extra;
+      }
+    }
     append(cursor, fold.span.begin,
            original_.mid(cursor, fold.span.begin - cursor), {});
     append(fold.span.begin, fold.span.end,
@@ -1426,7 +799,7 @@ void LibraryCodeView::rebuild() {
   emit changed();
 }
 
-int LibraryCodeView::mappedLine(int sourceLine) const {
+int LibraryCodeView::mappedLine(int sourceLine, int *lineCount) const {
   if (sourceLine < 0 || sourceLine >= sourceLines_.size())
     return -1;
   const auto next = std::upper_bound(
@@ -1437,6 +810,8 @@ int LibraryCodeView::mappedLine(int sourceLine) const {
   // it; library-operation summaries retain their existing mapping behavior.
   if (next != segments_.cbegin() && (next - 1)->block)
     return -1;
+  if (lineCount)
+    *lineCount = 1 + extraStackLines_.value(sourceLine);
   const int at = displayPosition(sourceLines_[sourceLine]);
   return int(std::upper_bound(displayLines_.begin(), displayLines_.end(), at) -
              displayLines_.begin()) -
@@ -1448,11 +823,14 @@ QVariantList LibraryCodeView::mappings() const {
     mappings_.clear();
     for (const auto &entry : originalMappings_) {
       auto row = entry.toMap();
-      const int line = mappedLine(row["line"].toInt());
+      int count = 1;
+      const int line = mappedLine(row["line"].toInt(), &count);
       if (line < 0)
         continue;
-      row["line"] = qsizetype(line);
-      mappings_.push_back(row);
+      for (int i = 0; i < count; ++i) {
+        row["line"] = qsizetype(line + i);
+        mappings_.push_back(row);
+      }
     }
     mappingsBuilt_ = true;
   }

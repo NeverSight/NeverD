@@ -6,6 +6,7 @@
 
 class QListWidget;
 class QListWidgetItem;
+class QMenu;
 class QPushButton;
 
 namespace neverd::gui {
@@ -26,7 +27,8 @@ public:
 
   /// New asks \p pickFile for the file while the quick start stays open, so
   /// cancelling returns to it.
-  explicit QuickStartDialog(FilePicker pickFile, QWidget *parent = nullptr);
+  explicit QuickStartDialog(FilePicker pickFile, QWidget *parent = nullptr,
+                            QMenu *reviewTools = nullptr);
 
   /// What the user chose, once the dialog closed.
   Start start() const { return start_; }
@@ -34,7 +36,8 @@ public:
   QString file() const { return file_; }
   /// Shows or hides what a file dropped now would do.  The workbench, which
   /// takes drops for the whole session, says when a file is over the dialog.
-  void showDropTarget(bool shown);
+  void showDropTarget(bool shown, const QString &hint = {});
+  void enterWorkbench() { choose(Start::Go); }
   /// Starts as New does with \p path, a file dropped on the dialog.
   void startNew(const QString &path);
 

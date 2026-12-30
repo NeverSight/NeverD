@@ -25,6 +25,8 @@ public:
   using Reply = std::function<void(const QJsonObject &)>;
   ComparisonSession(const QString &Worker, QObject *Parent = nullptr);
   bool ready() const { return Ready; }
+  /// A computed result can be reproduced. Analyst choices cannot.
+  bool hasUnsavedEdits() const { return Edited || Editing; }
   bool supports(const QString &Operation) const {
     return Operations.contains(Operation);
   }
@@ -59,6 +61,7 @@ private:
   QString OperationMessage;
   QStringList Cancellable, CancellableOperations, Operations;
   bool Ready = false, Busy = false, CancelRequested = false;
+  bool Edited = false, Editing = false;
   void receive(const QJsonObject &Message);
 };
 } // namespace neverd::gui

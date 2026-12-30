@@ -122,16 +122,16 @@ NEVERD_ACTION(
                       "Recover a Lua artifact and inspect its prototypes"))
 NEVERD_ACTION(
     FilePackageReview,
-    QT_TRANSLATE_NOOP("Actions", "Offline package &review..."), "", "package",
+    QT_TRANSLATE_NOOP("Actions", "Offline package &review"), "", "package",
     QT_TRANSLATE_NOOP("Actions",
                       "Inspect local package evidence and analyst reviews"))
-NEVERD_ACTION(FileCompare, QT_TRANSLATE_NOOP("Actions", "Compare &binaries…"),
+NEVERD_ACTION(FileCompare, QT_TRANSLATE_NOOP("Actions", "Compare &binaries"),
               "", "compare",
               QT_TRANSLATE_NOOP("Actions",
                                 "Compare two binaries, inspect changes and "
                                 "review function correspondence"))
 NEVERD_ACTION(FileLineage,
-              QT_TRANSLATE_NOOP("Actions", "Version comparison &graph…"), "",
+              QT_TRANSLATE_NOOP("Actions", "Version comparison &graph"), "",
               "lineage",
               QT_TRANSLATE_NOOP("Actions",
                                 "Trace functions and inspect conflicting "

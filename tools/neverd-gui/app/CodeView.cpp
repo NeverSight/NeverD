@@ -1433,6 +1433,12 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
                    false, CodeView::isSource(representation_),
                    regionsValid_ && offersStackLayout()
                        ? pages_.front().value("frame_suffix").toObject()
+                       : QJsonObject{},
+                   regionsValid_ && offersStackLayout()
+                       ? pages_.front().value("frame_alignment").toObject()
+                       : QJsonObject{},
+                   regionsValid_ && offersStackLayout()
+                       ? pages_.front().value("frame_views").toObject()
                        : QJsonObject{});
     if (foldAfterLoad_)
       library_.setFolded(true);
@@ -1878,15 +1884,18 @@ void CodeText::rebuildLines(bool append) {
   // renderedRows_ of the ones that show.
   int shown = 0;
   for (const SourceRow &row : std::as_const(rowLines_)) {
+    int count = 1;
     const int index =
-        folding ? library_.mappedLine(row.projectedLine) : row.line;
+        folding ? library_.mappedLine(row.projectedLine, &count) : row.line;
     if (folding && index < 0)
       continue;
     if (shown++ < renderedRows_)
       continue;
-    if (index < 0 || index >= lines_.size() || lines_[index].label)
+    if (index < 0 || index >= lines_.size())
       continue;
-    lines_[index].addresses += row.addresses;
+    for (int i = 0; i < count && index + i < lines_.size(); ++i)
+      if (!lines_[index + i].label)
+        lines_[index + i].addresses += row.addresses;
   }
   renderedChars_ = display.size();
   renderedRows_ = shown;

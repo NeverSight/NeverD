@@ -104,7 +104,7 @@ Surface {
         ActionButton {
             objectName: detail.fingerprint ? "copyProgressDigest" : "copyProgressPath"
             glyph: copied.running ? "check" : "copy"
-            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+            glyphColor: copied.running ? Theme.resultInk : commandInk
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied")
                                  : qsTranslate("ChatTranscript", "Copy") + " · " + detail.caption
             MarkdownDocument { id: clipboard }
@@ -157,7 +157,6 @@ Surface {
             FileTool {
                 objectName: "openCodeEditor"
                 glyph: "edit"
-                glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Code editor")
                 enabled: !!panel.directory
                 onClicked: panel.editorRequested(false, focusReason)
@@ -165,7 +164,6 @@ Surface {
             FileTool {
                 objectName: "openSourceControl"
                 glyph: "git"
-                glyphColor: Theme.resultInk
                 hint: qsTranslate("EditorWorkspace", "Source control") + " · " + panel.backend.shortcutText("Ctrl+Shift+G")
                 enabled: !!panel.directory
                 onClicked: panel.editorRequested(true, focusReason)
@@ -205,7 +203,6 @@ Surface {
                 Layout.maximumWidth: panel.width - 2 * Theme.spaceMedium
                 text: qsTranslate("Main", "Add analysis object…")
                 glyph: "file_load"
-                glyphColor: Theme.chrome("IconFile")
                 onClicked: panel.addObjectRequested()
             }
             Item { Layout.fillHeight: true }
@@ -252,7 +249,7 @@ Surface {
                     objectName: "copyProjectDirectory"
                     groupedTool: true
                     glyph: pathCopied.running ? "check" : "copy"
-                    glyphColor: pathCopied.running ? Theme.resultInk : Theme.secondary
+                    glyphColor: pathCopied.running ? Theme.resultInk : commandInk
                     hint: pathCopied.running ? qsTranslate("ChatTranscript", "Copied")
                                              : qsTranslate("ChatTranscript", "Copy") + " · " + panel.directory
                     enabled: !!panel.directory
@@ -264,7 +261,6 @@ Surface {
                     objectName: "openProjectDirectory"
                     groupedTool: true
                     glyph: "open"
-                    glyphColor: Theme.folderInk
                     hint: qsTr("Open folder")
                     enabled: !!panel.directory
                     onClicked: panel.backend.showProjectFolder()
@@ -389,7 +385,6 @@ Surface {
                         Layout.maximumWidth: progressPane.availableWidth
                         text: qsTr("Open in the NeverD workbench")
                         glyph: "float"
-                        glyphColor: Theme.workbenchInk
                         onClicked: panel.backend.openInGui(panel.backend.selectedObjectId)
                     }
                 }
@@ -409,7 +404,6 @@ Surface {
                 ActionButton {
                     text: qsTr("Add…")
                     glyph: "plus"
-                    glyphColor: Theme.workspaceInk(glyph)
                     onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId)
                 }
                 ActionButton { text: qsTr("Import…"); glyph: "file_load"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, true) }

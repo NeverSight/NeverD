@@ -21,6 +21,7 @@ using BytecodeKind = script::Kind;
 struct InputFormat {
   QString Label, Badge;
   BytecodeKind Bytecode = BytecodeKind::None;
+  script::Binary Image = script::Binary::Unknown;
 };
 
 /// Probe the file, never a whole archive. The reader owns validation. Saved

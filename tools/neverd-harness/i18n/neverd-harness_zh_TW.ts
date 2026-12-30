@@ -702,6 +702,10 @@
         <translation>簡短的開場訊息</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>已拒絕新增分析物件</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>工具呼叫失敗</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>編輯訊息</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>補充 · 已編輯</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>已編輯</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>複製 %1 輪完整對話 · 略過 %2 則訊息</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>重新回答</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>編輯後重送</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>上一個回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>下一個回答</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>第 %1 個回答，共 %2 個</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>無法重新傳送這個問題。</translation>
     </message>
 </context>
 <context>
@@ -1784,6 +1816,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 輪 · 費用不限 · %3 項待回覆 · 已完成 %4 項</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>設定本機費用上限（預設不限）</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 回合 · %3/%4 美元 · %5 項待回覆 · 已完成 %6 項</translation>
     </message>
@@ -1808,12 +1848,24 @@ Analysis revision %3 · %4</source>
         <translation>詢問 %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>委派原文</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>待接手</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>無法讀取伺服器，請檢查位址並重新整理。</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>頻道</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>請檢查對話模型、對端代理程式和回合上限。</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1880,16 @@ Analysis revision %3 · %4</source>
         <translation>跨機協作</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>可讓模型分工，也可直接委派原文。頻道成員都能看到任務和結果。</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>開始分工</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>為本對話開啟</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>在此輸入一個共同目標，或讓主對話委派任務。結果會顯示在頻道中。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1920,10 @@ Analysis revision %3 · %4</source>
         <translation>NeverD Collab 伺服器</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>下一個任務</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>沒有訊息</translation>
     </message>
@@ -1892,12 +1948,20 @@ Analysis revision %3 · %4</source>
         <translation>待答問題</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>對方已接手</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>對端代理</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>個人或代理程式權杖</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>上一個任務</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +2020,24 @@ Analysis revision %3 · %4</source>
         <translation>頻道已變更，請重新整理後傳送。</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>對方未開始監聽，排隊的任務尚未送出。</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>請更新協作伺服器，以便在開始任務前等候對方就緒。</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>請填入輸入、輸出和快取中的最高單價。預算只約束本機的自動呼叫，一般對話和對端電腦另外計費。</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>等對方開始監聽後再發起任務</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>正在等候 %1 開始監聽，尚未送出</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2075,8 @@ Analysis revision %3 · %4</source>
         <translation>獨立處理 · 不共享</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>目前沒有其他共享工作。在另一個主對話啟用協作，即可在此查看進度。</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>在同一專案的另一個主對話中啟用協作並提問，即可在此查看進度。</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -2831,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>在側邊聊天中追問</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>在資料夾中顯示</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>複製檔案路徑</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3318,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · 來自 %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>拒絕</translation>
+        <source>Decline this time</source>
+        <translation>拒絕這次</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>允許一次</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>更多核准選項</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>僅適用於此專案之後的要求。可在「工作區設定 → 一般」中變更。</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>此專案一律拒絕</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>此專案一律允許</translation>
     </message>
 </context>
 <context>
@@ -4541,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>請先選擇「自訂 API」，再修改 API 連線。</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>此次選擇僅生效一次，無法儲存專案設定：%1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>請先完成待處理的操作，再切換回答。</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>仍可查看完整對話。模型上下文空間不足，未包含較早的訊息。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4778,6 +4894,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>用於 run 或 collab listen|divide|assign 的可信任 JSON 設定檔。預設關閉。啟用後預設不設費用上限。</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>完成一項任務後結束 collab listen。</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>NeverD Harness CLI 初始化不相容或重複。</translation>
@@ -5682,6 +5806,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>無法建立目錄：%1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>無法在資料夾中顯示此檔案。</translation>
     </message>
 </context>
 <context>
@@ -6675,7 +6803,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Require approval each time</source>
-        <translation>每次都需要核准</translation>
+        <translation>每次詢問</translation>
     </message>
     <message>
         <source>Export, restore or permanently delete a conversation.</source>
@@ -6716,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>工作執行時按 Enter</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>工作區預設值</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>目前專案：%1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>沿用工作區預設值</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>自動拒絕</translation>
     </message>
 </context>
 <context>

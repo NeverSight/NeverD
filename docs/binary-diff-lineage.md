@@ -2,8 +2,8 @@
 
 Combine saved `.nddiff` reports to trace reported function associations across
 analyzed snapshots. The `lineage` command, Python `Lineage`, C ABI and desktop
-**File → Version comparison graph** use the same engine. Native input files are
-not required after reports have been saved.
+version graph use the same engine. Native input files are not required after
+reports have been saved.
 
 ```sh
 neverd lineage --report release-a-b.nddiff --report release-b-c.nddiff \
@@ -34,19 +34,32 @@ neverd lineage --report review.nddiff --save history.ndlineage --json
 neverd lineage --reopen history.ndlineage --list reports --json
 ```
 
-In the desktop, choose **File → Version comparison graph**, then add the saved
-comparison. Both routes retain its original evidence and report bytes. They do
-not require the original binaries. To compare the binaries using the current
+Choose **View → Review tools → Version comparison graph**, then
+**Add comparisons…**, or drop one or more `.nddiff` reports on Quick Start or
+the workbench. Both routes retain the original evidence and report bytes
+without requiring the binaries. To compare the binaries using the current
 analysis profile, create a new comparison and save it to a separate file. Fresh
 binding validates the analysis identity and function evidence; changing a
 profile or revision label alone does not migrate a report.
 
-The desktop opens an independent worker. Add comparisons, label snapshots and
-branches, filter functions, activate a function to trace it, inspect direct
-source evidence and conflicts, then save or reopen the collection. Tables retain
-one bounded page. The window uses the selected interface language, including
-right-to-left layout and navigation for Arabic. Original evidence, function
-addresses and saved identifiers retain their original values.
+The dockable tab uses its own worker. Before adding a report, it shows
+**Graph / sources**. A new collection opens on **Compare snapshots**.
+Choose a saved comparison to see the two snapshots side by side. Step
+through its matches to compare the corresponding functions. **Differences
+only** hides equal fields on both sides. It compares complete values, even
+when they are shortened on screen. The panes stack in a narrow tab. The report selection follows **Graph / sources**,
+including when you change pages. Adding reports preserves the current
+collection page. Select a snapshot and open **Functions**, or activate a
+graph node to go there directly. You can label snapshots and branches,
+filter functions and trace a function back to its direct source evidence
+and conflicts.
+**Save graph…** writes the collection to a `.ndlineage` file.
+Drop it on the workbench or choose **Open graph…** to reopen it. Closing the
+tab hides the graph; replacing it or quitting prompts about unsaved changes.
+
+Each table retains one bounded page. The tab uses the selected interface
+language, including right-to-left layout and navigation for Arabic. Evidence,
+function addresses and saved identifiers retain their original values.
 **Rows** chooses each table's page size; reduce it when large
 labels or evidence exceed the page's byte allowance, then continue with
 Previous/Next through the complete admitted inventory. Changing the page size

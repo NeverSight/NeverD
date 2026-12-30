@@ -6,6 +6,7 @@ import json
 import itertools
 from pathlib import Path
 import signal
+import struct
 import sys
 import tempfile
 import threading
@@ -98,12 +99,22 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertEqual(result["stages"]["verification"]["state"], "not_run")
 
     def test_deadline_does_not_erase_prior_evidence(self):
+        directory = self.root / "deadline"
+        events = directory / "events.jsonl"
+
+        def clock():
+            # Exercise a deadline *after* two flushed events, regardless of
+            # interpreter startup latency. The process and its termination are real.
+            return 1.0 if events.exists() and events.read_bytes().count(b"\n") >= 2 else 0.0
+
         source = ("import json,time\n"
                   "print(json.dumps({'stage':'load','state':'passed'}),flush=True)\n"
                   "print(json.dumps({'stage':'highir','state':'started'}),flush=True)\n"
                   "time.sleep(60)\n")
-        result = execute([sys.executable, "-c", source], self.root / "deadline", 0.3, 1024 ** 3)
+        with patch("scripts.run_sbf_corpus.time", SimpleNamespace(monotonic=clock, sleep=time.sleep)):
+            result = execute([sys.executable, "-c", source], directory, 0.3, 1024 ** 3)
         self.assertEqual(result["stop_reason"], "timeout")
+        self.assertNotEqual(result["exit_code"], 0)
         self.assertEqual(result["stages"]["load"]["state"], "passed")
         self.assertEqual(result["stages"]["highir"]["state"], "timeout")
 
@@ -424,12 +435,205 @@ class SbfCorpusTests(unittest.TestCase):
                     {"callx_slot": 2, "target_slot": 8, "occurrences": 1, "register": 4, "first_step": 4},
                     {"callx_slot": 5, "target_slot": 9, "occurrences": 1, "register": 2, "first_step": 7}]}
 
-    def observations(self, *receipts, within_input_budget=False):
+    def observations(self, *receipts, **options):
         report = self.root / "report.json"
         report.write_text(json.dumps(self.batch))
         traces = self.root / "receipts.jsonl"
         traces.write_text("".join(json.dumps(r) + "\n" for r in receipts))
-        return compare_observations(self.path, report, traces, within_input_budget=within_input_budget)
+        return compare_observations(self.path, report, traces, **options)
+
+    def slot_fixture(self, *, keep_sites=False):
+        self.payload = self.payload.ljust(80, b"\0")
+        checksum = hashlib.sha256(self.payload).hexdigest()
+        self.row.update(size=80, onchain_size=80, sha256=checksum, onchain_sha256=checksum)
+        trace = self.observation_fixture()
+        if not keep_sites:
+            counts = {"site_count": 0, "conditional_targets": 0, "conditional_exclusions": 0, "unresolved": 0}
+            self.native.write_text(json.dumps({"schema": 1, "conditional": True, "sites": [], **counts}))
+            self.request.update(output_sha256=sha256(self.native), output_bytes=self.native.stat().st_size)
+            self.request["stages"]["callx-qualification"]["details"] = counts
+            trace.pop("terminal_callx_slot")
+        # One continuation word; the final physical slot is a legal PC.
+        self.layout = {"decoded_slots": 10, "expected_slots": 10, "logical_instructions": 9,
+                       "invalid_slots": 0, "continuation_slots": 1}
+        self.request["stages"]["decode"] = {"state": "passed", "details": {"coverage": self.layout}}
+        trace["observed_edges"] = []
+        return trace
+
+    def recorded_slots(self, trace, slots):
+        rows = b"".join(struct.pack("<12Q", *([99] * 11), pc) for pc in slots)
+        digest = hashlib.sha256(rows).hexdigest()
+        (self.root / (digest[:16] + ".regs")).write_bytes(rows)
+        return {**trace, "registers_sha256": digest, "steps": len(slots), "checked_pc_transitions": len(slots) - 1}
+
+    def test_entry_coverage_counts_the_last_row_once_and_separates_success(self):
+        trace = self.slot_fixture()
+        passed = self.recorded_slots(trace, [0, 2, 3, 2, 3, 9])
+        failed = self.recorded_slots(trace, [0, 2, 5])
+        unknown = self.recorded_slots(trace, [0, 2, 7])
+        ledgers = ({"trace": passed, "outcome": "success"}, {"trace": failed, "outcome": "error"}, unknown)
+        self.assertNotIn("entry_coverage", self.observations(*ledgers)["summary"])
+        result = self.observations(*ledgers, registers_dir=self.root)
+        coverage = result["summary"]["entry_coverage"]
+        self.assertEqual(coverage, {"logical_instructions": 9, "measured_images": 1, "measured_logical_instructions": 9,
+                                    "images_with_outcomes": 1, "logical_instructions_with_outcomes": 9,
+                                    "observed": 6, "observed_on_success": 4})
+        self.assertEqual(result["artifacts"][0]["summary"]["entry_coverage"], coverage)
+        unlabeled = self.observations(unknown, registers_dir=self.root)
+        self.assertIsNone(unlabeled["summary"]["entry_coverage"]["observed_on_success"])
+
+    def test_entry_coverage_measures_set_difference_not_the_change_in_counts(self):
+        trace = self.slot_fixture()
+        first = self.recorded_slots(trace, [0, 2, 4])
+        second = self.recorded_slots(trace, [0, 2, 3, 6])
+        baseline = self.root / "baseline.jsonl"
+        baseline.write_text(json.dumps({"trace": first, "outcome": "success"}) + "\n")
+        report = self.observations({"trace": second, "outcome": "success"},
+                                   registers_dir=self.root, baseline_traces=baseline)
+        self.assertEqual(report["baseline_traces_sha256"], sha256(baseline))
+        self.assertEqual(report["summary"]["traces"], 1)
+        data = report["summary"]["entry_coverage"]
+        self.assertEqual(data["observed"], 4)
+        delta = data["vs_baseline"]
+        self.assertEqual(delta["observed"], {"shared": 2, "added": 2, "baseline_only": 1, "union": 5})
+        self.assertEqual(delta["observed_on_success"], delta["observed"])
+        # Same recorded bytes on both sides count once. An error in this
+        # batch cannot borrow the same stream's earlier success.
+        repeat = self.observations({"trace": first, "outcome": "error"},
+                                   registers_dir=self.root, baseline_traces=baseline)
+        change = repeat["summary"]["entry_coverage"]["vs_baseline"]
+        self.assertEqual(change["observed"], {"shared": 3, "added": 0, "baseline_only": 0, "union": 3})
+        self.assertEqual(change["observed_on_success"], {"shared": 0, "added": 0, "baseline_only": 3, "union": 3})
+        with self.assertRaisesRegex(ValueError, "instruction"):
+            self.observations({**first, "instructions_sha256": "d" * 64},
+                              registers_dir=self.root, baseline_traces=baseline)
+
+    def test_entry_coverage_no_trace_is_not_a_zero_reference(self):
+        trace = self.slot_fixture()
+        current = self.recorded_slots(trace, [0])
+        baseline = self.root / "baseline.jsonl"
+        baseline.write_text("")
+        with self.assertRaisesRegex(ValueError, "registers-dir"):
+            self.observations(current, baseline_traces=baseline)
+        report = self.observations(current, registers_dir=self.root, baseline_traces=baseline)
+        data = report["summary"]["entry_coverage"]
+        self.assertEqual(data["observed"], 1)
+        self.assertEqual(data["vs_baseline"]["measured_images"], 0)
+        self.assertIsNone(data["vs_baseline"]["observed"])
+        self.assertIsNone(data["vs_baseline"]["observed_on_success"])
+        huge = {**current, "registers_sha256": "f" * 64, "steps": 1_000_000, "checked_pc_transitions": 999_999}
+        with self.assertRaisesRegex(ValueError, "within-input-budget"):
+            self.observations(huge, registers_dir=self.root)
+        result = self.observations(huge, registers_dir=self.root, within_input_budget=True)
+        self.assertIsNone(result["summary"]["entry_coverage"]["observed"])
+        self.assertEqual(result["summary"]["over_input_budget_traces"], 1)
+        baseline.write_text(json.dumps(huge) + "\n")
+        filtered = self.observations(current, registers_dir=self.root, baseline_traces=baseline, within_input_budget=True)
+        delta = filtered["summary"]["entry_coverage"]["vs_baseline"]
+        self.assertEqual(delta["baseline_traces"], 0)
+        self.assertEqual(delta["baseline_over_input_budget_traces"], 1)
+        self.assertIsNone(delta["observed"])
+        self.assertIsNone(delta["matched_sites"])
+
+    def test_entry_coverage_compares_matched_sites_not_just_seen_positions(self):
+        trace = self.slot_fixture(keep_sites=True)
+        trace.pop("terminal_callx_slot")
+
+        def route(first, second):
+            record = self.recorded_slots(trace, [1, first, 2, second])
+            record["observed_edges"] = [
+                {"callx_slot": 1, "target_slot": first, "occurrences": 1, "register": 2, "first_step": 0},
+                {"callx_slot": 2, "target_slot": second, "occurrences": 1, "register": 4, "first_step": 2}]
+            return record
+
+        baseline = self.root / "baseline.jsonl"
+        baseline.write_text(json.dumps(route(0, 8)) + "\n")
+        result = self.observations(route(8, 0), registers_dir=self.root, baseline_traces=baseline)
+        delta = result["summary"]["entry_coverage"]["vs_baseline"]
+        # Both visits include 0, 1, 2 and 8. Only the immediately following
+        # slot can establish a match at either call, not the set of PCs.
+        self.assertEqual(delta["observed"], {"shared": 4, "added": 0, "baseline_only": 0, "union": 4})
+        self.assertEqual(delta["matched_sites"], {"shared": 0, "added": 1, "baseline_only": 1, "union": 2})
+        self.assertEqual([s["status"] for s in result["artifacts"][0]["sites"][:2]], ["other_only", "matched"])
+
+    def test_entry_coverage_cannot_exceed_the_layout_in_either_ledger_or_their_union(self):
+        trace = self.slot_fixture()
+        before = self.recorded_slots(trace, range(9))
+        after = self.recorded_slots(trace, [0, 9])
+        baseline = self.root / "baseline.jsonl"
+        baseline.write_text(json.dumps(before) + "\n")
+        with self.assertRaisesRegex(ValueError, "logical instructions"):
+            self.observations(before, after, registers_dir=self.root)
+        with self.assertRaisesRegex(ValueError, "logical instructions"):
+            self.observations(after, registers_dir=self.root, baseline_traces=baseline)
+        baseline.write_text(json.dumps(before) + "\n" + json.dumps(after) + "\n")
+        with self.assertRaisesRegex(ValueError, "logical instructions"):
+            self.observations(registers_dir=self.root, baseline_traces=baseline)
+
+    def test_entry_coverage_rejects_unbound_bytes_invalid_pc_and_incomplete_layout(self):
+        trace = self.slot_fixture()
+        row = self.recorded_slots(trace, [0, 9])
+        path = self.root / (row["registers_sha256"][:16] + ".regs")
+        raw = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "outside decoded"):
+            self.observations(self.recorded_slots(trace, [0, 10]), registers_dir=self.root)
+        for body in (raw[:-1], raw + b"\0", raw[:-1] + b"x"):
+            path.write_bytes(body)
+            with self.subTest(size=len(body)), self.assertRaisesRegex(ValueError, "register stream"):
+                self.observations(row, registers_dir=self.root)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "register stream"):
+            self.observations(row, registers_dir=self.root)
+        path.write_bytes(raw)
+        for key in ("invalid_slots", "expected_slots", "continuation_slots", "logical_instructions"):
+            with self.subTest(key=key), patch.dict(self.layout, {key: self.layout[key] + 1}):
+                with self.assertRaisesRegex(ValueError, "layout"):
+                    self.observations(row, registers_dir=self.root)
+
+    def test_entry_coverage_rejects_a_symlink_even_for_the_right_bytes(self):
+        row = self.recorded_slots(self.slot_fixture(), [0])
+        path = self.root / (row["registers_sha256"][:16] + ".regs")
+        original = path.rename(self.root / "same-bytes")
+        try:
+            path.symlink_to(original)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"cannot create symbolic link: {error}")
+        with self.assertRaisesRegex(ValueError, "register stream"):
+            self.observations(row, registers_dir=self.root)
+
+    def test_entry_coverage_cli_binds_both_ledgers_and_locates_missing_streams(self):
+        trace = self.slot_fixture()
+        before = self.recorded_slots(trace, [0, 9])
+        after = self.recorded_slots(trace, [0, 2, 9])
+        huge = {**trace, "steps": 1_000_000, "checked_pc_transitions": 999_999}
+        report = self.root / "report.json"
+        report.write_text(json.dumps(self.batch))
+        baseline = self.root / "previous.jsonl"
+        baseline.write_text(json.dumps(before) + "\n" + json.dumps(huge) + "\n")
+        current = self.root / "current.jsonl"
+        current.write_text(json.dumps(after) + "\n")
+        output = self.root / "new.json"
+        argv = ["compare", "--qualification", str(report), "--manifest", str(self.path),
+                "--traces", str(current), "--baseline-traces", str(baseline), "--registers-dir", str(self.root),
+                "--within-input-budget", "--output", str(output)]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()) as stdout:
+            compare_main()
+        result = json.loads(output.read_bytes())
+        self.assertEqual(result["summary"], json.loads(stdout.getvalue()))
+        self.assertEqual(result["baseline_traces_sha256"], sha256(baseline))
+        self.assertEqual(result["traces_sha256"], sha256(current))
+        delta = result["summary"]["entry_coverage"]["vs_baseline"]
+        self.assertEqual(delta["baseline_over_input_budget_traces"], 1)
+        self.assertEqual(delta["observed"], {"shared": 2, "added": 1, "baseline_only": 0, "union": 3})
+        output.unlink()
+        name = before["registers_sha256"][:16] + ".regs"
+        (self.root / name).unlink()
+        with patch.object(sys, "argv", argv), patch.object(sys, "stderr", io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit):
+            compare_main()
+        self.assertIn("previous.jsonl: trace receipt 1", stderr.getvalue())
+        self.assertIn(name, stderr.getvalue())
+        self.assertFalse(output.exists())
 
     def test_only_the_selected_adjacent_edge_counts_even_when_another_call_hits_zero(self):
         trace = self.observation_fixture()
@@ -535,8 +739,7 @@ class SbfCorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             self.observations({**large, "terminal_callx_slot": 90}, within_input_budget=True)
 
-    def test_same_slots_and_register_digest_in_different_images_stay_separate(self):
-        trace = self.observation_fixture()
+    def add_second_image(self, trace):
         other = {**self.row, "name": "other", "file": "other.so", "sha256": "e" * 64,
                  "program_id": "second", "url": self.row["url"].replace("fixture.so", "other.so")}
         self.manifest["artifacts"].append(other)
@@ -548,8 +751,39 @@ class SbfCorpusTests(unittest.TestCase):
         native = self.root / "other" / self.native.name
         native.parent.mkdir()
         native.write_bytes(self.native.read_bytes())
-        second = {**trace, "program_id": "second", "executable_sha256": other["sha256"],
-                  "observed_edges": []}
+        return {**trace, "program_id": "second", "executable_sha256": other["sha256"], "observed_edges": []}
+
+    def test_entry_coverage_separates_identical_rows_by_image_and_compares_only_paired_measurements(self):
+        terminal = self.recorded_slots(self.slot_fixture(keep_sites=True), [3])
+        other = self.add_second_image(terminal)
+        baseline = self.root / "baseline.jsonl"
+        baseline.write_text(json.dumps({"trace": terminal, "outcome": "success"}) + "\n")
+        result = self.observations(terminal, {"trace": other, "outcome": "success"},
+                                   registers_dir=self.root, baseline_traces=baseline)
+        self.assertEqual(result["summary"]["calls"], 0)
+        self.assertEqual(result["summary"]["selected_sites"]["terminal_only"], 2)
+        self.assertEqual(result["artifacts"][0]["sites"][2]["terminal_traces"], 1)
+        coverage = result["summary"]["entry_coverage"]
+        self.assertEqual(coverage["observed"], 2)
+        self.assertEqual(coverage["observed_on_success"], 1)
+        self.assertEqual(coverage["measured_logical_instructions"], 18)
+        self.assertEqual(coverage["logical_instructions_with_outcomes"], 9)
+        delta = coverage["vs_baseline"]
+        self.assertEqual(delta["baseline_traces"], 1)
+        self.assertEqual(delta["measured_images"], 1)
+        self.assertEqual(delta["logical_instructions"], 9)
+        self.assertEqual(delta["logical_instructions_with_outcomes"], 0)
+        self.assertEqual(delta["observed"], {"shared": 1, "added": 0, "baseline_only": 0, "union": 1})
+        self.assertEqual(delta["matched_sites"], {"shared": 0, "added": 0, "baseline_only": 0, "union": 0})
+        self.assertIsNone(delta["observed_on_success"])
+        partial = self.observations(terminal, registers_dir=self.root)["summary"]["entry_coverage"]
+        self.assertEqual(partial["logical_instructions"], 18)
+        self.assertEqual(partial["measured_logical_instructions"], 9)
+        self.assertIsNone(partial["observed_on_success"])
+
+    def test_same_slots_and_register_digest_in_different_images_stay_separate(self):
+        trace = self.observation_fixture()
+        second = self.add_second_image(trace)
         data = self.observations(trace, second)
         self.assertEqual(data["summary"]["selected_sites"]["matched"], 1)
         sites = {r["name"]: r["sites"][0] for r in data["artifacts"]}

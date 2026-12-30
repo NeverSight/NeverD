@@ -187,13 +187,15 @@ llvm::Expected<MemoryView> AddressSpace::pinBacking(uint64_t Address,
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock())
     return diagnostic::error(diagnostic::Running);
-  if (State->check(Address, Size, 0) || State->overlapsDevice(Address, Size))
+  const auto Range = State->checkPages(Address, Size, 0);
+  if (!Range.isRAM())
     return diagnostic::error(diagnostic::MemoryAccess);
+  auto I = Range.Begin;
   std::vector<MemorySlice> Slices;
   const uint64_t Total = Size;
   while (Size) {
     const uint64_t InPage = Address % memory::PageSize;
-    const auto &Page = State->Pages.at(Address - InPage);
+    const auto &Page = I->second;
     const uint64_t Offset = Page.Physical - memory::ProjectionReserve -
                             Page.Region->Offset + InPage;
     const uint64_t Count = std::min(Size, memory::PageSize - InPage);
@@ -204,6 +206,8 @@ llvm::Expected<MemoryView> AddressSpace::pinBacking(uint64_t Address,
       Slices.push_back({Page.Region, Offset, Count});
     Address += Count;
     Size -= Count;
+    if (Size)
+      ++I;
   }
   return MemoryView(State->Memory, State->Identity, Total, std::move(Slices));
 }
@@ -306,8 +310,7 @@ llvm::Error AddressSpace::unmap(uint64_t Address, uint64_t Size) {
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock() || RAM.Running)
     return diagnostic::error(diagnostic::Running);
-  if (!valid(Address, Size, 0) || State->check(Address, Size, 0) ||
-      State->overlapsDevice(Address, Size))
+  if (!valid(Address, Size, 0) || !State->checkPages(Address, Size, 0).isRAM())
     return diagnostic::error(diagnostic::InvalidMapping);
   std::map<uint64_t, uint64_t> Aliases;
   for (const auto &[Base, Length] : State->Aliases) {
@@ -390,22 +393,17 @@ llvm::Error AddressSpace::protect(uint64_t Address, uint64_t Size,
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock() || RAM.Running)
     return diagnostic::error(diagnostic::Running);
-  if (!valid(Address, Size, Permissions) || State->check(Address, Size, 0))
+  if (!valid(Address, Size, Permissions))
     return diagnostic::error(diagnostic::InvalidMapping);
-  if (State->overlapsDevice(Address, Size))
+  const auto Range = State->checkPages(Address, Size, 0);
+  if (Range.Failure)
+    return diagnostic::error(diagnostic::InvalidMapping);
+  if (Range.HasDevice)
     return diagnostic::error(diagnostic::DeviceProtection);
   for (uint64_t N = 0; N < Size; N += memory::PageSize)
     State->Pages.at(Address + N).Permissions = Permissions;
   ++State->Generation;
   return llvm::Error::success();
-}
-bool AddressSpace::Impl::overlapsDevice(uint64_t Address, uint64_t Size) const {
-  if (!Size)
-    return false;
-  for (const auto &[Base, IO] : Devices)
-    if (Address <= Base ? Base - Address < Size : Address - Base < IO->Size)
-      return true;
-  return false;
 }
 llvm::Error AddressSpace::mapMMIO(uint64_t Address, uint64_t Size,
                                   GuestMMIOCallbacks Callbacks) {
@@ -449,28 +447,37 @@ llvm::Error AddressSpace::unmapMMIO(uint64_t Address, uint64_t Size) {
   ++State->Generation;
   return llvm::Error::success();
 }
-std::optional<MemoryAccessFailure>
-AddressSpace::Impl::firstAccessFailure(uint64_t Address, uint64_t Size,
-                                       unsigned Permissions) const {
+AddressSpace::Impl::CheckedPages
+AddressSpace::Impl::checkPages(uint64_t Address, uint64_t Size,
+                               unsigned Permissions) const {
   if (!Size)
-    return std::nullopt;
+    return {Pages.end(), std::nullopt};
   if (Size - 1 > UINT64_MAX - Address)
-    return MemoryAccessFailure{BackendFaultKind::InvalidMemoryRange, Address,
-                               Size};
+    return {Pages.end(),
+            MemoryAccessFailure{BackendFaultKind::InvalidMemoryRange, Address,
+                                Size}};
   const uint64_t Last = (Address + Size - 1) & ~(memory::PageSize - 1);
-  for (uint64_t VA = Address & ~(memory::PageSize - 1);;
-       VA += memory::PageSize) {
-    auto I = Pages.find(VA);
+  uint64_t VA = Address & ~(memory::PageSize - 1);
+  const auto Begin = Pages.lower_bound(VA);
+  bool HasDevice = false;
+  // The next entry can be beyond a hole. Validate every virtual page before
+  // a caller copies any bytes, including across discontiguous backing.
+  for (auto I = Begin;; ++I, VA += memory::PageSize) {
     const uint64_t First = std::max(Address, VA);
     const uint64_t Count = std::min(
         Size - (First - Address), memory::PageSize - First % memory::PageSize);
-    if (I == Pages.end())
-      return MemoryAccessFailure{BackendFaultKind::UnmappedMemory, First,
-                                 Count};
+    if (I == Pages.end() || I->first != VA)
+      return {Pages.end(), MemoryAccessFailure{BackendFaultKind::UnmappedMemory,
+                                               First, Count}};
     if ((I->second.Permissions & Permissions) != Permissions)
-      return MemoryAccessFailure{BackendFaultKind::Protection, First, Count};
+      return {Pages.end(),
+              MemoryAccessFailure{BackendFaultKind::Protection, First, Count}};
+    // MMIO is mapped for CPU checks but cannot participate in RAM copies.
+    // Keep checking the whole range: a later fault still takes precedence.
+    if (!Devices.empty())
+      HasDevice |= bool(I->second.IO);
     if (VA == Last)
-      return std::nullopt;
+      return {Begin, std::nullopt, HasDevice};
   }
 }
 std::optional<BackendFaultKind>
@@ -487,8 +494,7 @@ llvm::Expected<bool> AddressSpace::canAccess(uint64_t Address, uint64_t Size,
     return diagnostic::error(diagnostic::Running);
   if (Permissions & ~GuestPermissionMask)
     return diagnostic::error(diagnostic::InvalidMapping);
-  return !State->check(Address, Size, Permissions) &&
-         !State->overlapsDevice(Address, Size);
+  return State->checkPages(Address, Size, Permissions).isRAM();
 }
 llvm::Error
 AddressSpace::readWithPermissions(uint64_t Address,
@@ -498,19 +504,22 @@ AddressSpace::readWithPermissions(uint64_t Address,
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock())
     return diagnostic::error(diagnostic::Running);
-  if (State->check(Address, Bytes.size(), Permissions) ||
-      State->overlapsDevice(Address, Bytes.size()))
+  const auto Range = State->checkPages(Address, Bytes.size(), Permissions);
+  if (!Range.isRAM())
     return diagnostic::error(diagnostic::MemoryAccess);
+  auto I = Range.Begin;
   while (!Bytes.empty()) {
     const uint64_t Offset = Address % memory::PageSize;
-    const auto &Page = State->Pages.at(Address - Offset);
+    const uint64_t Physical = I->second.Physical + Offset;
     const uint64_t Count =
         std::min<uint64_t>(Bytes.size(), memory::PageSize - Offset);
     auto *Backing = static_cast<const uint8_t *>(RAM.Backing.base()) +
-                    Page.Physical - memory::ProjectionReserve + Offset;
+                    (Physical - memory::ProjectionReserve);
     std::memcpy(Bytes.data(), Backing, Count);
     Bytes = Bytes.drop_front(Count);
     Address += Count;
+    if (!Bytes.empty())
+      ++I;
   }
   return llvm::Error::success();
 }
@@ -521,21 +530,24 @@ llvm::Error AddressSpace::writeWithPermissions(uint64_t Address,
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock() || RAM.Running)
     return diagnostic::error(diagnostic::Running);
-  if (State->check(Address, Bytes.size(), Permissions) ||
-      State->overlapsDevice(Address, Bytes.size()))
+  const auto Range = State->checkPages(Address, Bytes.size(), Permissions);
+  if (!Range.isRAM())
     return diagnostic::error(diagnostic::MemoryAccess);
+  auto I = Range.Begin;
   while (!Bytes.empty()) {
     const uint64_t Offset = Address % memory::PageSize;
-    const auto &Page = State->Pages.at(Address - Offset);
+    const uint64_t Physical = I->second.Physical + Offset;
     const uint64_t Count =
         std::min<uint64_t>(Bytes.size(), memory::PageSize - Offset);
-    auto *Backing = static_cast<uint8_t *>(RAM.Backing.base()) + Page.Physical -
-                    memory::ProjectionReserve + Offset;
-    RAM.invalidateReservations(Page.Physical + Offset, Count);
+    auto *Backing = static_cast<uint8_t *>(RAM.Backing.base()) +
+                    (Physical - memory::ProjectionReserve);
+    RAM.invalidateReservations(Physical, Count);
     std::memcpy(Backing, Bytes.data(), Count);
-    RAM.recordInitialization(Page.Physical + Offset, Count);
+    RAM.recordInitialization(Physical, Count);
     Bytes = Bytes.drop_front(Count);
     Address += Count;
+    if (!Bytes.empty())
+      ++I;
   }
   return llvm::Error::success();
 }
@@ -553,7 +565,7 @@ llvm::Error AddressSpace::validateBacking(uint64_t Address,
   std::unique_lock Lock(RAM.Mutex, std::try_to_lock);
   if (!Lock.owns_lock() || RAM.Running)
     return diagnostic::error(diagnostic::Running);
-  if (State->check(Address, Size, 0) || State->overlapsDevice(Address, Size))
+  if (!State->checkPages(Address, Size, 0).isRAM())
     return diagnostic::error(diagnostic::MemoryAccess);
   return llvm::Error::success();
 }

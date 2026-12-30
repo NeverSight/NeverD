@@ -47,11 +47,21 @@ struct PhysicalMemory::Impl {
   std::vector<std::weak_ptr<RAMInitializationWatch>> InitializationWatches;
   // Positive initialization is distinct from conservative invalidation.
   // Called after committed bytes, never for opaque or pre-write observations.
-  void recordInitialization(uint64_t Physical, uint64_t Size);
+  void recordInitialization(uint64_t Physical, uint64_t Size) {
+    if (Size && !InitializationWatches.empty())
+      notifyInitializationWatches(Physical, Size);
+  }
   // Called only for committed guest writes, including identical-value stores.
   // Neither invalidation operation allocates or invokes observers.
-  void invalidateReservations(uint64_t Physical, uint64_t Size);
+  void invalidateReservations(uint64_t Physical, uint64_t Size) {
+    if (Size && !Reservations.empty())
+      invalidateOverlappingReservations(Physical, Size);
+  }
   void invalidateReservations();
+
+private:
+  void invalidateOverlappingReservations(uint64_t Physical, uint64_t Size);
+  void notifyInitializationWatches(uint64_t Physical, uint64_t Size);
 };
 struct MemoryAccessFailure {
   BackendFaultKind Kind;
@@ -75,10 +85,21 @@ struct AddressSpace::Impl {
   std::map<uint64_t, Page> Pages;
   std::map<uint64_t, uint64_t> Aliases;
   std::map<uint64_t, std::shared_ptr<Device>> Devices;
-  bool overlapsDevice(uint64_t Address, uint64_t Size) const;
+  struct CheckedPages {
+    decltype(Pages)::const_iterator Begin;
+    std::optional<MemoryAccessFailure> Failure;
+    bool HasDevice = false;
+    bool isRAM() const { return !Failure && !HasDevice; }
+  };
+  // Begin is usable only for a successful nonempty range while the caller
+  // still holds the physical owner's lock.
+  CheckedPages checkPages(uint64_t Address, uint64_t Size,
+                          unsigned Permissions) const;
   std::optional<MemoryAccessFailure>
   firstAccessFailure(uint64_t Address, uint64_t Size,
-                     unsigned Permissions) const;
+                     unsigned Permissions) const {
+    return checkPages(Address, Size, Permissions).Failure;
+  }
   std::optional<BackendFaultKind> check(uint64_t Address, uint64_t Size,
                                         unsigned Permissions) const;
 };

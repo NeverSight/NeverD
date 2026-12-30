@@ -212,6 +212,7 @@ public:
   void selectObject(const QString &id);
   void addObject(const QString &path);
   bool resolveAnalysisObjectApproval(const QString &id, bool allow);
+  bool rememberAnalysisObjectApproval(const QString &id, bool allow);
   void relocateObject(const QString &projectId, const QString &objectId,
                       const QString &path);
   /// Reads the function modes NeverD loads the object with.
@@ -229,6 +230,11 @@ public:
   void showProjectFolder();
   bool updateSettings(bool sharing, bool lightTheme, const QString &guiPath);
   QVariantMap manageTools(const QStringList &args);
+  bool updateProjectWorkspaceSettings(bool sharing, bool lightTheme,
+                                      const QString &guiPath,
+                                      bool autoAddObjects,
+                                      const QString &projectId,
+                                      const QString &mode);
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
@@ -272,6 +278,9 @@ public:
   bool setContextProtection(bool side, const QVariantMap &selection);
   QVariantMap usageReport(bool side, const QVariantMap &tariff);
   bool manageCompaction(bool side, const QString &runId, const QString &action);
+  bool regenerateAnswer(const QString &answerId, bool side);
+  bool editAndResend(const QString &questionId, const QString &text, bool side);
+  bool selectReplyVersion(const QString &answerId, int index, bool side);
   bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
@@ -435,6 +444,10 @@ private:
                           ObjectImportHost host, const QString &id,
                           const QString &digest);
   void queueObjectApproval(ObjectImport request);
+  bool decideObjectApproval(const QString &id, bool allow, bool remember);
+  QString projectObjectApprovalMode(const Project &project) const;
+  QString effectiveObjectApproval(const Project &project) const;
+  void setObjectApproval(const Project &project, const QString &mode);
   void fingerprintObject(const QString &path,
                          std::function<void(FingerprintResult)> ready);
   void importRequestedObject(ObjectImport request);
@@ -499,8 +512,14 @@ private:
   bool startCompaction(bool side, const QJsonObject &selection);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
-                    const QJsonObject &input = {});
-  bool commitConversation(const SessionKey &session, const QJsonObject &value);
+                    const QJsonObject &input = {},
+                    const QJsonObject &revision = {});
+  bool commitConversation(const SessionKey &session, const QJsonObject &value,
+                          bool revised = false);
+  bool startSideRequest(const QString &mode, const QJsonObject &revision);
+  bool changeReply(const QString &id, bool side,
+                   const std::optional<QString> &edit,
+                   const std::optional<int> &selection);
   bool submitCapturedInput(const ConversationInput &input, const QString &mode);
   bool dispatchQueuedInput(const SessionKey &session);
   bool setQueuePaused(const SessionKey &session, bool paused);
@@ -549,6 +568,7 @@ private:
   bool LightTheme = false;
   ToolAccess Access = ToolAccess::Full;
   bool AutoAddAnalysisObjects = false;
+  QJsonObject ProjectObjectApprovals;
   bool InteractiveObjectApprovals = false;
   bool AutomaticTitles = false;
   QList<ObjectImport> ObjectApprovals;

@@ -56,6 +56,10 @@ public:
   static QString functionNamesText(const QJsonObject &Function);
   static QString callEffectText(const QJsonObject &Effect);
   static QString changeStateText(const QString &State);
+  // Short display labels. The saved IDs belong to distinct vocabularies.
+  static QString instructionChangeText(const QString &Kind);
+  static QString changeKindText(const QString &Kind);
+  static QString matchStepText(const QString &Step);
   // One order and set of captions for the picker and the read-only views.
   struct AssessmentChoice {
     const char *Title;

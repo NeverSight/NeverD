@@ -45,14 +45,17 @@ assertions; it grants no input execution, disclosure, trust or safety verdict.
 
 ## Desktop workflow
 
-**File → Offline package review** opens one modeless Qt Widgets workbench with
-its own configured NeverD worker. Native project state and its analysis workers
-keep their existing ownership. The new GUI library has no LLVM, interpreter,
-external analyzer or target-launch dependency.
+**View → Review tools → Offline package review** opens a dockable tab with
+its own NeverD worker, separate from the open project and its analysis
+workers. The GUI library has no LLVM, interpreter, external analyzer or
+target-launch dependency.
 
-1. Preview one local file or directory, then capture the exact preview. The
-   backend rereads and compares the snapshot. The preview lists counts, byte
-   totals and the existing metadata-only disclosure policy.
+1. Drop a local file or folder on the pane, or choose **Preview file…** or
+   **Preview directory…**. Check the counts, byte totals and metadata-only
+   disclosure policy, then choose **Capture preview** below the file name.
+   The backend rereads and compares the snapshot. If you already have a
+   report, the next preview appears above it. Until you confirm capture,
+   the inputs and findings still describe the previous selection.
 2. Select a captured artifact and either a loose manifest/lock file or an
    explicit tar/tgz/zip archive. Select an available archive member before
    analysis. Changing the archive selection clears the prior member choice.
@@ -64,9 +67,10 @@ external analyzer or target-launch dependency.
 4. Filter/sort findings and inspect their opaque evidence/source anchors.
    Evidence, binding, confidence, disposition and disposition source have
    separate columns. Record a fixed disposition explicitly; none is automatic.
-5. Save a local `.ndreview` file. Loading a file previews its decision count
-   without applying it. Reconstruct the same assessment and explicitly restore
-   the loaded review. The backend validates and commits the entire suffix.
+5. Save a local `.ndreview` file. Drop it on the workbench or choose
+   **Load review…** to preview its decision count without applying it.
+   Reconstruct the same assessment and choose **Restore loaded review**.
+   The backend validates and commits the entire suffix.
 
 The controller sends serial asynchronous requests, expires a request after
 120 seconds and can stop its private worker. It publishes a complete bounded
@@ -84,11 +88,11 @@ the bounded canonical compact JSON form emitted by this writer, rejecting
 duplicate-key ambiguity before restoration. SDK journals need not use this
 Qt serialization form. File permission behavior is host-dependent; journal
 contents are not signed, encrypted or a substitute for access control.
-Unsaved assertions require save or an explicit discard before replacing their
-visible assessment, pressing Escape, closing the window or quitting the main
-workbench. Stopping its worker keeps the consistent local journal available
-for saving. Restoring a loaded exact saved head
-does not make that saved chain dirty.
+Closing the tab hides it without discarding decisions. Save your assertions
+or explicitly discard them before replacing the assessment or quitting the
+workbench, even if the tab is hidden. Stopping the worker keeps the consistent
+local journal available for saving. Restoring a loaded exact saved head does
+not make that saved chain dirty.
 
 The workbench inherits the existing desktop palette, uses scalable system
 fonts, plain-text labels, keyboard-accessible widgets and a resizable table/detail

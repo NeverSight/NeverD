@@ -100,6 +100,9 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   auto *Header = Table->horizontalHeader();
   Header->setResizeContentsPrecision(
       ::neverd::limits::gui::kComparisonPageSize);
+  // Keep a gutter between short status and size values in either direction.
+  Header->setMinimumSectionSize(7 *
+                                Table->fontMetrics().horizontalAdvance('M'));
   Header->setSectionResizeMode(QHeaderView::ResizeToContents);
   Header->setSectionResizeMode(1, QHeaderView::Stretch);
   Header->setSectionResizeMode(4, QHeaderView::Stretch);
@@ -190,7 +193,7 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
                        ComparisonModel::matchExplanation(Group)));
         else
           Status->setText(
-              tr("%1 functions · Select a row to review its current pairing.")
+              tr("Functions: %1 · Select a row to review its current pairing.")
                   .arg(QLocale().toString(Total)));
         updateSelection();
       });
@@ -201,13 +204,12 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
             Status->setText(tr("Could not load candidates. %1").arg(Message));
           });
   connect(&Session, &ComparisonSession::mappingChanged, this, [this] {
-    invalidate(tr("The comparison changed. Close this window and choose the "
-                  "function again."));
+    invalidate(tr("The comparison changed. Choose the function again."));
   });
   connect(&Session, &ComparisonSession::changed, this, [this] {
     if (!Session.ready())
-      invalidate(tr("The comparison worker is unavailable. Close this window "
-                    "and retry the comparison."));
+      invalidate(
+          tr("The comparison worker is unavailable. Retry the comparison."));
     const bool Available = !Invalid && Session.ready() && !Session.busy();
     Search->setEnabled(Available);
     Scope->setEnabled(Available);

@@ -538,7 +538,8 @@ void dataNames() {
   for (const auto *name : {"t3", "v1_0"}) {
     const auto original = dataPage(body("int t4 = value;"));
     auto renamed = original;
-    check(!CodeEdits::respell(renamed, dataRenamed(name)) && renamed == original,
+    check(!CodeEdits::respell(renamed, dataRenamed(name)) &&
+              renamed == original,
           "A rename moved HighC value numbers without rebuilding the page");
     const std::string prelude =
         std::string("/* neverd.image: 0x2000 */\nint ") + name + ";\n";

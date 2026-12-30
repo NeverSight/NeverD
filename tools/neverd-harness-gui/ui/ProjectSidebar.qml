@@ -84,7 +84,6 @@ Surface {
         required property string label
         required property int count
         required property bool expanded
-        required property color addInk
         required property string addHint
         required property string addName
         signal toggled()
@@ -115,7 +114,6 @@ Surface {
         ActionButton {
             objectName: group.addName
             clipGlyph: Theme.clipsGlyph(this, tree.contentItem)
-            glyphColor: group.addInk
             glyph: "plus"
             hint: group.addHint
             implicitWidth: 28
@@ -162,7 +160,6 @@ Surface {
                 id: createProject
                 objectName: "sidebarNewProject"
                 glyph: "folder_new"
-                glyphColor: Theme.folderInk
                 fullLabel: qsTr("New project")
                 brief: qsTr("New")
                 shorten: !fits || !openProject.fits
@@ -172,7 +169,6 @@ Surface {
                 id: openProject
                 objectName: "sidebarOpenProject"
                 glyph: "open"
-                glyphColor: Theme.folderInk
                 fullLabel: qsTr("Open project…")
                 brief: qsTr("Open")
                 shorten: createProject.shorten
@@ -259,7 +255,6 @@ Surface {
                             label: qsTr("Analysis objects")
                             count: projectNode.modelData.objects.length
                             expanded: !sidebar.folded.includes(groupKey)
-                            addInk: Theme.chrome("IconFile")
                             addName: "addObject:" + projectNode.projectId
                             addHint: qsTr("Add analysis object…")
                             onToggled: sidebar.setExpanded(groupKey, !expanded)
@@ -311,7 +306,6 @@ Surface {
                             label: qsTr("Conversations")
                             count: projectNode.sessions.length
                             expanded: !sidebar.folded.includes(groupKey)
-                            addInk: Theme.activityInk
                             addName: "newSession:" + projectNode.projectId
                             addHint: qsTr("New conversation")
                             onToggled: sidebar.setExpanded(groupKey, !expanded)
@@ -333,7 +327,8 @@ Surface {
                                 readonly property bool unsent: !selected && !!modelData.hasDraft
                                 glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
                                 glyphColor: unsent && !modelData.pinned ? Theme.draftInk
-                                          : Theme.chatRowInk
+                                          : selected ? Theme.navigationInk
+                                          : engaged ? Theme.text : Theme.secondary
                                 text: Titles.title(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
@@ -401,7 +396,6 @@ Surface {
                 fullLabel: qsTr("Workspace settings…")
                 brief: qsTr("Settings")
                 glyph: "settings"
-                glyphColor: Theme.chrome("IconSettings")
                 budget: footer.width - shortcuts.width - Theme.spaceTiny
                 width: labelled ? budget : shortcuts.width
                 onClicked: sidebar.settingsRequested()

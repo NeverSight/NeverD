@@ -54,6 +54,7 @@ public:
 
 signals:
   void disassemblyRequested(Address Location);
+  void compareCopyRequested(const QString &Original, const QString &Copy);
   void workbenchCloseReady();
 
 private:
@@ -94,7 +95,7 @@ private:
   QJsonObject changeFor(const QJsonObject &Row) const;
   void renderValue(int Index);
   void saveCopy(QWidget *Owner, std::function<void()> Resume = {});
-  void applyCopy();
+  void applyCopy(bool ConfirmedSignatureImpact = false);
   void changeOptions();
   void setOptions(const QJsonObject &Options);
   void switchSlice(int Index);
@@ -131,13 +132,13 @@ private:
   QPushButton *FindEditable;
   QAction *Edit, *Undo, *Redo, *Save;
   QJsonObject Binding, PendingEdit, InputOptions, ArtifactSummary;
-  QString Destination;
+  QString Destination, SavedPath;
   QVector<QJsonArray> History{QJsonArray{}};
   QJsonArray Saved;
   qsizetype HistoryIndex = 0;
   bool EditAsBytes = false;
   QPushButton *Cancel, *Previous, *Next, *ShowEncoding, *ShowTarget,
-      *Disassemble, *Extract;
+      *Disassemble, *Extract, *CompareCopy = nullptr;
 };
 
 } // namespace neverd::gui

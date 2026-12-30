@@ -348,7 +348,7 @@ ColumnLayout {
                 glyphSize: Theme.iconSize - 2
                 readonly property bool done: trace.copied === "failures"
                 glyph: done ? "check" : "copy"
-                glyphColor: done ? Theme.resultInk : Theme.secondary
+                glyphColor: done ? Theme.resultInk : commandInk
                 clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                 readonly property string label: qsTr("Copy failed calls")
                 hint: done ? qsTranslate("ChatTranscript", "Copied") : label
@@ -425,7 +425,7 @@ ColumnLayout {
                         readonly property bool done: trace.copied === "call:" + row.modelData.id
                         clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                         glyph: done ? "check" : "copy"
-                        glyphColor: done ? Theme.resultInk : Theme.quiet
+                        glyphColor: done ? Theme.resultInk : commandInk
                         hint: done ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy tool call")
                         implicitHeight: Theme.navigationHeight
                         onClicked: trace.copyCall("call:" + row.modelData.id, trace.callInfo(row.modelData))

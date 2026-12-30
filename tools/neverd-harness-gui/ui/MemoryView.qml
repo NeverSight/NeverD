@@ -118,7 +118,6 @@ ColumnLayout {
                         objectName: "memoryEdit"
                         groupedTool: true
                         glyph: "edit"
-                        glyphColor: Theme.chrome("RowIconEdit")
                         hint: qsTr("Edit or confirm this version…")
                         onClicked: view.editRequested(entry.scopeId, entry.record.id, entry.record.text)
                     }
@@ -181,7 +180,6 @@ ColumnLayout {
                             text: modelData.tool + (modelData.address ? " · " + modelData.address : "")
                             glyph: "link"
                             glyphSize: Theme.iconSize - 2
-                            glyphColor: Theme.workspaceInk(glyph)
                             wrapLabel: true
                             font.pointSize: Theme.smallPointSize
                             enabled: entry.record.originProjectId === view.backend.activeId
@@ -239,7 +237,6 @@ ColumnLayout {
                     objectName: "memoryAddProject"
                     groupedTool: true
                     glyph: "plus"
-                    glyphColor: Theme.workspaceInk(glyph)
                     hint: qsTr("Add project memory…")
                     onClicked: view.addRequested("")
                 }

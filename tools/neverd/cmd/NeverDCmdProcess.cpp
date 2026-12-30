@@ -3,12 +3,13 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "../../../lib/sdk/capi/ProcessReportStream.h"
 #include "../NeverDCLI.h"
 
 #include "neverd/emulation/ProcessCLIStrings.h"
 #include "neverd/emulation/ProcessReportFields.h"
+#include "neverd/emulation/ProcessSession.h"
 
-#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
@@ -32,7 +33,7 @@ int runEmulateProcess() {
       return process_cli::Error;
     }
     File = std::move(*Buffer);
-    // The C API receives a NUL-terminated string, not a counted buffer.
+    // The SDK receives a NUL-terminated string, not a counted buffer.
     if (File->getBufferSize() > field::JSONLimit) {
       llvm::WithColor::error() << field::TooLarge << '\n';
       return process_cli::Error;
@@ -49,41 +50,33 @@ int runEmulateProcess() {
     return process_cli::Error;
   }
   SessionGuard Guard(Session);
-  using Owned = std::unique_ptr<const char, decltype(&neverd_free_string)>;
-  Owned Report(neverd_emulate_process_json(Session, ProcessInput.c_str(),
-                                           ProcessProfile.c_str(), Options),
-               neverd_free_string);
-  if (!Report) {
+  int Result = process_cli::Error;
+  auto Publish = [&](const sdk::ProcessReportView &Report) {
+    using emulation::ProcessStopReason;
+    int Status = process_cli::Incomplete;
+    if (Report.Stop == ProcessStopReason::Returned)
+      Status = process_cli::Success;
+    else if (Report.Stop == ProcessStopReason::Exited) {
+      if (!Report.ExitStatus) {
+        llvm::WithColor::error() << field::InvalidReport << '\n';
+        return;
+      }
+      Status = *Report.ExitStatus == 0 ? process_cli::Success
+                                       : process_cli::GuestFailure;
+    }
+    if (writeCommandOutput(OutputFile, [&](llvm::raw_ostream &Out) {
+          if (!Report.WriteJSON(Out))
+            return false;
+          Out << '\n';
+          return true;
+        }))
+      Result = Status;
+  };
+  if (!sdk::withProcessReport(Session, ProcessInput.c_str(),
+                              ProcessProfile.c_str(), Options, Publish)) {
     llvm::WithColor::error() << takeLastError(Session) << '\n';
     return process_cli::Error;
   }
-  auto Parsed = llvm::json::parse(Report.get());
-  if (!Parsed) {
-    llvm::WithColor::error() << field::InvalidReport << ": "
-                             << llvm::toString(Parsed.takeError()) << '\n';
-    return process_cli::Error;
-  }
-  const auto *Root = Parsed->getAsObject();
-  if (!Root || !Root->getString(field::Stop)) {
-    llvm::WithColor::error() << field::InvalidReport << '\n';
-    return process_cli::Error;
-  }
-  int Result = process_cli::Incomplete;
-  if (Root->getString(field::Stop) == emulation::process_outcome::Returned)
-    Result = process_cli::Success;
-  else if (Root->getString(field::Stop) == emulation::process_outcome::Exited) {
-    auto Status = Root->getInteger(field::ExitStatus);
-    if (!Status) {
-      llvm::WithColor::error() << field::InvalidReport << '\n';
-      return process_cli::Error;
-    }
-    Result = *Status == 0 ? process_cli::Success : process_cli::GuestFailure;
-  }
-  const bool Written =
-      writeCommandOutput(OutputFile, [&](llvm::raw_ostream &Out) {
-        Out << Report.get() << '\n';
-        return true;
-      });
-  return Written ? Result : process_cli::Error;
+  return Result;
 }
 } // namespace neverd::cli

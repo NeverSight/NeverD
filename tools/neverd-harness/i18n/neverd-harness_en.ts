@@ -702,6 +702,10 @@
         <translation>Short opening message</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Object addition declined</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Tool failure</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Edit message</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Update · Edited</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Edited</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Completed turns: %1 · Messages not copied: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Regenerate answer</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Edit and resend</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Previous answer</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Next answer</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Answer %1 of %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Could not resend this question.</translation>
     </message>
 </context>
 <context>
@@ -1784,6 +1816,14 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 rounds · No spending limit · %3 pending · %4 completed</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Set a local spending limit (unlimited by default)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</translation>
     </message>
@@ -1808,12 +1848,24 @@ Analysis revision %3 · %4</translation>
         <translation>Ask %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Assign as written</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Awaiting pickup</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>Cannot read this server. Check the address and refresh.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Channel</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Check the chat model, peer and round limit.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1880,16 @@ Analysis revision %3 · %4</translation>
         <translation>Cross-machine collaboration</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Divide work</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Enable for this chat</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1920,10 @@ Analysis revision %3 · %4</translation>
         <translation>NeverD Collab server</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Next task</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>No messages</translation>
     </message>
@@ -1892,12 +1948,20 @@ Analysis revision %3 · %4</translation>
         <translation>Open questions</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>Peer accepted</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Peer agent</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Personal or agent token</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Previous task</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +2020,24 @@ Analysis revision %3 · %4</translation>
         <translation>The channel changed. Refresh before sending.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>The peer did not start listening. The queued task was not sent.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Update the collaboration server to wait for a peer.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Wait for the peer to listen before starting a task</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Waiting for %1 to listen before sending</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -1995,8 +2075,8 @@ Analysis revision %3 · %4</translation>
         <translation>Independent · no sharing</translation>
     </message>
     <message>
-        <source>No other shared work yet. Enable coordination in another main chat to see it here.</source>
-        <translation>No other shared work yet. Enable coordination in another main chat to see it here.</translation>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Enable coordination in another main chat, then ask a question there.</translation>
     </message>
     <message>
         <source>Open chat</source>
@@ -2831,6 +2911,14 @@ Analysis revision %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Follow up in side chat</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Show in folder</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copy file path</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3318,12 +3406,28 @@ Analysis revision %3 · %4</translation>
         <translation>%1 · From %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Decline</translation>
+        <source>Decline this time</source>
+        <translation>Decline this time</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Allow once</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>More approval options</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Applies to future requests in this project. Change it in Settings → General.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Always decline for this project</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Always allow for this project</translation>
     </message>
 </context>
 <context>
@@ -4541,6 +4645,18 @@ Notes, scripts and reports appear here.</translation>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Choose Custom API to change the API connection.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>This decision applies only once. Could not save the project preference: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Finish the pending action before changing answers.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>The full conversation is visible. Earlier messages no longer fit in the model context.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4778,6 +4894,14 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Exit collab listen after one completed task.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Incompatible or repeated NeverD Harness CLI initialization.</translation>
@@ -5682,6 +5806,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Cannot create directory: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Could not show this file in its folder.</translation>
     </message>
 </context>
 <context>
@@ -6716,6 +6844,22 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Enter while a task is running</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Workspace default</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>This project: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Use workspace default</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Decline automatically</translation>
     </message>
 </context>
 <context>

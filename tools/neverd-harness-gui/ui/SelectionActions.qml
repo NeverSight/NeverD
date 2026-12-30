@@ -122,7 +122,7 @@ Pane {
             objectName: "copySelected"
             groupedTool: true
             glyph: copied.running ? "check" : "copy"
-            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+            glyphColor: copied.running ? Theme.resultInk : commandInk
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTranslate("MarkdownView", "Copy selected text")
             implicitHeight: Theme.navigationHeight
             focusPolicy: Qt.TabFocus
