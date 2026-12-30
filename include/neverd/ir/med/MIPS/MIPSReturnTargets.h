@@ -15,6 +15,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
 #include <set>
 
 namespace neverd {
@@ -30,6 +31,19 @@ struct MIPSImportedPointer {
   enum Kind { Destination, Message, Allocation, Match, LibraryStorage };
   uint32_t CallSiteId;
   Kind Origin;
+};
+
+/// A bound import uses consecutive pointer inputs as fixed-size buffers
+/// for the duration of this call. Input zero is the call target. The call
+/// retains no buffer address and writes only through WritableInput (zero
+/// for a read-only call).
+struct MIPSImportedBuffer {
+  uint32_t CallSiteId;
+  uint8_t FirstInput;
+  uint8_t Count;
+  uint8_t WritableInput;
+  uint16_t Bytes;
+  uint16_t Alignment;
 };
 
 /// One conversion's physical evidence, before call or frame projection.
@@ -69,7 +83,8 @@ void recoverMIPSTransferSpills(
 /// destination. It does not establish the actual destination or count.
 /// IsLocalEntry authenticates an independent classic procedure entry for
 /// a direct transfer that supplies the unchanged caller link and stack.
-/// ImportedPointers lists proven bindings in increasing call site order.
+/// ImportedPointers and ImportedBuffers list proven bindings in increasing
+/// call site order.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
@@ -79,7 +94,8 @@ bool hasMIPSSourceReturnTargets(
     llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
     MIPSReturnFrameFacts *Frames = nullptr,
     llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr,
-    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers = {});
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers = {},
+    llvm::ArrayRef<MIPSImportedBuffer> ImportedBuffers = {});
 
 } // namespace neverd
 

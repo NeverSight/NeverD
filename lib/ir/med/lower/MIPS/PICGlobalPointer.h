@@ -12,6 +12,7 @@
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -37,6 +38,13 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
                           const FloatingCallArguments &Signature,
                           const std::map<va_t, va_t> *Sources,
                           const std::set<va_t> *Overrides);
+
+/// A temporary buffer argument of a call with its original GNU signature.
+std::optional<MIPSImportedBuffer>
+mipsImportedBuffer(const BinaryImage &Image, va_t Entry, va_t Target,
+                   uint32_t CallSiteId, const FloatingCallArguments &Signature,
+                   const std::map<va_t, va_t> *Sources,
+                   const std::set<va_t> *Overrides);
 
 } // namespace neverd
 

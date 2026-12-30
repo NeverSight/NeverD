@@ -635,15 +635,14 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   return Projected;
 }
 
-std::optional<MIPSImportedPointer::Kind>
-mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
-                          const FloatingCallArguments &Signature,
-                          const std::map<va_t, va_t> *Sources,
-                          const std::set<va_t> *Overrides) {
+static const Import *originalImport(const BinaryImage &Image, va_t Entry,
+                                    va_t Target,
+                                    const std::map<va_t, va_t> *Sources,
+                                    const std::set<va_t> *Overrides) {
   if (!Image.isELF() || Image.IsRelocatable ||
       Image.functionHasBytePatch(Entry) ||
       importOwnRoutine(Image, Sources, Target))
-    return std::nullopt;
+    return nullptr;
   const Import *Bound = Image.findImportAt(Target);
   if (!Bound)
     Bound = Image.findImportStubAt(Target);
@@ -652,6 +651,44 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
       (Overrides &&
        (Overrides->contains(Target) || Overrides->contains(Bound->IATAddr))) ||
       importCalleeName(Image, Target) != Bound->Name)
+    return nullptr;
+  return Bound;
+}
+
+std::optional<MIPSImportedBuffer>
+mipsImportedBuffer(const BinaryImage &Image, va_t Entry, va_t Target,
+                   uint32_t CallSiteId, const FloatingCallArguments &Signature,
+                   const std::map<va_t, va_t> *Sources,
+                   const std::set<va_t> *Overrides) {
+  const auto *Bound = originalImport(Image, Entry, Target, Sources, Overrides);
+  if (!Bound)
+    return std::nullopt;
+  const auto &Name = Bound->Name;
+  const bool Mask = Name == "sigprocmask" || Name == "pthread_sigmask";
+  if (!Mask && Name != "sigemptyset" && Name != "sigfillset" &&
+      Name != "sigpending" && Name != "sigaddset" && Name != "sigdelset" &&
+      Name != "sigismember")
+    return std::nullopt;
+  if (!matchingGNUPrototype(Image, *Bound, Signature))
+    return std::nullopt;
+  // The GNU user-space sigset_t is 1024 bits of unsigned long words on
+  // o32, n32 and n64. The smaller kernel mask is not the caller's object.
+  constexpr uint16_t SignalSetBytes = 128;
+  const auto Alignment = static_cast<uint16_t>(Image.getPointerSize());
+  if (Mask)
+    return MIPSImportedBuffer{CallSiteId, 2, 2, 3, SignalSetBytes, Alignment};
+  const uint8_t Writable = Name == "sigismember" ? 0 : 1;
+  return MIPSImportedBuffer{CallSiteId,     1,        1, Writable,
+                            SignalSetBytes, Alignment};
+}
+
+std::optional<MIPSImportedPointer::Kind>
+mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
+                          const FloatingCallArguments &Signature,
+                          const std::map<va_t, va_t> *Sources,
+                          const std::set<va_t> *Overrides) {
+  const auto *Bound = originalImport(Image, Entry, Target, Sources, Overrides);
+  if (!Bound)
     return std::nullopt;
   const auto Prototype = matchingGNUPrototype(Image, *Bound, Signature);
   if (!Prototype)

@@ -10279,6 +10279,19 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
     Cur = unwrapIntegerView(Cur);
     if (!Cur)
       return std::nullopt;
+    // The low pointer-width word of an n32 stack address is the same
+    // address in the source ABI. Keep looking for its actual frame root.
+    if (isMIPSN32(Opts.TheArch) && Cur->Kind == ExprKind::BinOp &&
+        Cur->Op == NdOp::SUBBYTES && Cur->Operands.size() == 2 &&
+        Cur->Operands[0] && Cur->Operands[1] &&
+        Cur->Operands[1]->Kind == ExprKind::Const &&
+        Cur->Operands[1]->ConstVal == 0 &&
+        integerViewWidth(*Cur) == sizeof(uint32_t) &&
+        integerViewWidth(*Cur->Operands[0]) == sizeof(uint64_t)) {
+      RequireKnownRoot = true;
+      Cur = Cur->Operands[0].get();
+      continue;
+    }
     if (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::INT_AND &&
         Cur->Operands.size() == 2 && Cur->Operands[0] && Cur->Operands[1] &&
         Cur->Type && (Cur->Type->Size == 4 || Cur->Type->Size == 8)) {

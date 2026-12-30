@@ -183,6 +183,86 @@ bool nativeArgumentsAreNonFrame(
   return true;
 }
 
+// A fixed-size buffer only protects the suffix above its last byte. Require
+// a bound call at every site, including calls on paths without a return.
+// The slot and saved link must also survive all stores in the caller.
+std::optional<int64_t> boundedBufferEnd(
+    const MedFunc &Function, const TargetRegInfo &TRI,
+    llvm::ArrayRef<MIPSImportedBuffer> Buffers,
+    llvm::function_ref<std::optional<int64_t>(const MedOp &)> PrivateStart,
+    MedDefSiteIndex &Definitions, mips::GuardedCalls &Checked,
+    size_t &Remaining) {
+  EntryStackOffsetProof Stack(Function, TRI.TheArch, BinaryFormat::ELF);
+  int64_t End = -limits::ir::kSourceFrameAnalysisMaxFrame;
+  for (const auto &Block : Function.Blocks) {
+    bool ExternalWrite = false;
+    for (const auto &Call : Block.Ops) {
+      if (!Remaining)
+        return std::nullopt;
+      --Remaining;
+      if (Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL)
+        continue;
+      if (ExternalWrite || Buffers.empty() || !Call.CallSiteId ||
+          Call.SourceCallHint || Call.IsTailCall || Call.DoesNotReturn ||
+          Buffers.front().CallSiteId != Call.CallSiteId)
+        return std::nullopt;
+      const auto &Buffer = Buffers.front();
+      Buffers = Buffers.drop_front();
+      const auto Signature =
+          boundFloatingCallArguments(Call, TRI.TheArch, BinaryFormat::ELF);
+      const auto Start = PrivateStart(Call);
+      if (!Start || !Signature || Signature->FixedCount || !Buffer.FirstInput ||
+          !Buffer.Bytes || !Buffer.Alignment || !Buffer.Count ||
+          Call.NumInputs != Signature->Scalars.size() + 1 ||
+          Buffer.FirstInput + Buffer.Count > Call.NumInputs)
+        return std::nullopt;
+      for (unsigned I = Buffer.FirstInput; I < Buffer.FirstInput + Buffer.Count;
+           ++I) {
+        const auto &Arg = Signature->Scalars[I - 1];
+        if (!Arg.Pointer || Arg.Bytes != TRI.PointerSize ||
+            Arg.Kind != SourceABICarrierKind::IntegerRegister)
+          return std::nullopt;
+        const MedVar *Value = &Call.Inputs[I];
+        // n32 carries a 32-bit pointer in a 64-bit register. Follow only
+        // the low word of that same register at this call.
+        if (isMIPSN32(TRI.TheArch) && Value->Size == TRI.PointerSize) {
+          const auto D = Definitions.find(*Value);
+          if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::SUBBYTES &&
+              medScalarByteProjectionIsValid(*D.Op) &&
+              !D.Op->Inputs[1].ConstVal &&
+              D.Op->Inputs[0].Kind == MedVar::Reg &&
+              D.Op->Inputs[0].RegOff == Arg.Register &&
+              D.Op->Inputs[0].Size == TRI.FullRegWidth)
+            Value = &D.Op->Inputs[0];
+        }
+        const auto At = Stack.offset(*Value);
+        if (!At) {
+          // The ordinary non-frame proof must still discharge this input.
+          // A caller-owned output could overwrite a subsequent import
+          // slot. It is safe only at the last call on a terminal path.
+          if (I == Buffer.WritableInput) {
+            const auto Fixed =
+                resolveMedCallTarget(Block, &Call - Block.Ops.data(), *Value,
+                                     &Remaining, TRI.TheArch);
+            if (!Fixed || Fixed->ThroughSlot || Fixed->Address != 0) {
+              if (!Block.Succs.empty())
+                return std::nullopt;
+              ExternalWrite = true;
+            }
+          }
+          continue;
+        }
+        if (*At < *Start || *At % Buffer.Alignment || *At >= 0 ||
+            *At + Buffer.Bytes > 0)
+          return std::nullopt;
+        End = std::max(End, *At + Buffer.Bytes);
+        Checked.Arguments[&Call].Inputs.push_back(I);
+      }
+    }
+  }
+  return Buffers.empty() ? std::optional(End) : std::nullopt;
+}
+
 // A byte transfer can write into an allocated local without exposing the
 // entire frame. Check every native call's actual runtime slot and the full
 // physical writes of a0 and a2, including the delay slot. Only a0 is a
@@ -606,7 +686,8 @@ bool hasMIPSSourceReturnTargets(
     bool *PrivateStores, llvm::ArrayRef<uint64_t> SavedFPRs,
     llvm::function_ref<bool(va_t)> IsByteTransferSlot,
     MIPSReturnFrameFacts *Frames, llvm::function_ref<bool(va_t)> IsLocalEntry,
-    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers) {
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers,
+    llvm::ArrayRef<MIPSImportedBuffer> ImportedBuffers) {
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
@@ -1418,6 +1499,19 @@ bool hasMIPSSourceReturnTargets(
   const auto FrameIsPrivate = [&] {
     if (!UnexposedFrame) {
       UnexposedFrame = !HasCalls || FrameIsUnexposed(mips::GuardedCalls{});
+      if (!*UnexposedFrame && QualifiedMemory && !PrivateStores &&
+          SavedFPRs.empty() && MergeStores.empty() &&
+          Format == BinaryFormat::ELF && ImportedBuffers.size() == CallCount &&
+          Calls.size() == CallCount) {
+        mips::GuardedCalls Buffers;
+        auto End =
+            boundedBufferEnd(Function, TRI, ImportedBuffers, ClosedPrivateStart,
+                             Definitions, Buffers, Remaining);
+        if (End && FrameIsUnexposed(Buffers, End)) {
+          BorrowEnd = End;
+          UnexposedFrame = true;
+        }
+      }
       if (!*UnexposedFrame && MayForward && QualifiedMemory) {
         const auto BlockEntrySP = [&](int Id) -> std::optional<int64_t> {
           const auto It = BlockSP.find(Id);

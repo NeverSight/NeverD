@@ -1789,6 +1789,171 @@ TEST(MIPSScalarCalls, PublishedStorageNeedsTheBoundAllocationSignature) {
   }
 }
 
+TEST(MIPSScalarCalls, SignalSetWritesMustEndBeforeTheSavedLink) {
+  enum class Input {
+    Private,
+    Unaligned,
+    Overlap,
+    Patched,
+    Published,
+    OtherCall
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (const auto &[Name, Case] : {
+             std::pair{"sigemptyset", Input::Private},
+             {"sigfillset", Input::Private},
+             {"sigaddset", Input::Private},
+             {"sigdelset", Input::Private},
+             {"sigismember", Input::Private},
+             {"sigpending", Input::Private},
+             {"sigemptyset", Input::Unaligned},
+             {"sigemptyset", Input::Overlap},
+             {"sigemptyset", Input::Patched},
+             {"sigemptyset", Input::Published},
+             {"sigemptyset", Input::OtherCall},
+             {"unknown_set", Input::Private},
+         }) {
+      SCOPED_TRACE(Name);
+      SCOPED_TRACE(int(Case));
+      // The 128-byte GNU set can end exactly at sp+136. Move it one
+      // doubleword higher and its last word overwrites the saved ra.
+      const unsigned Offset = Case == Input::Unaligned ? 1
+                              : Case == Input::Overlap ? 16
+                                                       : 8;
+      const uint32_t Caller[] = {
+          0x67bdff70,
+          0xffbf0088,                                  // allocate 144, save ra
+          Case == Input::Published ? 0xfce00000u : 0u, // sd zero,0(a3)
+          0x0c004058,
+          0x67a40000u | Offset, // jal import, pass the set
+          Case == Input::OtherCall ? 0x0c004050u : 0u,
+          0,
+          0xdfbf0088,
+          0x03e00008,
+          0x67bd0090};
+      auto Image = scalarImportImage(A, Name, Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      if (Case == Input::Patched)
+        Image->BytePatchRanges.emplace_back(0x4000, 1);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success, Case == Input::Private &&
+                                      std::string_view(Name) != "unknown_set")
+            << Result.Error;
+      }
+    }
+  }
+}
+
+TEST(MIPSScalarCalls, N32BufferAndReadUseOneFrameLocation) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const uint32_t Caller[] = {
+        0x27bdff70, 0xffbf0088, // addiu sp,sp,-144 and save the link
+        0x0c004058, 0x27a40000, // pass the low pointer word of sp
+        0x8fa20000,             // lw v0,0(sp) reads the result
+        0xdfbf0088, 0x03e00008, 0x27bd0090};
+    auto Image = scalarImportImage(A, "sigfillset", Caller);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Image->MIPS->FPABI = 1;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.EmitDumpOutput = false;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions Emit;
+    Emit.TheArch = A;
+    Emit.Format = BinaryFormat::ELF;
+    Emit.Image = &*Image;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+    const auto Call = Text.find("sigfillset(");
+    ASSERT_NE(Call, std::string::npos) << Text;
+    const auto Passed = Text.find("&stack_storage.var_m90", Call);
+    EXPECT_LT(Passed, Text.find(';', Call)) << Text;
+    EXPECT_NE(Text.find("stack_storage.var_m90", Text.find(';', Call)),
+              std::string::npos)
+        << Text;
+  }
+}
+
+TEST(MIPSScalarCalls, MaskCallsCheckBothBufferExtentsAtTheCall) {
+  enum class Placement {
+    Both,
+    Query,
+    Set,
+    LowOverlap,
+    HighOverlap,
+    Late,
+    ExternalBeforeCall,
+    ChangedRegisters
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (const auto Name : {"sigprocmask", "pthread_sigmask"}) {
+      SCOPED_TRACE(Name);
+      for (auto Case :
+           {Placement::Both, Placement::Query, Placement::Set,
+            Placement::LowOverlap, Placement::HighOverlap, Placement::Late,
+            Placement::ExternalBeforeCall, Placement::ChangedRegisters}) {
+        SCOPED_TRACE(int(Case));
+        const bool SecondCall = Case == Placement::ExternalBeforeCall ||
+                                Case == Placement::ChangedRegisters;
+        // Two 128-byte objects in a 272-byte frame. ra is at sp+264.
+        // Both the source and destination must leave the link untouched.
+        const uint32_t Caller[] = {
+            0x67bdfef0,
+            0xffbf0108,
+            Case == Placement::Query        ? 0x64050000u
+            : Case == Placement::LowOverlap ? 0x67a50090u
+                                            : 0x67a50008u,
+            Case == Placement::Late ? 0x67a60088u : 0u,
+            0x0c004058, // the delay slot supplies the final a2
+            Case == Placement::Set                  ? 0x64060000u
+            : Case == Placement::HighOverlap        ? 0x67a60090u
+            : Case == Placement::Late               ? 0x67a60108u
+            : Case == Placement::ExternalBeforeCall ? 0x00e03025u
+                                                    : 0x67a60088u,
+            0x64040001,
+            0x67a50008,
+            SecondCall ? 0x0c004058u : 0u,
+            Case == Placement::ChangedRegisters ? 0x67a60108u : 0x67a60088u,
+            0xdfbf0108,
+            0x03e00008,
+            0x67bd0110};
+        auto Image = scalarImportImage(A, Name, Caller);
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        Image->MIPS->FPABI = 1;
+        for (bool LLVM : {false, true}) {
+          SCOPED_TRACE(LLVM);
+          llvm::LLVMContext Context;
+          PipelineOptions Options;
+          Options.OnlyFunctionEntries = {Image->Entry};
+          Options.LiftMode = LLVM;
+          Options.EmitDumpOutput = false;
+          auto Result = Pipeline().run(*Image, Context, Options);
+          EXPECT_EQ(Result.Success, Case == Placement::Both ||
+                                        Case == Placement::Query ||
+                                        Case == Placement::Set)
+              << Result.Error;
+        }
+      }
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, WrapperResultNeedsEveryReturningPath) {
   enum class Case {
     Plain,

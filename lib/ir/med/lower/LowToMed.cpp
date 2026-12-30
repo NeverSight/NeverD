@@ -2756,6 +2756,7 @@ MedFunc LowToMedConverter::convertFunction(
   // Record the original binding while a captured register target still
   // names its slot. Keep the indirect call and its actual return value.
   llvm::SmallVector<MIPSImportedPointer, 2> ImportedPointers;
+  llvm::SmallVector<MIPSImportedBuffer, 2> ImportedBuffers;
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -4398,19 +4399,26 @@ MedFunc LowToMedConverter::convertFunction(
         MB.Ops.push_back(std::move(Save));
       }
       if (QualifyMIPSReturns && Image && MOp.ScalarCallSignature &&
-          MOp.ScalarCallSignature->ReturnKind == NdTypeKind::Ptr &&
           MOp.CallSiteId && !MOp.SourceCallHint && !CallArgumentsFrom &&
           !TailCall && LOp.NumInputs) {
         const va_t Target =
             LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
-        if (Target) {
+        const auto &Signature = *MOp.ScalarCallSignature;
+        if (Target && Signature.ReturnKind == NdTypeKind::Ptr) {
           // Static allocation analysis requires its own binding evidence.
           if (const auto Origin = mipsImportedPointerOrigin(
-                  *Image, Low.Entry, Target, *MOp.ScalarCallSignature,
-                  CallArgumentSources, UserPrototypeCallees);
+                  *Image, Low.Entry, Target, Signature, CallArgumentSources,
+                  UserPrototypeCallees);
               Origin && (!StaticAllocatorSlots ||
                          *Origin != MIPSImportedPointer::Allocation))
             ImportedPointers.push_back({MOp.CallSiteId, *Origin});
+        } else if (Target && Signature.ReturnKind == NdTypeKind::Int &&
+                   llvm::any_of(Signature.Scalars,
+                                [](const auto &Arg) { return Arg.Pointer; })) {
+          if (const auto Buffer = mipsImportedBuffer(
+                  *Image, Low.Entry, Target, MOp.CallSiteId, Signature,
+                  CallArgumentSources, UserPrototypeCallees))
+            ImportedBuffers.push_back(*Buffer);
         }
       }
       if (isMIPS(TheArch) && !isMIPS64(TheArch) && MOp.ScalarCallSignature &&
@@ -4998,7 +5006,7 @@ MedFunc LowToMedConverter::convertFunction(
               ? &PrivateSaves
               : nullptr,
           SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry,
-          ImportedPointers);
+          ImportedPointers, ImportedBuffers);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {

@@ -4019,6 +4019,18 @@ In n32, an eight-byte saved link can survive a declared call beside a four-byte
 pointer spill, including word-sized or doubleword-sized stack adjustments.
 Unknown call-stack state and writes overlapping that link slot still fail
 qualification.
+
+For GNU ELF signal-set routines, a local `sigset_t` can be borrowed for a
+call without exposing the saved link. This requires an original import with
+the matching fixed signature at every call, private caller stores, and a
+known outgoing area. Both mask arguments are checked at the call, after the
+delay slot. Each frame buffer must start outside the outgoing area, have
+unsigned-long alignment, and end at or below the first byte of the saved
+link. The user-space object occupies 128 bytes on o32, n32 and n64. A
+non-frame output that could replace an import slot is allowed only at the
+last call of a terminal block. In n32 the low word of a proven frame address
+and a direct access to that location share the same C storage.
+
 Function-scoped instruction mode is preserved, including physical microMIPS FP
 assembly. LLVMC copies floating views of integer storage as object bytes;
 ordinary C assignment would change these bit patterns numerically.
