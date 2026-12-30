@@ -32,6 +32,8 @@
 #include "neverd/ir/intrinsics/X86/X86VectorLaneReads.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/bit.h"
 
@@ -39,9 +41,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace neverd {
@@ -105,6 +104,8 @@ public:
 
   void run() {
     collectDefinitions();
+    if (!MayHaveUnknown && Definitions.empty())
+      return;
     seed();
     while (!Pending.empty() && Budget) {
       const HighExpr *E = Pending.back();
@@ -113,8 +114,10 @@ public:
     }
     if (!Budget)
       return;
-    replaceUndemandedLeaves();
-    projectDefinitions();
+    if (MayHaveUnknown)
+      replaceUndemandedLeaves();
+    if (!Definitions.empty())
+      projectDefinitions();
   }
 
 private:
@@ -124,24 +127,27 @@ private:
   // any expression has a wide or unknown extent; otherwise scalar masks need
   // no heap allocation. Selection finishes before the first demand is seeded.
   unsigned MaskWidth = 64;
+  bool MayHaveUnknown = false;
   BitMask allBytes(uint16_t Bytes) const {
     return ::neverd::allBytes(Bytes, MaskWidth);
   }
   size_t Budget = ::neverd::limits::ir::kHighDemandedBytesVisitBudget;
-  std::unordered_map<const HighExpr *, BitMask> NodeDemand;
-  std::map<HighSourceLocalIdentity, BitMask> VarDemand;
-  std::map<HighSourceLocalIdentity, std::vector<const HighExpr *>> Definitions;
-  std::set<HighSourceLocalIdentity> Assigned;
+  llvm::SmallDenseMap<const HighExpr *, BitMask, 16> NodeDemand;
+  llvm::SmallDenseMap<HighSourceLocalIdentity, BitMask, 4> VarDemand;
+  llvm::SmallDenseMap<HighSourceLocalIdentity,
+                      llvm::SmallVector<const HighExpr *, 1>, 4>
+      Definitions;
+  llvm::SmallDenseSet<HighSourceLocalIdentity, 4> Assigned;
   /// Variables a join copy assigns: their definitions need not cover every
   /// path that reaches a use.
-  std::set<HighSourceLocalIdentity> JoinCopied;
+  llvm::SmallDenseSet<HighSourceLocalIdentity, 4> JoinCopied;
   /// Which bits of each AND operand looked at may be nonzero.
-  std::unordered_map<const HighExpr *, BitMask> MaybeNonzero;
+  llvm::SmallDenseMap<const HighExpr *, BitMask, 8> MaybeNonzero;
   /// The status operands of the compare REPs met so far, by the variable
   /// each returns its flags in.
   std::map<HighSourceLocalIdentity, std::vector<const HighExpr *>>
       RepStatusByFlags;
-  std::vector<const HighExpr *> Pending;
+  llvm::SmallVector<const HighExpr *, 16> Pending;
 
   /// A register, flag or temporary, which only its uses read.  A stack slot
   /// or parameter may also be read through memory, which no Var names.
@@ -168,8 +174,15 @@ private:
                                     observableEvaluation(*E);
             if (exprBytes(*E) > 8 || (!exprBytes(*E) && !VoidEffect)) {
               MaskWidth = kDemandBits;
+              // The width walk stops here, so unseen leaves remain possible.
+              MayHaveUnknown = true;
               break;
             }
+            // Assigned only grows. An entry leaf known here cannot become
+            // unknown by the end of the walk. A later definition can only
+            // leave us doing extra work.
+            if (!MayHaveUnknown && unknownLeaf(*E))
+              MayHaveUnknown = true;
             E->forEachChildExpr([&](const ExprPtr &Child) {
               if (Child)
                 Work.push_back(Child.get());
@@ -425,7 +438,9 @@ private:
   }
 
   void propagate(const HighExpr &E) {
-    const auto &D = NodeDemand.at(&E);
+    // Seeding another operand can grow the map, including between
+    // two inputs of the same phi. Hold the mask by value throughout.
+    const BitMask D = NodeDemand.find(&E)->second;
     if (observableEvaluation(E)) {
       demandOperandsOf(E);
       return;
@@ -711,7 +726,7 @@ private:
   }
 
   void replaceUndemandedLeaves() {
-    std::unordered_set<const HighExpr *> Seen;
+    HighExprSet Seen;
     const auto Zero = [](const ExprPtr &Leaf) {
       ExprPtr Value = HighExpr::makeConst(0, exprBytes(*Leaf));
       if (Leaf->Type)

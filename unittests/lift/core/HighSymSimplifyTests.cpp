@@ -3732,6 +3732,91 @@ int main(void) {
   source_call_execution_test::compileAndRun(Program, {"-O2"});
 }
 
+TEST(HighExprSimplify, DeadScalarLeavesKeepObservableEffects) {
+  for (bool Nested : {false, true})
+    for (unsigned Variant = 0; Variant != 5; ++Variant) {
+      SCOPED_TRACE(Nested);
+      SCOPED_TRACE(Variant);
+      auto Input = HighExpr::makeVar(tempOfSize(3, 8));
+      if (Variant == 1)
+        Input->MemoryOrdering = NdMemoryOrdering::Acquire;
+      if (Variant == 2)
+        Input->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+      if (Variant == 3)
+        Input->IndirectTarget = HighExpr::makeCall("effect", 0, {});
+      if (Variant == 4)
+        Input->Operands.push_back(HighExpr::makeCall("effect", 0, {}));
+      auto Value = Nested ? HighExpr::makeBinop(NdOp::INT_OR, Input,
+                                                HighExpr::makeConst(1, 8))
+                          : Input;
+      HighFunc F;
+      F.Body = {assignValue(HighExpr::makeVar(tempOfSize(4, 8)), Value),
+                returnValue(HighExpr::makeConst(0, 8))};
+      eliminateUnusedValues(F);
+      ASSERT_EQ(F.Body.size(), Variant == 0 ? 1u : 2u);
+      if (Variant)
+        EXPECT_EQ(F.Body.front().Val, Value);
+    }
+}
+
+TEST(HighExprSimplify, DemandReachesEveryOperandOfALargePhi) {
+  for (uint16_t Bytes : {8, 16}) {
+    SCOPED_TRACE(Bytes);
+    auto Phi = HighExpr::makeVar(tempOfSize(1, Bytes));
+    Phi->Kind = ExprKind::Phi;
+    // Seeding the operands grows the expression map while the demand
+    // on this phi is still needed by the remaining incoming values.
+    for (unsigned I = 0; I != 128; ++I)
+      Phi->Operands.push_back(HighExpr::makeUndef(Bytes));
+    const auto Inputs = Phi->Operands;
+    HighFunc F;
+    F.ReturnType = NdType::makeInt(Bytes, false);
+    F.Body = {returnValue(Phi)};
+    zeroUndemandedUnknownBytes(F, Arch::X64);
+    EXPECT_EQ(Phi->Operands, Inputs);
+  }
+}
+
+TEST(HighExprSimplify, UnassignedInputsStillNeedDemandWithoutDefinitions) {
+  for (bool Wide : {false, true})
+    for (bool Shared : {false, true})
+      for (bool Temporary : {false, true}) {
+        SCOPED_TRACE(Wide);
+        SCOPED_TRACE(Shared);
+        SCOPED_TRACE(Temporary);
+        MedVar Entry = tempOfSize(7, 8);
+        Entry.SSAVer = 0;
+        auto Unknown =
+            Temporary ? HighExpr::makeVar(Entry) : HighExpr::makeUndef(8);
+        auto Masked = HighExpr::makeBinop(NdOp::INT_AND, Unknown,
+                                          HighExpr::makeConst(0, 8));
+        HighFunc F;
+        F.ReturnType = NdType::makeInt(8, false);
+        // A wide argument can finish mask selection before the return.
+        // Only an observed call target should keep the masked input live.
+        HighStmt Call;
+        Call.Kind = StmtKind::Call;
+        Call.CallExpr = HighExpr::makeCall("callee", 0, {});
+        if (Wide)
+          Call.CallExpr->Operands.push_back(
+              HighExpr::makeVar(tempOfSize(8, 16)));
+        if (Shared) {
+          Call.CallExpr->IsIndirectCall = true;
+          Call.CallExpr->IndirectTarget = Unknown;
+        }
+        F.Body = {Call, returnValue(Masked)};
+        zeroUndemandedUnknownBytes(F, Arch::X64);
+        ASSERT_EQ(Masked->Operands.size(), 2u);
+        if (Shared) {
+          EXPECT_EQ(Masked->Operands.front(), Unknown);
+          EXPECT_EQ(Call.CallExpr->IndirectTarget, Unknown);
+        } else {
+          ASSERT_EQ(Masked->Operands.front()->Kind, ExprKind::Const);
+          EXPECT_EQ(Masked->Operands.front()->ConstVal, 0u);
+        }
+      }
+}
+
 TEST(HighExprSimplify, SharedObservableSeedsDoNotSpendBudgetPerRoot) {
   for (const bool IndirectCall : {false, true}) {
     SCOPED_TRACE(IndirectCall);

@@ -29,6 +29,7 @@
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
@@ -206,6 +207,16 @@ public:
 };
 
 class AssignmentEffects {
+  // A plain value has no children to propagate effects from. Do not
+  // allocate reverse edges for operands with a known empty effect.
+  static bool plainValue(const HighExpr &E) {
+    return (E.Kind == ExprKind::Const || E.Kind == ExprKind::Var ||
+            E.Kind == ExprKind::Undef) &&
+           E.Operands.empty() && !E.IndirectTarget &&
+           E.MemoryOrdering == NdMemoryOrdering::None &&
+           E.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  }
+
   struct Node {
     const HighExpr *Expr;
     llvm::SmallVector<size_t, 2> Parents;
@@ -228,7 +239,7 @@ public:
     walkStmts(Stmts, [&](const HighStmt &S) {
       // Deleting the last child can make a parent assignment removable in a
       // later iteration. Its RHS is immutable too and needs a classification.
-      if (isLocalValueAssignment(S))
+      if (isLocalValueAssignment(S) && !plainValue(*S.Val))
         intern(S.Val.get());
     });
     std::vector<size_t> Work;
@@ -254,7 +265,7 @@ public:
         continue;
       }
       E->forEachChildExpr([&](const ExprPtr &Child) {
-        if (Child) {
+        if (Child && !plainValue(*Child)) {
           const size_t Index = intern(Child.get());
           Nodes[Index].Parents.push_back(I);
         }
@@ -271,13 +282,17 @@ public:
   bool removable(const HighStmt &S) const {
     if (!assignmentCanBeRemoved(S))
       return false;
+    if (plainValue(*S.Val))
+      return true;
     const auto It = Indices.find(S.Val.get());
     return It != Indices.end() && !Nodes[It->second].Observable;
   }
 };
 } // namespace
 
-static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
+using LiveKeys = llvm::SmallDenseSet<VarKey, 16>;
+
+static void collectLiveRefs(const std::vector<HighStmt> &Stmts, LiveKeys &Live,
                             const AssignmentEffects &Effects,
                             const MedVar *SourceCapture = nullptr) {
   // Swift's logical error slot is captured at entry even if the machine body
@@ -290,8 +305,9 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
   // this combined variable/expression graph visits a shared live node once.
   // A scalar SSA name usually has one definition. Joined PHI copies retain
   // all their incoming definitions, including repeated expression roots.
-  VarKeyMap<llvm::SmallVector<const HighExpr *, 1>> Definitions;
-  std::vector<const HighExpr *> Expressions;
+  llvm::SmallDenseMap<VarKey, llvm::SmallVector<const HighExpr *, 1>, 8>
+      Definitions;
+  llvm::SmallVector<const HighExpr *, 16> Expressions;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (Effects.removable(S)) {
       // PHI edge copies may define the same local on several paths. Union all
@@ -328,7 +344,7 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
   }
 }
 
-static bool isDeadAssign(const HighStmt &S, const VarKeySet &Refs,
+static bool isDeadAssign(const HighStmt &S, const LiveKeys &Refs,
                          const AssignmentEffects &Effects) {
   return Effects.removable(S) && Refs.count(VK(S.Dst->Var)) == 0;
 }
@@ -422,7 +438,7 @@ static std::unordered_set<va_t> statementEntries(const HighFunc &Func) {
 }
 
 static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
-                                 const VarKeySet &Refs,
+                                 const LiveKeys &Refs,
                                  const std::unordered_set<va_t> &Entries,
                                  const AssignmentEffects &Effects) {
   bool Changed = false;
@@ -638,7 +654,7 @@ static void preDCE(std::vector<HighStmt> &Stmts,
   const AssignmentEffects Effects(Stmts, Func);
   for (int PreIter = 0;
        PreIter < ::neverd::limits::ir::kHighDCEPreDCEPreIterLimit; ++PreIter) {
-    VarKeySet Refs;
+    LiveKeys Refs;
     collectLiveRefs(Stmts, Refs, Effects, SourceCapture);
     if (!eliminateDeadAssigns(Stmts, Refs, Entries, Effects))
       break;
@@ -858,7 +874,7 @@ static void iterativeDCE(HighFunc &Func,
       const AssignmentEffects Effects(Func.Body, &Func);
       for (int Iter = 0;
            Iter < ::neverd::limits::ir::kHighDCEIterativeDCEIterLimit; ++Iter) {
-        VarKeySet Refs;
+        LiveKeys Refs;
         collectLiveRefs(Func.Body, Refs, Effects,
                         Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input
                                              : nullptr);
@@ -1109,7 +1125,7 @@ void MedToHighConverter::eliminateDeadStmts(
          Iter < ::neverd::limits::ir::
                     kHighDCEMedToHighConverterEliminateDeadStmtsIterLimit;
          ++Iter) {
-      VarKeySet Refs;
+      LiveKeys Refs;
       collectLiveRefs(Func.Body, Refs, Effects,
                       Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input
                                            : nullptr);
