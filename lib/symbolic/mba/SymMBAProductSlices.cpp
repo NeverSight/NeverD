@@ -5206,6 +5206,80 @@ struct LiveColumns {
   }
 };
 
+// All interior limbs are zero, or all are ones. An OR (respectively
+// AND) reduction preserves any offending bit in either half. Keep
+// the final, possibly partial, limb out of the pairs.
+bool uniformWeight(llvm::ArrayRef<uint64_t> High, unsigned Width,
+                   bool Subtract) {
+  const auto Top =
+      Subtract ? llvm::maskTrailingOnes<uint64_t>((Width - 1) % 64 + 1) : 0;
+  if (High.back() != Top)
+    return false;
+  auto Body = High.drop_back();
+  const uint64_t Fill = Subtract ? ~uint64_t{0} : 0;
+  while (Body.size() >= 2) {
+    const auto Both = Subtract ? (Body[0] & Body[1]) : (Body[0] | Body[1]);
+    if (Both != Fill)
+      return false;
+    Body = Body.drop_front(2);
+  }
+  return Body.empty() || Body.front() == Fill;
+}
+
+// If a corrected scale would not fit, factor without changing the
+// literal at all. Keep both additions on the distinct-base path in
+// mkAdd. A product of a gate and a literal with low limb > 1 needs
+// neither a full zero/one test nor a new constant.
+SymRef retainGateWeight(SymContext &Ctx, SymRef Common, SymRef Scale, SymRef L,
+                        SymRef R, SymRef Tail) {
+  auto Flat = [&](SymRef V) {
+    const auto Op = Ctx.op(V);
+    return Op != SymOp::Add && Op != SymOp::Or && Op != SymOp::Mul &&
+           !Ctx.isConst(V) &&
+           !(Op == SymOp::And && Ctx.isConst(Ctx.operand(V, 0)));
+  };
+  if (L == R || Ctx.constWords(Scale).front() <= 1 || !Flat(L) ||
+      (Tail && !Flat(Tail)))
+    return {};
+  auto D = Ctx.mkMul(Common, Ctx.mkAdd(L, Ctx.mkMul(Scale, R)));
+  return Tail ? Ctx.mkAdd(D, Tail) : D;
+}
+
+// A shallow bitwise mix of direct fields, their products and shifted
+// fields exposes no inner arithmetic sum to the local factor pass.
+// Do not close the result permanently: a larger budget can still
+// exploit interactions between the fields or shift ranges.
+bool directFieldMix(const SymContext &Ctx, SymRef V) {
+  if (!isBitwise(Ctx.op(V)) || Ctx.numOperands(V) < 2 ||
+      Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+    return false;
+  auto Field = [&](SymRef R) {
+    if (Ctx.op(R) != SymOp::ZExt && Ctx.op(R) != SymOp::SExt)
+      return false;
+    auto T = Ctx.operand(R, 0);
+    return Ctx.op(T) == SymOp::Extract && Ctx.isVar(Ctx.operand(T, 0));
+  };
+  bool Product = false, Shift = false;
+  for (auto X : Ctx.operands(V)) {
+    if (Field(X))
+      continue;
+    const auto Op = Ctx.op(X);
+    if (Op == SymOp::Mul && Ctx.numOperands(X) == 2 &&
+        llvm::all_of(Ctx.operands(X), Field)) {
+      Product = true;
+      continue;
+    }
+    if (Op != SymOp::AShr && Op != SymOp::Shl && Op != SymOp::LShr)
+      return false;
+    auto Input = Ctx.operand(X, 0);
+    if (!scaledAtom(Ctx, Input) || !Field(Ctx.operand(Input, 1)) ||
+        !Field(Ctx.operand(X, 1)))
+      return false;
+    Shift = true;
+  }
+  return Product && Shift;
+}
+
 // Equality of the weighted columns is an integer identity at every
 // bit, so multiplying by the same word preserves carries as well.
 SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -5229,7 +5303,7 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     const auto Weight = Words.front();
     const bool Subtract =
         Weight == llvm::maskTrailingOnes<uint64_t>(std::min(64u, W));
-    if (!Subtract && (Weight != 2 || Terms.size() != 2))
+    if (!Subtract && Terms.size() != 2)
       continue;
     for (auto Product : Terms) {
       if (Ctx.op(Product) != SymOp::Mul || Ctx.numOperands(Product) != 2 ||
@@ -5271,21 +5345,19 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             return Root;
           Work += Keep.size() * (Keep.size() + 1);
         }
-        // The low limb selects a column identity, not a full-width
-        // coefficient. A flat unscaled sum or a lone survivor only
-        // needs the scale read. Charge for the interior before reading it.
+        // A mismatch in the low limb already proves that a
+        // correction is needed. Otherwise reserve one comparison
+        // per reduced pair, and one for the last limb, before reading.
         const size_t High = Words.size() - 1;
-        bool Residual = false;
-        if (High) {
-          if (!Budget.canConsume(Work + High) || Work > Bytes / sizeof(SymRef))
+        bool Residual = !Subtract && Weight != 2;
+        if (High && !Residual) {
+          const size_t Tests = 1 + High / 2;
+          if (!Budget.canConsume(Work + Tests) || Work > Bytes / sizeof(SymRef))
             return Root;
-          Budget.consume(High);
-          const uint64_t Top =
-              Subtract ? llvm::maskTrailingOnes<uint64_t>((W - 1) % 64 + 1) : 0;
-          const uint64_t Fill = Subtract ? ~uint64_t{0} : 0;
-          Residual = Words.back() != Top ||
-                     llvm::any_of(Words.drop_front().drop_back(),
-                                  [&](uint64_t V) { return V != Fill; });
+          Budget.consume(Tests);
+          Residual = !uniformWeight(Words.drop_front(), W, Subtract);
+        }
+        if (High || Residual) {
           if (Residual && Subtract) {
             // Keep at most one other term. Account for any product
             // suffix that sum collection can open.
@@ -5301,6 +5373,20 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
           if (Residual && !Subtract &&
               Keep.size() == limits::kMaxSliceProductFactors)
             return Root;
+          if (Residual && (!Budget.canConsume(Work + 4 * Words.size()) ||
+                           Work + 4 * Words.size() > Bytes / sizeof(SymRef))) {
+            // Retain K in two binary products and at most two sums.
+            Work += 8;
+            if (!Budget.canConsume(Work) || Work > Bytes / sizeof(SymRef))
+              return Root;
+            Budget.consume(Work);
+            auto Tail = Subtract && !Keep.empty() ? Keep.front() : SymRef{};
+            auto Kept = retainGateWeight(Ctx, Common, Scale, L, R, Tail);
+            if (!Kept || readingCost(Ctx, Kept) >= readingCost(Ctx, Root))
+              return Root;
+            Status = ProductFold::Local;
+            return Kept;
+          }
           // A live correction or a second join can need a pair of
           // word temporaries. Price the coefficient and its rebuild.
           if (Residual || (Subtract && Keep.size() != 1))
@@ -5336,12 +5422,34 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         const auto Cost = readingCost(Ctx, Out);
         if (Cost >= readingCost(Ctx, Root))
           return Root;
-        // Revisit a newly formed product only when its structural
-        // pass fits. A lone survivor is an original input and still
-        // needs its own nested search.
-        if (Keep.size() > 1 && Ctx.op(Out) == SymOp::Mul &&
-            !Budget.unlimited() &&
-            (Local || Budget.available() / kFactorPasses < Cost)) {
+        if (Budget.unlimited())
+          return Out;
+        const auto Reach = Budget.available() / kFactorPasses;
+        const auto Rows = Reach / (High + 1);
+        // An original survivor still needs a nested search unless
+        // it only mixes products and shifts of direct scalar fields.
+        if (Subtract && !Residual && Keep.size() == 1 &&
+            Rows < limits::kStructuralFactorMaxEdges &&
+            directFieldMix(Ctx, Out)) {
+          Status = ProductFold::Local;
+          return Out;
+        }
+        // A gate hiding another product must be indexed at full
+        // width for each surviving term. Simple words can still
+        // benefit from the single pass, including polarity changes.
+        const size_t Fanout = Residual && Subtract ? 2 : Keep.size();
+        const bool Reopen =
+            Rows >= limits::kStructuralFactorMaxEdges || !Fanout ||
+            Rows / Fanout >= Cost || !isBitwise(Ctx.op(Common)) ||
+            Ctx.numOperands(Common) > limits::kMaxSliceProductFactors ||
+            llvm::none_of(Ctx.operands(Common), [&](SymRef V) {
+              return Ctx.op(V) == SymOp::Mul && !Ctx.isConst(Ctx.operand(V, 0));
+            });
+        if (Residual && Subtract && !Keep.empty() && !Reopen) {
+          Status = ProductFold::Local;
+          return Out;
+        }
+        if (Keep.size() > 1 && Ctx.op(Out) == SymOp::Mul) {
           for (auto F : Ctx.operands(Out))
             if (isLogicalSelfShift(Ctx, F)) {
               // The join itself may not have needed a wide literal.
@@ -5357,9 +5465,11 @@ SymRef joinWeightedGates(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
               }
               return Ctx.mkZero(W);
             }
-          Status = ProductFold::Local;
-          return product::finishProduct(Ctx, Out, Budget,
-                                        Bytes - Work * sizeof(SymRef));
+          if (Local || Reach < Cost || !Reopen) {
+            Status = ProductFold::Local;
+            return product::finishProduct(Ctx, Out, Budget,
+                                          Bytes - Work * sizeof(SymRef));
+          }
         }
         return Out;
       }

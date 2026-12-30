@@ -1584,7 +1584,11 @@ TEST(SymMBAProductField, AFlatGateJoinOnlyNeedsToReadTheWideScale) {
   auto Other = C.mkAdd(
       {X, C.mkMul(M, C.mkNot(C.mkOr(A, B))),
        C.mkMul({C.mkConst(Weight), M, C.mkAnd(C.mkNot(A), C.mkNot(B))})});
-  EXPECT_EQ(Fold(Other, 128), Other);
+  // Retain the existing literal rather than allocating K+1.
+  auto Stored = C.mkMul(C.mkConst(Weight), C.mkAnd(C.mkNot(A), C.mkNot(B)));
+  auto Kept = C.mkAdd(X, C.mkMul(M, C.mkAdd(C.mkNot(C.mkOr(A, B)), Stored)));
+  EXPECT_EQ(Fold(Other, 128), Kept);
+  EXPECT_TRUE(detail::proveGateProductIdentity(C, Other, Kept, {}));
   ++Weight;
   auto Difference = C.mkMul({C.mkConst(Weight), M, C.mkNot(C.mkOr(A, B))});
   EXPECT_EQ(Fold(Other, 512), C.mkAdd(X, Difference));
@@ -1618,7 +1622,8 @@ TEST(SymMBAProductField, LocalSelfShiftReservesTheWideZero) {
         EXPECT_FALSE(C.isConstZero(SymRef(I)));
     }
   };
-  // 38 structural units and one read per extra limb.
+  // 38 structural units, reduced interior comparisons and one
+  // final word. Materializing zero is still charged at full width.
   constexpr size_t Gates = 38 * sizeof(SymRef);
   Check(4097, 102, Gates, false);
   Check(129, 42, Gates + 24, false);
@@ -1826,5 +1831,72 @@ TEST(SymMBAProductField, DistinguishesDisjointColumnsFromEqualColumns) {
           [](unsigned A, unsigned B, unsigned Z) {
             return (A ^ Z) * ((A ^ B) + 2 * (A & ~B));
           });
+  }
+}
+
+TEST(SymMBAProductField, RetainsLiveWeightsWithoutBuildingWideCorrections) {
+  constexpr unsigned W = 8193;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W),
+       T = C.mkVar("t", W);
+  auto A = C.mkXor(X, Y), B = C.mkAnd(X, Y);
+  auto L = C.mkNot(C.mkOr(X, Y)), R = C.mkAnd(C.mkNot(X), C.mkNot(Y));
+  auto Main = C.mkMul(P, C.mkAdd(X, Y));
+  auto Probe = [&](const llvm::APInt &K, bool Subtract, bool Different) {
+    auto Scale = C.mkConst(K), Low = Subtract ? L : A, High = Subtract ? R : B;
+    auto In = C.mkAdd(C.mkMul(P, Low), C.mkMul({Scale, P, High}));
+    if (Subtract)
+      In = C.mkAdd(In, T);
+    auto Expected = Subtract ? T : Main;
+    if (Different) {
+      auto Live = C.mkMul(P, C.mkAdd(Low, C.mkMul(Scale, High)));
+      Expected = Subtract ? C.mkAdd(T, Live) : Live;
+    }
+    MBAOptions O;
+    O.MaxWork = 128;
+    auto Count = C.numNodes();
+    auto Out = simplifyMBADeep(C, In, O);
+    ASSERT_EQ(Out.Expr, Expected);
+    EXPECT_LT(Out.Work, O.MaxWork);
+    EXPECT_EQ(Out.Evidence, MBAEvidence::Derivation);
+    EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out.Expr, O));
+    EXPECT_EQ(C.numNodes(), Count);
+    if (Different)
+      EXPECT_FALSE(
+          detail::proveGateProductIdentity(C, In, Subtract ? T : Main, O));
+  };
+  auto Ones = llvm::APInt::getAllOnes(W), Two = llvm::APInt(W, 2);
+  Probe(Ones, true, false);
+  Probe(Two, false, false);
+  // Both positions in a reduced pair, the unpaired final interior
+  // limb, and the one live bit in the partial top word.
+  for (unsigned Bit : {64u, 127u, 128u, 192u, 8190u, 8191u, 8192u}) {
+    SCOPED_TRACE(Bit);
+    auto Change = llvm::APInt::getOneBitSet(W, Bit);
+    Probe(Ones ^ Change, true, true);
+    Probe(Two | Change, false, true);
+  }
+}
+
+TEST(SymMBAProductField, CarriesKeepTheirNativeOrWideResidualScale) {
+  for (unsigned W : {5u, 32u, 64u, 65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto A = C.mkVar("x", W), B = C.mkVar("y", W), P = C.mkVar("p", W);
+    auto High = C.mkAnd(A, B);
+    for (unsigned N : {3u, 5u, 9u}) {
+      auto K = llvm::APInt(W, N);
+      auto In =
+          C.mkAdd(C.mkMul(P, C.mkXor(A, B)), C.mkMul({C.mkConst(K), P, High}));
+      auto Residual = C.mkMul(C.mkConst(K - 2), High);
+      auto Expected = C.mkMul(P, C.mkAdd({A, B, Residual}));
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+      EXPECT_EQ(Out, Expected);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out, {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(
+          C, In, C.mkMul(P, C.mkAdd(A, B)), {}));
+    }
   }
 }
