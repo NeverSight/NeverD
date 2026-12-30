@@ -13957,6 +13957,40 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return {};
       return Clause.Exits;
     };
+    // A private catch continuation can exist just for the edge to
+    // the return PHI. Print that literal in the handler, not past the
+    // try. An ordinary entry or a second clause must keep its label.
+    const llvm::BasicBlock *CatchEdge = nullptr;
+    llvm::BasicBlock *CatchJoin = nullptr;
+    if (BlockScopes->Clauses.size() == 1) {
+      const auto &Clause = BlockScopes->Clauses.begin()->second;
+      const auto *B = Clause.Handler;
+      auto Anchor = [](const llvm::Instruction &Inst) {
+        auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+        if (Call && Call->use_empty() && Call->arg_empty() &&
+            llvm_source_unknown::isValue(Call))
+          return true;
+        return Call && (Call->getIntrinsicID() == llvm::Intrinsic::sideeffect ||
+                        Call->getIntrinsicID() == llvm::Intrinsic::donothing);
+      };
+      if (Clause.Dispatch && !Clause.Unwind && !B->hasAddressTaken() &&
+          B->getSinglePredecessor() == Clause.Pad->getParent() &&
+          llvm::isa<llvm::UncondBrInst>(B->getTerminator()) &&
+          llvm::all_of(llvm::drop_end(*B), Anchor)) {
+        auto *To = B->getTerminator()->getSuccessor(0);
+        const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&To->front());
+        if (Phi && Phi->getType()->isIntegerTy() &&
+            llvm::isa<llvm::ReturnInst>(To->getTerminator()) &&
+            llvm::all_of(llvm::drop_begin(llvm::drop_end(*To)), Anchor) &&
+            llvm::isa<llvm::ConstantInt>(Phi->getIncomingValueForBlock(B)) &&
+            !DeferredUnknownFlags.count(Phi) && !ValueTexts.count(Phi) &&
+            phiIncomingIsPrinted(Phi, Phi->getIncomingValueForBlock(B),
+                                 /*ForceMaterialized=*/true)) {
+          CatchEdge = B;
+          CatchJoin = To;
+        }
+      }
+    }
     auto WriteClause =
         [&](auto &&Self, const llvm::BasicBlock *Entry, int Level,
             const llvm::BasicBlock *Landing, bool Leaves, ExitJumpFn ExitJump,
@@ -14170,12 +14204,29 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         llvm::SaveAndRestore<const llvm::Instruction *> AtPad(
             EmittingInstruction, Clause.Pad->getParent()->getTerminator());
         writePhiCopies(Clause.Pad->getParent(), Clause.Handler, Indent + 1);
+        bool Returned = false;
+        if (CatchEdge) {
+          for (const auto &Inst : llvm::drop_end(*CatchEdge))
+            writeInstruction(const_cast<llvm::Instruction &>(Inst), Indent + 1);
+          llvm::SaveAndRestore<const llvm::Instruction *> AtExit(
+              EmittingInstruction, CatchEdge->getTerminator());
+          // The normal edge may need to run more code. Instead of
+          // jumping over it, return just the handler's selected value.
+          if (!FallThrough && !Leaves && Landing == CatchJoin &&
+              BlockScopes->Protected.at(CatchJoin).empty() &&
+              tryWritePhiReturn(CatchEdge, CatchJoin, Indent + 1)) {
+            EHFallthroughLabelCandidates.insert(CatchJoin);
+            Returned = true;
+          } else {
+            writePhiCopies(CatchEdge, CatchJoin, Indent + 1);
+          }
+        }
         KnownImmediates.clear();
         if (Leaves) {
           emitIndent(Indent + 1);
           OS << NormalExit << " = 1;\n";
         }
-        if (!FallThrough) {
+        if (!Returned && !FallThrough) {
           emitIndent(Indent + 1);
           OS << "goto " << blockLabel(Landing) << ";\n";
         }
@@ -14187,7 +14238,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     };
     for (auto &BB : Fn) {
       const auto Scope = BlockScopes->Protected.find(&BB);
-      if (Scope == BlockScopes->Protected.end() || ArmEnd(BB))
+      if (Scope == BlockScopes->Protected.end() || &BB == CatchEdge ||
+          ArmEnd(BB))
         continue;
       KnownImmediates.clear();
       AllocaImmediates.clear();
@@ -14390,6 +14442,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // enters the first block from above, and blocks that only jump to one
     // another in a ring are a loop: those keep their text.
     std::map<const llvm::BasicBlock *, const llvm::BasicBlock *> Passed;
+    if (CatchEdge)
+      Passed.emplace(CatchEdge, CatchJoin);
     for (const PrintedBlock &Block : Printed)
       if (Block.OnlyJump && Block.BB != Printed.front().BB)
         Passed.emplace(Block.BB, Block.OnlyJump);
@@ -14611,6 +14665,27 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (!HasFinally(Chain, 0, Open) || HasFinally(Chain, Open, Jump.Depth))
         EnteredUnclear[Jump.To] = 1;
     }
+    // A __leave in the protected body runs past the exception
+    // handler. Its continuation can itself be a jump moved out of
+    // the try. Find it once per group, after layout and state flow.
+    auto LeaveTarget = [&](size_t First) -> const llvm::BasicBlock * {
+      const auto &Chain = ChainOf(*Layout[First]);
+      if (!EveryJumpLands || Chain.size() != 1)
+        return nullptr;
+      const auto &Clause = BlockScopes->Clauses.at(Chain.front());
+      if (!Clause.Dispatch || !LeavesFor(Clause).empty())
+        return nullptr;
+      size_t Last = First;
+      while (Shared[Last]) {
+        ++Last;
+        if (ChainOf(*Layout[Last]).size() != 1)
+          return nullptr;
+      }
+      if (BehindTry[Last] == 0)
+        return LandsAt(Layout[Last]->BodyJumps.back().To);
+      return Last + 1 < Layout.size() ? Layout[Last + 1]->BB : nullptr;
+    };
+    const llvm::BasicBlock *LeaveTo = nullptr;
     for (size_t Place = 0; Place < Layout.size(); ++Place) {
       const PrintedBlock &Block = *Layout[Place];
       OS << Block.Label << ":\n";
@@ -14633,6 +14708,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       const auto &Chain = *Block.Scopes;
       const size_t Open = OpenAt(Place);
+      if (!Open)
+        LeaveTo = LeaveTarget(Place);
       if (Block.InCleanup &&
           (!EveryJumpLands || !Entered[Place] || EnteredUnclear[Place])) {
         emitIndent(1 + static_cast<int>(Open));
@@ -14689,7 +14766,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         } else if (&Site == &Block.BodyJumps.back() &&
                    BehindTry[Place] != InBody)
           Text.resize(Site.LineAt);
-        else if (To != Site.To)
+        else if (To == LeaveTo && !Site.FlagLength) {
+          Text.replace(Site.At - JumpWord.size(), JumpWord.size() + Site.Length,
+                       "__leave");
+          EHFallthroughLabelCandidates.insert(To);
+        } else if (To != Site.To)
           Text.replace(Site.At, Site.Length, blockLabel(To));
         if (Site.FlagLength && !LeavesFinally(Place, Chain.size(), To))
           Text.erase(Site.FlagAt, Site.FlagLength);
