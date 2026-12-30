@@ -57,7 +57,8 @@ std::optional<va_t> addSignedOffset(va_t Base, int64_t Displacement);
 /// Disprove a heuristic boundary using decoded callback instructions.
 /// A separately checked physical entry call returns to its own fallthrough.
 /// After other control transfers, only instruction-interior guesses can go,
-/// plus a guess created from an operand whose last byte is trap padding.
+/// plus a guess created from an operand whose last byte is trap padding
+/// or a conditional skip over a decoded breakpoint on the fallthrough.
 /// A bounded absolute jump table is followed like a direct jump: a slot that
 /// names the boundary keeps it, and an in-range case can show that a later
 /// guess sits inside an instruction. Independent entries, ambiguous decoding
