@@ -13,6 +13,7 @@
 #include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedCatchReturns.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -1283,6 +1284,53 @@ TEST(ARM32_SavedRegisters, ThumbCatchResumesOnlyInItsOwnFrame) {
     RejectGroup();
     Exit.Complete = true;
     EXPECT_EQ(thumbCxxFrames(*Img, Result.LowFuncs).size(), Layouts.size());
+  }
+}
+
+TEST(ARM32_SavedRegisters, ThumbCatchProjectionKeepsThePhysicalReturn) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_TRUE(Reader);
+  auto Img = Reader->load(Input);
+  ASSERT_TRUE(bool(Img)) << toString(Img.takeError());
+  constexpr va_t Catch = 0x401b28;
+  constexpr va_t Resume = 0x401b64;
+  for (bool Machine : {false, true}) {
+    SCOPED_TRACE(Machine);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.DumpLow = true;
+    Options.MedAnalysisOnly = Machine;
+    Options.EmitDumpOutput = false;
+    const auto Result = Pipeline().run(*Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Physical = llvm::find_if(
+        Result.LowFuncs, [](const LowFunc &F) { return F.Entry == Catch; });
+    ASSERT_NE(Physical, Result.LowFuncs.end());
+    EXPECT_TRUE(llvm::any_of(Physical->Blocks, [](const LowBlock &B) {
+      return !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN &&
+             B.Ops.back().NumInputs == 1 &&
+             B.Ops.back().Inputs[0] == NdVar::reg(armreg::LR, 4);
+    }));
+    const auto Med = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Catch; });
+    ASSERT_NE(Med, Result.MedFuncs.end());
+    if (Machine) {
+      EXPECT_TRUE(Physical->CxxContinuationExits.empty());
+      EXPECT_TRUE(Med->CxxContinuationExits.empty());
+      EXPECT_FALSE(catchFuncletReturns(*Med));
+      continue;
+    }
+    ASSERT_EQ(Med->CxxContinuationExits.size(), 1u);
+    const auto &Exit = Med->CxxContinuationExits.front();
+    EXPECT_EQ(Exit.uniqueTarget(), Resume);
+    EXPECT_TRUE(Exit.ReturnValue.isConst());
+    EXPECT_EQ(Exit.ReturnValue.ConstVal, Resume);
+    const auto Targets = catchFuncletReturns(*Med);
+    ASSERT_TRUE(Targets);
+    EXPECT_EQ(*Targets, std::vector<va_t>{Resume});
   }
 }
 

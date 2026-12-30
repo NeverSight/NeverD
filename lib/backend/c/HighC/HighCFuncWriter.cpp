@@ -8247,7 +8247,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     // storage as in the original.
     if (!MsvcInvokes.empty() && !MsvcCatchFunclet &&
         MsvcEstablisherBytes <= FrameBaseOffset &&
-        Func.ARM64CxxLocalBytes <= FrameBaseOffset)
+        Func.ArmCxxLocalBytes <= FrameBaseOffset)
       MsvcEstablisherFrame =
           "(void *)((uint8_t *)" + RecordAddress + " + " +
           std::to_string(FrameBaseOffset - MsvcEstablisherBytes) + ")";

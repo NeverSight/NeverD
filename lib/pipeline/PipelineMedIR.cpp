@@ -38,6 +38,7 @@
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -1945,11 +1946,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
   ARM64SourceFrames CxxFrames;
+  std::map<va_t, ThumbCxxFrame> ThumbFrames;
   // Use the same source-mode gate as continuation discovery in LowIR. A
   // whole-image LLVMC run also needs the parent's registers at those roots.
   if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
       Img.isCOFF())
     CxxFrames.collect(Img, Result.LowFuncs);
+  if (Opts.usesSourceDeclarations() && Img.Arch == Arch::ARM && Img.isCOFF())
+    ThumbFrames = thumbCxxFrames(Img, Result.LowFuncs);
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.
@@ -2404,6 +2408,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       Projected.reset();
       if (!CxxFrames.Parents.empty())
         Projected = CxxFrames.project(Result.LowFuncs[I], Img);
+      const auto Thumb = ThumbFrames.find(Result.LowFuncs[I].Entry);
+      // A guarded parent needs its raw SP and helper calls until the
+      // physical prologue and epilogue have been certified together.
+      if (Thumb != ThumbFrames.end() && !Thumb->second.Guarded) {
+        Projected = std::make_unique<LowFunc>(Result.LowFuncs[I]);
+        projectThumbCxxFrame(*Projected, Thumb->second);
+      }
       if (!MIPS16Runtime.empty()) {
         auto &Mapped = ProjectedMIPSSites[I];
         Mapped.clear();
@@ -2457,6 +2468,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           BoundEntry = &It->second;
       Result.MedFuncs[I] =
           Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      if (Thumb != ThumbFrames.end() && !BoundEntry)
+        Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =
           !Opts.usesMachineMedIR() && Frame != Opts.SourceStackFrames.end();
       auto &MF = Result.MedFuncs[I];

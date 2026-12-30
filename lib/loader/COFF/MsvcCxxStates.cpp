@@ -259,7 +259,7 @@ coff_loader::msvcCxxFuncletOffset(const ExceptionFunction &EH,
 std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
                                               const ExceptionFunction &EH,
                                               const BinaryImage *Image,
-                                              uint32_t ARM64CxxLocalBytes) {
+                                              uint32_t ArmCxxLocalBytes) {
   const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
@@ -285,7 +285,7 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
       // Both phases check the cookie. The dispatch bit enables the
       // language handler for catches, the unwind bit for destruction.
       const bool Catches = !EH.Cxx->TryBlocks.empty();
-      if (!ARM64CxxLocalBytes || !EH.GSCookie ||
+      if (!ArmCxxLocalBytes || !EH.GSCookie ||
           Personality != ExceptionPersonality::GSHandlerCheckEH ||
           Role != MsvcCxxRole::Parent || EH.Cxx->IPMap.empty() ||
           EH.Cxx->IsNoExcept || EH.Cxx->UnwindMap.empty() ||
@@ -311,12 +311,11 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
     if (EH.GSCookie) {
       const auto Slot = uint64_t(-int64_t(EH.GSCookie->CookieOffset));
       if (Slot != *Frame->FramePointerBytes + sizeof(uint64_t) ||
-          ARM64CxxLocalBytes <= Slot + sizeof(uint64_t) ||
-          ARM64CxxLocalBytes % 16)
+          ArmCxxLocalBytes <= Slot + sizeof(uint64_t) || ArmCxxLocalBytes % 16)
         return Refusal;
     }
     // Disjoint protected ranges need no search order proof.
-    const auto Extent = EH.GSCookie ? ARM64CxxLocalBytes : Frame->StackBytes;
+    const auto Extent = EH.GSCookie ? ArmCxxLocalBytes : Frame->StackBytes;
     std::map<int32_t, int32_t> Ranges;
     for (const auto &Try : EH.Cxx->TryBlocks) {
       if (!Ranges.emplace(Try.TryLow, Try.TryHigh).second)
@@ -398,9 +397,8 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
 
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                               const BinaryImage &Image,
-                                              uint32_t ARM64CxxLocalBytes) {
-  if (auto Why =
-          msvcCxxBridgeRefusal(Image.Arch, EH, &Image, ARM64CxxLocalBytes);
+                                              uint32_t ArmCxxLocalBytes) {
+  if (auto Why = msvcCxxBridgeRefusal(Image.Arch, EH, &Image, ArmCxxLocalBytes);
       !Why.empty())
     return Why;
   if (!EH.Cxx)

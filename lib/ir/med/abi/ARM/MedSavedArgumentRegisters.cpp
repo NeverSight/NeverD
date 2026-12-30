@@ -41,6 +41,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionEncoding.h"
@@ -770,7 +771,7 @@ public:
   // the r7 established in the protected prologue. Admit fixed addresses,
   // the checked byte subscript and the word the runtime binds by reference.
   bool localAccesses(va_t Entry, int64_t Base, int64_t Object, uint64_t Mask,
-                     bool Cleanup) {
+                     bool Cleanup, bool ProjectedCleanup = false) {
     const auto It = Callees.find(Entry);
     if (It == Callees.end())
       return Cleanup && cleanupThunk(Entry, Base);
@@ -789,6 +790,12 @@ public:
       if (V.isConst())
         return std::nullopt;
       if (V.Kind == MedVar::Reg && V.RegOff == armreg::R7 && !V.SSAVer)
+        return Base;
+      // For a certified direct thunk the only object argument is R7 +
+      // a fixed displacement. Source projection seeds R7 from incoming
+      // R1 and copy propagation can leave just that operand.
+      if (ProjectedCleanup && V.Kind == MedVar::Reg && V.RegOff == armreg::R1 &&
+          !V.SSAVer && V.Size == Word)
         return Base;
       const auto At = Addresses.find(valueKey(V));
       return At != Addresses.end() ? std::optional(At->second) : std::nullopt;
@@ -858,6 +865,21 @@ public:
         if (!Op.Output.Size || !Op.NumInputs)
           continue;
         const auto Key = valueKey(Op.Output);
+        if (Op.Addr == Entry && Op.OriginSeq < 0 &&
+            Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == armreg::R7 &&
+            Op.Output.Size == Word && Op.Inputs[0].Size == Word &&
+            Op.Inputs[0].Kind == MedVar::Reg &&
+            Op.Inputs[0].RegOff == armreg::R1 && !Op.Inputs[0].SSAVer &&
+            ((Cleanup && ProjectedCleanup && Op.Opcode == NdOp::COPY &&
+              Op.NumInputs == 1) ||
+             (!Cleanup && F.ArmCxxLocalBytes && Op.Opcode == NdOp::INT_SUB &&
+              Op.NumInputs == 2 && Op.Inputs[1].Size == Word &&
+              Op.Inputs[1].isConst() &&
+              Op.Inputs[1].ConstVal == F.ArmCxxLocalBytes &&
+              Base == -int64_t(F.ArmCxxLocalBytes)))) {
+          Addresses[Key] = Base;
+          continue;
+        }
         if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
           if (Op.Inputs[0].isConst())
             Literal[Key] = Op.Inputs[0].ConstVal;
@@ -917,10 +939,21 @@ public:
         Store.Addr >= EH.CodeRange.End || Store.Addr < Func.Entry)
       return false;
     // The frame register is a copy of the body SP throughout the try.
+    // A resumed path can now also expose the matching epilogue. Only the
+    // certified POP restores the caller's R7, after all protected accesses.
+    const auto Layout = Func.ArmCxxLocalBytes
+                            ? coff_loader::thumbFH3SourceFrame(Image, EH)
+                            : std::nullopt;
     std::optional<va_t> Established;
     for (const auto &B : Low.Blocks)
       for (const auto &Op : B.Ops) {
         if (Op.Output.isReg() && Op.Output.Offset == armreg::R7) {
+          if (Established && Layout &&
+              Layout->StackBytes == Func.ArmCxxLocalBytes &&
+              B.EndAddr == EH.CodeRange.End && Op.Addr == Layout->RestoreR7 &&
+              Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+              Op.Inputs[0].isTemp() && B.Ops.back().Opcode == NdOp::RETURN)
+            continue;
           if (Established || &B != &Low.Blocks.front() ||
               Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
               Op.Inputs[0] != NdVar::reg(armreg::SP, Word) ||
@@ -948,7 +981,9 @@ public:
     for (const auto &Action : Cxx.UnwindMap)
       if (Action.ActionVA &&
           (Action.Kind != CxxUnwindAction::ActionKind::Direct ||
-           !localAccesses(Action.ActionVA, Base, Object, Mask, true)))
+           !localAccesses(Action.ActionVA, Base, Object, Mask, true,
+                          Layout && Base == -int64_t(Layout->StackBytes) &&
+                              Layout->StackBytes == Func.ArmCxxLocalBytes)))
         return false;
     return true;
   }

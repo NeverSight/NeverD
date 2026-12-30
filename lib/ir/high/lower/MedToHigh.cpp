@@ -2290,7 +2290,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.EntryKind = Med.EntryKind;
   Func.ExceptionMetadata = Med.ExceptionMetadata;
   Func.AnalysisOnly = Med.AnalysisOnly;
-  Func.ARM64CxxLocalBytes = Med.ARM64CxxLocalBytes;
+  Func.ArmCxxLocalBytes = Med.ArmCxxLocalBytes;
   Func.HasUnresolvedSEHFrame = Med.HasUnresolvedSEHFrame;
   Func.SEHTerminationFrameBytes = Med.SEHTerminationFrameBytes;
   Func.SEHHomedArguments = Med.SEHHomedArguments;
@@ -2302,11 +2302,12 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // Any function of an x64 PE can be a catch funclet another's tables name,
   // with no C++ tables of its own (an FH4 catch funclet's unwind record names
   // no handler).
-  // On ARM64 only a named FH3 catch has a projected X0 result.
+  // Only a certified ARM FH3 catch has a projected R0 or X0 result.
   if (Image && Image->isCOFF() &&
       (TheArch == Arch::X64 ||
-       (TheArch == Arch::AArch64 && Med.ExceptionMetadata &&
-        Med.ExceptionMetadata->Cxx &&
+       ((TheArch == Arch::AArch64 ||
+         (TheArch == Arch::ARM && Med.ArmCxxLocalBytes)) &&
+        Med.ExceptionMetadata && Med.ExceptionMetadata->Cxx &&
         Med.ExceptionMetadata->Cxx->IsCatchFunclet)))
     Func.CxxCatchReturns = catchFuncletReturns(Med);
   if (Image)

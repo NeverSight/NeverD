@@ -76,7 +76,7 @@ inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
 /// proof of the cookie storage and the base used by its unwind actions.
 std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
                                  const BinaryImage *Image,
-                                 uint32_t ARM64CxxLocalBytes = 0);
+                                 uint32_t ArmCxxLocalBytes = 0);
 
 /// Adjustment from the bridge's frame to the base passed to a direct
 /// unwind action. ARM64 restores the owning parent's X29, including when
@@ -92,7 +92,7 @@ std::optional<int64_t> msvcCxxFuncletOffset(const ExceptionFunction &EH,
 /// with adjectives other than the qualifiers, a reference and catch-all.
 std::string msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                  const BinaryImage &Image,
-                                 uint32_t ARM64CxxLocalBytes = 0);
+                                 uint32_t ArmCxxLocalBytes = 0);
 
 /// Why translated C cannot rebuild a throw descriptor in the new image, or
 /// empty when its type record and every referenced callback are available.

@@ -797,8 +797,8 @@ struct HighFunc {
   std::string ConversionFailure;
   std::optional<ExceptionFunction> ExceptionMetadata;
   bool AnalysisOnly = false;
-  /// MedFunc::ARM64CxxLocalBytes.
-  uint32_t ARM64CxxLocalBytes = 0;
+  /// MedFunc::ArmCxxLocalBytes.
+  uint32_t ArmCxxLocalBytes = 0;
   /// Entry-SP coordinates of frame PHIs when the Itanium C++ view enters
   /// pads only from their protected calls. The machine range edges remain
   /// unchanged. Use only after every pad has become a C++ clause.

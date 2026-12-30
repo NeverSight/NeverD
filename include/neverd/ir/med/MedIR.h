@@ -673,10 +673,10 @@ struct MedFunc {
   SourceImageByteObservations ImageBytes;
   bool AnalystStackFrame = false;
   bool AnalysisOnly = false;
-  /// Distance below incoming SP to the X19 base used by ARM64 C++ unwind
-  /// actions. Zero unless the source view proved both cookie helpers and
-  /// the local allocation in the parent.
-  uint32_t ARM64CxxLocalBytes = 0;
+  /// Distance below incoming SP to the parent base used by Microsoft C++
+  /// callbacks (R7 on Thumb, X19 on guarded ARM64). The source view must
+  /// prove the frame and any cookie helper pair before setting it.
+  uint32_t ArmCxxLocalBytes = 0;
   va_t Entry = 0;
   uint64_t OriginalSize = 0;
   std::string Name;

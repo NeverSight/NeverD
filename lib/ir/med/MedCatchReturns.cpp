@@ -92,10 +92,13 @@ neverd::constantsReaching(const MedFunc &Function, const MedVar &Value) {
 
 std::optional<std::vector<va_t>>
 neverd::catchFuncletReturns(const MedFunc &Funclet) {
-  // Only a certified ARM64 catch has had its LR control operand
-  // projected to the continuation returned in X0.
+  // The physical ARM return transfers through LR or the saved PC.
+  // Only a certified catch projects the continuation in R0 or X0.
   if (Funclet.ExceptionMetadata &&
-      Funclet.ExceptionMetadata->Encoding == ExceptionEncoding::ARM64Unpacked &&
+      (Funclet.ExceptionMetadata->Encoding ==
+           ExceptionEncoding::ARM64Unpacked ||
+       Funclet.ExceptionMetadata->Encoding ==
+           ExceptionEncoding::ARM32Unpacked) &&
       !Funclet.CxxContinuationExitAnalysisComplete)
     return std::nullopt;
   std::set<va_t> Returns;
