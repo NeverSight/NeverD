@@ -4110,6 +4110,154 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
     }
 }
 
+TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
+  enum class Case {
+    Register,
+    Local,
+    Omitted,
+    Split,
+    LateSP,
+    Repeated,
+    TwoLeaves,
+    BothOmitted,
+    SecondOmitted,
+    BothInvalid,
+    SecondInvalid,
+    PatchedSecond,
+    Read,
+    Write,
+    IndirectRead,
+    CalleeSP,
+    SecondCall,
+    Indirect,
+    Patched,
+    Published,
+    FrameArgument,
+    PartialStore
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C : {Case::Register,    Case::Local,         Case::Omitted,
+                   Case::Split,       Case::LateSP,        Case::Repeated,
+                   Case::TwoLeaves,   Case::BothOmitted,   Case::SecondOmitted,
+                   Case::BothInvalid, Case::SecondInvalid, Case::PatchedSecond,
+                   Case::Read,        Case::Write,         Case::IndirectRead,
+                   Case::CalleeSP,    Case::SecondCall,    Case::Indirect,
+                   Case::Patched,     Case::Published,     Case::FrameArgument,
+                   Case::PartialStore}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
+      // The caller saves FP in a slot above the call SP. With no declared
+      // argument extent, only the original leaf can bound stack accesses.
+      std::array<uint32_t, 11> Caller{
+          0x67bdffc0, 0xffbf0038, 0xffbe0030,             // save ra and fp
+          0x0c004060, 0x24040007,                         // jal target; li a0,7
+          0,          0,          0xdfbe0030, 0xdfbf0038, // restore fp and ra
+          0x03e00008, 0x67bd0040};
+      std::vector<uint32_t> Target{
+          0x67bdfff0, 0xffa40008,              // daddiu sp,sp,-16; sd a0,8(sp)
+          0xdfa20008, 0x03e00008, 0x67bd0010}; // ld v0,8(sp); jr ra; pop
+      if (C == Case::Register)
+        Target = {0x03e00008, 0x00801025}; // jr ra; move v0,a0
+      if (C == Case::Split || C == Case::LateSP) {
+        // beq a0,zero,second; nop. The last arm returns a constant.
+        Target = {0x10800003, 0,          0x03e00008, 0x00041040,
+                  0x24020009, 0x03e00008, 0};
+        if (C == Case::LateSP)
+          Target.back() = 0x67bdfff0; // daddiu sp,sp,-16
+      }
+      if (C == Case::Read)
+        Target[2] = 0xdfa20040; // ld v0,64(sp) reads caller's saved FP
+      if (C == Case::Write)
+        Target[1] = 0xffa40040;
+      if (C == Case::PartialStore)
+        Target[1] = 0xa3a40040; // sb a0,64(sp)
+      if (C == Case::IndirectRead)
+        Target[2] = 0xdca20000; // ld v0,0(a1)
+      if (C == Case::CalleeSP)
+        Target.back() = 0;
+      const bool OmitFirst = C == Case::Omitted || C == Case::BothOmitted ||
+                             C == Case::BothInvalid || C == Case::PatchedSecond;
+      const bool SecondLeaf = C == Case::TwoLeaves || C == Case::BothOmitted ||
+                              C == Case::SecondOmitted ||
+                              C == Case::PatchedSecond;
+      const bool TwoCalls = SecondLeaf || C == Case::SecondCall ||
+                            C == Case::BothInvalid || C == Case::SecondInvalid;
+      if (C == Case::Repeated || TwoCalls) {
+        Caller[5] = C == Case::Repeated ? Caller[3] : 0x0c004070;
+        Caller[6] = 0x24040009; // li a0,9
+      }
+      if (C == Case::Indirect)
+        Caller[3] = 0x0320f809; // jalr t9
+      if (C == Case::Published)
+        Caller[2] = 0xfcbe0000; // sd fp,0(a1)
+      if (C == Case::FrameArgument)
+        Caller[4] = 0x03a02025; // move a0,sp
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      File.abiFlags();
+      if (isMIPSN32(A)) {
+        File.put(36, 0x80000020, 4);
+        File.Bytes[0xe2] = 64;
+        File.Bytes[0xe4] = 2;
+      }
+      File.Bytes[0xe5] = 2;
+      File.Bytes[0xe7] = 1;
+      File.Bytes.resize(0x1c8);
+      const size_t P = File.Is64 ? 64 : 52;
+      File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
+      for (unsigned I = 0; I < Caller.size(); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      for (unsigned I = 0; I < Target.size(); ++I)
+        File.put(0x180 + 4 * I, Target[I], 4);
+      File.put(0x1c0, 0x03e00008, 4);
+      // A second call either uses a0 or reads the caller's spill slot.
+      File.put(0x1c4, SecondLeaf ? 0x00801025 : 0xdfa20030, 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(
+          {"caller", Image->Entry, 4 * Caller.size(), true});
+      Image->Symbols.push_back({"target", 0x10180, 4 * Target.size(), true});
+      Image->Symbols.push_back({"consumer", 0x101c0, 8, true});
+      if (C == Case::Patched)
+        Image->BytePatchRanges.emplace_back(0x10188, 4);
+      if (C == Case::PatchedSecond)
+        Image->BytePatchRanges.emplace_back(0x101c4, 4);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        if (!OmitFirst)
+          Options.OnlyFunctionEntries.insert(0x10180);
+        if (C == Case::TwoLeaves || C == Case::SecondCall)
+          Options.OnlyFunctionEntries.insert(0x101c0);
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success,
+                  C == Case::Register || C == Case::Local ||
+                      C == Case::Omitted || C == Case::Split ||
+                      C == Case::Repeated || C == Case::TwoLeaves ||
+                      C == Case::BothOmitted || C == Case::SecondOmitted)
+            << Result.Error;
+        if (!Result.Success)
+          EXPECT_NE(Result.Error.find("MIPS source return target"),
+                    std::string::npos)
+              << Result.Error;
+        else {
+          EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+          EXPECT_EQ(Result.MedFuncs.size(), Options.OnlyFunctionEntries.size());
+          if (LLVM) {
+            ASSERT_TRUE(Result.LlvmModule);
+            EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+          }
+        }
+      }
+    }
+}
+
 TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,

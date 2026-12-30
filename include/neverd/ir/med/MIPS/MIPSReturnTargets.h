@@ -55,6 +55,11 @@ struct MIPSReturnFrameFacts {
   const std::set<va_t> *ConfinedCallees = nullptr;
   bool WritesBelowEntry = false;
   bool NeedsCallees = false;
+  /// A write boundary alone does not bound incoming stack argument reads.
+  /// Only a checked leaf may close an otherwise unknown outgoing area.
+  const std::set<va_t> *PrivateStackLeaves = nullptr;
+  bool UsesOnlyPrivateStack = false;
+  va_t NeededStackTarget = InvalidVA;
   /// NonFrame covers literals, integer arguments and bound allocations.
   /// ExternalRead also requires that the caller has not exposed its frame.
   /// Both describe all of v0 and require checking the physical arguments.

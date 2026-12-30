@@ -763,6 +763,8 @@ bool hasMIPSSourceReturnTargets(
     llvm::ArrayRef<MIPSImportedBuffer> ImportedBuffers) {
   if (Frames) {
     Frames->WritesBelowEntry = false;
+    Frames->UsesOnlyPrivateStack = false;
+    Frames->NeededStackTarget = InvalidVA;
     Frames->NeedsCallees = false;
     Frames->ReturnedWord = MIPSReturnFrameFacts::WordOrigin::Unknown;
     Frames->NeededResultTarget = InvalidVA;
@@ -1032,7 +1034,15 @@ bool hasMIPSSourceReturnTargets(
   // One static call can produce and consume different words on a loop edge.
   const bool MayForward = (isMIPSN32(Target) || isMIPSN64(Target)) &&
                           (!NativeCalls.empty() || !DestinationCalls.empty());
-  if ((MayForward || PrivateStores) && QualifiedMemory) {
+  const bool CheckStackLeaf =
+      Frames && !HasCalls && !PrivateStores && QualifiedMemory &&
+      (isMIPSN32(Target) || isMIPSN64(Target)) && Format == BinaryFormat::ELF &&
+      SavedFPRs.empty() && !SourceResultOperands && MergeStores.empty();
+  const bool LinearStackLeaf =
+      CheckStackLeaf && Low.Blocks.size() == 1 && Function.Blocks.size() == 1;
+  if ((MayForward || PrivateStores ||
+       (LinearStackLeaf && !MemoryAddresses.empty())) &&
+      QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
     for (const auto &B : Function.Blocks)
@@ -1093,37 +1103,65 @@ bool hasMIPSSourceReturnTargets(
        !usesOnlySavedFPRSpills(Function, SavedFPRs, SourceResultOperands,
                                Offset, Remaining)))
     return false;
-  if (PrivateStores) {
-    *PrivateStores =
-        QualifiedMemory && MergeStores.empty() &&
-        llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
-          const auto Entry = BlockSP.find(B.Id);
-          std::optional<int64_t> SP =
-              Entry == BlockSP.end() ? std::nullopt : Offset(Entry->second);
-          for (const MedOp &Op : B.Ops) {
-            const auto &Out = Op.Output;
-            const unsigned Width = TRI.addressRegisterBytes();
-            if (Out.Kind == MedVar::Reg && Out.Size &&
-                Out.RegOff < TRI.StackPointer + Width &&
-                Out.RegOff + Out.Size > TRI.StackPointer)
-              SP = Out.RegOff == TRI.StackPointer && Out.Size == Width
-                       ? Offset(Out)
-                       : std::nullopt;
-            if (Op.Opcode == NdOp::INDIR_BR)
-              return false;
-            if (Op.Opcode != NdOp::STORE)
-              continue;
-            const auto *Addr = safety::detail::memoryAddress(Op);
-            const auto *Value = safety::detail::storedValue(Op);
-            const auto At = Addr ? Offset(*Addr) : std::nullopt;
-            if (!Value || !Value->Size || !SP ||
-                *SP < -limits::ir::kSourceFrameAnalysisMaxFrame || !At ||
-                *At < *SP || *At >= 0 || *At + Value->Size > 0)
-              return false;
-          }
-          return true;
-        });
-  }
+  const unsigned SPBytes = TRI.addressRegisterBytes();
+  const auto WritesSP = [&](const MedVar &Out) {
+    return Out.Kind == MedVar::Reg && Out.Size &&
+           Out.RegOff < TRI.StackPointer + SPBytes &&
+           Out.RegOff + Out.Size > TRI.StackPointer;
+  };
+  // The write check also applies to multi-block saves. A leaf that closes
+  // a caller's unknown stack extent must additionally account for every
+  // read and restore its entry SP at its physical return.
+  const auto PrivateAccesses = [&](const MedBlock &B, bool CheckReads) {
+    if (CheckReads &&
+        (B.Role != MedBlockRole::Machine || B.StartAddr != Function.Entry ||
+         !B.Preds.empty() || !B.Succs.empty() || !B.Phis.empty() ||
+         B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN))
+      return false;
+    const auto Entry = BlockSP.find(B.Id);
+    std::optional<int64_t> SP =
+        Entry == BlockSP.end() ? std::nullopt : Offset(Entry->second);
+    if (CheckReads)
+      SP = 0;
+    for (const MedOp &Op : B.Ops) {
+      if (Op.Opcode == NdOp::INDIR_BR)
+        return false;
+      if (CheckReads &&
+          (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+           Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
+           (Op.Opcode == NdOp::RETURN && &Op != &B.Ops.back()) ||
+           safety::detail::isAtomicMemoryAccess(Op.Opcode) ||
+           (Op.Opcode == NdOp::INTRINSIC &&
+            !isMemoryPreservingGuard(Op, Target))))
+        return false;
+      if (Op.Opcode == NdOp::STORE || (CheckReads && Op.Opcode == NdOp::LOAD)) {
+        const auto *Addr = safety::detail::memoryAddress(Op);
+        const auto *Value = Op.Opcode == NdOp::LOAD
+                                ? &Op.Output
+                                : safety::detail::storedValue(Op);
+        const auto At = Addr ? Offset(*Addr) : std::nullopt;
+        if (!Value || !Value->Size || !SP ||
+            *SP < -limits::ir::kSourceFrameAnalysisMaxFrame || !At ||
+            *At < *SP || *At >= 0 || *At + Value->Size > 0)
+          return false;
+      }
+      const auto &Out = Op.Output;
+      if (WritesSP(Out)) {
+        SP = Out.RegOff == TRI.StackPointer && Out.Size == SPBytes
+                 ? Offset(Out)
+                 : std::nullopt;
+        if (CheckReads &&
+            (!SP || *SP > 0 || *SP < -limits::ir::kSourceFrameAnalysisMaxFrame))
+          return false;
+      }
+    }
+    return !CheckReads || SP == 0;
+  };
+  if (PrivateStores)
+    *PrivateStores = QualifiedMemory && MergeStores.empty() &&
+                     llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+                       return PrivateAccesses(B, false);
+                     });
   MedDefSiteIndex Definitions(Function);
   safety::detail::ExactPhiGraph Graph(Function);
   std::optional<safety::detail::StackSlotGraph> StackFlow;
@@ -1563,10 +1601,27 @@ bool hasMIPSSourceReturnTargets(
   // stack arguments than the ABI's minimum outgoing area.
   const auto ClosedPrivateStart =
       [&](const MedOp &Call) -> std::optional<int64_t> {
-    if (!Calls.contains(&Call) &&
-        (Call.CalleeStackArgs < 0 || Call.CalleeVariadicFrom >= 0 ||
-         Call.CalleeVariadicRegisterFrom >= 0))
-      return std::nullopt;
+    if (!Calls.contains(&Call)) {
+      if (Call.CalleeVariadicFrom >= 0 || Call.CalleeVariadicRegisterFrom >= 0)
+        return std::nullopt;
+      if (Call.CalleeStackArgs < 0) {
+        if (!Frames || !MayForward || !HasStores || PrivateStores ||
+            !SavedFPRs.empty() || Call.Opcode != NdOp::CALL ||
+            Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+            Call.SourceCallHint || !Call.CallSiteId || Call.DoesNotReturn ||
+            Call.IsTailCall || !IsLocalEntry)
+          return std::nullopt;
+        const auto Entry = Call.Inputs[0].ConstVal;
+        if (!Frames->PrivateStackLeaves) {
+          if (Frames->NeededStackTarget == InvalidVA)
+            Frames->NeededStackTarget = Entry;
+          return std::nullopt;
+        }
+        if (!Frames->PrivateStackLeaves->contains(Entry) ||
+            !IsLocalEntry(Entry))
+          return std::nullopt;
+      }
+    }
     return CallPrivateStart(Call);
   };
   std::optional<int64_t> SharedPrivateStart;
@@ -1887,11 +1942,30 @@ bool hasMIPSSourceReturnTargets(
   if (Frames) {
     Frames->NeedsCallees = false;
     Frames->NeededResultTarget = InvalidVA;
+    Frames->NeededStackTarget = InvalidVA;
+    if (LinearStackLeaf)
+      Frames->UsesOnlyPrivateStack =
+          PrivateAccesses(Function.Blocks.front(), true);
   }
   if (CheckLeaf &&
-      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining))
+      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining)) {
     Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
                                                    : WordOrigin::ExternalRead;
+    // The result proof already closed every branch. Multiple blocks
+    // need no stack dataflow when none touch memory or change SP.
+    if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty())
+      Frames->UsesOnlyPrivateStack =
+          llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+            return llvm::none_of(
+                       B.Phis,
+                       [&](const auto &Phi) { return WritesSP(Phi.Output); }) &&
+                   llvm::none_of(B.Ops, [&](const MedOp &Op) {
+                     return WritesSP(Op.Output) || Op.Opcode == NdOp::LOAD ||
+                            Op.Opcode == NdOp::STORE ||
+                            safety::detail::isAtomicMemoryAccess(Op.Opcode);
+                   });
+          });
+  }
   if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
       SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&
       llvm::any_of(ImportedPointers, [](const auto &Pointer) {
