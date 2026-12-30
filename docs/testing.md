@@ -26834,6 +26834,16 @@ SHA-256 of each raw output stream. The 90 numbered `xcpt4` outcomes are
 checked even on a zero exit. These observations cover the executed inputs.
 Retain all analysis-only diagnostics and verify native replacement separately.
 
+An independent PE32 replay on Windows 10 x64 (build 19045.6456, WoW64)
+ran all 72 original programs and the 144 rebuilt programs. A minimal
+import-free x86 program first returned 42. Each run used the corresponding
+PE files, including the matching cross-module DLL. After shutdown we checked
+their hashes and compared both raw streams and the exit code for all 216
+executions against the Wine runs using the Microsoft x86 UCRT. All matched.
+Each of the 36 `xcpt4` runs reported the same five skips among 90 outcomes.
+The separate Windows on Arm guest timed out even on the minimal x86 program.
+No PE32 corpus result from that guest is included.
+
 `X64CRTFrame` in `NeverDSEHRuntimeMemoryTests` and `NeverDLiftTests` checks `_controlfp_s` output
 extents with adjacent, partial-overlap, home-area, released-storage and return-PC
 controls. Wrong providers, delay imports, missing or conflicting import storage,
