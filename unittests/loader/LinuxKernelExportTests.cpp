@@ -20,6 +20,8 @@
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
+#include <string>
+#include <vector>
 
 namespace neverd {
 namespace {
@@ -278,6 +280,47 @@ TEST(LinuxKernelExports, RelativeFieldsAbsoluteI386AndPhysicalEntry) {
       EXPECT_FALSE(Entries.back().Version);
     }
   }
+}
+
+TEST(LinuxKernelExports, Arm64TextNamesOwnTokensAndRespectExpansionLimits) {
+  auto Make = [] {
+    linux_arm64::KernelSymbols Symbols;
+    std::string Long(510, 'x');
+    std::string TooLong = "T" + Long + "yz";
+    Symbols.Tokens[1] = "T";
+    Symbols.Tokens[2] = Long;
+    Symbols.Tokens[3] = TooLong;
+    Symbols.Tokens[4] = "Db";
+    Symbols.Tokens[5] = "wside";
+    Symbols.Tokens[255] = "y";
+    Symbols.ExtendedNameLengths = true;
+    linux_arm64::KernelTextNames Names(Symbols);
+    Names.append(0x110, {3, 1, 2, 255});
+    Names.append(0x120, {4, 1, 2, 255, 255, 1, 3});
+    Names.append(0x130, {1, 4, 1, 5, 3, 1, 0, 255});
+    Names.append(0x140, {1, 1, 0x80});
+    // A two-byte encoded length is independent of expansion length.
+    std::vector<uint8_t> Group(130, 255);
+    Group[0] = 0x80;
+    Group[1] = Group[2] = 1;
+    Names.append(InvalidVA, Group);
+    return Names;
+  };
+  const auto Original = Make();
+  const auto Names = Original;
+  const std::string Full = std::string(510, 'x') + "y";
+  EXPECT_TRUE(Names.supports(0, 0x100, 16, Full));
+  EXPECT_FALSE(Names.supports(0, 0x100, 17, Full));
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full));
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "y"));
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "z"));
+  EXPECT_FALSE(Names.supports(2, 0x120, 1, "b"));
+  EXPECT_TRUE(Names.supports(2, 0x120, 1, "side"));
+  EXPECT_TRUE(Names.supports(2, 0x120, 1, "y"));
+  EXPECT_FALSE(Names.supports(3, 0x130, 1, ""));
+  const std::string Extended(127, 'y');
+  EXPECT_TRUE(Names.supports(4, 0x140, 0, Extended));
+  EXPECT_FALSE(Names.supports(4, 0x140, 1, Extended));
 }
 
 TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {

@@ -120,9 +120,17 @@ private:
     va_t Limit;
     size_t End;
   };
+  // Length chooses the active member. Short tokens include the
+  // padding read by expandPaddedName, long ones index owned storage.
+  union Token {
+    char Bytes[sizeof(uint64_t)]{};
+    size_t Offset;
+  };
   std::vector<GroupEnd> Ends;
   std::vector<uint8_t> Encoded;
-  std::array<std::string, 256> Dictionary;
+  std::array<uint16_t, 256> Lengths;
+  std::array<Token, 256> Dictionary;
+  std::string LongTokens;
   bool Extended;
 };
 

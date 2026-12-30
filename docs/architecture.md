@@ -30524,6 +30524,12 @@ of marker groups. Each group of 256 indices already meets the table
 alignment, so the final partial group cannot cross a group boundary.
 Reject an incompatible marker count before looking for name lengths.
 
+Text labels survive the input buffer. The text index retains the
+compressed groups and a private copy of the dictionary. Tokens of up
+to eight bytes occupy zero-padded words. Longer tokens use offsets
+into owned storage. During expansion, advance by the actual length
+after each copy and enforce the 512-byte limit including the type byte.
+
 For a kernel image without a separate export table, `imageFunctionNames`
 orders pointers to the symbols by address. It keeps the longest ordered
 run and merges the remaining symbols into it in source order at ties.

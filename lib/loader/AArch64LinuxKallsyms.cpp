@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iterator>
 
 namespace neverd::linux_arm64 {
@@ -1235,6 +1236,27 @@ std::optional<KernelSymbols> readIndexedNames(llvm::ArrayRef<uint8_t> Bytes,
   return Found;
 }
 
+using NameBuffer = char[KernelNameLength + sizeof(uint64_t)];
+
+// Copy short tokens at a fixed width. Both the dictionary and the
+// output buffer have room for the extra bytes. Advance by the true
+// length so the next token overwrites them.
+llvm::StringRef expandPaddedName(llvm::ArrayRef<uint8_t> Encoded,
+                                 NameBuffer &Buffer, const auto &Get) {
+  size_t Size = 0;
+  for (uint8_t Id : Encoded) {
+    const auto Token = Get(Id);
+    if (Token.size() > KernelNameLength - Size)
+      return {};
+    if (Token.size() <= sizeof(uint64_t))
+      std::memcpy(Buffer + Size, Token.data(), sizeof(uint64_t));
+    else
+      std::memcpy(Buffer + Size, Token.data(), Token.size());
+    Size += Token.size();
+  }
+  return Size > 1 ? llvm::StringRef(Buffer, Size) : llvm::StringRef();
+}
+
 } // namespace
 
 size_t KernelSymbols::count() const {
@@ -1260,8 +1282,20 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
 
 KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
     : Extended(Symbols.ExtendedNameLengths) {
-  for (size_t I = 0; I < Dictionary.size(); ++I)
-    Dictionary[I] = Symbols.Tokens[I].str();
+  static_assert(KernelNameLength < UINT16_MAX);
+  for (size_t I = 0; I < Dictionary.size(); ++I) {
+    // A longer token cannot belong to a valid name. Retain the first
+    // excess byte so it still causes rejection.
+    const auto Word = Symbols.Tokens[I].take_front(KernelNameLength + 1);
+    Lengths[I] = static_cast<uint16_t>(Word.size());
+    auto &T = Dictionary[I];
+    if (Word.size() <= sizeof(T.Bytes)) {
+      llvm::copy(Word, T.Bytes);
+    } else {
+      T.Offset = LongTokens.size();
+      LongTokens.append(Word.begin(), Word.end());
+    }
+  }
 }
 
 void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
@@ -1279,12 +1313,20 @@ bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
     return false;
   size_t Pos = Index ? Ends[Index - 1].End : 0;
   const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
+  NameBuffer Buffer;
+  const auto Get = [&](uint8_t Id) {
+    const auto &T = Dictionary[Id];
+    const auto Size = Lengths[Id];
+    const char *Data =
+        Size <= sizeof(T.Bytes) ? T.Bytes : LongTokens.data() + T.Offset;
+    return llvm::StringRef(Data, Size);
+  };
   while (Pos < End) {
-    const auto EncodedName = nextEncodedName(Bytes, Pos, Extended);
-    KernelName Spelling;
-    if (expandName(EncodedName, Dictionary, Spelling) &&
+    const auto Spelling =
+        expandPaddedName(nextEncodedName(Bytes, Pos, Extended), Buffer, Get);
+    if (!Spelling.empty() &&
         llvm::StringRef("TtWw").contains(Spelling.front()) &&
-        llvm::StringRef(Spelling).drop_front() == Name)
+        Spelling.drop_front() == Name)
       return true;
   }
   return false;

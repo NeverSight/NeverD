@@ -7730,6 +7730,9 @@ binary-input contract independently of LLVM's choice to map or copy a file.
 headers, Android boot containers and compressed modules. `LinuxKernelExports.*`
 checks both kallsyms index orders, relative offsets, absolute i386
 addresses and independent export recovery when kallsyms is unusable.
+For arm64, copy the text index after releasing its input. Check aliases,
+the last token, both length encodings and the exact expansion limit.
+A longer name must fail even when its first 512 bytes would match.
 `LinuxBoot.*Bzip2*` checks the x86 length trailer, a damaged block
 checksum and trailing data. It skips if bzip2 is unavailable. On ELF
 systems CMake checks that the static archive can link into a shared
