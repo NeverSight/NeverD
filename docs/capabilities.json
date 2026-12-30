@@ -749,6 +749,7 @@
           "neverd decompile --sig-file",
           "neverd decompile --stack-frame",
           "neverd decompile --stack-frame-info",
+          "neverd decompile --stack-layout",
           "neverd decompile --symbol-path",
           "neverd decompile --symbolic-simplify",
           "neverd decompile --v",
