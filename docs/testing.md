@@ -26806,26 +26806,36 @@ The caller must receive the complement of the upper input half at both
 the failure in the adapter. In the PE32 `xcpt4` replay, check the floating
 exception reports with the original control-word settings.
 
-To compare linked PE32 images, mirror the paths under
+To compare linked PE32 or x64 PE32+ images, mirror the paths under
 `unittests/corpus/corpus/windows-eh` in one output tree per C projection.
 Keep the toolset, architecture, security setting, optimization level and
 original filename, including the suffixed DLL name. On Windows run
 
 ```sh
-python scripts/replay_windows_pe32_sources.py \
+python scripts/replay_windows_pe_sources.py --arch x86 \
   --high-c-root high-c/windows-eh --llvm-c-root llvm-c/windows-eh \
   --vcruntime runtime/x86/vcruntime140.dll > pe32-results.json
+
+python scripts/replay_windows_pe_sources.py --arch x86_64 \
+  --high-c-root high-c/windows-eh --llvm-c-root llvm-c/windows-eh \
+  --vcruntime runtime/x64/vcruntime140.dll \
+  --vcruntime-1 runtime/x64/vcruntime140_1.dll > x64-results.json
 ```
 
 On Linux add `--wine wine64 --wine-prefix /path/to/prepared-prefix` and
 check the runtime selection independently as above. A WoW64 prefix uses
-`drive_c/windows/syswow64` for the x86 UCRT. Omit `--vcruntime` if the
-target already supplies the matching runtime.
+`drive_c/windows/syswow64` for the x86 UCRT. Omit the runtime options if
+the target already supplies the matching DLLs. The previous
+`replay_windows_pe32_sources.py` entry point still defaults to x86.
 
-Each tree contains 72 programs and 12 companion DLLs. The runner checks
-16 configurations each of `seh_probe`, `cxx_eh_probe` and `nested_collided`,
-plus 12 each of `xcpt4` and `xframe_eh_exe`. It stages each side separately,
-giving the matching DLL its loader name `xframe_eh_dll.dll`. A missing DLL,
+| Architecture | Programs | Companion DLLs | Configurations per ABI probe and `nested_collided` | Configurations per `xcpt4` and `xframe_eh_exe` |
+|---|---:|---:|---:|---:|
+| x86 | 72 | 12 | 16 | 12 |
+| x86_64 | 132 | 24 | 28 | 24 |
+
+The x64 matrix includes MSVC FH3 and FH4 and clang-cl FH3. Each run checks
+the machine, optional header format and file role before staging each side
+separately with its own `xframe_eh_dll.dll` when needed. A missing DLL,
 a copy of an original in place of a rebuild or a shared file between the
 two outputs fails that comparison before launch. Check `passed` against
 `total` and inspect each failed case. A valid original must print its expected

@@ -24,6 +24,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI_PROBES = {"seh_probe": "SEH probe passed", "cxx_eh_probe": "C++ EH probe passed"}
+PE_FORMATS = {"x86": (0x14C, 0x10B, "x86 PE32"),
+              "x86_64": (0x8664, 0x20B, "x86-64 PE32+")}
 
 
 def probe_cases() -> list[tuple[Path, str]]:
@@ -37,7 +39,7 @@ def probe_cases() -> list[tuple[Path, str]]:
     return cases
 
 
-def image_digest(path: Path, *, dll: bool | None = None) -> str:
+def image_digest(path: Path, *, dll: bool | None = None, arch: str = "x86") -> str:
     data = path.read_bytes()
     if len(data) < 64 or data[:2] != b"MZ":
         raise ValueError(f"not a PE image: {path}")
@@ -46,12 +48,13 @@ def image_digest(path: Path, *, dll: bool | None = None) -> str:
         raise ValueError(f"invalid PE headers: {path}")
     machine = struct.unpack_from("<H", data, pe + 4)[0]
     magic = struct.unpack_from("<H", data, pe + 24)[0]
-    if (machine, magic) != (0x14C, 0x10B):
-        raise ValueError(f"expected an x86 PE32 image: {path}")
+    expected_machine, expected_magic, label = PE_FORMATS[arch]
+    if (machine, magic) != (expected_machine, expected_magic):
+        raise ValueError(f"expected an {label} image: {path}")
     if dll is not None:
         characteristics = struct.unpack_from("<H", data, pe + 22)[0]
         if bool(characteristics & 0x2000) != dll:  # IMAGE_FILE_DLL
-            raise ValueError(f"expected a PE32 {'DLL' if dll else 'EXE'}: {path}")
+            raise ValueError(f"expected an {label} {'DLL' if dll else 'EXE'}: {path}")
     return hashlib.sha256(data).hexdigest()
 
 
