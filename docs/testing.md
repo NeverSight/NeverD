@@ -27109,6 +27109,30 @@ object at their original offsets. Verify the complete object's size,
 initial bytes, loader-owned cookie where present, and every relocated word
 in the linked image. A second writable copy would break pointer identity.
 
+### Measuring a shared Microsoft C++ call record
+
+Run `WindowsEHCorpus.LLVMCReusesTheCallRecordAfterEachMSVCInvoke` and
+the `NeverDMsvcSourceEHTests` cases `TheFirstResultSurvivesAWiderCall`
+and `Arm64CallsWithDifferentRecordsShareOneTry`. Check that the first
+result survives reuse, each protected call can throw, and the landing
+pad sees the right continuation. The record belongs to one activation.
+Its alignment and size are the separate maxima over the calls.
+
+For a before and after comparison, keep the input PE files, compiler,
+flags and link libraries fixed. Compare each function's record arrays
+in LLVMC and match the calls by thunk and target. Measure the linked
+x64 frame separately. Use the link map to match a unique function
+start to its entry in `llvm-readobj --unwind`. For ordinary version 1
+records add the bytes in `ALLOC_SMALL` and `ALLOC_LARGE` and eight bytes
+per `PUSH_NONVOL`. Leave out missing, folded, chained and machine-frame
+entries. Report the number of matched functions. This measures the
+static prologue, excluding the return address and dynamic allocation.
+
+As a cross-check, add `-fno-inline -fstack-usage` to both builds. Match
+each static entry in Clang's `.su` file against the corresponding COFF
+object's unwind information. Compare the two builds within this second
+set of flags. Inlining can change which functions have their own frames.
+
 ## Source and native object replacement tests
 
 The current expansion inventory is checked in as `unittests/Inputs/source-patch-expansion.json`: 283 CPU matrix cases, 14 layout cases, 16 callback cases, 265 exception-contract cases and the exact host-specific C API list. `scripts/qualify_source_patch_expansion.py` requires the complete inventory with zero failures or skips at a clean, exact source commit. `scripts/check_source_patch_expansion_runtime.py` separately executes callback, dependency and combined IR/object images through the native OS loader: 84 functional and 84 exception observations plus two missing-library/symbol controls per host. It checks real old/new shared libraries, floating/stack arguments, repeated saved-body calls, exactly-once cleanup, loader metadata and publication hashes. CPU, compatibility and native OS process evidence remain separate.
