@@ -30,6 +30,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -884,6 +885,19 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                                    uint16_t ResultBytes, bool &HasCIntrinsics,
                                    llvm::ArrayRef<uint16_t> OperandBytes) {
   using I = Intrinsic;
+  if (const auto Access = armExclusiveAccess(Id)) {
+    if (Ops.size() != (Access->Store ? 3u : 2u) ||
+        constantOperand(Ops.back()) != Access->Bytes ||
+        (ResultBytes && ResultBytes != Access->resultBytes()))
+      throw std::invalid_argument("invalid ARM exclusive access");
+    HasCIntrinsics = true;
+    const char *Type = aarch64ExclusiveAccessType(Access->Bytes, nullptr);
+    if (Access->Store)
+      return aarch64ExclusiveStoreC(
+          Access->Ordering == NdMemoryOrdering::Release, Type, Ops[0], Ops[1]);
+    return aarch64ExclusiveLoadC(Access->Ordering == NdMemoryOrdering::Acquire,
+                                 Type, Ops[0]);
+  }
   if (Id == I::Brk && !Ops.empty()) {
     const auto Code = constantOperand(Ops.front());
     if (Ops.size() != 1 || ResultBytes || !Code)

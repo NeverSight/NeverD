@@ -104,8 +104,9 @@ public:
     using LiftStateBase::LiftStateBase;
 
     void emitIntrinsic(Intrinsic Id, NdVar Out = NdVar::reg(armreg::R0, 4),
-                       std::initializer_list<NdVar> Extra = {}) {
-      LiftStateBase::emitIntrinsic(Id, Out, Extra);
+                       std::initializer_list<NdVar> Extra = {},
+                       NdMemoryOrdering Order = NdMemoryOrdering::None) {
+      LiftStateBase::emitIntrinsic(Id, Out, Extra, Order);
     }
   };
 

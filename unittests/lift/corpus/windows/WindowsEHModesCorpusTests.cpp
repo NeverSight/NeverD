@@ -3889,6 +3889,29 @@ StringRef functionIn(StringRef Source, StringRef Address) {
   return {};
 }
 
+// In xcpt4 test 29, InterlockedAdd(p, 0) on 0xfff must still issue its
+// exclusive word access. A plain load there raises a different exception.
+TEST(WindowsEHModesCorpus, ThumbExclusiveAddOfZeroStillRetries) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/arm/native/gs/o2/windows-seh-tests/"
+      "xcpt4-msvc-arm-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source =
+        decompileToSource(Input.string(), 120, {"--func=0x4012A8"}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const auto Body = functionIn(*Source, "4012A8");
+    const auto [Before, Loop] = Body.split("__builtin_arm_ldrex(");
+    const auto [Value, After] = Loop.split("__builtin_arm_strex(");
+    EXPECT_EQ(Before.count("__dmb("), 1u) << Body.str();
+    EXPECT_TRUE(Value.starts_with("(const volatile uint32_t *)")) << Body.str();
+    EXPECT_TRUE(After.starts_with("(uint32_t)")) << Body.str();
+    EXPECT_EQ(After.count("__dmb("), 1u) << Body.str();
+    EXPECT_TRUE(Body.contains("while (")) << Body.str();
+  }
+}
+
 TEST(WindowsEHModesCorpus, ThumbEmptyFinallyKeepsOnlyItsParentContinuation) {
   const auto Input =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /

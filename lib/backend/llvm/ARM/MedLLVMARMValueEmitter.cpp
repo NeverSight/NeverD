@@ -6,7 +6,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// ARM (32-bit) value-producing intrinsic emission (RBIT).
+/// ARM (32-bit) value-producing intrinsic emission.
 ///
 /// Side-effect-only intrinsics live in MedLLVMARMSideeffect.cpp.
 ///
@@ -15,8 +15,10 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-arm-value"
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -24,12 +26,49 @@
 #include "llvm/IR/IntrinsicsARM.h"
 #include "llvm/Support/ErrorHandling.h"
 
+#include <stdexcept>
+
 namespace neverd {
 
 llvm::Value *MedLLVMEmitter::emitARMIntrinsicValue(const MedOp &Op,
                                                    Intrinsic IC,
                                                    llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+  if (const auto Access = armExclusiveAccess(IC)) {
+    if (!armExclusiveMedShapeIsValid(Op))
+      throw std::runtime_error("invalid ARM exclusive access");
+    const auto Roles = *intrinsicMemoryAccessRoles(IC);
+    auto *Ty = sizeToType(Access->Bytes);
+    auto *Ptr = resolveAtomicMemoryPtr(Op.Inputs[Roles.Address], Access->Bytes,
+                                       Ty, Builder);
+    llvm::SmallVector<llvm::Value *, 2> Args;
+    if (Access->Store) {
+      const auto &Source = Op.Inputs[Roles.StoredValue];
+      auto *Value = tryResolveCodeIdentityOperand(Source, Builder);
+      if (!Value)
+        Value = getVar(Source, Builder);
+      auto *Word = Builder.getInt32Ty();
+      Args.push_back(Value->getType()->isPointerTy()
+                         ? Builder.CreatePtrToInt(Value, Word)
+                         : Builder.CreateZExtOrTrunc(Value, Word));
+    }
+    Args.push_back(Ptr);
+    const auto ID = Access->Store
+                        ? (Access->Ordering == NdMemoryOrdering::Release
+                               ? llvm::Intrinsic::arm_stlex
+                               : llvm::Intrinsic::arm_strex)
+                        : (Access->Ordering == NdMemoryOrdering::Acquire
+                               ? llvm::Intrinsic::arm_ldaex
+                               : llvm::Intrinsic::arm_ldrex);
+    auto *Fn =
+        llvm::Intrinsic::getOrInsertDeclaration(Mod, ID, {Ptr->getType()});
+    auto *Call =
+        Builder.CreateCall(Fn, Args, Access->Store ? "strex" : "ldrex");
+    Call->addParamAttr(
+        Access->Store ? 1 : 0,
+        llvm::Attribute::get(*Ctx, llvm::Attribute::ElementType, Ty));
+    return Access->Store ? Call : Builder.CreateTruncOrBitCast(Call, Ty);
+  }
   // A coprocessor register read runs as itself (`mrc p15, #0, $0, c13, c0,
   // #3`); an MRRC's registers are the halves of its 64-bit value.
   if (IC == I::ArmMrc || IC == I::ArmMrrc) {

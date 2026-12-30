@@ -28,6 +28,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -123,6 +124,28 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
          aarch64_sve::cpaOperation(
              static_cast<Intrinsic>(Op.Inputs[0].ConstVal))
              .has_value();
+}
+
+/// A narrow exclusive load defines just the bytes the lift then extends.
+/// A store consumes exactly those bytes and defines a word of status.
+inline bool armExclusiveMedShapeIsValid(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || !Op.IntrinsicOutputs.empty() ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op.Inputs[0].ConstVal >= static_cast<uint64_t>(Intrinsic::_Count) ||
+      (Op.Output.Kind != MedVar::Reg && Op.Output.Kind != MedVar::Temp))
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  const auto Access = armExclusiveAccess(Id);
+  const auto Roles = intrinsicMemoryAccessRoles(Id);
+  if (!Access || !Roles || Op.NumInputs != Roles->NumInputs ||
+      Op.MemoryOrdering != Access->Ordering ||
+      Op.Inputs[Roles->Address].Size != 4)
+    return false;
+  const auto &Size = Op.Inputs[Roles->AccessSize];
+  return Size.isConst() && Size.ConstVal == Access->Bytes &&
+         Op.Output.Size == Access->resultBytes() &&
+         (!Access->Store ||
+          Op.Inputs[Roles->StoredValue].Size == Access->Bytes);
 }
 
 inline bool aarch64LSUIMedShapeIsValid(const MedOp &Op) {

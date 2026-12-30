@@ -120,6 +120,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
+#include "llvm/IR/IntrinsicsARM.h"
 #include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -5449,31 +5450,39 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   // An exclusive load or store is the builtin HighC writes for it. A load
   // still sets the monitor, and a store's status still reports, where
   // nothing reads the result.
-  if (IID == llvm::Intrinsic::aarch64_ldxr ||
+  const bool ArmLoad =
+      IID == llvm::Intrinsic::arm_ldrex || IID == llvm::Intrinsic::arm_ldaex;
+  const bool ArmStore =
+      IID == llvm::Intrinsic::arm_strex || IID == llvm::Intrinsic::arm_stlex;
+  if (ArmLoad || ArmStore || IID == llvm::Intrinsic::aarch64_ldxr ||
       IID == llvm::Intrinsic::aarch64_ldaxr ||
       IID == llvm::Intrinsic::aarch64_stxr ||
       IID == llvm::Intrinsic::aarch64_stlxr) {
-    const bool Load = IID == llvm::Intrinsic::aarch64_ldxr ||
+    const bool Arm = ArmLoad || ArmStore;
+    const bool Load = ArmLoad || IID == llvm::Intrinsic::aarch64_ldxr ||
                       IID == llvm::Intrinsic::aarch64_ldaxr;
     const unsigned AddressArgument = Load ? 0 : 1;
-    llvm::Type *Element = Call.getParamElementType(AddressArgument);
-    const char *Type = Element && Element->isIntegerTy()
-                           ? aarch64ExclusiveAccessType(
-                                 Element->getIntegerBitWidth() / 8, nullptr)
-                           : nullptr;
-    if (Opts.TheArch != Arch::AArch64 || !Type ||
+    if (Opts.TheArch != (Arm ? Arch::ARM : Arch::AArch64) ||
         Call.arg_size() != AddressArgument + 1)
       throw std::runtime_error("unsupported LLVM C exclusive access shape");
+    llvm::Type *Element = Call.getParamElementType(AddressArgument);
+    const unsigned Bits =
+        Element && Element->isIntegerTy() ? Element->getIntegerBitWidth() : 0;
+    const char *Type = aarch64ExclusiveAccessType(Bits / 8, nullptr);
+    if (!Type || Bits % 8 || (Arm && Bits > 32))
+      throw std::runtime_error("unsupported LLVM C exclusive access shape");
     const std::string Address = valueStr(Call.getArgOperand(AddressArgument));
+    const bool Acquire = IID == llvm::Intrinsic::arm_ldaex ||
+                         IID == llvm::Intrinsic::aarch64_ldaxr;
+    const bool Release = IID == llvm::Intrinsic::arm_stlex ||
+                         IID == llvm::Intrinsic::aarch64_stlxr;
     emitIndent(Indent);
     OS << (Call.use_empty()
                ? "(void)"
                : getName(&Call) + " = (" + typeToCLLVM(Call.getType()) + ")")
-       << (Load ? aarch64ExclusiveLoadC(IID == llvm::Intrinsic::aarch64_ldaxr,
-                                        Type, Address)
-                : aarch64ExclusiveStoreC(IID == llvm::Intrinsic::aarch64_stlxr,
-                                         Type, valueStr(Call.getArgOperand(0)),
-                                         Address))
+       << (Load ? aarch64ExclusiveLoadC(Acquire, Type, Address)
+                : aarch64ExclusiveStoreC(
+                      Release, Type, valueStr(Call.getArgOperand(0)), Address))
        << ";\n";
     HasCIntrinsics = true;
     return true;

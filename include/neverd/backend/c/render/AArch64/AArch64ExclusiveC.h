@@ -5,9 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Both C projections write an AArch64 exclusive load or store (LDXR, LDAXR,
-/// STXR, STLXR and their pair forms) as the Clang and GCC builtin of the same
-/// width and order, which selects the same instruction.
+/// Both C projections use the same builtins for ARM and AArch64 exclusive
+/// loads and stores. The pointee type selects the width of the access.
 ///
 //===----------------------------------------------------------------------===//
 

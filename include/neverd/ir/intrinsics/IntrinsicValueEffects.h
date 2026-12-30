@@ -9,6 +9,7 @@
 #ifndef NEVERD_IR_INTRINSICS_INTRINSICVALUEEFFECTS_H
 #define NEVERD_IR_INTRINSICS_INTRINSICVALUEEFFECTS_H
 
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include <optional>
@@ -197,28 +198,33 @@ struct IntrinsicMemoryAccessRoles {
   bool ReturnsMemoryValue = false;
 };
 
-/// Roles of the AArch64 exclusive loads and stores and of the scalar LSE
-/// read-modify-writes, in the shapes the AArch64 lifter emits.  Unknown IDs
+/// Roles of ARM and AArch64 exclusive accesses and scalar LSE
+/// read-modify-writes, in the shapes the lifters emit. Unknown IDs
 /// and unlisted operations retain conservative effect handling.
 constexpr std::optional<IntrinsicMemoryAccessRoles>
 intrinsicMemoryAccessRoles(Intrinsic Id) {
+  // [id, address, width] -> loaded value.
+  constexpr IntrinsicMemoryAccessRoles ExclusiveLoad{.NumInputs = 3,
+                                                     .Address = 1,
+                                                     .AccessSize = 2,
+                                                     .ReturnsMemoryValue =
+                                                         true};
+  // [id, value, address, width] -> status. The store may fail.
+  constexpr IntrinsicMemoryAccessRoles ExclusiveStore{
+      .NumInputs = 4, .Address = 2, .StoredValue = 1, .AccessSize = 3};
+  if (const auto Access = armExclusiveAccess(Id))
+    return Access->Store ? ExclusiveStore : ExclusiveLoad;
   switch (Id) {
   case Intrinsic::A64_Ldxr:
   case Intrinsic::A64_Ldaxr:
   case Intrinsic::A64_Ldxp:
   case Intrinsic::A64_Ldaxp:
-    // [id, address, width] -> loaded value.
-    return IntrinsicMemoryAccessRoles{.NumInputs = 3,
-                                      .Address = 1,
-                                      .AccessSize = 2,
-                                      .ReturnsMemoryValue = true};
+    return ExclusiveLoad;
   case Intrinsic::A64_Stxr:
   case Intrinsic::A64_Stlxr:
   case Intrinsic::A64_Stxp:
   case Intrinsic::A64_Stlxp:
-    // [id, value, address, width] -> status; the store may not happen.
-    return IntrinsicMemoryAccessRoles{
-        .NumInputs = 4, .Address = 2, .StoredValue = 1, .AccessSize = 3};
+    return ExclusiveStore;
   case Intrinsic::A64_AtomicAnd:
   case Intrinsic::A64_AtomicOr:
   case Intrinsic::A64_AtomicXor:

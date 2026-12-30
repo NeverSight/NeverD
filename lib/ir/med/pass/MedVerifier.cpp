@@ -70,6 +70,8 @@ bool verifyMedFunc(const MedFunc &Func, const char *PassName) {
         else if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
                  Op.Inputs[0].isConst()) {
           const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          if (armExclusiveAccess(Id) && !armExclusiveMedShapeIsValid(Op))
+            Err("invalid ARM exclusive access", Blk.Id, Op.Addr);
           if (Id == Intrinsic::A64_WindowsLseProbe &&
               !aarch64WindowsLseShapeIsValid(Op.NumInputs - 1, Op.Output.Size,
                                              Op.IntrinsicOutputs.size()))

@@ -67,6 +67,8 @@ MedLLVMEmitter::atomicIntrinsicAddressInput(const MedOp &Op) const {
   if (isX86AtomicIntrinsic(IC) &&
       intrinsicApxAtomicShapeIsValid(IC, apxAtomicMedShape(Op, TargetArch)))
     return 1;
+  if (TargetArch == Arch::ARM && armExclusiveMedShapeIsValid(Op))
+    return intrinsicMemoryAccessRoles(IC)->Address;
   if (TargetArch != Arch::AArch64)
     return std::nullopt;
   switch (IC) {
