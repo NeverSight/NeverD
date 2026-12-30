@@ -1026,6 +1026,59 @@ TEST(WindowsEHCorpus, ThumbCxxDoesNotAssumeAnUnreadHomeOrAFrameBase) {
   }
 }
 
+// The optimized prologue pushes R0 and R1 as a pair. The caller only
+// supplies R0. Check the saved index, its byte offset and the catch's
+// reload before treating the other incoming word as padding.
+TEST(WindowsEHCorpus, ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  const auto Mask = Image->vaToFileOffset(0x401198);
+  const auto Reload = Image->vaToFileOffset(0x401C00);
+  const auto Original = (*File)->getBuffer();
+  ASSERT_LT(Mask, Original.size());
+  ASSERT_LT(Reload, Original.size());
+  ASSERT_EQ(uint8_t(Original[Mask]), 0x3F);
+  ASSERT_EQ(uint8_t(Original[Reload]), 0xBB);
+  for (auto [Limit, ReadsHome] :
+       {std::pair{0x3F, false}, std::pair{0x1F, false}, std::pair{0x7F, false},
+        std::pair{0x3F, true}}) {
+    SCOPED_TRACE(Limit);
+    SCOPED_TRACE(ReadsHome);
+    auto Bytes = Original.str();
+    Bytes[Mask] = char(Limit);
+    if (ReadsHome)
+      Bytes[Reload] ^= 0x40; // ldr r3, [r7, #108] in place of #104
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-guarded-index", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Path.str().str(), {}, LLVM, Source));
+      const StringRef C(Source);
+      const bool Padding = !ReadsHome && Limit <= 0x3F;
+      EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke_gs(sub_40115C_"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_EQ(C.contains("sub_40115C(0xD, 0)"), Padding);
+      EXPECT_EQ(C.contains("sub_40115C(0xD, (__builtin_trap()"), !Padding);
+    }
+  }
+}
+
 TEST(WindowsEHCorpus, Arm64NestedThrowsReloadTheirObjectsFromTheParent) {
   const auto Probe =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /

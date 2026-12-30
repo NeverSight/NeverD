@@ -1079,6 +1079,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   std::set<const MedOp *> Indexed;
   const bool Cxx = Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx;
   const MedCallInfo *Throw = nullptr;
+  const MedOp *ThrowSite = nullptr;
   bool OnlyLastWord = Cxx;
   if (Settled) {
     // Most candidates have no subscript. Build the definition index only
@@ -1259,6 +1260,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
                      Call->ArgumentsFromPrototype && *At + Word <= IndexSlot &&
                      !Throw) {
             Throw = Call;
+            ThrowSite = &Op;
           } else if ((IndexStore && *At + Word > IndexSlot) ||
                      !Settled->readsOneWord(Call->TargetAddr))
             return Result;
@@ -1368,12 +1370,22 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     return OwnHandlers.count(Target) ||
            (Image && isLowSEHLocalUnwindCallee(*Image, Target));
   };
+  // A fixed prototype can list the checked object pointer again as a
+  // call operand. The use of R0 and the call's use of the frame address
+  // describe the same one-word read. Require both explicit arguments to
+  // agree with the checked throw at this exact site.
+  const auto ReadsThrowObject = [&](const MedOp &Op, unsigned I) {
+    return I == 1 && &Op == ThrowSite && Throw && Borrowed.count(&Op) &&
+           Op.NumInputs == 3 && Op.Inputs[1].Size == Word &&
+           Op.Inputs[1] == Throw->Args[0] && Op.Inputs[2] == Throw->Args[1];
+  };
   const auto ToALocalUnwind = [&](const MedBlock &Block, size_t At) {
     const MedOp &Def = Block.Ops[At];
     if (const auto Found = Reads.find(valueKey(Def.Output));
         Found != Reads.end())
       for (const Read &R : Found->second)
-        if (R.Phi || R.Input == 0 || !RunsOwnHandler(*R.Op))
+        if (R.Phi || R.Input == 0 ||
+            (!RunsOwnHandler(*R.Op) && !ReadsThrowObject(*R.Op, R.Input)))
           return false;
     for (size_t J = At + 1; J < Block.Ops.size(); ++J) {
       const MedOp &Op = Block.Ops[J];
@@ -1580,13 +1592,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
           continue;
-        // A fixed prototype can spell the object pointer both in the
-        // checked throw arguments and as the call's first operand after
-        // its target. Borrowed already accounts for that one-word read.
-        if (I == 1 && Throw && Throw->BlockId == Block.Id &&
-            Throw->OpIdx == static_cast<int>(K) && Borrowed.count(&Op) &&
-            Op.NumInputs == 3 && Op.Inputs[1].Size == Word &&
-            Op.Inputs[1] == Throw->Args[0] && Op.Inputs[2] == Throw->Args[1])
+        if (ReadsThrowObject(Op, I))
           continue;
         if (I == 0 && UsesCookieSlot(Block, K))
           continue;

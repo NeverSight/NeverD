@@ -32258,10 +32258,18 @@ guest and read back the staged DLLs after shutdown. Compare the full
 `xcpt4`, check all 90 numbered reports, the three skips above and the
 final completion line as well.
 
-The following local results combine several runs. For each image and
-view, use the latest run and check that any repeated original has the
-same hash, status and output. Count each program once per build. The
-DLLs are dependencies and the altered C++ fixtures above are separate.
+The following local results combine several runs. The initial Thumb
+C++ runs preceded the fixed `_CxxThrowException` prototype. Repeating
+the VS2019 `/GS /O2` build with that prototype exposed an extra input
+to the buffered parent. `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`
+checks that the ordinary catch reloads the masked index below the saved
+R1. Moving the reload to R1's slot, or allowing the index to reach it,
+must keep the unknown input diagnostic.
+
+For each image and view, use the latest run and check that any repeated
+original has the same hash, status and output. Count each program once
+per build. The DLLs are dependencies and the altered C++ fixtures above
+are separate.
 
 | Windows program | Thumb originals passing | ARM64 originals passing | Matching views of passing originals |
 | --- | ---: | ---: | ---: |
