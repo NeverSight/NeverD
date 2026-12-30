@@ -215,6 +215,21 @@ enum other { BAD = FIRST };
             self.assertEqual(header_prototypes([header], registers=registers), {})
             self.assertEqual({n: t for n, t in registers.items() if t}, {"update": "jji"})
 
+    def test_enum_literal_type_controls_negation_and_shift_limit(self):
+        self.assertEqual(enum_register("A = -0x80000000, B = A"), "j")
+        self.assertEqual(enum_register("A = -0xffffffff, B = -1"), "i")
+        self.assertEqual(enum_register("A = -2147483648"), "i")
+        self.assertEqual(enum_register("A = -2147483648U"), "j")
+        self.assertEqual(enum_register("A = 2 << 1, B = (1u << 31)"), "j")
+        self.assertEqual(enum_register("A = 1U<<31, B = A"), "j")
+        self.assertEqual(enum_register("A = 0x000000001, B = (1U <<\n 5)"), "j")
+        for values in ("A = -0X80000000, B = -1", "A = -1u, B",
+                       "A = 0x100000000U", "A = -4294967296u", "A = 1 << 31",
+                       "A = 2U << 31", "A = (1u << 32)", "A = 1U << 3)",
+                       "A = (1U << 3", "A = (1U << 01)", "A = U", "A = 1U + 2"):
+            with self.subTest(values=values):
+                self.assertIsNone(enum_register(values))
+
     def test_enum_requires_local_names_and_bounded_int_shifts(self):
         for values in (
             "A = B, B", "A = A", "A, A = 2", "A = FOREIGN",

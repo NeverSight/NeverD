@@ -254,11 +254,10 @@ ANNOTATION = re.compile(
 ENUM = re.compile(
     rf"\b(typedef\s+)?enum(?:\s+({IDENTIFIER}))?\s*\{{([^{{}}]*)\}}\s*([^;{{}}]*);"
 )
-ENUM_ITEM = re.compile(
-    rf"({IDENTIFIER})(?:\s*=\s*(?:"
-    r"(-?(?:0[xX][0-9a-fA-F]+|0|[1-9][0-9]*))"
-    rf"|({IDENTIFIER})"
-    r"|\(\s*(0|[1-9][0-9]{0,9})\s*<<\s*(0|[1-9][0-9]?)\s*\)))?"
+ENUM_ITEM = re.compile(rf"({IDENTIFIER})(?:\s*=\s*(.+))?", re.DOTALL)
+ENUM_LITERAL = re.compile(r"(-?)(0[xX][0-9a-fA-F]{1,9}|0|[1-9][0-9]{0,9})([uU]?)")
+ENUM_SHIFT = re.compile(
+    r"(?P<paren>\(\s*)?(0|[1-9][0-9]{0,9})([uU]?)\s*<<\s*(0|[1-9][0-9]?)(?(paren)\s*\))"
 )
 TYPEDEF = re.compile(rf"typedef (.+?[ *])({IDENTIFIER})")
 CALLBACK_ALIAS = re.compile(rf"typedef [\w *]+\(\s*\*\s*({IDENTIFIER})\s*\)\s*\([^()]*\)")
@@ -272,28 +271,36 @@ def enum_register(values):
         m = ENUM_ITEM.fullmatch(item.strip())
         if not m:
             return None
-        name, literal, alias, left, shift = m.groups()
+        name, expr = m.groups()
         if name in previous or name in KEYWORDS:
             return None
-        if literal:
-            if len(literal) > 11:
-                return None
-            value = int(literal, 0)
-        elif alias:
+        if not expr:
+            value += 1
+        elif expr in previous:
             # An alias can reset the following implicit sequence.
-            if alias not in previous:
+            value = previous[expr]
+        elif literal := ENUM_LITERAL.fullmatch(expr):
+            minus, digits, unsigned = literal.groups()
+            value = int(digits, 0)
+            if value >= 1 << 32:
                 return None
-            value = previous[alias]
-        elif shift:
-            # Unsuffixed decimal operands must fit a nonnegative signed
-            # int both before and after this one literal shift.
-            if int(shift) >= 31:
+            # On arm64 a high-bit hex literal has type unsigned int.
+            # Decimal literals without a suffix use signed long instead.
+            if minus:
+                if unsigned or (digits.startswith(("0x", "0X")) and value >= 1 << 31):
+                    value = -value & 0xffffffff
+                else:
+                    value = -value
+        elif shift := ENUM_SHIFT.fullmatch(expr):
+            _, left, unsigned, count = shift.groups()
+            bits = 32 if unsigned else 31
+            if int(count) >= bits:
                 return None
-            value = int(left) << int(shift)
-            if value >= 1 << 31:
+            value = int(left) << int(count)
+            if value >= 1 << bits:
                 return None
         else:
-            value += 1
+            return None
         if not -(1 << 31) <= value < 1 << 32:
             return None
         previous[name] = value
