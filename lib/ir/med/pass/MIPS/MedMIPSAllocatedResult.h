@@ -1,0 +1,40 @@
+//===- MedMIPSAllocatedResult.h - Returned allocation origins ---*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Trace v0 before a procedure's physical result has been projected away.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_IR_MED_PASS_MIPS_MEDMIPSALLOCATEDRESULT_H
+#define NEVERD_IR_MED_PASS_MIPS_MEDMIPSALLOCATEDRESULT_H
+
+#include "neverd/Common.h"
+
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <cstddef>
+
+namespace neverd {
+class MedDefSiteIndex;
+struct MedFunc;
+struct MedOp;
+namespace safety::detail {
+class ExactPhiGraph;
+}
+
+namespace mips {
+/// Every exit supplies the result of a bound allocator, zero, or a register
+/// argument. The caller must independently prove all its physical arguments.
+bool returnsAllocation(const MedFunc &Function, Arch Target,
+                       MedDefSiteIndex &Definitions,
+                       const safety::detail::ExactPhiGraph &Graph,
+                       llvm::function_ref<bool(const MedOp &)> Allocates,
+                       size_t &Remaining);
+} // namespace mips
+} // namespace neverd
+
+#endif // NEVERD_IR_MED_PASS_MIPS_MEDMIPSALLOCATEDRESULT_H

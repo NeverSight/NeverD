@@ -2278,12 +2278,20 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           : 0);
   const auto OriginalMIPSBody = [&](const LowFunc &Body) {
     return !Body.AnalysisOnly && !Img.functionHasBytePatch(Body.Entry) &&
+           (Img.BytePatchRanges.empty() ||
+            llvm::none_of(Body.Blocks,
+                          [&](const auto &Block) {
+                            return Block.EndAddr <= Block.StartAddr ||
+                                   Img.hasBytePatchIn(Block.StartAddr,
+                                                      Block.EndAddr -
+                                                          Block.StartAddr);
+                          })) &&
            !Result.CallUserPrototypes.count(Body.Entry) &&
            !SourceSites.contains(Body.Entry) &&
            !SourceEntryHints.contains(Body.Entry);
   };
   // Both sets must outlive every conversion that borrows the frame facts.
-  std::set<va_t> ArgumentResults;
+  std::set<va_t> NonFrameResults;
   std::set<va_t> ConfinedCallees;
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
@@ -2518,46 +2526,57 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       }
       if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
-      if (MIPSFrames[I].ReturnsArgumentExpression)
-        ArgumentResults.insert(Result.LowFuncs[I].Entry);
+      if (MIPSFrames[I].ReturnsNonFrameWord)
+        NonFrameResults.insert(Result.LowFuncs[I].Entry);
     }
-    // A single-function request may omit the direct leaf whose result the
+    // A single-function request may omit the direct callee whose result the
     // caller stores. Inspect at most one target per failed caller, once per
     // entry. Neither the selection nor its published signatures change.
     if (!OmittedResults.empty()) {
       llvm::sort(OmittedResults);
       OmittedResults.erase(llvm::unique(OmittedResults), OmittedResults.end());
+      std::optional<MIPSImportBindings> Imports;
       visitOmittedCallSignatureBodies(
           Img, Result, OmittedResults, [&](const LowFunc &Body) {
-            if (Body.Blocks.size() != 1 || !OriginalMIPSBody(Body))
-              return;
-            const auto &Block = Body.Blocks.front();
-            if (Block.StartAddr != Body.Entry || Block.EndAddr <= Body.Entry ||
-                Img.hasBytePatchIn(Body.Entry, Block.EndAddr - Body.Entry))
+            if (Body.Blocks.empty() || !OriginalMIPSBody(Body) ||
+                Body.Blocks.front().StartAddr != Body.Entry ||
+                Body.Blocks.front().EndAddr <= Body.Entry)
               return;
             MIPSReturnFrameFacts Facts;
             LowToMedConverter Callee;
-            Callee.setBinaryImage(&Img, &IndexedData);
+            Configure(Callee);
             Callee.setSourceCallHintsEnabled(false);
+            if (!Img.Imports.empty() &&
+                llvm::any_of(Body.Blocks, [](const LowBlock &Block) {
+                  return llvm::any_of(Block.Ops, [](const LowOp &Op) {
+                    return Op.Opcode == NdOp::CALL ||
+                           Op.Opcode == NdOp::INDIR_CALL;
+                  });
+                })) {
+              if (!Imports)
+                Imports = omittedMIPSImports(Img, Result, Dbg);
+              Callee.setCallEntryFloatingArguments(&Imports->Signatures);
+              Callee.setUserPrototypeCallees(&Imports->UserPrototypes);
+            }
             Callee.setMIPSReturnFrameFacts(&Facts);
             try {
               const auto Converted =
                   Callee.convert(Body, Img.Arch, Img.abiFormat());
-              if (!Converted.SkippedSSA && Facts.ReturnsArgumentExpression)
-                ArgumentResults.insert(Body.Entry);
+              if (!Converted.SkippedSSA && Facts.ReturnsNonFrameWord)
+                NonFrameResults.insert(Body.Entry);
             } catch (const LowToMedConversionError &) {
               // Keep the caller's original error for an unproved result.
             }
           });
     }
-    if (!ConfinedCallees.empty() || !ArgumentResults.empty()) {
+    if (!ConfinedCallees.empty() || !NonFrameResults.empty()) {
       std::vector<size_t> Pending;
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
             ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
-             ArgumentResults.contains(MIPSFrames[I].StoredResultTarget))) {
+             NonFrameResults.contains(MIPSFrames[I].StoredResultTarget))) {
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
-          MIPSFrames[I].ArgumentResults = &ArgumentResults;
+          MIPSFrames[I].NonFrameResults = &NonFrameResults;
           Pending.push_back(I);
         }
       Reconvert(Pending);

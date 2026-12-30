@@ -6492,6 +6492,40 @@ bool computeCallRegisterEffects(
 }
 } // namespace
 
+MIPSImportBindings omittedMIPSImports(const BinaryImage &Image,
+                                      const PipelineResult &Result,
+                                      const DebugContext *Debug) {
+  // A selection containing only direct local calls may not have needed
+  // any of the slots or stubs used by the body it left out. Classify each
+  // missing import once, under the same declarations and overrides.
+  MIPSImportBindings Bindings{Result.CallEntryFloatingArguments.get(),
+                              Result.CallUserPrototypes.get()};
+  const auto *Convention =
+      callArgumentConvention(Image.Arch, Image.abiFormat());
+  if (!Convention || !Convention->ImportArgumentsFromPrototype)
+    return Bindings;
+  std::vector<va_t> Missing;
+  const auto Collect = [&](va_t Address) {
+    if (Address && !Bindings.Signatures.contains(Address) &&
+        !Bindings.UserPrototypes.contains(Address))
+      Missing.push_back(Address);
+  };
+  for (const Import &Imp : Image.Imports)
+    Collect(Imp.IATAddr);
+  for (const auto &[Address, Index] : Image.ImportStubIndices)
+    Collect(Address);
+  for (const auto &[Address, Name] : Image.ImportPtrSlots)
+    Collect(Address);
+  if (!Missing.empty()) {
+    auto Imported = importPrototypeArguments(
+        Image, {}, {}, Convention->StackArgumentSummary, Debug,
+        /*RegisterArguments=*/true, nullptr, nullptr, &Missing);
+    Bindings.Signatures.merge(Imported.FloatingArguments);
+    Bindings.UserPrototypes.merge(Imported.UserDeclared);
+  }
+  return Bindings;
+}
+
 struct PipelineAnalysisCache::Impl {
   static std::map<std::string, uint16_t>
   declaredX87Imports(const BinaryImage &Image, const DebugContext *Debug) {

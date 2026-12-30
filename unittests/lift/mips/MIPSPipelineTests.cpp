@@ -1542,24 +1542,33 @@ TEST(MIPSScalarCalls, LargeFileSeekUsesAnAlignedPairAndAStackArgument) {
     }
 }
 
-llvm::Expected<BinaryImage> scalarImportImage(Arch A, const char *Name,
-                                              llvm::ArrayRef<uint32_t> Caller) {
+llvm::Expected<BinaryImage>
+scalarImportImage(Arch A, const char *Name, llvm::ArrayRef<uint32_t> Caller,
+                  llvm::ArrayRef<uint32_t> Wrapper = {}) {
   mips_test::ELFBytes File(
       isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
   if (isMIPSN32(A))
     File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
-  File.Bytes.resize(0x180);
+  File.Bytes.resize(0x180 + Wrapper.size() * sizeof(uint32_t));
   const unsigned Pointer = File.Is64 ? 8 : 4;
   const unsigned PH = File.Is64 ? 64 : 52;
   File.put(PH + 4 * Pointer, File.Bytes.size(), Pointer);
   File.put(PH + 5 * Pointer, File.Bytes.size(), Pointer);
   for (unsigned I = 0; I < Caller.size(); ++I)
     File.put(0x100 + I * 4, Caller[I], 4);
+  for (unsigned I = 0; I < Wrapper.size(); ++I)
+    File.put(0x180 + I * 4, Wrapper[I], 4);
   auto Image = ELFLoader().loadBuffer(File.buffer());
   if (!Image)
     return Image.takeError();
   Image->Symbols.push_back(
       Symbol::makeFunc(Image->Entry, Caller.size() * sizeof(uint32_t)));
+  if (!Wrapper.empty()) {
+    Image->Symbols.back().Name = "publish";
+    Image->Symbols.push_back(
+        Symbol::makeFunc(0x10180, Wrapper.size() * sizeof(uint32_t)));
+    Image->Symbols.back().Name = "provide";
+  }
   Import Entry;
   Entry.Name = Name;
   Entry.IATAddr = 0x4000;
@@ -1752,6 +1761,113 @@ TEST(MIPSScalarCalls, PublishedStorageNeedsTheBoundAllocationSignature) {
             }
         EXPECT_EQ(Calls, 1u);
       }
+    }
+  }
+}
+
+TEST(MIPSScalarCalls, StoredWrapperResultNeedsEveryReturningPath) {
+  enum class Case {
+    Plain,
+    Copied,
+    TwoExits,
+    BadExit,
+    Fallback,
+    Scratch,
+    Frame,
+    Replaced,
+    Indirect,
+    PatchedBody,
+    PatchedSlot,
+    Other,
+    Resize
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Case C :
+         {Case::Plain, Case::Copied, Case::Fallback, Case::Scratch, Case::Frame,
+          Case::Replaced, Case::Indirect, Case::PatchedBody, Case::PatchedSlot,
+          Case::Other, Case::Resize, Case::TwoExits, Case::BadExit}) {
+      SCOPED_TRACE(int(C));
+      // The caller can publish the allocation, or its own checked second
+      // argument. A saved register unrelated to the arguments is opaque.
+      const uint32_t Caller[] = {
+          0x67bdffd0,
+          0xffbf0028,
+          0xffb00020,
+          0x00e08025,                                      // move s0,a3
+          C == Case::Indirect ? 0x0320f809u : 0x0c004060u, // jal provide
+          C == Case::Frame ? 0x67a50010u : 0u,             // daddiu a1,sp,16
+          0x10400002,                                      // beqz v0,restore
+          isMIPSN32(A) ? 0xae020000u : 0xfe020000u,
+          0x90420000,
+          0xdfb00020,
+          0xdfbf0028,
+          0x03e00008,
+          0x67bd0030};
+      std::vector<uint32_t> Wrapper{
+          0x67bdffe0,
+          0xffbf0018,
+          0xffb00010,
+          0x00a08025, // move s0,a1
+          0x0c004058,
+          0,                                              // jal malloc
+          0x14400002,                                     // bnez v0,restore
+          C == Case::Copied ? 0x00408025u : 0u,           // move s0,v0
+          C == Case::Scratch ? 0x02201025u : 0x02001025u, // move v0,s1 or s0
+          0xdfb00010,
+          0xdfbf0018,
+          0x03e00008,
+          0x67bd0020};
+      if (C == Case::TwoExits || C == Case::BadExit) {
+        // The second epilogue may return a different, unrelated word.
+        Wrapper[6] = 0x14400006; // bnez v0,second
+        Wrapper[7] = 0x00408025; // move s0,v0
+        Wrapper.insert(Wrapper.end(),
+                       {C == Case::TwoExits ? 0x02001025u : 0x02201025u,
+                        0xdfb00010, 0xdfbf0018, 0x03e00008, 0x67bd0020});
+      } else if (C != Case::Copied && C != Case::Fallback && C != Case::Frame &&
+                 C != Case::Scratch)
+        Wrapper.erase(Wrapper.begin() + 6, Wrapper.begin() + 9);
+      if (C == Case::Replaced) {
+        Wrapper.insert(Wrapper.end() - 2, 0x67bd0020); // restore sp
+        Wrapper.back() = 0x03a01025; // replace v0 in the delay slot
+      }
+      auto Image = scalarImportImage(A,
+                                     C == Case::Other    ? "other"
+                                     : C == Case::Resize ? "realloc"
+                                                         : "malloc",
+                                     Caller, Wrapper);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      if (C == Case::PatchedBody)
+        Image->BytePatchRanges.emplace_back(0x10190, 1);
+      if (C == Case::PatchedSlot)
+        Image->BytePatchRanges.emplace_back(0x4000, 1);
+      for (bool Omit : {false, true})
+        for (bool LLVM : {false, true}) {
+          SCOPED_TRACE(testing::Message() << Omit << LLVM);
+          llvm::LLVMContext Context;
+          PipelineOptions Options;
+          Options.OnlyFunctionEntries = {Image->Entry};
+          if (!Omit)
+            Options.OnlyFunctionEntries.insert(0x10180);
+          Options.LiftMode = LLVM;
+          Options.EmitDumpOutput = false;
+          auto Result = Pipeline().run(*Image, Context, Options);
+          EXPECT_EQ(Result.Success, C == Case::Plain || C == Case::Copied ||
+                                        C == Case::Fallback ||
+                                        C == Case::TwoExits)
+              << Result.Error;
+          if (!Result.Success)
+            continue;
+          EXPECT_EQ(Result.MedFuncs.size(), Omit ? 1u : 2u);
+          EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+          if (LLVM) {
+            ASSERT_TRUE(Result.LlvmModule);
+            EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+          }
+        }
     }
   }
 }

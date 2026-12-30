@@ -11,6 +11,7 @@
 #include "../../MedMemoryGuard.h"
 #include "../../abi/MedABIPassDetail.h"
 #include "../MedEntryStackOffsets.h"
+#include "MedMIPSAllocatedResult.h"
 #include "MedMIPSGuardedCalls.h"
 #include "MedMIPSRecordFrame.h"
 
@@ -609,7 +610,7 @@ bool hasMIPSSourceReturnTargets(
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
-    Frames->ReturnsArgumentExpression = false;
+    Frames->ReturnsNonFrameWord = false;
     Frames->StoredResultTarget = InvalidVA;
   }
   if (auto Error = validateLowInstructionBoundaries(
@@ -1298,9 +1299,9 @@ bool hasMIPSSourceReturnTargets(
         (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
         !IsNonFrame(Op.Inputs[0]))
       return false;
-    // A completed direct leaf can return a word made only of literals and
-    // register arguments. Require the ordinary, unguarded argument walk for
-    // every call, including all writes in the executed delay slots.
+    // The callee may return an incoming argument, including as a fallback
+    // for a failed allocation. Require the unguarded argument walk for
+    // every call, including writes in its executed delay slot.
     const auto &Call = *D.Op;
     if (CheckAllArguments && Frames && Call.Opcode == NdOp::CALL &&
         Call.NumInputs == 1 && Call.Inputs[0].isConst() && Call.CallSiteId &&
@@ -1308,8 +1309,8 @@ bool hasMIPSSourceReturnTargets(
         Call.CalleeStackArgs <= 0 && Call.CalleeVariadicFrom < 0 &&
         Call.CalleeVariadicRegisterFrom < 0) {
       const auto TargetVA = Call.Inputs[0].ConstVal;
-      if (Frames->ArgumentResults &&
-          Frames->ArgumentResults->contains(TargetVA))
+      if (Frames->NonFrameResults &&
+          Frames->NonFrameResults->contains(TargetVA))
         return true;
       Frames->StoredResultTarget = TargetVA;
     }
@@ -1596,10 +1597,28 @@ bool hasMIPSSourceReturnTargets(
             TRI.IntReturnReg < Out.RegOff + Out.Size)
           Result = &Out;
       }
-      Frames->ReturnsArgumentExpression =
+      Frames->ReturnsNonFrameWord =
           Result && Result->RegOff == TRI.IntReturnReg &&
           Result->Size == TRI.FullRegWidth && IsNonFrame(*Result);
     }
+  }
+  if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
+      SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&
+      llvm::any_of(ImportedPointers, [](const auto &Pointer) {
+        return Pointer.Origin == MIPSImportedPointer::Allocation;
+      })) {
+    const auto Allocates = [&](const MedOp &Call) {
+      const auto It = Calls.find(&Call);
+      // A resize may keep an old buffer unrelated to the caller's arguments.
+      // Only malloc and calloc have exclusively size arguments.
+      return It != Calls.end() &&
+             It->second.PointerOrigin == MIPSImportedPointer::Allocation &&
+             Call.ScalarCallSignature &&
+             !Call.ScalarCallSignature->Scalars.front().Pointer &&
+             Call.Output.Size == TRI.PointerSize && IsNonFrame(Call.Output);
+    };
+    Frames->ReturnsNonFrameWord = mips::returnsAllocation(
+        Function, Target, Definitions, Graph, Allocates, Remaining);
   }
   if (Frames && BorrowEnd)
     Frames->WritesBelowEntry =

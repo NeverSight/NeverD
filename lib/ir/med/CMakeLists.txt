@@ -138,6 +138,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedFrameRegions.cpp
   pass/MedFrameSuffix.cpp
   pass/MedShiftedReturnPaths.cpp
+  pass/MIPS/MedMIPSAllocatedResult.cpp
   pass/MIPS/MedMIPSMergeValues.cpp
   pass/MIPS/MedMIPSGuardedCalls.cpp
   pass/MIPS/MedMIPSRecordFrame.cpp

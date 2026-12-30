@@ -37,9 +37,10 @@ struct MIPSReturnFrameFacts {
   const std::set<va_t> *ConfinedCallees = nullptr;
   bool WritesBelowEntry = false;
   bool NeedsCallees = false;
-  /// A leaf computed all of v0 from integer arguments and literals.
-  const std::set<va_t> *ArgumentResults = nullptr;
-  bool ReturnsArgumentExpression = false;
+  /// A completed callee supplies all of v0 from integer arguments, literals
+  /// or bound allocations. The caller still has to check its arguments.
+  const std::set<va_t> *NonFrameResults = nullptr;
+  bool ReturnsNonFrameWord = false;
   va_t StoredResultTarget = InvalidVA;
 };
 
