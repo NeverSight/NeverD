@@ -1690,6 +1690,61 @@ TEST(MIPSScalarCalls, ReturnedDestinationKeepsTheOriginOfItsArgument) {
   }
 }
 
+TEST(MIPSScalarCalls, TranslatedMessagesMayBeTheOriginalString) {
+  enum class Source { Caller, Frame, Patched };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Source S : {Source::Caller, Source::Frame, Source::Patched}) {
+      SCOPED_TRACE(int(S));
+      // The library returns the untranslated msgid when no translation
+      // exists. Saving its result must never publish a private address.
+      const uint32_t Caller[] = {0x67bdffd0,
+                                 0xffbf0028,
+                                 0xffb00020,
+                                 0x00e08025, // move s0,a3
+                                 0x24060005, // li a2,5
+                                 0x0c004058, // jal dcgettext
+                                 S == Source::Frame ? 0x67a50010u
+                                                    : 0u, // daddiu a1,sp,16
+                                 isMIPSN32(A) ? 0xae020000u : 0xfe020000u,
+                                 0x90420000, // lbu v0,0(v0)
+                                 0xdfb00020,
+                                 0xdfbf0028,
+                                 0x03e00008,
+                                 0x67bd0030};
+      auto Image = scalarImportImage(A, "dcgettext", Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      if (S == Source::Patched)
+        Image->BytePatchRanges.emplace_back(0x4000, 1);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success, S == Source::Caller) << Result.Error;
+        if (!Result.Success)
+          continue;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        unsigned Calls = 0;
+        for (const auto &Block : Result.MedFuncs.front().Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+              ++Calls;
+              ASSERT_TRUE(Op.ScalarCallSignature);
+              EXPECT_EQ(Op.ScalarCallSignature->ReturnKind, NdTypeKind::Ptr);
+              EXPECT_EQ(Op.NumInputs, 4u);
+            }
+        EXPECT_EQ(Calls, 1u);
+      }
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {

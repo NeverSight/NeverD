@@ -21,6 +21,14 @@ namespace neverd {
 struct LowFunc;
 struct MedFunc;
 
+/// The origin of a pointer returned by a bound call. A translated string
+/// may be any of the input messages or a string from the library's catalog.
+struct MIPSImportedPointer {
+  enum Kind { Destination, Message };
+  uint32_t CallSiteId;
+  Kind Origin;
+};
+
 /// One conversion's physical evidence, before call or frame projection.
 /// A second pass may use only completed first-pass bodies. A write
 /// boundary and the provenance of a returned word are independent facts.
@@ -56,8 +64,7 @@ void recoverMIPSTransferSpills(
 /// destination. It does not establish the actual destination or count.
 /// IsLocalEntry authenticates an independent classic procedure entry for
 /// a direct transfer that supplies the unchanged caller link and stack.
-/// ReturnedDestinations lists in order the call sites bound to an imported
-/// routine that returns its first pointer argument.
+/// ImportedPointers lists proven bindings in increasing call site order.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
@@ -67,7 +74,7 @@ bool hasMIPSSourceReturnTargets(
     llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
     MIPSReturnFrameFacts *Frames = nullptr,
     llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr,
-    llvm::ArrayRef<uint32_t> ReturnedDestinations = {});
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers = {});
 
 } // namespace neverd
 

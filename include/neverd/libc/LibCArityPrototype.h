@@ -15,6 +15,7 @@
 
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 
@@ -71,6 +72,20 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
       Function.Params.emplace_back("src", Pointer());
     if (Name != "strcpy" && Name != "strcat")
       Function.Params.emplace_back("n", Size());
+  } else if (libintlFormatArguments(Name)) {
+    const auto Lookup = Name.starts_with("__") ? Name.substr(2) : Name;
+    Function.ReturnType = Pointer();
+    if (Lookup.starts_with('d'))
+      Function.Params.emplace_back("domainname", Pointer());
+    if (Lookup.ends_with("ngettext")) {
+      Function.Params.emplace_back("msgid1", Pointer());
+      Function.Params.emplace_back("msgid2", Pointer());
+      Function.Params.emplace_back("n", Size());
+    } else {
+      Function.Params.emplace_back("msgid", Pointer());
+    }
+    if (Lookup.starts_with("dc"))
+      Function.Params.emplace_back("category", Integer());
   } else if (Name == "strlen" || Name == "strnlen" || Name == "mblen") {
     Function.ReturnType = Name == "mblen" ? Integer() : Size();
     Function.Params.emplace_back("s", Pointer());

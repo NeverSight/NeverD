@@ -3799,6 +3799,14 @@ of a0 and a2, including those in the delay slot. For n32 it matches the
 low word of each bound operand to the same full register definition.
 The exemption applies only to the destination of a bounded byte transfer.
 
+The GNU message lookup routines can return catalog storage or the original
+message when no translation is available. The call must be bound to the
+original import. Check every incoming argument, including both messages
+of a plural lookup and the target-width unsigned long count. A message
+in the current frame cannot qualify the result as external storage.
+The C writers retain the original function and argument list even when
+glibc supplies forwarding macros in optimized builds.
+
 The six integer conversions from `strtol` through `strtoumax` take a
 string, a pointer to the end pointer and an `int` base. The result of
 `strtol` or `strtoul` has the width of `long`. The signed and unsigned
@@ -3926,8 +3934,9 @@ argument area, and no argument or other store exposes the private frame.
 For a call with a bound scalar signature, an integer or floating-point
 result can supply numerical bytes to a spill once the call target and
 all arguments have independent non-frame origins. This covers only the
-declared result width. A pointer result or an untyped call cannot supply
-that proof. A spill must still leave every saved-link byte intact.
+declared result width. Pointer results require a separate proof of origin,
+such as the imported destination and message contracts above. A spill
+must still leave every saved-link byte intact.
 
 An untyped PIC call can observe argument-register writes that reach it,
 including its delay slot and loop backedges. On n32 and n64, a full-register

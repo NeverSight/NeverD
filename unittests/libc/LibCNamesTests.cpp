@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <math.h>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -697,7 +698,7 @@ TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
 TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
   for (uint16_t Bytes : {4, 8}) {
     SCOPED_TRACE(Bytes);
-    const auto Prototype = [&](const char *Name) {
+    const auto Prototype = [&](std::string_view Name) {
       return gnuScalarPrototype(Name, LibCVariant::GNU, Bytes);
     };
     const auto Length = Prototype("strlen");
@@ -800,6 +801,44 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
       EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
     }
     EXPECT_FALSE(Prototype("stpcpy"));
+    for (const std::string_view Name :
+         {"gettext", "dgettext", "dcgettext", "ngettext", "dngettext",
+          "dcngettext"}) {
+      SCOPED_TRACE(Name);
+      const auto Message = Prototype(Name);
+      ASSERT_TRUE(Message);
+      EXPECT_FALSE(Message->ReturnedParameter);
+      EXPECT_EQ(Message->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Message->ReturnType->Size, Bytes);
+      const bool Category = Name.starts_with("dc");
+      const bool Plural = Name.find('n') != std::string_view::npos;
+      const unsigned Strings = 1 + Name.starts_with("d") + Plural;
+      ASSERT_EQ(Message->Params.size(), Strings + Plural + Category);
+      for (unsigned I = 0; I < Strings; ++I) {
+        EXPECT_EQ(Message->Params[I].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Message->Params[I].second->Size, Bytes);
+      }
+      if (Plural) {
+        const auto &Count = Message->Params[Strings].second;
+        EXPECT_EQ(Count->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Count->Size, Bytes);
+        EXPECT_FALSE(Count->IsSigned);
+      }
+      if (Category) {
+        const auto &Index = Message->Params.back().second;
+        EXPECT_EQ(Index->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Index->Size, 4u);
+        EXPECT_TRUE(Index->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+    }
+    const auto Alias = Prototype("__dcgettext");
+    ASSERT_TRUE(Alias);
+    ASSERT_EQ(Alias->Params.size(), 3u);
+    EXPECT_EQ(Alias->Params[1].second->Kind, NdTypeKind::Ptr);
+    EXPECT_EQ(Alias->Params[2].second->Size, 4u);
+    EXPECT_FALSE(Prototype("gettext_local"));
+    EXPECT_FALSE(Prototype("textdomain"));
     EXPECT_FALSE(Prototype("__strcpy_chk"));
     EXPECT_FALSE(Prototype("strlen_helper"));
     EXPECT_FALSE(Prototype("strtol_l"));

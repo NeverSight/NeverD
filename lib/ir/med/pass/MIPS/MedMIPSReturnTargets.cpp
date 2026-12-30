@@ -605,7 +605,7 @@ bool hasMIPSSourceReturnTargets(
     bool *PrivateStores, llvm::ArrayRef<uint64_t> SavedFPRs,
     llvm::function_ref<bool(va_t)> IsByteTransferSlot,
     MIPSReturnFrameFacts *Frames, llvm::function_ref<bool(va_t)> IsLocalEntry,
-    llvm::ArrayRef<uint32_t> ReturnedDestinations) {
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers) {
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
@@ -711,7 +711,7 @@ bool hasMIPSSourceReturnTargets(
   struct CallFrame {
     llvm::SmallVector<SourceABIValueLocation, 8> Inputs;
     unsigned NumericResultBytes = 0;
-    bool ReturnsDestination = false;
+    std::optional<MIPSImportedPointer::Kind> PointerOrigin;
   };
   std::map<const MedOp *, CallFrame> Calls;
   size_t Remaining = limits::ir::kSourceFrameAnalysisRemaining;
@@ -786,11 +786,15 @@ bool hasMIPSSourceReturnTargets(
                    !Signature->Scalars.empty() &&
                    Signature->Scalars.front().Pointer &&
                    Signature->Scalars.front().Bytes == TRI.PointerSize &&
-                   Op.CallSiteId && !Op.IsTailCall && !Op.DoesNotReturn)
-            Frame.ReturnsDestination =
-                std::binary_search(ReturnedDestinations.begin(),
-                                   ReturnedDestinations.end(), Op.CallSiteId);
-          if (Frame.ReturnsDestination && Op.NumInputs == 4)
+                   Op.CallSiteId && !Op.IsTailCall && !Op.DoesNotReturn) {
+            const auto It =
+                std::ranges::lower_bound(ImportedPointers, Op.CallSiteId, {},
+                                         &MIPSImportedPointer::CallSiteId);
+            if (It != ImportedPointers.end() && It->CallSiteId == Op.CallSiteId)
+              Frame.PointerOrigin = It->Origin;
+          }
+          if (Frame.PointerOrigin == MIPSImportedPointer::Destination &&
+              Op.NumInputs == 4)
             DestinationCalls[&Block].push_back(&Op - Block.Ops.data());
         } else {
           NativeCalls[&Block].push_back(&Op - Block.Ops.data());
@@ -1124,10 +1128,9 @@ bool hasMIPSSourceReturnTargets(
       case NdOp::INDIR_CALL:
         if (!QualifiedMemory && !MergeStores.empty())
           break;
-        // Follow a bound numerical result or the destination a call
-        // returns only after proving the target and every argument have
-        // no provenance in this frame. A pointer type alone says nothing
-        // about the origin of the address.
+        // A translated message may still point into one of the input
+        // strings. As with a returned destination or a numerical result,
+        // require the target and every argument to exclude this frame.
         if (UsedAllocator && isMIPSN32(Target) &&
             Op.Opcode == NdOp::INDIR_CALL && Op.Output.Kind == MedVar::Reg &&
             Op.Output.RegOff == TRI.IntReturnReg &&
@@ -1143,7 +1146,7 @@ bool hasMIPSSourceReturnTargets(
         if (const auto Call = Calls.find(&Op);
             Call != Calls.end() &&
             (First + Bytes <= Call->second.NumericResultBytes ||
-             (Call->second.ReturnsDestination &&
+             (Call->second.PointerOrigin &&
               First + Bytes <= TRI.PointerSize))) {
           Safe = IsNonFrame(Op.Inputs[0]);
           for (size_t I = 0; Safe && I < Call->second.Inputs.size(); ++I)

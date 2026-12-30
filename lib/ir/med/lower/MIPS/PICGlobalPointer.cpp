@@ -11,6 +11,7 @@
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/libc/LibCArityPrototype.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
@@ -479,14 +480,14 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   return Projected;
 }
 
-bool returnsMIPSImportedDestination(const BinaryImage &Image, va_t Entry,
-                                    va_t Target,
-                                    const std::map<va_t, va_t> *Sources,
-                                    const std::set<va_t> *Overrides) {
+std::optional<MIPSImportedPointer::Kind>
+mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
+                          const std::map<va_t, va_t> *Sources,
+                          const std::set<va_t> *Overrides) {
   if (!Image.isELF() || Image.IsRelocatable ||
       Image.functionHasBytePatch(Entry) ||
       importOwnRoutine(Image, Sources, Target))
-    return false;
+    return std::nullopt;
   const Import *Bound = Image.findImportAt(Target);
   if (!Bound)
     Bound = Image.findImportStubAt(Target);
@@ -495,10 +496,14 @@ bool returnsMIPSImportedDestination(const BinaryImage &Image, va_t Entry,
       (Overrides &&
        (Overrides->contains(Target) || Overrides->contains(Bound->IATAddr))) ||
       importCalleeName(Image, Target) != Bound->Name)
-    return false;
+    return std::nullopt;
   const auto Prototype = libc::gnuScalarPrototype(
       Bound->Name, libc::libcVariantOf(Image), Image.getPointerSize());
-  return Prototype && Prototype->ReturnedParameter == 0;
+  if (Prototype && Prototype->ReturnedParameter == 0)
+    return MIPSImportedPointer::Destination;
+  if (Prototype && libc::libintlFormatArguments(Bound->Name))
+    return MIPSImportedPointer::Message;
+  return std::nullopt;
 }
 
 } // namespace neverd

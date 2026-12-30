@@ -2748,7 +2748,7 @@ MedFunc LowToMedConverter::convertFunction(
   NextVarId = 0;
   // Record the original binding while a captured register target still
   // names its slot. Keep the indirect call and its actual return value.
-  llvm::SmallVector<uint32_t, 2> ReturnedDestinations;
+  llvm::SmallVector<MIPSImportedPointer, 2> ImportedPointers;
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -4396,10 +4396,11 @@ MedFunc LowToMedConverter::convertFunction(
           !TailCall && LOp.NumInputs) {
         const va_t Target =
             LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
-        if (Target && returnsMIPSImportedDestination(*Image, Low.Entry, Target,
-                                                     CallArgumentSources,
-                                                     UserPrototypeCallees))
-          ReturnedDestinations.push_back(MOp.CallSiteId);
+        if (Target)
+          if (const auto Origin = mipsImportedPointerOrigin(
+                  *Image, Low.Entry, Target, CallArgumentSources,
+                  UserPrototypeCallees))
+            ImportedPointers.push_back({MOp.CallSiteId, *Origin});
       }
       if (isMIPS(TheArch) && !isMIPS64(TheArch) && MOp.ScalarCallSignature &&
           MOp.ScalarCallSignature->MIPS16Parameters &&
@@ -4986,7 +4987,7 @@ MedFunc LowToMedConverter::convertFunction(
               ? &PrivateSaves
               : nullptr,
           SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry,
-          ReturnedDestinations);
+          ImportedPointers);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {
