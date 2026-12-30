@@ -4135,6 +4135,63 @@ TEST_F(SessionCAPITest, RepeatedBoundedMissDoesNotReadTheBodyAgain) {
   EXPECT_EQ(Page(First), Known);
 }
 
+TEST_F(SessionCAPITest, BoundedMissesSurviveSwitchingEntriesAndExpire) {
+  // Independent views need the caller to choose a width for these results.
+  const std::string Body("\xb8\x07\x00\x00\x00\xc3", 6);
+  const size_t Capacity = neverd::fast::limits::kMaxIndependentViewFunctions;
+  std::string Code;
+  for (size_t I = 0; I <= Capacity; ++I)
+    Code += Body;
+  const auto Input =
+      write("fast-switch.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const auto Address = [&](size_t I) {
+    return neverd_session_entry_addr(Session) + I * Body.size();
+  };
+  for (size_t I = 0; I <= Capacity; ++I)
+    if (neverd_func_find_by_addr(Session, Address(I)) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Address(I)), 0);
+
+  const auto Page = [&](size_t I) {
+    return takeString(
+        neverd_ir_view_json(Session, Address(I), "fast-bounded", 0, 8));
+  };
+  std::vector<std::string> Misses;
+  for (size_t I = 0; I < Capacity; ++I) {
+    Misses.push_back(Page(I));
+    ASSERT_NE(Misses.back().find("needs_full_fast_analysis"),
+              std::string::npos);
+  }
+  auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.FastView);
+  ASSERT_TRUE(State.FastView->Reader);
+  // Rebuilding the reader would disclose a second walk, even if the
+  // public result were identical.
+  State.FastView->Reader.reset();
+  for (size_t I = 0; I < Capacity; ++I)
+    EXPECT_EQ(Page(I), Misses[I]);
+  EXPECT_FALSE(State.FastView->Reader);
+
+  ASSERT_NE(Page(Capacity).find("needs_full_fast_analysis"), std::string::npos);
+  State.FastView->Reader.reset();
+  EXPECT_EQ(Page(1), Misses[1]);
+  EXPECT_FALSE(State.FastView->Reader);
+  EXPECT_EQ(Page(0), Misses[0]);
+  EXPECT_TRUE(State.FastView->Reader);
+  EXPECT_FALSE(State.FastView->Complete);
+
+  // Changing the facts invalidates even a recent negative result.
+  ASSERT_EQ(neverd_func_edit(Session, Address(Capacity),
+                             R"J({"type":"int specified(int n)"})J"),
+            0);
+  const auto Known = Page(Capacity);
+  ASSERT_NE(Known.find("instruction_anchors"), std::string::npos) << Known;
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  EXPECT_EQ(Page(Capacity), Known);
+  EXPECT_NE(Page(0).find("instruction_anchors"), std::string::npos);
+}
+
 TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   // Without an image nothing is read ahead.
   EXPECT_EQ(neverd_prepare_fast_view(Session), 0);
