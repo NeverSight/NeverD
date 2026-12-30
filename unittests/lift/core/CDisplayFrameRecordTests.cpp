@@ -902,6 +902,15 @@ TEST(CDisplayFrameRecord, OnlyConfinedImportedTransfersCanUseScalarLocals) {
       Check(8, true, false);
       Check(0, true, false);
       Check(16, true, false);
+      // A transfer can run beyond both independently accessed words.
+      // Neither can be a standalone local, but the shared record still
+      // names them and accounts for the remaining bytes of each copy.
+      const auto Wider = Check(12, true, false);
+      if (LLVM) {
+        for (const auto *Field : {"uint64_t var_m30;", "uint8_t var_m28[4];",
+                                  "uint64_t var_m18;", "uint8_t var_m10[4];"})
+          EXPECT_NE(Wider.find(Field), std::string::npos) << Wider;
+      }
       Check(4, true, true);
       Check(4, false, false);
       if (Format == BinaryFormat::ELF)

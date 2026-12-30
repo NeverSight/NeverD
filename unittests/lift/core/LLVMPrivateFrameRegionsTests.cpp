@@ -524,6 +524,42 @@ out:
   L.runs("\nvoid use(void *p) {}\nint main(void) { return f(2) != 54; }\n");
 }
 
+TEST(LLVMFrameRegions, ACallCanObserveTheLowBitsOfASmallObject) {
+  // The entry stack pointer is eight past a multiple of sixteen. Passing
+  // the same pointer to a memory-only use needs no extra alignment.
+  for (const bool Observed : {true, false}) {
+    Lifted L("i64 @f()", at("p", -16) + R"(
+  %v = call i64 @use(ptr %p)
+  ret i64 %v
+)",
+             "declare i64 @use(ptr)");
+    ASSERT_TRUE(L.split(objects({{-16, -8, Observed ? 16u : 0u}})));
+    EXPECT_EQ(L.allocations(), Observed ? "frame:[16 x i8]/16{-16,-8@8}"
+                                        : "frame:[8 x i8]/8{-16,-8@0}");
+  }
+}
+
+TEST(LLVMFrameRegions, TheBorrowedResidueSurvivesTheMetadata) {
+  for (const uint64_t Alignment : {4, 8, 16, 1, 6, 32}) {
+    SCOPED_TRACE(Alignment);
+    Lifted L("i64 @f()", at("p", -13) + R"(
+  %v = call i64 @use(ptr %p)
+  ret i64 %v
+)",
+             "declare i64 @use(ptr)");
+    const bool Split = L.split(objects({{-13, -12, Alignment}}));
+    if (Alignment == 1 || Alignment == 6 || Alignment == 32) {
+      EXPECT_FALSE(Split);
+      continue;
+    }
+    ASSERT_TRUE(Split);
+    const auto Offset = Alignment == 16 ? 11 : 3;
+    EXPECT_EQ(L.allocations(), "frame:[" + std::to_string(Offset + 1) +
+                                   " x i8]/" + std::to_string(Alignment) +
+                                   "{-13,-12@" + std::to_string(Offset) + "}");
+  }
+}
+
 TEST(LLVMFrameRegions, TheStacksAlignmentAnswersAMask) {
   // `and rsp, -16` where the frame's bytes are.
   Lifted L("i64 @f(i64 %a)", R"(

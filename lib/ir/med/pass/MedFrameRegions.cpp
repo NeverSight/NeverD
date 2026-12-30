@@ -8,6 +8,8 @@
 
 #include "../X86/X64FrameLayout.h"
 #include "../abi/MedABIPassDetail.h"
+#include "MedFrameBorrow.h"
+#include "MedStackRecurrence.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
@@ -48,11 +50,13 @@ namespace {
 using ValueSet = llvm::DenseSet<MedValueKey, MedValueKeyInfo>;
 
 /// A run of bytes the function touches: an access, or the first byte of an
-/// address it hands on, whose extent nothing here says.
+/// address it hands on. A known transfer contributes both.
 struct Touch {
   int64_t Begin;
   int64_t End;
   bool Address;
+  /// Only a complete callee proof rules out a use below the address.
+  bool Forward = false;
 
   auto operator<=>(const Touch &) const = default;
 };
@@ -167,9 +171,12 @@ class RegionFinder {
 public:
   RegionFinder(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
                const BinaryImage &Image,
-               const std::optional<FrameByteRuns> &HandlerReads)
+               const std::optional<FrameByteRuns> &HandlerReads,
+               llvm::ArrayRef<FrameBorrow> Borrows,
+               const std::set<va_t> &UserPrototypes)
       : Func(Func), Original(Original), Image(Image),
-        HandlerReads(HandlerReads), TRI(getTargetRegInfo(Image.Arch)),
+        HandlerReads(HandlerReads), Borrows(Borrows),
+        UserPrototypes(UserPrototypes), TRI(getTargetRegInfo(Image.Arch)),
         Format(Image.abiFormat()),
         Layout(Image.ExceptionMetadata.GoModule
                    ? integerArgumentLayoutOf(Func, TRI)
@@ -186,6 +193,7 @@ private:
 
   void index();
   bool derives();
+  bool propagate(ValueSet &Addresses, std::vector<MedValueKey> &Work);
   bool simplifyAddresses();
   std::optional<int64_t> at(const MedVar &V) {
     return V.isConst() ? std::nullopt : Entry.offset(V);
@@ -203,7 +211,14 @@ private:
   bool pushes(const MedOp &Store) const;
   bool collectReserved();
   bool collectTouches();
+  FrameBorrow borrow(size_t Index) const {
+    return Borrows.empty() ? FrameBorrow::None : Borrows[Index];
+  }
+  unsigned transferPointers(const MedCallInfo &Call) const;
+  unsigned transferPointers(const MedOp &Site, const MedCallInfo *Call) const;
+  void handArgument(const MedVar &Arg, FrameBorrow Use, uint64_t Bytes = 0);
   void collectUse(const MedOp &Op, unsigned Input);
+  bool collectIndexedAccesses();
   void follow(const MedVar &V, int64_t Source);
   bool addressesByNumber();
   bool reachesPassingCall(const MedBlock &Block, size_t Index, int64_t Disp,
@@ -221,7 +236,14 @@ private:
     Touches.push_back(
         {Begin, Begin + int64_t(std::max<uint64_t>(Bytes, 1)), false});
   }
-  void hand(int64_t Disp) { Touches.push_back({Disp, Disp + 1, true}); }
+  void hand(int64_t Disp, bool Forward = false, uint64_t Bytes = 0) {
+    Touches.push_back({Disp, Disp + 1, true, Forward});
+    if (Bytes) {
+      touch(Disp, Bytes);
+      HasTransfer = true;
+    } else
+      OpenAddress = true;
+  }
   /// The first displacement from \p Disp on that the ABI aligns the stack to.
   int64_t stackAligned(int64_t Disp) const {
     constexpr auto Alignment = static_cast<int64_t>(kSyntheticStackAlignment);
@@ -250,11 +272,14 @@ private:
   void splitArgumentSlots(std::vector<FrameRegion> &Regions) const;
   void keepFences(std::vector<FrameRegion> &Regions) const;
   void joinAtEnds(std::vector<FrameRegion> &Regions) const;
+  void limitTransferTails(std::vector<FrameRegion> &Regions) const;
 
   MedFunc &Func;
   llvm::ArrayRef<LowBlock> Original;
   const BinaryImage &Image;
   const std::optional<FrameByteRuns> &HandlerReads;
+  llvm::ArrayRef<FrameBorrow> Borrows;
+  const std::set<va_t> &UserPrototypes;
   const TargetRegInfo &TRI;
   BinaryFormat Format;
   IntegerArgumentLayout Layout;
@@ -270,7 +295,7 @@ private:
   ValueSet Defined;
   ValueSet Observed;
   ValueSet Derived;
-  std::map<std::pair<int, int>, const MedCallInfo *> Calls;
+  std::map<std::pair<int, int>, size_t> Calls;
   std::map<int, size_t> BlockIndex;
   /// Each call's stack pointer and the bytes it passes from there, its
   /// callee's home slots with them.
@@ -289,6 +314,22 @@ private:
   /// Those callees are known to take, or a push took for them.
   std::vector<FrameRegion> Areas;
   std::vector<Touch> Touches;
+  /// Some address passes on without a proved extent, even if another
+  /// appearance of the same SSA value has one.
+  bool OpenAddress = false;
+  bool HasTransfer = false;
+  /// The addresses that may be read as numbers by another function.
+  llvm::SmallVector<int64_t, 4> LowBits;
+  bool MovingLowBits = false;
+  /// Memory operations with a moving address, not merely the address a
+  /// calculation starts with. Their widths belong to those operations.
+  llvm::SmallVector<MedVar, 4> Moving;
+  llvm::SmallVector<uint64_t, 4> Widths;
+  /// An index or a cursor advancing around a loop, not a choice between
+  /// two fixed addresses. Only the former can fill the interval between
+  /// its extreme displacements.
+  std::vector<MedValueKey> IndexRoots;
+  std::vector<MedValueKey> Differences;
   /// A store of an argument where its call finds it, or the read that stands
   /// for the callee's.
   struct ArgumentWord {
@@ -356,8 +397,8 @@ void RegionFinder::index() {
           Uses[medValueKey(Op.Inputs[I])].push_back({&Op, I});
     }
   }
-  for (const MedCallInfo &Call : Func.CallInfos) {
-    Calls.emplace(std::pair{Call.BlockId, Call.OpIdx}, &Call);
+  for (const auto &[Index, Call] : llvm::enumerate(Func.CallInfos)) {
+    Calls.emplace(std::pair{Call.BlockId, Call.OpIdx}, Index);
     for (const MedVar &Arg : Call.Args)
       if (!Arg.isConst() && Arg.Id >= 0)
         Arguments.insert(medValueKey(Arg));
@@ -395,6 +436,17 @@ bool RegionFinder::derives() {
           Add(Op.Inputs[I]);
     }
   }
+  return propagate(Derived, Work);
+}
+
+/// The same transport edges carry a frame address and a displacement
+/// made from one. Track the latter only where it feeds a moving access.
+bool RegionFinder::propagate(ValueSet &Addresses,
+                             std::vector<MedValueKey> &Work) {
+  const auto Add = [&](const MedVar &V) {
+    if (!V.isConst() && V.Id >= 0 && Addresses.insert(medValueKey(V)).second)
+      Work.push_back(medValueKey(V));
+  };
   while (!Work.empty()) {
     if (!Budget)
       return false;
@@ -630,6 +682,24 @@ bool RegionFinder::collectReserved() {
       }
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
+      const auto Call = Calls.find({Block.Id, int(I)});
+      const MedCallInfo *Info =
+          Call == Calls.end() ? nullptr : &Func.CallInfos[Call->second];
+      // A bound register argument often occurs twice: on the operation
+      // and in Args. Only the same value, width and position share the
+      // proof. A raw operand can also be the only view of an argument.
+      bool Unbound = false;
+      std::optional<unsigned> Physical;
+      for (unsigned P = 1; P < Op.NumInputs; ++P) {
+        const auto &Arg = Op.Inputs[P];
+        if (!derived(Arg) || (Info && detail::boundFrameInput(*Info, Op, P)))
+          continue;
+        if (!Physical)
+          Physical = Info ? 0 : transferPointers(Op, nullptr);
+        handArgument(Arg, FrameBorrow::Unknown,
+                     P <= *Physical ? Op.Inputs[Op.NumInputs - 1].ConstVal : 0);
+        Unbound = true;
+      }
       const auto SP = Stacks.find(&Op);
       const auto Stack = SP == Stacks.end() ? std::nullopt : at(SP->second);
       if (!Stack)
@@ -637,19 +707,23 @@ bool RegionFinder::collectReserved() {
       Outgoing Area{*Stack, *Stack + Layout.CallStackBase,
                     *Stack + Layout.CallStackBase};
       bool Known = true;
-      if (const auto Call = Calls.find({Block.Id, int(I)});
-          Call != Calls.end()) {
-        const MedCallInfo &Info = *Call->second;
-        Known = Info.StackArgumentsCounted;
+      if (Info) {
+        Known = Info->StackArgumentsCounted;
         const size_t Registers = Layout.Registers.size();
-        if (!Info.StackArgumentOffsets.empty()) {
-          for (const int64_t Offset : Info.StackArgumentOffsets)
+        if (!Info->StackArgumentOffsets.empty()) {
+          for (const int64_t Offset : Info->StackArgumentOffsets)
             Area.End = std::max(Area.End,
                                 Area.Home + Offset + int64_t(Layout.SlotBytes));
-        } else if (Layout.CallStackBase && Info.Args.size() > Registers) {
+        } else if (Layout.CallStackBase && Info->Args.size() > Registers) {
           // Each position has a register or a word of its own.
-          Area.End += int64_t(Info.Args.size() - Registers) * Layout.SlotBytes;
+          Area.End += int64_t(Info->Args.size() - Registers) * Layout.SlotBytes;
         }
+        // Arity identifies the outgoing words, not all the ways the
+        // callee can reach them. A separate pointer can lead back here.
+        const auto Use = borrow(Call->second);
+        if (Area.End > Area.Home && (Unbound || Use == FrameBorrow::Unknown ||
+                                     Use == FrameBorrow::Memory))
+          touch(Area.Home, uint64_t(Area.End - Area.Home));
       }
       int64_t &Taken = Counted.try_emplace(Area.Stack, Area.Home).first->second;
       if (Known)
@@ -698,7 +772,7 @@ bool RegionFinder::reachesPassingCall(const MedBlock &Block, size_t Index,
 /// object it starts in: where the first turn reaches a byte through it, that
 /// byte and the start lie in one.
 void RegionFinder::follow(const MedVar &V, int64_t Source) {
-  ValueSet Seen;
+  MedValueMap<int64_t> Seen;
   std::vector<std::pair<MedValueKey, int64_t>> Work{{medValueKey(V), Source}};
   const auto Reach = [&](int64_t Disp, uint64_t Bytes) {
     const int64_t Begin = std::min(Source, Disp);
@@ -714,8 +788,13 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
     --Budget;
     const auto [Key, Disp] = Work.back();
     Work.pop_back();
-    if (!Seen.insert(Key).second)
+    if (const auto [It, New] = Seen.try_emplace(Key, Disp); !New) {
+      // A back edge with a nonzero step changes the address on later
+      // iterations, even though each addition is by a constant.
+      if (It->second != Disp)
+        IndexRoots.push_back(Key);
       continue;
+    }
     if (Arguments.contains(Key))
       Reach(Disp, 1);
     if (const auto At = Joins.find(Key); At != Joins.end())
@@ -908,9 +987,11 @@ void RegionFinder::collectArgumentWords() {
       const auto Call = Calls.find({Block.Id, int(At)});
       if (*Slot >= Area.Home && *Slot + int64_t(Op.Output.Size) <= Area.End &&
           Call != Calls.end() &&
-          llvm::any_of(Call->second->Args, [&](const MedVar &Arg) {
-            return !Arg.isConst() && medValueKey(Arg) == medValueKey(Op.Output);
-          }))
+          llvm::any_of(Func.CallInfos[Call->second].Args,
+                       [&](const MedVar &Arg) {
+                         return !Arg.isConst() &&
+                                medValueKey(Arg) == medValueKey(Op.Output);
+                       }))
         ArgumentWords.push_back(
             {&Op, &Block, I, *Slot, *Slot + int64_t(Op.Output.Size)});
     }
@@ -989,11 +1070,15 @@ bool RegionFinder::isCallees(const ArgumentWord &Word) const {
 /// picks one of.
 void RegionFinder::settleArgumentWords() {
   const std::vector<FrameRegion> Kept = joined(Reserved);
-  std::vector<int64_t> Handed;
+  std::vector<int64_t> Handed, Backward;
   for (const Touch &T : Touches)
-    if (T.Address)
+    if (T.Address) {
       Handed.push_back(T.Begin);
+      if (!T.Forward)
+        Backward.push_back(T.Begin);
+    }
   llvm::sort(Handed);
+  llvm::sort(Backward);
   // An address leads as far as no reserved byte lies between: up from its own
   // place, and down where the word can be of the object it points into.
   const auto Leads = [&](int64_t Begin, int64_t End, bool Callees) {
@@ -1005,7 +1090,13 @@ void RegionFinder::settleArgumentWords() {
             : llvm::lower_bound(Handed, std::min(std::prev(Above)->End, Begin));
     if (From == Handed.end())
       return false;
-    return Callees ? *From < End : Above == Kept.end() || *From <= Above->Begin;
+    if (*From < End || Callees)
+      return *From < End;
+    // A forward borrow of a later field says nothing about any earlier
+    // word, even when the callee's full arity is unknown.
+    const auto Back = llvm::lower_bound(Backward, End);
+    return Back != Backward.end() &&
+           (Above == Kept.end() || *Back <= Above->Begin);
   };
   llvm::sort(ArgumentWords, [](const ArgumentWord &A, const ArgumentWord &B) {
     return std::tie(A.Begin, A.End) < std::tie(B.Begin, B.End);
@@ -1128,6 +1219,84 @@ void RegionFinder::collectGuards() {
           Guards.insert(*Slot);
 }
 
+/// A recovered argument list must still agree with its operation.
+unsigned RegionFinder::transferPointers(const MedCallInfo &Call) const {
+  if (!Call.ArgumentsFromPrototype || Call.SourceCallHint ||
+      Call.ArgumentsInCalleeRegisterOrder || Call.VarArgFixedCount >= 0 ||
+      !Call.TargetAddr)
+    return 0;
+  const auto Block = BlockIndex.find(Call.BlockId);
+  if (Block == BlockIndex.end())
+    return 0;
+  const auto &Ops = Func.Blocks[Block->second].Ops;
+  if (size_t(Call.OpIdx) >= Ops.size())
+    return 0;
+  const MedOp &Site = Ops[Call.OpIdx];
+  if (Site.Opcode != (Call.IsIndirect ? NdOp::INDIR_CALL : NdOp::CALL))
+    return 0;
+  for (unsigned I = 1; I < Site.NumInputs; ++I)
+    if (!detail::boundFrameInput(Call, Site, I))
+      return 0;
+  return transferPointers(Site, &Call);
+}
+
+/// Which leading arguments have the extent in the last one. A declaration
+/// or a complete register summary gives the positions; only an actual
+/// import gives the memory effects. A used result can carry an alias.
+unsigned RegionFinder::transferPointers(const MedOp &Site,
+                                        const MedCallInfo *Call) const {
+  if (Site.Dead || Site.IsTailCall || !Site.NumInputs || Site.SourceCallHint ||
+      Site.CalleeVariadicFrom >= 0 || Site.CalleeVariadicRegisterFrom >= 0 ||
+      (Site.Output.Size && !idle(Site.Output)))
+    return 0;
+  if (!Call && (Site.CalleeRegisterArgs != Site.NumInputs - 1 ||
+                Site.CalleeStackArgs != 0 || Site.CalleeVectorArgs > 0 ||
+                Site.CalleeVectorSlots || Site.X87ArgumentInput ||
+                Site.RegisterContract != CallRegisterContract::Platform))
+    return 0;
+  const llvm::ArrayRef<MedVar> Args =
+      Call ? llvm::ArrayRef<MedVar>(Call->Args)
+           : llvm::ArrayRef<MedVar>(Site.Inputs.data() + 1, Site.NumInputs - 1);
+  if (Args.empty() || !Args.back().isConst() || !Args.back().ConstVal ||
+      Args.back().Size != TRI.PointerSize)
+    return 0;
+  const auto Lookup = [&](const MedVar &V) -> const MedOp * {
+    const auto D = Definitions.find(medValueKey(V));
+    return D == Definitions.end() ? nullptr : D->second;
+  };
+  // A classified borrow has already checked the binding at this site.
+  const va_t Target = Call && !Borrows.empty()
+                          ? Call->TargetAddr
+                          : frameBorrowImport(Func, Image, Site, Lookup);
+  if (!Target || (Call && Target != Call->TargetAddr) ||
+      UserPrototypes.count(Target))
+    return 0;
+  return importBytePointerCount(Image, Target, Args.size());
+}
+
+/// A callee may inspect an address even if its caller never masks it.
+/// Only a proof of what the callee does with it can rule that out.
+void RegionFinder::handArgument(const MedVar &Arg, FrameBorrow Use,
+                                uint64_t Bytes) {
+  const bool MayReadBits =
+      Use != FrameBorrow::Forward && Use != FrameBorrow::Memory;
+  if (const auto Disp = at(Arg)) {
+    if (Bytes &&
+        (Arg.Size != TRI.PointerSize || *Disp >= 0 || !llvm::isInt<32>(*Disp) ||
+         *Disp < std::min(-Func.FrameSize, LowestStack) ||
+         Bytes > uint64_t(-*Disp)))
+      Bytes = 0;
+    hand(*Disp, Use == FrameBorrow::Forward, Bytes);
+    // A verified byte transfer observes the contents, not the pointer's
+    // value. This applies to this operand only, not other uses of the address.
+    if (MayReadBits && !Bytes)
+      LowBits.push_back(*Disp);
+  } else {
+    OpenAddress = true;
+    MovingLowBits |= MayReadBits;
+  }
+}
+
 /// Finds the bytes the function touches, but for the words arguments travel in.
 bool RegionFinder::collectTouches() {
   collectArgumentWords();
@@ -1155,16 +1324,98 @@ bool RegionFinder::collectTouches() {
           if (derived(Op.Inputs[I]))
             collectUse(Op, I);
   }
-  for (const MedCallInfo &Call : Func.CallInfos)
-    for (const MedVar &Arg : Call.Args)
-      if (derived(Arg))
-        if (const auto Disp = at(Arg))
-          hand(*Disp);
+  for (const auto &[Index, Call] : llvm::enumerate(Func.CallInfos)) {
+    const FrameBorrow Use = borrow(Index);
+    std::optional<unsigned> Pointers;
+    for (const auto &[I, Arg] : llvm::enumerate(Call.Args)) {
+      if (!derived(Arg))
+        continue;
+      if (!Pointers)
+        Pointers = Borrows.empty() || Use == FrameBorrow::Import
+                       ? transferPointers(Call)
+                       : 0;
+      handArgument(Arg, Use, I < *Pointers ? Call.Args.back().ConstVal : 0);
+    }
+  }
   if (HandlerReads)
     for (const auto &[Begin, End] : *HandlerReads)
       touch(Begin, uint64_t(End - Begin));
   if (Func.IsVariadic)
     joinUnnamedArguments();
+  return Budget && collectIndexedAccesses();
+}
+
+/// The last possible start is not the end of an access. Account for the
+/// entire interval before deciding that a word is only passed to a callee
+/// or that a saved register separates objects. A bound is not evidence of
+/// storage outside the machine frame.
+bool RegionFinder::collectIndexedAccesses() {
+  if (Moving.empty() || IndexRoots.empty())
+    return true;
+  ValueSet Varying;
+  Varying.insert(IndexRoots.begin(), IndexRoots.end());
+  if (!propagate(Varying, IndexRoots))
+    return false;
+  // follow() has already accounted for each fixed arm and the width at
+  // each use. Taking their convex hull could connect unrelated objects
+  // through a saved register which neither arm touches.
+  size_t Count = 0;
+  for (size_t I = 0; I < Moving.size(); ++I)
+    if (Varying.contains(medValueKey(Moving[I]))) {
+      Moving[Count] = Moving[I];
+      Widths[Count++] = Widths[I];
+    }
+  if (!Count)
+    return true;
+  Moving.resize(Count);
+  Widths.resize(Count);
+  auto Ranges =
+      entryStackOffsetRanges(Func, Moving, Image.Arch, Format, Func.EntryKind);
+  llvm::SmallVector<bool, 4> FromWalk;
+  if (llvm::is_contained(Ranges, std::nullopt)) {
+    for (const auto &Range : Ranges)
+      FromWalk.push_back(!Range);
+    boundCountedFrameCursors(Func, Moving, Ranges, Entry, Budget);
+  }
+  const int64_t First = std::min(-Func.FrameSize, LowestStack);
+  const int64_t Last = std::max<int64_t>(Func.FrameHeadroom, 0);
+  ValueSet Relative;
+  if (!Differences.empty()) {
+    Relative.insert(Differences.begin(), Differences.end());
+    if (!propagate(Relative, Differences))
+      return false;
+  }
+  for (const auto &[I, Address] : llvm::enumerate(Moving)) {
+    const auto &Range = Ranges[I];
+    const uint64_t Bytes = Widths[I];
+    // An ordinary index picks a byte of the objects kept together below.
+    // After subtracting a variable origin even the starting place can be
+    // lost. Keep the layout unless the displacement is proved independently.
+    if (!Range || Range->Min < First || Range->Min >= Last) {
+      if (Relative.contains(medValueKey(Address)))
+        return false;
+      continue;
+    }
+    // An independent bound on a starting index and on a trip count may
+    // extend far beyond the frame. It still proves where the walk starts,
+    // not that the program uses every saved register and incoming slot as
+    // storage. Keep the objects together and protect outgoing words above
+    // that lower bound, just as for an ordinary indexed base.
+    if (!FromWalk.empty() && FromWalk[I] && Range->Max >= Last &&
+        Relative.contains(medValueKey(Address))) {
+      hand(Range->Min);
+      touch(Range->Min, Bytes);
+      continue;
+    }
+    // A direct index can select a byte in a saved word even if its
+    // bound also includes addresses above the frame.
+    const int64_t Top = std::min(Range->Max, Last);
+    // Like the fixed displacements below, both ends must fit the
+    // materialized frame. Check before taking their signed distance.
+    if (!llvm::isInt<32>(Range->Min) || !llvm::isInt<32>(Top))
+      return false;
+    touch(Range->Min, uint64_t(Top - Range->Min) + (Top < Last ? Bytes : 0));
+  }
   return Budget != 0;
 }
 
@@ -1191,25 +1442,38 @@ void RegionFinder::joinUnnamedArguments() {
 /// Notes what \p Op does with the frame address it takes as \p Input. One
 /// whose place nothing here says was noted where the function chose it.
 void RegionFinder::collectUse(const MedOp &Op, unsigned Input) {
+  // collectReserved accounted for operands not also in the argument
+  // list. The target itself is not an argument.
+  if (Input && (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
+    return;
   const auto Disp = at(Op.Inputs[Input]);
+  const auto Access = [&](uint64_t Bytes) {
+    if (Disp)
+      touch(*Disp, Bytes);
+    else {
+      Moving.push_back(Op.Inputs[Input]);
+      Widths.push_back(std::max<uint64_t>(Bytes, 1));
+    }
+  };
   switch (Op.Opcode) {
   case NdOp::LOAD:
-    if (!Disp || Op.ReturnAddressRead || Travels.contains(&Op) ||
+    if (Op.ReturnAddressRead || Travels.contains(&Op) ||
         (idle(Op.Output) && !Op.SourceObserved))
       return;
-    touch(*Disp, Op.Output.Size);
-    if (*Disp >= 0)
+    Access(Op.Output.Size);
+    if (Disp && *Disp >= 0)
       ReadHomes.insert(*Disp);
     return;
   case NdOp::STORE:
-    if (!Disp || Travels.contains(&Op))
+    if (Travels.contains(&Op))
       return;
     if (Input) {
-      hand(*Disp);
+      if (Disp)
+        hand(*Disp);
       return;
     }
-    touch(*Disp, Op.Inputs[1].Size);
-    if (*Disp >= 0)
+    Access(Op.Inputs[1].Size);
+    if (Disp && *Disp >= 0)
       StoredHomes.insert(*Disp);
     return;
   case NdOp::COPY:
@@ -1235,7 +1499,12 @@ void RegionFinder::collectUse(const MedOp &Op, unsigned Input) {
     const MedVar &Other = Op.Inputs[1 - Input];
     if (Op.Opcode == NdOp::INT_SUB && (Input || derived(Other)))
       return;
-    Indexed |= !Other.isConst();
+    if (!Other.isConst()) {
+      if (Op.Opcode == NdOp::INT_SUB)
+        Differences.push_back(medValueKey(Op.Output));
+      IndexRoots.push_back(medValueKey(Op.Output));
+      Indexed = true;
+    }
     return;
   }
   case NdOp::INT_AND:
@@ -1251,24 +1520,25 @@ void RegionFinder::collectUse(const MedOp &Op, unsigned Input) {
     }
     if (Disp)
       hand(*Disp);
+    IndexRoots.push_back(medValueKey(Op.Output));
     Indexed = true;
     return;
   }
   default:
     break;
   }
-  if (!Disp)
-    return;
   if (const auto Update = lockedUpdate(Op, Input)) {
     // One on the return address goes to the compiled function's own.
     if (Op.SourceReturnSlotOffset)
       return;
-    if (Update->Keeps && idle(Op.Output))
+    if (Disp && Update->Keeps && idle(Op.Output))
       Fences.push_back({*Disp, *Disp + int64_t(Update->Bytes)});
     else
-      touch(*Disp, Update->Bytes);
+      Access(Update->Bytes);
     return;
   }
+  if (!Disp)
+    return;
   if (comparesValues(Op.Opcode) && !Op.Inputs[1 - Input].isConst() &&
       !idle(Op.Output))
     Compared.insert(*Disp);
@@ -1469,6 +1739,31 @@ bool RegionFinder::pointsOutside() const {
   });
 }
 
+/// When every handed address has a byte count, the last access (including
+/// those by the transfers themselves) bounds the private storage they
+/// need. Do not move a start or close a hole between two observed bytes.
+void RegionFinder::limitTransferTails(std::vector<FrameRegion> &Regions) const {
+  if (OpenAddress || !HasTransfer || Indexed || ByNumber || !Moving.empty() ||
+      !Compared.empty() || !Fences.empty() || !Guards.empty() ||
+      !HandlerReads || !HandlerReads->empty() || Func.IsVariadic)
+    return;
+  auto It = Touches.begin();
+  for (FrameRegion &R : Regions) {
+    if (R.End > 0)
+      break;
+    while (It != Touches.end() && It->Begin < R.Begin)
+      ++It;
+    bool Transferred = false;
+    int64_t End = R.Begin;
+    for (; It != Touches.end() && It->Begin < R.End; ++It) {
+      Transferred |= It->Address;
+      End = std::max(End, It->End);
+    }
+    if (Transferred && End < R.End)
+      R.End = End;
+  }
+}
+
 /// Divides the frame where reserved bytes lie between its objects.
 std::vector<FrameRegion> RegionFinder::partition() {
   settleArgumentWords();
@@ -1480,6 +1775,15 @@ std::vector<FrameRegion> RegionFinder::partition() {
     Touches.erase(std::unique(Touches.begin(), Touches.end()), Touches.end());
     int64_t Begin =
         std::min({Touches.front().Begin, -Func.FrameSize, LowestStack});
+    // An uncounted outgoing area may extend beyond the last word the
+    // ABI guarantees. Do not duplicate its unused prefix when every
+    // address handed on is known to lead only forward. An interior
+    // pointer or an independent observer keeps the original boundary.
+    if (!Indexed && !ByNumber && HandlerReads && HandlerReads->empty() &&
+        llvm::any_of(Touches, [](const Touch &T) { return T.Forward; }) &&
+        llvm::none_of(Touches,
+                      [](const Touch &T) { return T.Address && !T.Forward; }))
+      Begin = Touches.front().Begin;
     int64_t End = Func.FrameHeadroom;
     for (const Touch &T : Touches)
       End = std::max(End, T.End);
@@ -1489,7 +1793,7 @@ std::vector<FrameRegion> RegionFinder::partition() {
     };
     for (const FrameRegion &Run : separators()) {
       Add(Begin, Run.Begin);
-      Begin = Run.End;
+      Begin = std::max(Begin, Run.End);
     }
     Add(Begin, End);
     splitAtEntry(Regions);
@@ -1507,6 +1811,7 @@ std::vector<FrameRegion> RegionFinder::partition() {
   });
   keepFences(Regions);
   joinAtEnds(Regions);
+  limitTransferTails(Regions);
   return Regions;
 }
 
@@ -1563,6 +1868,18 @@ FrameRegions RegionFinder::settle() {
     return std::nullopt;
   FrameObjects Objects;
   Objects.Regions = partition();
+  llvm::sort(LowBits);
+  for (auto [I, Region] : llvm::enumerate(Objects.Regions)) {
+    const auto First = llvm::lower_bound(LowBits, Region.Begin);
+    // At a shared boundary the address belongs to the following region.
+    const bool IncludesEnd = I + 1 == Objects.Regions.size() ||
+                             Objects.Regions[I + 1].Begin > Region.End;
+    if (MovingLowBits ||
+        (First != LowBits.end() &&
+         (*First < Region.End || (*First == Region.End && IncludesEnd))))
+      Region.BorrowAlignment =
+          guaranteedEntryStackAlignment(Image.Arch, Format, Func.EntryKind);
+  }
   Objects.Indexed = Indexed;
   Objects.ByNumber = ByNumber;
   Objects.ReturnsAgain =
@@ -1592,12 +1909,13 @@ handlerReads(const MedFunc &Func, const BinaryImage &Image,
 
 } // namespace
 
-FrameRegions
-settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
-                   const BinaryImage &Image,
-                   const std::map<va_t, FrameByteRuns> &CallbackReads) {
+FrameRegions settleFrameRegions(
+    MedFunc &Func, llvm::ArrayRef<LowBlock> Original, const BinaryImage &Image,
+    const std::map<va_t, FrameByteRuns> &CallbackReads,
+    llvm::ArrayRef<FrameBorrow> Borrows, const std::set<va_t> &UserPrototypes) {
   const auto Reads = handlerReads(Func, Image, CallbackReads);
-  return RegionFinder(Func, Original, Image, Reads).settle();
+  return RegionFinder(Func, Original, Image, Reads, Borrows, UserPrototypes)
+      .settle();
 }
 
 } // namespace neverd
