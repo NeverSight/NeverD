@@ -11,6 +11,8 @@
 
 #include "FastGraph.h"
 
+#include "neverd/fast/Limits.h"
+
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
@@ -18,6 +20,104 @@
 
 using namespace neverd;
 using namespace neverd::fast;
+
+// Combine two equal jumps and the edge to the parent into one jump.
+// Their lengths are 1, 3, 7, ... so a long climb can skip most parents
+// with a single link per block. Both arrays reuse the walk's scratch space.
+void FunctionGraph::indexDominator(uint32_t Id) {
+  auto &Length = BlockOf;
+  const auto Parent = Blocks[Id].Dominator;
+  if (Parent != NoBlock) {
+    const auto Next = DominatorJumps[Parent];
+    if (Next != NoBlock && Length[Parent] == Length[Next]) {
+      DominatorJumps[Id] = DominatorJumps[Next];
+      Length[Id] = 1 + 2 * Length[Parent];
+      return;
+    }
+  }
+  DominatorJumps[Id] = Parent;
+  Length[Id] = Parent == NoBlock ? 0 : 1;
+}
+
+void FunctionGraph::indexDominators() {
+  if (Order.size() < fast::limits::kMinDominatorJumpBlocks) {
+    DominatorJumps.clear();
+    return;
+  }
+  DominatorJumps.resize(Blocks.size());
+  BlockOf.resize(Blocks.size());
+  for (uint32_t Id : Order)
+    indexDominator(Id);
+}
+
+// Semi-NCA for a graph whose late edges invalidate the forward solution.
+// A chain of overlapping loops can otherwise require one full pass per
+// block. The DFS parent is in Dominator on entry. Number zero stands for
+// the common root above the function entry and all exception entries.
+void FunctionGraph::resolveIrreducible(llvm::ArrayRef<uint32_t> Preorder) {
+  struct Label {
+    uint32_t Number = 0;
+    uint32_t Ancestor = NoBlock;
+    uint32_t Best = 0;
+  };
+  std::vector<Label> Labels(Blocks.size());
+  for (uint32_t I = 0; I < Preorder.size(); ++I) {
+    const uint32_t Id = Preorder[I];
+    Labels[Id] = {I + 1, Blocks[Id].Dominator, 0};
+  }
+
+  // On the path from a later predecessor to the first ancestor numbered
+  // at most Stop, take the minimum semidominator, excluding that ancestor.
+  // Compress the path as we return. Stop only decreases, so every vertex
+  // skipped by a compressed link still contributes to the next minimum.
+  auto Minimum = [&](uint32_t From, uint32_t Stop) {
+    if (Labels[From].Number <= Stop)
+      return Labels[From].Number;
+    uint32_t Id = From;
+    while (Labels[Id].Ancestor != NoBlock &&
+           Labels[Labels[Id].Ancestor].Number > Stop) {
+      Stack.push_back(Id);
+      Id = Labels[Id].Ancestor;
+    }
+    while (!Stack.empty()) {
+      Label &L = Labels[Stack.back()];
+      Stack.pop_back();
+      const Label &Above = Labels[L.Ancestor];
+      L.Best = std::min(L.Best, Above.Best);
+      L.Ancestor = Above.Ancestor;
+    }
+    return Labels[From].Best;
+  };
+  auto &Semi = DominatorJumps;
+  for (uint32_t Id : llvm::reverse(Preorder)) {
+    Label &L = Labels[Id];
+    if (Id != Entry && !Blocks[Id].ExceptionEntry) {
+      L.Best = L.Number;
+      for (uint32_t Pred : preds(Blocks[Id]))
+        if (Labels[Pred].Number)
+          L.Best = std::min(L.Best, Minimum(Pred, L.Number));
+    }
+    Semi[Id] = L.Best ? Preorder[L.Best - 1] : NoBlock;
+  }
+
+  // The immediate dominator is the common ancestor of the DFS parent
+  // and the semidominator in the dominator tree. Both are on the DFS
+  // path to Id. In reverse postorder every parent already has its final
+  // links, and each semidominator slot can become a jump as we pass it.
+  for (uint32_t Id : Order) {
+    auto &Parent = Blocks[Id].Dominator;
+    if (Semi[Id] == NoBlock)
+      Parent = NoBlock;
+    else {
+      const uint32_t Stop = Blocks[Semi[Id]].OrderIndex;
+      while (Parent != NoBlock && Blocks[Parent].OrderIndex > Stop)
+        Parent = towardDominator(Parent, Stop);
+    }
+    indexDominator(Id);
+  }
+  if (Order.size() < fast::limits::kMinDominatorJumpBlocks)
+    DominatorJumps.clear();
+}
 
 void FunctionGraph::build(const ExploredFunction &Function,
                           llvm::ArrayRef<JumpCases> CaseTargets,
@@ -29,6 +129,8 @@ void FunctionGraph::build(const ExploredFunction &Function,
   Cases.clear();
   CaseIndices.clear();
   Order.clear();
+  EvaluationOrder.clear();
+  DominatorJumps.clear();
   Entry = NoBlock;
   Topological = true;
   if (N == 0)
@@ -141,24 +243,25 @@ void FunctionGraph::build(const ExploredFunction &Function,
     Total += B.PredCount;
     B.PredCount = 0;
   }
-  Preds.assign(Total, NoBlock);
+  Preds.resize(Total);
   for (uint32_t Id = 0; Id < Blocks.size(); ++Id)
     forEachSuccessor(Blocks[Id], [&](uint32_t S) {
       Block &To = Blocks[S];
       Preds[To.FirstPred + To.PredCount++] = Id;
     });
 
-  // Reverse post-order by an explicit stack: the post-order of the blocks
-  // Root reaches that no walk reached before, appended to Into, then
-  // reversed in place.
+  // Walk each tree of the forest in the same order for postorder and
+  // (when needed) preorder. Neither walk recurses on the host stack.
+  auto &Cursor = DominatorJumps;
   Cursor.assign(Blocks.size(), 0);
   Seen.assign(Blocks.size(), 0);
-  auto PostOrder = [&](uint32_t Root, std::vector<uint32_t> &Into) {
+  auto DepthFirst = [&](uint32_t Root, auto Enter, auto Finish) {
     if (Root == NoBlock || Seen[Root])
       return;
     Stack.clear();
     Stack.push_back(Root);
     Seen[Root] = 1;
+    Enter(Root, NoBlock);
     while (!Stack.empty()) {
       const uint32_t Id = Stack.back();
       const Block &B = Blocks[Id];
@@ -178,25 +281,31 @@ void FunctionGraph::build(const ExploredFunction &Function,
           S = B.Next;
         if (!Seen[S]) {
           Seen[S] = 1;
+          Enter(S, Id);
           Stack.push_back(S);
           Pushed = true;
           break;
         }
       }
       if (!Pushed) {
-        Into.push_back(Id);
+        Finish(Id);
         Stack.pop_back();
       }
     }
   };
-  PostOrder(Entry, Order);
+  auto PostOrder = [&](uint32_t Root) {
+    DepthFirst(
+        Root, [](uint32_t, uint32_t) {},
+        [&](uint32_t Id) { Order.push_back(Id); });
+  };
+  PostOrder(Entry);
   std::reverse(Order.begin(), Order.end());
   const size_t FromEntry = Order.size();
   unsigned Unwinding = 0;
   for (uint32_t Id = 0; Id < Blocks.size(); ++Id)
     if (Blocks[Id].ExceptionEntry && !Seen[Id]) {
       const size_t Begin = Order.size();
-      PostOrder(Id, Order);
+      PostOrder(Id);
       std::reverse(Order.begin() + Begin, Order.end());
       ++Unwinding;
     }
@@ -206,7 +315,6 @@ void FunctionGraph::build(const ExploredFunction &Function,
   // entries lead to comes after both, as one two ways from the entry lead
   // to does, and a pad after the calls that tell it what the unwinder puts
   // back.
-  EvaluationOrder.clear();
   if (Unwinding > 1) {
     Covering.clear();
     for (const ExploredFunction::LandingRange &Range : Function.LandingRanges) {
@@ -289,61 +397,94 @@ void FunctionGraph::build(const ExploredFunction &Function,
         Walk(Id);
     std::reverse(EvaluationOrder.begin() + FromEntry, EvaluationOrder.end());
   }
-  for (uint32_t I = 0; I < Order.size(); ++I)
-    Blocks[Order[I]].OrderIndex = I;
 
-  // Dominators, by the iteration of Cooper, Harvey and Kennedy over the
-  // reverse post-order. The roots hang off one root that is no block; a
-  // block whose nearest common dominator with a predecessor is that root
-  // has no dominator either.
+  // The first pass of Cooper, Harvey and Kennedy over reverse postorder.
+  // The entry and all exception entries have a common virtual root.
+  // Joins whose immediate dominator is this root have no parent block.
   constexpr uint32_t Unset = NoBlock - 1;
-  for (uint32_t Id : Order)
-    Blocks[Id].Dominator = Unset;
+  for (uint32_t I = 0; I < Order.size(); ++I) {
+    Block &B = Blocks[Order[I]];
+    B.OrderIndex = I;
+    B.Dominator = Unset;
+  }
   auto IsRoot = [&](uint32_t Id) {
     return Id == Entry || Blocks[Id].ExceptionEntry;
   };
+  if (Order.size() < fast::limits::kMinDominatorJumpBlocks)
+    DominatorJumps.clear();
   auto Intersect = [&](uint32_t A, uint32_t B) {
     while (A != B) {
       if (A == NoBlock || B == NoBlock)
         return NoBlock;
-      while (A != NoBlock && B != NoBlock &&
-             Blocks[A].OrderIndex > Blocks[B].OrderIndex)
-        A = Blocks[A].Dominator;
-      while (A != NoBlock && B != NoBlock &&
-             Blocks[B].OrderIndex > Blocks[A].OrderIndex)
-        B = Blocks[B].Dominator;
+      if (Blocks[A].Dominator == Blocks[B].Dominator)
+        return Blocks[A].Dominator;
+      const auto IndexA = Blocks[A].OrderIndex;
+      const auto IndexB = Blocks[B].OrderIndex;
+      if (IndexA > IndexB)
+        A = towardDominator(A, IndexB);
+      else
+        B = towardDominator(B, IndexA);
     }
     return A;
   };
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Order) {
-      uint32_t New = Unset;
-      if (IsRoot(Id)) {
-        Topological &= Blocks[Id].PredCount == 0;
-        New = NoBlock;
-      } else {
-        for (uint32_t Pred : preds(Blocks[Id])) {
-          if (Blocks[Pred].OrderIndex == NoBlock ||
-              Blocks[Pred].Dominator == Unset) {
-            Topological = false;
-            continue;
-          }
-          New = New == Unset ? Pred : Intersect(New, Pred);
+  // Only edges from later in the order can invalidate an earlier answer.
+  // Remember each such join once in the space used by the DFS.
+  auto &Headers = Stack;
+  Headers.clear();
+  for (uint32_t Id : Order) {
+    uint32_t New = Unset;
+    if (IsRoot(Id)) {
+      Topological &= Blocks[Id].PredCount == 0;
+      New = NoBlock;
+    } else if (Blocks[Id].PredCount == 1) {
+      // A reachable non-root was reached through this predecessor.
+      New = Preds[Blocks[Id].FirstPred];
+    } else {
+      for (uint32_t Pred : preds(Blocks[Id])) {
+        if (Blocks[Pred].OrderIndex == NoBlock ||
+            Blocks[Pred].Dominator == Unset) {
+          Topological = false;
+          if (Pred != Id && Blocks[Pred].OrderIndex != NoBlock &&
+              (Headers.empty() || Headers.back() != Id))
+            Headers.push_back(Id);
+          continue;
         }
-        if (New == Unset)
-          New = NoBlock;
+        New = New == Unset ? Pred : Intersect(New, Pred);
       }
-      if (New != Blocks[Id].Dominator) {
-        Blocks[Id].Dominator = New;
-        Changed = true;
-      }
+      if (New == Unset)
+        New = NoBlock;
     }
-    // On the first pass an unset predecessor is a back edge. If every
-    // input was final when visited, so is each computed dominator.
-    if (Topological)
-      break;
+    Blocks[Id].Dominator = New;
+    if (!DominatorJumps.empty())
+      indexDominator(Id);
   }
+  // A late predecessor changes a join only if the join's current
+  // parent fails to dominate that predecessor.
+  const bool Invalidated = llvm::any_of(Headers, [&](uint32_t Id) {
+    const Block &B = Blocks[Id];
+    if (B.Dominator == NoBlock)
+      return false;
+    for (uint32_t Pred : preds(B))
+      if (Blocks[Pred].OrderIndex > B.OrderIndex &&
+          Blocks[Pred].OrderIndex != NoBlock && !dominates(B.Dominator, Pred))
+        return true;
+    return false;
+  });
+  if (!Invalidated)
+    return;
+
+  // Replay the same forest only for irreducible flow. BlockOf has room
+  // for the preorder until indexDominator reuses it for jump lengths.
+  Cursor.assign(Blocks.size(), 0);
+  Seen.assign(Blocks.size(), 0);
+  size_t Count = 0;
+  auto Remember = [&](uint32_t Id, uint32_t Parent) {
+    Blocks[Id].Dominator = Parent;
+    BlockOf[Count++] = Id;
+  };
+  for (uint32_t Root : Order)
+    DepthFirst(Root, Remember, [](uint32_t) {});
+  resolveIrreducible(llvm::ArrayRef(BlockOf).take_front(Count));
 }
 
 bool FunctionGraph::wayTo(const FunctionGraph &Whole, uint32_t Last,
@@ -397,5 +538,6 @@ bool FunctionGraph::wayTo(const FunctionGraph &Whole, uint32_t Last,
     Blocks.push_back(B);
   }
   std::iota(Order.begin(), Order.end(), 0);
+  indexDominators();
   return Id != NoBlock;
 }

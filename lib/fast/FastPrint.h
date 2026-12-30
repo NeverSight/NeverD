@@ -823,6 +823,12 @@ private:
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
+  /// Children in the dominator tree, built lazily by unreached().
+  struct DominatorLinks {
+    uint32_t FirstChild = NoBlock;
+    uint32_t Sibling = NoBlock;
+  };
+  std::vector<DominatorLinks> Dominated;
   /// By block: for one that ends in a stack protector comparison, the
   /// block that follows when the guard is intact; and whether the block
   /// only reports an overwritten guard and is left out.

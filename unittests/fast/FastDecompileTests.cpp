@@ -9235,6 +9235,43 @@ TEST(FastDecompile, BothCopiesOfASharedReturnKeepItsInstruction) {
   EXPECT_EQ(Anchor["return 0xb;"], 0x40100du) << F.Text;
 }
 
+TEST(FastDecompile, RepeatedSharedReturnsKeepThePathPastEachChoice) {
+  // Each pair of arms sets a different result and joins at a return.
+  // The third path continues to the next pair. With a jump at the join,
+  // the return is in a separate block dominated by the one left out.
+  constexpr unsigned Choices = 128;
+  for (bool Forward : {false, true}) {
+    SCOPED_TRACE(Forward);
+    const uint8_t Skip = Forward ? 9 : 6;
+    const uint8_t Choice[] = {
+        0x85, 0xff,          // test edi,edi
+        0x74, 7,             // je second
+        0xb8, 8,    0, 0, 0, // mov eax,8
+        0xeb, 9,             // jmp join
+        0x85, 0xf6,          // second: test esi,esi
+        0x75, Skip,          // jne next
+        0xb8, 3,    0, 0, 0, // mov eax,3
+    };
+    std::vector<uint8_t> Code;
+    for (unsigned I = 0; I != Choices; ++I) {
+      Code.insert(Code.end(), std::begin(Choice), std::end(Choice));
+      if (Forward)
+        Code.insert(Code.end(), {0xeb, 1, 0xcc});  // join: jmp to ret
+      Code.insert(Code.end(), {0xc3, 0x01, 0xf7}); // ret; next: add edi,esi
+    }
+    Code.insert(Code.end(), {0xb8, 9, 0, 0, 0, 0xc3}); // mov eax,9; ret
+    const auto Text = decompileCode(Code, {{0x401000, "choices"}});
+    // At the nesting limit a jump can leave the value in the result
+    // register for a later return instead of spelling it there.
+    const size_t Carried = timesWritten(Text, "rax = 8;");
+    EXPECT_EQ(timesWritten(Text, "return rax;"), Carried);
+    EXPECT_EQ(timesWritten(Text, "return 8;") + Carried, Choices);
+    EXPECT_EQ(timesWritten(Text, "return 3;"), Choices);
+    EXPECT_EQ(timesWritten(Text, "return 9;"), 1u);
+    EXPECT_EQ(timesWritten(Text, "return"), 2 * Choices + 1);
+  }
+}
+
 // A register written in part before a call of a function read later, at
 // 0x401000:
 //

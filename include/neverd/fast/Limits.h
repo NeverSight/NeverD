@@ -33,6 +33,10 @@ inline constexpr size_t kMaxInferredEnds = 64;
 /// can grow it one word at a time until a distant start needs the map.
 inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 
+/// On smaller graphs short climbs cost less than building and restoring
+/// one extra link per reachable block. Both walks reach the same ancestor.
+inline constexpr size_t kMinDominatorJumpBlocks = 128;
+
 /// Target operations per chunk of a walk. One instruction can require
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;

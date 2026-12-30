@@ -6302,11 +6302,29 @@ uint32_t FunctionPrinter::firstWritten(llvm::ArrayRef<uint32_t> Blocks,
 }
 
 void FunctionPrinter::unreached(uint32_t Id) {
-  // Nothing reaches the block, so nothing reaches what only it leads to:
-  // none of those is written anywhere else either.
-  for (uint32_t Other : Graph->Order)
-    if (Graph->dominates(Id, Other))
-      Emitted[Other] = 1;
+  // Once a return has been written on its incoming edges, no text is
+  // needed for the return block or the blocks it dominates. Index the
+  // immediate dominators on the first such omission in this walk. Reading
+  // every block's chain for each omitted return can take cubic time.
+  if (Dominated.empty()) {
+    Dominated.resize(Graph->Blocks.size());
+    for (uint32_t Other : Graph->Order) {
+      const uint32_t Parent = Graph->Blocks[Other].Dominator;
+      if (Parent != NoBlock)
+        Dominated[Other].Sibling =
+            std::exchange(Dominated[Parent].FirstChild, Other);
+    }
+  }
+  // Emitted only grows during a walk. Consume each list once, even if
+  // another omitted block dominates a subtree we already visited.
+  llvm::SmallVector<uint32_t> Subtree{Id};
+  while (!Subtree.empty()) {
+    const uint32_t Root = Subtree.pop_back_val();
+    Emitted[Root] = 1;
+    for (uint32_t Child = std::exchange(Dominated[Root].FirstChild, NoBlock);
+         Child != NoBlock; Child = Dominated[Child].Sibling)
+      Subtree.push_back(Child);
+  }
 }
 
 uint32_t FunctionPrinter::sharedArm(uint32_t X) {
@@ -6466,6 +6484,7 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
 
 void FunctionPrinter::walk() {
   Emitted.assign(Graph->Blocks.size(), 0);
+  Dominated.clear();
   Around.clear();
   Level = 1;
   if (Dry) {
