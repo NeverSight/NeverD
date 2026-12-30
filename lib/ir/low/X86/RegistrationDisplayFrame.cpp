@@ -272,9 +272,15 @@ public:
     readLevelStores();
     readLocalUnwinds();
     moveLevelChangesToCalls();
-    if (!reloadFinallyRegisters() || !readLevels())
+    if (!readLevels())
       return;
+    // Prove each exit against the instructions that run before the call.
+    // A saved register may need a synthetic frame load at the call site.
+    // That capture models a load inside the finally, not a separate
+    // faulting instruction that can bypass it.
     readWaysOut();
+    if (!reloadFinallyRegisters())
+      return;
     readOwners();
     writeStretches();
     Func.RegistrationStates->Display = std::move(Facts);

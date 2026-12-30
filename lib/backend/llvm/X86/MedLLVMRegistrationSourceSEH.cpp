@@ -496,6 +496,33 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       return Loud.begin()->front();
     };
     auto Before = LevelOf(true);
+    // An outlined finally takes different arguments on the normal path and
+    // on unwind. Keep the normal call itself. Its argument stores can still
+    // belong to the old scope, but the call runs after leaving that scope.
+    if (!Before && !Plan.Owner && !Plan.Special &&
+        EmittedBlocks[Block.Id] == 1) {
+      for (const MedOp &Op : Block.Ops) {
+        if (Op.Dead || Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+            !Op.Inputs[0].isConst())
+          continue;
+        const auto Out = Facts.OutlinedCalls.find(Op.Addr);
+        if (Out == Facts.OutlinedCalls.end())
+          continue;
+        const auto Helper = Facts.OutlinedBodies.find(Out->second);
+        const auto Site = CallAt.find(Op.Addr);
+        if (Plan.Split || Helper == Facts.OutlinedBodies.end() ||
+            Helper->second != Op.Inputs[0].ConstVal || Site == CallAt.end() ||
+            Site->second->getParent() != Mapped.at(Block.Id))
+          return false;
+        Boundary = Op.Addr;
+        Plan.Split = Site->second;
+      }
+      if (Plan.Split) {
+        Before = LevelOf(true);
+        if (!Before)
+          return false;
+      }
+    }
     // A wait can end one protected stretch in the same block that
     // establishes another. Locate the unique wait in both representations
     // and permit only constant copies between it and the level change.
@@ -573,7 +600,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     }
     Plan.After =
         Plan.Split ? sourceLevels(In.back().Levels).front() : Plan.Level;
-    if (Plan.Special && Boundary < Block.EndAddr) {
+    if ((Plan.Special || Plan.Split) && Boundary < Block.EndAddr) {
       const auto After = LevelOf(false);
       if (!After)
         return false;
@@ -1159,7 +1186,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   for (const auto &[Id, Plan] : Plans)
     if (Plan.Split) {
       auto *Tail = Mapped.at(Id)->splitBasicBlock(Plan.Split->getIterator(),
-                                                  "seh.after.wait");
+                                                  "seh.after.scope");
       LevelOfBlock[Tail] = Plan.After;
     }
 
