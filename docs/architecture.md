@@ -30552,6 +30552,11 @@ to eight bytes occupy zero-padded words. Longer tokens use offsets
 into owned storage. During expansion, advance by the actual length
 after each copy and enforce the 512-byte limit including the type byte.
 
+For arm64 routine declarations, check the accepted symbol families and
+linker suffixes first. A read-only index then matches the remaining
+spelling exactly. Only a final decimal digit can end a ThinLTO module
+number. The full suffix and the eligible base name still need checking.
+
 For a kernel image without a separate export table, `imageFunctionNames`
 orders pointers to the symbols by address. It keeps the longest ordered
 run and merges the remaining symbols into it in source order at ties.

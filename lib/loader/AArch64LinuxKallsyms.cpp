@@ -23,6 +23,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/MathExtras.h"
@@ -81,11 +82,13 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   }
   // ThinLTO adds a decimal module ID to promoted local definitions.
   // Do not bind arbitrary clones: their argument lists can differ.
-  if (const auto [Base, Id] = Name.rsplit(".llvm.");
-      (Base == "do_idle" || Base == "__schedule" ||
-       Base == "flush_smp_call_function_queue") &&
-      !Id.empty() && llvm::all_of(Id, llvm::isDigit))
-    Name = Base;
+  if (!Name.empty() && llvm::isDigit(Name.back())) {
+    if (const auto [Base, Id] = Name.rsplit(".llvm.");
+        (Base == "do_idle" || Base == "__schedule" ||
+         Base == "flush_smp_call_function_queue") &&
+        !Id.empty() && llvm::all_of(Id, llvm::isDigit))
+      Name = Base;
+  }
   // Older Clang disambiguates identically named static trace helpers
   // with a decimal suffix when linking translation units.
   if (auto Id = Name; Id.consume_front("trace_cpu_idle_rcuidle.") &&
@@ -94,180 +97,239 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
                          !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
     return ABI::CPUIdlePoll;
-  return llvm::StringSwitch<std::optional<ABI>>(Name)
-      .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
-             ABI::CRC32)
-      .Cases(
-          {"__flush_dcache_area", "__inval_dcache_area", "sync_icache_aliases"},
-          ABI::AddressAndSize)
-      .Case("__sync_icache_dcache", ABI::PageTableEntry)
-      .Case("copy_to_user_page", ABI::CopyToUserPage)
-      .Case("clear_page", ABI::ClearPage)
-      .Cases({"__memcpy", "__memmove"}, ABI::MemoryCopy)
-      .Case("__memset", ABI::MemorySet)
-      .Case("copy_page", ABI::CopyPage)
-      .Case("copy_highpage", ABI::CopyHighPage)
-      .Case("copy_user_highpage", ABI::CopyUserHighPage)
-      .Cases({"fpsimd_save_state", "fpsimd_load_state", "__fpsimd_save_state",
-              "__fpsimd_restore_state"},
-             ABI::FPSIMDContext)
-      .Case("cpu_switch_to", ABI::TaskContextSwitch)
-      .Case("__cpu_suspend_enter", ABI::SuspendEnter)
-      .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
-      .Cases({"ret_from_fork", "__primary_switch", "__primary_switched",
-              "__mmap_switched", "secondary_entry", "secondary_startup",
-              "cpu_resume", "__bp_harden_hyp_vecs"},
-             ABI::TailBranchContinuation)
-      .Case("__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper)
-      .Case("__guest_enter", ABI::KVMGuestEntry)
-      .Case("__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD)
-      .Case("kvm_skip_instr32", ABI::KVMSkipInstruction32)
-      .Cases({"kvm_vgic_load", "kvm_vgic_put", "vgic_v3_load", "vgic_v3_put",
-              "kvm_timer_vcpu_load", "kvm_timer_vcpu_put"},
-             ABI::KVMVCPUOperation)
-      .Case("get_timer_map", ABI::KVMTimerMap)
-      .Case("create_hyp_mappings", ABI::KVMHypMappings)
-      .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
-      .Case("cpu_idle_poll", ABI::CPUIdlePoll)
-      .Case("cpuidle_select", ABI::CPUIdleSelect)
-      .Cases({"trace_cpu_idle", "trace_cpu_idle_rcuidle"}, ABI::TraceCPUIdle)
-      .Case("hrtimer_cancel", ABI::HRTimerCancel)
-      .Case("finish_task_switch", ABI::FinishTaskSwitch)
-      .Cases({"rcu_note_context_switch", "rcu_note_context_switch.cfi"},
-             ABI::RCUNoteContextSwitch)
-      .Case("rcu_prepare_for_idle", ABI::RCUPrepareForIdle)
-      .Case("sched_ttwu_pending", ABI::PendingWakeups)
-      .Case("ktime_get", ABI::KernelTime)
-      .Case("walt_ktime_clock", ABI::WALTClock)
-      .Case("wq_worker_waking_up", ABI::WorkerWakingUp)
-      .Case("warn_slowpath_null", ABI::WarnSlowpathNull)
-      .Case("fortify_panic", ABI::FortifyPanic)
-      .Case("__fortify_panic", ABI::FortifyPanicSizes)
-      .Case("tlb_remove_table", ABI::TLBRemoveTable)
-      .Case("get_safe_page", ABI::GetSafePage)
-      .Case("move_huge_pmd", ABI::MoveHugePMD)
-      .Case("__list_add_valid_or_report", ABI::ListAddCheck)
-      .Case("__list_del_entry_valid_or_report", ABI::ListDeleteCheck)
-      .Cases({"cpu_hyp_init_features", "cpu_init_hyp_mode"}, ABI::VoidFunction)
-      .Cases({"do_task_dead", "start_kernel"}, ABI::NoReturnVoidFunction)
+  // Nearly all embedded names miss. Index the fixed declarations once,
+  // keeping the family and suffix rules above this exact lookup.
+  static const llvm::StringMap<ABI> Fixed = {
+      {"__apply_alternatives", ABI::ApplyAlternatives},
+      {"__arm_smccc_hvc", ABI::SmcccQuirk},
+      {"__arm_smccc_smc", ABI::SmcccQuirk},
+      {"__arm_smccc_sve_check", ABI::SmcccSVECheck},
+      {"__bad_stack", ABI::MachineContinuation},
+      {"__bp_harden_hyp_vecs", ABI::TailBranchContinuation},
+      {"__cfi_slowpath", ABI::CFISlowPath},
+      {"__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic},
+      {"__clean_dcache_area_poc", ABI::AddressAndSize},
+      {"__clean_dcache_area_pop", ABI::AddressAndSize},
+      {"__clean_dcache_area_pou", ABI::AddressAndSize},
+      {"__cpu_suspend_enter", ABI::SuspendEnter},
+      {"__cpu_suspend_exit", ABI::VoidFunction},
+      {"__crc32c_le", ABI::CRC32},
+      {"__crc32c_le_base", ABI::CRC32},
+      {"__dma_clean_area", ABI::AddressAndSize},
+      {"__dma_flush_area", ABI::AddressAndSize},
+      {"__dma_inv_area", ABI::AddressAndSize},
+      {"__dma_map_area", ABI::DMAWithDirection},
+      {"__dma_unmap_area", ABI::DMAWithDirection},
+      // linux/interrupt.h. The routine can share its address with the
+      // boundary of the softirq entry section even on a BTF-enabled link.
+      {"__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper},
+      {"__flush_cache_user_range", ABI::RangeReturnsLong},
+      {"__flush_dcache_area", ABI::AddressAndSize},
+      {"__flush_icache_range", ABI::StartAndEnd},
+      {"__fortify_panic", ABI::FortifyPanicSizes},
+      {"__get_free_pages", ABI::AllocatePages},
+      {"__fpsimd_restore_state", ABI::FPSIMDContext},
+      {"__fpsimd_save_state", ABI::FPSIMDContext},
+      {"__guest_enter", ABI::KVMGuestEntry},
+      {"__guest_exit", ABI::MachineContinuation},
+      {"__guest_exit_panic", ABI::MachineContinuation},
+      {"__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD},
+      {"__inval_dcache_area", ABI::AddressAndSize},
+      {"__list_add_valid_or_report", ABI::ListAddCheck},
+      {"__list_del_entry_valid_or_report", ABI::ListDeleteCheck},
+      {"__memcpy", ABI::MemoryCopy},
+      {"__memmove", ABI::MemoryCopy},
+      {"__memset", ABI::MemorySet},
+      {"__mmap_switched", ABI::TailBranchContinuation},
+      {"__primary_switch", ABI::TailBranchContinuation},
+      {"__primary_switched", ABI::TailBranchContinuation},
+      {"__sanitizer_cov_trace_pc", ABI::VoidFunction},
+      {"__schedule", ABI::Schedule},
+      {"__secondary_switched", ABI::MachineContinuation},
+      {"__stack_chk_fail", ABI::VoidFunction},
+      {"__swpan_entry_el0", ABI::MachineContinuation},
+      {"__swpan_entry_el1", ABI::MachineContinuation},
+      {"__swpan_exit_el0", ABI::MachineContinuation},
+      {"__swpan_exit_el1", ABI::MachineContinuation},
+      {"__sync_icache_dcache", ABI::PageTableEntry},
+      // asm-generic/bug.h declares a returning void logger, even where
+      // printk returns int and panic never returns.
+      {"_printk", ABI::Printk},
+      {"_raw_spin_lock", ABI::RawSpinLock},
+      {"_raw_spin_lock_bh", ABI::RawSpinLock},
+      {"_raw_spin_lock_irq", ABI::RawSpinLock},
+      {"_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave},
+      {"_raw_spin_unlock", ABI::RawSpinLock},
+      {"_raw_spin_unlock_bh", ABI::RawSpinLock},
+      {"_raw_spin_unlock_irq", ABI::RawSpinLock},
+      {"_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore},
+      {"arch_cpu_idle", ABI::VoidFunction},
+      {"arch_cpu_idle.cfi", ABI::VoidFunction},
       // include/linux/cpu.h declares the terminal CPU hotplug hook.
-      .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
-      .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
-      .Case("kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg)
-      .Case("work_pending", ABI::UserReturnWork)
-      .Cases({"tramp_exit_native", "tramp_exit_compat"},
-             ABI::ExceptionTrampoline)
-      .Cases({"init_kernel_el", "init_el1", "init_el2"}, ABI::BootModeInit)
-      .Cases({"__arm_smccc_smc", "__arm_smccc_hvc"}, ABI::SmcccQuirk)
-      .Case("__arm_smccc_sve_check", ABI::SmcccSVECheck)
-      .Case("has_spectre_bhb_fw_mitigation",
-            ABI::SpectreBHBHasFirmwareMitigation)
-      .Cases({"__secondary_switched",
-              "__bad_stack",
-              "kretprobe_trampoline",
-              "ret_to_user",
-              "finish_ret_to_user",
-              "__guest_exit",
-              "__guest_exit_panic",
-              "el0_sync",
-              "el0_irq",
-              "el0_error",
-              "el0_sync_compat",
-              "el0_irq_compat",
-              "el0_error_compat",
-              "el0_irq_naked",
-              "el0_error_naked",
-              "el0_sync_invalid",
-              "el0_irq_invalid",
-              "el0_fiq_invalid",
-              "el0_error_invalid",
-              "el0_fiq_invalid_compat",
-              "el1_sync",
-              "el1_trap",
-              "el1_irq",
-              "el1_error",
-              "el1_sync_invalid",
-              "el1_irq_invalid",
-              "el1_fiq_invalid",
-              "el1_error_invalid",
-              "el2_sync",
-              "el2_error",
-              "__swpan_entry_el0",
-              "__swpan_entry_el1",
-              "__swpan_exit_el0",
-              "__swpan_exit_el1",
-              "mutate_to_vhe",
-              "enter_vhe",
-              "switch_to_vhe"},
-             ABI::MachineContinuation)
-      .Cases({"do_idle", "__cpu_suspend_exit", "__stack_chk_fail",
-              "rcu_irq_enter_irqson", "rcu_irq_exit_irqson", "schedule",
-              "task_work_run", "fpsimd_restore_current_state",
-              "fpsimd_save_user_state", "fpsimd_save_and_flush_cpu_state",
-              "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
-              "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
-              "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
-              "preempt_schedule", "preempt_schedule_notrace"},
-             ABI::VoidFunction)
-      .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
-      .Case("__schedule", ABI::Schedule)
-      .Case("warn_slowpath_fmt", ABI::WarnSlowpathFormat)
-      .Case("warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint)
-      .Cases({"printk", "_printk"}, ABI::Printk)
-      .Case("panic", ABI::Panic)
-      .Case("rcu_eqs_enter_common", ABI::RCUEnterCommon)
-      .Case("lock_release", ABI::LockRelease)
-      .Cases({"_raw_spin_lock", "_raw_spin_lock_irq", "_raw_spin_lock_bh",
-              "_raw_spin_unlock", "_raw_spin_unlock_irq",
-              "_raw_spin_unlock_bh"},
-             ABI::RawSpinLock)
-      .Case("_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave)
-      .Case("_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore)
-      .Cases({"rcu_irq_enter", "rcu_irq_exit", "rcu_irq_enter.cfi",
-              "rcu_irq_exit.cfi", "rcu_idle_enter.cfi", "rcu_idle_exit.cfi",
-              "irq_work_run", "irq_work_run.cfi", "arch_cpu_idle",
-              "arch_cpu_idle.cfi", "trace_hardirqs_on", "trace_hardirqs_off",
-              "quiet_vmstat", "quiet_vmstat.cfi", "__sanitizer_cov_trace_pc"},
-             ABI::VoidFunction)
-      .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
-              "arch_cpu_idle_exit", "ct_idle_enter", "ct_idle_exit",
-              "cpuhp_report_idle_dead", "default_idle_call",
-              "tick_nohz_idle_enter", "tick_nohz_idle_stop_tick",
-              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
-              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
-              "rcu_nocb_flush_deferred_wakeup", "schedule_idle"},
-             ABI::VoidFunction)
-      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init",
-              "tick_check_broadcast_expired"},
-             ABI::IntFunction)
-      .Case("psci_0_2_get_version", ABI::UnsignedFunction)
-      .Case("psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter)
-      .Case("__get_free_pages", ABI::AllocatePages)
-      .Case("arm64_notify_segfault", ABI::NotifySegfault)
-      .Case("do_notify_resume", ABI::NotifyResume)
-      .Case("cpu_logical_map", ABI::LogicalCPUMap)
-      .Case("read_sanitised_ftr_reg", ABI::FeatureRegister)
-      .Case("spectre_bhb_loop_affected", ABI::SpectreBHBLoops)
-      .Case("shmem_read_header", ABI::SCMIReadHeader)
-      .Case("__cfi_slowpath", ABI::CFISlowPath)
-      .Case("__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic)
-      .Case("uao_thread_switch", ABI::UserAccessOverride)
-      .Case("spectre_v4_enable_mitigation", ABI::EnableSpectreV4)
-      .Case("check_and_switch_context", ABI::SwitchMemoryContext)
-      .Case("__apply_alternatives", ABI::ApplyAlternatives)
-      .Cases({"__clean_dcache_area_poc", "__clean_dcache_area_pop",
-              "__clean_dcache_area_pou"},
-             ABI::AddressAndSize)
-      .Cases({"__dma_inv_area", "__dma_clean_area", "__dma_flush_area"},
-             ABI::AddressAndSize)
-      .Cases({"__dma_map_area", "__dma_unmap_area"}, ABI::DMAWithDirection)
-      .Case("__flush_icache_range", ABI::StartAndEnd)
-      .Case("__flush_cache_user_range", ABI::RangeReturnsLong)
-      .Case("invalidate_icache_range", ABI::RangeReturnsInt)
-      .Cases({"dcache_clean_inval_poc", "dcache_inval_poc", "dcache_clean_poc",
-              "dcache_clean_pop", "dcache_clean_pou"},
-             ABI::StartAndEnd)
-      .Default(std::nullopt);
+      {"arch_cpu_idle_dead", ABI::NoReturnVoidFunction},
+      {"arch_cpu_idle_enter", ABI::VoidFunction},
+      {"arch_cpu_idle_exit", ABI::VoidFunction},
+      {"arch_local_irq_enable", ABI::VoidFunction},
+      {"arm64_notify_segfault", ABI::NotifySegfault},
+      {"blkcg_maybe_throttle_current", ABI::VoidFunction},
+      {"check_and_switch_context", ABI::SwitchMemoryContext},
+      {"clear_page", ABI::ClearPage},
+      {"copy_highpage", ABI::CopyHighPage},
+      {"copy_page", ABI::CopyPage},
+      {"copy_to_user_page", ABI::CopyToUserPage},
+      {"copy_user_highpage", ABI::CopyUserHighPage},
+      {"cpu_do_resume", ABI::SuspendRegisters},
+      {"cpu_do_suspend", ABI::SuspendRegisters},
+      {"cpu_hyp_init_features", ABI::VoidFunction},
+      {"cpu_hyp_reinit", ABI::KVMCPUReinit},
+      {"cpu_idle_poll", ABI::CPUIdlePoll},
+      {"cpu_init_hyp_mode", ABI::VoidFunction},
+      {"cpu_logical_map", ABI::LogicalCPUMap},
+      {"cpu_pm_enter", ABI::IntFunction},
+      {"cpu_pm_exit", ABI::IntFunction},
+      {"cpu_resume", ABI::TailBranchContinuation},
+      {"cpu_switch_to", ABI::TaskContextSwitch},
+      {"cpuhp_report_idle_dead", ABI::VoidFunction},
+      {"cpuidle_select", ABI::CPUIdleSelect},
+      {"crc32_le", ABI::CRC32},
+      {"crc32_le_base", ABI::CRC32},
+      {"create_hyp_mappings", ABI::KVMHypMappings},
+      {"ct_idle_enter", ABI::VoidFunction},
+      {"ct_idle_exit", ABI::VoidFunction},
+      {"dcache_clean_inval_poc", ABI::StartAndEnd},
+      {"dcache_clean_poc", ABI::StartAndEnd},
+      {"dcache_clean_pop", ABI::StartAndEnd},
+      {"dcache_clean_pou", ABI::StartAndEnd},
+      {"dcache_inval_poc", ABI::StartAndEnd},
+      {"default_idle_call", ABI::VoidFunction},
+      {"do_idle", ABI::VoidFunction},
+      {"do_notify_resume", ABI::NotifyResume},
+      {"do_task_dead", ABI::NoReturnVoidFunction},
+      {"el0_error", ABI::MachineContinuation},
+      {"el0_error_compat", ABI::MachineContinuation},
+      {"el0_error_invalid", ABI::MachineContinuation},
+      {"el0_error_naked", ABI::MachineContinuation},
+      {"el0_fiq_invalid", ABI::MachineContinuation},
+      {"el0_fiq_invalid_compat", ABI::MachineContinuation},
+      {"el0_irq", ABI::MachineContinuation},
+      {"el0_irq_compat", ABI::MachineContinuation},
+      {"el0_irq_invalid", ABI::MachineContinuation},
+      {"el0_irq_naked", ABI::MachineContinuation},
+      {"el0_sync", ABI::MachineContinuation},
+      {"el0_sync_compat", ABI::MachineContinuation},
+      {"el0_sync_invalid", ABI::MachineContinuation},
+      {"el1_error", ABI::MachineContinuation},
+      {"el1_error_invalid", ABI::MachineContinuation},
+      {"el1_fiq_invalid", ABI::MachineContinuation},
+      {"el1_irq", ABI::MachineContinuation},
+      {"el1_irq_invalid", ABI::MachineContinuation},
+      {"el1_sync", ABI::MachineContinuation},
+      {"el1_sync_invalid", ABI::MachineContinuation},
+      {"el1_trap", ABI::MachineContinuation},
+      {"el2_error", ABI::MachineContinuation},
+      {"el2_sync", ABI::MachineContinuation},
+      {"enter_vhe", ABI::MachineContinuation},
+      {"finish_ret_to_user", ABI::MachineContinuation},
+      {"finish_task_switch", ABI::FinishTaskSwitch},
+      {"flush_smp_call_function_from_idle", ABI::VoidFunction},
+      {"flush_smp_call_function_queue", ABI::FlushSMPCallQueue},
+      {"fortify_panic", ABI::FortifyPanic},
+      {"fpsimd_load_state", ABI::FPSIMDContext},
+      {"fpsimd_restore_current_state", ABI::VoidFunction},
+      {"fpsimd_save_and_flush_cpu_state", ABI::VoidFunction},
+      {"fpsimd_save_state", ABI::FPSIMDContext},
+      {"fpsimd_save_user_state", ABI::VoidFunction},
+      {"get_safe_page", ABI::GetSafePage},
+      {"get_timer_map", ABI::KVMTimerMap},
+      {"has_spectre_bhb_fw_mitigation", ABI::SpectreBHBHasFirmwareMitigation},
+      {"hrtimer_cancel", ABI::HRTimerCancel},
+      {"init_el1", ABI::BootModeInit},
+      {"init_el2", ABI::BootModeInit},
+      {"init_kernel_el", ABI::BootModeInit},
+      {"invalidate_icache_range", ABI::RangeReturnsInt},
+      {"irq_work_run", ABI::VoidFunction},
+      {"irq_work_run.cfi", ABI::VoidFunction},
+      {"kretprobe_trampoline", ABI::MachineContinuation},
+      {"ktime_get", ABI::KernelTime},
+      {"kvm_arm_init_debug", ABI::VoidFunction},
+      {"kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg},
+      {"kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg},
+      {"kvm_skip_instr32", ABI::KVMSkipInstruction32},
+      {"kvm_timer_vcpu_load", ABI::KVMVCPUOperation},
+      {"kvm_timer_vcpu_put", ABI::KVMVCPUOperation},
+      {"kvm_vgic_init_cpu_hardware", ABI::VoidFunction},
+      {"kvm_vgic_load", ABI::KVMVCPUOperation},
+      {"kvm_vgic_put", ABI::KVMVCPUOperation},
+      {"lock_release", ABI::LockRelease},
+      {"mem_cgroup_handle_over_high", ABI::VoidFunction},
+      {"move_huge_pmd", ABI::MoveHugePMD},
+      {"mte_suspend_enter", ABI::VoidFunction},
+      {"mutate_to_vhe", ABI::MachineContinuation},
+      {"panic", ABI::Panic},
+      {"preempt_schedule", ABI::VoidFunction},
+      {"preempt_schedule_notrace", ABI::VoidFunction},
+      {"printk", ABI::Printk},
+      {"psci_0_2_get_version", ABI::UnsignedFunction},
+      {"psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter},
+      {"quiet_vmstat", ABI::VoidFunction},
+      {"quiet_vmstat.cfi", ABI::VoidFunction},
+      {"rcu_eqs_enter_common", ABI::RCUEnterCommon},
+      {"rcu_idle_enter", ABI::VoidFunction},
+      {"rcu_idle_enter.cfi", ABI::VoidFunction},
+      {"rcu_idle_exit", ABI::VoidFunction},
+      {"rcu_idle_exit.cfi", ABI::VoidFunction},
+      {"rcu_irq_enter", ABI::VoidFunction},
+      {"rcu_irq_enter.cfi", ABI::VoidFunction},
+      {"rcu_irq_enter_irqson", ABI::VoidFunction},
+      {"rcu_irq_exit", ABI::VoidFunction},
+      {"rcu_irq_exit.cfi", ABI::VoidFunction},
+      {"rcu_irq_exit_irqson", ABI::VoidFunction},
+      {"rcu_nocb_flush_deferred_wakeup", ABI::VoidFunction},
+      {"rcu_note_context_switch", ABI::RCUNoteContextSwitch},
+      {"rcu_note_context_switch.cfi", ABI::RCUNoteContextSwitch},
+      {"rcu_prepare_for_idle", ABI::RCUPrepareForIdle},
+      {"read_sanitised_ftr_reg", ABI::FeatureRegister},
+      {"ret_from_fork", ABI::TailBranchContinuation},
+      {"ret_to_user", ABI::MachineContinuation},
+      {"sched_ttwu_pending", ABI::PendingWakeups},
+      {"schedule", ABI::VoidFunction},
+      {"schedule_idle", ABI::VoidFunction},
+      {"secondary_entry", ABI::TailBranchContinuation},
+      {"secondary_startup", ABI::TailBranchContinuation},
+      {"shmem_read_header", ABI::SCMIReadHeader},
+      {"smccc_soc_init", ABI::IntFunction},
+      {"spectre_bhb_loop_affected", ABI::SpectreBHBLoops},
+      {"spectre_v4_enable_mitigation", ABI::EnableSpectreV4},
+      {"start_kernel", ABI::NoReturnVoidFunction},
+      {"switch_to_vhe", ABI::MachineContinuation},
+      {"sync_icache_aliases", ABI::AddressAndSize},
+      {"task_work_run", ABI::VoidFunction},
+      {"tick_check_broadcast_expired", ABI::IntFunction},
+      {"tick_nohz_idle_enter", ABI::VoidFunction},
+      {"tick_nohz_idle_exit", ABI::VoidFunction},
+      {"tick_nohz_idle_restart_tick", ABI::VoidFunction},
+      {"tick_nohz_idle_retain_tick", ABI::VoidFunction},
+      {"tick_nohz_idle_stop_tick", ABI::VoidFunction},
+      {"tlb_remove_table", ABI::TLBRemoveTable},
+      {"trace_cpu_idle", ABI::TraceCPUIdle},
+      {"trace_cpu_idle_rcuidle", ABI::TraceCPUIdle},
+      {"trace_hardirqs_off", ABI::VoidFunction},
+      {"trace_hardirqs_on", ABI::VoidFunction},
+      {"tramp_exit_compat", ABI::ExceptionTrampoline},
+      {"tramp_exit_native", ABI::ExceptionTrampoline},
+      {"uao_thread_switch", ABI::UserAccessOverride},
+      {"vgic_v3_load", ABI::KVMVCPUOperation},
+      {"vgic_v3_put", ABI::KVMVCPUOperation},
+      {"walt_ktime_clock", ABI::WALTClock},
+      {"warn_slowpath_fmt", ABI::WarnSlowpathFormat},
+      {"warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint},
+      {"warn_slowpath_null", ABI::WarnSlowpathNull},
+      {"work_pending", ABI::UserReturnWork},
+      {"wq_worker_waking_up", ABI::WorkerWakingUp}};
+  const auto It = Fixed.find(Name);
+  if (It != Fixed.end())
+    return It->second;
+  return std::nullopt;
 }
 
 std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
