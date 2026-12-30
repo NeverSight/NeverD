@@ -228,6 +228,8 @@ private:
     ModelProfile Request;
     QString Reason, Preferred;
     bool NeedsJudge = false;
+    bool QuickRoute = false;
+    bool RecordIndex = false;
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
     bool GuardCalculation = false;
@@ -243,12 +245,16 @@ private:
   TurnProfile profileForTurn() const;
   QString previousReadAnswer() const;
   void configureReadTrial();
+  void applyReadEffort(TurnProfile &turn) const;
   enum class ReadGuidance { Normal, Paths, Next, Answer };
   ReadGuidance readGuidance() const;
   bool reviewingReads() const { return SerialReadTrial && ReadReview; }
   bool reviewReadReply(ModelTurn &turn);
   bool checkingRead() const {
     return SerialReadTrial && LocalRead && LocalRead->ready();
+  }
+  bool bufferReadReply() const {
+    return reviewingReads() || checkingRead() || ReadCitationOffered;
   }
   bool acceptReadAnswer(ModelTurn &turn, const QString &citation);
   bool startReadJudge(ModelTurn &turn, const char *initialForm);
@@ -379,8 +385,11 @@ private:
   bool ReadRoles = false;
   bool ReadSerialPrompt = false;
   bool ReadOnePass = false;
+  bool ReadQuickRoute = false;
+  bool ReadRecordIndex = false;
   QString ReadSystem;
   bool CitingRead = false;
+  bool ReadCitationOffered = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;
   struct ReadJudgment {

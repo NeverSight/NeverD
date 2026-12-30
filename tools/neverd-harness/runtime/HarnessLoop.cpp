@@ -60,6 +60,33 @@ QJsonArray publicReadOutput(const QString &text) {
                       {"content", QJsonArray{part}}}};
 }
 
+bool hasReadMarker(const QString &value) {
+  return value.contains("[[cite", Qt::CaseInsensitive) ||
+         value.contains("[cite:", Qt::CaseInsensitive);
+}
+
+// Only the public message and decoded calls belong in the transcript or
+// the next Responses input. A call can itself carry private metadata. Never
+// edit a marked argument or identity and then execute the changed call.
+bool projectReadOutput(ModelTurn &turn) {
+  QJsonArray output;
+  if (!turn.Text.isEmpty())
+    output = publicReadOutput(turn.Text);
+  for (const auto &call : std::as_const(turn.Calls)) {
+    const auto args = QString::fromUtf8(
+        QJsonDocument(call.Arguments).toJson(QJsonDocument::Compact));
+    if (hasReadMarker(call.Id) || hasReadMarker(call.Name) ||
+        hasReadMarker(args))
+      return false;
+    output.append(QJsonObject{{"type", "function_call"},
+                              {"call_id", call.Id},
+                              {"name", call.Name},
+                              {"arguments", args}});
+  }
+  turn.Output = output;
+  return true;
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -432,7 +459,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
     if (PendingSteers.isEmpty() && !JudgingEffort && !Usage.Compacting &&
-        !OutputSchema && !CountProof && !reviewingReads() && !checkingRead())
+        !OutputSchema && !CountProof && !bufferReadReply())
       appendText(text);
   });
   connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
@@ -513,11 +540,13 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // the private last line before audit, transcript, UI or tool dispatch.
     // Never treat a bad frame as a shorter, possibly correct answer.
     QString citation;
-    const bool privateRead = (CitingRead || (ReadCitation && RecheckingRead &&
-                                             LocalRead->canCite())) &&
-                             !ReadingDraft && !Usage.Compacting;
-    if (privateRead && (turn.Text.contains("[[cite", Qt::CaseInsensitive) ||
-                        turn.Text.contains("[cite:", Qt::CaseInsensitive))) {
+    // The model may request another tool instead of answering. That
+    // invalidates the proof, not the privacy boundary for this turn.
+    const bool privateRead =
+        (ReadCitationOffered ||
+         (ReadCitation && RecheckingRead && LocalRead->canCite())) &&
+        !ReadingDraft && !Usage.Compacting;
+    if (privateRead && hasReadMarker(turn.Text)) {
       static const QRegularExpression frame(
           R"(\A([^\[\]]+)\r?\n\[\[cite:([0-9]+(?:\|[\p{L}\p{N}_.-]+){4})\]\]\z)");
       const auto match = frame.match(turn.Text.trimmed());
@@ -536,12 +565,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         turn.Error = tr("The reply could not be verified against the files.");
       }
     }
-    // Even a plain answer can carry private provider metadata outside
-    // output_text. Persist only the public message, never the envelope.
-    // Leave actual tool calls intact for the normal receipt checks.
-    if (privateRead && turn.Calls.isEmpty())
-      turn.Output =
-          turn.Text.isEmpty() ? QJsonArray{} : publicReadOutput(turn.Text);
+    if (privateRead && !projectReadOutput(turn)) {
+      turn.Calls.clear();
+      turn.Output = {};
+      turn.Text.clear();
+      turn.Error = tr("The reply could not be verified against the files.");
+    }
     QJsonObject response{{"kind", Usage.Compacting ? "context_summary_response"
                                                    : "model_response"},
                          {"output", turn.Output},
@@ -990,7 +1019,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
       }
-      if (reviewingReads() || checkingRead())
+      if (bufferReadReply())
         emit textDelta(turn.Text);
       finishText(turn.Text);
       return;
@@ -2962,6 +2991,18 @@ void HarnessLoop::next() {
                !VisibleTools.isEmpty() && !Budget->Turn.Incomplete &&
                !Budget->Turn.Estimated && !Budget->TokenLimit &&
                Prompt.size() <= model_limits::kEffortJudgeCharacters;
+  applyReadEffort(turn);
+  // Like the notes projection, this is data, not a system instruction.
+  // Project it only onto the admitted input. A blind recheck must reuse
+  // that exact input, never a rejected draft. Current stays unchanged.
+  if (ReadRecordIndex && CitingRead && readGuidance() == ReadGuidance::Answer) {
+    const auto index = LocalRead->recordIndex(
+        model_limits::kEffortJudgeCharacters - Prompt.size());
+    if (!index.isEmpty()) {
+      History.append(ProviderCodec::message("user", index));
+      turn.RecordIndex = true;
+    }
+  }
   auto instructions = requestInstructions();
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
@@ -2997,10 +3038,19 @@ void HarnessLoop::next() {
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
-  if ((ReviewTokens || CitingRead) &&
-      (std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
-       Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
-       local > allowance)) {
+  const auto tight = [&] {
+    return std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
+           Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
+           local > allowance;
+  };
+  if (turn.RecordIndex && tight()) {
+    turn.RecordIndex = false;
+    History.removeLast();
+    request = ProviderCodec::request(requestProfile, instructions, History,
+                                     VisibleTools);
+    local = Usage.prepare(request, BeforeHandoff.has_value());
+  }
+  if ((ReviewTokens || CitingRead) && tight()) {
     ReviewTokens = 0;
     CitingRead = false;
     instructions = requestInstructions();
@@ -3255,6 +3305,10 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
   if (SerialReadTrial && !tools.isEmpty())
     receipt["serialRead"] = true;
+  if (turn.QuickRoute)
+    receipt["readQuickRoute"] = true;
+  if (turn.RecordIndex)
+    receipt["readRecordIndex"] = true;
   switch (readGuidance()) {
   case ReadGuidance::Normal:
     break;
@@ -3275,6 +3329,7 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   if (checkingRead())
     receipt[RecheckingRead ? "readRecheck" : "localRead"] = true;
   if (CitingRead) {
+    ReadCitationOffered = true;
     receipt["readCitation"] = true;
     if (ReadAnchor)
       receipt["readAnchor"] = true;
