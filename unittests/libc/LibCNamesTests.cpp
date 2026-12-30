@@ -548,6 +548,28 @@ TEST(LibCArity, PosixRoutinesTakeTheirPrototypesArguments) {
   }
 }
 
+TEST(LibCArity, UnistdExtensionsKeepTheirDeclaredIntegerArguments) {
+  // An empty parameter list still fixes the argument count. A value
+  // saved in another argument register across the call is not an input.
+  const std::pair<const char *, std::string_view> Shapes[] = {
+      {"getdtablesize", ""},
+      {"group_member", "i"},
+      {"setresuid", "iii"},
+      {"setresgid", "iii"}};
+  for (const auto &[Name, Shape] : Shapes) {
+    SCOPED_TRACE(Name);
+    EXPECT_STREQ(headerFor(Name), "unistd.h");
+    EXPECT_EQ(libcReturnsValue(Name, LibCVariant::GNU), true);
+    EXPECT_EQ(libcParameterShapes(Name, LibCVariant::GNU), Shape);
+    for (unsigned Width : {4, 8}) {
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity.has_value());
+      EXPECT_EQ(Arity->IntArgs, Shape.size());
+      EXPECT_EQ(Arity->FpArgs, 0u);
+    }
+  }
+}
+
 TEST(LibCArity, NoArityWhereACountCannotSayIt) {
   // A variadic routine, an integer before a floating argument, an aggregate
   // result (a hidden pointer argument on i386) or an argument two 32-bit slots
