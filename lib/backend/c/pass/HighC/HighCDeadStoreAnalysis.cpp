@@ -411,71 +411,82 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
   // A plain assignment none of whose values a live statement reads is dead,
   // and what it reads is read once less. Removing one only lowers the counts,
   // so every order removes the same assignments.
-  std::map<std::string, unsigned> NameIds;
-  const auto IdOf = [&](const std::string &Name) {
-    return NameIds.try_emplace(Name, unsigned(NameIds.size())).first->second;
+  struct Assignment;
+  struct Value {
+    size_t Uses = 0;
+    const HighStmt *LastReader = nullptr;
+    llvm::SmallVector<const Assignment *, 1> DefinedBy;
+    bool Assigned = false;
   };
-  std::set<unsigned> ParamIds;
-  for (auto &P : Func.Params)
-    ParamIds.insert(IdOf(P.Name));
-  std::vector<size_t> Uses;
-  std::map<const HighStmt *, std::vector<unsigned>> Reads;
+  struct Assignment {
+    const HighStmt *Stmt;
+    llvm::SmallVector<Value *, 2> Reads;
+    llvm::SmallVector<Value *, 1> Defines;
+  };
+
+  // Map nodes keep their addresses as more names are discovered. A
+  // parameter has one permanent use in the function signature.
+  std::map<std::string, Value> Values;
+  for (const auto &P : Func.Params)
+    ++Values[P.Name].Uses;
   std::vector<const HighStmt *> Live;
+  std::vector<Assignment> Candidates;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (State.DeadStmts.count(&S))
       return;
     Live.push_back(&S);
-    std::set<std::string> Names;
-    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
-      if (E)
-        collectExprVars(*E, Names, VarFn);
-    });
-    std::vector<unsigned> &Read = Reads[&S];
-    for (const std::string &Name : Names) {
-      const unsigned Id = IdOf(Name);
-      if (Id >= Uses.size())
-        Uses.resize(Id + 1);
-      ++Uses[Id];
-      Read.push_back(Id);
+    // A call below a cast or SUBBYTES still has to run.
+    Assignment *Candidate = nullptr;
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+        (!S.Val || !highCExpressionHasEffect(*S.Val))) {
+      Candidate = &Candidates.emplace_back();
+      Candidate->Stmt = &S;
     }
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
+      if (!E)
+        return;
+      walkExprNodes(*E, [&](const HighExpr &Expr) {
+        if (!isNamedValueExpr(Expr))
+          return;
+        Value &V = Values[VarFn(Expr.Var)];
+        // Count one read per statement, across all of its expression roots.
+        if (V.LastReader == &S)
+          return;
+        V.LastReader = &S;
+        ++V.Uses;
+        if (Candidate)
+          Candidate->Reads.push_back(&V);
+      });
+    });
   });
-  const auto Alive = [&](unsigned Id) {
-    return ParamIds.count(Id) || (Id < Uses.size() && Uses[Id]);
-  };
-  // The values each removable assignment defines, by the statement.
-  std::map<const HighStmt *, std::vector<unsigned>> Defines;
-  std::map<unsigned, std::vector<const HighStmt *>> DefinedBy;
-  for (const HighStmt *S : Live) {
-    if (S->Kind != StmtKind::Assign || !S->Dst || S->Dst->Kind != ExprKind::Var)
-      continue;
-    // A call can sit below a cast or SUBBYTES even after its result
-    // stops feeding the function return. Drop the value, not the call.
-    if (S->Val && highCExpressionHasEffect(*S->Val))
-      continue;
-    std::vector<unsigned> &Defined = Defines[S];
-    Defined.push_back(IdOf(VarFn(S->Dst->Var)));
-    if (S->Val)
-      for (const auto &Output : S->Val->IntrinsicOutputs)
-        Defined.push_back(IdOf(VarFn(Output)));
-    for (const unsigned Id : Defined)
-      DefinedBy[Id].push_back(S);
+
+  // Link the definitions only after Candidates has stopped growing.
+  std::vector<const Assignment *> Work;
+  Work.reserve(Candidates.size());
+  for (auto &A : Candidates) {
+    const auto Define = [&](const MedVar &Var) {
+      Value &V = Values[VarFn(Var)];
+      A.Defines.push_back(&V);
+      V.DefinedBy.push_back(&A);
+    };
+    Define(A.Stmt->Dst->Var);
+    if (A.Stmt->Val)
+      for (const auto &Output : A.Stmt->Val->IntrinsicOutputs)
+        Define(Output);
+    Work.push_back(&A);
   }
-  std::vector<const HighStmt *> Work;
-  for (const auto &[S, Defined] : Defines)
-    Work.push_back(S);
   while (!Work.empty()) {
-    const HighStmt *S = Work.back();
+    const Assignment *A = Work.back();
     Work.pop_back();
-    const std::vector<unsigned> &Defined = Defines.at(S);
-    if (State.DeadStmts.count(S) ||
-        std::any_of(Defined.begin(), Defined.end(), Alive))
+    if (State.DeadStmts.count(A->Stmt) ||
+        std::any_of(A->Defines.begin(), A->Defines.end(),
+                    [](const Value *V) { return V->Uses; }))
       continue;
-    State.DeadStmts.insert(S);
-    State.DeadVars.insert(VarFn(S->Dst->Var));
-    for (const unsigned Id : Reads.at(S))
-      if (--Uses[Id] == 0 && !ParamIds.count(Id))
-        if (const auto It = DefinedBy.find(Id); It != DefinedBy.end())
-          Work.insert(Work.end(), It->second.begin(), It->second.end());
+    State.DeadStmts.insert(A->Stmt);
+    State.DeadVars.insert(VarFn(A->Stmt->Dst->Var));
+    for (Value *V : A->Reads)
+      if (--V->Uses == 0)
+        Work.insert(Work.end(), V->DefinedBy.begin(), V->DefinedBy.end());
   }
   // An intrinsic's statement stays; a value of it nothing reads is dead.
   for (const HighStmt *S : Live) {
@@ -488,50 +499,33 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
         Call->IntrinsicId == Intrinsic::None)
       continue;
     for (const auto &Output : Call->IntrinsicOutputs)
-      if (std::string Name = VarFn(Output); !Alive(IdOf(Name)))
+      if (std::string Name = VarFn(Output); !Values[Name].Uses)
         State.DeadVars.insert(std::move(Name));
     if (S->Kind == StmtKind::Assign && S->Dst && S->Dst->Kind == ExprKind::Var)
-      if (std::string Name = VarFn(S->Dst->Var); !Alive(IdOf(Name)))
+      if (std::string Name = VarFn(S->Dst->Var); !Values[Name].Uses)
         State.DeadVars.insert(std::move(Name));
   }
 
-  std::set<std::string> AssignedVars;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S))
-      return;
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
-      AssignedVars.insert(VarFn(S.Dst->Var));
-    if (S.Kind == StmtKind::Call && S.CallExpr &&
-        !S.CallExpr->IntrinsicOutputs.empty())
-      for (auto &CO : S.CallExpr->IntrinsicOutputs)
-        AssignedVars.insert(VarFn(CO));
-    if (S.Kind == StmtKind::Assign && S.Val && !S.Val->IntrinsicOutputs.empty())
-      for (auto &CO : S.Val->IntrinsicOutputs)
-        AssignedVars.insert(VarFn(CO));
-  });
+  for (const HighStmt *S : Live) {
+    if (State.DeadStmts.count(S))
+      continue;
+    if (S->Kind == StmtKind::Assign && S->Dst && S->Dst->Kind == ExprKind::Var)
+      Values[VarFn(S->Dst->Var)].Assigned = true;
+    const auto *Output = S->Kind == StmtKind::Call     ? S->CallExpr.get()
+                         : S->Kind == StmtKind::Assign ? S->Val.get()
+                                                       : nullptr;
+    if (Output)
+      for (const auto &Var : Output->IntrinsicOutputs)
+        Values[VarFn(Var)].Assigned = true;
+  }
 
-  std::set<std::string> AliveRhs;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S))
-      return;
-    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
-      if (E)
-        collectExprVars(*E, AliveRhs, VarFn);
-    });
-  });
-
-  std::set<std::string> ParamNames;
-  for (auto &P : Func.Params)
-    ParamNames.insert(P.Name);
-
+  // Uses now counts exactly the surviving RHS reads and parameters.
+  // Still visit every name, including outputs of removed definitions.
   std::map<std::string, TypeRef> LiveUsed;
   collectUsedVars(Func.Body, LiveUsed, VarFn);
-  for (auto &[Name, Ty] : LiveUsed) {
-    if (ParamNames.count(Name))
-      continue;
-    if (AliveRhs.count(Name))
-      continue;
-    if (!AssignedVars.count(Name))
+  for (const auto &[Name, Ty] : LiveUsed) {
+    const auto It = Values.find(Name);
+    if (It == Values.end() || (!It->second.Uses && !It->second.Assigned))
       State.DeadVars.insert(Name);
   }
 }

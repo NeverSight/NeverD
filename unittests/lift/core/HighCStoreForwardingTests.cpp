@@ -14,6 +14,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringRef.h"
@@ -24,7 +25,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -440,6 +443,68 @@ TEST(HighCStoreForwarding, SharedLoadKeepsEachStatementAndFilterUse) {
                                                                       : 2,
                                                  Load->Operands.front().get());
     EXPECT_EQ(Visits, Expected);
+  }
+}
+
+TEST(HighCStoreForwarding, LiveReadsIncludeFiltersAndSecondaryResults) {
+  const auto Word = NdType::makeInt(4, false);
+  const auto Local = [&](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.Id = Id;
+    V.Size = 4;
+    return HighExpr::makeVar(V, Word);
+  };
+  const auto Assign = [&](int Id, ExprPtr Value) {
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Dst = Local(Id);
+    S.Val = std::move(Value);
+    return S;
+  };
+
+  auto Query = HighExpr::makeCall(
+      "__cpuid", 0, {HighExpr::makeConst(7, 4), HighExpr::makeConst(0, 4)});
+  Query->IntrinsicId = Intrinsic::Cpuid;
+  Query->Type = Word;
+  for (int Id : {20, 21, 22, 23})
+    Query->IntrinsicOutputs.push_back(Local(Id)->Var);
+  HighStmt Region;
+  Region.Kind = StmtKind::SEHTry;
+  Region.Body.push_back(ret(HighExpr::makeConst(0, 4)));
+  Region.EHClauses.emplace_back();
+  Region.EHClauses.front().FilterValue = Local(21);
+  Region.EHClauseBodies.push_back({ret(HighExpr::makeConst(1, 4))});
+
+  HighFunc Func;
+  Func.Params = {{"arg0", Word}};
+  Func.Body = {
+      Assign(1, makeParam(0, 4, Word)),
+      Assign(2, HighExpr::makeBinop(NdOp::INT_ADD, Local(1), Local(1))),
+      Assign(3, HighExpr::makeBinop(NdOp::INT_XOR, Local(2), Local(1))),
+      Assign(20, Query), Region};
+  HighCAnalysisState State;
+  for (bool Keep : {false, true, false}) {
+    SCOPED_TRACE(Keep);
+    // The two reads in the second assignment disappear together. A
+    // surviving return keeps the whole chain, including its first use.
+    Func.Body.back().Body.front().RetVal =
+        Keep ? Local(3) : HighExpr::makeConst(0, 4);
+    analyzeDeadStores(
+        State, Func,
+        [](const MedVar &V) {
+          return V.Kind == MedVar::Param ? std::string("arg0")
+                                         : "v" + std::to_string(V.Id);
+        },
+        [](const HighExpr &) { return std::string(); });
+    EXPECT_EQ(State.DeadStmts.size(), Keep ? 0u : 3u);
+    for (unsigned I = 0; I < 3; ++I)
+      EXPECT_EQ(State.DeadStmts.count(&Func.Body[I]), !Keep);
+    EXPECT_FALSE(State.DeadStmts.count(&Func.Body[3]));
+    std::set<std::string> Dead{"v20", "v22", "v23"};
+    if (!Keep)
+      Dead.insert({"v1", "v2", "v3"});
+    EXPECT_EQ(State.DeadVars, Dead);
   }
 }
 
