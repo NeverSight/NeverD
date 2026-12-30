@@ -140,6 +140,16 @@ TEST(ExceptionCFGSeed, CxxIpMapDoesNotSplitSameStateCallFromArgSetup) {
       << "first IP at a same-state call must stay with mov rcx, this";
 }
 
+std::vector<std::pair<va_t, int32_t>> catchSites(const LowFunc &Func) {
+  std::vector<std::pair<va_t, int32_t>> Sites;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Edge : Block.ExceptionalSuccs)
+      if (Edge.Kind == ExceptionalEdgeKind::CxxCatch)
+        for (const auto &Context : Edge.contexts())
+          Sites.emplace_back(Edge.SourceVA, Context.State);
+  return Sites;
+}
+
 TEST(ExceptionCFGSeed, SynchronousCxxUsesEachCallsReturnPC) {
   for (unsigned MarkerOffset : {0u, 1u}) {
     SCOPED_TRACE(MarkerOffset);
@@ -169,15 +179,89 @@ TEST(ExceptionCFGSeed, SynchronousCxxUsesEachCallsReturnPC) {
       Cxx.TryBlocks.push_back(Try);
     }
     const LowFunc Func = buildWith(Img, std::move(EH), Arch::X64);
-    std::vector<std::pair<va_t, int32_t>> Calls;
-    for (const auto &Block : Func.Blocks)
-      for (const auto &Edge : Block.ExceptionalSuccs)
-        if (Edge.Kind == ExceptionalEdgeKind::CxxCatch)
-          for (const auto &Context : Edge.contexts())
-            Calls.emplace_back(Edge.SourceVA, Context.State);
-    EXPECT_EQ(Calls, (std::vector<std::pair<va_t, int32_t>>{
-                         {kEntry, MarkerOffset ? 0 : 1}, {kEntry + 10, 1}}));
+    EXPECT_EQ(catchSites(Func),
+              (std::vector<std::pair<va_t, int32_t>>{
+                  {kEntry, MarkerOffset ? 0 : 1}, {kEntry + 10, 1}}));
   }
+}
+
+TEST(ExceptionCFGSeed, SynchronousArm64CxxUsesTheCallInstruction) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  // Each BL has a new state at its saved return address. The state of
+  // the trailing RET must not generate a third dispatch.
+  Img.Segments.front().Data = {
+      0x1f, 0x20, 0x03, 0xd5, // nop
+      0x7f, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0x7e, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = true;
+  Cxx.MaxState = 3;
+  Cxx.UnwindMap = {{-1, 0}, {-1, 0}, {-1, 0}};
+  Cxx.IPMap = {{kEntry, 0}, {kEntry + 8, 1}, {kEntry + 12, 0}};
+  CxxCatchHandler Catch;
+  Catch.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{0, 1, 2, {Catch}}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func), (std::vector<std::pair<va_t, int32_t>>{
+                                  {kEntry + 4, 0}, {kEntry + 8, 1}}));
+}
+
+TEST(ExceptionCFGSeed, Arm64SeparatedCatchOnlyDispatchesItsOwnTry) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.front().Data = {
+      0x80, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0x7f, 0x00, 0x00, 0x94, // bl kEntry+0x200
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x1f, 0x20, 0x03, 0xd5, // nop
+  };
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = true;
+  Cxx.IsCatchFunclet = true;
+  Cxx.IsSeparated = true;
+  Cxx.MaxState = 5;
+  Cxx.UnwindMap = {{-1, 0}, {0, 0}, {0, 0}, {2, 0}, {2, 0}};
+  CxxCatchHandler Self, Local;
+  Self.HandlerVA = kEntry;
+  Local.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{1, 1, 4, {Self}}, {3, 3, 4, {Local}}};
+  // The last entry preceding this catch is a throw in its parent. Only
+  // the second call has a local try. The first cannot invoke itself.
+  Cxx.IPMap = {{kEntry - 0x20, 1}, {kEntry + 4, 3}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func),
+            (std::vector<std::pair<va_t, int32_t>>{{kEntry + 4, 3}}));
+}
+
+TEST(ExceptionCFGSeed, Arm64AsyncCxxKeepsTheFaultingLoadProtected) {
+  BinaryImage Img = makeImage(Arch::AArch64, BinaryFormat::COFF);
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.front().Data = {
+      0x00, 0x00, 0x40, 0xb9, // ldr w0, [x0]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  Img.Segments.front().Size = Img.Segments.front().Data.size();
+  auto EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                       ExceptionPersonality::CxxFrameHandler3);
+  EH.CodeRange.End = kEntry + 8;
+  auto &Cxx = EH.Cxx.emplace();
+  Cxx.IsSynchronous = false;
+  Cxx.MaxState = 2;
+  Cxx.UnwindMap = {{-1, 0}, {-1, 0}};
+  Cxx.IPMap = {{kEntry, 0}};
+  CxxCatchHandler Catch;
+  Catch.HandlerVA = kEntry + 0x100;
+  Cxx.TryBlocks = {{0, 0, 1, {Catch}}};
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(catchSites(Func),
+            (std::vector<std::pair<va_t, int32_t>>{{InvalidVA, 0}}));
 }
 
 TEST(ExceptionCFGSeed, SkipsAnItaniumCallSiteThatNamesNoLandingPad) {

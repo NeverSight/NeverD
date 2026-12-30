@@ -703,6 +703,22 @@ TEST(COFFExceptionIR, ALocalCatchMustReturnToItsOwnProtectedCall) {
   EXPECT_FALSE(Frame(Owner + 8)); // would invoke the destructor twice
 }
 
+bool arm64ChainAllowed(BinaryImage &Image, const ExceptionFunction &EH,
+                       llvm::ArrayRef<va_t> CatchEntries) {
+  using K = UnwindOperationKind;
+  Image.ExceptionMetadata.Functions = {EH};
+  for (va_t Start : CatchEntries) {
+    auto Child = EH;
+    Child.CodeRange = {Start, Start + 16};
+    Child.Cxx->IsCatchFunclet = true;
+    Child.UnwindOperations = {{K::SaveRegisterPairPreIndexed}, {K::End}};
+    Child.UnwindOperations.front().StackOffset = 16;
+    Image.ExceptionMetadata.Functions.push_back(std::move(Child));
+  }
+  Image.ExceptionMetadata.rebuildIndex();
+  return coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty();
+}
+
 TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {
   constexpr va_t P = 0x140001000, H = P + 0x40, Outer = P + 0x60;
   BinaryImage Image;
@@ -743,19 +759,7 @@ TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {
   Info.TryBlocks = {{1, 1, 3, {InnerCatch}}, {0, 3, 4, {OuterCatch}}};
   Info.IPMap = {{P, -1}, {P + 16, 1}, {P + 24, -1},
                 {H, 2},  {H + 4, 3},  {Outer, 4}};
-  auto Allowed = [&] {
-    Image.ExceptionMetadata.Functions = {EH};
-    for (va_t Start : {H, Outer}) {
-      auto Child = EH;
-      Child.CodeRange = {Start, Start + 16};
-      Child.Cxx->IsCatchFunclet = true;
-      Child.UnwindOperations = {{K::SaveRegisterPairPreIndexed}, {K::End}};
-      Child.UnwindOperations[0].StackOffset = 16;
-      Image.ExceptionMetadata.Functions.push_back(std::move(Child));
-    }
-    Image.ExceptionMetadata.rebuildIndex();
-    return coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty();
-  };
+  auto Allowed = [&] { return arm64ChainAllowed(Image, EH, {H, Outer}); };
   ASSERT_TRUE(Allowed());
   // All mutations below still have decreasing, in-range unwind edges.
   // An incorrect search order catches the original throw in the outer try.
@@ -782,6 +786,72 @@ TEST(COFFExceptionIR, ARM64ParentTriesNeedOneSearchAndUnwindOrder) {
   Image.ExceptionMetadata.Functions[1].GSCookie.emplace();
   EXPECT_FALSE(
       coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty());
+}
+
+TEST(COFFExceptionIR, ARM64SparseSynchronousStatesMustCoverEveryThrowingCall) {
+  constexpr va_t P = 0x140001000, Inner = P + 0x40, Outer = P + 0x60;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = P - 0x1000;
+  auto &Text = Image.Segments.emplace_back();
+  Text.VA = P;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Size = 0x80;
+  Text.Data.resize(Text.Size);
+  auto Word = [&](va_t At, uint32_t Insn) {
+    llvm::support::endian::write32le(Text.Data.data() + (At - P), Insn);
+  };
+  for (va_t At = P; At < P + Text.Size; At += 4)
+    Word(At, 0xd503201f);       // nop
+  Word(P + 16, 0x9400003c);     // bl P+0x100
+  Word(Inner + 4, 0xd63f0100);  // blr x8
+  Word(Outer + 12, 0xd65f03c0); // ret
+
+  auto EH = makeFH3Metadata({Inner});
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  using K = UnwindOperationKind;
+  EH.UnwindOperations = {
+      {K::SetFramePointer}, {K::SaveRegisterPairPreIndexed}, {K::End}};
+  EH.UnwindOperations[1].StackOffset = 48;
+  auto &Cxx = *EH.Cxx;
+  Cxx.NativeFuncInfoVA = P + 0x1000;
+  Cxx.IsSeparated = true;
+  Cxx.IsSynchronous = true;
+  Cxx.MaxState = 4;
+  using Action = CxxUnwindAction::ActionKind;
+  Cxx.UnwindMap = {{-1, 0, Action::None},
+                   {0, 0, Action::None},
+                   {0, 0, Action::None},
+                   {-1, 0, Action::None}};
+  CxxCatchHandler A, B;
+  A.HandlerVA = Inner;
+  B.HandlerVA = Outer;
+  Cxx.TryBlocks = {{1, 1, 2, {A}}, {0, 2, 3, {B}}};
+  Cxx.IPMap = {{P + 16, 1}, {Inner + 4, 2}};
+  auto Allowed = [&] { return arm64ChainAllowed(Image, EH, {Inner, Outer}); };
+  ASSERT_TRUE(Allowed());
+  Cxx.IsSynchronous = false;
+  EXPECT_FALSE(Allowed());
+  Cxx.IsSynchronous = true;
+  Cxx.IPMap.front().IP += 4; // the parent call would leave both tries
+  EXPECT_FALSE(Allowed());
+  Cxx.IPMap.front().IP -= 4;
+  Cxx.IPMap.back().IP += 4; // the inner call precedes its state
+  EXPECT_FALSE(Allowed());
+  Cxx.IPMap.back().IP -= 4;
+  Cxx.IPMap.back().State = 3; // belongs to the outer catch
+  EXPECT_FALSE(Allowed());
+  Cxx.IPMap.back().State = 2;
+  Word(Outer + 4, 0xd63f0100); // a previously call-free handler needs a state
+  EXPECT_FALSE(Allowed());
+  Cxx.IPMap.push_back({Outer + 4, 3});
+  EXPECT_TRUE(Allowed());
+  Cxx.IPMap.insert(Cxx.IPMap.begin() + 1, {Inner, 0});
+  EXPECT_TRUE(Allowed()); // no call before the inner state takes effect
+  Word(Inner, 0x94000030);
+  EXPECT_FALSE(Allowed());
 }
 
 TEST(COFFExceptionIR, ARM64FH3ReturnsX0AndKeepsThePhysicalLinkRegister) {

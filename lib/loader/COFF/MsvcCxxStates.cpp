@@ -12,6 +12,7 @@
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -25,6 +26,43 @@ namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
+/// Synchronous FH3 can omit the initial -1 and the states of call-free
+/// catches. For a chain with no local cleanup the only state a catch can
+/// throw from is its own floor. Start the lookup anew in each record so a
+/// sparse map cannot lend a state to a different funclet.
+bool arm64CallStates(const BinaryImage &Image, const ExceptionFunction &Part,
+                     const CxxTryBlock *Handler, size_t &Remaining) {
+  const auto Begin = Part.CodeRange.Begin, End = Part.CodeRange.End;
+  if (!Part.Cxx || !Part.Cxx->IsSynchronous || Part.Cxx->IsNoExcept ||
+      !Part.FragmentRanges.empty() || End <= Begin || ((Begin | End) & 3) ||
+      (End - Begin) / sizeof(uint32_t) > Remaining ||
+      !Image.isCodeRange(Begin, End - Begin))
+    return false;
+  const auto *Bytes = Image.readVA(Begin, End - Begin);
+  if (!Bytes)
+    return false;
+  Remaining -= (End - Begin) / sizeof(uint32_t);
+  const auto &Info = *Part.Cxx;
+  auto Next = llvm::lower_bound(
+      Info.IPMap, Begin,
+      [](const CxxIPState &I, va_t Address) { return I.IP < Address; });
+  int32_t State = -1;
+  bool Protected = false;
+  for (auto IP = Begin; IP != End; IP += sizeof(uint32_t)) {
+    if (Next != Info.IPMap.end() && Next->IP == IP)
+      State = (Next++)->State;
+    if (!isAArch64CallWord(readLE<uint32_t>(Bytes + (IP - Begin))))
+      continue;
+    if (Handler) {
+      if (State != Handler->TryHigh + 1)
+        return false;
+    } else {
+      Protected |= State >= Info.TryBlocks.front().TryLow;
+    }
+  }
+  return Handler || Protected;
+}
+
 /// The runtime searches from the first try and invokes a catch with a floor
 /// one above its protected interval. In this layout only the parent runs
 /// protected code. Each catch therefore returns to that parent, including
@@ -34,8 +72,7 @@ bool parentTryChain(const BinaryImage &Image, const ExceptionFunction &EH) {
   if (Image.IsRelocatable ||
       EH.Personality != ExceptionPersonality::CxxFrameHandler3 ||
       Info.IsCatchFunclet || Info.TryBlocks.empty() || Info.IPMap.empty() ||
-      Info.IPMap.front().IP != EH.CodeRange.Begin ||
-      Info.IPMap.front().State != -1 ||
+      !EH.CodeRange.contains(Info.IPMap.front().IP) ||
       EH.CodeRange.End <= EH.CodeRange.Begin ||
       Image.hasBytePatchIn(EH.CodeRange.Begin,
                            EH.CodeRange.End - EH.CodeRange.Begin) ||
@@ -96,6 +133,8 @@ bool parentTryChain(const BinaryImage &Image, const ExceptionFunction &EH) {
     Inner = &Try;
   }
   const int32_t ParentHigh = Info.TryBlocks.front().TryHigh;
+  bool EntryStates = Info.IPMap.front().IP == EH.CodeRange.Begin &&
+                     Info.IPMap.front().State == -1;
   bool Protected = false;
   size_t Starts = 0;
   for (const auto &[IP, State] : Info.IPMap) {
@@ -114,15 +153,37 @@ bool parentTryChain(const BinaryImage &Image, const ExceptionFunction &EH) {
     if (Handler == Handlers.end())
       return false;
     const auto &Try = *Handler->second;
-    if (State <= Try.TryHigh || State > Try.CatchHigh)
-      return false;
+    if (State <= Try.TryHigh || State > Try.CatchHigh) {
+      // MSVC can mark the prologue or epilogue with the outermost state.
+      // This is only safe when no call runs in that interval.
+      if (State != -1 && State != Info.TryBlocks.back().TryLow)
+        return false;
+      EntryStates = false;
+      continue;
+    }
     if (IP == Child->CodeRange.Begin) {
       if (State != Try.TryHigh + 1)
         return false;
       ++Starts;
     }
   }
-  return Protected && Starts == Handlers.size();
+  if (EntryStates && Starts == Handlers.size())
+    return Protected;
+  if (!Protected || !Info.IsSynchronous ||
+      llvm::any_of(Info.UnwindMap,
+                   [](const CxxUnwindAction &A) {
+                     return A.Kind != Action::None || A.ActionVA;
+                   }) ||
+      !arm64CallStates(Image, EH, nullptr, Remaining))
+    return false;
+  for (const auto &[Entry, Try] : Handlers) {
+    const auto *Child = Image.ExceptionMetadata.findFunction(Entry);
+    if (!Child || Child->CodeRange.Begin != Entry ||
+        Try->CatchHigh != Try->TryHigh + 1 ||
+        !arm64CallStates(Image, *Child, Try, Remaining))
+      return false;
+  }
+  return true;
 }
 
 } // namespace

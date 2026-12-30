@@ -529,6 +529,59 @@ TEST(WindowsEHCorpus, Arm64CatchResumesInWholeImageLLVMC) {
   EXPECT_TRUE(C.contains("return 0x1400012A4;"));
 }
 
+TEST(WindowsEHCorpus, Arm64CatchAfterTheLastSynchronousStateReturnsX0) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o2/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe";
+  // The only IP-map entry is at the throw in the parent. The catch itself
+  // makes no call. An edge back to its own entry would make the address
+  // formed in X0 appear to have an exceptional predecessor.
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x1400010D0", LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.analysis-only"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400010D0_eh_call_"));
+    EXPECT_TRUE(C.contains("return 0x140001138;"));
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64RethrowUsesTheCallStatesAndTheOuterCatchResult) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs";
+  struct Rethrow {
+    const char *File;
+    StringRef Entry;
+    StringRef Invoke;
+    StringRef Resume;
+  };
+  // /Od records states around the catch prologue and epilogue. /O2 only
+  // lists the throw and rethrow. The outer catch calls nobody in either.
+  for (const auto &Probe :
+       {Rethrow{"o0/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe",
+                "0x1400012D8", "neverd_eh_msvc_invoke(sub_140002970_eh_call_",
+                "return 0x140001310;"},
+        Rethrow{"o2/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe",
+                "0x1400011F8", "neverd_eh_msvc_invoke(sub_140001F98_eh_call_",
+                "return 0x140001228;"}}) {
+    SCOPED_TRACE(Probe.File);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx((Root / Probe.File).string(),
+                                                   Probe.Entry, LLVM, Source));
+      const StringRef C(Source);
+      EXPECT_FALSE(C.contains("neverd.analysis-only"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_TRUE(C.contains(Probe.Invoke));
+      EXPECT_TRUE(C.contains(Probe.Resume));
+    }
+  }
+}
+
 TEST(WindowsEHCorpus, Arm64CatchThrowsFromParentAndResumesInsideCatch) {
   const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                     "corpus/windows-eh/clang-cl/aarch64/native";

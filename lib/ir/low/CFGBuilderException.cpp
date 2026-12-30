@@ -19,6 +19,7 @@
 #include "neverd/ir/low/RegistrationCxxState.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -429,14 +430,18 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
       return &SharedCleanupEdges.emplace(&Levels, std::move(Pattern))
                   .first->second;
     };
+    const bool SyncARM64 =
+        Cxx.IsSynchronous && CurrentImg && CurrentImg->Arch == Arch::AArch64 &&
+        Cxx.NativeEncoding == CxxExceptionInfo::Encoding::FH3;
+    // A separated catch has its own activation. The dispatch in the
+    // invoking frame searches the enclosing tries and runs their cleanups.
+    const int32_t Floor = SyncARM64 && Cxx.IsCatchFunclet && Cxx.IsSeparated
+                              ? coff_loader::msvcCxxPart(Cxx, Func.Entry).Floor
+                              : -1;
     auto AddCxxEdges = [&](LowBlock &Block, va_t IP, va_t SourceVA) {
-      int32_t State = -1;
-      for (const CxxIPState &IPState : Cxx.IPMap) {
-        if (IPState.IP > IP)
-          break;
-        State = IPState.State;
-      }
-      if (State < 0 || State >= static_cast<int32_t>(Cxx.UnwindMap.size()))
+      const int32_t State = coff_loader::msvcCxxStateAt(Cxx, IP);
+      if (State < 0 || State < Floor ||
+          State >= static_cast<int32_t>(Cxx.UnwindMap.size()))
         return;
 
       const CxxUnwindAction &Cleanup = Cxx.UnwindMap[State];
@@ -446,7 +451,7 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
 
       for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {
         const CxxTryBlock &Try = Cxx.TryBlocks[I];
-        if (State < Try.TryLow || State > Try.TryHigh)
+        if (!coff_loader::msvcCxxTryMeets(Try, State, Floor))
           continue;
         for (const CxxCatchHandler &Catch : Try.Handlers)
           AddEdge(Block, Catch.HandlerVA, ExceptionalEdgeKind::CxxCatch,
@@ -507,15 +512,19 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
         }
         continue;
       }
-      if (Cxx.IsSynchronous && CurrentImg && CurrentImg->Arch == Arch::X64) {
-        // x64 FH3/FH4 state lookup uses the saved return PC. Clang can put
-        // an IP-map boundary one byte past a label, inside an instruction;
-        // it is not necessarily a basic-block boundary. Preserve each call's
-        // state and source instead of borrowing the state at block entry.
+      if (SyncARM64 ||
+          (Cxx.IsSynchronous && CurrentImg && CurrentImg->Arch == Arch::X64)) {
+        // An IP-map boundary can be inside an x64 instruction. On ARM64
+        // the last entry can be a throw in the parent, followed by a
+        // call-free catch with no entry of its own. Looking up the block
+        // start would then give that catch a dispatch edge to itself.
         for (const LowInstructionBoundary &Insn : Block.InstructionBoundaries)
           if (Insn.Control == LowInstructionControl::Call && Insn.Size &&
               Insn.Address <= InvalidVA - Insn.Size)
-            AddCxxEdges(Block, Insn.Address + Insn.Size, Insn.Address);
+            AddCxxEdges(Block,
+                        coff_loader::msvcCxxCallIP(CurrentImg->Arch,
+                                                   Insn.Address, Insn.Size),
+                        Insn.Address);
       } else {
         AddCxxEdges(Block, Block.StartAddr, InvalidVA);
       }
