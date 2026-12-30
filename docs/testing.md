@@ -22473,10 +22473,11 @@ an unreadable object table, then checks BR_FAILED_REPLY for an invalid object
 after a live manager is registered. All relocation/backend variants and
 `AndroidBinderProtocolMatchesSDKAndCLI` share this literal driver-response oracle.
 
-For the Android JNI batches covering Binder proxy identity, Java Binder
-dispatch, borrowed reply growth and EventLog overloads, one CTest case runs
-all three call forms for each mode. `AndroidTestExecution.def` budgets 18,
-21, 54 and 12 guests respectively, plus 30 seconds for setup and teardown.
+For the Android JNI batches covering Binder transport, Binder proxy identity,
+Java Binder dispatch, borrowed reply growth and EventLog overloads, one CTest
+case runs all three call forms for each mode. `AndroidTestExecution.def`
+budgets 45, 18, 21, 54 and 12 guests respectively, plus 30 seconds per batch
+for setup and teardown.
 Each guest keeps its own 30-second deadline and instruction and event limits.
 The cases can still run in parallel.
 

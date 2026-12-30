@@ -263,6 +263,7 @@ find() { return 0; }
         execution = ROOT / "unittests" / "emulation" / "AndroidTestExecution.cmake"
         prefix = "Backends/AndroidJNI."
         modes = {
+            "BinderTransportUsesGuestServiceAndRetainedReplyArenas": 15,
             "BinderObjectsRetainProxyIdentityAndDriverOwnership": 6,
             "JavaBinderDispatchUsesPoolAndIncomingNativeContinuations": 7,
             "ParcelBorrowedRepliesGrowWithSharedBinderOwnership": 18,

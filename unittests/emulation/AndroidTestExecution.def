@@ -21,6 +21,9 @@ NEVERD_ANDROID_TEST_EXECUTION("OptimizationPackingAndBackend",
 // 30 seconds per guest plus 30 seconds per batch for setup and teardown.
 NEVERD_ANDROID_TEST_EXECUTION(
     "Backends", "AndroidJNI",
+    "BinderTransportUsesGuestServiceAndRetainedReplyArenas", 1380, 0)
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
     "BinderObjectsRetainProxyIdentityAndDriverOwnership", 570, 0)
 NEVERD_ANDROID_TEST_EXECUTION(
     "Backends", "AndroidJNI",
