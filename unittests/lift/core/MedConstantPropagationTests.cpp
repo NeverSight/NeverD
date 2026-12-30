@@ -15,6 +15,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -1084,6 +1085,124 @@ TEST(MedConstantPropagation, ABaseHeldThroughJoinsAddressesItsTable) {
                                     isAddressProvenance(Input.Provenance);
                            }),
               C.Formed);
+  }
+}
+
+TEST(MedConstantPropagation, AHandlerAndTheNormalPathCanCarryTheSamePage) {
+  constexpr va_t Page = 0x140004000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x140000000;
+  Image.PEHeaderBytes = 0x400;
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Page;
+  Data.Size = Data.FileSz = 0x100;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(Data);
+  Data.VA += 0x1000;
+  Image.Segments.push_back(Data);
+  const auto Fragment = NdVar::addressFragment(Page, 8);
+  enum class Way {
+    Same,
+    Other,
+    Number,
+    Unmapped,
+    Narrow,
+    Table,
+    Code,
+    NextPage
+  };
+  for (Way Path : {Way::Same, Way::Other, Way::Number, Way::Unmapped,
+                   Way::Narrow, Way::Table, Way::Code, Way::NextPage}) {
+    SCOPED_TRACE(static_cast<int>(Path));
+    Image.Segments.front().Flags =
+        Path == Way::Code ? SegmentFlags::Readable | SegmentFlags::Executable
+                          : Data.Flags;
+    LowFunc Low;
+    Low.Name = "page_after_handler";
+    Low.Entry = Image.Base + 0x1000;
+    Low.Blocks.resize(4);
+    for (unsigned I = 0; I != Low.Blocks.size(); ++I) {
+      auto &Block = Low.Blocks[I];
+      Block.Id = I;
+      Block.StartAddr = Low.Entry + 0x20 * Block.Id;
+      Block.EndAddr = Block.StartAddr + 0x20;
+    }
+    Low.Blocks[0].Succs = {1};
+    Low.Blocks[1].Preds = {0};
+    Low.Blocks[0].ExceptionalSuccs.emplace_back(
+        2, Low.Blocks[2].StartAddr, ExceptionalEdgeKind::SEHHandler);
+    Low.Blocks[2].ExceptionalPreds.emplace_back(
+        0, Low.Blocks[2].StartAddr, ExceptionalEdgeKind::SEHHandler);
+    Low.Blocks[1].Succs = Low.Blocks[2].Succs = {3};
+    Low.Blocks[3].Preds = {1, 2};
+    const auto Add = [&](int B, NdOp Op, NdVar Result,
+                         std::initializer_list<NdVar> Inputs) {
+      auto &Block = Low.Blocks[B];
+      LowOp I;
+      I.Addr = Block.StartAddr + Block.Ops.size() * 4;
+      I.Seq = 0;
+      I.Opcode = Op;
+      I.Output = Result;
+      for (const auto &Input : Inputs)
+        I.addInput(Input);
+      Block.Ops.push_back(I);
+    };
+    const auto X19 = NdVar::reg(a64reg::X19, 8);
+    const auto X0 = NdVar::reg(a64reg::X0, 8);
+    const auto Address = NdVar::tmp(0x100, 8);
+    Add(0, NdOp::CALL, {}, {NdVar::codeAddress(Low.Entry + 0x400, 8)});
+    Add(1, NdOp::COPY, X19, {Fragment});
+    Add(1, NdOp::BRANCH, {}, {NdVar::codeAddress(Low.Blocks[3].StartAddr, 8)});
+    const auto Other = Path == Way::Number ? NdVar::scalar(Page, 8)
+                       : Path == Way::Other
+                           ? NdVar::addressFragment(Page + 0x1000, 8)
+                           : Fragment;
+    Add(2, NdOp::COPY, X19, {Other});
+    Add(2, NdOp::BRANCH, {}, {NdVar::codeAddress(Low.Blocks[3].StartAddr, 8)});
+    auto Operand = X19;
+    if (Path == Way::Narrow) {
+      const auto LowHalf = NdVar::tmp(0x108, 4);
+      Operand = NdVar::tmp(0x110, 8);
+      Add(3, NdOp::SUBBYTES, LowHalf, {X19, NdVar::scalar(0, 4)});
+      Add(3, NdOp::INT_ZEXT, Operand, {LowHalf});
+    }
+    const auto Distance = Path == Way::Unmapped   ? 0x200
+                          : Path == Way::NextPage ? 0x1060
+                                                  : 0x60;
+    Add(3, NdOp::INT_ADD, Address, {Operand, NdVar::scalar(Distance, 8)});
+    Add(3, NdOp::LOAD, X0, {Address});
+    Add(3, NdOp::RETURN, {}, {X0});
+    if (Path == Way::Table) {
+      JumpTable Table;
+      Table.AnalysisOnly = true;
+      Table.InsnAddr = Low.Entry;
+      Table.StorageRanges.push_back({Page + 0x60, 8, 8, 1});
+      Low.JumpTables.push_back(Table);
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "handler-page"));
+    size_t Loads = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD) {
+          ++Loads;
+          MedVar Base = Op.Inputs[0];
+          if (const auto *Sum = sumOf(Med, Base);
+              Sum && Sum->Opcode == NdOp::COPY)
+            Base = Sum->Inputs[0];
+          EXPECT_EQ(Base.isConst() && isExactAddressProvenance(Base.Provenance),
+                    Path == Way::Same);
+          if (Path == Way::Same && Base.isConst())
+            EXPECT_EQ(Base.ConstVal, Page + 0x60);
+        }
+    EXPECT_EQ(Loads, 1u);
   }
 }
 
