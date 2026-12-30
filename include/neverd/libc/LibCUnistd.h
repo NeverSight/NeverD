@@ -12,22 +12,23 @@ namespace neverd::libc {
 inline constexpr std::string_view kUnistdHeader = "unistd.h";
 
 inline constexpr std::array kUnistdFunctions = {
-    "_exit",       "access",        "alarm",       "chdir",        "chown",
-    "close",       "confstr",       "dup",         "dup2",         "dup3",
-    "execl",       "execle",        "execlp",      "execv",        "execve",
-    "execvp",      "faccessat",     "fchdir",      "fchown",       "fchownat",
-    "fdatasync",   "fork",          "fpathconf",   "fsync",        "ftruncate",
-    "getcwd",      "getdtablesize", "getegid",     "getentropy",   "geteuid",
-    "getgid",      "getgroups",     "gethostname", "getlogin",     "getopt",
-    "getpagesize", "getpgid",       "getpgrp",     "getpid",       "getppid",
-    "getsid",      "gettid",        "getuid",      "group_member", "isatty",
-    "link",        "linkat",        "lseek",       "lseek64",      "pathconf",
-    "pause",       "pipe",          "pipe2",       "pread",        "pwrite",
-    "read",        "readlink",      "readlinkat",  "rmdir",        "setgid",
-    "setpgid",     "setresgid",     "setresuid",   "setsid",       "setuid",
-    "sleep",       "swab",          "symlink",     "symlinkat",    "syscall",
-    "sysconf",     "truncate",      "unlink",      "unlinkat",     "usleep",
-    "write",
+    "_exit",        "access",     "alarm",       "chdir",         "chown",
+    "close",        "confstr",    "dup",         "dup2",          "dup3",
+    "eaccess",      "euidaccess", "execl",       "execle",        "execlp",
+    "execv",        "execve",     "execvp",      "faccessat",     "fchdir",
+    "fchown",       "fchownat",   "fdatasync",   "fork",          "fpathconf",
+    "fsync",        "ftruncate",  "getcwd",      "getdtablesize", "getegid",
+    "getentropy",   "geteuid",    "getgid",      "getgroups",     "gethostname",
+    "getlogin",     "getopt",     "getpagesize", "getpgid",       "getpgrp",
+    "getpid",       "getppid",    "getsid",      "gettid",        "getuid",
+    "group_member", "isatty",     "link",        "linkat",        "lseek",
+    "lseek64",      "pathconf",   "pause",       "pipe",          "pipe2",
+    "pread",        "pwrite",     "read",        "readlink",      "readlinkat",
+    "rmdir",        "setgid",     "setpgid",     "setresgid",     "setresuid",
+    "setsid",       "setuid",     "sleep",       "swab",          "symlink",
+    "symlinkat",    "syscall",    "sysconf",     "tcgetpgrp",     "tcsetpgrp",
+    "truncate",     "ttyname",    "ttyname_r",   "unlink",        "unlinkat",
+    "usleep",       "write",
 };
 
 /// Fixed arity of the non-variadic unistd.h functions (open/fcntl are variadic
@@ -56,7 +57,9 @@ inline constexpr auto kUnistdArity = std::to_array<LibCArityEntry>({
     {"symlinkat", {3, 0}},  {"sysconf", {1, 0}},       {"truncate", {2, 0}},
     {"unlinkat", {3, 0}},   {"fchownat", {5, 0}},      {"fdatasync", {1, 0}},
     {"pause", {0, 0}},      {"getdtablesize", {0, 0}}, {"group_member", {1, 0}},
-    {"setresgid", {3, 0}},  {"setresuid", {3, 0}},
+    {"setresgid", {3, 0}},  {"setresuid", {3, 0}},     {"tcgetpgrp", {1, 0}},
+    {"tcsetpgrp", {2, 0}},  {"ttyname", {1, 0}},       {"ttyname_r", {3, 0}},
+    {"eaccess", {2, 0}},    {"euidaccess", {2, 0}},
 });
 
 } // namespace neverd::libc

@@ -570,6 +570,31 @@ TEST(LibCArity, UnistdExtensionsKeepTheirDeclaredIntegerArguments) {
   }
 }
 
+TEST(LibCArity, TerminalNamesAndEffectiveAccessUseTheirDeclaredCarriers) {
+  constexpr auto GNU = LibCVariant::GNU;
+  const std::pair<const char *, std::string_view> Shapes[] = {
+      {"tcgetpgrp", "i"},   {"tcsetpgrp", "ii"}, {"ttyname", "i"},
+      {"ttyname_r", "isl"}, {"eaccess", "si"},   {"euidaccess", "si"}};
+  for (const auto &[Name, Shape] : Shapes) {
+    SCOPED_TRACE(Name);
+    EXPECT_STREQ(headerFor(Name), "unistd.h");
+    EXPECT_EQ(libcParameterShapes(Name, GNU), Shape);
+    for (unsigned Width : {4, 8}) {
+      const auto Arity = libcArityForSymbol(Name, GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(Arity->IntArgs, Shape.size());
+      EXPECT_EQ(Arity->FpArgs, 0u);
+    }
+    for (unsigned I = 0; I < Shape.size(); ++I)
+      EXPECT_EQ(isObjectPointerParameter(Name, I, GNU), Shape[I] == 's');
+    EXPECT_EQ(libcResult(Name, GNU), std::string_view(Name) == "ttyname"
+                                         ? LibCResult::Pointer
+                                         : LibCResult::Value);
+  }
+  EXPECT_EQ(libcResultPointee("ttyname", GNU), LibCPointee::Characters);
+  EXPECT_EQ(libcResultPointee("ttyname_r", GNU), LibCPointee::NoPointer);
+}
+
 TEST(LibCArity, NoArityWhereACountCannotSayIt) {
   // A variadic routine, an integer before a floating argument, an aggregate
   // result (a hidden pointer argument on i386) or an argument two 32-bit slots
