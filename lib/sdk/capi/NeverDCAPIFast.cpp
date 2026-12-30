@@ -449,26 +449,35 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   const size_t Total = Starts.size();
   const size_t Begin = std::min(Offset, Total);
   const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
-  const size_t TextBegin = Begin < Total ? Starts[Begin] : Function.Text.size();
-  size_t TextEnd = TextBegin;
+  // Bound the text before collecting instruction anchors. A page that
+  // cannot hold even its first line must not send the same offset back.
+  const auto Position = [&](size_t I) {
+    return I < Total ? Starts[I] : Text.size();
+  };
+  const size_t TextBegin = Position(Begin);
+  size_t End = Begin;
+  while (End < RequestedEnd &&
+         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
+    ++End;
+  if (End == Begin && Begin < Total) {
+    S.setError("a fast view line exceeds the page byte limit");
+    return nullptr;
+  }
+  const size_t TextEnd = Position(End);
   llvm::json::Array Rows;
   // The statement's own instruction first, then the others placed there.
-  std::vector<std::vector<va_t>> Into(RequestedEnd - Begin);
-  Pages.forEachLine(Index, Begin, RequestedEnd,
-                    [&](uint32_t Line, va_t Address) {
-                      Into[Line - Begin].push_back(Address);
-                    });
+  std::vector<std::vector<va_t>> Into(End - Begin);
+  Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {
+    Into[Line - Begin].push_back(Address);
+  });
   Pages.forEachInstruction(Index, [&](va_t Address, uint32_t Line) {
-    if (Line < Begin || Line >= RequestedEnd)
+    if (Line < Begin || Line >= End)
       return;
     auto &At = Into[Line - Begin];
     if (!At.empty() && At.front() != Address)
       At.push_back(Address);
   });
-  for (size_t I = Begin; I < RequestedEnd; ++I) {
-    const size_t Next = I + 1 < Total ? Starts[I + 1] : Text.size();
-    if (Next - TextBegin > ::neverd::limits::kMaxViewPageBytes)
-      break;
+  for (size_t I = Begin; I < End; ++I) {
     llvm::json::Object Row;
     Row["line"] = static_cast<int64_t>(I);
     Row["object_id"] = static_cast<int64_t>(I);
@@ -484,9 +493,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     }
     Row["addresses"] = std::move(Addresses);
     Rows.push_back(std::move(Row));
-    TextEnd = Next;
   }
-  const size_t End = Begin + Rows.size();
   Result["mapping_status"] = "instruction_anchors";
   Result["provenance_complete"] = false;
   Result["dialect"] = "c";
