@@ -9747,7 +9747,11 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   // calls.  all() passes one there, behind the four registers.  add() homes
   // the registers of its `...` and sums the count's many words behind them.
   constexpr va_t All = Text + 0x40, Add = Text + 0x80, Sum = Text + 0xB0;
-  std::vector<uint8_t> Code(0xD0, 0xCC);
+  constexpr va_t Jump = Text + 0xD0, Tail = Text + 0x100;
+  constexpr va_t Short = Text + 0x140, One = Text + 0x160;
+  constexpr va_t Changed = Text + 0x190, Stored = Text + 0x1B0;
+  constexpr va_t Pass = Text + 0x1D0, Through = Text + 0x200;
+  std::vector<uint8_t> Code(0x240, 0xCC);
   const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
                          std::vector<uint8_t> Rest) {
     F.push_back(0xE8);
@@ -9788,9 +9792,62 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   put(Code, Sum,
       {0x31, 0xC0, 0x48, 0x03, 0x02, 0x48, 0x83, 0xC2, 0x08, 0xFF, 0xC9, 0x75,
        0xF5, 0xC3});
-  const BinaryImage Img = makeImage(
-      std::move(Code),
-      {{Text, "kept"}, {All, "all"}, {Add, "add"}, {Sum, "sum"}}, {"rand"});
+  // pass5 hands on the three register words and adjusts the last word.
+  Calls(Pass, {0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+               0x48, 0x8B, 0x44, 0x24, 0x50, // mov rax, [rsp+50h]
+               0x48, 0xFF, 0xC0,             // inc rax
+               0x48, 0x89, 0x44, 0x24, 0x20, // mov [rsp+20h], rax
+               0xB9, 4,    0,    0,    0},   // mov ecx, 4
+        Add, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  Calls(Through, {0x48, 0x83, 0xEC, 0x38,          // sub rsp, 38h
+                  0x48, 0x8D, 0x04, 0x09,          // lea rax, [rcx+rcx]
+                  0x48, 0x89, 0x44, 0x24, 0x20,    // mov [rsp+20h], rax
+                  0x49, 0x89, 0xC9,                // mov r9, rcx
+                  0x41, 0xB8, 7,    0,    0,    0, // mov r8d, 7
+                  0xBA, 5,    0,    0,    0,       // mov edx, 5
+                  0xB9, 4,    0,    0,    0},      // mov ecx, 4
+        Pass, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+  // Change the named word and jump. The jump has no parameter stores.
+  // The callers alone tell how many words lie behind the home slots.
+  const auto JumpToAdd = [&](va_t At, std::vector<uint8_t> CodeBytes) {
+    CodeBytes.push_back(0xE9);
+    for (uint8_t B : rel32(At + CodeBytes.size() + 4, Add))
+      CodeBytes.push_back(B);
+    put(Code, At, CodeBytes);
+  };
+  JumpToAdd(Jump, {0xB9, 5, 0, 0, 0});
+  JumpToAdd(Short, {0xB9, 1, 0, 0, 0});
+  JumpToAdd(Changed, {0xBA, 7, 0, 0, 0, 0xB9, 1, 0, 0, 0});
+  JumpToAdd(Stored, {0x48, 0x89, 0x44, 0x24, 0x28, 0xB9, 1, 0, 0, 0});
+  Calls(Tail,
+        {0x48, 0x83, 0xEC, 0x38,                   // sub rsp, 38h
+         0x48, 0x8D, 0x04, 0x09,                   // lea rax, [rcx+rcx]
+         0x48, 0x89, 0x44, 0x24, 0x20,             // mov [rsp+20h], rax
+         0x48, 0xC7, 0x44, 0x24, 0x28, 9, 0, 0, 0, // mov qword [rsp+28h], 9
+         0x49, 0x89, 0xC9,                         // mov r9, rcx
+         0x41, 0xB8, 7,    0,    0,    0,          // mov r8d, 7
+         0xBA, 5,    0,    0,    0,                // mov edx, 5
+         0xB9, 5,    0,    0,    0},               // mov ecx, 5
+        Jump, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+  Calls(One,
+        {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+         0x48, 0x89, 0xCA,       // mov rdx, rcx
+         0xB9, 1, 0, 0, 0},      // mov ecx, 1
+        Short, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  const BinaryImage Img = makeImage(std::move(Code),
+                                    {{Text, "kept"},
+                                     {All, "all"},
+                                     {Add, "add"},
+                                     {Sum, "sum"},
+                                     {Pass, "pass5"},
+                                     {Through, "through"},
+                                     {Jump, "jump6"},
+                                     {Tail, "tail6"},
+                                     {Short, "jump2"},
+                                     {One, "tail2"},
+                                     {Changed, "changed_word"},
+                                     {Stored, "store_word"}},
+                                    {"rand"});
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     llvm::LLVMContext Context;
@@ -9800,6 +9857,18 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
     Options.LiftMode = LLVM;
     const PipelineResult Result = Pipeline().run(Img, Context, Options);
     ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_TRUE(Result.CallEntryReadGPRs.count(Pass));
+    const auto &Reads = Result.CallEntryReadGPRs.at(Pass);
+    for (const auto Reg : {x86reg::RDX, x86reg::R8, x86reg::R9})
+      EXPECT_EQ(Reads[Reg / 8], 8);
+    EXPECT_EQ(Reads[x86reg::RCX / 8], 0);
+    for (va_t Entry : {Add, Jump, Short}) {
+      EXPECT_TRUE(Result.CallVariadicFrom.count(Entry)) << Entry;
+      if (Result.CallVariadicFrom.count(Entry))
+        EXPECT_EQ(Result.CallVariadicFrom.at(Entry), 1);
+    }
+    for (va_t Entry : {Changed, Stored})
+      EXPECT_FALSE(Result.CallVariadicFrom.count(Entry)) << Entry;
     CEmitterOptions COptions;
     COptions.TheArch = Img.Arch;
     COptions.Format = Img.Format;
@@ -9820,7 +9889,9 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
     EXPECT_GT(Sites, 0u) << Source;
     source_call_execution_test::compileAndRun(Source + R"C(
 int main(void) {
-  return (uint32_t)kept(7) != 8 || (uint32_t)kept(3) != 104 || all(100) != 312;
+  return (uint32_t)kept(7) != 8 || (uint32_t)kept(3) != 104 ||
+         all(100) != 312 || through(100) != 313 || through(1) != 16 ||
+         tail6(100) != 321 || tail6(1) != 24 || tail2(77) != 77;
 }
 )C",
                                               {"-O2", "-fno-strict-aliasing"});

@@ -16,6 +16,7 @@
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -45,6 +46,70 @@ LocalRegisterEffect body(std::vector<RegisterStep> Steps) {
 bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   const auto It = Proof.find(Entry);
   return It != Proof.end() && (It->second & ScratchBit);
+}
+
+TEST(CallRegisterUnread, AVariadicHomeNeedsTheWholeIncomingWord) {
+  constexpr va_t Caller = 0x1000, Wrapper = 0x2000, Target = 0x3000;
+  constexpr unsigned First = x86reg::RDX / 8, Middle = x86reg::R8 / 8,
+                     Last = x86reg::R9 / 8;
+  constexpr GPRFamilyMask Words = (GPRFamilyMask{1} << First) |
+                                  (GPRFamilyMask{1} << Middle) |
+                                  (GPRFamilyMask{1} << Last);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  X64ArgumentReads Reads(Image, {});
+  LocalRegisterEffect Calls, HandsOn, Homes;
+  Calls.Blocks.resize(2);
+  // The second block can be entered independently, as in an SEH handler.
+  // The preparation and the call are both in that block.
+  auto &Handler = Calls.Blocks.back().Steps;
+  Handler.resize(3);
+  Handler[0].Kills = Words;
+  Handler[2].Callee = Wrapper;
+  HandsOn.Blocks.resize(1);
+  auto &Body = HandsOn.Blocks.front().Steps;
+  Body.resize(2);
+  Body.back().Callee = Target;
+  HandsOn.Callees.insert(Target);
+  HandsOn.StackArgs = HandsOn.ExactStackArgs = 5;
+  Homes.VariadicFrom = 1;
+  const LocalRegisterEffectRefs Effects{
+      {Caller, &Calls}, {Wrapper, &HandsOn}, {Target, &Homes}};
+  const auto Settle = [&] { return settleX64HomeSpills(Effects, Reads); };
+  const auto Settled = Settle();
+  ASSERT_TRUE(Settled.count(Wrapper));
+  const auto &Steps = Settled.at(Wrapper).Blocks.front().Steps;
+  ASSERT_EQ(Steps.size(), Body.size());
+  EXPECT_EQ(Steps.back().Reads[First], 8);
+  EXPECT_EQ(Steps.back().Reads[Middle], 8);
+  EXPECT_EQ(Steps.back().Reads[Last], 8);
+  EXPECT_EQ(Steps.back().Reads[x86reg::RCX / 8], 0);
+  EXPECT_EQ(Body.back().Reads[First], 0);
+
+  Handler[0].Kills &= ~(GPRFamilyMask{1} << Middle);
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Handler[0].LowWrites[Middle] = 1;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Handler[0].LowWrites[Middle] = 0;
+  Handler[0].Kills = Words;
+  Handler[1].UnknownCall = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Handler[1].UnknownCall = false;
+  Calls.Blocks.front().Steps.push_back(Handler.back());
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Calls.Blocks.front().Steps.clear();
+  Body.front().LowWrites[First] = 1;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Body.front().LowWrites[First] = 0;
+  Body.front().UnknownCall = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Body.front().UnknownCall = false;
+  HandsOn.ExactStackArgs = 0;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  HandsOn.ExactStackArgs = 5;
+  Homes.Incomplete = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
 }
 
 TEST(CallRegisterUnread, I386HighResultNeedsAFullWriteOnEveryPath) {

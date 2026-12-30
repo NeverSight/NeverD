@@ -17584,6 +17584,29 @@ callee's signature from its body converts it under the same `CallVariadicFrom`,
 so a function decompiled alone passes a variadic callee's arguments as a whole
 unit does.
 
+A Win64 wrapper can leave the entire unnamed register suffix in place.
+For example, `return collect(4, a, b, c, d + 1);` may only set ECX and a
+stack word. An exact read from the incoming stack establishes the earlier
+argument positions. For a single-block wrapper, `settleX64HomeSpills` checks
+that every observed direct caller has written the whole suffix in the
+calling block since its last call. This includes handler blocks entered by
+the runtime. A low-byte write alone does not establish a word. Where the
+entry values still reach the local variadic routine, the call reads the
+words that the routine will home. Lowering checks the entry reads and
+register origins before including them in the setup.
+
+For a direct tail jump, `x64VariadicTails` checks the entry stack pointer,
+the unchanged unnamed registers and the absence of intervening stores or
+other calls. Only a target with a recovered local prologue supplies its
+open suffix. Fixed declarations take precedence. `finalizeVariadicCallees`
+checks each unnamed argument against its parameter and the entry copy
+when SSA still refers to a register. It sizes each such entry from its
+own callers before sizing the target.
+A jump passes the extra parameters directly, with no spill area of its
+own. The function that walks the list owns the spills. A longer call of
+that function can pad a shorter jump with zeros without adding parameters
+to the entry that made the jump.
+
 A Win64 home spill reads its register only where something reads the register
 back from the slot. `x64HomeSpills` follows each byte of the slots through the
 body, up to the store of a local that takes the byte over. Where the body hands

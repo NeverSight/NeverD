@@ -26,6 +26,24 @@ bool leaves(const RegisterStep &Step) {
 
 } // namespace
 
+void visitWholeRegisterSetups(
+    llvm::ArrayRef<RegisterBlock> Blocks,
+    llvm::function_ref<void(const RegisterStep &, GPRFamilyMask)> Visit) {
+  for (const RegisterBlock &Block : Blocks) {
+    GPRFamilyMask Set = 0;
+    for (const RegisterStep &Step : Block.Steps) {
+      if (Step.Callee != InvalidVA)
+        Visit(Step, Set);
+      if (leaves(Step))
+        break;
+      if (isCall(Step))
+        Set = 0;
+      else
+        Set |= Step.Kills;
+    }
+  }
+}
+
 void visitArgumentOrigins(
     const std::vector<RegisterBlock> &Blocks, llvm::ArrayRef<unsigned> Families,
     llvm::function_ref<GPRFamilyMask(const RegisterStep &)> Changes,

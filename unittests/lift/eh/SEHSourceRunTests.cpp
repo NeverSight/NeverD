@@ -490,6 +490,13 @@ TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
   expectExportsRunAsOriginal({{"seh_forward_result.c"}, "86 269"});
 }
 
+/// The ordinary call and the handler leave three words in place. Two
+/// direct jumps to the same prologue pass different numbers of words.
+TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
+  expectExportsRunAsOriginal(
+      {{"seh_variadic_words.c", "seh_variadic_jumps.s"}, "111 484 3306 17"});
+}
+
 /// Tables a function reaches at their distance from the base of the image,
 /// as MSVC's code does: with the index in the same operand, with the distance
 /// added to the index first, a table of bytes, a word at its distance alone,

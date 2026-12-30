@@ -392,6 +392,122 @@ private:
   va_t At = 0;
 };
 
+TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
+  enum class Shape {
+    Jump,
+    Alone,
+    EntryCopies,
+    NoEntryCopy,
+    OtherVersion,
+    Constant,
+    Call,
+    Store,
+    OtherParam,
+    Narrow,
+    OtherRegister,
+    OtherTarget,
+    Indirect
+  };
+  for (bool TargetFirst : {false, true})
+    for (Shape S :
+         {Shape::Jump, Shape::Alone, Shape::EntryCopies, Shape::NoEntryCopy,
+          Shape::OtherVersion, Shape::Constant, Shape::Call, Shape::Store,
+          Shape::OtherParam, Shape::Narrow, Shape::OtherRegister,
+          Shape::OtherTarget, Shape::Indirect}) {
+      SCOPED_TRACE(TargetFirst);
+      SCOPED_TRACE(static_cast<int>(S));
+      std::vector<MedFunc> Funcs(3);
+      auto &Target = Funcs[TargetFirst ? 0 : 1];
+      auto &Through = Funcs[TargetFirst ? 1 : 0];
+      auto &Caller = Funcs[2];
+      Target.Entry = 0x1000;
+      Through.Entry = 0x2000;
+      Caller.Entry = 0x3000;
+      const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+      for (MedFunc *F : {&Target, &Through}) {
+        F->IsVariadic = true;
+        F->VariadicFirstRegister = 1;
+        int Id = 0;
+        for (uint64_t R : getTargetRegInfo(Arch::X64)
+                              .integerArgumentLayout(BinaryFormat::COFF)
+                              .Registers) {
+          MedVar P = reg(++Id, R, 0);
+          P.Kind = MedVar::Param;
+          F->Params.push_back(P);
+        }
+      }
+      auto &B = Through.Blocks.emplace_back();
+      B.Id = 0;
+      if (S == Shape::Store)
+        B.Ops.push_back(op(NdOp::STORE, none(), {sp(0), Word(4)}));
+      auto &Jump = Through.CallInfos.emplace_back();
+      Jump.BlockId = B.Id;
+      Jump.IsIndirect = S == Shape::Indirect;
+      Jump.TargetAddr = Target.Entry;
+      Jump.Args.assign(Through.Params.begin(), Through.Params.end());
+      Jump.Args.front() = Word(5);
+      // In SSA the arguments may still name registers, each seeded by
+      // the entry copy of that parameter.
+      if (S == Shape::EntryCopies || S == Shape::NoEntryCopy ||
+          S == Shape::OtherVersion) {
+        for (size_t I = 1; I < Jump.Args.size(); ++I) {
+          auto &A = Jump.Args[I];
+          A.Kind = MedVar::Reg;
+          if (S != Shape::NoEntryCopy || I != 1)
+            B.Ops.push_back(op(NdOp::COPY, A, {A}));
+        }
+        if (S == Shape::OtherVersion)
+          ++Jump.Args.back().SSAVer;
+      }
+      if (S == Shape::OtherParam)
+        ++Jump.Args.back().Id;
+      if (S == Shape::Constant)
+        Jump.Args.back() = Word(x86reg::R9);
+      if (S == Shape::Narrow)
+        Jump.Args.back().Size = 4;
+      if (S == Shape::OtherRegister)
+        Jump.Args.back().RegOff = x86reg::R8;
+      Jump.OpIdx = static_cast<int>(B.Ops.size());
+      B.Ops.push_back(
+          op(NdOp::CALL, none(),
+             {Word(S == Shape::OtherTarget ? Caller.Entry : Target.Entry)}));
+      B.Ops.back().IsTailCall = S != Shape::Call;
+
+      // The jump receives two stack words. A separate call to the same
+      // target needs three. Only the target has to spill them for va_arg.
+      Caller.CallInfos.resize(2);
+      Caller.CallInfos[0].TargetAddr = Through.Entry;
+      Caller.CallInfos[0].Args = {Word(0), Word(1), Word(2),
+                                  Word(3), Word(4), Word(5)};
+      Caller.CallInfos[1].TargetAddr = Target.Entry;
+      Caller.CallInfos[1].Args = {Word(6), Word(1), Word(2), Word(3),
+                                  Word(4), Word(5), Word(6)};
+      if (S == Shape::Alone)
+        Caller.CallInfos.pop_back();
+      finalizeVariadicCallees(Funcs, Arch::X64, BinaryFormat::COFF, {});
+      ASSERT_EQ(Through.Params.size(), 6u);
+      const unsigned Overflow = S == Shape::Alone ? 2 : 3;
+      ASSERT_EQ(Target.Params.size(), 4u + Overflow);
+      EXPECT_EQ(Target.VariadicOverflowCount, static_cast<int>(Overflow));
+      if (Jump.IsIndirect) {
+        EXPECT_EQ(Jump.Args.size(), 4u);
+        continue;
+      }
+      ASSERT_EQ(Jump.Args.size(), 4u + Overflow);
+      if (S != Shape::Alone)
+        EXPECT_EQ(Jump.Args.back(), Word(0));
+      if (S == Shape::Jump || S == Shape::Alone || S == Shape::EntryCopies) {
+        EXPECT_EQ(Through.VariadicOverflowCount, 0);
+        EXPECT_EQ(Jump.Args[4], Through.Params[4]);
+        EXPECT_EQ(Jump.Args[5], Through.Params[5]);
+      } else {
+        EXPECT_EQ(Through.VariadicOverflowCount, 2);
+        EXPECT_EQ(Jump.Args[4], Word(0));
+        EXPECT_EQ(Jump.Args[5], Word(0));
+      }
+    }
+}
+
 TEST(Win64PrintCalls, AWordItsLiteralFormatReadsIsUnknown) {
   const MedVar Unknown = ReadUnknownArgument::make(8, Arch::X64);
   const MedVar Five = MedVar::makeConst(5, 8);

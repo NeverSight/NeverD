@@ -3101,6 +3101,44 @@ MedFunc LowToMedConverter::convertFunction(
     }
     std::fill(DispatchCallSetup.begin() + Count, DispatchCallSetup.end(), 0);
   };
+  // A Win64 wrapper can take a stack argument and forward a whole suffix
+  // of its register parameters to a local variadic prologue. The entry
+  // summary includes those reads (settleX64HomeSpills). At this call,
+  // require every one of the words to still hold its entry value.
+  const auto KeepVariadicArguments = [&](va_t Target, bool Tail,
+                                         const CallSetupState &State) {
+    if (Low.Blocks.size() != 1)
+      return;
+    const auto From = CallVariadicFrom->find(Target);
+    if (From == CallVariadicFrom->end() || From->second <= 0 ||
+        static_cast<size_t>(From->second) >= ArgSlots)
+      return;
+    if (Tail) {
+      // A transparent jump has the same open suffix as the prologue
+      // receiving it. Its callers determine how many words are available.
+      const auto Own = CallVariadicFrom->find(Low.Entry);
+      if (Own == CallVariadicFrom->end() || Own->second != From->second)
+        return;
+    } else {
+      if (!CallEntryStackArgs || !CallEntryReadGPRs)
+        return;
+      const auto Stack = CallEntryStackArgs->find(Low.Entry);
+      const auto Reads = CallEntryReadGPRs->find(Low.Entry);
+      if (Stack == CallEntryStackArgs->end() ||
+          Stack->second <= static_cast<int>(ArgSlots) ||
+          Reads == CallEntryReadGPRs->end())
+        return;
+      for (size_t I = From->second; I < ArgSlots; ++I)
+        if (Reads->second[ArgRegs[I] / 8] != ConventionRegs.FullRegWidth)
+          return;
+    }
+    for (size_t I = From->second; I < ArgSlots; ++I)
+      if (!State.untouched(I))
+        return;
+    std::fill(DispatchCallSetup.begin() + From->second,
+              DispatchCallSetup.begin() + ArgSlots,
+              ConventionRegs.FullRegWidth);
+  };
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
@@ -3765,6 +3803,10 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       DispatchCallSetup = CallSetup.Bytes;
+      if (Convention && Convention->VariadicFromSummary &&
+          Convention->PositionalArgumentSlots && CallVariadicFrom &&
+          LOp.Opcode == NdOp::CALL && LOp.NumInputs && LOp.Inputs[0].isConst())
+        KeepVariadicArguments(LOp.Inputs[0].Offset, MOp.IsTailCall, CallSetup);
       if (Convention && Convention->DispatcherTargetRegister &&
           CallDispatchThunks && LOp.Opcode == NdOp::CALL &&
           LOp.NumInputs >= 1 && LOp.Inputs[0].isConst() &&

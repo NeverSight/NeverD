@@ -1,0 +1,56 @@
+/* Both calls leave the first three unnamed words in their entry registers.
+   The normal path increments the last word. The handler relays it as is. */
+extern int printf(const char *Format, ...);
+extern void exit(int);
+
+#define NOINLINE __declspec(noinline)
+typedef unsigned long long Word;
+typedef __builtin_va_list List;
+
+extern Word five(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
+extern Word one(unsigned Unused, Word A);
+
+NOINLINE Word sum(unsigned Count, List Words) {
+  Word Value = 0;
+  while (Count--)
+    Value = 3 * Value + __builtin_va_arg(Words, Word);
+  return Value;
+}
+
+NOINLINE Word collect(unsigned Count, ...) {
+  List Words;
+  __builtin_va_start(Words, Count);
+  Word Value = sum(Count, Words);
+  __builtin_va_end(Words);
+  return Value;
+}
+
+NOINLINE Word adjust(unsigned Unused, Word A, Word B, Word C, Word D) {
+  return collect(4, A, B, C, D + 1) + 7;
+}
+
+NOINLINE Word relay(unsigned Unused, Word A, Word B, Word C, Word D) {
+  return collect(4, A, B, C, D);
+}
+
+NOINLINE Word checked(const volatile Word *Address) {
+  __try {
+    return adjust(0, 2, 3, 5, *Address);
+  } __except (1) {
+    return relay(0, 11, 13, 17, 19);
+  }
+}
+
+int main(void) {
+  const Word Value = 7;
+  unsigned First = (unsigned)checked(&Value);
+  unsigned Second = (unsigned)checked(0);
+  Word Wide = five(0, 0x100000017ULL, 0x30000001dULL, 0x50000001fULL,
+                   0x700000025ULL, 0xb00000029ULL);
+  unsigned Short = (unsigned)one(0, 17);
+  printf("%u %u %u %u\n", First, Second, (unsigned)(Wide ^ (Wide >> 32)),
+         Short);
+  return 0;
+}
+
+void mainCRTStartup(void) { exit(main()); }

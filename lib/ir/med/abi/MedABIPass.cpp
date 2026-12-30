@@ -8330,10 +8330,57 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
       if (auto It = Calls.find(Entry); It != Calls.end())
         It->second.push_back(&CI);
     }
-  for (auto &Callee : Funcs) {
+  // A Win64 variadic suffix may start at a direct jump. That entry does
+  // not home the words: the target does. Size its tail from calls of the
+  // entry itself before the target sees the jump as one of its calls.
+  const auto Forward = [&](MedFunc &F) -> MedCallInfo * {
+    if (TheArch != Arch::X64 || Fmt != BinaryFormat::COFF ||
+        F.VariadicFirstRegister <= 0 || F.SourceTypeHint ||
+        F.Blocks.size() != 1 || F.CallInfos.size() != 1)
+      return nullptr;
+    MedCallInfo &CI = F.CallInfos.front();
+    const MedBlock &Block = F.Blocks.front();
+    const auto Registers = TRI.integerArgumentLayout(Fmt).Registers;
+    if (static_cast<size_t>(F.VariadicFirstRegister) >= Registers.size() ||
+        CI.IsIndirect || CI.ArgumentsFromPrototype || CI.SourceCallHint ||
+        CI.BlockId != Block.Id || CI.OpIdx < 0 ||
+        static_cast<size_t>(CI.OpIdx) >= Block.Ops.size() ||
+        CI.TargetAddr == F.Entry || !Calls.count(CI.TargetAddr) ||
+        CI.Args.size() != Registers.size() ||
+        F.Params.size() != Registers.size() ||
+        llvm::any_of(
+            Block.Ops, [](const MedOp &O) { return O.Opcode == NdOp::STORE; }))
+      return nullptr;
+    const auto &Op = Block.Ops[CI.OpIdx];
+    if (!Op.IsTailCall || Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+        !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != CI.TargetAddr)
+      return nullptr;
+    for (size_t I = F.VariadicFirstRegister; I < Registers.size(); ++I) {
+      const auto &Arg = CI.Args[I];
+      const auto &Param = F.Params[I];
+      if (Param.Kind != MedVar::Param || Param.RegOff != Registers[I] ||
+          (Arg.Kind != MedVar::Reg && Arg.Kind != MedVar::Param) ||
+          Param.Size != TRI.PointerSize || Arg.Size != Param.Size ||
+          Arg.RegOff != Param.RegOff || Arg.Id != Param.Id ||
+          Arg.SSAVer != Param.SSAVer)
+        return nullptr;
+      // SSA can still name the register seeded by the entry copy.
+      if (Arg.Kind == MedVar::Reg && !isEntryLiveInValue(F, Arg, Param.RegOff))
+        return nullptr;
+    }
+    return &CI;
+  };
+  std::vector<std::pair<MedFunc *, MedCallInfo *>> Ordered;
+  for (auto &F : Funcs)
+    if (const auto It = Calls.find(F.Entry);
+        It != Calls.end() && !It->second.empty())
+      Ordered.emplace_back(&F, Forward(F));
+  if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF)
+    std::stable_partition(Ordered.begin(), Ordered.end(),
+                          [](const auto &Pair) { return Pair.second; });
+  for (auto [Function, Tail] : Ordered) {
+    auto &Callee = *Function;
     const auto It = Calls.find(Callee.Entry);
-    if (It == Calls.end() || It->second.empty())
-      continue;
 
     // The fixed-argument prefix already recovered before this pass.  On the
     // register ABIs a variadic prologue spills the whole parameter-register
@@ -8378,10 +8425,9 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
     if (K > limits::kMaxCallArgs)
       K = limits::kMaxCallArgs;
 
-    // One trailing stack parameter per overflow argument.  Their value is never
-    // read in the body (the va_arg walk reads memory); the emitter spills them
-    // into the frame headroom, so only their position (after the register
-    // parameters) and pointer width matter.
+    // One trailing parameter per overflow word. The va_arg walk reads
+    // memory and needs spills in the headroom. A jump passes the words
+    // directly to the function that owns those spills.
     for (int I = 0; I < K; ++I) {
       MedVar P;
       P.Kind = MedVar::Param;
@@ -8390,8 +8436,11 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
       P.Size = static_cast<uint16_t>(TRI.PointerSize);
       P.TheArch = TheArch;
       Callee.Params.push_back(P);
+      if (Tail)
+        Tail->Args.push_back(P);
     }
-    Callee.VariadicOverflowCount = K;
+    if (!Tail)
+      Callee.VariadicOverflowCount = K;
 
     // Pad every call to the callee's now-fixed arity so the non-variadic
     // declaration and each call agree (a shorter caller zero-fills the unread

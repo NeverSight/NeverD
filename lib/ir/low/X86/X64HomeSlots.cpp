@@ -499,7 +499,7 @@ public:
     while (!Work.empty()) {
       const va_t Callee = Work.back();
       Work.pop_back();
-      for (const va_t Caller : callersOf(Callee))
+      for (const va_t Caller : incoming(Callee).Callers)
         for (const auto &[Called, Origins] : callsOf(Caller)) {
           if (Called != Callee)
             continue;
@@ -512,20 +512,71 @@ public:
     return false;
   }
 
+  struct HomeCall {
+    size_t Step;
+    llvm::ArrayRef<unsigned> Families;
+  };
+
+  /// A local variadic prologue homes its unnamed words. A wrapper reading
+  /// an incoming stack argument takes all earlier positions. When it leaves
+  /// the entire unnamed register suffix in place and its own callers prepare
+  /// those words, the prologue reads them on the wrapper's behalf.
+  std::optional<HomeCall> handedToHomes(va_t Entry,
+                                        const LocalRegisterEffect &Effect) {
+    if (Effect.Incomplete || Effect.UnknownEntryReads ||
+        Effect.UnknownStackReads || Effect.ExactStackArgs <= 0 ||
+        Effect.VariadicFrom >= 0 || Effect.Blocks.size() != 1 ||
+        Effect.Callees.size() != 1)
+      return std::nullopt;
+    const auto Target = Effects.find(*Effect.Callees.begin());
+    if (Target == Effects.end() || Target->second->Incomplete ||
+        Target->second->VariadicFrom <= 0)
+      return std::nullopt;
+    const size_t First = Target->second->VariadicFrom;
+    if (First >= Families.size())
+      return std::nullopt;
+    const auto Suffix = llvm::ArrayRef(Families).drop_front(First);
+    const auto &Known = incoming(Entry);
+    if (Known.Callers.empty() || llvm::any_of(Suffix, [&](unsigned Family) {
+          return !((Known.Prepared >> Family) & 1);
+        }))
+      return std::nullopt;
+    std::optional<HomeCall> Call;
+    visitArgumentOrigins(
+        Effect.Blocks, Families,
+        [](const RegisterStep &) { return ~GPRFamilyMask{0}; },
+        [&](const RegisterStep &Step, const ArgumentOrigins &Origins) {
+          if (Step.Callee == Target->first && !Step.FixedArguments &&
+              !Step.TailCallee &&
+              llvm::all_of(llvm::ArrayRef(Origins).drop_front(First),
+                           [](uint8_t O) { return O == EntryValue; })) {
+            const auto &Steps = Effect.Blocks.front().Steps;
+            Call = HomeCall{static_cast<size_t>(&Step - Steps.data()), Suffix};
+          }
+        });
+    return Call;
+  }
+
 private:
-  llvm::ArrayRef<va_t> callersOf(va_t Entry) {
+  struct Incoming {
+    std::vector<va_t> Callers;
+    GPRFamilyMask Prepared = ~GPRFamilyMask{0};
+  };
+
+  const Incoming &incoming(va_t Entry) {
     if (Callers.empty())
       for (const auto &[Caller, Effect] : Effects)
-        if (!Effect->Incomplete)
-          for (const RegisterBlock &Block : Effect->Blocks)
-            for (const RegisterStep &Step : Block.Steps)
-              if (Step.Callee != InvalidVA)
-                if (std::vector<va_t> &Known = Callers[Step.Callee];
-                    Known.empty() || Known.back() != Caller)
-                  Known.push_back(Caller);
-    const auto Known = Callers.find(Entry);
-    return Known == Callers.end() ? llvm::ArrayRef<va_t>()
-                                  : llvm::ArrayRef<va_t>(Known->second);
+        visitWholeRegisterSetups(
+            Effect->Blocks, [&](const RegisterStep &Step, GPRFamilyMask Set) {
+              auto &Known = Callers[Step.Callee];
+              Known.Prepared &= Effect->Incomplete || Step.FixedArguments
+                                    ? GPRFamilyMask{0}
+                                    : Set;
+              if (!Effect->Incomplete &&
+                  (Known.Callers.empty() || Known.Callers.back() != Caller))
+                Known.Callers.push_back(Caller);
+            });
+    return Callers[Entry];
   }
 
   using Call = std::pair<va_t, ArgumentOrigins>;
@@ -569,7 +620,7 @@ private:
 
   const LocalRegisterEffectRefs &Effects;
   llvm::SmallVector<unsigned, kHomeSlots> Families;
-  std::map<va_t, std::vector<va_t>> Callers;
+  std::map<va_t, Incoming> Callers;
   std::map<va_t, std::vector<Call>> Calls;
   std::map<va_t, GPRFamilyMask> Changed;
 };
@@ -584,6 +635,12 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
   ArgumentRegisterCalls Calls(Effects);
   for (const auto &[Entry, Effect] : Effects) {
     LocalRegisterEffect *Changed = nullptr;
+    if (auto Call = Calls.handedToHomes(Entry, *Effect)) {
+      Changed = &Settled.emplace(Entry, *Effect).first->second;
+      auto &Step = Changed->Blocks.front().Steps[Call->Step];
+      for (unsigned Family : Call->Families)
+        Step.Reads[Family] = getTargetRegInfo(Arch::X64).FullRegWidth;
+    }
     for (size_t I = 0; I < Effect->SlotReads.size(); ++I) {
       const StackSlotArgumentRead &Slot = Effect->SlotReads[I];
       std::vector<AddressedSlotRead> Left;
@@ -607,6 +664,73 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
     }
   }
   return Settled;
+}
+
+std::map<va_t, va_t>
+x64VariadicTails(const LocalRegisterEffectRefs &Effects,
+                 const X64ArgumentReads::BodyVisitor &Visit) {
+  std::map<va_t, va_t> Tails;
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Registers =
+      TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
+  for (const auto &[Entry, E] : Effects) {
+    if (E->StackTailCallees.size() != 1 || E->Incomplete ||
+        E->UnknownEntryReads || E->Blocks.size() != 1 || E->VariadicFrom >= 0 ||
+        E->CallsFixedContract)
+      continue;
+    const va_t Target = *E->StackTailCallees.begin();
+    const auto It = Effects.find(Target);
+    if (It == Effects.end() || It->second->Incomplete ||
+        It->second->VariadicFrom <= 0)
+      continue;
+    const size_t First = It->second->VariadicFrom;
+    if (First >= Registers.size())
+      continue;
+    // The target reads unnamed words through the va_list. No part of the
+    // intervening body may read or change even one byte of those registers.
+    const auto &Steps = E->Blocks.front().Steps;
+    if (llvm::none_of(Steps,
+                      [&](const RegisterStep &S) {
+                        return S.TailCallee && S.Callee == Target;
+                      }) ||
+        llvm::any_of(Steps, [&](const RegisterStep &S) {
+          for (uint64_t Register : Registers.drop_front(First)) {
+            const unsigned K = *gprFamilyOf(Arch::X64, Register);
+            if (S.Reads[K] || S.LowWrites[K] || ((S.Kills >> K) & 1))
+              return true;
+          }
+          return false;
+        }))
+      continue;
+    // StackTailCallees proves that the jump passes on the entry SP. Also
+    // require the incoming stack words themselves to be untouched. A store,
+    // a second call, or another way into the body ends the proof.
+    Visit(Entry, [&](CallRegisterBodyView Body) {
+      if (!lowBlocksShowEveryEntry(Body) || Body.Blocks.size() != 1)
+        return;
+      bool Jump = false;
+      for (const LowOp &Op : Body.Blocks.front().Ops) {
+        if (Op.Opcode == NdOp::RETURN && Jump)
+          continue;
+        if (Jump)
+          return;
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::BRANCH) {
+          if (!Op.NumInputs || !Op.Inputs[0].isConst() ||
+              Op.Inputs[0].Offset != Target)
+            return;
+          Jump = true;
+        } else if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+                    Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::INT_ADD &&
+                    Op.Opcode != NdOp::INT_SUB) ||
+                   (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+                   (Op.Output.isReg() && Op.Output.Offset == TRI.StackPointer))
+          return;
+      }
+      if (Jump)
+        Tails.emplace(Entry, Target);
+    });
+  }
+  return Tails;
 }
 
 } // namespace neverd

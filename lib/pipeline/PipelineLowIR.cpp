@@ -6106,6 +6106,7 @@ bool computeCallRegisterEffects(
         ListedGoStubs.emplace(Entry, std::move(*Stub));
     }
   }
+  std::map<va_t, va_t> VariadicTails;
   if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF) {
     std::map<va_t, const LowFunc *> OwnBodies;
     std::optional<Decoder> ReaderDec;
@@ -6133,6 +6134,8 @@ bool computeCallRegisterEffects(
     // That is an argument only where a routine handed the slot's address reads
     // the register there.
     X64ArgumentReads Reads(Img, VisitBody, &StackProbes);
+    if (!Img.ExceptionMetadata.GoModule)
+      VariadicTails = x64VariadicTails(Effects, VisitBody);
     for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
       auto Settled =
           std::make_shared<const LocalRegisterEffect>(std::move(Effect));
@@ -6460,6 +6463,16 @@ bool computeCallRegisterEffects(
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
       FixedEntryStackArgs, VariadicStackArgs, Stated);
+  // A transparent tail takes the same open suffix. Only publish it after
+  // resolving the target's actual contract. In particular, keep a fixed
+  // declaration on either end of the jump.
+  for (const auto &[Entry, Target] : VariadicTails)
+    if (!Stated.count(Entry) && !FixedEntryReads.count(Entry) &&
+        !FixedEntryStackArgs.count(Entry) && !Stated.count(Target) &&
+        !FixedEntryReads.count(Target))
+      if (const auto It = Summaries.VariadicFrom.find(Target);
+          It != Summaries.VariadicFrom.end())
+        Summaries.VariadicFrom.try_emplace(Entry, It->second);
   Result.CallDispatchThunks = std::move(DispatchThunks);
   Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
   Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);

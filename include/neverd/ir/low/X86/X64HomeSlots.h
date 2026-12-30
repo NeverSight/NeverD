@@ -162,10 +162,17 @@ private:
 /// The summaries of \p Effects in which a home spill has fewer readers left
 /// (StackSlotArgumentRead::Readers) once \p Reads has told which of them read
 /// what the slot holds of the register, or holds no argument by the calls of
-/// \p Effects (StackSlotArgumentRead::Unset).
+/// \p Effects (StackSlotArgumentRead::Unset). Include the entry words a
+/// caller hands on to a local variadic prologue's home slots.
 std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads);
+
+/// Direct jumps to a local variadic prologue that leave the unnamed
+/// arguments in place. Each entry maps to the routine that homes them.
+std::map<va_t, va_t>
+x64VariadicTails(const LocalRegisterEffectRefs &Effects,
+                 const X64ArgumentReads::BodyVisitor &Visit);
 
 } // namespace neverd
 
