@@ -29,22 +29,40 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <mutex>
 #include <set>
 
 namespace neverd {
 
 namespace read_only_detail {
+// Only the normalized instruction operands carry a field pointer.
+// These vector records represent base relocations and forbidden storage.
+struct VectorFixup {
+  explicit VectorFixup(const PE32CodeFixup &Record)
+      : Address(Record.Address), Type(Record.Type), Width(Record.Width),
+        BaseType(Record.BaseType) {
+    assert(!Record.Field && Type != PE32CodeFixup::Kind::Operand);
+  }
+
+  va_t Address;
+  PE32CodeFixup::Kind Type;
+  uint8_t Width;
+  uint8_t BaseType;
+
+  PE32CodeFixup expand() const { return {Type, Address, Width, BaseType}; }
+};
+
 struct VectorFixupRecords {
   VectorFixupRecords(const BinaryImage &Image, size_t Count)
       : Image(Image), Count(Count) {}
 
-  llvm::ArrayRef<PE32CodeFixup> sorted() const;
+  llvm::ArrayRef<VectorFixup> sorted() const;
 
   const BinaryImage &Image;
   const size_t Count;
   mutable std::once_flag Init;
-  mutable std::vector<PE32CodeFixup> Fixups;
+  mutable std::vector<VectorFixup> Fixups;
 };
 
 struct VectorFixupIndex {
@@ -53,7 +71,7 @@ struct VectorFixupIndex {
   explicit VectorFixupIndex(const VectorFixupRecords &Records)
       : Records(Records) {}
 
-  llvm::ArrayRef<PE32CodeFixup> sorted() const {
+  llvm::ArrayRef<VectorFixup> sorted() const {
     if (!View)
       View = Records.sorted();
     return *View;
@@ -61,7 +79,7 @@ struct VectorFixupIndex {
 
   std::optional<VectorFixupRecords> Owned;
   const VectorFixupRecords &Records;
-  mutable std::optional<llvm::ArrayRef<PE32CodeFixup>> View;
+  mutable std::optional<llvm::ArrayRef<VectorFixup>> View;
   // The PE32 instruction index remains local to this thread and scope.
   mutable std::shared_ptr<const PE32CodeFixupIndex> CodeFixups;
 };
@@ -107,11 +125,16 @@ bool visitVectorFixups(
     // duplicate records; the reader still decides whether either is allowed.
     const va_t First = Range->Begin >= 7 ? Range->Begin - 7 : 0;
     const auto Fixups = ActiveVectorFixups->sorted();
-    auto It = std::lower_bound(
-        Fixups.begin(), Fixups.end(), First,
-        [](const auto &F, va_t Address) { return F.Address < Address; });
+    auto It = Fixups.begin();
+    if (It != Fixups.end() && It->Address < First) {
+      if (Fixups.back().Address < First)
+        return true;
+      It = std::lower_bound(
+          It + 1, Fixups.end(), First,
+          [](const auto &F, va_t Address) { return F.Address < Address; });
+    }
     for (; It != Fixups.end() && It->Address < Range->End; ++It)
-      if (!Visit(*It))
+      if (!Visit(It->expand()))
         return false;
     return true;
   }
@@ -134,20 +157,33 @@ std::optional<size_t> vectorFixupCount(const BinaryImage &Image,
 }
 } // namespace
 
-llvm::ArrayRef<read_only_detail::PE32CodeFixup>
+llvm::ArrayRef<read_only_detail::VectorFixup>
 read_only_detail::VectorFixupRecords::sorted() const {
   std::call_once(Init, [&] {
-    std::vector<PE32CodeFixup> Ordered;
+    std::vector<VectorFixup> Ordered;
     Ordered.reserve(Count);
     const auto Append = [&](const PE32CodeFixup &Fixup) {
-      Ordered.push_back(Fixup);
+      Ordered.emplace_back(Fixup);
       return true;
     };
     visitStaticVectorFixups(Image, Append);
     visitRuntimeFixups(Image, Append);
-    std::sort(Ordered.begin(), Ordered.end(), [](const auto &A, const auto &B) {
+    // Keep the verified address order of the initial run, often the
+    // image's base relocations. Other inventories can interleave with it,
+    // so merge before the first read. Equal records still count separately.
+    const auto Earlier = [](const VectorFixup &A, const VectorFixup &B) {
       return A.Address < B.Address;
-    });
+    };
+    const auto Begin = Ordered.begin(), End = Ordered.end();
+    const auto Rest = std::is_sorted_until(Begin, End, Earlier);
+    if (Rest != End) {
+      if (std::is_sorted(Ordered.rbegin(), Ordered.rend(), Earlier)) {
+        std::reverse(Begin, End);
+      } else {
+        std::sort(Rest, End, Earlier);
+        std::inplace_merge(Begin, Rest, End, Earlier);
+      }
+    }
     Fixups = std::move(Ordered);
   });
   return Fixups;

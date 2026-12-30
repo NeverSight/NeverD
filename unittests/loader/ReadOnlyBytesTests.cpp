@@ -564,6 +564,57 @@ TEST(ImmutablePE32Code, IndexedAndOrdinaryReadersKeepEveryFixupBoundary) {
   }
 }
 
+TEST(ImmutablePE32Code, MixedFixupWindowsKeepTheSameChargeInEitherOrder) {
+  auto Image = codeImage();
+  Image.BaseRelocations.push_back(
+      {ReadVA + 0x40, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  Image.Relocations.emplace_back().Address = ReadVA - 8;
+  Image.RuntimeCallablePointerSlots = {{ReadVA + 6}, {ReadVA - 4}};
+
+  const auto Check = [&](bool Valid) {
+    size_t Full = 0;
+    const auto Plain = readRelocatedPE32CodeBytes(Image, ReadVA, 6, {OperandVA},
+                                                  Full, SIZE_MAX);
+    EXPECT_EQ(Plain.has_value(), Valid);
+    const ReadOnlyBytesIndex Prepared(Image);
+    ReadOnlyBytesScope Scope(Prepared);
+    size_t Used = 0;
+    const auto Read = [&](size_t Limit) {
+      Used = 0;
+      return readIndexedRelocatedPE32CodeBytes(Image, ReadVA, 6, {OperandVA},
+                                               Used, Limit);
+    };
+    EXPECT_EQ(Read(SIZE_MAX), Plain);
+    const size_t Required = Used;
+    EXPECT_GT(Required, 0u);
+    EXPECT_EQ(Read(Required), Plain);
+    EXPECT_EQ(Used, Required);
+    EXPECT_FALSE(Read(Required - 1));
+    EXPECT_EQ(Used, Required - 1);
+    return Required;
+  };
+  const auto CheckOrders = [&](bool Valid) {
+    auto &Bases = Image.BaseRelocations;
+    const size_t Required = Check(Valid);
+    std::swap(Bases.front(), Bases.back());
+    EXPECT_EQ(Check(Valid), Required);
+    std::swap(Bases.front(), Bases.back());
+  };
+
+  CheckOrders(true);
+  // Move each neighbouring record in turn one byte into the read.
+  Image.Relocations.front().Address = ReadVA - 7;
+  CheckOrders(false);
+  Image.Relocations.front().Address = ReadVA - 8;
+  Image.RuntimeCallablePointerSlots.back().SlotVA = ReadVA - 3;
+  CheckOrders(false);
+  Image.RuntimeCallablePointerSlots.back().SlotVA = ReadVA - 4;
+  Image.BaseRelocations.insert(
+      Image.BaseRelocations.begin(),
+      {OperandVA, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  CheckOrders(false);
+}
+
 TEST(ImmutablePE32Code, IndexedDispatchChargesTheActiveImageOnly) {
   auto Image = codeImage();
   constexpr size_t Limit = 10000;
