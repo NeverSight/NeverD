@@ -147,6 +147,53 @@ TEST(AArch64FunctionDiscovery,
   Img.ExceptionMetadata.Functions.front().CodeRange.End = Target + 8;
   Img.ExceptionMetadata.rebuildIndex();
   EXPECT_FALSE(Found());
+  // The address of the writable slot may be kept separately from both
+  // the page register and the register holding its current contents.
+  Put(8, 0xB0000009);  // adrp x9, 0x2000
+  Put(12, 0x91000136); // add x22, x9, #0
+  Put(16, 0xF94002C8); // ldr x8, [x22]
+  Put(20, 0xD63F0100); // blr x8
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 24;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Flags = SegmentFlags::Writable;
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  EXPECT_TRUE(Found());
+  Img.Sections.back().Size -= 1;
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Size += 1;
+  auto RejectWord = [&](size_t Offset, uint32_t Word, uint32_t Original) {
+    SCOPED_TRACE(Word);
+    Put(Offset, Word);
+    EXPECT_FALSE(Found());
+    Put(Offset, Original);
+  };
+  RejectWord(8, 0xB0000000, 0xB0000009);  // page in x0
+  RejectWord(8, 0xB000001F, 0xB0000009);  // page discarded
+  RejectWord(12, 0x91000120, 0x91000136); // slot in x0
+  RejectWord(12, 0x9100013F, 0x91000136); // slot in sp
+  RejectWord(12, 0x91000130, 0x91000136); // writes x16, load uses x22
+  RejectWord(12, 0x91000116, 0x91000136); // another page register
+  RejectWord(12, 0x91002136, 0x91000136); // slot past .data
+  RejectWord(12, 0x11000136, 0x91000136); // add w22, w9, #0
+  RejectWord(16, 0xF94002C0, 0xF94002C8); // overwrites callback
+  RejectWord(16, 0xF94002DF, 0xF94002C8); // discards load
+  RejectWord(16, 0xF94006C8, 0xF94002C8); // nonzero displacement
+  RejectWord(20, 0xD63F0120, 0xD63F0100); // calls a different register
+  Img.BytePatchRanges.emplace_back(Entry + 12, 4);
+  EXPECT_FALSE(Found());
+  Img.BytePatchRanges.clear();
+  Img.DataInCode.insert(Entry + 20);
+  EXPECT_FALSE(Found());
+  Img.DataInCode.clear();
+  EXPECT_TRUE(Found());
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 20;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Target + 8;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
 }
 
 TEST(AArch64FunctionDiscovery, StrictPrologueAcceptsPairPushesBelowSp) {

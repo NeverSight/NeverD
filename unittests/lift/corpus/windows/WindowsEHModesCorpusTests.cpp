@@ -3813,6 +3813,26 @@ StringRef functionIn(StringRef Source, StringRef Address) {
   return {};
 }
 
+TEST(WindowsEHModesCorpus, Arm64CallbackBeforeASavedPointerSlot) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/aarch64/native/gs/o2/"
+      "windows-seh-tests/xframe_eh_exe-msvc-aarch64-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 120, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    // The callback starts precisely at the end of a different function.
+    // Recompilation preserves neither adjacency nor the length of its code.
+    EXPECT_FALSE(functionIn(Text, "140001A00").empty());
+    const StringRef Caller = functionIn(Text, "140001428");
+    EXPECT_TRUE(Caller.contains("sub_140001A00"));
+    EXPECT_FALSE(Caller.contains("sub_1400019B8) + 0x48"));
+    EXPECT_FALSE(Caller.contains("(uint64_t)0x140001A00"));
+  }
+}
+
 // A scope table guards address ranges.  Whatever order the compiler gave the
 // code, every one of them is a `__try` in the C: a scope that is left out is a
 // handler that never runs.
