@@ -186,6 +186,37 @@ bool parentTryChain(const BinaryImage &Image, const ExceptionFunction &EH) {
   return true;
 }
 
+constexpr uint32_t IsReference = 0x8;
+constexpr int64_t ARM64Word = sizeof(uint64_t);
+
+bool arm64GuardActions(const BinaryImage &Image, const ExceptionFunction &EH) {
+  using Action = CxxUnwindAction::ActionKind;
+  const auto &Info = *EH.Cxx;
+  const auto &U = Info.UnwindMap;
+  if (Info.TryBlocks.empty())
+    return llvm::all_of(U, [](const CxxUnwindAction &A) {
+      return A.Kind == Action::Direct && A.ActionVA;
+    });
+
+  // A single reference catch at floor 2. The cleanup is live only in
+  // state 1, and the target unwind leaves the parent at state 0.
+  const auto &T = Info.TryBlocks.front();
+  if (Info.TryBlocks.size() != 1 || T.TryLow != 0 || T.TryHigh != 1 ||
+      T.CatchHigh != 2 || T.Handlers.size() != 1 || U.size() != 3 ||
+      U[0].Kind != Action::None || U[0].ActionVA || U[0].ToState != -1 ||
+      U[1].Kind != Action::Direct || !U[1].ActionVA || U[1].ToState != 0 ||
+      U[2].Kind != Action::None || U[2].ActionVA || U[2].ToState != -1 ||
+      (U[1].ActionVA & 3) || !Image.isCodeRange(U[1].ActionVA, 4))
+    return false;
+  const auto &H = T.Handlers.front();
+  const auto *Child = arm64CatchRecord(Image, EH, H.HandlerVA);
+  size_t Remaining = limits::kMaxSEHEstablisherFrameWork;
+  return Child && H.TypeDescriptorVA && (H.Adjectives & IsReference) &&
+         H.CatchObjectOffset && decodeARM64UnwindFrame(*Child) &&
+         arm64CallStates(Image, EH, nullptr, Remaining) &&
+         arm64CallStates(Image, *Child, &T, Remaining);
+}
+
 } // namespace
 
 std::string
@@ -226,27 +257,25 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
       return Refusal;
     const auto Role = msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role;
     if (EH.GSCookie || isGSWrappedPersonality(Personality)) {
-      // A destruction-only FH3 parent calls the GS check in both phases.
-      // Its language handler is only enabled during unwind. The two flag
-      // bits and the signed slot displacement must agree with the payload.
+      // Both phases check the cookie. The dispatch bit enables the
+      // language handler for catches, the unwind bit for destruction.
+      const bool Catches = !EH.Cxx->TryBlocks.empty();
       if (!ARM64CxxLocalBytes || !EH.GSCookie ||
           Personality != ExceptionPersonality::GSHandlerCheckEH ||
           Role != MsvcCxxRole::Parent || EH.Cxx->IPMap.empty() ||
-          !EH.Cxx->TryBlocks.empty() || EH.Cxx->IsNoExcept ||
-          EH.Cxx->UnwindMap.empty() || !Image->BytePatchRanges.empty() ||
-          llvm::any_of(EH.Cxx->UnwindMap, [](const CxxUnwindAction &Action) {
-            return Action.Kind != CxxUnwindAction::ActionKind::Direct ||
-                   !Action.ActionVA;
-          }))
+          EH.Cxx->IsNoExcept || EH.Cxx->UnwindMap.empty() ||
+          !Image->BytePatchRanges.empty())
+        return Refusal;
+      if (!arm64GuardActions(*Image, EH))
         return Refusal;
       const auto &Guard = *EH.GSCookie;
       if (Guard.ParseStatus != ExceptionParseStatus::Complete ||
-          Guard.HasExceptionHandler || !Guard.HasUnwindHandler ||
+          Guard.HasExceptionHandler != Catches || !Guard.HasUnwindHandler ||
           Guard.HasAlignment || Guard.AlignmentBaseOffset || Guard.Alignment ||
           Guard.CookieOffset >= 0 || (Guard.CookieOffset & 7) ||
           Guard.Payload.size() != sizeof(uint32_t) ||
           readLE<uint32_t>(Guard.Payload.data()) !=
-              (static_cast<uint32_t>(Guard.CookieOffset) | 2u))
+              (static_cast<uint32_t>(Guard.CookieOffset) | (Catches ? 3u : 2u)))
         return Refusal;
     }
     if (Role != MsvcCxxRole::Parent)
@@ -262,7 +291,7 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
         return Refusal;
     }
     // Disjoint protected ranges need no search order proof.
-    constexpr uint32_t IsReference = 0x8;
+    const auto Extent = EH.GSCookie ? ARM64CxxLocalBytes : Frame->StackBytes;
     std::map<int32_t, int32_t> Ranges;
     for (const auto &Try : EH.Cxx->TryBlocks) {
       if (!Ranges.emplace(Try.TryLow, Try.TryHigh).second)
@@ -270,7 +299,11 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
       for (const auto &Handler : Try.Handlers) {
         const int64_t Slot = Handler.CatchObjectOffset;
         if (Handler.ParentFrameOffset || !Handler.ContinuationVAs.empty() ||
-            Slot > 0 || static_cast<uint64_t>(-Slot) > Frame->StackBytes ||
+            Slot > 0 || static_cast<uint64_t>(-Slot) > Extent ||
+            // The guard helper reserves one word below the cookie as well.
+            (EH.GSCookie &&
+             (Slot % ARM64Word ||
+              Slot + 2 * ARM64Word > EH.GSCookie->CookieOffset)) ||
             ((Handler.Adjectives & IsReference) && Slot &&
              -Slot < static_cast<int64_t>(sizeof(uint64_t))))
           return Refusal;

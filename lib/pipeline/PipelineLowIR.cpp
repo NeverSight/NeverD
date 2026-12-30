@@ -35,6 +35,7 @@
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/low/X86/X64HandlerArguments.h"
@@ -2877,9 +2878,18 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     }
     return Count == 1;
   };
+  std::map<va_t, seh_local_unwind::Arm64GuardedResume> GuardedResumes;
   std::vector<const ExceptionFunction *> CatchSources(Funcs.size(), nullptr);
   bool HasCatchSource = false;
   for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex) {
+    if (ARM64)
+      if (const auto Resume =
+              seh_local_unwind::arm64GuardedResume(Img, Funcs[FuncIndex])) {
+        auto [It, Unique] =
+            GuardedResumes.emplace(Funcs[FuncIndex].Entry, *Resume);
+        if (!Unique)
+          It->second = {};
+      }
     const ExceptionFunction *Source = exactCatchRecord(Funcs[FuncIndex].Entry);
     if (!Source) {
       // The record of the try that names it stands for its FuncInfo.
@@ -3201,7 +3211,15 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
                               Img, *Owner, SourceLow.Entry, Target))
             continue;
         }
-        if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty())
+        uint32_t Local = 0;
+        if (Owner->GSCookie) {
+          const auto It = GuardedResumes.find(Entry);
+          if (It == GuardedResumes.end() || It->second.Target != Target)
+            continue;
+          Local = It->second.LocalBytes;
+        }
+        if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img, Local)
+                 .empty())
           continue;
       }
       // The owner names this funclet as a handler that continues where it

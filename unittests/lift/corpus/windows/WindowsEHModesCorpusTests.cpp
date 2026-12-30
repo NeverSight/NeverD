@@ -2335,6 +2335,158 @@ TEST(WindowsEHModesCorpus, Arm64GuardedDestructorsUseTheParentsLocalBase) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64GuardedCatchRequiresADecodedReturn) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o2/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  // Stop at the throw, just as the full module's no-return proof does.
+  constexpr va_t Parent = 0x140001188, Catch = 0x140002038;
+  constexpr va_t Target = 0x140001200;
+  constexpr uint32_t Extent = 32 + 16 + 96;
+  Image->UserNoReturn[0x140001EDC] = true;
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  CFGBuilder Builder;
+  Builder.setAnalysisRecoveryEnabled(true);
+  const auto First = Builder.build(*Image, Dec, Parent);
+  const auto Candidate = seh_local_unwind::arm64GuardedResume(*Image, First);
+  ASSERT_TRUE(Candidate);
+  EXPECT_EQ(Candidate->Target, Target);
+  EXPECT_EQ(Candidate->LocalBytes, Extent);
+  EXPECT_FALSE(seh_local_unwind::arm64CxxGuardFrame(*Image, First));
+  EXPECT_FALSE(seh_local_unwind::projectArm64StackCookie(*Image, First));
+
+  const std::set<va_t> Roots{Target};
+  Builder.setCrossFunctionContinuationRoots(&Roots);
+  auto F = Builder.build(*Image, Dec, Parent);
+  const auto Local = [&] {
+    return seh_local_unwind::arm64CxxGuardFrame(*Image, F);
+  };
+  EXPECT_FALSE(Local());
+  F.CxxContinuationEntries.push_back({Target, Catch, 0x140002064, 0});
+  ASSERT_EQ(Local(), Extent);
+  const auto Source = seh_local_unwind::projectArm64StackCookie(*Image, F);
+  ASSERT_TRUE(Source);
+  bool Seen = false;
+  for (const auto &Block : Source->Blocks) {
+    if (Block.StartAddr != Target)
+      continue;
+    Seen = true;
+    EXPECT_TRUE(Block.ExceptionalSuccs.empty());
+    ASSERT_GE(Block.Ops.size(), 3u);
+    const auto Seed = [&](size_t Index, uint64_t Reg, uint64_t Distance) {
+      const auto &Op = Block.Ops[Index];
+      EXPECT_EQ(Op.Opcode, NdOp::INT_SUB);
+      EXPECT_EQ(Op.Output, NdVar::reg(Reg, 8));
+      ASSERT_EQ(Op.NumInputs, 2u);
+      EXPECT_EQ(Op.Inputs[0], NdVar::reg(a64reg::SP, 8));
+      EXPECT_EQ(Op.Inputs[1], NdVar::scalar(Distance, 8));
+    };
+    Seed(0, a64reg::X29, 32);
+    Seed(1, a64reg::X19, Extent);
+    Seed(2, a64reg::SP, Extent);
+  }
+  ASSERT_TRUE(Seen);
+  auto Tail = llvm::find_if(
+      F.Blocks, [&](const LowBlock &B) { return B.StartAddr == Target; });
+  ASSERT_NE(Tail, F.Blocks.end());
+  ASSERT_FALSE(Tail->ExceptionalSuccs.empty());
+  auto &Edge = Tail->ExceptionalSuccs.front();
+  ASSERT_EQ(Edge.SourceVA, Target + 8);
+  Edge.SourceVA -= 4;
+  EXPECT_FALSE(Local());
+  Edge.SourceVA += 4;
+  Edge.BlockId = 0;
+  EXPECT_FALSE(Local());
+  Edge.BlockId = -1;
+  ASSERT_EQ(Local(), Extent);
+  auto &Entry = F.CxxContinuationEntries.front();
+  Entry.SourceEntry += 4;
+  EXPECT_FALSE(Local());
+  Entry.SourceEntry = Catch;
+  Entry.ReturnAddr = Parent;
+  EXPECT_FALSE(Local());
+  Entry.ReturnAddr = 0x140002060; // LDP, not the handler's RET.
+  EXPECT_FALSE(Local());
+  Entry.ReturnAddr = 0x140002064;
+  Entry.ReturnSeq = -1;
+  EXPECT_FALSE(Local());
+  Entry.ReturnSeq = 0;
+  Entry.Target += 4;
+  EXPECT_FALSE(Local());
+  Entry.Target = Target;
+  ASSERT_TRUE(F.ExceptionMetadata && F.ExceptionMetadata->Cxx);
+  auto &EH = *F.ExceptionMetadata;
+  ASSERT_TRUE(EH.GSCookie);
+  const auto Allowed = [&](const ExceptionFunction &Record) {
+    return coff_loader::msvcCxxBridgeRefusal(Image->Arch, Record, &*Image,
+                                             Extent)
+        .empty();
+  };
+  ASSERT_TRUE(Allowed(EH));
+  auto Other = EH;
+  Other.GSCookie->HasExceptionHandler = false;
+  Other.GSCookie->Payload[0] &= ~1u;
+  EXPECT_FALSE(Allowed(Other));
+  Other = EH;
+  Other.Cxx->UnwindMap[1].ToState = -1;
+  EXPECT_FALSE(Allowed(Other));
+  EH.Cxx->TryBlocks.front().Handlers.front().CatchObjectOffset = -int(Extent);
+  EXPECT_FALSE(seh_local_unwind::arm64GuardedResume(*Image, F));
+  EXPECT_FALSE(Local());
+}
+
+TEST(WindowsEHModesCorpus, Arm64GuardedCatchReturnsTheCheckedResult) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o2/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  constexpr size_t Text = 0x400;
+  ASSERT_EQ(Bytes.substr(Text + 0x200, 4), StringRef("\x60\x02\x40\xb9", 4));
+  ASSERT_EQ(Bytes.substr(Text + 0x105c, 4), StringRef("\0\0\x08\x91", 4));
+  // Change the result register, read beyond the local allocation, undo a
+  // different allocation or have the catch skip the result instruction.
+  struct Change {
+    size_t Offset;
+    unsigned Mask;
+  };
+  for (const auto [Offset, Mask] :
+       {Change{0, 0}, Change{0x200, 1}, Change{0x201, 0x60},
+        Change{0x205, 0x40}, Change{0x105d, 0x10}}) {
+    SCOPED_TRACE(Offset);
+    auto Patched = Bytes.str();
+    Patched[Text + Offset] ^= Mask;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-gs", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x140001188"}, LLVM, "c");
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef C(*Source);
+      EXPECT_EQ(C.contains("neverd.analysis-only"), Offset != 0);
+      EXPECT_EQ(C.contains("neverd_eh_msvc_invoke_gs(sub_140001188_eh_call_"),
+                !Offset);
+      if (!Offset) {
+        EXPECT_TRUE(C.contains("return 0x140001200;"));
+        EXPECT_TRUE(C.contains("gs.cookie_offset=-40, ehandler=1, uhandler=1"));
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o0/"

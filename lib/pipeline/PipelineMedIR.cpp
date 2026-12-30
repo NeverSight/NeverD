@@ -1738,20 +1738,13 @@ struct ARM64SourceFrames {
         (Child == Funclets.end() &&
          (Parent == Parents.end() || Low.CxxContinuationEntries.empty())))
       return {};
+    // Cookie expansion verifies the original SP and X19 writes before
+    // restoring the local base, FP and SP in a guarded parent's epilogue.
+    if (Parent != Parents.end() && Child == Funclets.end() &&
+        Low.ExceptionMetadata && Low.ExceptionMetadata->GSCookie)
+      return {};
     const auto &TRI = getTargetRegInfo(Arch::AArch64);
-    const auto Seed = [&](LowBlock &Block, uint64_t Reg, uint64_t Base,
-                          uint64_t Bytes, int Seq) {
-      LowOp Init;
-      Init.Addr = Block.StartAddr;
-      Init.Seq = Seq;
-      Init.Opcode = NdOp::INT_SUB;
-      Init.Output = NdVar::reg(Reg, TRI.PointerSize);
-      Init.addInput(NdVar::reg(Base, TRI.PointerSize));
-      Init.addInput(NdVar::scalar(Bytes, TRI.PointerSize));
-      Block.Ops.insert(Block.Ops.begin(), Init);
-      for (auto &Boundary : Block.InstructionBoundaries)
-        ++Boundary.FirstOp;
-    };
+    const auto Seed = seh_local_unwind::prependArm64FrameRegister;
     auto Result = std::make_unique<LowFunc>(Low);
     const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
