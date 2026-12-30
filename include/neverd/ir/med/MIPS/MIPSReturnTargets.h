@@ -20,6 +20,7 @@
 #include <set>
 
 namespace neverd {
+struct CalleeEntryRegisters;
 struct LowFunc;
 struct MedFunc;
 
@@ -63,6 +64,9 @@ struct MIPSReturnFrameFacts {
   WordOrigin ReturnedWord = WordOrigin::Unknown;
   /// Direct target needed for a value that could expose this frame.
   va_t NeededResultTarget = InvalidVA;
+  /// Physical register observations from the original direct callees.
+  /// They do not describe the size of the outgoing stack area.
+  const std::map<va_t, CalleeEntryRegisters> *CalleeRegisters = nullptr;
 };
 
 /// Recover the SSA operands of exact private reloads used in PIC call setup

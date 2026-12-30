@@ -42,6 +42,7 @@ class DebugContext;
 struct MedValueReads;
 
 struct BinaryImage;
+struct CalleeEntryRegisters;
 struct AnalysisCacheWarmup;
 struct OmittedCalleeBodies;
 struct PipelineResult;
@@ -58,6 +59,13 @@ void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
     llvm::function_ref<void(const LowFunc &)> Visit);
+
+/// Observe native n32/n64 direct targets in the same way for frame
+/// qualification and call recovery, including omitted original bodies.
+std::map<va_t, CalleeEntryRegisters> mipsEntryRegisterReads(
+    const BinaryImage &Image, const PipelineResult &Result,
+    std::set<va_t> Entries,
+    llvm::function_ref<bool(const LowFunc &)> Accept = nullptr);
 
 /// The imports an omitted MIPS body can call, without adding these
 /// declarations to the caller's selected functions.

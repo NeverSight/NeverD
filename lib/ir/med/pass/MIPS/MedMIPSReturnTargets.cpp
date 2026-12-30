@@ -89,13 +89,33 @@ std::set<int> loopPredecessors(const MedFunc &F, const MedBlock &Header,
   return Back.size() != Header.Preds.size() ? Back : std::set<int>{};
 }
 
+// Entry evidence describes only integer registers of this exact native
+// transfer. It says nothing about the following call, even in the same block.
+uint32_t unreadGPRs(const MedOp &Op, const MIPSReturnFrameFacts *Frames,
+                    unsigned Registers) {
+  if (!Frames || !Frames->CalleeRegisters || Op.Opcode != NdOp::CALL ||
+      Op.NumInputs != 1 || !Op.Inputs[0].isConst() || !Op.CallSiteId ||
+      Op.SourceCallHint || Op.IntegerCallSignature || Op.ScalarCallSignature ||
+      Op.IsTailCall || Op.DoesNotReturn || Op.CalleeStackArgs > 0 ||
+      Op.CalleeVariadicFrom >= 0 || Op.CalleeVariadicRegisterFrom >= 0)
+    return 0;
+  const auto It = Frames->CalleeRegisters->find(Op.Inputs[0].ConstVal);
+  if (It == Frames->CalleeRegisters->end())
+    return 0;
+  uint32_t Mask = 0;
+  for (unsigned I = 0; I < Registers; ++I)
+    if (It->second.Unread.test(I))
+      Mask |= uint32_t{1} << I;
+  return Mask;
+}
+
 /// Follow the physical arguments observed at each unbound call back to their
 /// reaching writes. At a join any successor may observe an incoming value.
 bool nativeArgumentsAreNonFrame(
     const mips::NativeCallSites &NativeCalls, const mips::GuardedCalls &Guarded,
-    const TargetRegInfo &TRI, BinaryFormat Format,
-    const safety::detail::ExactPhiGraph &Graph, size_t &Remaining,
-    llvm::function_ref<bool(const MedVar &)> IsNonFrame) {
+    const MIPSReturnFrameFacts *Frames, const TargetRegInfo &TRI,
+    BinaryFormat Format, const safety::detail::ExactPhiGraph &Graph,
+    size_t &Remaining, llvm::function_ref<bool(const MedVar &)> IsNonFrame) {
   if (NativeCalls.empty())
     return true;
   // One bit per physical argument register, at most eight GPRs and eight
@@ -104,6 +124,7 @@ bool nativeArgumentsAreNonFrame(
   llvm::SmallVector<std::pair<uint64_t, uint16_t>, 16> Arguments;
   for (uint64_t Reg : TRI.integerArgumentLayout(Format).Registers)
     Arguments.emplace_back(Reg, TRI.FullRegWidth);
+  const unsigned GPRs = Arguments.size();
   for (uint64_t Reg : TRI.floatingParamRegs(Format))
     Arguments.emplace_back(Reg, TRI.FPABIRegWidth);
   const uint32_t All = (uint32_t{1} << Arguments.size()) - 1;
@@ -158,7 +179,8 @@ bool nativeArgumentsAreNonFrame(
         const auto It = Guarded.Arguments.find(&Op);
         const uint32_t Safe =
             It == Guarded.Arguments.end() ? 0 : It->second.Registers;
-        Live = Before | (All & ~Safe);
+        // Only an actual write can kill demand from later calls.
+        Live = Before | (All & ~(Safe | unreadGPRs(Op, Frames, GPRs)));
         Sites = Sites.drop_back();
       } else {
         Live = Before;
@@ -1245,8 +1267,8 @@ bool hasMIPSSourceReturnTargets(
     // same value cannot establish that it is safe here.
     mips::NativeCallSites Site;
     Site[&Block].push_back(&Call - Block.Ops.data());
-    return nativeArgumentsAreNonFrame(Site, {}, TRI, Format, Graph, Remaining,
-                                      IsNonFrame);
+    return nativeArgumentsAreNonFrame(Site, {}, Frames, TRI, Format, Graph,
+                                      Remaining, IsNonFrame);
   };
   NonFrameBytes = [&](const MedVar &V, unsigned First, unsigned Bytes) {
     if (!Bytes || First + Bytes > V.Size)
@@ -1661,8 +1683,8 @@ bool hasMIPSSourceReturnTargets(
           }
         }
       }
-    return nativeArgumentsAreNonFrame(NativeCalls, Guarded, TRI, Format, Graph,
-                                      Remaining, IsNonFrame);
+    return nativeArgumentsAreNonFrame(NativeCalls, Guarded, Frames, TRI, Format,
+                                      Graph, Remaining, IsNonFrame);
   };
   // Register-only returns never need a frame exposure proof. Cache it for
   // functions that restore the incoming link from more than one stack load.

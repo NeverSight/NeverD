@@ -3896,6 +3896,16 @@ When a delay slot leaves part of an address in v0 on the path around
 the call, the other path must use that same definition. A lone high
 immediate must also match the ELF displacement from the function to gp.
 
+For an untyped direct n32 or n64 call, the original callee can establish
+that an integer argument register is never observed before a full overwrite
+or return. This holds only if every path agrees. A read in a delay slot, a
+store of the register or a call that could forward the value prevents the
+proof. The saved-link check can ignore that register at this call while
+still checking every later use. The argument list can drop a trailing
+clobber at a join only when the corresponding entry register is unread.
+A later argument retains its position. The proof supplies no bound on
+stack arguments and says nothing about floating registers.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

@@ -3155,26 +3155,25 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
 // Its original entry can still read register arguments before it writes
 // them. Keep this lower bound independent of the complete signatures. It
 // cannot close a variadic call or prove an outgoing stack area private.
-static std::map<va_t, CalleeEntryRegisters>
+std::map<va_t, CalleeEntryRegisters>
 mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
-                       llvm::ArrayRef<const MedFunc *> Bodies,
-                       const std::map<va_t, int> &Known) {
+                       std::set<va_t> Missing,
+                       llvm::function_ref<bool(const LowFunc &)> Accept) {
   std::map<va_t, CalleeEntryRegisters> Reads;
   if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
       !mips::hasClassicProcedureMode(Image))
     return Reads;
-  std::set<va_t> Missing;
-  for (const auto *Body : Bodies)
-    for (const auto Entry : directCallTargets(*Body))
-      if (!Known.contains(Entry) &&
-          !Result.CallPrototypeArguments.count(Entry) &&
-          !Result.CallUserPrototypes.count(Entry) &&
-          !Image.findImportAt(Entry) && !Image.isImportStubAt(Entry) &&
-          !Image.functionHasBytePatch(Entry))
-        Missing.insert(Entry);
+  std::erase_if(Missing, [&](va_t Entry) {
+    return Result.CallPrototypeArguments.count(Entry) ||
+           Result.CallUserPrototypes.count(Entry) ||
+           Image.findImportAt(Entry) || Image.isImportStubAt(Entry) ||
+           Image.functionHasBytePatch(Entry);
+  });
   if (Missing.empty())
     return Reads;
   const auto Note = [&](const LowFunc &Low) {
+    if (Accept && !Accept(Low))
+      return;
     auto Evidence = mipsCalleeEntryRegisters(Image, Low);
     if (Evidence.ReadPrefix || Evidence.Unread.any())
       Reads.emplace(Low.Entry, Evidence);
@@ -3258,8 +3257,14 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
             : Own.emplace(summarizeCallee(MF, Img));
     Maps.note(MF.Entry, Summary);
   }
+  std::set<va_t> NativeTargets;
+  if (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
+    for (const auto *Body : SignatureBodies)
+      for (const auto Entry : directCallTargets(*Body))
+        if (!CalleeRegArity.contains(Entry))
+          NativeTargets.insert(Entry);
   const auto EntryReads =
-      mipsEntryRegisterReads(Img, Result, SignatureBodies, CalleeRegArity);
+      mipsEntryRegisterReads(Img, Result, std::move(NativeTargets));
   const auto *EntryEvidence = EntryReads.empty() ? nullptr : &EntryReads;
   // A body whose call reads this run's entry evidence needs a fresh probe.
   if (EntryEvidence)

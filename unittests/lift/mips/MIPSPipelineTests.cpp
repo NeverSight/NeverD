@@ -4003,6 +4003,113 @@ TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
   }
 }
 
+TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
+  enum class Case {
+    Overwrite,
+    Omitted,
+    Bypass,
+    DelayRead,
+    Store,
+    Forwards,
+    LaterRead,
+    Indirect,
+    Patched,
+    PatchedCaller,
+    LastUnread,
+    LastRead,
+    Floating
+  };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C :
+         {Case::Overwrite, Case::Omitted, Case::Bypass, Case::DelayRead,
+          Case::Store, Case::Forwards, Case::LaterRead, Case::Indirect,
+          Case::Patched, Case::PatchedCaller, Case::LastUnread, Case::LastRead,
+          Case::Floating}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
+      // The delay slot copies the current frame address into an argument
+      // register. Only a full overwrite on every callee path hides it.
+      std::array<uint32_t, 9> Caller{0x67bdffc0, 0xffbf0038, 0x0c004060,
+                                     0x03a02025, // jal target; move a0,sp
+                                     0,          0,          0xdfbf0038,
+                                     0x03e00008, 0x67bd0040};
+      std::vector<uint32_t> Target{
+          0x10a00002, 0x24040007, // beqz a1,done; li a0,7
+          0x24040008, 0x03e00008,
+          0x00801025}; // li a0,8; done: jr ra; move v0,a0
+      if (C == Case::Bypass)
+        Target[1] = 0;
+      if (C == Case::DelayRead)
+        Target = {0x03e00008, 0x00801025};
+      if (C == Case::Store)
+        Target = {0x67bdfff0, 0xffa40000, 0x03e00008, 0x67bd0010};
+      if (C == Case::Forwards)
+        Target = {0x67bdfff0, 0xffbf0008, 0x0c004070, 0,
+                  0xdfbf0008, 0x03e00008, 0x67bd0010};
+      if (C == Case::LaterRead)
+        Caller[4] = 0x0c004070; // jal consumer
+      if (C == Case::Indirect)
+        Caller[2] = 0x0320f809; // jalr t9
+      if (C == Case::LastRead || C == Case::LastUnread) {
+        Caller[3] = 0x03a05825; // move a7,sp
+        Target = {0x03e00008, C == Case::LastRead ? 0x01601025u : 0x24020007u};
+      }
+      if (C == Case::Floating)
+        Caller[3] = 0x44bd6000; // dmtc1 sp,f12
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      File.abiFlags();
+      if (isMIPSN32(A)) {
+        File.put(36, 0x80000020, 4);
+        File.Bytes[0xe2] = 64;
+        File.Bytes[0xe4] = 2;
+      }
+      File.Bytes[0xe5] = 2;
+      File.Bytes[0xe7] = 1;
+      File.Bytes.resize(0x1c8);
+      const size_t P = File.Is64 ? 64 : 52;
+      File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
+      for (unsigned I = 0; I < Caller.size(); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      for (unsigned I = 0; I < Target.size(); ++I)
+        File.put(0x180 + 4 * I, Target[I], 4);
+      File.put(0x1c0, 0x03e00008, 4);
+      File.put(0x1c4, 0x00801025, 4); // move v0,a0
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(
+          {"caller", Image->Entry, 4 * Caller.size(), true});
+      Image->Symbols.push_back({"target", 0x10180, 4 * Target.size(), true});
+      Image->Symbols.push_back({"consumer", 0x101c0, 8, true});
+      if (C == Case::Patched || C == Case::PatchedCaller)
+        Image->BytePatchRanges.emplace_back(
+            C == Case::Patched ? 0x10184 : 0x1010c, 1);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        if (C != Case::Omitted)
+          Options.OnlyFunctionEntries.insert(0x10180);
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success, C == Case::Overwrite || C == Case::Omitted ||
+                                      C == Case::LastUnread)
+            << Result.Error;
+        if (!Result.Success) {
+          const auto *Reason = C == Case::Floating
+                                   ? "MIPS floating call ABI is not qualified"
+                                   : "MIPS source return target";
+          EXPECT_NE(Result.Error.find(Reason), std::string::npos)
+              << Result.Error;
+        }
+      }
+    }
+}
+
 TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,

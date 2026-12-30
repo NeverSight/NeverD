@@ -44,6 +44,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedBoundCallStackArguments.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
@@ -2386,6 +2387,23 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   };
   // The evidence must outlive every conversion that borrows the frame facts.
   MIPSReturnFrameFacts::ResultOrigins CalleeResults;
+  std::map<va_t, CalleeEntryRegisters> CalleeRegisters;
+  if (!MIPSFrames.empty() && (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))) {
+    // Complete the read-only table before starting the conversion workers.
+    std::set<va_t> Targets;
+    for (const auto &Caller : Result.LowFuncs)
+      for (const auto &Block : Caller.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+              Op.Inputs[0].isConst() &&
+              !SourceCalleeHints.contains(Op.Inputs[0].Offset))
+            Targets.insert(Op.Inputs[0].Offset);
+    CalleeRegisters = mipsEntryRegisterReads(Img, Result, std::move(Targets),
+                                             OriginalMIPSBody);
+    if (!CalleeRegisters.empty())
+      for (auto &Facts : MIPSFrames)
+        Facts.CalleeRegisters = &CalleeRegisters;
+  }
   std::set<va_t> ConfinedCallees;
   // The shape of a LowIR CFG is not a converted body. Publishing empty
   // blocks here would let a source emitter invent a default return value.
