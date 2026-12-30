@@ -3454,6 +3454,9 @@ SymRef mixedPower(SymContext &Ctx, SymRef E, PartitionPowers &Row,
       Row.Last != D || Row.literal(Ctx, 0) || Row.literal(Ctx, D))
     return {};
   const auto A = Row.A, B = Row.B;
+  const auto Blocks =
+      llvm::divideCeil(llvm::APInt::getNumWords(W), PowerWindows::Block);
+  SymRef Extra;
   if (Low) {
     auto Tail = Ctx.operands(Low);
     const auto K = Ctx.isConst(Tail.front()) ? Tail.front() : SymRef{};
@@ -3461,12 +3464,19 @@ SymRef mixedPower(SymContext &Ctx, SymRef E, PartitionPowers &Row,
     if (!llvm::all_of(Tail, [&](SymRef T) { return T == A || T == B; }))
       return {};
     // AB is even: the low bit cannot belong to both halves.
-    if (W <= 64 && K && Tail.front() != Tail.back() &&
-        Ctx.constWords(K).front() == (uint64_t{1} << (W - 1)))
-      Low = {};
+    if (K && Tail.front() != Tail.back()) {
+      if (W <= 64) {
+        if (Ctx.constWords(K).front() == (uint64_t{1} << (W - 1)))
+          Low = {};
+      } else if (!Ctx.constWords(K).front()) {
+        if (!Budget.canConsume(Blocks))
+          return {};
+        Budget.consume(Blocks);
+        if (Ctx.constValue(K).isSignMask())
+          Low = {};
+      }
+    }
   }
-  const auto Blocks =
-      llvm::divideCeil(llvm::APInt::getNumWords(W), PowerWindows::Block);
   const size_t Work = 2 * N + Row.Edges + 3 * D + 6 + (D - 1) * Blocks;
   if (!Budget.canConsume(Work))
     return {};
@@ -3490,20 +3500,47 @@ SymRef mixedPower(SymContext &Ctx, SymRef E, PartitionPowers &Row,
     for (size_t I = 1; I < D; ++I) {
       Choose = Choose * (D + 1 - I) / I;
       const auto Expected = Choose & Mask;
-      if (auto K = Row.literal(Ctx, I)) {
+      auto K = Row.literal(Ctx, I);
+      if (K) {
         auto Digits = Ctx.constWords(K);
-        if (Digits.front() != Expected ||
-            llvm::any_of(Digits.drop_front(),
-                         [](uint64_t V) { return V != 0; }))
-          return {};
-      } else if (Expected != bool(Row.Weights[I]))
+        if (Digits.front() == Expected &&
+            llvm::all_of(Digits.drop_front(),
+                         [](uint64_t V) { return V == 0; }))
+          continue;
+      } else if (Expected == bool(Row.Weights[I]))
+        continue;
+      // A^(D-I)*B^I contains at least min(I,D-I) factors AB.
+      // Only those top bits of its coefficient are unobservable.
+      const auto Lost = static_cast<unsigned>(std::min(I, D - I));
+      if (Lost >= W)
+        continue;
+      const auto Price = 3 * Blocks + D + 2;
+      if (!Budget.canConsume(Price))
         return {};
+      Budget.consume(Price);
+      auto Delta = K ? Ctx.constValue(K) : llvm::APInt(W, bool(Row.Weights[I]));
+      Delta -= Expected;
+      Delta.clearHighBits(Lost);
+      if (Delta.isZero())
+        continue;
+      if (Extra)
+        return {};
+      if (!Delta.isOne() && Delta.isMask(W - Lost))
+        Delta.setAllBits();
+      llvm::SmallVector<SymRef, MaxDegree + 1> Correction;
+      if (!Delta.isOne())
+        Correction.push_back(Ctx.mkConst(Delta));
+      Correction.append(D - I, A);
+      Correction.append(I, B);
+      Extra = Ctx.mkMul(Correction);
     }
   }
   llvm::SmallVector<SymRef, MaxDegree> Factors(D, Row.Inputs.Source);
   auto Result = Ctx.mkMul(Factors);
   if (Low)
     Result = Ctx.mkAdd(Result, Low);
+  if (Extra)
+    Result = Ctx.mkAdd(Result, Extra);
   if (readingScore(Ctx, Result) >= readingScore(Ctx, E))
     return {};
   // Do not expand a freshly introduced cross term back into its
@@ -3511,7 +3548,8 @@ SymRef mixedPower(SymContext &Ctx, SymRef E, PartitionPowers &Row,
   // factor search for every use; leave it for a larger request.
   const auto Reach = Budget.available() / limits::kStructuralFactorMaxEdges;
   if (!Budget.unlimited() &&
-      (N == 2 || Reach < 2 || (Low && Reach < readingCost(Ctx, Result))))
+      (N == 2 || Reach < 2 ||
+       ((Low || Extra) && Reach < readingCost(Ctx, Result))))
     Status = ProductFold::Local;
   return Result;
 }

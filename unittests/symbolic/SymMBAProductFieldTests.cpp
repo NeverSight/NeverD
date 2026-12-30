@@ -2634,3 +2634,38 @@ TEST(SymMBAProductField, KeepsXorPolarityAndSignedShiftMasksLocal) {
       }
   }
 }
+
+TEST(SymMBAProductField, RetainsExactlyTheLiveMixedPowerCoefficient) {
+  for (unsigned W : {5u, 64u, 65u, 129u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto A = C.mkAnd(X, Y), B = C.mkAnd(X, C.mkNot(Y));
+    auto Fourth = C.mkMul({X, X, X, X});
+    for (unsigned Lost : {0u, 1u, 2u, 3u}) {
+      SCOPED_TRACE(Lost);
+      auto Delta = llvm::APInt::getOneBitSet(W, W - 1 - Lost);
+      auto D = C.mkConst(Delta);
+      auto Tail = C.mkMul({D, A, B});
+      auto In = C.mkAdd({C.mkMul({A, A, A, A}),
+                         C.mkMul({C.mkConst(W, 4), A, A, A, B}),
+                         C.mkMul({C.mkConst(Delta + 6), A, A, B, B}),
+                         C.mkMul({C.mkConst(W, 4), A, B, B, B}),
+                         C.mkMul({B, B, B, B}), Tail});
+      auto Want = Lost ? C.mkAdd(Fourth, Tail) : Fourth;
+      if (Lost >= 2)
+        Want = C.mkAdd(Want, C.mkMul({D, A, A, B, B}));
+      MBAOptions O;
+      O.MaxWork = 128;
+      O.VerifySamples = 0;
+      auto R = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(R.Expr, Want);
+      EXPECT_LT(R.Work, O.MaxWork);
+      // Split 3 into disjoint 1 and 2. AB loses one top bit,
+      // but the square of AB loses two.
+      auto U = llvm::APInt(W, 3), V = llvm::APInt(W, 1);
+      EXPECT_EQ(C.eval(R.Expr, {U, V}), Delta * 6 + 81);
+      EXPECT_EQ(C.eval(R.Expr, {U, U}), llvm::APInt(W, 81, false, true));
+    }
+  }
+}
