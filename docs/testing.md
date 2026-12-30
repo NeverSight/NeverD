@@ -26742,7 +26742,35 @@ The caller must receive the complement of the upper input half at both
 the failure in the adapter. In the PE32 `xcpt4` replay, check the floating
 exception reports with the original control-word settings.
 
-`X64CRTFrame` in that target and `NeverDLiftTests` checks `_controlfp_s` output
+To compare linked PE32 images, mirror the paths under
+`unittests/corpus/corpus/windows-eh` in one output tree per C projection.
+Keep the toolset, architecture, security setting, optimization level and
+original filename, including the suffixed DLL name. On Windows run
+
+```sh
+python scripts/replay_windows_pe32_sources.py \
+  --high-c-root high-c/windows-eh --llvm-c-root llvm-c/windows-eh \
+  --vcruntime runtime/x86/vcruntime140.dll > pe32-results.json
+```
+
+On Linux add `--wine wine64 --wine-prefix /path/to/prepared-prefix` and
+check the runtime selection independently as above. A WoW64 prefix uses
+`drive_c/windows/syswow64` for the x86 UCRT. Omit `--vcruntime` if the
+target already supplies the matching runtime.
+
+Each tree contains 72 programs and 12 companion DLLs. The runner checks
+16 configurations each of `seh_probe`, `cxx_eh_probe` and `nested_collided`,
+plus 12 each of `xcpt4` and `xframe_eh_exe`. It stages each side separately,
+giving the matching DLL its loader name `xframe_eh_dll.dll`. A missing DLL,
+a copy of an original in place of a rebuild or a shared file between the
+two outputs fails that comparison before launch. Check `passed` against
+`total` and inspect each failed case. A valid original must print its expected
+messages and exit cleanly. Both rebuilds must match the exit code and the
+SHA-256 of each raw output stream. The 90 numbered `xcpt4` outcomes are
+checked even on a zero exit. These observations cover the executed inputs.
+Retain all analysis-only diagnostics and verify native replacement separately.
+
+`X64CRTFrame` in `NeverDSEHRuntimeMemoryTests` and `NeverDLiftTests` checks `_controlfp_s` output
 extents with adjacent, partial-overlap, home-area, released-storage and return-PC
 controls. Wrong providers, delay imports, missing or conflicting import storage,
 unknown masks, unsupported precision control and previously escaped frames
