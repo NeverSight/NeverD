@@ -186,6 +186,55 @@ int Abstract::kept() const { return 3; }
             "__cxa_pure_virtual");
 }
 
+TEST_F(CxxClassesCAPI, MappedGlobalInDialectDoesNotChangeStandaloneExport) {
+  auto Linker = llvm::sys::findProgramByName("lld-link");
+  if (!Linker)
+    GTEST_SKIP() << "lld-link is unavailable";
+  const auto Source = Directory / "address.cpp";
+  const auto Object = Directory / "address.obj";
+  const auto Library = Directory / "address.dll";
+  // The last nonzero byte puts the initializer past the single-function
+  // bound. Nothing states a smaller extent for the escaped address.
+  std::ofstream(Source) << R"src(
+struct Storage { unsigned char bytes[2*1024*1024]; unsigned char last; };
+Storage storage = {{11, 7, 19}, 0x5a};
+extern "C" __declspec(dllexport) unsigned char *escaped_data() { return storage.bytes; }
+__declspec(dllexport) int CxxWitness(int a) { return a + 3; }
+)src";
+  ASSERT_EQ(
+      run(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-O1", "-c",
+                              "-o", Object.string(), Source.string()}),
+      0);
+  ASSERT_EQ(run(*Linker, {"/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                          "/out:" + Library.string(), Object.string()}),
+            0);
+  auto Session = neverd_session_create();
+  ASSERT_NE(Session, nullptr);
+  ASSERT_EQ(neverd_session_load(Session, Library.string().c_str()), 1);
+  auto Exports = llvm::json::parse(takeString(neverd_exports_json(Session)));
+  ASSERT_TRUE(bool(Exports)) << llvm::toString(Exports.takeError());
+  neverd_va_t Entry = 0;
+  for (const auto &Row : *Exports->getAsArray()) {
+    if (Row.getAsObject()->getString("name") == "escaped_data") {
+      ASSERT_FALSE(
+          Row.getAsObject()->getString("addr")->getAsInteger(0, Entry));
+    }
+  }
+  ASSERT_NE(Entry, 0u);
+  for (const char *Route : {"source", "c", "cpp"}) {
+    const auto Page =
+        takeString(neverd_ir_view_json(Session, Entry, Route, 0, 256));
+    EXPECT_NE(Page.find("original image, unknown extent"), std::string::npos)
+        << Route << " " << neverd_last_error(Session) << Page;
+    EXPECT_NE(Page.find("return "), std::string::npos) << Page;
+  }
+  EXPECT_TRUE(takeString(neverd_decompile(Session, Entry)).empty());
+  EXPECT_NE(std::string(neverd_last_error(Session))
+                .find("no materializable storage extent"),
+            std::string::npos);
+  neverd_session_destroy(Session);
+}
+
 TEST_F(CxxClassesCAPI, MicrosoftClassesNeedNoSymbols) {
   std::string Linker;
   if (auto Found = llvm::sys::findProgramByName("lld-link"))
