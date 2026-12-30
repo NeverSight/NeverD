@@ -224,7 +224,7 @@ protected:
 };
 
 /// A way to start: a line glyph, a title over what it does, and its key.
-/// The way Enter takes has a subtle background across the row.
+/// The way Enter takes keeps its mark even under the pointer.
 class StartButton final : public QPushButton {
 public:
   StartButton(QString glyphName, const char *glyphTone, const QString &title,
@@ -276,39 +276,46 @@ protected:
     if (!isEnabled())
       painter.setOpacity(DisabledOpacity);
     const bool defaultAction = isDefault() && isEnabled();
-    const QRectF row = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    painter.setPen(Qt::NoPen);
+    const bool hovered = isEnabled() && hover_.amount() > 0;
+    const bool keyboardFocus =
+        hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange);
+    DeviceBox row;
+    row.radius = ::neverd::limits::gui_config::kQuickStartDialogRowRadius;
+    if (keyboardFocus)
+      row.border = chrome("QuietFocus");
+    else if (hovered)
+      row.border = chrome("ButtonHoverBorder");
+    // An invisible pen would still inset the face by half a pixel.
+    if (!row.border.isValid() || !row.border.alpha())
+      row.borderWidth = 0;
     if (isEnabled() && isDown())
-      painter.setBrush(chrome("QuickStartPressed"));
-    else if (isEnabled() && hover_.amount() > 0) {
+      row.fill = chrome("QuickStartPressed");
+    else if (hovered) {
       const QColor face = chrome("QuickStartActionHover");
       // The default row must remain visible while the pointer leaves it.
       const auto base =
           chrome(defaultAction ? "QuickStartDefaultAction" : "QuickStartSide");
-      painter.setBrush(
-          hover_.amount() == 1 ? face : blend(base, face, hover_.amount()));
+      row.fill =
+          hover_.amount() == 1 ? face : blend(base, face, hover_.amount());
     } else if (defaultAction)
-      painter.setBrush(chrome("QuickStartDefaultAction"));
-    else
-      painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(
-        row, ::neverd::limits::gui_config::kQuickStartDialogRowRadius,
-        ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
-    const bool keyboardFocus =
-        hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange);
-    if (keyboardFocus) {
-      DevicePixels device(painter);
-      painter.setPen(QPen(chrome("QuietFocus"), device.width(1)));
-      painter.setBrush(Qt::NoBrush);
-      const qreal radius = device.length(
-          ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
-      painter.drawRoundedRect(device.outline(rect(), 1), radius, radius);
-    }
+      row.fill = chrome("QuickStartDefaultAction");
+    paintDeviceBox(painter, rect(), row);
 
     const auto visual = [this](QRect area) {
       return QStyle::visualRect(layoutDirection(), rect(), area);
     };
     const int middle = height() / 2;
+    // In high contrast the default and hover have identical fills. Keep
+    // the Return cue inside the leading padding, clear of the focus frame.
+    if (defaultAction) {
+      constexpr int size =
+          ::neverd::limits::gui_config::kQuickStartDialogGlyphSize;
+      constexpr int inset =
+          ::neverd::limits::gui_config::kQuickStartDialogActionPadding / 2;
+      fillDeviceLine(painter,
+                     visual(QRect(inset - 1, middle - size / 2, 2, size)),
+                     Qt::Vertical, chrome("QuietFocus"));
+    }
     const QRect glyphArea(
         ::neverd::limits::gui_config::kQuickStartDialogActionPadding,
         middle -

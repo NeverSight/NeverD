@@ -17,7 +17,6 @@
 #include "WorkbenchStyle.h"
 
 #include <QDialogButtonBox>
-#include <QFontInfo>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -135,6 +134,9 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   input_->setAccessibleDescription(input_->toolTip());
   input_->setObjectName(QStringLiteral("jumpInput"));
   input_->setFont(Theme::instance().codeFont());
+  // The list knows its page size. Handle the ends of single steps first:
+  // unlike the command palette, Up can return to the typed expression.
+  navigateFromFilter(*input_, *matches_);
   input_->installEventFilter(this);
   layout->addWidget(input_);
   // Keep history and search results at the same scale as chooser rows.
@@ -143,9 +145,12 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   matches_->setObjectName(QStringLiteral("jumpMatches"));
   matches_->setIconSize(QSize(side, side));
   matches_->setUniformItemSizes(true);
+  // Clicking a suggestion previews it without taking the typing caret.
+  matches_->setFocusPolicy(Qt::TabFocus);
+  // Offsets and overloads often differ only at the end of a long name.
+  matches_->setTextElideMode(Qt::ElideMiddle);
   // Narrow matches keep the full address beneath the name.
-  QFont addresses = Theme::instance().codeFont();
-  addresses.setPointSizeF(QFontInfo(matches_->font()).pointSizeF());
+  const auto addresses = codeColumnFont();
   // A splitter can still collapse the list, but while visible it
   // needs room for one complete address even with a scrollbar.
   const auto sample = displayAddress(0, session.bitness() == 64 ? 16 : 8);
@@ -264,9 +269,11 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
 
 void JumpDialog::showRecent() {
   // Recent jumps while nothing is typed.
+  const auto font = codeColumnFont();
   for (const auto &text : QSettings().value(HistoryKey).toStringList()) {
     auto *item = new QListWidgetItem(rowIcon(QStringLiteral("palette_repeat")),
                                      text, matches_);
+    item->setFont(font);
     item->setData(AddressRole, text);
   }
   hint_->setText(matches_->count() ? QString() : input_->toolTip());
@@ -383,16 +390,15 @@ void JumpDialog::updatePreview() {
 
 bool JumpDialog::eventFilter(QObject *object, QEvent *event) {
   if (object == input_ && event->type() == QEvent::KeyPress) {
-    auto *key = static_cast<QKeyEvent *>(event);
-    if (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up) {
-      const int count = matches_->count();
-      if (!count)
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if (!(key->modifiers() & ~Qt::KeypadModifier)) {
+      const int row = matches_->currentRow();
+      if (key->key() == Qt::Key_Up && row <= 0) {
+        matches_->setCurrentRow(-1);
         return true;
-      int row = matches_->currentRow();
-      row = key->key() == Qt::Key_Down ? std::min(count - 1, row + 1)
-                                       : std::max(-1, row - 1);
-      matches_->setCurrentRow(row);
-      return true;
+      }
+      if (key->key() == Qt::Key_Down && row == matches_->count() - 1)
+        return true;
     }
   }
   return QDialog::eventFilter(object, event);

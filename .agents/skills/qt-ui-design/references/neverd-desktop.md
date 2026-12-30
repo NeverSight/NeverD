@@ -422,6 +422,13 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- In a crowded dock, shorten long titles in the middle. Preserve the view
+  letter or number and keep short labels at their natural width. Scroll
+  before every title collapses. Offer the full title on hover without
+  replacing a pane's own tooltip. Check a solitary tab after closing siblings.
+  At overflow, measure the two actual scroll targets, not just their icons:
+  native minimum widths can overlap in a Fusion bar. Dim the unavailable
+  direction and test both ends in mirrored layouts.
 - Keep the translated action and its binding intact. For display, use
   `withoutMnemonic` to hide access keys, including suffixes such as `(&F)`,
   while keeping literal ampersands and the menu's ellipsis. Use
@@ -680,7 +687,9 @@ judge each change in the real window.
   RTL without reversing address order or giving the keys drag targets.
   Preview a location with a small tick and the matching swatch, not
   another current-position arrow. Show an inline address only in unused
-  space. Moving over the legend must neither navigate nor resize the band.
+  space. In the opposite direction, trace matching runs in the strip's
+  lower gutter on legend hover. Reuse the run rectangles, without dimming
+  other classes, changing the cursor, resizing or requesting another map.
 - The workbench draws its own title bar, after Visual Studio Code's custom
   title bar (`TitleBar`, `WindowFrame`): the menus sit in a 36-pixel title bar
   on the menu bar's surface, a command center names the open file and opens
@@ -1745,14 +1754,22 @@ replacement and deletion with Cancel as the default.
   enough at rest. On focus lift the dark fill, retain white paper in Light+
   and use the quiet `InputBorder`, not a form’s keyboard rule.
   Keep the full outline in high contrast. The terminal and **NeverD**
-  open command help; **Clear output** belongs at the
-  opposite end. Neither command changes the draft or history.
+  open command help; keep the icon and drop its caption in narrow docks.
+  **Clear output** belongs at the opposite end. Neither command takes
+  focus on click or changes the draft
+  or history. When browsing, show position in a trailing gutter outside
+  the editable text. Drop the hint before it can widen a narrow dock.
+  Check Down past the newest entry and Escape with a backward selection;
+  recover the cursor as well as the draft. Outside history keep Escape free.
 - Keep ordinary text in the code font, echoed commands in the navigation
   tone and diagnostics in the warning and error tones. Put the triangle or
   cross in a fixed margin, not in the string. A multiline diagnostic keeps
   its color through a theme switch but gets just one marker. In RTL, align
   even Latin lines with the mirrored markers without changing the reading
   order of the text. Check copying, horizontal scrolling and a cleared log.
+- Use an actual button for an actionable status like **Update available**.
+  Check hover, Tab then Space and a right click that must not activate it.
+  Keep the same bar height before and after the item appears.
 - Keep the status bar neutral. A small idle dot gives way to the existing
   progress strip; never show both. Pair each glyph and caption in one status
   item so temporary messages hide both. The file summary remains permanent:
@@ -1882,6 +1899,10 @@ replacement and deletion with Cancel as the default.
   Check a screen smaller than the minimum dialog at 175% and 200% as
   well as a wide screen. The frame stays single even if the platform
   cannot recenter the window. Minimize and restore without size drift.
+- Keep a short mark in the leading padding of Quick Start's Return target.
+  Use `QuietFocus` for 3:1 or better against the row, not the keycap border.
+  Hover another action without transferring the mark. Test high contrast
+  where the two fills can be identical, and mirror the mark in RTL.
 - A missing path is not a disabled row. Keep the filename and folder legible,
   use the themed question-mark badge and a written **Missing** status, and
   offer **Choose file…** only for that selection. Reserve its header space so
@@ -2049,6 +2070,9 @@ replacement and deletion with Cancel as the default.
   Use the command lens and padded matches. Keep the blue target on the
   title, use a muted history clock on saved rows and a teal split-view mark
   in the empty pane. Retain the chooser icon size and address priority.
+  Give saved expressions the field's code font and shorten the middle,
+  not the offset. Test two that differ only at the end. A single click
+  or Page Down previews a row and leaves the field ready for more typing.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
   Do not repeat it below a history list. Keep the full key help on the field
   (tooltip and accessible description) and in the footer when history is

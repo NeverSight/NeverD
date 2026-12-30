@@ -7,6 +7,7 @@
 #include "SoftwareUpdateTests.h"
 
 #include "../Config.h"
+#include "Icons.h"
 #include "SettingsKeys.h"
 #include "SoftwareUpdateDialog.h"
 #include "Theme.h"
@@ -22,13 +23,17 @@
 #include <QFile>
 #include <QHash>
 #include <QHostAddress>
+#include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QObject>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -268,6 +273,11 @@ void SoftwareUpdateTests::downloadDirectoryUsesTheUserUpdateCache() {
 }
 
 void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
+  using neverd::gui::Theme;
+  auto &theme = Theme::instance();
+  const auto restore = qScopeGuard(
+      [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+  theme.apply();
   LocalHttp http;
   QVERIFY(http.listen());
   const auto origin = QStringLiteral("http://127.0.0.1:%1").arg(http.port());
@@ -330,9 +340,16 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   const QRect adjacent = later->geometry();
   const auto minimum = copy->minimumSize();
   const auto maximum = copy->maximumSize();
+  const auto glyph = [copy](const QIcon &icon) {
+    return icon.pixmap(copy->iconSize(), copy->devicePixelRatioF()).toImage();
+  };
+  const auto idle = copy->icon();
+  const auto check = neverd::gui::icon(QStringLiteral("copied"));
   copy->click();
   QCoreApplication::processEvents();
   QCOMPARE(copy->text(), dialog.tr("Copied"));
+  QCOMPARE(glyph(copy->icon()), glyph(check));
+  QVERIFY(glyph(copy->icon()) != glyph(idle));
   QCOMPARE(copy->geometry(), before);
   QCOMPARE(later->geometry(), adjacent);
   QVERIFY(QApplication::clipboard()->text().contains(
@@ -344,6 +361,10 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   // Exercise a taller size hint during feedback even on platforms where
   // both captions happen to have the same font metrics.
   copy->click();
+  const auto first = glyph(copy->icon());
+  theme.setMode(theme.dark() ? Theme::Mode::Light : Theme::Mode::Dark);
+  QCOMPARE(glyph(copy->icon()), glyph(check));
+  QVERIFY(glyph(copy->icon()) != first);
   const auto iconSize = copy->iconSize();
   copy->setIconSize(QSize(iconSize.width(), before.height() + 1));
   QCoreApplication::processEvents();
@@ -351,6 +372,7 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   QCOMPARE(later->geometry(), adjacent);
   copy->setIconSize(iconSize);
   QTRY_COMPARE(copy->text(), dialog.tr("Copy Install Command"));
+  QCOMPARE(glyph(copy->icon()), glyph(idle));
   QCOMPARE(copy->minimumSize(), minimum);
   QCOMPARE(copy->maximumSize(), maximum);
   QTRY_COMPARE(copy->geometry(), before);

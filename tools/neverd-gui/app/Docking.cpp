@@ -22,9 +22,11 @@
 #include <QCursor>
 #include <QEnterEvent>
 #include <QFocusEvent>
+#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QHoverEvent>
 #include <QLabel>
 #include <QMainWindow>
@@ -34,8 +36,10 @@
 #include <QPointer>
 #include <QStyle>
 #include <QStyleOptionTab>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QWindow>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/KDDockWidgets.h>
@@ -236,11 +240,28 @@ public:
     // our Fusion metrics and shrinking the close glyph. Inherit the workbench
     // style; its animation hint keeps the library's tab-removal workaround.
     setStyle(nullptr);
+    // Keep the letter or number that distinguishes sibling views.
+    setElideMode(Qt::ElideMiddle);
     connect(this, &QTabBar::currentChanged, this,
             [this] { updateCloseButtons(); });
   }
 
 protected:
+  QSize minimumTabSizeHint(int index) const override {
+    // Let a lone title use the whole pane, however narrow. In a stack,
+    // scroll before the row collapses to a series of single letters.
+    if (count() == 1)
+      return TabBar::minimumTabSizeHint(index);
+    QSize size = tabSizeHint(index);
+    const auto metrics = fontMetrics();
+    const int text = metrics.size(Qt::TextShowMnemonic, tabText(index)).width();
+    const int keep =
+        metrics.averageCharWidth() *
+        ::neverd::limits::gui_config::kDockingTabTitleMinimumCharacters;
+    size.rwidth() -= qMax(0, text - keep);
+    return size;
+  }
+
   void initStyleOption(QStyleOptionTab *option, int index) const override {
     TabBar::initStyleOption(option, index);
     // A dock tab is active with its pane, not with the whole main window.
@@ -269,6 +290,20 @@ protected:
   }
 
   bool event(QEvent *event) override {
+    if (event->type() == QEvent::ToolTip) {
+      const auto *help = static_cast<QHelpEvent *>(event);
+      const int index = tabAt(help->pos());
+      if (index >= 0 && tabToolTip(index).isEmpty()) {
+        QStyleOptionTab option;
+        initStyleOption(&option, index);
+        const QString title = tabText(index);
+        if (option.text != title) {
+          QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(title),
+                             this, tabRect(index));
+          return true;
+        }
+      }
+    }
     const bool handled = TabBar::event(event);
     switch (event->type()) {
     case QEvent::HoverEnter:

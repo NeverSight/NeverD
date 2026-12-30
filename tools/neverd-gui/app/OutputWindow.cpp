@@ -7,6 +7,7 @@
 #include "Resolve.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QHBoxLayout>
@@ -17,6 +18,9 @@
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QSettings>
+#include <QStringList>
+#include <QStyle>
+#include <QStyleOptionFrame>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -180,9 +184,174 @@ void appendLine(QPlainTextEdit &log, const QString &text, Tone tone) {
 }
 } // namespace
 
+// History is a temporary view over a draft. Don't put a position marker
+// in the text the user can edit, copy or execute.
+class OutputWindow::CommandLine final : public QLineEdit {
+public:
+  explicit CommandLine(QToolButton &help)
+      : QLineEdit(help.parentWidget()), help_(help) {}
+
+  QSize minimumSizeHint() const override {
+    // The position can disappear; it must never widen a dock.
+    const auto margins = textMargins();
+    return QLineEdit::minimumSizeHint() -
+           QSize(margins.left() + margins.right(), 0);
+  }
+
+  QString takeLine() {
+    const auto line = text().trimmed();
+    leaveHistory();
+    clear();
+    if (!line.isEmpty()) {
+      // Another workbench may have submitted a line since the first Up.
+      auto history = QSettings().value(HistoryKey).toStringList();
+      history.removeAll(line);
+      history.append(line);
+      while (history.size() >
+             ::neverd::limits::gui::kOutputWindowMaximumHistory)
+        history.removeFirst();
+      QSettings().setValue(HistoryKey, history);
+    }
+    return line;
+  }
+
+protected:
+  bool event(QEvent *event) override {
+    if (event->type() == QEvent::ShortcutOverride ||
+        event->type() == QEvent::KeyPress) {
+      auto *key = static_cast<QKeyEvent *>(event);
+      const int code = key->key();
+      if (!(key->modifiers() & ~Qt::KeypadModifier) &&
+          (code == Qt::Key_Up ||
+           (!history_.isEmpty() &&
+            (code == Qt::Key_Down || code == Qt::Key_Escape)))) {
+        // Esc is Back in the workbench, but only after leaving history.
+        if (event->type() == QEvent::ShortcutOverride)
+          event->accept();
+        else
+          browse(code);
+        return true;
+      }
+    }
+    return QLineEdit::event(event);
+  }
+
+  void changeEvent(QEvent *event) override {
+    QLineEdit::changeEvent(event);
+    if (event->type() == QEvent::LayoutDirectionChange ||
+        event->type() == QEvent::FontChange)
+      fitRow();
+  }
+
+  void resizeEvent(QResizeEvent *event) override {
+    QLineEdit::resizeEvent(event);
+    fitRow();
+  }
+
+  void paintEvent(QPaintEvent *event) override {
+    QLineEdit::paintEvent(event);
+    if (textMargins().isNull())
+      return;
+    QStyleOptionFrame option;
+    initStyleOption(&option);
+    auto room =
+        style()->subElementRect(QStyle::SE_LineEditContents, &option, this);
+    const QString position =
+        QStringLiteral("%1/%2").arg(index_ + 1).arg(history_.size());
+    const int digits = fontMetrics().horizontalAdvance(position);
+    room.setLeft(room.right() + 1 - digits);
+    QPainter painter(this);
+    painter.setPen(Theme::instance().chrome("SecondaryText"));
+    painter.drawText(QStyle::visualRect(layoutDirection(), rect(), room),
+                     Qt::AlignCenter | Qt::TextForceLeftToRight, position);
+    // Keep the clock square even with a tall code font.
+    constexpr int side = config::kWorkbenchStyleSmallIconSize;
+    const QRect clock(room.left() - config::kOutputCommandSpacing - side,
+                      room.top() + (room.height() - side) / 2, side, side);
+    rowIcon(QStringLiteral("palette_repeat"))
+        .paint(&painter, QStyle::visualRect(layoutDirection(), rect(), clock));
+  }
+
+private:
+  void fitRow() {
+    // In a narrow dock give the caption's space back to the command.
+    // Measure the whole row against the edit's natural width, not its
+    // changing allocation, so the button cannot flip between the two.
+    const auto margins = textMargins();
+    const int field = sizeHint().width() - margins.left() - margins.right();
+    const int tools =
+        2 * (config::kRowToolTarget + config::kOutputCommandSpacing) +
+        help_.fontMetrics().horizontalAdvance(help_.text());
+    const int room = parentWidget()
+                         ->contentsRect()
+                         .marginsRemoved(config::kOutputCommandMargins)
+                         .width();
+    const bool compact = room < field + tools;
+    help_.setToolButtonStyle(compact ? Qt::ToolButtonIconOnly
+                                     : Qt::ToolButtonTextBesideIcon);
+    // A stable gutter even when moving between e.g. 9/20 and 10/20.
+    int space = 0;
+    if (!compact && !history_.isEmpty()) {
+      const int digits =
+          fontMetrics().horizontalAdvance(QString::number(history_.size()));
+      space = config::kWorkbenchStyleSmallIconSize +
+              2 * config::kOutputCommandSpacing + 2 * digits +
+              fontMetrics().horizontalAdvance('/');
+      if (space * 2 > width())
+        space = 0;
+    }
+    const QMargins reserved(isRightToLeft() ? space : 0, 0,
+                            isRightToLeft() ? 0 : space, 0);
+    if (margins != reserved)
+      setTextMargins(reserved);
+  }
+
+  void browse(int key) {
+    if (history_.isEmpty()) {
+      history_ = QSettings().value(HistoryKey).toStringList();
+      if (history_.isEmpty())
+        return;
+      index_ = history_.size();
+      draft_ = text();
+      cursor_ = cursorPosition();
+      anchor_ = cursor_;
+      if (hasSelectedText())
+        anchor_ =
+            cursor_ == selectionStart() ? selectionEnd() : selectionStart();
+      fitRow();
+    }
+    if (key == Qt::Key_Escape ||
+        (key == Qt::Key_Down && index_ + 1 == history_.size())) {
+      setText(draft_);
+      if (anchor_ == cursor_)
+        setCursorPosition(cursor_);
+      else
+        setSelection(anchor_, cursor_ - anchor_);
+      leaveHistory();
+    } else if (key == Qt::Key_Down || index_ > 0) {
+      index_ += key == Qt::Key_Up ? -1 : 1;
+      setText(history_.at(index_));
+    }
+  }
+
+  void leaveHistory() {
+    history_.clear();
+    draft_.clear();
+    fitRow();
+  }
+
+  QToolButton &help_;
+  QStringList history_;
+  qsizetype index_ = 0;
+  QString draft_;
+  int cursor_ = 0;
+  int anchor_ = 0;
+};
+
 OutputWindow::OutputWindow(Session &session, QWidget *parent)
     : QWidget(parent), session_(session), log_(new OutputLog(this)),
-      command_(new QLineEdit(this)), language_(new QToolButton(this)) {
+      language_(new QToolButton(this)) {
+  command_ = new CommandLine(*language_);
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
@@ -203,18 +372,21 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
   row->setSpacing(config::kOutputCommandSpacing);
   language_->setObjectName(QStringLiteral("outputHelp"));
   language_->setIcon(icon(QStringLiteral("palette")));
+  language_->setIconSize(QSize(config::kWorkbenchStyleSmallIconSize,
+                               config::kWorkbenchStyleSmallIconSize));
+  language_->setMinimumSize(config::kRowToolTarget, config::kRowToolTarget);
+  language_->setFocusPolicy(Qt::TabFocus);
   language_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   language_->setText(QStringLiteral("NeverD"));
   language_->setAutoRaise(true);
   connect(language_, &QToolButton::clicked, this, &OutputWindow::printHelp);
   row->addWidget(language_);
   command_->setObjectName(QStringLiteral("outputCommand"));
-  command_->installEventFilter(this);
   row->addWidget(command_, 1);
-  auto *clear = new QToolButton(this);
+  auto *clear = makeRowTool(this, rowIcon(QStringLiteral("output_clear")));
   clear->setObjectName(QStringLiteral("outputClearButton"));
-  clear->setIcon(rowIcon(QStringLiteral("output_clear")));
-  clear->setAutoRaise(true);
+  clear->setIconSize(language_->iconSize());
+  clear->setFocusPolicy(Qt::TabFocus);
   clear->setEnabled(false);
   connect(clear, &QToolButton::clicked, log_, &QPlainTextEdit::clear);
   connect(log_, &QPlainTextEdit::textChanged, clear,
@@ -228,8 +400,6 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
     clear->setAccessibleName(clear->toolTip());
   });
   layout->addLayout(row);
-  history_ = QSettings().value(HistoryKey).toStringList();
-  historyIndex_ = int(history_.size());
   const auto applyTheme = [this] {
     log_->setFont(Theme::instance().codeFont());
     command_->setFont(Theme::instance().codeFont());
@@ -239,21 +409,8 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
   };
   applyTheme();
   connect(&Theme::instance(), &Theme::changed, this, applyTheme);
-  connect(command_, &QLineEdit::returnPressed, this, [this] {
-    const auto line = command_->text().trimmed();
-    command_->clear();
-    if (line.isEmpty())
-      return;
-    // Other workbenches add to the same history.
-    history_ = QSettings().value(HistoryKey).toStringList();
-    history_.removeAll(line);
-    history_.append(line);
-    while (history_.size() > ::neverd::limits::gui::kOutputWindowMaximumHistory)
-      history_.removeFirst();
-    historyIndex_ = int(history_.size());
-    QSettings().setValue(HistoryKey, history_);
-    run(line);
-  });
+  connect(command_, &QLineEdit::returnPressed, this,
+          [this] { run(command_->takeLine()); });
 }
 
 QMenu *OutputWindow::createLogMenu() {
@@ -316,23 +473,6 @@ QWidget *OutputWindow::commandLine() const { return command_; }
 void OutputWindow::focusCommandLine() {
   command_->setFocus(Qt::ShortcutFocusReason);
   command_->selectAll();
-}
-
-bool OutputWindow::eventFilter(QObject *object, QEvent *event) {
-  if (object == command_ && event->type() == QEvent::KeyPress) {
-    auto *key = static_cast<QKeyEvent *>(event);
-    if (key->key() == Qt::Key_Up && !history_.isEmpty()) {
-      historyIndex_ = std::max(0, historyIndex_ - 1);
-      command_->setText(history_.value(historyIndex_));
-      return true;
-    }
-    if (key->key() == Qt::Key_Down && !history_.isEmpty()) {
-      historyIndex_ = std::min(int(history_.size()), historyIndex_ + 1);
-      command_->setText(history_.value(historyIndex_));
-      return true;
-    }
-  }
-  return QWidget::eventFilter(object, event);
 }
 
 void OutputWindow::evaluate(

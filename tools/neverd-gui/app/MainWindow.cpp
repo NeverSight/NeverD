@@ -1195,11 +1195,6 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
     if (event->type() == QEvent::Hide && code->text()->loading())
       code->text()->cancel(true);
   }
-  if (updateLabel_ && object->objectName() == QLatin1String("updateStatus") &&
-      event->type() == QEvent::MouseButtonRelease) {
-    showCheckUpdates(true);
-    return true;
-  }
   return KDDockWidgets::QtWidgets::MainWindow::eventFilter(object, event);
 }
 
@@ -2113,11 +2108,23 @@ void MainWindow::buildStatusBar() {
                                QStringLiteral("drive"));
   fileLabel_ = new StatusLabel(bar, QStringLiteral("fileStatus"),
                                QStringLiteral("bytes"), true);
-  updateLabel_ = new StatusLabel(bar, QStringLiteral("updateStatus"),
-                                 QStringLiteral("sync"));
-  updateLabel_->setCursor(Qt::PointingHandCursor);
-  updateLabel_->hide();
-  updateLabel_->installEventFilter(this);
+  // Unlike the adjacent status labels this is an action. Use a real button
+  // so keyboard activation and cancelling a press behave like other tools.
+  updateButton_ = new QToolButton(bar);
+  updateButton_->setObjectName(QStringLiteral("updateStatus"));
+  updateButton_->setAutoRaise(true);
+  updateButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  constexpr int side =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  updateButton_->setIconSize(QSize(side, side));
+  updateButton_->setIcon(rowIcon(QStringLiteral("sync")));
+  updateButton_->setCursor(Qt::PointingHandCursor);
+  updateButton_->setFocusPolicy(Qt::TabFocus);
+  keepTranslated(*updateButton_,
+                 [this] { updateButton_->setText(tr("Update available")); });
+  updateButton_->hide();
+  connect(updateButton_, &QToolButton::clicked, this,
+          [this] { showCheckUpdates(true); });
   analysisIndicator_->setIdleToolTip(
       tr("Background analysis: references and labels are indexed while you "
          "browse"));
@@ -2131,7 +2138,7 @@ void MainWindow::buildStatusBar() {
           [this](const QString &text) { output_->append(text, 0); });
   bar->addWidget(directionLabel_);
   bar->addWidget(diskLabel_);
-  bar->addPermanentWidget(updateLabel_);
+  bar->addPermanentWidget(updateButton_);
   bar->addPermanentWidget(fileLabel_);
 }
 
@@ -5745,20 +5752,11 @@ void MainWindow::showCheckUpdates(bool manual) {
     updateDialog_ = new SoftwareUpdateDialog(this);
     connect(updateDialog_, &SoftwareUpdateDialog::updateAvailable, this,
             [this](const QString &releaseId) {
-              if (!updateLabel_)
-                return;
-              if (releaseId.isEmpty()) {
-                updateLabel_->hide();
-                return;
-              }
-              updateLabel_->setText(tr("Update available"));
-              updateLabel_->setToolTip(releaseId);
-              updateLabel_->show();
+              updateButton_->setToolTip(releaseId);
+              updateButton_->setVisible(!releaseId.isEmpty());
             });
-    connect(updateDialog_, &SoftwareUpdateDialog::upToDate, this, [this] {
-      if (updateLabel_)
-        updateLabel_->hide();
-    });
+    connect(updateDialog_, &SoftwareUpdateDialog::upToDate, updateButton_,
+            &QWidget::hide);
     connect(updateDialog_, &SoftwareUpdateDialog::installRequested, this,
             &MainWindow::applyAvailableUpdate);
   }

@@ -61,6 +61,7 @@
 #include "SessionTestAccess.h"
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
+#include "SoftwareUpdateDialog.h"
 #include "StyledText.h"
 #include "SymbolTablePromptDialog.h"
 #include "Theme.h"
@@ -17943,15 +17944,32 @@ private slots:
     });
     qputenv(key, QUrl::fromLocalFile(manifest.fileName()).toEncoded());
     Workbench bench;
+    auto *bar = bench.window->statusBar();
+    auto *update = bar->findChild<QToolButton *>("updateStatus");
+    QVERIFY(update && update->isHidden());
+    bench.action(ActionId::HelpCheckUpdates)->trigger();
     for (int visit = 0; visit < 2; ++visit) {
-      bench.action(ActionId::HelpCheckUpdates)->trigger();
-      QPointer<QDialog> dialog = visibleDialog("softwareUpdateDialog");
+      QPointer<SoftwareUpdateDialog> dialog =
+          qobject_cast<SoftwareUpdateDialog *>(
+              visibleDialog("softwareUpdateDialog"));
       QVERIFY(dialog);
       auto *status = dialog->findChild<QLabel *>("updateStatus");
       QVERIFY(status);
       QTRY_COMPARE(status->text(), QStringLiteral("You are up to date."));
+      QVERIFY(update->isHidden());
+      if (!visit)
+        dialog->updateAvailable(QStringLiteral("next"));
       dialog->close();
       QTRY_VERIFY(!dialog);
+      if (!visit) {
+        QTRY_VERIFY(update->isVisible());
+        QCOMPARE(update->toolTip(), QStringLiteral("next"));
+        QVERIFY(update->focusPolicy() & Qt::TabFocus);
+        QTest::mouseClick(update, Qt::RightButton);
+        QVERIFY(!visibleDialog("softwareUpdateDialog"));
+        update->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(update, Qt::Key_Space);
+      }
     }
   }
 
@@ -20547,15 +20565,27 @@ private slots:
     });
     QSettings().remove(key);
     Workbench bench;
-    // Another workbench adds a line after this one read the history.
+    // The first Up sees what was submitted elsewhere after we opened.
     QSettings().setValue(key, QStringList{QStringLiteral("theirs")});
     auto *command =
         bench.window->findChild<OutputWindow *>()->findChild<QLineEdit *>();
     QVERIFY(command);
     command->setText(QStringLiteral("ours"));
+    QTest::keyClick(command, Qt::Key_Up);
+    QCOMPARE(command->text(), QStringLiteral("theirs"));
+    // A new line in the other window must not shift the current preview
+    // or be lost when this window submits its draft.
+    const QStringList lines{"theirs", "also theirs"};
+    QSettings().setValue(key, lines);
+    QTest::keyClick(command, Qt::Key_Down);
+    QCOMPARE(command->text(), QStringLiteral("ours"));
+    QTest::keyClick(command, Qt::Key_Up);
+    QCOMPARE(command->text(), lines.last());
+    QTest::keyClick(command, Qt::Key_Escape);
+    QCOMPARE(command->text(), QStringLiteral("ours"));
     QTest::keyClick(command, Qt::Key_Return);
     QCOMPARE(QSettings().value(key).toStringList(),
-             QStringList({QStringLiteral("theirs"), QStringLiteral("ours")}));
+             lines + QStringList{"ours"});
   }
 
   void aRefusedOpenForgetsWhatWaitedForIt() {
@@ -21836,6 +21866,83 @@ private slots:
     QVERIFY(session.queries().hasPending());
     QTRY_VERIFY_WITH_TIMEOUT(!space.empty(), OpenTimeoutMs);
     QCOMPARE(changed.size(), 1);
+  }
+
+  void navigationLegendTracesRunsWithoutJumping() {
+    using namespace ::neverd::limits::gui_config;
+    QTemporaryDir directory;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    AddressSpace space;
+    NavigationBand band(session, space);
+    band.resize(960, band.sizeHint().height());
+    band.show();
+    session.open(writeFixture(directory, QStringLiteral("legend.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(!space.empty(), OpenTimeoutMs);
+    band.setCurrent(Base);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
+    const auto move = [&](QPoint point) {
+      QMouseEvent hover(QEvent::MouseMove, point, band.mapToGlobal(point),
+                        Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &hover);
+    };
+    for (const auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      theme.setChoice(choice);
+      const auto function = theme.color(ColorRole::NavRegularFunction);
+      for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        band.setLayoutDirection(direction);
+        const auto size = band.size();
+        const QImage before = band.grab().toImage();
+        const auto ratio = before.devicePixelRatio();
+        const int middle = qRound(kNavigationBandRowHeight * ratio / 2);
+        const int gutter =
+            qRound((3 * kNavigationBandRowHeight + kNavigationBandBandHeight) *
+                   ratio / 4);
+        // Find the actual swatch rather than relying on a particular font,
+        // language or horizontal order. Hover the center, not the text.
+        const int y = qRound((kNavigationBandRowHeight +
+                              std::max(band.fontMetrics().height() + 2,
+                                       kNavigationBandLegendHeight) /
+                                  2) *
+                             ratio);
+        int x = 0;
+        while (x < before.width() && before.pixelColor(x, y) != function)
+          ++x;
+        QVERIFY(x < before.width());
+        const QPoint swatch(qRound(x / ratio) + kNavigationBandSwatchSize / 2,
+                            qRound(y / ratio));
+        move(swatch);
+        const QImage preview = band.grab().toImage();
+        // The middle of the track and all unrelated ranges stay unchanged.
+        bool matched = false;
+        bool unrelated = false;
+        for (int col = 0; col < before.width(); ++col) {
+          const auto color = before.pixelColor(col, middle);
+          QCOMPARE(preview.pixelColor(col, middle), color);
+          if (color == function) {
+            matched = true;
+            QCOMPARE(preview.pixelColor(col, gutter), function);
+          } else if (color == theme.color(ColorRole::NavUnexplored)) {
+            unrelated = true;
+            QCOMPARE(preview.pixelColor(col, gutter),
+                     before.pixelColor(col, gutter));
+          }
+        }
+        QVERIFY(matched && unrelated);
+        QCOMPARE(band.size(), size);
+        QTest::mouseClick(&band, Qt::LeftButton, {}, swatch);
+        QCOMPARE(jumps.size(), 0);
+        move(swatch);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&band, &leave);
+        QCOMPARE(band.grab().toImage(), before);
+      }
+    }
   }
 
   void listingSupersedesQueuedJumpsAndShowsTheDestination() {

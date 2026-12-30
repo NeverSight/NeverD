@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.161"
+  version: "1.162"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Match workbench menus to toolbar families. Check compact commands in idle and busy chats. Compare inline slash accents with the neutral standalone command search."
+  changelog: "Distinguish default actions from hover, preserve meaningful suffixes in tabs and jump history, and make navigation and command previews reversible."
 ---
 # Qt UI Design
 
@@ -23,6 +23,10 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+Check what Return will do while hovering a different row. In narrow panes,
+compare two long titles that differ only at the end. After browsing a
+preview and backing out, check the original cursor and selection, not
+just the text.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Find the main command in each group without reading the tooltip. Compare
 the same tool in the menu, normal and focus toolbars, then disable it,

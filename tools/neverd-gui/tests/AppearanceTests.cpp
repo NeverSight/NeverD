@@ -66,6 +66,7 @@
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEnterEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -191,6 +192,15 @@ void addControlThemes() {
   QTest::newRow("light") << int(Theme::Mode::Light);
   QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
   QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+}
+
+void addThemeChoices() {
+  QTest::addColumn<int>("choice");
+  QTest::newRow("dark") << int(Theme::Choice::Dark);
+  QTest::newRow("light") << int(Theme::Choice::Light);
+  QTest::newRow("hc-dark") << int(Theme::Choice::HighContrastDark);
+  QTest::newRow("hc-light") << int(Theme::Choice::HighContrastLight);
+  QTest::newRow("system") << int(Theme::Choice::System);
 }
 
 /// A dock only as wide as the function name, before its icon and scroll bar.
@@ -669,6 +679,73 @@ private slots:
     }
   }
 
+  void quickStartKeepsReturnDistinctFromHover_data() { addThemeChoices(); }
+
+  void quickStartKeepsReturnDistinctFromHover() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    bool picked = false;
+    QuickStartDialog dialog([&](QWidget *) {
+      picked = true;
+      return QString();
+    });
+    dialog.show();
+    QCoreApplication::processEvents();
+    const auto actions = dialog.findChildren<QPushButton *>("quickStartAction");
+    QCOMPARE(actions.size(), 3);
+    auto *start = actions[0];
+    auto *go = actions[1];
+    QVERIFY(start->isDefault() && !go->isDefault() && !actions[2]->isEnabled());
+    const QPoint center = go->rect().center();
+    QEnterEvent enter(center, go->mapTo(&dialog, center),
+                      go->mapToGlobal(center));
+    QCoreApplication::sendEvent(go, &enter);
+    const auto pixel = [](QPushButton *button, int inset) {
+      // Composite the translucent row over the actual side pane.
+      const QImage image =
+          button->parentWidget()->grab(button->geometry()).toImage();
+      const int x = static_cast<int>(inset * image.devicePixelRatio());
+      return image.pixelColor(button->isRightToLeft() ? image.width() - 1 - x
+                                                      : x,
+                              image.height() / 2);
+    };
+    const auto side = theme.chrome("QuickStartSide");
+    const auto hover = over(theme.chrome("QuickStartActionHover"), side);
+    QTRY_VERIFY(withinTolerance(pixel(go, 10), hover, 1));
+    if (theme.highContrast())
+      QCOMPARE(pixel(go, 0), theme.chrome("ButtonHoverBorder"));
+    else
+      QCOMPARE(pixel(go, 0), pixel(go, 10));
+    // In high contrast the two fills coincide. The default mark must
+    // stay with the Return target in either reading direction.
+    const auto mark = theme.chrome("QuietFocus");
+    constexpr int inset =
+        ::neverd::limits::gui_config::kQuickStartDialogActionPadding / 2;
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      QCOMPARE(pixel(start, inset), mark);
+      QVERIFY(contrast(mark, pixel(start, 10)) >= 3.0);
+      QVERIFY(pixel(go, inset) != mark);
+      QVERIFY(pixel(actions[2], inset) != mark);
+    }
+    dialog.setLayoutDirection(Qt::LeftToRight);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/quick-start-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    go->setDown(true);
+    QVERIFY(withinTolerance(pixel(go, 10),
+                            over(theme.chrome("QuickStartPressed"), side), 1));
+    go->setDown(false);
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QVERIFY(picked);
+  }
+
   void dialogTitlesUseSpareSpaceForTheCommand_data() { addControlThemes(); }
 
   void dialogTitlesUseSpareSpaceForTheCommand() {
@@ -1037,14 +1114,7 @@ private slots:
     }
   }
 
-  void workbenchMenuHierarchy_data() {
-    QTest::addColumn<int>("choice");
-    QTest::newRow("dark") << int(Theme::Choice::Dark);
-    QTest::newRow("light") << int(Theme::Choice::Light);
-    QTest::newRow("hc-dark") << int(Theme::Choice::HighContrastDark);
-    QTest::newRow("hc-light") << int(Theme::Choice::HighContrastLight);
-    QTest::newRow("system") << int(Theme::Choice::System);
-  }
+  void workbenchMenuHierarchy_data() { addThemeChoices(); }
   void workbenchMenuHierarchy() {
     QFETCH(int, choice);
     // Use the same optional workbench catalog as the compact chat captures.
@@ -1134,6 +1204,96 @@ private slots:
       QTRY_VERIFY(!menu->isVisible());
       commands[0]->setEnabled(true);
     }
+  }
+
+  void outputHistoryIsOnlyAPreview_data() { addThemeChoices(); }
+  void outputHistoryIsOnlyAPreview() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto key = QStringLiteral("output/history");
+    const auto saved = QSettings().value(key);
+    const auto restore = qScopeGuard([&, previous = theme.choice()] {
+      theme.setChoice(previous);
+      if (saved.isValid())
+        QSettings().setValue(key, saved);
+      else
+        QSettings().remove(key);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QSettings().remove(key);
+    Session session(QStringLiteral("unused-worker"));
+    OutputWindow output(session);
+    auto *line = output.findChild<QLineEdit *>("outputCommand");
+    auto *log = output.findChild<QPlainTextEdit *>("outputLog");
+    auto *help = output.findChild<QToolButton *>("outputHelp");
+    auto *clear = output.findChild<QToolButton *>("outputClearButton");
+    QVERIFY(line && log && help && clear);
+    output.resize(640, 150);
+    output.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&output));
+    line->setFocus();
+    const auto draft = QStringLiteral("24 + 36");
+    line->setText(draft);
+    QTest::keyClick(line, Qt::Key_Up);
+    QCOMPARE(line->text(), draft);
+    // Pick up commands submitted elsewhere after the pane opened.
+    const QStringList history{"help", "32 * 8", "128 + 14"};
+    QSettings().setValue(key, history);
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      output.setLayoutDirection(direction);
+      QTest::keyClick(line, Qt::Key_Down);
+      QCOMPARE(line->text(), draft);
+      QTest::keyClick(line, Qt::Key_Up, Qt::ShiftModifier);
+      QCOMPARE(line->text(), draft);
+      line->setSelection(7, -2);
+      const auto size = line->size();
+      QTest::keyClick(line, Qt::Key_Up);
+      QCOMPARE(line->text(), history.back());
+      QTest::keyClick(line, Qt::Key_Up);
+      QCOMPARE(line->text(), history.at(1));
+      const auto margins = line->textMargins();
+      QCOMPARE(margins.left() > 0, direction == Qt::RightToLeft);
+      QCOMPARE(margins.right() > 0, direction == Qt::LeftToRight);
+      QCOMPARE(line->size(), size);
+      QVERIFY(log->document()->isEmpty());
+      QTest::keyClick(line, Qt::Key_Down);
+      QTest::keyClick(line, Qt::Key_Down);
+      QCOMPARE(line->text(), draft);
+      QCOMPARE(line->selectedText(), QStringLiteral("36"));
+      QCOMPARE(line->cursorPosition(), 5);
+      QVERIFY(line->textMargins().isNull());
+
+      line->setCursorPosition(2);
+      QTest::keyClick(line, Qt::Key_Up);
+      QTest::mouseClick(help, Qt::LeftButton);
+      QVERIFY(!log->document()->isEmpty());
+      QTest::mouseClick(clear, Qt::LeftButton);
+      QCOMPARE(output.focusWidget(), line);
+      QCOMPARE(line->text(), history.back());
+      QTest::keyClick(line, Qt::Key_Escape);
+      QCOMPARE(line->text(), draft);
+      QCOMPARE(line->cursorPosition(), 2);
+      QVERIFY(!line->hasSelectedText());
+      QCOMPARE(QSettings().value(key).toStringList(), history);
+    }
+    QTest::keyClick(line, Qt::Key_Up);
+    output.resize(180, 150);
+    QTRY_COMPARE(help->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QTRY_VERIFY(line->width() > help->width() * 2);
+    QVERIFY(!help->accessibleName().isEmpty());
+    QTRY_VERIFY(line->textMargins().isNull());
+    QCOMPARE(line->text(), history.back());
+    output.resize(640, 150);
+    QTRY_COMPARE(help->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    QTRY_VERIFY(!line->textMargins().isNull());
+    QTest::keyClick(line, Qt::Key_Up);
+    QTest::keyClick(line, Qt::Key_Up);
+    QCOMPARE(line->text(), history.front());
+    QTest::keyClick(line, Qt::Key_Return);
+    QVERIFY(line->text().isEmpty() && line->textMargins().isNull());
+    QVERIFY(log->toPlainText().startsWith("> help"));
+    QCOMPARE(QSettings().value(key).toStringList().back(), history.front());
   }
 
   void outputMarkersFollowTheLog_data() {
@@ -1647,6 +1807,72 @@ private slots:
       QCOMPARE(symbol->pixmap().toImage(), jump.pixmap(side, side).toImage());
       QCOMPARE(status.pixmap().toImage(), warning.pixmap(side, side).toImage());
     }
+  }
+
+  void jumpHistoryKeepsTheExpressionEditable_data() { addThemeChoices(); }
+
+  void jumpHistoryKeepsTheExpressionEditable() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      QSettings().remove("jump/history");
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QStringList history;
+    for (int i = 1; i <= 20; ++i)
+      history << QStringLiteral("module::document::selection_controller::"
+                                "restore_selection_at_cursor+0x%1")
+                     .arg(16 * i, 2, 16);
+    QSettings().setValue("jump/history", history);
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *list = dialog.findChild<QListWidget *>("jumpMatches");
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *status = dialog.findChild<QLabel *>("jumpStatus");
+    QVERIFY(list && input && status);
+    dialog.resize(760, 340);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QCOMPARE(list->count(), history.size());
+    QCOMPARE(dialog.focusWidget(), input);
+
+    // Compare the same row and state. Only the offset at the far end
+    // changes, and the full expression cannot fit beside the clock.
+    auto *first = list->item(0);
+    const auto row = list->visualItemRect(first);
+    QVERIFY(QFontMetrics(first->font()).horizontalAdvance(first->text()) >
+            row.width());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/jump-history-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    const auto before = list->viewport()->grab(row).toImage();
+    first->setText(history[1]);
+    QVERIFY(list->viewport()->grab(row).toImage() != before);
+    first->setText(history[0]);
+
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      row.center());
+    QCOMPARE(list->currentRow(), 0);
+    QCOMPARE(dialog.focusWidget(), input);
+    QTest::keyClick(input, Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(list->currentRow(), 0);
+    QTest::keyClick(input, Qt::Key_PageDown);
+    const int page = list->currentRow();
+    QVERIFY(page > 1);
+    QCOMPARE(status->text(), QStringLiteral("%1 / 20").arg(page + 1));
+    QTest::keyClick(input, Qt::Key_PageUp);
+    QVERIFY(list->currentRow() < page);
+    QCOMPARE(dialog.focusWidget(), input);
+    QTest::keyClicks(dialog.focusWidget(), "main");
+    QCOMPARE(input->text(), "main");
+    QCOMPARE(list->count(), 0);
+    QVERIFY(status->text().isEmpty());
   }
 
   void clearJumpHistoryFromTheList() {

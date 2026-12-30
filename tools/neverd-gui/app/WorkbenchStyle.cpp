@@ -630,10 +630,13 @@ DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
   const bool on = option.state & QStyle::State_On;
   DeviceBox face;
   if (inside<QTabBar>(button)) {
-    face.fill = chrome(hover             ? "ToolBarHover"
-                       : (pressed || on) ? "ToolButtonChecked"
-                                         : "TabBar");
-    // Inside the button; the style sheet gives these arrows no border.
+    // A high-contrast hover is an outline. Keep the opaque bar behind
+    // the arrow, including where a tab label scrolls underneath it.
+    face.fill = chrome("TabBar");
+    if (enabled && (pressed || on))
+      face.fill = chrome("ToolButtonChecked");
+    else if (hover && !Theme::instance().highContrast())
+      face.fill = chrome("ToolBarHover");
     if (hover)
       face.border = chrome("ToolBarHoverBorder");
     return face;
@@ -1107,12 +1110,17 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  // Give the two scroll buttons separate hit areas. A dock can inherit
+  // wider native buttons than the space Fusion reserves for the pair.
+  case PM_TabBarScrollButtonWidth:
+    return ::neverd::limits::gui_config::kIconButtonFaceSize;
   // A tab's padding is its room (CT_TabBarTab), and its label stays put when
   // it is selected.
   case PM_TabBarTabHSpace:
   case PM_TabBarTabVSpace:
   case PM_TabBarTabShiftHorizontal:
   case PM_TabBarTabShiftVertical:
+  case PM_TabBar_ScrollButtonOverlap:
     return 0;
   default:
     break;
@@ -1154,6 +1162,11 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
   // hands them to the style.
   if (option) {
     switch (element) {
+    case PE_IndicatorTabTearLeft:
+    case PE_IndicatorTabTearRight:
+      // The enabled arrows already show which way to scroll. Fusion's
+      // jagged cut would draw through the last visible letter of a tab.
+      return;
     case PE_IndicatorCheckBox:
     case PE_IndicatorRadioButton:
     case PE_IndicatorItemViewItemCheck:

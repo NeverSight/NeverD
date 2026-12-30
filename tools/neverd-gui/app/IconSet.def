@@ -275,6 +275,14 @@ NEVERD_ICON("chevron_left-dark", Chrome, "NeverD: a chevron left")
 NEVERD_ICON("chevron_left-light", Chrome, "NeverD: a chevron left")
 NEVERD_ICON("chevron_right-dark", Chrome, "NeverD: a chevron right")
 NEVERD_ICON("chevron_right-light", Chrome, "NeverD: a chevron right")
+NEVERD_ICON("chevron_left_disabled-dark", Chrome,
+            "NeverD: a dimmed chevron left")
+NEVERD_ICON("chevron_left_disabled-light", Chrome,
+            "NeverD: a dimmed chevron left")
+NEVERD_ICON("chevron_right_disabled-dark", Chrome,
+            "NeverD: a dimmed chevron right")
+NEVERD_ICON("chevron_right_disabled-light", Chrome,
+            "NeverD: a dimmed chevron right")
 NEVERD_ICON("grip_horizontal-dark", Chrome, "NeverD: three dots in a row")
 NEVERD_ICON("grip_horizontal-light", Chrome, "NeverD: three dots in a row")
 NEVERD_ICON("grip_vertical-dark", Chrome, "NeverD: three dots in a column")

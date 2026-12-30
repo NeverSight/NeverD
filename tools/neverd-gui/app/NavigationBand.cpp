@@ -115,7 +115,7 @@ NavigationBand::NavigationBand(Session &session, AddressSpace &space,
     classes_.clear();
     space_.clear();
     current_.reset();
-    hoverX_.reset();
+    setHover(std::nullopt);
     emit spaceChanged();
     update();
   });
@@ -191,6 +191,7 @@ void NavigationBand::paintEvent(QPaintEvent *) {
   const QRect band(track.left(), (track.height() - height) / 2, track.width(),
                    height);
   painter.fillRect(band, theme.navigationColor(0));
+  auto highlight = hoverLegend_;
   if (!classes_.isEmpty()) {
     const qreal step = band.width() / qreal(classes_.size());
     // Merge runs of one class into single rectangles.
@@ -199,16 +200,23 @@ void NavigationBand::paintEvent(QPaintEvent *) {
       if (i < classes_.size() && classes_[i] == classes_[start])
         continue;
       const int cls = classes_[start] - '0';
-      painter.fillRect(QRectF(band.left() + start * step, band.top(),
-                              (i - start) * step, band.height()),
-                       theme.navigationColor(cls));
+      const QRectF run(band.left() + start * step, band.top(),
+                       (i - start) * step, band.height());
+      const auto color = theme.navigationColor(cls);
+      painter.fillRect(run, color);
+      // Trace the matching runs in the existing gutter. Keep even narrow
+      // ranges in place and leave the other colors at their full contrast.
+      if (highlight == static_cast<AddressClass>(cls)) {
+        constexpr int mark = (config::kNavigationBandRowHeight - height) / 6;
+        painter.fillRect(
+            QRectF(run.left(), run.bottom() + mark, run.width(), mark), color);
+      }
       start = i;
     }
   }
   // A quiet tick points to the tentative location. Draw the real cursor
   // last so it stays unmistakable even when they coincide.
   const auto hover = hoverX_ ? addressAtX(*hoverX_) : std::nullopt;
-  std::optional<AddressClass> highlight;
   const auto strong = theme.chrome("Text");
   if (hover) {
     painter.fillRect(QRect(*hoverX_ - 1, band.top() - 4, 2, 4), strong);
@@ -298,30 +306,49 @@ QString NavigationBand::location(Address address) const {
              : digits;
 }
 
-void NavigationBand::setHover(std::optional<int> x) {
-  if (hoverX_ != x) {
+void NavigationBand::setHover(std::optional<int> x,
+                              std::optional<AddressClass> legend) {
+  if (hoverX_ != x || hoverLegend_ != legend) {
     hoverX_ = x;
+    hoverLegend_ = legend;
     update();
   }
 }
 
 void NavigationBand::mousePressEvent(QMouseEvent *event) {
+  setHover(std::nullopt);
   if (event->button() == Qt::LeftButton && trackRect().contains(event->pos()))
     if (const auto address = addressAtX(event->pos().x()))
       emit navigateRequested(*address);
 }
 
 void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
-  const bool over = !space_.empty() && trackRect().contains(event->pos());
+  const auto track = trackRect();
+  const bool over = !space_.empty() && track.contains(event->pos());
+  std::optional<AddressClass> legend;
+  if (!event->buttons() && !classes_.isEmpty() &&
+      event->pos().y() > track.bottom()) {
+    const auto pos = QStyle::visualPos(layoutDirection(), rect(), event->pos());
+    const auto cells = legendCells(fontMetrics(), track);
+    for (int i = 0; i < LegendCount; ++i)
+      if (cells[i].slot.contains(pos)) {
+        legend = Legend[i].addressClass;
+        break;
+      }
+  }
   setHover(over && !event->buttons() ? std::optional(event->pos().x())
-                                     : std::nullopt);
+                                     : std::nullopt,
+           legend);
   if (over && (event->buttons() & Qt::LeftButton))
     if (const auto address = addressAtX(event->pos().x()))
       emit navigateRequested(*address);
 }
 
 bool NavigationBand::event(QEvent *event) {
-  if (event->type() == QEvent::Leave || event->type() == QEvent::Hide)
+  if (event->type() == QEvent::Leave || event->type() == QEvent::Hide ||
+      event->type() == QEvent::LayoutDirectionChange ||
+      event->type() == QEvent::FontChange ||
+      event->type() == QEvent::LanguageChange)
     setHover(std::nullopt);
   if (event->type() == QEvent::ToolTip) {
     auto *help = static_cast<QHelpEvent *>(event);

@@ -8,6 +8,7 @@
 
 namespace neverd::gui {
 
+enum class AddressClass : int;
 class AddressSpace;
 class Session;
 
@@ -38,7 +39,8 @@ protected:
 
 private:
   void requestOverview();
-  void setHover(std::optional<int> x);
+  void setHover(std::optional<int> x,
+                std::optional<AddressClass> legend = std::nullopt);
   QString location(Address address) const;
   QRect trackRect() const;
   std::optional<Address> addressAtX(int x) const;
@@ -47,6 +49,7 @@ private:
   QByteArray classes_;
   std::optional<Address> current_;
   std::optional<int> hoverX_;
+  std::optional<AddressClass> hoverLegend_;
   QTimer refresh_;
   quint64 serial_ = 0;
 };

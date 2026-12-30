@@ -511,11 +511,14 @@ void SoftwareUpdateDialog::copyInstallCommand() {
   if (!copyFeedback_.isActive()) {
     const auto minimum = copyCommand_->minimumSize();
     const auto maximum = copyCommand_->maximumSize();
+    const auto idle = copyCommand_->icon();
     copyCommand_->setFixedSize(copyCommand_->size());
+    copyCommand_->setIcon(icon(QStringLiteral("copied")));
     copyCommand_->setText(tr("Copied"));
     connect(
         &copyFeedback_, &QTimer::timeout, this,
-        [this, minimum, maximum] {
+        [this, minimum, maximum, idle] {
+          copyCommand_->setIcon(idle);
           copyCommand_->setText(tr("Copy Install Command"));
           copyCommand_->setMinimumSize(minimum);
           copyCommand_->setMaximumSize(maximum);

@@ -70,6 +70,7 @@ QToolButton:disabled, QToolButton[glyphToggle="true"]:disabled { color: ${Disabl
 /* The style paints the status bar's fill and the line along its top. */
 QStatusBar { color: ${StatusBarText}; min-height: 22px; border-top: 1px native; }
 QStatusBar QLabel { color: ${StatusBarText}; padding: 0 8px; }
+QStatusBar QToolButton#updateStatus { color: ${StatusBarText}; padding: 0 5px; }
 QStatusBar::item { border: none; }
 QFrame#analysisIdle { background: ${RowIconList}; min-width: 6px; max-width: 6px; min-height: 6px; max-height: 6px; border: none; border-radius: 3px; }
 QToolButton#outputHelp { color: ${SecondaryText}; }
@@ -226,8 +227,12 @@ QTabBar { background: ${TabBar}; }
    Leave room on its outer side without shrinking the glyph or click target. */
 QTabBar::close-button { image: url(:/neverd/icons/close_small.svg); subcontrol-position: right; border-radius: 3px; padding: 1px; margin-right: 4px; }
 QTabBar::close-button:hover { background: ${ToolBarHover}; }
-/* The arrows that scroll a tab bar too narrow for its tabs. */
-QTabBar QToolButton { background: transparent; border: none; }
+/* The scrollers keep the whole hit area. Dim only the direction at its end. */
+QTabBar QToolButton { background: transparent; border: none; padding: 4px; }
+QTabBar QToolButton::left-arrow:disabled { image: url(:/neverd/icons/chevron_left_disabled-${Mode}.svg); }
+QTabBar QToolButton::right-arrow:disabled { image: url(:/neverd/icons/chevron_right_disabled-${Mode}.svg); }
+QTabBar QToolButton::up-arrow:disabled { image: url(:/neverd/icons/chevron_up_disabled-${Mode}.svg); }
+QTabBar QToolButton::down-arrow:disabled { image: url(:/neverd/icons/chevron_down_disabled-${Mode}.svg); }
 QTabWidget::pane { border: none; }
 /* WorkbenchStyle draws the rounded hint and the high-contrast outline. */
 QToolTip { background: transparent; color: ${ToolTipText}; border: 1px native; padding: 0 3px; }

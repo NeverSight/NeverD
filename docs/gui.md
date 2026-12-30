@@ -353,8 +353,9 @@ that size. The action pane stays the same width while the recent files use the
 available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
-file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin outline. In Dark+ and Light+, the line icons distinguish **New**
+file. A short mark at the start of a row shows what Enter will do, even
+while the pointer is over another row. Keyboard focus has a thin outline.
+In Dark+ and Light+, the line icons distinguish **New**
 (green), **Go** (blue) and **Previous** (apricot). Hover over an action
 or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
 name above the folder and last-opened time. The folded page shows a label
@@ -397,7 +398,8 @@ file, paths or machine name.
 chooses the Stable or Nightly channel. Nightly is the default unless the
 install is stamped `stable` or Stable is requested. The startup check never
 downloads a package. When a newer release is found, the status bar shows
-**Update available**; click it to open **Software Update**. Development
+**Update available**; click it or tab to it and press Space to open
+**Software Update**. Development
 builds leave the startup check off.
 
 The command line uses the same check: `neverd --check-update` or
@@ -419,7 +421,7 @@ Installer. A portable Windows, Linux or macOS tree waits for the workbench
 to exit, swaps the install directory, and relaunches. A Debian or Arch
 install shows the downloaded package path and the `sudo apt install` or
 `sudo pacman -U` command; **Open Package** opens the file and **Copy
-Install Command** copies that command.
+Install Command** briefly shows a check when it copies the command.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
@@ -439,6 +441,7 @@ The workbench opens with the default desktop:
   library functions, regular functions, instructions, data, unexplored bytes
   and external symbols, with the current position in yellow. Hover to
   preview an address and its legend key without moving the current position.
+  Hover over a legend key to underline the matching ranges in the strip.
   Click or drag anywhere in the strip's row, including the space just above
   and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
@@ -487,8 +490,12 @@ The workbench opens with the default desktop:
   If the middle of a long summary is shortened, hover for the full text.
 
 In **Output**, click **NeverD** beside the command line to show command
-help. **Clear output** at the other end clears the log. Both leave anything
-you are typing and the Up/Down history alone. Echoed commands start with
+help. In a narrow pane only its terminal icon appears. **Clear output**
+at the other end clears the log. Both leave anything
+you are typing and the Up/Down history alone. Press Up to browse previous
+commands. The number at the end of the field shows your position when
+there is room. Escape or Down past the newest command restores your draft,
+including the cursor and selection. Echoed commands start with
 `>`. A warning has an amber triangle and an error a red cross. These marks
 stay beside the first line when scrolling horizontally and are not copied
 with the text.
@@ -520,7 +527,9 @@ pane's title has the strongest contrast, without a line under the tab. In
 high contrast, a line across the top identifies each group's current tab.
 A tab shows its close button while it is
 current or under the pointer. Docking tabs use the same workbench style and
-close-button dimensions on every desktop.
+close-button dimensions on every desktop. When tabs get crowded, long
+titles keep both ends so you can still tell View-A from View-B. Hover
+over a shortened title to read it in full.
 Double-click a tab to float it. In **Strings**, double-click a row instead
 to jump to its address. Restoring a layout keeps floating sizes independent
 of the main window. If an old size exceeds the desktop, the pane opens at
@@ -1724,7 +1733,9 @@ you select a match. Press ↓ to preview a candidate or ↑ from the first one
 to return to the typed expression. If an address or expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
-item to enable **Jump** when the field is empty. The footer shows its
+item to enable **Jump** when the field is empty. Long expressions keep
+their final offsets visible. Click a row or use Page Up and Page Down to
+preview it without moving keyboard focus out of the field. The footer shows its
 position in the history (for example, **2 / 4**). When you type a name
 instead, the count is the number of matches. Hover over the input for
 the keyboard reminder. Long names keep the matching text in view when

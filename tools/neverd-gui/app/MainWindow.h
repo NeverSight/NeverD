@@ -31,6 +31,7 @@ class QDropEvent;
 class QLabel;
 class QMenuBar;
 class QToolBar;
+class QToolButton;
 class McpConnectionManager;
 class GuiSessionBroker;
 
@@ -564,7 +565,7 @@ private:
   StatusLabel *directionLabel_ = nullptr;
   StatusLabel *diskLabel_ = nullptr;
   StatusLabel *fileLabel_ = nullptr;
-  StatusLabel *updateLabel_ = nullptr;
+  QToolButton *updateButton_ = nullptr;
   QPointer<SoftwareUpdateDialog> updateDialog_;
   void applyAvailableUpdate(const QString &packagePath);
   void finishAvailableUpdate();

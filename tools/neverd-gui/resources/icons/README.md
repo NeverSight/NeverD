@@ -8,7 +8,7 @@ commands whose color it takes, and where it comes from.
 | --- | --- | --- | --- |
 | Codicons | 148 icons, 130 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
 | Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
-| Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
+| Control chrome, quick start glyphs | 30 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
 | Window and list commands | `dock_back`, `list_remove` | NeverD | AGPL-3.0-only |
 | Document commands | `copy_text`, `copied`, `save_text` | NeverD | AGPL-3.0-only |
 | Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |

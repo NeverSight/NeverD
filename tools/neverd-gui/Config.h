@@ -163,6 +163,8 @@ inline constexpr int kDockingSeparatorLineWidth = 1;
 inline constexpr int kDockingSeparatorGrabWidth = 5;
 // The bar a hovered or dragged separator shows, centered on the hairline.
 inline constexpr qreal kDockingSeparatorHighlightWidth = 3;
+// Keep both ends of a long pane name recognizable before scrolling the strip.
+inline constexpr int kDockingTabTitleMinimumCharacters = 10;
 
 // tools/neverd-gui/app/FunctionEditDialog.cpp
 /// The dialog's margins and the space between its columns and rows, on the
