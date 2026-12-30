@@ -3065,6 +3065,16 @@ class ModuleImageTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, name + r"\[2\]\." + key):
                             module_options(kernel, module, {"environment": {name: [*rows, {**fields, key: h}]}})
 
+    def test_i386_module_accepts_wide_clocks(self):
+        kernel = dict(self.kernel, arch="x86")
+        module = dict(self.module, arch="x86")
+        values = dict(monotonic_ns="0x7FFFFFFFFFFFFFFF", realtime_ns=42,
+                      jiffies="0xFFFFFFFFFFFFFFFE", boottime_ns=0, raw_ns=91,
+                      tai_ns="0x123456789ABCDEF")
+        result = module_options(kernel, module, {"environment": values})
+        for key, value in values.items():
+            self.assertEqual(result["environment"][key], value)
+
     def test_i386_module_services_have_explicit_policy_and_layouts(self):
         kernel, _ = images("x86")
         module = dict(self.module, arch="x86")

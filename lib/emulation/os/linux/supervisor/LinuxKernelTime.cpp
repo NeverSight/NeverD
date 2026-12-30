@@ -1,4 +1,4 @@
-//===- LinuxKernelTime.cpp - LP64 module time helpers --------------------===//
+//===- LinuxKernelTime.cpp - Module clocks and conversions ----------------===//
 //
 // NeverD Decompiler
 //
@@ -20,34 +20,53 @@
 namespace neverd::emulation::linux_supervisor {
 namespace {
 constexpr uint64_t Nanos = 1000000000, Micros = 1000000, Millis = 1000;
-constexpr uint64_t MaxOffset = (INT64_MAX >> 1) - 1;
 constexpr uint64_t UserHz = 100;
 
-uint32_t fromTicks(uint64_t Ticks, uint64_t Hz, uint64_t Scale) {
+// kernel/time/timeconst.bc picks the first shift whose rounded-up
+// multiplier sets bit 31. Scale can be either the numerator or denominator.
+struct TimeRatio {
+  uint64_t Multiplier, Power;
+};
+TimeRatio fixedRatio(uint64_t Numerator, uint64_t Denominator) {
+  uint64_t Power = 1;
+  while (Power * Numerator <= uint64_t(INT32_MAX) * Denominator)
+    Power *= 2;
+  return {(Power * Numerator + Denominator - 1) / Denominator, Power};
+}
+
+uint32_t fromTicks(uint64_t Ticks, uint64_t Hz, uint64_t Scale, uint64_t Mask) {
+  if (Mask == UINT32_MAX && Scale % Hz != 0) {
+    // i386 uses unsigned long for an integral division and the generated
+    // reciprocal for fractional rates. Only milliseconds round upwards.
+    if (Hz % Scale == 0) {
+      const auto Ratio = Hz / Scale;
+      return uint32_t(Ticks + Ratio - 1) / Ratio;
+    }
+    const auto [Multiplier, Power] = fixedRatio(Scale, Hz);
+    const auto Bias = Scale == Millis ? Power - 1 : 0;
+    return uint32_t((Ticks * Multiplier + Bias) / Power);
+  }
   const auto Common = std::gcd(Scale, Hz);
   const auto Divisor = Hz / Common;
   const auto Bias = Scale == Millis ? Divisor - 1 : 0;
   return uint32_t((Ticks * (Scale / Common) + Bias) / Divisor);
 }
 
-uint64_t toTicks(uint32_t Value, uint64_t Hz, uint64_t Scale) {
+uint64_t toTicks(uint32_t Value, uint64_t Hz, uint64_t Scale, uint64_t Mask) {
+  const uint64_t MaxOffset = (Mask >> 2) - 1;
   if (Scale == Millis && Value > INT32_MAX)
     return MaxOffset;
   if ((Scale == Micros || Hz > Scale) &&
-      Value > fromTicks(MaxOffset, Hz, Scale))
+      Value > fromTicks(MaxOffset, Hz, Scale, Mask))
     return MaxOffset;
   if (Scale % Hz == 0)
-    return (Value + Scale / Hz - 1) / (Scale / Hz);
+    return ((Value + Scale / Hz - 1) & Mask) / (Scale / Hz);
   if (Hz % Scale == 0)
     return Value * (Hz / Scale);
 
-  // Reproduce the generated *_TO_HZ_MUL32/ADJ32/SHR32 constants from
-  // kernel/time/timeconst.bc. The adjustment uses the reduced denominator.
-  // Exact rational division can disagree near the unsigned upper limit.
-  uint64_t Power = 1;
-  while (Power * Hz <= uint64_t(INT32_MAX) * Scale)
-    Power *= 2;
-  const auto Multiplier = (Power * Hz + Scale - 1) / Scale;
+  // The adjustment uses the reduced denominator. Exact rational division
+  // can disagree near the unsigned upper limit.
+  const auto [Multiplier, Power] = fixedRatio(Hz, Scale);
   const auto Divisor = Scale / std::gcd(Scale, Hz);
   const auto Adjust = Power - (Power + Divisor - 1) / Divisor;
   return (Value * Multiplier + Adjust) / Power;
@@ -68,29 +87,31 @@ uint64_t ticksToClock(uint64_t Ticks, uint64_t Hz) {
   return Ticks * Tick / (Nanos / UserHz);
 }
 
-uint64_t clockToTicks(uint64_t Value, uint64_t Hz) {
+uint64_t clockToTicks(uint64_t Value, uint64_t Hz, uint64_t Mask) {
   if (Hz % UserHz == 0) {
     const auto Ratio = Hz / UserHz;
-    return Value >= UINT64_MAX / Ratio ? UINT64_MAX : Value * Ratio;
+    return Value >= Mask / Ratio ? Mask : Value * Ratio;
   }
-  return Value >= UINT64_MAX / Hz * UserHz ? UINT64_MAX : Value * Hz / UserHz;
+  const auto Limit = (Mask / Hz * UserHz) & Mask;
+  return Value >= Limit ? Mask : Value * Hz / UserHz;
 }
 
 llvm::Expected<uint64_t> convert(llvm::StringRef Name, uint64_t Value,
-                                 std::optional<uint64_t> Hz) {
+                                 std::optional<uint64_t> Hz, uint64_t Mask) {
   if (!Hz)
     return failure(Name + " requires a tick_hz observation");
   if (Name == "__msecs_to_jiffies" || Name == "__usecs_to_jiffies")
     return toTicks(uint32_t(Value), *Hz,
-                   Name == "__msecs_to_jiffies" ? Millis : Micros);
+                   Name == "__msecs_to_jiffies" ? Millis : Micros, Mask);
   if (Name == "jiffies_to_msecs" || Name == "jiffies_to_usecs")
-    return fromTicks(Value, *Hz, Name == "jiffies_to_msecs" ? Millis : Micros);
+    return fromTicks(Value, *Hz, Name == "jiffies_to_msecs" ? Millis : Micros,
+                     Mask);
   if (Name == "nsecs_to_jiffies" || Name == "nsecs_to_jiffies64")
     return nanosToTicks(Value, *Hz);
   if (Name == "jiffies_to_clock_t")
     return ticksToClock(Value, *Hz);
   if (Name == "clock_t_to_jiffies")
-    return clockToTicks(Value, *Hz);
+    return clockToTicks(Value, *Hz, Mask);
   return failure("unmodeled kernel import: " + Name);
 }
 
@@ -116,16 +137,20 @@ llvm::Expected<uint64_t> sample(const KernelTime &Time, llvm::StringRef Name,
     }
   }
   if (Name == "ktime_get" || Name == "ktime_get_ns" ||
-      Name == "ktime_get_mono_fast_ns" || Name == "ktime_get_ts64")
+      Name == "ktime_get_seconds" || Name == "ktime_get_mono_fast_ns" ||
+      Name == "ktime_get_ts64")
     return Read(Time.MonotonicNS, "monotonic_ns");
   if (Name == "ktime_get_real" || Name == "ktime_get_real_ns" ||
+      Name == "ktime_get_real_seconds" || Name == "__ktime_get_real_seconds" ||
       Name == "ktime_get_real_fast_ns" || Name == "ktime_get_real_ts64")
     return Read(Time.RealtimeNS, "realtime_ns");
   if (Name == "ktime_get_boottime" || Name == "ktime_get_boottime_ns" ||
+      Name == "ktime_get_boottime_seconds" ||
       Name == "ktime_get_boot_fast_ns" || Name == "ktime_get_boottime_ts64")
     return Read(Time.BoottimeNS, "boottime_ns");
   if (Name == "ktime_get_clocktai" || Name == "ktime_get_clocktai_ns" ||
-      Name == "ktime_get_tai_fast_ns" || Name == "ktime_get_clocktai_ts64")
+      Name == "ktime_get_clocktai_seconds" || Name == "ktime_get_tai_fast_ns" ||
+      Name == "ktime_get_clocktai_ts64")
     return Read(Time.TAINs, "tai_ns");
   if (Name == "ktime_get_raw" || Name == "ktime_get_raw_ns" ||
       Name == "ktime_get_raw_fast_ns" || Name == "ktime_get_raw_ts64")
@@ -136,13 +161,35 @@ llvm::Expected<uint64_t> sample(const KernelTime &Time, llvm::StringRef Name,
 
 uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs) const {
   // A positive timeout needs at least one tick even without CONFIG_HZ.
-  return TickHz ? toTicks(Msecs, *TickHz, Millis) : uint64_t(Msecs != 0);
+  return TickHz ? toTicks(Msecs, *TickHz, Millis, UINT64_MAX)
+                : uint64_t(Msecs != 0);
 }
 
 llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
                                      const IntegerABI &ABI,
-                                     llvm::StringRef Name, uint64_t Argument) {
+                                     llvm::StringRef Name,
+                                     const uint64_t (&Args)[3]) {
   const auto &Info = ABI.info();
+  const bool I386 = Info.Architecture == GuestArchitecture::X86;
+  uint64_t Argument = Args[0];
+  auto Return64 = [&](uint64_t Value) -> llvm::Error {
+    if (I386)
+      if (auto E = CPU.writeRegister(CPURegister::X86EDX, {Value >> 32, 0}))
+        return E;
+    return CPU.writeRegister(Info.Result, {Value & Info.wordMax(), 0});
+  };
+  auto StoreTimespec = [&](uint64_t Seconds, uint64_t Fraction) {
+    uint8_t Bytes[16];
+    llvm::support::endian::write64le(Bytes, Seconds);
+    llvm::support::endian::write64le(Bytes + 8, Fraction);
+    return store(CPU, Args[0],
+                 llvm::ArrayRef(Bytes).take_front(8 + Info.WordSize));
+  };
+  if (Name == "get_jiffies_64") {
+    if (!Time.Jiffies)
+      return failure("get_jiffies_64 requires jiffies");
+    return Return64(*Time.Jiffies);
+  }
   if (Name.starts_with("round_jiffies")) {
     if (!Time.TickHz || !Time.Jiffies)
       return failure(Name + " requires tick_hz and jiffies");
@@ -161,13 +208,21 @@ llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
         Info.Result, {((Future ? Rounded : Original) - Base) & Mask, 0});
   }
   if (Name == "ns_to_timespec64") {
-    // A two-long struct returns in RAX:RDX or X0:X1. Floor division
-    // normalizes negative timestamps without negating INT64_MIN.
+    // i386 regparm(3) passes the hidden result pointer in EAX, then
+    // the low and high words of ns in EDX and ECX. LP64 returns in
+    // RAX:RDX or X0:X1. Avoid negating INT64_MIN in the normalization.
+    if (I386)
+      Argument = Args[1] | (Args[2] << 32);
     int64_t Sec = int64_t(Argument) / int64_t(Nanos);
     int64_t NS = int64_t(Argument) % int64_t(Nanos);
     if (NS < 0) {
       --Sec;
       NS += int64_t(Nanos);
+    }
+    if (I386) {
+      if (auto E = StoreTimespec(Sec, NS))
+        return E;
+      return CPU.writeRegister(Info.Result, {Args[0], 0});
     }
     const auto Second = Info.Architecture == GuestArchitecture::X64
                             ? CPURegister::X64DX
@@ -176,20 +231,21 @@ llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
       return E;
     return CPU.writeRegister(Info.Result, {uint64_t(Sec), 0});
   }
-  if (!Name.starts_with("ktime_get")) {
-    auto Value = convert(Name, Argument, Time.TickHz);
+  if (!Name.starts_with("ktime_get") && Name != "__ktime_get_real_seconds") {
+    if (I386 && (Name == "nsecs_to_jiffies" || Name == "nsecs_to_jiffies64"))
+      Argument |= Args[1] << 32;
+    auto Value = convert(Name, Argument, Time.TickHz, Info.wordMax());
     if (!Value)
       return Value.takeError();
-    return CPU.writeRegister(Info.Result, {*Value, 0});
+    if (Name == "nsecs_to_jiffies64")
+      return Return64(*Value);
+    return CPU.writeRegister(Info.Result, {*Value & Info.wordMax(), 0});
   }
   auto NS = sample(Time, Name, uint32_t(Argument));
   if (!NS)
     return NS.takeError();
-  if (!Name.ends_with("_ts64"))
-    return CPU.writeRegister(Info.Result, {*NS, 0});
-  uint8_t Bytes[16];
-  llvm::support::endian::write64le(Bytes, *NS / Nanos);
-  llvm::support::endian::write64le(Bytes + 8, *NS % Nanos);
-  return store(CPU, Argument, Bytes);
+  if (Name.ends_with("_ts64"))
+    return StoreTimespec(*NS / Nanos, *NS % Nanos);
+  return Return64(Name.ends_with("_seconds") ? *NS / Nanos : *NS);
 }
 } // namespace neverd::emulation::linux_supervisor

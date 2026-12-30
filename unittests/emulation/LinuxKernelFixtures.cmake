@@ -165,7 +165,7 @@ foreach(_kind consumer mismatch services-O0 services-O2 heap-O0 heap-O2
     page-3g page-1g page-load page-pointer
     bitmap-O0 bitmap-O2 character-O0 character-O2 driver_files-O0 driver_files-O2 drivers-O0 drivers-O2 dmi-O0 dmi-O2 firmware-O0 firmware-O2 list-O0 list-O2 memory-O0 memory-O2
     module_params-O0 module_params-O2 notifier-O0 notifier-O2 numbers-O0 numbers-O2 platform-O0 platform-O2 port-O0 port-O2 cpuid-O0 cpuid-O2 genl-O0 genl-O2 i2c-O0 i2c-O2 ida-O0 ida-O2 irq_domain-O0 irq_domain-O2 region-O0 region-O2 regmap-O0 regmap-O2 smbus-O0 smbus-O2 scan-O0 scan-O2 strings-O0 strings-O2
-    delayed_work-O0 delayed_work-O2 textsearch-O0 textsearch-O2 thread-O0 thread-O2 timers-O0 timers-O2 tokens-O0 tokens-O2 trace-O0 trace-O2 uart-O0 uart-O2 usb_control-O0 usb_control-O2 user_buffer-O0 user_buffer-O2 modrequest-O0 modrequest-O2 rwlock-O0 rwlock-O2 rwsem-O0 rwsem-O2 x86_cpu-O0 x86_cpu-O2)
+    delayed_work-O0 delayed_work-O2 textsearch-O0 textsearch-O2 thread-O0 thread-O2 time-O0 time-O2 timers-O0 timers-O2 tokens-O0 tokens-O2 trace-O0 trace-O2 uart-O0 uart-O2 usb_control-O0 usb_control-O2 user_buffer-O0 user_buffer-O2 modrequest-O0 modrequest-O2 rwlock-O0 rwlock-O2 rwsem-O0 rwsem-O2 x86_cpu-O0 x86_cpu-O2)
   set(_output "${_kernel_dir}/I386-${_kind}.ko")
   set(_src fixtures/linux_kernel_consumer.c)
   set(_options -O2)
@@ -183,7 +183,7 @@ foreach(_kind consumer mismatch services-O0 services-O2 heap-O0 heap-O2
   elseif(_kind MATCHES "^heap-(O[02])$")
     set(_src fixtures/linux_kernel_i386_heap.c)
     set(_options "-${CMAKE_MATCH_1}")
-  elseif(_kind MATCHES "^(bitmap|character|cpuid|delayed_work|driver_files|drivers|dmi|firmware|genl|i2c|ida|irq_domain|list|memory|module_params|notifier|numbers|platform|port|region|regmap|rwlock|rwsem|scan|smbus|strings|textsearch|thread|timers|tokens|trace|uart|usb_control|user_buffer|modrequest|x86_cpu)-(O[02])$")
+  elseif(_kind MATCHES "^(bitmap|character|cpuid|delayed_work|driver_files|drivers|dmi|firmware|genl|i2c|ida|irq_domain|list|memory|module_params|notifier|numbers|platform|port|region|regmap|rwlock|rwsem|scan|smbus|strings|textsearch|thread|time|timers|tokens|trace|uart|usb_control|user_buffer|modrequest|x86_cpu)-(O[02])$")
     set(_src "fixtures/linux_kernel_${CMAKE_MATCH_1}.c")
     set(_options "-${CMAKE_MATCH_2}")
   elseif(_kind MATCHES "^services-(O[02])$")

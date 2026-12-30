@@ -6947,21 +6947,30 @@ No physical bus or adapter is opened.
 
 A standalone module can read the 64-bit
 [Linux jiffies counter](https://github.com/torvalds/linux/blob/v6.12/include/linux/jiffies.h)
-from either `jiffies` or `jiffies_64`. Supply one unsigned value. Both
-symbols name the same read-only word at `jiffies_address`. This costs
-one 4 KiB page and cannot be combined with `kernel_id`. The initial
-counter is independent of uptime. The following fields are optional
-observations inside `environment`.
+through `jiffies_64` or `get_jiffies_64()`. The `jiffies` symbol at the
+same address reads the low 32 bits on i386 and all 64 on x86-64 and
+arm64. This read-only page costs 4 KiB and cannot be combined with
+`kernel_id`. The initial counter is independent of uptime.
+
+Register `I386-time-O2.ko`, `X64-time-O2.ko` or `AArch64-time-O2.ko` as
+`demo`. The following request checks the counter and all five clocks.
+Expect a return value of zero.
 
 ```json
 {
-  "jiffies": "0xFFFFFFFFFFFFFFFE",
-  "tick_hz": 300,
-  "monotonic_ns": 0,
-  "realtime_ns": 2000000037,
-  "boottime_ns": 42,
-  "tai_ns": 301,
-  "raw_ns": 3222222222
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_clocks",
+    "jiffies": "0xFFFFFFFFFFFFFFFE",
+    "tick_hz": 300,
+    "monotonic_ns": 0,
+    "realtime_ns": 2000000037,
+    "boottime_ns": 42,
+    "tai_ns": 301,
+    "raw_ns": 3222222222
+  }
 }
 ```
 
@@ -6973,14 +6982,26 @@ nanosecond forms use the same snapshot. For
 [`ktime_get_with_offset`](https://github.com/torvalds/linux/blob/v6.12/include/linux/timekeeping.h)
 the selectors 0, 1 and 2 read realtime, boottime and TAI respectively.
 The samples stay fixed between [observed waits](#replay-driver-delays).
-Each clock requires its own starting value.
+Each clock requires its own starting value. The monotonic, realtime,
+boottime and TAI `_seconds` forms discard the fractional part.
+`__ktime_get_real_seconds` uses the same sample as `ktime_get_real_seconds`.
+
+On i386, 64-bit values return in EDX:EAX. A [timespec64](https://github.com/torvalds/linux/blob/v6.12/include/linux/time64.h)
+occupies 12 bytes on i386 and 16 on x86-64 and arm64. In an i386
+`ns_to_timespec64` call EAX points to the result and ECX:EDX holds the
+signed nanosecond argument. This example writes six structures on i386
+and three on LP64, where the other three results return in registers.
 
 The [tick conversions](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
 use the kernel's `CONFIG_HZ` value in `tick_hz`, from 12 to 12287.
 `__msecs_to_jiffies` and `__usecs_to_jiffies` take the low 32 bits and
 use the kernel's [generated factors](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconst.bc).
 `nsecs_to_jiffies` and `nsecs_to_jiffies64` take a full 64-bit argument.
-`jiffies_to_msecs` rounds up and `jiffies_to_usecs` rounds down.
+The unsuffixed result fits a guest word. `jiffies_to_msecs` rounds up
+and `jiffies_to_usecs` rounds down. On i386 fractional conversions use
+the generated 32-bit multipliers, including at saturation boundaries.
+At 300 Hz three ticks give 11 ms on i386 and 10 ms on x86-64 and arm64.
+The i386 multiplier is slightly greater than 10/3 before rounding.
 `jiffies_to_clock_t` and `clock_t_to_jiffies` use USER_HZ 100. For
 example, 300 ticks at 300 Hz give 99 clock units because the rounded
 tick is 3,333,333 nanoseconds. The workload stops on a missing input.

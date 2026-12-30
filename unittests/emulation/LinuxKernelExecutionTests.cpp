@@ -237,6 +237,8 @@ protected:
   void checkTargetFabrics();
   void checkIRQDomains();
   void checkTimerWheel();
+  void checkFixedTime();
+  void checkTimeErrors();
   void checkRoundedJiffies();
   void checkModuleParameters();
   void checkEmptyDeviceWalk();
@@ -11272,6 +11274,14 @@ TEST_P(LinuxKernelExecution, DelaysValidateTheWholeSequenceBeforeExecution) {
 }
 
 TEST_P(LinuxKernelExecution, FixedTimeUsesObservedClocksAndLP64Ticks) {
+  checkFixedTime();
+}
+TEST_P(LinuxI386Execution, FixedTimeUsesWideClocksAndWordTicks) {
+  checkFixedTime();
+}
+
+void LinuxKernelExecution::checkFixedTime() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
   const std::string Time =
       R"(,"jiffies":"0xFFFFFFFFFFFFFFFE","tick_hz":300,"monotonic_ns":0,)"
       R"("realtime_ns":2000000037,"boottime_ns":42,"tai_ns":301,"raw_ns":3222222222)";
@@ -11282,7 +11292,8 @@ TEST_P(LinuxKernelExecution, FixedTimeUsesObservedClocksAndLP64Ticks) {
     auto Space = llvm::cantFail(Scene->ResolveSpace("kernel"));
     EXPECT_FALSE(llvm::cantFail(Space->canAccess(JiffiesBase, 1, Write)));
     EXPECT_FALSE(llvm::cantFail(Space->canAccess(JiffiesBase, 1, Execute)));
-    EXPECT_EQ(word(*Scene->Run, JiffiesBase), UINT64_MAX - 1);
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase),
+              (I386 ? UINT32_MAX : UINT64_MAX) - 1);
     auto E = llvm::cantFail(Scene->Run->run());
     ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
     auto Snapshot = report(*Scene);
@@ -11296,7 +11307,14 @@ TEST_P(LinuxKernelExecution, FixedTimeUsesObservedClocksAndLP64Ticks) {
     EXPECT_EQ(O.getString("boottime_ns"), "0x2A");
     EXPECT_EQ(O.getObject("kernel_calls")->getString("ns_to_timespec64"),
               "0x3");
-    EXPECT_EQ(O.getString("helper_bytes"), "0x30");
+    EXPECT_EQ(O.getString("helper_bytes"), I386 ? "0x48" : "0x30");
+    auto Wide = create(
+        Fixture, R"(,"jiffies":7,"monotonic_ns":"0x7FFFFFFFFFFFFFFF",)"
+                 R"("tai_ns":"0x123456789ABCDEF","symbol":"guest_wide_clock")");
+    ASSERT_TRUE(bool(Wide)) << llvm::toString(Wide.takeError());
+    E = llvm::cantFail(Wide->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    EXPECT_EQ(report(*Wide).getAsObject()->getString("return_value"), "0x0");
     auto Convert = create(
         Fixture, R"(,"jiffies":0,"tick_hz":300,"symbol":"guest_conversions")");
     ASSERT_TRUE(bool(Convert)) << llvm::toString(Convert.takeError());
@@ -11307,6 +11325,13 @@ TEST_P(LinuxKernelExecution, FixedTimeUsesObservedClocksAndLP64Ticks) {
 }
 
 TEST_P(LinuxKernelExecution, TimeRejectsMissingObservationsAndGuestWrites) {
+  checkTimeErrors();
+}
+TEST_P(LinuxI386Execution, TimeRejectsMissingObservationsAndGuestWrites) {
+  checkTimeErrors();
+}
+
+void LinuxKernelExecution::checkTimeErrors() {
   for (auto [Fields, Message] :
        {std::pair{R"(,"symbol":"guest_tick_write")", ""},
         std::pair{R"(,"symbol":"guest_conversions")", "tick_hz"},

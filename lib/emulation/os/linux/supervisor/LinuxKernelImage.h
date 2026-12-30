@@ -584,7 +584,7 @@ struct KernelServices {
   llvm::Error enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                     llvm::StringRef Name);
   llvm::Error timeCall(ExecutionBackend &CPU, const IntegerABI &ABI,
-                       llvm::StringRef Name, uint64_t Argument);
+                       llvm::StringRef Name, const uint64_t (&Args)[3]);
   llvm::Expected<uint64_t> propertyCall(ExecutionBackend &CPU,
                                         const IntegerABI &ABI,
                                         llvm::StringRef Name, uint64_t Handle,

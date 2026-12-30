@@ -1333,6 +1333,15 @@ class ExecutionCLI(unittest.TestCase):
     def test_documented_device_tree_converts_the_sensor_cell(self):
         self.check_driver_example("Read device tree cells", "of", "0x2A")
 
+    def test_fixed_kernel_clocks_follow_the_guest_abi(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["jiffies"], env["jiffies"])
+            self.assertEqual(report["kernel_calls"]["get_jiffies_64"], "0x1")
+            self.assertEqual(report["kernel_calls"]["ns_to_timespec64"], "0x3")
+            self.assertEqual(int(report["helper_bytes"], 0), 72 if isa == "I386" else 48)
+
+        self.check_driver_example("Fixed clocks and jiffies", "time", "0x0", verify=verify)
+
     def test_documented_delays_advance_observed_clocks_and_wrap_jiffies(self):
         self.check_driver_example("Replay driver delays", "delay", "0x2A")
 
@@ -2194,7 +2203,7 @@ class ExecutionCLI(unittest.TestCase):
         directory = Path(OPTIONS.kernel_fixtures).resolve()
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
-                           "timers", "delayed_work", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
+                           "timers", "time", "delayed_work", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
                            "user_buffer", "scan", "numbers", "tokens") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",

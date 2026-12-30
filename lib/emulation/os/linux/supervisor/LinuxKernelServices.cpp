@@ -91,9 +91,13 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return print(CPU, ABI, Name).takeError();
   // Fixed signatures use the i386 regparm bank. Variadic calls and
   // queue allocation use stack slots for the whole argument list.
-  const bool Round = Name == "round_jiffies" || Name == "round_jiffies_up" ||
-                     Name == "round_jiffies_relative" ||
-                     Name == "round_jiffies_up_relative";
+  const bool TimeHelper =
+      Name == "round_jiffies" || Name == "round_jiffies_up" ||
+      Name == "round_jiffies_relative" || Name == "round_jiffies_up_relative" ||
+      Name == "get_jiffies_64" || Name.starts_with("ktime_get") ||
+      Name == "__ktime_get_real_seconds" || Name == "ns_to_timespec64" ||
+      Name.starts_with("jiffies_to_") || Name.ends_with("_to_jiffies") ||
+      Name == "nsecs_to_jiffies64";
   const bool USB = Name == "usb_control_msg" ||
                    Name == "usb_control_msg_send" ||
                    Name == "usb_control_msg_recv";
@@ -221,9 +225,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !Round && !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
-      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
-      !KernelDeferredWork::handles(Name) &&
+      !TimeHelper && !KernelDMI::handles(Name) &&
+      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
+      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -686,10 +690,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Return(i2cCall(CPU, ABI, Name, Args));
   if (SMBusAccess)
     return Return(smbusCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
-  if (Round || Name.starts_with("ktime_get") || Name == "ns_to_timespec64" ||
-      Name.starts_with("jiffies_to_") || Name.ends_with("_to_jiffies") ||
-      Name == "nsecs_to_jiffies64")
-    return timeCall(CPU, ABI, Name, Args[0]);
+  if (TimeHelper)
+    return timeCall(CPU, ABI, Name, Args);
   if (Large) {
     if (!KernelPageSize)
       return failure(Name + " requires kernel_page_size");

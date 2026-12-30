@@ -4083,16 +4083,31 @@ request["bytes_hex"] = page.hex()
 
 ### 内核时间和计数器
 
-独立模块可以用 `jiffies` 提供 64 位无符号计数器。`jiffies` 和 `jiffies_64` 指向同一个只读字，地址见 `jiffies_address`，占用一页，与 `kernel_id` 互斥。计数器、频率和各个时钟都由调用者独立声明，例如
+独立模块可以用 `jiffies` 提供 64 位无符号计数器。`jiffies_64` 和 `get_jiffies_64()` 读取完整值，`jiffies` 在 i386 上读取低 32 位，在 x86-64 和 arm64 上读取全部 64 位。只读页地址见 `jiffies_address`，与 `kernel_id` 互斥。将 `I386-time-O2.ko`、`X64-time-O2.ko` 或 `AArch64-time-O2.ko` 登记为 `demo`，用下例检查计数器和五个时钟，预期返回零。
 
 ```json
-{"jiffies":"0xFFFFFFFFFFFFFFFE","tick_hz":300,"monotonic_ns":0,
- "realtime_ns":2000000037,"boottime_ns":42,"tai_ns":301,"raw_ns":3222222222}
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_clocks",
+    "jiffies": "0xFFFFFFFFFFFFFFFE",
+    "tick_hz": 300,
+    "monotonic_ns": 0,
+    "realtime_ns": 2000000037,
+    "boottime_ns": 42,
+    "tai_ns": 301,
+    "raw_ns": 3222222222
+  }
+}
 ```
 
 五个时钟均取非负的有符号 64 位纳秒数。`ktime_get` 读单调时钟。`ktime_get_with_offset` 的 0、1、2 分别读实时时钟、开机时钟和 TAI。相应的快速纳秒接口和 `timespec64` 接口共享同一组观测，只有匹配等待记录后才推进时间，`ns_to_timespec64` 会规范化负时间戳。
 
-时间换算使用 `tick_hz`，即 12 至 12287 之间的 `CONFIG_HZ`。`__msecs_to_jiffies` 和 `__usecs_to_jiffies` 取低 32 位，`nsecs_to_jiffies` 和 `nsecs_to_jiffies64` 取完整 64 位。`jiffies_to_msecs` 向上取整，`jiffies_to_usecs` 向下取整。`jiffies_to_clock_t` 和 `clock_t_to_jiffies` 使用 USER_HZ 100。缺少对应观测时调用停止。
+单调、实时、开机和 TAI 时钟的 `_seconds` 形式舍去小数部分。`__ktime_get_real_seconds` 与 `ktime_get_real_seconds` 取同一份观测。i386 的 64 位标量结果通过 EDX:EAX 返回。[timespec64](https://github.com/torvalds/linux/blob/v6.12/include/linux/time64.h) 在 i386 上占 12 字节，在 x86-64 和 arm64 上占 16 字节。i386 的 `ns_to_timespec64` 用 EAX 传结果地址、ECX:EDX 传带符号纳秒值。本例在 i386 上写入六个结构，在两种 64 位架构上写入三个，其余三个通过寄存器返回。
+
+i386 按来宾字宽处理节拍和饱和边界，非整数比例采用内核生成的 32 位乘数。300 Hz 时，i386 用的比值略大于 10/3，三个节拍向上取整得到 11 毫秒，x86-64 和 arm64 得到 10 毫秒。时间换算使用 `tick_hz`，即 12 至 12287 之间的 `CONFIG_HZ`。`__msecs_to_jiffies` 和 `__usecs_to_jiffies` 取低 32 位，`nsecs_to_jiffies` 和 `nsecs_to_jiffies64` 取完整 64 位。`jiffies_to_msecs` 向上取整，`jiffies_to_usecs` 向下取整。`jiffies_to_clock_t` 和 `clock_t_to_jiffies` 使用 USER_HZ 100。缺少对应观测时调用停止。
 
 ### 回放驱动等待
 
