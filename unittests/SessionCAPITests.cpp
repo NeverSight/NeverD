@@ -4014,6 +4014,57 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
             "does not write");
 }
 
+TEST_F(SessionCAPITest, FastPageAdvancesOrRejectsAnOversizedLine) {
+  const auto Input = write("page-limit.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](size_t Offset) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-local", Offset, 4));
+  };
+  ASSERT_FALSE(Page(0).empty());
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  // Supply the text at the paging boundary, independently of the printer's
+  // expression limits. The newline belongs to the line before it.
+  constexpr size_t Budget = neverd::limits::kMaxViewPageBytes;
+  ASSERT_EQ(View.Local.Output.Functions.size(), 1u);
+  auto &Function = View.Local.Output.Functions.front();
+  Function.Text.assign(Budget - 1, 'a');
+  Function.Text.push_back('\n');
+  Function.Text.append(Budget, 'b');
+  Function.Text += "\n\"tail\"\n\n";
+  Function.Lines = {{2, Entry}};
+  Function.Instructions = {{Entry, 2}};
+  View.LocalLineStarts.clear();
+
+  auto First = llvm::json::parse(Page(0));
+  ASSERT_TRUE(static_cast<bool>(First));
+  const auto &Head = *First->getAsObject();
+  EXPECT_EQ(Head.getString("text").value_or("").size(), Budget);
+  EXPECT_EQ(Head.getInteger("next_offset"), 1);
+  EXPECT_EQ(Head.getBoolean("complete"), false);
+  EXPECT_EQ(Head.getArray("rows")->size(), 1u);
+
+  // An empty page with next_offset == 1 would ask the client to retry
+  // the same line forever.
+  EXPECT_TRUE(Page(1).empty());
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("line"),
+            std::string::npos);
+
+  auto Last = llvm::json::parse(Page(2));
+  ASSERT_TRUE(static_cast<bool>(Last));
+  EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+  const auto &Tail = *Last->getAsObject();
+  EXPECT_EQ(Tail.getString("text"), "\"tail\"\n");
+  EXPECT_EQ(Tail.getInteger("total_lines"), 3);
+  EXPECT_EQ(Tail.getBoolean("complete"), true);
+  EXPECT_TRUE(Tail.get("next_offset")->getAsNull());
+  ASSERT_EQ(Tail.getArray("rows")->size(), 1u);
+  const auto &Row = *Tail.getArray("rows")->front().getAsObject();
+  EXPECT_EQ(Row.getInteger("line"), 2);
+  EXPECT_EQ(Row.getString("mapping_status"), "instruction_anchor");
+}
+
 TEST_F(SessionCAPITest, FastReadsRestrictTheLoadOfARM64PEImagesOnly) {
   // A restricted load leaves an x86 PE image's import thunks unregistered,
   // and calls through them lose the arguments the full load gives them.
