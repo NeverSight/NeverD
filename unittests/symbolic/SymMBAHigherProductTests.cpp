@@ -250,6 +250,59 @@ TEST(SymMBAHigherProduct, QuotientsOnlyEqualOneBitCofactorColumns) {
   }
 }
 
+TEST(SymMBAHigherProduct, IndependentGateProductHasOnlyOneFactorPair) {
+  for (unsigned W : {2u, 7u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Gate = C.mkOr(X, Y);
+    auto A = C.mkVar("a", W);
+    std::array<SymRef, 3> Vars{X, Y, A};
+    std::array<uint32_t, 3> Ids{C.varId(X), C.varId(Y), C.varId(A)};
+    MBAOptions Options;
+    Options.MaxWork = 128;
+    for (auto F :
+         {Gate, C.mkAnd(X, Y), C.mkOr(C.mkNot(X), Y), C.mkAnd(X, C.mkNot(Y))}) {
+      auto Body = C.mkMul(A, F);
+      detail::WorkBudget Small(16);
+      auto R = detail::solvePolynomial(C, Body, Ids, Vars, Options, Small);
+      ASSERT_TRUE(R);
+      EXPECT_EQ(*R, Body);
+      EXPECT_FALSE(Small.exhausted());
+      ASSERT_GT(Small.used(), 0u);
+      EXPECT_LT(Small.used(), 16u);
+
+      detail::WorkBudget Tight(Small.used() - 1);
+      EXPECT_FALSE(detail::solvePolynomial(C, Body, Ids, Vars, Options, Tight));
+      Options.MaxSynthesisAtoms = 2;
+      detail::WorkBudget Narrow(65536);
+      EXPECT_FALSE(
+          detail::solvePolynomial(C, Body, Ids, Vars, Options, Narrow));
+      Options.MaxSynthesisAtoms = 3;
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, CompositeGatesAndProductSumsStillCompete) {
+  SymContext C;
+  auto A = C.mkVar("a", 4), X = C.mkVar("x", 4), Y = C.mkVar("y", 4);
+  std::array<SymRef, 3> Vars{A, X, Y};
+  std::array<uint32_t, 3> Ids{C.varId(A), C.varId(X), C.varId(Y)};
+  auto Join = C.mkOr(X, Y);
+  auto Composite = C.mkMul(A, C.mkAnd(Join, C.mkOr(X, C.mkNot(Y))));
+  auto Sum = C.mkAdd(C.mkMul(A, X), C.mkMul(A, C.mkAnd(C.mkNot(X), Y)));
+  auto AX = C.mkMul(A, X);
+  ASSERT_NE(Composite, AX);
+  MBAOptions Options;
+  for (auto E : {Composite, Sum}) {
+    detail::WorkBudget Full(65536);
+    auto R = detail::solvePolynomial(C, E, Ids, Vars, Options, Full);
+    ASSERT_TRUE(R);
+    EXPECT_EQ(*R, E == Composite ? AX : C.mkMul(A, Join));
+    EXPECT_FALSE(Full.exhausted());
+  }
+}
+
 TEST(SymMBAHigherProduct, BooleanProductsNeedNoUnusedAffineTemplates) {
   for (unsigned W : {3u, 64u, 129u}) {
     SCOPED_TRACE(W);

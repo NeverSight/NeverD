@@ -883,6 +883,39 @@ static bool incompatibleCorners(const SymContext &Ctx,
   return Budget.canConsume(Work) && Budget.consume(Work);
 }
 
+// For A times an independent binary gate there is a minterm common
+// to both factors. Its diagonal fixes the unit coefficient. Its row
+// gives every other minterm's membership count (0, 1 or 2 at width
+// above one). Among singletons an edge means opposite sides. Thus
+// quadratic recovery can only reproduce these factors up to exchange.
+// The optimal recipes for a variable and a two-input AND/OR with at
+// most one inverted input also reproduce the original spelling.
+static bool canonicalGateProduct(const SymContext &Ctx, SymRef Body,
+                                 const SolverLimits &Limits,
+                                 WorkBudget &Budget) {
+  if (Ctx.op(Body) != SymOp::Mul || Ctx.numOperands(Body) != 2 ||
+      Ctx.width(Body) < 2 || Limits.MaxOptimalSynthesisAtoms < 2 ||
+      Limits.SynthesisWork < bitwiseSynthesisWork(2))
+    return false;
+  auto A = Ctx.operand(Body, 0), Gate = Ctx.operand(Body, 1);
+  if (!Ctx.isVar(A))
+    std::swap(A, Gate);
+  if (!Ctx.isVar(A) || Ctx.numOperands(Gate) != 2 ||
+      (Ctx.op(Gate) != SymOp::Or && Ctx.op(Gate) != SymOp::And))
+    return false;
+  auto B = Ctx.operand(Gate, 0), C = Ctx.operand(Gate, 1);
+  if (!Ctx.isVar(B))
+    std::swap(B, C);
+  const bool Inverted = Ctx.op(C) == SymOp::Not;
+  if (Inverted)
+    C = Ctx.operand(C, 0);
+  if (!Ctx.isVar(B) || !Ctx.isVar(C) || A == B || A == C || B == C)
+    return false;
+  // One visit per node and the three independence comparisons.
+  const size_t Work = 5 + unsigned(Inverted) + 3;
+  return Budget.canConsume(Work) && Budget.consume(Work);
+}
+
 std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
                                       llvm::ArrayRef<uint32_t> AtomIds,
                                       llvm::ArrayRef<SymRef> Atoms,
@@ -899,6 +932,8 @@ std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
   const std::optional<size_t> Corners = cornerCount(NumAtoms);
   if (!Corners)
     return std::nullopt;
+  if (NumAtoms == 3 && canonicalGateProduct(Ctx, Body, Limits, Budget))
+    return Body;
 
   std::optional<llvm::SmallVector<PolyTerm, 8>> Terms =
       splitIntoTerms(Ctx, Body);
