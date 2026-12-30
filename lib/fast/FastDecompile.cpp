@@ -1553,11 +1553,28 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (EndingCalls.size() != Known) {
       if (Settled)
         return false;
+      const va_t Site = EndingCalls.back();
+      llvm::sort(EndingCalls);
+      Explorer.setEndingCalls(EndingCalls);
+      // At a procedure boundary the walk already stopped at the call,
+      // including its delay slot. Neither exit has a successor in this
+      // graph. Rebuild the values without the apparent tail call, keeping
+      // only a walk that has no speculative edges or target tables.
+      if (EndingCalls.size() == Known + 1 && !Guessed && !FollowedEnds &&
+          Grows && CaseTargets.empty() && isMIPS(Image.Arch) &&
+          !Registers.RebaseStack && !Registers.SettleGraph &&
+          !Function.Instructions.empty()) {
+        auto &Last = Function.Instructions.back();
+        if (Last.Calls && Last.Address == Site && Last.FallsIntoEntry) {
+          Last.FallsIntoEntry = false;
+          Last.CallNeverReturns = true;
+          SameGraph = true;
+          continue;
+        }
+      }
       Guessed = false;
       Grows = true;
       FollowedEnds = false;
-      llvm::sort(EndingCalls);
-      Explorer.setEndingCalls(EndingCalls);
       Explorer.explore(Entry, Function);
       WalkFailed = !Function.Refusal.empty();
       if (Function.Refusal.empty() && Function.UsesUnfollowed &&

@@ -775,6 +775,19 @@ TEST(FastMIPS, KeepsANonReturningImportAcrossADisjointDelayStore) {
           << Text;
       EXPECT_EQ(Text.find("does not return") != std::string::npos, Disjoint)
           << Text;
+      // A separate entry right after the delay slot was never part of
+      // this walk. Proving the target changes only the call's exit.
+      const auto Split =
+          fasttest::decompile(Image, {{Image.Entry, "jump_after_store"},
+                                      {Image.Entry + 28, "next"}});
+      const auto First = functionText(Split, "jump_after_store");
+      EXPECT_EQ(First.find("does not return") != std::string::npos, Disjoint)
+          << Split;
+      EXPECT_EQ(First.find("goto next") == std::string::npos, Disjoint)
+          << Split;
+      EXPECT_NE(functionText(Split, "next").find("return 0xb;"),
+                std::string::npos)
+          << Split;
     }
   }
 }
