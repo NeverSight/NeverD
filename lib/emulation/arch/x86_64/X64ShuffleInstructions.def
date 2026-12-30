@@ -1,10 +1,12 @@
-//===- X64ShuffleInstructions.def - Legacy SSE/SSE2 lane selection -------===//
+//===- X64ShuffleInstructions.def - Legacy XMM lane selection ------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 // XMM destination and XMM or aligned m128 source. SourceControl adds imm8.
 // The original instruction preserves FLAGS, MXCSR and all unselected state.
+// One SSSE3 instruction. MMX and VEX/EVEX encodings remain unsupported.
+NEVERD_X64_SHUFFLE_INSTRUCTION(PSHUFB, Source)
 NEVERD_X64_SHUFFLE_INSTRUCTION(PSHUFD, SourceControl)
 NEVERD_X64_SHUFFLE_INSTRUCTION(PSHUFHW, SourceControl)
 NEVERD_X64_SHUFFLE_INSTRUCTION(PSHUFLW, SourceControl)

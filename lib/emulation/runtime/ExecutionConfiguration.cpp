@@ -26,7 +26,11 @@ using Feature = ExecutionFeature;
 
 const char *const X64Instructions[] = {
 #define NEVERD_CHECKED_X64_INSTRUCTION(Name) #Name,
+#define NEVERD_X64_INTERRUPT_INSTRUCTION(Name, Enable) #Name,
+#define NEVERD_X64_SUPERVISOR_INSTRUCTION(Name) #Name,
 #include "../arch/x86_64/CheckedX64Instructions.def"
+#undef NEVERD_X64_SUPERVISOR_INSTRUCTION
+#undef NEVERD_X64_INTERRUPT_INSTRUCTION
 #undef NEVERD_CHECKED_X64_INSTRUCTION
 };
 const char *const ARMInstructions[] = {

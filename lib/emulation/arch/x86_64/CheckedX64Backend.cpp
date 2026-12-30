@@ -21,6 +21,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <climits>
 #include <cstdio>
@@ -531,12 +532,13 @@ llvm::Error CheckedX64Backend::stepInitializationStore(uint64_t FaultAddress) {
     return Reject();
   const auto &I = decodedInstruction();
   const auto &X = I.detail->x86;
-  if (X.op_count != 2 || X.operands[0].type != X86_OP_MEM ||
+  if (X.op_count < 2 || X.operands[0].type != X86_OP_MEM ||
       I.size > UINT64_MAX - PC)
     return Reject();
   const auto &Destination = X.operands[0];
   const auto &Source = X.operands[1];
   const bool Scalar =
+      X.op_count == 2 &&
       (I.id == X86_INS_MOV || I.id == X86_INS_MOVABS || I.id == X86_INS_XOR) &&
       (Destination.size == 1 || Destination.size == 2 ||
        Destination.size == 4 || Destination.size == 8) &&
@@ -815,12 +817,34 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     default:
       break;
     }
+  // Change only the guest IF. There is no asynchronous IRQ delivery in
+  // this contract, so STI's interrupt shadow has no further visible effect.
+  const auto SetInterruptFlag = [&](bool Enable) -> llvm::Error {
+    if (UserMode || Direct || I.size != 1 || X.op_count)
+      return llvm::make_error<UnsupportedExecutionError>();
+    if (!StopRequested && !FirstFault) {
+      auto &Flags = CPU.reg(X64Register::FLAGS);
+      Flags = Enable ? Flags | x64::InterruptFlag : Flags & ~x64::InterruptFlag;
+      CPU.reg(X64Register::PC) += I.size;
+    }
+    return llvm::Error::success();
+  };
   if (!StateTransfer)
     switch (I.id) {
 #define NEVERD_CHECKED_X64_INSTRUCTION(Name)                                   \
   case X86_INS_##Name:                                                         \
     break;
+#define NEVERD_X64_INTERRUPT_INSTRUCTION(Name, Enable)                         \
+  case X86_INS_##Name:                                                         \
+    return SetInterruptFlag(Enable);
+#define NEVERD_X64_SUPERVISOR_INSTRUCTION(Name)                                \
+  case X86_INS_##Name:                                                         \
+    if (UserMode || Direct)                                                    \
+      return llvm::make_error<UnsupportedExecutionError>();                    \
+    break;
 #include "CheckedX64Instructions.def"
+#undef NEVERD_X64_SUPERVISOR_INSTRUCTION
+#undef NEVERD_X64_INTERRUPT_INSTRUCTION
 #undef NEVERD_CHECKED_X64_INSTRUCTION
     default:
       return llvm::make_error<UnsupportedExecutionError>();
@@ -837,6 +861,15 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
           Prefix == X86_PREFIX_REPNE || Prefix == X86_PREFIX_OPSIZE)
         return llvm::make_error<UnsupportedExecutionError>();
   }
+  const bool TrailingZeros = I.id == X86_INS_TZCNT;
+  if (TrailingZeros &&
+      (X.op_count != 2 || !isGeneralOperand(X.operands[0]) ||
+       (X.operands[0].size != x64::HalfWordBytes &&
+        X.operands[0].size != x64::DWordBytes &&
+        X.operands[0].size != x64::WordBytes) ||
+       X.operands[1].size != X.operands[0].size ||
+       (X.operands[1].type != X86_OP_MEM && !isGeneralOperand(X.operands[1]))))
+    return llvm::make_error<UnsupportedExecutionError>();
   const bool LoadMXCSR = I.id == X86_INS_LDMXCSR;
   const bool StoreMXCSR = I.id == X86_INS_STMXCSR;
   if ((LoadMXCSR || StoreMXCSR) &&
@@ -897,7 +930,8 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
       if (Prefix == X86_PREFIX_REP || Prefix == X86_PREFIX_REPNE)
         return llvm::make_error<UnsupportedExecutionError>();
   }
-  if ((X.prefix[0] && !Locked && !isPrefixedReturn(I)) ||
+  if ((X.prefix[0] && !Locked && !isPrefixedReturn(I) &&
+       !(TrailingZeros && X.prefix[0] == X86_PREFIX_REP)) ||
       (Locked && ((!updateArity(I.id) && !Atomic && !BitWrites) ||
                   X.operands[0].type != X86_OP_MEM)) ||
       (X.addr_size != x64::DWordBytes && X.addr_size != x64::WordBytes) ||
@@ -1004,7 +1038,7 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
       return llvm::make_error<UnsupportedExecutionError>();
     // Some SETcc and SSE destinations have advisory decoder access metadata
     // marking them as reads. The architecture owns their actual effects.
-    unsigned OperandAccess = O.access;
+    unsigned OperandAccess = TrailingZeros ? unsigned(CS_AC_READ) : O.access;
     if (N == 0) {
       if (LoadMXCSR || StoreMXCSR)
         OperandAccess = LoadMXCSR ? CS_AC_READ : CS_AC_WRITE;
@@ -1024,8 +1058,15 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     else if (Vector && Vector->Move && OperandAccess == CS_AC_WRITE && N == 0 &&
              X.operands[1].type == X86_OP_REG && isXmm(X.operands[1].reg)) {
       const auto &V = CPU.Xmm[X.operands[1].reg - X86_REG_XMM0];
-      Accesses.push_back(
-          {A, O.size, Write, V[Vector->StoreLane], std::nullopt, V[1]});
+      uint64_t Value = V[Vector->StoreLane];
+      if (Vector->Form == VectorForm::LaneExtract) {
+        // The low bits of imm8 select a dword or qword. The write hook
+        // masks to the access width, just as it does for scalar MOV.
+        const unsigned Offset = (X.operands[2].imm * O.size) % x64::VectorBytes;
+        Value = V[Offset / x64::WordBytes] >>
+                ((Offset % x64::WordBytes) * CHAR_BIT);
+      }
+      Accesses.push_back({A, O.size, Write, Value, std::nullopt, V[1]});
     } else if (OperandAccess == CS_AC_WRITE &&
                (I.id == X86_INS_MOV || I.id == X86_INS_MOVABS) && N == 0 &&
                X.op_count == 2) {
@@ -1182,6 +1223,27 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
   if (DeviceAccess)
     return deviceTransfer(I, DeviceAccess->Address, DeviceAccess->Size,
                           DeviceAccess->Permission, DeviceAccess->Value);
+  if (TrailingZeros) {
+    // The same bytes execute BSF on transports without BMI1. Define the
+    // checked supervisor's TZCNT transition here, after ordinary guest
+    // memory admission. The user CPUID contract does not claim BMI1.
+    const auto &Source = X.operands[1];
+    auto Bits = Source.type == X86_OP_MEM
+                    ? readInteger(Accesses.front().Address, Source.size)
+                    : operandRegister(Source.reg);
+    if (!Bits)
+      return Bits.takeError();
+    if (StopRequested || FirstFault)
+      return llvm::Error::success();
+    const unsigned Count =
+        *Bits ? std::countr_zero(*Bits) : Source.size * CHAR_BIT;
+    auto &Flags = CPU.reg(X64Register::FLAGS);
+    Flags = (Flags & ~(x64::CarryFlag | x64::ZeroFlag)) |
+            (!*Bits ? x64::CarryFlag : 0) | (!Count ? x64::ZeroFlag : 0);
+    setOperandRegister(X.operands[0].reg, Count);
+    CPU.reg(X64Register::PC) += I.size;
+    return llvm::Error::success();
+  }
   if (PopFlags) {
     const unsigned Size = Accesses.back().Size;
     auto Value = readInteger(SP, Size);

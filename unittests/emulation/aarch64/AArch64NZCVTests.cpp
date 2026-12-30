@@ -23,6 +23,10 @@ constexpr uint64_t Code = 0x400000, Data = 0xa0800000, PageSize = 4096;
 // Independently assembled MRS Xt, NZCV and MSR NZCV, Xt. Rt occupies bits4:0.
 constexpr uint32_t ReadFlags = 0xd53b4200, WriteFlags = 0xd51b4200;
 constexpr uint64_t FlagMask = 0xf0000000;
+// Independent encodings for MRS/MSR DAIF and the two imm4 forms.
+constexpr uint32_t ReadDAIF = 0xd53b4220, WriteDAIF = 0xd51b4220;
+constexpr uint32_t SetDAIF = 0xd50340df, ClearDAIF = 0xd50340ff;
+constexpr uint64_t DAIFMask = 0x3c0;
 struct State {
   std::array<uint64_t, unsigned(AArch64Register::FPSR) + 1> Scalars;
   std::array<RegisterValue, 32> Vectors;
@@ -194,10 +198,146 @@ TEST_P(AArch64NZCV, WritesIgnoreOtherInputBitsAndXZRDoesNotReadSP) {
       }
 }
 
+TEST_P(AArch64NZCV, DAIFRegisterAndImmediateFormsRespectPrivilege) {
+  if (std::get<1>(GetParam())) {
+    for (uint32_t Word : {ReadDAIF, WriteDAIF, ReadDAIF | 31, WriteDAIF | 31,
+                          SetDAIF | 0x300, ClearDAIF | 0xf00}) {
+      SCOPED_TRACE(Word);
+      initialize();
+      if (HasFatalFailure() || IsSkipped())
+        return;
+      const auto Bytes = code({Word, 0xd503201f});
+      const auto Before = state(*CPU);
+      EXPECT_EQ(run(Code + 4).Kind, ExecutionExitKind::UnsupportedOperation);
+      expectState(*CPU, Before);
+      expectMemory(Bytes);
+    }
+    return;
+  }
+  // Rt 31 is XZR for both transfers. The high bits of Xt and NZCV must
+  // never leak into the saved masks.
+  for (unsigned Rt = 0; Rt < 32; ++Rt) {
+    SCOPED_TRACE(Rt);
+    seed();
+    const auto Bytes = code(
+        {WriteDAIF | Rt, ReadDAIF | Rt, ReadDAIF | 31, ReadDAIF, 0xd503201f});
+    auto Expected = state(*CPU);
+    const uint64_t Bits = Rt == 31 ? 0 : Expected.Scalars[Rt] & DAIFMask;
+    if (Rt != 31)
+      Expected.Scalars[Rt] = Bits;
+    Expected.Scalars[0] = Bits;
+    Expected.Scalars[unsigned(AArch64Register::PC)] += 16;
+    expectStopped(run(Code + 16));
+    expectState(*CPU, Expected);
+    expectMemory(Bytes);
+  }
+  for (unsigned Start = 0; Start < 16; ++Start)
+    for (unsigned Imm = 0; Imm < 16; ++Imm) {
+      SCOPED_TRACE(Start);
+      SCOPED_TRACE(Imm);
+      seed();
+      set(AArch64Register::X0, (~DAIFMask) | (Start << 6));
+      const auto Bytes =
+          code({WriteDAIF, SetDAIF | (Imm << 8), ReadDAIF | 1, WriteDAIF,
+                ClearDAIF | (Imm << 8), ReadDAIF | 2, 0xd503201f});
+      auto Expected = state(*CPU);
+      Expected.Scalars[1] = (Start | Imm) << 6;
+      Expected.Scalars[2] = (Start & ~Imm) << 6;
+      Expected.Scalars[unsigned(AArch64Register::PC)] += 24;
+      expectStopped(run(Code + 24));
+      expectState(*CPU, Expected);
+      expectMemory(Bytes);
+    }
+}
+
+TEST_P(AArch64NZCV, DAIFStopsBeforeMutationAndRestoresPerContext) {
+  if (std::get<1>(GetParam()))
+    GTEST_SKIP() << "Requires checked EL1";
+  auto Initial = llvm::cantFail(CPU->saveContext());
+  code({ClearDAIF | 0x300, 0xd503201f});
+  expectStopped(run(Code));
+  auto ExpectMask = [&](uint64_t Value) {
+    code({ReadDAIF, 0xd503201f});
+    expectStopped(run(Code + 4));
+    EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::X0)), Value);
+  };
+  ExpectMask(DAIFMask);
+  // A real transport step between the two system instructions must retain
+  // the private mask and leave its own single-step controls intact.
+  code({ClearDAIF | 0x300, 0xd503201f, ReadDAIF, 0xd503201f});
+  expectStopped(run(Code + 12));
+  EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::X0)), 0x300u);
+  auto Partial = llvm::cantFail(CPU->saveContext());
+  code({WriteDAIF | 31, 0xd503201f});
+  expectStopped(run(Code + 4));
+  llvm::cantFail(CPU->saveContext(*Partial));
+  llvm::cantFail(CPU->restoreContext(*Initial));
+  ExpectMask(DAIFMask);
+  llvm::cantFail(CPU->restoreContext(*Partial));
+  ExpectMask(0);
+}
+
+TEST_P(AArch64NZCV, EL1ThreadPointerIsGuestStateAndRejectsEL0) {
+  constexpr uint32_t ReadEL1 = 0xd538d080, WriteEL1 = 0xd518d080;
+  constexpr uint64_t Initial = 0xffff80000bcda018;
+  for (uint32_t Word : {ReadEL1 | 0u, ReadEL1 | 30u, ReadEL1 | 31u,
+                        WriteEL1 | 0u, WriteEL1 | 30u, WriteEL1 | 31u}) {
+    SCOPED_TRACE(Word);
+    initialize();
+    if (HasFatalFailure() || IsSkipped())
+      return;
+    set(AArch64Register::TPIDR_EL1, Initial);
+    set(AArch64Register::TPIDR_EL0, 0x67);
+    const auto Bytes = code({Word, 0xd503201f});
+    const auto Before = state(*CPU);
+    const auto Exit = run(Code + 4);
+    if (std::get<1>(GetParam())) {
+      EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation)
+          << Exit.Diagnostic;
+      expectState(*CPU, Before);
+    } else {
+      expectStopped(Exit);
+      auto After = Before;
+      After.Scalars[unsigned(AArch64Register::PC)] += 4;
+      unsigned Rt = Word & 31;
+      if ((Word & ~31u) == WriteEL1)
+        After.Scalars[unsigned(AArch64Register::TPIDR_EL1)] =
+            Rt == 31 ? 0 : Before.Scalars[Rt];
+      else if (Rt != 31)
+        After.Scalars[Rt] = Initial;
+      expectState(*CPU, After);
+    }
+    expectMemory(Bytes);
+  }
+}
+
+TEST_P(AArch64NZCV, EL1ThreadPointerSurvivesStepsAndContextRestore) {
+  if (std::get<1>(GetParam()))
+    GTEST_SKIP() << "Requires checked EL1";
+  constexpr uint64_t Offset = 0xfedcba9876543210;
+  set(AArch64Register::X17, Offset);
+  set(AArch64Register::TPIDR_EL1, 0);
+  auto Initial = llvm::cantFail(CPU->saveContext());
+  // MSR TPIDR_EL1, X17; NOP; MRS X8, TPIDR_EL1.
+  const auto Bytes = code({0xd518d091, 0xd503201f, 0xd538d088, 0xd503201f});
+  expectStopped(run(Code));
+  EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::TPIDR_EL1)), 0u);
+  expectStopped(run(Code + 12));
+  EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::X8)), Offset);
+  auto Changed = llvm::cantFail(CPU->saveContext());
+  llvm::cantFail(CPU->restoreContext(*Initial));
+  EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::TPIDR_EL1)), 0u);
+  llvm::cantFail(CPU->restoreContext(*Changed));
+  EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::TPIDR_EL1)), Offset);
+  expectMemory(Bytes);
+}
+
 TEST_P(AArch64NZCV, NearbySystemRegistersRemainUnsupportedWithoutEffects) {
-  // DAIF, CurrentEL, SPSel and an unallocated neighbor are not NZCV.
-  for (uint32_t Word : {0xd53b4220, 0xd5384240, 0xd5384200, 0xd53b4300,
-                        0xd51b4220, 0xd5184240, 0xd5184200, 0xd51b4300}) {
+  // CurrentEL, SPSel, SP_EL0 without a supervisor environment, and
+  // unallocated neighbors all remain outside the ordinary contract.
+  for (uint32_t Word : {0xd5384240, 0xd5384200, 0xd53b4300, 0xd5184240,
+                        0xd5184200, 0xd51b4300, 0xd5384100, 0xd5184100,
+                        0xd53cd080, 0xd51cd080, 0xd538d0a0, 0xd518d0a0}) {
     SCOPED_TRACE(Word);
     initialize();
     if (HasFatalFailure() || IsSkipped())

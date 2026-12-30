@@ -12,6 +12,12 @@
 #include <capstone/capstone.h>
 
 namespace neverd::emulation {
+/// Retire an exact EL1 SP_EL0 read, TPIDR_EL1 or DAIF access.
+/// The caller owns PC advancement. An unrecognized form has no effects.
+bool executeAArch64SupervisorRegister(const cs_insn &Instruction,
+                                      AArch64MachineState &State,
+                                      std::optional<uint64_t> EL0StackPointer,
+                                      uint64_t &DAIF);
 struct AArch64MemoryAccess {
   uint64_t Address;
   RegisterValue Value;

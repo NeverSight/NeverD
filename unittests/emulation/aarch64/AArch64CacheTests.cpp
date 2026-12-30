@@ -161,13 +161,38 @@ TEST_P(AArch64Cache, ReadOnlyUnalignedCacheTargetsDoNotCreateDataObservations) {
   }
 }
 
+TEST_P(AArch64Cache, PrefetchHintsPreserveStateWithoutDataTransfers) {
+  // Linux LL/SC emits PRFM PSTL1STRM, [Xn] before the exclusive load.
+  // Also exercise the largest scaled displacement past the mapped page.
+  for (uint32_t Op : {0u, 1u, 2u, 3u, 4u, 5u, 8u, 9u, 10u, 11u, 12u, 13u, 16u,
+                      17u, 18u, 19u, 20u, 21u}) {
+    SCOPED_TRACE(Op);
+    seed();
+    set(AArch64Register::X19, Data + PageSize - 1);
+    const auto Bytes = code({0xf9800260 | Op, 0xf9bfffe0 | Op, 0xd503201f});
+    auto Expected = state();
+    BackendHooks Hooks;
+    Hooks.Read = [](uint64_t, uint32_t) { ADD_FAILURE() << "Prefetch read"; };
+    Hooks.Write = [](uint64_t, uint32_t, uint64_t) {
+      ADD_FAILURE() << "Prefetch write";
+    };
+    expectStopped(run(Code + 8, std::move(Hooks)));
+    Expected.Scalars[unsigned(AArch64Register::PC)] += 8;
+    expectState(Expected);
+    EXPECT_EQ(snapshot(Data, PageSize), Original);
+    EXPECT_EQ(snapshot(Code, Bytes.size()), Bytes);
+  }
+}
+
 TEST_P(AArch64Cache, NamedBaselineBarriersPreserveCompleteStateAndMemory) {
-  // Independently assembled OSHLD/OSHST/OSH, NSHLD/NSHST/NSH,
+  // Independently assembled DSB and DMB OSHLD/OSHST/OSH, NSHLD/NSHST/NSH,
   // ISHLD/ISHST/ISH, LD/ST/SY; ISB SY is the only admitted ISB option.
-  constexpr uint32_t Words[] = {0xd503319f, 0xd503329f, 0xd503339f, 0xd503359f,
-                                0xd503369f, 0xd503379f, 0xd503399f, 0xd5033a9f,
-                                0xd5033b9f, 0xd5033d9f, 0xd5033e9f, 0xd5033f9f,
-                                0xd5033fdf};
+  constexpr uint32_t Words[] = {
+      0xd503319f, 0xd503329f, 0xd503339f, 0xd503359f, 0xd503369f,
+      0xd503379f, 0xd503399f, 0xd5033a9f, 0xd5033b9f, 0xd5033d9f,
+      0xd5033e9f, 0xd5033f9f, 0xd50331bf, 0xd50332bf, 0xd50333bf,
+      0xd50335bf, 0xd50336bf, 0xd50337bf, 0xd50339bf, 0xd5033abf,
+      0xd5033bbf, 0xd5033dbf, 0xd5033ebf, 0xd5033fbf, 0xd5033fdf};
   for (uint32_t Word : Words) {
     SCOPED_TRACE(Word);
     seed();
@@ -307,10 +332,12 @@ TEST_P(AArch64Cache, InaccessibleTargetsRejectBeforeStateAndObservers) {
 }
 
 TEST_P(AArch64Cache, UnadmittedSystemWordsRemainUnsupported) {
-  // MSR CTR_EL0; DC ZVA; DC CVAC; IC IALLU; reserved ISB and DSB options.
-  constexpr uint32_t Words[] = {0xd51b0020, 0xd50b7420, 0xd50b7a20,
-                                0xd508751f, 0xd50330df, 0xd503309f,
-                                0xd503349f, 0xd503389f, 0xd5033c9f};
+  // MSR CTR_EL0, DC ZVA, DC CVAC, IC IALLU and unadmitted barrier options.
+  // Also reject unmodeled PRFM targets, register/literal forms and PRFUM.
+  constexpr uint32_t Words[] = {
+      0xd51b0020, 0xd50b7420, 0xd50b7a20, 0xd508751f, 0xd50330df, 0xd503309f,
+      0xd503349f, 0xd503389f, 0xd5033c9f, 0xd50330bf, 0xd50334bf, 0xd50338bf,
+      0xd5033cbf, 0xf9800006, 0xf9800018, 0xf8a26831, 0xd8000040, 0xf89fc031};
   for (uint32_t Word : Words) {
     SCOPED_TRACE(Word);
     initialize();

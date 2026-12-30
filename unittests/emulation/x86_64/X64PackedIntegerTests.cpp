@@ -1,4 +1,4 @@
-//===- X64PackedIntegerTests.cpp - SSE2 integer state and RAM effects ----===//
+//===- X64PackedIntegerTests.cpp - XMM integer state and RAM effects -----===//
 //
 // NeverD Decompiler
 //
@@ -54,6 +54,16 @@ constexpr Result Results[] = {
 #include "X64PackedIntegerCases.def"
 #undef NEVERD_PACKED_RESULT
 };
+#if defined(__x86_64__) || defined(_M_X64)
+// Keep the test binary runnable on SSE2 hosts. Each quadword must agree
+// in both halves, including when only one of its dwords differs.
+__m128i compareQuadwords(__m128i Left, __m128i Right) {
+  auto Equal = _mm_cmpeq_epi32(Left, Right);
+  return _mm_and_si128(Equal,
+                       _mm_shuffle_epi32(Equal, _MM_SHUFFLE(2, 3, 0, 1)));
+}
+#endif
+
 void checkHost(const Result &R) {
 #if defined(__x86_64__) || defined(_M_X64)
   const auto Left = _mm_loadu_si128(
@@ -124,6 +134,79 @@ TEST_P(X64PackedInteger, ArithmeticMatchesGoldenVectorsAndHostInstructions) {
             R.Arguments.Right[1]);
       }
     }
+  }
+}
+
+TEST_P(X64PackedInteger, PackedBitTestOnlyChangesArithmeticFlags) {
+  // PTEST sets ZF for disjoint vectors and CF when the source is a
+  // subset of the destination. Seed all arithmetic flags, including OF.
+  constexpr uint64_t High = uint64_t(1) << 63;
+  constexpr struct {
+    Input Vectors;
+    uint64_t ExpectedFlags;
+  } Cases[] = {
+      {{{1, High}, {0, 0}}, 0x243},
+      {{{1, High}, {2, 1}}, 0x242},
+      {{{1, High}, {0, High}}, 0x203},
+      {{{1, High}, {1, 1}}, 0x202},
+  };
+  for (const auto &C : Cases)
+    for (bool Memory : {false, true}) {
+      SCOPED_TRACE(C.ExpectedFlags);
+      SCOPED_TRACE(Memory);
+      seed(C.Vectors);
+      llvm::cantFail(CPU->setReg(X64Register::PC, Code));
+      llvm::cantFail(CPU->setXmm(15, C.Vectors.Left));
+      auto Expected = snapshot();
+      unsigned Reads = 0, Writes = 0;
+      BackendHooks Hooks;
+      Hooks.Read = [&](uint64_t Address, unsigned Size) {
+        EXPECT_EQ(Address, Data);
+        EXPECT_EQ(Size, VectorBytes);
+        EXPECT_EQ(snapshot(), Expected);
+        ++Reads;
+      };
+      Hooks.Write = [&](uint64_t, unsigned, uint64_t) { ++Writes; };
+      const uint8_t ModRM = Memory ? 0x39 : 0xf9;
+      const uint8_t Bytes[] = {0x66, 0x44, 0x0f, 0x38, 0x17, ModRM};
+      const auto Exit = run(Bytes, std::move(Hooks));
+      ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+      Expected[CPURegister::X64PC] = {Code + sizeof(Bytes), 0};
+      Expected[CPURegister::X64FLAGS] = {C.ExpectedFlags, 0};
+      EXPECT_EQ(snapshot(), Expected);
+      EXPECT_EQ(Reads, Memory ? 1u : 0u);
+      EXPECT_EQ(Writes, 0u);
+    }
+}
+
+TEST_P(X64PackedInteger, PackedBitTestRejectsInvalidFormsBeforeReading) {
+  const std::vector<std::vector<uint8_t>> Forms{
+      {0xc4, 0xe2, 0x79, 0x17, 0x01},       // VPTEST
+      {0xf0, 0x66, 0x0f, 0x38, 0x17, 0x01}, // LOCK PTEST
+      {0x66, 0x0f, 0x38, 0x17, 0x01}};      // Unaligned source
+  for (const auto &Bytes : Forms) {
+    reset();
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(CPU);
+    const bool Unaligned = Bytes.front() == 0x66;
+    const uint64_t Address = Data + Unaligned;
+    seed(Mixed, Address);
+    unsigned Accesses = 0;
+    BackendHooks Hooks;
+    Hooks.Read = [&](uint64_t, unsigned) { ++Accesses; };
+    Hooks.Write = [&](uint64_t, unsigned, uint64_t) { ++Accesses; };
+    const auto Exit = run(Bytes, std::move(Hooks));
+    ASSERT_EQ(Exit.Kind, Unaligned ? ExecutionExitKind::GuestTrap
+                                   : ExecutionExitKind::UnsupportedOperation)
+        << Exit.Diagnostic;
+    if (Unaligned) {
+      ASSERT_TRUE(Exit.Fault);
+      EXPECT_EQ(Exit.Fault->Interrupt,
+                unsigned(x64::ExceptionVector::GeneralProtection));
+      EXPECT_EQ(Exit.Fault->ErrorCode, 0);
+    }
+    EXPECT_EQ(Accesses, 0u);
+    expectState(Mixed, Mixed.Left, Code, Address);
   }
 }
 

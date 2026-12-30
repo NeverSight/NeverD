@@ -13,7 +13,10 @@
 #include <stdexcept>
 #include <utility>
 #if defined(__x86_64__) || defined(_M_X64)
-#include <emmintrin.h>
+#include <tmmintrin.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #endif
 
 namespace neverd::emulation {
@@ -29,9 +32,9 @@ using namespace vector_test;
 #undef NEVERD_SHUFFLE_VALUE
 enum class Operation {
 #define NEVERD_SHUFFLE_OPERATION(Name, ...) Name,
-#define NEVERD_SHUFFLE_INTERLEAVE(Name, ...) Name,
+#define NEVERD_SHUFFLE_BINARY(Name, ...) Name,
 #include "X64ShuffleCases.def"
-#undef NEVERD_SHUFFLE_INTERLEAVE
+#undef NEVERD_SHUFFLE_BINARY
 #undef NEVERD_SHUFFLE_OPERATION
 };
 struct Shuffle {
@@ -43,10 +46,10 @@ struct Shuffle {
 constexpr Shuffle Shuffles[] = {
 #define NEVERD_SHUFFLE_OPERATION(Name, Prefix, Opcode)                         \
   {#Name, Operation::Name, Prefix, Opcode, true},
-#define NEVERD_SHUFFLE_INTERLEAVE(Name, Prefix, Opcode)                        \
+#define NEVERD_SHUFFLE_BINARY(Name, Prefix, Opcode, Test)                      \
   {#Name, Operation::Name, Prefix, Opcode, false},
 #include "X64ShuffleCases.def"
-#undef NEVERD_SHUFFLE_INTERLEAVE
+#undef NEVERD_SHUFFLE_BINARY
 #undef NEVERD_SHUFFLE_OPERATION
 };
 constexpr Input Inputs[] = {
@@ -62,6 +65,16 @@ RegisterValue scalarResult(Operation Op, const Input &I, unsigned Control) {
   const llvm::APInt Right(VectorBytes * CHAR_BIT, llvm::ArrayRef(I.Right));
   auto Result = Right;
   switch (Op) {
+  case Operation::PSHUFB:
+    for (unsigned Lane = 0; Lane < VectorBytes; ++Lane) {
+      const auto Mask = Right.extractBitsAsZExtValue(CHAR_BIT, Lane * CHAR_BIT);
+      const unsigned Offset = (Mask & ByteIndexMask) * CHAR_BIT;
+      const uint64_t Byte = Mask & ByteZeroBit
+                                ? 0
+                                : Left.extractBitsAsZExtValue(CHAR_BIT, Offset);
+      Result.insertBits(Byte, Lane * CHAR_BIT, CHAR_BIT);
+    }
+    break;
   case Operation::PSHUFD:
   case Operation::SHUFPS:
     for (unsigned Lane = 0; Lane < VectorBytes / sizeof(uint32_t); ++Lane) {
@@ -113,6 +126,21 @@ RegisterValue scalarResult(Operation Op, const Input &I, unsigned Control) {
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
+bool hasNativeByteShuffle() {
+#if defined(_MSC_VER)
+  int Registers[4]{};
+  __cpuid(Registers, 1);
+  return (Registers[2] & (1 << 9)) != 0;
+#else
+  return __builtin_cpu_supports("ssse3");
+#endif
+}
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((target("ssse3")))
+#endif
+__m128i shuffleBytes(__m128i Left, __m128i Right) {
+  return _mm_shuffle_epi8(Left, Right);
+}
 template <size_t Control>
 RegisterValue nativeResult(Operation Op, const Input &I) {
   const auto Left =
@@ -121,6 +149,9 @@ RegisterValue nativeResult(Operation Op, const Input &I) {
       _mm_loadu_si128(reinterpret_cast<const __m128i *>(I.Right.data()));
   __m128i Result{};
   switch (Op) {
+  case Operation::PSHUFB:
+    Result = shuffleBytes(Left, Right);
+    break;
   case Operation::PSHUFD:
     Result = _mm_shuffle_epi32(Right, Control);
     break;
@@ -170,7 +201,9 @@ TEST(X64ShuffleOracle, AllControlsMatchScalarLaneSelection) {
 #if defined(__x86_64__) || defined(_M_X64)
   constexpr auto Functions =
       nativeFunctions(std::make_index_sequence<unsigned(UINT8_MAX) + 1>{});
-  for (const auto &S : Shuffles)
+  for (const auto &S : Shuffles) {
+    if (S.Kind == Operation::PSHUFB && !hasNativeByteShuffle())
+      continue;
     for (const auto &I : Inputs)
       for (unsigned Control = 0;
            Control <= (S.HasControl ? unsigned(UINT8_MAX) : 0u); ++Control) {
@@ -179,6 +212,7 @@ TEST(X64ShuffleOracle, AllControlsMatchScalarLaneSelection) {
         EXPECT_EQ(Functions[Control](S.Kind, I),
                   scalarResult(S.Kind, I, Control));
       }
+  }
 #else
   GTEST_SKIP();
 #endif
@@ -196,6 +230,8 @@ std::vector<uint8_t> instruction(const Shuffle &S, unsigned Control,
   if (Extension)
     Bytes.push_back(Rex | Extension);
   Bytes.push_back(OpcodeMap);
+  if (S.Kind == Operation::PSHUFB)
+    Bytes.push_back(ByteShuffleMap);
   Bytes.push_back(S.Opcode);
   Bytes.push_back(
       ((Destination & RegisterFieldMask) << RegisterFieldBits) |
@@ -281,10 +317,25 @@ protected:
 #include "X64ShuffleCases.def"
 #undef NEVERD_SHUFFLE_OPERATION
 
-#define NEVERD_SHUFFLE_INTERLEAVE(Name, ...)                                   \
-  TEST_P(X64Shuffle, Name##InterleavesRawLanes) { controls(Operation::Name); }
+#define NEVERD_SHUFFLE_BINARY(Name, Prefix, Opcode, Test)                      \
+  TEST_P(X64Shuffle, Name##Test) { controls(Operation::Name); }
 #include "X64ShuffleCases.def"
-#undef NEVERD_SHUFFLE_INTERLEAVE
+#undef NEVERD_SHUFFLE_BINARY
+
+TEST_P(X64Shuffle, ByteMasksIgnoreMiddleBitsAndZeroOnHighBit) {
+  const auto &S = Shuffles[unsigned(Operation::PSHUFB)];
+  for (unsigned Base = 0; Base <= UINT8_MAX; Base += VectorBytes) {
+    Input I{{0x0807060504030201ULL, 0x100f0e0d0c0b0a09ULL}, {}};
+    for (unsigned Lane = 0; Lane < VectorBytes; ++Lane)
+      I.Right[Lane / WordBytes] |= uint64_t(Base + Lane)
+                                   << (Lane % WordBytes * CHAR_BIT);
+    SCOPED_TRACE(Base);
+    check(S, I, 0, 15, 8);
+    ASSERT_FALSE(HasFatalFailure());
+    check(S, I, 0, 15, 1, true);
+    ASSERT_FALSE(HasFatalFailure());
+  }
+}
 
 TEST_P(X64Shuffle, AllRegisterPairsRetainOriginalSources) {
   for (const auto &S : Shuffles)

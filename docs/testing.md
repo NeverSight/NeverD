@@ -11880,9 +11880,21 @@ checked backends. It verifies all eight lanes, masked imm8 indices, extended
 registers, ignored REX.W, two-byte memory reads, page faults and retry,
 observer cancellation, unchanged FLAGS/MXCSR and register preservation.
 The [Intel instruction reference](https://cdrdv2-public.intel.com/825760/325383-sdm-vol-2abcd.pdf)
-specifies these SSE2 forms separately from the SSE4.1 extraction encoding;
-MMX, VEX/EVEX and SSE4.1 neighbors remain negative controls. These instruction
-tests are independent of the compiler version used to build process fixtures.
+specifies these SSE2 forms separately from the SSE4.1 extraction encoding.
+Register and page-end memory cases for `PINSRB` check all 256 controls,
+one-byte reads and preservation of the other 15 bytes. Independent
+encodings check `PINSRD`, `PINSRQ`, `PEXTRD`,
+`PEXTRQ` and `EXTRACTPS`. Literal results cover full-width pointers,
+zero-extended dwords and unchanged signaling NaN bits. The memory cases
+check unaligned access, page-end bounds, lane-specific store previews,
+cancellation and retry after a cross-page protection fault. MMX,
+VEX/EVEX, `PEXTRB` and the SSE4.1 `PEXTRW` encoding remain negative
+controls.
+
+The packed integer tests for legacy `PTEST` check all four combinations
+of ZF and CF, cleared OF/SF/AF/PF, unchanged vector registers and MXCSR,
+and a single aligned 16-byte read for the memory form. An unaligned
+source traps before any observer fires. LOCK and VEX forms are rejected.
 
 `NeverDX86FPStateAccuracyTests` compares original scalar SSE byte fixtures
 against actual NeverD Codegen objects and standalone HighC/LLVMC source.
@@ -17429,13 +17441,13 @@ sleep.
 
 Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` and `MAX` in `SS`, `SD`, `PS` and `PD` forms. `X64SSEInstructions.def` owns operand widths, alignment and admission. `MaskedSSEArithmeticMatchesIndependentHostExecution` compares register and RAM forms against an independent host CPU oracle, including all four rounding modes, FTZ, signed zero, subnormal inputs and NaNs; `SSEMemoryObserverStopsBeforeResultAndStatusChanges` verifies cancellation before effects. This does not admit unmasked exceptions, x87 or AVX.
 
-`X64PackedIntegerTests.cpp` uses original encodings and 180 literal vectors in `X64PackedIntegerCases.def`, checked independently against native x64 compiler intrinsics. Register and aliased page-end RAM cases preserve other XMM registers, integer sentinels, FLAGS, MXCSR and source bytes. Observer stops/failures and recoverable read faults preserve state; repair permits a single retry. Misalignment raises `#GP(0)`; MMX, LOCK and MMIO reject before callbacks. Both WHP privileges are mandatory in native CI.
+`X64PackedIntegerTests.cpp` uses original encodings and 186 literal vectors in `X64PackedIntegerCases.def`, checked independently against native x64 compiler intrinsics. PCMPEQQ uses paired SSE2 doubleword comparisons as its independent oracle. Register and aliased page-end RAM cases preserve other XMM registers, integer sentinels, FLAGS, MXCSR and source bytes. Observer stops/failures and recoverable read faults preserve state; repair permits a single retry. Misalignment raises `#GP(0)`; MMX, LOCK and MMIO reject before callbacks. Both WHP privileges are mandatory in native CI.
 
 `X64PackedShiftTests.cpp` and original `X64PackedShiftCases.def` compare ten shifts against independent scalar calculations and native SSE2 intrinsics at 16 immediate and 21 variable counts. Coverage includes count/destination aliasing, ignored high bits, alignment, observers, recoverable faults and device rejection. `X64VectorTestSupport.h` shares register and RAM assertions with packed arithmetic tests. Both WHP privilege modes are mandatory in native CI.
 
 `X64VectorMaskTests.cpp` checks independent raw encodings against scalar bit extraction and native SSE intrinsics, including every source bit and all 16 GPR × 16 XMM combinations with both REX.W values. Complete public register snapshots, RAM and data observers verify zero extension and preservation; instruction stops, callback failures and unsupported forms cannot publish effects. Native KVM/WHP acceptance requires both privilege modes.
 
-`X64ShuffleTests.cpp` uses independent encodings in `X64ShuffleCases.def` and scalar lane selection checked against native intrinsics. It covers all 256 controls with register, self-source and page-end alias operands, all XMM register pairs, full public CPU state and RAM, observer stops/failures, permissions, alignment faults and retries. MMX, VEX/EVEX, LOCK and device operands must reject without effects. Native KVM/WHP acceptance requires these cases at both privileges; unavailable host/ISA pairs remain explicit skips. The `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` cases reuse the same state/fault matrix and independent scalar/native oracles. Every XMM destination is also checked with a memory source.
+`X64ShuffleTests.cpp` uses independent encodings in `X64ShuffleCases.def` and scalar lane selection checked against native intrinsics. It covers all 256 controls with register, self-source and page-end alias operands, all XMM register pairs, full public CPU state and RAM, observer stops/failures, permissions, alignment faults and retries. MMX, VEX/EVEX, LOCK and device operands must reject without effects. Native KVM/WHP acceptance requires these cases at both privileges; unavailable host/ISA pairs remain explicit skips. The `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` cases reuse the same state/fault matrix and independent scalar/native oracles. Every XMM destination is also checked with a memory source. Legacy `PSHUFB` exercises all 256 mask byte values, including the zero bit and ignored middle bits. The independent intrinsic comparison runs on hosts with SSSE3.
 
 `X64PartialMoveTests.cpp` and `X64PartialMoveCases.def` compare independent scalar/native load and store oracles, all 16 XMM registers and raw NaN/subnormal bits. Full CPU state and both RAM pages are checked for unaligned accesses, aliases, cross-page faults, permission repair, observer stops/failures and retries. Page-end operands need only eight bytes, and stores need no read permission. Register aliases, rejected forms and device callbacks are checked separately; native KVM/WHP cases are mandatory at both privileges.
 
@@ -23117,12 +23129,11 @@ Native x64 KVM/WHP/HVF initialization executes `X64MachineProbe.def` in private 
 `NeverDAArch64PAuthTests` runs both checked privilege profiles on available
 Unicorn/KVM/WHP/HVF transports. Independent encodings cover all 128 HINT selectors,
 the twelve admitted disabled-key forms, four unguarded BTI forms,
-zero and high-bit return addresses, and original `XPACLRI` with unsigned low
-48-bit return addresses. The latter are fixed points of PAC stripping in the
-checked translation regime; authentication being disabled alone does not make
-stripping a NOP. `XPACLRI` with higher address bits, non-HINT authentication and
-stripping, authenticated branches and key/control register access remain
-unsupported. Every attempt checks the complete scalar/vector inventory, PC and
+zero and high-bit return addresses, and original `XPACLRI` on low 48-bit
+values. At EL1, aligned PCs in the high 48-bit range also survive stripping
+unchanged. Rejection cases cover EL0 high addresses, unaligned high PCs,
+other upper-bit patterns, non-HINT authentication and stripping,
+authenticated branches and key/control register access. Every attempt checks the complete scalar/vector inventory, PC and
 unchanged code/data bytes. Run it together with `NeverDAArch64StateTests`,
 `NeverDAArch64FPTests` and the checked CPU/session regressions after changing
 admission or startup probes. Native platform cells without hardware remain
@@ -23156,6 +23167,11 @@ Native `FOP/FIP/FDP` follow the host’s x87 save/restore rules. AMD may clear t
 The shared `encodeX64XsaveState` / `decodeX64XsaveState` codec owns standard/compacted FP/SSE packets, physical TOP rotation, absent-component init state and atomic validation. WHP uses complete XSAVE APIs, preferring `WHvGetVirtualProcessorState` / `WHvSetVirtualProcessorState` with the older XSAVE APIs as a compatibility path. Legacy individual x87 registers cannot replace complete packets. Non-initial extended components, malformed headers, invalid controls and truncated captures fail explicitly. WHP mapping failures retain HRESULT, GPA and size for diagnosis.
 
 `CheckedX64Instructions.def` admits unsigned `MUL` at 8/16/32/64 bits and `CBW/CWDE/CDQE/CWD/CDQ/CQO` through the existing processor transport. `NeverDX64IntegerTests` uses independent `X64IntegerCases.def` encodings and expected values at both privilege levels: partial-register preservation, 32-bit zero extension, both product halves, defined CF/OF results and unchanged flags for sign extension. Ordinary-RAM multiplication retains whole-span permission checks and read observers; a fault or observer stop preserves implicit output registers and PC. Device operands remain unsupported. These cases also run on checked Unicorn; unavailable native transports skip explicitly.
+
+Checked supervisor `TZCNT` reuses the bit-scan fault and observer cases.
+`X64Integer.TrailingZeroCount*` also checks in-place bitmap scans at all 64
+bit positions, the zero input, CF/ZF and rejection in checked user mode.
+The capability inventory must agree with admission.
 
 The `X64Integer.BitScan*` regressions use independent BSF/BSR encodings and scalar expected indexes. They cover both directions at 16/32/64 bits, zero and nonzero sources, upper-register preservation, 32-bit zero extension, aliased extended registers, defined/preserved flags, register and cross-page RAM reads, observer stops, unmapped/protected fragments, invalid LOCK prefixes and rejected device operands. Zero-source destinations and undefined flags are deliberately not assigned portable expectations. Seven cases run at both privilege levels on each checked transport; the native KVM/WHP gate requires all fourteen matching-host outcomes. Genuine unavailable transports remain explicit skips.
 
@@ -23317,17 +23333,18 @@ widths, first/last lanes, sign extension, W-register upper clearing and XZR.
 Capstone's `HasNEONorSME` group is satisfied by baseline NEON; SME-only feature
 groups and unsupported register views remain rejected.
 
-`AArch64ReductionCases.def` records 39 independently assembled baseline forms of
-CMEQ (register/zero and scalar/vector), UZP1, XTN/XTN2, UMAXV and UMINV. Integer lane
-oracles cover all admitted widths, unsigned high bits, narrowing truncation,
-upper clearing/preservation and source/destination aliases; the full vector,
-scalar and guard-memory state is checked at EL0 and EL1. Each malformed or SVE
+`AArch64ReductionCases.def` records 58 independently assembled baseline forms of
+CMEQ (register/zero and scalar/vector), UZP1, XTN/XTN2, ADDP (scalar/vector),
+UMAXP, ADDV, UMAXV and UMINV. Integer lane oracles cover all admitted widths,
+pair ordering, wraparound, unsigned high bits, narrowing, upper-half clearing
+or preservation, and source/destination aliases. The tests check all vector
+and scalar registers and guard memory at EL0 and EL1. Each malformed or SVE
 counterexample has a fresh CPU because a refused instruction terminates execution.
 Run the FP/SIMD, state, register-snapshot and execution-session targets after
 changing this admission boundary. The original O2 Binder policy/token fixture
 also exercises compiler-generated UMINV during independent wire-byte checking.
 The semantic reference is Arm's [instruction guide](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab),
-sections D6.15–16, D6.246 and D6.279–281.
+sections D5.4, D6.5–6, D6.15–16, D6.245–246 and D6.279–281.
 
 
 `AArch64InstructionEffects` owns scalar and FP/SIMD single/pair RAM footprints, including operands up to 128 bits. The shared address space validates every page before CPU entry; `RAMTransaction` commits only complete declared physical writes. A 128-bit write observer receives two ordered 64-bit words before effects. Stops and faults preserve RAM, vectors and writeback. Numeric Xn/Vn overlap is valid; wrapping pair footprints are rejected. `NeverDAArch64MemoryTests` uses independent `AArch64CrossPageCases.def` and `AArch64VectorMemoryCases.def` encodings. `AArch64StructureMemoryCases.def` adds independently assembled NEON lane, register-list, interleaved and replicate forms, plus reserved encodings. Tests cover B/H/S/D elements, 64/128-bit vectors, register wrap, SP, immediate/negative-register writeback, every crossing, exact ordered observers, stopping at every element, denied final bytes, adjacent inaccessible memory, shared physical aliases and restored contexts. All 39 scalar fields and 32 vectors are compared, including retained lanes and cleared upper halves. The same cases run on checked EL0/EL1 Unicorn and available KVM/WHP/HVF transports; unavailable platforms are explicit skips.

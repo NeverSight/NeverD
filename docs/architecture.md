@@ -26989,6 +26989,10 @@ Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` 
 
 `X64PackedIntegerInstructions.def` admits 45 legacy SSE2 packed integer operations: wrapping and saturating addition/subtraction, comparisons, multiplication, averages, extrema, byte differences, packing and unpacking. XMM and aligned 128-bit RAM sources share the existing checked path on KVM, WHP and Unicorn. FLAGS and MXCSR remain unchanged; faults or observer cancellation preserve state. MMX, VEX/EVEX and device operands remain excluded.
 
+The legacy SSE4.1 XMM form of PCMPEQQ uses the same register, alignment and
+observer rules. It compares two independent 64-bit lanes. This individual
+instruction does not enable the SSE4.1 bit in the fixed CPUID profile.
+
 `X64PackedShiftInstructions.def` admits ten legacy SSE2 packed shifts. Lane shifts accept imm8 or XMM/aligned m128 counts; byte shifts accept imm8 only. Variable counts use the unsigned low 64 bits without scalar count masking; the high 64 bits are ignored. Memory operands still require a complete 16-byte read for zero or oversized counts. FLAGS and MXCSR remain unchanged; MMX, VEX/EVEX and device operands remain excluded.
 
 `X64VectorOperands.def` owns complete operand rules for legacy SSE moves, arithmetic, shifts, conversions and masks. `MOVMSKPS`, `MOVMSKPD` and `PMOVMSKB` extract XMM sign bits into r32/r64 and zero the remaining destination bits. KVM, WHP and checked Unicorn share this admission; FLAGS, MXCSR and source registers are preserved. Mask memory operands, MMX and VEX/EVEX forms remain unsupported.
@@ -27070,7 +27074,8 @@ reversal within each 64-bit block. Both 64-bit and 128-bit vectors use the
 existing vector-effect owner; narrow results clear the upper half. Reserved
 offsets, reserved element sizes and scalable encodings remain unsupported.
 
-Baseline integer CMEQ, UZP1, XTN/XTN2, UMAXV and UMINV use that same admission owner.
+Baseline integer CMEQ, UZP1, ZIP1, XTN/XTN2, CNT, ADDP, UMAXP, ADDV, UMAXV
+and UMINV use that same admission owner.
 The original instructions execute on the selected checked CPU transport; OS
 models do not replace them with scalar stubs. Optional/scalable forms still fail
 admission. Independent lane and full-state oracles cover both execution levels.
@@ -27201,7 +27206,15 @@ runs and multi-instruction maintenance retain full invalidation, as does an
 entry whose exclusive invalidation end would wrap. This transport policy does
 not change instruction admission, memory transactions or stop/deadline checks.
 
-Checked ARM64 has one complete state boundary. `Registers.def` defines 39 scalar fields and 32 128-bit vectors; `captureAArch64State` stages every read, applies declared widths and NZCV normalization, then publishes once. Unicorn, KVM, WHP and HVF transfer the same inventory, including TPIDR_EL0, TPIDRRO_EL0, TPIDR_EL1, FPCR and FPSR. Native adapters enable FP/SIMD through CPACR_EL1. Any scalar/vector read failure or cancelled entry preserves all caller state.
+The checked supervisor keeps its interrupt masks in guest state. On x86-64,
+the single-byte CLI and STI update guest IF. On arm64, DAIF starts masked,
+and context save and restore include it alongside the CPU registers and
+exclusive reservation. The backend handles the admitted MRS and MSR forms
+locally, including TPIDR_EL1 and a read of SP_EL0 when supplied by the
+supervisor. These accesses cannot change the host masks or deliver an IRQ.
+Checked user mode rejects these privileged forms.
+
+For arm64 register transfers, `Registers.def` defines 39 scalar fields and 32 128-bit vectors; `captureAArch64State` stages every read, applies declared widths and NZCV normalization, then publishes once. Unicorn, KVM, WHP and HVF transfer the same inventory, including TPIDR_EL0, TPIDRRO_EL0, TPIDR_EL1, FPCR and FPSR. Native adapters enable FP/SIMD through CPACR_EL1. Any scalar/vector read failure or cancelled entry preserves all caller state.
 
 ARM64 KVM/WHP/HVF startup executes the private `AArch64MachineProbe.def` program: NOP, FP32 addition rounded toward positive infinity, a two-lane SIMD addition, and A/B return-address signing/authentication with the keys disabled. Each step compares all 39 scalar fields and 32 vectors, including TLS, NZCV, cleared upper destination bits and retained/cumulative FPCR/FPSR state. The probe uses supervisor monitor storage and one overall deadline. The probes establish bounded initialization only. Linux ARM64 KVM and Windows ARM64 WHP workload validation remains pending; native macOS results are recorded in the [HVF guide](macos-hvf.md). The program also executes all four BTI forms on unguarded pages.
 

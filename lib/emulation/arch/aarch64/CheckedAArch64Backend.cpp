@@ -21,12 +21,14 @@ using diagnostic::error;
 bool CheckedAArch64Backend::canonicalRange(uint64_t A, uint64_t N) const {
   return aarch64::canonicalRange(A, N);
 }
-llvm::Expected<std::unique_ptr<ExecutionBackend>>
-CheckedAArch64Backend::create(std::unique_ptr<MemoryProjection> Memory,
-                              std::unique_ptr<AArch64Machine> Machine,
-                              bool UserMode) {
+llvm::Expected<std::unique_ptr<ExecutionBackend>> CheckedAArch64Backend::create(
+    std::unique_ptr<MemoryProjection> Memory,
+    std::unique_ptr<AArch64Machine> Machine, bool UserMode,
+    const std::shared_ptr<const uint64_t> &EL0StackPointer) {
+  if (EL0StackPointer && UserMode)
+    return error(diagnostic::Register);
   auto B = std::unique_ptr<CheckedAArch64Backend>(
-      new CheckedAArch64Backend(UserMode));
+      new CheckedAArch64Backend(UserMode, EL0StackPointer));
   B->Memory = std::move(Memory);
   B->Machine = std::move(Machine);
   B->CPU.UserMode = UserMode;
@@ -90,6 +92,7 @@ CheckedAArch64Backend::saveContext() {
   S->Owner = Identity;
   S->Space = addressSpace();
   S->CPU = CPU;
+  S->DAIF = DAIF;
   S->Exclusive = Exclusive;
   return makeContext(std::move(S));
 }
@@ -101,8 +104,10 @@ llvm::Error CheckedAArch64Backend::saveContext(BackendContext &C) {
   if (auto E = checkExecutionState())
     return E;
   contextStorage(C)->Space = addressSpace();
-  static_cast<SavedState &>(*contextStorage(C)).CPU = CPU;
-  static_cast<SavedState &>(*contextStorage(C)).Exclusive = Exclusive;
+  auto &Saved = static_cast<SavedState &>(*contextStorage(C));
+  Saved.CPU = CPU;
+  Saved.DAIF = DAIF;
+  Saved.Exclusive = Exclusive;
   return llvm::Error::success();
 }
 llvm::Error CheckedAArch64Backend::restoreContext(const BackendContext &C) {
@@ -114,8 +119,10 @@ llvm::Error CheckedAArch64Backend::restoreContext(const BackendContext &C) {
     return E;
   if (contextStorage(C)->Space.lock() != addressSpace())
     return error(diagnostic::ContextSpace);
-  CPU = static_cast<const SavedState &>(*contextStorage(C)).CPU;
-  Exclusive = static_cast<const SavedState &>(*contextStorage(C)).Exclusive;
+  const auto &Saved = static_cast<const SavedState &>(*contextStorage(C));
+  CPU = Saved.CPU;
+  DAIF = Saved.DAIF;
+  Exclusive = Saved.Exclusive;
   TimedOut = false;
   return llvm::Error::success();
 }
@@ -142,6 +149,15 @@ CheckedAArch64Backend::decodeServiceRequest(const cs_insn &I) const {
 }
 
 llvm::Error CheckedAArch64Backend::execute(const cs_insn &I) {
+  // Never expose or change the transport's stack or interrupt masks.
+  if ((I.id == AARCH64_INS_MRS || I.id == AARCH64_INS_MSR) &&
+      executeAArch64SupervisorRegister(
+          I, CPU,
+          EL0StackPointer ? std::optional(*EL0StackPointer) : std::nullopt,
+          DAIF)) {
+    setProgramCounter(I.address + I.size);
+    return llvm::Error::success();
+  }
   auto Atomic = executeAtomic(I);
   if (!Atomic)
     return Atomic.takeError();

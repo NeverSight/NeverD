@@ -9,8 +9,10 @@
 #include "neverd/emulation/CPU.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Memory.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -200,8 +202,12 @@ protected:
   }
   void prepare(const Instruction &I, uint64_t AX = Seed,
                uint64_t Before = Flags, const Prefix &P = Prefixes[0]) {
+    prepareOpcode(I.Opcode, AX, Before, P);
+  }
+  void prepareOpcode(uint8_t Opcode, uint64_t AX, uint64_t Before,
+                     const Prefix &P = Prefixes[0]) {
     std::vector<uint8_t> Bytes(P.Bytes);
-    Bytes.push_back(I.Opcode);
+    Bytes.push_back(Opcode);
     Length = Bytes.size();
     Bytes.push_back(Nop);
     llvm::cantFail(CPU->write(Code, Bytes));
@@ -254,6 +260,101 @@ protected:
     EXPECT_EQ(After, RAM);
   }
 };
+
+TEST_P(X64StatusFlags, InterruptFlagRespectsPrivilegeAndInstructionStops) {
+  const auto P = GetParam();
+  const auto C = llvm::cantFail(
+      executionCapabilities(P.Contract, GuestArchitecture::X64, P.Backend));
+  const bool Portable = P.Contract == ExecutionContract::Legacy &&
+                        P.Backend == ExecutionBackendKind::Unicorn;
+  const bool Allowed =
+      !Portable && P.Contract != ExecutionContract::CheckedUserX64;
+  for (llvm::StringRef Name : {"CLI", "STI"})
+    EXPECT_EQ(std::any_of(C.InstructionFamilies.begin(),
+                          C.InstructionFamilies.end(),
+                          [&](const char *Item) { return Name == Item; }),
+              Allowed);
+  if (Portable)
+    return;
+  for (uint8_t Opcode : {ClearInterrupt, SetInterrupt}) {
+    for (uint64_t Before : {Flags, Flags & ~Interrupt}) {
+      // Rejected instructions leave the CPU in a terminal fault state.
+      initialize();
+      if (HasFatalFailure() || IsSkipped())
+        return;
+      prepareOpcode(Opcode, Seed, Before);
+      auto State = snapshot();
+      auto H = observers();
+      H.Instruction = [&](uint64_t PC, uint32_t Size) {
+        EXPECT_EQ(PC, Code);
+        EXPECT_EQ(Size, 1u);
+        CPU->stop();
+      };
+      llvm::cantFail(CPU->installHooks(H));
+      ASSERT_EQ(llvm::cantFail(CPU->runUntilExit(Code, Timeout)).Kind,
+                ExecutionExitKind::Stopped);
+      EXPECT_EQ(snapshot(), State);
+      auto Exit = run();
+      if (Allowed) {
+        ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+        State[CPURegister::X64FLAGS][0] =
+            Opcode == ClearInterrupt ? Before & ~Interrupt : Before | Interrupt;
+        ++State[CPURegister::X64PC][0];
+      } else {
+        ASSERT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation)
+            << Exit.Diagnostic;
+        ASSERT_TRUE(Exit.Fault);
+        EXPECT_EQ(Exit.Fault->PC, Code);
+      }
+      EXPECT_EQ(snapshot(), State);
+      EXPECT_EQ(Reads, 0u);
+      EXPECT_EQ(Writes, 0u);
+      expectMemoryPreserved();
+    }
+    for (const Prefix &PrefixBytes :
+         {Prefixes[1], Prefix{nullptr, {uint8_t(Lock)}}}) {
+      initialize();
+      if (HasFatalFailure() || IsSkipped())
+        return;
+      prepareOpcode(Opcode, Seed, Flags, PrefixBytes);
+      const auto Before = snapshot();
+      EXPECT_EQ(run().Kind, ExecutionExitKind::UnsupportedOperation);
+      EXPECT_EQ(snapshot(), Before);
+      expectMemoryPreserved();
+    }
+  }
+}
+
+TEST_P(X64StatusFlags, PushFlagsObservesInterruptMaskAndPopRestoresIt) {
+  const auto P = GetParam();
+  if (P.Contract == ExecutionContract::CheckedUserX64 ||
+      (P.Contract == ExecutionContract::Legacy &&
+       P.Backend == ExecutionBackendKind::Unicorn))
+    GTEST_SKIP() << "Requires checked supervisor execution";
+  constexpr uint8_t Sequence[] = {PushFlags,    ClearInterrupt, PushFlags,
+                                  SetInterrupt, PushFlags,      PopFlags,
+                                  PopFlags,     PopFlags,       Nop};
+  for (uint64_t Before : {Flags, Flags & ~Interrupt}) {
+    prepareOpcode(PushFlags, Seed, Before);
+    llvm::cantFail(CPU->write(Code, Sequence));
+    Length = sizeof(Sequence) - 1;
+    llvm::cantFail(CPU->setReg(X64Register::SP, Data + Page));
+    auto State = snapshot();
+    auto Exit = run();
+    ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+    State[CPURegister::X64PC][0] += Length;
+    EXPECT_EQ(snapshot(), State);
+    std::vector<uint8_t> After(Page);
+    llvm::cantFail(CPU->snapshotBacking(Data, After));
+    auto Expected = RAM;
+    auto *Top = Expected.data() + Page;
+    for (uint64_t Image : {Before, Before & ~Interrupt, Before | Interrupt}) {
+      Top -= sizeof(Image);
+      llvm::support::endian::write64le(Top, Image);
+    }
+    EXPECT_EQ(After, Expected);
+  }
+}
 
 TEST_P(X64StatusFlags, CarryInstructionsPreserveAllOtherFlagsAndRegisters) {
   for (const auto &I : Instructions) {
