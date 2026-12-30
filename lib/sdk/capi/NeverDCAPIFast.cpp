@@ -24,6 +24,7 @@
 #include "neverd/loader/Go/GoRuntimeEH.h"
 #include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/Parallel.h"
 
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
@@ -187,7 +188,9 @@ bool readLocalFastView(Session &S, FastFunctionsView &View, va_t Entry) {
           Settings ? fast::fastDecompileFunction(S.Img, View.Listed, Entry,
                                                  Local, nullptr, &*Settings,
                                                  View.Stated.get())
-                   : readNativeLocal(S, View, Entry, Local)) {
+                   : runWithPipelineStack([&] {
+                       return readNativeLocal(S, View, Entry, Local);
+                     })) {
     S.setError(llvm::toString(std::move(Failure)));
     return false;
   }
@@ -367,7 +370,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (View.Listed.size() > 1 &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
-      auto Single = reader(S, View).read(Entry);
+      auto Single =
+          runWithPipelineStack([&] { return reader(S, View).read(Entry); });
       if (!Single) {
         S.setError(llvm::toString(Single.takeError()));
         return nullptr;

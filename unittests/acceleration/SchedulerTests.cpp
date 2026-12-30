@@ -18,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
 
 #if NEVERD_USE_TBB
@@ -154,6 +155,59 @@ TEST(TaskScheduler, CompletesEveryWrapperBeforeRethrowingOriginal) {
   checkBatch(4);
 }
 
+TEST(TaskScheduler, ARequestReturnsItsMoveOnlyResultOnce) {
+  unsigned Calls = 0;
+  auto Value = neverd::runWithPipelineStack(
+      [&] { return std::make_unique<unsigned>(++Calls); });
+  ASSERT_NE(Value, nullptr);
+  EXPECT_EQ(*Value, 1u);
+  EXPECT_EQ(Calls, 1u);
+}
+
+TEST(TaskScheduler, ARequestRunsOnceAndHandsBackItsFailure) {
+  struct Request {
+    std::thread::id Caller;
+    unsigned Starts = 0;
+    unsigned Completed = 0;
+    bool CanLend = false;
+  };
+  auto Body = [](void *Context) {
+    auto &R = *static_cast<Request *>(Context);
+    ++R.Starts;
+    EXPECT_EQ(std::this_thread::get_id(), R.Caller);
+    auto Phase = [&] {
+      if (R.CanLend)
+        EXPECT_EQ(std::this_thread::get_id(), R.Caller);
+      EXPECT_EQ(touchLargeStack(), 163200u);
+      ++R.Completed;
+    };
+    neverd::runPipelineWorkers(1, Phase);
+    neverd::runPipelineWorkers(1, Phase);
+    throw Failure{43};
+  };
+  auto Caller = [&] {
+    Request R{std::this_thread::get_id()};
+#if NEVERD_USE_TBB
+    // The native stack here is smaller than the headroom a batch needs.
+    R.CanLend = neverd::runOnNewStack(
+        neverd::kDecompilerMainStackSize, [](void *) {}, nullptr);
+#endif
+    try {
+      neverd::runWithPipelineStack(Body, &R);
+      FAIL() << "the request lost its exception";
+    } catch (const Failure &F) {
+      EXPECT_EQ(F.Value, 43u);
+    }
+    EXPECT_EQ(R.Starts, 1u);
+    EXPECT_EQ(R.Completed, 2u);
+    if (R.CanLend) {
+      auto Later = [&] { EXPECT_NE(std::this_thread::get_id(), R.Caller); };
+      neverd::runPipelineWorkers(1, Later);
+    }
+  };
+  neverd::runWithLargeStackThreads(1, Caller);
+}
+
 TEST(TaskScheduler, SmallCallerUsesLargeWorkerStacks) {
   std::atomic<unsigned> Completed{0};
   auto Caller = [&] {
@@ -225,6 +279,24 @@ TEST(TaskScheduler, NestedCallbacksRetainIndependentLargeFrames) {
 }
 
 #if NEVERD_USE_TBB
+TEST(TaskScheduler, ARequestInsideAWorkerKeepsNestedBatchesIndependent) {
+  auto Caller = [] {
+    auto Outer = [] {
+      auto Inner = [](void *) {
+        const auto Here = std::this_thread::get_id();
+        auto Work = [&] {
+          EXPECT_NE(std::this_thread::get_id(), Here);
+          EXPECT_EQ(nestedLargeStack(), 163200u);
+        };
+        neverd::runPipelineWorkers(1, Work);
+      };
+      neverd::runWithPipelineStack(Inner, nullptr);
+    };
+    neverd::runPipelineWorkers(1, Outer);
+  };
+  neverd::runWithLargeStackThreads(1, Caller);
+}
+
 TEST(TaskScheduler, SerialWorkerOnSmallCallerJoinsAndRethrows) {
   auto Caller = [] {
     const auto CallingThread = std::this_thread::get_id();

@@ -338,3 +338,14 @@ void neverd::runTaskWorkers(unsigned Count, void (*Body)(void *),
   runWithLargeStackThreads(Count, Worker);
 }
 #endif
+
+void neverd::runWithPipelineStack(void (*Body)(void *), void *Context) {
+#if NEVERD_USE_TBB && defined(NEVERD_SWITCHES_STACKS)
+  // Only the outer caller can lend a stack. Keep the native path when it
+  // has room already or when a stack switch cannot be made.
+  if (!InPipelineTask && !hasSpareWorkerStack() &&
+      runOnNewStack(kDecompilerMainStackSize, Body, Context))
+    return;
+#endif
+  Body(Context);
+}

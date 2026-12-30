@@ -55,6 +55,7 @@
 #include "neverd/sdk/NeverDPlugin.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Parallel.h"
 #include "neverd/support/ProjectDatabase.h"
 #include "neverd/support/ProjectFiles.h"
 #include "neverd/support/StackSizeMain.h"
@@ -1393,7 +1394,9 @@ int neverd_session_discover_functions_cancellable(neverd_session_t Sess,
         return static_cast<int>(S->Functions.size());
       if (Job == DiscoveryJobState::Cancelled)
         return Stopped();
-      auto Functions = detectFunctions(S->Img, Cancelled);
+      // Keep a caller-supplied cancellation probe on the original stack.
+      const auto Detect = [&] { return detectFunctions(S->Img, Cancelled); };
+      auto Functions = Cancelled ? Detect() : runWithPipelineStack(Detect);
       if (!Functions)
         return Stopped();
       publishDiscovery(*S, std::move(*Functions));

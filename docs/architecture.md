@@ -7779,6 +7779,11 @@ coordinator. Small batches and explicitly serial weighted batches also use
 this admission path with one worker; their size cannot bypass the stack
 contract. Nested work receives a fresh stack. It preserves per-batch
 thread limits and synchronous exception delivery, and supplies no allocator.
+For synchronous SDK discovery without a cancellation callback and for native
+single-function fast reads, a small caller can borrow one guarded stack on
+its own thread for successive batches. The scheduler still checks headroom
+at each batch. A caller with enough room keeps its stack. When a switch is
+unavailable, the ordinary worker and coordinator rules apply.
 `neverd_task_scheduler` is a component-facing facade. The shared core owns
 `neverd_task_scheduler_runtime` and a private static oneTBB archive. Targets
 linking `neverd_shared` select the shared callback boundary automatically;

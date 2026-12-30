@@ -20,6 +20,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -40,6 +42,20 @@ void runTaskWorkers(unsigned Count, void (*Body)(void *), void *Context);
 /// thread keeps the core it has warmed up this way, where a thread started in
 /// its place wakes another.
 bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context);
+
+/// Run a synchronous request once on the calling thread. When possible,
+/// give a small caller one stack to lend to successive pipeline batches.
+/// Every batch still checks its own headroom and handles nested work.
+void runWithPipelineStack(void (*Body)(void *), void *Context);
+
+/// Keep the result of a value-returning request on the original stack.
+template <typename Fn> auto runWithPipelineStack(Fn Query) {
+  std::optional<decltype(Query())> Result;
+  auto Run = [&] { Result.emplace(Query()); };
+  runWithPipelineStack([](void *P) { (*static_cast<decltype(Run) *>(P))(); },
+                       &Run);
+  return std::move(*Result);
+}
 
 template <typename Fn> void runPipelineWorkers(unsigned Count, Fn &Worker) {
   runTaskWorkers(Count, [](void *P) { (*static_cast<Fn *>(P))(); }, &Worker);
