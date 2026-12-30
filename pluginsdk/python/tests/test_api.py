@@ -553,6 +553,63 @@ class _SanitizeHost:
 
 
 class SessionTests(unittest.TestCase):
+    def test_scoped_sessions_keep_separate_handles_and_expire_on_exit(self) -> None:
+        from neverd_plugin import Session
+        from neverd_plugin.ffi import HostAPI
+
+        host = mock.create_autospec(HostAPI, instance=True)
+        first = 0x100001234 if ctypes.sizeof(ctypes.c_void_p) == 8 else 0x1234
+        host.call.side_effect = [first, 1, 0x5678, 1, None, 1, None]
+        with Session.open("kernel", host=host) as outer:
+            with Session.open(host=host) as inner:
+                self.assertTrue(inner.loaded)
+                raw = inner.raw
+            with self.assertRaisesRegex(RuntimeError, "no longer active"):
+                raw.session_call("neverd_session_is_loaded")
+            self.assertTrue(outer.loaded)
+        with self.assertRaisesRegex(RuntimeError, "no longer active"):
+            outer.load("another")
+        calls = host.call.call_args_list
+        self.assertEqual(calls[1].args[2], b"kernel")
+        self.assertEqual(
+            [(c.args[0], c.args[1].value) for c in calls if len(c.args) > 1],
+            [
+                ("neverd_session_load", first),
+                ("neverd_session_is_loaded", 0x5678),
+                ("neverd_session_destroy", 0x5678),
+                ("neverd_session_is_loaded", first),
+                ("neverd_session_destroy", first),
+            ],
+        )
+
+    def test_scoped_session_releases_the_handle_on_load_and_body_errors(self) -> None:
+        from neverd_plugin import NeverDError, Session
+        from neverd_plugin.ffi import HostAPI
+
+        for load_error in (True, False):
+            with self.subTest(load_error=load_error):
+                host = mock.create_autospec(HostAPI, instance=True)
+                host.call.side_effect = [1234, int(not load_error), None]
+                host.owned_string.return_value = "load rejected"
+                message = "load rejected" if load_error else "body failed"
+                with self.assertRaisesRegex(NeverDError, message):
+                    with Session.open("Image", host=host):
+                        raise NeverDError("body failed")
+                self.assertEqual(host.call.call_count, 3)
+                self.assertEqual(host.call.call_args.args[0], "neverd_session_destroy")
+                self.assertEqual(host.call.call_args.args[1].value, 1234)
+
+    def test_scoped_session_does_not_use_a_null_handle(self) -> None:
+        from neverd_plugin import NeverDError, Session
+        from neverd_plugin.ffi import HostAPI
+
+        host = mock.create_autospec(HostAPI, instance=True)
+        host.call.return_value = None
+        with self.assertRaisesRegex(NeverDError, "create an analysis session"):
+            with Session.open(host=host):
+                self.fail("null handle was published")
+        host.call.assert_called_once_with("neverd_session_create")
+
     def test_patch_failures_preserve_native_diagnostics(self) -> None:
         from neverd_plugin import NeverDError, Session
 

@@ -1,12 +1,12 @@
 """Persistent CLI/public C command equivalence for buffers and Linux kernels."""
 import argparse
+from contextlib import ExitStack
 import ctypes
 import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 import queue
 import re
 import struct
@@ -2474,12 +2474,9 @@ class ExecutionCLI(unittest.TestCase):
                     self.assertEqual(from_vendor, report)
 
     def image_session(self):
-        address = int(self.api.call("neverd_session_create") or 0)
-        self.assertNotEqual(address, 0)
-        handle = ctypes.c_void_p(address)
-        self.addCleanup(self.api.call, "neverd_session_destroy", handle)
-        bridge = SimpleNamespace(session_address=lambda _: address)
-        return Session(handle, _native=bridge, _host=self.api)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        return stack.enter_context(Session.open(host=self.api))
 
     def test_split_btf_pairing_is_explicit_and_follows_the_image(self):
         image, data = split_btf_pair()

@@ -25,8 +25,28 @@ class MyPlugin:
 
 Install for authoring with `python -m pip install neverd-plugin`. At runtime,
 NeverD stages a matching copy beside `libneverd` and injects a private native
-bridge. Host-backed `Session` calls outside that context fail with an actionable
-exception instead of loading an arbitrary library.
+bridge. To inspect a separate image without replacing the plugin's session,
+use `Session.open()` in a `with` block. Outside a plugin, pass a matching
+library explicitly. For example, read a module with its kernel's split BTF.
+
+```python
+import ctypes
+from neverd_plugin import Session
+from neverd_plugin.ffi import HostAPI
+
+host = HostAPI(ctypes.CDLL(library_path))
+with Session.open(host=host) as image:
+    image.set_debug_info(enabled=False)
+    image.load("example.ko")
+    image.load_split_btf("Image")
+    imports = image.linux_module_imports
+    print(image.local_type("module"))
+```
+
+Use `Session.open(path, host=host)` to load immediately with default options.
+Complete session operations before leaving the block. Exiting destroys this
+session even if loading fails. Decoded JSON remains ordinary Python data.
+Borrowed views that need the session expire with it.
 
 `Execution` manages a persistent guest independently of an analysis session.
 Supply the same configuration and module catalogue as the execution CLI.

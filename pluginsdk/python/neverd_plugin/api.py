@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
 from enum import Enum
@@ -673,8 +674,19 @@ class ConcolicReport:
     candidates: tuple[ConcolicCandidate, ...]
 
 
+class _SessionScope:
+    """Invalidate all borrowed views before releasing an independent session."""
+
+    active = True
+
+    def session_address(self, native_handle: object) -> object:
+        if not self.active:
+            raise RuntimeError("NeverD session context is no longer active")
+        return native_handle
+
+
 class Session:
-    """A lifetime-checked view of a host-owned NeverD session."""
+    """A lifetime-checked view of a plugin session or an independent analysis."""
 
     __slots__ = ("_native_handle", "_native", "_host")
 
@@ -688,6 +700,34 @@ class Session:
         self._native_handle = native_handle
         self._native = _native if _native is not None else _native_bridge()
         self._host = _host
+
+    @classmethod
+    @contextmanager
+    def open(
+        cls,
+        path: os.PathLike[str] | str | None = None,
+        *,
+        host: HostAPI | None = None,
+    ) -> Iterator[Session]:
+        """Own an independent analysis session for the duration of a with block.
+
+        Outside a plugin, supply HostAPI(ctypes.CDLL(library_path)). Omit path
+        to set debug options before load(). Finish all work with the session
+        and its borrowed views before leaving the block.
+        """
+        api = host if host is not None else HostAPI()
+        scope = _SessionScope()
+        handle = api.call("neverd_session_create")
+        if type(handle) is not int or handle <= 0:
+            raise NeverDError("NeverD failed to create an analysis session")
+        try:
+            session = cls(handle, _native=scope, _host=api)
+            if path is not None:
+                session.load(path)
+            yield session
+        finally:
+            scope.active = False
+            api.call("neverd_session_destroy", ctypes.c_void_p(handle))
 
     def _host_api(self) -> _Host:
         if self._host is None:
