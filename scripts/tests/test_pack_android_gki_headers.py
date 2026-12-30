@@ -492,6 +492,32 @@ typedef long conflict_t;
                     "set": "vjiij", "submit": "mjPvPKh",
                 })
 
+    def test_row_addresses_prove_only_a_pointer_register(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "rows.h"
+            h.write_text("""
+typedef const char (*const labels_t)[LABEL_SIZE];
+typedef labels_t rows_t;
+typedef unsigned (*tiles_t)[4][8];
+typedef unsigned (*bad_t)[4];
+typedef int bad_t;
+int use(const rows_t rows, tiles_t tiles);
+void map(const unsigned (*events)[EVENTS], u8 (*ids)[16]);
+void draw(u8 *planes[LAYERS][2], u8 names[][WIDTH]);
+void choose(const unsigned (*table) [A] [B] [C]);
+void unknown(mystery_t (*values)[4]);
+void invalid(void (*values)[4]);
+void conflict(bad_t data);
+void computed(u8 (*values)[A + B]);
+void missing(u8 values[ROWS][]);
+void indirect(u8 (*values[2])[COLS]);
+""", encoding="ascii")
+            registers = {}
+            self.assertEqual(header_prototypes([h], registers=registers), {})
+            self.assertEqual({n: t for n, t in registers.items() if t}, {
+                "use": "iPvPv", "map": "vPvPv", "draw": "vPvPv", "choose": "vPv",
+            })
+
     def test_requires_matching_build_inputs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

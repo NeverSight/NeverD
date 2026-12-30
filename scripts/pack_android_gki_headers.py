@@ -264,6 +264,26 @@ ENUM_SHIFT = re.compile(
 TYPEDEF = re.compile(rf"typedef (.+?[ *])({IDENTIFIER})")
 CALLBACK_ALIAS = re.compile(rf"typedef [\w *]+\(\s*\*\s*({IDENTIFIER})\s*\)\s*\([^()]*\)")
 ALIAS = re.compile(rf"(?:const )?((?:enum )?{IDENTIFIER})(?: ({IDENTIFIER}))?")
+BOUND = rf"(?:[1-9][0-9]*|{IDENTIFIER})"
+DIMENSIONS = rf"(?:\s*\[\s*{BOUND}\s*\])+"
+ARRAY_POINTER = re.compile(
+    rf"([\w *]+?)\(\s*\*\s*(?:const\s+)?({IDENTIFIER})\s*\){DIMENSIONS}", re.ASCII
+)
+ARRAY_PARAMETER = re.compile(
+    rf"([\w *]+[ *])({IDENTIFIER})\s*\[\s*{BOUND}?\s*\]{DIMENSIONS}", re.ASCII
+)
+
+
+def row_pointer(match, config):
+    # Both T (*p)[N] and a parameter T p[][N] pass a row address.
+    # Check the element spelling, but never use a bound as a layout
+    # or treat the erased pointer as a source-level type match.
+    if match[2] in KEYWORDS:
+        return None
+    pointer = public_type(match[1] + " *", True, config)
+    if pointer and pointer not in ("Pv", "PKv"):
+        return "Pv"
+    return None
 
 
 def enum_register(values):
@@ -339,6 +359,8 @@ def agree(table, name, code):
 def add_typedef(aliases, links, decl, config):
     if match := CALLBACK_ALIAS.fullmatch(decl):
         agree(aliases, match[1], "Pv")
+    elif match := ARRAY_POINTER.fullmatch(decl.removeprefix("typedef ")):
+        agree(aliases, match[2], row_pointer(match, config))
     elif match := TYPEDEF.fullmatch(decl):
         raw = " ".join(re.sub(r"\b__bitwise\b", "", match[1]).split())
         code = register_type(raw, True, config)
@@ -372,7 +394,10 @@ def resolve_aliases(aliases, links):
 def register_type(text, result, config, aliases=None):
     if result:
         text = ANNOTATION.sub(" ", text)
-    else:
+    elif "[" in text:
+        decl = " ".join(text.split())
+        if match := ARRAY_POINTER.fullmatch(decl) or ARRAY_PARAMETER.fullmatch(decl):
+            return row_pointer(match, config)
         # An array parameter passes the address of its first element.
         text = re.sub(rf"\b{IDENTIFIER}\s*\[\s*(?:[0-9]*|{IDENTIFIER})\s*\]\s*$", "*", text)
     code = public_type(text, result, config)
