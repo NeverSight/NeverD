@@ -357,6 +357,34 @@ def exercise(tui, cli, root, server):
     finally:
         workspace.close()
 
+    # A new profile has no model settings. Reading an existing session and
+    # attaching its evidence must still work without submitting the draft.
+    other = root / "unconfigured"
+    other.mkdir()
+    with terminal(tui, other, project=root / "book") as reopened:
+        reopened.expect("COPPER confirmed.", "line two.", "F9", "API URL")
+        reopened.write(F4)
+        reopened.expect("Open evidence by ID")
+        reopened.write(b"\r")
+        reopened.expect(SAMPLE_INSTRUCTION)
+        reopened.write(b"a")
+        reopened.expect("1 attached", "line two.", "F9")
+        reopened.write(F5)
+        reopened.expect("Model provider", "Draft kept")
+        reopened.write(b"\x1b")
+        reopened.expect("1 attached", "line two.", "F9", "API URL")
+        reopened.quit()
+    workspace = Workspace(cli, server, other)
+    try:
+        workspace.open()
+        assert workspace.state["activeProject"]["sessionId"] == session_id
+        assert workspace.state["draft"] == "Saved\nline two."
+        assert [row["evidenceId"] for row in workspace.state["draftContext"]] == [evidence_id]
+        assert len(server.requests) == 4
+    finally:
+        workspace.close()
+    print("Unconfigured profile reopened evidence and kept the unsent draft at provider setup.", flush=True)
+
 
 def run_fixture(exercise_scenario, description):
     parser = argparse.ArgumentParser(description=description)
