@@ -140,7 +140,9 @@ def _count(element: ET.Element, attribute: str) -> int:
     return int(value)
 
 
-def _labels(case: ET.Element) -> frozenset[str]:
+def _labels(
+    case: ET.Element, label_pool: dict[str, frozenset[str]]
+) -> frozenset[str]:
     properties = case.findall("properties")
     if len(properties) > 1:
         raise ResultError("testcase has multiple properties elements")
@@ -155,15 +157,24 @@ def _labels(case: ET.Element) -> frozenset[str]:
     # CTest writes the sorted labels as a CMake list. NeverD target labels are
     # plain names; reject ambiguous escaping instead of guessing an identity.
     raw = values[0].get("value", "")
+    cached = label_pool.get(raw)
+    if cached is not None:
+        return cached
     if any(character in raw for character in "\\[]"):
         raise ResultError("cmake_labels contains unsupported list escaping")
     labels = raw.split(";")
     if any(not label for label in labels) or len(set(labels)) != len(labels):
         raise ResultError("testcase has empty or duplicate cmake_labels")
-    return frozenset(labels)
+    frozen = frozenset(labels)
+    # Bound the auxiliary mapping for unusual reports with unique label sets.
+    if len(label_pool) < 1024:
+        label_pool[raw] = frozen
+    return frozen
 
 
-def _parse_case(case: ET.Element) -> TestOutcome:
+def _parse_case(
+    case: ET.Element, label_pool: dict[str, frozenset[str]]
+) -> TestOutcome:
     name = case.get("name")
     if not name:
         raise ResultError("JUnit testcase has no non-empty name")
@@ -195,7 +206,7 @@ def _parse_case(case: ET.Element) -> TestOutcome:
         outcome = "skipped" if explicit_skip else "not_run"
     output = "\n".join(element.text or "" for element in case.findall("system-out"))
     return TestOutcome(
-        inventory.TestRecord(name, _labels(case)), outcome, message, output
+        inventory.TestRecord(name, _labels(case, label_pool)), outcome, message, output
     )
 
 
@@ -204,7 +215,10 @@ def parse_junit(document: ET.Element) -> tuple[TestOutcome, ...]:
         child.tag != "testcase" for child in document
     ):
         raise ResultError("input is not a CTest JUnit testsuite")
-    outcomes = tuple(_parse_case(case) for case in document)
+    # CTest repeats the same owner labels for many registrations. Reuse
+    # validated immutable sets within this document.
+    label_pool: dict[str, frozenset[str]] = {}
+    outcomes = tuple(_parse_case(case, label_pool) for case in document)
     identities = Counter(outcome.test for outcome in outcomes)
     if any(count != 1 for count in identities.values()):
         raise ResultError("JUnit contains duplicate testcase identities (name, labels)")

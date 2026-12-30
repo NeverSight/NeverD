@@ -309,6 +309,32 @@ class JUnitParsingTests(unittest.TestCase):
             with self.subTest(labels=labels), self.assertRaises(ResultError):
                 parse_junit(root)
 
+    def test_repeated_label_values_share_validated_immutable_sets(self):
+        records = (record("a", "owner", "suite"), record("b", "owner", "suite"))
+        root = junit(records)
+        outcomes = parse_junit(root)
+        self.assertEqual(tuple(item.test for item in outcomes), records)
+        self.assertIs(outcomes[0].test.labels, outcomes[1].test.labels)
+        # A cached value must not bypass per-case structural validation.
+        properties = root[1].find("properties")
+        ET.SubElement(properties, "property", name="cmake_labels",
+                      value="owner;suite")
+        with self.assertRaisesRegex(ResultError, "malformed or duplicate cmake_labels"):
+            parse_junit(root)
+
+    def test_label_pool_is_bounded_without_changing_label_values(self):
+        records = tuple(record(f"case-{i}", f"owner-{i}", "suite")
+                        for i in range(1026))
+        root = junit(records + (record("repeat", "owner-0", "suite"),))
+        outcomes = parse_junit(root)
+        self.assertEqual(tuple(item.test for item in outcomes),
+                         records + (record("repeat", "owner-0", "suite"),))
+        self.assertIs(outcomes[0].test.labels, outcomes[-1].test.labels)
+        pool = {}
+        for case in root:
+            results_module._labels(case, pool)
+        self.assertEqual(len(pool), 1024)
+
     def test_label_properties_are_direct_children_and_unique(self):
         root = junit((record("a", "suite"),))
         case = root[0]
