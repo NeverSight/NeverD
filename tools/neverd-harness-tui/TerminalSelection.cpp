@@ -328,7 +328,7 @@ bool WorkspaceScreen::dragPassage(const ftxui::Mouse &mouse) {
     const auto &line = ReaderLines[row];
     const int column = mouse.x - box.x_min + (Preview ? Preview->Left : 0);
     auto point = cellAt(line, column);
-    if (!Preview && EvidenceId.isEmpty() && line.Colors.empty()) {
+    if (!readerSourceOrder(line) && line.Colors.empty()) {
       if (const auto logical = terminalByteAt(line.Text, column)) {
         const auto cells = glyphs(line);
         point = cells[glyphAt(cells, line.SourceOffset +

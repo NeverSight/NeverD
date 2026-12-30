@@ -338,7 +338,15 @@ def exercise(tui, cli, root, server):
             reopened.write(F4)
             reopened.expect("按 ID 打开证据", "[1]")
             reopened.write(b"\r")
-            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf")
+            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", evidence_id)
+            # The label uses wide cells. Keep it with its number even when
+            # the evidence ID below it has to wrap across two rows.
+            reopened.resize(32)
+            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", "修订版 1", absent=(evidence_id,))
+            reopened.resize(68)
+            reopened.expect(SAMPLE_INSTRUCTION, "修订版 1", evidence_id)
+            print("The revision label stayed intact at 32 columns and the same evidence ID returned at 68.",
+                  flush=True)
             reopened.write(b"\x1b")
             if os.name == "nt":
                 reopened.expect("Ctrl-P")

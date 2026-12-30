@@ -80,7 +80,7 @@ QString plain(QString value, bool multiline) {
 
 void appendLines(std::vector<Line> &lines, const QString &value, int width,
                  LineKind style = LineKind::Text, QString language = {},
-                 bool compact = false) {
+                 bool compact = false, int titleSuffixWidth = 0) {
   qsizetype offset = 0;
   const bool conversation = language.isEmpty();
   MarkdownBlocks blocks;
@@ -104,6 +104,11 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
                                              kind == LineKind::Quote));
     const auto bytes = paragraph.toStdString();
     const auto cells = Utf8ToGlyphs(bytes);
+    // Reserve the whole trailing field of a title at its first cell. Wide
+    // glyphs occupy two entries here. A field wider than the pane may wrap.
+    const auto suffix = number == 1 && titleSuffixWidth <= width
+                            ? static_cast<size_t>(titleSuffixWidth)
+                            : 0;
     // FTXUI omits orphan combining marks at the start. Slice the original
     // bytes so even these marks keep their place in a search or a quote.
     size_t pos = cells.empty() ? 0 : bytes.find(cells.front());
@@ -138,8 +143,10 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
           }
         }
       }
-      if (used && used + count > width) {
-        if (word > start && cell != " " && used - beforeWord + count <= width) {
+      const int needed = cells.size() - i == suffix ? titleSuffixWidth : count;
+      if (used && used + needed > width) {
+        if (word > start && cell != " " &&
+            used - beforeWord + needed <= width) {
           emitRow(word);
           used -= beforeWord;
         } else {
@@ -1133,7 +1140,8 @@ void WorkspaceScreen::wrapReader(int width) {
   const bool unwrapped = Preview && !WrapPreview;
   appendLines(ReaderLines, Body,
               unwrapped ? std::numeric_limits<int>::max() : width, kind,
-              ReaderLanguage);
+              ReaderLanguage, /*compact=*/false,
+              EvidenceId.isEmpty() ? 0 : EvidenceRevisionWidth);
   if (Preview)
     Preview->Longest = 0;
   if (Passage || unwrapped)
@@ -2419,6 +2427,7 @@ Element WorkspaceScreen::readerView(int width, int height) {
       begin = std::clamp(start - line.SourceOffset, qsizetype{0}, length);
       end = std::clamp(finish - line.SourceOffset, qsizetype{0}, length);
     }
+    const bool sourceOrder = readerSourceOrder(line);
     Element row;
     if (begin < end) {
       // Keep selections in the same visual order as the unselected text.
@@ -2426,13 +2435,11 @@ Element WorkspaceScreen::readerView(int width, int height) {
       if (!ReaderFinding &&
           Terminal::ColorSupport() >= Terminal::Color::Palette256)
         highlight = color(Accent) | bgcolor(Selection);
-      row = (evidence || Preview)
-                ? sourceLine(line.Text, begin, end, highlight)
-                : terminalLine(line.Text, begin, end, highlight);
+      row = sourceOrder ? sourceLine(line.Text, begin, end, highlight)
+                        : terminalLine(line.Text, begin, end, highlight);
     } else {
-      row = (evidence || Preview) && line.Colors.empty()
-                ? sourceLine(line.Text, 0, 0)
-                : readingRow(line);
+      row = sourceOrder && line.Colors.empty() ? sourceLine(line.Text, 0, 0)
+                                               : readingRow(line);
     }
     if (evidence && i == 0)
       row |= bold;

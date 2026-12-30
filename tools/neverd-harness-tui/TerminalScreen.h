@@ -246,6 +246,14 @@ private:
   // Reader, evidence and inspection.
   QList<qint64> EvidenceOffsets;
   qint64 EvidenceNext = -1;
+  qsizetype EvidenceHeaderLines = 0;
+  int EvidenceRevisionWidth = 0;
+  // The translated metadata follows the terminal's text direction. Keep
+  // evidence and file contents in source order, including during selection.
+  bool readerSourceOrder(const Line &line) const {
+    return Preview ||
+           (!EvidenceId.isEmpty() && line.Number > EvidenceHeaderLines);
+  }
   QString DocumentHeader;
   DocumentOrigin PendingParent;
   QList<DocumentOrigin> DocumentHistory;

@@ -424,8 +424,10 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   if (document)
     source << document->Title;
   const auto revision = field(record, "revision");
-  if (!revision.isEmpty())
-    source << TerminalText::tr("Revision %1").arg(revision);
+  const auto revisionLabel =
+      revision.isEmpty() ? QString{}
+                         : TerminalText::tr("Revision %1").arg(revision);
+  source << revisionLabel;
   source.removeAll({});
   QStringList metadata{source.join(document ? " · " : "  ·  ")};
   if (document) {
@@ -503,6 +505,9 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
             evidenceOptions(raw, bookmark(), preview());
           });
   EvidenceId = opened;
+  // Line::Number counts original lines, independent of pane width and wraps.
+  EvidenceHeaderLines = prefix.count('\n');
+  EvidenceRevisionWidth = columns(revisionLabel);
   ReaderAnchor = raw ? position.Raw : position.Formatted;
   const auto addCopy = [this, raw, bookmark, preview, opened, start, &page] {
     if (page.isEmpty())
