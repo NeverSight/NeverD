@@ -5842,6 +5842,108 @@ TEST(InstructionDataAccesses, ScalarFilterAgreesWithCompleteLowIR) {
   }
 }
 
+TEST(InstructionDataAccesses, TransfersAndUpdatesKeepTheirMemoryAccesses) {
+  using Access = neverd::sdk::SessionTestAccess;
+  using neverd::Arch;
+  const auto Check = [](Arch Target, std::vector<uint8_t> Code, bool HasMemory,
+                        unsigned UpdateBytes = 0) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    SCOPED_TRACE(::testing::PrintToString(Code));
+    neverd::BinaryImage Image;
+    Image.Arch = Target;
+    Image.Bits =
+        Target == Arch::X64 ? neverd::Bitness::Bits64 : neverd::Bitness::Bits32;
+    if (Target == Arch::ARM)
+      Image.Mode = neverd::InstructionMode::ARM;
+    Image.Format = neverd::BinaryFormat::ELF;
+    neverd::Segment Text;
+    Text.VA = 0x1000;
+    Text.Flags =
+        neverd::SegmentFlags::Readable | neverd::SegmentFlags::Executable;
+    Text.Data = Code;
+    Text.Data.resize(0x30);
+    Text.Size = Text.FileSz = Text.Data.size();
+    Image.Segments.push_back(std::move(Text));
+    neverd::Decoder Decoder;
+    ASSERT_TRUE(Decoder.init(Image));
+    neverd::DecodedInsn Insn;
+    ASSERT_EQ(Decoder.decodeOne(Code.data(), Code.size(), 0x1000, Insn),
+              int(Code.size()));
+    SCOPED_TRACE(Insn.Id);
+    const auto All =
+        Access::instructionDataAccesses(Image, Decoder, Insn, false);
+    EXPECT_EQ(!All.empty(), HasMemory);
+    for (const auto &Ref : All)
+      EXPECT_EQ(Ref.first, 0x1020u);
+    EXPECT_EQ(Access::instructionDataAccesses(Image, Decoder, Insn, true), All);
+    if (UpdateBytes) {
+      const auto Flow = Access::instructionFlow(Image, Decoder, Insn);
+      ASSERT_EQ(All.size(), 2u);
+      EXPECT_EQ(All[0].second, UpdateBytes);
+      EXPECT_EQ(All[1].second, UpdateBytes);
+      ASSERT_GE(Flow.Refs.size(), 2u);
+      EXPECT_EQ(Flow.Refs[0].Kind, "read");
+      EXPECT_EQ(Flow.Refs[1].Kind, "write");
+    }
+  };
+  // Calls by address, by register and through a fixed slot.
+  Check(Arch::X64, {0xe8, 0x1b, 0, 0, 0}, false);
+  Check(Arch::X64, {0xff, 0xd0}, false);
+  Check(Arch::X64, {0xff, 0x15, 0x1a, 0, 0, 0}, true);
+  Check(Arch::X64, {0xff, 0x25, 0x1a, 0, 0, 0}, true);
+  Check(Arch::X64, {0x75, 0x1e}, false);
+  // Only the explicit stack operands have fixed addresses.
+  Check(Arch::X64, {0x68, 0x20, 0x10, 0, 0}, false);
+  Check(Arch::X64, {0xff, 0x35, 0x1a, 0, 0, 0}, true);
+  Check(Arch::X64, {0x8f, 0x05, 0x1a, 0, 0, 0}, true);
+  // EIP-relative and no-index SIB references are fixed. REX.X turns
+  // the same SIB bits into an R12 index with unknown value.
+  Check(Arch::X64, {0x67, 0x8b, 0x05, 0x19, 0, 0, 0}, true);
+  Check(Arch::X64, {0x8b, 0x04, 0xa5, 0x20, 0x10, 0, 0}, true);
+  Check(Arch::X64, {0x42, 0x8b, 0x04, 0xa5, 0x20, 0x10, 0, 0}, false);
+  Check(Arch::X64, {0x8b, 0x80, 0x20, 0x10, 0, 0}, false);
+  Check(Arch::X86, {0x67, 0x8b, 0x06, 0x20, 0x10}, true);
+  Check(Arch::X86, {0x67, 0x8b, 0x80, 0x20, 0x10}, false);
+  // A scalar vector load may use RIP, a displacement alone or a real R12
+  // index. The other vector operands below do not name fixed storage.
+  Check(Arch::X64, {0xf3, 0x0f, 0x10, 0x05, 0x18, 0, 0, 0}, true);
+  Check(Arch::X86, {0xf3, 0x0f, 0x10, 0x04, 0x25, 0x20, 0x10, 0, 0}, true);
+  Check(Arch::X64, {0xf3, 0x42, 0x0f, 0x10, 0x04, 0xa5, 0x20, 0x10, 0, 0},
+        false);
+  Check(Arch::X64, {0x0f, 0x11, 0x44, 0x24, 0x20}, false);
+  Check(Arch::X64, {0xc5, 0xf8, 0x58, 0xc1}, false);
+  Check(Arch::X64, {0x0f, 0x1f, 0x05, 0x19, 0, 0, 0}, false);
+  // Conditional moves and updates still read a fixed operand.
+  Check(Arch::X64, {0x0f, 0x44, 0x05, 0x19, 0, 0, 0}, true);
+  Check(Arch::X64, {0x0f, 0xc1, 0x05, 0x19, 0, 0, 0}, true, 4);
+  Check(Arch::X64, {0x0f, 0xb1, 0x48, 0x20}, false);
+  Check(Arch::X64, {0x0f, 0xa3, 0x48, 0x20}, false);
+  // LOCK XADD, XCHG and LOCK CMPXCHG each lower to one memory operation
+  // with both a read and a possible write at the same address.
+  Check(Arch::X64, {0xf0, 0x0f, 0xc1, 0x05, 0x18, 0, 0, 0}, true, 4);
+  Check(Arch::X86, {0x66, 0x87, 0x05, 0x20, 0x10, 0, 0}, true, 2);
+  Check(Arch::X64, {0x48, 0x87, 0x05, 0x19, 0, 0, 0}, true, 8);
+  Check(Arch::X64, {0xf0, 0x0f, 0xb0, 0x0d, 0x18, 0, 0, 0}, true, 1);
+  Check(Arch::X64, {0xf0, 0x0f, 0xc1, 0x40, 0x20}, false);
+  Check(Arch::X64, {0x65, 0x87, 0x04, 0x25, 0x20, 0x10, 0, 0}, false);
+  // Locked logic returns flags, and a locked bit operation returns the old
+  // bit. Neither result describes the size of the updated memory word.
+  Check(Arch::X64, {0xf0, 0x20, 0x0d, 0x19, 0, 0, 0}, true, 1);
+  Check(Arch::X64, {0xf0, 0x48, 0x09, 0x0d, 0x18, 0, 0, 0}, true, 8);
+  Check(Arch::X86, {0xf0, 0x66, 0x31, 0x0d, 0x20, 0x10, 0, 0}, true, 2);
+  Check(Arch::X64, {0xf0, 0x0f, 0xba, 0x2d, 0x17, 0, 0, 0, 3}, true, 4);
+  // A register bit index can move the access into a different word.
+  Check(Arch::X64, {0xf0, 0x0f, 0xab, 0x0d, 0x18, 0, 0, 0}, false);
+  // AADD has no result. CMPccXADD conditionally changes memory.
+  Check(Arch::X64, {0x48, 0x0f, 0x38, 0xfc, 0x0d, 0x17, 0, 0, 0}, true, 8);
+  Check(Arch::X64, {0xc4, 0xe2, 0x69, 0xe4, 0x0d, 0x17, 0, 0, 0}, true, 4);
+  Check(Arch::X86, {0x26, 0x0f, 0x38, 0xfc, 0x0d, 0x20, 0x10, 0, 0}, false);
+  // Read-modify-write followed by flag calculations. A conditional ARM
+  // load still reads its literal even with a guarded destination.
+  Check(Arch::X64, {0x83, 0x05, 0x19, 0, 0, 0, 1}, true);
+  Check(Arch::ARM, {0x18, 0x00, 0x9f, 0x15}, true);
+}
+
 TEST_F(SessionCAPITest, DataAccessWidthsWaitForAnImageDataConsumer) {
   std::string Bytes = accessWidthCacheELF();
   // The second function returns a scalar, while the first still reads an

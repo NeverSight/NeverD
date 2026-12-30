@@ -154,7 +154,7 @@ public:
                             const DecodedInsn &DI,
                             const TargetRegInfo *StackRegisters = nullptr,
                             LowUndefinedTransfer *Undefined = nullptr);
-  /// References needed by the width inventory. Skip x86 scalar forms whose
+  /// References needed by the width inventory. Skip x86 forms whose
   /// operands prove that the single instruction cannot access a fixed address.
   llvm::SmallVector<InstructionRef, 2>
   dataAccesses(const BinaryImage &Img, Decoder &Dec, const DecodedInsn &DI);
@@ -163,6 +163,11 @@ public:
   llvm::ArrayRef<LowOp> operations() const { return Ops; }
 
 private:
+  /// Lift one physical row into Ops. Return the delay-slot length, zero
+  /// for an ordinary instruction, or no value for an unlifted row.
+  std::optional<uint16_t> lift(const BinaryImage &Img, Decoder &Dec,
+                               const DecodedInsn &DI,
+                               LowUndefinedTransfer *Undefined);
   const libc::NoReturnTargetIndex *NoReturnTargets;
   std::vector<LowOp> Ops;
   // The physical listing's borrowed cs_insn must survive slot decoding.
