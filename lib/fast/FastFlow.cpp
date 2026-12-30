@@ -2562,28 +2562,28 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     }
     forEachUse(Body, S, Whole);
   };
-  // Code this reading does not have may read whatever solveLiveness() keeps
-  // live for it.
-  for (uint32_t Id : Graph.Order) {
-    const llvm::ArrayRef<Statement> Statements =
-        Body.statements(Body.Blocks[Id]);
-    if (Statements.empty() || !Statements.back().hasUnknownSuccessor())
-      continue;
-    const uint64_t Live = Statements.back().Jump == JumpKind::Runtime
-                              ? WrittenOut[Id]
-                              : ~uint64_t(0);
-    for (unsigned Bit = 0; Bit < Cells; ++Bit)
-      if ((Live >> Bit) & 1)
-        ReadsOut(Id, Bit, byteMask(Registers.cellBytes(Tracked[Bit])));
-  }
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
+    // Code this reading does not have may read whatever solveLiveness()
+    // keeps live for it.
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (!Statements.empty() && Statements.back().hasUnknownSuccessor()) {
+      const uint64_t Live = Statements.back().Jump == JumpKind::Runtime
+                                ? WrittenOut[Id]
+                                : ~uint64_t(0);
+      for (unsigned Bit = 0; Bit < Cells; ++Bit)
+        if ((Live >> Bit) & 1)
+          ReadsOut(Id, Bit, byteMask(Registers.cellBytes(Tracked[Bit])));
+    }
     for (uint32_t I = B.FirstStatement;
          I != B.FirstStatement + B.StatementCount; ++I)
       ReadBy(Body.Statements[I], I);
-    for (const CellValue &Held : Body.outs(B))
-      if (CellIndex[Held.Cell] >= 64 && liveOut(Id, Held.Cell))
-        Operand(Held.V, ~uint64_t(0));
+    // Only a live cell outside the masks adds a use here. Unread cells
+    // carry no demand, and tracked cells are visited as their bytes grow.
+    if (!Overflowed.empty())
+      for (const CellValue &Held : Body.outs(B))
+        if (CellIndex[Held.Cell] == Untracked && liveOut(Id, Held.Cell))
+          Operand(Held.V, ~uint64_t(0));
   }
   while (!Sought || (Sought & ~AtEntry)) {
     if (Work.empty()) {

@@ -4422,6 +4422,60 @@ TEST(FastDecompile, PropagatesWritesAndReadsAroundASelfLoop) {
   }
 }
 
+// A low-byte write flows through another cell before the branch reads it.
+// Beyond the liveness mask we know that the cell is live but have no byte
+// mask for it, so the move must keep the rest of the original word too.
+TEST(FastDecompile, TracksDemandAcrossTheLastCellOfTheLivenessMask) {
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1000;
+  Function.Instructions.resize(5);
+  for (unsigned I = 0; I < Function.Instructions.size(); ++I) {
+    auto &Insn = Function.Instructions[I];
+    Insn.Address = Function.Entry + I * 4;
+    Insn.Size = 4;
+    Insn.Leaves = I < 2 ? fast::Transfer::Jump : fast::Transfer::Return;
+    if (I < 2)
+      Insn.Target = Insn.Address + Insn.Size;
+  }
+  Function.Instructions[2].Leaves = fast::Transfer::ConditionalJump;
+  Function.Instructions[2].Target = Function.Instructions[4].Address;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 5u);
+
+  for (uint32_t Last : {63u, 64u}) {
+    fast::RegisterModel Registers;
+    Registers.CellCount = Last + 1;
+    Registers.StackPointer = 1;
+    fast::ValueGraph Values;
+    const auto Word = Values.entry(0, 0, 8);
+    const auto Updated = Values.piece(Word, Values.constant(7, 1), 0);
+    // Cells take their places in order of first use.
+    for (uint32_t Cell = 1; Cell < Last; ++Cell)
+      Values.entry(Cell, 2, 8);
+    const auto Moved = Values.entry(Last, 2, 8);
+    fast::FunctionBody Body;
+    Body.Blocks.resize(Graph.Blocks.size());
+    Body.Outs = {{0, Updated}, {Last, Values.entry(0, 1, 8)}};
+    Body.Blocks[0].OutCount = 1;
+    Body.Blocks[1].FirstOut = 1;
+    Body.Blocks[1].OutCount = 1;
+    Body.Blocks[2].StatementCount = 1;
+    auto &Branch = Body.Statements.emplace_back();
+    Branch.Kind = fast::StatementKind::Branch;
+    Branch.Block = 2;
+    Branch.A = Values.bytes(Moved, 0, 1);
+
+    fast::FunctionFlow Flow(Registers, Values);
+    Flow.analyze(Graph, Body, nullptr);
+    ASSERT_EQ(Flow.indexOf(Last) < 64, Last < 64);
+    ASSERT_TRUE(Flow.liveOut(1, Last));
+    ASSERT_TRUE(Flow.liveOut(0, 0));
+    EXPECT_EQ(Flow.narrowWrites(Graph, Body, Values), Last < 64);
+    EXPECT_EQ(Body.Outs[0].V == Updated, Last >= 64);
+  }
+}
+
 // The entry and the two direct jumps name instruction indices 2, 4 and
 // 0, which become blocks 1, 2 and 0. A missing destination has no edge.
 TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
