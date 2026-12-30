@@ -354,8 +354,13 @@ void HighCWriter::writeRegistrationEntryDeclarations(
           "action:\n"
           " * the frame pointer of the parent invocation whose state it "
           "unwinds. */\n"
+          "#if defined(__i386__) && (defined(__clang__) || defined(__GNUC__))\n"
+          "#define __neverd_x86_callback_ebp(parent, action) "
+          "((uint32_t)(uintptr_t)__builtin_frame_address(1))\n"
+          "#else\n"
           "extern uint32_t __neverd_x86_callback_ebp(uint32_t parent, "
-          "uint32_t action);\n\n";
+          "uint32_t action);\n"
+          "#endif\n\n";
   bool Used = false;
   for (const auto &Func : Funcs) {
     // Resuming an outer catch reuses its original invocation's ESP. Bind

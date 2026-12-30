@@ -40586,6 +40586,35 @@ TEST(HighCPointerAddresses, AnX86UnwindActionReadsItsParentsFrame) {
   EXPECT_EQ(Action.find("__builtin_trap"), std::string::npos) << Action;
   EXPECT_NE(Unit.find("extern uint32_t __neverd_x86_callback_ebp("),
             std::string::npos);
+  const auto Declaration = Unit.find("/* EH view intrinsic: EBP");
+  ASSERT_NE(Declaration, std::string::npos);
+  const auto End = Unit.find("\n\n", Declaration);
+  ASSERT_NE(End, std::string::npos);
+  const auto Body = Action.find("__attribute__((noinline)) void sub_402870(");
+  ASSERT_NE(Body, std::string::npos) << Action;
+  const auto Close = Action.find("\n}", Body);
+  ASSERT_NE(Close, std::string::npos);
+  std::string Source =
+      "#include <stdint.h>\n" + Unit.substr(Declaration, End + 2 - Declaration);
+  Source += R"(
+static volatile uintptr_t observed;
+static void sub_401020(uintptr_t object) { observed = object; }
+)";
+  Source += Action.substr(Body, Close + 2 - Body);
+  Source += R"(
+int main(void) {
+  uintptr_t parent = (uintptr_t)__builtin_frame_address(0);
+  sub_402870();
+  return observed != parent - 0x14;
+}
+)";
+  source_call_execution_test::checkSyntax(
+      Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Source, {"-m32", Level, "-fomit-frame-pointer"});
+#endif
 }
 
 TEST(HighCPointerAddresses, AnX86FrameWithNoTryKeepsItsGuardAtTheSavedSlot) {

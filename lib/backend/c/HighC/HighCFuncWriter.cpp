@@ -7899,6 +7899,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     };
     if (!RecordEntry)
       WriteCare();
+    // The runtime enters an unwind action with its parent's EBP. Reading
+    // the saved frame link requires the action's own prologue.
+    if (UnwindActionParent != InvalidVA)
+      OS << "__attribute__((noinline)) ";
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
