@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "ReplyVersions.h"
 #include "models/ProviderCodec.h"
 #include "project/EvidenceStore.h"
 #include "project/ImageStore.h"
@@ -77,13 +78,6 @@ bool reviseQueue(QJsonObject &conversation, const QString &id,
   return false;
 }
 
-QString messagePrompt(const QJsonObject &message) {
-  ConversationInput input;
-  input.Text = message["text"].toString();
-  input.Context = message["context"].toArray();
-  return input.prompt();
-}
-
 // Only retained turns participate in future requests. Never reconstruct a
 // compacted turn from the transcript or change a run's original audit files.
 bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
@@ -112,11 +106,16 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     const bool requestOnly = group.value("requestOnly").toBool();
     if (requestOnly && (!user || !group.contains("runId")))
       continue;
-    if (group.contains("runId")
-            ? group["runId"] != run
-            : (i != legacy || group["prompt"] != messagePrompt(question) ||
-               group["answer"] != reply["text"]))
+    if (group.contains("runId")) {
+      if (group["runId"] != run)
+        continue;
+    } else if (group.contains("messageId")) {
+      if (group["messageId"] != reply["id"])
+        continue;
+    } else if (i != legacy || group["prompt"] != messagePrompt(question) ||
+               group["answer"] != reply["text"]) {
       continue;
+    }
 
     const auto prompt =
         user ? messagePrompt(change) : group["prompt"].toString();
@@ -654,6 +653,126 @@ QVariantMap HarnessController::usageReport(bool side,
                               chatModel(side), tariff);
 }
 
+bool HarnessController::regenerateAnswer(const QString &answerId, bool side) {
+  return changeReply(answerId, side, std::nullopt, std::nullopt);
+}
+bool HarnessController::editAndResend(const QString &questionId,
+                                      const QString &text, bool side) {
+  return !text.trimmed().isEmpty() &&
+         changeReply(questionId, side, text, std::nullopt);
+}
+bool HarnessController::selectReplyVersion(const QString &answerId, int index,
+                                           bool side) {
+  return changeReply(answerId, side, std::nullopt, index);
+}
+
+bool HarnessController::changeReply(const QString &id, bool side,
+                                    const std::optional<QString> &edit,
+                                    const std::optional<int> &selection) {
+  const auto session = activeSession();
+  const auto *project = findProject(ActiveId);
+  auto *chat = side ? sideChat() : nullptr;
+  if (id.isEmpty() || !project || (side && !chat) || WorkbenchClient ||
+      !WorkbenchAttachment.isEmpty() || WritingProjects.contains(ActiveId) ||
+      !SessionIndexes.value(ActiveId).visible(session.Id) || reviewBusy() ||
+      sessionBusy(session, true))
+    return false;
+  auto revision = side ? chat->revisionSource() : activeConversation();
+  const auto rows = revision.value("messages").toArray();
+  qsizetype start = -1;
+  for (qsizetype i = 0; i < rows.size(); ++i) {
+    const auto row = rows.at(i).toObject();
+    const auto status = row.value("status");
+    if (status == "save_pending" || status == "pending" || status == "running")
+      return false;
+    if (row["id"] == id) {
+      if (start >= 0 || (!edit && i == 0))
+        return false;
+      start = edit ? i : i - 1;
+    }
+  }
+  if (start < 0 || start + 1 >= rows.size())
+    return false;
+  const auto question = rows.at(start).toObject();
+  if (!isReplyPair(question, rows.at(start + 1).toObject()))
+    return false;
+
+  // One slot is live in messages. Save only the replaced suffix, including
+  // its follow-ups. Nested version sets follow their question IDs, so they
+  // survive changing a much earlier reply without copying the shared prefix.
+  auto groups = revision.value("replyVersions").toObject();
+  const auto questionId = question["id"].toString();
+  auto group = groups.take(questionId).toObject();
+  auto versions = group["versions"].toArray();
+  const int current = group["current"].toInt();
+  if (versions.isEmpty())
+    versions.append(QJsonArray{});
+  if (selection && (*selection < 0 || *selection >= versions.size() ||
+                    *selection == current))
+    return false;
+  QJsonArray before, previous;
+  for (qsizetype i = 0; i < rows.size(); ++i)
+    (i < start ? before : previous).append(rows.at(i));
+  versions[current] = previous;
+  QString nextId;
+  QString error;
+  std::optional<ConversationInput> input;
+  if (selection) {
+    const auto next = versions.at(*selection).toArray();
+    nextId = next.first().toObject()["id"].toString();
+    for (const auto &row : next)
+      before.append(row);
+    versions[*selection] = QJsonArray{};
+    group["current"] = *selection;
+  } else {
+    // Validate the originally captured references, not the editor's draft.
+    // The normal send path will also recheck object, bindings and model.
+    auto source = question;
+    if (!source.contains("context"))
+      source["context"] = QJsonArray{};
+    const auto original = ConversationInput::fromJson(source, error);
+    if (!original) {
+      emit operationError(error);
+      return false;
+    }
+    input =
+        ConversationInput::capture(edit.value_or(original->Text),
+                                   original->ObjectId, original->Context, true);
+    input->TextRecovery = original->TextRecovery;
+    nextId = input->Id;
+    group["current"] = versions.size();
+    versions.append(QJsonArray{});
+    // Only stage this item in the local copy. The composer, recovery flag,
+    // attachments and saved draft stay put. Persist once the pair exists.
+    revision["pendingInputs"] = QJsonArray{input->toJson()};
+    revision["queuePaused"] = false;
+  }
+  group["versions"] = versions;
+  groups[nextId] = group;
+  revision["replyVersions"] = groups;
+  revision["messages"] = before;
+  revision.remove("chatReceipt");
+
+  if (input) {
+    const auto started =
+        side ? startSideRequest("queue", revision)
+             : beginRequest(session, input->prompt(), input->ObjectId, false,
+                            input->toJson(), revision);
+    // A local start failure after publication is a real, switchable
+    // failed answer. A preflight rejection never touched the transcript.
+    return started || (side ? chat->revisionSource() : activeConversation())
+                          .value("replyVersions")
+                          .toObject()
+                          .contains(nextId);
+  }
+  if (!chat)
+    return commitConversation(session, revision, true);
+  if (chat->commitRevision(chatModel(true), revision, error))
+    return true;
+  emit operationError(error);
+  return false;
+}
+
 bool HarnessController::editMessage(const QString &id, const QString &text,
                                     bool side) {
   if (side) {
@@ -704,14 +823,22 @@ bool SideChat::editMessage(const QString &id, const QString &text) {
 }
 
 bool HarnessController::commitConversation(const SessionKey &session,
-                                           const QJsonObject &value) {
+                                           const QJsonObject &value,
+                                           bool revised) {
   QString error;
   const auto *project = findProject(session.ProjectId);
   if (!project)
     return false;
-  if (!ProjectStore::saveConversation(
-          *project, ResearchRuntime::autosave(value, Runtimes.value(session)),
-          error, session.Id)) {
+  auto *runtime = Runtimes.value(session);
+  QJsonObject usage;
+  QString message;
+  const bool saved =
+      revised ? saveReplyRevision(*project, session.Id, effectiveModel(session),
+                                  value, usage, message, error)
+              : ProjectStore::saveConversation(
+                    *project, ResearchRuntime::autosave(value, runtime), error,
+                    session.Id);
+  if (!saved) {
     emit operationError(error);
     return false;
   }
@@ -719,7 +846,11 @@ bool HarnessController::commitConversation(const SessionKey &session,
       Conversations.value(session)["messages"].toArray().isEmpty() &&
       !value["messages"].toArray().isEmpty();
   Conversations[session] = value;
-  if (firstMessage)
+  if (revised && runtime)
+    runtime->messageEdited(usage);
+  if (!message.isEmpty())
+    emit notice(message);
+  if (firstMessage || revised)
     emit workspaceChanged();
   if (session == activeSession()) {
     DraftTimer.stop();

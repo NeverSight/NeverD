@@ -169,6 +169,8 @@ public:
   /// Ask the CLI to write later messages in interface \p language.
   void setLanguage(const QString &language);
   Q_INVOKABLE QString pathFromUrl(const QString &url) const;
+  Q_INVOKABLE QString fileLinkPath(const QString &link) const;
+  Q_INVOKABLE bool revealFileLink(const QString &link, const QString &expected);
   Q_INVOKABLE QString shortcutText(const QString &sequence) const;
 #define HARNESS_PROPERTY(Type, Name, Signal)                                   \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
@@ -315,6 +317,11 @@ public:
   Q_INVOKABLE QVariantMap usageReport(bool side, const QVariantMap &tariff);
   Q_INVOKABLE bool manageCompaction(bool side, const QString &runId,
                                     const QString &action);
+  Q_INVOKABLE bool regenerateAnswer(const QString &answerId, bool side);
+  Q_INVOKABLE bool editAndResend(const QString &questionId, const QString &text,
+                                 bool side);
+  Q_INVOKABLE bool selectReplyVersion(const QString &answerId, int index,
+                                      bool side);
   Q_INVOKABLE bool editMessage(const QString &id, const QString &text,
                                bool side);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);

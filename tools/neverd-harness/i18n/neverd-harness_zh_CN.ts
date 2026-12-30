@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>复制 %1 轮完整对话 · 跳过 %2 条消息</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>重新回答</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>编辑后重发</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>上一个回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>下一个回答</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>第 %1 个回答，共 %2 个</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>未能重新发送这个问题。</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>在侧边聊天中追问</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>在文件夹中显示</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>复制文件路径</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Notes, scripts and reports appear here.</source>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>本次选择仅生效一次，无法保存项目设置：%1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>请先完成待处理的操作，再切换回答。</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>完整对话仍可查看。模型上下文空间不足，未包含较早的消息。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>无法创建目录：%1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>无法在文件夹中显示此文件。</translation>
     </message>
 </context>
 <context>

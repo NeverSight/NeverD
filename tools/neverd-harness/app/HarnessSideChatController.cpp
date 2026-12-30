@@ -11,11 +11,14 @@
 #include "Config.h"
 #include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "ReplyVersions.h"
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QList>
 #include <QUuid>
 
 namespace neverd::harness {
@@ -186,13 +189,27 @@ QJsonObject branchMessage(const QJsonObject &m) {
                      {"objectId", ""}};
 }
 
+enum class HistoryScope { NewThread, SameChat };
+
 // Unlike an ordinary side branch, an independent thread ends at a completed
 // answer. An unfinished, failed or partial turn's question must not turn into
 // a fresh instruction on the new thread. Keep steering messages with the turn.
 QVariantMap threadPrefix(const QString &project, const QString &session,
                          const QJsonArray &source, const QString &through,
-                         QJsonArray &kept) {
+                         QJsonArray &kept,
+                         HistoryScope scope = HistoryScope::NewThread) {
   QJsonArray questions;
+  const auto appendQuestion = [&](const QJsonObject &message) {
+    if (message["status"] != "saved")
+      return;
+    auto question = branchMessage(message);
+    // A new thread inherits only the text. Within this chat the original
+    // references still belong to their question, not to the current draft.
+    if (scope == HistoryScope::SameChat && !message["inherited"].toBool())
+      question["text"] = messagePrompt(message);
+    if (!question["text"].toString().trimmed().isEmpty())
+      questions.append(question);
+  };
   qsizetype end = 0;
   int turns = 0;
   bool found = false;
@@ -204,16 +221,22 @@ QVariantMap threadPrefix(const QString &project, const QString &session,
         return {};
       continue;
     }
-    const bool text = !message["text"].toString().trimmed().isEmpty();
     if (message["role"] == "user") {
       if (selected)
         return {};
-      if (text && message["status"] == "saved")
-        questions.append(branchMessage(message));
+      appendQuestion(message);
       continue;
     }
+    if (scope == HistoryScope::SameChat && message["role"] == "assistant") {
+      // Storage appends corrections after the running answer. Restore
+      // them with that answer, not as instructions for the next question.
+      while (index + 1 < source.size() &&
+             source.at(index + 1).toObject()["inputKind"] == "steer")
+        appendQuestion(source.at(++index).toObject());
+    }
     if (message["role"] == "assistant" && message["status"] == "succeeded" &&
-        text && !questions.isEmpty()) {
+        !message["text"].toString().trimmed().isEmpty() &&
+        !questions.isEmpty()) {
       for (const auto &question : std::as_const(questions))
         kept.append(question);
       kept.append(branchMessage(message));
@@ -225,7 +248,8 @@ QVariantMap threadPrefix(const QString &project, const QString &session,
     }
     questions = {};
   }
-  if (!turns || (!through.isEmpty() && !found))
+  if (scope == HistoryScope::SameChat || !turns ||
+      (!through.isEmpty() && !found))
     return {};
   const auto stamp = QJsonDocument(QJsonArray{project, session, kept})
                          .toJson(QJsonDocument::Compact);
@@ -241,7 +265,100 @@ QVariantMap threadPrefix(const QString &project, const QString &session,
                QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
                    .toHex())}};
 }
+
+// A version can restore a transcript much larger than router/context.json.
+// Keep the transcript intact. Count backwards by complete public exchanges,
+// then use the actual serialized router size, including provider framing, to
+// choose the longest suffix that can be saved. Never cut a question in half.
+QJsonObject replyHistory(const ModelProfile &profile, const QJsonArray &rows,
+                         QString &notice) {
+  QList<qsizetype> starts{rows.size()};
+  qint64 remaining = kMaxStateBytes;
+  for (auto i = rows.size(); i > 0;) {
+    const auto row = rows.at(--i).toObject();
+    // Each character requires at least one byte, even before JSON escaping.
+    remaining -= row["text"].toString().size();
+    if (remaining < 0)
+      break;
+    if (i == 0 || rows.at(i - 1).toObject()["role"] == "assistant")
+      starts.append(i);
+  }
+  const auto build = [&](qsizetype count) {
+    const auto first = starts.at(count);
+    if (first == 0)
+      return HarnessLoop::publicHistory(profile, rows);
+    QJsonArray suffix;
+    for (auto i = first; i < rows.size(); ++i)
+      suffix.append(rows.at(i));
+    return HarnessLoop::publicHistory(profile, suffix);
+  };
+  qsizetype kept = 0, limit = starts.size() - 1;
+  auto context = build(limit);
+  if (QJsonDocument(context).toJson().size() <= kMaxStateBytes) {
+    kept = limit;
+  } else {
+    context = build(0);
+    while (kept + 1 < limit) {
+      const auto count = (kept + limit) / 2;
+      const auto candidate = build(count);
+      if (QJsonDocument(candidate).toJson().size() <= kMaxStateBytes) {
+        kept = count;
+        context = candidate;
+      } else {
+        limit = count;
+      }
+    }
+  }
+  if (starts.at(kept) != 0)
+    notice = HarnessController::tr(
+        "The full conversation is visible. Earlier messages no longer fit in "
+        "the model context.");
+  return context;
+}
 } // namespace
+
+bool saveReplyRevision(const Project &project, const QString &session,
+                       const ModelProfile &profile,
+                       const QJsonObject &conversation, QJsonObject &usage,
+                       QString &notice, QString &error) {
+  const auto path = QDir(ProjectStore::sessionDirectory(project, session))
+                        .filePath("router/context.json");
+  QJsonObject previous;
+  if (!ProjectStore::readJson(path, previous, error, true))
+    return false;
+  for (const auto &item : previous.value("groups").toArray()) {
+    const auto group = item.toObject();
+    if (group.contains("pendingReport") || group.contains("pendingEffect")) {
+      error = HarnessController::tr(
+          "Finish the pending action before changing answers.");
+      return false;
+    }
+  }
+  // Keep only completed public turns of the chosen continuation. In
+  // particular, an HTTP diagnostic, the new running pair, stale tool calls
+  // and the former continuation must not enter the next model request.
+  QJsonArray publicRows;
+  threadPrefix(project.Id, session, conversation.value("messages").toArray(),
+               {}, publicRows, HistoryScope::SameChat);
+  const auto context = replyHistory(profile, publicRows, notice);
+  const bool existed = QFileInfo::exists(path);
+  if (!ProjectStore::writeJson(path, context, error))
+    return false;
+  if (!ProjectStore::saveConversation(project, conversation, error, session)) {
+    QString rollback;
+    if (existed) {
+      if (!ProjectStore::writeJson(path, previous, rollback))
+        error += "\n" + rollback;
+    } else {
+      QFile file(path);
+      if (!file.remove())
+        error += "\n" + file.errorString();
+    }
+    return false;
+  }
+  usage = context["usage"].toObject();
+  return true;
+}
 
 QJsonArray HarnessController::completedHistory(bool side) const {
   const auto *chat = side ? sideChat() : nullptr;
@@ -804,6 +921,10 @@ bool HarnessController::selectSideChat(const QString &id) {
 }
 bool HarnessController::sendSideRequest() { return submitSideRequest("queue"); }
 bool HarnessController::submitSideRequest(const QString &mode) {
+  return startSideRequest(mode, {});
+}
+bool HarnessController::startSideRequest(const QString &mode,
+                                         const QJsonObject &revision) {
   const auto *project = findProject(ActiveId);
   auto *chat = sideChat();
   if (!project || !chat)
@@ -826,8 +947,13 @@ bool HarnessController::submitSideRequest(const QString &mode) {
   }
   chat->updateProject(*project);
   foregroundStarted();
-  if (!chat->send(profile, std::move(key), resolveMcp(),
-                  sharedMemoryFor(*project), error, mode)) {
+  const bool sent =
+      revision.isEmpty()
+          ? chat->send(profile, std::move(key), resolveMcp(),
+                       sharedMemoryFor(*project), error, mode)
+          : chat->startNext(profile, std::move(key), resolveMcp(),
+                            sharedMemoryFor(*project), error, revision);
+  if (!sent) {
     if (!error.isEmpty())
       emit operationError(error);
     return false;

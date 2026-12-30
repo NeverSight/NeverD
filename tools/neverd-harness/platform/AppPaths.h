@@ -1,4 +1,4 @@
-//===- AppPaths.h - Portable Harness paths ------------------------*- C++ -*-===//
+//===- AppPaths.h - Portable Harness paths ----------------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -26,6 +26,9 @@ QString localPath(const QString &pathOrUrl);
 /// host. Windows authenticates to that machine as soon as such a path is
 /// resolved, so a path a model supplied is checked before any file call.
 bool isRemotePath(const QString &path);
+/// Resolve a rendered link to an existing project file. Never contact a
+/// remote host, return project state, or follow a link out of the project.
+QString projectFileLink(const QString &directory, const QString &link);
 /// Whether \p relative stays inside the directory it is resolved against:
 /// not empty, not absolute, no drive letter, no ".." step and not remote.
 bool isContainedRelativePath(const QString &relative);

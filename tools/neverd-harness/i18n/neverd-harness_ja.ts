@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>完了したターン：%1 · コピーしないメッセージ：%2</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>もう一度回答する</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>編集して再送信</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>前の回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>次の回答</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>%2 件中 %1 件目の回答</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>質問を再送信できませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>サイドチャットで追加質問</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>フォルダーに表示</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>ファイルのパスをコピー</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Notes, scripts and reports appear here.</source>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>今回の選択は一度だけ有効です。プロジェクト設定を保存できませんでした：%1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>保留中の操作を完了してから回答を切り替えてください。</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>会話全体を表示しています。古いメッセージはモデルのコンテキストに収まりませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>ディレクトリを作成できません：%1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>ファイルをフォルダーに表示できませんでした。</translation>
     </message>
 </context>
 <context>

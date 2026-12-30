@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>إعادة إنشاء الإجابة</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>تعديل وإعادة إرسال</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>الإجابة %1 من %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>تعذّرت إعادة إرسال هذا السؤال.</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>المتابعة في دردشة جانبية</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>إظهار في المجلد</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>نسخ مسار الملف</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Notes, scripts and reports appear here.</source>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>يسري هذا القرار مرة واحدة فقط. تعذّر حفظ تفضيل المشروع: %1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>أكمل الإجراء المعلّق قبل تبديل الإجابات.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>لا تزال المحادثة كاملة ظاهرة. لم تعد هناك مساحة للرسائل الأقدم في سياق النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>تعذّر إنشاء المجلد: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>تعذّر إظهار هذا الملف في مجلده.</translation>
     </message>
 </context>
 <context>

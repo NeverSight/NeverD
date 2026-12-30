@@ -1040,6 +1040,27 @@ messages and the original run record stay intact. Saving does not send a
 request. The conversation and its Markdown export mark changed messages
 **Edited**.
 
+In the standalone workspace, choose **Regenerate answer** under a reply
+to ask the same question again, including after a failed request. To change
+the question first, use its pencil or **Message actions → Edit and resend**
+on the reply. Choose **Edit and resend** in the editor to actually send.
+**Save** and the keyboard shortcut still only edit the text. A retry uses
+the current chat's model settings and the original question's references,
+not the draft in the composer. Wait for queued or pending work to finish.
+
+The new answer appears in place. Use the arrows beside the answer number
+to switch between versions without making another request or creating a
+chat. Each version keeps its question and subsequent conversation. If you
+retry an earlier question, switch back to the original answer to see its
+follow-ups again. Reopening the chat restores the selected version. Markdown
+export and new questions follow that selection. Switching versions rebuilds
+context from completed public turns. If they exceed local context storage,
+Harness tells you and keeps the most recent complete exchanges that fit
+for the model. The transcript remains available in full. Switching does
+not replay tools, undo file changes, erase project memory or remove past
+runs. Use the separate branch or rewind commands when you want another
+chat.
+
 Only edit an idle chat's own messages, not inherited snapshots, goal rounds
 or steering inputs. A retained edited turn supplies its public question and
 answer to future requests instead of replaying the original tool exchange.
@@ -3150,6 +3171,12 @@ not compact the model context. Each file retains its 8 MiB limit; editing
 and export materialize at most 128 MiB of stored transcript per chat.
 Both desktop clients can restore their own segmented transcripts without
 raising the 16 MiB limit on individual protocol frames.
+
+A standalone chat with alternate answers uses a v3 index. It records which
+version is selected at each revised question and stores the other versions
+with their follow-ups in the same transcript store. They count toward the
+same size limits. Only the selected conversation and version positions travel
+to the view. Chats without alternatives continue to use v1 or v2.
 
 Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
 An object receives a separate local ID in every project, even when its file hash
@@ -5723,8 +5750,14 @@ Markdown project files use the same renderer. Other text files remain
 literal, with optional wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
-current project open in the preview. Standalone file previews and recognized
-Markdown code blocks share local, theme-aware lexical highlighting, including
+current project open in the preview. Right-click a link to an existing project
+file in a standalone reply or Markdown preview and choose **Show in folder**
+or **Copy file path**.
+The first reveals the file in Finder or Explorer, or opens its containing
+directory. It never launches the linked file. Web links, missing files,
+private Harness state and links outside the project do not offer these actions.
+
+Standalone file previews and recognized Markdown code blocks share local, theme-aware lexical highlighting, including
 scripts and styles inside HTML. This does not start a language server or
 use a model. Unrecognized fences stay plain.
 

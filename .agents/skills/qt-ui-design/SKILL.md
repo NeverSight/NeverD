@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.156"
+  version: "1.157"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Center the empty workspace, separate one-time decisions from project defaults and compare saved copies in place."
+  changelog: "Keep answer revisions in the same chat, distinguish Save from resend and reveal project files from their links."
 ---
 # Qt UI Design
 

@@ -13,6 +13,7 @@ TextEdit {
     property bool streaming: false
     property bool ready: false
     signal linkRequested(string link)
+    property var fileLinkClient: null
     property bool canReference: false
     property bool canAskSide: false
     signal referenceRequested(string text, int start)
@@ -265,17 +266,77 @@ TextEdit {
         acceptedButtons: Qt.RightButton
         onClicked: mouse => {
             messageMenu.codePosition = view.positionAt(mouse.x, mouse.y)
-            messageMenu.popup()
+            // Use the actual Markdown destination, not a guessed filename
+            // from the label or the last link the mouse happened to cross.
+            const link = view.linkAt(mouse.x, mouse.y)
+            messageMenu.link = link
+            messageMenu.filePath = link && typeof view.fileLinkClient?.fileLinkPath === "function"
+                                   ? view.fileLinkClient.fileLinkPath(link) : ""
+            // Keep the file name in sight above its menu.
+            const line = messageMenu.filePath ? view.positionToRectangle(messageMenu.codePosition) : null
+            messageMenu.popup(view, mouse.x, line ? line.y + line.height : mouse.y)
         }
     }
     ThemedMenu {
         id: messageMenu
+        objectName: "renderedTextMenu"
         property int codePosition: 0
-        ThemedMenuItem { text: qsTr("Copy selected text"); enabled: view.selectedText.length > 0; onTriggered: view.copy() }
-        ThemedMenuItem { text: qsTr("Copy code block"); enabled: renderer.hasCodeAt(messageMenu.codePosition); onTriggered: renderer.copyCodeAt(messageMenu.codePosition) }
-        ThemedMenuItem { text: qsTr("Copy original text"); onTriggered: view.copyMessage() }
-        ThemedSeparator { visible: view.canReference || view.canAskSide }
-        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.attachSelection() }
-        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.askAboutSelection() }
+        property string link: ""
+        property string filePath: ""
+        // A link with no text selected needs only the file actions and
+        // the original message, not a stack of unavailable selection tools.
+        readonly property bool showSelection: !filePath || view.selectedText.length > 0
+        ThemedMenuItem {
+            objectName: "showLinkedFile"
+            visible: !!messageMenu.filePath
+            enabled: visible
+            glyph: "folder"
+            wrapLabel: true
+            text: qsTr("Show in folder")
+            onTriggered: view.fileLinkClient?.revealFileLink(messageMenu.link, messageMenu.filePath)
+        }
+        ThemedMenuItem {
+            objectName: "copyLinkedPath"
+            visible: !!messageMenu.filePath
+            enabled: visible
+            glyph: "copy"
+            wrapLabel: true
+            text: qsTr("Copy file path")
+            onTriggered: {
+                if (view.fileLinkClient?.fileLinkPath(messageMenu.link) === messageMenu.filePath)
+                    renderer.copyText(messageMenu.filePath)
+            }
+        }
+        ThemedSeparator { visible: !!messageMenu.filePath }
+        ThemedMenuItem {
+            visible: messageMenu.showSelection
+            text: qsTr("Copy selected text")
+            enabled: view.selectedText.length > 0
+            onTriggered: view.copy()
+        }
+        ThemedMenuItem {
+            visible: !messageMenu.filePath || enabled
+            text: qsTr("Copy code block")
+            enabled: renderer.hasCodeAt(messageMenu.codePosition)
+            onTriggered: renderer.copyCodeAt(messageMenu.codePosition)
+        }
+        ThemedMenuItem {
+            glyph: messageMenu.filePath ? "file" : ""
+            text: qsTr("Copy original text")
+            onTriggered: view.copyMessage()
+        }
+        ThemedSeparator { visible: messageMenu.showSelection && (view.canReference || view.canAskSide) }
+        ThemedMenuItem {
+            visible: view.canReference && messageMenu.showSelection
+            text: qsTr("Attach as reference")
+            enabled: view.selectedText.length > 0
+            onTriggered: view.attachSelection()
+        }
+        ThemedMenuItem {
+            visible: view.canAskSide && messageMenu.showSelection
+            text: qsTr("Follow up in side chat")
+            enabled: view.selectedText.length > 0
+            onTriggered: view.askAboutSelection()
+        }
     }
 }

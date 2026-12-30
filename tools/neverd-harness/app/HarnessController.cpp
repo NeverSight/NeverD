@@ -662,7 +662,12 @@ QVariantMap HarnessController::selectedObject() const {
 }
 
 QVariantList HarnessController::messages() const {
-  return activeConversation().value("messages").toArray().toVariantList();
+  // The workbench computes deltas against its raw preview. Adding standalone
+  // version controls there would invalidate edit handles on the first click.
+  const auto conversation = activeConversation();
+  if (WorkbenchClient)
+    return conversation.value("messages").toArray().toVariantList();
+  return visibleMessages(conversation, false);
 }
 
 bool HarnessController::flush(QString &error) {
@@ -2176,33 +2181,14 @@ void HarnessController::openTextLink(const QString &link) {
   const auto *project = findProject(ActiveId);
   if (!project)
     return;
-  QString path;
-  if (url.isLocalFile())
-    path = url.toLocalFile();
-  else if (url.isRelative())
-    path = url.path();
-  else if (link.size() > 2 && link[1] == ':' && link[0].isLetter())
-    path = link;
-  else {
+  if (!url.isLocalFile() && !url.isRelative() &&
+      !(link.size() > 2 && link[1] == ':' && link[0].isLetter())) {
     emit operationError(
         tr("This type of link cannot be opened from the conversation."));
     return;
   }
-  // A model wrote the link; a network path would contact its host.
-  if (isRemotePath(link) || isRemotePath(path)) {
-    emit operationError(tr("File links must point to an existing text file in "
-                           "the current project."));
-    return;
-  }
-  const QString root = QFileInfo(project->Directory).canonicalFilePath();
-  const QString target =
-      QFileInfo(QDir(root).absoluteFilePath(path)).canonicalFilePath();
-#ifdef Q_OS_WIN
-  constexpr auto caseSensitivity = Qt::CaseInsensitive;
-#else
-  constexpr auto caseSensitivity = Qt::CaseSensitive;
-#endif
-  if (target.isEmpty() || !target.startsWith(root + '/', caseSensitivity)) {
+  const auto target = projectFileLink(project->Directory, link);
+  if (target.isEmpty()) {
     emit operationError(tr("File links must point to an existing text file in "
                            "the current project."));
     return;

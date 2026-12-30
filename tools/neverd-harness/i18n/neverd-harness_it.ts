@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Scambi completati: %1 · Messaggi non copiati: %2</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Rigenera risposta</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Modifica e reinvia</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Risposta precedente</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Risposta successiva</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Risposta %1 di %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Non è stato possibile reinviare la domanda.</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Approfondisci in una chat laterale</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Mostra nella cartella</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copia percorso del file</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Qui compaiono note, script e rapporti.</translation>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>Questa scelta vale solo per questa volta. Impossibile salvare la preferenza del progetto: %1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Completa l’azione in sospeso prima di cambiare risposta.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>La conversazione completa è ancora visibile. I messaggi meno recenti non rientrano più nel contesto del modello.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Impossibile creare la directory: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Non è stato possibile mostrare il file nella cartella.</translation>
     </message>
 </context>
 <context>

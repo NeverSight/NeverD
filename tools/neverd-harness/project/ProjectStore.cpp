@@ -30,6 +30,7 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QList>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -221,6 +222,122 @@ bool writeState(const QString &path, const QByteArray &bytes, QString &error,
 // prefix parts are local to this chat. Older clients must reject the index
 // rather than mistaking the tail for the entire conversation.
 constexpr int kSegmentedVersion = 2;
+// A v3 index keeps alternate continuations ahead of the live transcript on
+// disk. The count table lets the same segment limits, atomic commit and
+// cleanup cover every version. Never expose that flattened stream to a client.
+constexpr int kReplyVersion = 3;
+QJsonObject encodeReplies(QJsonObject conversation) {
+  const auto groups = conversation.take("replyVersions").toObject();
+  if (groups.isEmpty())
+    return conversation;
+  QJsonArray rows, index;
+  for (auto it = groups.begin(); it != groups.end(); ++it) {
+    const auto group = it.value().toObject();
+    QJsonArray lengths;
+    for (const auto &choice : group["versions"].toArray()) {
+      const auto suffix = choice.toArray();
+      lengths.append(suffix.size());
+      for (const auto &row : suffix)
+        rows.append(row);
+    }
+    index.append(QJsonObject{
+        {"id", it.key()}, {"current", group["current"]}, {"lengths", lengths}});
+  }
+  for (const auto &row : conversation.value("messages").toArray())
+    rows.append(row);
+  conversation["messages"] = rows;
+  conversation["replyIndex"] = index;
+  conversation["version"] = kReplyVersion;
+  return conversation;
+}
+
+bool decodeReplies(QJsonObject &conversation) {
+  const auto index = conversation.take("replyIndex").toArray();
+  const auto rows = conversation.value("messages").toArray();
+  if (index.isEmpty())
+    return false;
+  QSet<QString> ids;
+  for (const auto &row : rows) {
+    const auto id = row.toObject()["id"].toString();
+    if (ids.contains(id))
+      return false;
+    ids.insert(id);
+  }
+  // A later turn may itself have alternatives. Its active question can
+  // live in a saved continuation until the earlier answer is selected.
+  QJsonObject groups;
+  qsizetype offset = 0;
+  const auto extract = [&](qsizetype length, bool inactive, QJsonArray &part) {
+    if (length < 2 || length > rows.size() - offset)
+      return false;
+    const auto end = offset + length;
+    for (; offset < end; ++offset) {
+      const auto row = rows.at(offset).toObject();
+      if (inactive &&
+          (row["status"] == "running" || row["status"] == "pending" ||
+           row["status"] == "save_pending" || row["inherited"].toBool()))
+        return false;
+      part.append(row);
+    }
+    return true;
+  };
+  for (const auto &entry : index) {
+    const auto item = entry.toObject();
+    const auto id = item["id"].toString();
+    const auto lengths = item["lengths"].toArray();
+    const auto current = item["current"].toInt(-1);
+    if (!validId(id) || groups.contains(id) || lengths.size() < 2 ||
+        current < 0 || current >= lengths.size())
+      return false;
+    QJsonArray versions;
+    for (qsizetype i = 0; i < lengths.size(); ++i) {
+      const auto length = lengths[i].toInteger(-1);
+      QJsonArray suffix;
+      if (i == current) {
+        if (length != 0)
+          return false;
+      } else if (!extract(length, true, suffix) ||
+                 !isReplyPair(suffix.at(0).toObject(), suffix.at(1).toObject()))
+        return false;
+      versions.append(suffix);
+    }
+    groups[id] = QJsonObject{{"current", current}, {"versions", versions}};
+  }
+  QJsonArray live;
+  if (!extract(rows.size() - offset, false, live))
+    return false;
+  // Validate from the live transcript outwards, not just by looking up
+  // IDs in the flattened stream: an owner in its own hidden continuation
+  // would silently orphan the entire group. Unique message IDs mean each
+  // reachable group is visited exactly once, without recursion.
+  QList<QJsonArray> pending{live};
+  qsizetype found = 0;
+  bool root = true;
+  while (!pending.isEmpty()) {
+    const auto part = pending.takeLast();
+    // The first pair in a saved suffix is an alternative of its parent,
+    // not the owner of a second set of versions.
+    for (qsizetype i = root ? 0 : 2; i + 1 < part.size(); ++i) {
+      const auto question = part.at(i).toObject();
+      const auto group = groups.value(question["id"].toString());
+      if (group.isUndefined())
+        continue;
+      if (!isReplyPair(question, part.at(i + 1).toObject(), root))
+        return false;
+      ++found;
+      for (const auto &entry : group.toObject()["versions"].toArray())
+        if (!entry.toArray().isEmpty())
+          pending.append(entry.toArray());
+    }
+    root = false;
+  }
+  if (found != groups.size())
+    return false;
+  conversation["messages"] = live;
+  conversation["replyVersions"] = groups;
+  return true;
+}
+
 QString partName(const QString &hash) {
   return "conversation-" + hash + ".json";
 }
@@ -740,10 +857,17 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if (!readJson(path, value, error))
     return false;
-  if (value.value("version").toInt() == kSegmentedVersion &&
+  const auto version = value.value("version").toInt(-1);
+  const bool hasReplies = version == kReplyVersion;
+  if ((version == kSegmentedVersion ||
+       (hasReplies && value.contains("messageSegments"))) &&
       !restoreParts(path, value, error))
     return false;
+  if (hasReplies)
+    value["version"] = kStorageVersion;
   if (value.value("version").toInt(-1) != kStorageVersion ||
+      value.contains("replyVersions") ||
+      value.contains("replyIndex") != hasReplies ||
       value.contains("messageSegments") || !value.value("draft").isString() ||
       !value.value("messages").isArray() ||
       (value.contains("forkedAt") &&
@@ -835,6 +959,10 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
       return false;
     }
   }
+  if (hasReplies && !decodeReplies(value)) {
+    error = Text::tr("Invalid project conversation format: %1").arg(path);
+    return false;
+  }
   // Only the interrupted run belonging to this conversation is relevant.
   // Forks, completed turns and the pending-input queue never resume a POST.
   auto messages = value["messages"].toArray();
@@ -914,10 +1042,12 @@ bool ProjectStore::saveConversation(const Project &project,
   }
   const QDir router(QDir(directory).filePath("router"));
   const auto path = router.filePath("conversation.json");
-  auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
+  auto index = encodeReplies(value);
+  const bool hasReplies = index.contains("replyIndex");
+  auto bytes = QJsonDocument(index).toJson(
+      hasReplies ? QJsonDocument::Compact : QJsonDocument::Indented);
   QSet<QString> live;
   if (bytes.size() > kMaxStateBytes) {
-    auto index = value;
     const auto messages = index.take("messages").toArray();
     QJsonArray segments;
     qint64 remaining = kMaxTranscriptBytes;
@@ -967,7 +1097,8 @@ bool ProjectStore::saveConversation(const Project &project,
     }
     index["messages"] = tail;
     if (!segments.isEmpty()) {
-      index["version"] = kSegmentedVersion;
+      if (!hasReplies)
+        index["version"] = kSegmentedVersion;
       index["messageSegments"] = segments;
     }
     bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);

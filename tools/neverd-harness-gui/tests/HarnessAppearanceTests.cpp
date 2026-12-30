@@ -3844,6 +3844,9 @@ ChatComposer {
   void objectApprovalFollowsTheRequestingChat() {
     checkMainWindow(WindowCheck::ObjectApproval);
   }
+  void replyVersionsStayInPlace() {
+    checkMainWindow(WindowCheck::ReplyVersions);
+  }
   void queueFromBothComposers() { checkMainWindow(WindowCheck::Queue); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -3898,6 +3901,7 @@ private:
     Source,
     Selection,
     ObjectApproval,
+    ReplyVersions,
     Queue,
     Steering,
     Repeat
@@ -5464,11 +5468,272 @@ private:
     QCOMPARE(divider->property("color"), theme->property("navigationLine"));
   }
 
+  static void checkReplyVersions(QQuickWindow &window, QQmlEngine &engine,
+                                 HarnessAppearance &appearance,
+                                 WorkspaceClient &workspace,
+                                 test::ModelServer &model) {
+    const auto find = [&](const QString &name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto click = [&](const QString &name) {
+      // A large translated footer may wrap on the frame after the answer
+      // appears. Wait for its actual hit point, not the first delegate rect.
+      QRectF bounds;
+      const auto ready = [&] {
+        if (!waitForFrame(window))
+          return false;
+        const auto *item = find(name);
+        if (!item || !item->isEnabled())
+          return false;
+        const auto next = item->mapRectToScene(item->boundingRect());
+        if (bounds != next) {
+          bounds = next;
+          return false;
+        }
+        return !bounds.isEmpty();
+      };
+      QTRY_VERIFY2(ready(), qPrintable(name));
+      QVERIFY2(QRectF(QPointF(), window.size()).contains(bounds),
+               qPrintable(name));
+      QTest::mouseClick(&window, Qt::LeftButton, {}, bounds.center().toPoint());
+    };
+    const auto session = workspace.activeProject()["sessionId"];
+    auto *chat = workspace.sideChat();
+    QVERIFY(chat);
+    const auto branch = chat->id();
+    QFile note(QDir(workspace.activeProject()["directory"].toString())
+                   .filePath("project notes.txt"));
+    QVERIFY(note.open(QIODevice::WriteOnly));
+    QCOMPARE(note.write("Review notes"), 12);
+    note.close();
+    for (const bool side : {false, true}) {
+      const auto rows = [&] {
+        return side ? chat->messages() : workspace.messages();
+      };
+      const auto running = [&] {
+        return side ? chat->running() : workspace.running();
+      };
+      const auto id = [&] {
+        return rows().isEmpty() ? QString{}
+                                : rows().last().toMap()["id"].toString();
+      };
+      auto *composer = find(side ? "sideChatComposer" : "requestComposer");
+      QVERIFY(composer);
+      const auto before = model.Requests.size();
+      const QString request = side ? "请核对笔记里的交付时间。"
+                                   : "整理一份会议纪要，列出需要跟进的事项。";
+      const QString revision =
+          side ? "只需要交付时间。" : "把跟进事项按时间排序，并附上原始笔记。";
+      composer->forceActiveFocus();
+      composer->setProperty("text", request);
+      QTest::keyClick(&window, Qt::Key_Return);
+      QTRY_COMPARE(model.Requests.size(), before + 1);
+      const QByteArray data =
+          R"({"error":{"message":"This model is unavailable."}})";
+      auto *connection = model.Sockets.at(before);
+      connection->write(
+          "HTTP/1.1 400 Bad Request\r\nContent-Type: "
+          "application/json\r\nConnection: close\r\nContent-Length: " +
+          QByteArray::number(data.size()) + "\r\n\r\n" + data);
+      connection->disconnectFromHost();
+      QTRY_VERIFY(!running());
+      QTRY_COMPARE(rows().size(), 2);
+      QCOMPARE(rows().last().toMap()["status"].toString(), "failed");
+      const auto errorId = id();
+      composer->setProperty("text", "下一条还没写完");
+      QTRY_VERIFY(find("regenerateMessage:" + errorId));
+      if (!side)
+        captureSheet(window, engine, appearance, "reply-error");
+      click("regenerateMessage:" + errorId);
+      QTRY_COMPARE(model.Requests.size(), before + 2);
+      QVERIFY(!find("regenerateMessage:" + errorId));
+      model.respond(
+          before + 1,
+          test::answer(side ? "周五下午提交第一版。"
+                            : "请在周五下午提交初稿，下周一前确认最终版本。"));
+      QTRY_VERIFY(!running());
+      QTRY_VERIFY(find("answerVersion:" + id()));
+      const auto retryId = id();
+      QCOMPARE(find("answerVersion:" + retryId)->property("text").toString(),
+               "2/2");
+      QVERIFY(find("nextAnswer:" + retryId));
+      QVERIFY(!find("nextAnswer:" + retryId)->isEnabled());
+      // On a normal answer its pencil still edits the answer. The menu
+      // reaches the paired question without scrolling through a long reply.
+      click("messageActions:" + retryId);
+      click("editReplyQuestion");
+      QTRY_VERIFY(find("messageEditor"));
+      QCOMPARE(find("messageEditor")->property("text").toString(), request);
+      if (side) {
+        // At the minimum rail width the last verb of a translated primary
+        // action used to be elided, leaving Save and Resend ambiguous.
+        const auto original = appearance.preferences();
+        auto compact = original;
+        compact["language"] = "de";
+        compact["detailsWidth"] = 312;
+        compact["interfacePx"] = 28;
+        QCOMPARE(appearance.save(compact), QString{});
+        engine.retranslate();
+        QVERIFY(waitForFrame(window));
+        QVERIFY(waitForFrame(window));
+        auto *panel = find("messageEditPanel");
+        QVERIFY(panel);
+        for (const auto *name :
+             {"cancelMessageEdit", "saveMessage", "resendMessage"}) {
+          auto *button = find(name);
+          QVERIFY2(button, name);
+          QVERIFY(panel->boundingRect().contains(
+              button->mapRectToItem(panel, button->boundingRect())));
+          const auto *content =
+              button->property("contentItem").value<QQuickItem *>();
+          QVERIFY(content);
+          QQuickItem *caption = nullptr;
+          for (auto *item : content->childItems())
+            if (item->property("truncated").isValid())
+              caption = item;
+          QVERIFY(caption);
+          QVERIFY(!caption->property("truncated").toBool());
+          QVERIFY(caption->property("contentHeight").toReal() <=
+                  caption->height() + 1);
+        }
+        QCOMPARE(appearance.save(original), QString{});
+        engine.retranslate();
+        QVERIFY(waitForFrame(window));
+      }
+      click("cancelMessageEdit");
+      QTRY_VERIFY(!find("messageEditor"));
+      QCOMPARE(id(), retryId);
+      QCOMPARE(model.Requests.size(), before + 2);
+      click("previousAnswer:" + retryId);
+      QTRY_COMPARE(id(), errorId);
+      QTRY_VERIFY(find("previousAnswer:" + errorId));
+      QVERIFY(!find("previousAnswer:" + errorId)->isEnabled());
+      QCOMPARE(model.Requests.size(), before + 2);
+      // A failure's pencil edits its paired question, never the diagnostic.
+      click("editMessage:" + errorId);
+      QTRY_VERIFY(find("messageEditor"));
+      auto *editor = find("messageEditor");
+      QCOMPARE(editor->property("text").toString(), request);
+      editor->setProperty("text", revision);
+      QTRY_VERIFY(find("resendMessage"));
+      QVERIFY(find("cancelMessageEdit") && find("saveMessage"));
+      if (!side)
+        captureSheet(window, engine, appearance, "reply-edit");
+      click("resendMessage");
+      QTRY_COMPARE(model.Requests.size(), before + 3);
+      model.respond(
+          before + 2,
+          test::answer(
+              side ? "周五下午：初稿。下周一：定稿。"
+                   : "[项目笔记](project%20notes.txt)\n\n- "
+                     "**周五下午**：提交初稿。\n- **下周一**：确认最终版本。"));
+      QTRY_VERIFY(!running());
+      QTRY_VERIFY(find("answerVersion:" + id()));
+      QCOMPARE(find("answerVersion:" + id())->property("text").toString(),
+               "3/3");
+      QCOMPARE(rows().first().toMap()["text"].toString(), revision);
+      QCOMPARE(rows().size(), 2);
+      const auto finalId = id();
+      click("previousAnswer:" + finalId);
+      QTRY_COMPARE(id(), retryId);
+      QCOMPARE(rows().first().toMap()["text"].toString(), request);
+      click("nextAnswer:" + retryId);
+      QTRY_COMPARE(id(), finalId);
+      QCOMPARE(composer->property("text").toString(), "下一条还没写完");
+      QCOMPARE(workspace.activeProject()["sessionId"], session);
+      QCOMPARE(workspace.sideChat()->id(), branch);
+      QCOMPARE(model.Requests.size(), before + 3);
+      if (side) {
+        captureSheet(window, engine, appearance, "reply-versions");
+        continue;
+      }
+      QTRY_VERIFY(find("messageText:" + finalId));
+      auto *body = find("messageText:" + finalId);
+      QVERIFY(waitForFrame(window));
+      const auto atLink = textPoint(body, 1);
+      QTest::mouseClick(&window, Qt::RightButton, {}, atLink);
+      QTRY_VERIFY(find("showLinkedFile") && find("copyLinkedPath"));
+      QVERIFY(waitForFrame(window));
+      // Anchor to the click, not to the platform's last cursor position
+      // (which need not track a touchpad or a synthesized context click).
+      const auto *showFile = find("showLinkedFile");
+      QVERIFY(showFile);
+      const auto anchor = showFile->mapToScene(QPointF{});
+      QVERIFY((anchor - QPointF(atLink)).manhattanLength() <
+              showFile->height());
+      captureSheet(window, engine, appearance, "reply-file");
+      if (hasIsolatedClipboard()) {
+        click("copyLinkedPath");
+        QTRY_COMPARE(
+            QGuiApplication::clipboard()->text(),
+            QDir::toNativeSeparators(QFileInfo(note).canonicalFilePath()));
+      } else {
+        QTest::keyClick(&window, Qt::Key_Escape);
+      }
+      QTRY_VERIFY(!find("copyLinkedPath"));
+      auto *menu = body->findChild<QObject *>("renderedTextMenu");
+      QVERIFY(menu);
+      QTRY_VERIFY(!menu->property("visible").toBool());
+      // An ordinary right-click must not reuse the preceding link.
+      QTest::mouseClick(&window, Qt::RightButton, {}, textPoint(body, 9));
+      QTRY_VERIFY(menu->property("visible").toBool());
+      QVERIFY(!find("showLinkedFile") && !find("copyLinkedPath"));
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!menu->property("visible").toBool());
+      // Exercise the real reveal action without invoking the user's desktop.
+      // Its target disappears between opening the menu and activation.
+      QTest::mouseClick(&window, Qt::RightButton, {}, textPoint(body, 1));
+      QTRY_VERIFY(find("showLinkedFile"));
+      QVERIFY(note.remove());
+      QSignalSpy missing(&workspace, &WorkspaceClient::operationError);
+      click("showLinkedFile");
+      QTRY_COMPARE(missing.count(), 1);
+      QVERIFY(waitForFrame(window));
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QVERIFY(waitForFrame(window));
+      QCOMPARE(composer->property("text").toString(), "下一条还没写完");
+    }
+
+    // Restoring an earlier answer with a long continuation should not scroll
+    // the version control offscreen to show the end of that continuation.
+    const auto first = workspace.messages();
+    QCOMPARE(first.size(), 2);
+    const auto current = first.last().toMap()["id"].toString();
+    const auto requests = model.Requests.size();
+    workspace.setDraft("More details");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(model.Requests.size(), requests + 1);
+    model.respond(requests,
+                  test::answer(QString("Further detail.\n\n").repeated(60)));
+    QTRY_VERIFY(!workspace.running());
+    QTRY_COMPARE(workspace.messages().size(), 4);
+    auto *list = find("requestTranscript");
+    QVERIFY(list);
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+    QVERIFY(QMetaObject::invokeMethod(
+        list, "jumpToPrompt", Q_ARG(QVariant, first.first().toMap()["id"])));
+    QTRY_VERIFY(find("previousAnswer:" + current));
+    click("previousAnswer:" + current);
+    QTRY_COMPARE(workspace.messages().size(), 2);
+    const auto prior = workspace.messages().last().toMap()["id"].toString();
+    click("nextAnswer:" + prior);
+    QTRY_COMPARE(workspace.messages().size(), 4);
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+    QVERIFY(waitForFrame(window));
+    QVERIFY(waitForFrame(window));
+    auto *counter = find("answerVersion:" + current);
+    QVERIFY(counter);
+    const auto top = counter->mapToItem(list, QPointF{}).y();
+    QVERIFY(top >= 0 && top + counter->height() <= list->height());
+    QCOMPARE(model.Requests.size(), requests + 1);
+  }
+
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     const bool liveChat = check == WindowCheck::Steering ||
                           check == WindowCheck::Queue ||
+                          check == WindowCheck::ReplyVersions ||
                           check == WindowCheck::ObjectApproval;
     if (check == WindowCheck::Source) {
       QFETCH(QString, language);
@@ -5502,12 +5767,16 @@ private:
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
     if (!atStart) {
       QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-      workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
-      QVERIFY(workspace.saveRequest(""));
+      if (check != WindowCheck::ReplyVersions) {
+        workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
+        QVERIFY(workspace.saveRequest(""));
+      }
       if (check != WindowCheck::SideChat)
         QVERIFY(workspace.createSideChat());
-      workspace.setDraft("Only in main");
-      QVERIFY(workspace.saveRequest(""));
+      if (check != WindowCheck::ReplyVersions) {
+        workspace.setDraft("Only in main");
+        QVERIFY(workspace.saveRequest(""));
+      }
     }
     if (liveChat)
       QCoreApplication::processEvents(); // Flush setup notices before showing
@@ -5692,6 +5961,13 @@ private:
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
       };
+      if (check == WindowCheck::ReplyVersions) {
+        // Capturing all four themes can exceed the idle memory delay.
+        // This mock expects one request per explicit user action.
+        QVERIFY(workspace.updateMemorySettings(true, false));
+        checkReplyVersions(*window, engine, appearance, workspace, model);
+        return;
+      }
       if (check == WindowCheck::ObjectApproval) {
         // Exercise both QML bindings through the real workspace client.
         // A single decline in the main chat must still prompt in its side chat.

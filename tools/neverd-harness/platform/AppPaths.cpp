@@ -1,4 +1,4 @@
-//===- AppPaths.cpp - Portable Harness paths --------------------------------===//
+//===- AppPaths.cpp - Portable Harness paths ------------------------------===//
 //
 // NeverD Decompiler
 //
@@ -61,9 +61,48 @@ bool isHarnessStatePath(const QString &relative) {
   path.replace(QLatin1Char('\\'), QLatin1Char('/'));
   for (const auto &step : path.split(QLatin1Char('/'), Qt::SkipEmptyParts))
     if (step != QLatin1String("."))
-      return step.compare(QLatin1String(".nd-harness"), Qt::CaseInsensitive) == 0 ||
+      return step.compare(QLatin1String(".nd-harness"), Qt::CaseInsensitive) ==
+                 0 ||
              step.compare(QLatin1String(".nd-agent"), Qt::CaseInsensitive) == 0;
   return false;
+}
+
+QString projectFileLink(const QString &directory, const QString &link) {
+  if (directory.isEmpty() || link.isEmpty() || isRemotePath(link))
+    return {};
+  const QUrl url(link);
+  QString path;
+  if (url.isLocalFile())
+    path = url.toLocalFile();
+  else if (url.isRelative())
+    path = url.path(QUrl::FullyDecoded);
+#ifdef Q_OS_WIN
+  else if (link.size() > 2 && link[1] == ':' && link[0].isLetter())
+    path = link.left(2) + url.path(QUrl::FullyDecoded);
+#endif
+  // File URLs use '/', but Markdown may also contain a Windows drive path.
+  path = QDir::fromNativeSeparators(path);
+  if (path.isEmpty() || path.contains(QChar::Null) || isRemotePath(path))
+    return {};
+  // Keep both the lexical path and the final symlink target in the project.
+  const auto root = QFileInfo(directory).canonicalFilePath();
+  if (root.isEmpty())
+    return {};
+  const auto local = [](const QDir &project, const QString &name) {
+    const auto relative = project.relativeFilePath(name);
+    return isContainedRelativePath(relative) && !isHarnessStatePath(relative);
+  };
+  // A project opened through a symlink can have two legitimate spellings.
+  const QDir project(directory);
+  const QDir canonical(root);
+  const auto absolute = QDir::cleanPath(project.absoluteFilePath(path));
+  if (!local(project, absolute) && !local(canonical, absolute))
+    return {};
+  const auto target = QFileInfo(absolute).canonicalFilePath();
+  if (target.isEmpty() || !local(canonical, target) ||
+      !QFileInfo(target).isFile())
+    return {};
+  return target;
 }
 
 QString harnessHome(const QString &overridePath) {
@@ -78,7 +117,8 @@ QString harnessHome(const QString &overridePath) {
   const auto current = home.filePath(".nd_harness");
   const auto legacy = home.filePath(".nd_agent");
   // Continue using an existing store in place, including its credentials.
-  return !QFileInfo::exists(current) && QFileInfo(legacy).isDir() ? legacy : current;
+  return !QFileInfo::exists(current) && QFileInfo(legacy).isDir() ? legacy
+                                                                  : current;
 }
 
 namespace {

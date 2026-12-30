@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>완료된 턴: %1 · 복사하지 않은 메시지: %2</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>다시 답변 받기</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>수정 후 다시 보내기</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>이전 답변</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>다음 답변</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>답변 %2개 중 %1번째</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>이 질문을 다시 보내지 못했습니다.</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>사이드 채팅에서 후속 질문</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>폴더에서 보기</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>파일 경로 복사</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Notes, scripts and reports appear here.</source>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>이번 선택은 한 번만 적용됩니다. 프로젝트 설정을 저장하지 못했습니다: %1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>대기 중인 작업을 완료한 후 답변을 전환하세요.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>전체 대화를 볼 수 있습니다. 이전 메시지는 모델의 컨텍스트 한도를 초과해 제외되었습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>디렉터리를 만들 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>폴더에서 파일을 표시할 수 없습니다.</translation>
     </message>
 </context>
 <context>

@@ -1090,6 +1090,30 @@
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Completed turns: %1 · Messages not copied: %2</translation>
     </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Regenerate answer</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Edit and resend</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Previous answer</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Next answer</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Answer %1 of %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Could not resend this question.</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2883,6 +2907,14 @@ Analysis revision %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Follow up in side chat</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Show in folder</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copy file path</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -4613,6 +4645,14 @@ Notes, scripts and reports appear here.</translation>
         <source>This decision applies only once. Could not save the project preference: %1</source>
         <translation>This decision applies only once. Could not save the project preference: %1</translation>
     </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Finish the pending action before changing answers.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>The full conversation is visible. Earlier messages no longer fit in the model context.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5762,6 +5802,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Cannot create directory: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Could not show this file in its folder.</translation>
     </message>
 </context>
 <context>

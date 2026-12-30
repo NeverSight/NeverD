@@ -3947,6 +3947,18 @@ the workbench.
   chats at narrow widths across all four themes. Reopen and verify later turns
   and the draft survive; saving must not send. A retained edit changes the
   public pair on the next request, not the execution log or old checkpoints.
+- **Regenerate answer** and **Edit and resend** stay in the same chat.
+  Save and its shortcut never send. Keep failed replies retryable. Use
+  theme-aware arrows and a readable current/total next to the answer, not
+  a new sidebar item. Only show one version. Keep the paired question
+  in view on a switch and restore that version's follow-ups. Check a long
+  continuation, a nested retry, pending work, an untouched composer and
+  reopening both main and side chats. Switching must not send anything.
+- On a project file link, offer **Show in folder** and **Copy file path**
+  in the existing text menu without replacing selection or code actions.
+  Hit-test the actual destination at the click. Check spaces and non-Latin
+  names. Ordinary text, remote, missing, private and out-of-project targets
+  get no file actions. Revalidate on activation. Never run the target.
 - Edit a message in one rounded bubble, not an outlined field with a
   detached button row. Use the user-bubble surface for either speaker,
   a 20 px radius and an explicit outline in high contrast. Scroll only

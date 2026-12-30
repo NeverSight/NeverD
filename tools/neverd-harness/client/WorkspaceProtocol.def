@@ -265,6 +265,14 @@ HARNESS_ACTION(QVariantMap, usageReport, (bool side, const QVariantMap &tariff),
 HARNESS_ACTION(bool, manageCompaction,
                (bool side, const QString &runId, const QString &action),
                (side, runId, action))
+HARNESS_ACTION(bool, regenerateAnswer,
+               (const QString &answerId, bool side), (answerId, side))
+HARNESS_ACTION(bool, editAndResend,
+               (const QString &questionId, const QString &text, bool side),
+               (questionId, text, side))
+HARNESS_ACTION(bool, selectReplyVersion,
+               (const QString &answerId, int index, bool side),
+               (answerId, index, side))
 HARNESS_ACTION(bool, editMessage,
                (const QString &id, const QString &text, bool side),
                (id, text, side))

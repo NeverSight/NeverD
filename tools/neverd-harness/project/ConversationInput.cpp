@@ -14,6 +14,55 @@
 #include <QUuid>
 
 namespace neverd::harness {
+QString messagePrompt(const QJsonObject &message) {
+  ConversationInput input;
+  input.Text = message["text"].toString();
+  input.Context = message["context"].toArray();
+  return input.prompt();
+}
+
+bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,
+                 bool allowLive) {
+  if (question["role"] != "user" || question["status"] != "saved" ||
+      question["inputKind"] == "steer" || question["inherited"].toBool() ||
+      !question["goalId"].toString().isEmpty() ||
+      answer["role"] != "assistant" || answer["inherited"].toBool() ||
+      !answer["goalId"].toString().isEmpty())
+    return false;
+  const auto status = answer.value("status");
+  return status == "succeeded" || status == "partial" || status == "failed" ||
+         status == "interrupted" || status == "cancelled" ||
+         (allowLive && (status == "running" || status == "save_pending"));
+}
+
+QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
+  const auto messages = conversation["messages"].toArray();
+  const auto versions = conversation["replyVersions"].toObject();
+  QVariantList result;
+  result.reserve(messages.size());
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    const auto entry = messages.at(i).toObject();
+    if (side && entry["inherited"].toBool())
+      continue;
+    auto row = entry.toVariantMap();
+    if (entry["role"] == "assistant" && i > 0) {
+      const auto question = messages.at(i - 1).toObject();
+      if (isReplyPair(question, entry, true)) {
+        const auto id = question["id"].toString();
+        const auto group = versions.value(id).toObject();
+        if (!group.isEmpty()) {
+          row["replyVersion"] = group["current"].toInt() + 1;
+          row["replyVersionCount"] = group["versions"].toArray().size();
+        }
+        if (isReplyPair(question, entry))
+          row["replyQuestionId"] = id;
+      }
+    }
+    result.append(row);
+  }
+  return result;
+}
+
 int savedDraftCursor(const QJsonObject &conversation) {
   return conversation.value("stashedDraft")
       .toObject()

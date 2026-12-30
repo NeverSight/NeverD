@@ -10,6 +10,7 @@
 
 #include "Config.h"
 #include "ConversationTitle.h"
+#include "ReplyVersions.h"
 #include "project/EvidenceStore.h"
 #include "project/ImageStore.h"
 
@@ -166,11 +167,7 @@ bool SideChat::inherit(const QJsonObject &conversation,
   return flush(error);
 }
 QVariantList SideChat::messages() const {
-  QVariantList result;
-  for (const auto &entry : Conversation["messages"].toArray())
-    if (!entry.toObject()["inherited"].toBool())
-      result.append(entry.toVariant());
-  return result;
+  return visibleMessages(Conversation, true);
 }
 QVariantList SideChat::inheritedMessages() const {
   QVariantList result;
@@ -327,10 +324,34 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   return queuePaused() || startNext(profile, std::move(key), std::move(mcp),
                                     std::move(sharedMemory), error);
 }
+bool SideChat::commitRevision(const ModelProfile &profile,
+                              const QJsonObject &revision, QString &error) {
+  QJsonObject usage;
+  QString message;
+  if (!saveReplyRevision(ProjectValue, Id, profile, revision, usage, message,
+                         error))
+    return false;
+  SaveTimer.stop();
+  Dirty = false;
+  Conversation = revision;
+  Runtime.messageEdited(usage);
+  if (!message.isEmpty())
+    emit compacted(message);
+  const auto title = conversationTitle(Conversation);
+  if (title != Title) {
+    Title = title;
+    emit titleChanged();
+  }
+  emit messagesChanged();
+  return true;
+}
+
 bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
-                         QJsonArray sharedMemory, QString &error) {
-  auto pending = Conversation["pendingInputs"].toArray();
-  if (running() || queuePaused() || pending.isEmpty())
+                         QJsonArray sharedMemory, QString &error,
+                         const QJsonObject &revision) {
+  auto next = revision.isEmpty() ? Conversation : revision;
+  auto pending = next["pendingInputs"].toArray();
+  if (running() || next["queuePaused"].toBool() || pending.isEmpty())
     return false;
   const auto input =
       ConversationInput::fromJson(pending.first().toObject(), error);
@@ -342,7 +363,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   const auto timestamp =
       QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
   MessageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  auto messages = Conversation["messages"].toArray();
+  auto messages = next["messages"].toArray();
   messages.append(input->message());
   messages.append(QJsonObject{{"id", MessageId},
                               {"role", "assistant"},
@@ -350,21 +371,27 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
                               {"status", "running"},
                               {"objectId", ""},
                               {"createdAt", timestamp}});
-  Conversation["messages"] = messages;
+  next["messages"] = messages;
   pending.removeFirst();
-  Conversation["pendingInputs"] = pending;
-  Dirty = true;
-  if (!flush(error)) {
-    Conversation = previous;
+  next["pendingInputs"] = pending;
+  if (revision.isEmpty()) {
+    Conversation = next;
+    Dirty = true;
+    if (!flush(error)) {
+      Conversation = previous;
+      return false;
+    }
+  } else if (!commitRevision(profile, next, error))
     return false;
-  }
-  const bool firstQuestion = this->messages().size() == 2;
+  const bool firstQuestion = revision.isEmpty() && this->messages().size() == 2;
   if (firstQuestion) {
     Title = conversationTitle(Conversation);
     emit titleChanged();
   }
-  emit draftChanged();
-  emit messagesChanged();
+  if (revision.isEmpty()) {
+    emit draftChanged();
+    emit messagesChanged();
+  }
   ResearchRunOptions options;
   options.Access = input->TextRecovery ? ToolAccess::ChatOnly : Access;
   options.UserPrompt = input->Text;

@@ -270,6 +270,7 @@ Surface {
                 FilePreview {
                     id: previewBody
                     objectName: "previewDocument"
+                    fileLinkClient: conversation.backend
                     viewport: readerViewport
                     Keys.onEscapePressed: {
                         if (findBar.opened) findBar.dismiss(true)
@@ -439,6 +440,7 @@ Surface {
         }
         ChatTranscript {
             id: messageList
+            objectName: "requestTranscript"
             sessionKey: composer.conversationKey
             readingInset: parent.anchors.leftMargin
             navigationDock: composerFooter
