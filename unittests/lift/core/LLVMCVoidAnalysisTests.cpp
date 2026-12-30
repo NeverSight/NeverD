@@ -633,6 +633,91 @@ int main(void) {
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(LLVMCVoidAnalysis, FreezeAfterBoundedFloatingPointAndSaturation) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare double @llvm.experimental.constrained.sitofp.f64.i32(i32, metadata, metadata)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i32 @llvm.fptoui.sat.i32.f32(float)
+define i64 @scaled_signed(ptr %p, i64 %factor) {
+  %i = load volatile i32, ptr %p, align 4
+  %x = call double @llvm.experimental.constrained.sitofp.f64.i32(i32 %i, metadata !"round.dynamic", metadata !"fpexcept.strict")
+  %scaled = fmul nnan double %x, 8589934592.0
+  %offset = fadd double %scaled, 1.25
+  %high = fcmp uge double %offset, 0x43E0000000000000
+  %sat = call i64 @llvm.fptosi.sat.i64.f64(double %offset)
+  %value = select i1 %high, i64 -9223372036854775808, i64 %sat
+  %product = mul i64 %value, %factor
+  %stable = freeze i64 %product
+  ret i64 %stable
+}
+define i32 @scaled_unsigned(ptr %p) {
+  %i = load volatile i64, ptr %p, align 8
+  %x = uitofp i64 %i to float
+  %offset = fsub float %x, 2.0
+  %sat = call i32 @llvm.fptoui.sat.i32.f32(float %offset)
+  %stable = freeze i32 %sat
+  ret i32 %stable
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  Source += R"(
+int main(void) {
+  int32_t a[] = {INT32_MIN, -1073741824, -3, 0, 9, 1073741824, INT32_MAX};
+  for (unsigned i = 0; i < sizeof(a) / sizeof(*a); ++i) {
+    double x = (double)a[i] * 0x1p33 + 1.25;
+    uint64_t expected = x >= 0x1p63 || x <= -0x1p63
+                            ? (UINT64_C(1) << 63) : (uint64_t)(int64_t)x;
+    if (scaled_signed(&a[i], 7) != expected * 7) return 1;
+  }
+  uint64_t b[] = {0, 1, 3, 9, UINT32_MAX, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(b) / sizeof(*b); ++i) {
+    float x = (float)b[i] - 2.0f;
+    uint32_t expected = x <= 0 ? 0 : x >= 0x1p32f ? UINT32_MAX : (uint32_t)x;
+    if (scaled_unsigned(&b[i]) != expected) return 2;
+  }
+  return 0;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source,
+                  {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeRejectsUnprovedInputsToSaturation) {
+  for (const char *Expression :
+       {"sitofp i64 poison to double",
+        "fmul ninf double %x, 0x7FEFFFFFFFFFFFFF",
+        "fadd nnan double %x, 0x7FF8000000000000", "fdiv double 1.0, %x"}) {
+    SCOPED_TRACE(Expression);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(std::string(R"ir(
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+define i64 @unproved_sat(ptr %p) {
+  %i = load volatile i64, ptr %p, align 8
+  %x = sitofp i64 %i to double
+  %arg = )ir") + Expression + R"ir(
+  %sat = call i64 @llvm.fptosi.sat.i64.f64(double %arg)
+  %stable = freeze i64 %sat
+  ret i64 %stable
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_THROW(neverd::LLVMCEmitter().emit(*Module, Out, {}),
+                 std::runtime_error);
+  }
+}
+
 TEST(LLVMCVoidAnalysis, FreezeOfIntegerCallRejectsUnprovedOperands) {
   for (unsigned Case = 0; Case != 3; ++Case) {
     llvm::LLVMContext Context;

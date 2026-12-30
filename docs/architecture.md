@@ -24026,9 +24026,19 @@ nothing of its divisor, which LLVM
 makes immediate undefined behavior when poison or zero, as C does: only the
 dividend can be the poison a freeze defines. A signed one also needs the
 dividend to be LLVM's own value or the divisor known not to be -1, since the
-overflow is undefined in LLVM only then. A floating-point conversion, whose
-out-of-range result is poison in LLVM and undefined in C, keeps its function
-refused.
+overflow is undefined in LLVM only then.
+
+An ordinary C `invoke` defines its scalar result on the normal edge. A
+`freeze` there can reuse the captured result once the call operands pass the
+same checks as for a `call`. The exceptional edge gets no result.
+
+An unchecked floating-to-integer conversion can produce poison in LLVM and
+undefined behavior in C. A saturating conversion has a defined C helper.
+For that conversion and its floating comparisons, the proof follows a
+`float` or `double` through addition, subtraction and multiplication by
+finite constants. It bounds the magnitude after each operation in the
+operand's format with rounding toward positive infinity. An integer that
+starts such a chain must itself have a defined C projection.
 
 A saturating conversion of a half is the float's, to which a half converts
 exactly. AArch64's half-precision conversions to and from fixed point take 1

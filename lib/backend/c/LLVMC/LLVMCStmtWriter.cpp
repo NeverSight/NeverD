@@ -111,6 +111,7 @@
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
@@ -174,6 +175,90 @@ constexpr uint32_t kCxxCatchVolatile = 0x2u;
 constexpr uint32_t kCxxCatchReference = 0x8u;
 constexpr uint32_t kCxxCatchAll = 0x40u;
 
+// The constrained integer conversions printed below all follow the current
+// rounding mode. Their last two arguments describe that environment, not
+// values the C expression evaluates.
+const llvm::Value *dynamicIntegerOperand(const llvm::CallBase &Call) {
+  if (Call.arg_size() != 3)
+    return nullptr;
+  const auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
+    const auto *Value =
+        llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
+    const auto *String =
+        Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata()) : nullptr;
+    return String ? String->getString() : llvm::StringRef();
+  };
+  const auto *Input = Call.getArgOperand(0);
+  if ((!Input->getType()->isIntegerTy(32) &&
+       !Input->getType()->isIntegerTy(64)) ||
+      MetadataText(1) != "round.dynamic" ||
+      (MetadataText(2) != "fpexcept.strict" &&
+       MetadataText(2) != "fpexcept.ignore"))
+    return nullptr;
+  return Input;
+}
+
+// Trace a scalar comparison or saturating conversion back through arithmetic
+// with constants. Bound every intermediate magnitude in the operand's format,
+// rounding up even if the program rounds another way. A saturating conversion
+// cannot repair an overflow in an earlier C operation.
+const llvm::Value *finiteScalarOrigin(const llvm::Value *V, size_t &Budget) {
+  const auto *Type = V->getType();
+  if (!Type->isFloatTy() && !Type->isDoubleTy())
+    return nullptr;
+  std::vector<std::pair<unsigned, const llvm::ConstantFP *>> Steps;
+  while (const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
+    if (!Budget || (Op->getOpcode() != llvm::Instruction::FMul &&
+                    Op->getOpcode() != llvm::Instruction::FAdd &&
+                    Op->getOpcode() != llvm::Instruction::FSub))
+      return nullptr;
+    --Budget;
+    const unsigned ConstantIndex =
+        llvm::isa<llvm::ConstantFP>(Op->getOperand(1)) ? 1 : 0;
+    const auto *C =
+        llvm::dyn_cast<llvm::ConstantFP>(Op->getOperand(ConstantIndex));
+    if (!C || !C->getValueAPF().isFinite())
+      return nullptr;
+    Steps.emplace_back(Op->getOpcode(), C);
+    V = Op->getOperand(1 - ConstantIndex);
+  }
+  const auto Up = llvm::APFloat::rmTowardPositive;
+  llvm::APFloat Bound = llvm::APFloat::getOne(Type->getFltSemantics());
+  if (const auto *C = llvm::dyn_cast<llvm::ConstantFP>(V)) {
+    Bound = llvm::abs(C->getValueAPF());
+    if (!Bound.isFinite())
+      return nullptr;
+  } else {
+    if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(V)) {
+      const auto ID = Call->getIntrinsicID();
+      if ((ID != llvm::Intrinsic::experimental_constrained_sitofp &&
+           ID != llvm::Intrinsic::experimental_constrained_uitofp) ||
+          Call->hasOperandBundles() ||
+          Call->getCallingConv() != llvm::CallingConv::C)
+        return nullptr;
+      V = dynamicIntegerOperand(*Call);
+    } else if (llvm::isa<llvm::SIToFPInst, llvm::UIToFPInst>(V)) {
+      V = llvm::cast<llvm::CastInst>(V)->getOperand(0);
+    } else {
+      return nullptr;
+    }
+    if (!V ||
+        (!V->getType()->isIntegerTy(32) && !V->getType()->isIntegerTy(64)))
+      return nullptr;
+    Bound = llvm::scalbn(Bound, V->getType()->getIntegerBitWidth(), Up);
+  }
+  for (const auto &[Opcode, Constant] : llvm::reverse(Steps)) {
+    const auto Magnitude = llvm::abs(Constant->getValueAPF());
+    if (Opcode == llvm::Instruction::FMul)
+      Bound.multiply(Magnitude, Up);
+    else
+      Bound.add(Magnitude, Up);
+    if (!Bound.isFinite())
+      return nullptr;
+  }
+  return V;
+}
+
 // LLVM's definedness query deliberately stops at short expression depths and
 // at unconstrained loads. C nevertheless has a total bitvector projection for
 // this small integer sublanguage. Using that value for freeze is a valid
@@ -181,7 +266,8 @@ constexpr uint32_t kCxxCatchAll = 0x40u;
 // value when poison-producing flags would make the LLVM result poison. This
 // does not introduce C undefined behavior on an LLVM-defined execution.
 // Shifts use bounded C counts, including on LLVM poison executions. Unsafe
-// division, FP conversion and uninitialized PHI cycles remain unsupported.
+// division, unchecked FP conversion and uninitialized PHI cycles remain
+// unsupported.
 // Memory/call results are reused, never evaluated again.
 bool freezeHasDefinedCProjection(const llvm::Value *Root,
                                  const llvm::DataLayout &Layout,
@@ -275,6 +361,25 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       Anchors.push_back(Value);
       continue;
     }
+    const auto AddFiniteOperand = [&](const llvm::Value *Operand) {
+      const auto *Origin = finiteScalarOrigin(Operand, Budget);
+      if (!Origin)
+        return false;
+      if (llvm::isa<llvm::ConstantFP>(Origin)) {
+        Anchors.push_back(Value);
+      } else {
+        // Prove the original integer, including any poison-producing inputs.
+        Users[Origin].push_back(Value);
+        Work.push_back(Origin);
+      }
+      return true;
+    };
+    if (const auto *Compare = llvm::dyn_cast<llvm::FCmpInst>(Value)) {
+      if (!AddFiniteOperand(Compare->getOperand(0)) ||
+          !AddFiniteOperand(Compare->getOperand(1)))
+        return false;
+      continue;
+    }
     if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value)) {
       const auto *Callee = Call->getCalledFunction();
       if (Call->hasOperandBundles() ||
@@ -302,6 +407,11 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
         // operands still need the same definedness proof as ordinary integer
         // arithmetic; accepting the intrinsic alone would hide poison inputs.
         switch (Callee->getIntrinsicID()) {
+        case llvm::Intrinsic::fptosi_sat:
+        case llvm::Intrinsic::fptoui_sat:
+          if (!scalarUnary(*Call) || !AddFiniteOperand(Call->getArgOperand(0)))
+            return false;
+          continue;
         case llvm::Intrinsic::smin:
         case llvm::Intrinsic::smax:
         case llvm::Intrinsic::umin:
@@ -5116,21 +5226,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
       Call.getType()->isX86_FP80Ty()) {
     if (Call.arg_size() != 3)
       throw std::runtime_error("invalid constrained x87 integer conversion");
-    auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
-      const auto *Value =
-          llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
-      const auto *String =
-          Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata())
-                : nullptr;
-      return String ? String->getString() : llvm::StringRef();
-    };
-    const auto *Input = Call.getArgOperand(0);
-    if ((Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64) ||
-        (!Input->getType()->isIntegerTy(32) &&
-         !Input->getType()->isIntegerTy(64)) ||
-        MetadataText(1) != "round.dynamic" ||
-        (MetadataText(2) != "fpexcept.strict" &&
-         MetadataText(2) != "fpexcept.ignore"))
+    const auto *Input = dynamicIntegerOperand(Call);
+    if (!Input || (Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64))
       throw std::runtime_error(
           "unsupported constrained x87 integer conversion");
     const unsigned Bits = Input->getType()->getIntegerBitWidth();
@@ -5153,21 +5250,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if ((IID == llvm::Intrinsic::experimental_constrained_sitofp ||
        IID == llvm::Intrinsic::experimental_constrained_uitofp) &&
       (Call.getType()->isFloatTy() || Call.getType()->isDoubleTy())) {
-    const auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
-      const auto *Value =
-          llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
-      const auto *String =
-          Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata())
-                : nullptr;
-      return String ? String->getString() : llvm::StringRef();
-    };
-    const auto *Input = Call.arg_size() == 3 ? Call.getArgOperand(0) : nullptr;
-    if (!Input || !Input->getType()->isIntegerTy() ||
-        (Input->getType()->getIntegerBitWidth() != 32 &&
-         Input->getType()->getIntegerBitWidth() != 64) ||
-        MetadataText(1) != "round.dynamic" ||
-        (MetadataText(2) != "fpexcept.strict" &&
-         MetadataText(2) != "fpexcept.ignore"))
+    const auto *Input = dynamicIntegerOperand(Call);
+    if (!Input)
       throw std::runtime_error("unsupported constrained integer conversion");
     const bool Signed = IID == llvm::Intrinsic::experimental_constrained_sitofp;
     emitIndent(Indent);
