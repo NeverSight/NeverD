@@ -199,30 +199,38 @@ endforeach()
 set(_shared_flags_I386 ${_flags_i386})
 set(_linked_base_I386 0xc1000000)
 foreach(_arch X64 AArch64 I386)
-  set(_bus "${_kernel_dir}/${_arch}-linked-bus")
-  set(_source "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked_bus.c")
-  add_custom_command(OUTPUT "${_bus}.elf" "${_bus}.o"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -DPROVIDER
-      -c "${_source}" -o "${_bus}.o"
-    COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
-      --build-id=none "--defsym=kernel_base=${_linked_base_${_arch}}"
-      -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked.ld"
-      "${_bus}.o" -o "${_bus}.elf"
-    DEPENDS "${_source}" fixtures/linux_kernel_linked.ld VERBATIM)
-  list(APPEND _kernel_outputs "${_bus}.elf")
-  foreach(_variant valid mismatch address)
-    set(_output "${_bus}-${_variant}.ko")
-    set(_options -O2)
-    if(_variant STREQUAL "mismatch")
-      list(APPEND _options -DMISMATCH)
-    elseif(_variant STREQUAL "address")
-      list(APPEND _options -DSTORE_ADDRESS)
+  foreach(_kind bus heap)
+    set(_linked "${_kernel_dir}/${_arch}-linked-${_kind}")
+    set(_source "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked_${_kind}.c")
+    add_custom_command(OUTPUT "${_linked}.elf" "${_linked}.o"
+      COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -DPROVIDER
+        -c "${_source}" -o "${_linked}.o"
+      COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
+        --build-id=none "--defsym=kernel_base=${_linked_base_${_arch}}"
+        -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked.ld"
+        "${_linked}.o" -o "${_linked}.elf"
+      DEPENDS "${_source}" fixtures/linux_kernel_linked.ld VERBATIM)
+    list(APPEND _kernel_outputs "${_linked}.elf")
+    set(_variants valid mismatch address)
+    if(_kind STREQUAL "heap")
+      list(APPEND _variants client)
     endif()
-    add_custom_command(OUTPUT "${_output}"
-      COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} ${_options}
-        -c "${_source}" -o "${_output}"
-      DEPENDS "${_source}" VERBATIM)
-    list(APPEND _kernel_outputs "${_output}")
+    foreach(_variant IN LISTS _variants)
+      set(_output "${_linked}-${_variant}.ko")
+      set(_options -O2)
+      if(_variant STREQUAL "mismatch")
+        list(APPEND _options -DMISMATCH)
+      elseif(_variant STREQUAL "address")
+        list(APPEND _options -DSTORE_ADDRESS)
+      elseif(_variant STREQUAL "client")
+        list(APPEND _options -DCLIENT)
+      endif()
+      add_custom_command(OUTPUT "${_output}"
+        COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} ${_options}
+          -c "${_source}" -o "${_output}"
+        DEPENDS "${_source}" VERBATIM)
+      list(APPEND _kernel_outputs "${_output}")
+    endforeach()
   endforeach()
   set(_warning_variants warnings)
   if(_arch STREQUAL "X64")

@@ -81,6 +81,16 @@ protected:
     auto File = Prefix;
     File += Suffix;
     O.Modules.push_back({"kernel", File, {}, modules::LoadPolicy::Lazy});
+    if (llvm::StringRef(Suffix).starts_with("linked-heap-")) {
+      O.Modules.push_back({"provider",
+                           Prefix.string() + "linked-heap.elf",
+                           {},
+                           modules::LoadPolicy::Lazy});
+      O.Modules.push_back({"heap_helper",
+                           Prefix.string() + "linked-heap-valid.ko",
+                           {},
+                           modules::LoadPolicy::Lazy});
+    }
     if (llvm::StringRef(Suffix).starts_with("linked-bus-")) {
       O.Modules.push_back({"provider",
                            Prefix.string() + "linked-bus.elf",
@@ -535,6 +545,60 @@ TEST_P(LinuxKernelExecution, FailedInitializationSkipsCleanup) {
   EXPECT_EQ(Snapshot.getAsObject()->getInteger("init_status"), -22);
   EXPECT_EQ(Snapshot.getAsObject()->getBoolean("cleanup_returned"), false);
   EXPECT_EQ(word(*Scene->Run, symbol(*Scene->Run, "guest_state")), 35u);
+}
+
+TEST_P(LinuxKernelExecution, LinkedHeapPreservesKernelExports) {
+  const std::string Kernel =
+      R"(,"kernel_id":"provider","symbol":"init_module")";
+  const std::string Heap =
+      R"(,"heap":{"size":4096,"fill":165,)"
+      R"("kmalloc_caches":[{"offset":8,"size":64}],"linked_imports":{)";
+  const std::string Functions = R"(["__kmalloc","kmalloc_trace","kfree"])";
+  const auto Fields = Kernel + R"(,"resolve_dependencies":true)" + Heap +
+                      R"("heap_helper":)" + Functions + "}}";
+  auto Scene = create("linked-heap-client.ko", Fields);
+  ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+  auto &Run = *Scene->Run;
+  auto Done = llvm::cantFail(Run.run());
+  ASSERT_EQ(Done.Reason, Reason::Completed) << Done.Diagnostic;
+  auto Snapshot = report(*Scene);
+  const auto &O = *Snapshot.getAsObject();
+  EXPECT_EQ(O.getInteger("init_status"), 0xA508);
+  EXPECT_FALSE(O.get("declared_imports"));
+  EXPECT_EQ(O.getString("checked_versions"), "0x5");
+  auto *Deps = O.getArray("dependencies");
+  ASSERT_TRUE(Deps && Deps->size() == 1 && Deps->front().getAsObject());
+  auto *Imports = Deps->front().getAsObject()->getObject("declared_imports");
+  ASSERT_TRUE(Imports);
+  for (auto *Name : {"__kmalloc", "kmalloc_trace", "kfree", "kmalloc_caches"}) {
+    auto Real = llvm::cantFail(Run.modules().lookupExport("provider", Name));
+    auto *Decl = Imports->getObject(Name);
+    ASSERT_TRUE(Real && Decl);
+    EXPECT_NE(Decl->getString("address"),
+              "0x" + llvm::utohexstr(Real->Address));
+  }
+  auto *Usage = O.getObject("heap");
+  ASSERT_TRUE(Usage);
+  EXPECT_EQ(Usage->getString("allocations"), "0x2");
+  EXPECT_EQ(Usage->getString("frees"), "0x2");
+  EXPECT_EQ(Usage->getString("live"), "0x0");
+
+  const auto Select = Heap + R"("kernel":)" + Functions + "}}";
+  auto Reject = [&](const char *File, const std::string &Input,
+                    llvm::StringRef Why) {
+    auto Bad = create(File, Input);
+    ASSERT_FALSE(bool(Bad)) << File << Input;
+    const auto Message = llvm::toString(Bad.takeError());
+    EXPECT_NE(Message.find(Why.str()), std::string::npos) << Message;
+  };
+  Reject("linked-heap-valid.ko", Select, "requires kernel_id");
+  Reject("linked-heap-valid.ko",
+         Kernel + Heap + R"("other":)" + Functions + "}}",
+         "unknown heap.linked_imports module");
+  Reject("linked-heap-valid.ko", Kernel + Heap + R"("kernel":["kfree"]}})",
+         "requires a linked cache allocation call");
+  Reject("linked-heap-mismatch.ko", Kernel + Select, "version mismatch");
+  Reject("linked-heap-address.ko", Kernel + Select, "requires direct calls");
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUsesLinkedKernel) {

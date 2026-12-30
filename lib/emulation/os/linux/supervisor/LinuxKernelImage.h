@@ -62,9 +62,17 @@ struct ExportTarget {
   bool Code;
 };
 
-// BusFunction is internal. Only an explicit bus registration on a module
-// with a linked kernel may select this kind.
-enum class ImportKind { Function, Opaque, Data, PerCPU, BusFunction };
+// Bus and heap declarations are internal to the corresponding linked
+// module options. They cannot be selected through import_kinds/import_data.
+enum class ImportKind {
+  Function,
+  Opaque,
+  Data,
+  PerCPU,
+  BusFunction,
+  HeapFunction,
+  HeapCaches
+};
 struct KernelImport {
   ImportKind Kind;
   // PerCPU relocations use an offset from the guest's GS or TPIDR_EL1 base.

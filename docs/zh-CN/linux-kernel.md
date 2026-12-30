@@ -685,6 +685,41 @@ x86-64 模块的 `__x86_indirect_thunk_<reg>` 入口会在来宾 CPU 上执行�
 
 `offset` 不能重复。x86-64 和 arm64 取 0 到 4088 的 8 字节对齐偏移，i386 取 0 到 4092 的 4 字节对齐偏移。`size` 为正，最大 64 MiB。主模块及依赖共享一页只读表，未声明的槽位读为零。`kmem_cache_alloc_trace`、`kmalloc_trace`、`__kmalloc_cache_noprof` 和 `kmem_cache_alloc` 检查缓存指针，并从私有堆预留整个对象。传入长度时，长度必须为正且不能超过对象大小。堆空间不足返回空指针，非法指针或长度使调用停止。报告给出 `kmalloc_caches_base` 和 `kmalloc_cache_count`。缓存指针仅用于标识，无法读取内核内部结构。
 
+### 让指定模块使用来宾堆
+
+绑定 `kernel_id` 后默认调用内核分配器。若内核尚未初始化 slab 缓存，可以用 `heap.linked_imports` 指定需要使用来宾堆的直接调用。每个键是执行目录中主模块或已选依赖的 ID，值是准确的函数名列表。链接器核对内核导出、符号类别及可比对的 CRC，拒绝未使用的名称和保存函数地址的引用。其他模块和内核内部调用保留原绑定。请确保分配和释放使用同一堆。
+
+把下例存为 `heap.json`。在执行目录中将 `X64-linked-heap.elf` 登记为 `provider`、`X64-linked-heap-client.ko` 登记为 `demo`、`X64-linked-heap-valid.ko` 登记为 `heap_helper`。将三个文件的 `X64` 前缀都换成 `I386` 或 `AArch64` 可以验证另外两种架构。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "cpu": {"backend": "unicorn"},
+    "module_id": "demo",
+    "symbol": "init_module",
+    "resolve_dependencies": true,
+    "heap": {
+      "size": 4096,
+      "fill": 165,
+      "linked_imports": {"heap_helper": ["__kmalloc", "kmalloc_trace", "kfree"]},
+      "kmalloc_caches": [{"offset": 8, "size": 64}]
+    }
+  }
+}
+```
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf" \
+  --kernel-id provider --options heap.json \
+  "$fixtures/X64-linked-heap-client.ko" > execution.json
+```
+
+依赖读取填充值 165 和清零字节，主模块仍从内核读取 5 和 3。`init_status` 应为 42248（`0xA508`）。来宾堆分配和释放各两次，没有在用块。可在主模块或 `dependencies` 对应条目的 `declared_imports` 中查看 `heap_function` 和 `heap_caches`。
+
+- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive`。
+- 选择 `kmem_cache_alloc_trace`、`kmalloc_trace` 或 `__kmalloc_cache_noprof` 时同时选中该模块的 `kmalloc_caches` 引用。按上节填写准确的槽位。选用缓存的模块共享这张表，内核的代码和数据保持原样。
+
 ### 绑定内核并重放总线驱动注册
 
 用 `--kernel-id` 指定 `--kernel` 对应的执行目录标识。在同一个模块目录中，将这份内核登记为 `provider`，目标模块登记为 `demo`。把下面的请求保存为 `bus.json`。示例使用 x86-64，将两处 `X64` 一同替换成 `I386` 或 `AArch64` 即可切换架构。

@@ -495,9 +495,10 @@ def check_io_mappings(arch, env):
             raise ValueError("io_mappings.bytes_hex requires complete guest pages within 16 MiB")
 
 
-def check_heap(heap):
+def check_heap(heap, arch):
     flags = {"slab_buckets", "kvmalloc_align_arg"}
-    if not isinstance(heap, dict) or heap.keys() - flags - {"size", "fill", "kmalloc_caches"}:
+    fields = flags | {"size", "fill", "kmalloc_caches", "linked_imports"}
+    if not isinstance(heap, dict) or heap.keys() - fields:
         raise ValueError("expected a heap configuration")
     size = guest_unsigned(heap.get("size"))
     fill = guest_unsigned(heap.get("fill"))
@@ -508,6 +509,20 @@ def check_heap(heap):
     for key in flags:
         if key in heap and type(heap[key]) is not bool:
             raise ValueError(f"heap.{key} requires a boolean")
+    if "kmalloc_caches" in heap:
+        width = 4 if arch == "x86" else 8
+        slots = heap["kmalloc_caches"]
+        if not isinstance(slots, list) or not 0 < len(slots) <= 4096 // width:
+            raise ValueError("expected kmalloc_caches slots within one page")
+        seen = set()
+        for slot in slots:
+            if not isinstance(slot, dict) or slot.keys() != {"offset", "size"}:
+                raise ValueError("each kmalloc_caches slot requires offset and size")
+            offset, size = guest_unsigned(slot["offset"]), guest_unsigned(slot["size"])
+            if (offset is None or offset % width or offset >= 4096 or offset in seen or
+                    size is None or not 0 < size <= 64 << 20):
+                raise ValueError("invalid or duplicate kmalloc_caches slot")
+            seen.add(offset)
 
 
 def check_transfer_handles(arch, env):
@@ -2737,8 +2752,22 @@ def check_linked_options(env, target, kernel_id):
     if (not isinstance(dependencies, list) or kernel_id == target or
             kernel_id in dependencies):
         raise ValueError("kernel_id must be distinct from the module and its dependencies")
-    if isinstance(env.get("heap"), dict) and "kmalloc_caches" in env["heap"]:
-        raise ValueError("kmalloc_caches requires a module without kernel_id")
+    heap = env.get("heap", {})
+    if "linked_imports" in heap:
+        links = heap["linked_imports"]
+        if not isinstance(links, dict) or not links:
+            raise ValueError("heap.linked_imports requires an object of module IDs")
+        # The linker checks the selected allocator ABIs and actual relocations.
+        automatic = env.get("resolve_dependencies") is True
+        for name, functions in links.items():
+            if (not kernel_name(name, 128) or name == kernel_id or
+                    not automatic and name != target and name not in dependencies):
+                raise ValueError("unknown heap.linked_imports module")
+            if (not isinstance(functions, list) or not functions or
+                    not all(kernel_name(f) for f in functions) or len(set(functions)) != len(functions)):
+                raise ValueError("heap.linked_imports requires distinct function names")
+    elif "kmalloc_caches" in heap:
+        raise ValueError("linked kmalloc_caches requires heap.linked_imports")
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
@@ -2818,7 +2847,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     if not isinstance(env, dict):
         raise ValueError("expected a linux-kernel environment")
     if "heap" in env:
-        check_heap(env["heap"])
+        check_heap(env["heap"], arch)
+        if "linked_imports" in env["heap"] and kernel_id is None:
+            raise ValueError("heap.linked_imports requires --kernel-id")
+        if "kmalloc_caches" in env["heap"] and module is None:
+            raise ValueError("kmalloc_caches requires a module")
     if kernel_id is None and "kernel_id" in env:
         raise ValueError("set --kernel-id explicitly to bind a linked kernel")
 

@@ -177,18 +177,26 @@ template <typename Format> struct Linker {
       if (Decl != Provider->Declarations.end()) {
         auto Entry = Decl->second;
         // Keep the provider entry for version and type checks. Only this
-        // module's direct registration calls are relocated to local gates.
+        // module's selected references use private code or storage.
         if (Entry.Kind == ImportKind::BusFunction) {
           if (!Call)
             return failure("linked bus import requires direct calls: " + *Name);
           if (Export == Provider->Exports.end() || !Export->second.Code)
             return failure("linked bus import requires a function export: " +
                            *Name);
-        } else if (Export != Provider->Exports.end())
+        } else if (Entry.Kind == ImportKind::HeapFunction) {
+          if (!Call)
+            return failure("linked heap import requires direct calls: " +
+                           *Name);
+        } else if (Entry.Kind != ImportKind::HeapCaches &&
+                   Export != Provider->Exports.end())
           return failure("declared import conflicts with provider: " + *Name);
-        if (Entry.Kind == ImportKind::Data ||
+        if (Entry.Kind == ImportKind::HeapCaches ||
+            Entry.Kind == ImportKind::Data ||
             Entry.Kind == ImportKind::PerCPU) {
-          if (((Entry.Kind == ImportKind::PerCPU || Image.Arch == Arch::X86) &&
+          if (((Entry.Kind == ImportKind::PerCPU ||
+                Entry.Kind == ImportKind::HeapCaches ||
+                Image.Arch == Arch::X86) &&
                Call) ||
               (Sym.getType() != STT_OBJECT && Sym.getType() != STT_NOTYPE) ||
               (Image.Arch == Arch::X64 ? Type == R_X86_64_PLT32

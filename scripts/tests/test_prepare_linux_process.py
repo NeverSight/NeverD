@@ -2015,6 +2015,29 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "standalone"):
                 module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
 
+    def test_linked_heap_is_scoped_to_module_ids(self):
+        links = {"phy": ["__kmalloc", "kmalloc_trace", "kfree"]}
+        slot = dict(offset=8, size=64)
+        heap = dict(size=4096, fill=165, kmalloc_caches=[slot], linked_imports=links)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, module = dict(self.kernel, arch=arch), dict(self.module, arch=arch)
+            for providers in (dict(dependency_ids=["phy"]), dict(resolve_dependencies=True)):
+                opts = {"environment": dict(heap=heap, **providers)}
+                result = module_options(kernel, module, opts, kernel_id="core")
+                self.assertEqual(result["environment"]["heap"], heap)
+                with self.assertRaisesRegex(ValueError, "kernel-id"):
+                    module_options(kernel, module, opts)
+            for bad in ({}, [], {"phy": []}, {"phy": [True]}, {"phy": ["kfree", "kfree"]},
+                        {"unknown": ["__kmalloc"]}, {"core": ["kfree"]}):
+                opts = {"environment": dict(heap=dict(heap, linked_imports=bad), dependency_ids=["phy"])}
+                with self.subTest(arch=arch, links=bad), self.assertRaisesRegex(ValueError, "linked_imports"):
+                    module_options(kernel, module, opts, kernel_id="core")
+            for bad in ([], [slot, slot], [{}], [dict(slot, offset=4096)], [dict(slot, size=0)],
+                        [dict(slot, offset=2 if arch == "x86" else 4)]):
+                opts = {"environment": dict(heap=dict(heap, kmalloc_caches=bad), dependency_ids=["phy"])}
+                with self.subTest(arch=arch, slots=bad), self.assertRaisesRegex(ValueError, "kmalloc_caches"):
+                    module_options(kernel, module, opts, kernel_id="core")
+
     def test_driver_environment_requires_a_standalone_module(self):
         settings = {
             "driver_policy": {"usb_disabled": False, "drm_debug": 0, "debugfs": "off",

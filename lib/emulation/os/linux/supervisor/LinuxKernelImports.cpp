@@ -29,6 +29,65 @@ bool validName(llvm::StringRef Name) {
 }
 } // namespace
 
+llvm::Error LinkedHeapImports::decode(const llvm::json::Value &V,
+                                      llvm::StringRef Primary,
+                                      llvm::ArrayRef<std::string> Dependencies,
+                                      bool HasCaches) {
+  const auto *Selections = V.getAsObject();
+  if (!Selections || Selections->empty())
+    return failure("heap.linked_imports requires an object of module IDs");
+  bool UsedCaches = false;
+  for (const auto &[Key, Value] : *Selections) {
+    const llvm::StringRef ID = Key;
+    if (ID != Primary && !llvm::is_contained(Dependencies, ID))
+      return failure("unknown heap.linked_imports module: " + ID);
+    const auto *Names = Value.getAsArray();
+    if (!Names || Names->empty())
+      return failure("expected heap functions for module: " + ID);
+    auto &Entries = Modules[ID];
+    for (const auto &Input : *Names) {
+      const auto Name = Input.getAsString();
+      if (!Name)
+        return failure("expected a heap function name");
+      // Only the fixed, non-managed allocator ABIs. In particular, no
+      // variable-arity node, custom slab, or device resource calls.
+      if (*Name == "kmem_cache_alloc_trace" || *Name == "kmalloc_trace" ||
+          *Name == "__kmalloc_cache_noprof") {
+        if (!HasCaches)
+          return failure(*Name + " requires heap.kmalloc_caches");
+        Entries.try_emplace(
+            "kmalloc_caches",
+            KernelImport{ImportKind::HeapCaches, CacheTableBase, PageSize});
+        UsedCaches = true;
+      } else if (*Name != "__kmalloc" && *Name != "__kmalloc_noprof" &&
+                 *Name != "kfree" && *Name != "kfree_sensitive" &&
+                 *Name != "kmemdup" && *Name != "kmemdup_noprof" &&
+                 *Name != "kmemdup_nul")
+        return failure("unsupported linked heap function: " + *Name);
+      if (!Entries.try_emplace(*Name, KernelImport{ImportKind::HeapFunction})
+               .second)
+        return failure("duplicate linked heap function: " + *Name);
+    }
+  }
+  if (HasCaches && !UsedCaches)
+    return failure("kmalloc_caches requires a linked cache allocation call");
+  return llvm::Error::success();
+}
+
+llvm::Error LinkedHeapImports::checkProvider(const KernelLayout &Kernel) const {
+  // Check the kernel before any dependency contributes its own exports.
+  for (const auto &Module : Modules)
+    for (const auto &Entry : Module.second) {
+      const auto E = Kernel.Exports.find(Entry.getKey());
+      if (E == Kernel.Exports.end() ||
+          E->second.Code != (Entry.second.Kind == ImportKind::HeapFunction))
+        return failure(
+            "linked heap import requires a matching kernel export: " +
+            Entry.getKey());
+    }
+  return llvm::Error::success();
+}
+
 llvm::Error decodeKernelPages(const llvm::json::Value &Value,
                               llvm::StringRef Key, uint64_t MaxBytes,
                               std::vector<uint8_t> &Pages, KernelImport *Data) {

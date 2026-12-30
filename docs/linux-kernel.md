@@ -7120,6 +7120,59 @@ and no live allocations.
 }
 ```
 
+### Select heap imports for a linked module
+
+A linked kernel normally supplies the allocator. To exercise a module
+before the kernel has initialized its slab caches, use `heap.linked_imports`
+with `kernel_id`. Each key identifies the primary module or a selected
+dependency in the execution catalogue. Each value lists the exact direct
+calls to run on the private guest heap. The linker checks the kernel
+export and its kind, checks available CRCs and rejects unused names and
+stored function pointers. Other modules and kernel-internal calls keep
+their original bindings. Keep allocation and release on the same heap.
+
+Save this example as `heap.json`. Register `X64-linked-heap.elf` as
+`provider`, `X64-linked-heap-client.ko` as `demo` and
+`X64-linked-heap-valid.ko` as `heap_helper`. Replace all three `X64`
+prefixes with `I386` or `AArch64` for those architectures.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "cpu": {"backend": "unicorn"},
+    "module_id": "demo",
+    "symbol": "init_module",
+    "resolve_dependencies": true,
+    "heap": {
+      "size": 4096,
+      "fill": 165,
+      "linked_imports": {"heap_helper": ["__kmalloc", "kmalloc_trace", "kfree"]},
+      "kmalloc_caches": [{"offset": 8, "size": 64}]
+    }
+  }
+}
+```
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf" \
+  --kernel-id provider --options heap.json \
+  "$fixtures/X64-linked-heap-client.ko" > execution.json
+```
+
+The dependency reads the fill byte 165 and a zeroed byte. The primary
+module still reads 5 and 3 from the provider. Expect `init_status` 42248
+(`0xA508`), two allocations, two frees and no live blocks. Inspect
+`declared_imports` on the selected module or its entry in `dependencies`
+for `heap_function` and `heap_caches`.
+
+- Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
+  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree` and `kfree_sensitive`.
+- Selecting `kmem_cache_alloc_trace`, `kmalloc_trace` or
+  `__kmalloc_cache_noprof` also selects that module's `kmalloc_caches`
+  reference. Supply the exact slots as described below. All selected
+  cache users share this table. Kernel data and code stay unchanged.
+
 ### Fixed-size allocation imports
 
 The Linux [constant-size allocation path](https://github.com/torvalds/linux/blob/v6.12/include/linux/slab.h)

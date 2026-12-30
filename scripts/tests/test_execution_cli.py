@@ -2975,6 +2975,79 @@ class ExecutionCLI(unittest.TestCase):
             self.assertEqual(entry["status"], "released")
             self.assertNotIn("destroy_address", entry)
 
+    def test_linked_heap_is_selected_per_module(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        base = self.driver_example("Select heap imports for a linked module")
+        for isa in ("I386", "X64", "AArch64"):
+            with self.subTest(isa=isa):
+                kernel = directory / f"{isa}-linked-heap.elf"
+                client = directory / f"{isa}-linked-heap-client.ko"
+                helper = directory / f"{isa}-linked-heap-valid.ko"
+                if not all(f.is_file() for f in (kernel, client, helper)):
+                    self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
+                options = [sys.executable, ROOT / "scripts/prepare_linux_kernel.py", "--neverd",
+                           self.cli, "--kernel", kernel, "--kernel-id", "provider",
+                           "--options", self.write("base.json", base), client]
+                config = json.loads(subprocess.check_output(options, timeout=60))
+                env = config["environment"]
+                entries = [{"id": "demo", "image": str(client)},
+                           {"id": "provider", "image": str(kernel)},
+                           {"id": "heap_helper", "image": str(helper)}]
+                modules = self.write("module.json", {"modules": entries})
+                cli = self.live(config, modules)
+                self.assertEqual(cli.request("start", "run")["result"]["state"], "completed")
+                observed = cli.request("inspect", "inspect")["result"]["environment_report"]
+                cli.request("quit", "quit")
+                cli.finish()
+                heap = env["heap"]
+                functions = heap["linked_imports"]["heap_helper"]
+                for selectors, value in ((["heap_helper"], 0xA508), (["demo"], 0x08A5),
+                                         (["demo", "heap_helper"], 0xA5A5), ([], 0x0808)):
+                    env["heap"] = (dict(heap, linked_imports={n: functions for n in selectors})
+                                   if selectors else dict(size=4096, fill=165))
+                    with Execution(config, modules=modules, host=self.api) as guest:
+                        done = guest.command("run")
+                        self.assertEqual(done["state"], "completed", done)
+                        report = guest.command("inspect")["environment_report"]
+                    if selectors == ["heap_helper"]:
+                        self.assertEqual(report, observed)
+                    self.assertEqual(report["init_status"], value)
+                    self.assertEqual(int(report["checked_versions"], 0), 5)
+                    dependency, = report["dependencies"]
+                    self.assertEqual(int(dependency["checked_versions"], 0), 4)
+                    for current in (report, dependency):
+                        if current["module_id"] not in selectors:
+                            self.assertNotIn("declared_imports", current)
+                            continue
+                        imports = current["declared_imports"]
+                        self.assertEqual(set(imports), set(functions) | {"kmalloc_caches"})
+                        table = imports["kmalloc_caches"]
+                        self.assertEqual(table["kind"], "heap_caches")
+                        self.assertEqual(table["address"], report["heap"]["kmalloc_caches_base"])
+                        for name in functions:
+                            self.assertEqual(imports[name]["kind"], "heap_function")
+                    self.assertEqual(int(report["heap"]["live"], 0), 0)
+                    for field in ("allocations", "frees"):
+                        self.assertEqual(int(report["heap"][field], 0), 2 * len(selectors))
+
+                for variant, selected, reason in (
+                    ("mismatch", functions, "version mismatch"),
+                    ("address", functions, "requires direct calls"),
+                    ("valid", ["kmemdup"], "matching kernel export"),
+                    ("valid", ["other"], "unsupported linked heap function"),
+                    ("valid", ["kfree", "kfree"], "duplicate linked heap function"),
+                ):
+                    entries[2]["image"] = str(directory / f"{isa}-linked-heap-{variant}.ko")
+                    invalid = self.write("invalid.json", {"modules": entries})
+                    env["heap"] = dict(heap, linked_imports={"heap_helper": selected})
+                    if "kmalloc_trace" not in selected:
+                        del env["heap"]["kmalloc_caches"]
+                    with self.assertRaisesRegex(NeverDError, reason):
+                        with Execution(config, modules=invalid, host=self.api) as guest:
+                            guest.command("run")
+
     def test_linked_bus_registration_matches_public_sdk(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")

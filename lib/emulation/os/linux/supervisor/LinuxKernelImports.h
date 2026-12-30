@@ -18,6 +18,14 @@ struct KernelImports {
   void shareWith(KernelProviders &Providers) const;
 };
 
+/// Select private heap services per module without changing kernel exports.
+struct LinkedHeapImports {
+  llvm::StringMap<llvm::StringMap<KernelImport>> Modules;
+  llvm::Error decode(const llvm::json::Value &V, llvm::StringRef Primary,
+                     llvm::ArrayRef<std::string> Dependencies, bool HasCaches);
+  llvm::Error checkProvider(const KernelLayout &Kernel) const;
+};
+
 llvm::Error decodeKernelPages(const llvm::json::Value &Value,
                               llvm::StringRef Key, uint64_t MaxBytes,
                               std::vector<uint8_t> &Pages,

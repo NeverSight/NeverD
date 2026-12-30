@@ -125,6 +125,7 @@ struct Configuration {
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   KernelImports Imports;
+  LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
   std::shared_ptr<uint64_t> EL0;
   std::vector<uint64_t> Arguments;
@@ -156,7 +157,7 @@ struct Configuration {
     KernelProviders Providers;
     Providers.QSpinlocks = QSpinlocks;
     Providers.QRWLocks = QRWLocks;
-    if (!Caches.empty())
+    if (!Caches.empty() && KernelID.empty())
       Providers.Exports.try_emplace(
           "kmalloc_caches", ExportTarget{CacheTableBase, std::nullopt, false});
     if (Time.Jiffies)
@@ -409,13 +410,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Drivers.takeError();
     C.Drivers = std::move(*Drivers);
   }
-  const j::Value *CacheSlots = nullptr;
+  const j::Value *CacheSlots = nullptr, *HeapLinks = nullptr;
   if (O->get("heap")) {
     auto *H = O->getObject("heap");
     if (!H || !H->get("size") || !H->get("fill"))
       return failure("heap requires size and fill");
-    if (auto E = keys(*H, {"size", "fill", "kmalloc_caches", "slab_buckets",
-                           "kvmalloc_align_arg"}))
+    if (auto E = keys(*H, {"size", "fill", "kmalloc_caches", "linked_imports",
+                           "slab_buckets", "kvmalloc_align_arg"}))
       return std::move(E);
     if (auto E = positive(*H, "size", C.HeapSize,
                           limits::emulation::kLinuxKernelMaxHeap))
@@ -439,6 +440,9 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       }
     }
     CacheSlots = H->get("kmalloc_caches");
+    HeapLinks = H->get("linked_imports");
+    if (HeapLinks && C.KernelID.empty())
+      return failure("heap.linked_imports requires kernel_id");
   }
   if (auto E = boolean(*O, "cleanup", C.Cleanup))
     return std::move(E);
@@ -665,7 +669,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (CacheSlots)
     if (auto E = decodeCaches(*CacheSlots, C, I386 ? 4 : 8))
       return std::move(E);
-  if (!C.Caches.empty() && (!Image.IsRelocatable || !C.KernelID.empty()))
+  if (!C.Caches.empty() && !HeapLinks &&
+      (!Image.IsRelocatable || !C.KernelID.empty()))
     return failure("kmalloc_caches requires a module without kernel_id");
   if (C.Time.Jiffies && (!Image.IsRelocatable || !C.KernelID.empty()))
     return failure("jiffies requires a module without kernel_id");
@@ -749,6 +754,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       if (auto Input = Prepare(Dep); !Input)
         return Input.takeError();
   }
+  if (HeapLinks)
+    if (auto E = C.LinkedHeap.decode(*HeapLinks, C.ID, C.Dependencies,
+                                     !C.Caches.empty()))
+      return E;
   if (O->get("dependency_lifecycle")) {
     const auto *List = O->getArray("dependency_lifecycle");
     if (!C.Cleanup || !List || List->empty() ||
@@ -1007,6 +1016,7 @@ struct Observation {
   std::string KernelID, KernelDigest;
   uint64_t Base = 0, Size = 0;
   uint64_t TaskSize = 0;
+  uint64_t CacheAddress = CacheTableBase;
   bool ShadowCallStack = false;
   std::optional<uint64_t> Entry, Result, Cleanup;
   bool Cleaned = false, ResolvedDependencies = false;
@@ -1049,6 +1059,47 @@ struct Observation {
       if (auto *Gate = Find(*D.Layout))
         return Gate;
     return nullptr;
+  }
+
+  llvm::Error
+  reportImports(j::Object &O,
+                const std::map<std::string, KernelImport> &Declarations) const {
+    if (!Declarations.empty()) {
+      j::Object Imports;
+      for (const auto &[Symbol, Entry] : Declarations) {
+        j::Object Details{{"address", hex(Entry.Address)}};
+        if (Entry.Kind == ImportKind::PerCPU) {
+          Details["kind"] = "per_cpu";
+          Details["per_cpu_offset"] = hex(Entry.Address);
+          if (!StandalonePerCPU)
+            return failure("missing per_cpu import storage");
+          Details["address"] = hex(StandalonePerCPU->Guest + Entry.Address);
+          Details["size"] = hex(Entry.Size);
+          Details["writable"] = true;
+        } else if (Entry.Kind == ImportKind::Data) {
+          Details["kind"] = "data";
+          Details["size"] = hex(Entry.Size);
+          if (Entry.I386PageOffset) {
+            Details["i386_page_offset"] = hex(Entry.I386PageOffset);
+            Details["physical_address"] =
+                hex(Entry.Address - Entry.I386PageOffset);
+          }
+          if (Entry.Writable)
+            Details["writable"] = true;
+        } else if (Entry.Kind == ImportKind::BusFunction)
+          Details["kind"] = "bus_function";
+        else if (Entry.Kind == ImportKind::HeapFunction)
+          Details["kind"] = "heap_function";
+        else if (Entry.Kind == ImportKind::HeapCaches)
+          Details["kind"] = "heap_caches";
+        else
+          Details["kind"] =
+              Entry.Kind == ImportKind::Function ? "function" : "opaque";
+        Imports[Symbol] = std::move(Details);
+      }
+      O["declared_imports"] = std::move(Imports);
+    }
+    return llvm::Error::success();
   }
 
   llvm::Expected<std::string> report() const {
@@ -1116,6 +1167,9 @@ struct Observation {
                        {"relocations", hex(D.Layout->Relocations)},
                        {"bound_symbols", hex(D.Layout->BoundSymbols)},
                        {"checked_versions", hex(D.Layout->CheckedVersions)}};
+        if (Provider)
+          if (auto E = reportImports(Item, D.Layout->DeclaredImports))
+            return std::move(E);
         if (D.Init) {
           Item["init_entry"] = hex(D.Init);
           Item["cleanup_entry"] = hex(D.Exit);
@@ -1254,37 +1308,8 @@ struct Observation {
       O["share_imports"] = true;
     const auto &Declarations =
         SharedImports.empty() ? Layout->DeclaredImports : SharedImports;
-    if (!Declarations.empty()) {
-      j::Object Imports;
-      for (const auto &[Symbol, Entry] : Declarations) {
-        j::Object Details{{"address", hex(Entry.Address)}};
-        if (Entry.Kind == ImportKind::PerCPU) {
-          Details["kind"] = "per_cpu";
-          Details["per_cpu_offset"] = hex(Entry.Address);
-          if (!StandalonePerCPU)
-            return failure("missing per_cpu import storage");
-          Details["address"] = hex(StandalonePerCPU->Guest + Entry.Address);
-          Details["size"] = hex(Entry.Size);
-          Details["writable"] = true;
-        } else if (Entry.Kind == ImportKind::Data) {
-          Details["kind"] = "data";
-          Details["size"] = hex(Entry.Size);
-          if (Entry.I386PageOffset) {
-            Details["i386_page_offset"] = hex(Entry.I386PageOffset);
-            Details["physical_address"] =
-                hex(Entry.Address - Entry.I386PageOffset);
-          }
-          if (Entry.Writable)
-            Details["writable"] = true;
-        } else if (Entry.Kind == ImportKind::BusFunction)
-          Details["kind"] = "bus_function";
-        else
-          Details["kind"] =
-              Entry.Kind == ImportKind::Function ? "function" : "opaque";
-        Imports[Symbol] = std::move(Details);
-      }
-      O["declared_imports"] = std::move(Imports);
-    }
+    if (auto E = reportImports(O, Declarations))
+      return std::move(E);
     if (const auto &H = Services.Heap; H.Size) {
       O["heap"] = j::Object{{"base", hex(HeapBase)},
                             {"size", hex(H.Size)},
@@ -1305,7 +1330,7 @@ struct Observation {
       }
       if (!H.Caches.empty()) {
         auto *Fields = O.getObject("heap");
-        (*Fields)["kmalloc_caches_base"] = hex(CacheTableBase);
+        (*Fields)["kmalloc_caches_base"] = hex(CacheAddress);
         (*Fields)["kmalloc_cache_count"] = hex(H.Caches.size());
       }
     }
@@ -1400,9 +1425,22 @@ public:
       Config.Imports.shareWith(Providers);
     auto Build = [&](const ModuleBinding &B, const modules::ModuleImage &M)
         -> llvm::Expected<ModuleMappingPlan> {
-      // By default only the primary module sees explicit declarations.
-      if (!Config.ShareImports && B.ID == Config.ID)
-        Providers.Declarations = Config.Imports.Declarations;
+      // A linked heap selection belongs to exactly one image. Do not
+      // propagate its private gates to later dependencies or the caller.
+      if (!Config.ShareImports) {
+        if (B.ID == Config.ID)
+          Providers.Declarations = Config.Imports.Declarations;
+        else
+          Providers.Declarations.clear();
+        auto I = Config.LinkedHeap.Modules.find(B.ID);
+        if (I != Config.LinkedHeap.Modules.end())
+          for (const auto &D : I->second) {
+            auto Entry = D.second;
+            if (Entry.Kind == ImportKind::HeapCaches)
+              Entry.Address = State->CacheAddress;
+            Providers.Declarations.try_emplace(D.getKey(), Entry);
+          }
+      }
       auto Plan = mapKernelImage(M.image(), Available,
                                  Providers.empty() ? nullptr : &Providers);
       if (!Plan)
@@ -1416,9 +1454,23 @@ public:
           if (auto E = Providers.checkDeclarations(Shared))
             return std::move(E);
       }
+      if (B.ID == Config.KernelID)
+        if (auto E = Config.LinkedHeap.checkProvider(
+                static_cast<const KernelLayout &>(*Plan->RuntimeData)))
+          return std::move(E);
       if (B.ID != Config.ID)
         if (auto E = Providers.append(M.image().Arch, *Plan))
           return std::move(E);
+      if (B.ID == Config.KernelID && !Config.Caches.empty() &&
+          M.image().Arch == Arch::AArch64) {
+        // A high linked Image can be well outside ADRP range of the low
+        // standalone table. Put the read-only page before the first module,
+        // with the usual guard page on either side.
+        if (Providers.NextModule > UINT64_MAX - 2 * PageSize)
+          return failure("no address space for linked kmalloc_caches");
+        State->CacheAddress = Providers.NextModule;
+        Providers.NextModule += 2 * PageSize;
+      }
       Available -= Plan->Image.MappedBytes;
       return Plan;
     };
@@ -1715,7 +1767,7 @@ public:
         else
           llvm::support::endian::write64le(Slot, CacheHandleBase + Offset);
       }
-      Private.push_back({CacheTableBase, Read, CacheTable});
+      Private.push_back({State->CacheAddress, Read, CacheTable});
     }
     if (!Config.UserPages.empty()) {
       State->Services.UserBuffer.Size = Config.UserPages.size();
