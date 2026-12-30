@@ -2453,6 +2453,87 @@ TEST(MedFlagConstants, GeneratedComparisonZeroIsScalar) {
       }
 }
 
+TEST(Win64CallContract, ACallCanReadTheCalleeSaveItIsHanded) {
+  constexpr va_t Consumer = Text + 0x80;
+  enum class Access { Before, Saved, Interior, External };
+  for (const auto Read :
+       {Access::Before, Access::Saved, Access::Interior, Access::External}) {
+    SCOPED_TRACE(int(Read));
+    std::vector<uint8_t> Code(0x90, 0xCC);
+    // Pass a pointer to the saved RBX (or its high half). Only the first
+    // reader can be proved to touch just the initialized word below it.
+    std::vector<uint8_t> Caller = {
+        0x53, // push rbx
+        0x48,
+        0x83,
+        0xEC,
+        0x30, // sub rsp,30h
+        0xC7,
+        0x44,
+        0x24,
+        0x28,
+        42,
+        0,
+        0,
+        0, // mov dword [rsp+28h],42
+        0x48,
+        0x8D,
+        0x4C,
+        0x24,
+        uint8_t(Read == Access::Interior ? 0x34 : 0x30)}; // lea rcx,[rsp+...]
+    if (Read == Access::External) {
+      const auto Call = throughSlot(Text + Caller.size(), Iat);
+      Caller.insert(Caller.end(), Call.begin(), Call.end());
+    } else {
+      Caller.push_back(0xE8);
+      const auto Disp = rel32(Text + Caller.size() + 4, Consumer);
+      Caller.insert(Caller.end(), Disp.begin(), Disp.end());
+    }
+    Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x30, 0x5B, 0xC3});
+    put(Code, Text, Caller);
+    // mov eax,[rcx-8] or mov eax,[rcx]; ret
+    put(Code, Consumer,
+        Read == Access::Before ? std::vector<uint8_t>{0x8B, 0x41, 0xF8, 0xC3}
+                               : std::vector<uint8_t>{0x8B, 0x01, 0xC3});
+    const auto Image = makeImage(
+        Code, {{Text, "pass_save"}, {Consumer, "read_save"}}, {"strlen"});
+    for (bool NoOpt : {false, true})
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(NoOpt);
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        Options.OnlyFunctionEntries = {Text};
+        if (Read != Access::External)
+          Options.OnlyFunctionEntries.insert(Consumer);
+        Options.NoOpt = NoOpt;
+        Options.SourceProjection = true;
+        Options.LiftMode = LLVM;
+        auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        std::string Source;
+        llvm::raw_string_ostream Output(Source);
+        CEmitterOptions COptions;
+        COptions.TheArch = Image.Arch;
+        COptions.Format = Image.Format;
+        COptions.Image = &Image;
+        ASSERT_TRUE(
+            LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions,
+                                       nullptr, &Image)
+                 : HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+        const bool HasUnknown =
+            Source.find("__builtin_trap") != std::string::npos;
+        EXPECT_EQ(HasUnknown, Read != Access::Before) << Source;
+        if (!HasUnknown && Read == Access::Before)
+          for (llvm::StringRef Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(
+                Source + "\nint main(void) { return pass_save() != 42; }\n",
+                {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+      }
+  }
+}
+
 TEST(Win64CallContract, NullGuardedBorrowKeepsItsActualReadExtent) {
   constexpr va_t Consumer = Text + 0x80;
   for (bool ReadsNeighbor : {false, true}) {

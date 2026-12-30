@@ -17062,9 +17062,12 @@ panic's `argp`, and that save read as missing machine state and trapped on
 every call. HighC keeps such a save too when the function hands its address
 on, stored to memory or passed to a call, on every architecture, as MedIR's
 callee-save observers count both; it resolves an address that renaming gave
-a local of its own through that local's only assignment. A callee-saved
-register that a handed-on address reaches, as x86 C++ exception handling's
-saved ESP does, stays the ABI's to restore, as C keeps its own.
+a local of its own through that local's only assignment. For any other
+callee-saved register, a call argument pointing into its slot keeps the
+store too. MedIR removes a private save before this step if the callee's
+proved accesses avoid its bytes. Recording the post-save stack pointer
+in a registration frame (x86 C++ SavedESP) alone still leaves the
+register restoration to the ABI.
 A function that hands that frame pointer back keeps its caller's frame the
 same way (`isCallerFrameEntry`): Go's `runtime.getfp` is `mov rax, rbp;
 ret`, from which `getcallerfp` and `traceStack` walk the frames. The return
