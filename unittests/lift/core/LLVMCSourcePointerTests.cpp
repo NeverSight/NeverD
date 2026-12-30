@@ -793,6 +793,59 @@ TEST(LLVMCSourcePointers, AddressBoundZeroArgumentStdcallKeepsItsLinkage) {
   EXPECT_NE(render().find(Attribute), std::string::npos);
 }
 
+TEST(LLVMCSourcePointers, ALoaderEntryPopsOnlyItsDeclaredArgumentWords) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("loader-entry", Context);
+  Module.setDataLayout("e-p:32:32");
+  llvm::IRBuilder<> Builder(Context);
+  auto *Word = Builder.getInt32Ty();
+  auto *Type = llvm::FunctionType::get(Word, {Word, Word, Word}, false);
+  auto *Fn = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                    "start_image", Module);
+  Builder.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Fn));
+  Builder.CreateRet(Builder.getInt32(1));
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits32;
+  Image.Entry = 0x2000;
+  rewrite_source::setOriginalVA(*Fn, Image.Entry);
+  PointerContext Debug;
+  auto &Source = Debug.Functions[Image.Entry];
+  Source.Addr = Image.Entry;
+  Source.Name = "start_image";
+  Source.CallConv = DebugCallConv::Stdcall;
+  Source.ReturnType = NdType::makeInt(4, true);
+  auto Pointer = NdType::makePtr(NdType::makeVoid());
+  Pointer->Size = 4;
+  Source.Params = {{"module", Pointer},
+                   {"reason", NdType::makeInt(4)},
+                   {"reserved", Pointer}};
+  Source.PrototypeFromHeader = true;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  const auto Stdcall = [&] {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug, &Image));
+    return Text.find("__attribute__((stdcall))") != std::string::npos;
+  };
+  EXPECT_FALSE(Stdcall());
+  Debug.BoundEntries = {Image.Entry};
+  EXPECT_TRUE(Stdcall());
+  Options.PreserveLLVMFunctionTypes = true;
+  EXPECT_FALSE(Stdcall());
+  Options.PreserveLLVMFunctionTypes = false;
+  ++Image.Entry;
+  EXPECT_FALSE(Stdcall());
+  --Image.Entry;
+  Source.Params.back().second = NdType::makeInt(8);
+  EXPECT_FALSE(Stdcall());
+  Source.Params.pop_back();
+  EXPECT_FALSE(Stdcall());
+}
+
 TEST(LLVMCSourcePointers, HeaderCallbackCastsKeepNestedPointeesAndQualifiers) {
   for (const auto &[Arch, Convention] :
        {std::pair{Arch::X86, types::CallingConvention::Cdecl},

@@ -1912,6 +1912,23 @@ TEST(WindowsEHModesCorpus, Win32FunctionPointerResultUsesTheDecoratedSlot) {
   EXPECT_TRUE(Text.contains("__asm__(\"__imp__GetProcAddress@8\")"));
 }
 
+TEST(WindowsEHModesCorpus, Win32DllEntryPopsTheLoadersArguments) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/"
+      "windows-seh-tests/xframe_eh_dll-msvc-x86-native-gs-o2.dll";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 120, {}, LLVM, "c");
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef C(*Source);
+    // The entry pops twelve bytes with ret 0xc. The exports use cdecl.
+    EXPECT_TRUE(C.contains("__attribute__((stdcall)) BOOL sub_1000172B("));
+    EXPECT_TRUE(C.contains(" pass_through_dll("));
+    EXPECT_FALSE(C.contains("stdcall)) int32_t pass_through_dll("));
+  }
+}
+
 TEST(WindowsEHModesCorpus, Win32RawEntrySpillsLeaveTheHandlersIntact) {
   const auto Root =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";

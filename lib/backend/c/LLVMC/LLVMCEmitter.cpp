@@ -3559,17 +3559,38 @@ LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
     return {};
   if (Fn.getCallingConv() == llvm::CallingConv::X86_StdCall)
     return "__attribute__((stdcall)) ";
-  // With no arguments the two stack conventions place and pop identical
-  // bytes. The exact source declaration still determines the linker spelling.
   if (Opts.PreserveLLVMFunctionTypes || Opts.Format != BinaryFormat::COFF ||
-      Fn.getCallingConv() != llvm::CallingConv::C || !Fn.arg_empty())
+      Fn.getCallingConv() != llvm::CallingConv::C)
     return {};
   const auto Signature = boundSourceDeclaration(Fn);
-  if (Signature && Signature->Params.empty() &&
-      Signature->CallConv == DebugCallConv::Stdcall &&
-      libc::hasFixedPlatformCallDeclaration(*Signature, Dbg))
-    return "__attribute__((stdcall)) ";
-  return {};
+  if (!Signature || Signature->CallConv != DebugCallConv::Stdcall ||
+      Signature->Params.size() != Fn.arg_size() ||
+      !libc::hasFixedPlatformCallDeclaration(*Signature, Dbg))
+    return {};
+  // With no arguments the stack conventions differ only in linkage.
+  // For a loader entry called from outside this module, the address-bound
+  // signature also tells the C compiler which argument words it must pop.
+  if (!Fn.arg_empty()) {
+    const auto *Image = Img ? Img : Opts.Image;
+    if (!Image || Image->IsRelocatable || !Image->Entry ||
+        Image->Entry != Signature->Addr || !Fn.hasExternalLinkage() ||
+        !Fn.use_empty())
+      return {};
+    const auto Word = [&](const TypeRef &Type, const llvm::Type *Carrier) {
+      const auto Width = Image->getPointerSize();
+      return Type && Type->Size == Width &&
+             (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr) &&
+             (Carrier->isIntegerTy(Width * 8) ||
+              (Carrier->isPointerTy() && !Carrier->getPointerAddressSpace()));
+    };
+    if (!Word(Signature->ReturnType, Fn.getReturnType()))
+      return {};
+    for (const auto &Arg : Fn.args())
+      if (Fn.getAttributes().hasParamAttrs(Arg.getArgNo()) ||
+          !Word(Signature->Params[Arg.getArgNo()].second, Arg.getType()))
+        return {};
+  }
+  return "__attribute__((stdcall)) ";
 }
 
 std::string
