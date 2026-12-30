@@ -219,6 +219,40 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
   } else if (Name == "free") {
     Function.ReturnType = NdType::makeVoid();
     Function.Params.emplace_back("ptr", Pointer());
+  } else if (Name == "sigemptyset" || Name == "sigfillset" ||
+             Name == "sigpending" || Name == "sigsuspend" ||
+             Name == "sigaddset" || Name == "sigdelset" ||
+             Name == "sigismember") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("set", Pointer());
+    if (Name == "sigaddset" || Name == "sigdelset" || Name == "sigismember")
+      Function.Params.emplace_back("signum", Integer());
+  } else if (Name == "sigprocmask" || Name == "pthread_sigmask" ||
+             Name == "sigaction") {
+    Function.ReturnType = Integer();
+    const bool Action = Name == "sigaction";
+    Function.Params.emplace_back(Action ? "signum" : "how", Integer());
+    Function.Params.emplace_back(Action ? "act" : "set", Pointer());
+    Function.Params.emplace_back(Action ? "oldact" : "oldset", Pointer());
+  } else if (Name == "sigwait" || Name == "sigwaitinfo" ||
+             Name == "sigtimedwait") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("set", Pointer());
+    Function.Params.emplace_back(Name == "sigwait" ? "sig" : "info", Pointer());
+    if (Name == "sigtimedwait")
+      Function.Params.emplace_back("timeout", Pointer());
+  } else if (Name == "sigaltstack") {
+    Function.ReturnType = Integer();
+    Function.Params.emplace_back("ss", Pointer());
+    Function.Params.emplace_back("old_ss", Pointer());
+  } else if (Name == "kill" || Name == "killpg" || Name == "raise" ||
+             Name == "siginterrupt") {
+    Function.ReturnType = Integer();
+    if (Name == "kill" || Name == "killpg")
+      Function.Params.emplace_back(Name == "kill" ? "pid" : "pgrp", Integer());
+    Function.Params.emplace_back("sig", Integer());
+    if (Name == "siginterrupt")
+      Function.Params.emplace_back("interrupt", Integer());
   } else if (Name == "getpid" || Name == "getppid" || Name == "getpgrp") {
     Function.ReturnType = Integer();
   } else {

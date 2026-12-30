@@ -799,6 +799,47 @@ TEST(LibCArity, MultibyteConversionsUseTheTargetSizeAndCharacterTypes) {
   }
 }
 
+TEST(LibCArity, GNUSignalOperationsTakeObjectPointersAndSignedInts) {
+  for (uint16_t Width : {4, 8}) {
+    SCOPED_TRACE(Width);
+    for (const char *Name :
+         {"sigemptyset", "sigfillset", "sigpending", "sigsuspend", "sigaddset",
+          "sigdelset", "sigismember", "sigprocmask", "pthread_sigmask",
+          "sigaction", "sigaltstack", "sigwait", "sigwaitinfo", "sigtimedwait",
+          "kill", "killpg", "raise", "siginterrupt"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuScalarPrototype(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(F);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Width));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Width));
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->Size, 4);
+      EXPECT_TRUE(F->ReturnType->IsSigned);
+      const auto Shape = libcParameterShapes(Name, LibCVariant::GNU);
+      ASSERT_EQ(Shape.size(), F->Params.size());
+      for (unsigned I = 0; I < Shape.size(); ++I) {
+        const auto &T = F->Params[I].second;
+        if (Shape[I] == 'p') {
+          EXPECT_EQ(T->Kind, NdTypeKind::Ptr);
+          EXPECT_EQ(T->Size, Width);
+        } else {
+          EXPECT_EQ(Shape[I], 'i');
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, 4);
+          EXPECT_TRUE(T->IsSigned);
+        }
+      }
+    }
+    // A function pointer or a union by value needs its own contract.
+    EXPECT_FALSE(gnuScalarPrototype("signal", LibCVariant::GNU, Width));
+    EXPECT_FALSE(gnuScalarPrototype("sigqueue", LibCVariant::GNU, Width));
+  }
+}
+
 TEST(LibCArity, StreamCountsAndOffsetsUseDifferentSignedness) {
   for (uint16_t Bytes : {4, 8}) {
     SCOPED_TRACE(Bytes);
