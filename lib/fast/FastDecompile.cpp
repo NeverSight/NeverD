@@ -460,8 +460,9 @@ public:
                            IndependentOnly);
     if (Storage)
       Function = Storage->take(Explorer, Evaluator, Model);
-    Explorer.setImportStubs(Names.ImportStubs);
-    Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
+    Explorer.setImportStubs(Names.Bound.ImportStubs);
+    Explorer.setStubSlots(&Names.Bound.StubSlots,
+                          &Names.Bound.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                      Registers.InstructionFollowers, Registers.GuardFlags,
                      Registers.GuardFlagsEnd, Registers.IllegalInstruction);
@@ -505,7 +506,7 @@ public:
   /// Readies a worker that served one pass for the next, before which stubs
   /// of imports may have been named and functions found never to return.
   void nextPass() {
-    Explorer.setImportStubs(Names.ImportStubs);
+    Explorer.setImportStubs(Names.Bound.ImportStubs);
     Explorer.setAlsoNeverReturn(&NeverReturns);
   }
   /// Whether one function has grown the worker's buffers past what the
@@ -2569,17 +2570,17 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   }
   if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
       Only->Jump == JumpKind::Tail && Only->A == NoValue &&
-      Names.Imports.count(Only->Target) && leavesArguments(*Only))
+      Names.findImport(Only->Target) && leavesArguments(*Only))
     Out.ThunkSlot = Only->Target;
   // Linkage code that jumps through a slot it finds by a register of its
   // caller's does not show which slot. The loader knows the stub of each
   // import by where it stands, and the slot with it.
   else if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
            Only->Jump == JumpKind::Tail &&
-           std::binary_search(Names.ImportStubs.begin(),
-                              Names.ImportStubs.end(), Function.Entry))
+           std::binary_search(Names.Bound.ImportStubs.begin(),
+                              Names.Bound.ImportStubs.end(), Function.Entry))
     if (const Import *Bound = Image.findImportStubAt(Function.Entry);
-        Bound && Names.Imports.count(Bound->IATAddr))
+        Bound && Names.findImport(Bound->IATAddr))
       Out.ThunkSlot = Bound->IATAddr;
   Out.ReturnsOnlyThroughItself = Out.MayReturn && returnsOnlyThroughItself();
   readParameters(Out.Parameters, &Out.OnlyPassed, &Out.Passes);
@@ -3148,7 +3149,7 @@ void nameStubs(llvm::ArrayRef<va_t> Entries, llvm::ArrayRef<Summary> Summaries,
                ImageNames &Names, CallFacts &Facts) {
   for (size_t I = 0; I < Entries.size(); ++I)
     if (const va_t Slot = Summaries[I].ThunkSlot; Slot != InvalidVA) {
-      Names.Imports.try_emplace(Entries[I], Names.Imports.lookup(Slot));
+      Names.nameThunk(Entries[I], Slot);
       if (const CalleeFacts *Known = Facts.find(Slot, true);
           Known && !Facts.stated(Entries[I]))
         Facts.Functions.try_emplace(Entries[I], *Known);
@@ -4211,15 +4212,14 @@ using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
 static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
                                         const ListedNames &Names,
                                         llvm::ArrayRef<Export> Exports,
-                                        const ImageNames *Queries = nullptr) {
+                                        const ImageImports *Queries = nullptr) {
   // For a local body with few possible aliases, index its names
   // directly. Avoid collecting the entire import list on every read.
   if (Queries && Entries.size() == 1 &&
       Exports.size() < Queries->Imports.size())
     Queries = nullptr;
-  // A whole listing only asks about import spellings. Keep references
-  // into the import map local to this scan. Later walks may add stubs
-  // to it, but each such stub reuses its slot's spelling.
+  // Only import spellings are queried. Thunks discovered during a walk
+  // reuse a spelling from the original slots.
   llvm::DenseSet<llvm::StringRef> Wanted;
   if (Queries) {
     Wanted.reserve(Queries->Imports.size());
@@ -4271,9 +4271,8 @@ static void buildFastIndexes(size_t Count,
 
 using NameLifetime = FastViewReader::NameLifetime;
 
-static ImageNames importNames(const BinaryImage &Image,
-                              const ListedNames &Functions) {
-  ImageNames Names(Functions);
+static ImageImports importNames(const BinaryImage &Image) {
+  ImageImports Names;
   for (const auto &[Address, Name] : Image.getImportAddressNames())
     Names.Imports.try_emplace(Address, Name);
   {
@@ -4374,16 +4373,15 @@ struct NativeFunctionIndex {
     return Definitions;
   }
 
-  const ImageNames &importNamesForView(const BinaryImage &Image) const {
-    std::call_once(NamesOnce,
-                   [&] { Imports.emplace(importNames(Image, Names)); });
+  const ImageImports &importNamesForView(const BinaryImage &Image) const {
+    std::call_once(NamesOnce, [&] { Imports.emplace(importNames(Image)); });
     return *Imports;
   }
 
   /// Store only what the image and catalog say. Which stubs are bodies of
   /// the requested view, and which declarations win, depend on the read.
   llvm::ArrayRef<std::pair<va_t, NamedImport>> declaredImports(
-      const ImageNames &Initial,
+      const ImageImports &Initial,
       llvm::function_ref<const NamedImport &(llvm::StringRef)> Lookup) const {
     std::call_once(DeclarationsOnce, [&] {
       for (const auto &[Address, Name] : Initial.Imports) {
@@ -4422,7 +4420,7 @@ private:
   mutable std::once_flag DefinitionsOnce;
   mutable DefinitionIndex Definitions;
   mutable std::once_flag NamesOnce, DeclarationsOnce;
-  mutable std::optional<ImageNames> Imports;
+  mutable std::optional<ImageImports> Imports;
   mutable std::vector<std::pair<va_t, NamedImport>> Declarations;
 };
 
@@ -4793,10 +4791,7 @@ llvm::Error run(const BinaryImage &Image,
   if (CalledFunctions && (Registers.returnsPairs() ||
                           Registers.ArgumentsOnStack || Registers.RebaseStack))
     return llvm::Error::success();
-  // Each read may discover more thunks. Start it with its own copy of
-  // the loader's names, excluding those inferred by earlier reads.
-  ImageNames Names = LocalIndex ? importNames(Image, Prepared->Names)
-                                : Prepared->importNamesForView(Image);
+  ImageNames Names(Prepared->Names, Prepared->importNamesForView(Image));
   // Where the loader's reads of immutable memory do not take the image's
   // machine, the route reads a jump table's offsets itself and has to know
   // where the loader relocates; so it does to read the constants a machine
@@ -5057,9 +5052,10 @@ llvm::Error run(const BinaryImage &Image,
       Facts.FloatingEnvironment.insert(Address);
     if (!Import.ReturnsOnStack && !Import.Known)
       return;
-    const bool IsStub = !HasEntry(Address) &&
-                        std::binary_search(Names.ImportStubs.begin(),
-                                           Names.ImportStubs.end(), Address);
+    const bool IsStub =
+        !HasEntry(Address) &&
+        std::binary_search(Names.Bound.ImportStubs.begin(),
+                           Names.Bound.ImportStubs.end(), Address);
     if (Import.ReturnsOnStack)
       (IsStub ? Facts.StackResults : Facts.SlotStackResults).insert(Address);
     if (Import.Known) {
@@ -5069,11 +5065,11 @@ llvm::Error run(const BinaryImage &Image,
     }
   };
   if (LocalIndex) {
-    for (const auto &[Address, Name] : Names.Imports)
+    for (const auto &[Address, Name] : Names.Bound.Imports)
       Apply(Address, ImportNamed(Name));
   } else {
     for (const auto &[Address, Import] :
-         Prepared->declaredImports(Names, ImportNamed))
+         Prepared->declaredImports(Names.Bound, ImportNamed))
       Apply(Address, Import);
   }
   Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
@@ -5099,12 +5095,12 @@ llvm::Error run(const BinaryImage &Image,
   // nothing says it of may take off anything.
   if (Registers.ImportPops) {
     llvm::DenseMap<va_t, int> Known;
-    Registers.ImportPops(Image, Names.Imports, Known);
-    for (const auto &[Address, Name] : Names.Imports) {
+    Registers.ImportPops(Image, Names.Bound.Imports, Known);
+    for (const auto &[Address, Name] : Names.Bound.Imports) {
       const auto Pops = Known.find(Address);
       if (!HasEntry(Address) &&
-          std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
-                             Address))
+          std::binary_search(Names.Bound.ImportStubs.begin(),
+                             Names.Bound.ImportStubs.end(), Address))
         Facts.Pops[Address] =
             Pops != Known.end() ? Pops->second : CallFacts::UnknownPops;
       else if (Pops != Known.end())
@@ -5118,10 +5114,10 @@ llvm::Error run(const BinaryImage &Image,
   const DefinitionIndex *ByName = nullptr;
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
     if (!ByName)
-      ByName = CalledFunctions
-                   ? &Prepared->definitions()
-                   : &LocalDefinitions.emplace(indexDefinitions(
-                         NamedEntries, Names.Functions, Image.Exports, &Names));
+      ByName = CalledFunctions ? &Prepared->definitions()
+                               : &LocalDefinitions.emplace(indexDefinitions(
+                                     NamedEntries, Names.Functions,
+                                     Image.Exports, &Names.Bound));
     const auto Own = ByName->find(Name);
     return Own == ByName->end() ? std::nullopt
                                 : std::optional<va_t>(Own->second);
@@ -5136,10 +5132,10 @@ llvm::Error run(const BinaryImage &Image,
   constexpr size_t NoFunction = ~size_t(0);
   llvm::DenseMap<va_t, size_t> StubOwners;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
-  for (va_t Stub : Names.ImportStubs)
+  for (va_t Stub : Names.Bound.ImportStubs)
     if (!HasEntry(Stub) && !Facts.Functions.count(Stub) && !Facts.stated(Stub))
       if (const std::optional<va_t> Own =
-              NamedLike(Names.Imports.find(Stub)->second)) {
+              NamedLike(Names.Bound.Imports.find(Stub)->second)) {
         const size_t I = CalledFunctions
                              ? llvm::lower_bound(Listed, *Own) - Listed.begin()
                              : IndexOf.find(*Own)->second;
@@ -5203,10 +5199,10 @@ llvm::Error run(const BinaryImage &Image,
     for (va_t Slot : Dependencies.Slots) {
       if (!Follow(Slot, Discover))
         return false;
-      const auto Import = Names.Imports.find(Slot);
-      if (Import == Names.Imports.end() || Catalog(Import->second))
+      const auto *Import = Names.findImport(Slot);
+      if (!Import || Catalog(*Import))
         continue;
-      if (const auto Own = NamedLike(Import->second)) {
+      if (const auto Own = NamedLike(*Import)) {
         if (!Follow(*Own, Discover))
           return false;
         SlotDefinitions.try_emplace(Slot, *Own);
@@ -5668,7 +5664,7 @@ llvm::Error run(const BinaryImage &Image,
             Independent = S.MayReturn && Settled && !S.CallsUnknown &&
                           S.Callees.empty() && S.SlotCallees.empty() &&
                           S.Addresses.empty() &&
-                          !Names.Imports.count(Entries[I]) &&
+                          !Names.findImport(Entries[I]) &&
                           llvm::none_of(W.function().Instructions,
                                         [](const ExploredInstruction &Insn) {
                                           return Insn.preventsIndependentRead();
@@ -5971,7 +5967,7 @@ llvm::Error run(const BinaryImage &Image,
   for (size_t I = 0; I < Count; ++I)
     if (const va_t Slot = Summaries[I].ThunkSlot;
         Slot != InvalidVA && !Facts.find(Slot, true)) {
-      const std::string &Import = Names.Imports.find(Slot)->second;
+      const std::string &Import = *Names.findImport(Slot);
       if (const std::optional<va_t> Own = NamedLike(Import)) {
         const auto J = IndexOf.find(*Own);
         if (J == IndexOf.end())
@@ -6854,11 +6850,13 @@ llvm::Error run(const BinaryImage &Image,
         if (Read.count(Entries[I]))
           SlotRead.insert(Slot);
       }
-    for (const auto &[Address, Name] : Names.Imports) {
+    // Additional thunks were named only for entries in IndexOf.
+    // Their results are determined below as functions of this image.
+    for (const auto &[Address, Name] : Names.Bound.Imports) {
       if (IndexOf.count(Address) || SlotOwner.count(Address))
         continue;
-      if (std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
-                             Address)) {
+      if (std::binary_search(Names.Bound.ImportStubs.begin(),
+                             Names.Bound.ImportStubs.end(), Address)) {
         if (!IndexedDefinition(Address) &&
             ImportPair(Name, Read.count(Address)))
           Facts.PairResults.insert(Address);

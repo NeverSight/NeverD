@@ -11,9 +11,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastImageNames.h"
 #include "FastTestImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
@@ -365,6 +367,38 @@ TEST(FastLibraryRecords, ACallPassesTheArgumentsTheHeadersList) {
               {" inside(RECT *rcx, uint64_t rdx)\n", "PtInRect(rcx, rdx)"});
   expectLines(Text, "limits", {"SetMiterLimit(rcx, xmm1_0, r8)"});
   expectLines(Text, "waits", {" waits(RTL_CRITICAL_SECTION *rcx)\n"});
+}
+
+TEST(FastLibraryRecords, IndependentReadsBorrowOnlyBoundSpellings) {
+  fast::ListedNames Listed;
+  fast::ImageImports Bound;
+  Bound.Imports[Slots] = "first_word";
+  Bound.Imports[Slots + 8] = "other_word";
+  const auto *Original = &Bound.Imports.find(Slots)->second;
+  const auto *Other = &Bound.Imports.find(Slots + 8)->second;
+  fast::ImageNames One(Listed, Bound), Two(Listed, Bound);
+  llvm::DenseSet<va_t> Observed;
+  One.ImportReads = &Observed;
+  EXPECT_EQ(One.findImport(Slots), Original);
+  EXPECT_EQ(Two.findImport(Slots), Original);
+  One.nameThunk(Base, Slots);
+  One.nameThunk(Base + 8, Base);
+  One.nameThunk(Base, Slots + 8);
+  One.nameThunk(Slots, Slots + 8);
+  EXPECT_TRUE(Observed.empty());
+  EXPECT_EQ(One.importAt(Base), Original);
+  EXPECT_EQ(One.importAt(Base + 8), Original);
+  EXPECT_EQ(One.importAt(Slots), Original);
+  EXPECT_EQ(Observed.size(), 3u);
+  EXPECT_TRUE(Observed.contains(Base));
+  EXPECT_TRUE(Observed.contains(Base + 8));
+  EXPECT_TRUE(Observed.contains(Slots));
+  EXPECT_EQ(Two.importAt(Base), nullptr);
+  EXPECT_EQ(Two.importAt(Base + 8), nullptr);
+  Two.nameThunk(Base, Slots + 8);
+  EXPECT_EQ(Two.importAt(Base), Other);
+  EXPECT_EQ(One.importAt(Base), Original);
+  EXPECT_EQ(Bound.Imports.size(), 2u);
 }
 
 TEST(FastLibraryRecords, LocalReadsKeepOnlyTheImagesImportDeclarations) {

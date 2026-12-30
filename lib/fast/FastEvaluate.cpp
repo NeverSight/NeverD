@@ -437,8 +437,8 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
     return false;
   return ImportSlots &&
          (ImportSlots->Functions.count(Address) ||
-          std::binary_search(ImportSlots->ImportStubs.begin(),
-                             ImportSlots->ImportStubs.end(), Address));
+          std::binary_search(ImportSlots->Bound.ImportStubs.begin(),
+                             ImportSlots->Bound.ImportStubs.end(), Address));
 }
 
 std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot) const {
