@@ -3948,6 +3948,20 @@ std::string sourceOf(const ArtifactSelector &Selector, bool LLVMC) {
   return *OutputOrErr;
 }
 
+TEST(WindowsEHModesCorpus, ReturningAFilterDecisionDoesNotExitTheOuterTry) {
+  const std::string C =
+      sourceOf({"xcpt4", "msvc", "x86", "native", true, "o2"}, false);
+  ASSERT_FALSE(C.empty());
+  const std::string Body = definitionOf(C, "0x401270");
+  const StringRef Function(Body);
+  ASSERT_EQ(Function.count("__try {"), 2u) << Body;
+  EXPECT_TRUE(Function.contains("} __except (GetExceptionCode() == arg0)"))
+      << Body;
+  EXPECT_EQ(Function.count("} __finally {"), 1u) << Body;
+  EXPECT_TRUE(Function.contains("finally handler @ 0x40131E")) << Body;
+  EXPECT_FALSE(StringRef(C).contains("sub_40131E("));
+}
+
 /// The definition of `sub_<Address>` in \p Source, from the comments that
 /// lead it to its closing brace; empty, with a failure, when there is none.
 StringRef functionIn(StringRef Source, StringRef Address) {

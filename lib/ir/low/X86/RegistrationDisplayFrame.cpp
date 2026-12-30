@@ -278,10 +278,10 @@ public:
     // A saved register may need a synthetic frame load at the call site.
     // That capture models a load inside the finally, not a separate
     // faulting instruction that can bypass it.
-    readWaysOut();
+    const auto FilterRuns = readOwners();
+    readWaysOut(FilterRuns);
     if (!reloadFinallyRegisters())
       return;
-    readOwners();
     writeStretches();
     Func.RegistrationStates->Display = std::move(Facts);
   }
@@ -2652,7 +2652,7 @@ private:
   /// C runs a `__finally` clause wherever control leaves the `__try`.  Tells
   /// the bodies the function's own code runs as often, by a call right behind
   /// each way out, and whose those calls are.
-  void readWaysOut() {
+  void readWaysOut(const std::set<int> &FilterRuns) {
     for (const FinallyBody &Body : Bodies) {
       std::set<va_t> Calls;
       bool Every = true;
@@ -2686,7 +2686,9 @@ private:
             else
               Every = false;
           }
-          Every &= !Leaves(Level, std::nullopt) ||
+          // A filter returns its disposition to the dispatcher. The
+          // enclosing function has not left the protected scope yet.
+          Every &= FilterRuns.count(Id) || !Leaves(Level, std::nullopt) ||
                    llvm::none_of(Block.Ops, [&](const LowOp &Op) {
                      return Op.Opcode == NdOp::RETURN &&
                             !Facts.FinallyReturns.count(Op.Addr);
@@ -2708,8 +2710,8 @@ private:
   }
 
   /// For each block no ordinary path runs, the handler or filter only whose
-  /// runtime entry does.
-  void readOwners() {
+  /// runtime entry does. Return the blocks reached only by filters.
+  std::set<int> readOwners() {
     const auto Entry = ByStart.find(Func.Entry);
     // A `__finally` the normal path runs on into, past a call that never
     // returns, is the clause all the same: C runs it there too.
@@ -2731,9 +2733,19 @@ private:
           for (int Id : reachedFrom(It->second->Id, Main,
                                     Scope.IsFinally ? &ClauseEnds : nullptr))
             Runners[Id].insert(Root);
-    for (const auto &[Id, Roots] : Runners)
+    std::set<va_t> Filters;
+    for (const auto &Scope : Chain.Scopes)
+      if (!Scope.IsFinally && Scope.FilterVA)
+        Filters.insert(Scope.FilterVA);
+    for (const auto &Scope : Chain.Scopes)
+      Filters.erase(Scope.HandlerVA);
+    std::set<int> FilterRuns;
+    for (const auto &[Id, Roots] : Runners) {
+      if (llvm::all_of(Roots, [&](va_t Root) { return Filters.count(Root); }))
+        FilterRuns.insert(Id);
       if (Roots.size() == 1)
         Owners[Id] = *Roots.begin();
+    }
     // A `__try` in a handler's code: what its own handler runs and that handler
     // both reach belongs to the one around it, as a `__finally` goes on after a
     // `__try` it holds.
@@ -2752,7 +2764,7 @@ private:
           Around.emplace(Root, Owner->second);
     }
     if (Around.empty())
-      return;
+      return FilterRuns;
     for (const auto &[Id, Roots] : Runners) {
       if (Roots.size() < 2)
         continue;
@@ -2770,6 +2782,7 @@ private:
       if (Outermost.size() == 1)
         Owners[Id] = *Outermost.begin();
     }
+    return FilterRuns;
   }
 
   /// Whether the stretch touches only the frame and has no call, indirect

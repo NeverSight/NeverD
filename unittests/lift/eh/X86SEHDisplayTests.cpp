@@ -675,6 +675,46 @@ BinaryImage makeExcept(FilterFn EmitFilter,
   return F.build();
 }
 
+TEST(X86SEHDisplay, AFilterReturnsToTheDispatcherInsideAFinallyScope) {
+  Frame F;
+  F.prologue();
+  F.level(0);
+  F.level(1);
+  F.addToArgument(1);
+  F.level(0);
+  const size_t Normal = F.jumpForward();
+  const va_t Filter = F.here();
+  F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
+  const va_t Handler = F.here();
+  F.bytes({0x8b, 0x65, 0xe8}); // mov esp, [ebp - 0x18]
+  F.addToArgument(4);
+  F.landJump(Normal);
+  F.level(-1);
+  const size_t ToBody = F.callForward();
+  const size_t End = F.jumpForward();
+  const va_t Body = F.here();
+  F.landCall(ToBody);
+  F.addToArgument(2);
+  F.bytes({0xc3});
+  F.landJump(End);
+  F.epilogue();
+  F.scope(-1, 0, Body);
+  F.scope(0, Filter, Handler);
+  const auto Text = decompileGuarded(F.build());
+  ASSERT_EQ(count(Text, "__try {"), 2u) << Text;
+  const auto Except = Text.find("} __except (");
+  const auto Finally = Text.find("} __finally {");
+  ASSERT_NE(Except, std::string::npos) << Text;
+  ASSERT_NE(Finally, std::string::npos) << Text;
+  EXPECT_LT(Text.find("+ 1"), Except) << Text;
+  EXPECT_LT(Except, Text.find("+ 4")) << Text;
+  EXPECT_LT(Text.find("+ 4"), Finally) << Text;
+  EXPECT_EQ(count(Text, "+ 2"), 1u) << Text;
+  EXPECT_LT(Finally, Text.find("+ 2")) << Text;
+  EXPECT_FALSE(has(Text, "sub_")) << Text;
+  EXPECT_FALSE(has(Text, "unstructured SEH")) << Text;
+}
+
 TEST(X86SEHDisplay, ConstantFilterNamesItsDisposition) {
   const std::string Text = decompileGuarded(makeExcept([](Frame &F) {
     F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
