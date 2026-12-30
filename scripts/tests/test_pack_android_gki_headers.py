@@ -154,6 +154,28 @@ static int local(item_t *data);
                 "notify": "iPvPv", "setup": "vPvPh", "invoke": "iPvi", "find": "Pvj",
             })
 
+    def test_section_annotations_and_nested_const_are_register_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "calls.h"
+            h.write_text("""
+int __net_init attach(struct context *ctx);
+void __net_exit detach(struct context *ctx);
+int __meminit populate(unsigned long n);
+void __memexit release(void);
+void __noreturn stop(void);
+int set_names(const char *const *id, int n);
+int set_other(unsigned long * const * p);
+int __net_initdata data(int n);
+int __meminit_unknown other(int n);
+int bad(const char *const *unsigned);
+""", encoding="ascii")
+            registers = {}
+            self.assertEqual(header_prototypes([h], registers=registers), {})
+            self.assertEqual({n: t for n, t in registers.items() if t}, {
+                "attach": "iP7context", "detach": "vP7context", "populate": "im",
+                "release": "vv", "stop": "vv", "set_names": "iPvi", "set_other": "iPv",
+            })
+
     def test_register_aliases_require_one_known_layout(self):
         with tempfile.TemporaryDirectory() as folder:
             api = Path(folder) / "calls.h"
@@ -272,6 +294,16 @@ int no_mixed(enum mixed input);
             with self.subTest(expr=expr):
                 self.assertIsNone(enum_register(flags.replace("HIGH = 1U << 31", "NEG = -1") +
                                                 "X = " + expr + ", LATER"))
+
+    def test_enum_offsets_require_a_local_base_and_signed_int_range(self):
+        self.assertEqual(enum_register("BAD = -1, BASE, LAST = BASE + 20, NEXT"), "i")
+        self.assertEqual(enum_register("A, B = A+5, C = B +\n 2147483642"), "j")
+        for values in ("A = A + 1", "A = OTHER + 1", "A = -1, B = A + 1",
+                       "A, B = A + 01", "A, B = A + 1U", "A, B = A + 1 + 2",
+                       "A = 2147483647, B = A + 1", "A = 0x80000000, B = A + 0",
+                       "A = -1, B, C = B + 2147483647, NEXT"):
+            with self.subTest(values=values):
+                self.assertIsNone(enum_register(values))
 
     def test_enum_literal_type_controls_negation_and_shift_limit(self):
         self.assertEqual(enum_register("A = -0x80000000, B = A"), "j")

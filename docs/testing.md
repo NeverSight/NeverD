@@ -7743,10 +7743,12 @@ The Android 12 arm64 declaration generators can be tested independently
 of a kernel Image. The tests cover duplicate names, module versions and
 namespaces, type identity, conditional declarations and the configured
 width of address types. Check enum aliases that reset an implicit
-sequence, literal shifts and bitwise OR of earlier nonnegative flags
-from the same enum. Check the next implicit value for overflow after
-combining flags. In particular,
-compare the negation of `0x80000000` with `-2147483648` on arm64.
+sequence, signed-int offsets from earlier nonnegative members, literal
+shifts and bitwise OR of earlier flags from the same enum. Check the
+implicit value after each expression for overflow. Confirm that kernel
+section annotations and a `const` between pointer levels provide only
+register evidence. Compare the negation of `0x80000000` with
+`-2147483648` on arm64.
 Only the hex literal has unsigned type. Reject references outside the
 enum, mixed ranges and shifts that exceed the operand's 32-bit range.
 For an explicit `<uapi/linux/...>` include, check that a guarded enum

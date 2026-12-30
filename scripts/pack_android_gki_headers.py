@@ -244,6 +244,7 @@ CALLBACK = re.compile(
 )
 ANNOTATION = re.compile(
     r"\b(?:__init|__exit|__ref|__cold|__must_check|noinline|notrace|noinstr|__sched"
+    r"|__net_init|__net_exit|__meminit|__memexit|__noreturn"
     r"|asmlinkage|__kprobes|__attribute_const__|__visible|__pure)\b"
 )
 
@@ -256,6 +257,7 @@ ENUM = re.compile(
 )
 ENUM_ITEM = re.compile(rf"({IDENTIFIER})(?:\s*=\s*(.+))?", re.DOTALL)
 ENUM_LITERAL = re.compile(r"(-?)(0[xX][0-9a-fA-F]{1,9}|0|[1-9][0-9]{0,9})([uU]?)")
+ENUM_OFFSET = re.compile(rf"({IDENTIFIER})\s*\+\s*(0|[1-9][0-9]{{0,9}})")
 ENUM_SHIFT = re.compile(
     r"(?P<paren>\(\s*)?(0|[1-9][0-9]{0,9})([uU]?)\s*<<\s*(0|[1-9][0-9]?)(?(paren)\s*\))"
 )
@@ -279,6 +281,15 @@ def enum_register(values):
         elif expr in previous:
             # An alias can reset the following implicit sequence.
             value = previous[expr]
+        elif offset := ENUM_OFFSET.fullmatch(expr):
+            # CPU hotplug states reserve ranges from a previous value.
+            # Require both operands and their sum to fit a signed int.
+            base = previous.get(offset[1])
+            if base is None or base < 0:
+                return None
+            value = base + int(offset[2])
+            if value >= 1 << 31:
+                return None
         elif "|" in expr:
             # Timer modes combine flags from this same enum. A union of
             # nonnegative 32-bit values has the same bits after promotion.
@@ -368,6 +379,11 @@ def register_type(text, result, config, aliases=None):
     if code:
         return code
     normalized = " ".join(text.replace("*", " * ").split())
+    # The intervening const in a pointer to a constant pointer is part
+    # of the source type. Only the register layout may ignore it.
+    plain = normalized.replace("* const *", "* *")
+    if plain != normalized and public_type(plain, result, config):
+        return "Pv"
     # A trailing int is optional in the ordinary long integer spellings.
     canonical = re.sub(r"^(unsigned )?(long(?: long)?) int\b", r"\1\2", normalized)
     if canonical != normalized:
