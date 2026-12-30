@@ -80,6 +80,8 @@ struct JumpTableShape {
     /// Nothing is read: the destination is the place of the entry, in a run
     /// of code that often holds a jump for each case.
     Place,
+    /// Add a word to Base at the entry width, then sign extend the sum.
+    SignedWordOffset,
   } Entries = Entry::SignedOffset;
   uint64_t Base = 0;
   /// An offset counts units of two to the power Shift.

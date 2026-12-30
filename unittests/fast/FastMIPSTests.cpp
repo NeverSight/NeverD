@@ -1749,6 +1749,105 @@ TEST(FastMIPS, EndsAPathAtTheCallThatEndsTheCode) {
 // argument's low word widened with zeros, a word made by a 32-bit addition
 // and widened so, and a masked byte whose low word the guard reads
 // widened with its sign.
+TEST(FastMIPS, N32ReadsGPRelativeWordOffsetsAfterAFullRegisterGuard) {
+  enum class Case {
+    DelayScale,
+    LocalScale,
+    Reuse,
+    Writable,
+    Relocated,
+    Truncated,
+    OtherGuard,
+    OtherBase,
+    WrongScale,
+    Unaligned,
+    Patched,
+    BadLast,
+    Absolute,
+    SeparateBases
+  };
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (Case C :
+         {Case::DelayScale, Case::LocalScale, Case::Reuse, Case::Writable,
+          Case::Relocated, Case::Truncated, Case::OtherGuard, Case::OtherBase,
+          Case::WrongScale, Case::Unaligned, Case::Patched, Case::BadLast,
+          Case::Absolute, Case::SeparateBases}) {
+      SCOPED_TRACE(int(C));
+      std::vector<uint32_t> Code = {
+          0x273c3100,                // gp = t9 + 0x3100
+          0x2c810003, 0x1020000c,    // sltiu at,a0,3; beqz at,default
+          0x00041880,                // sll v1,a0,2
+          0x03831821, 0x8c63ff00,    // addu v1,gp,v1; lw v1,-256(v1)
+          0x007c1821, 0x00600008, 0, // addu v1,v1,gp; jr v1
+          0x03e00008, 0x2402000a, 0x03e00008, 0x24020014,
+          0x03e00008, 0x2402001e, 0x03e00008, 0x24020000};
+      if (C == Case::Reuse)
+        Code[8] = 0x24030001; // overwrites v1 after jr captures it
+      if (C == Case::OtherGuard)
+        Code[1] = 0x2ca10003; // test a1
+      if (C == Case::OtherBase)
+        Code[6] = 0x00651821; // add a1 instead of gp
+      if (C == Case::WrongScale)
+        Code[3] = 0x00041840;
+      if (C == Case::Unaligned)
+        ++Code[5];
+      if (C == Case::LocalScale) {
+        ++Code[2];
+        Code.insert(Code.begin() + 3, 0);
+      }
+      if (C == Case::Absolute)
+        Code[6] = 0; // the sign-extended load is the complete target
+      if (C == Case::SeparateBases) {
+        ++Code[2];
+        Code[4] = 0x01031821;                      // addu v1,t0,v1
+        Code[5] = 0x8c63fe00;                      // lw v1,-512(v1)
+        Code.insert(Code.begin() + 4, 0x27283200); // addiu t0,t9,0x3200
+      }
+      auto Image = classicImage(A, Code);
+      Image.LoadsAtLinkAddress = C == Case::Absolute;
+      Image.MIPS->PICGP = 0x404100;
+      const va_t Table = 0x404000;
+      std::vector<uint8_t> Data;
+      for (unsigned I = 0; I < 3; ++I) {
+        if (C == Case::Truncated && I == 2)
+          break;
+        const va_t Target =
+            Image.Entry + 0x24 + 8 * I +
+            ((C == Case::LocalScale || C == Case::SeparateBases) ? 4 : 0);
+        const uint32_t Word = C == Case::Absolute ? uint32_t(Target)
+                              : C == Case::BadLast && I == 2
+                                  ? 1
+                                  : uint32_t(Target - *Image.MIPS->PICGP);
+        for (unsigned J = 0; J < 4; ++J)
+          Data.push_back(
+              uint8_t(Word >> (8 * (archLittleEndian(A) ? J : 3 - J))));
+      }
+      fasttest::mapBytes(Image, ".rodata", Table,
+                         C == Case::Writable
+                             ? SegmentFlags::Readable | SegmentFlags::Writable
+                             : SegmentFlags::Readable,
+                         Data.data(), Data.data() + Data.size());
+      if (C == Case::Relocated)
+        Image.Relocations.emplace_back().Address = Table + 4;
+      if (C == Case::Patched)
+        Image.BytePatchRanges.emplace_back(Table + 5, 1);
+      const auto Text = fasttest::decompile(Image, {{Image.Entry, "pick"}});
+      const bool Complete = C == Case::DelayScale || C == Case::LocalScale ||
+                            C == Case::Reuse || C == Case::Absolute ||
+                            C == Case::SeparateBases;
+      EXPECT_EQ(Text.find("switch (") != std::string::npos, Complete) << Text;
+      if (Complete) {
+        for (const char *Expected :
+             {"case 0:", "case 1:", "case 2:", "return 0xa;", "return 0x14;",
+              "return 0x1e;"})
+          EXPECT_NE(Text.find(Expected), std::string::npos) << Text;
+        EXPECT_EQ(Text.find("runtime jumps"), std::string::npos) << Text;
+      }
+    }
+  }
+}
+
 TEST(FastMIPS, ReadsA64BitJumpTableOfOffsetsFromGP) {
   const std::string Text = decompile64();
   for (const char *Name : {"f_arg", "f_add", "f_byte"}) {
