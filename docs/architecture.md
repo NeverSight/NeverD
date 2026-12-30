@@ -30517,6 +30517,19 @@ Heuristic padding and unrelocated data pointers must agree with embedded
 text starts before creating a boundary. A small integer in read-only data
 must not split a callee and turn its frame saves into incoming arguments.
 
+In raw and EFI arm64 Images with an embedded text index, a padding
+boundary can only be a label in that index. The loader visits labels
+in address order within each segment and still checks alignment, a
+whole zero word, the prologue, page contents and existing ownership.
+Without text labels it retains the aligned scan. When building the
+symbol-address and claimed-range indexes for these Images, preserve
+the longest ordered run, sort the entries before and after it, and
+merge them. The embedded symbols often supply almost the whole run.
+For a data pointer without a relocation, check the embedded text
+address before looking up code ownership. Build the claimed ranges
+only when a pointer passes these initial checks. New symbols from
+this scan have zero size and leave the ranges unchanged.
+
 Some builds omit `_text` from kallsyms. In that case the boot branch to
 `primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
 and the entire text span through `_etext`. A legacy absolute table without

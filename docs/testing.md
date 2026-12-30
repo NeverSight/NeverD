@@ -30955,6 +30955,12 @@ or privileged exception-return qualification.
 
 `AArch64FunctionDiscovery` covers zero-based raw images, actual returning and
 no-return calls, and distant branches into filler across scan chunks.
+`KernelDataPointersKeepRelocationEvidence` checks raw and EFI images.
+A relocated pointer can confirm a guess or identify an unlabelled entry.
+It cannot create an entry inside an existing function.
+`KernelPaddingStillRequiresAFreeCodeBoundary` checks cancellation and
+rejects misaligned starts, occupied ranges, duplicate symbols and
+prologue bytes in a page of constants.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 

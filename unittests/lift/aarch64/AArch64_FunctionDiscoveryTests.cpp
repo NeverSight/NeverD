@@ -620,6 +620,103 @@ TEST(AArch64FunctionDiscovery, PaddingEndsAtAWholeZeroWord) {
   }
 }
 
+TEST(AArch64FunctionDiscovery, KernelDataPointersKeepRelocationEvidence) {
+  for (auto Format : {BinaryFormat::Raw, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<unsigned>(Format));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = Format;
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = {0x1000, 0x1008, 0x1010, 0x1030};
+    Img.AArch64LinuxKernel = Kernel;
+    Segment Text;
+    Text.VA = 0x1000;
+    Text.Size = 0x38;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data.resize(Text.Size);
+    for (size_t I = 0; I < Text.Size; I += 8) {
+      writeLE<uint32_t>(Text.Data.data() + I, kFramePush);
+      writeLE<uint32_t>(Text.Data.data() + I + 4, kRet);
+    }
+    Img.Segments.push_back(std::move(Text));
+    Img.Symbols.push_back(Symbol::makeFunc(0x1000, 16));
+
+    // A raw slot needs a text label. A later relocation can confirm an
+    // earlier guess, but cannot claim the interior of the sized function.
+    const std::vector<va_t> Pointers{0x1018, 0x1008, 0x1010, 0x1020,
+                                     0x1010, 0x1028, 0x1030, 0x1030};
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Size = Pointers.size() * 8;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(Data.Size);
+    for (size_t I = 0; I < Pointers.size(); ++I)
+      writeLE<uint64_t>(Data.Data.data() + I * 8, Pointers[I]);
+    Img.Segments.push_back(std::move(Data));
+    Img.CodePtrRelocSlots = {0x2008, 0x2018, 0x2020, 0x2028};
+    Img.JumpDispatchTableSources[0x2028].insert(0x1004);
+
+    scanDataFuncPointers(Img);
+    ASSERT_EQ(Img.Symbols.size(), 4u);
+    EXPECT_EQ(Img.Symbols[1].Addr, 0x1010u);
+    EXPECT_FALSE(Img.Symbols[1].IsBoundaryGuess);
+    EXPECT_EQ(Img.Symbols[2].Addr, 0x1020u);
+    EXPECT_FALSE(Img.Symbols[2].IsBoundaryGuess);
+    EXPECT_EQ(Img.Symbols[3].Addr, 0x1030u);
+    EXPECT_TRUE(Img.Symbols[3].IsBoundaryGuess);
+  }
+}
+
+TEST(AArch64FunctionDiscovery, KernelPaddingStillRequiresAFreeCodeBoundary) {
+  for (auto Format : {BinaryFormat::Raw, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<unsigned>(Format));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = Format;
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = {0xffc,  0x1008, 0x1010, 0x1011, 0x1020,
+                                  0x1028, 0x1030, 0x2010, 0x3000};
+    Img.AArch64LinuxKernel = Kernel;
+    Segment Text;
+    Text.VA = 0x1001;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Size = 0x1033 - Text.VA;
+    Text.Data.resize(Text.Size);
+    // The first marker follows leading padding. The one at 0x1018 has
+    // no kallsyms entry. The last indexed word is truncated.
+    for (va_t Addr : {0x1008, 0x1010, 0x1018, 0x1020, 0x1028})
+      writeLE<uint32_t>(Text.Data.data() + (Addr - Text.VA), kFramePush);
+    Img.Segments.push_back(std::move(Text));
+    Img.KnownCodeRanges.emplace_back(0x101c, 0x1024);
+    Img.Symbols.push_back(Symbol::makeFunc(0x1028));
+
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Size = 0x1000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Data.Data.resize(Data.Size);
+    for (size_t I = 0; I < Data.Size; I += 4)
+      writeLE<uint32_t>(Data.Data.data() + I, I == 12 ? 0 : 0x123);
+    writeLE<uint32_t>(Data.Data.data() + 16, kFramePush);
+    Img.Segments.push_back(std::move(Data));
+
+    LoadProgress Progress;
+    size_t Checks = 0;
+    Progress.StopUser = &Checks;
+    Progress.Stop = [](void *User) -> int {
+      return ++*static_cast<size_t *>(User) == 5;
+    };
+    EXPECT_THROW(scanPaddingBoundaries(Img, Progress), LoadCancelled);
+    EXPECT_EQ(Checks, 5u);
+    scanPaddingBoundaries(Img);
+    ASSERT_EQ(Img.Symbols.size(), 2u);
+    EXPECT_EQ(Img.Symbols.back().Addr, 0x1010u);
+    EXPECT_TRUE(Img.Symbols.back().IsBoundaryGuess);
+  }
+}
+
 TEST(AArch64FunctionDiscovery, ACallAmongConstantsNamesNoFunction) {
   // A page of small constants, which read as UDF, holds a word that reads as
   // BL to code after the entry's return; from a page of code, it is a call.

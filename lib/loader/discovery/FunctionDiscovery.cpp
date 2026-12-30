@@ -15,6 +15,7 @@
 #include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LinkerThunk.h"
+#include "neverd/loader/MetadataOrder.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -446,7 +447,11 @@ collectClaimedRanges(const BinaryImage &Img) {
   // them is linear, where sorting the two runs together is not.
   if (!std::is_sorted(Known.begin(), Known.end()))
     llvm::sort(Known);
-  if (!std::is_sorted(Sized.begin(), Sized.end()))
+  // A kernel's ordered kallsyms entries can have a few independent
+  // symbols at either end. Merge the runs as in function discovery.
+  if (Img.AArch64LinuxKernel)
+    stableSortMetadata(Sized);
+  else if (!std::is_sorted(Sized.begin(), Sized.end()))
     llvm::sort(Sized);
   std::vector<std::pair<va_t, va_t>> Ranges(Known.size() + Sized.size());
   std::merge(Known.begin(), Known.end(), Sized.begin(), Sized.end(),
@@ -535,7 +540,10 @@ public:
       Original->reserve(Img.Symbols.size());
       for (const Symbol &Sym : Img.Symbols)
         Original->push_back(Sym.Addr);
-      llvm::sort(*Original);
+      if (Img.AArch64LinuxKernel)
+        stableSortMetadata(*Original);
+      else
+        llvm::sort(*Original);
     }
     return Added.contains(Addr) ||
            sorted::contains64(Original->data(), Original->size(), Addr);
@@ -654,6 +662,25 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       }
       return DataPage;
     };
+    const auto AArch64Boundary = [&](size_t I) {
+      return I >= 4 && N - I >= 4 && readLE<uint32_t>(D + I - 4) == 0 &&
+             readLE<uint32_t>(D + I) != 0;
+    };
+    // With kallsyms, matchesKernelTextStart rejects every address outside
+    // the sorted text index. Walk the same candidates in segment order.
+    const auto *Kernel = Img.AArch64LinuxKernel.get();
+    if (MayHoldData && Kernel && !Kernel->EmbeddedTextStarts.empty()) {
+      const auto &Starts = Kernel->EmbeddedTextStarts;
+      for (auto It = llvm::lower_bound(Starts, Seg.VA);
+           It != Starts.end() && *It - Seg.VA < N; ++It) {
+        Progress.check();
+        const size_t I = static_cast<size_t>(*It - Seg.VA);
+        if (I > First && *It % Alignment == 0 && AArch64Boundary(I) &&
+            !InDataPage(I))
+          Consider(I);
+      }
+      continue;
+    }
     // Only a boundary a prologue can begin at is looked at.
     const size_t Skew = static_cast<size_t>((Seg.VA + First + 1) % Alignment);
     for (size_t I = First + 1 + (Skew ? Alignment - Skew : 0); I < N;
@@ -662,9 +689,7 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       // AArch64 pads with whole zero words: a constant whose high byte is
       // zero, before a word that reads as a branch, ends no padding.
       const bool Boundary = Img.Arch == Arch::AArch64
-                                ? I >= 4 && N - I >= 4 &&
-                                      readLE<uint32_t>(D + I - 4) == 0 &&
-                                      readLE<uint32_t>(D + I) != 0
+                                ? AArch64Boundary(I)
                                 : D[I - 1] == PadByte && D[I] != PadByte;
       if (Boundary && !(MayHoldData && InDataPage(I)))
         Consider(I);
@@ -736,7 +761,14 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // metadata; without folding those extents into Known, an absolute jump table
   // makes every case label look like a new function when its bytes happen to
   // resemble a prologue.
-  const auto Known = collectClaimedRanges(Img);
+  // Delay the range index until a slot can designate a function.
+  // All symbols this scan appends have zero size and claim no bytes.
+  std::optional<decltype(collectClaimedRanges(Img))> Known;
+  const auto Claimed = [&](va_t Addr) {
+    if (!Known)
+      Known = collectClaimedRanges(Img);
+    return insideInterval(*Known, Addr);
+  };
   DiscoverySymbols Symbols(Img);
 
   // This scan only appends zero-sized symbols at already-owned addresses
@@ -888,15 +920,16 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
         continue;
       if (Relocated)
         ConfirmGuess(Val);
-      if (!InExecutableSegment(Val) || insideInterval(Known, Val) ||
-          Symbols.contains(Val))
+      if (!InExecutableSegment(Val) ||
+          (!Relocated && !matchesKernelTextStart(Img, Val)))
+        continue;
+      if (Claimed(Val) || Symbols.contains(Val))
         continue;
       const auto *ESeg = InExecSeg(Val);
       if (!ESeg)
         continue;
       size_t Off = static_cast<size_t>(Val - ESeg->VA);
       if (!checkCodePrologueAtOffset(Img, *ESeg, Off, Img.Arch) ||
-          (!Relocated && !matchesKernelTextStart(Img, Val)) ||
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);
