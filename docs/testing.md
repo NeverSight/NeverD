@@ -32249,6 +32249,36 @@ rebuilt programs. All 16 comparisons matched, including the original
 skips of tests 58, 61 and 62. The rebuilt units retained their analysis
 annotations. This run checks these inputs only.
 
+Use the same guest for whole-image comparisons of the MSVC and clang-cl
+fixtures under `windows-eh`. Run each original and both rebuilt views in
+separate directories, with the matching runtime and, for `xframe_eh_exe`,
+the DLL from the same build and view. Check the executable hashes in the
+guest and read back the staged DLLs after shutdown. Compare the full
+32-bit status and both output streams, including line endings. For
+`xcpt4`, check all 90 numbered reports, the three skips above and the
+final completion line as well.
+
+The following local results combine several runs. For each image and
+view, use the latest run and check that any repeated original has the
+same hash, status and output. Count each program once per build. The
+DLLs are dependencies and the altered C++ fixtures above are separate.
+
+| Windows program | Thumb originals passing | ARM64 originals passing | Matching views of passing originals |
+| --- | ---: | ---: | ---: |
+| `seh_probe` | 8/8 | 16/16 | 48/48 |
+| `nested_collided` | 8/8 | 16/16 | 48/48 |
+| `cxx_eh_probe` | 8/8 | 16/16 | 48/48 |
+| `xframe_eh_exe` | 8/8 | 12/16 | 40/40 |
+| `xcpt4` | 8/8 | 12/16 | 40/40 |
+
+All four clang-cl ARM64 builds of `xframe_eh_exe` stopped at
+`0x80000003` and all four of `xcpt4` at `0xc0000005` in the original.
+The 16 rebuilt runs had identical status and output. Keep those
+observations separate from the 224 matches with passing originals.
+All 240 projections retained analysis annotations. These comparisons
+cover paths executed under Windows 10 on QEMU and leave those annotations
+in force.
+
 `COFFExceptionIR.SharedCatchReturnNeedsTheExactParentFrame` lifts a
 parent and catch from ARM64 instructions. Its negative cases change the
 result load, saved registers, stack adjustment, path to the return,
