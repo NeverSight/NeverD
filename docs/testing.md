@@ -30971,6 +30971,10 @@ It cannot create an entry inside an existing function.
 `KernelPaddingStillRequiresAFreeCodeBoundary` checks cancellation and
 rejects misaligned starts, occupied ranges, duplicate symbols and
 prologue bytes in a page of constants.
+`ExecutableCodeOwnerIndex.FirstSymbolUsesRawAddressesAndInputOrder`
+tests odd addresses, section symbols, aliases and a foreign index.
+`KernelRunsKeepFirstAliasAndShortestExtent` checks that merging runs
+preserves the first alias and the shortest extent at a shared start.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 

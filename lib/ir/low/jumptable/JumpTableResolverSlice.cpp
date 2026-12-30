@@ -8411,7 +8411,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     }
     if (!consumeEvidence(CurrentImg->Symbols.size()))
       return false;
-    if (const Symbol *Sym = CurrentImg->findSymbolAt(Target)) {
+    if (const Symbol *Sym =
+            indexedSymbolAt(*CurrentImg, Target, ExecutableCodeOwners)) {
       if (!consumeEvidence(Sym->Name.size()))
         return false;
       if (libc::isMemSetName(Sym->Name))
@@ -14668,7 +14669,8 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
     }
     if (!consumeWork(CurrentImg->Symbols.size()))
       return false;
-    if (const Symbol *Sym = CurrentImg->findSymbolAt(Target)) {
+    if (const Symbol *Sym =
+            indexedSymbolAt(*CurrentImg, Target, ExecutableCodeOwners)) {
       if (!consumeProduct(Sym->Name.size(), 2) || !consumeWork(10))
         return false;
       if (libc::isMemCopyName(Sym->Name))

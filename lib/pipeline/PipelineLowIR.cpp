@@ -6591,7 +6591,9 @@ struct PipelineAnalysisCache::Impl {
           PointerCallees(collectPointerVariableCallees(Img)),
           ArgumentSources(callArgumentSourcesOf(Img, PointerCallees)),
           X87FloatingImports(declaredX87Imports(Img, Dbg)), Roots(Img),
-          Owners(Img),
+          Owners(Img, Img.AArch64LinuxKernel
+                          ? ExecutableCodeOwnerIndex::SymbolLookup::Indexed
+                          : ExecutableCodeOwnerIndex::SymbolLookup::Linear),
           SEHWritable(std::make_shared<const LowSEHWritableImageRanges>(
               lowSEHWritableImageRanges(Img))) {}
 

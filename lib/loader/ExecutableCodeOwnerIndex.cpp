@@ -8,6 +8,7 @@
 
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/MetadataOrder.h"
 #include "neverd/support/SortedSearch.h"
 
 #include <algorithm>
@@ -136,7 +137,8 @@ void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
 
 } // namespace
 
-ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
+ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image,
+                                                   SymbolLookup Lookup)
     : Image(&Image), ImportRanges(Image.ImportStubRanges),
       CodeRanges(Image.KnownCodeRanges) {
   for (const auto &[Addr, Index] : Image.ImportStubIndices)
@@ -151,7 +153,12 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
   const auto BoundaryGuesses = Image.boundaryGuessFunctionStarts();
   bool RawRangesMatchOwners = true;
   bool RawStarts = true;
-  for (const Symbol &Sym : Image.Symbols) {
+  if (Lookup == SymbolLookup::Indexed)
+    SymbolOrder.emplace().reserve(Image.Symbols.size());
+  for (size_t I = 0; I < Image.Symbols.size(); ++I) {
+    const Symbol &Sym = Image.Symbols[I];
+    if (SymbolOrder && !Sym.IsSection)
+      SymbolOrder->emplace_back(Sym.Addr, I);
     if (!Sym.IsFunc)
       continue;
     const va_t Start = normalizeCodeAddress(Sym.Addr, Image.Arch, Image.Mode);
@@ -175,7 +182,22 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
       Covered = std::max(Covered, It->second);
   }
   sortUnique(ImportStubs);
-  sortUnique(FunctionStarts);
+  // The kernel's ordered kallsyms run often has independently discovered
+  // symbols on both sides. Retain the run for each view of those symbols.
+  if (Image.AArch64LinuxKernel) {
+    if (SymbolOrder)
+      stableSortMetadata(*SymbolOrder);
+    stableSortMetadata(FunctionStarts);
+    stableSortMetadata(CodeRanges);
+  } else {
+    if (SymbolOrder)
+      sortIfNeeded(SymbolOrder->begin(), SymbolOrder->end());
+    sortIfNeeded(FunctionStarts.begin(), FunctionStarts.end());
+    sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());
+  }
+  FunctionStarts.erase(
+      std::unique(FunctionStarts.begin(), FunctionStarts.end()),
+      FunctionStarts.end());
   NonGuessedFunctionStarts.reserve(FunctionStarts.size());
   if (RawStarts || BoundaryGuesses.empty()) {
     std::set_difference(FunctionStarts.begin(), FunctionStarts.end(),
@@ -192,7 +214,6 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
   }
   sortIfNeeded(ImportRanges.begin(), ImportRanges.end());
   mergeSortedRanges(ImportRanges);
-  sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());
   // Raw finite extents have the same order as the owner ranges when
   // normalizing entry mode bits left every sized symbol at its raw address.
   // Take the first finite end for each entry before merging the coverage.
@@ -306,6 +327,17 @@ va_t BinaryImage::getFunctionMetadataEnd(
       End = std::min(End, Candidate);
   });
   return End;
+}
+
+const Symbol *indexedSymbolAt(const BinaryImage &Image, va_t Addr,
+                              const ExecutableCodeOwnerIndex *Index) {
+  if (!Index || Index->Image != &Image || !Index->SymbolOrder)
+    return Image.findSymbolAt(Addr);
+  const auto &Order = *Index->SymbolOrder;
+  const auto It = std::lower_bound(Order.begin(), Order.end(),
+                                   std::pair<va_t, size_t>{Addr, 0});
+  return It != Order.end() && It->first == Addr ? &Image.Symbols[It->second]
+                                                : nullptr;
 }
 
 bool ExecutableCodeOwnerIndex::isImportStubAt(va_t Addr) const {

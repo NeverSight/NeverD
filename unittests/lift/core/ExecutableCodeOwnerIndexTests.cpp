@@ -4,6 +4,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -16,11 +17,74 @@
 #include <atomic>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <set>
 #include <thread>
 #include <utility>
 
 using namespace neverd;
+
+TEST(ExecutableCodeOwnerIndex, FirstSymbolUsesRawAddressesAndInputOrder) {
+  using Lookup = ExecutableCodeOwnerIndex::SymbolLookup;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::Thumb;
+  Image.addSymbol(".text", 0x3001, 0, false).IsSection = true;
+  Image.addSymbol("memcpy", 0x3001, 0, false);
+  Image.addSymbol("other", 0x1000, 8, true);
+  Image.addSymbol("memset", 0x3001, 8, true);
+  Image.addSymbol("even", 0x3000, 8, true);
+  Image.addSymbol(".data", 0x5000, 0, false).IsSection = true;
+  Image.addSymbol("", 0, 0, false);
+  Image.addSymbol("later", 0, 0, true);
+  Image.addSymbol("high", InvalidVA, 0, false);
+
+  const ExecutableCodeOwnerIndex Indexed(Image, Lookup::Indexed);
+  const ExecutableCodeOwnerIndex Linear(Image);
+  BinaryImage Other;
+  Other.addSymbol("foreign", 0x3001, 0, true);
+  const ExecutableCodeOwnerIndex Foreign(Other, Lookup::Indexed);
+  for (va_t Addr : {va_t{0}, va_t{0x1000}, va_t{0x1001}, va_t{0x3000},
+                    va_t{0x3001}, va_t{0x4000}, va_t{0x5000}, InvalidVA}) {
+    SCOPED_TRACE(Addr);
+    const Symbol *Live = Image.findSymbolAt(Addr);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Indexed), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Linear), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Foreign), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, nullptr), Live);
+  }
+  EXPECT_EQ(indexedSymbolAt(Image, 0x3001, &Indexed), &Image.Symbols[1]);
+}
+
+TEST(ExecutableCodeOwnerIndex, KernelRunsKeepFirstAliasAndShortestExtent) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.KnownCodeRanges = {{0x400, 0x408}, {0x100, 0x120}};
+  Image.addSymbol("early", 0x300, 0x30, true);
+  Image.addSymbol("one", 0x100, 0x40, true);
+  Image.addSymbol("two", 0x200, 0x20, true);
+  Image.addSymbol("three", 0x300, 0x10, true);
+  Image.addSymbol("four", 0x400, 0x20, true);
+  Image.addSymbol("late", 0x200, 4, true);
+  const ExecutableCodeOwnerIndex Index(
+      Image, ExecutableCodeOwnerIndex::SymbolLookup::Indexed);
+  EXPECT_EQ(indexedSymbolAt(Image, 0x300, &Index), &Image.Symbols[0]);
+  EXPECT_EQ(indexedSymbolAt(Image, 0x200, &Index), &Image.Symbols[2]);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x100, &Index), 0x120u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x200, &Index), 0x204u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x300, &Index), 0x310u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x400, &Index), 0x408u);
+  for (va_t At = 0xf0; At < 0x430; At += 4) {
+    EXPECT_EQ(Image.hasExecutableCodeOwnerAt(At, &Index),
+              Image.hasExecutableCodeOwnerAt(At))
+        << At;
+    EXPECT_EQ(Image.hasFunctionSymbolAt(At, &Index),
+              Image.hasFunctionSymbolAt(At))
+        << At;
+  }
+}
 
 TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
   for (const auto Format :

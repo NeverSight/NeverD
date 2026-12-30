@@ -30546,6 +30546,14 @@ address before looking up code ownership. Build the claimed ranges
 only when a pointer passes these initial checks. New symbols from
 this scan have zero size and leave the ranges unchanged.
 
+For arm64 kernels the pipeline builds the code ownership index from
+these ordered runs. At an exact function start, retain the smallest
+finite end before merging overlapping ranges. While classifying calls
+in jump table analysis, look up the first non-section symbol at the raw
+address. Keep the original position as the tie breaker for aliases.
+This lookup includes symbols without a function type and never changes
+the low address bit. Without a matching index, scan the live symbols.
+
 Some builds omit `_text` from kallsyms. In that case the boot branch to
 `primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
 and the entire text span through `_etext`. A legacy absolute table without

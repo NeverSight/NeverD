@@ -1457,7 +1457,8 @@ va_t CFGBuilder::resolveStackMaterializedTableSource(
       if (const Import *Imp = Img.findImportAt(Target))
         IsCopy = libc::isMemCopyName(Imp->Name);
       if (!IsCopy)
-        if (const Symbol *Sym = Img.findSymbolAt(Target))
+        if (const Symbol *Sym =
+                indexedSymbolAt(Img, Target, ExecutableCodeOwners))
           IsCopy = libc::isMemCopyName(Sym->Name);
       // Relocatable objects (the lift roundtrip input) leave the call's
       // constant target at the placeholder 0 — the real callee is named by a
