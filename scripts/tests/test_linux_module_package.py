@@ -398,6 +398,58 @@ class LinuxModulePackageTests(unittest.TestCase):
         self.assertEqual(len(self.select(index=1)["modules"]), 1)
         self.assertEqual(len(self.read), 1)
 
+    def test_vendor_fragment_manifest_uses_file_offsets_and_table_order(self):
+        data = bytearray(vendor_boot(4, [(b"drivers", 3, b"driver bytes"),
+                                         (b"base", 1, b"base bytes")]))
+        table = 3 * 4096
+        board = [1, 0x80000000, *range(14)]
+        struct.pack_into("<16I", data, table + 44, *board)
+        data[table:table + 216] = data[table + 108:table + 216] + data[table:table + 108]
+        result = package.ramdisk.vendor_manifest(io.BytesIO(data))
+        self.assertEqual(result["version"], 4)
+        self.assertEqual(result["ramdisk_size"], 22)
+        self.assertEqual(data[result["dtb_offset"]:result["dtb_offset"] + result["dtb_size"]], b"dtb")
+        parts = result["fragments"]
+        self.assertEqual([(p["index"], p["name"], p["type"]) for p in parts],
+                         [(0, "base", "platform"), (1, "drivers", "dlkm")])
+        self.assertEqual(parts[1]["board_id"], board)
+        for entry, expected in zip(parts, (b"base bytes", b"driver bytes")):
+            off = entry["offset"]
+            self.assertEqual(data[off:off + entry["size"]], expected)
+        single = package.ramdisk.vendor_manifest(io.BytesIO(vendor_boot(3, [(b"", 0, b"data")])))
+        self.assertEqual((single["version"], single["fragments"]), (3, []))
+
+    def test_vendor_modules_can_span_selected_fragments_without_fallback(self):
+        leaf = newc("lib/modules/leaf.ko", module("leaf", "core"))
+        core = newc("lib/modules/core.ko", module("core"))
+        recovery = newc("lib/modules/core.ko", b"recovery only")
+        self.source.write_bytes(vendor_boot(4, [(b"base", 1, gzip.compress(core)),
+                                                (b"recovery", 2, recovery),
+                                                (b"drivers", 3, lzma.compress(leaf)),
+                                                (b"unselected", 0, b"not CPIO")]))
+        for choice, error in (([2], "missing"), ([2, 2], "duplicate"),
+                              ([2, 4], "ramdisk-index"), ([2, 0, 1], "ambiguous")):
+            with self.subTest(choice=choice), self.assertRaisesRegex(ValueError, error):
+                self.select(index=choice)
+            self.assertFalse(self.stage.exists())
+        result = self.select(index=[2, 0])
+        self.assertEqual([row["id"] for row in result["modules"]], ["linux.target", "core"])
+        self.assertEqual(len(list(self.stage.iterdir())), 2)
+
+    def test_vendor_selected_fragments_share_all_ramdisk_limits(self):
+        first = gzip.compress(newc("lib/modules/leaf.ko", module("leaf")) + bytes(700))
+        last = gzip.compress(newc("lib/modules/unused.ko", module("unused")) + bytes(700))
+        self.source.write_bytes(vendor_boot(4, [(b"one", 1, first), (b"two", 3, last)]))
+        for owner, name, limit, error in (
+                (package, "MAX_BYTES", max(len(first), len(last)), "oversized"),
+                (package, "MAX_BYTES", 1024, "limit"),
+                (package, "MAX_ENTRIES", 1, "entries"),
+                (package.ramdisk, "MAX_MEMBERS", 1, "excessive")):
+            with self.subTest(name=name, limit=limit), patch.object(owner, name, limit):
+                with self.assertRaisesRegex(ValueError, error):
+                    self.select(index=[0, 1])
+                self.assertFalse(self.stage.exists())
+
     def test_v4_validates_the_entire_table_before_selection(self):
         data = newc("lib/modules/leaf.ko", module("leaf"))
         image = vendor_boot(4, [(b"one", 1, data), (b"two", 3, data)])

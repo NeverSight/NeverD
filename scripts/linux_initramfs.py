@@ -7,6 +7,7 @@ import re
 import stat
 import struct
 import tempfile
+from typing import NamedTuple
 import zlib
 
 VENDOR_BOOT = b"VNDRBOOT"
@@ -85,6 +86,14 @@ def android_dtb_extent(source, length):
     return dtb, size
 
 
+class VendorFragment(NamedTuple):
+    offset: int
+    size: int
+    name: bytes
+    kind: int
+    board_id: tuple[int, ...]
+
+
 def _vendor_layout(source, length):
     """Validate the shared vendor ramdisk, device tree and fragment extents."""
     source.seek(0)
@@ -123,12 +132,13 @@ def _vendor_layout(source, length):
                 or name in names):
             raise ValueError("invalid or duplicate vendor ramdisk fragment")
         names.add(name)
-        fragments.append((offset, amount, name, kind))
+        board = struct.unpack_from("<16I", entry, 44)
+        fragments.append(VendorFragment(offset, amount, name, kind, board))
     last = 0
-    for offset, amount, _, _ in sorted(fragments):
-        if offset < last:
+    for part in sorted(fragments):
+        if part.offset < last:
             raise ValueError("overlapping vendor ramdisk fragments")
-        last = offset + amount
+        last = part.offset + part.size
     return start, size, dtb, dtb_size, fragments
 
 
@@ -140,22 +150,42 @@ def vendor_dtb_extent(source, length):
     return start, size
 
 
-def vendor_extent(source, length, index):
-    """Resolve one fragment without making board or recovery mode choices."""
+def vendor_manifest(source):
+    """Describe validated vendor_boot extents in file coordinates, without extraction."""
+    length = source.seek(0, 2)
+    start, size, dtb, dtb_size, fragments = _vendor_layout(source, length)
+    kinds = ("none", "platform", "recovery", "dlkm")
+    result = {"version": 3 if fragments is None else 4,
+              "ramdisk_offset": start, "ramdisk_size": size, "fragments": []}
+    if dtb_size:
+        result.update(dtb_offset=dtb, dtb_size=dtb_size)
+    for index, part in enumerate(fragments or ()):
+        result["fragments"].append({
+            "index": index, "name": part.name.decode("ascii"), "type": kinds[part.kind],
+            "offset": start + part.offset, "size": part.size, "board_id": list(part.board_id),
+        })
+    return result
+
+
+def vendor_extents(source, length, indices):
+    """Select a set of fragments explicitly, without guessing the board or boot mode."""
     start, size, _, _, fragments = _vendor_layout(source, length)
     if fragments is None:
-        if index is not None:
+        if indices is not None:
             raise ValueError("--ramdisk-index requires vendor_boot v4")
-        return start, size
+        return [(start, size)]
+    if isinstance(indices, int):
+        indices = [indices]
     count = len(fragments)
-    if index is None and count == 1:
-        index = 0
-    if index is None or not 0 <= index < count:
-        labels = ", ".join(f"{i} {name!r} (type {kind})"
-                           for i, (_, _, name, kind) in enumerate(fragments[:32]))
+    if indices is None and count == 1:
+        indices = [0]
+    if not indices or any(type(i) is not int or not 0 <= i < count for i in indices):
+        labels = ", ".join(f"{i} {part.name!r} (type {part.kind})"
+                           for i, part in enumerate(fragments[:32]))
         raise ValueError(f"select --ramdisk-index in [0, {count}) from {labels}")
-    offset, amount, _, _ = fragments[index]
-    return start + offset, amount
+    if len(set(indices)) != len(indices):
+        raise ValueError("duplicate --ramdisk-index")
+    return [(start + fragments[i].offset, fragments[i].size) for i in indices]
 
 
 def _legacy_lz4(source, end, output, budget):
@@ -270,11 +300,10 @@ def _record(source, end):
     return None
 
 
-def ramdisk_entries(source, start, size, stack, max_bytes, max_entries):
-    """Index data extents only. Never follow links or apply archive metadata."""
-    if not 0 < size <= max_bytes:
+def ramdisk_entries(source, extents, stack, max_bytes, max_entries):
+    """Share byte and entry limits while decoding each selected extent independently."""
+    if not extents or any(n <= 0 for _, n in extents) or sum(n for _, n in extents) > max_bytes:
         raise ValueError("invalid or oversized ramdisk")
-    source.seek(start)
     expanded = stack.enter_context(tempfile.TemporaryFile())
     members = entries = used = 0
 
@@ -306,7 +335,9 @@ def ramdisk_entries(source, start, size, stack, max_bytes, max_entries):
             expanded.seek(before)
             yield from walk(expanded, after)
 
-    yield from walk(source, start + size)
+    for start, size in extents:
+        source.seek(start)
+        yield from walk(source, start + size)
 
 
 def write_extent(extent, limit, output):

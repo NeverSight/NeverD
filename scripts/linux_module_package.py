@@ -271,16 +271,17 @@ def package_source(path, root, timeout, ramdisk_index, headers):
                 cpio = gz.read(6) in ramdisk.NEWC
             raw.seek(0)
         if not sparse and (vendor or android or cpio or efi):
-            start = 0
-            if vendor:
-                start, size = ramdisk.vendor_extent(raw, size, ramdisk_index)
-            elif android:
-                start, size = ramdisk.android_extent(raw, size)
-            elif efi:
+            if efi:
                 if not headers or size > 2 * MAX_BYTES:
                     raise ValueError("UKI package requires NeverD headers and at most 1 GiB")
                 raw, size = uki_initrd(raw, size, headers(path), stack)
-            entries = ramdisk.ramdisk_entries(raw, start, size, stack, MAX_BYTES, MAX_ENTRIES)
+            if vendor:
+                extents = ramdisk.vendor_extents(raw, size, ramdisk_index)
+            elif android:
+                extents = [ramdisk.android_extent(raw, size)]
+            else:
+                extents = [(0, size)]
+            entries = ramdisk.ramdisk_entries(raw, extents, stack, MAX_BYTES, MAX_ENTRIES)
             yield module_entries(entries, root + "/"), ramdisk.write_extent
         elif sparse or ((erofs or ext) and not compressed and header[257:262] != b"ustar"):
             partition = Partition(path, erofs, timeout)
