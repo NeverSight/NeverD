@@ -27127,6 +27127,15 @@ result survives reuse, each protected call can throw, and the landing
 pad sees the right continuation. The record belongs to one activation.
 Its alignment and size are the separate maxima over the calls.
 
+The ARM64 test runs the programs on native Windows ARM64 builds. On
+other hosts it stops after linking. For a separate execution check, run
+each original and both rebuilt programs on Windows on ARM with the
+matching runtime DLL. The four lines should be `5687`, `21`, `257`
+and `53`, in that order, with empty stderr and exit code zero. The first
+run through `chain` completes normally. The next three throw from the
+first `step`, `combine` and the second `step`, respectively. Check both
+`-O0` and `-O2` inputs.
+
 For a before and after comparison, keep the input PE files, compiler,
 flags and link libraries fixed. Compare each function's record arrays
 in LLVMC and match the calls by thunk and target. Measure the linked
