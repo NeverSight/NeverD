@@ -2389,10 +2389,12 @@ grant; revocation does not undo work that has already started. See the
 1. Create a named project in a chosen directory, or open a directory containing
    `.nd-harness/project.json`. A project directory holds notes, scripts and reports.
    The welcome page shows **Ctrl+N** and **Ctrl+O** (**⌘N** and **⌘O** on
-   macOS) beside the two actions when they fit. With large interface text
-   the introduction can scroll without moving the buttons. If the sidebar
-   is narrow, hover over a shortened action or the settings gear for the
-   full command. In the file editor, these shortcuts work on files instead.
+   macOS) beside the two actions when they fit. The NeverD mark above
+   the title disappears in short windows and once a project opens. With
+   large interface text the introduction can scroll without moving the buttons.
+   In a narrow sidebar, hover over a shortened action or the settings gear
+   for the full command. In the file editor, these shortcuts work on files
+   instead.
 2. Click **+** next to **Analysis objects** or right-click the project name to
    add files. Files stay in place. SHA-256 calculation runs outside the UI thread.
 3. Open **Workspace settings → General → Configure model**

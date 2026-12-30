@@ -1026,9 +1026,13 @@ QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol) {
 
 void styleCommandButton(QPushButton &button, const QString &iconName) {
   const bool copy = iconName == QLatin1String("copy");
-  button.setIcon(copy ? rowIcon(iconName) : icon(iconName));
   if (copy)
     button.setProperty("copyCommand", true);
+  styleCommandButton(button, copy ? rowIcon(iconName) : icon(iconName));
+}
+
+void styleCommandButton(QPushButton &button, const QIcon &symbol) {
+  button.setIcon(symbol);
   button.setFlat(true);
 }
 

@@ -307,7 +307,9 @@ package alone does not change the current report.
 
 **Swap sides** exchanges both paths, formats and image bases before a run.
 After a binary comparison, select a function pair. The two instruction
-listings scroll together. With either listing focused, **F8** and **Shift+F8**
+listings scroll together. Copy an instruction with the button below its
+listing or the Copy shortcut. A check briefly marks the side you copied.
+With either listing focused, **F8** and **Shift+F8**
 move to the next or previous changed instruction in that pair, wrapping
 at the end. For saved reports, **Compare snapshots** shows both sides of the
 selected report. **Differences only** hides matching fields on both sides;
@@ -463,8 +465,10 @@ The workbench opens with the default desktop:
   and strings orange. String references and Pathfinder are blue. Narrow
   addresses with a segment name keep the last digits visible.
   The same symbols keep their colors in Names and jump
-  results. The menu, toolbar and tab for a subview use the same color as
-  one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
+  results. A subview keeps the same symbol in its menu, toolbar and tab.
+  In the main and focus toolbars, secondary tools use quieter ink until
+  switched on. High contrast keeps the command colors.
+  LowIR, MedIR and HighIR tabs use their commands' layer icons.
   In the standard themes, repeated icons, addresses and lengths
   are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.

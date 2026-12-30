@@ -19,6 +19,10 @@ QIcon icon(const QString &name);
 /// tone. Use icon() for exceptional rows such as a library function or thunk.
 QIcon rowIcon(const QString &name);
 
+/// A supporting command in a dense strip. Use quiet ink at rest, keeping the
+/// command's own color when checked and throughout high contrast themes.
+QIcon toolIcon(const QString &name);
+
 /// A hint from the suffix alone. Do not probe a recent path or read a file
 /// merely to build a menu or fill a folder.
 QIcon fileIconForName(const QFileInfo &file);

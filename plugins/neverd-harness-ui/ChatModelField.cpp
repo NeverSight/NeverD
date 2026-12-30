@@ -103,7 +103,7 @@ void ChatModelField::refreshIcons() {
                               : "chevron_down-dark",
                           Color.secondary()));
   Refresh->setText(tr("Refresh models"));
-  Refresh->setIcon(chatIcon("refresh", Color("IconList")));
+  Refresh->setIcon(chatIcon("refresh", Color.secondary()));
 }
 
 void ChatModelField::placeArrow() {

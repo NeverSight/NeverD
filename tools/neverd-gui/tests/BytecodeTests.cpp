@@ -1810,6 +1810,7 @@ private slots:
       return tool->icon().pixmap(QSize(16, 16), 1.0).toImage();
     };
     const auto idle = glyph(listing);
+    const auto sourceName = source->accessibleName();
     QCOMPARE(glyph(source), idle);
     QVERIFY(idle != glyph(save));
     const auto position = method->geometry();
@@ -1831,9 +1832,15 @@ private slots:
     QCOMPARE(glyph(listing), idle);
     QVERIFY(listing->accessibleDescription().isEmpty());
     bench.capture("copy-source");
+    // Another copy restarts the acknowledgement, not the button identity.
+    source->click();
+    QCOMPARE(glyph(source), done);
+    QCOMPARE(source->accessibleName(), sourceName);
+    QCOMPARE(source->accessibleDescription(), source->toolTip());
     QCOMPARE(method->geometry(), position);
     QTRY_COMPARE_WITH_TIMEOUT(glyph(source), idle, 3000);
-    QCOMPARE(source->toolTip(), source->accessibleName());
+    QCOMPARE(source->toolTip(), sourceName);
+    QVERIFY(source->accessibleDescription().isEmpty());
     source->click();
     QCOMPARE(glyph(source), done);
     method->setCurrentIndex((method->currentIndex() + 1) % method->count());

@@ -482,7 +482,7 @@ struct ObjectInspectorView::FolderPage final : QWidget {
         ObjectInspectorView::tr("Filter files and folders"));
     Filter->setAccessibleName(Filter->placeholderText());
     Search->addWidget(Filter, 1);
-    auto *Options = makeRowTool(this, icon(QStringLiteral("options")));
+    auto *Options = makeRowTool(this, toolIcon(QStringLiteral("options")));
     Options->setObjectName(QStringLiteral("objectFolderOptions"));
     Options->setToolTip(ObjectInspectorView::tr("Input options…"));
     Options->setAccessibleName(Options->toolTip());
@@ -833,12 +833,12 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   FindEditable->setObjectName(QStringLiteral("objectFindEditable"));
   FindEditable->setToolTip(
       tr("Search this page and the first page of each visible table."));
-  styleCommandButton(*FindEditable, "search_bytes_next");
+  styleCommandButton(*FindEditable, toolIcon("search_bytes_next"));
   connect(FindEditable, &QPushButton::clicked, this,
           &ObjectInspectorView::findEditable);
   Controls->addWidget(FindEditable);
   setupEditCommands(Commands);
-  auto *Settings = makeRowTool(this, icon(QStringLiteral("options")));
+  auto *Settings = makeRowTool(this, toolIcon(QStringLiteral("options")));
   Settings->setToolTip(tr("Input options…"));
   Settings->setAccessibleName(Settings->toolTip());
   connect(Settings, &QToolButton::clicked, this,
@@ -998,8 +998,8 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   Extract->hide();
   connect(Extract, &QPushButton::clicked, this,
           &ObjectInspectorView::extractMember);
-  styleCommandButton(*Previous, isRightToLeft() ? "forward" : "back");
-  styleCommandButton(*Next, isRightToLeft() ? "back" : "forward");
+  styleCommandButton(*Previous, toolIcon(isRightToLeft() ? "forward" : "back"));
+  styleCommandButton(*Next, toolIcon(isRightToLeft() ? "back" : "forward"));
   styleCommandButton(*ShowEncoding, "bytes");
   styleCommandButton(*ShowTarget, "hex");
   styleCommandButton(*Disassemble, "jump_disassembly");
@@ -1836,9 +1836,9 @@ void ObjectInspectorView::showField() {
 }
 
 void ObjectInspectorView::setupEditCommands(QHBoxLayout *Commands) {
-  const auto Add = [this, Commands](const char *Name, const char *Symbol,
+  const auto Add = [this, Commands](const char *Name, const QIcon &Symbol,
                                     const QString &Text, bool Caption) {
-    auto *Action = new QAction(icon(QString::fromLatin1(Symbol)), Text, this);
+    auto *Action = new QAction(Symbol, Text, this);
     Action->setObjectName(QString::fromLatin1(Name));
     auto *Button = makeRowTool(this, Action->icon());
     Button->setObjectName(Action->objectName() + QStringLiteral("Button"));
@@ -1849,19 +1849,19 @@ void ObjectInspectorView::setupEditCommands(QHBoxLayout *Commands) {
     Commands->addWidget(Button);
     return Action;
   };
-  Edit = Add("objectEditValue", "rename", tr("Edit value"), true);
+  Edit = Add("objectEditValue", icon("rename"), tr("Edit value"), true);
   connect(Edit, &QAction::triggered, this, [this] { focusEditor(); });
-  Undo = Add("objectUndo", "undo", tr("Undo"), false);
+  Undo = Add("objectUndo", toolIcon("undo"), tr("Undo"), false);
   connect(Undo, &QAction::triggered, this, [this] {
     --HistoryIndex;
     refreshChanges();
   });
-  Redo = Add("objectRedo", "redo", tr("Redo"), false);
+  Redo = Add("objectRedo", toolIcon("redo"), tr("Redo"), false);
   connect(Redo, &QAction::triggered, this, [this] {
     ++HistoryIndex;
     refreshChanges();
   });
-  Save = Add("objectSaveAs", "save", tr("Save As…"), true);
+  Save = Add("objectSaveAs", icon("save"), tr("Save As…"), true);
   Save->setToolTip(tr("Save a new file without changing the original"));
   connect(Save, &QAction::triggered, this, [this] { saveCopy(this); });
 }

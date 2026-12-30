@@ -7149,6 +7149,15 @@ private slots:
     QVERIFY(fast->isEnabled());
     QVERIFY(!fast->isChecked());
     QTRY_VERIFY(optimization->isVisible());
+    // The toggles wait until they are on to take their command colors.
+    QCOMPARE(fast->icon().cacheKey(), toolIcon("source_fast").cacheKey());
+    QCOMPARE(layout->icon().cacheKey(), toolIcon("type_struct").cacheKey());
+    QCOMPARE(lock->icon().cacheKey(), toolIcon("lock_open").cacheKey());
+    QCOMPARE(optimization->icon().cacheKey(),
+             icon("source_optimize").cacheKey());
+    const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(fast->parentWidget()->grab().save(captures + "/code-tools.png"));
     // The padlock stands apart at the row's end, after the toggle and the
     // transformations.
     QTRY_VERIFY(lock->geometry().left() > optimization->geometry().right() &&
@@ -7173,6 +7182,8 @@ private slots:
         QStringLiteral("Fast pseudocode, for reading")));
     QVERIFY(fast->isChecked());
     QTRY_VERIFY(!optimization->isVisible());
+    if (!captures.isEmpty())
+      QVERIFY(fast->parentWidget()->grab().save(captures + "/code-fast.png"));
     withCodeMenu(view->text(), [](QMenu *menu) {
       QVERIFY(!menu->findChild<QMenu *>("codeOptimization"));
       QVERIFY(!menu->findChild<QMenu *>("codeVariables"));
@@ -15913,7 +15924,15 @@ private slots:
     auto *findEditable = view->findChild<QPushButton *>("objectFindEditable");
     auto *saveAs = view->findChild<QToolButton *>("objectSaveAsButton");
     auto *undo = view->findChild<QToolButton *>("objectUndoButton");
-    QVERIFY(findEditable && saveAs && undo);
+    auto *redo = view->findChild<QToolButton *>("objectRedoButton");
+    auto *edit = view->findChild<QToolButton *>("objectEditValueButton");
+    QVERIFY(findEditable && saveAs && undo && redo && edit);
+    QCOMPARE(findEditable->icon().cacheKey(),
+             toolIcon("search_bytes_next").cacheKey());
+    QCOMPARE(undo->icon().cacheKey(), toolIcon("undo").cacheKey());
+    QCOMPARE(redo->icon().cacheKey(), toolIcon("redo").cacheKey());
+    QCOMPARE(edit->icon().cacheKey(), icon("rename").cacheKey());
+    QCOMPARE(saveAs->icon().cacheKey(), icon("save").cacheKey());
     auto *structure = view->findChild<QLineEdit *>("objectStructureFilter");
     QVERIFY(structure);
     structure->setText("notes");

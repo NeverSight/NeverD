@@ -564,7 +564,8 @@ private:
     if (!lock_)
       return;
     const bool locked = lock_->isChecked();
-    lock_->setIcon(neverd::gui::icon(locked ? "lock" : "lock_open"));
+    lock_->setIcon(locked ? neverd::gui::icon("lock")
+                          : neverd::gui::toolIcon("lock_open"));
     const auto text =
         locked
             ? QCoreApplication::translate("Docking", "Unlock floating window")

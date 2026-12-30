@@ -309,7 +309,7 @@ void ChatEvidence::refresh() {
   Text->setTabStopDistance(4 * Text->fontMetrics().horizontalAdvance(u' '));
   Syntax->setStyle(Language, color.readingPalette());
   updateCopy();
-  Search->setIcon(chatIcon("search_text", color("RowIconSearch")));
+  Search->setIcon(chatIcon("search_text", color.secondary()));
   Search->setAccessibleName(tr("Find in preview"));
   Search->setToolTip(
       Search->accessibleName() + " (" +

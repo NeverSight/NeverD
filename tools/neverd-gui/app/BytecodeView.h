@@ -11,12 +11,13 @@
 #ifndef NEVERD_GUI_APP_BYTECODEVIEW_H
 #define NEVERD_GUI_APP_BYTECODEVIEW_H
 
+#include "CopyFeedback.h"
+
 #include <QFuture>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
-#include <QTimer>
 #include <QWidget>
 #include <cstddef>
 #include <functional>
@@ -117,8 +118,6 @@ private:
   void updateFunctionLabels();
   QString anonymousName(int id) const;
   void selectRow();
-  void copyText(QToolButton *button, const QString &text);
-  void resetCopy();
   void saveSource();
   void followInstruction();
   void followSource();
@@ -137,8 +136,7 @@ private:
   ElidedLabel *memberName_;
   QLabel *instructionCount_;
   QToolButton *copy_, *save_, *copyListing_;
-  QToolButton *copied_ = nullptr;
-  QTimer copyFeedback_;
+  CopyFeedback copyFeedback_;
   QLabel *count_, *empty_, *noSource_, *noInstructions_;
 
   QString path_, language_, dialect_, digest_, source_, original_, document_;

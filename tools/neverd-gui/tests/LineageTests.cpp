@@ -363,7 +363,18 @@ private slots:
     Capture("pair");
     auto *Filter = View->findChild<QToolButton *>("lineagePairDifferences");
     QVERIFY(Filter && Filter->isVisible() && Filter->isEnabled());
-    Filter->click();
+    const auto Size = Filter->iconSize();
+    const auto FilterGlyph = [&] {
+      const auto State = Filter->isChecked() ? QIcon::On : QIcon::Off;
+      return Filter->icon().pixmap(Size, QIcon::Normal, State).toImage();
+    };
+    const auto Idle = toolIcon("filter").pixmap(Size).toImage();
+    QCOMPARE(FilterGlyph(), Idle);
+    const auto Bounds = Filter->geometry();
+    Filter->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(Filter, Qt::Key_Space);
+    QVERIFY(Filter->isChecked());
+    QCOMPARE(FilterGlyph(), icon("filter").pixmap(Size).toImage());
     int Hidden = 0;
     for (int Row = 0; Row < Primary->rowCount(); ++Row) {
       const bool Equal = Primary->item(Row, 1)->data(Qt::UserRole) ==
@@ -377,7 +388,9 @@ private slots:
     QCOMPARE(Primary->currentRow(), Secondary->currentRow());
     QVERIFY(!Primary->isRowHidden(Primary->currentRow()));
     Capture("differences");
+    QCOMPARE(Filter->geometry(), Bounds);
     Filter->click();
+    QCOMPARE(FilterGlyph(), Idle);
     for (auto *Table : {Primary, Secondary})
       for (int Row = 0; Row < Table->rowCount(); ++Row)
         QVERIFY(!Table->isRowHidden(Row));
@@ -1323,7 +1336,7 @@ private slots:
         const auto Size = Button->iconSize();
         return !Button->icon().isNull() &&
                Button->icon().pixmap(Size).toImage() ==
-                   icon(Name).pixmap(Size).toImage();
+                   toolIcon(Name).pixmap(Size).toImage();
       };
       return Glyph(Previous, Rtl ? "forward" : "back") &&
              Glyph(Next, Rtl ? "back" : "forward");

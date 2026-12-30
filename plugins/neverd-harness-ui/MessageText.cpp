@@ -229,12 +229,12 @@ void MessageText::contextMenuEvent(QContextMenuEvent *event) {
   const int pos = cursorForPosition(event->pos()).position();
   if (Renderer.hasCodeAt(pos)) {
     menu->addSeparator();
-    menu->addAction(chatIcon("copy", Color("IconEdit")), copyCodeLabel(), this,
-                    [this, pos] { Renderer.copyCodeAt(pos); });
+    menu->addAction(chatIcon("copy", Color("SecondaryText")), copyCodeLabel(),
+                    this, [this, pos] { Renderer.copyCodeAt(pos); });
   }
   if (const auto selected = textCursor().selectedText(); !selected.isEmpty()) {
     menu->addAction(
-        chatIcon("comment", Color("IconNavigation")),
+        chatIcon("comment", Color("SecondaryText")),
         QCoreApplication::translate("neverd::gui::pluginui::ChatTranscript",
                                     "Quote in reply"),
         this, [this, selected] {

@@ -301,6 +301,24 @@ Surface {
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Component {
+                id: darkMark
+                Image {
+                    source: "qrc:/harness/icons/brand.svg"
+                    sourceSize.height: Theme.welcomeMarkHeight
+                    fillMode: Image.PreserveAspectFit
+                    Accessible.ignored: true
+                }
+            }
+            Component {
+                id: lightMark
+                Image {
+                    source: "qrc:/harness/icons/brand-light.svg"
+                    sourceSize.height: Theme.welcomeMarkHeight
+                    fillMode: Image.PreserveAspectFit
+                    Accessible.ignored: true
+                }
+            }
             // Keep the actions in view. Give up the optical lift before
             // letting long translations scroll, never the window caption.
             ColumnLayout {
@@ -310,17 +328,18 @@ Surface {
                 width: Math.min(parent.width, 600)
                 height: Math.min(parent.height, implicitHeight)
                 spacing: Theme.spaceMedium - Theme.spaceTiny
-                // Keep the project mark out of a conversation. On a short
-                // window make room for the localized text and both actions.
-                Icon {
-                    name: "open"
-                    color: Theme.highContrast ? Theme.text : Theme.folderInk
-                    implicitWidth: 2 * Theme.iconSize
-                    implicitHeight: implicitWidth
-                    visible: !conversation.backend.activeId
+                // The mark belongs to the workspace, not to a conversation.
+                // On short windows give the text and both actions priority.
+                Loader {
+                    objectName: "welcomeMark"
+                    active: !conversation.backend.activeId
+                    sourceComponent: Theme.light ? lightMark : darkMark
+                    visible: (item as Image)?.status === Image.Ready
                              && welcomePane.height >= introText.implicitHeight + start.implicitHeight + 3 * implicitHeight
                     Layout.alignment: Qt.AlignHCenter
                     Layout.bottomMargin: Theme.spaceTiny
+                    // The crescent carries more ink on the right, even in RTL.
+                    transform: Translate { x: -Theme.spaceTiny }
                 }
                 ScrollPane {
                     id: introduction

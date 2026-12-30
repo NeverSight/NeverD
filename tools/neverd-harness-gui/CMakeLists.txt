@@ -106,8 +106,11 @@ qt_add_resources(neverd-harness-gui harness_notices PREFIX "/harness/licenses"
 install(FILES ${_harness_icon_notices} DESTINATION share/neverd-harness-gui/licenses/icons)
 
 set(_harness_logo "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-dark.svg")
+set(_harness_logo_light "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-light.svg")
 set_source_files_properties("${_harness_logo}" PROPERTIES QT_RESOURCE_ALIAS "brand.svg")
-qt_add_resources(neverd-harness-gui harness_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
+set_source_files_properties("${_harness_logo_light}" PROPERTIES QT_RESOURCE_ALIAS "brand-light.svg")
+set(_harness_logos "${_harness_logo}" "${_harness_logo_light}")
+qt_add_resources(neverd-harness-gui harness_icons PREFIX "/harness/icons" FILES ${_harness_logos})
 
 set(_harness_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/resources/fonts")
 qt_add_resources(neverd-harness-gui harness_fonts PREFIX "/harness/fonts" BASE "${_harness_font_dir}"
@@ -183,10 +186,10 @@ if(BUILD_TESTING)
     ${harness_client_sources} ${harness_editor_sources})
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
-  qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
+  qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES ${_harness_logos})
   target_include_directories(NeverDHarnessAppearanceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
-  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Network Qt6::Test Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
+  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Network Qt6::Test Qt6::Concurrent Qt6::Svg neverd-harness-translations neverd-harness-model-defaults)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)

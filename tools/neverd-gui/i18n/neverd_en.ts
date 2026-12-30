@@ -17110,11 +17110,14 @@ Install with: %2</translation></message></context>
     </message>
 </context>
 <context>
-    <name>neverd::gui::BytecodeView</name>
+    <name>neverd::gui::CopyFeedback</name>
     <message>
         <source>Copied</source>
         <translation>Copied</translation>
     </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
         <translation>Component</translation>

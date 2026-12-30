@@ -208,10 +208,10 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   AlignmentMode->setChecked(true);
   auto *Reload = new QPushButton(tr("Reload source"), this);
   Reload->setObjectName("comparisonSourceReload");
-  styleCommandButton(*Reload, "refresh");
+  styleCommandButton(*Reload, toolIcon("refresh"));
   auto *Options = new QToolButton(this);
   Options->setText(tr("Options"));
-  Options->setIcon(icon("options"));
+  Options->setIcon(toolIcon("options"));
   Options->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   Options->setPopupMode(QToolButton::InstantPopup);
   auto *Menu = new QMenu(Options);
@@ -286,12 +286,12 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
                                  : "comparisonPrimarySourceStatus");
     Layout->addWidget(P.Status);
     auto *Paging = new QHBoxLayout;
-    P.Previous = new QToolButton(Container);
-    P.Previous->setIcon(icon(isRightToLeft() ? "forward" : "back"));
+    P.Previous =
+        makeRowTool(Container, toolIcon(isRightToLeft() ? "forward" : "back"));
     P.Previous->setToolTip(tr("Previous source page"));
     P.Previous->setAccessibleName(P.Previous->toolTip());
-    P.Next = new QToolButton(Container);
-    P.Next->setIcon(icon(isRightToLeft() ? "back" : "forward"));
+    P.Next =
+        makeRowTool(Container, toolIcon(isRightToLeft() ? "back" : "forward"));
     P.Next->setToolTip(tr("Next source page"));
     P.Next->setAccessibleName(P.Next->toolTip());
     P.Line = new SourceLineSelector(Container);

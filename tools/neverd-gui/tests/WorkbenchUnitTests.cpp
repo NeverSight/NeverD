@@ -51,10 +51,12 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFontDatabase>
@@ -1669,6 +1671,99 @@ private slots:
     QCOMPARE(entry->toolButtonStyle(), Qt::ToolButtonIconOnly);
     action->setShortcut({});
     QCOMPARE(entry->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  }
+
+  void toolbarCommandsKeepTheirVisualHierarchy() {
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, choice = theme.choice()] {
+      theme.setChoice(choice);
+      theme.apply();
+    });
+    QMainWindow window;
+    ActionRegistry registry;
+    const auto bars = registry.buildToolbars(&window);
+    auto *focus = registry.buildFocusToolbar(&window);
+    focus->hide();
+    const auto tool = [&](ActionId id) -> QToolButton * {
+      for (auto *bar : bars)
+        if (auto *widget = bar->widgetForAction(registry.action(id)))
+          return qobject_cast<QToolButton *>(widget);
+      return nullptr;
+    };
+    const auto alpha = [](const QPixmap &pixmap) {
+      return pixmap.toImage().convertToFormat(QImage::Format_Alpha8);
+    };
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      window.resize(1120, 48);
+      window.show();
+    }
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      theme.setChoice(choice);
+      theme.apply();
+      for (auto id : {ActionId::FileOpen, ActionId::JumpBack,
+                      ActionId::SearchText, ActionId::ViewPseudocode,
+                      ActionId::OptionsAnalyze, ActionId::OptionsCancel}) {
+        auto *button = tool(id);
+        QVERIFY(button);
+        QCOMPARE(button->icon().cacheKey(),
+                 registry.action(id)->icon().cacheKey());
+      }
+      for (auto id :
+           {ActionId::FileSave, ActionId::JumpByName, ActionId::SearchBytes,
+            ActionId::ViewExports, ActionId::OptionsGeneral}) {
+        auto *action = registry.action(id);
+        auto *button = tool(id);
+        auto *compact =
+            qobject_cast<QToolButton *>(focus->widgetForAction(action));
+        QVERIFY(button && compact);
+        // Qt copies the shared action's icon again when its state changes.
+        action->setEnabled(false);
+        QVERIFY(!button->isEnabled() && !compact->isEnabled());
+        const auto disabled = button->icon().pixmap(32, 32, QIcon::Disabled);
+        QVERIFY(!disabled.isNull() && solidColors(disabled).isEmpty());
+        QCOMPARE(alpha(disabled),
+                 alpha(action->icon().pixmap(32, 32, QIcon::Disabled)));
+        action->setEnabled(true);
+        QCOMPARE(button->defaultAction(), action);
+        QCOMPARE(compact->icon().cacheKey(), button->icon().cacheKey());
+        const auto normal = button->icon().pixmap(32, 32);
+        const auto on = button->icon().pixmap(32, 32, QIcon::Normal, QIcon::On);
+        const auto command = action->icon().pixmap(32, 32);
+        QCOMPARE(alpha(normal), alpha(command));
+        QCOMPARE(normal.toImage() == command.toImage(), theme.highContrast());
+        if (!theme.highContrast())
+          QCOMPARE(describe(solidColors(normal)),
+                   theme.chrome("IconInline").name());
+        // A latched command regains its own color, not a transient hover.
+        QCOMPARE(on.toImage(), command.toImage());
+        QCOMPARE(button->icon().pixmap(32, 32, QIcon::Active).toImage(),
+                 normal.toImage());
+      }
+      if (!captures.isEmpty()) {
+        QApplication::processEvents();
+        const auto prefix = captures + "/toolbar-" + Theme::choiceName(choice);
+        QVERIFY(window.grab().save(prefix + ".png"));
+        auto *save = tool(ActionId::FileSave);
+        auto *jump = tool(ActionId::JumpByName);
+        auto *search = tool(ActionId::SearchBytes);
+        save->setAttribute(Qt::WA_UnderMouse);
+        window.setAttribute(Qt::WA_KeyboardFocusChange);
+        jump->setFocus(Qt::TabFocusReason);
+        search->setDown(true);
+        auto *exports = registry.action(ActionId::ViewExports);
+        exports->setEnabled(false);
+        QVERIFY(window.grab().save(prefix + "-states.png"));
+        exports->setEnabled(true);
+        search->setDown(false);
+        jump->clearFocus();
+        save->setAttribute(Qt::WA_UnderMouse, false);
+      }
+    }
   }
 
   void commentKeysShareOneViewScopedAction() {

@@ -4259,14 +4259,14 @@ CodeView::CodeView(Session &session, const QString &representation,
   fast_->setObjectName(QStringLiteral("codeFastMode"));
   fast_->setCheckable(true);
   fast_->setAutoRaise(true);
-  fast_->setIcon(icon(QStringLiteral("source_fast")));
+  fast_->setIcon(toolIcon(QStringLiteral("source_fast")));
   fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
   bar->addWidget(fast_);
   stackLayout_->setObjectName(QStringLiteral("codeStackLayout"));
   stackLayout_->setCheckable(true);
   stackLayout_->setAutoRaise(true);
-  stackLayout_->setIcon(icon(QStringLiteral("type_struct")));
+  stackLayout_->setIcon(toolIcon(QStringLiteral("type_struct")));
   stackLayout_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   stackLayout_->setText(tr("Stack layout"));
   stackLayout_->setToolTip(tr("Show stack storage and padding. Copy and export "
@@ -4274,7 +4274,7 @@ CodeView::CodeView(Session &session, const QString &representation,
   bar->addWidget(stackLayout_);
   fold_->setCheckable(true);
   fold_->setAutoRaise(true);
-  fold_->setIcon(icon(QStringLiteral("function_library")));
+  fold_->setIcon(toolIcon(QStringLiteral("function_library")));
   fold_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fold_->setText(tr("Fold library code"));
   fold_->setToolTip(tr("Show each recognized library operation as a one-line "
@@ -4286,10 +4286,10 @@ CodeView::CodeView(Session &session, const QString &representation,
   // The padlock closes while the function is kept, as the floating windows'
   // does; no fill repeats the state.
   lock_->setProperty("glyphToggle", true);
-  lock_->setIcon(icon(QStringLiteral("lock_open")));
+  lock_->setIcon(toolIcon(QStringLiteral("lock_open")));
   connect(lock_, &QToolButton::toggled, lock_, [this](bool locked) {
-    lock_->setIcon(
-        icon(locked ? QStringLiteral("lock") : QStringLiteral("lock_open")));
+    lock_->setIcon(locked ? icon(QStringLiteral("lock"))
+                          : toolIcon(QStringLiteral("lock_open")));
   });
   lock_->setToolTip(tr("Keep this function while the disassembly moves on"));
   lock_->setObjectName(QStringLiteral("codeLock"));

@@ -113,7 +113,7 @@ public:
                                     "ChatTranscript", "Fork into a new chat");
       auto *item = menu.addAction(
           chatIcon(User ? "undo" : "source_control_flow",
-                   Colors(Owner.Appearance)("IconNavigation")),
+                   Colors(Owner.Appearance)("SecondaryText")),
           label, this, [this, key = EditKey, text = threadText()] {
             Owner.Trigger(User ? Tool::Rewind : Tool::Fork, key, text);
           });
@@ -981,7 +981,7 @@ void ChatTranscript::browseQuestions(ChatPicker &picker, const QString &query,
   ChatPicker::Options rows;
   for (const auto &question : questions())
     rows.append({question.Text.simplified(), jump ? "jump" : "comment",
-                 "IconNavigation", [this, jump, question](const QString &) {
+                 "SecondaryText", [this, jump, question](const QString &) {
                    if (jump)
                      goTo(question);
                    else
@@ -1014,7 +1014,7 @@ void ChatTranscript::browseThreads(ChatPicker &picker, Tool action,
       continue;
     const auto text = bubble->threadText();
     rows.append({text.simplified(), rewind ? "undo" : "source_control_flow",
-                 "IconNavigation",
+                 "SecondaryText",
                  [this, action, key = bubble->key(), text](const QString &) {
                    Trigger(action, key, text);
                  }});
@@ -1051,7 +1051,7 @@ void ChatTranscript::copyReply(ChatPicker &picker, const QString &number,
   for (const auto &part : parts)
     rows.append({part.Kind,
                  "copy",
-                 "IconEdit",
+                 "SecondaryText",
                  [this, text = part.Text](const QString &) {
                    Trigger(Tool::Copy, {}, text);
                  },

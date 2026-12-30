@@ -59,6 +59,7 @@ QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol);
 /// An icon and a verb identify a secondary command in a strip. Keep the
 /// existing button, including its text, menu, shortcuts and Return behavior.
 void styleCommandButton(QPushButton &button, const QString &iconName);
+void styleCommandButton(QPushButton &button, const QIcon &symbol);
 
 /// Place a leading flat reset command on the content edge. Insert the
 /// returned item into the dialog layout instead of adding the box again.

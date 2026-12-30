@@ -17073,11 +17073,14 @@ Install with: %2</source><translation>已下載的軟體包：%1
     </message>
 </context>
 <context>
-    <name>neverd::gui::BytecodeView</name>
+    <name>neverd::gui::CopyFeedback</name>
     <message>
         <source>Copied</source>
         <translation>已複製</translation>
     </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
         <translation>元件</translation>

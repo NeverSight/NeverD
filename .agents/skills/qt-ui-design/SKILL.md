@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.158"
+  version: "1.159"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep standalone Harness commands neutral. Check current destinations, status and file icons separately."
+  changelog: "Quiet secondary tools in dense rows. Check paired copy feedback, compact chat controls and the first-run mark."
 ---
 # Qt UI Design
 
@@ -24,6 +24,11 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Find the main command in each group without reading the tooltip. Compare
+the same tool in the menu, normal and focus toolbars, then disable it,
+change themes and turn it back on. Can you tell a held menu from hover?
+Check the first-run mark with New and Open at normal and maximum type.
+The project and its files should own the space once work starts.
 Drop a class, archive, Web file or VM module onto Quick Start. Read a
 method in both panes, change members and check an unmapped line. Can you
 tell which pane copied without reading a toast? Follow a citation from
@@ -124,10 +129,11 @@ In the [icon family guide](references/neverd-desktop.md#icon-family),
 distinguish destinations, operations and status from the chrome that
 surrounds them. Keep a record of which components were only scanned,
 which were rendered, and which were exercised in their actual window.
-Keep workbench actions colored: use one hue per family, not one hue per
-button. Check Open, Save, Back, Copy, Settings and Zoom together on the
-enabled toolbar and menus. Compare the folder with a warning and with
-a directory list. Reserve dimming for unavailable actions.
+Keep color on workbench landmarks, not on every button. Use one hue per
+family in the menus and tabs. In a crowded strip, compare Open and Back
+with the quieter Save, Copy, Settings and Zoom. Check the same commands
+when enabled, checked and unavailable. Reserve dimming for unavailable
+actions. Compare the folder with a warning and with a directory list.
 Compare Quick Start with a full history, an empty one and a missing file.
 Sweep the three actions, stop halfway and press. Does the shortcut
 identify the action without flashing? Compare a full toolbar with an
@@ -145,7 +151,7 @@ Compare the project, object, conversation and add-view menus side by side.
 In standalone Harness, compare Open with an actual folder. The command
 brightens on hover or keyboard focus, the folder keeps its identity.
 Check Copy before, during and after confirmation. Only one settings
-section should have an accent. Don't transfer this rule to the workbench.
+section should have an accent. The workbench can have several action groups.
 Sample the background while holding a row, on release and on pressing the
 selected row again. A settled screenshot can hide an intermediate flash.
 Inspect the painted glyph, not just its configured color. Check a disabled

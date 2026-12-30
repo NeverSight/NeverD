@@ -61,7 +61,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Latest->setObjectName("reviewLatest");
   Refresh = new QPushButton(tr("Refresh history"), this);
   Refresh->setObjectName("reviewRefresh");
-  styleCommandButton(*Refresh, "refresh");
+  styleCommandButton(*Refresh, toolIcon("refresh"));
   Filters->addWidget(CaseFilter, 0, 0);
   Filters->addWidget(Latest, 0, 1);
   Filters->addWidget(Refresh, 0, 2);
@@ -139,7 +139,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   auto *Buttons = new QHBoxLayout;
   NewDraft = new QPushButton(tr("New draft for selected pair"), Form);
   NewDraft->setObjectName("reviewNewDraft");
-  styleCommandButton(*NewDraft, "comment");
+  styleCommandButton(*NewDraft, toolIcon("comment"));
   Append = new QPushButton(tr("Append assessment"), Form);
   Append->setObjectName("reviewAppend");
   Buttons->addWidget(NewDraft);

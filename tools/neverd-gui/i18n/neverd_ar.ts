@@ -17258,11 +17258,14 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     </message>
 </context>
 <context>
-    <name>neverd::gui::BytecodeView</name>
+    <name>neverd::gui::CopyFeedback</name>
     <message>
         <source>Copied</source>
         <translation>تم النسخ</translation>
     </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
         <translation>المكوّن</translation>

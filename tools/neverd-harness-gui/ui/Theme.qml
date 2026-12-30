@@ -38,6 +38,7 @@ QtObject {
     readonly property int chatRadius: 16
     readonly property int largeRadius: 20
     readonly property int iconSize: 16
+    readonly property int welcomeMarkHeight: 44
     readonly property int spaceTiny: 4
     readonly property int spaceSmall: 8
     readonly property int spaceMedium: 16

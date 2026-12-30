@@ -49,6 +49,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontInfo>
+#include <QIcon>
+#include <QImage>
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -153,6 +155,53 @@ void captureChat(QWidget *widget, const QString &name) {
     return;
   QVERIFY(QDir().mkpath(out));
   QVERIFY(widget->grab().save(QDir(out).filePath(name + ".png")));
+}
+
+void checkChatIcon(const QIcon &icon, const char *role) {
+  const auto mark = icon.pixmap(16, 16).toImage();
+  QVERIFY(!mark.isNull());
+  QCOMPARE(mark, icon.pixmap(16, 16, QIcon::Active).toImage());
+  QCOMPARE(mark, icon.pixmap(16, 16, QIcon::Selected).toImage());
+  const auto target = Theme::instance().chrome(QLatin1String(role));
+  for (int y = 0; y < mark.height(); ++y)
+    for (int x = 0; x < mark.width(); ++x) {
+      const auto sample = mark.pixelColor(x, y);
+      if (sample.alpha() > 128 && qAbs(sample.red() - target.red()) <= 1 &&
+          qAbs(sample.green() - target.green()) <= 1 &&
+          qAbs(sample.blue() - target.blue()) <= 1)
+        return;
+    }
+  QFAIL(role);
+}
+
+// Sample the strip, including the surface below the button. Keep the pointer
+// on the same tool through the press, without invoking its command.
+void checkChatFeedback(QAbstractButton *button, const QString &name) {
+  QVERIFY(button && button->isVisible() && button->isEnabled());
+  auto *strip = button->parentWidget();
+  const auto rect = button->geometry();
+  const auto image = [&] { return strip->grab(rect).toImage(); };
+  button->setAttribute(Qt::WA_UnderMouse, false);
+  const auto idle = image();
+  button->setAttribute(Qt::WA_UnderMouse);
+  const auto hover = image();
+  captureChat(strip, name + "-hover");
+  if (Theme::instance().highContrast() && qobject_cast<QToolButton *>(button)) {
+    // In contrast themes hover changes the outline. The mark is already
+    // full strength before a pointer or keyboard reaches it.
+    const int inset = qRound(8 * idle.devicePixelRatio());
+    const auto inside = idle.rect().adjusted(inset, inset, -inset, -inset);
+    QVERIFY(!inside.isEmpty());
+    QCOMPARE(idle.copy(inside), hover.copy(inside));
+  }
+  button->setDown(true);
+  const auto pressed = image();
+  captureChat(strip, name + "-pressed");
+  button->setDown(false);
+  button->setAttribute(Qt::WA_UnderMouse, false);
+  QVERIFY(hover != idle && pressed != hover && pressed != idle);
+  QCOMPARE(button->geometry(), rect);
+  QCOMPARE(image(), idle);
 }
 
 void checkChatWindow(QDialog *dialog, QWidget *panel) {
@@ -743,7 +792,11 @@ private slots:
         glyph |= at(x, y) != at(10, middle);
     QVERIFY(glyph);
     button->setAttribute(Qt::WA_UnderMouse, true);
-    QVERIFY(capture("hover") != idle);
+    const auto hover = capture("hover");
+    QVERIFY(hover != idle);
+    button->setDown(true);
+    QVERIFY(capture("pressed") != hover);
+    button->setDown(false);
     button->setAttribute(Qt::WA_UnderMouse, false);
     button->setChecked(true);
     QVERIFY(capture("open") != idle);
@@ -1007,6 +1060,10 @@ private slots:
         QVERIFY(!actions->geometry().contains(history->mapToGlobal(pos)));
         auto *remove = actions->findChild<QAction *>("NeverDHarnessDeleteChat");
         QVERIFY(remove && remove->isEnabled());
+        checkChatIcon(remove->icon(), "IconError");
+        auto *rename = actions->findChild<QAction *>("NeverDHarnessRenameChat");
+        QVERIFY(rename);
+        checkChatIcon(rename->icon(), "SecondaryText");
         actions->setActiveAction(remove);
         const auto prefix = QString::fromLatin1(QTest::currentDataTag()) +
                             (detached ? "-floating" : "-embedded");
@@ -1658,6 +1715,18 @@ private slots:
     QTRY_COMPARE(starterGap(), box->parentWidget()->layout()->spacing());
     capture(panel, "panel");
     checkChatSurface(panel);
+    const auto prefix = QString::fromLatin1(QTest::currentDataTag()) + "-";
+    auto *chats = panel->findChild<QToolButton *>("NeverDHarnessChats");
+    checkChatFeedback(chats, prefix + "history");
+    checkChatFeedback(choice, prefix + "model");
+    QVERIFY(!QTest::currentTestFailed());
+    const auto beforeFocus = chats->grab().toImage();
+    chats->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(chats->hasFocus());
+    QVERIFY(chats->grab().toImage() != beforeFocus);
+    capture(chats->parentWidget(), "history-focus");
+    prompt->setFocus(Qt::OtherFocusReason);
+    QTRY_VERIFY(prompt->hasFocus());
     QList<QImage> marks;
     for (auto *item : suggestions) {
       QVERIFY(item->isVisible() && item->isEnabled());
@@ -1727,6 +1796,7 @@ private slots:
     prompt->moveCursor(QTextCursor::End);
     QTest::keyClicks(prompt, "eff");
     QCOMPARE(options->count(), 1);
+    checkChatIcon(options->item(0)->icon(), "SecondaryText");
     QTest::keyClick(prompt, Qt::Key_Escape);
     QVERIFY(panel->isVisible() && !options->isVisible());
     QCOMPARE(prompt->toPlainText(), "/eff");
@@ -1765,6 +1835,8 @@ private slots:
     QVERIFY(QTest::qWaitForWindowActive(&window));
     prompt->setFocus();
     prompt->setPlainText("Draft · 一\nSecond line");
+    QTRY_VERIFY(send->isEnabled());
+    checkChatFeedback(send, prefix + "send");
     auto cursor = prompt->textCursor();
     cursor.setPosition(7);
     cursor.setPosition(3, QTextCursor::KeepAnchor);
@@ -2118,34 +2190,34 @@ private slots:
     QVERIFY(QTest::qWaitForWindowActive(&window));
     panel->resize(664, 552);
     const QString prefix = QString::fromLatin1(QTest::currentDataTag()) + "-";
-    tool("NeverDHarnessMore")->click();
+    auto *moreButton = tool("NeverDHarnessMore");
+    QVERIFY(moreButton);
+    const auto menuFace = [&] {
+      auto *strip = moreButton->parentWidget();
+      const auto image = strip->grab(moreButton->geometry()).toImage();
+      // Inside the face but clear of the horizontal ellipsis.
+      return image.pixelColor(image.rect().center() +
+                              QPoint(0, qRound(8 * image.devicePixelRatio())));
+    };
+    moreButton->setAttribute(Qt::WA_UnderMouse, false);
+    const auto idle = menuFace();
+    moreButton->click();
     QTRY_VERIFY(more->isVisible());
+    moreButton->setAttribute(Qt::WA_UnderMouse, false);
+    QCOMPARE(menuFace(), palette.chrome("ToolButtonChecked"));
+    captureChat(moreButton->parentWidget(), prefix + "more-open");
     captureChat(more, prefix + "more");
-    // Action identities stay visible under the pointer; window controls
-    // and keyboard help remain quiet.
-    for (const auto &[name, role] :
-         {std::pair{"NeverDHarnessAction:settings", "IconSettings"},
-          std::pair{"NeverDHarnessAction:prompt", "RowIconList"},
-          std::pair{"NeverDHarnessFloat", "RowIconLibrary"}}) {
+    // The menu highlights the row, not a different hue for each verb.
+    for (const auto *name :
+         {"NeverDHarnessAction:settings", "NeverDHarnessAction:prompt",
+          "NeverDHarnessFloat"}) {
       const auto *entry = more->findChild<QAction *>(QLatin1String(name));
       QVERIFY(entry);
-      const auto icon = entry->icon();
-      const auto mark = icon.pixmap(16, 16).toImage();
-      QCOMPARE(mark, icon.pixmap(16, 16, QIcon::Active).toImage());
-      QCOMPARE(mark, icon.pixmap(16, 16, QIcon::Selected).toImage());
-      bool matched = false;
-      const auto target = palette.chrome(QLatin1String(role));
-      for (int y = 0; y < mark.height(); ++y)
-        for (int x = 0; x < mark.width(); ++x) {
-          const auto sample = mark.pixelColor(x, y);
-          if (sample.alpha() > 128 && qAbs(sample.red() - target.red()) <= 1 &&
-              qAbs(sample.green() - target.green()) <= 1 &&
-              qAbs(sample.blue() - target.blue()) <= 1)
-            matched = true;
-        }
-      QVERIFY2(matched, name);
+      checkChatIcon(entry->icon(), "SecondaryText");
     }
     more->hide();
+    moreButton->setAttribute(Qt::WA_UnderMouse, false);
+    QCOMPARE(menuFace(), idle);
     const QString draft = language == "zh-CN"
                               ? QStringLiteral("帮我整理一下这段说明。")
                               : QStringLiteral("Summarize the notes.");
@@ -2173,6 +2245,7 @@ private slots:
     auto *arrow = tool("NeverDHarnessModelList");
     QVERIFY(arrow && arrow->isVisible() && arrow->isEnabled());
     QVERIFY(!arrow->accessibleName().isEmpty());
+    checkChatFeedback(arrow, prefix + "model-list");
     const auto x = arrow->mapTo(field, arrow->rect().center()).x();
     QCOMPARE(x < field->width() / 2, field->isRightToLeft());
     QVERIFY(model.Catalog.isEmpty() && model.Requests.isEmpty());
@@ -4042,6 +4115,7 @@ private slots:
     QTRY_VERIFY(failures->text().contains("Failed"));
     if (QGuiApplication::platformName() == "offscreen") {
       copyFailures->click();
+      checkChatIcon(copyFailures->icon(), "IconEdit");
       const auto copied = QGuiApplication::clipboard()->text();
       QVERIFY(copied.contains("load_notes") && copied.contains("format_table"));
       QVERIFY(copied.contains("Section unavailable."));

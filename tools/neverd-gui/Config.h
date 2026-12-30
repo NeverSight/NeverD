@@ -52,6 +52,9 @@ inline constexpr int kLoadProgressCardSweepMs = 4000;
 inline constexpr int kLoadProgressCardMargin = 16;
 inline constexpr int kLoadProgressCardSpacing = 8;
 
+/// Hold a successful copy acknowledgement without changing the command's size.
+inline constexpr int kCopyFeedbackMs = 1500;
+
 // tools/neverd-gui/app/ExtensionsView.cpp
 /// The narrowest each pane may get.  A scroll area asks at least for its
 /// scroll bars' room, and macOS's take enough that the two panes side by

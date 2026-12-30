@@ -11,6 +11,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QToolBar>
+#include <QToolButton>
 
 namespace neverd::gui {
 void ActionRegistry::registerExternalAction(QAction *action) {
@@ -46,6 +47,23 @@ static_assert(std::size(Specs) == static_cast<std::size_t>(ActionId::Count));
 
 QString translated(const char *context, const char *text) {
   return QCoreApplication::translate(context, text);
+}
+
+enum class ToolInk { Command, Quiet };
+
+void addTool(QToolBar &bar, const ActionRegistry &registry, ActionId id,
+             ToolInk ink) {
+  auto *action = registry.action(id);
+  bar.addAction(action);
+  if (ink == ToolInk::Command)
+    return;
+  // Keep the shared action (including its menu icon and shortcuts). Qt copies
+  // its icon back to the button on any change, including enable and translate.
+  auto *button = qobject_cast<QToolButton *>(bar.widgetForAction(action));
+  const auto symbol = toolIcon(QString::fromLatin1(Specs[int(id)].icon));
+  const auto display = [button, symbol] { button->setIcon(symbol); };
+  QObject::connect(action, &QAction::changed, button, display);
+  display();
 }
 } // namespace
 
@@ -132,12 +150,6 @@ void ActionRegistry::buildMenus(QMenuBar *bar, const PlaceholderFiller &fill) {
 QList<QToolBar *> ActionRegistry::buildToolbars(QMainWindow *window) {
   QList<QToolBar *> result;
   QHash<QString, QToolBar *> byId;
-  const auto actionByName = [this](const char *name) -> QAction * {
-    for (std::size_t i = 0; i < std::size(Specs); ++i)
-      if (qstrcmp(Specs[i].id, name) == 0)
-        return actions_[i];
-    return nullptr;
-  };
   const auto makeToolbar = [&](const char *id, const char *title) {
     auto *toolbar = new QToolBar(window);
     toolbar->setObjectName(QStringLiteral("toolbar") + QString::fromLatin1(id));
@@ -149,17 +161,17 @@ QList<QToolBar *> ActionRegistry::buildToolbars(QMainWindow *window) {
     toolbarTitles_.insert(toolbar, title);
     result.append(toolbar);
   };
-  const auto addItem = [&](const char *toolbarId, const char *actionId) {
+  const auto addItem = [&](const char *toolbarId, ActionId id, ToolInk ink) {
     if (auto *toolbar = byId.value(QString::fromLatin1(toolbarId)))
-      if (auto *action = actionByName(actionId))
-        toolbar->addAction(action);
+      addTool(*toolbar, *this, id, ink);
   };
   const auto addSeparator = [&](const char *toolbarId) {
     if (auto *toolbar = byId.value(QString::fromLatin1(toolbarId)))
       toolbar->addSeparator();
   };
 #define NEVERD_TOOLBAR(Id, Title) makeToolbar(#Id, Title);
-#define NEVERD_TOOLBAR_ITEM(Toolbar, Action) addItem(#Toolbar, #Action);
+#define NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink)                              \
+  addItem(#Toolbar, ActionId::Action, ToolInk::Ink);
 #define NEVERD_TOOLBAR_SEPARATOR(Toolbar) addSeparator(#Toolbar);
 #include "Toolbars.def"
   retranslate();
@@ -185,8 +197,8 @@ QToolBar *ActionRegistry::buildFocusToolbar(QWidget *parent) const {
 #define NEVERD_TOOLBAR(Id, Title)                                              \
   if (!toolbar->actions().isEmpty())                                           \
     toolbar->addSeparator();
-#define NEVERD_TOOLBAR_ITEM(Toolbar, Action)                                   \
-  toolbar->addAction(action(ActionId::Action));
+#define NEVERD_TOOLBAR_ITEM(Toolbar, Action, Ink)                              \
+  addTool(*toolbar, *this, ActionId::Action, ToolInk::Ink);
 #define NEVERD_TOOLBAR_SEPARATOR(Toolbar) toolbar->addSeparator();
 #include "Toolbars.def"
   return toolbar;

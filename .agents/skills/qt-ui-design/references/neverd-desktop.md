@@ -499,7 +499,7 @@ judge each change in the real window.
   between the commands, give it the full row underneath instead of
   wrapping it one word per line. Widening the pane restores one row.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
-  lightning bolt in the transformation accent) sits right after the
+  lightning bolt in the transformation accent when on) sits right after the
   representation selector, and the padlock (`codeLock`) stands at the row's
   end, after the stretch. On 2026-12-01 the user asked for a button in the
   pseudocode window that starts the workbench in fast mode, with its design
@@ -715,10 +715,9 @@ judge each change in the real window.
   shadow. Each platform's part lives under `app/platform`
   (`WindowFramePlatform.h`). For macOS input and validation details, read
   [macOS Qt rendering and input](macos-qt.md).
-- Keep the signature elements. The toolbar's colored icons stay: the user
-  rejected all-gray icons as lifeless, and found Codicons in one neutral color
-  monotonous too, asking for solid colors suited to each theme ("Icon
-  family"). Keep the hue consistent between menus, tools and tabs.
+- Keep the signature elements. A toolbar with one clear accent per group
+  reads better than a row of gray icons or a different hue on every button.
+  Use the family's menu and tab color for each accent ("Icon family").
   Compare an enabled toolbar with the same window empty. Disabled controls
   should be dimmer; ordinary actions must not look disabled.
 
@@ -2319,6 +2318,20 @@ a different hue for each position and a gray row of unrelated commands.
 - Give destinations a stable identity. Blue carries navigation, sea green
   carries Git and collections, and wheat identifies folders. Use the
   quieter row ink for repeated objects. Keep file type marks distinct.
+- In a dense workbench strip, keep a few landmarks per group: Open, back
+  and forward, Jump, Search, the main views and the run controls. The
+  supporting tools use `toolIcon()` (`IconInline`), not a transparent
+  version of the command. A checked tool gets its command color back;
+  hover and press change the face. High contrast keeps the full command
+  palette. Set this on the tool, not the shared action: the menu and tab
+  keep the original mark. Check both toolbars after an action changes.
+  In the object inspector, Edit and Save As stand out from Find, Undo,
+  Redo and Options. The inline check still confirms an edit.
+- In paired views, let only the side that copied show a check. Copy the
+  other side immediately, repeat on that side and change the selection.
+  Check the shortcut, accessible name, confirmation and return to idle
+  without moving the buttons. Keep file, difference and warning marks
+  distinct from routine paging and navigation.
 - In standalone Harness, distinguish a **command** from what it operates
   on. Open has neutral ink; an actual project folder has wheat ink.
   Check the command in the caption, Files toolbar and add-view menu
@@ -2372,8 +2385,8 @@ a different hue for each position and a gray row of unrelated commands.
   symbol on the pinned revision and its footer. A temporary check on the
   copy action must not replace the pin. Give long authors and timestamps
   separate space and keep the ID and pin in one compact group.
-- In the workbench, preserve each named command's family across toolbar,
-  menu and tab. Keep blue views, green edits and warm searches distinct
+- In the workbench, preserve the drawing across toolbar, menu and tab.
+  Keep blue views, green edits and warm searches distinct
   at one-pixel strokes. Repeated rows use quieter colors, not a disabled
   alpha. Check an idle toolbar first: unavailable SVGs at 45% still
   have recognizable silhouettes. Compare with enabled commands before
@@ -2441,7 +2454,8 @@ in its original colors.
 
 Check adjacent destinations together, from the menu or command palette
 through the toolbar to the open tabs. Reuse a destination's drawing and
-hue in each place. Use `Representations.def` for the tab when a code view
+never substitute a different accent for its hue. A supporting tool may
+use neutral ink. Use `Representations.def` for the tab when a code view
 changes representation. A run of folders for unrelated actions needs
 different drawings, not a row of differently colored folders. Keep close
 variants together (numeric bases, for example). On a crowded dialog, give
@@ -2770,8 +2784,11 @@ the workbench.
   gets the rose hover and press roles; inline cancel and remove stay
   neutral. A hidden window need not receive Leave. Click Close, reopen
   using Ask Agent and verify the cross is idle both in and out of the
-  workbench. Keep New blue, History muted gold, the prompt quote jade and
-  settings in the settings role. Leave the ellipsis and keyboard neutral.
+  workbench. Keep New blue. Use secondary ink for History, More, the
+  model and effort tools, and ordinary menu commands. Keep the button
+  pressed while its menu is visible, not while a request is pending.
+  Dismiss with Escape and move the pointer off the button. Compare
+  keyboard focus, hover and press without relying on a hue change.
   Keep the 36 px Close target; at the shortest height, leave room for a
   round Stop and a scrolling draft while the queue actions are visible.
   Let the workbench draw menu rows so check marks do not replace icons.
@@ -2809,9 +2826,10 @@ the workbench.
 - The compact chat belongs to the workbench. On graphite, use its
   `Window` behind messages, with neutral ink steps for the
   composer and questions. Use the native Base on light and both
-  high-contrast themes. Never lighten a glyph on press. Three first
-  questions get three small semantic marks; keep repeated message tools
-  neutral. Reveal the trailing chevron without moving the words. Skip
+  high-contrast themes. Compact commands can rise to the text ink on
+  interaction. Give the three suggested questions muted type marks;
+  keep repeated message tools neutral, with a check for success.
+  Reveal the trailing chevron without moving the words. Skip
   fades on keyboard focus, reduced motion and high contrast.
 - Standalone `Theme.readingPalette` is the reference for code, links and
   passage selection. Keep both selection colors native in high contrast.
@@ -3007,7 +3025,7 @@ the workbench.
   path won't fit, with the full title in a plain-text hover hint.
 - Give the toggle the only icon in the project heading. Align the product
   name with the labels below, shorten it to Harness before eliding and never
-  add a second title row. Keep the color logo for the app icon. On the
+  add a second title row. Keep the color logo out of the caption. On the
   opposite side, keep Goal a bookmark at every width. Match the other tools
   in hit area and hover face. Keep the localized name, hint, keyboard focus
   and active state; don't let a label appear when the window grows.
@@ -4237,6 +4255,11 @@ dense tool window; a window that holds a conversation takes these instead
   Put shortcuts and settings in the caption. A missing project folder is
   not an empty workspace: keep its recovery row accessible. Returning to
   the welcome screen must not toggle or resize the user's sidebar.
+- Above those actions, use the official crescent and blade for the current
+  background, not the Open glyph. Center the artwork optically: the weight
+  is on the right even in Arabic. No plate, halo, extra wordmark or click
+  target. Drop the mark before shortening the text or crowding either
+  action. It does not belong to the first empty chat inside a project.
 - Center the welcome title, supporting sentence and actions in the pane,
   a twelfth of its height above the middle. If the translation fits on one
   line in that column, let it. Limit longer, wrapping copy to 480 logical

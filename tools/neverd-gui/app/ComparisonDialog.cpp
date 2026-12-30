@@ -23,6 +23,7 @@
 #include "ComparisonReviewDialog.h"
 #include "ComparisonSourceView.h"
 #include "ComparisonValidationDialog.h"
+#include "CopyFeedback.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "ElidedLabel.h"
@@ -39,7 +40,6 @@
 #include "WorkbenchStyle.h"
 
 #include <QCheckBox>
-#include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -49,8 +49,8 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
-#include <QGuiApplication>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -479,11 +479,12 @@ public:
         const auto Current = Views[I]->currentIndex();
         const auto Address =
             Current.siblingAtColumn(I ? 6 : 0).data().toString();
-        if (!Address.isEmpty())
-          QGuiApplication::clipboard()->setText(
-              Address + '\t' +
-              Current.siblingAtColumn(I ? 5 : 1).data().toString() + '\t' +
-              Current.siblingAtColumn(I ? 4 : 2).data().toString().trimmed());
+        if (Address.isEmpty())
+          return;
+        const auto Bytes = Current.siblingAtColumn(I ? 5 : 1).data().toString();
+        const auto Text = Current.siblingAtColumn(I ? 4 : 2).data().toString();
+        Feedback.copy(Copies[I],
+                      Address + '\t' + Bytes + '\t' + Text.trimmed());
       });
     }
     for (int I = 0; I < 2; ++I) {
@@ -492,6 +493,7 @@ public:
               Other->verticalScrollBar(), &QScrollBar::setValue);
       connect(Here->selectionModel(), &QItemSelectionModel::currentRowChanged,
               this, [this, Other, I](const QModelIndex &Index) {
+                Feedback.reset();
                 Remaining = 0;
                 if (!Index.isValid() ||
                     Other->currentIndex().row() == Index.row())
@@ -507,7 +509,7 @@ public:
     Tools->setSpacing(0);
     for (int Step : {-1, 1}) {
       const bool Next = Step > 0;
-      auto *Button = makeRowTool(Navigation, icon(Next ? "down" : "up"));
+      auto *Button = makeRowTool(Navigation, toolIcon(Next ? "down" : "up"));
       Button->setObjectName(Next ? "comparisonNextChange"
                                  : "comparisonPreviousChange");
       const auto Title = Next ? ComparisonDialog::tr("Next change")
@@ -536,6 +538,7 @@ public:
     Navigation->setEnabled(false);
     connect(&Rows, &ComparisonModel::failed, this, [this] { Remaining = 0; });
     connect(&Rows, &QAbstractItemModel::modelReset, this, [this, Navigation] {
+      Feedback.reset();
       Navigation->setEnabled(false);
       Remaining = 0;
       AddressLength = 0;
@@ -583,11 +586,18 @@ public:
 
   QTableView *view(int Side) const { return Views[Side]; }
 
+protected:
+  void hideEvent(QHideEvent *Event) override {
+    Feedback.reset();
+    QSplitter::hideEvent(Event);
+  }
+
 private:
   ComparisonModel &Rows;
   QTableView *Views[2];
   ElidedLabel *Details[2];
   QToolButton *Copies[2];
+  CopyFeedback Feedback;
   qsizetype AddressLength = 0;
   int Direction = 0, Cursor = 0, Remaining = 0;
 
@@ -949,12 +959,12 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Start->setObjectName("comparisonStart");
   Cancel = new QPushButton(icon("cancel"), tr("Cancel"), Overview);
   Cancel->setObjectName("comparisonCancel");
-  Reopen = new QPushButton(icon("open"), tr("Reopen…"), Overview);
+  Reopen = new QPushButton(toolIcon("open"), tr("Reopen…"), Overview);
   Reopen->setObjectName("comparisonReopen");
   Reopen->setToolTip(
       tr("Select both inputs and their original settings, then reopen a saved "
          "comparison. Input hashes and analysis revisions are checked."));
-  Save = new QPushButton(icon("save"), tr("Save / export…"), Overview);
+  Save = new QPushButton(toolIcon("save"), tr("Save / export…"), Overview);
   Save->setObjectName("comparisonSave");
   Regions = new QPushButton(icon("subviews"), tr("Regions…"), Overview);
   Regions->setObjectName("comparisonRegionReview");
@@ -1044,7 +1054,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     // already on screen keeps its original legend until the next run.
     SwapInputs = new QPushButton(tr("Swap sides"), Overview);
     SwapInputs->setObjectName("comparisonSwap");
-    styleCommandButton(*SwapInputs, "lineage");
+    styleCommandButton(*SwapInputs, toolIcon("lineage"));
     Actions->addWidget(SwapInputs);
     connect(InputsToggle, &QToolButton::toggled, SwapInputs,
             &QWidget::setVisible);
@@ -1411,11 +1421,11 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   styleCommandButton(*Counterpart, "jump");
   styleCommandButton(*Confirm, "signatures");
   styleCommandButton(*Unmatch, "undefine");
-  styleCommandButton(*Remap, "link");
-  styleCommandButton(*Undo, "undo");
-  styleCommandButton(*Redo, "redo");
+  styleCommandButton(*Remap, toolIcon("link"));
+  styleCommandButton(*Undo, toolIcon("undo"));
+  styleCommandButton(*Redo, toolIcon("redo"));
   styleCommandButton(*Impact, "graph");
-  styleCommandButton(*RetryDetail, "refresh");
+  styleCommandButton(*RetryDetail, toolIcon("refresh"));
   styleCommandButton(*Changes, "compare");
   styleCommandButton(*Reviews, "comment");
   styleCommandButton(*Validate, "extensions_tasks");
@@ -1425,7 +1435,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     const auto MenuButton = [this](const QString &Title, const QString &Icon,
                                    std::initializer_list<QPushButton *> Items) {
       auto *Button = new QPushButton(Title, PairCommands);
-      styleCommandButton(*Button, Icon);
+      styleCommandButton(*Button, toolIcon(Icon));
       auto *Menu = new QMenu(Button);
       Button->setMenu(Menu);
       for (auto *Item : Items) {
@@ -1500,7 +1510,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
       tr("Select blocks to follow their counterparts. %1wheel zooms.")
           .arg(QKeySequence(Qt::CTRL).toString(QKeySequence::NativeText)));
   auto *Fit = new QPushButton(tr("Fit graphs"), Graphs);
-  styleCommandButton(*Fit, "zoom_fit");
+  styleCommandButton(*Fit, toolIcon("zoom_fit"));
   GraphHeader->addWidget(GraphStatus, 1);
   GraphHeader->addWidget(Fit);
   GraphLayout->addLayout(GraphHeader);
@@ -1998,7 +2008,7 @@ void ComparisonDialog::update() {
   Reopen->setEnabled(Ready && (!Staged || !Session.cancellable()));
   if (Reopen->property("mainAction").toBool() != Staged) {
     Reopen->setFlat(!Staged);
-    Reopen->setIcon(Staged ? QIcon() : icon("open"));
+    Reopen->setIcon(Staged ? QIcon() : toolIcon("open"));
     Reopen->setText(Staged ? tr("Reopen comparison") : tr("Reopen…"));
     showAsMainAction(*Start, !Staged);
     showAsMainAction(*Reopen, Staged);

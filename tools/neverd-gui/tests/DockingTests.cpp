@@ -552,7 +552,7 @@ private slots:
     QVERIFY(lockOverCaption());
     lock->setChecked(false);
     QCOMPARE(lock->icon().cacheKey(),
-             icon(QStringLiteral("lock_open")).cacheKey());
+             toolIcon(QStringLiteral("lock_open")).cacheKey());
     QVERIFY(lockOverCaption());
     lock->setChecked(true);
     QSettings().remove(settings::NativeTitleBar);

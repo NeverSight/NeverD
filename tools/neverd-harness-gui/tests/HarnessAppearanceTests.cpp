@@ -5885,6 +5885,7 @@ private:
       QVERIFY(intro);
       QTRY_VERIFY(qAbs(intro->mapToScene(intro->boundingRect().center()).x() -
                        window->width() / 2.) <= 1);
+      QTRY_VERIFY(find("welcomeMark"));
       captureSheet(*window, engine, appearance, "welcome-start");
       window->resize(800, 560);
       QVERIFY(waitForFrame(*window));
@@ -11459,6 +11460,25 @@ Column {
     const auto bounds = [](QQuickItem *item) {
       return item->mapRectToScene(item->boundingRect());
     };
+    // Switch in place: a missing resource must not leave an empty gap
+    // or make the actions move as the palette changes.
+    auto *mark = visibleItem(pane, "welcomeMark");
+    QVERIFY(mark);
+    const auto markSize = mark->size();
+    QVERIFY(!markSize.isEmpty());
+    for (const QString theme : {"dark", "light", "hc-dark", "hc-light"}) {
+      auto changed = prefs;
+      changed["theme"] = theme;
+      QCOMPARE(appearance.save(changed), QString{});
+      QVERIFY(waitForFrame(window));
+      QVERIFY(mark->isVisible());
+      QCOMPARE(mark->size(), markSize);
+      QVERIFY(bounds(mark).bottom() <= bounds(intro).top());
+      auto *image = mark->property("item").value<QObject *>();
+      QVERIFY(image);
+      QCOMPARE(image->property("source").toUrl().fileName(),
+               theme.endsWith("light") ? "brand-light.svg" : "brand.svg");
+    }
     for (auto language : {"de", "fr", "ru", "zh-CN"}) {
       auto large = prefs;
       large["language"] = language;
@@ -11476,6 +11496,8 @@ Column {
         QVERIFY(bounds(open).bottom() <= pane->height());
         if (size.width() == 548)
           QVERIFY(bounds(note).bottom() <= bounds(intro).bottom() + 1);
+        else
+          QVERIFY(!mark->isVisible());
       }
     }
     pane->setSize(window.size());
@@ -11498,6 +11520,8 @@ Column {
     }
     QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
     QTRY_VERIFY(!visibleItem(pane, "welcomeKey"));
+    QVERIFY(!mark->isVisible());
+    QVERIFY(!mark->property("item").value<QObject *>());
     QVERIFY(create->isVisible() && open->isVisible());
   }
 

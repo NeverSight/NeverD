@@ -522,7 +522,7 @@ void SoftwareUpdateDialog::copyInstallCommand() {
         },
         Qt::SingleShotConnection);
   }
-  copyFeedback_.start(1500);
+  copyFeedback_.start(config::kCopyFeedbackMs);
 }
 
 void SoftwareUpdateDialog::skipVersion() {

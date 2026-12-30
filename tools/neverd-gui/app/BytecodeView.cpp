@@ -33,7 +33,6 @@
 #include "WorkbenchStyle.h"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFile>
@@ -213,10 +212,9 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   noSource_ = emptyStateLabel(*code.text(), {}, icon("pseudocode"));
   noInstructions_ = emptyStateLabel(listing_, {}, icon("bytes"));
   retranslate();
-  copyFeedback_.setSingleShot(true);
-  connect(&copyFeedback_, &QTimer::timeout, this, &BytecodeView::resetCopy);
   connect(copyListing_, &QToolButton::clicked, this, [this] {
-    copyText(copyListing_, webDocument() ? original_ : listing_.searchText());
+    copyFeedback_.copy(copyListing_,
+                       webDocument() ? original_ : listing_.searchText());
   });
   connect(&session_, &Session::stateChanged, this,
           &BytecodeView::readMemberWhenReady);
@@ -226,7 +224,7 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
   });
 
   connect(copy_, &QToolButton::clicked, this,
-          [this] { copyText(copy_, source_); });
+          [this] { copyFeedback_.copy(copy_, source_); });
   connect(save_, &QToolButton::clicked, this, &BytecodeView::saveSource);
   connect(component_, &QComboBox::currentIndexChanged, this,
           &BytecodeView::selectComponent);
@@ -310,32 +308,12 @@ BytecodeView::BytecodeView(Session &session, ChooserView &functions,
           &BytecodeView::followSource);
 }
 
-void BytecodeView::copyText(QToolButton *button, const QString &text) {
-  resetCopy();
-  QApplication::clipboard()->setText(text);
-  copied_ = button;
-  copied_->setIcon(icon(QStringLiteral("copied")));
-  copied_->setToolTip(tr("Copied"));
-  copied_->setAccessibleDescription(copied_->toolTip());
-  copyFeedback_.start(1500);
-}
-
-void BytecodeView::resetCopy() {
-  if (!copied_)
-    return;
-  copyFeedback_.stop();
-  copied_->setIcon(icon(QStringLiteral("copy_text")));
-  copied_->setToolTip(copied_->accessibleName());
-  copied_->setAccessibleDescription({});
-  copied_ = nullptr;
-}
-
 QString BytecodeView::anonymousName(int id) const {
   return id == currentRoot_ ? tr("Main chunk") : tr("Prototype %1").arg(id);
 }
 
 void BytecodeView::retranslate() {
-  resetCopy();
+  copyFeedback_.reset();
   filter_->setPlaceholderText(tr("Filter functions"));
   empty_->setText(tr("No matching functions"));
   component_->setAccessibleName(tr("Component"));
@@ -368,7 +346,7 @@ void BytecodeView::retranslate() {
 void BytecodeView::closeDocument() {
   if (!active())
     return;
-  resetCopy();
+  copyFeedback_.reset();
   path_.clear();
   memberRead_ = MemberRead::Idle;
   listingBar_->hide();
@@ -988,7 +966,7 @@ void BytecodeView::showFunction(int index) {
   if (!active())
     return;
   displayedMethod_ = index;
-  resetCopy();
+  copyFeedback_.reset();
   const QScopedValueRollback guard(following_, true);
   selectRow();
   const auto function =

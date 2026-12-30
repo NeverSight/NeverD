@@ -21,11 +21,13 @@
 #include "ComparisonSourceView.h"
 #include "ComparisonValidationDialog.h"
 #include "DialogReturnKey.h"
+#include "Icons.h"
 #include "ProjectDatabase.h"
 #include "Theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDebug>
@@ -574,6 +576,8 @@ private slots:
     QVERIFY(!Report->isVisible() && Start->isEnabled());
     QTRY_COMPARE(Leading(Start), ReopenEdge);
     QVERIFY(!Reopen->icon().isNull());
+    QCOMPARE(Reopen->icon().pixmap(Reopen->iconSize()).toImage(),
+             toolIcon("open").pixmap(Reopen->iconSize()).toImage());
     QVERIFY(!View->session().busy());
     View->openComparison(Saved);
     Clear->click();
@@ -654,6 +658,8 @@ private slots:
     auto *BaseA = View->findChild<QLineEdit *>("primaryBase");
     auto *BaseB = View->findChild<QLineEdit *>("secondaryBase");
     QVERIFY(Swap && Swap->isVisible() && Swap->isEnabled());
+    QCOMPARE(Swap->icon().pixmap(Swap->iconSize()).toImage(),
+             toolIcon("lineage").pixmap(Swap->iconSize()).toImage());
     FormatB->setCurrentIndex(2);
     BaseB->setText("0x2000");
     Swap->click();
@@ -714,6 +720,8 @@ private slots:
     auto *Review = View->findChild<QPushButton *>("comparisonReviewMenu");
     QVERIFY(Pairing && Pairing->isVisible() && Pairing->menu());
     QVERIFY(Review && Review->isVisible() && Review->menu());
+    QCOMPARE(Pairing->icon().pixmap(Pairing->iconSize()).toImage(),
+             toolIcon("link").pixmap(Pairing->iconSize()).toImage());
     auto *Remap = View->findChild<QPushButton *>("comparisonPairWith");
     QVERIFY(Remap && Remap->isEnabled() && !Remap->isVisible());
     const auto PairActions = Pairing->menu()->actions();
@@ -769,9 +777,44 @@ private slots:
     auto *Back = View->findChild<QToolButton *>("comparisonPreviousChange");
     QVERIFY(Forward && Back && Forward->isVisible() && Back->isVisible());
     QVERIFY(!Swap->isVisible());
+    // Confirmation belongs to the instruction on the last side copied.
+    auto *CopyA = View->findChild<QToolButton *>("comparisonCopyPrimary");
+    auto *CopyB = View->findChild<QToolButton *>("comparisonCopySecondary");
+    QVERIFY(CopyA && CopyB && CopyA->isEnabled() && CopyB->isEnabled());
+    const auto Glyph = [](QToolButton *Button) {
+      return Button->icon().pixmap(Button->iconSize()).toImage();
+    };
+    const auto Idle = Glyph(CopyA);
+    const auto Done = icon("copied").pixmap(CopyA->iconSize()).toImage();
+    QVERIFY(Idle != Done);
+    const auto Bounds = CopyB->geometry();
+    QTest::mouseClick(CopyA, Qt::LeftButton);
+    QCOMPARE(QApplication::clipboard()->text().section('\t', 2),
+             Left->model()->index(0, 2).data().toString().trimmed());
+    QCOMPARE(Glyph(CopyA), Done);
+    QCOMPARE(Glyph(CopyB), Idle);
+    QVERIFY(!CopyA->accessibleDescription().isEmpty());
+    CopyB->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(CopyB, Qt::Key_Space);
+    QCOMPARE(QApplication::clipboard()->text().section('\t', 2),
+             Right->model()->index(0, 4).data().toString().trimmed());
+    QCOMPARE(Glyph(CopyA), Idle);
+    QCOMPARE(Glyph(CopyB), Done);
+    QVERIFY(CopyA->accessibleDescription().isEmpty());
+    QCOMPARE(CopyA->toolTip(), CopyA->accessibleName());
+    Capture("copied");
+    QCOMPARE(CopyB->geometry(), Bounds);
+    if (Language.isEmpty()) {
+      QTRY_COMPARE_WITH_TIMEOUT(Glyph(CopyB), Idle, 3000);
+      QVERIFY(CopyB->accessibleDescription().isEmpty());
+      CopyB->click();
+      QCOMPARE(Glyph(CopyB), Done);
+    }
     Right->setFocus();
     QTest::keyClick(Right, Qt::Key_Down);
     QCOMPARE(Left->currentIndex().row(), 1);
+    QCOMPARE(Glyph(CopyB), Idle);
+    QCOMPARE(CopyB->toolTip(), CopyB->accessibleName());
     // There is a single change. Forward wraps; backward stops on the same
     // row. The shortcut belongs to the pair, not the rest of the workbench.
     Forward->click();

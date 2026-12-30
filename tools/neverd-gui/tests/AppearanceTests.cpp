@@ -3282,6 +3282,11 @@ private slots:
       const auto search = theme.chrome("IconSearch");
       const auto view = theme.chrome("IconView");
       QVERIFY(file != view && view != search && file != search);
+      // A supporting command is less colorful, not half-disabled.
+      const auto supporting = theme.chrome("IconInline");
+      QVERIFY(supporting.hsvSaturationF() < view.hsvSaturationF());
+      for (const auto *surface : {"ToolBar", "ToolBarHover", "Window"})
+        QVERIFY2(contrast(supporting, theme.chrome(surface)) >= 4.5, surface);
       // Most commands start disabled. Keep thin strokes on the empty
       // toolbar recognizable, without matching the available actions.
       const auto disabled =
