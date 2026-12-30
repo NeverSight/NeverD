@@ -976,8 +976,14 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       SkipsPad ? Index + 2 : Terminal(Body, Index + 1, End, Group);
   const bool Several = Group && Calls.size() > 1;
   const bool OnePad = Several && NextGroup <= Index;
-  if (OnePad)
+  if (OnePad) {
+    // A direct call at the end of this run has the same remaining
+    // path as the whole run. If that path didn't reach a pad, there
+    // is no fallthrough to reserve the last call for.
     NextGroup = LastSite;
+    if ((!Pad || Pad >= End) && ItaniumInvokes.count(&Body[LastSite]))
+      ++NextGroup;
+  }
   const bool CheckPads = Several || (TryScope && Calls.size() > 1);
   if (!Pad || Pad >= End || (!CheckPads && Body[Pad].Addr != Landing))
     return false;

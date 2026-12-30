@@ -1057,6 +1057,28 @@ TEST(ItaniumHandlerBodies, TheLastCallCanAlsoNeedTheFarLanding) {
   EXPECT_NE(Near.find("clean_first("), std::string::npos) << Near;
 }
 
+TEST(ItaniumHandlerBodies, ALoopAfterTheCallsIsOutsideTheirFailureExit) {
+  auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+  auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
+  auto C = statement(callAt("third", kRelease, kLater, true), kLater);
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = call("again", kBeginCatch, {});
+  Loop.Body = {statement(call("next", kEndCatch, {}, true))};
+  auto Sites = cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, kPad}});
+  auto F = cleanupFunction(std::move(Sites), {A, B, C, Loop, ret(constant(0))});
+  const auto Source = body(emit(located(F), false));
+  const llvm::StringRef Text(Source);
+  EXPECT_EQ(Text.count("neverd_eh_invoke("), 3u) << Source;
+  EXPECT_EQ(Text.count("goto L_401040;"), 1u) << Source;
+  EXPECT_EQ(Text.count("if (eh_landed) break;"), 3u) << Source;
+  const auto Again = Source.find("again(");
+  EXPECT_LT(Source.rfind("neverd_eh_invoke("), Source.find("goto L_401040;"))
+      << Source;
+  EXPECT_LT(Source.find("goto L_401040;"), Again) << Source;
+  EXPECT_LT(Again, Source.find("L_401040:")) << Source;
+}
+
 TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
   constexpr va_t Outer = kPad + 16, Final = kLater + 8;
   auto Source = [&](bool Entered) {
