@@ -650,6 +650,17 @@ and an optional `offset`. These representations cannot be mixed in one argument.
 }
 ```
 
+A buffer may also contain `pointers`. Each row supplies the byte position
+`at` of a pointer field, the target `buffer` index and an optional target
+byte `offset` (default zero). After copying `input_hex` and zero filling
+the rest, the runtime writes the target guest address over that field.
+Addresses use little-endian guest words, four bytes for i386 and eight for
+the 64-bit ABIs. A pointer may refer to the same buffer, a later buffer
+or one byte past the last element. The field itself must fit within the
+containing buffer. Fields may be unaligned but cannot overlap. An invocation
+can contain at most 4,096 such fields across all buffers. See the
+[Linux list head example](linux-kernel.md#initialize-pointers-in-guest-structures).
+
 The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
 [`linux_kernel_i386`](linux-kernel.md#run-an-i386-kernel-function).
 In that last ABI, each guest address and slot occupies 32 bits. Use
@@ -768,9 +779,11 @@ guessed. `IntegerABI` supplies the existing non-variadic 64-bit scalar conventio
 floating-point/aggregate arguments, implicit extension and variadic calls are
 unsupported. The environment also checks which conventions/targets it admits.
 
-Each `GuestInvocationBuffer` has `Size`, initial `Input` bytes and a `Capture`
-flag. Buffers occupy bounded, aligned payload storage in the environment's
-private call stack; bytes beyond `Input` start at zero. A scalar argument has
+Each `GuestInvocationBuffer` has `Size`, initial `Input` bytes, a `Capture`
+flag and optional `Pointers`. Each `GuestInvocationPointer` stores `At`,
+`Buffer` and `Offset`. The runtime assigns addresses to all buffers before
+it fills these fields. Buffers occupy aligned storage on the private call
+stack. Bytes beyond `Input` start at zero. A scalar argument has
 `Value` and no `Buffer`; a buffer pointer has the buffer index in `Buffer` and
 its byte offset in `Value`. Offsets through one-past and zero-sized buffers are
 explicitly permitted. At most 64 arguments and 64 buffers are accepted, with

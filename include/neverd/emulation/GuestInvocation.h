@@ -20,10 +20,19 @@ struct GuestInvocationArgument {
   uint64_t Value = 0;
   std::optional<uint32_t> Buffer;
 };
+struct GuestInvocationPointer {
+  /// Write the guest address of Buffers[Buffer] + Offset at byte At in the
+  /// containing buffer. The ABI determines the pointer width.
+  uint64_t At = 0;
+  uint32_t Buffer = 0;
+  uint64_t Offset = 0;
+};
 struct GuestInvocationBuffer {
   uint64_t Size = 0;
   std::vector<uint8_t> Input;
   bool Capture = true;
+  /// Non-overlapping fields, applied after Input and zero initialization.
+  std::vector<GuestInvocationPointer> Pointers = {};
 };
 struct GuestInvocationRequest {
   /// Empty means an absolute guest address. Otherwise Entry is an RVA in this
@@ -70,13 +79,15 @@ class GuestInvocation final {
 public:
   ~GuestInvocation() = default;
 
+  /// Validate the request before resolving an entry or modifying guest state.
+  static llvm::Error validate(const GuestInvocationRequest &, GuestArchitecture,
+                              uint64_t ByteLimit);
+
 private:
   friend class ExecutionRun;
   struct AccountingStart {
     uint64_t Instructions, Events, RemainingMicroseconds;
   };
-  static llvm::Error validate(const GuestInvocationRequest &, GuestArchitecture,
-                              uint64_t ByteLimit);
   /// Pure stopped preflight; invalid requests/plans have no guest effects.
   static llvm::Expected<std::unique_ptr<GuestInvocation>>
   prepare(GuestInvocationRequest, GuestInvocationPlan, uint64_t Entry,

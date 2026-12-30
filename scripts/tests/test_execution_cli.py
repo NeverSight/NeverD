@@ -4201,6 +4201,57 @@ class ExecutionCLI(unittest.TestCase):
                 self.assertEqual(run.stdout, b"")
                 self.assertIn(b"buffer", run.stderr)
 
+    def test_invocation_links_guest_buffers_and_dereferences_the_target(self):
+        # Load the pointer from the first argument, then return the uint32_t it addresses.
+        for arch, abi, width, body in (
+                ("x86", "linux_kernel_i386", 4, "8B008B00C3"),
+                ("x86_64", "sysv_amd64", 8, "488B078B00C3"),
+                ("x86_64", "win64", 8, "488B018B00C3"),
+                ("aarch64", "aapcs64", 8, "000040F9000040B9C0035FD6")):
+            with self.subTest(abi=abi):
+                initial = "1F2003D51F2003D5" if arch == "aarch64" else "9090"
+                config = self.config(initial, 0x10000 + len(initial) // 4)
+                env = config["environment"]
+                env["cpu"].update(architecture=arch, contract="software-cpu-v1")
+                env["regions"][0]["bytes_hex"] = initial.ljust(512, "0") + body
+                cli = self.live(config)
+                self.assertTrue(cli.request("start", "run")["ok"])
+                fields = [{"at": width, "buffer": 0, "offset": width},
+                          {"at": 0, "buffer": 1, "offset": 4}]
+                call = {"entry": "0x10100", "abi": abi, "arguments": [{"buffer": 0}],
+                        "buffers": [{"size": width * 2, "pointers": fields},
+                                    {"size": 8 + width, "input_hex": "000000002a000000",
+                                     "pointers": [{"at": 8, "buffer": 0}]}]}
+                queued = cli.request("queue", "invoke", invocation=call)
+                self.assertTrue(queued["ok"], queued)
+                event = cli.request("call", "run")["result"]
+                self.assertEqual(event["reason"], "invocation_complete", event)
+                self.assertEqual(event["invocation"]["value"], "0x2A")
+                first, second = event["invocation"]["buffers"]
+                a, b = int(first["address"], 16), int(second["address"], 16)
+                self.assertEqual(bytes.fromhex(first["bytes_hex"]),
+                                 (b + 4).to_bytes(width, "little") + (a + width).to_bytes(width, "little"))
+                self.assertEqual(bytes.fromhex(second["bytes_hex"]), bytes.fromhex("000000002a000000") +
+                                 a.to_bytes(width, "little"))
+                cli.request("quit", "quit")
+                cli.finish()
+
+    def test_invalid_pointer_field_keeps_the_stopped_guest_usable(self):
+        with Execution(self.config(), host=self.api) as guest:
+            guest.command("run")
+            call = {"entry": "0x10100", "abi": "win64",
+                    "arguments": [{"buffer": 0}, {"value": 40}],
+                    "buffers": [{"size": 16, "pointers": [{"at": 9, "buffer": 0}]}]}
+            with self.assertRaisesRegex(NeverDError, "pointer field"):
+                guest.command("invoke", invocation=call)
+            call["buffers"][0]["pointers"][0]["at"] = 8
+            guest.command("invoke", invocation=call)
+            result = guest.command("run")["invocation"]
+            self.assertEqual(result["value"], "0x2A")
+            buf, = result["buffers"]
+            self.assertEqual(bytes.fromhex(buf["bytes_hex"]),
+                             (40).to_bytes(8, "little") + int(buf["address"], 16).to_bytes(8, "little"))
+
     def test_invocation_captures_exact_binary_output_and_restores_stage(self):
         cli = self.live()
         cli.request("run", "run")

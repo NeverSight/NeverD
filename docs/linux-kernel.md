@@ -879,6 +879,32 @@ the result object from the [execution protocol](runtime-modules.md).
 A rejected command raises `NeverDError`. The context manager closes the
 workload on exit.
 
+### Initialize pointers in guest structures
+
+A Linux `list_head` starts empty when its `next` and `prev` both point
+back to the head. For an x86-64 or arm64 function taking a pointer to an
+empty list, include the following fields in the `invoke` request along
+with the entry and ABI.
+
+```json
+{
+  "arguments": [{"buffer": 0}],
+  "buffers": [
+    {"size": 16, "pointers": [
+      {"at": 0, "buffer": 0},
+      {"at": 8, "buffer": 0}
+    ]}
+  ]
+}
+```
+
+On i386 use a size of 8 and field positions 0 and 4. For a list embedded
+at byte 24 of an LP64 structure, give the buffer at least 40 bytes.
+Use `at` values 24 and 32 and set both target `offset` values to 24.
+The argument can still point to the start of the structure. Guest addresses
+are valid during this invocation only. Recreate the
+[pointer fields](runtime-modules.md) for each call.
+
 ### Prepare a distribution module set
 
 From the repository root, [prepare_linux_modules.py](../scripts/prepare_linux_modules.py)

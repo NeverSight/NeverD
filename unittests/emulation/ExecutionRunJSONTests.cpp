@@ -287,6 +287,40 @@ TEST(ExecutionJSON, ExpandedI386ArgumentsIncludePaddingInTheWordLimit) {
   rejected(guestInvocationFromJSON(Prefix + R"({"u64":1}]})"));
 }
 
+TEST(ExecutionJSON, InvocationPointerFieldsUseTheGuestWidthAndAllTargets) {
+  auto R = guestInvocationFromJSON(R"({"entry":1,"abi":"linux_kernel_i386",
+    "buffers":[{"size":9,"pointers":[{"at":5,"buffer":1,"offset":"0x2"},
+                                     {"at":1,"buffer":0}]},
+               {"size":2,"capture":false}]})");
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  ASSERT_EQ(R->Buffers.size(), 2u);
+  const auto &Pointers = R->Buffers[0].Pointers;
+  ASSERT_EQ(Pointers.size(), 2u);
+  EXPECT_EQ(Pointers[0].At, 5u);
+  EXPECT_EQ(Pointers[0].Buffer, 1u);
+  EXPECT_EQ(Pointers[0].Offset, 2u);
+  EXPECT_EQ(Pointers[1].At, 1u);
+  EXPECT_EQ(Pointers[1].Buffer, 0u);
+  EXPECT_EQ(Pointers[1].Offset, 0u);
+  EXPECT_TRUE(R->Buffers[1].Pointers.empty());
+}
+
+TEST(ExecutionJSON, InvocationRejectsInvalidGuestPointerFields) {
+  for (const auto *Fields :
+       {"null", "{}", "[0]", "[{}]", R"([{"at":0}])", R"([{"buffer":0}])",
+        R"([{"at":0,"buffer":1}])", R"([{"at":0,"buffer":4294967296}])",
+        R"([{"at":0,"buffer":0,"offset":17}])",
+        R"([{"at":0,"buffer":0,"value":1}])",
+        R"([{"at":"0xffffffffffffffff","buffer":0}])",
+        R"([{"at":9,"buffer":0}])",
+        R"([{"at":0,"buffer":0},{"at":0,"buffer":0}])",
+        R"([{"at":8,"buffer":0},{"at":1,"buffer":0}])"})
+    rejected(guestInvocationFromJSON(
+        std::string(
+            R"({"entry":1,"abi":"aapcs64","buffers":[{"size":16,"pointers":)") +
+        Fields + "}]}"));
+}
+
 TEST(ExecutionJSON, InvocationRejectsAmbiguousArgumentsAndOutOfBoundsBuffers) {
   for (const auto *Fields :
        {R"("arguments":[42])",

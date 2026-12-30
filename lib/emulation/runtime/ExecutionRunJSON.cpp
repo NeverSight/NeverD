@@ -172,6 +172,35 @@ llvm::Error boolean(const j::Object &O, llvm::StringRef Key, bool &Value) {
 } // namespace execution_json
 namespace {
 using namespace execution_json;
+
+llvm::Error bufferPointers(const j::Value &V, GuestInvocationBuffer &Buffer,
+                           uint64_t &Count) {
+  const auto *A = V.getAsArray();
+  if (!A || A->size() > execution_limit::BufferPointers - Count)
+    return invalid("buffer pointers must be a bounded array");
+  Count += A->size();
+  for (const auto &Row : *A) {
+    const auto *P = Row.getAsObject();
+    if (!P)
+      return invalid("buffer pointer must be an object");
+    if (auto E = keys(*P, {"at", "buffer", "offset"}))
+      return E;
+    auto At = number(P->get("at"), "pointer field offset");
+    if (!At)
+      return At.takeError();
+    auto Index = number(P->get("buffer"), "pointer target buffer");
+    if (!Index)
+      return Index.takeError();
+    if (*Index >= execution_limit::Buffers)
+      return invalid("pointer target buffer index exceeds the limit");
+    auto Offset = number(P->get("offset"), "pointer target offset", 0);
+    if (!Offset)
+      return Offset.takeError();
+    Buffer.Pointers.push_back({*At, static_cast<uint32_t>(*Index), *Offset});
+  }
+  return llvm::Error::success();
+}
+
 llvm::Expected<std::vector<ExecutionBindingInput>> bindings(const j::Value &V) {
   const auto *A = V.getAsArray();
   if (!A || A->size() > execution_limit::Instances)
@@ -587,7 +616,7 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
   if (const auto *L = O->get("limits"))
     if (auto E = limits(*L, R.Limits))
       return std::move(E);
-  uint64_t Total = 0;
+  uint64_t Total = 0, PointerCount = 0;
   if (const auto *V = O->get("buffers")) {
     const auto *A = V->getAsArray();
     if (!A || A->size() > execution_limit::Buffers)
@@ -597,7 +626,7 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
       const auto *B = Row.getAsObject();
       if (!B)
         return invalid("buffer must be an object");
-      if (auto E = keys(*B, {"size", "input_hex", "capture"}))
+      if (auto E = keys(*B, {"size", "input_hex", "capture", "pointers"}))
         return std::move(E);
       auto Size = number(B->get("size"), "buffer size");
       if (!Size)
@@ -620,6 +649,9 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
         const auto Bytes = llvm::fromHex(*Hex);
         Buffer.Input.assign(Bytes.begin(), Bytes.end());
       }
+      if (const auto *Pointers = B->get("pointers"))
+        if (auto E = bufferPointers(*Pointers, Buffer, PointerCount))
+          return std::move(E);
       R.Buffers.push_back(std::move(Buffer));
     }
   }
@@ -668,6 +700,11 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
     if (R.Arguments.size() > execution_limit::Arguments)
       return invalid("expanded invocation exceeds the argument word limit");
   }
+  // Buffer pointers may refer to later buffers. Use the same preflight as
+  // direct C++ requests once the complete set of targets is known.
+  if (auto E =
+          GuestInvocation::validate(R, ABIInfo->info().Architecture, ByteLimit))
+    return std::move(E);
   return R;
 }
 llvm::Expected<std::string>
