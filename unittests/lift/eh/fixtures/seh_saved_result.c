@@ -25,6 +25,14 @@ NOINLINE Word publish(Word A, Word B, Word C, Word D, Routine Fn) {
   return Result + 5;
 }
 
+NOINLINE Word report(Word A, Word B, Word C, Word D, Routine Fn) {
+  Word Result = Fn(A, B, C, D);
+  if (Result >> 63)
+    return Result;
+  Saved = Result;
+  return Result - 7;
+}
+
 NOINLINE unsigned keep(unsigned A, unsigned B, unsigned C, unsigned D,
                        Action Fn) {
   unsigned Result = Fn(A, B, C, D);
@@ -50,6 +58,10 @@ int main(void) {
   printf("%u %u %u %u %u %u %u %u\n", (unsigned)Normal,
          (unsigned)(Normal >> 32), (unsigned)Copy, (unsigned)(Copy >> 32),
          (unsigned)Caught, (unsigned)Saved, Low, SavedLow);
+  Word Adjusted = report(3, 2, 3, 4, combine);
+  Word Unchanged = report(0x8000000000000001ULL, 2, 3, 4, combine);
+  printf("%u %u %u %u\n", (unsigned)Adjusted, (unsigned)Unchanged,
+         (unsigned)(Unchanged >> 32), (unsigned)Saved);
   return 0;
 }
 

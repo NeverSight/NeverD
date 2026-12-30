@@ -503,7 +503,8 @@ TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
 
 TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
   expectExportsRunAsOriginal(
-      {{"seh_saved_result.c"}, "64 59 59 59 349 344 84 84"});
+      {{"seh_saved_result.c"},
+       "64 59 59 59 349 344 84 84\n105 58 2147483648 112"});
 }
 
 /// Tables a function reaches at their distance from the base of the image,

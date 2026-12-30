@@ -8427,8 +8427,12 @@ On Win64 the forwarder may also store EAX or RAX to a fixed location in
 writable image data. For a RIP-relative store the address must come from
 the instruction's own constant base and displacement. The store reads no
 other register. Both C views keep the store and any adjustment to the
-result. An indirect store, a load, an atomic operation, another call,
-a branch or a write to another general register ends this proof.
+result. A Win64 branch can skip an update if it tests the integer
+result and both paths reach the same return. LowIR checks the effects
+on both paths. ABI recovery checks that the same branch and return
+still surround the update after SSA. An indirect store, a load,
+an atomic operation, another call, other branches or a write to another
+general register ends this proof.
 
 The routine may come from a stack argument as well as from a register, which
 the walk tells by the entry's stack pointer: the function must leave that

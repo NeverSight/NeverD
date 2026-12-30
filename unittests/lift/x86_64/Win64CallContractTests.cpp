@@ -2417,6 +2417,91 @@ TEST(Win64CallContract, OnlyTheReturnedWordCanBeSavedToAFixedObject) {
   EXPECT_FALSE(HandsOn());
 }
 
+TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto SF = NdVar::reg(x86reg::SF, 1);
+  const auto One = NdVar::scalar(1, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  Func.Blocks.resize(3);
+  LowBlock &Call = Func.Blocks[0], &Step = Func.Blocks[1],
+           &Done = Func.Blocks[2];
+  Call.Id = 7;
+  Step.Id = 11;
+  Done.Id = 13;
+  Call.StartAddr = Text;
+  Call.EndAddr = Step.StartAddr = Text + 7;
+  Step.EndAddr = Done.StartAddr = Text + 11;
+  Done.EndAddr = Text + 12;
+  Call.Succs = {Done.Id, Step.Id};
+  Step.Preds = {Call.Id};
+  Step.Succs = {Done.Id};
+  Done.Preds = {Call.Id, Step.Id};
+  Call.Ops = {{.Opcode = NdOp::INDIR_CALL,
+               .Output = RAX,
+               .Inputs = {NdVar::reg(x86reg::RCX, 8)},
+               .NumInputs = 1,
+               .Addr = Text},
+              {.Opcode = NdOp::INT_SLESS,
+               .Output = SF,
+               .Inputs = {RAX, NdVar::scalar(0, 8)},
+               .NumInputs = 2,
+               .Addr = Text + 2},
+              {.Opcode = NdOp::COND_BR,
+               .Inputs = {NdVar::address(Done.StartAddr, 8), SF},
+               .NumInputs = 2,
+               .Addr = Text + 5}};
+  Step.Ops = {{.Opcode = NdOp::INT_SUB,
+               .Output = RAX,
+               .Inputs = {RAX, One},
+               .NumInputs = 2,
+               .Addr = Step.StartAddr}};
+  Done.Ops = {{.Opcode = NdOp::RETURN,
+               .Inputs = {RAX},
+               .NumInputs = 1,
+               .Addr = Done.StartAddr}};
+  const auto Forwards = [&](const LowFunc &F) {
+    return localRegisterEffect(Image, F).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards(Func));
+  Call.Ops[1].Opcode = NdOp::INT_EQUAL;
+  EXPECT_TRUE(Forwards(Func));
+  std::swap(Call.Succs.front(), Call.Succs.back());
+  EXPECT_TRUE(Forwards(Func));
+
+  const auto Reject = [&](auto Mutate) {
+    LowFunc Changed = Func;
+    Mutate(Changed.Blocks[0], Changed.Blocks[1], Changed.Blocks[2]);
+    return !Forwards(Changed);
+  };
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &) {
+    A.Ops[1].Inputs[0] = NdVar::reg(x86reg::R11, 8);
+  }));
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &) {
+    A.Ops.back().Inputs[0] = NdVar::address(Text, 8);
+  }));
+  EXPECT_TRUE(Reject([](auto &, auto &B, auto &) {
+    B.Ops.front().Output = NdVar::reg(x86reg::R10, 8);
+  }));
+  EXPECT_TRUE(Reject([](auto &, auto &B, auto &) { B.Succs.front() = B.Id; }));
+  EXPECT_TRUE(Reject(
+      [](auto &, auto &, auto &C) { C.ExceptionalPreds.emplace_back(); }));
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &C) {
+    C.Ops.insert(C.Ops.begin(), A.Ops.front());
+  }));
+  EXPECT_TRUE(Reject([](auto &, auto &, auto &C) {
+    C.Ops.insert(C.Ops.begin(), LowOp{.Opcode = NdOp::LOAD,
+                                      .Output = NdVar::tmp(0, 8),
+                                      .Inputs = {NdVar::reg(x86reg::RAX, 8)},
+                                      .NumInputs = 1,
+                                      .Addr = C.StartAddr});
+  }));
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})

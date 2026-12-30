@@ -6,6 +6,7 @@
 
 #include "neverd/ir/low/CallRegisterEffects.h"
 
+#include "../CallbackReturnPath.h"
 #include "ArgumentRegisterOrigins.h"
 #include "StackAddressFlow.h"
 
@@ -18,6 +19,7 @@
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
+#include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowLandingPad.h"
@@ -2525,22 +2527,18 @@ bool savesCallbackResult(const BinaryImage &Img, const TargetRegInfo &TRI,
          M.AccessSize <= Data->Size - (Address - Data->VA);
 }
 
-/// A routine can hand its arguments on even when it saves or adjusts the
-/// integer result before returning. A further call, a branch or another
-/// memory access needs its own proof.
-bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
-                              size_t Call) {
+/// A straight-line part of a return sequence can save or adjust the
+/// callback's integer result. Check each part up to its terminator.
+bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
-    const LowOp &Op = Block.Ops[I];
-    if (Op.Opcode == NdOp::RETURN)
-      return true;
+  for (size_t I = 0; I < Ops.size(); ++I) {
+    const LowOp &Op = Ops[I];
     switch (Op.Opcode) {
     case NdOp::STORE:
-      if (!savesCallbackResult(
-              Img, TRI, llvm::ArrayRef(Block.Ops).slice(Call + 1, I - Call)))
+      if (!savesCallbackResult(Img, TRI, Ops.take_front(I + 1)))
         return false;
       continue;
+    case NdOp::RETURN:
     case NdOp::LOAD:
     case NdOp::ATOMIC_ADD:
     case NdOp::ATOMIC_CMPXCHG:
@@ -2571,7 +2569,46 @@ bool returnsAfterArgumentCall(const BinaryImage &Img, const LowBlock &Block,
         !TRI.isFlag(Op.Output.Offset, Op.Output.Size))
       return false;
   }
-  return false;
+  return true;
+}
+
+/// A Win64 forwarder can test its result and skip the write or adjustment
+/// before the common return. Require the exact two paths and check both,
+/// even if a particular caller never takes one of them.
+bool returnsAfterArgumentCall(const BinaryImage &Img, CallRegisterBodyView F,
+                              const BodyBlockIndex &Blocks,
+                              const LowBlock &Block, size_t Call) {
+  const auto Tail = llvm::ArrayRef(Block.Ops).drop_front(Call + 1);
+  if (Tail.empty())
+    return false;
+  const LowOp &Last = Tail.back();
+  if (Last.Opcode == NdOp::RETURN)
+    return onlyResultEffects(Img, Tail.drop_back());
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
+      Last.Opcode != NdOp::COND_BR || !Blocks.uniqueIDs() ||
+      !onlyResultEffects(Img, Tail.drop_back()))
+    return false;
+
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  const auto TestsResult = [&](bool Taken) {
+    const auto Reg = guardedNonzeroRegister(Tail, Taken);
+    return Reg && isX64IntegerResult(*Reg, TRI);
+  };
+  if (!TestsResult(true) && !TestsResult(false))
+    return false;
+
+  const auto Path = detail::callbackReturnPath(
+      Block, Last.Inputs[0].Offset, [&](int Id) -> const LowBlock * {
+        const auto Pos = Blocks.indexOf(Id);
+        return Pos ? &F.Blocks[*Pos] : nullptr;
+      });
+  if (!Path)
+    return false;
+  const auto Exit = llvm::ArrayRef(Path->Exit.Ops);
+  const LowOp &Ret = Exit.back();
+  return Ret.NumInputs == 1 && isX64IntegerResult(Ret.Inputs[0], TRI) &&
+         onlyResultEffects(Img, Path->Update.Ops) &&
+         onlyResultEffects(Img, Exit.drop_back());
 }
 
 LocalRegisterEffect
@@ -2945,7 +2982,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           ((Op.Opcode == NdOp::INDIR_CALL && Step.UnknownCall) ||
            (Op.Opcode == NdOp::CALL && Step.Callee != InvalidVA &&
             !Step.TailCallee)) &&
-          returnsAfterArgumentCall(Img, Block, I))
+          returnsAfterArgumentCall(Img, F, Blocks, Block, I))
         LastCalls.emplace_back(BI, I);
       Resumes |= Step.ResumesContext;
       LeavesOtherwise |=

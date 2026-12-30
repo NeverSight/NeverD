@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../../CallbackReturnPath.h"
 #include "../X86/I386RegisterSetup.h"
 #include "../pass/MedEntryStackOffsets.h"
 #include "MedABIPassDetail.h"
@@ -113,8 +114,18 @@ bool forwardsThroughArgument(const MedFunc &Func,
         // The call-register solve has checked the return sequence in
         // LowIR. SSA may express an integer result adjustment through
         // temporaries. Check that the same call still leads to the return.
-        if (Call || Op.NumInputs < 1 || Block.Ops.back().Opcode != NdOp::RETURN)
+        if (Call || Op.NumInputs < 1)
           return false;
+        const MedOp &Last = Block.Ops.back();
+        if (Last.Opcode != NdOp::RETURN) {
+          if (Last.Opcode != NdOp::COND_BR || Last.NumInputs != 2)
+            return false;
+          const MedBlockIdIndex Blocks(Func);
+          if (!Blocks.unique() || !detail::callbackReturnPath(
+                                      Block, Last.Inputs[0].ConstVal,
+                                      [&](int Id) { return Blocks.first(Id); }))
+            return false;
+        }
         Call = &Op;
         continue;
       }
