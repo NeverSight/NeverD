@@ -229,6 +229,9 @@ struct Summary {
   bool ResultAsFound = false;
   bool ResultUsed = false;
   bool ResultUnknown = false;
+  /// An unknown result may come from a call through a base restored from
+  /// a word whose use by an earlier callee has yet to be settled.
+  bool RecheckResult = false;
   bool ResultFloats = false;
   /// A way out leaves in it what the function wrote there to return, and
   /// one leaves a constant: any other value may have been written for a store
@@ -295,6 +298,34 @@ struct Summary {
   /// that call is taken never to return, nothing of it does. Then it never
   /// returns, since each return would need an earlier one.
   bool ReturnsOnlyThroughItself = false;
+
+  /// What earlier callers already relied on about this return.
+  bool keepsReturnOf(const Summary &Was) const {
+    return MayReturn && !ReturnsOnlyThroughItself && OwnPops == Was.OwnPops &&
+           ReturnsOnStack == Was.ReturnsOnStack &&
+           TakesStackInput == Was.TakesStackInput;
+  }
+
+  void refineResultSources(Summary &&Again) {
+    const auto Keeps = [](const AddressList &All, const AddressList &Old) {
+      return std::includes(All.begin(), All.end(), Old.begin(), Old.end());
+    };
+    if (!Again.keepsReturnOf(*this) || Again.ResultFloats ||
+        Again.ResultSet != ResultSet || !Again.SharedAddressesOnly ||
+        (Again.SlotResultFrom.empty() && Again.ResultFrom.empty()) ||
+        !Keeps(Again.ResultFrom, ResultFrom) ||
+        !Keeps(Again.SlotResultFrom, SlotResultFrom))
+      return;
+    // Match the newly identified callees against reads on both passes.
+    // Keep the argument and register facts the callers were analyzed with.
+    llvm::append_range(ResultReads, Again.ResultReads);
+    llvm::append_range(SlotResultReads, Again.SlotResultReads);
+    llvm::append_range(SecondReads, Again.SecondReads);
+    llvm::append_range(ResultPassed, Again.ResultPassed);
+    SlotResultFrom = std::move(Again.SlotResultFrom);
+    ResultFrom = std::move(Again.ResultFrom);
+    ResultUnknown = Again.ResultUnknown;
+  }
 };
 
 /// Evidence for a second integer result, including a separate word of a
@@ -2022,6 +2053,9 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
     if (High)
       pairEvidence(*High, Out.ThunkSlot);
     resultEvidence(Out);
+    Out.RecheckResult = RecheckSlots && Out.ResultUnknown &&
+                        !Out.ResultFloats && Out.SharedAddressesOnly &&
+                        isMIPSO32(Image.Arch) && Image.isELF();
     resultSources(Out);
     return true;
   }
@@ -5820,10 +5854,7 @@ llvm::Error run(const BinaryImage &Image,
         if (!W.readSummary(Entries[I], Facts, Again,
                            High.empty() ? nullptr : &AgainHigh,
                            JumpsFound[I].get(), &Readings, I) ||
-            !Again.MayReturn || Again.ReturnsOnlyThroughItself ||
-            Again.OwnPops != Was.OwnPops ||
-            Again.ReturnsOnStack != Was.ReturnsOnStack ||
-            Again.TakesStackInput != Was.TakesStackInput) {
+            !Again.keepsReturnOf(Was)) {
           Readings.dropBody(I);
           continue;
         }
@@ -6917,6 +6948,19 @@ llvm::Error run(const BinaryImage &Image,
     std::vector<uint8_t> ReadBytes(Count, 0);
     std::vector<size_t> ReadAndHandBack;
     for (size_t I = 0; I < Count; ++I) {
+      // On o32 the first stack argument can instead be the saved gp.
+      // Recheck its stores against the actual callee's argument words
+      // before deciding what a call through that gp hands back.
+      if (Summaries[I].RecheckResult && !StatesResult(I) &&
+          !Image.functionHasBytePatch(Entries[I])) {
+        ReadOnlyBytesScope Reads(Fixups);
+        auto Own = TakeWorker();
+        Summary Again;
+        if (Own->readSummary(Entries[I], Facts, Again, nullptr,
+                             JumpsFound[I].get()))
+          Summaries[I].refineResultSources(std::move(Again));
+        KeepWorker(std::move(Own));
+      }
       const Summary &S = Summaries[I];
       for (const Summary::ResultRead &Read : S.ResultReads)
         if (const size_t From = Defined(Read.From); From != NoFunction) {

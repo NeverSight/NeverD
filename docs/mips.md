@@ -3825,6 +3825,15 @@ import alone. A store to any byte of the slot, or through an unknown
 pointer, keeps the captured operand. Replacing t9 in the delay slot
 does not redirect the call.
 
+For o32 the first outgoing stack argument and a saved gp can occupy
+the same offset. Once the local callee's argument count is known, the
+fast route rechecks the slot before attributing a result to a later
+call through that gp. A bound GNU `free` leaves no result to forward.
+The check keeps independent writes to v0 and reads by the caller.
+When a delay slot leaves part of an address in v0 on the path around
+the call, the other path must use that same definition. A lone high
+immediate must also match the ELF displacement from the function to gp.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

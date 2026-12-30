@@ -709,6 +709,40 @@ TEST(FastMIPS, VoidImportLeavesNoResultToForward) {
   }
 }
 
+TEST(FastMIPS, VoidImportAfterALocalCallNeedsTheSavedBase) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Leaf) {
+      auto Image = classicImage(
+          A, {0x27bdffe0, 0xafbf001c, 0xafb00018, 0x00808025, // s0 = a0
+              0x3c1c0040, 0xafbc0010,             // save gp at sp+16
+              0x0411000d, 0,                      // bal leaf
+              0x12000005, 0x8fbc0010,             // beqz s0,restore
+              0x8f992010, 0x0320f809, 0x8e040000, // free(*s0)
+              0x8fbc0010, 0x8fbf001c, 0x02002025, 0x8f992010,
+              0x8fb00018, 0x03200008, 0x27bd0020, // tail free
+              0x03e00008, Leaf});
+      Image.Entry = 0;
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x402000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, "free", 0x402010);
+      return functionText(fasttest::decompile(Image, {{0x401000, "release"},
+                                                      {0x401050, "leaf"}}),
+                          "release");
+    };
+    const auto Text = Read(0x24020001); // leaf returns one
+    EXPECT_NE(Text.find("void release("), std::string::npos) << Text;
+    EXPECT_NE(Text.find("free(s0);"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("return free("), std::string::npos) << Text;
+    const auto Fifth = Read(0x8fa20010); // leaf takes the word at sp+16
+    EXPECT_NE(Fifth.find(" release("), std::string::npos) << Fifth;
+    EXPECT_EQ(Fifth.find("free(s0);"), std::string::npos) << Fifth;
+  }
+}
+
 TEST(FastMIPS, KeepsANonReturningImportAcrossADisjointDelayStore) {
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
