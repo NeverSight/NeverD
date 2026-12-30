@@ -20,10 +20,12 @@ from neverd_plugin.ffi import HostAPI
 
 
 if __package__:
-    from .linux_kunit_case import prepare, run_case
+    from .linux_image import unique_object
+    from .linux_kunit_case import prepare, prepare_resources, run_case
     from .linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 else:
-    from linux_kunit_case import prepare, run_case
+    from linux_image import unique_object
+    from linux_kunit_case import prepare, prepare_resources, run_case
     from linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 
 
@@ -67,6 +69,8 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--case", help="check only the array generator of this case")
     modes.add_argument("--run-case", help="run this fixture-free test body with verified parameters, if any")
+    parser.add_argument("--cleanup-resources", type=Path, metavar="HEAP.json",
+                        help="with --run-case, verify and release guest heap resources via kunit.ko")
     parser.add_argument("--suite", help="select this suite if the case name repeats")
     parser.add_argument("--array", help="require this parameter array symbol")
     parser.add_argument("--max-params", type=int, help="limit for an array generator (default 256)")
@@ -75,6 +79,8 @@ def main(argv=None):
                         help="KUnit example ABI and expected parameter set")
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "kvm", "hvf", "whp"))
     args = parser.parse_args(argv)
+    if args.cleanup_resources and not args.run_case:
+        parser.error("--cleanup-resources requires --run-case")
     name = args.case if args.case is not None else args.run_case
     if name is not None:
         if not name or args.arch or args.release:
@@ -89,6 +95,7 @@ def main(argv=None):
         host = HostAPI(ctypes.CDLL(str(args.library.resolve(strict=True))))
         modules = args.modules
         arch = args.arch
+        resources = None
         if name:
             modules, module, kernel = catalogue(args.modules)
             with Session.open(host=host) as session:
@@ -97,6 +104,15 @@ def main(argv=None):
                 if args.run_case:
                     body = prepare(session, kernel, args.suite, name)
                     arch = body.arch
+                    if args.cleanup_resources:
+                        heap = json.loads(args.cleanup_resources.read_text(encoding="utf-8"),
+                                          object_pairs_hook=unique_object)
+                        check(isinstance(heap, dict) and isinstance(heap.get("linked_imports"), dict) and
+                              "kunit" in heap["linked_imports"], "expected heap.linked_imports for kunit")
+                        provider = next((m["image"] for m in modules["modules"] if m["id"] == "kunit"), None)
+                        check(provider, "expected kunit.ko with catalogue ID kunit")
+                        session.load(provider)
+                        resources = prepare_resources(session, kernel, body)
                 else:
                     selection = select(session, kernel, args.suite, name)
                     arch = selection[0]["arch"]
@@ -105,6 +121,8 @@ def main(argv=None):
             "kind": "linux-kernel", "cpu": {"backend": args.backend},
             "module_id": "linux.target", "kernel_id": "linux.core", "resolve_dependencies": True,
         }
+        if resources is not None:
+            environment["heap"] = heap
         if arch == "aarch64":
             environment.update(current_task={"size": 16384}, shadow_call_stack=True)
         config = {"environment": environment, "run": {
@@ -115,7 +133,8 @@ def main(argv=None):
             if loaded.get("stage") != "loaded":
                 raise ValueError(stop_detail(loaded))
             if args.run_case:
-                result = run_case(guest, body, array=args.array, limit=args.max_params)
+                result = run_case(guest, body, array=args.array, limit=args.max_params,
+                                  resources=resources)
             elif args.case:
                 result = probe(guest, selection, array=args.array, limit=args.max_params or 256)
             else:

@@ -487,6 +487,104 @@ class IsolatedCases(unittest.TestCase):
             params.probe(guest, plan)
         self.assertEqual(params.stop_detail({"reason": "instruction_limit"}), "instruction_limit")
 
+    def test_resource_cleanup_requires_matching_provider_and_layout(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            helper = self.module(arch)
+            width = helper.width
+            case = isolated.prepare(self.module(arch), None, None, "sample")
+            with self.assertRaisesRegex(ValueError, "provider"):
+                isolated.prepare_resources(helper, None, case)
+            helper.headers = {"linux_module": {"name": "kunit", "btf_kind": "standalone"}}
+            with self.assertRaisesRegex(ValueError, "export"):
+                isolated.prepare_resources(helper, None, case)
+            helper.linux_module_imports = {"exports": [{"name": "kunit_cleanup"}]}
+            helper.types["kunit_resource"] = dict(
+                origin="btf", name="kunit_resource", kind="struct", defined=True, size=5 * width,
+                members=[dict(name="node", kind="field", offset=width, bitOffset=8 * width,
+                              size=2 * width, type="struct list_head")])
+            plan = isolated.prepare_resources(helper, None, case)
+            self.assertEqual(plan, isolated.ResourceLayout(5 * width, width))
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                isolated.prepare_resources(helper, None, replace(case, size=case.size + width))
+            changed = dict(case.fields, resources=dict(case.fields["resources"], size=width))
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                isolated.prepare_resources(helper, None, replace(case, fields=changed))
+            helper.types["kunit_resource"]["members"][0]["type"] = "void *"
+            with self.assertRaisesRegex(ValueError, "node"):
+                isolated.prepare_resources(helper, None, case)
+
+    def resource_run(self, arch, code, error=None):
+        case = isolated.prepare(self.module(arch), None, None, "sample")
+        w = 4 if arch == "x86" else 8
+        fmt = "<II" if w == 4 else "<QQ"
+        head, first, last = 0x1000 + 2 * w, 0x4010, 0x4090
+        nodes = {first: (last, head), last: (head, first)}
+        if error == "cycle":
+            nodes[last] = (first, first)
+        if error == "backlink":
+            nodes[last] = (head, head)
+        if error == "outside":
+            nodes[first] = (0x5000, head)
+
+        class Guest:
+            calls = 0
+
+            def command(self, op, **args):
+                if op == "lookup":
+                    if args["symbol"] == "kunit_cleanup":
+                        assert args["instance_id"] == "kunit"
+                        return dict(found=error != "missing", address="0x200")
+                    return dict(found=True, address="0x100")
+                if op == "read":
+                    assert args["size"] == 2 * w
+                    return dict(bytes_hex=struct.pack(fmt, *nodes[int(args["address"], 16)]).hex())
+                assert op == "inspect"
+                live = 2 if self.calls == 1 else int(self.calls == 2 and error == "leak")
+                heap = dict(base="0x4000", size="0x1000", live=hex(live), allocated_bytes=hex(live * 128),
+                            failed="0x0", allocations=hex(2 if self.calls else 0),
+                            frees=hex(2 if self.calls == 2 else 0))
+                return {"environment_report": {"heap": heap}}
+
+        def invoke(guest, abi, entry, args, inputs):
+            self.assertEqual(args, [{"buffer": 0}])
+            guest.calls += 1
+            outputs = self.outputs(inputs, w)
+            data = bytearray.fromhex(outputs[0]["bytes_hex"])
+            if guest.calls == 1:
+                self.assertEqual(entry, "0x100")
+                struct.pack_into("<I", data, 4 * w + 4, code)
+                struct.pack_into(fmt, data, 2 * w, first, first if error == "tail" else last)
+            else:
+                self.assertEqual(entry, "0x200")
+                self.assertEqual(struct.unpack_from(fmt, data, 2 * w), (first, last))
+                if error != "attached":
+                    struct.pack_into(fmt, data, 2 * w, head, head)
+                if error == "status":
+                    struct.pack_into("<I", data, 4 * w + 4, 3)
+                if error == "moved":
+                    outputs[0]["address"] = "0x800"
+            outputs[0]["bytes_hex"] = data.hex()
+            return {"buffers": outputs}
+
+        with patch.object(isolated, "call", invoke):
+            return isolated.run_case(Guest(), case, resources=isolated.ResourceLayout(5 * w, w))
+
+    def test_cleanup_checks_both_links_and_retains_each_status(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            for code, label in enumerate(("SUCCESS", "FAILURE", "SKIPPED"), 3):
+                with self.subTest(arch=arch, code=code):
+                    row, = self.resource_run(arch, code)["results"]
+                    self.assertEqual(row["status"], "KUNIT_" + label)
+                    self.assertEqual(row["cleanup"], dict(resources=2, live_before=2, allocations=2,
+                                                         frees=2, failed=0))
+
+    def test_cleanup_rejects_bad_lists_leaks_or_a_changed_status(self):
+        for error, reason in (("cycle", "invalid"), ("backlink", "backlink"), ("tail", "tail"),
+                              ("outside", "outside"), ("missing", "missing"), ("moved", "address"),
+                              ("attached", "attached"), ("leak", "live"), ("status", "outcome")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, reason):
+                self.resource_run("aarch64", 4, error)
+
     def test_unknown_status_and_mutations_are_never_success(self):
         case = isolated.prepare(self.module(), None, None, "sample")
         inputs = isolated._contexts(case, 0, 0, None)

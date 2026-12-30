@@ -4360,7 +4360,33 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 `results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
 
-仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流、资源清理和断言恢复。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+
+### 在来宾中释放 KUnit 资源
+
+使用来宾堆存放 KUnit 资源时，可在 `--run-case` 后加 `--cleanup-resources`。文件只包含[堆配置](#让指定模块使用来宾堆)。目录中须有 ID 为 `kunit` 的配套模块 `kunit.ko`。脚本会核对其 `kunit_cleanup` 导出，以及它与测试模块共用的 BTF 布局。
+
+以 arm64 GKI 6.12 的 IIO 格式化测试为例，将下列配置存为 `heap.json`。测试会分配输出缓冲区并登记清理动作。复用前按实际构建核对分配器名称和缓存槽位。GKI 6.6 构建可能使用 `__kmalloc` 和 `kmalloc_trace`，对应示例中的两个 `_noprof` 函数。
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {"kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"]},
+  "kmalloc_caches": [{"offset": 8, "size": 96}]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12-gz --module-dir /gki --check-symbols \
+  /gki/iio-test-format.ko > iio-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules iio-modules.json --run-case iio_test_iio_format_value_fixedpoint \
+  --suite iio-format --cleanup-resources heap.json
+```
+
+工具逐项核对堆中资源的前后指针，保持来宾地址和正文返回的缓冲区内容，调用配套模块的 [`kunit_cleanup`](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c)。每条结果附带 `cleanup`。本例正文返回时有一个资源和两个在用块，清理结束时已释放两个块，分配失败次数为零。计数包含本次用例及清理操作。若清理改变用例结果、链表损坏或清理后仍有在用块，验证会停止。每个参数都从空堆开始。
 
 ## 用本地内核复验
 

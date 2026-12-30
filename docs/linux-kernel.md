@@ -1324,9 +1324,50 @@ unexpected context write fails without a partial report.
 Use an ordinary suite with no suite, per-test or parameter setup or
 teardown. The script requires a four-byte `spinlock_t` and the supported
 `struct kunit` fields. It skips module initialization and provides no
-KUnit scheduler, current-test registration, log stream, resource cleanup
-or assertion recovery. A returned status describes this isolated call.
-Run the kernel's KUnit runner for a complete test result.
+KUnit scheduler, current-test registration, log stream or assertion
+recovery. By default it requires an empty resource list on return.
+A returned status describes this isolated call. Run the kernel's KUnit
+runner for a complete test result.
+
+### Release KUnit resources in the guest
+
+Use `--cleanup-resources` with `--run-case` for heap-backed KUnit resources.
+The file contains just the [heap configuration](#select-heap-imports-for-a-linked-module).
+Provide the matching `kunit.ko` under catalogue ID `kunit`. The script checks
+its `kunit_cleanup` export and the BTF layouts shared with the test module.
+
+For the arm64 GKI 6.12 IIO formatting test below, save this as `heap.json`.
+The helper allocates the output buffer and a cleanup action. Verify the
+allocator names and cache slot against your own module before reusing
+this input. GKI 6.6 builds can use `__kmalloc` and `kmalloc_trace` in
+place of the two `_noprof` functions.
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {"kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"]},
+  "kmalloc_caches": [{"offset": 8, "size": 96}]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12-gz --module-dir /gki --check-symbols \
+  /gki/iio-test-format.ko > iio-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules iio-modules.json --run-case iio_test_iio_format_value_fixedpoint \
+  --suite iio-format --cleanup-resources heap.json
+```
+
+The script checks both links of each heap-backed resource, then calls
+[`kunit_cleanup`](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c)
+with the captured buffers at the same guest addresses. Each result has a
+`cleanup` object. In the example, one resource and two live allocations
+remain after the body, with two frees and no allocation failures by the
+end. Counts cover one test including cleanup. A changed outcome, broken
+list or live block after cleanup stops verification. Each parameter
+starts with an empty heap.
 
 ### Address placement and nested calls
 
