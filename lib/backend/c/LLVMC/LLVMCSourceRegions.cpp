@@ -327,7 +327,9 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
         break;
       auto &S = Order.emplace_back(std::move(Sections[At]));
       auto &To = Next[At];
-      if (To == Count)
+      // A repeated return does not need the next section. Give the
+      // other arm a chance to fall through to a real destination.
+      if (To == Count || Returns(To))
         To = Alternate(S, true);
       if (To == Count)
         break;

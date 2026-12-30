@@ -773,8 +773,8 @@ done:
 // Both incoming tests should still navigate to the surviving condition.
 void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
                     llvm::ArrayRef<llvm::StringRef> Blocks,
-                    unsigned Instructions, llvm::StringRef Text,
-                    unsigned Lines) {
+                    unsigned Instructions, llvm::StringRef Text, unsigned Lines,
+                    bool Expected = true, llvm::StringRef Named = {}) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
   auto M = llvm::parseAssemblyString(IR, Error, Context);
@@ -785,7 +785,8 @@ void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
   for (auto &BB : *F)
     if (llvm::is_contained(Blocks, BB.getName()))
       for (auto &I : BB)
-        if (!llvm::isa<llvm::CallInst>(I))
+        if (!llvm::isa<llvm::CallInst>(I) &&
+            (Named.empty() || I.getName() == Named))
           Sources.Observations.push_back(
               {0x1000, {0x1010 + 4 * Sources.Observations.size(), 0}, &I});
   ASSERT_EQ(Sources.Observations.size(), Instructions);
@@ -814,8 +815,8 @@ void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
         if (Anchor.Span.Begin < End && Anchor.Span.End > Begin)
           for (const auto &Occ : Anchor.Occurrences)
             Found |= Occ.Address == Address;
-      EXPECT_TRUE(Found) << Address << ": "
-                         << Mapped.substr(Begin, End - Begin);
+      EXPECT_EQ(Found, Expected)
+          << Address << ": " << Mapped.substr(Begin, End - Begin);
     }
     ++Count;
   }
@@ -1855,6 +1856,50 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, ARepeatedReturnIsNotAUsefulFallthrough) {
+  // The result phi can return directly on both paths. The first branch
+  // needs the space below it for the guarded read, not for that return.
+  const char *IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %bad = icmp eq i32 %n, 7
+  br i1 %bad, label %fail, label %done
+done:
+  %answer = phi i32 [ %n, %entry ], [ %seed, %fail ], [ %n, %work ]
+  %unused = xor i32 %answer, 1
+  ret i32 %answer
+fail:
+  %x = call i32 @missing()
+  call void @observe(i32 1, i32 %x)
+  %take = icmp ugt i32 %seed, 10
+  br i1 %take, label %work, label %done
+work:
+  call void @observe(i32 2, i32 %seed)
+  br label %done
+})";
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(C.find("L_fail:"), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("observe(2, "), 1u) << C;
+    auto H = harness(R"(
+      if (n == 7) continue;
+      expected = n;
+    )");
+    H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
 TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
   // The normal path already fell into join. At first, invert the
   // decision so its other arm can fall through to second. Keep the
@@ -2119,6 +2164,23 @@ done:
       EXPECT_EQ(llvm::StringRef(C).count("switch ("), 1u) << C;
       EXPECT_EQ(llvm::StringRef(C).count("case "), 4u) << C;
       EXPECT_EQ(C.find(" ? "), std::string::npos) << C;
+      // The small switch owns two literal returns. It cannot own
+      // the default: the selects above the split also return 99.
+      checkAddresses(IR, Image, {"small"}, 1, "case 0x0:", 1);
+      checkAddresses(IR, Image, {"small"}, 1, "case 0x7:", 1);
+      checkAddresses(IR, Image, {"small"}, 1, "default:", 1,
+                     /*Expected=*/false);
+      // The outer select returns both upper cases, but its nested
+      // input only supplies the last one. Neither owns the fallback.
+      checkAddresses(IR, Image, {"large"}, 1, "case 0xFFFFFFFF:", 1, true,
+                     "upper");
+      checkAddresses(IR, Image, {"large"}, 1, "case 0xFFFFFFFF:", 1, true,
+                     "pick");
+      checkAddresses(IR, Image, {"large"}, 1, "case 0x80000000:", 1, true,
+                     "upper");
+      checkAddresses(IR, Image, {"large"}, 1, "case 0x80000000:", 1, false,
+                     "pick");
+      checkAddresses(IR, Image, {"large"}, 1, "default:", 1, false, "upper");
       // LLVM's new same-sign promise is valid on this path. Keep it out
       // of the runtime fixture: the system clang may predate the spelling.
       auto SameSign = IR;
