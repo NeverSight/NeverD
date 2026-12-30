@@ -11354,7 +11354,15 @@ TEST_F(SessionCAPITest, CallsThroughTypedMembersReadEachPointerOnce) {
   ASSERT_GE(Index, 0);
   const std::string HighC =
       takeString(neverd_decompile(Session, neverd_func_entry(Session, Index)));
-  EXPECT_NE(HighC.find("(t->out->write))(t->out, \"hi\")"), std::string::npos)
+  // This address is inside an unnamed read-only range. The function
+  // pointer accepts a char pointer without promising to stop at a NUL.
+  // The second operand must point at the bytes of the greeting.
+  EXPECT_NE(HighC.find("const unsigned char g_55C_bytes[3] = \"hi\";"),
+            std::string::npos)
+      << HighC;
+  EXPECT_NE(HighC.find("(t->out->write))(t->out, "
+                       "(char*)(uintptr_t)&g_55C_bytes[0])"),
+            std::string::npos)
       << HighC;
   EXPECT_NE(HighC.find("(t->boot->reset))(handle, "), std::string::npos)
       << HighC;
