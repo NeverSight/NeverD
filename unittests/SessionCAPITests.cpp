@@ -4090,6 +4090,51 @@ TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
       Whole);
 }
 
+TEST_F(SessionCAPITest, RepeatedBoundedMissDoesNotReadTheBodyAgain) {
+  // Returning 7 needs the caller's result width. The second entry
+  // computes a 32-bit sum whose width needs no caller.
+  const std::string Constant("\xb8\x07\x00\x00\x00\xc3", 6);
+  const std::string Sum("\x8d\x47\x07\xc3", 4);
+  const auto Input =
+      write("fast-miss.elf", makeNativeELF(false, 0x400000, Sum, Constant));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const uint64_t First = neverd_session_entry_addr(Session);
+  const uint64_t Next = First + Constant.size();
+  if (neverd_func_find_by_addr(Session, Next) < 0)
+    ASSERT_EQ(neverd_func_create(Session, Next), 0);
+  const auto Page = [&](uint64_t Entry, size_t Offset = 0) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-bounded", Offset, 8));
+  };
+
+  const auto Miss = Page(First);
+  ASSERT_NE(Miss.find("needs_full_fast_analysis"), std::string::npos);
+  auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.FastView);
+  ASSERT_TRUE(State.FastView->Reader);
+  // Discard the index so a second read of the body would be observable.
+  State.FastView->Reader.reset();
+  EXPECT_EQ(Page(First, 1), Miss);
+  EXPECT_FALSE(State.FastView->Reader);
+  EXPECT_FALSE(State.FastView->Complete);
+  EXPECT_NE(Page(Next).find("instruction_anchors"), std::string::npos);
+  EXPECT_EQ(Page(First), Miss);
+  EXPECT_NE(takeString(neverd_fast_decompile_function(Session, First))
+                .find("return 7;"),
+            std::string::npos);
+
+  // The declaration now supplies the missing width without reading
+  // callers. A whole read must give the same page.
+  ASSERT_EQ(
+      neverd_func_edit(Session, First, R"J({"type":"int known(int v)"})J"), 0);
+  const auto Known = Page(First);
+  EXPECT_NE(Known.find("instruction_anchors"), std::string::npos);
+  EXPECT_FALSE(State.FastView->Complete);
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  EXPECT_EQ(Page(First), Known);
+}
+
 TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   // Without an image nothing is read ahead.
   EXPECT_EQ(neverd_prepare_fast_view(Session), 0);

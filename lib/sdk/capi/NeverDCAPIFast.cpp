@@ -212,6 +212,7 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
     return false;
   }
   View.Pages = std::move(Pages);
+  View.NeedsWhole.reset();
   View.ByEntry.clear();
   View.LineStarts.clear();
   View.Complete = true;
@@ -367,7 +368,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!readLocalFastView(S, View, Entry))
       return nullptr;
   } else if (!View.Complete && !View.ByEntry.count(Entry)) {
-    if (View.Listed.size() > 1 &&
+    if (View.Listed.size() > 1 && View.NeedsWhole != Entry &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
       auto Single =
@@ -389,6 +390,10 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
           View.ByEntry.try_emplace(Entry, Pages.size());
           Pages.push_back(std::move(**Single));
         }
+      } else {
+        // An empty result, unlike an error, answers the same question for
+        // every requested line. A whole view can still supply the page.
+        View.NeedsWhole = Entry;
       }
     }
     if (!View.ByEntry.count(Entry)) {

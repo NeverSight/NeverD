@@ -59,6 +59,9 @@ struct FastFunctionsView {
   fast::FastViewPages Local;
   std::vector<size_t> LocalLineStarts;
   fast::FastViewPages Pages;
+  /// The last entry that could not be read independently. Its answer
+  /// lasts only as long as this inventory, image and set of declarations.
+  std::optional<va_t> NeedsWhole;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;
   /// Independent pages are in cache order. A complete view is already
