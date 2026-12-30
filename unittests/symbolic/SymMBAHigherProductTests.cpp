@@ -250,6 +250,58 @@ TEST(SymMBAHigherProduct, QuotientsOnlyEqualOneBitCofactorColumns) {
   }
 }
 
+TEST(SymMBAHigherProduct, BooleanProductsNeedNoUnusedAffineTemplates) {
+  for (unsigned W : {3u, 64u, 129u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Z = C.mkVar("z", W);
+    auto Gate = C.mkOr(C.mkOne(W), C.mkAdd(X, Y));
+    auto A = C.mkMul(C.mkAShr(Z, Y), Gate);
+    auto B = C.mkMul(C.mkLShr(Z, X), C.mkAnd(X, C.mkNot(Y)));
+    for (auto Input : {A, C.mkAdd(A, B)}) {
+      detail::WorkBudget Budget(32);
+      auto Reading = detail::abstractToMBA(C, Input, true, &Budget);
+      ASSERT_TRUE(Reading);
+      EXPECT_EQ(Reading->Body, Reading->IndependentBody);
+      EXPECT_EQ(C.substitute(Reading->Body, Reading->Hidden), Input);
+      EXPECT_FALSE(Budget.exhausted());
+      EXPECT_EQ(Budget.IncompleteAbstractions, 0u);
+      ASSERT_GT(Budget.used(), 0u);
+      EXPECT_LT(Budget.used(), 32u);
+
+      detail::WorkBudget Tight(Budget.used() - 1);
+      auto Limited = detail::abstractToMBA(C, Input, true, &Tight);
+      ASSERT_TRUE(Limited);
+      EXPECT_TRUE(Tight.exhausted());
+      EXPECT_EQ(Limited->Body, Reading->IndependentBody);
+      EXPECT_GT(Tight.IncompleteAbstractions, 0u);
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, ArithmeticConsumersKeepTheirAffineAliases) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3), Z = C.mkVar("z", 3);
+  // A bare variable is an arithmetic summand. A product can also be
+  // the pivot if the hidden sum contains the whole product as a base.
+  for (auto Pivot : {X, C.mkMul(X, Y)}) {
+    auto Hidden = C.mkAdd(Pivot, C.mkOne(3));
+    auto Input = C.mkAdd(Pivot, C.mkMul(Y, C.mkAnd(Z, Hidden)));
+    detail::WorkBudget Budget(MBAOptions::UnlimitedWork);
+    auto Reading = detail::abstractToMBA(C, Input, true, &Budget);
+    ASSERT_TRUE(Reading);
+    ASSERT_NE(Reading->Body, Reading->IndependentBody);
+    SymEvalPlan Restored(C, C.substitute(Reading->Body, Reading->Hidden));
+    for (uint64_t A = 0; A < 8; ++A)
+      for (uint64_t B = 0; B < 8; ++B)
+        for (uint64_t D = 0; D < 8; ++D) {
+          const auto P = Pivot == X ? A : A * B;
+          EXPECT_EQ(Restored.evalU64({A, B, D}), (P + B * (D & (P + 1))) & 7);
+        }
+  }
+}
+
 TEST(SymMBAHigherProduct, RetainsShorterOneBitShiftReadings) {
   SymContext C;
   auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1), Z = C.mkVar("z", 1);
