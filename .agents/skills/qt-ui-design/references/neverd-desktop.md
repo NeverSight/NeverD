@@ -296,6 +296,12 @@ empty and populated drafts.
   that differ by one digit: mark the difference without changing what
   the user copies. In a narrow dock, stack the inventory and reader
   before squeezing the two listings.
+  Keep each file, loader and base address together when swapping sides.
+  Test Next and Previous difference across a page boundary, including a
+  manual selection during a pending jump. Offer a saved comparison to the
+  version graph only while it still represents the displayed result.
+  When filtering snapshot differences, compare full values before eliding
+  and keep both sides aligned even if the visible name or digest is the same.
   Test the real scroll-area host at a short height. A table with its own
   scrollbar should not set the height of the entire window to its preferred
   row count. Retain the minimum height of wrapped controls. Open a review,
@@ -327,6 +333,10 @@ empty and populated drafts.
   Mark original and changed bytes with minus and plus as well as comparison
   colors. Switch themes with a byte run selected. Check that switching
   targets cannot carry over changes or lose an unsaved value silently.
+  Show width and byte order for stored fields, not a wall of identical
+  status labels. Distinguish editing an encoded value from following its
+  target. Save a new copy, make signature impact explicit per export, and
+  compare it to the original without changing the active file.
 - After a package assessment, leave a short list beside the selected
   finding. Keep the full JSON one tab away, not as the introduction.
   Give the distinguishing columns the spare space, not the status.
@@ -3474,6 +3484,17 @@ the workbench.
   a narrow side chat. Keep the decision row and the composer controls
   reachable. Show a scroll thumb whenever part of the path or reason
   is below the fold. Never use color alone to indicate permission.
+  Keep both one-time actions visible. Split the primary face, not its
+  label: clicking the text always allows once. The chevron opens a menu
+  with both one-time choices, then a hairline and both explicitly
+  project-scoped choices. Do not make a checkbox replace the one-time
+  actions. Escape leaves the menu without deciding. A new request must
+  dismiss the old menu. Save only for the requesting project and offer a
+  route back to asking every time in General. Exercise a stale form, a failed
+  write, two same-named projects, the side chat and a restart. While a
+  nondefault choice is selected, change language without closing Settings.
+  Check the translated label and its value: rebuilding a ComboBox model
+  can reset the selected index to zero.
 - Put workspace-wide tool access in **Settings → General**, alongside
   object approval, with matching fields and a short description of the
   selected policy. The check marks the pending choice; only Save changes
@@ -4192,6 +4213,10 @@ dense tool window; a window that holds a conversation takes these instead
 - Scale notes, sheet headings and the welcome title relative to the interface
   (roughly 13, 16 and 22 at a 14 px base). Keep settings actions aligned with
   the form on both wide and narrow windows, including RTL.
+- With no projects, present New and Open once, centered in the window.
+  Put shortcuts and settings in the caption. A missing project folder is
+  not an empty workspace: keep its recovery row accessible. Returning to
+  the welcome screen must not toggle or resize the user's sidebar.
 - Center the welcome title, supporting sentence and actions in the pane,
   a twelfth of its height above the middle. If the translation fits on one
   line in that column, let it. Limit longer, wrapping copy to 480 logical

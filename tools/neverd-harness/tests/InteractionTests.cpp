@@ -555,11 +555,162 @@ private slots:
     server.respond(9, ModelProtocol::Responses,
                    "Automatic dependency inspected");
     QTRY_VERIFY(!workspace.running());
+
+    QJsonObject defaults;
+    QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), defaults,
+                                   error));
+    QVERIFY(defaults["autoAddAnalysisObjects"].toBool());
+
+    // An explicit project prompt takes precedence over a permissive default.
+    // The ordinary decisions above did not silently change that default.
+    const auto mode = [&] {
+      return workspace.activeProject()["objectApprovalMode"].toString();
+    };
+    QCOMPARE(mode(), "inherit");
+    QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                     firstId, "ask"));
+    workspace.setDraft("Decide for this project");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 11);
+    propose(10, "cancelled.dll");
+    QTRY_COMPARE(workspace.analysisObjectApprovals().size(), 1);
+    const auto remembered = pending()["id"].toString();
+    QVERIFY(workspace.selectProject(secondId));
+    QVERIFY(!workspace.rememberAnalysisObjectApproval(cancelledId, false));
+    QVERIFY(workspace.rememberAnalysisObjectApproval(remembered, false));
+    QVERIFY(!workspace.rememberAnalysisObjectApproval(remembered, true));
+    QTRY_COMPARE(server.Requests.size(), 12);
+    QVERIFY(output(11, "add_analysis_object")["error"].toString().contains(
+        "declined"));
+    QCOMPARE(mode(), "inherit");
+    QCOMPARE(workspace.activeId(), secondId);
+    server.respond(11, ModelProtocol::Responses,
+                   "Staying with existing objects");
+    QVERIFY(workspace.selectProject(firstId));
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(mode(), "deny");
+    // A denied import remains an error to the model, not a failed tool
+    // in the user's activity summary. Check saved as well as live decisions.
+    const auto checkDeclined = [&] {
+      const auto message = workspace.messages().last().toMap();
+      const auto usage = message["turnUsage"].toMap();
+      QCOMPARE(usage["failedTools"].toInt(), 0);
+      QCOMPARE(usage["effort"].toMap()["reason"].toString(), "object_declined");
+      const auto records = workspace.execution(message["runId"].toString());
+      QCOMPARE(records.size(), 1);
+      const auto row = records.first().toMap();
+      QCOMPARE(row["state"].toString(), "skipped");
+      QCOMPARE(row["result"].toMap()["error_code"].toString(), "denied");
+    };
+    checkDeclined();
+
+    // Subsequent requests are declined, without a second prompt or a write.
+    workspace.setDraft("Use the saved preference");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 13);
+    propose(12, "denied.dll");
+    QTRY_COMPARE(server.Requests.size(), 14);
+    QVERIFY(output(13, "add_analysis_object")["error"].toString().contains(
+        "declined"));
+    QVERIFY(workspace.analysisObjectApprovals().isEmpty());
+    QCOMPARE(objectCount(first), 3);
+    server.respond(13, ModelProtocol::Responses, "Not added");
+    QTRY_VERIFY(!workspace.running());
+    checkDeclined();
+
+    // Explicitly revert to the default ask policy, then opt in on a side chat.
+    QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                     firstId, "inherit"));
+    QVERIFY(!workspace.autoAddAnalysisObjects());
+    QVERIFY(workspace.selectSideChat(sideId));
+    workspace.sideChat()->setDraft("Remember this decision");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 15);
+    propose(14, "denied.dll");
+    QTRY_COMPARE(workspace.analysisObjectApprovals().size(), 1);
+    QCOMPARE(pending()["sideChatId"].toString(), sideId);
+    QVERIFY(workspace.rememberAnalysisObjectApproval(pending()["id"].toString(),
+                                                     true));
+    QTRY_COMPARE(server.Requests.size(), 16);
+    QCOMPARE(output(15, "add_analysis_object")["decision"].toString(),
+             "approved");
+    server.respond(15, ModelProtocol::Responses, "This addition was approved");
+    QTRY_VERIFY(!workspace.sideChat()->running());
+    QCOMPARE(mode(), "allow");
+    QCOMPARE(objectCount(first), 4);
+    QVERIFY(!workspace.autoAddAnalysisObjects());
+    workspace.setDraft("Apply the project's saved choice");
+    QVERIFY(workspace.sendRequest(sourceId));
+    QTRY_COMPARE(server.Requests.size(), 17);
+    propose(16, "cancelled.dll");
+    QTRY_COMPARE(server.Requests.size(), 18);
+    QCOMPARE(output(17, "add_analysis_object")["decision"].toString(),
+             "automatic");
+    QVERIFY(workspace.analysisObjectApprovals().isEmpty());
+    QCOMPARE(objectCount(first), 5);
+    server.respond(17, ModelProtocol::Responses, "Done");
+    QTRY_VERIFY(!workspace.running());
     QVERIFY(workspace.prepareClose());
     QJsonObject config;
     QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), config,
                                    error));
-    QVERIFY(config["autoAddAnalysisObjects"].toBool());
+    QVERIFY(!config["autoAddAnalysisObjects"].toBool());
+    QCOMPARE(config["projectObjectApprovals"].toObject().size(), 1);
+  }
+
+  void projectObjectApprovalIsPrivateAndResettable() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto home = directory.filePath("settings");
+    const auto project = directory.filePath("project");
+    const auto other = directory.filePath("other");
+    QString error;
+    QString projectId;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Report", project));
+      projectId = workspace.activeId();
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QVERIFY(!workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                        projectId, "invalid"));
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "allow"));
+      QVERIFY(workspace.createProject("Report", other));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      // A stale settings form may not write to another project.
+      QVERIFY(!workspace.updateProjectWorkspaceSettings(false, false, "", true,
+                                                        projectId, "deny"));
+      QVERIFY(!workspace.autoAddAnalysisObjects());
+      QVERIFY(workspace.prepareClose());
+    }
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.selectProject(projectId));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "allow");
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "inherit"));
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QJsonObject config;
+      QVERIFY(ProjectStore::readJson(QDir(home).filePath("config.json"), config,
+                                     error));
+      QVERIFY(config["projectObjectApprovals"].toObject().isEmpty());
+      QVERIFY(workspace.updateProjectWorkspaceSettings(false, false, "", false,
+                                                       projectId, "deny"));
+      QVERIFY(workspace.removeProject(project));
+      QVERIFY(workspace.openProject(project));
+      QCOMPARE(workspace.activeId(), projectId);
+      QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+               "inherit");
+      QVERIFY(workspace.prepareClose());
+    }
   }
 
   void projectHasIndependentConversations() {
@@ -2974,6 +3125,20 @@ private slots:
                    {"tool", "read_cfg"},
                    {"result", QJsonObject{{"skipped", true}}}});
     QCOMPARE(trace.rows()[1].toMap()["state"].toString(), "skipped");
+
+    const auto outcome = [&](const QString &tool, const QString &code) {
+      const auto index =
+          trace.observe({{"kind", "tool_result"},
+                         {"agentId", "analyst"},
+                         {"callId", tool + code},
+                         {"tool", tool},
+                         {"result", QJsonObject{{"error_code", code},
+                                                {"error", "unchanged"}}}});
+      return trace.record(*index)["state"].toString();
+    };
+    QCOMPARE(outcome("add_analysis_object", "denied"), "skipped");
+    QCOMPARE(outcome("add_analysis_object", "object_import"), "failed");
+    QCOMPARE(outcome("other", "denied"), "failed");
   }
   void contextDistanceUsesCurrentOccupation() {
     ModelProfile profile;

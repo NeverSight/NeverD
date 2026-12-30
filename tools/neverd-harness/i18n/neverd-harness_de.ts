@@ -702,6 +702,10 @@
         <translation>Kurze erste Nachricht</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Hinzufügen des Objekts abgelehnt</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Werkzeugaufruf fehlgeschlagen</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analyserevision %3 · %4</translation>
         <translation>%1 · Von %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Ablehnen</translation>
+        <source>Decline this time</source>
+        <translation>Diesmal ablehnen</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Einmal zulassen</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Weitere Freigabeoptionen</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Gilt für künftige Anfragen in diesem Projekt. Änderbar unter Einstellungen → Allgemein.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>In diesem Projekt immer ablehnen</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>In diesem Projekt immer zulassen</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Wählen Sie „Eigene API“, um die API-Verbindung zu ändern.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Diese Entscheidung gilt nur einmal. Die Projekteinstellung konnte nicht gespeichert werden: %1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Eingabetaste bei laufender Aufgabe</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Standard im Arbeitsbereich</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Dieses Projekt: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Arbeitsbereichsstandard</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Automatisch ablehnen</translation>
     </message>
 </context>
 <context>

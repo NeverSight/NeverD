@@ -64,7 +64,9 @@ Ein Plan der Version 1 bindet den SHA-256-Wert des Originals und das Profil sowi
 
 CLI und Worker verwenden weiterhin das Protokoll für Bearbeitungspläne. In der Workbench bearbeiten Sie die Werte direkt, ohne Änderungen vorzumerken. Dort gibt es keine Befehle für Import, Export oder Vorschau eines Plans. Der Export verlangt einen neuen Pfad, öffnet die temporäre Ausgabe erneut und erhält die Eingabe. `changes` zeigt die genauen Unterschiede, auch eine neu berechnete PE-Prüfsumme ungleich null. Ein leerer byteerhaltender Plan kopiert auch Padding und nachgestellte Daten.
 
-Bei bearbeitbaren, nicht signierten PE-Dateien akzeptieren `MajorImageVersion` und `MinorImageVersion` im optionalen Header ganze Zahlen von 0 bis 65535. In geeigneten Versionsressourcen lassen sich die festen Felder `FileVersion` und `ProductVersion` im Format `a.b.c.d` bearbeiten. Für jeden Teil gilt derselbe Wertebereich. Gleichnamige Textfelder bleiben unverändert. Headerfelder, die das Laden beeinflussen, bleiben schreibgeschützt.
+Bei bearbeitbaren, nicht signierten PE-Dateien akzeptieren `MajorImageVersion` und `MinorImageVersion` im optionalen Header ganze Zahlen von 0 bis 65535. In geeigneten Versionsressourcen lassen sich die festen Felder `FileVersion` und `ProductVersion` im Format `a.b.c.d` bearbeiten. Für jeden Teil gilt derselbe Wertebereich. Gleichnamige Textfelder bleiben unverändert.
+
+Felder mit `copy_edit` lassen sich bei gleicher Breite ändern. Zahlen werden dezimal oder mit 0x eingegeben und in der Bytefolge der Datei gespeichert. Vor dem Speichern bestätigt man bei PE mit Zertifikatstabelle, dass die Signatur der Kopie ungültig werden kann. Original und Zertifikatsdaten bleiben unverändert. **Mit Original vergleichen** öffnet unterstützte Dateipaare.
 
 Strukturierte native Änderungen gelten für qualifizierte unsignierte PE- und Mach-O-Metadaten, entfernbare COFF-Metadatenabschnitte und nicht allokierte ELF-Notizen. Für SBF v0 werden VM-Abbild, Einstieg, Funktionen und Relokationen nach dem Export verglichen. Begrenzte lokale EVM-Annotationen erhalten Erstellungs- und Laufzeitbytecode sowie den Status des Commitments.
 
@@ -72,7 +74,7 @@ Für eine einzelne GGUF-Datei wird `gguf_reconstruction` mit `keep`, `remove` od
 
 ## Unterstützung und Grenzen
 
-`neverd objdump --capabilities` zeigt nach Eingabefamilie, Container, Profil, Architektur und Dateiart, welche Prüfungen, Extraktionen, Vorschauen und Schreibvorgänge verfügbar sind. Strukturierte Schreibvorgänge richten sich nach dem Profil. Signierte native Artefakte, aufgeteilte GGUF-Sätze und SBF v1–v4 sind für strukturierte Änderungen schreibgeschützt.
+`neverd objdump --capabilities` zeigt nach Eingabefamilie, Container, Profil, Architektur und Dateiart, welche Prüfungen, Extraktionen, Vorschauen und Schreibvorgänge verfügbar sind. Strukturierte Schreibvorgänge richten sich nach dem Profil. Aufgeteilte GGUF-Sätze und SBF v1–v4 sind für strukturierte Änderungen schreibgeschützt.
 
 Raw-Eingaben brauchen eine explizite Abbildung. Bei Archiven muss ein eingebettetes Mitglied eindeutig ausgewählt sein. Thin-Archive zeigen externe Referenzen. Die Auswahl eines DEX aus einem APK oder eines Mach-O aus einer `.app` oder einer unterstützten IPA erlaubt die Prüfung. Web-Pakete benötigen das genaue Erzeugerprofil und für vorgesehene Exporte ein neues Verzeichnis. Unwind- und Debugtabellen, die eigenständige Ausgabe aus dem dyld-Cache, äußere Firmware-Container und Änderungen am nativen Abschnittslayout haben eigene Einträge.
 

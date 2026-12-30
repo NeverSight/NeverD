@@ -2307,6 +2307,8 @@ L’analyse du type de retour suit les copies des adresses d’importation et de
 
 `NeverDGuiBytecode` vérifie aussi les sauts vers les numéros de ligne affichés et les PC exacts, les intervalles entre instructions et l’historique. Les tests du processus de travail couvrent les pages filtrées, les extraits Unicode et la relecture d’un résultat. Dans `NeverDHarness.Appearance`, `scriptSearchReadsTheExactSavedHit` vérifie la navigation au clavier, le changement d’onglet et le retour au résultat enregistré.
 
+`NeverDGuiController` vérifie le démarrage rapide, les quatre onglets de révision et l’ordre des fichiers déposés. Exécutez `reviewInputsShareTheDesktop` avec le vrai processus de travail et indiquez un répertoire vide dans `NEVERD_REVIEW_CAPTURES` pour voir les cinq thèmes. Testez les outils avec `NeverDGuiObjectInspector`, `NeverDGuiWebReview`, `NeverDGuiComparison` et `NeverDGuiLineage`.
+
 Lancez `gh workflow run gui.yml --ref BRANCH` en indiquant la branche à vérifier. Laissez les
 deux options désactivées pour exécuter toute la suite avec le SDK de test. Les gestes natifs
 sont vérifiés avant CTest hors écran : une boîte de dialogue système ouverte par un test en

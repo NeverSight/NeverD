@@ -39,10 +39,12 @@ PackageSession::PackageSession(const QString &WorkerPath, QObject *Parent)
   connect(&Client, &EngineClient::message, this, &PackageSession::receive);
   connect(&Client, &EngineClient::failure, this, [this] {
     Ready = false;
+    Stopped = true;
     failure(QStringLiteral("web_worker_failed"));
   });
   connect(&Client, &EngineClient::stopped, this, [this] {
     Ready = false;
+    Stopped = true;
     failure(QStringLiteral("web_worker_stopped"));
   });
   Deadline.start();

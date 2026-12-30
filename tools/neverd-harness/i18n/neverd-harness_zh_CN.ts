@@ -702,6 +702,10 @@
         <translation>简短的开场消息</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>已拒绝添加分析对象</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>工具调用失败</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · 来自 %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>拒绝</translation>
+        <source>Decline this time</source>
+        <translation>拒绝本次</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>允许一次</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>更多审批选项</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>仅对本项目之后的请求生效。可在「工作区设置 → 常规」中更改。</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>本项目始终拒绝</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>本项目始终允许</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>请先选择「自定义 API」，再修改 API 连接。</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>本次选择仅生效一次，无法保存项目设置：%1</translation>
     </message>
 </context>
 <context>
@@ -6731,7 +6755,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Require approval each time</source>
-        <translation>逐次审批</translation>
+        <translation>每次询问</translation>
     </message>
     <message>
         <source>Export, restore or permanently delete a conversation.</source>
@@ -6772,6 +6796,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>任务运行时按回车</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>工作区默认设置</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>当前项目：%1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>跟随工作区</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>自动拒绝</translation>
     </message>
 </context>
 <context>

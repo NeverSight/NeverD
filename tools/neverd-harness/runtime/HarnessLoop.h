@@ -362,7 +362,7 @@ private:
   bool JudgingEffort = false;
   QString EffortVerdict;
   QString EffortJudgeModel;
-  enum class ToolBatch { None, Single, Multiple, Failed };
+  enum class ToolBatch { None, Single, Multiple, Declined, Failed };
   ToolBatch LastBatch = ToolBatch::None;
   bool FileReadsOnly = true;
   bool SerialReadTrial = false;

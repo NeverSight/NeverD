@@ -702,6 +702,10 @@
         <translation>短い最初のメッセージ</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>解析対象の追加を拒否</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>ツール呼び出し失敗</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · %2 から</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>拒否</translation>
+        <source>Decline this time</source>
+        <translation>今回は拒否</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>今回のみ許可</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>その他の承認オプション</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>このプロジェクトでの今後のリクエストに適用されます。「設定 → 一般」で変更できます。</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>このプロジェクトでは常に拒否</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>このプロジェクトでは常に許可</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>API 接続を変更するには「カスタム API」を選択してください。</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>今回の選択は一度だけ有効です。プロジェクト設定を保存できませんでした：%1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>タスク実行中に Enter を押したとき</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>ワークスペースの既定値</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>現在のプロジェクト：%1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>ワークスペースの設定に従う</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>自動的に拒否</translation>
     </message>
 </context>
 <context>

@@ -171,7 +171,10 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.bottomMargin: Theme.spaceSmall - view.spacing
         request: view.objectApproval
-        onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
+        onDecision: (id, allow, remember) => {
+            if (remember) view.backend.rememberAnalysisObjectApproval(id, allow)
+            else view.backend.resolveAnalysisObjectApproval(id, allow)
+        }
     }
     FollowUpActions {
         editor: composer

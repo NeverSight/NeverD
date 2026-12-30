@@ -298,6 +298,7 @@ Surface {
             findBar: findBar
         }
         Item {
+            id: welcomePane
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -310,6 +311,18 @@ Surface {
                 width: Math.min(parent.width, 600)
                 height: Math.min(parent.height, implicitHeight)
                 spacing: Theme.spaceMedium - Theme.spaceTiny
+                // Keep the project mark out of a conversation. On a short
+                // window make room for the localized text and both actions.
+                Icon {
+                    name: "open"
+                    color: Theme.highContrast ? Theme.text : Theme.folderInk
+                    implicitWidth: 2 * Theme.iconSize
+                    implicitHeight: implicitWidth
+                    visible: !conversation.backend.activeId
+                             && welcomePane.height >= introText.implicitHeight + start.implicitHeight + 3 * implicitHeight
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: Theme.spaceTiny
+                }
                 ScrollPane {
                     id: introduction
                     objectName: "welcomeIntroduction"
@@ -467,7 +480,10 @@ Surface {
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.spaceSmall - Theme.spaceMedium
             request: conversation.objectApproval
-            onDecision: (id, allow) => conversation.backend.resolveAnalysisObjectApproval(id, allow)
+            onDecision: (id, allow, remember) => {
+                if (remember) conversation.backend.rememberAnalysisObjectApproval(id, allow)
+                else conversation.backend.resolveAnalysisObjectApproval(id, allow)
+            }
         }
         FollowUpActions {
             id: followUps

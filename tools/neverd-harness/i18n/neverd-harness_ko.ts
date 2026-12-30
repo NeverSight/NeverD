@@ -702,6 +702,10 @@
         <translation>짧은 첫 메시지</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>분석 대상 추가 거부됨</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>도구 호출 실패</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · 출처: %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>거부</translation>
+        <source>Decline this time</source>
+        <translation>이번만 거부</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>한 번 허용</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>추가 승인 옵션</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>이 프로젝트의 이후 요청에 적용됩니다. 설정 → 일반에서 변경할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>이 프로젝트에서 항상 거부</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>이 프로젝트에서 항상 허용</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>API 연결을 변경하려면 ‘사용자 지정 API’를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>이번 선택은 한 번만 적용됩니다. 프로젝트 설정을 저장하지 못했습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>작업 실행 중 Enter 키 동작</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>작업 공간 기본값</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>현재 프로젝트: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>작업 공간 기본값 사용</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>자동으로 거부</translation>
     </message>
 </context>
 <context>

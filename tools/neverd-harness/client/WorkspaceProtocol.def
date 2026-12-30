@@ -144,6 +144,8 @@ HARNESS_ACTION(bool, selectSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(void, selectObject, (const QString &id), (id))
 HARNESS_ACTION(void, addObject, (const QString &path), (path))
+HARNESS_ACTION(bool, rememberAnalysisObjectApproval,
+               (const QString &id, bool allow), (id, allow))
 HARNESS_ACTION(bool, resolveAnalysisObjectApproval,
                (const QString &id, bool allow), (id, allow))
 HARNESS_ACTION(void, relocateObject,
@@ -191,6 +193,11 @@ HARNESS_ACTION(QVariantMap, promptSettingsFor, (const QVariantMap &target),
                (target))
 HARNESS_ACTION(bool, updatePromptSettings, (const QVariantMap &changes),
                (changes))
+HARNESS_ACTION(bool, updateProjectWorkspaceSettings,
+               (bool sharing, bool lightTheme, const QString &guiPath,
+                bool autoAddObjects, const QString &projectId,
+                const QString &mode),
+               (sharing, lightTheme, guiPath, autoAddObjects, projectId, mode))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
                (bool sharing, bool lightTheme, const QString &guiPath,
                 bool autoAddObjects),

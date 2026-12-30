@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.155"
+  version: "1.156"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Restore the active target, edit a field in its own row and check paired listings across themes."
+  changelog: "Center the empty workspace, separate one-time decisions from project defaults and compare saved copies in place."
 ---
 # Qt UI Design
 
@@ -161,8 +161,13 @@ In a diagram, select a report and a snapshot separately. Read the line
 between two nodes before zooming. Check three similarly named releases
 at minimum width and resize again after dragging a column. In both chats,
 type past the visible lines; inspect both ends of the draft after resizing.
-Open object approval at a large font and in a mirrored layout; measure
-both labels inside the expanded list, not just the collapsed field.
+Start with no projects. New and Open should appear only once, with Settings
+and keyboard help still reachable. Try again with an unavailable folder.
+Open object approval at a large font and in a mirrored layout. Can you tell
+a one-time choice from a project rule, including the last words? Dismiss
+the menu and check that nothing happened. Change the pending file between
+press and release: the next file must not inherit the click. Hold Return
+or Escape across the same transition; one press decides at most one request.
 Check Binary comparison with one path, expanded settings, a failed attempt
 and a result. The empty form should not resemble a report with zero rows.
 Restore Object Inspector before and after a project opens. Does it show

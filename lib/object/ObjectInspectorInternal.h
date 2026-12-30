@@ -124,9 +124,14 @@ public:
   llvm::json::Object Summary;
   std::optional<Span> Selection;
   bool SBFLayout = false;
+  // A signed PE's certificate bytes and the directory that locates them
+  // are not editable object records.
+  std::optional<Span> CertificateDirectory;
+  std::optional<uint64_t> CertificateOffset;
 
 private:
   std::optional<Span> relativeEncoding(const std::optional<Span> &) const;
+  llvm::StringRef copyFormat(const Field &) const;
   llvm::json::Object encodeField(const Field &) const;
   bool matchesText(FieldKey, bool SearchMatched = false) const;
   bool matchesRange(const Field &) const;

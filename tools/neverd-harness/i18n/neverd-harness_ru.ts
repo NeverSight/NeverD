@@ -702,6 +702,10 @@
         <translation>Короткое первое сообщение</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Добавление объекта отклонено</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Ошибка инструмента</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · Источник: %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Отклонить</translation>
+        <source>Decline this time</source>
+        <translation>Отклонить в этот раз</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Разрешить один раз</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Другие варианты подтверждения</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Применяется к будущим запросам в этом проекте. Изменить можно в разделе «Настройки → Основные».</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Всегда отклонять в этом проекте</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Всегда разрешать в этом проекте</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Чтобы изменить подключение к API, выберите «Свой API».</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Решение действует только один раз. Не удалось сохранить настройку проекта: %1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>Клавиша Enter во время задачи</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>По умолчанию в рабочей области</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Текущий проект: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Как в рабочей области</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Отклонять автоматически</translation>
     </message>
 </context>
 <context>

@@ -702,6 +702,10 @@
         <translation>Breve messaggio iniziale</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Aggiunta dell’oggetto rifiutata</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Errore dello strumento</translation>
     </message>
@@ -3366,12 +3370,28 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>%1 · Da %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Rifiuta</translation>
+        <source>Decline this time</source>
+        <translation>Rifiuta questa volta</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Consenti una volta</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Altre opzioni di approvazione</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Si applica alle prossime richieste di questo progetto. Puoi modificarlo in Impostazioni → Generali.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Rifiuta sempre per questo progetto</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Consenti sempre per questo progetto</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Scegli «API personalizzata» per modificare la connessione API.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Questa scelta vale solo per questa volta. Impossibile salvare la preferenza del progetto: %1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Invio durante un’attività</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Impostazione predefinita dell’area di lavoro</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Questo progetto: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Usa valore predefinito</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Rifiuta automaticamente</translation>
     </message>
 </context>
 <context>

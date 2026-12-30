@@ -41,7 +41,24 @@ La compilazione richiede C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Netwo
 
 ## Apertura dei file
 
-Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file sull’avvio rapido, sull’ambiente di lavoro o su una vista flottante; le directory e gli URL web non vengono aperti e il file sorgente resta dov’è. **File → Nuova istanza** avvia un altro ambiente di lavoro con il proprio worker. Un file già aperto in un altro ambiente di lavoro non viene aperto due volte, perché il suo lock di scrittura lo limita a un solo ambiente di lavoro. Con un programma aperto, **File → Apri**, un file recente e un file trascinato avviano un ambiente di lavoro separato, come fa IDA per impostazione predefinita, e lasciano intatti questo e le sue modifiche non salvate; **Apri gli altri file in una nuova istanza** in **Opzioni → Generale** lo disattiva.
+Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file sull’avvio rapido, sull’ambiente di lavoro o su una vista flottante. Il file di origine resta dov’è. Gli URL web non sono accettati. **File → Nuova istanza** avvia un altro ambiente di lavoro con il proprio worker. Un file già aperto in un altro ambiente di lavoro non viene aperto due volte, perché il suo lock di scrittura lo limita a un solo ambiente di lavoro. Se un programma è già aperto, aprirne un altro con **File → Apri**, dai file recenti o per trascinamento avvia in modo predefinito un ambiente di lavoro separato, come in IDA. L’ambiente attuale conserva le modifiche non salvate; **Apri gli altri file in una nuova istanza** in **Opzioni → Generale** lo disattiva.
+
+Gli strumenti di **Visualizza → Strumenti di revisione** sono disponibili anche nel menu omonimo di **Avvio rapido**. Si aprono in schede ancorabili, senza sostituire il programma corrente né aprire finestre separate. Chiudere una scheda la nasconde soltanto. Per ritrovarla usa lo stesso menu. Puoi anche trascinare file o cartelle locali sull’avvio rapido o nell’ambiente di lavoro:
+
+- **Ispettore oggetti**: se non ci sono progetti aperti, trascina un singolo file `.o`, `.obj`, `.a` o `.lib` oppure una cartella di artefatti. Per caricare un file oggetto come programma, usa **File → Apri**.
+- **Revisione offline dei pacchetti**: trascina `package.json`, `package-lock.json`, `npm-shrinkwrap.json` o un archivio TAR, TGZ o ZIP per vederne l’anteprima, senza salvataggio automatico. Un file `.ndreview` permette di consultare una revisione salvata. Le decisioni vengono applicate solo dopo la conferma del ripristino.
+- **Confronta binari**: trascina insieme due file distinti, anche due file `.o`. Il primo compare nel campo **Primario**, il secondo in **Secondario**. Verifica l’ordine e premi **Confronta** per avviare il confronto.
+- **Grafo di confronto delle versioni**: trascina uno o più rapporti `.nddiff` o un singolo grafo `.ndlineage`. Per ripristinare un singolo confronto, scegli i due input originali nella scheda **Confronto binario**, trascina lì un file `.nddiff` e premi **Riapri confronto**.
+
+**Scambia lati** scambia percorsi, formati e indirizzi di base. Negli elenchi, **F8** e **Shift+F8** scorrono ciclicamente le modifiche della coppia di funzioni. **Solo differenze** confronta i valori completi e nasconde i campi identici su entrambi i lati.
+
+**Aggiungi al grafo delle versioni** apre il confronto salvato senza inviare le bozze.
+
+Nella scheda di revisione offline i controlli per selezionare le evidenze appaiono dopo l’acquisizione dell’anteprima. Il nome del file suggerisce il formato del contenitore o del manifesto. Verifica la selezione prima di ispezionare un archivio o valutare un manifesto. La sola anteprima di un altro pacchetto non modifica il rapporto corrente.
+
+Dopo il confronto dei binari, seleziona una coppia di funzioni. I due elenchi di istruzioni scorrono insieme. Per i rapporti salvati, **Confronta istantanee** mostra entrambi i lati del rapporto selezionato. Nella valutazione di un pacchetto, seleziona un risultato per vedere **Dettagli** o il JSON. **Ingressi** mostra di nuovo le impostazioni.
+
+I dettagli della revisione si aprono nella stessa scheda del confronto. Seleziona **Indietro** o premi Esc per tornare indietro di una pagina. La bozza viene conservata senza essere inviata.
 
 Trascina un file [Lua](lua-recovery.md), [Java](jvm-recovery.md) o [Python](python-recovery.md) nell’avvio rapido o nell’ambiente di lavoro. Per i JAR e i pacchetti Python scegli un elemento sopra il disassemblato. Seleziona una funzione a sinistra: **Bytecode** mostra le istruzioni originali della macchina virtuale e **Pseudocodice** il sorgente ricostruito. Se le righe sono associate, la selezione in una vista porta alla riga corrispondente nell’altra. I file sorgente vengono mostrati senza generare bytecode. Alla chiusura del documento viene ripristinata la disposizione precedente.
 

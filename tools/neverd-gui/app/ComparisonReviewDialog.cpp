@@ -10,6 +10,7 @@
 
 #include "ComparisonReviewDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
@@ -88,12 +89,19 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Tabs->setObjectName("reviewTabs");
   auto *Form = new QWidget(Tabs);
   auto *FormLayout = new QVBoxLayout(Form);
+  // The surrounding tab and the outer footer already provide vertical
+  // separation. Leave the room for the draft and its history instead.
+  constexpr int Gap =
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2;
+  FormLayout->setContentsMargins(Gap, 0, Gap, 0);
+  FormLayout->setSpacing(Gap);
   Target = new QLabel(Form);
   Target->setObjectName("reviewTarget");
   Target->setTextFormat(Qt::PlainText);
   Target->setWordWrap(true);
   FormLayout->addWidget(Target);
   auto *Fields = new QGridLayout;
+  Fields->setVerticalSpacing(Gap);
   Fields->setColumnStretch(1, 1);
   Fields->setColumnStretch(3, 1);
   const auto Edit = [&](const QString &Title, const char *Name, int Row,
@@ -267,6 +275,9 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
     controls();
   });
   controls();
+}
+bool ComparisonReviewDialog::hasDraftNote() const {
+  return !Note->toPlainText().trimmed().isEmpty();
 }
 QString ComparisonReviewDialog::binding() const {
   const auto S = Session.summary();

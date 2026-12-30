@@ -224,6 +224,8 @@ public:
   Q_INVOKABLE void selectObject(const QString &id);
   Q_INVOKABLE void addObject(const QString &path);
   Q_INVOKABLE bool resolveAnalysisObjectApproval(const QString &id, bool allow);
+  Q_INVOKABLE bool rememberAnalysisObjectApproval(const QString &id,
+                                                  bool allow);
   Q_INVOKABLE void relocateObject(const QString &projectId,
                                   const QString &objectId, const QString &path);
   Q_INVOKABLE void readFunctionModes(const QString &projectId,
@@ -259,6 +261,11 @@ public:
   Q_INVOKABLE QVariantMap promptSettings();
   Q_INVOKABLE QVariantMap promptSettingsFor(const QVariantMap &target);
   Q_INVOKABLE bool updatePromptSettings(const QVariantMap &changes);
+  Q_INVOKABLE bool updateProjectWorkspaceSettings(bool sharing, bool lightTheme,
+                                                  const QString &guiPath,
+                                                  bool autoAddObjects,
+                                                  const QString &projectId,
+                                                  const QString &mode);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);

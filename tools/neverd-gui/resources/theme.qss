@@ -185,6 +185,10 @@ QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
 QLabel#calculatorExpression { background: ${ChoiceField}; padding: 5px 8px; border-radius: 5px; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }
+/* Roles belong to the two inputs, not to the added/removed line colors. */
+QLabel[comparisonSide="primary"], QLabel[comparisonSide="secondary"] { background: ${Base}; padding: 2px 6px; border-radius: 4px; }
+QLabel[comparisonSide="primary"] { color: ${IconNavigation}; }
+QLabel[comparisonSide="secondary"] { color: ${IconList}; }
 QLabel[statusTone="match"] { color: ${FilterMatch}; }
 QLabel[statusTone="miss"] { color: ${IconSearch}; }
 QLabel[statusTone="error"] { color: ${IconError}; }

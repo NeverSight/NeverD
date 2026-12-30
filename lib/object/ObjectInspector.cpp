@@ -701,6 +701,40 @@ Report::relativeEncoding(const std::optional<Span> &Loc) const {
   return Span{Selection->Kind, Loc->Start - Selection->Start, Loc->Size};
 }
 
+// A stored-field copy changes the encoding of this row, never the bytes
+// its value points to. Keep this separate from the metadata-only writer:
+// existing clients must not acquire broader write authority by accident.
+StringRef Report::copyFormat(const Field &Row) const {
+  if (!Row.Encoding || Row.Encoding->Kind != Coordinate::File ||
+      !Row.Encoding->Source.empty() || !Row.Encoding->Size ||
+      Row.Encoding->Size > object::limits::kMaxFieldBytes ||
+      Summary.get("container"))
+    return {};
+  const auto Format = Summary.getString("format");
+  if (Format != "pe" && Format != "coff" && Format != "elf" &&
+      Format != "macho")
+    return {};
+  const auto &Loc = *Row.Encoding;
+  if (Summary.getString("signature") == "present_unverified" &&
+      (!CertificateOffset || Loc.Start + Loc.Size > *CertificateOffset))
+    return {};
+  if (CertificateDirectory &&
+      Loc.Start < CertificateDirectory->Start + CertificateDirectory->Size &&
+      Loc.Start + Loc.Size > CertificateDirectory->Start)
+    return {};
+  if (wants("headers") &&
+      (Row.ByteOrder == "little" || Row.ByteOrder == "big") &&
+      (Loc.Size == 1 || Loc.Size == 2 || Loc.Size == 4 || Loc.Size == 8))
+    return "uint";
+  if (wants("version") && Row.Editable)
+    return "version";
+  if (wants("sections") || wants("segments") || wants("directories") ||
+      wants("symbols") || wants("relocations") || wants("dynamic") ||
+      wants("load_commands") || wants("dylibs"))
+    return "record";
+  return {};
+}
+
 json::Object Report::encodeField(const Field &Row) const {
   json::Array Locations, Targets;
   json::Value Bytes(nullptr);
@@ -737,6 +771,9 @@ json::Object Report::encodeField(const Field &Row) const {
        Row.Editable && Summary.getString("container") != "archive" &&
            Summary.getString("signature") != "present_unverified" &&
            Summary.getString("container_signature") != "present_unverified"}};
+  if (const auto Format = copyFormat(Row); !Format.empty())
+    Result["copy_edit"] =
+        json::Object{{"table", Request.Table}, {"format", Format}};
   if (!Row.Evidence.empty())
     Result["evidence"] = json::Object(Row.Evidence);
   return Result;

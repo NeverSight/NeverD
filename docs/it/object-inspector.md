@@ -64,7 +64,9 @@ Un piano versione 1 associa l’hash SHA-256 dell’originale, il profilo e, se 
 
 La CLI e il processo di lavoro usano ancora il protocollo dei piani di modifica. Nell’ambiente di lavoro modifichi direttamente i campi, senza una fase di preparazione né comandi per importare, esportare o visualizzare in anteprima i piani. L’esportatore rilegge l’output temporaneo e conserva il file originale. `changes` elenca le differenze precise, anche un checksum PE diverso da zero ricalcolato. Un piano vuoto che preserva i byte copia anche riempimento e dati in coda.
 
-Nei file PE non firmati che consentono la modifica, `MajorImageVersion` e `MinorImageVersion` dell’intestazione facoltativa accettano numeri interi da 0 a 65535. Nelle risorse di versione supportate puoi modificare i campi fissi `FileVersion` e `ProductVersion` nel formato `a.b.c.d`. Per ogni componente vale lo stesso intervallo. I campi di testo con lo stesso nome restano invariati. I campi dell’intestazione che influiscono sul caricamento restano di sola lettura.
+Nei file PE non firmati che consentono la modifica, `MajorImageVersion` e `MinorImageVersion` dell’intestazione facoltativa accettano numeri interi da 0 a 65535. Nelle risorse di versione supportate puoi modificare i campi fissi `FileVersion` e `ProductVersion` nel formato `a.b.c.d`. Per ogni componente vale lo stesso intervallo. I campi di testo con lo stesso nome restano invariati.
+
+I campi con `copy_edit` si modificano a larghezza costante. Inserisci i numeri in decimale o con il prefisso 0x. Si mantiene l’ordine dei byte. Per un PE con tabella dei certificati occorre confermare ogni salvataggio perché la firma della copia potrebbe non essere più valida. L’originale e i dati del certificato non cambiano. **Confronta con originale** apre le coppie supportate.
 
 Le modifiche native strutturate riguardano metadati PE e Mach-O non firmati e qualificati, sezioni di metadati COFF rimovibili dal linker e note ELF non allocate. Per una nota SBF v0 l’esportazione confronta l’immagine VM precedente, l’ingresso, le funzioni e le rilocazioni. Le annotazioni locali EVM ammesse conservano il bytecode di creazione e di esecuzione e lo stato dell’impegno crittografico.
 
@@ -72,7 +74,7 @@ Un GGUF autonomo sceglie esplicitamente `gguf_reconstruction` con `keep`, `remov
 
 ## Supporto e limiti
 
-`neverd objdump --capabilities` indica ispezione, estrazione, anteprima e scrittura per famiglia di input, contenitore, profilo, architettura e tipo di file. Il profilo determina la portata delle modifiche strutturate. Gli artefatti nativi firmati, i GGUF divisi e SBF v1–v4 sono di sola lettura per queste modifiche.
+`neverd objdump --capabilities` indica ispezione, estrazione, anteprima e scrittura per famiglia di input, contenitore, profilo, architettura e tipo di file. Il profilo determina la portata delle modifiche strutturate. I GGUF divisi e SBF v1–v4 sono di sola lettura per queste modifiche.
 
 L’input raw richiede una mappatura esplicita. Seleziona un membro incorporato univoco di un archivio. Gli archivi thin elencano i riferimenti esterni. È possibile esaminare un DEX di un APK e un Mach-O da una `.app` o da un IPA ammesso. I pacchetti Web richiedono il profilo esatto del produttore e una nuova directory per gli export qualificati. Le tabelle di unwinding e debug, l’export autonomo dalla cache dyld, i contenitori esterni di firmware e il riassetto delle sezioni native hanno voci distinte.
 

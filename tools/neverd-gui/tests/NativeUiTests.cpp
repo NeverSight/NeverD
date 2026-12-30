@@ -1346,6 +1346,41 @@ private slots:
     QVERIFY(panel->isHidden());
   }
 
+  void agentLauncherClearsReviewActions() {
+    const ScopedTestSettings settings("HarnessReviewFooter");
+    QVERIFY(settings.isValid());
+    const auto home = useHarnessHome(settings.filePath("."));
+    Theme::instance().apply();
+    prepareWorkbench();
+    Session session(QStringLiteral(TEST_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    MainWindow window(session, mcp, broker, QStringLiteral(TEST_HARNESS_UI));
+    window.setLayoutPath(settings.filePath("layout.json"));
+    window.resize(1200, 760);
+    window.showWorkbench();
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    QVERIFY(ball);
+    QTRY_VERIFY(ball->isVisible());
+    auto *review = window.actions().action(ActionId::FilePackageReview);
+    review->trigger();
+    auto *stop = window.findChild<QPushButton *>("packageStop");
+    QVERIFY(stop);
+    const auto clear = [&] {
+      return ball->isVisible() && stop->isVisible() &&
+             ball->geometry().bottom() < stop->mapTo(&window, QPoint()).y();
+    };
+    QTRY_VERIFY(clear());
+    window.resize(860, 600);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(clear());
+    const int above = ball->y();
+    window.actions().action(ActionId::FileCompare)->trigger();
+    QTRY_VERIFY(!stop->isVisible() && ball->y() > above);
+    review->trigger();
+    QTRY_VERIFY(clear());
+  }
+
   // In focus mode, F pressed three times, the Ask Agent button and the
   // conversation are in the workspace that covers the workbench, clear of
   // its command line, and they come back with the workbench.

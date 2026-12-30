@@ -68,6 +68,7 @@ Label {
         case "read": reason = qsTr("Explicit project file read"); break
         case "tool": reason = qsTr("One tool result"); break
         case "tools": reason = qsTr("Multiple tool results"); break
+        case "object_declined": reason = qsTr("Object addition declined"); break
         case "failure": reason = qsTr("Tool failure"); break
         default: return ""
         }

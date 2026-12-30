@@ -19,6 +19,12 @@ Open the [terminal workspace](../neverd-harness-tui/README.md) with
 `ndh-tui --project /path/to/project`. It resumes the project's selected
 conversation through the same standalone Harness runtime.
 
+On first launch the desktop shows **New project** and **Open project** in
+the center. Keyboard shortcuts and workspace settings are in the title bar.
+The sidebar appears as soon as there is a project, including a project whose
+folder is temporarily unavailable. Removing the last entry brings back the
+welcome screen without changing the preferred sidebar width or visibility.
+
 The desktop workspace starts each request in a single conversation. That
 conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
@@ -1936,8 +1942,13 @@ and publishes an `operation_error`.
 A workspace client that presents approval requests can set
 `interactiveObjectApprovals: true` in `initialize`. It receives pending
 requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
-and calls `resolveAnalysisObjectApproval`
-with the request ID and a boolean decision. The terminal `run` command reports
+and calls `resolveAnalysisObjectApproval(id, allow)` for a one-time decision or
+`rememberAnalysisObjectApproval(id, allow)` after an explicit project opt-in.
+`activeProject.objectApprovalMode` is `inherit`, `ask`, `allow` or `deny`.
+`updateProjectWorkspaceSettings(sharing, lightTheme, guiPath, autoAddObjects, projectId, mode)`
+writes the workspace and current project settings together. The original
+`updateWorkspaceSettings` still changes only workspace settings.
+The terminal `run` command reports
 that interactive approval is unavailable when a new object requires it.
 
 Workspace clients can request short model-generated conversation titles by
@@ -3326,9 +3337,25 @@ In **Workspace settings → General → Analysis objects added by AI**, **Requir
 appears just above the initiating conversation's composer with the resolved file
 path, destination project, dependency source and reason. While the request
 waits, users can edit drafts, queue messages, browse history and switch projects.
-Choosing **Allow once** registers the file in that project. Declining resumes
-the task with the existing objects. **Allow automatically** is an explicit application-wide
-setting that approves Harness-requested additions automatically. Files stay in their
+**Allow once** registers the file in that project. **Decline this time** resumes
+the task with the existing objects. Neither button changes future requests.
+Open the arrow next to **Allow once** (or press Down on the button) for both
+one-time options and **Always allow for this project** or **Always decline
+for this project**. These last two choices apply to future requests in that
+project's main and side chats. Escape closes the menu without choosing. On the
+card itself, Escape declines only this request. Other pending requests still
+need an answer. A declined addition appears as skipped in the execution
+record. The model still receives the denial. Actual tool errors count as
+failures, including errors in a batch with a declined request.
+
+In **General**, a project can use the workspace default, ask every time,
+allow automatically or decline automatically. Save to apply the change.
+**Require approval each time** on a project also overrides an existing
+workspace-wide **Allow automatically**. The workspace stores the preference
+locally, keyed by project directory and ID. Removing the project forgets it.
+Copying a project does not carry the grant, and desktop approval does not
+enable new unattended imports in non-interactive clients. These choices do
+not grant tool access or permission to edit files. Files stay in their
 original locations and are opened for read-only analysis. Registration records
 the file hash and the execution record shows the tool outcome.
 

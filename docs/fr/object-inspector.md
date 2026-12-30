@@ -64,7 +64,9 @@ Un plan version 1 lie le SHA-256 original et le profil ainsi que la tranche, le 
 
 La CLI et le processus de travail conservent le protocole des plans d’édition. Dans l’atelier, vous modifiez les champs directement, sans étape de préparation ni commande d’importation, d’exportation ou d’aperçu des plans. L’exportateur relit la sortie temporaire et conserve l’entrée. `changes` indique les octets modifiés, y compris une somme de contrôle PE non nulle recalculée. Un plan vide qui préserve les octets copie aussi le remplissage et les données de fin.
 
-Dans les fichiers PE non signés qui autorisent ces modifications, `MajorImageVersion` et `MinorImageVersion` de l’en-tête facultatif acceptent des entiers de 0 à 65535. Dans les ressources de version compatibles, modifiez les champs fixes `FileVersion` et `ProductVersion` au format `a.b.c.d`. Chaque composante accepte la même plage de valeurs. Les champs de texte de même nom restent intacts. Les champs d’en-tête qui influent sur le chargement restent en lecture seule.
+Dans les fichiers PE non signés qui autorisent ces modifications, `MajorImageVersion` et `MinorImageVersion` de l’en-tête facultatif acceptent des entiers de 0 à 65535. Dans les ressources de version compatibles, modifiez les champs fixes `FileVersion` et `ProductVersion` au format `a.b.c.d`. Chaque composante accepte la même plage de valeurs. Les champs de texte de même nom restent intacts.
+
+Les champs portant `copy_edit` sont modifiables à largeur constante. Saisissez les nombres en décimal ou avec le préfixe 0x. L’ordre des octets est respecté. Si le PE comporte une table de certificats, confirmez à chaque enregistrement que la signature de la copie risque de devenir invalide. L’original et les données du certificat restent intacts. **Comparer à l’original** ouvre les paires compatibles.
 
 Les modifications natives structurées concernent les métadonnées non signées PE et Mach-O qualifiées, une section de métadonnées COFF supprimable par l’éditeur de liens et une note ELF non allouée. L’export d’une note SBF v0 vérifie l’image VM héritée, l’entrée, les fonctions et les relocations. Les annotations locales EVM bornées préservent le bytecode de création et d’exécution ainsi que l’état de l’engagement.
 
@@ -72,7 +74,7 @@ Pour un GGUF autonome, sélectionnez explicitement `gguf_reconstruction` avec `k
 
 ## Prise en charge et limites
 
-`neverd objdump --capabilities` indique l’inspection, l’extraction, la prévisualisation et l’écriture par famille d’entrée, conteneur, profil, architecture et type de fichier. Les écritures structurées suivent le périmètre du profil. Les artefacts natifs signés, les GGUF fractionnés et SBF v1–v4 restent en lecture seule pour ces modifications.
+`neverd objdump --capabilities` indique l’inspection, l’extraction, la prévisualisation et l’écriture par famille d’entrée, conteneur, profil, architecture et type de fichier. Les écritures structurées suivent le périmètre du profil. Les GGUF fractionnés et SBF v1–v4 restent en lecture seule pour ces modifications.
 
 Une entrée brute demande une association explicite. Dans une archive, sélectionnez un membre embarqué sans ambiguïté. Une archive thin affiche ses références externes. Le DEX d’un APK et le Mach-O d’un `.app` ou d’un IPA admis sont inspectables. Un fichier Web empaqueté demande un profil de producteur exact et un nouveau répertoire pour les exports autorisés. Les tables de déroulement et de débogage, l’export autonome du cache dyld, les conteneurs de firmware et la réorganisation des sections natives ont des entrées distinctes.
 

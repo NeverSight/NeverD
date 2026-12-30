@@ -37,6 +37,8 @@ public:
   explicit PackageSession(const QString &WorkerPath, QObject *Parent = nullptr);
   bool ready() const { return Ready; }
   bool busy() const { return Busy; }
+  /// Unlike an unsupported capability, a stopped worker can be replaced.
+  bool stopped() const { return Stopped; }
   bool canRestore() const { return RestoreAvailable; }
   const QString &error() const { return Error; }
   const QJsonObject &preview() const { return Preview; }
@@ -87,7 +89,7 @@ private:
   Reply PendingReply;
   QJsonObject Preview, Assessment;
   QJsonArray Artifacts, Members, Findings, Decisions;
-  bool Ready = false, Busy = true, RestoreAvailable = false;
+  bool Ready = false, Busy = true, Stopped = false, RestoreAvailable = false;
 };
 
 } // namespace neverd::gui::web

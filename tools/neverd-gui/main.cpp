@@ -489,15 +489,17 @@ int main(int argc, char **argv) {
             ? parser.value(QStringLiteral("capture-delay")).toInt() + 1000
             : SmokeDelayMs,
         &app, [&window, &session, &harnessManifest] {
-          // A VM document replaces the native table with its function index.
+          // A review uses the document area without a function index.
+          // A VM document has its own index instead of the native table.
           const auto visibleList = [&window](const QString &name) {
             auto *list = window.findChild<QWidget *>(name);
             return list && list->isVisible() && list->width() > 0 &&
                    list->height() > 0;
           };
-          if (!visibleList(QStringLiteral("functionsList")) &&
+          if (!window.reviewInWorkbench() &&
+              !visibleList(QStringLiteral("functionsList")) &&
               !visibleList(QStringLiteral("bytecodeList"))) {
-            qCritical("The default function window is not visible.");
+            qCritical("No function index or review is visible.");
             QCoreApplication::exit(3);
             return;
           }
@@ -508,7 +510,11 @@ int main(int argc, char **argv) {
             QCoreApplication::exit(4);
             return;
           }
-          QCoreApplication::quit();
+          // An unattended smoke run has its own temporary settings and no
+          // user to answer a save dialog. Importing comparisons creates an
+          // unsaved graph even without any interaction. End the test loop
+          // like the benchmarks; interactive Quit still checks every tab.
+          QCoreApplication::exit(0);
         });
   return app.exec();
 }

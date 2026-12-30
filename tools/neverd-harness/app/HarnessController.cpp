@@ -51,6 +51,10 @@ const QMap<QString, ToolAccess> &accessModes() {
   return Modes;
 }
 
+bool explicitObjectApproval(const QString &mode) {
+  return mode == "ask" || mode == "allow" || mode == "deny";
+}
+
 QVariantMap objectView(const AnalysisObject &object) {
   const bool exists = QFileInfo(object.Path).isFile();
   return {{"id", object.Id},
@@ -322,11 +326,22 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
       }
     UseMemory = config["useMemory"].toBool(true);
     GenerateMemory = config["generateMemory"].toBool(true);
-    if (config.contains("autoAddAnalysisObjects") &&
-        !config["autoAddAnalysisObjects"].isBool()) {
+    if (!optional("autoAddAnalysisObjects", &QJsonValue::isBool) ||
+        !optional("projectObjectApprovals", &QJsonValue::isObject)) {
       error = tr("Invalid setting for adding analysis objects.");
       return false;
     }
+    const auto approvals = config.value("projectObjectApprovals").toObject();
+    for (auto it = approvals.begin(); it != approvals.end(); ++it) {
+      const auto entry = it.value().toObject();
+      if (!QDir::isAbsolutePath(it.key()) ||
+          entry["projectId"].toString().isEmpty() ||
+          !explicitObjectApproval(entry["mode"].toString())) {
+        error = tr("Invalid setting for adding analysis objects.");
+        return false;
+      }
+    }
+    ProjectObjectApprovals = approvals;
     AutoAddAnalysisObjects = config["autoAddAnalysisObjects"].toBool();
     LightTheme = config.value("lightTheme").toBool();
     GuiPath = config.value("guiPath").toString();
@@ -612,6 +627,7 @@ QVariantMap HarnessController::activeProject() const {
   const auto index = SessionIndexes.value(project->Id);
   view["sessionId"] = index.Active;
   view["imageRoot"] = ProjectStore::stateDirectory(*project);
+  view["objectApprovalMode"] = projectObjectApprovalMode(*project);
   view["sessionPinned"] = index.Pinned.contains(index.Active);
   if (const auto *board = WorkBoards.value(project->Id);
       board && Access == ToolAccess::Full) {
@@ -755,6 +771,8 @@ bool HarnessController::saveSettings(QString &error) {
       {"replaceSystemPrompt", GlobalPrompt.Replace},
       {"projectPrompts", ProjectPrompts},
       {"mcpPath", McpPath}};
+  if (!ProjectObjectApprovals.isEmpty())
+    config["projectObjectApprovals"] = ProjectObjectApprovals;
   if (ModelOnly && !ModelOnly->isEmpty())
     config = *ModelOnly;
   config["model"] = Profile.toJson();
@@ -932,8 +950,10 @@ bool HarnessController::removeProject(const QString &directory,
       deleted = ProjectStore::deleteState(folder);
     }
     for (const auto &entry : std::as_const(KnownDirectories))
-      if (listed(entry))
+      if (listed(entry)) {
         ProjectPrompts.remove(entry);
+        ProjectObjectApprovals.remove(entry);
+      }
     KnownDirectories.removeIf(listed);
     Unavailable.removeIf(unavailable);
     if (!saveSettings(error))
@@ -967,6 +987,7 @@ bool HarnessController::removeProject(const QString &directory,
     // Its lock goes with it, so nothing here holds the records still.
     releaseProject(index);
     ProjectPrompts.remove(project.Directory);
+    ProjectObjectApprovals.remove(project.Directory);
     if (deleteRecords)
       deleted = ProjectStore::deleteState(project.Directory);
     KnownDirectories.removeIf([&](const QString &entry) {
@@ -1626,7 +1647,13 @@ void HarnessController::requestObjectImport(
       finishObjectImport(request, entry, "already_registered");
       return;
     }
-  if (!AutoAddAnalysisObjects && !InteractiveObjectApprovals) {
+  const auto mode = effectiveObjectApproval(*project);
+  if (mode == "deny") {
+    request.decline();
+    return;
+  }
+  const bool automatic = mode == "allow";
+  if (!automatic && !InteractiveObjectApprovals) {
     fail(tr("This session cannot show approval requests. Submit the request in "
             "the desktop Harness, or register the object manually first."));
     return;
@@ -1647,12 +1674,12 @@ void HarnessController::requestObjectImport(
       {"source", sourceIdentity(source)},
       {"file", fileInfo},
       {"reason", request.Reason},
-      {"automatic", AutoAddAnalysisObjects}};
+      {"automatic", automatic}};
   QString error;
   const auto save = [&](const QString &digest, QString &issue) {
     request.RecordPath = approvalPath(DataDirectory, request.Id);
     request.Record["checkpoint"] = digest;
-    return request.save(AutoAddAnalysisObjects ? "approved" : "waiting", issue);
+    return request.save(automatic ? "approved" : "waiting", issue);
   };
   if (!request.Host.Loop->prepareImport(request.Id, save, error)) {
     if (!request.RecordPath.isEmpty())
@@ -1661,7 +1688,7 @@ void HarnessController::requestObjectImport(
     return;
   }
   request.retireOnCheckpoint();
-  if (AutoAddAnalysisObjects)
+  if (automatic)
     importRequestedObject(std::move(request));
   else
     queueObjectApproval(std::move(request));
@@ -1778,8 +1805,48 @@ QVariantList HarnessController::analysisObjectApprovals() const {
   return result;
 }
 
+// Keep permissions in the local workspace, never in a project that can
+// be copied or shared. Neither a new project at an old path nor a copy
+// of an existing project inherits its grant.
+QString
+HarnessController::projectObjectApprovalMode(const Project &project) const {
+  const auto entry = ProjectObjectApprovals[project.Directory].toObject();
+  return entry["projectId"].toString() == project.Id
+             ? entry["mode"].toString()
+             : QStringLiteral("inherit");
+}
+
+QString
+HarnessController::effectiveObjectApproval(const Project &project) const {
+  const auto mode = projectObjectApprovalMode(project);
+  // A desktop choice must not opt a non-interactive client into new imports.
+  if (mode == "inherit" || (mode == "allow" && !InteractiveObjectApprovals))
+    return AutoAddAnalysisObjects ? QStringLiteral("allow")
+                                  : QStringLiteral("ask");
+  return mode;
+}
+
+void HarnessController::setObjectApproval(const Project &project,
+                                          const QString &mode) {
+  if (mode == "inherit")
+    ProjectObjectApprovals.remove(project.Directory);
+  else
+    ProjectObjectApprovals[project.Directory] =
+        QJsonObject{{"projectId", project.Id}, {"mode", mode}};
+}
+
 bool HarnessController::resolveAnalysisObjectApproval(const QString &id,
                                                       bool allow) {
+  return decideObjectApproval(id, allow, false);
+}
+
+bool HarnessController::rememberAnalysisObjectApproval(const QString &id,
+                                                       bool allow) {
+  return decideObjectApproval(id, allow, true);
+}
+
+bool HarnessController::decideObjectApproval(const QString &id, bool allow,
+                                             bool remember) {
   for (qsizetype i = 0; i < ObjectApprovals.size(); ++i) {
     if (ObjectApprovals[i].Id != id)
       continue;
@@ -1787,11 +1854,42 @@ bool HarnessController::resolveAnalysisObjectApproval(const QString &id,
     if (!request.active())
       return false;
     QString issue;
+    // The request may belong to a side chat or a background project.
+    // Never transfer a remembered grant to the currently selected project.
+    const auto *project = findProject(request.ProjectId);
+    if (remember) {
+      if (!InteractiveObjectApprovals || !project ||
+          request.Record["directory"] !=
+              QFileInfo(project->Directory).canonicalFilePath()) {
+        emit operationError(tr("Target project is no longer open."));
+        return false;
+      }
+      if (allow &&
+          fileIdentity(request.Path) != request.Record["file"].toObject()) {
+        emit operationError(
+            tr("The approved file changed. Request the current path again."));
+        return false;
+      }
+    }
     if (!request.save(allow ? "approved" : "denied", issue)) {
       emit operationError(issue);
       return false;
     }
     ObjectApprovals.removeAt(i);
+    // The recorded one-time decision is authoritative on recovery. Only
+    // after it is durable can this affect future requests.
+    if (remember) {
+      const auto previous = ProjectObjectApprovals;
+      setObjectApproval(*project, allow ? "allow" : "deny");
+      if (!saveSettings(issue)) {
+        ProjectObjectApprovals = previous;
+        emit operationError(tr("This decision applies only once. Could not "
+                               "save the project preference: %1")
+                                .arg(issue));
+      } else {
+        emit workspaceChanged();
+      }
+    }
     emit analysisObjectApprovalsChanged();
     if (!request.active())
       return true;
@@ -1815,7 +1913,9 @@ void HarnessController::importRequestedObject(ObjectImport request) {
   if (!request.active())
     return;
   const auto valid = [this](const ObjectImport &request) {
-    if (request.Record["automatic"].toBool() && !AutoAddAnalysisObjects) {
+    const auto *project = findProject(request.ProjectId);
+    if (request.Record["automatic"].toBool() &&
+        (!project || effectiveObjectApproval(*project) != "allow")) {
       request.fail(
           tr("Automatic object addition was disabled. Request approval "
              "before trying again."),
@@ -2289,6 +2389,25 @@ bool HarnessController::updateSettings(bool sharing, bool lightTheme,
 bool HarnessController::updateWorkspaceSettings(bool sharing, bool lightTheme,
                                                 const QString &guiPath,
                                                 bool autoAddObjects) {
+  return updateProjectWorkspaceSettings(sharing, lightTheme, guiPath,
+                                        autoAddObjects, {}, {});
+}
+
+bool HarnessController::updateProjectWorkspaceSettings(
+    bool sharing, bool lightTheme, const QString &guiPath, bool autoAddObjects,
+    const QString &projectId, const QString &mode) {
+  // The settings sheet stages the global and project controls together.
+  // Write them atomically, and reject stale forms before changing either.
+  const auto previous = ProjectObjectApprovals;
+  if (!projectId.isEmpty() || !mode.isEmpty()) {
+    const auto *project = findProject(projectId);
+    if (!InteractiveObjectApprovals || !project || projectId != ActiveId ||
+        (mode != "inherit" && !explicitObjectApproval(mode))) {
+      emit operationError(tr("Invalid setting for adding analysis objects."));
+      return false;
+    }
+    setObjectApproval(*project, mode);
+  }
   const bool oldSharing = Sharing;
   const bool oldLight = LightTheme;
   const bool oldAutoAdd = AutoAddAnalysisObjects;
@@ -2302,6 +2421,7 @@ bool HarnessController::updateWorkspaceSettings(bool sharing, bool lightTheme,
     Sharing = oldSharing;
     LightTheme = oldLight;
     AutoAddAnalysisObjects = oldAutoAdd;
+    ProjectObjectApprovals = previous;
     GuiPath = oldPath;
     emit operationError(error);
     return false;
@@ -2310,6 +2430,8 @@ bool HarnessController::updateWorkspaceSettings(bool sharing, bool lightTheme,
     emit operationError(error);
   readMemoryViews();
   emit settingsChanged();
+  if (previous != ProjectObjectApprovals)
+    emit workspaceChanged();
   emit objectChanged();
   return true;
 }

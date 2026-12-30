@@ -47,6 +47,16 @@ QString names(const QJsonArray &Functions) {
     Names << F.toObject()["name"].toString();
   return Names.join(", ");
 }
+struct DisplayLabel {
+  const char *Id;
+  const char *Title;
+};
+QString displayLabel(const QString &Id, std::span<const DisplayLabel> Labels) {
+  for (const auto &Label : Labels)
+    if (Id == QLatin1String(Label.Id))
+      return ComparisonModel::tr(Label.Title);
+  return Id;
+}
 } // namespace
 ComparisonModel::ComparisonModel(ComparisonSession &S, Kind K, QObject *Parent)
     : QAbstractTableModel(Parent), Session(S), Type(K),
@@ -163,6 +173,63 @@ QString ComparisonModel::changeStateText(const QString &State) {
   if (State == "unchanged")
     return tr("Unchanged");
   return State;
+}
+
+QString ComparisonModel::instructionChangeText(const QString &Kind) {
+  static constexpr DisplayLabel Labels[] = {
+      {"identical", QT_TR_NOOP("Identical")},
+      {"moved", QT_TR_NOOP("Moved")},
+      {"constant", QT_TR_NOOP("Constant changed")},
+      {"operand", QT_TR_NOOP("Operand changed")},
+      {"replaced", QT_TR_NOOP("Replaced")},
+      {"inserted", QT_TR_NOOP("Inserted")},
+      {"deleted", QT_TR_NOOP("Deleted")},
+      {"uncertain", QT_TR_NOOP("Uncertain")}};
+  return displayLabel(Kind, Labels);
+}
+QString ComparisonModel::changeKindText(const QString &Kind) {
+  static constexpr DisplayLabel Labels[] = {
+      {"bytes", QT_TR_NOOP("Bytes")},
+      {"relocation", QT_TR_NOOP("Relocation")},
+      {"constants", QT_TR_NOOP("Constants")},
+      {"operands", QT_TR_NOOP("Operands")},
+      {"instructions", QT_TR_NOOP("Instructions")},
+      {"blocks", QT_TR_NOOP("Blocks")},
+      {"edges", QT_TR_NOOP("Control-flow edges")},
+      {"branch_inversion", QT_TR_NOOP("Branch inversion")},
+      {"calls", QT_TR_NOOP("Calls")},
+      {"loops", QT_TR_NOOP("Loops")},
+      {"entry", QT_TR_NOOP("Entry block")},
+      {"references", QT_TR_NOOP("References")}};
+  return displayLabel(Kind, Labels);
+}
+QString ComparisonModel::matchStepText(const QString &Step) {
+  static constexpr DisplayLabel Labels[] = {
+      {"manual", QT_TR_NOOP("Manual")},
+      {"import_name", QT_TR_NOOP("Import name")},
+      {"symbol_name", QT_TR_NOOP("Symbol name")},
+      {"exact_bytes", QT_TR_NOOP("Identical bytes")},
+      {"normalized_body", QT_TR_NOOP("Normalized body")},
+      {"mnemonics_graph", QT_TR_NOOP("Mnemonics and graph")},
+      {"graph_neighborhood", QT_TR_NOOP("Graph neighborhood")},
+      {"graph_top_down", QT_TR_NOOP("Top-down graph")},
+      {"graph_bottom_up", QT_TR_NOOP("Bottom-up graph")},
+      {"prime_product", QT_TR_NOOP("Mnemonic counts")},
+      {"string_references", QT_TR_NOOP("String references")},
+      {"import_calls", QT_TR_NOOP("Calls to imports")},
+      {"constants", QT_TR_NOOP("Constants")},
+      {"call_graph_position", QT_TR_NOOP("Call graph position")},
+      {"call_site", QT_TR_NOOP("Call site")},
+      {"neighborhood", QT_TR_NOOP("Caller and callee roles")},
+      {"similarity", QT_TR_NOOP("Similarity")},
+      {"data_reference", QT_TR_NOOP("Data references")},
+      {"address_site", QT_TR_NOOP("Address-taking site")},
+      {"inlined_tail_call", QT_TR_NOOP("Inlined tail call")},
+      {"stack_roles", QT_TR_NOOP("Stack roles")},
+      {"initializer_context", QT_TR_NOOP("Initializer context")},
+      {"data_initializer", QT_TR_NOOP("Data initializer")},
+      {"block_call_site", QT_TR_NOOP("Call site in block")}};
+  return displayLabel(Step, Labels);
 }
 
 QString ComparisonModel::functionNamesText(const QJsonObject &Function) {

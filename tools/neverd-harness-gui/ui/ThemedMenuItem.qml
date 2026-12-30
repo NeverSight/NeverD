@@ -12,6 +12,7 @@ MenuItem {
     topPadding: 4
     bottomPadding: 4
     readonly property bool lit: item.highlighted && item.enabled
+    property bool wrapLabel: false
     property string keyHint: ""
     property string glyph: ""
     property color ink: Theme.isFolderGlyph(glyph) ? Theme.folderInk
@@ -37,7 +38,8 @@ MenuItem {
             text: item.text
             font: item.font
             color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.menuText
-            elide: Text.ElideRight
+            wrapMode: item.wrapLabel ? Text.Wrap : Text.NoWrap
+            elide: item.wrapLabel ? Text.ElideNone : Text.ElideRight
             ThemedToolTip { visible: item.hovered && parent.truncated; text: item.text }
         }
         Text {

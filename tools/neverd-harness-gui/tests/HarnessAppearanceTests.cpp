@@ -2379,6 +2379,12 @@ ChatComposer {
   void updateSheetFollowsTheTransferAndKeepsItsActionsInside() {
     checkMainWindow(WindowCheck::Updates);
   }
+  void emptyWorkspaceHasOneWayToStart() {
+    checkMainWindow(WindowCheck::Welcome);
+  }
+  void unavailableProjectsStayReachableOnStartup() {
+    checkMainWindow(WindowCheck::Unavailable);
+  }
   void projectSidebarCanBeResized() { checkMainWindow(WindowCheck::Resize); }
   void compactCaptionAndProjectToggle() {
     checkMainWindow(WindowCheck::Caption);
@@ -3835,6 +3841,9 @@ ChatComposer {
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void memoryEditorStartsInTheNote() { checkMainWindow(WindowCheck::Memory); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
+  void objectApprovalFollowsTheRequestingChat() {
+    checkMainWindow(WindowCheck::ObjectApproval);
+  }
   void queueFromBothComposers() { checkMainWindow(WindowCheck::Queue); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -3855,6 +3864,8 @@ ChatComposer {
 
 private:
   enum class WindowCheck {
+    Welcome,
+    Unavailable,
     ModelForm,
     Updates,
     Resize,
@@ -3886,6 +3897,7 @@ private:
     NestedRepository,
     Source,
     Selection,
+    ObjectApproval,
     Queue,
     Steering,
     Repeat
@@ -5455,8 +5467,9 @@ private:
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    const bool liveChat =
-        check == WindowCheck::Steering || check == WindowCheck::Queue;
+    const bool liveChat = check == WindowCheck::Steering ||
+                          check == WindowCheck::Queue ||
+                          check == WindowCheck::ObjectApproval;
     if (check == WindowCheck::Source) {
       QFETCH(QString, language);
       QFETCH(QString, theme);
@@ -5471,16 +5484,31 @@ private:
     } else {
       QCOMPARE(useEnglish(appearance), QString{});
     }
+    const bool atStart =
+        check == WindowCheck::Welcome || check == WindowCheck::Unavailable;
+    if (check == WindowCheck::Unavailable) {
+      const QString folder = directory.filePath("away");
+      {
+        WorkspaceClient original(directory.path());
+        QString error;
+        QVERIFY2(original.initialize({}, error), qPrintable(error));
+        QVERIFY(original.createProject("Away", folder));
+        QVERIFY(original.prepareClose());
+      }
+      QVERIFY(QDir().rename(folder, directory.filePath("moved")));
+    }
     WorkspaceClient workspace(directory.path());
     QString error;
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
-    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
-    QVERIFY(workspace.saveRequest(""));
-    if (check != WindowCheck::SideChat)
-      QVERIFY(workspace.createSideChat());
-    workspace.setDraft("Only in main");
-    QVERIFY(workspace.saveRequest(""));
+    if (!atStart) {
+      QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+      workspace.setDraft(liveChat ? "每周例会" : "Before the fork");
+      QVERIFY(workspace.saveRequest(""));
+      if (check != WindowCheck::SideChat)
+        QVERIFY(workspace.createSideChat());
+      workspace.setDraft("Only in main");
+      QVERIFY(workspace.saveRequest(""));
+    }
     if (liveChat)
       QCoreApplication::processEvents(); // Flush setup notices before showing
                                          // the chat.
@@ -5503,8 +5531,9 @@ private:
     context->setContextProperty(
         "windowFrame", QVariantMap{{"shadowMargin", 0}, {"maximized", false}});
     context->setContextProperty("startupError", QString{});
-    context->setContextProperty("initialSidePanel",
-                                check == WindowCheck::SideChat ? "" : "chat");
+    context->setContextProperty(
+        "initialSidePanel",
+        atStart || check == WindowCheck::SideChat ? "" : "chat");
     QQmlComponent component(
         &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/Main.qml")));
     std::unique_ptr<QObject> root(component.create());
@@ -5529,6 +5558,64 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (atStart) {
+      const auto find = [&](const QString &name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      if (check == WindowCheck::Unavailable) {
+        QVERIFY(workspace.projects().isEmpty());
+        QCOMPARE(workspace.unavailableProjects().size(), 1);
+        QTRY_VERIFY(find("projectSidebar") && find("projectSidebarToggle"));
+        QVERIFY(!find("welcomeSettings"));
+        QVERIFY(workspace.removeProject(directory.filePath("away"), false));
+        QTRY_VERIFY(find("welcomeSettings") && !find("projectSidebar"));
+        return;
+      }
+      QTRY_VERIFY(find("welcomeCreate") && find("welcomeOpen"));
+      QVERIFY(!find("projectSidebar") && !find("projectSidebarResize"));
+      QVERIFY(!find("projectSidebarToggle") && !find("sidebarNewProject") &&
+              !find("sidebarOpenProject"));
+      auto *title = find("conversationTitle");
+      QVERIFY(title);
+      QCOMPARE(title->property("text").toString(), window->title());
+      auto *intro = find("welcomeIntroduction");
+      QVERIFY(intro);
+      QTRY_VERIFY(qAbs(intro->mapToScene(intro->boundingRect().center()).x() -
+                       window->width() / 2.) <= 1);
+      captureSheet(*window, engine, appearance, "welcome-start");
+      window->resize(800, 560);
+      QVERIFY(waitForFrame(*window));
+      for (const auto &[button, field] :
+           {std::pair{"welcomeShortcuts", "shortcutSearch"},
+            std::pair{"welcomeSettings", "settingsSearch"},
+            std::pair{"welcomeCreate", "newProjectName"}}) {
+        auto *control = find(button);
+        QVERIFY2(control, button);
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            control->mapToScene(control->boundingRect().center()).toPoint());
+        QTRY_VERIFY(find(field));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(field));
+      }
+      const auto toggle = [&]() {
+        QTest::keyClick(window, Qt::Key_B,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+      };
+      toggle(); // No hidden preference change when there is no list.
+      QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+      QTRY_VERIFY(find("projectSidebar") && find("projectSidebarToggle"));
+      QVERIFY(!find("welcomeSettings") && !find("welcomeShortcuts"));
+      toggle();
+      QTRY_VERIFY(!find("projectSidebar"));
+      QVERIFY(workspace.removeProject(directory.filePath("project"), false));
+      QTRY_VERIFY(find("welcomeSettings") && !find("projectSidebarToggle"));
+      QVERIFY(workspace.createProject("Other", directory.filePath("other")));
+      QTRY_VERIFY(find("projectSidebarToggle") && !find("projectSidebar"));
+      toggle();
+      QTRY_VERIFY(find("projectSidebar"));
+      return;
+    }
     if (check == WindowCheck::Updates) {
       auto *sheet = window->findChild<QObject *>("updateSheet");
       auto *updates = window->property("updates").value<QObject *>();
@@ -5605,6 +5692,70 @@ private:
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
       };
+      if (check == WindowCheck::ObjectApproval) {
+        // Exercise both QML bindings through the real workspace client.
+        // A single decline in the main chat must still prompt in its side chat.
+        QVERIFY(workspace.updateMemorySettings(true, false));
+        for (const auto *name : {"Notes.exe", "Layout.dll"}) {
+          QFile file(directory.filePath(name));
+          QVERIFY(file.open(QIODevice::WriteOnly));
+          QCOMPARE(file.write("fixture"), 7);
+        }
+        workspace.addObject(directory.filePath("Notes.exe"));
+        QTRY_VERIFY(!workspace.selectedObjectId().isEmpty());
+        const QJsonObject arguments{
+            {"source_object_id", workspace.selectedObjectId()},
+            {"path", "Layout.dll"},
+            {"reason", "排版时需要读取这份文件。"}};
+        const auto click = [&](const char *name) {
+          QTRY_VERIFY2(find(name), name);
+          QVERIFY(waitForFrame(*window));
+          const auto *item = find(name);
+          QVERIFY(item && item->isEnabled());
+          QTest::mouseClick(
+              window, Qt::LeftButton, {},
+              item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        for (const bool side : {false, true}) {
+          auto *editor = find(side ? "sideChatComposer" : "requestComposer");
+          QVERIFY(editor);
+          const auto before = model.Requests.size();
+          editor->forceActiveFocus();
+          editor->setProperty("text", side ? "再确认一下排版依赖。"
+                                           : "文档排版用到了哪些文件？");
+          QTest::keyClick(window, Qt::Key_Return);
+          QTRY_COMPARE(model.Requests.size(), before + 1);
+          model.respond(
+              before,
+              {{"type", "function_call"},
+               {"call_id", side ? "side" : "main"},
+               {"name", "add_analysis_object"},
+               {"arguments", QString::fromUtf8(QJsonDocument(arguments).toJson(
+                                 QJsonDocument::Compact))}});
+          QTRY_COMPARE(workspace.analysisObjectApprovals().size(), 1);
+          const auto request =
+              workspace.analysisObjectApprovals().first().toMap();
+          QCOMPARE(!request["sideChatId"].toString().isEmpty(), side);
+          QTRY_VERIFY(find("analysisObjectOptions"));
+          editor->setProperty("text", "保留这份草稿");
+          click("analysisObjectOptions");
+          QTRY_VERIFY(find("denyProjectObjects"));
+          captureSheet(*window, engine, appearance,
+                       side ? "side-approval" : "main-approval");
+          if (!side)
+            QTest::keyClick(window, Qt::Key_Escape);
+          click(side ? "denyProjectObjects" : "denyAnalysisObject");
+          QTRY_VERIFY(workspace.analysisObjectApprovals().isEmpty());
+          QCOMPARE(workspace.activeProject()["objectApprovalMode"].toString(),
+                   side ? "deny" : "inherit");
+          QVERIFY(!workspace.autoAddAnalysisObjects());
+          QTRY_COMPARE(model.Requests.size(), before + 2);
+          model.respond(before + 1, test::answer("只使用已添加的文件。"));
+          QTRY_VERIFY(!editor->property("chatRunning").toBool());
+          QCOMPARE(editor->property("text").toString(), "保留这份草稿");
+        }
+        return;
+      }
       if (check == WindowCheck::Queue) {
         for (const bool side : {false, true}) {
           auto *chat = side ? workspace.sideChat() : nullptr;
@@ -13117,14 +13268,26 @@ ComposerSurface {
         R"(
 import QtQuick
 import QtQuick.Layouts
+import NeverD.Harness
 Window {
+    id: host
     width: 320; height: 275; visible: true
+    color: Theme.content
+    LayoutMirroring.enabled: appearance.rightToLeft
+    LayoutMirroring.childrenInherit: true
+    property string pendingId: "sample"
+    property string answer: ""
+    property int answers: 0
     ColumnLayout {
         anchors.fill: parent
         ObjectApprovalCard {
             Layout.fillWidth: true
-            request: ({id: "sample", path: "/notes".repeat(20), project: "Canvas", projectPath: "/books",
+            request: ({id: host.pendingId, path: "/notes".repeat(20), project: "Canvas", projectPath: "/books",
                        reason: "Read this section. ".repeat(24)})
+            onDecision: (id, allowed, remember) => {
+                host.answer = [id, allowed, remember].join(":")
+                host.answers++
+            }
         }
         Item { Layout.fillWidth: true; Layout.preferredHeight: 85; objectName: "draft" }
     }
@@ -13160,6 +13323,146 @@ Window {
     QVERIFY(decline.right() <= allow.left());
     QVERIFY(allow.bottom() <= draft.top());
     QVERIFY(draft.bottom() <= window->height());
+    const auto arrow = rect("analysisObjectOptions");
+    QVERIFY(arrow.isValid() && arrow.left() == allow.right());
+    QCOMPARE(arrow.height(), allow.height());
+    const auto press = [&](const QString &name) {
+      const auto area = rect(name);
+      QVERIFY2(area.isValid(), qPrintable(name));
+      QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                        area.center().toPoint());
+    };
+    const auto choice = [&] { return window->property("answer").toString(); };
+    const auto count = [&] { return window->property("answers").toInt(); };
+    const auto menuOpen = [&] { return rect("allowThisObject").isValid(); };
+    press("approveAnalysisObject");
+    QCOMPARE(choice(), "sample:true:false");
+    press("denyAnalysisObject");
+    QCOMPARE(choice(), "sample:false:false");
+    QCOMPARE(count(), 2);
+    press("analysisObjectOptions");
+    QTRY_VERIFY(menuOpen());
+    QCOMPARE(count(), 2);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!menuOpen());
+    QCOMPARE(count(), 2);
+    // A request replaced while choosing a scope must not inherit a click.
+    press("analysisObjectOptions");
+    QTRY_VERIFY(menuOpen());
+    window->setProperty("pendingId", "second");
+    QTRY_VERIFY(!menuOpen());
+    QCOMPARE(count(), 2);
+    auto *approval =
+        visibleItem(window->contentItem(), "approveAnalysisObject");
+    QVERIFY(approval);
+    approval->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_VERIFY(menuOpen());
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(choice(), "second:true:false");
+    QTRY_VERIFY(!menuOpen());
+    QCOMPARE(count(), 3);
+    approval->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(choice(), "second:false:false");
+    QCOMPARE(count(), 4);
+    const auto pressAt = rect("approveAnalysisObject").center().toPoint();
+    QTest::mousePress(window, Qt::LeftButton, {}, pressAt);
+    window->setProperty("pendingId", "third");
+    QTest::mouseRelease(window, Qt::LeftButton, {}, pressAt);
+    QCOMPARE(count(), 4);
+    // Holding a key after deciding on the previous file must not decide
+    // on a new request that just took its place.
+    approval->forceActiveFocus();
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Escape}) {
+      QKeyEvent repeat(QEvent::KeyPress, key, Qt::NoModifier, {}, true);
+      QCoreApplication::sendEvent(window, &repeat);
+      QCOMPARE(count(), 4);
+    }
+    QTest::keyClick(window, Qt::Key_Return);
+    QCOMPARE(count(), 5);
+    QCOMPARE(choice(), "third:true:false");
+    window->resize(860, 395);
+    QVERIFY(waitForFrame(*window));
+    int expected = count();
+    for (const auto &[command, answer] :
+         {std::pair{"allowThisObject", "third:true:false"},
+          std::pair{"denyThisObject", "third:false:false"},
+          std::pair{"allowProjectObjects", "third:true:true"},
+          std::pair{"denyProjectObjects", "third:false:true"}}) {
+      press("analysisObjectOptions");
+      QTRY_VERIFY(menuOpen());
+      QVERIFY(waitForFrame(*window));
+      QCOMPARE(count(), expected);
+      QVERIFY(!rect("analysisObjectOptions").intersects(rect(command)));
+      press(command);
+      QTRY_VERIFY(!menuOpen());
+      QCOMPARE(choice(), answer);
+      ++expected;
+      QCOMPARE(count(), expected);
+    }
+    press("approveAnalysisObject");
+    QCOMPARE(choice(), "third:true:false");
+    auto *card =
+        visibleItem(window->contentItem(), "analysisObjectApprovalCard");
+    QVERIFY(card);
+    const auto prefs = appearance.preferences();
+    for (const auto *language : {"de", "fr", "ru", "es", "it", "zh-CN", "zh-TW",
+                                 "ja", "ko", "ar", "en"}) {
+      auto values = prefs;
+      values["language"] = language;
+      QCOMPARE(appearance.save(values), QString{});
+      engine.retranslate();
+      window->resize(300, 398);
+      QVERIFY(waitForFrame(*window));
+      const auto yes = rect("approveAnalysisObject");
+      const auto no = rect("denyAnalysisObject");
+      const auto more = rect("analysisObjectOptions");
+      QVERIFY2(yes.isValid() && no.isValid() && more.isValid(), language);
+      QVERIFY2(!yes.intersects(no) && !more.intersects(yes) &&
+                   !more.intersects(no) && rect("approvalDetails").isValid(),
+               language);
+      const auto area = window->contentItem()->boundingRect();
+      QVERIFY2(yes.bottom() <= rect("draft").top() && area.contains(yes) &&
+                   area.contains(no) && area.contains(more),
+               language);
+      QCOMPARE(more.center().x() < yes.center().x(), appearance.rightToLeft());
+      press("analysisObjectOptions");
+      QTRY_VERIFY(menuOpen());
+      QVERIFY(waitForFrame(*window));
+      for (const auto *item : {"allowThisObject", "denyThisObject",
+                               "allowProjectObjects", "denyProjectObjects"})
+        QVERIFY2(area.contains(rect(item)) && rect(item).isValid(), language);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!menuOpen());
+      QCOMPARE(rect("approveAnalysisObject"), yes);
+      QCOMPARE(rect("denyAnalysisObject"), no);
+    }
+    QCOMPARE(appearance.save(prefs), QString{});
+    engine.retranslate();
+    if (qEnvironmentVariableIsSet("NEVERD_HARNESS_UI_CAPTURES")) {
+      card->setProperty(
+          "request",
+          QVariantMap{
+              {"id", "preview"},
+              {"path",
+               R"(C:\Projects\Canvas\out\release\runtime\layout\CanvasText.dll)"},
+              {"project", "Canvas"},
+              {"projectPath", R"(C:\Projects\Canvas)"},
+              {"source", "Canvas.exe"},
+              {"reason", "Canvas uses this library to lay out text."}});
+      captureSheet(*window, engine, appearance, "approval-once");
+      auto preview = prefs;
+      preview["language"] = "zh-CN";
+      preview["interfacePx"] = 14;
+      QCOMPARE(appearance.save(preview), QString{});
+      engine.retranslate();
+      window->resize(1080, 736);
+      QVERIFY(waitForFrame(*window));
+      press("analysisObjectOptions");
+      QTRY_VERIFY(menuOpen());
+      captureSheet(*window, engine, appearance, "approval-options");
+    }
   }
 
   void toolSourcesKeepActionsAndNewArgumentsInView() {
@@ -14175,7 +14478,14 @@ ApplicationWindow {
             })
             readonly property string additionalInstructions: savedPrompts.global.text
             property string activeId: "p"
-            property var activeProject: ({name: "Sample", sessionId: "", sessionTitle: "Review the notes"})
+            property var activeProject: ({id: "p", name: "Sample", directory: "/study",
+                objectApprovalMode: "inherit", sessionId: "", sessionTitle: "Review the notes"})
+            function updateProjectWorkspaceSettings(share, light, path, autoAdd, id, mode) {
+                if (busy || id !== activeId) return false
+                autoAddAnalysisObjects = autoAdd
+                activeProject = Object.assign({}, activeProject, {objectApprovalMode: mode})
+                return true
+            }
             function promptSettings() {
                 return Object.assign({projectId: activeId, sessionId: activeProject.sessionId,
                                       projectName: activeProject.name, sessionTitle: activeProject.sessionTitle},
@@ -14231,6 +14541,13 @@ ApplicationWindow {
       QCoreApplication::processEvents();
     };
     QTRY_VERIFY(find("settingsSearch"));
+    auto *projectMode = find("settingsProjectObjectApproval");
+    auto *globalMode = find("settingsObjectApproval");
+    QVERIFY(projectMode && globalMode);
+    QCOMPARE(projectMode->property("currentIndex").toInt(), 0);
+    QCOMPARE(globalMode->property("currentIndex").toInt(), 0);
+    QVERIFY(projectMode->setProperty("currentIndex", 2));
+    QVERIFY(find("saveWorkspaceSettings")->isEnabled());
     auto *followUp = find("settingsFollowUp");
     QVERIFY(followUp);
     QCOMPARE(followUp->property("currentIndex").toInt(), 0);
@@ -14242,6 +14559,7 @@ ApplicationWindow {
     QCOMPARE(appearance.preferences()["followUp"], "queue");
     QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
     QTRY_COMPARE(followUp->property("currentIndex").toInt(), 0);
+    QCOMPARE(projectMode->property("currentIndex").toInt(), 0);
     // The popup can already be visible while the choices still have zero width.
     QVERIFY(waitForFrame(*view));
     QVERIFY(followUp->width() > 0);
@@ -14260,6 +14578,54 @@ ApplicationWindow {
     auto *access = find("toolAccessButton");
     auto *backend = window->findChild<QObject *>("generalBackend");
     QVERIFY(access && backend);
+    const auto mode = [&] {
+      return backend->property("activeProject")
+          .toMap()["objectApprovalMode"]
+          .toString();
+    };
+    QVERIFY(projectMode->setProperty("currentIndex", 3));
+    backend->setProperty("busy", true);
+    click("saveWorkspaceSettings");
+    QVERIFY(find("settingsSearch"));
+    QCOMPARE(mode(), "inherit");
+    backend->setProperty("busy", false);
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(mode(), "deny");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_VERIFY(find("settingsSearch"));
+    QCOMPARE(projectMode->property("currentIndex").toInt(), 3);
+    QCOMPARE(globalMode->property("currentIndex").toInt(), 0);
+    // A language refresh replaces the labels, not the saved permission or
+    // choices the user has not yet applied. Check nonzero rows in each list.
+    {
+      auto *channel = find("settingsUpdateChannel");
+      QVERIFY(channel && channel->setProperty("currentIndex", 1));
+      QVERIFY(globalMode->setProperty("currentIndex", 1));
+      const auto original = appearance.preferences();
+      for (const auto *language : {"zh-CN", "ar", "de", "en"}) {
+        auto translated = original;
+        translated["language"] = language;
+        QCOMPARE(appearance.save(translated), QString{});
+        engine.retranslate();
+        QVERIFY(waitForFrame(*view));
+        QCOMPARE(globalMode->property("currentIndex").toInt(), 1);
+        QCOMPARE(projectMode->property("currentIndex").toInt(), 3);
+        QCOMPARE(projectMode->property("currentText").toString(),
+                 QCoreApplication::translate("WorkspaceSettings",
+                                             "Decline automatically"));
+        QCOMPARE(channel->property("currentIndex").toInt(), 1);
+        QCOMPARE(followUp->property("currentIndex").toInt(), 1);
+        QCOMPARE(mode(), "deny");
+      }
+      QCOMPARE(appearance.save(original), QString{});
+      engine.retranslate();
+      QVERIFY(channel->setProperty("currentIndex", 0));
+      QVERIFY(globalMode->setProperty("currentIndex", 0));
+    }
+    QVERIFY(waitForFrame(*view));
+    captureSheet(*view, engine, appearance, "approval-settings");
+    QCOMPARE(projectMode->property("currentIndex").toInt(), 3);
     const auto choose = [&] {
       QVERIFY(QMetaObject::invokeMethod(access, "chosen",
                                         Q_ARG(QString, "read-only")));

@@ -624,6 +624,117 @@ TEST_F(ObjectInspector,
       "read_only");
 }
 
+TEST_F(ObjectInspector, StoredFieldsResolveOnDiskAndRequireSignatureConsent) {
+  const auto Source = test::certificatePE();
+  write("signed.exe", Source);
+  const auto Headers = query("signed.exe", json::Object{{"table", "headers"}});
+  ASSERT_GT(Headers.getInteger("total").value_or(0), 30);
+  for (const auto &Value : *Headers.getArray("rows")) {
+    const auto &Header = *Value.getAsObject();
+    EXPECT_EQ(Header.getBoolean("editable"), false);
+    const auto *Copy = Header.getObject("copy_edit");
+    ASSERT_NE(Copy, nullptr) << Header.getString("name")->str();
+    EXPECT_EQ(Copy->getString("table"), "headers");
+    EXPECT_EQ(Copy->getString("format"), "uint");
+  }
+  const auto Dirs = query("signed.exe", json::Object{{"table", "directories"}});
+  EXPECT_FALSE(row(Dirs, 4).get("copy_edit"));
+  const auto Prepared =
+      query("signed.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  auto *Ops = Plan.getArray("operations");
+  const auto Add = [&](StringRef ID, StringRef New) {
+    const auto Report =
+        query("signed.exe", json::Object{{"table", "headers"}, {"field", ID}});
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    Ops->push_back(json::Object{{"kind", "stored_field"},
+                                {"table", "headers"},
+                                {"field", ID},
+                                {"old_bytes", *row(Report).get("bytes")},
+                                {"new_bytes", New}});
+  };
+  Add("pe.optional.MajorLinkerVersion", "0c");
+  Add("pe.optional.MajorOperatingSystemVersion", "0a00");
+  Add("coff.header.TimeDateStamp", "04030201");
+  Add("pe.optional.ImageBase", "0000008001000000");
+  const auto Apply = [&](bool Confirm) {
+    return query("signed.exe",
+                 json::Object{{"action", "apply"},
+                              {"plan", json::Object(Plan)},
+                              {"acknowledge_signature_impact", Confirm},
+                              {"output", path("copy.exe")}});
+  };
+  EXPECT_EQ(code(Apply(false)), "input_signed");
+  EXPECT_FALSE(sys::fs::exists(path("copy.exe")));
+  auto &Op = *Ops->front().getAsObject();
+  Op["kind"] = "field";
+  EXPECT_EQ(code(Apply(true)), "input_signed");
+  Op["kind"] = "stored_field";
+  Op["table"] = "sections";
+  EXPECT_EQ(code(Apply(true)), "read_only");
+  Op["table"] = "headers";
+  Op["old_bytes"] = "ff";
+  EXPECT_EQ(code(Apply(true)), "stale_plan");
+  Op["old_bytes"] = "00";
+  Op["new_bytes"] = "0100";
+  EXPECT_EQ(code(Apply(true)), "invalid_plan");
+  Op["new_bytes"] = "0c";
+  EXPECT_FALSE(sys::fs::exists(path("copy.exe")));
+  auto Result = Apply(true);
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  EXPECT_EQ(Result.getString("signature_impact"), "may_be_invalid");
+  auto Expected = Source;
+  test::nativePut(Expected, 0x98 + 2, 12, 1);
+  test::nativePut(Expected, 0x98 + 40, 10, 2);
+  test::nativePut(Expected, 0x88, 0x1020304, 4);
+  test::nativePut(Expected, 0x98 + 24, 0x180000000, 8);
+  auto Copy = MemoryBuffer::getFile(path("copy.exe"));
+  auto Original = MemoryBuffer::getFile(path("signed.exe"));
+  ASSERT_TRUE(Copy && Original);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+  EXPECT_EQ((*Original)->getBuffer(), Source);
+  EXPECT_EQ(code(Apply(true)), "destination_exists");
+}
+
+TEST_F(ObjectInspector, ExplicitChecksumWinsAndInvalidHeadersDoNotPublish) {
+  const auto Source = test::peUserMetadata();
+  write("input.exe", Source);
+  const auto Prepared = query("input.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  auto *Ops = Plan.getArray("operations");
+  Ops->push_back(json::Object{{"kind", "stored_field"},
+                              {"table", "headers"},
+                              {"field", "pe.optional.CheckSum"},
+                              {"old_bytes", "01000000"},
+                              {"new_bytes", "34120000"}});
+  const auto Apply = [&] {
+    return query("input.exe", json::Object{{"action", "apply"},
+                                           {"plan", json::Object(Plan)},
+                                           {"output", path("output.exe")}});
+  };
+  Ops->push_back(json::Object{{"kind", "stored_field"},
+                              {"table", "headers"},
+                              {"field", "pe.optional.Magic"},
+                              {"old_bytes", "0b02"},
+                              {"new_bytes", "ffff"}});
+  EXPECT_NE(Apply().getString("status"), "ok");
+  EXPECT_FALSE(sys::fs::exists(path("output.exe")));
+  Ops->pop_back();
+  Ops->push_back(json::Object{{"field", "pe.optional.MinorImageVersion"},
+                              {"old_bytes", "0000"},
+                              {"new_bytes", "0c00"}});
+  const auto Result = Apply();
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  auto Expected = Source;
+  test::nativePut(Expected, 0x98 + 64, 0x1234, 4);
+  test::nativePut(Expected, 0x98 + 46, 12, 2);
+  auto Copy = MemoryBuffer::getFile(path("output.exe"));
+  ASSERT_TRUE(Copy);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+}
+
 TEST_F(ObjectInspector, OnlyTheFixedPEVersionValuesChange) {
   if (tool("llvm-rc").empty() || tool("lld-link").empty())
     GTEST_SKIP() << "llvm-rc or lld-link is unavailable";

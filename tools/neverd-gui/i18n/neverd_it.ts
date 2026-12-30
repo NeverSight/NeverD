@@ -1011,10 +1011,6 @@
         <translation>Definisci istruzioni a partire dall'indirizzo corrente</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>Revisione offline dei &amp;pacchetti...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>Esamina le evidenze locali dei pacchetti e le revisioni degli analisti</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>Valore statico del registro...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>Confronta &amp;binari…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>Confronta due binari, esamina le modifiche e la corrispondenza tra funzioni</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>Tracciare funzioni ed esaminare prove contraddittorie tra confronti salvati</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>Grafo di confronto delle &amp;versioni…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>Aggiungi sezione di analisi...</translation>
     </message>
@@ -1487,16 +1475,28 @@
         <translation>Ispeziona file oggetto…</translation>
     </message>
     <message>
-        <source>Inspect an object file or artifact folder</source>
-        <translation>Ispeziona un file oggetto o una cartella di artefatti</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>Ispettore oggetti</translation>
     </message>
     <message>
         <source>Jump to a line or instruction PC</source>
         <translation>Vai a una riga o al PC di un’istruzione</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>Confronta &amp;binari</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Ispeziona un file oggetto o una cartella di artefatti</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>Revisione offline dei &amp;pacchetti</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>Grafo di confronto delle &amp;versioni</translation>
     </message>
 </context>
 <context>
@@ -7230,6 +7230,38 @@ Dopo:
         <source>Bytecode</source>
         <translation>Bytecode</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>Confronto binario</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>Rilascia per confrontare questi file</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>Rilascia per ispezionare la cartella</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>Rilascia per ispezionare l’oggetto</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>Rilascia per aprire la revisione offline dei pacchetti</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>Rilascia per aprire il grafo delle versioni</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>Revisione offline dei pacchetti</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>Grafo di confronto delle versioni</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7252,6 +7284,10 @@ Raw bytes: %1</source>
 Byte grezzi: %1</translation>
     </message>
     <message>
+        <source>%1 bytes</source>
+        <translation>%1 byte</translation>
+    </message>
+    <message>
         <source>%1–%2 of %3</source>
         <translation>%1–%2 di %3</translation>
     </message>
@@ -7270,6 +7306,14 @@ Byte grezzi: %1</translation>
     <message>
         <source>Cancelled</source>
         <translation>Annullato</translation>
+    </message>
+    <message>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>Le modifiche potrebbero invalidare la firma della copia. Il file originale non verrà modificato.</translation>
+    </message>
+    <message>
+        <source>Compare with original</source>
+        <translation>Confronta con originale</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7298,6 +7342,10 @@ Byte grezzi: %1</translation>
     <message>
         <source>Enter %1 hexadecimal byte pairs.</source>
         <translation>Inserisci %1 coppie di cifre esadecimali.</translation>
+    </message>
+    <message>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>Inserisci un valore da 0 a %1 in decimale o esadecimale (0x…).</translation>
     </message>
     <message>
         <source>Entry %1</source>
@@ -7636,10 +7684,6 @@ Destinazione: %1</translation>
         <translation>Inserisci %1 caratteri ASCII stampabili.</translation>
     </message>
     <message>
-        <source>Enter a number from 0 to 65535.</source>
-        <translation>Inserisci un numero da 0 a 65535.</translation>
-    </message>
-    <message>
         <source>Modified fields: %1</source>
         <translation>Campi modificati: %1</translation>
     </message>
@@ -7674,6 +7718,10 @@ Destinazione: %1</translation>
     <message>
         <source>Save changes to %1 as a new file?</source>
         <translation>Salvare le modifiche a %1 in un nuovo file?</translation>
+    </message>
+    <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>%1 salvato · La firma potrebbe non essere valida</translation>
     </message>
     <message>
         <source>Saved a validated copy: %1</source>
@@ -8998,10 +9046,6 @@ Destinazione: %1</translation>
         <translation>Lettura delle evidenze offline entro i limiti…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Anteprima: %1 artefatti, %2 byte. L'acquisizione legge i byte locali; sorgente e nomi restano privati.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>%1 risultati · %2 decisioni dell'analista · copertura parziale · head %3</translation>
     </message>
@@ -9044,6 +9088,158 @@ Destinazione: %1</translation>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>Scartare le asserzioni dell'analista non salvate e continuare?</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>Rilascia qui un pacchetto, un manifesto o una cartella</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>Anteprima: %1. La revisione sottostante non cambia fino all’acquisizione.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>Avviso</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>Corrispondenze degli avvisi</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>Dichiarazione dell’analista</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>Valuta le evidenze selezionate per vedere qui i risultati.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>Attestazione</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>Metadati di attestazione</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>Comportamento</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>Confronto comportamenti</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Confronto</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>Identità in conflitto</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>Copertura</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>Solo dichiarazione</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Dettagli</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>Identità dichiarata</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>Identità incompleta</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Input</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>Ispeziona l’archivio, poi seleziona un manifesto.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>Installazione</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>Tracce di installazione</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>Integrità</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>Inventario</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>Confronto inventari</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>Voce di inventario</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>Non esaminato</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>Digest originale nell’attestazione</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>Integrità del file originale</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>Evidenze parziali</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>Solo selezione</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>Comportamento del sorgente</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>Avvisi senza corrispondenza</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>Artefatti: %1 · Byte: %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>L’acquisizione legge i dati locali. Il codice sorgente e i nomi restano privati.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>Voce dell’archivio</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>File acquisito</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>File di blocco npm</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>Esito</translation>
     </message>
 </context>
 <context>
@@ -10685,10 +10881,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 Registra la corrispondenza scelta. Annulla ripristina le coppie precedenti.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 funzioni · Seleziona una riga per esaminare l'abbinamento corrente.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 è già abbinata a questa funzione.</translation>
     </message>
@@ -10799,14 +10991,6 @@ Registra la corrispondenza scelta. Annulla ripristina le coppie precedenti.</tra
         <translation>Ordina funzioni</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>Il confronto è cambiato. Chiudi questa finestra e scegli di nuovo la funzione.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>Il processo di confronto non è disponibile. Chiudi questa finestra e riprova il confronto.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>Questa funzione non ha un gruppo di ambiguità conservato. Scegli Tutte le funzioni per selezionare una controparte.</translation>
     </message>
@@ -10817,6 +11001,18 @@ Registra la corrispondenza scelta. Annulla ripristina le coppie precedenti.</tra
     <message>
         <source>secondary</source>
         <translation>secondario</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>Il confronto è cambiato. Seleziona di nuovo la funzione.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>Il processo di confronto non è disponibile. Riprova il confronto.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>Funzioni: %1 · Seleziona una riga per esaminarne l’associazione attuale.</translation>
     </message>
 </context>
 <context>
@@ -10866,6 +11062,10 @@ La corrispondenza strutturale non dimostra l'equivalenza semantica né la presen
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>%1 corrispondenti  ·  %2 modificate  ·  %3 ambigue  ·  %4 / %5 senza corrispondenza  ·  %6 / %7 incomplete  ·  %8 incerti</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>Aggiungi al grafo delle versioni</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11078,6 +11278,10 @@ Copertura: %7</translation>
         <translation>Confronto NeverD (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>Modifica successiva</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>Nessuna controparte accettata. Esamina i candidati ambigui o scegli una coppia manualmente.</translation>
     </message>
@@ -11088,6 +11292,10 @@ Copertura: %7</translation>
     <message>
         <source>Pair with…</source>
         <translation>Abbina a…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Modifica precedente</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11192,6 +11400,10 @@ Copertura: %7</translation>
     <message>
         <source>Starting comparison worker…</source>
         <translation>Avvio del processo di confronto…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>Scambia lati</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11352,6 +11564,38 @@ Identità dei riferimenti: non risolte. Alcune destinazioni di chiamate o dati n
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>Estende le regioni condivise oltre le chiamate dirette con destinazioni associate. I risultati dipendono dalle coppie di funzioni attuali e vengono ricalcolati quando cambiano. Il comportamento delle chiamate non viene convalidato.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>Scartare le modifiche non salvate di questo confronto?</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>Salva il confronto corrente prima di sostituirlo.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>Copia istruzione dal file principale</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>Copia istruzione dal file secondario</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Input</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>Abbinamento</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Revisione</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Indietro</translation>
     </message>
 </context>
 <context>
@@ -12538,6 +12782,162 @@ Ogni uso di un parametro proiettato legge gli stessi bit meno significativi. Il 
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>Stessa posizione della chiamata in blocchi di base univoci e completi di chiamanti abbinati in modo indipendente</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>Punto di acquisizione dell’indirizzo</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>Grafo dal basso in alto</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>Inversione del ramo</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>Posizione nel grafo delle chiamate</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>Punto di chiamata</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>Punto di chiamata nel blocco</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>Ruoli di chiamante e chiamato</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>Chiamate</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>Chiamate a funzioni importate</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>Costante modificata</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>Costanti</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>Archi del flusso di controllo</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>Inizializzatore dei dati</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>Riferimenti ai dati</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Eliminata</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>Blocco di ingresso</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>Vicinato nel grafo</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>Identica</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>Byte identici</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>Nome importato</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>Contesto di inizializzazione</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>Chiamata in coda incorporata</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>Inserita</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>Cicli</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Manuale</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>Frequenza dei mnemonici</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>Mnemonici e grafo</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>Spostata</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>Corpo normalizzato</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>Operando modificato</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>Operandi</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>Riferimenti</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>Rilocazione</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>Sostituita</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>Ruoli nello stack</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>Riferimenti a stringhe</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>Nome del simbolo</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>Grafo dall’alto in basso</translation>
     </message>
 </context>
 <context>
@@ -13896,10 +14296,6 @@ SHA-256 secondario: %3
         <translation> · non salvato</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>%1 istantanee · %2 confronti di origine · %3 funzioni · %4 gruppi di conflitti · %5 rapporti incompleti%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>&amp;Aggiungi confronti…</translation>
     </message>
@@ -14026,6 +14422,10 @@ SHA-256 secondario: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>Diagramma della pagina corrente dei rapporti di origine; la disposizione non indica l'ordine delle versioni.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>Solo differenze</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14462,6 +14862,42 @@ Ambiguità e decisioni manuali rimangono locali al rapporto. Le ipotesi di regio
     <message>
         <source>All SSA spans</source>
         <translation>Tutti i frammenti SSA</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>Revisione dell’analisi</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>Confronta istantanee</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>Nessuna corrispondenza in questo rapporto.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Percorso</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>Impossibile trovare la coppia salvata.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>Numero di funzioni</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>Istantanee: %1 · Rapporti di origine: %2 · Funzioni: %3 · Gruppi di conflitti: %4 · Rapporti incompleti: %5%6</translation>
     </message>
 </context>
 <context>

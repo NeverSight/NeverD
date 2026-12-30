@@ -64,7 +64,9 @@ Un plan versión 1 vincula el SHA-256 original y el perfil, además del corte, c
 
 La CLI y el proceso de trabajo conservan el protocolo de planes de edición. En el entorno de trabajo se editan los campos directamente, sin una fase de preparación ni comandos para importar, exportar o previsualizar planes. El exportador vuelve a leer la salida temporal y conserva el original. `changes` incluye los bytes exactos modificados y la suma de comprobación PE no nula que se recalcule. Un plan vacío que conserva los bytes incluye relleno y datos finales.
 
-En los archivos PE sin firma que admiten la edición, `MajorImageVersion` y `MinorImageVersion` de la cabecera opcional aceptan enteros de 0 a 65535. En los recursos de versión compatibles puedes editar los campos fijos `FileVersion` y `ProductVersion` con el formato `a.b.c.d`. Cada componente admite el mismo intervalo. Los campos de texto del mismo nombre no cambian. Los campos de cabecera que afectan a la carga siguen siendo de solo lectura.
+En los archivos PE sin firma que admiten la edición, `MajorImageVersion` y `MinorImageVersion` de la cabecera opcional aceptan enteros de 0 a 65535. En los recursos de versión compatibles puedes editar los campos fijos `FileVersion` y `ProductVersion` con el formato `a.b.c.d`. Cada componente admite el mismo intervalo. Los campos de texto del mismo nombre no cambian.
+
+Los campos con `copy_edit` se editan sin cambiar su tamaño. Introduce números en decimal o con 0x. Se respeta el orden de bytes. En un PE con tabla de certificados hay que confirmar cada guardado, ya que la firma de la copia podría quedar invalidada. El original y los datos del certificado no cambian. **Comparar con el original** abre los pares admitidos.
 
 La edición nativa estructurada se aplica a los metadatos no firmados de PE y Mach-O validados, a la sección de metadatos COFF que puede descartar el enlazador y a las notas ELF no asignadas. Al exportar una nota SBF v0 se comparan la imagen VM heredada, la entrada, las funciones y las reubicaciones. Las anotaciones locales EVM acotadas conservan el bytecode de creación y ejecución y el estado del compromiso.
 
@@ -72,7 +74,7 @@ Un GGUF individual usa `gguf_reconstruction` de forma explícita con `keep`, `re
 
 ## Compatibilidad y límites
 
-`neverd objdump --capabilities` muestra inspección, extracción, previsualización y escritura por familia de entrada, contenedor, perfil, arquitectura y tipo de archivo. El perfil determina el alcance de la escritura estructurada. Los artefactos nativos firmados, GGUF dividido y SBF v1–v4 son de solo lectura para las modificaciones estructuradas.
+`neverd objdump --capabilities` muestra inspección, extracción, previsualización y escritura por familia de entrada, contenedor, perfil, arquitectura y tipo de archivo. El perfil determina el alcance de la escritura estructurada. GGUF dividido y SBF v1–v4 son de solo lectura para las modificaciones estructuradas.
 
 La entrada en bruto requiere un mapa explícito. Un archivo debe tener un miembro integrado seleccionable sin ambigüedad y los archivos thin enumeran referencias externas. Se puede inspeccionar un DEX de un APK o un Mach-O seleccionado en una `.app` o IPA admitida. Los paquetes Web requieren el perfil exacto del productor y un directorio nuevo para los perfiles con exportación. Las tablas de desenrollado y depuración, la exportación independiente de caché dyld, los contenedores externos de firmware y la reordenación de secciones nativas tienen entradas separadas.
 

@@ -7834,6 +7834,15 @@ tabs and returning to the saved result. In `NeverDGuiNativeUi`, run
 `NeverDHarness.Interactions`, `longDocumentJsonPagesKeepTheStoredBytes`
 compares a multi-page preview and the original stored result separately.
 
+`NeverDGuiController` covers Quick Start, the four review tabs and drop
+order. With a real worker, `reviewInputsShareTheDesktop` follows local
+fixtures from a file and folder through package preview, explicit comparison
+and a saved report in the version graph. Set `NEVERD_REVIEW_CAPTURES` to an
+empty output directory to inspect the five themes. Run `NeverDGuiObjectInspector`,
+`NeverDGuiWebReview`, `NeverDGuiComparison` and `NeverDGuiLineage` for each
+tool. Check that hiding a tab preserves work and cancelling exit keeps
+unsaved changes.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.

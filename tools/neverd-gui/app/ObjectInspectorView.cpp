@@ -26,6 +26,8 @@
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
+#include "neverd/object/Limits.h"
+
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -65,6 +67,7 @@
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace neverd::gui {
@@ -120,17 +123,17 @@ QString formatLocation(const QJsonObject &Loc,
 }
 
 quint64 editWidth(const QJsonObject &Row) {
-  if (!Row["editable"].toBool())
+  if (!Row["editable"].toBool() && !Row["copy_edit"].isObject())
     return 0;
   const auto Size = location(Row, "encoding", QStringLiteral("file"))["size"]
                         .toString()
                         .toULongLong(nullptr, 0);
-  return Size <= 4096 ? Size : 0;
+  return Size <= ::neverd::object::limits::kMaxFieldBytes ? Size : 0;
 }
 
 // Formatting a value belongs to the view. The worker still decides which
 // fields are writable and rechecks the original bytes before saving a copy.
-enum class ValueForm { Text, Hex, Number, Version };
+enum class ValueForm { Text, Hex, Number, Little, Big, Version };
 
 ValueForm valueForm(const QJsonObject &Row, const QString &Hex) {
   const auto Format = Row["evidence"].toObject()["edit_format"].toString();
@@ -138,6 +141,11 @@ ValueForm valueForm(const QJsonObject &Row, const QString &Hex) {
     return ValueForm::Number;
   if (Format == "version")
     return ValueForm::Version;
+  const auto Copy = Row["copy_edit"].toObject()["format"].toString();
+  if (Copy == "uint")
+    return Row["byte_order"] == "big" ? ValueForm::Big : ValueForm::Little;
+  if (Copy == "record")
+    return ValueForm::Hex;
   const auto Bytes = QByteArray::fromHex(Hex.toLatin1());
   return std::all_of(Bytes.cbegin(), Bytes.cend(),
                      [](char C) { return C >= ' ' && C <= '~'; })
@@ -153,7 +161,17 @@ QString formatValue(ValueForm Form, const QString &Hex) {
   case ValueForm::Hex:
     return QString::fromLatin1(Bytes.toHex(' '));
   case ValueForm::Number:
-    return QString::number(qFromLittleEndian<quint16>(Bytes.constData()));
+  case ValueForm::Little:
+  case ValueForm::Big: {
+    quint64 Value = 0;
+    for (qsizetype I = 0; I < Bytes.size(); ++I) {
+      const auto Index = Form == ValueForm::Big ? I : Bytes.size() - 1 - I;
+      Value = (Value << 8) | static_cast<quint8>(Bytes.at(Index));
+    }
+    return Form == ValueForm::Number
+               ? QString::number(Value)
+               : QStringLiteral("0x") + QString::number(Value, 16);
+  }
   case ValueForm::Version: {
     // Each PE version DWORD holds the earlier component in the high word.
     QStringList Parts;
@@ -166,6 +184,11 @@ QString formatValue(ValueForm Form, const QString &Hex) {
   Q_UNREACHABLE();
 }
 
+quint64 maximumValue(qsizetype Width) {
+  Q_ASSERT(Width > 0 && Width <= qsizetype(sizeof(quint64)));
+  return std::numeric_limits<quint64>::max() >> ((sizeof(quint64) - Width) * 8);
+}
+
 QString valueHint(ValueForm Form, qsizetype Width) {
   switch (Form) {
   case ValueForm::Text:
@@ -175,7 +198,11 @@ QString valueHint(ValueForm Form, qsizetype Width) {
     return ObjectInspectorView::tr("Enter %1 hexadecimal byte pairs.")
         .arg(Width);
   case ValueForm::Number:
-    return ObjectInspectorView::tr("Enter a number from 0 to 65535.");
+  case ValueForm::Little:
+  case ValueForm::Big:
+    return ObjectInspectorView::tr(
+               "Enter 0 to %1 in decimal or hexadecimal (0x…).")
+        .arg(maximumValue(Width));
   case ValueForm::Version:
     return ObjectInspectorView::tr(
         "Use four numbers from 0 to 65535, e.g. 1.0.0.0.");
@@ -201,23 +228,33 @@ QString encodeValue(ValueForm Form, QString Text, qsizetype Width) {
       return {};
     return QString::fromLatin1(Text.toLatin1().toHex());
   case ValueForm::Number:
+  case ValueForm::Little:
+  case ValueForm::Big: {
+    Text = Text.trimmed();
+    const bool Hex = Text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
+    bool OK = false;
+    auto Value = Text.toULongLong(&OK, Hex ? 16 : 10);
+    if (!OK || Value > maximumValue(Width))
+      return {};
+    QByteArray Bytes(Width, Qt::Uninitialized);
+    for (qsizetype I = 0; I < Width; ++I) {
+      Bytes[Form == ValueForm::Big ? Width - 1 - I : I] =
+          static_cast<char>(Value & 0xff);
+      Value >>= 8;
+    }
+    return QString::fromLatin1(Bytes.toHex());
+  }
   case ValueForm::Version: {
     const auto Parts = Text.trimmed().split(QLatin1Char('.'));
-    if (Parts.size() != (Form == ValueForm::Number ? 1 : 4))
+    if (Parts.size() != 4)
       return {};
-    QByteArray Bytes(Parts.size() * 2, Qt::Uninitialized);
+    QByteArray Bytes(8, Qt::Uninitialized);
     for (int I = 0; I < Parts.size(); ++I) {
-      const auto &Part = Parts.at(I);
-      const int Base = Form == ValueForm::Number &&
-                               Part.startsWith("0x", Qt::CaseInsensitive)
-                           ? 16
-                           : 10;
       bool OK = false;
-      const auto Word = Part.toUShort(&OK, Base);
+      const auto Word = Parts.at(I).toUShort(&OK);
       if (!OK)
         return {};
-      const int Index = Form == ValueForm::Number ? I : (I ^ 1);
-      qToLittleEndian<quint16>(Word, Bytes.data() + 2 * Index);
+      qToLittleEndian<quint16>(Word, Bytes.data() + 2 * (I ^ 1));
     }
     return QString::fromLatin1(Bytes.toHex());
   }
@@ -325,9 +362,8 @@ QString describeStatus(const QString &State) {
   return State;
 }
 
-// Keep addresses and read-only labels behind the values. A modified row
-// already has a pencil on its name, so use the comparison ink, not a
-// second icon. Leave the active editor untouched on a theme change.
+// Keep type and location quieter than the value. Recolor indicators without
+// replacing a live editor on a theme change.
 void styleFieldLabels(QTableWidget &Fields, int Index) {
   const auto &Colors = Theme::instance();
   const auto Secondary = Colors.chrome("SecondaryText");
@@ -335,10 +371,8 @@ void styleFieldLabels(QTableWidget &Fields, int Index) {
   auto *State = Fields.item(Index, 3);
   if (State->data(Qt::UserRole).toBool())
     State->setForeground(Colors.color(ColorRole::DiffChanged));
-  else if (!Fields.item(Index, 1)->flags().testFlag(Qt::ItemIsEditable))
-    State->setForeground(Secondary);
   else
-    State->setForeground({});
+    State->setForeground(Secondary);
 }
 
 // Tag only rows we create from actual byte changes, never decoded field
@@ -922,6 +956,14 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   HexActions->addWidget(ShowEncoding);
   HexActions->addWidget(ShowTarget);
   Actions->addLayout(HexActions);
+  if (Registry) {
+    CompareCopy = new QPushButton(tr("Compare with original"), this);
+    CompareCopy->setObjectName(QStringLiteral("objectCompareCopy"));
+    styleCommandButton(*CompareCopy, "compare");
+    connect(CompareCopy, &QPushButton::clicked, this,
+            [this] { emit compareCopyRequested(Input, SavedPath); });
+    Actions->addWidget(CompareCopy);
+  }
   auto *OpenActions = new QHBoxLayout;
   OpenActions->addWidget(Disassemble);
   OpenActions->addWidget(Extract);
@@ -1463,8 +1505,12 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
       return;
     }
     Saved = History.at(HistoryIndex);
-    Status->setText(tr("Saved a validated copy: %1")
-                        .arg(leftToRight(QFileInfo(Destination).fileName())));
+    SavedPath = Destination;
+    const auto SaveStatus = Report["signature_impact"] == "may_be_invalid"
+                                ? tr("Saved %1 · Signature may be invalid")
+                                : tr("Saved a validated copy: %1");
+    Status->setText(
+        SaveStatus.arg(leftToRight(QFileInfo(Destination).fileName())));
     Destination.clear();
   } else {
     const auto Loc = Report["range"].toObject();
@@ -1578,6 +1624,14 @@ void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
   const auto Rows = Report["rows"].toArray();
   Total = Report["total"].toInteger();
   const QSignalBlocker Block(Table);
+  // One active Edit command is enough for an entire table of stored
+  // fields. Keep the finder and pencil cues for mixed pages only.
+  const bool AllStored =
+      !Rows.isEmpty() &&
+      std::all_of(Rows.begin(), Rows.end(), [](const QJsonValue &V) {
+        return V.toObject()["copy_edit"].isObject();
+      });
+  FindEditable->setVisible(!AllStored);
   Table->setRowCount(static_cast<int>(Rows.size()));
   for (qsizetype I = 0; I < Rows.size(); ++I) {
     const auto Row = Rows.at(I).toObject();
@@ -1586,7 +1640,7 @@ void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
     auto *Name = new QTableWidgetItem(Row["name"].toString());
     Name->setData(Qt::UserRole, Row);
     Name->setFlags(Name->flags() & ~Qt::ItemIsEditable);
-    if (editWidth(Row))
+    if (!AllStored && editWidth(Row))
       Name->setIcon(icon(QStringLiteral("rename")));
     Table->setItem(I, 0, Name);
     Table->setItem(I, 1, new QTableWidgetItem);
@@ -1732,7 +1786,7 @@ void ObjectInspectorView::fieldMenu(const QPoint &Point) {
   Menu->addAction(Edit);
   if (Edit->isEnabled()) {
     const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
-    if (valueForm(Row, Bytes) == ValueForm::Text &&
+    if (valueForm(Row, Bytes) != ValueForm::Hex &&
         Row["id"] != "evm.annotation.label")
       Menu->addAction(icon("bytes"), tr("Edit as hex"), this,
                       [this] { focusEditor(true); });
@@ -1802,8 +1856,12 @@ void ObjectInspectorView::commitValue(const QJsonObject &Row,
     return;
   }
   auto Edits = History.at(HistoryIndex);
-  const QJsonObject Edit{
+  QJsonObject Edit{
       {"field", Row["id"]}, {"old_bytes", Original}, {"new_bytes", HexValue}};
+  if (const auto Copy = Row["copy_edit"].toObject(); !Copy.isEmpty()) {
+    Edit["kind"] = "stored_field";
+    Edit["table"] = Copy["table"];
+  }
   if (Current.isEmpty())
     Edits.append(Edit);
   else {
@@ -1827,6 +1885,7 @@ void ObjectInspectorView::resetChanges() {
   History = {QJsonArray{}};
   HistoryIndex = 0;
   Saved = {};
+  SavedPath.clear();
   PendingEdit = {};
   Binding = {};
   Destination.clear();
@@ -1850,17 +1909,23 @@ void ObjectInspectorView::renderValue(int Index) {
   auto *Value = Table->item(Index, 1);
   // For a note, the wire value may describe the length rather than the
   // contents. Show the same value on both sides of an edit or an undo.
-  Value->setText(Width && Bytes.size() == qsizetype(2 * Width)
+  const auto Format = Row["copy_edit"].toObject()["format"].toString();
+  // A record's decoded value (e.g. a section size) is not its encoding.
+  // Do not replace that useful summary with a block of bytes on page load.
+  const bool Encoded = Format != "record" || !Change.isEmpty();
+  Value->setText(Width && Encoded && Bytes.size() == qsizetype(2 * Width)
                      ? formatValue(valueForm(Row, Bytes), Bytes)
                      : Row["value"].toString());
   Value->setToolTip(Qt::convertFromPlainText(Value->text()));
   Value->setFlags(Value->flags().setFlag(Qt::ItemIsEditable, Width > 0));
   auto *State = Table->item(Index, 3);
   const auto Status = Row["status"].toString();
-  State->setText(!Change.isEmpty() ? tr("Edited")
-                 : Status != "ok"  ? describeStatus(Status)
-                 : Width           ? tr("Editable")
-                                   : tr("Read-only"));
+  State->setText(!Change.isEmpty()    ? tr("Edited")
+                 : Status != "ok"     ? describeStatus(Status)
+                 : Format == "uint"   ? QStringLiteral("uint%1").arg(Width * 8)
+                 : Format == "record" ? tr("%1 bytes").arg(Width)
+                 : Width              ? tr("Editable")
+                                      : tr("Read-only"));
   State->setData(Qt::UserRole, !Change.isEmpty());
   styleFieldLabels(*Table, Index);
 }
@@ -1937,13 +2002,27 @@ void ObjectInspectorView::saveCopy(QWidget *Owner,
     Request["action"] = "prepare";
     send(Reply::Prepare, Request);
   } else {
-    applyCopy();
+    const bool Signed = ArtifactSummary["signature"] == "present_unverified";
+    if (Signed) {
+      QMessageBox Confirm(QMessageBox::Warning, tr("Save As…"),
+                          tr("Changes may invalidate the signature on the "
+                             "copy. The original file will not change."),
+                          QMessageBox::Save | QMessageBox::Cancel, Owner);
+      Confirm.setDefaultButton(QMessageBox::Cancel);
+      if (Confirm.exec() != QMessageBox::Save) {
+        Destination.clear();
+        return;
+      }
+    }
+    applyCopy(Signed);
   }
   AfterRequest = std::move(Resume);
 }
 
-void ObjectInspectorView::applyCopy() {
+void ObjectInspectorView::applyCopy(bool ConfirmedSignatureImpact) {
   auto Request = options();
+  if (ConfirmedSignatureImpact)
+    Request["acknowledge_signature_impact"] = true;
   auto Changes = Binding;
   Changes["operations"] = History.at(HistoryIndex);
   Request["plan"] = Changes;
@@ -2086,10 +2165,27 @@ void ObjectInspectorView::updateActions() {
   const bool HasTable = HasInput && Structure->currentItem();
   FindEditable->setEnabled(Idle && HasTable);
   Edit->setEnabled(HasInput && Idle && editWidth(Row));
-  Edit->setToolTip(Edit->isEnabled() ? tr("Edit value") : tr("Read-only"));
+  Edit->setText(Row["copy_edit"].toObject()["format"] == "record"
+                    ? tr("Edit as hex")
+                    : tr("Edit value"));
+  Edit->setToolTip(Edit->isEnabled() ? Edit->text() : tr("Read-only"));
   Undo->setEnabled(Idle && HistoryIndex > 0);
   Redo->setEnabled(Idle && HistoryIndex + 1 < History.size());
   const auto Format = ArtifactSummary["format"].toString();
+  if (CompareCopy) {
+    // This action is about the last validated pair, not a new unsaved
+    // draft. Undoing a later edit can bring that exact pair back.
+    const auto Architecture = ArtifactSummary["architecture"].toString();
+    const bool Native = (Format == "pe" || Format == "elf" ||
+                         Format == "macho" || Format == "coff") &&
+                        (Architecture == "x86_64" || Architecture == "i386" ||
+                         Architecture == "x86" || Architecture == "aarch64" ||
+                         Architecture == "arm64");
+    CompareCopy->setVisible(HasInput && Native && !SavedPath.isEmpty() &&
+                            !Saved.isEmpty() &&
+                            Saved == History.at(HistoryIndex));
+    CompareCopy->setEnabled(Idle);
+  }
   Save->setEnabled(HasInput && Idle &&
                    (!History.at(HistoryIndex).isEmpty() || Format == "model" ||
                     Format == "web"));

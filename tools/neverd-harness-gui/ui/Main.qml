@@ -58,7 +58,12 @@ ApplicationWindow {
     readonly property var updates: (typeof updater !== "undefined" && updater)
                                    ? updater : fallbackUpdates
     readonly property bool compactColumns: width < 1100
-    property bool projectsVisible: true
+    // An empty workspace has one set of start actions. A missing folder
+    // still needs its entry in the list for retry and removal.
+    readonly property bool emptyWorkspace: !backend.activeId && backend.projects.length === 0
+                                           && backend.unavailableProjects.length === 0
+    property bool projectsExpanded: true
+    readonly property bool projectsVisible: !emptyWorkspace && projectsExpanded
     property bool sideOpen: false
     onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
     property string menuObject: ""
@@ -402,7 +407,12 @@ ApplicationWindow {
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
-    Shortcut { enabled: !window.editingFiles; sequence: "Ctrl+,"; onActivated: window.showSettings() }
+    Shortcut {
+        id: settingsShortcut
+        enabled: !window.editingFiles
+        sequence: "Ctrl+,"
+        onActivated: window.showSettings()
+    }
     Shortcut {
         enabled: !!backend.activeId && !window.editingFiles && !settingsDialog.visible
         sequence: "Ctrl+B"
@@ -411,7 +421,7 @@ ApplicationWindow {
     }
     Shortcut {
         id: toggleProjects
-        enabled: !window.editingFiles && !settingsDialog.visible && !startupError
+        enabled: !window.emptyWorkspace && !window.editingFiles && !settingsDialog.visible && !startupError
         sequence: "Ctrl+Shift+B"
         onActivated: projectToggle.click()
     }
@@ -543,7 +553,8 @@ ApplicationWindow {
                     Item {
                         id: heading
                         anchors.left: parent.left
-                        anchors.leftMargin: window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
+                        anchors.leftMargin: window.emptyWorkspace ? Theme.spaceMedium
+                                            : window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
                         anchors.right: titleActions.left
                         anchors.rightMargin: Theme.spaceMedium
                         anchors.verticalCenter: parent.verticalCenter
@@ -599,7 +610,7 @@ ApplicationWindow {
                             anchors.leftMargin: projectLabel.anchors.leftMargin + (projectLabel.visible ? heading.prefixWidth : 0)
                             width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
                             anchors.verticalCenter: parent.verticalCenter
-                            text: heading.session || heading.path
+                            text: window.emptyWorkspace ? window.title : heading.session || heading.path
                             color: window.active ? Theme.text : Theme.secondary
                             font.weight: Font.Medium
                             font.pointSize: Theme.basePointSize
@@ -607,7 +618,7 @@ ApplicationWindow {
                             HoverHandler { id: titleHover }
                             ThemedToolTip {
                                 visible: titleHover.hovered && (titleLabel.truncated || !heading.fits)
-                                text: heading.path
+                                text: window.emptyWorkspace ? window.title : heading.path
                                 margins: windowFrame.shadowMargin + Theme.spaceTiny
                             }
                         }
@@ -744,6 +755,25 @@ ApplicationWindow {
                             onClicked: updateSheet.open()
                         }
                         TitleAction {
+                            objectName: "welcomeShortcuts"
+                            visible: window.emptyWorkspace
+                            enabled: showShortcuts.enabled
+                            focusPolicy: Qt.TabFocus
+                            glyph: "keyboard"
+                            hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + showShortcuts.nativeText
+                            onClicked: shortcuts.open()
+                        }
+                        TitleAction {
+                            objectName: "welcomeSettings"
+                            visible: window.emptyWorkspace
+                            focusPolicy: Qt.TabFocus
+                            glyph: "settings"
+                            glyphColor: Theme.chrome("IconSettings")
+                            hint: qsTranslate("ProjectSidebar", "Workspace settings…") + " · " + settingsShortcut.nativeText
+                            Layout.rightMargin: Theme.spaceSmall
+                            onClicked: window.showSettings()
+                        }
+                        TitleAction {
                             id: panelToggle
                             glyph: "subviews"
                             hint: qsTr("Show or hide the sidebar · %1").arg(backend.shortcutText("Ctrl+B"))
@@ -753,7 +783,7 @@ ApplicationWindow {
                             onClicked: window.toggleSide()
                         }
                         Rectangle {
-                            visible: !!backend.activeId
+                            visible: !!backend.activeId || window.emptyWorkspace
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: Theme.iconSize
                             Layout.rightMargin: Theme.spaceSmall
@@ -959,6 +989,7 @@ ApplicationWindow {
     ActionButton {
         id: projectToggle
         objectName: "projectSidebarToggle"
+        visible: !window.emptyWorkspace
         anchors.left: shell.left
         anchors.top: shell.top
         width: Theme.captionButtonSize
@@ -969,7 +1000,7 @@ ApplicationWindow {
         // The projects pane is opposite the details pane in both directions.
         transform: Scale { origin.x: projectToggle.width / 2; xScale: -1 }
         hint: (window.projectsVisible ? qsTr("Hide projects · %1") : qsTr("Show projects · %1")).arg(toggleProjects.nativeText)
-        onClicked: window.projectsVisible = !window.projectsVisible
+        onClicked: window.projectsExpanded = !window.projectsExpanded
     }
     SidePanel {
         id: details

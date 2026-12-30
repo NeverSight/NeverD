@@ -39,6 +39,13 @@ QJsonValue resultPreview(const QJsonObject &result) {
 }
 } // namespace
 
+// Only the import confirmation reports a normal user choice this way.
+// Preserve the structured denial in the result, including when replaying a log.
+bool ExecutionTrace::declinedObjectAddition(const QString &tool,
+                                            const QJsonObject &result) {
+  return tool == "add_analysis_object" && result["error_code"] == "denied";
+}
+
 std::optional<qsizetype> ExecutionTrace::observe(const QJsonObject &event) {
   const auto kind = event["kind"].toString();
   if (kind == "tool_request") {
@@ -85,8 +92,10 @@ std::optional<qsizetype> ExecutionTrace::observe(const QJsonObject &event) {
     }
     const auto index = Calls[key];
     auto row = Rows[index].toObject();
-    row["state"] = kind == "tool_skipped"         ? "skipped"
-                   : result["cancelled"].toBool() ? "cancelled"
+    const auto tool = row.value("tool").toString(event["tool"].toString());
+    row["state"] = kind == "tool_skipped"                 ? "skipped"
+                   : result["cancelled"].toBool()         ? "cancelled"
+                   : declinedObjectAddition(tool, result) ? "skipped"
                    : result.contains("error") || result["isError"].toBool()
                        ? "failed"
                        : "succeeded";

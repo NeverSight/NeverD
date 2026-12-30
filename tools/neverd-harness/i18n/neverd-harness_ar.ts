@@ -702,6 +702,10 @@
         <translation>رسالة افتتاحية قصيرة</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>رُفضت إضافة الكائن</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>فشل استدعاء الأداة</translation>
     </message>
@@ -3366,12 +3370,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · من %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>رفض</translation>
+        <source>Decline this time</source>
+        <translation>رفض هذه المرة</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>السماح مرة واحدة</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>خيارات موافقة إضافية</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>ينطبق على الطلبات اللاحقة في هذا المشروع. يمكنك تغييره من الإعدادات ← عام.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>الرفض دائمًا في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>السماح دائمًا في هذا المشروع</translation>
     </message>
 </context>
 <context>
@@ -4588,6 +4608,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Choose Custom API to change the API connection.</source>
         <translation>اختر «واجهة API مخصصة» لتغيير اتصال API.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>يسري هذا القرار مرة واحدة فقط. تعذّر حفظ تفضيل المشروع: %1</translation>
     </message>
 </context>
 <context>
@@ -6772,6 +6796,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>الإعداد الافتراضي لمساحة العمل</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>المشروع الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>اتباع إعداد مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>الرفض تلقائيًا</translation>
     </message>
 </context>
 <context>

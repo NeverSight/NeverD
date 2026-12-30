@@ -47,7 +47,8 @@ InputFormat inputFormat(const QString &path) {
     return {QStringLiteral(Label), QStringLiteral(#Badge), input.Reader};
 #define NEVERD_RECENT_FORMAT(Tag, Label, Badge)                                \
   if (input.Format == script::Binary::Tag)                                     \
-    return {QStringLiteral(Label), QStringLiteral(#Badge), input.Reader};
+    return {QStringLiteral(Label), QStringLiteral(#Badge), input.Reader,       \
+            input.Format};
 #include "RecentFormats.def"
   return binary;
 }

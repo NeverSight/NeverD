@@ -212,6 +212,7 @@ public:
   void selectObject(const QString &id);
   void addObject(const QString &path);
   bool resolveAnalysisObjectApproval(const QString &id, bool allow);
+  bool rememberAnalysisObjectApproval(const QString &id, bool allow);
   void relocateObject(const QString &projectId, const QString &objectId,
                       const QString &path);
   /// Reads the function modes NeverD loads the object with.
@@ -229,6 +230,11 @@ public:
   void showProjectFolder();
   bool updateSettings(bool sharing, bool lightTheme, const QString &guiPath);
   QVariantMap manageTools(const QStringList &args);
+  bool updateProjectWorkspaceSettings(bool sharing, bool lightTheme,
+                                      const QString &guiPath,
+                                      bool autoAddObjects,
+                                      const QString &projectId,
+                                      const QString &mode);
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
@@ -435,6 +441,10 @@ private:
                           ObjectImportHost host, const QString &id,
                           const QString &digest);
   void queueObjectApproval(ObjectImport request);
+  bool decideObjectApproval(const QString &id, bool allow, bool remember);
+  QString projectObjectApprovalMode(const Project &project) const;
+  QString effectiveObjectApproval(const Project &project) const;
+  void setObjectApproval(const Project &project, const QString &mode);
   void fingerprintObject(const QString &path,
                          std::function<void(FingerprintResult)> ready);
   void importRequestedObject(ObjectImport request);
@@ -549,6 +559,7 @@ private:
   bool LightTheme = false;
   ToolAccess Access = ToolAccess::Full;
   bool AutoAddAnalysisObjects = false;
+  QJsonObject ProjectObjectApprovals;
   bool InteractiveObjectApprovals = false;
   bool AutomaticTitles = false;
   QList<ObjectImport> ObjectApprovals;
