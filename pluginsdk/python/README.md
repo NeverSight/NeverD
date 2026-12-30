@@ -28,6 +28,24 @@ NeverD stages a matching copy beside `libneverd` and injects a private native
 bridge. Host-backed `Session` calls outside that context fail with an actionable
 exception instead of loading an arbitrary library.
 
+`Execution` manages a persistent guest independently of an analysis session.
+Supply the same configuration and module catalogue as the execution CLI.
+An embedded plugin can use the current host. A standalone caller must pass
+`host=HostAPI(ctypes.CDLL(library_path))` from `neverd_plugin.ffi` and
+select a CPU-enabled library.
+
+```python
+from neverd_plugin import Execution
+
+with Execution(config, modules="modules.json", host=host) as guest:
+    event = guest.command("run")
+    report = guest.command("inspect")
+```
+
+Commands return the result object and raise `NeverDError` on rejection.
+The context manager releases the workload. A catalogue can also be passed
+as a mapping with absolute image paths.
+
 Plugins can request a bounded symbolic walk of a native LowIR function with
 `session.symbolic_explore(address)`. The typed result reports whether the walk
 was complete and exact, the path outcomes, resource use, and any unmodelled
@@ -111,6 +129,24 @@ dispatch, execute, or debug the object.
 Native translation failures raise `TranslationError` carrying a
 `TranslationErrorCode`; local argument validation raises `TypeError` or
 `ValueError` instead.
+
+For a Linux kernel image, `session.linux_kernel_exports` gives the
+link-time code and data exports and any version CRCs. A link-time value
+may be a per-CPU offset. If present, `per_cpu` gives a linked template
+with a hexadecimal `addr`, byte `size` and `variables`. Read the initial
+bytes with `session.read(int(template["addr"], 0), template["size"])`.
+Each variable gives its export name, byte offset and size. Check
+`per_cpu_error` before using the template. The optional
+`bitmap_abi.next_bit_args` reports the three- or six-argument
+`_find_next_bit` signature when both the kernel export and its BTF
+definition are unique and the argument types match. For a loaded module,
+`session.linux_modinfo` and
+`session.linux_module_imports` expose the declared metadata and references.
+To read split BTF, call `session.load_split_btf(kernel_path)` on the module
+session and then `session.local_type("struct_name")` with the exact type
+name. Use the base kernel from the same build. The
+[Linux guide](https://github.com/NeverSight/NeverD/blob/dev/docs/linux-kernel.md)
+covers the corresponding CLI queries.
 
 Runnable host examples live under `examples/`: `minimal.py`,
 `analysis_report.py`, and `semantic_optimizer.py`. The last one exercises both

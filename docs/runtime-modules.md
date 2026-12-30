@@ -489,6 +489,12 @@ through `ImageMappingPlan` and the common module transaction, preserving segment
 permissions; a nonzero entry in nonexecutable RAM is rejected. OS relocation/import/model policy belongs to each separately registered adapter.
 Mapped symbols do not imply modeled API behavior. Python `HostAPI` has matching
 ctypes handles, structure, owned-string and byte-buffer signatures.
+The [Python Execution context manager](../pluginsdk/python/README.md)
+creates and releases the catalogue and execution handles. Its `command`
+method assigns request IDs and returns the native result object. Use
+`command("state")` or `command("pause")` from a second thread during a run.
+If `close()` reports a busy guest, wait for the active operation to finish
+before closing it again.
 
 The exports remain linkable with CPU emulation disabled and report that execution
 is disabled. File-resource registration, preparation and symbol queries remain

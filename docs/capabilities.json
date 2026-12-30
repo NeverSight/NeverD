@@ -2247,6 +2247,14 @@
           "Lineage.status",
           "Lineage.summary"
         ]
+      },
+      {
+        "owner": "emulation",
+        "reason": "Persistent execution spans multiple guest environments. The Python wrapper has separate coverage in docs/runtime-modules.md, pluginsdk/python/tests/test_execution.py and scripts/tests/test_execution_cli.py.",
+        "names": [
+          "Execution.close",
+          "Execution.command"
+        ]
       }
     ]
   },

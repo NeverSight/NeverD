@@ -71,6 +71,7 @@ from .bytecode import (
     BytecodeRecoveryResult, recover_bytecode, recover_bytecode_with_decoder,
 )
 from ._version import __version__
+from .execution import Execution
 from .lineage import Lineage
 
 __all__ = [
@@ -101,6 +102,7 @@ __all__ = [
     "ConcolicTraceReason",
     "Event",
     "EventType",
+    "Execution",
     "ExpressionSyntaxError",
     "Function",
     "LLVMIRSyntaxError",

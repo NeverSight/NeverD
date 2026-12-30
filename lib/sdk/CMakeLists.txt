@@ -725,6 +725,7 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/abi.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/api.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/bytecode.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/execution.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/ffi.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/lineage.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/py.typed")

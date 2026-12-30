@@ -15,6 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "pluginsdk/python"))
+from neverd_plugin import Execution
 from neverd_plugin.abi import NeverDExecutionOptionsV1
 from neverd_plugin.ffi import HostAPI
 
@@ -295,6 +296,8 @@ class ExecutionCLI(unittest.TestCase):
         env["regions"][0]["bytes_hex"] = "4890".ljust(512, "0") + "891089D001C803442404C3"
         direct = self.direct(config)
         cli = self.live(config)
+        guest = Execution(config, host=self.api)
+        self.addCleanup(guest.close)
         call = {"entry": "0x10100", "abi": "linux_kernel_i386",
                 "arguments": [{"buffer": 0}, {"value": "0xfffffffe"}, {"value": 2}, {"value": 42}],
                 "buffers": [{"size": 4, "capture": True}]}
@@ -304,14 +307,15 @@ class ExecutionCLI(unittest.TestCase):
             self.assertIsNone(error)
             actual = cli.request(identity, op, **fields)
             self.assertTrue(actual["ok"], actual)
+            wrapped = guest.command(op, **fields)
             if identity == "call":
-                # These are independent executions. Validate both elapsed
-                # times and compare every deterministic field, including
-                # the instruction and event counts.
-                for reply in (actual, expected):
-                    elapsed = reply["result"]["invocation"].pop("microseconds")
+                # Each run has its own elapsed time. Compare all deterministic
+                # fields, including the instruction and event counts.
+                for result in (actual["result"], expected["result"], wrapped):
+                    elapsed = result["invocation"].pop("microseconds")
                     self.assertRegex(elapsed, r"^0x[0-9A-F]{1,16}$")
             self.assertEqual(actual, expected)
+            self.assertEqual(wrapped, expected["result"])
             if identity == "call":
                 event = actual["result"]
                 self.assertEqual(event["reason"], "invocation_complete")
