@@ -10,6 +10,8 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/safety/Limits.h"
 
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <functional>
 #include <limits>
@@ -17,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace neverd::safety::detail {
@@ -292,108 +295,152 @@ bool aliasesWholeFrame(const MedVar &Root, uint64_t StackPointerReg,
   return Prove(Root);
 }
 
+/// Topology shared by stack queries on the same unchanged Med function.
+/// Unlike an exact PHI, a stack value also follows exceptional edges.
+class StackSlotGraph {
+public:
+  explicit StackSlotGraph(const MedFunc &F) : Function(F) {
+    for (size_t I = 0; I < F.Blocks.size(); ++I)
+      if (!Index.emplace(F.Blocks[I].Id, I).second)
+        return;
+
+    std::vector<std::set<int>> Incoming(F.Blocks.size());
+    for (const auto &Block : F.Blocks) {
+      const auto Note = [&](int Id) {
+        const auto Succ = indexOf(Id);
+        if (!Succ)
+          return false;
+        Incoming[*Succ].insert(Block.Id);
+        return true;
+      };
+      for (int Id : Block.Succs)
+        if (!Note(Id))
+          return;
+      for (const auto &Edge : Block.ExceptionalSuccs)
+        if (Edge.BlockId >= 0 && !Note(Edge.BlockId))
+          return;
+    }
+    std::optional<size_t> Root;
+    for (size_t I = 0; I < F.Blocks.size(); ++I) {
+      const auto &Block = F.Blocks[I];
+      std::set<int> Declared(Block.Preds.begin(), Block.Preds.end());
+      for (const auto &Edge : Block.ExceptionalPreds)
+        if (Edge.BlockId >= 0)
+          Declared.insert(Edge.BlockId);
+      if (Declared != Incoming[I])
+        return;
+      if (Block.isFunctionEntry(F.Entry)) {
+        if (Root)
+          return;
+        Root = I;
+      }
+    }
+    if (!Root)
+      for (size_t I = 0; I < F.Blocks.size(); ++I)
+        if (Incoming[I].empty()) {
+          if (Root)
+            return;
+          Root = I;
+        }
+    if (!Root)
+      return;
+    Entry = Root;
+    Writes.resize(F.Blocks.size());
+    for (size_t I = 0; I < F.Blocks.size(); ++I) {
+      const auto &Ops = F.Blocks[I].Ops;
+      for (size_t J = 0; J < Ops.size(); ++J) {
+        const auto Opcode = Ops[J].Opcode;
+        if (Opcode == NdOp::CALL || Opcode == NdOp::INDIR_CALL ||
+            isStackMemoryWrite(Opcode))
+          Writes[I].push_back(J);
+      }
+    }
+  }
+
+  const std::vector<size_t> &writes(size_t I) const { return Writes[I]; }
+
+  std::optional<size_t> indexOf(int Id) const {
+    if (Id >= 0 && size_t(Id) < Function.Blocks.size() &&
+        Function.Blocks[Id].Id == Id)
+      return size_t(Id);
+    const auto It = Index.find(Id);
+    if (It == Index.end())
+      return std::nullopt;
+    return It->second;
+  }
+
+  const MedFunc &function() const { return Function; }
+  std::optional<size_t> entry() const { return Entry; }
+
+private:
+  const MedFunc &Function;
+  std::map<int, size_t> Index;
+  std::optional<size_t> Entry;
+  std::vector<std::vector<size_t>> Writes;
+};
+
 template <typename ResolveOffset, typename MayBeFrameAddress,
           typename MayAliasWholeFrame,
           typename CallPreservesSlot = std::nullptr_t>
 ReachingStackValues reachingStackValues(
-    const MedFunc &F, int LoadBlockId, int LoadOpIdx, int64_t TargetOffset,
-    uint16_t LoadSize, ResolveOffset Resolve, MayBeFrameAddress MayBeFrame,
-    MayAliasWholeFrame AliasesWholeFrame, bool RequireMemoryRead = true,
-    bool InvalidateEscapedAddresses = true,
+    const StackSlotGraph &Graph, int LoadBlockId, int LoadOpIdx,
+    int64_t TargetOffset, uint16_t LoadSize, ResolveOffset Resolve,
+    MayBeFrameAddress MayBeFrame, MayAliasWholeFrame AliasesWholeFrame,
+    bool RequireMemoryRead = true, bool InvalidateEscapedAddresses = true,
     CallPreservesSlot PreservesCall = nullptr) {
   ReachingStackValues Result;
   if (LoadOpIdx < 0 || LoadSize == 0)
     return Result;
 
-  std::map<int, const MedBlock *> Blocks;
-  for (const MedBlock &Block : F.Blocks)
-    if (!Blocks.emplace(Block.Id, &Block).second)
-      return Result;
-  auto LoadIt = Blocks.find(LoadBlockId);
-  if (LoadIt == Blocks.end() ||
-      LoadOpIdx >= static_cast<int>(LoadIt->second->Ops.size()) ||
-      LoadIt->second->Ops[LoadOpIdx].MemoryAddressSpace !=
+  const auto Entry = Graph.entry();
+  const auto LoadAt = Graph.indexOf(LoadBlockId);
+  if (!Entry || !LoadAt)
+    return Result;
+  const auto &F = Graph.function();
+  const auto &LoadBlock = F.Blocks[*LoadAt];
+  if (size_t(LoadOpIdx) >= LoadBlock.Ops.size() ||
+      LoadBlock.Ops[LoadOpIdx].MemoryAddressSpace !=
           NdMemoryAddressSpace::Default ||
       (RequireMemoryRead &&
-       !isStackMemoryRead(LoadIt->second->Ops[LoadOpIdx].Opcode)))
+       !isStackMemoryRead(LoadBlock.Ops[LoadOpIdx].Opcode)))
     return Result;
 
-  std::map<int, std::set<int>> Preds;
-  for (const auto &[Id, Block] : Blocks) {
-    (void)Block;
-    Preds.emplace(Id, std::set<int>{});
-  }
-  for (const auto &[Id, Block] : Blocks) {
-    for (int Succ : Block->Succs) {
-      auto It = Preds.find(Succ);
-      if (It == Preds.end())
-        return Result;
-      It->second.insert(Id);
-    }
-    for (const ExceptionalEdge &Edge : Block->ExceptionalSuccs) {
-      if (Edge.BlockId < 0)
-        continue;
-      auto It = Preds.find(Edge.BlockId);
-      if (It == Preds.end())
-        return Result;
-      It->second.insert(Id);
-    }
-  }
-  for (const auto &[Id, Block] : Blocks) {
-    std::set<int> Declared(Block->Preds.begin(), Block->Preds.end());
-    for (const ExceptionalEdge &Edge : Block->ExceptionalPreds)
-      if (Edge.BlockId >= 0)
-        Declared.insert(Edge.BlockId);
-    if (Declared != Preds[Id])
-      return Result;
-  }
-
-  const MedBlock *Entry = nullptr;
-  for (const auto &[Id, Block] : Blocks)
-    if (Block->isFunctionEntry(F.Entry)) {
-      if (Entry)
-        return Result;
-      Entry = Block;
-    }
-  if (!Entry)
-    for (const auto &[Id, Block] : Blocks)
-      if (Preds[Id].empty()) {
-        if (Entry)
-          return Result;
-        Entry = Block;
-      }
-  if (!Entry)
-    return Result;
-
+  // Values are operands of the unchanged function. Borrow them for the
+  // fixed point and return owned copies only at the queried load.
   struct State {
     bool Reachable = false;
     bool Uninitialized = false;
     bool Invalid = false;
-    std::vector<MedVar> Values;
-  };
-  auto addUnique = [](std::vector<MedVar> &Values, const MedVar &Value) {
-    if (std::find(Values.begin(), Values.end(), Value) == Values.end())
-      Values.push_back(Value);
+    llvm::SmallVector<const MedVar *, 1> Values;
+
+    bool contains(const MedVar &Value) const {
+      return std::any_of(Values.begin(), Values.end(),
+                         [&](const MedVar *V) { return *V == Value; });
+    }
   };
   auto same = [](const State &A, const State &B) {
     if (A.Reachable != B.Reachable || A.Uninitialized != B.Uninitialized ||
         A.Invalid != B.Invalid || A.Values.size() != B.Values.size())
       return false;
-    for (const MedVar &Value : A.Values)
-      if (std::find(B.Values.begin(), B.Values.end(), Value) == B.Values.end())
+    for (const MedVar *Value : A.Values)
+      if (!B.contains(*Value))
         return false;
     return true;
   };
   auto merge = [&](State &Dst, const State &Src) {
     if (!Src.Reachable)
       return false;
-    State Before = Dst;
+    const bool NewFlags = !Dst.Reachable ||
+                          (Src.Uninitialized && !Dst.Uninitialized) ||
+                          (Src.Invalid && !Dst.Invalid);
+    const size_t OldSize = Dst.Values.size();
     Dst.Reachable = true;
     Dst.Uninitialized |= Src.Uninitialized;
     Dst.Invalid |= Src.Invalid;
-    for (const MedVar &Value : Src.Values)
-      addUnique(Dst.Values, Value);
-    return !same(Before, Dst);
+    for (const MedVar *Value : Src.Values)
+      if (!Dst.contains(*Value))
+        Dst.Values.push_back(Value);
+    return NewFlags || OldSize != Dst.Values.size();
   };
   auto invalidate = [](State &S) {
     S.Uninitialized = false;
@@ -472,20 +519,25 @@ ReachingStackValues reachingStackValues(
       S.Uninitialized = false;
       S.Invalid = false;
       S.Values.clear();
-      addUnique(S.Values, *Value);
+      S.Values.push_back(Value);
     } else {
       invalidate(S);
     }
   };
-  auto transfer = [&](const MedBlock &Block, size_t Boundary, State S,
+  auto transfer = [&](size_t BlockIndex, size_t Boundary, State S,
                       State *Prefixes) {
+    const auto &Block = F.Blocks[BlockIndex];
     if (!S.Reachable || Boundary > Block.Ops.size()) {
       S.Invalid |= Boundary > Block.Ops.size();
       return S;
     }
+    // A handler can observe any prefix. Between indexed writes the state
+    // is unchanged, so these are all the distinct prefix states.
     if (Prefixes)
       merge(*Prefixes, S);
-    for (size_t I = 0; I < Boundary; ++I) {
+    for (size_t I : Graph.writes(BlockIndex)) {
+      if (I >= Boundary)
+        break;
       transferOp(Block, I, S);
       if (Prefixes)
         merge(*Prefixes, S);
@@ -493,55 +545,61 @@ ReachingStackValues reachingStackValues(
     return S;
   };
 
-  std::map<int, State> In;
-  std::map<int, State> Out;
-  std::map<int, State> ExceptionalOut;
-  State EntryState;
-  EntryState.Reachable = true;
-  EntryState.Uninitialized = true;
-  In[Entry->Id] = EntryState;
-  std::vector<int> Work{Entry->Id};
+  struct BlockState {
+    State In;
+    State Out;
+    State ExceptionalOut;
+  };
+  std::vector<BlockState> States(F.Blocks.size());
+  States[*Entry].In.Reachable = true;
+  States[*Entry].In.Uninitialized = true;
+  std::vector<size_t> Work{*Entry};
   while (!Work.empty()) {
-    int Id = Work.back();
+    const size_t I = Work.back();
     Work.pop_back();
-    auto It = Blocks.find(Id);
-    if (It == Blocks.end())
-      return Result;
+    const auto &Block = F.Blocks[I];
+    auto &Here = States[I];
     State ExceptionalPrefixes;
-    // Only an exceptional edge can consume the union of intermediate states.
     State Next = transfer(
-        *It->second, It->second->Ops.size(), In[Id],
-        It->second->ExceptionalSuccs.empty() ? nullptr : &ExceptionalPrefixes);
-    if (same(Out[Id], Next) && same(ExceptionalOut[Id], ExceptionalPrefixes))
+        I, Block.Ops.size(), Here.In,
+        Block.ExceptionalSuccs.empty() ? nullptr : &ExceptionalPrefixes);
+    if (same(Here.Out, Next) && same(Here.ExceptionalOut, ExceptionalPrefixes))
       continue;
-    Out[Id] = Next;
-    ExceptionalOut[Id] = ExceptionalPrefixes;
+    Here.Out = std::move(Next);
+    Here.ExceptionalOut = std::move(ExceptionalPrefixes);
     auto propagate = [&](int Succ, const State &Value) {
-      if (!Blocks.count(Succ))
+      const auto At = Graph.indexOf(Succ);
+      if (!At)
         return false;
-      if (merge(In[Succ], Value))
-        Work.push_back(Succ);
+      if (merge(States[*At].In, Value))
+        Work.push_back(*At);
       return true;
     };
-    for (int Succ : It->second->Succs)
-      if (!propagate(Succ, Next))
+    for (int Succ : Block.Succs)
+      if (!propagate(Succ, Here.Out))
         return Result;
-    for (const ExceptionalEdge &Edge : It->second->ExceptionalSuccs)
-      if (Edge.BlockId >= 0 && !propagate(Edge.BlockId, ExceptionalPrefixes))
+    for (const auto &Edge : Block.ExceptionalSuccs)
+      if (Edge.BlockId >= 0 && !propagate(Edge.BlockId, Here.ExceptionalOut))
         return Result;
   }
 
-  State AtLoad = transfer(*LoadIt->second, static_cast<size_t>(LoadOpIdx),
-                          In[LoadBlockId], nullptr);
+  State AtLoad =
+      transfer(*LoadAt, size_t(LoadOpIdx), States[*LoadAt].In, nullptr);
   Result.Reachable = AtLoad.Reachable;
   Result.MayBeUninitialized = AtLoad.Uninitialized;
   Result.HasUnknownWrites = AtLoad.Invalid;
-  Result.Values = AtLoad.Values;
+  for (const MedVar *Value : AtLoad.Values)
+    Result.Values.push_back(*Value);
   if (!AtLoad.Reachable || AtLoad.Uninitialized || AtLoad.Invalid ||
       AtLoad.Values.empty())
     return Result;
   Result.Complete = true;
   return Result;
+}
+
+template <typename... Args>
+ReachingStackValues reachingStackValues(const MedFunc &F, Args &&...Params) {
+  return reachingStackValues(StackSlotGraph(F), std::forward<Args>(Params)...);
 }
 
 } // namespace neverd::safety::detail

@@ -1103,6 +1103,12 @@ bool hasMIPSSourceReturnTargets(
   }
   MedDefSiteIndex Definitions(Function);
   safety::detail::ExactPhiGraph Graph(Function);
+  std::optional<safety::detail::StackSlotGraph> StackFlow;
+  const auto StackGraph = [&]() -> const safety::detail::StackSlotGraph & {
+    if (!StackFlow)
+      StackFlow.emplace(Function);
+    return *StackFlow;
+  };
   // Establish merge-store provenance before any whole-slot load can supply
   // evidence. A merge that touches private bytes needs the byte-level walk.
   const bool RecordFrameMemory = QualifiedMemory;
@@ -1342,7 +1348,7 @@ bool hasMIPSSourceReturnTargets(
                                               : Op.Output.Size - Begin - Size;
               const auto Reaching = [&](auto Preserves) {
                 return safety::detail::reachingStackValues(
-                    Function, D.Block->Id, int(&Op - D.Block->Ops.data()),
+                    StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
                     *At + MemoryByte, Size, Offset,
                     [&](const MedVar &Address) { return !IsNonFrame(Address); },
                     [](const MedVar &) { return true; }, true, true, Preserves);
@@ -1729,7 +1735,7 @@ bool hasMIPSSourceReturnTargets(
             return Start && At >= *Start && At + Size <= 0;
           };
           const auto Reaching = safety::detail::reachingStackValues(
-              Function, Definition.Block->Id,
+              StackGraph(), Definition.Block->Id,
               int(&Op - Definition.Block->Ops.data()), *At, LinkBytes, Offset,
               [&](const MedVar &V) {
                 return HasCalls ? !IsNonFrame(V) : !V.isConst();
