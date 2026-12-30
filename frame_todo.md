@@ -252,7 +252,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 
 按原程序、HighC 和 LLVMC 三方比较。以下是各次本地运行的记录，未执行的路径和导出中的分析标记仍须单独检查。
 
-- **ARM 与 ARM64。** 原先缺 Microsoft C++ 异常分发的整份导出已能回编。四轮 Windows 10 ARM64 客户机的结果按映像去重后，112 个正常原件对应的 224 个回编程序都与原件一致。另有 8 个 clang-cl ARM64 原件自身异常退出，对应 16 次结果相同，单列在[测试指南](docs/testing.md#exception-flow-as-c-execution-qualification)。这 240 份导出都保留了分析标记。后来固定 `_CxxThrowException` 的原型，VS2019 Thumb `/GS /O2` 的 `cxx_eh_probe` 和两份改变输入的对照都在两种 C 中提前中断。`a92e909128` 修改了显式实参的识别，见 `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`。这六次运行需要单独复验。
+- **ARM 与 ARM64。** 原先缺 Microsoft C++ 异常分发的整份导出已能回编。四轮 Windows 10 ARM64 客户机的结果按映像去重后，112 个正常原件对应的 224 个回编程序都与原件一致。另有 8 个 clang-cl ARM64 原件自身异常退出，对应 16 次结果相同，单列在[测试指南](docs/testing.md#exception-flow-as-c-execution-qualification)。这 240 份导出都保留了分析标记。后来固定 `_CxxThrowException` 的原型，VS2019 Thumb `/GS /O2` 的 `cxx_eh_probe` 和两份改变输入的对照都在两种 C 中提前中断。`a92e909128` 修改了显式实参的识别，见 `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`。在同一客户机环境中复验了全部 72 次运行。两种 C 都通过原版探针，改变输入后分别得到预期的 `nested=-100` 和 `nested=-200`，原先提前中断的六次均与原件一致。
 - **32 位 x86。** 84 个 PE32 文件分别从两种 C 回编，包含 72 个程序和 12 个配套 DLL。在 Wine 配合微软 x86 运行库的环境下，72 个原件均满足预期，两组各 72 个程序的输出和退出码与原件一致。`xcpt4` 每份核对 90 行，其中 29、58、61、87、89 明确跳过。原生改写的除零和商溢出另有独立测试，见 `b44bbb751c`。
 - **原先缺少 `__try` 的 14 个函数。** `WindowsEHModesCorpus.Arm64CrossingFiltersKeepTheirHandlersInLLVMC` 和 `ClangClX86NestedFiltersKeepTheRegisteredFrame` 核对了父函数里的过滤调用和处理器。只统计整份 C 的子句数会把别的函数也算进去。
 - **保存槽的地址传给被调函数。** `Win64CallContract.ACallCanReadTheCalleeSaveItIsHanded` 覆盖了读取槽内字节、读取范围与槽分离和调用范围未知的情况。HighIR 保留 MedIR 未能排除的可见保存，见 `fb65c3a1d3`。

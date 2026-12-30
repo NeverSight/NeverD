@@ -32302,6 +32302,16 @@ checks that the ordinary catch reloads the masked index below the saved
 R1. Moving the reload to R1's slot, or allowing the index to reach it,
 must keep the unknown input diagnostic.
 
+With explicit throw arguments the VS2019 Thumb `/GS /O2` parent and
+both altered inputs reached `0x80000003` in both C views. Repeating all
+72 executions after the parent-frame fix gave the expected exit codes
+and both output streams for every input. The 24 original executables and
+the runtime DLL were byte-identical between runs. Of the 48 rebuilt
+programs, only those six had different C and different PE bytes outside
+the COFF timestamp. The ordinary build passed and the altered inputs
+reported `nested=-100` and `nested=-200`, both with `cleanups=11`,
+`rethrow=42` and `guarded=42`.
+
 For each image and view, use the latest run and check that any repeated
 original has the same hash, status and output. Count each program once
 per build. The DLLs are dependencies and the altered C++ fixtures above
