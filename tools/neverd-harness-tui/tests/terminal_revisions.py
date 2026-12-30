@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import DEFAULT_SEND_HINT, F5, Workspace, run_fixture, stream, terminal
+from terminal_queue import F6, wait_for_request
 from terminal_workspace import command, CTRL_B, ESC
 
 CLEAR = b"\x15"
@@ -21,7 +22,7 @@ def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [
         stream("Copper reply."), stream("Follow-up retained."),
         stream("Silver reply."), stream("Golden reply."),
-        stream("Side copper."), stream("Side silver."),
+        "hold_empty", stream("Side copper."), stream("Side silver."),
     ], [], []
     ws = Workspace(cli, server, root)
     try:
@@ -91,22 +92,26 @@ def exercise(tui, cli, root, server):
         menu(view, "Copper reply", "Next answer")
         view.expect("Silver reply.", "Answer 2 of 3", absent=("Follow-up retained.",))
         view.write(ESC)
-        view.expect("Main scratch", DEFAULT_SEND_HINT)
+        view.expect("Main scratch", DEFAULT_SEND_HINT, absent=("Esc Latest",))
         view.write(CTRL_B + b"\r")
         view.expect("Side chat", "Esc Main conversation")
         view.submit("Another question")
-        view.expect("Side copper.", "READY")
+        view.expect("Another question", "RUNNING", "F6 Add now")
+        wait_for_request(server, 5)
+        view.write(b"Include a date" + F6)
+        view.expect("Side copper.", "Include a date", "Added to the current task", "READY")
         view.write(b"Side scratch")
         view.expect("Side scratch")
         menu(view, "Side copper", "Regenerate answer")
-        view.expect("Y Confirm", "Another question")
+        view.expect("Y Confirm", "Another question", "Include a date", absent=("Side scratch",))
         view.write(b"y")
         view.expect("Side silver.", "Answer 2 of 2", "Side scratch", "READY")
         menu(view, "Side silver", "Previous answer")
         view.expect("Side copper.", "Answer 1 of 2", "Side scratch")
         view.quit()
 
-    assert len(server.requests) == len(server.plan) == 6
+    assert len(server.requests) == len(server.plan) == 7
+    assert "Include a date" in str(server.requests[-1]["messages"])
     assert "scratch" not in str(server.requests) and "UNSENT-91" not in str(server.requests)
     try:
         ws.open()
@@ -115,9 +120,10 @@ def exercise(tui, cli, root, server):
         assert [item["text"] for item in ws.state["draftContext"]] == ["UNSENT-91"]
         assert ws.side["draft"] == "Side scratch"
         assert [row["text"] for row in ws.rows] == ["Original wording", "Silver reply."]
-        assert [row["text"] for row in ws.side_rows] == ["Another question", "Side copper."]
+        assert [row["text"] for row in ws.side_rows] == ["Another question", "Side copper.", "Include a date"]
+        assert ws.side_rows[-1]["inputKind"] == "steer"
         assert ws.rows[-1]["replyVersionCount"] == 3 and ws.rows[-1]["replyVersion"] == 2
-        assert ws.side_rows[-1]["replyVersionCount"] == 2 and ws.side_rows[-1]["replyVersion"] == 1
+        assert ws.side_rows[1]["replyVersionCount"] == 2 and ws.side_rows[1]["replyVersion"] == 1
     finally:
         ws.close()
     print("Switched main and side answers, restored follow-ups and preserved both drafts and context.")

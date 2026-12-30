@@ -146,6 +146,7 @@ if(BUILD_TESTING)
         # These require the current runtime and real worker records.
         neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)
         neverd_terminal_test(RevisionEvidence terminal_revision_evidence.py 180)
+        neverd_terminal_test(ReplyUpdates terminal_reply_updates.py 180)
       endif()
       neverd_terminal_test(Workspace terminal_workspace.py 180)
       if(TARGET neverd-collab)

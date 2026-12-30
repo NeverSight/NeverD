@@ -103,6 +103,9 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
                branch(row, mode);
            });
     Choices.back().Summary = localStamp(field(row, "createdAt"));
+    if (field(row, "inputKind") == "steer" && state == "saved")
+      Choices.back().Summary +=
+          "  ·  " + guiText("ChatTranscript", "Added to the current task");
   }
   if (!Filter.isEmpty())
     Selected = 0;
@@ -120,7 +123,7 @@ void WorkspaceScreen::jumpTo(const QVariantMap &message, qsizetype position,
     SearchedFor.clear();
     Located = LocatedPassage{i,
                              id,
-                             field(current, "runId"),
+                             messageRun(i),
                              begin,
                              begin + text.mid(position, length).toUtf8().size(),
                              true};
@@ -274,112 +277,161 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
   }
 }
 
+qsizetype WorkspaceScreen::replyAfter(qsizetype input) const {
+  for (auto i = input + 1; i < Messages.size(); ++i) {
+    const auto row = Messages.at(i).toMap();
+    const auto role = field(row, "role");
+    if (role == "assistant")
+      return i;
+    if (role == "user" && field(row, "inputKind") != "steer")
+      break;
+  }
+  return -1;
+}
+
+QString WorkspaceScreen::messageRun(qsizetype index) const {
+  const auto row = Messages.at(index).toMap();
+  const auto run = field(row, "runId");
+  if (!run.isEmpty() || field(row, "role") != "user")
+    return run;
+  return field(Messages.value(replyAfter(index)).toMap(), "runId");
+}
+
 void WorkspaceScreen::replyActions(const QVariantMap &row) {
-  // Only the runtime can identify a replaceable pair. Older runtimes and
-  // one-off updates don't supply replyQuestionId.
-  const bool answer = field(row, "role") == "assistant";
-  const auto questionId = field(row, answer ? "replyQuestionId" : "id");
-  if (questionId.isEmpty() || Ticket || running() || Client.running() ||
-      Client.reviewBusy() || !pending().empty() ||
-      !Client.pendingInputs().empty())
+  if (Ticket || running() || Client.running() || Client.reviewBusy() ||
+      !pending().empty() || !Client.pendingInputs().empty())
     return;
   for (const auto &side : Client.sideChats())
     if (side.toMap().value("running").toBool())
       return;
-  for (qsizetype i = 1; i < Messages.size(); ++i) {
-    const auto reply = Messages[i].toMap();
-    if (field(reply, "replyQuestionId") != questionId)
-      continue;
-    const auto question = Messages[i - 1].toMap();
-    const auto id = field(reply, "id");
-    if (field(question, "id") != questionId ||
-        (answer && id != field(row, "id")))
-      return;
-    if (answer) {
-      const int current = reply.value("replyVersion").toInt();
-      const int total = reply.value("replyVersionCount").toInt();
-      const auto version = [this, id, i, total](const QString &label,
-                                                int number) {
-        choose(label + "  ·  " + QString::number(number) + "/" +
-                   QString::number(total),
-               [this, key = chatKey(), id, i, number] {
-                 if (chatKey() != key ||
-                     !Client.selectReplyVersion(id, number - 1, isSide())) {
-                   Feedback = guiText("Main", "Operation not completed");
-                   return;
-                 }
-                 // Switching replaces the rest of the conversation. Keep the
-                 // selected answer in view and bind F4 to its own run.
-                 refreshMessages();
-                 jumpTo(Messages.value(i).toMap());
-               });
-      };
-      if (current > 1)
-        version(guiText("ChatTranscript", "Previous answer"), current - 1);
-      if (current > 0 && current < total)
-        version(guiText("ChatTranscript", "Next answer"), current + 1);
-      choose(guiText("ChatTranscript", "Regenerate answer"),
-             [this, row, question] { reviewReply(row, question); });
-    }
-    choose(guiText("ChatTranscript", "Edit and resend"), [this, row, question] {
-      editQuestion(row, question, field(question, "text"));
-    });
+
+  const auto selected = field(row, "id");
+  const auto found = std::find_if(
+      Messages.cbegin(), Messages.cend(), [&selected](const QVariant &entry) {
+        return field(entry.toMap(), "id") == selected;
+      });
+  if (found == Messages.cend())
     return;
+  const auto index = found - Messages.cbegin();
+  const bool answer = field(row, "role") == "assistant";
+  const auto replyIndex = answer ? index : replyAfter(index);
+  if (replyIndex <= 0)
+    return;
+  const auto reply = Messages.at(replyIndex).toMap();
+  const auto questionId = field(reply, "replyQuestionId");
+  if (questionId.isEmpty())
+    return;
+  auto first = replyIndex - 1;
+  while (first > 0 && field(Messages.at(first).toMap(), "inputKind") == "steer")
+    --first;
+  if (index < first || field(Messages.at(first).toMap(), "id") != questionId)
+    return;
+
+  // Editing the question removes all updates. Editing an update retains
+  // earlier inputs. From the answer, edit the last accepted input.
+  ReplyInputs inputs{{Messages.at(first)}};
+  for (auto i = first + 1; i < replyIndex; ++i) {
+    const auto input = Messages.at(i).toMap();
+    if (!input.value("canResend").toBool() || input.value("inherited").toBool())
+      continue;
+    if (i > index) {
+      inputs.HasLaterUpdates = true;
+      break;
+    }
+    inputs.Kept.append(input);
   }
+  if (!answer && field(inputs.Kept.constLast().toMap(), "id") != selected)
+    return;
+
+  if (answer) {
+    const int current = reply.value("replyVersion").toInt();
+    const int total = reply.value("replyVersionCount").toInt();
+    const auto version = [this, selected, first, total](const QString &label,
+                                                        int number) {
+      choose(label + "  ·  " + QString::number(number) + "/" +
+                 QString::number(total),
+             [this, key = chatKey(), selected, first, number] {
+               if (chatKey() != key ||
+                   !Client.selectReplyVersion(selected, number - 1, isSide())) {
+                 Feedback = guiText("Main", "Operation not completed");
+                 return;
+               }
+               // Versions can have different numbers of updates. Resolve the
+               // new reply from the start of this turn before binding F4.
+               refreshMessages();
+               jumpTo(Messages.value(replyAfter(first)).toMap());
+             });
+    };
+    if (current > 1)
+      version(guiText("ChatTranscript", "Previous answer"), current - 1);
+    if (current > 0 && current < total)
+      version(guiText("ChatTranscript", "Next answer"), current + 1);
+    choose(guiText("ChatTranscript", "Regenerate answer"),
+           [this, row, inputs] { reviewReply(row, inputs); });
+  }
+  choose(guiText("ChatTranscript", "Edit and resend"), [this, row, inputs] {
+    editQuestion(row, inputs, field(inputs.Kept.constLast().toMap(), "text"));
+  });
 }
 
-void WorkspaceScreen::editQuestion(QVariantMap origin, QVariantMap question,
+void WorkspaceScreen::editQuestion(QVariantMap origin, ReplyInputs inputs,
                                    QString text) {
   edit(guiText("ChatTranscript", "Edit and resend"), std::move(text),
-       [this, origin, question](const QString &replacement) {
+       [this, origin, inputs](const QString &replacement) {
          if (replacement.trimmed().isEmpty()) {
            Feedback =
                guiText("ChatTranscript", "Could not resend this question.");
            return false;
          }
-         reviewReply(origin, question, replacement);
+         reviewReply(origin, inputs, replacement);
          return false;
        });
   Back = [this, origin] { messageActions(origin); };
 }
 
-void WorkspaceScreen::reviewReply(QVariantMap origin, QVariantMap question,
+void WorkspaceScreen::reviewReply(QVariantMap origin, ReplyInputs inputs,
                                   std::optional<QString> replacement) {
   const auto title = replacement
                          ? guiText("ChatTranscript", "Edit and resend")
                          : guiText("ChatTranscript", "Regenerate answer");
-  auto preview = question;
-  if (replacement)
-    preview["text"] = *replacement;
   QStringList summary{
       TerminalText::tr("Send again with the original context? Your draft stays "
                        "here. Switch back "
                        "to the previous answer to see its follow-ups.")};
-  for (const auto &item : question.value("context").toList()) {
-    const auto name = field(item.toMap(), "title");
-    if (!name.isEmpty())
-      summary << "↳ " + name;
+  if (inputs.HasLaterUpdates)
+    summary << TerminalText::tr("Later updates stay with the previous answer.");
+  for (qsizetype i = 0; i < inputs.Kept.size(); ++i) {
+    auto preview = inputs.Kept.at(i).toMap();
+    if (replacement && i + 1 == inputs.Kept.size())
+      preview["text"] = *replacement;
+    if (i)
+      summary << "\n" + guiText("ChatTranscript", "Added to the current task");
+    for (const auto &item : preview.value("context").toList()) {
+      const auto name = field(item.toMap(), "title");
+      if (!name.isEmpty())
+        summary << "↳ " + name;
+    }
+    summary << "\n" + inputSummary(preview);
   }
-  summary << "\n" + inputSummary(preview);
-  auto back = [this, origin, question, replacement] {
+  auto back = [this, origin, inputs, replacement] {
     if (replacement)
-      editQuestion(origin, question, *replacement);
+      editQuestion(origin, inputs, *replacement);
     else
       messageActions(origin);
   };
   confirm(
       title, summary.join('\n'),
-      [this, key = chatKey(), question, answerId = field(origin, "id"),
-       replacement, back] {
+      [this, key = chatKey(),
+       target = field(inputs.Kept.constLast().toMap(), "id"),
+       answerId = field(origin, "id"), replacement, back] {
         if (key != chatKey()) {
           chat();
           Feedback = guiText("Main", "Operation not completed");
           return;
         }
-        const bool started = replacement
-                                 ? Client.editAndResend(field(question, "id"),
-                                                        *replacement, isSide())
-                                 : Client.regenerateAnswer(answerId, isSide());
+        const bool started =
+            replacement ? Client.editAndResend(target, *replacement, isSide())
+                        : Client.regenerateAnswer(answerId, isSide());
         if (!started) {
           back();
           Feedback =

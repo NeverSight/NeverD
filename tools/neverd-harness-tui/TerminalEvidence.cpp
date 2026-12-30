@@ -273,7 +273,7 @@ void WorkspaceScreen::evidenceTurns() {
   int turn = 0;
   for (const auto &item : Messages) {
     const auto row = item.toMap();
-    if (field(row, "role") == "user") {
+    if (field(row, "role") == "user" && field(row, "inputKind") != "steer") {
       question = field(row, "text").simplified();
       ++turn;
     }
@@ -312,8 +312,8 @@ void WorkspaceScreen::evidence(const QString &run) {
   QSet<QString> runs;
   static const QRegularExpression reference(
       R"((?:\[([^\]\r\n]+)\]\()?nd-evidence://([A-Za-z0-9_-]+))");
-  // User attachments belong to the immediately following reply. Some saved
-  // user messages have no run ID of their own.
+  // A question and its updates share the following reply's run. Walking
+  // backwards, only the original question closes that group.
   QString nextReply;
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
     const auto row = it->toMap();
@@ -328,7 +328,7 @@ void WorkspaceScreen::evidence(const QString &run) {
       }
     }
     const bool belongs = id == run || (role == "user" && nextReply == run);
-    if (role == "user")
+    if (role == "user" && field(row, "inputKind") != "steer")
       nextReply.clear();
     if (!run.isEmpty() && !belongs)
       continue;

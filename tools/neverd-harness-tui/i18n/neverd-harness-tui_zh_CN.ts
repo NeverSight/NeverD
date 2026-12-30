@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>后续补充会保留在上一个回答里。</translation>
+    </message>
+    <message>
       <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
       <translation>沿用原问题的上下文重新发送？当前草稿会保留。切回原答案即可查看当时的追问。</translation>
     </message>

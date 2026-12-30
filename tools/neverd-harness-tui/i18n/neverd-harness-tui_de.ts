@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>Spätere Ergänzungen bleiben bei der vorherigen Antwort.</translation>
+    </message>
+    <message>
       <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
       <translation>Mit dem ursprünglichen Kontext erneut senden? Ihr Entwurf bleibt erhalten. Wechseln Sie zur vorherigen Antwort zurück, um die Folgefragen zu sehen.</translation>
     </message>

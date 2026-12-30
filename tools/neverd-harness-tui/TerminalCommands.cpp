@@ -81,6 +81,12 @@ void WorkspaceScreen::stop() {
 
 void WorkspaceScreen::refreshMessages() {
   Messages = isSide() ? side()->messages() : Client.messages();
+  // The runtime appends updates after the reply they steer. Keep each input
+  // above that reply, in delivery order, as in the desktop transcript.
+  for (qsizetype i = 1; i < Messages.size(); ++i)
+    if (field(Messages.at(i).toMap(), "inputKind") == "steer" &&
+        field(Messages.at(i - 1).toMap(), "role") == "assistant")
+      Messages.swapItemsAt(i - 1, i);
   TranscriptDirty = true;
   if (Current == Page::Search)
     SearchDirty = true;

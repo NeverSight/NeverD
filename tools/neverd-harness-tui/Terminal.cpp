@@ -1523,18 +1523,7 @@ void WorkspaceScreen::stepMatch(int direction) {
 void WorkspaceScreen::locate(int index) {
   const auto hit = SearchHits[index];
   const auto row = Messages[hit.Message].toMap();
-  auto run = field(row, "runId");
-  if (run.isEmpty() && field(row, "role") == "user") {
-    for (auto i = hit.Message + 1; i < Messages.size(); ++i) {
-      const auto next = Messages[i].toMap();
-      if (field(next, "role") == "user")
-        break;
-      if (field(next, "role") == "assistant") {
-        run = field(next, "runId");
-        break;
-      }
-    }
-  }
+  const auto run = messageRun(hit.Message);
   const QStringView body(SearchBodies[hit.Message]);
   const auto begin = body.left(hit.Position).toUtf8().size();
   const auto end =
@@ -1624,6 +1613,10 @@ Element WorkspaceScreen::transcript(int width, int rows) {
         by += "  ·  " + statusLabel(state);
       const bool user = role == "user";
       if (user) {
+        if (field(row, "inputKind") == "steer" &&
+            field(row, "status") == "saved")
+          by +=
+              "  ·  " + guiText("ChatTranscript", "Added to the current task");
         const auto photos =
             imageSummary(imageCount(row.value("context").toList()));
         if (!photos.isEmpty())
@@ -2704,16 +2697,6 @@ Element WorkspaceScreen::render() {
   case Page::Home:
     break;
   case Page::Chat: {
-    if (Located) {
-      hint = Located->Run.isEmpty()
-                 ? TerminalText::tr("Ctrl-F Find   Esc Latest")
-                 : TerminalText::tr(
-                       "F4 Evidence for this turn   Ctrl-F Find   Esc Latest");
-      if (!SearchedFor.isEmpty())
-        hint += "   Ctrl-G " + guiText("ChatFindBar", "Next match") +
-                "   Alt-G " + guiText("ChatFindBar", "Previous match");
-      break;
-    }
     QStringList keys;
     if (running() || !pending().isEmpty()) {
       const bool canSteer =
@@ -2732,6 +2715,20 @@ Element WorkspaceScreen::render() {
     }
     if (running())
       keys << TerminalText::tr("F7 Stop");
+    if (Located) {
+      hint = Located->Run.isEmpty()
+                 ? TerminalText::tr("Ctrl-F Find   Esc Latest")
+                 : TerminalText::tr(
+                       "F4 Evidence for this turn   Ctrl-F Find   Esc Latest");
+      // A follow-up can be sent directly from the selected passage. Keep
+      // its send or queue shortcut visible alongside that turn's evidence.
+      if (!Draft.empty() || !attachments().isEmpty())
+        hint.prepend(keys.join("  ") + "  ");
+      if (!SearchedFor.isEmpty())
+        hint += "   Ctrl-G " + guiText("ChatFindBar", "Next match") +
+                "   Alt-G " + guiText("ChatFindBar", "Previous match");
+      break;
+    }
     if (isSide())
       keys << "Esc " + guiText("ResearchView", "Main conversation");
     keys << TerminalText::tr("F4 Evidence");

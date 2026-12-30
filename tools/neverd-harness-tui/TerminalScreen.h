@@ -528,8 +528,14 @@ private:
   void messagePicker(QString mode = {}, QString query = {});
   void messageActions(QVariantMap message);
   void replyActions(const QVariantMap &message);
-  void editQuestion(QVariantMap origin, QVariantMap question, QString text);
-  void reviewReply(QVariantMap origin, QVariantMap question,
+  qsizetype replyAfter(qsizetype input) const;
+  QString messageRun(qsizetype index) const;
+  struct ReplyInputs {
+    QVariantList Kept;
+    bool HasLaterUpdates = false;
+  };
+  void editQuestion(QVariantMap origin, ReplyInputs inputs, QString text);
+  void reviewReply(QVariantMap origin, ReplyInputs inputs,
                    std::optional<QString> replacement = std::nullopt);
   void branch(QVariantMap message, QString mode);
   void outline(QVariantMap message);

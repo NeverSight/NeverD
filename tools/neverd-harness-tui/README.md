@@ -274,11 +274,19 @@ uses the GUI's language names and fenced code aliases.
 
 ### Try another answer
 
-Open `/messages` and select a reply in the main conversation or a side chat.
-Choose **Regenerate answer** to reuse the question, or **Edit and resend**
-to revise it first. In the editor, **Enter** inserts a line and **F5** opens
-the preview. Check the question and its original references before pressing
-**Y**. Your current draft and its attachments stay in the composer.
+Open `/messages` in the main conversation or a side chat. Updates added to a
+running task appear between the original question and the answer.
+
+* On a reply, **Regenerate answer** repeats the question with all accepted
+  updates. **Edit and resend** opens the last accepted update, or the question
+  if there were no updates.
+* Select a specific update to revise it while keeping the question and earlier
+  updates. Select the original question to start over without its updates.
+
+In the editor, **Enter** inserts a line and **F5** opens the preview. Check
+the inputs and their original references. **Esc** returns to editing.
+**Y** sends the revision. Later updates stay with the previous answer.
+Your current draft and its attachments stay in the composer.
 Use `/edit` to change saved text without sending a request.
 
 Each answer keeps the follow-ups written under it. **Previous answer** and
@@ -627,8 +635,10 @@ approvals test declines a single request, cancels a proposed rule, verifies
 a saved rule after restart and resets it. With the real worker, the revision
 evidence test restores an earlier answer, checks that **F4** targets that
 turn, attaches its record and checks the next question after reopening.
-The navigation test also checks
-that a file moved during confirmation cannot open a stale destination.
+The reply updates test edits a correction, switches answers with different
+numbers of updates and finds the original evidence from a search result.
+The navigation test also checks that a file moved during confirmation cannot
+open a stale destination.
 
 The session, inspection, mouse, history and evidence-page tests need a worker
 that fingerprints and disassembles the sample ELF. The desktop fixture SDK

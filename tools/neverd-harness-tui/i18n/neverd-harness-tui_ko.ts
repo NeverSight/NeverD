@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>이후에 추가한 내용은 이전 답변에 남습니다.</translation>
+    </message>
+    <message>
       <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
       <translation>원래 질문의 맥락으로 다시 보내시겠어요? 현재 초안은 유지됩니다. 이전 답변으로 전환하면 이후에 주고받은 내용을 볼 수 있습니다.</translation>
     </message>
