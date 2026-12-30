@@ -78,6 +78,39 @@ llvm::APInt oracle(llvm::ArrayRef<llvm::APInt> V, unsigned Degree,
          (X & llvm::APInt::getSignMask(Width));
 }
 
+TEST(SymMBAHigherProduct, CertifiesRepeatedCommonFactorsAndTheWholeWeight) {
+  for (unsigned W : {33u, 65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W);
+    auto L = C.mkNot(C.mkOr(X, Y)), R = C.mkAnd(C.mkNot(X), C.mkNot(Y));
+    auto H = C.mkConst(llvm::APInt::getSignMask(W));
+    auto K = C.mkAdd(H, C.mkConst(W, 5));
+    auto N = C.mkConst(-llvm::APInt(W, 5));
+    auto T = C.mkMul(X, B);
+    auto E = C.mkAdd({T, C.mkMul({A, A, B, K, L}), C.mkMul({A, B, N, R, A})});
+    auto Prove = [&](SymRef F, SymRef G) {
+      return detail::proveGateProductIdentity(C, F, G, MBAOptions{});
+    };
+    auto P = C.mkMul({A, A, B});
+    auto Out = C.mkAdd(T, C.mkMul({H, P, L}));
+    EXPECT_TRUE(Prove(E, Out));
+    EXPECT_FALSE(Prove(E, T));
+    EXPECT_FALSE(Prove(E, C.mkMul({H, P, L})));
+    EXPECT_FALSE(Prove(E, C.mkAdd(T, C.mkMul({H, A, B, B, L}))));
+    EXPECT_FALSE(Prove(E, C.mkAdd(T, C.mkMul({H, P, C.mkOr(X, Y)}))));
+    auto F = C.mkAdd(A, X);
+    auto Sum = C.mkAdd({T, C.mkMul(P, C.mkXor(F, Y)),
+                        C.mkMul({P, C.mkConst(W, 2), C.mkAnd(F, Y)})});
+    EXPECT_TRUE(Prove(Sum, C.mkAdd(T, C.mkMul(P, C.mkAdd(F, Y)))));
+    EXPECT_FALSE(Prove(Sum, C.mkAdd(T, C.mkMul(P, C.mkAdd(X, Y)))));
+    MBAOptions Tiny;
+    Tiny.MaxTableBytes = 1;
+    EXPECT_FALSE(detail::proveGateProductIdentity(C, E, Out, Tiny));
+  }
+}
+
 TEST(SymMBAHigherProduct, RechecksDirectedColumnsAcrossUnrelatedNodes) {
   // The two shifts, their inputs and this expression can map to the
   // same proof slots. No property of the function depends on that.

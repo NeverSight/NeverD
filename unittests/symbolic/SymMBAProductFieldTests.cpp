@@ -26,6 +26,556 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, DoesNotFlattenAnExposedProductInTheGateBuilder) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  llvm::SmallVector<SymRef, 16> Vars;
+  for (unsigned I = 0; I < 512; ++I)
+    Vars.push_back(C.mkVar("q" + std::to_string(I), W));
+  auto S = C.mkMul(Vars);
+  auto A = C.mkVar("a", W), B = C.mkVar("b", W);
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto P = C.mkMul({A, B, A});
+  auto L = C.mkXor(X, Y), R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+  auto T = C.mkXor(C.mkAnd(A, B), C.mkOr(A, B));
+  auto Join =
+      C.mkAdd({C.mkMul({P, L, C.mkAdd(S, B)}), C.mkNeg(C.mkMul({P, R, B})), T});
+  auto Borrow = C.mkAdd(
+      C.mkMul(P, C.mkXor(S, X)),
+      C.mkMul({P, C.mkConst(-llvm::APInt(W, 2)), C.mkAnd(S, C.mkNot(X))}));
+  MBAOptions Opts;
+  Opts.MaxTableBytes = 1024;
+  for (auto E : {Join, Borrow}) {
+    auto Start = C.numNodes();
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, E, Opts, Budget, Status);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(E));
+    EXPECT_LT(Budget.used(), 128u);
+    // Even a discarded alternative must not copy the original
+    // 512 occurrences into another product in the context.
+    for (size_t I = Start; I < C.numNodes(); ++I)
+      EXPECT_LT(C.numOperands(SymRef(static_cast<uint32_t>(I))), Vars.size());
+  }
+}
+
+TEST(SymMBAProductField, SharesEquivalentGatesButNotTheirDifferentMultipliers) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3);
+  auto A = C.mkVar("a", 3), B = C.mkVar("b", 3);
+  auto U = C.mkOr(A, C.mkOne(3));
+  auto L = C.mkXor(X, Y), R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+  auto Tail = C.mkXor(C.mkAnd(X, Y), C.mkOr(X, Y));
+  auto P = C.mkMul({U, B, U, L});
+  auto Q = C.mkMul({U, B, B, R});
+  auto E = C.mkAdd({Tail, P, C.mkNeg(Q)});
+  auto Goal = C.mkAdd(L, C.mkMul({U, B, L, C.mkSub(U, B)}));
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  auto Result = simplifyMBADeep(C, E, Opts);
+  EXPECT_LT(Result.Work, Opts.MaxWork);
+  EXPECT_LE(Result.SizeAfter, C.readabilityCost(Goal));
+  SymEvalPlan Plan(C, Result.Expr);
+  for (unsigned N = 0; N < 4096; ++N) {
+    unsigned x = N & 7, y = (N >> 3) & 7, a = (N >> 6) & 7, b = N >> 9,
+             u = a | 1;
+    ASSERT_EQ(Plan.evalU64({x, y, a, b}),
+              ((x ^ y) * (1 + u * b * (u - b))) & 7);
+  }
+}
+
+TEST(SymMBAProductField, DistinguishesBorrowAndDisjointCoverCorrections) {
+  for (unsigned W : {7u, 65u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+    auto P = C.mkMul({U, U, V});
+    auto L = C.mkXor(X, Y), R = C.mkAnd(X, C.mkNot(Y));
+    auto K = C.mkConst(W, 5);
+    auto Five = C.mkMul({K, P, L});
+    auto Scaled = [&](SymRef T, int Scale) {
+      return C.mkMul({P, T, C.mkConst(llvm::APInt(W, Scale, true))});
+    };
+    auto Check = [&](SymRef In, SymRef Goal) {
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+      EXPECT_EQ(Out, Goal);
+      EXPECT_LT(Budget.used(), 128u);
+      for (unsigned A = 0; A < 8; ++A)
+        for (unsigned B = 0; B < 8; ++B) {
+          const llvm::APInt Args[] = {llvm::APInt(W, A), llvm::APInt(W, B),
+                                      llvm::APInt(W, 3), llvm::APInt(W, 7)};
+          ASSERT_EQ(C.eval(In, Args), C.eval(Out, Args));
+        }
+    };
+    auto Borrow = C.mkAdd(Five, Scaled(R, -10));
+    auto Goal = C.mkMul({P, K, C.mkSub(Y, X)});
+    Check(Borrow, Goal);
+    auto Union = C.mkOr(X, Y), Both = C.mkAnd(X, Y);
+    auto Clear = C.mkAnd(C.mkNot(X), Y);
+    Check(C.mkAdd(Five, Scaled(Both, 6)),
+          C.mkMul(P, C.mkAdd(C.mkMul(K, Union), Both)));
+    Check(C.mkAdd(Five, Scaled(R, -6)),
+          C.mkMul(P, C.mkSub(C.mkMul(K, Clear), R)));
+    auto Near = -llvm::APInt(W, 10) ^ llvm::APInt::getSignMask(W);
+    auto Wrong = C.mkAdd(Five, C.mkMul({P, C.mkConst(Near), R}));
+    EXPECT_FALSE(detail::proveGateProductIdentity(C, Wrong, Goal, {}));
+    const llvm::APInt Args[] = {llvm::APInt(W, 1), llvm::APInt(W, 0),
+                                llvm::APInt(W, 3), llvm::APInt(W, 7)};
+    EXPECT_NE(C.eval(Wrong, Args), C.eval(Goal, Args));
+  }
+}
+
+TEST(SymMBAProductField, DoesNotExpandAnUnpricedTailAfterXorCancellation) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  llvm::SmallVector<SymRef, 16> Vars;
+  for (unsigned I = 0; I < 512; ++I)
+    Vars.push_back(C.mkVar("v" + std::to_string(I), W));
+  auto S = C.mkAdd(Vars), Y = C.mkVar("y", W);
+  auto X = C.mkXor(S, Y);
+  auto T = C.mkXor(C.mkAnd(X, Y), C.mkOr(X, Y));
+  auto P = C.mkMul({Vars[0], Vars[1], Vars[2], Vars[3]});
+  auto E = C.mkAdd(P, T);
+  MBAOptions O;
+  O.MaxTableBytes = 128;
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  auto R = detail::foldProductSlices(C, E, O, Budget, Status);
+  EXPECT_EQ(R, E);
+  EXPECT_LT(Budget.used(), 128u);
+}
+
+TEST(SymMBAProductField, RetainsAncestorWorkAfterRefusingALowLimbMatch) {
+  constexpr unsigned W = 65537;
+  SymContext C;
+  auto U = C.mkVar("u", W);
+  auto V = C.mkVar("v", W);
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto L = C.mkXor(X, Y);
+  auto R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+  auto A = C.mkVar("a", W), B = C.mkVar("b", W);
+  auto K = C.mkConst(llvm::APInt::getOneBitSet(W, 64) | llvm::APInt(W, 1));
+  auto T = C.mkAnd(K, C.mkMul(C.mkNot(A), B));
+  auto P = C.mkMul({U, V, T});
+  auto E = C.mkAdd(C.mkMul({P, C.mkConst(W, 5), L}),
+                   C.mkMul({P, C.mkConst(-llvm::APInt(W, 4)), R}));
+  auto Expected = C.mkMul(P, L);
+  // The first limb of K looks like a projection. Scanning the
+  // remaining limbs can leave just the reserved ancestor rebuild.
+  for (size_t Cap = 120; Cap <= 144; ++Cap) {
+    SCOPED_TRACE(Cap);
+    detail::WorkBudget Budget(Cap);
+    auto Status = detail::ProductFold::Partial;
+    EXPECT_EQ(detail::foldProductSlices(C, E, {}, Budget, Status), Expected);
+    EXPECT_LE(Budget.used(), Cap);
+    EXPECT_FALSE(Budget.exhausted());
+  }
+}
+
+TEST(SymMBAProductField, MatchesProportionalCarryAndUnionScalesAcrossLimbs) {
+  for (unsigned W : {65u, 129u, 513u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto U = C.mkVar("u", W), V = C.mkVar("v", W);
+    auto Odd = C.mkOr(V, C.mkOne(W));
+    auto P = C.mkMul({U, Odd, Odd});
+    const auto Top = llvm::APInt::getSignMask(W);
+    const auto K = Top | llvm::APInt(W, 5);
+    auto Parity = C.mkXor(X, Y);
+    auto Both = C.mkAnd(X, Y);
+    auto Sum = C.mkAdd(X, Y);
+    auto Fold = [&](SymRef E) {
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, E, {}, Budget, Status);
+      EXPECT_LT(Budget.used(), 128u);
+      return Out;
+    };
+    auto R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+    auto Same = C.mkAdd(C.mkMul({P, C.mkConst(K), Parity}),
+                        C.mkMul({P, C.mkConst(-llvm::APInt(W, 5)), R}));
+    auto Remaining = C.mkMul({C.mkConst(Top), U, Parity});
+    EXPECT_EQ(Fold(Same), Remaining);
+    EXPECT_TRUE(detail::proveGateProductIdentity(C, Same, Remaining, {}));
+    EXPECT_FALSE(detail::proveGateProductIdentity(
+        C, Same, C.mkMul(C.mkConst(Top), Parity), {}));
+    for (unsigned I = 0; I < 3; ++I) {
+      auto Left = I == 0 ? Parity : C.mkOr(X, Y);
+      auto H = I == 0 ? K + K : I == 1 ? K : -K;
+      auto Input = [&](const llvm::APInt &Scale) {
+        return C.mkAdd(C.mkMul({P, C.mkConst(K), Left}),
+                       C.mkMul({P, C.mkConst(Scale), Both}));
+      };
+      auto Target = C.mkMul({P, C.mkConst(K), I == 2 ? Parity : Sum});
+      auto E = Input(H), Other = Input(H ^ Top);
+      EXPECT_EQ(Fold(E), Target);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, E, Target, {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, Other, Target, {}));
+      const llvm::APInt Args[] = {llvm::APInt(W, 3), llvm::APInt(W, 1),
+                                  llvm::APInt(W, 3), llvm::APInt(W, 2)};
+      EXPECT_NE(C.eval(Target, Args), C.eval(Other, Args));
+      EXPECT_EQ(C.eval(Fold(Other), Args), C.eval(Other, Args));
+    }
+  }
+}
+
+TEST(SymMBAProductField, FactorsOnlySharedOccurrencesWhenTheOtherGateDiffers) {
+  SymContext C;
+  auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3);
+  auto A = C.mkVar("a", 3), B = C.mkVar("b", 3);
+  auto U = C.mkOr(C.mkAdd(X, A), C.mkOne(3));
+  auto Count = C.mkAnd(C.mkAdd(A, C.mkMul(B, X)), C.mkOne(3));
+  auto F = C.mkShl(X, Count);
+  auto G = C.mkXor(C.mkAShr(Y, Count), C.mkAdd(A, C.mkMul(B, Y)));
+  auto L = C.mkXor(F, G);
+  auto H = C.mkConst(3, 6);
+  auto R = C.mkAnd(F, C.mkNot(G));
+  auto T = C.mkXor(C.mkAnd(X, Y), C.mkOr(X, Y));
+  auto P = C.mkMul({U, U, B, L});
+  auto Q = C.mkMul({H, U, B, B, R});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  for (bool Single : {false, true}) {
+    auto E = Single ? C.mkAdd(P, T) : C.mkAdd({P, Q, T});
+    auto Product =
+        Single ? P
+               : C.mkMul({U, B, C.mkAdd(C.mkMul(U, L), C.mkMul({H, B, R}))});
+    auto Goal = C.mkAdd(C.mkXor(X, Y), Product);
+    for (size_t Limit : {128u, 512u}) {
+      Opts.MaxWork = Limit;
+      auto Result = simplifyMBADeep(C, E, Opts);
+      EXPECT_LT(Result.Work, Limit);
+      EXPECT_LE(Result.SizeAfter, C.readabilityCost(Goal));
+      SymEvalPlan Plan(C, Result.Expr);
+      for (unsigned N = 0; N < 4096; ++N) {
+        unsigned x = N & 7, y = (N >> 3) & 7, a = (N >> 6) & 7, b = N >> 9;
+        unsigned shift = (a + b * x) & 1, u = (x + a) | 1;
+        unsigned f = x << shift;
+        unsigned g = ((y | ((y & 4) ? ~7u : 0u)) >> shift) ^ (a + b * y);
+        unsigned value = (x ^ y) + u * u * b * (f ^ g);
+        if (!Single)
+          value += 6 * u * b * b * (f & ~g);
+        ASSERT_EQ(Plan.evalU64({x, y, a, b}), value & 7);
+      }
+    }
+  }
+}
+
+TEST(SymMBAProductField, ReopensAnIndependentTailAfterCompleteRowCancellation) {
+  for (unsigned W : {7u, 129u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), A = C.mkVar("a", W),
+         B = C.mkVar("b", W);
+    auto L = C.mkXor(X, Y), R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+    auto P = C.mkMul({A, A, B});
+    auto U = C.mkAnd(X, Y), V = C.mkOr(X, Y);
+    auto T = C.mkXor(U, V);
+    auto Offset = C.mkMul(A, C.mkAdd(U, V));
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxWork = 65536;
+    for (auto Tail : {T, Offset}) {
+      auto E = C.mkAdd({Tail, C.mkMul(P, L), C.mkNeg(C.mkMul(P, R))});
+      auto Result = simplifyMBADeep(C, E, Opts);
+      EXPECT_EQ(Result.Expr, Tail == T ? L : C.mkMul(A, C.mkAdd(X, Y)));
+      EXPECT_LT(Result.Work, Opts.MaxWork);
+    }
+  }
+}
+
+TEST(SymMBAProductField, ProjectsNestedLowMasksAtTheOuterBoundary) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto T = C.mkVar("v0", W);
+  for (unsigned I = 1; I <= 5; ++I) {
+    auto V = C.mkVar("v" + std::to_string(I), W);
+    T = C.mkAnd(C.mkMul(T, V), C.mkOne(W));
+  }
+  auto B = C.mkVar("b", W), X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto L = C.mkXor(X, Y), R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+  auto N = C.mkNot(C.mkVar("a", W));
+  auto P = C.mkMul({T, B, N});
+  auto E = C.mkAdd(C.mkMul({P, C.mkConst(W, 5), L}),
+                   C.mkMul({P, C.mkConst(-llvm::APInt(W, 4)), R}));
+  detail::WorkBudget Budget(128);
+  auto Status = detail::ProductFold::Partial;
+  auto Out = detail::foldProductSlices(C, E, {}, Budget, Status);
+  EXPECT_LT(Budget.used(), 128u);
+  EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(C.mkMul(P, L)));
+  const auto Projected = C.mkZExt(C.mkExtract(T, 0, 1), W);
+  EXPECT_EQ(Out, C.mkMul({Projected, B, N, L}));
+}
+
+TEST(SymMBAProductField, RefinesSharedCountsWithoutDroppingAHighMaskBit) {
+  constexpr unsigned W = 65;
+  SymContext C;
+  auto X = C.mkZExt(C.mkVar("x", 2), W), Y = C.mkSExt(C.mkVar("y", 2), W);
+  auto M = C.mkZExt(C.mkVar("m", 2), W);
+  auto Raw = C.mkAdd(M, C.mkMul(X, Y));
+  auto Single = C.mkZExt(C.mkExtract(Raw, 0, 1), W);
+  auto Unit = C.mkOne(W);
+  auto Both = C.mkConst(llvm::APInt::getSignMask(W) | llvm::APInt(W, 1));
+  auto Original = C.mkOr(Unit, C.mkAdd(X, C.mkMul(X, Y)));
+  auto Short = C.mkOr(Unit, C.mkMul(X, C.mkAdd(Y, Unit)));
+  auto Expression = [&](SymRef Count, SymRef Q, bool Expanded) {
+    auto P = C.mkOr(Unit, C.mkLShr(Y, Count));
+    auto A = C.mkAShr(C.mkAdd(X, Y), Count);
+    auto B = C.mkShl(M, Count);
+    auto Factors = C.mkMul({P, Q, P});
+    if (!Expanded)
+      return C.mkMul(Factors, C.mkAdd(A, B));
+    return C.mkAdd(C.mkMul(Factors, C.mkXor(A, B)),
+                   C.mkMul({Factors, C.mkConst(W, 2), C.mkAnd(A, B)}));
+  };
+  auto Expected = Expression(Single, Short, false);
+  for (auto Mask : {Unit, Both}) {
+    const bool High = Mask == Both;
+    SCOPED_TRACE(High);
+    auto Count = C.mkAnd(Mask, Raw);
+    auto E = Expression(Count, Original, true);
+    auto Bound = High ? Expression(Count, Short, false) : Expected;
+    MBARewriteCache Cache(C);
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxWork = 128;
+    auto Fast = simplifyMBADeep(C, E, Opts, Cache);
+    ASSERT_LT(Fast.SizeAfter, Fast.SizeBefore);
+    EXPECT_LT(Fast.Work, Opts.MaxWork);
+    Opts.MaxWork = 65536;
+    auto Result = simplifyMBADeep(C, E, Opts, Cache);
+    EXPECT_LT(Result.Work, Opts.MaxWork);
+    EXPECT_LE(Result.SizeAfter, C.readabilityCost(Bound));
+    EXPECT_EQ(Result.Expr, simplifyMBADeep(C, E, Opts).Expr);
+    bool Witness = false;
+    for (unsigned A = 0; A < 4; ++A)
+      for (unsigned B = 0; B < 4; ++B)
+        for (unsigned D = 0; D < 4; ++D) {
+          const llvm::APInt Args[] = {llvm::APInt(2, A), llvm::APInt(2, B),
+                                      llvm::APInt(2, D)};
+          auto V = C.eval(E, Args);
+          ASSERT_EQ(C.eval(Fast.Expr, Args), V);
+          ASSERT_EQ(C.eval(Result.Expr, Args), V);
+          ASSERT_EQ(C.eval(Bound, Args), V);
+          Witness |= C.eval(Expected, Args) != V;
+        }
+    EXPECT_EQ(High, Witness);
+  }
+}
+
+TEST(SymMBAProductField, DropsOnlyOddFactorsUnderAnExactSignWeight) {
+  SymContext C;
+  constexpr unsigned W = 129;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), N = C.mkVar("n", 5);
+  auto L = C.mkXor(X, Y), R = C.mkXor(C.mkNot(X), C.mkNot(Y));
+  auto A = C.mkZExt(C.mkOr(N, C.mkOne(5)), W);
+  auto Odd = C.mkSExt(C.mkOr(N, C.mkConst(5, 3)), W);
+  auto Open = C.mkSExt(C.mkOr(N, C.mkConst(5, 2)), W);
+  const auto Top = llvm::APInt::getSignMask(W);
+  const auto Near = Top | llvm::APInt::getOneBitSet(W, 64);
+  for (auto B : {Odd, Open})
+    for (const auto &D : {Top, Near}) {
+      auto P = C.mkMul({A, B, A});
+      auto In = C.mkAdd(C.mkMul({C.mkConst(W, 5), P, L}),
+                        C.mkMul({C.mkConst(D - 5), P, R}));
+      auto Dropped = C.mkMul(C.mkConst(D), L);
+      const bool MayDrop = B == Odd && D == Top;
+      ASSERT_EQ(detail::proveGateProductIdentity(C, In, Dropped, {}), MayDrop);
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+      ASSERT_TRUE(detail::proveGateProductIdentity(C, In, Out, {}));
+      if (MayDrop)
+        EXPECT_EQ(Out, Dropped);
+      EXPECT_LT(Budget.used(), 128u);
+      for (unsigned I = 0; I < 32; ++I) {
+        const llvm::APInt Values[] = {llvm::APInt(W, 1), llvm::APInt(W, 0),
+                                      llvm::APInt(5, I)};
+        EXPECT_EQ(C.eval(Out, Values), C.eval(In, Values));
+        if (!MayDrop && I == 16)
+          EXPECT_NE(C.eval(In, Values), C.eval(Dropped, Values));
+      }
+    }
+}
+
+TEST(SymMBAProductField, ChecksTheWholeUnitOffsetAndTailOperator) {
+  SymContext C;
+  constexpr unsigned W = 129;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto P = C.mkMul({X, X, Y});
+  auto L = C.mkMul(P, C.mkXor(X, Y));
+  auto R = C.mkMul({C.mkOnes(W), P, C.mkXor(C.mkNot(X), C.mkNot(Y))});
+  auto Unit = C.mkAdd({X, Y, C.mkOne(W)});
+  auto Goal = C.mkMul(Z, C.mkSub(X, C.mkNot(Y)));
+  auto Middle = llvm::APInt::getOneBitSet(W, 64);
+  auto Changed = C.mkAdd({X, Y, C.mkConst(Middle | llvm::APInt(W, 1))});
+  auto Original = C.mkMul(Z, Unit);
+  const llvm::APInt Values[] = {llvm::APInt(W, 3), llvm::APInt(W, 5),
+                                llvm::APInt(W, 15)};
+  for (auto Tail : {Original, C.mkMul(Z, Changed), C.mkXor(Z, Unit)}) {
+    auto In = C.mkAdd({L, R, Tail});
+    EXPECT_EQ(detail::proveGateProductIdentity(C, In, Goal, {}),
+              Tail == Original);
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+    EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out, {}));
+    EXPECT_EQ(C.eval(In, Values), C.eval(Out, Values));
+    if (Tail != Original)
+      EXPECT_NE(C.eval(Goal, Values), C.eval(Out, Values));
+  }
+  auto Wrong = C.mkAdd(X, C.mkMul(C.mkConst(~Middle), C.mkNot(Y)));
+  auto Bad = C.mkMul(Z, Wrong);
+  EXPECT_NE(C.eval(Original, Values), C.eval(Bad, Values));
+  EXPECT_FALSE(
+      detail::proveGateProductIdentity(C, C.mkAdd({L, R, Original}), Bad, {}));
+}
+
+TEST(SymMBAProductField, CertifiesDisjointTailsWithAndWithoutASurvivingRow) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto P = C.mkMul({X, X, Y}), L = C.mkMul(P, C.mkXor(X, Y));
+  auto R = C.mkMul(P, C.mkXor(C.mkNot(X), C.mkNot(Y)));
+  auto Goal = C.mkMul(Z, C.mkOr(X, Y));
+  for (auto A : {X, Y})
+    for (unsigned D : {0u, 1u}) {
+      auto B = A == X ? Y : X;
+      auto Input = [&](SymRef V) {
+        auto Sum = C.mkAdd(A, C.mkAnd(C.mkNot(V), B));
+        return C.mkAdd({C.mkMul(Z, Sum), C.mkMul(C.mkConst(W, 5), L),
+                        C.mkMul(C.mkConst(llvm::APInt(W, D) - 5), R)});
+      };
+      auto Result = [&](SymRef Tail) { return D ? C.mkAdd(Tail, L) : Tail; };
+      auto In = Input(A), Expected = Result(Goal);
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+      EXPECT_EQ(Out, Expected);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, {}));
+      EXPECT_FALSE(detail::proveGateProductIdentity(C, Input(Z), Expected, {}));
+      for (auto Bad : {C.mkMul(X, C.mkOr(X, Y)), C.mkMul(Z, C.mkOr(A, Z)),
+                       C.mkMul(Z, C.mkXor(X, Y))})
+        EXPECT_FALSE(detail::proveGateProductIdentity(C, In, Result(Bad), {}));
+    }
+}
+
+TEST(SymMBAProductField, PreservesTwoUnrelatedHighDegreeTails) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), P = C.mkVar("p", W);
+  auto U = C.mkMul({X, X, X, Y}), V = C.mkMul({X, Y, Y, Y});
+  auto L = C.mkMul(P, C.mkXor(X, Y));
+  auto R = C.mkMul({C.mkOnes(W), P, C.mkXor(C.mkNot(X), C.mkNot(Y))});
+  auto In = C.mkAdd({U, V, L, R});
+  EXPECT_TRUE(detail::proveGateProductIdentity(C, In, C.mkAdd(U, V), {}));
+  EXPECT_FALSE(detail::proveGateProductIdentity(C, In, C.mkAdd(U, Y), {}));
+}
+
+TEST(SymMBAProductField, JoinsRepeatedFactorsWithFullWidthGateScales) {
+  for (unsigned W : {7u, 65u, 129u, 513u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto A = C.mkOr(C.mkAdd(X, Y), C.mkOne(W)), B = C.mkXor(Y, Z);
+    auto P = C.mkMul({A, B, A}), Tail = C.mkMul(X, Z);
+    auto Gate = C.mkXor({X, Y, Z});
+    auto L = C.mkNot(Gate), Equal = C.mkXor({X, C.mkNot(Y), Z});
+    const auto Top = llvm::APInt::getSignMask(W);
+    const auto K = Top | llvm::APInt(W, 5);
+    for (auto R : {Equal, Gate})
+      for (const auto &D : {llvm::APInt(W, 0), llvm::APInt(W, 1), Top}) {
+        const auto H = R == Equal ? D - K : K - D;
+        auto In = C.mkAdd({Tail, C.mkMul({C.mkConst(K), P, L}),
+                           C.mkMul({C.mkConst(H), P, R})});
+        auto Fold = [&](size_t Work, size_t Bytes) {
+          MBAOptions O;
+          O.MaxTableBytes = Bytes;
+          detail::WorkBudget Budget(Work);
+          auto Status = detail::ProductFold::Partial;
+          auto Result = detail::foldProductSlices(C, In, O, Budget, Status);
+          EXPECT_LE(Budget.used(), Work);
+          return Result;
+        };
+        EXPECT_EQ(Fold(1, MBAOptions{}.MaxTableBytes), In);
+        EXPECT_EQ(Fold(128, 1), In);
+        auto Out = Fold(128, MBAOptions{}.MaxTableBytes);
+        EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+        if (R == Equal && D.isZero())
+          EXPECT_EQ(Out, Tail);
+        const llvm::APInt Values[] = {llvm::APInt(W, 0), llvm::APInt(W, 1),
+                                      llvm::APInt(W, 3), Top};
+        for (auto U : Values)
+          for (auto V : Values)
+            for (auto T : Values) {
+              auto Q = (U + V) | llvm::APInt(W, 1);
+              auto Inner = D * ~(U ^ V ^ T);
+              if (R == Gate)
+                Inner -= H;
+              auto Expected = U * T + Q * Q * (V ^ T) * Inner;
+              ASSERT_EQ(C.eval(Out, {U, V, T}), Expected);
+            }
+      }
+  }
+}
+
+TEST(SymMBAProductField, ReconstructsWeightedCarryAndUnionRows) {
+  SymContext C;
+  auto X = C.mkVar("x", 4), Y = C.mkVar("y", 4), Z = C.mkVar("z", 4);
+  auto A = C.mkNot(X), B = C.mkXor(Y, Z);
+  auto P = C.mkOr(C.mkAdd(X, Y), C.mkOne(4));
+  auto Q = C.mkOr(C.mkAdd(Z, Y), C.mkOne(4));
+  auto Common = C.mkMul({P, Q, P, Q, P, Q});
+  for (unsigned H : {2u, 1u, 15u})
+    for (unsigned K : {1u, 9u}) {
+      SCOPED_TRACE(H);
+      SCOPED_TRACE(K);
+      auto L = H == 2 ? C.mkXor(A, B) : C.mkOr(A, B);
+      auto In = C.mkAdd(C.mkMul({C.mkConst(4, K), Common, L}),
+                        C.mkMul({C.mkConst(4, H), Common, C.mkAnd(A, B)}));
+      detail::WorkBudget Budget(128);
+      auto Status = detail::ProductFold::Partial;
+      auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+      ASSERT_LT(C.readabilityCost(Out), C.readabilityCost(In));
+      EXPECT_LT(Budget.used(), 128u);
+      SymEvalPlan Plan(C, Out);
+      for (uint64_t U = 0; U < 16; ++U)
+        for (uint64_t V = 0; V < 16; ++V)
+          for (uint64_t T = 0; T < 16; ++T) {
+            auto F = U ^ 15, G = V ^ T;
+            auto Factor = ((U + V) | 1) * ((T + V) | 1);
+            auto Residual = (K - 1) * (H == 2 ? F ^ G : F | G);
+            auto Word = (H == 15 ? F ^ G : F + G) + Residual;
+            ASSERT_EQ(Plan.evalU64({U, V, T}),
+                      (Factor * Factor * Factor * Word) & 15);
+          }
+    }
+}
+
+TEST(SymMBAProductField, DistinguishesCarryLimbsAndFactorMultiplicity) {
+  SymContext C;
+  constexpr unsigned W = 65;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto P = C.mkMul({X, X, Y}), Q = C.mkMul({X, Y, Y});
+  auto L = C.mkMul(P, C.mkXor(X, Y)), R = C.mkAnd(X, Y);
+  const auto High = llvm::APInt::getSignMask(W);
+  auto AlmostTwo = C.mkConst(High | llvm::APInt(W, 2));
+  auto Wrong = C.mkMul(P, C.mkAdd(X, Y));
+  const llvm::APInt Values[] = {llvm::APInt(W, 3), llvm::APInt(W, 1)};
+  for (auto Term :
+       {C.mkMul({AlmostTwo, P, R}), C.mkMul({C.mkConst(W, 2), Q, R})}) {
+    auto In = C.mkAdd(L, Term);
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, In, {}, Budget, Status);
+    ASSERT_NE(C.eval(In, Values), C.eval(Wrong, Values));
+    EXPECT_EQ(C.eval(In, Values), C.eval(Out, Values));
+  }
+}
+
 TEST(SymMBAProductField, TopBitProjectionAccountsForTheOuterGateStorage) {
   SymContext C;
   auto P = C.mkVar("p", 8), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);

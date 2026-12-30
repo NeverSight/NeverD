@@ -4577,6 +4577,8 @@ struct GateIdentity : ProofColumns<true> {
   // Re-read a unit offset after a surviving product moves its
   // sign to the other field. Verify the actual minus-one coefficient.
   bool sameTail(SymRef Before, SymRef After) {
+    if (Ctx.op(Before) == SymOp::Xor && Ctx.op(After) == SymOp::Xor)
+      return equal(Before, After);
     if (!Coefficients || !product(Before, 2) || !product(After, 2))
       return false;
     auto A = Ctx.operands(Before), B = Ctx.operands(After);
@@ -4584,8 +4586,28 @@ struct GateIdentity : ProofColumns<true> {
       for (unsigned J = 0; J < 2; ++J) {
         auto X = A[I], Y = B[J];
         if (A[1 - I] != B[1 - J] || Ctx.op(X) != SymOp::Add ||
-            Ctx.op(Y) != SymOp::Add || Ctx.numOperands(X) != 3 ||
             Ctx.numOperands(Y) != 2)
+          continue;
+        // For a disjoint union the common word occurs both in
+        // the output and, complemented, in the other input term.
+        if (Ctx.op(Y) == SymOp::Or && Ctx.numOperands(X) == 2) {
+          if (!Proof.consume(8))
+            return false;
+          for (unsigned K = 0; K < 2; ++K) {
+            auto U = Ctx.operand(Y, K), V = Ctx.operand(Y, 1 - K);
+            if (!llvm::is_contained(Ctx.operands(X), U))
+              continue;
+            auto M = Ctx.operand(X, Ctx.operand(X, 0) == U ? 1 : 0);
+            if (Ctx.op(M) != SymOp::And || Ctx.numOperands(M) != 2 ||
+                !llvm::is_contained(Ctx.operands(M), V))
+              continue;
+            auto N = Ctx.operand(M, Ctx.operand(M, 0) == V ? 1 : 0);
+            if (isDirectComplement(Ctx, U, N))
+              return true;
+          }
+          continue;
+        }
+        if (Ctx.op(Y) != SymOp::Add || Ctx.numOperands(X) != 3)
           continue;
         auto S = Ctx.operands(X);
         if (!Ctx.isConst(S[0]) || !Proof.consume(3 * Words) ||
@@ -4786,6 +4808,189 @@ struct GateIdentity : ProofColumns<true> {
         return true;
     }
     return false;
+  }
+
+  // Check the actual products independently of the chosen gate recipe.
+  // Remove each repeated occurrence once. The common product may have
+  // zero divisors: equality of the remaining sums is sufficient, not
+  // necessary, and does not require division in the word ring.
+  bool sharedProduct(llvm::ArrayRef<SymRef> Terms, SymRef Out, size_t Bytes) {
+    struct Contribution {
+      uint64_t Bits;
+      SymRef Scale;
+      bool Subtract;
+    };
+    using Pieces = llvm::SmallVector<Contribution, MaxDegree + 2>;
+    constexpr auto Storage = sizeof(Pieces) + 2 * sizeof(Summands);
+    if (Terms.size() > 3 || Bytes < Storage ||
+        Words > (Bytes - Storage) / (3 * sizeof(uint64_t)))
+      return false;
+    auto Factors = [&](SymRef V, SymRef &K) -> llvm::ArrayRef<SymRef> {
+      if (Ctx.op(V) != SymOp::Mul)
+        return {};
+      auto F = Ctx.operands(V);
+      if (Ctx.isConst(F.front())) {
+        K = F.front();
+        return F.drop_front();
+      }
+      return F;
+    };
+    SymRef A, B, Tail;
+    for (auto T : Terms) {
+      SymRef K;
+      const size_t N = Factors(T, K).size();
+      if (N >= limits::kMinProductCofactorDegree) {
+        if (N > MaxDegree || B)
+          return false;
+        (A ? B : A) = T;
+      } else {
+        if (Tail)
+          return false;
+        Tail = T;
+      }
+    }
+    if (!B)
+      return false;
+    SymRef K, H;
+    auto X = Factors(A, K), Y = Factors(B, H);
+    if (X.size() != Y.size() || !Proof.consume(2 * X.size() * (X.size() + 1)))
+      return false;
+    if (Tail) {
+      Coefficients = true;
+      auto Matches = [&](SymRef R) { return R == Tail || sameTail(Tail, R); };
+      if (Matches(Out))
+        Out = {};
+      else if (Ctx.op(Out) == SymOp::Add && Ctx.numOperands(Out) == 2) {
+        auto Addends = Ctx.operands(Out);
+        if (Matches(Addends[0]))
+          Out = Addends[1];
+        else if (Matches(Addends[1]))
+          Out = Addends[0];
+        else
+          return false;
+      } else
+        return false;
+    } else if (Ctx.isConstZero(Out))
+      Out = {};
+
+    SymRef D, Left;
+    Summands Rest(Y), Result;
+    bool Top = false;
+    if (Out) {
+      auto F = Factors(Out, D);
+      Top = D && Proof.consume(Words) && Ctx.constValue(D).isSignMask();
+      if ((!Top && F.size() + 1 < X.size()) || F.size() > X.size())
+        return false;
+      Result.append(F.begin(), F.end());
+    }
+    auto Take = [](Summands &Parts, SymRef R) {
+      auto Pos = llvm::find(Parts, R);
+      if (Pos == Parts.end())
+        return false;
+      *Pos = Parts.back();
+      Parts.pop_back();
+      return true;
+    };
+    for (auto V : X) {
+      if (!Take(Rest, V)) {
+        if (Left)
+          return false;
+        Left = V;
+      } else if (Out && !Take(Result, V)) {
+        if (!Top)
+          return false;
+        // The result no longer carries this factor. Its low bit must
+        // be fixed to one; higher bits vanish under the output scale.
+        if (Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt)
+          V = Ctx.operand(V, 0);
+        if (Ctx.op(V) != SymOp::Or || !Ctx.isConst(Ctx.operand(V, 0)) ||
+            !(Ctx.constWords(Ctx.operand(V, 0)).front() & 1))
+          return false;
+      }
+    }
+    if (!Left || Rest.size() != 1 || Result.size() > 1)
+      return false;
+    const auto Right = Rest.front();
+    Pieces Row;
+    auto Append = [&](SymRef V, SymRef Scale, bool Subtract) {
+      uint64_t Bits = UINT64_MAX;
+      if (V) {
+        if (!column(V, Bits))
+          return false;
+      } else {
+        // A bare coefficient K is (-K) times the all-ones word.
+        Subtract = !Subtract;
+      }
+      Row.push_back({Bits, Scale, Subtract});
+      return true;
+    };
+    if (!Append(Left, K, false) || !Append(Right, H, false))
+      return false;
+    auto Sub = [&](SymRef V) {
+      if (Ctx.isConst(V))
+        return Append({}, V, true);
+      if (product(V, 2) && Ctx.isConst(Ctx.operand(V, 0)))
+        return Append(Ctx.operand(V, 1), Ctx.operand(V, 0), true);
+      return Append(V, {}, true);
+    };
+    auto ReadResult = [&]() {
+      if (!Out)
+        return true;
+      if (Result.empty())
+        return Append({}, D, true);
+      auto V = Result.front();
+      if (Ctx.op(V) != SymOp::Add)
+        return Append(V, D, true);
+      // Addition can flatten either opaque input. Recover its entire
+      // multiset before reading a possible residual summand.
+      for (auto G : {Left, Right}) {
+        if (!isBitwise(Ctx.op(G)) || Ctx.numOperands(G) != 2)
+          continue;
+        auto U = Ctx.operand(G, 0), T = Ctx.operand(G, 1);
+        SymRef Extra;
+        if (strip(V, U, T, Extra) && (!D || !Extra))
+          return Append(U, D, true) && Append(T, D, true) &&
+                 (!Extra || Sub(Extra));
+      }
+      return !D && Ctx.numOperands(V) <= MaxDegree &&
+             llvm::all_of(Ctx.operands(V), Sub);
+    };
+    if (!ReadResult())
+      return false;
+
+    // At each bit the words select one row of the same Boolean table.
+    // If the signed sum of weights is zero on every row, summing those
+    // zeros times the corresponding powers of two proves full equality.
+    uint64_t Pending = UINT64_MAX;
+    while (Pending) {
+      const uint64_t Bit = std::bit_floor(Pending);
+      uint64_t Same = Pending;
+      if (!Proof.consume(Row.size() + Words))
+        return false;
+      llvm::APInt Sum(Width, 0);
+      for (auto [Bits, Scale, Subtract] : Row) {
+        if (!(Bits & Bit)) {
+          Same &= ~Bits;
+          continue;
+        }
+        Same &= Bits;
+        if (!Proof.consume(2 * Words))
+          return false;
+        if (Scale) {
+          if (Subtract)
+            Sum -= Ctx.constValue(Scale);
+          else
+            Sum += Ctx.constValue(Scale);
+        } else if (Subtract)
+          --Sum;
+        else
+          ++Sum;
+      }
+      if (!Sum.isZero())
+        return false;
+      Pending &= ~Same;
+    }
+    return true;
   }
 
   bool check(llvm::ArrayRef<SymRef> Terms, SymRef Out, size_t Bytes) {
@@ -5112,14 +5317,17 @@ bool proveGateProductIdentity(const SymContext &Ctx, SymRef Before,
       Ctx.numOperands(Before) > 4 || Ctx.width(Before) != Ctx.width(After))
     return false;
   auto Terms = Ctx.operands(Before);
-  unsigned Ordinary = 0, Scaled = 0;
+  unsigned Ordinary = 0, Scaled = 0, Higher = 0;
   for (auto T : Terms) {
     if (Ctx.op(T) != SymOp::Mul)
       continue;
     Ordinary += Ctx.numOperands(T) == 2;
+    if (Ctx.numOperands(T) >= limits::kMinProductCofactorDegree)
+      Higher += Ctx.numOperands(T) - Ctx.isConst(Ctx.operand(T, 0)) >=
+                limits::kMinProductCofactorDegree;
     Scaled += Ctx.numOperands(T) == 3 && Ctx.isConst(Ctx.operand(T, 0));
   }
-  if (!Ordinary && Scaled < 2)
+  if (!Ordinary && Scaled < 2 && Higher < 2)
     return false;
   const auto Width = Ctx.width(Before);
   const size_t Words = llvm::APInt::getNumWords(Width);
@@ -5136,6 +5344,8 @@ bool proveGateProductIdentity(const SymContext &Ctx, SymRef Before,
   const auto Max = std::min(GateIdentity::ColumnAtoms,
                             resolveLimits(Opts).MaxSynthesisAtoms);
   GateIdentity Check{{Ctx, Proof, Width, Words, Max, {}, {}}};
+  if (Higher >= 2 && Terms.size() <= 3)
+    return Check.sharedProduct(Terms, After, Opts.MaxTableBytes - Scratch);
   return Check.check(Terms, After, Opts.MaxTableBytes - Scratch);
 }
 

@@ -6665,6 +6665,623 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
   return Root;
 }
 
+// The common product can repeat a shifted field many times. Reopening
+// every copy as an independent word polynomial loses the benefit of
+// joining the rows. Project only explicit single-bit masks and factor
+// plain units. Keep every other shift and its original count intact.
+struct GateFields {
+  using List = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+  struct Entry {
+    SymRef Input, Output;
+  };
+  SymContext &Ctx;
+  WorkBudget &Budget;
+  size_t Left;
+  unsigned WidthLimit;
+  size_t Parents = 0;
+  bool Shifted = false;
+  std::array<Entry, limits::kMaxBooleanBoundaryNodes> Seen{};
+
+  SymRef simplify(SymRef V) {
+    const auto N = Ctx.numOperands(V);
+    if (Ctx.op(V) == SymOp::And && N == 2) {
+      auto K = Ctx.operand(V, 0), A = Ctx.operand(V, 1);
+      if (!Ctx.isConst(K) || Ctx.constWords(K).front() != 1 ||
+          (Ctx.op(A) != SymOp::Add && Ctx.op(A) != SymOp::Mul))
+        return V;
+      const size_t Work =
+          readingCost(Ctx, A) + gateRowWork(Ctx.constWords(K).size());
+      if (!Budget.canConsume(Work + Parents))
+        return V;
+      Budget.consume(Work);
+      if (!Ctx.constValue(K).isOne())
+        return V;
+      // Projection through arithmetic is valid modulo two. Extend
+      // the observed bit back to the width of the original mask.
+      return Ctx.mkZExt(Ctx.mkExtract(A, 0, 1), Ctx.width(V));
+    }
+    if (Ctx.op(V) != SymOp::Add || N > 3)
+      return V;
+    for (auto T : Ctx.operands(V)) {
+      if (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) != 2 ||
+          Ctx.isConst(Ctx.operand(T, 0)))
+        continue;
+      for (auto X : Ctx.operands(T)) {
+        if ((Ctx.op(X) != SymOp::SExt && Ctx.op(X) != SymOp::ZExt) ||
+            !llvm::is_contained(Ctx.operands(V), X))
+          continue;
+        auto Y = Ctx.operand(T, Ctx.operand(T, 0) == X ? 1 : 0);
+        if (Ctx.op(Y) != SymOp::SExt && Ctx.op(Y) != SymOp::ZExt)
+          continue;
+        const auto Width = Ctx.width(V);
+        const size_t Work =
+            2 * N + gateRowWork(llvm::APInt::getNumWords(Width));
+        if (!Budget.canConsume(Work + Parents))
+          return V;
+        Budget.consume(Work);
+        // X and X*Y came from different input terms, after an
+        // extraction discarded the high half of a shifted addend.
+        List Rest(Ctx.operands(V));
+        Rest.erase(llvm::find(Rest, X));
+        auto At = llvm::find(Rest, T);
+        *At = Ctx.mkMul(X, Ctx.mkAdd(Ctx.mkOne(Width), Y));
+        return Rest.size() == 1 ? Rest.front() : Ctx.mkAdd(Rest);
+      }
+    }
+    return V;
+  }
+
+  SymRef visit(SymRef V, unsigned Depth) {
+    // Reserve one rebuild for each open parent, charging it only
+    // if needed. On refusal retain this child, not the whole tree.
+    if (!Depth || !Left ||
+        Ctx.numOperands(V) > limits::kMaxSliceProductFactors ||
+        !Budget.canConsume(Parents + 3))
+      return V;
+    --Left;
+    Budget.consume();
+    if (!Ctx.numOperands(V) || Ctx.width(V) > WidthLimit)
+      return V;
+    auto &Cell = Seen[V.index() % Seen.size()];
+    if (Cell.Input == V)
+      return Cell.Output;
+    Budget.consume();
+    auto Remember = [&](SymRef R) {
+      Cell = {V, R};
+      return R;
+    };
+    const auto Op = Ctx.op(V);
+    if (Op == SymOp::And) {
+      // extractWindow already projects the entire low arithmetic
+      // cone. Do not pay again at every nested single-bit mask.
+      auto Low = simplify(V);
+      if (readingCost(Ctx, Low) < readingCost(Ctx, V))
+        return Remember(Low);
+    }
+    if ((Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) &&
+        !Ctx.isConst(Ctx.operand(V, 1)))
+      Shifted = true;
+    // A failed full-width mask check might have spent all
+    // unreserved work. Do not descend against an empty allowance.
+    if (!Budget.canConsume(Parents + 1))
+      return Remember(V);
+    ++Parents;
+    List Ops(Ctx.operands(V));
+    bool Changed = false;
+    for (auto &A : Ops) {
+      auto B = visit(A, Depth - 1);
+      Changed |= A != B;
+      A = B;
+    }
+    --Parents;
+    if (Changed)
+      Budget.consume();
+    auto R = Changed ? Ctx.rebuild(V, Ops) : V;
+    if (Ctx.op(R) == SymOp::Add) {
+      auto S = simplify(R);
+      if (readingCost(Ctx, S) < readingCost(Ctx, R))
+        R = S;
+    }
+    return Remember(R);
+  }
+
+  static SymRef finish(SymContext &Ctx, SymRef V, WorkBudget &Budget,
+                       size_t Bytes, bool &Shifted) {
+    const auto Cost = readingCost(Ctx, V);
+    if (Cost > 2 * limits::kStructuralFactorMaxEdges ||
+        Cost > Budget.available() / kFactorPasses)
+      return V;
+    const auto Depth = std::min(2 * Cost, limits::kMaxBooleanBoundaryNodes);
+    const auto Storage = sizeof(GateFields) + Depth * sizeof(List);
+    if (Storage > Bytes || Cost > (Bytes - Storage) / (2 * sizeof(SymRef)))
+      return V;
+    GateFields Pass{Ctx, Budget, 2 * Cost, Ctx.width(V)};
+    auto R = Pass.visit(V, Depth);
+    Shifted = Pass.Shifted;
+    return readingCost(Ctx, R) < Cost ? R : V;
+  }
+};
+
+// Remove exactly the common multiset from two equal-degree, sorted
+// products. Repeated factors are separate occurrences, not a support set.
+// This also recognizes a flattened XOR differing in a single literal.
+std::pair<SymRef, SymRef> gateRemainders(llvm::ArrayRef<SymRef> A,
+                                         llvm::ArrayRef<SymRef> B) {
+  if (A.size() != B.size())
+    return {};
+  while (!A.empty() && A.front() == B.front()) {
+    A = A.drop_front();
+    B = B.drop_front();
+  }
+  while (!A.empty() && A.back() == B.back()) {
+    A = A.drop_back();
+    B = B.drop_back();
+  }
+  if (!A.empty()) {
+    if (A.drop_front() == B.drop_back())
+      return {A.front(), B.back()};
+    if (B.drop_front() == A.drop_back())
+      return {A.back(), B.front()};
+  }
+  return {};
+}
+
+// A pair of complementary cover terms can also survive as a
+// free-standing addend. In (A|B) ^ (A&B), both shared bits vanish.
+SymRef shortenGateTail(SymContext &Ctx, SymRef V, WorkBudget &Budget,
+                       size_t Bytes) {
+  if (!V || Ctx.numOperands(V) != 2)
+    return V;
+  if (Ctx.op(V) == SymOp::Mul)
+    return foldUnitTail(Ctx, V, Budget, Bytes);
+  if (Ctx.op(V) != SymOp::Xor)
+    return V;
+  auto A = Ctx.operand(V, 0), B = Ctx.operand(V, 1);
+  if (Ctx.op(A) == SymOp::Or)
+    std::swap(A, B);
+  if (Ctx.op(A) != SymOp::And || Ctx.op(B) != SymOp::Or ||
+      Ctx.numOperands(A) != 2 || !Ctx.operands(A).equals(Ctx.operands(B)))
+    return V;
+  auto X = Ctx.operand(A, 0), Y = Ctx.operand(A, 1);
+  if (Ctx.numOperands(X) > limits::kMaxSliceProductFactors ||
+      Ctx.numOperands(Y) > limits::kMaxSliceProductFactors)
+    return V;
+  const size_t Work = 8 + Ctx.numOperands(X) + Ctx.numOperands(Y);
+  if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work))
+    return V;
+  Budget.consume(Work);
+  auto R = Ctx.mkXor(X, Y);
+  // XOR cancellation can expose an arbitrary sum. Adding it to
+  // the retained products would flatten an unbudgeted operand list.
+  return Ctx.op(R) == SymOp::Add || Ctx.op(R) == SymOp::Mul ? V : R;
+}
+
+// The two residual products may still carry the same column in
+// different spellings. Move one occurrence through the sum, keeping
+// their unrelated factors distinct. Do not guess among several gates.
+using GateFactors =
+    llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors + 1>;
+void shareGateColumn(SymContext &Ctx, GateFactors &Common, GateFactors &X,
+                     GateFactors &Y, WorkBudget &Budget) {
+  if (X.size() < 2 || Y.size() < 2)
+    return;
+  if (Ctx.isConst(X.front()) && X.front() == Y.front()) {
+    Common.push_back(X.front());
+    X.erase(X.begin());
+    Y.erase(Y.begin());
+  }
+  if (X.size() < 2 || Y.size() < 2)
+    return;
+  WeightedColumns Gates{Ctx};
+  auto Find = [&](const GateFactors &Terms) {
+    SymRef Column;
+    for (auto T : Terms) {
+      auto G = Gates.body(T);
+      if (!isBitwise(Ctx.op(G)) || Ctx.numOperands(G) < 2 ||
+          Ctx.numOperands(G) > limits::kMaxSliceProductFactors ||
+          Ctx.isConst(Ctx.operand(G, 0)))
+        continue;
+      if (Column)
+        return SymRef{};
+      Column = T;
+    }
+    return Column;
+  };
+  auto U = Find(X), V = Find(Y);
+  if (!U || !V)
+    return;
+  const auto Edges =
+      Ctx.numOperands(Gates.body(U)) + Ctx.numOperands(Gates.body(V));
+  if (!Budget.canConsume(6 * Edges))
+    return;
+  auto Form = Gates.classify(U, V, true);
+  Budget.consume(2 * Edges + Gates.Extra);
+  if (Form != WeightedColumns::Join::Cancel)
+    return;
+  Common.push_back(readingCost(Ctx, U) <= readingCost(Ctx, V) ? U : V);
+  X.erase(llvm::find(X, U));
+  Y.erase(llvm::find(Y, V));
+}
+
+// Merge the two ordered factor lists. Each occurrence can be
+// removed once; the original scales stay with their own residuals.
+SymRef factorGateRows(SymContext &Ctx, SymRef A, SymRef B, WorkBudget &Budget,
+                      size_t Bytes) {
+  using List = GateFactors;
+  const size_t Edges = 2 * (Ctx.numOperands(A) + Ctx.numOperands(B));
+  const auto Storage = 3 * sizeof(List) + Edges * sizeof(SymRef);
+  const auto Words = llvm::APInt::getNumWords(Ctx.width(A));
+  if (Storage > Bytes || Words > (Bytes - Storage) / (4 * sizeof(uint64_t)) ||
+      !Budget.canConsume(Edges))
+    return {};
+  Budget.consume(Edges);
+  List Common, X, Y;
+  auto Split = [&](SymRef T, List &Only) {
+    auto F = Ctx.operands(T);
+    if (Ctx.isConst(F.front())) {
+      Only.push_back(F.front());
+      F = F.drop_front();
+    }
+    return F;
+  };
+  auto L = Split(A, X), R = Split(B, Y);
+  while (!L.empty() && !R.empty()) {
+    if (L.front() == R.front()) {
+      Common.push_back(L.front());
+      L = L.drop_front();
+      R = R.drop_front();
+    } else if (L.front() < R.front()) {
+      X.push_back(L.front());
+      L = L.drop_front();
+    } else {
+      Y.push_back(R.front());
+      R = R.drop_front();
+    }
+  }
+  X.append(L.begin(), L.end());
+  Y.append(R.begin(), R.end());
+  if (Common.empty() || X.empty() || Y.empty())
+    return {};
+  shareGateColumn(Ctx, Common, X, Y, Budget);
+  auto Product = [&](const List &F) {
+    return F.size() == 1 ? F.front() : Ctx.mkMul(F);
+  };
+  auto U = Product(X), V = Product(Y);
+  // Keep each residual as one addend. Expanding a hidden sum
+  // could expose an arbitrarily large product after cancellation.
+  if (Ctx.op(U) == SymOp::Add || Ctx.op(V) == SymOp::Add)
+    return {};
+  auto Sum = Ctx.mkAdd(U, V);
+  if (Ctx.op(Sum) == SymOp::Mul &&
+      Ctx.numOperands(Sum) > limits::kMaxSliceProductFactors)
+    return {};
+  Common.push_back(Sum);
+  return Ctx.mkMul(Common);
+}
+
+// The gates may have different cofactors, or a perturbed weight
+// may remove one row entirely. Keep the independently shortened
+// tail without reopening both products. With two products, also
+// extract their exact multiset intersection. No division or
+// cancellation through unknown factors is involved.
+SymRef retainGateRows(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
+                      SymRef Tail, WorkBudget &Budget, size_t Bytes,
+                      ProductFold &Status) {
+  if (!A || !Tail || Budget.unlimited())
+    return {};
+  const size_t Words = llvm::APInt::getNumWords(Ctx.width(Root));
+  const size_t Work = 4 + gateRowWork(Words);
+  if (Bytes < 4 * Words * sizeof(uint64_t) || !Budget.canConsume(Work))
+    return {};
+  auto Short =
+      shortenGateTail(Ctx, Tail, Budget, Bytes - 4 * Words * sizeof(uint64_t));
+  if (Tail == Short || !Budget.canConsume(Work))
+    return {};
+  Budget.consume(Work);
+  auto Out = B ? Ctx.mkAdd({A, B, Short}) : Ctx.mkAdd(A, Short);
+  if (B)
+    if (auto Factored = factorGateRows(Ctx, A, B, Budget, Bytes)) {
+      auto Candidate = Ctx.mkAdd(Short, Factored);
+      if (readingCost(Ctx, Candidate) < readingCost(Ctx, Out))
+        Out = Candidate;
+    }
+  const auto Cost = readingCost(Ctx, Root);
+  if (readingCost(Ctx, Out) >= Cost)
+    return {};
+  Status = ProductFold::Local;
+  return Out;
+}
+
+// Two high-degree products can differ by just one bitwise column.
+// In P*(K*L + H*R), P need not be odd or independent of either gate.
+// Never divide by it. Keep every occurrence and any third term intact.
+SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                    size_t Bytes, ProductFold &Status) {
+  constexpr size_t Max = limits::kMaxSliceProductFactors;
+  using List = llvm::SmallVector<SymRef, Max>;
+  using Join = WeightedColumns::Join;
+  const auto W = Ctx.width(Root);
+  if (W == 1 || Ctx.op(Root) != SymOp::Add || Ctx.numOperands(Root) > 3)
+    return {};
+  SymRef A, B, Tail;
+  for (auto T : Ctx.operands(Root)) {
+    if (Ctx.op(T) == SymOp::Mul) {
+      const auto Degree = Ctx.numOperands(T) - Ctx.isConst(Ctx.operand(T, 0));
+      if (Degree > Max || Degree == limits::kMaxCofactorSearchDegree)
+        return {};
+      if (Degree >= limits::kMinProductCofactorDegree) {
+        if (B)
+          return {};
+        if (!A)
+          A = T;
+        else
+          B = T;
+        continue;
+      }
+    }
+    if (Tail)
+      return {};
+    Tail = T;
+  }
+  size_t Held = 0;
+  auto Retain = [&]() {
+    return retainGateRows(Ctx, Root, A, B, Tail, Budget, Bytes - Held, Status);
+  };
+  if (!B)
+    return Retain();
+  auto Factors = [&](SymRef T, SymRef &Scale) {
+    auto F = Ctx.operands(T);
+    if (Ctx.isConst(F.front())) {
+      Scale = F.front();
+      return F.drop_front();
+    }
+    return F;
+  };
+  SymRef K, H;
+  const auto P = Factors(A, K), Q = Factors(B, H);
+  auto [L, R] = gateRemainders(P, Q);
+  if (!L)
+    return Retain();
+  WeightedColumns Gates{Ctx};
+  auto U = Gates.body(L), V = Gates.body(R);
+  if (!isBitwise(Ctx.op(U)) || !isBitwise(Ctx.op(V)) ||
+      Ctx.numOperands(U) > Max || Ctx.numOperands(V) > Max)
+    return Retain();
+
+  // A binary spelling can also supply the axes of a flattened gate.
+  // If both XORs have flattened, work on the complete remaining lists.
+  Join Form = isDirectComplement(Ctx, L, R) ? Join::Opposite
+                                            : Gates.classify(L, R, true);
+  if (Form != Join::Cancel && Form != Join::Opposite &&
+      Ctx.op(U) == SymOp::Xor && Ctx.op(V) == SymOp::Xor) {
+    auto [X, Y] = gateRemainders(Ctx.operands(U), Ctx.operands(V));
+    if (X && isDirectComplement(Ctx, X, Y))
+      Form = (L == U) == (R == V) ? Join::Opposite : Join::Cancel;
+  }
+
+  const auto Removed = L;
+  const bool Same = Form == Join::Cancel, Inverse = Form == Join::Opposite;
+  bool Carry = false, Negated = false;
+  if (Same || Inverse) {
+    if (readingCost(Ctx, R) < readingCost(Ctx, L)) {
+      std::swap(K, H);
+      std::swap(L, R);
+    }
+  } else {
+    if (Ctx.op(L) == SymOp::And) {
+      std::swap(K, H);
+      std::swap(L, R);
+    }
+    if (Ctx.op(R) != SymOp::And || Ctx.numOperands(R) != 2 ||
+        (Ctx.op(L) != SymOp::Xor && Ctx.op(L) != SymOp::Or))
+      return Retain();
+    Gates.X = Ctx.operand(R, 0);
+    Gates.Y = Ctx.operand(R, 1);
+    Carry = Ctx.op(L) == SymOp::Xor;
+    const auto Expected =
+        Carry ? WeightedColumns::First ^ WeightedColumns::Second
+              : WeightedColumns::First | WeightedColumns::Second;
+    const auto Column = Gates.column(L);
+    Negated = Carry && Column == (Expected ^ WeightedColumns::All);
+    if ((!Negated && Column != Expected) || (Carry && !H))
+      return Retain();
+  }
+
+  // Price the ordered scans and gate edges before reading the scales.
+  // A missing literal is one. Every decision below is made on complete
+  // words: in particular 2*K == H need not imply K == unsigned(H)/2.
+  const size_t Words = llvm::APInt::getNumWords(W);
+  const size_t Edges =
+      12 + 4 * P.size() + Ctx.numOperands(U) + Ctx.numOperands(V) + Gates.Extra;
+  const size_t Work =
+      Edges + (Inverse || (!Same && K) ? 3 : 2) * gateRowWork(Words);
+  size_t Slots = 2 * sizeof(List) + Edges * sizeof(SymRef);
+  if (Slots > Bytes || Words > (Bytes - Slots) / (8 * sizeof(uint64_t)) ||
+      !Budget.canConsume(Work))
+    return {};
+  Budget.consume(Work);
+  Held = Slots + 3 * Words * sizeof(uint64_t);
+  auto Scale = [&](SymRef C) {
+    return C ? Ctx.constValue(C) : llvm::APInt(W, 1);
+  };
+  auto Delta = Scale(K), Other = Scale(H);
+  enum class Basis { Empty, Bias, Sum, Parity, Borrow, Union, Neither };
+  Basis How = Basis::Empty;
+  bool Scaled = false, Subtract = false;
+  if (Same || Inverse) {
+    // K*L + H*~L = (K-H)*L - H.
+    if (Inverse) {
+      Other.negate();
+      How = Basis::Bias;
+    }
+    Delta += Other;
+  } else if (Carry) {
+    auto Twice = Delta + Delta;
+    if (Negated)
+      Twice.negate();
+    if (Other == Twice) {
+      How = Negated ? Basis::Borrow : Basis::Sum;
+      Scaled = true;
+    } else if (!Negated && Other == 2) {
+      How = Basis::Sum;
+      --Delta;
+    } else {
+      // XOR = OR - AND. Its complement is the disjoint sum of
+      // the all-clear and all-set columns. Retain a unit residual.
+      if (!K)
+        return Retain();
+      if (Negated)
+        Other += Delta;
+      else
+        Other -= Delta;
+      if (!Other.isOne() && !Other.isAllOnes())
+        return Retain();
+      How = Negated ? Basis::Neither : Basis::Union;
+    }
+  } else {
+    // OR + AND = X+Y; OR - AND = XOR. Either use a shared
+    // coefficient or keep the full excess on the original gate.
+    if (Other == Delta || Other == -Delta) {
+      How = Other == Delta ? Basis::Sum : Basis::Parity;
+      Scaled = true;
+    } else if (Other.isOne() || Other.isAllOnes()) {
+      How = Other.isOne() ? Basis::Sum : Basis::Parity;
+      --Delta;
+    } else
+      return Retain();
+  }
+  List Sum;
+  if (!Same && !Inverse) {
+    size_t Extra;
+    if (How == Basis::Sum || How == Basis::Borrow) {
+      if (!collectUnscaledSum(Ctx, Gates.X, Gates.Y, Sum))
+        return Retain();
+      Extra = Sum.size() * (Sum.size() + 1);
+    } else {
+      Extra = 0;
+      for (auto X : {Gates.X, Gates.Y}) {
+        const auto N = Ctx.numOperands(Gates.body(X));
+        if (Ctx.isConst(X) || N > Max)
+          return Retain();
+        Extra += N;
+      }
+    }
+    if (Extra >
+            (Bytes - Slots - 8 * Words * sizeof(uint64_t)) / sizeof(SymRef) ||
+        !Budget.canConsume(Extra))
+      return {};
+    Slots += Extra * sizeof(SymRef);
+    Budget.consume(Extra);
+  }
+  // Own the operand list before any builder can relocate the pool.
+  List Common(P);
+  Common.erase(llvm::find(Common, Removed));
+  // Only a sign-bit coefficient observes parity alone. A known
+  // odd factor contributes one even when other factors are unknown.
+  // Never remove it from a full-width correction or a bias.
+  if (Same && Delta.isSignMask() && Budget.canConsume(3 * Common.size())) {
+    Budget.consume(3 * Common.size());
+    llvm::erase_if(Common, [&](SymRef V) {
+      if (Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt)
+        V = Ctx.operand(V, 0);
+      return Ctx.op(V) == SymOp::Or && Ctx.isConst(Ctx.operand(V, 0)) &&
+             (Ctx.constWords(Ctx.operand(V, 0)).front() & 1);
+    });
+  }
+  const auto OriginalTail = Tail;
+  Tail = shortenGateTail(Ctx, Tail, Budget,
+                         Bytes - Slots - 4 * Words * sizeof(uint64_t));
+  SymRef Base;
+  switch (How) {
+  case Basis::Empty:
+    break;
+  case Basis::Bias:
+    Base = Ctx.mkConst(Other);
+    break;
+  case Basis::Sum:
+    Base = Ctx.mkAdd(Sum);
+    break;
+  case Basis::Parity:
+    Base = Ctx.mkXor(Gates.X, Gates.Y);
+    break;
+  case Basis::Borrow: {
+    // ~xor(X,Y) - 2*(X&Y) = ~(X+Y). For Y = ~Z this is Z-X.
+    auto X = Gates.X, Y = Gates.Y;
+    if (Ctx.op(Y) != SymOp::Not)
+      std::swap(X, Y);
+    if (Ctx.op(Y) == SymOp::Not && Ctx.numOperands(X) <= Max &&
+        Ctx.numOperands(Ctx.operand(Y, 0)) <= Max) {
+      auto Z = Ctx.operand(Y, 0);
+      if (Delta.isAllOnes()) {
+        std::swap(X, Z);
+        K = {};
+      }
+      Base = Ctx.mkSub(Z, X);
+    } else
+      Base = Ctx.mkNot(Ctx.mkAdd(Sum));
+    break;
+  }
+  case Basis::Union:
+  case Basis::Neither: {
+    // Move a common minus to the parent addition. Otherwise its
+    // first negative term can still need a separate unary sign.
+    auto Cost = Common.size() + gateRowWork(Words);
+    if (Tail && Delta.isNegative() && !Delta.isSignMask() &&
+        Other.isAllOnes() && Budget.canConsume(Cost)) {
+      Budget.consume(Cost);
+      Delta.negate();
+      K = Ctx.mkConst(Delta);
+      Other.negate();
+      Subtract = true;
+    }
+    auto Gate = How == Basis::Union
+                    ? Ctx.mkOr(Gates.X, Gates.Y)
+                    : Ctx.mkAnd(Ctx.mkNot(Gates.X), Ctx.mkNot(Gates.Y));
+    if ((Ctx.op(Gate) == SymOp::Mul || Ctx.op(Gate) == SymOp::Add) &&
+        Ctx.numOperands(Gate) > Max)
+      return {};
+    auto Full = Ctx.mkMul(K, Gate);
+    Base = Other.isOne() ? Ctx.mkAdd(Full, R) : Ctx.mkSub(Full, R);
+    Delta.clearAllBits();
+    break;
+  }
+  }
+  if (Base && (Ctx.op(Base) == SymOp::Mul || Ctx.op(Base) == SymOp::Add) &&
+      Ctx.numOperands(Base) > Max)
+    return {};
+  if (Scaled) {
+    if (K)
+      Base = Ctx.mkMul(K, Base);
+  } else if (!Delta.isZero()) {
+    auto Extra = Delta.isOne() ? L : Ctx.mkMul(Ctx.mkConst(Delta), L);
+    Base = Base ? Ctx.mkAdd(Base, Extra) : Extra;
+  }
+  SymRef Out;
+  if (Base) {
+    Common.push_back(Base);
+    Out = Common.size() == 1 ? Base : Ctx.mkMul(Common);
+    if (Tail)
+      Out = Subtract ? Ctx.mkSub(Tail, Out) : Ctx.mkAdd(Tail, Out);
+  } else
+    Out = Tail ? Tail : Ctx.mkZero(W);
+  if (readingCost(Ctx, Out) >= readingCost(Ctx, Root))
+    return {};
+  if (!Budget.unlimited()) {
+    bool Shifted = false;
+    if (Base)
+      Out = GateFields::finish(Ctx, Out, Budget,
+                               Bytes - Slots - 8 * Words * sizeof(uint64_t),
+                               Shifted);
+    // An untouched tail still deserves its own search. Do not
+    // reopen every occurrence of a factored, shifted field or
+    // immediately search a unit offset just folded above.
+    if (Shifted || Tail != OriginalTail || !Ctx.numOperands(Out) ||
+        Budget.available() / kFactorPasses / Words < readingCost(Ctx, Out))
+      Status = ProductFold::Local;
+  }
+  return Out;
+}
+
 // If R is contained in L there is no borrow in L-R. The missing
 // column H=L^R can occur as the factor of another product. Match
 // both full-width minus signs before removing P from that product:
@@ -7685,6 +8302,8 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
             absorbShiftWeight(Ctx, Root, Budget, Opts.MaxTableBytes, Status))
       return Shifted;
   }
+  if (auto Joined = joinGateRows(Ctx, Root, Budget, Opts.MaxTableBytes, Status))
+    return Joined;
   if (auto Joined =
           joinTopPowers(Ctx, Root, Budget, Opts.MaxTableBytes, Status))
     return Joined;
