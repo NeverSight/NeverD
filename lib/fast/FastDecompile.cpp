@@ -2155,14 +2155,20 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
     Candidates |= uint64_t(1) << Cell;
   };
   llvm::SmallVector<std::pair<Value, unsigned>, 16> Work;
+  // Visit shallower operands first so tracing a distant index origin does
+  // not exhaust the block budget before we check a nearby base reload.
+  // A shared operand is first queued at its shortest distance.
+  llvm::SmallDenseSet<Value, 32> Seen;
+  const auto Enqueue = [&](Value V, unsigned Depth) {
+    if (V != NoValue && Seen.insert(V).second)
+      Work.emplace_back(V, Depth);
+  };
   // What a cell holds where a block starts is what the blocks before it
   // leave there: the cells looked up so, each with its block.
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Entered;
-  Work.emplace_back(Destination, 0);
-  while (!Work.empty()) {
-    const auto [V, Depth] = Work.pop_back_val();
-    if (V == NoValue)
-      continue;
+  Enqueue(Destination, 0);
+  for (size_t J = 0; J < Work.size(); ++J) {
+    const auto [V, Depth] = Work[J];
     const ValueNode &N = Values.node(V);
     const bool Deeper = Depth < fast::limits::kMaxAssumptionDepth;
     switch (N.Kind) {
@@ -2184,7 +2190,7 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
           bool Wrote = false;
           for (const CellValue &Out : Body.outs(Body.Blocks[Pred]))
             if (Out.Cell == N.A) {
-              Work.emplace_back(Out.V, Depth + 1);
+              Enqueue(Out.V, Depth + 1);
               Wrote = true;
             }
           if (!Wrote)
@@ -2200,17 +2206,17 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
             N.Size == Registers.SignedPointerBytes)))
         Slot(Values.stackOffset(N.A), N.Size, N.B);
       else if (Deeper)
-        Work.emplace_back(N.A, Depth + 1);
+        Enqueue(N.A, Depth + 1);
       break;
     case ValueKind::Operation:
       if (Deeper)
         for (Value Operand : {N.A, N.B, N.C})
-          Work.emplace_back(Operand, Depth + 1);
+          Enqueue(Operand, Depth + 1);
       break;
     case ValueKind::Piece:
       if (Deeper)
         for (Value Operand : {N.A, N.B})
-          Work.emplace_back(Operand, Depth + 1);
+          Enqueue(Operand, Depth + 1);
       break;
     default:
       break;

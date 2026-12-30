@@ -1559,6 +1559,51 @@ TEST(FastMIPS, ASpilledN32PointerMustClearTheOutgoingArgument) {
     }
 }
 
+// The index has travelled unchanged through many blocks. Looking all
+// the way back for its origin must not hide the immediate table reload.
+TEST(FastMIPS, ChecksTheSpilledBaseBeforeTracingDistantIndexSources) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto Read = [&](uint32_t Change) {
+      std::vector<uint32_t> Words{
+          0x27bdffe0,
+          0x27281000,
+          0xafa80010, // frame, save the table
+      };
+      constexpr unsigned Checks = 2 * fast::limits::kMaxAssumptionDepth;
+      for (unsigned K = 0; K < Checks; ++K) {
+        Words.push_back(0x10a00000u + 2 * (Checks - K) + 14);
+        Words.push_back(K == Checks / 2 ? Change : 0);
+      }
+      const uint32_t Cases = 0x401000 + 4 * (Words.size() + 9);
+      const uint32_t Tail[] = {
+          0x2c820002, 0x1040000d, 0x8fa80010, // check a0, reload t0
+          0x00041080, 0x01021021, 0x8c420000, 0x00400008, 0,
+          0,          0x2402000a, 0x03e00008, 0x27bd0020, // case 0
+          0x2402000b, 0x03e00008, 0x27bd0020,             // case 1
+          0x2402ffff, 0x03e00008, 0x27bd0020,
+      };
+      Words.insert(Words.end(), std::begin(Tail), std::end(Tail));
+      auto Image = classicImage(A, Words);
+      Image.LoadsAtLinkAddress = true;
+      std::vector<uint8_t> Table;
+      for (uint32_t Address : {Cases, Cases + 12})
+        for (unsigned K = 0; K < sizeof(Address); ++K)
+          Table.push_back(
+              uint8_t(Address >> (8 * (archLittleEndian(A) ? K : 3 - K))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+    };
+    const auto Saved = Read(0);
+    EXPECT_NE(Saved.find("case 1:"), std::string::npos) << Saved;
+    EXPECT_EQ(Saved.find("runtime target"), std::string::npos) << Saved;
+    const auto Changed = Read(0xa3a60010); // sb a2,16(sp)
+    EXPECT_EQ(Changed.find("switch ("), std::string::npos) << Changed;
+    EXPECT_NE(Changed.find("runtime target"), std::string::npos) << Changed;
+  }
+}
+
 // The call and the computed jump use different slots. A partial
 // overwrite of the jump base rules out that assumption only.
 TEST(FastMIPS, RechecksAStoredBaseAfterAnotherSlotFails) {
