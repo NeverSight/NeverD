@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/MIPS/MIPSPICGlobalPointer.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -29,6 +30,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/ELFLoader.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/Analysis/ValueTracking.h"
@@ -41,8 +43,11 @@
 #include "llvm/Transforms/InstCombine/InstCombine.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -635,6 +640,277 @@ TEST(MIPSEntryGP, MicroR6UsesTheTaggedEntryAtRegisterWidth) {
       Convert.setBinaryImage(&*Image);
       const auto Med = Convert.convert(Low, Target, BinaryFormat::ELF);
       EXPECT_EQ(hasExactAddress(Med, 0x10118), GP == 0x10120);
+    }
+  }
+}
+
+TEST(MIPSPageSwitch, ALinkedGOTPageNamesTheTableOnlyWithItsSignedDisplacement) {
+  using namespace llvm::ELF;
+  enum class Storage {
+    AtPage,
+    BeforePage,
+    Writable,
+    Patched,
+    Overlap,
+    WrongBase,
+    Duplicate,
+    Missing,
+    Partial,
+    RawInSlot,
+    RawInArm,
+    ReusedIndex,
+    RawViaCopy,
+    WrongOwner,
+    HeaderPatch,
+    Interior,
+    AfterPage
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool N32 = isMIPSN32(A);
+    const bool Wide = isMIPSN64(A);
+    const unsigned W = Wide ? 8 : 4;
+    for (Storage S :
+         {Storage::AtPage, Storage::BeforePage, Storage::Writable,
+          Storage::Patched, Storage::Overlap, Storage::WrongBase,
+          Storage::Duplicate, Storage::Missing, Storage::Partial,
+          Storage::RawInSlot, Storage::RawInArm, Storage::ReusedIndex,
+          Storage::RawViaCopy, Storage::WrongOwner, Storage::HeaderPatch,
+          Storage::Interior, Storage::AfterPage}) {
+      SCOPED_TRACE(int(S));
+      // The jump uses a temporary as GP. Its pointer-sized GOT load
+      // holds the rounded page, not necessarily a mapped address.
+      const va_t GP = 0x181b0;
+      const unsigned Prefix = S == Storage::Interior ? 16 : 0;
+      const va_t Owner = (S == Storage::AtPage || S == Storage::WrongOwner)
+                             ? 0x20000
+                         : S == Storage::Interior  ? 0x19000
+                         : S == Storage::AfterPage ? 0x21000
+                                                   : 0x18000;
+      const va_t Table = Owner + Prefix;
+      const va_t Slot = 0x101c0 + 2 * W;
+      mips_test::ELFBytes File(
+          N32 ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
+      const unsigned ABI = N32 ? EF_MIPS_ABI2 : Wide ? 0 : EF_MIPS_ABI_O32;
+      File.put(Wide ? 48 : 36,
+               (isMIPS64(A) ? EF_MIPS_ARCH_64R2 : EF_MIPS_ARCH_32R2) | ABI |
+                   EF_MIPS_CPIC,
+               4);
+      File.globalPointer(GP);
+      File.Bytes.resize(0x480);
+      const unsigned P = Wide ? 64 : 52, Step = Wide ? 56 : 32;
+      // Make space for the third program header before the text.
+      std::copy_n(File.Bytes.begin() + 0xb8, Wide ? 48 : 24,
+                  File.Bytes.begin() + 0x180);
+      std::fill(File.Bytes.begin() + 0xb8, File.Bytes.begin() + 0x100, 0);
+      File.put(P + Step + W, 0x180, W);
+      File.put(P + Step + 2 * W, 0x10180, W);
+      File.put(Wide ? 56 : 44, 3, 2);
+      File.put(P + (Wide ? 4 : 24), S == Storage::Writable ? 7 : 5, 4);
+      File.put(P + 4 * W, 0x200, W);
+      File.put(P + 5 * W, 0x200, W);
+      const unsigned R = P + 2 * Step;
+      File.put(R, PT_LOAD, 4);
+      File.put(R + (Wide ? 4 : 24), PF_R, 4);
+      File.put(R + W, 0x200, W);
+      File.put(R + 2 * W, Owner, W);
+      File.put(R + 3 * W, Owner, W);
+      File.put(R + 4 * W, Prefix + 3 * W, W);
+      File.put(R + 5 * W, Prefix + 3 * W, W);
+      File.put(R + (Wide ? 48 : 28), W, W);
+      const char Names[] = "\0.got\0.shstrtab\0.text\0.rodata";
+      std::copy(std::begin(Names), std::end(Names), File.Bytes.begin() + 0x240);
+      File.put(Wide ? 40 : 32, 0x300, W);
+      File.put(Wide ? 60 : 48, 5, 2);
+      File.put(Wide ? 62 : 50, 2, 2);
+      auto SectionAt = [&](unsigned Index, unsigned Name, unsigned Flags,
+                           va_t VA, unsigned Offset, unsigned Bytes) {
+        const unsigned H = 0x300 + Index * (Wide ? 64 : 40);
+        File.put(H, Name, 4);
+        File.put(H + 4, Index == 2 ? SHT_STRTAB : SHT_PROGBITS, 4);
+        File.put(H + 8, Flags, W);
+        File.put(H + 8 + W, VA, W);
+        File.put(H + 8 + 2 * W, Offset, W);
+        File.put(H + 8 + 3 * W, Bytes, W);
+      };
+      SectionAt(1, 1, SHF_ALLOC, 0x101c0, 0x1c0, 3 * W);
+      SectionAt(2, 6, 0, 0, 0x240, sizeof(Names));
+      SectionAt(3, 16, SHF_ALLOC | SHF_EXECINSTR, 0x10100, 0x100, 0x58);
+      SectionAt(4, 22, SHF_ALLOC, Owner, 0x200, Prefix + 3 * W);
+      File.put(0x1c0 + W, uint64_t{1} << (8 * W - 1), W);
+      File.put(0x1c0 + 2 * W, 0x20000, W);
+      uint32_t Code[] = {0x3c010001,                       // lui at,1
+                         Wide ? 0x0039102du : 0x00391021u, // [d]addu v0,at,t9
+                         0x2c810003,                       // sltiu at,a0,3
+                         0x10200010,
+                         0, // beqz at,default
+                         Wide ? 0x644180b0u
+                              : 0x244180b0u, // [d]addiu at,v0,-0x7f50
+                         Wide ? 0x7c82f803u : 0x00041080u, // dext or sll
+                         Wide ? 0x000210f8u : 0,           // dsll v0,v0,3
+                         Wide ? 0xdc238020u : 0x8c238018u, // load v1 from GOT
+                         Wide ? 0x0043102du : 0x00431021u, // [d]addu v0,v0,v1
+                         (Wide ? 0xdc420000u : 0x8c420000u) | uint16_t(Table),
+                         Wide ? 0x0022082du : 0x00220821u, // [d]addu at,at,v0
+                         0x00200008,
+                         0, // jr at
+                         0x03e00008,
+                         0x2402000a, // return 10
+                         0x03e00008,
+                         0x24020014, // return 20
+                         0x03e00008,
+                         0x2402001e, // return 30
+                         0x03e00008,
+                         0x24020000}; // default returns 0
+      if (S == Storage::ReusedIndex) {
+        Code[4] = 0x00801825; // copy a0 to v1 before overwriting it
+        Code[6] = Wide ? 0x7c62f803u : 0x00031080u; // index through v1
+      }
+      if (S == Storage::RawViaCopy)
+        Code[13] = 0x00601025; // carry v1 past the table read
+      if (S == Storage::WrongBase)
+        Code[11] = Wide ? 0x00a2082du : 0x00a20821u; // a1 instead of GP
+      if (S == Storage::RawInSlot)
+        Code[13] = Wide ? 0xfca30000u : 0xaca30000u; // store page via a1
+      if (S == Storage::RawInArm)
+        Code[15] = 0x00601025; // return the page in v0
+      for (unsigned I = 0; I < std::size(Code); ++I)
+        File.put(0x100 + I * 4, Code[I], 4);
+      for (unsigned I = 0; I < 3; ++I)
+        File.put(0x200 + Prefix + I * W, 0x10138 + I * 8 - GP, W);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->MIPS);
+      EXPECT_EQ(Image->MIPS->PICGP, GP);
+      if (S == Storage::Patched)
+        Image->BytePatchRanges.emplace_back(Slot + W - 1, 1);
+      if (S == Storage::Overlap)
+        Image->DataPtrRelocSlots.insert(Slot - 1);
+      if (S == Storage::Duplicate)
+        Image->BaseRelocations.push_back(BaseRelocation{Slot, 0});
+      if (S == Storage::Missing)
+        Image->BaseRelocations.clear();
+      if (S == Storage::Partial)
+        Image->BaseRelocations.push_back(BaseRelocation{Slot + W - 1, 0});
+      if (S == Storage::WrongOwner)
+        Image->DataPtrRelocTargetOwners[Slot] = 0x101c0;
+      if (S == Storage::HeaderPatch)
+        Image->BytePatchRanges.emplace_back(Slot - W, 1);
+      const bool PageCell = S != Storage::Writable && S != Storage::Patched &&
+                            S != Storage::Overlap && S != Storage::Missing &&
+                            S != Storage::Duplicate && S != Storage::Partial &&
+                            S != Storage::WrongOwner &&
+                            S != Storage::HeaderPatch;
+      const auto Page = readImmutableMIPSGOTPage(*Image, Slot);
+      EXPECT_EQ(Page.has_value(), PageCell);
+      if (Page) {
+        EXPECT_EQ(*Page, 0x20000u);
+        EXPECT_FALSE(readImmutableMIPSGOTPage(*Image, Slot - W));
+        EXPECT_FALSE(readImmutableMIPSGOTPage(*Image, Slot + 1));
+        size_t Remaining = std::numeric_limits<size_t>::max();
+        EXPECT_EQ(readImmutableMIPSGOTPage(*Image, Slot, &Remaining), Page);
+        const size_t Cost = std::numeric_limits<size_t>::max() - Remaining;
+        ASSERT_GT(Cost, 0u);
+        Remaining = Cost - 1;
+        EXPECT_FALSE(readImmutableMIPSGOTPage(*Image, Slot, &Remaining));
+        EXPECT_EQ(Remaining, Cost - 1);
+        Remaining = Cost;
+        EXPECT_EQ(readImmutableMIPSGOTPage(*Image, Slot, &Remaining), Page);
+        EXPECT_EQ(Remaining, 0u);
+      }
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      CFGBuilder Builder;
+      const auto Low = Builder.build(*Image, Decode, Image->Entry, "pick");
+      if (S == Storage::RawInSlot || S == Storage::RawInArm ||
+          S == Storage::RawViaCopy) {
+        EXPECT_EQ(Low.JumpTables.size(), 1u);
+        std::optional<LowFunc> Projected;
+        EXPECT_EQ(mips::analyzePICGlobalPointer(Low, *Image, nullptr, nullptr,
+                                                nullptr, &Projected),
+                  mips::PICStatus::UnmappedGOTPage);
+        EXPECT_FALSE(Projected);
+        continue;
+      }
+      if (S != Storage::AtPage && S != Storage::BeforePage &&
+          S != Storage::ReusedIndex && S != Storage::Interior &&
+          S != Storage::AfterPage) {
+        for (const auto &JT : Low.JumpTables)
+          EXPECT_TRUE(!JT.IndexDomainAuthenticated || JT.AnalysisOnly ||
+                      JT.MutatedUnsafe);
+        continue;
+      }
+      EXPECT_EQ(Low.JumpTables.size(), 1u);
+      if (Low.JumpTables.empty())
+        continue;
+      const auto &JT = Low.JumpTables.front();
+      EXPECT_EQ(JT.BaseAddr, Table);
+      EXPECT_EQ(JT.TargetBase, GP);
+      EXPECT_TRUE(JT.IndexDomainAuthenticated);
+      EXPECT_FALSE(JT.AnalysisOnly);
+      EXPECT_EQ(JT.Targets, (std::vector<va_t>{0x10138, 0x10140, 0x10148}));
+      std::optional<LowFunc> Projected;
+      EXPECT_EQ(mips::analyzePICGlobalPointer(Low, *Image, nullptr, nullptr,
+                                              nullptr, &Projected),
+                mips::PICStatus::OK);
+      ASSERT_TRUE(Projected);
+      unsigned Pages = 0, Entries = 0;
+      for (const auto &B : Projected->Blocks)
+        for (const auto &Op : B.Ops) {
+          if (Op.Addr == 0x10120 && Op.Inputs[0].isConst() &&
+              Op.Inputs[0].Offset == Table) {
+            ++Pages;
+            EXPECT_EQ(Op.Inputs[0].AddressOwnerVA, Owner);
+            if (S == Storage::AtPage) {
+              EXPECT_EQ(Op.Opcode, NdOp::COPY);
+            } else {
+              EXPECT_EQ(Op.Opcode, NdOp::INT_ADD);
+              EXPECT_EQ(Op.Inputs[1].Offset, 0x20000u - Table);
+            }
+          }
+          if (Op.Addr == 0x10128 && Op.Opcode == NdOp::LOAD)
+            ++Entries;
+        }
+      EXPECT_EQ(Pages, 1u);
+      EXPECT_EQ(Entries, 1u);
+      if (S == Storage::BeforePage) {
+        auto Invalid = Low;
+        ASSERT_EQ(Invalid.JumpTables.front().AuthenticatedTableLoads.size(),
+                  1u);
+        auto Refused = [&] {
+          EXPECT_EQ(mips::analyzePICGlobalPointer(Invalid, *Image, nullptr,
+                                                  nullptr, nullptr, &Projected),
+                    mips::PICStatus::UnmappedGOTPage);
+          EXPECT_FALSE(Projected);
+        };
+        ++Invalid.JumpTables.front().AuthenticatedTableLoads.front().Seq;
+        Refused();
+        Invalid = Low;
+        Invalid.JumpTables.push_back(JT);
+        Refused();
+        Invalid = Low;
+        for (auto &B : Invalid.Blocks)
+          for (auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::LOAD && Op.Addr == 0x10128)
+              Op.MemoryOrdering = NdMemoryOrdering::Acquire;
+        Refused();
+      }
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, sizeof(Code)));
+      Image->Symbols.back().Name = "pick";
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.LiftMode = true;
+      Options.SourceProjection = true;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      EXPECT_TRUE(Result.Success) << Result.Error;
+      ASSERT_TRUE(Result.LlvmModule);
+      EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+      auto *Function = Result.LlvmModule->getFunction("pick");
+      ASSERT_NE(Function, nullptr);
+      EXPECT_FALSE(Function->isDeclaration());
     }
   }
 }

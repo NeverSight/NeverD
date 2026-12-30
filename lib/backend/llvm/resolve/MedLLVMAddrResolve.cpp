@@ -5486,6 +5486,13 @@ MedLLVMEmitter::pointerPreservingInput(const MedOp &Op) const {
   if (Op.Output.Size == Input.Size)
     return Input;
 
+  // n32 carries a complete ELF32 pointer in a sign-extended GPR.
+  // Only pointer uses observe these low bits. Integer users still receive
+  // the complete sign-extended register.
+  if (Img && Img->isELF() && hasMIPS32BitAddressIn64BitGPR(TargetArch) &&
+      PtrSize == sizeof(uint32_t) && Input.Size == PtrSize &&
+      Op.Output.Size == sizeof(uint64_t))
+    return Input;
   // A widening SEXT preserves an unsigned address only when the source sign
   // bit is known clear. Prove that on the constant leaf at its original width;
   // a relocatable leaf is rejected because its link-time sign bit is not

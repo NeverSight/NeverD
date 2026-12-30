@@ -36,7 +36,8 @@ enum class PICStatus { OK, UnmappedGOTPage };
 /// static GOT page.
 ///
 /// Request a copy in Projection to apply the proven address operands. The
-/// copy keeps the runtime loads, link writes, delay slots and calls intact.
+/// copy can replace a proven immutable GOT page with its table-relative
+/// address. Keep table entry loads, link writes, delay slots and calls.
 [[nodiscard]] PICStatus
 analyzePICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
                         llvm::function_ref<bool(va_t, bool)> StaticSlot,

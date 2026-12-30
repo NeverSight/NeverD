@@ -7344,9 +7344,21 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   };
 
   auto supportsLiteral = [&](uint16_t Size) {
-    return CurrentImg->isELF() && CurrentImg->Arch == Arch::ARM && Size == 4;
+    return CurrentImg->isELF() &&
+           ((CurrentImg->Arch == Arch::ARM && Size == 4) ||
+            (mips::hasClassicProcedureMode(*CurrentImg) &&
+             CurrentImg->numbersAreAddresses() && CurrentImg->MIPS->PICGP &&
+             Size == CurrentImg->getPointerSize()));
   };
   auto literalValue = [&](va_t Slot, uint16_t Size) -> ResolverValue {
+    if (isMIPS(CurrentImg->Arch)) {
+      const auto Page =
+          readImmutableMIPSGOTPage(*CurrentImg, Slot, GraphWorkBudget);
+      return Page ? budgetedResolverConstant(*Page, Size,
+                                             ConstantAddressProvenance::Address,
+                                             InvalidVA, consumeEvidence)
+                  : ResolverValue();
+    }
     // ARM ELF materializes a data/code address as
     //   ldr rN, [pc, #literal]
     //   add rN, pc, rN
@@ -9649,7 +9661,9 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           }
           return AddressValue.Kind == ResolverResultKind::Value;
         };
-        if (!Full && !HasFrameSlot && supportsLiteral(Def.Output.Size)) {
+        if (!Full && !HasFrameSlot && supportsLiteral(Def.Output.Size) &&
+            Def.MemoryOrdering == NdMemoryOrdering::None &&
+            Def.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
           resolveLoadAddress();
           if (AddressValue.Kind == ResolverResultKind::Value &&
               AddressValue.Value &&

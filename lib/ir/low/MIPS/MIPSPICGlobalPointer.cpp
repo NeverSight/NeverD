@@ -15,10 +15,13 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -32,6 +35,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -319,10 +323,151 @@ struct BlockProof {
   llvm::SmallVector<std::pair<size_t, va_t>, 0> StaticSlotLoads;
   llvm::SmallVector<std::pair<size_t, va_t>, 0> StaticSlotCalls;
   size_t RequiredWords = 0;
-  bool ReadsUnmappedGOTPage = false;
+  size_t UnmappedReads = 0;
+  std::optional<std::pair<size_t, va_t>> PageRead;
   // Each edge records how many checks can execute before taking it.
   llvm::SmallVector<std::pair<int, size_t>, 2> Edges;
 };
+
+// Verify surviving aliases on every case edge. A register may hold the
+// index before the page load and be dead at JR. A function-wide scan for
+// reads would confuse those two lifetimes. Each block/register pair is
+// visited at most once, even when dispatches share a successor or loop.
+using VisitedUses = llvm::SmallDenseSet<std::pair<int, uint64_t>, 16>;
+
+bool pageEscapes(const LowFunc &Function, const LowBlock &Dispatch,
+                 uint64_t Reg, VisitedUses &Visited) {
+  llvm::SmallVector<int, 8> Work(Dispatch.Succs.begin(), Dispatch.Succs.end());
+  if (!Dispatch.ExceptionalSuccs.empty())
+    return true;
+  while (!Work.empty()) {
+    const int Id = Work.pop_back_val();
+    if (!Visited.insert({Id, Reg}).second)
+      continue;
+    const auto &Block = Function.Blocks[Id];
+    if (!Block.ExceptionalSuccs.empty())
+      return true;
+    bool Killed = false;
+    for (const auto &Op : Block.Ops) {
+      if (Op.NumInputs > std::size(Op.Inputs))
+        return true;
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].isReg() && Op.Inputs[I].Offset == Reg)
+          return true;
+      // Do not treat a write in an annulled slot as unconditional, or
+      // assume that an opaque call cannot observe the register.
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          (Op.Opcode == NdOp::RETURN && Reg == mipsreg::V0) ||
+          (Op.Opcode == NdOp::COND_BR && &Op != &Block.Ops.back()))
+        return true;
+      if (Op.Output.isReg() && Op.Output.Offset == Reg) {
+        Killed = true;
+        break;
+      }
+    }
+    if (!Killed)
+      llvm::append_range(Work, Block.Succs);
+  }
+  return false;
+}
+
+// The rounded page need not name a mapped object. Its only consumer must
+// be the indexed address of this particular authenticated table read.
+bool feedsTable(const LowBlock &Block, size_t Index, va_t Page,
+                const JumpTable &Table, const LowFunc &Function, Arch Target,
+                VisitedUses &Visited) {
+  struct Address {
+    uint64_t Base;
+    uint16_t Width;
+    bool Indexed;
+  };
+  llvm::SmallDenseMap<uint64_t, Address, 4> Regs, Temps;
+  auto values = [&](const NdVar &V) -> auto & {
+    return V.isReg() ? Regs : Temps;
+  };
+  const auto &Load = Block.Ops[Index];
+  const auto W = Load.Output.Size;
+  values(Load.Output)[Load.Output.Offset] = {Page, W, false};
+  bool Matched = false;
+  va_t Insn = Load.Addr;
+  for (size_t I = Index + 1; I < Block.Ops.size(); ++I) {
+    const auto &Op = Block.Ops[I];
+    if (Insn != Op.Addr) {
+      Temps.clear();
+      Insn = Op.Addr;
+    }
+    if (Op.NumInputs > std::size(Op.Inputs))
+      return false;
+    std::optional<Address> A;
+    unsigned At = 0;
+    for (unsigned N = 0; N < Op.NumInputs; ++N) {
+      const auto &V = Op.Inputs[N];
+      if (!V.isReg() && !V.isTemp())
+        continue;
+      auto &Map = values(V);
+      const auto It = Map.find(V.Offset);
+      if (It == Map.end())
+        continue;
+      if (A || It->second.Width != V.Size)
+        return false;
+      A = It->second;
+      At = N;
+    }
+    const NdVar &Out = Op.Output;
+    if (Out.isReg() || Out.isTemp())
+      values(Out).erase(Out.Offset);
+    if (!A)
+      continue;
+    if (Matched)
+      return false;
+    if (Op.Opcode == NdOp::INTRINSIC)
+      if (At == 1 &&
+          ((isDefaultAddressAlignmentGuard(Op) && Op.NumInputs == 3 &&
+            Op.Inputs[2].Offset == W && A->Indexed &&
+            A->Base == Table.BaseAddr) ||
+           (mipsScalarLowShapeIsValid(Op, Target) &&
+            Op.Inputs[0].Offset == unsigned(Intrinsic::MIPSRequireWord))))
+        continue;
+    if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 && A->Indexed &&
+        A->Base == Table.BaseAddr && Out.Size == W &&
+        Op.MemoryOrdering == NdMemoryOrdering::None &&
+        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        Table.AuthenticatedTableLoads.front() ==
+            JumpTableOpOccurrence{Op.Addr, Op.Seq, Out.Size}) {
+      Matched = true;
+      continue;
+    }
+    if (!Out.isReg() && !Out.isTemp())
+      return false;
+    if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+        A->Width == Out.Size && Op.Inputs[1 - At].Size == Out.Size) {
+      const auto &Other = Op.Inputs[1 - At];
+      if (Other.isConst() && !isAddressProvenance(Other.Provenance)) {
+        A->Base += Other.Offset;
+        if (W == sizeof(uint32_t))
+          A->Base = uint32_t(A->Base);
+      } else if (!A->Indexed && (Other.isReg() || Other.isTemp())) {
+        A->Indexed = true;
+      } else {
+        return false;
+      }
+    } else if (!(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                 A->Width == Out.Size) &&
+               !(W == 4 && Op.NumInputs == 1 && A->Width == 4 &&
+                 Out.Size == 8 &&
+                 (Op.Opcode == NdOp::INT_SEXT ||
+                  Op.Opcode == NdOp::INT_ZEXT)) &&
+               !(W == 4 && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                 At == 0 && A->Width == 8 && Out.Size == 4 &&
+                 Op.Inputs[1].isConst() && !Op.Inputs[1].Offset))
+      return false;
+    A->Width = Out.Size;
+    values(Out)[Out.Offset] = *A;
+  }
+  return Matched && llvm::none_of(Regs, [&](const auto &V) {
+           return pageEscapes(Function, Block, V.first, Visited);
+         });
+}
 
 struct SkippedSlot {
   va_t Resume, Taken;
@@ -339,6 +484,8 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
                 llvm::function_ref<bool(va_t)> PreservesFrame) {
   const uint16_t GPRBytes = isMIPS64(Target) ? 8 : 4;
   const bool SignedWordPointers = hasMIPS32BitAddressIn64BitGPR(Target);
+  const bool Dispatch =
+      !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::INDIR_BR;
   size_t End = 0;
   for (const auto &Insn : Block.InstructionBoundaries) {
     const bool Direct =
@@ -420,18 +567,22 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
       if (!Op.Output.isReg() && !Op.Output.isTemp())
         continue;
       std::optional<va_t> Slot;
-      if (StaticSlot && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
-          Op.MemoryOrdering == NdMemoryOrdering::None &&
+      if ((StaticSlot || Dispatch) && Op.Opcode == NdOp::LOAD &&
+          Op.NumInputs == 1 && Op.MemoryOrdering == NdMemoryOrdering::None &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (const auto Key = Values.linkedSlot(Op.Inputs[0], Op.Output.Size);
-            Key && StaticSlot(*Key, Values.state().OnlyFrameWrites)) {
-          Slot = *Key;
-          Proof.StaticSlotLoads.emplace_back(I, *Key);
+            Key) {
+          if (Dispatch)
+            Proof.PageRead.emplace(I, *Key);
+          if (StaticSlot && StaticSlot(*Key, Values.state().OnlyFrameWrites)) {
+            Slot = *Key;
+            Proof.StaticSlotLoads.emplace_back(I, *Key);
+          }
         }
       if (Op.Opcode == NdOp::LOAD && !UnmappedGOTPageSlots.empty() &&
           Values.readsGOTPage(Op.Inputs[0], Op.Output.Size,
                               UnmappedGOTPageSlots))
-        Proof.ReadsUnmappedGOTPage = true;
+        ++Proof.UnmappedReads;
       auto V = Values.write(Op, Slot, GP);
       if (Call && Op.Output.isReg() && Op.Output.Offset == mipsreg::RA &&
           Op.Output.Size == GPRBytes &&
@@ -588,16 +739,70 @@ analyzePICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
     Inputs.erase(At);
   }
 
+  struct PageRead {
+    int Id;
+    size_t Index;
+    va_t Page, Base, Owner;
+  };
+  llvm::SmallVector<PageRead, 0> Pages;
+  llvm::SmallDenseMap<va_t, const JumpTable *, 2> Tables;
+  const unsigned W = Image.getPointerSize();
+  if (Projection && Complete)
+    for (const auto &T : Function.JumpTables) {
+      auto [It, Inserted] = Tables.try_emplace(T.InsnAddr, &T);
+      if (!Inserted || !T.HasBaseAddr || !T.HasTargetBase || !T.IsRelative ||
+          !T.IsSigned || !T.IndexDomainAuthenticated || T.MutatedUnsafe ||
+          T.AnalysisOnly || T.AuthenticatedTableLoads.size() != 1 ||
+          T.EntrySize != W ||
+          T.TargetBase != mipsRegisterCodeAddress(Image.Arch, GP))
+        It->second = nullptr;
+    }
+  VisitedUses Visited;
+  std::optional<ELFIndexedData> Layout;
+  auto recoverPage = [&](int Id, const BlockProof &Proof) {
+    const auto &Block = Function.Blocks[Id];
+    if (!Proof.PageRead || Tables.empty() || Block.Ops.empty() ||
+        Block.Ops.back().Opcode != NdOp::INDIR_BR)
+      return false;
+    const auto *Table = Tables.lookup(Block.Ops.back().Addr);
+    if (!Table)
+      return false;
+    const auto [Index, Slot] = *Proof.PageRead;
+    const auto Page = readImmutableMIPSGOTPage(Image, Slot);
+    if (!Page || !llvm::isInt<16>(int64_t(Table->BaseAddr - *Page)))
+      return false;
+    if (!Layout)
+      Layout.emplace(Image);
+    const auto Owner = Layout->readOnlyOwner(Table->BaseAddr, W);
+    if (!Owner)
+      return false;
+    if (Proof.UnmappedReads) {
+      const auto &Slots = Image.MIPS->UnmappedGOTPageSlots;
+      if (Proof.UnmappedReads != 1 ||
+          !std::binary_search(Slots.begin(), Slots.end(), Slot))
+        return false;
+      if (!feedsTable(Block, Index, *Page, *Table, Function, Image.Arch,
+                      Visited))
+        return false;
+      Pages.push_back({Id, Index, *Page, Table->BaseAddr, *Owner});
+    } else {
+      auto It = Image.DataPtrRelocTargetOwners.find(Slot);
+      if (It == Image.DataPtrRelocTargetOwners.end() || It->second != *Owner)
+        return false;
+      Pages.push_back({Id, Index, *Page, *Page, *Owner});
+    }
+    return true;
+  };
   for (const auto &[Id, State] : Inputs) {
-    if (State.Proof.ReadsUnmappedGOTPage)
+    if (!recoverPage(Id, State.Proof) && State.Proof.UnmappedReads)
       return PICStatus::UnmappedGOTPage;
     if (!State.Proof.Writes.empty())
       Ready.insert(Id);
   }
-  if (Ready.empty())
+  if (Ready.empty() && Pages.empty())
     return PICStatus::OK;
 
-  if (Complete && RecordCall)
+  if (!Ready.empty() && Complete && RecordCall)
     for (const auto &[Id, State] : Inputs)
       for (const auto &[Index, Slot] : State.Proof.StaticSlotCalls)
         RecordCall(Function.Blocks[Id].Id, Index, Slot);
@@ -631,6 +836,19 @@ analyzePICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
     for (const auto &[Index, Bits] :
          llvm::ArrayRef(Proof.Words).take_front(Proof.RequiredWords))
       Ops[Index].Inputs[1] = NdVar::scalar(Bits, 8);
+  }
+  for (const auto &[Id, Index, Page, Base, Owner] : Pages) {
+    // The table can start partway through its section. Keep the actual
+    // section identity separate from both the table and its rounded page.
+    auto &Op = Projected.Blocks[Id].Ops[Index];
+    Op.Inputs[0] = NdVar::dataAddress(Base, W, Owner);
+    if (Page == Base) {
+      Op.Opcode = NdOp::COPY;
+    } else {
+      Op.Opcode = NdOp::INT_ADD;
+      Op.NumInputs = 2;
+      Op.Inputs[1] = NdVar::scalar(Page - Base, W);
+    }
   }
   // Keep the runtime load. Only its address follows from the same entry t9
   // and preserved GP provenance admitted on every predecessor above.

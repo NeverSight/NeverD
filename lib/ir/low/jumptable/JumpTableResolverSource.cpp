@@ -375,10 +375,12 @@ static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
 }
 
 // Identify the load that directly contributes an offset to the jump.
-// The register used by JR is sampled before its slot. An offset added to
-// GP is insufficient evidence of a tail call when its table is unreadable.
-int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
-                       unsigned PointerSize, unsigned Alignment) {
+// JR samples the register before its slot. A compiler may build GP in
+// a scratch register. Offer that shape only for a table candidate whose
+// address and target base still have to be proved on all paths.
+static int mipsRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
+                            unsigned PointerSize, unsigned Alignment,
+                            bool RequireGP) {
   const auto Jump = jumpAddressUse(Ops, PointerSize, Alignment);
   if (!Jump)
     return -1;
@@ -419,7 +421,8 @@ int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
           continue;
       }
       const auto &GP = Ops[Base].Inputs[Word ? 0 : I];
-      if (GP != NdVar::reg(mipsreg::GP, Word ? sizeof(uint64_t) : PointerSize))
+      if (RequireGP &&
+          GP != NdVar::reg(mipsreg::GP, Word ? sizeof(uint64_t) : PointerSize))
         continue;
       const auto &Operand = Ops[Entry];
       const auto [Load, Use] =
@@ -432,6 +435,11 @@ int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
     break;
   }
   return -1;
+}
+
+int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
+                       unsigned PointerSize, unsigned Alignment) {
+  return mipsRelativeLoad(Ops, Target, PointerSize, Alignment, true);
 }
 
 /// The table a load at \p Address reads when its base is a number inside the
@@ -770,8 +778,9 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   const bool GPRelative =
       mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
       LoadWidth == Img.getPointerSize() && LoadIdx >= 0 &&
-      mipsGPRelativeLoad(BlockOps, Img.Arch, Img.getPointerSize(),
-                         getInsnAlignment()) == LoadIdx;
+      mipsRelativeLoad(BlockOps, Img.Arch, Img.getPointerSize(),
+                       getInsnAlignment(),
+                       !Img.numbersAreAddresses()) == LoadIdx;
   std::optional<va_t> ConstantBase;
   // The GP can be outside every mapped segment. Its displaced table and the
   // target add must independently prove this particular anchor below.
