@@ -149,6 +149,52 @@ qualification to its manifest, not the invocation to a historical runtime.
   outcome. These counts are lower bounds when outcomes are missing.
   `sites_with_unknown_matches` can overlap the successful matches.
 
+### Measure entry coverage and compare two runs
+
+To count **distinct instruction positions**, also keep the original LiteSVM
+register files. Put each one in the same directory, named with the first
+16 hex digits of `registers_sha256` followed by `.regs`. To compare two batches:
+
+```sh
+python3 scripts/summarize_sbf_callx.py \
+  --qualification /path/to/new-results/report.json \
+  --traces current.jsonl --baseline-traces previous.jsonl \
+  --registers-dir /path/to/registers --within-input-budget \
+  --output entry-coverage.json
+```
+
+With `--registers-dir`, each included stream must match its native receipt's
+full SHA-256 and length. The reader takes the last little-endian word of
+each 96-byte row as the physical slot PC. It counts the last row even when
+there is no next PC, and counts a repeated position once per image. It
+relies on the native trace checker for entry, instruction and successor
+validation. It does not emit register values. Both ledgers use the same
+manifest, qualification and register directory. Filter both with
+`--within-input-budget` or the presence of any oversized trace is an error
+in this mode. Omit `--baseline-traces` for one run.
+
+- `entry_coverage.logical_instructions` counts decoded instruction starts
+  across the inventory, excluding continuation slots. `observed` counts
+  distinct positions on any included trace. `measured_images` and
+  `measured_logical_instructions` restrict the denominator to images with
+  at least one such trace.
+- `observed_on_success` counts only positions with explicit invocation
+  success. `images_with_outcomes` and `logical_instructions_with_outcomes`
+  restrict the denominator to images with at least one known outcome.
+  Even there, missing labels make success coverage a lower bound. A missing
+  measurement is `null`, not zero.
+- `vs_baseline` compares positions within each image before adding counts.
+  Its denominators include only images measured in **both** runs, and
+  success comparisons require a known outcome on both sides. It reports
+  the included and over-budget baseline trace counts separately.
+  `added` means current-only, not the change in totals; `baseline_only`
+  means previous-only. Together with `shared` they form `union`.
+  A position newly supported by success may already have been observed.
+- `vs_baseline.matched_sites` compares the distinct CALLX sites that took
+  the selected successor, using the same qualification for both runs.
+  Two runs can observe identical positions but match different sites.
+  Baseline calls never contribute to the current run's CALLX counts.
+
 ### Check a path-conditional target
 
 Supply consecutive instruction slots from a single guest frame. The last slot
