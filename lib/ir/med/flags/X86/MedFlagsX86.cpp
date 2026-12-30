@@ -28,10 +28,12 @@ namespace {
 
 bool isSelfLowSliceOf(const MedOp &Op, const MedVar &Base) {
   return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs >= 2 &&
-         Op.Output.Kind == MedVar::Reg && Base.Kind == MedVar::Reg &&
+         Op.Output.Kind == MedVar::Reg &&
+         (Base.Kind == MedVar::Temp ||
+          (Base.Kind == MedVar::Reg && Op.Output.RegOff == Base.RegOff)) &&
          Op.Inputs[0] == Base && Op.Inputs[0].Size == Base.Size &&
-         Op.Output.RegOff == Base.RegOff && Op.Output.Size < Base.Size &&
-         Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0;
+         Op.Output.Size < Base.Size && Op.Inputs[1].isConst() &&
+         Op.Inputs[1].ConstVal == 0;
 }
 
 std::optional<int> selfLowSliceDef(const std::vector<MedOp> &Ops,
@@ -84,25 +86,33 @@ bool sameSignedCmpSliceWindow(const std::vector<MedOp> &Ops, int ConsumerIdx,
   const MedVar &Base = Ops[*First].Inputs[0];
   if (Ops[*Second].Inputs[0] != Base ||
       Ops[*Second].Inputs[0].Size != Base.Size ||
-      Ops[*Second].Inputs[0].RegOff != Base.RegOff ||
-      Ops[*First].Output.Size != Ops[*Second].Output.Size)
+      (Base.Kind == MedVar::Reg &&
+       Ops[*Second].Inputs[0].RegOff != Base.RegOff) ||
+      Ops[*First].Output.Size != Ops[*Second].Output.Size ||
+      Ops[*First].Output.RegOff != Ops[*Second].Output.RegOff)
     return false;
 
   // A fresh register write between the two projections ends their shared
   // update window.  This includes the RHS when it overlaps the wide parent.
   // Self-extracts of the exact same wide SSA value are reads.
+  // A propagated temporary has no register offset. Its two projections
+  // still identify the physical register window of the original read.
+  const auto BaseOff = Cmp.A.RegOff;
   for (int I = *First + 1; I < OverflowIdx; ++I) {
     const MedOp &Op = Ops[I];
     if (Op.Addr != Sub.Addr)
       return false;
+    if (Base.Kind == MedVar::Temp && Op.Output == Base)
+      return false;
     if (Op.Output.Kind != MedVar::Reg || Op.Output.Size == 0)
       continue;
-    const bool OverlapsBase = Op.Output.RegOff < Base.RegOff + Base.Size &&
-                              Base.RegOff < Op.Output.RegOff + Op.Output.Size;
+    const bool OverlapsBase = Op.Output.RegOff < BaseOff + Base.Size &&
+                              BaseOff < Op.Output.RegOff + Op.Output.Size;
     const bool OverlapsRight = Cmp.B.Kind == MedVar::Reg &&
                                Op.Output.RegOff < Cmp.B.RegOff + Cmp.B.Size &&
                                Cmp.B.RegOff < Op.Output.RegOff + Op.Output.Size;
-    if (OverlapsRight || (OverlapsBase && !isSelfLowSliceOf(Op, Base)))
+    if (OverlapsRight || (OverlapsBase && (Op.Output.RegOff != BaseOff ||
+                                           !isSelfLowSliceOf(Op, Base))))
       return false;
   }
 

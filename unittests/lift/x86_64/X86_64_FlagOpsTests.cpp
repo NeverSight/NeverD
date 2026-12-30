@@ -113,6 +113,21 @@ TEST(MedFlagsX86, SignedCompareAcceptsSameWidthSelfSlicesOnly) {
   Cmp.Result = Diff;
   EXPECT_TRUE(carryFlagMatchesCmpX86(Ops, 5, CondCode::SLE, Cmp, TRI));
 
+  // Copy propagation can replace the wide register with the SSA temporary
+  // defining it, while leaving two distinct low-register projections.
+  auto Projected = Ops;
+  Projected[0].Inputs[0] = Projected[4].Inputs[0] = flagTestTemp(8, 8);
+  EXPECT_TRUE(carryFlagMatchesCmpX86(Projected, 5, CondCode::SGT, Cmp, TRI));
+  Projected[4].Inputs[0] = flagTestTemp(9, 8);
+  EXPECT_FALSE(carryFlagMatchesCmpX86(Projected, 5, CondCode::SGT, Cmp, TRI));
+  Projected[4].Inputs[0] = Projected[0].Inputs[0];
+  Projected.insert(Projected.begin() + 4,
+                   flagTestOp(NdOp::COPY, flagTestReg(1, 1, 8, 0x100),
+                              {MedVar::makeConst(7, 8)}, CmpAddr));
+  EXPECT_FALSE(carryFlagMatchesCmpX86(Projected, 6, CondCode::SGT, Cmp, TRI));
+  Projected[4].Output = Projected[0].Inputs[0];
+  EXPECT_FALSE(carryFlagMatchesCmpX86(Projected, 6, CondCode::SGT, Cmp, TRI));
+
   auto Rewritten = Ops;
   const MedVar NewWide = flagTestReg(1, 1, 8, 0x100);
   Rewritten.insert(
