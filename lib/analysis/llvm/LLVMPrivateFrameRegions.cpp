@@ -36,7 +36,8 @@ constexpr llvm::StringLiteral kPiecesAttachment("neverd.frame.pieces");
 constexpr llvm::StringLiteral kSlotAttachment("neverd.frame.slot");
 
 /// The bits of the regions' first number.
-constexpr uint64_t kReturnsAgain = 1, kIndexed = 2, kByNumber = 4;
+constexpr uint64_t kReturnsAgain = 1, kIndexed = 2, kByNumber = 4,
+                   kHasBorrowAlignment = 8;
 
 llvm::MDNode *numbers(llvm::LLVMContext &Context,
                       llvm::ArrayRef<uint64_t> Values) {
@@ -62,15 +63,25 @@ std::optional<std::vector<uint64_t>> numbers(const llvm::MDNode *Node) {
 
 FrameRegions frameRegionsOf(const llvm::AllocaInst &Frame) {
   const auto Values = numbers(Frame.getMetadata(kRegionsAttachment));
-  if (!Values || Values->size() % 2 != 1)
+  if (!Values || Values->empty())
+    return std::nullopt;
+  const bool HasAlignment = Values->front() & kHasBorrowAlignment;
+  const size_t Stride = HasAlignment ? 3 : 2;
+  if ((Values->size() - 1) % Stride)
     return std::nullopt;
   FrameObjects Objects;
   Objects.ReturnsAgain = Values->front() & kReturnsAgain;
   Objects.Indexed = Values->front() & kIndexed;
   Objects.ByNumber = Values->front() & kByNumber;
-  for (size_t I = 1; I < Values->size(); I += 2) {
+  for (size_t I = 1; I < Values->size(); I += Stride) {
     const FrameRegion Region{static_cast<int64_t>((*Values)[I]),
-                             static_cast<int64_t>((*Values)[I + 1])};
+                             static_cast<int64_t>((*Values)[I + 1]),
+                             HasAlignment ? (*Values)[I + 2] : 0};
+    if (Region.BorrowAlignment &&
+        (Region.BorrowAlignment == 1 ||
+         !llvm::isPowerOf2_64(Region.BorrowAlignment) ||
+         Region.BorrowAlignment > kSyntheticStackAlignment))
+      return std::nullopt;
     if (Region.Begin >= Region.End ||
         (!Objects.Regions.empty() && Region.Begin < Objects.Regions.back().End))
       return std::nullopt;
@@ -694,12 +705,19 @@ bool FrameSplitter::run() {
 } // namespace
 
 void setFrameRegions(llvm::AllocaInst &Frame, const FrameObjects &Objects) {
+  const bool HasAlignment =
+      llvm::any_of(Objects.Regions,
+                   [](const FrameRegion &R) { return R.BorrowAlignment != 0; });
   std::vector<uint64_t> Values{(Objects.ReturnsAgain ? kReturnsAgain : 0) |
                                (Objects.Indexed ? kIndexed : 0) |
-                               (Objects.ByNumber ? kByNumber : 0)};
-  for (const FrameRegion &Region : Objects.Regions)
+                               (Objects.ByNumber ? kByNumber : 0) |
+                               (HasAlignment ? kHasBorrowAlignment : 0)};
+  for (const FrameRegion &Region : Objects.Regions) {
     Values.insert(Values.end(), {static_cast<uint64_t>(Region.Begin),
                                  static_cast<uint64_t>(Region.End)});
+    if (HasAlignment)
+      Values.push_back(Region.BorrowAlignment);
+  }
   Frame.setMetadata(kRegionsAttachment, numbers(Frame.getContext(), Values));
 }
 

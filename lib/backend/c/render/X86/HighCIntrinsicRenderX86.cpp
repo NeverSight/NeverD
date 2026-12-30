@@ -1872,6 +1872,53 @@ std::string renderDescriptorStateExpression(
 }
 } // namespace
 
+// The unsigned adapter observes only its low bits. Do not discard a
+// narrowing extension or a high slice, even if it prints as a cast.
+static const HighExpr &scalarSystemOperand(const HighExpr &E, unsigned Bytes) {
+  const HighExpr *V = &E;
+  for (unsigned Depth = 0; Depth < limits::kMaxIntegerViewUnwrapDepth;
+       ++Depth) {
+    const bool Low = V->Kind == ExprKind::BinOp && V->Op == NdOp::SUBBYTES &&
+                     V->Operands.size() == 2 && V->Operands[1] &&
+                     V->Operands[1]->Kind == ExprKind::Const &&
+                     !V->Operands[1]->ConstVal;
+    const bool View = V->Kind == ExprKind::Cast ||
+                      V->Kind == ExprKind::BitCast ||
+                      (V->Kind == ExprKind::UnaryOp &&
+                       (V->Op == NdOp::INT_ZEXT || V->Op == NdOp::INT_SEXT));
+    if ((!Low && !(View && V->Operands.size() == 1)) || !V->Operands[0])
+      break;
+    const auto &Input = *V->Operands[0];
+    // Keep an explicit narrowing of a wide constant. Passing the original
+    // literal directly would trigger Clang's constant-conversion diagnostic.
+    if (!Input.Type || Input.Type->Kind != NdTypeKind::Int ||
+        Input.Type->Size < Bytes ||
+        (Input.Kind == ExprKind::Const && Input.Type->Size > Bytes))
+      break;
+    V = &Input;
+  }
+  return *V;
+}
+
+X86ScalarSystemNative highX86ScalarSystemPlan(Arch TheArch,
+                                              const HighExpr &Call) {
+  const bool Write = Call.IntrinsicId == Intrinsic::Wrmsr ||
+                     Call.IntrinsicId == Intrinsic::Out;
+  const auto *Value =
+      Write && Call.Operands.size() == 2 ? Call.Operands[1].get() : nullptr;
+  const auto P =
+      x86ScalarSystemNative(Call.IntrinsicId, TheArch,
+                            Write ? Value && Value->Type ? Value->Type->Size : 0
+                            : Call.Type ? Call.Type->Size
+                                        : 0);
+  if (!P || Call.Operands.size() != P->arguments() ||
+      Call.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Call.MemoryOrdering != NdMemoryOrdering::None ||
+      (!Write && Call.Type->Kind != NdTypeKind::Int))
+    throw std::invalid_argument("invalid scalar x86 system C contract");
+  return *P;
+}
+
 std::string renderX86TypedIntrinsicCall(
     Arch TheArch, const HighExpr &Call,
     std::function<std::string(const HighExpr &)> ExprFn, bool &HasCIntrinsics,
@@ -1977,34 +2024,22 @@ std::string renderX86TypedIntrinsicCall(
   if (isX86DescriptorStateIntrinsic(Call.IntrinsicId))
     return renderDescriptorStateExpression(TheArch, Call, ExprFn);
   if (isX86ScalarSystemIntrinsic(Call.IntrinsicId)) {
-    const bool Write =
-        Call.IntrinsicId == I::Wrmsr || Call.IntrinsicId == I::Out;
-    const auto *Value =
-        Write && Call.Operands.size() == 2 ? Call.Operands[1].get() : nullptr;
-    const auto P = x86ScalarSystemNative(
-        Call.IntrinsicId, TheArch,
-        Write       ? Value && Value->Type ? Value->Type->Size : 0
-        : Call.Type ? Call.Type->Size
-                    : 0);
-    if (!P || Call.Operands.size() != P->arguments() ||
-        Call.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Call.MemoryOrdering != NdMemoryOrdering::None ||
-        (!Write && Call.Type->Kind != NdTypeKind::Int))
-      throw std::invalid_argument("invalid scalar x86 system C contract");
+    const auto P = highX86ScalarSystemPlan(TheArch, Call);
     std::vector<std::string> Arguments;
-    for (unsigned Index = 0; Index < P->arguments(); ++Index) {
+    for (unsigned Index = 0; Index < P.arguments(); ++Index) {
       const auto *Argument = Call.Operands[Index].get();
       if (!Argument || !Argument->Type ||
           Argument->Type->Kind != NdTypeKind::Int ||
-          (Argument->Type->Size != P->argumentBytes(Index) &&
-           !(P->Port && Index == 0 && Argument->Type->Size == 1 &&
+          (Argument->Type->Size != P.argumentBytes(Index) &&
+           !(P.Port && Index == 0 && Argument->Type->Size == 1 &&
              Argument->Kind == ExprKind::Const &&
              Argument->ConstVal <= UINT8_MAX)))
         throw std::invalid_argument("invalid scalar x86 system C operand");
-      Arguments.push_back(ExprFn(*Argument));
+      Arguments.push_back(
+          ExprFn(scalarSystemOperand(*Argument, P.argumentBytes(Index))));
     }
     HasCIntrinsics |= !GnuToolchain;
-    return renderX86ScalarSystemExpression(*P, Arguments);
+    return renderX86ScalarSystemExpression(P, Arguments);
   }
   if (x86SystemRegisterName(Call.IntrinsicId, 0)) {
     const bool Debug =
