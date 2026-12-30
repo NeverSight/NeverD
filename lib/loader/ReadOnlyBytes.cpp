@@ -12,6 +12,7 @@
 #include "ReadOnlyBytesIndex.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
@@ -629,6 +630,50 @@ std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
   if (crossesObjectBoundary(Address, Size))
     return std::nullopt;
   return Sec->VA;
+}
+
+std::optional<ELFIndexedData::Array>
+ELFIndexedData::relativeArray(va_t Table, uint64_t Count, va_t OwnerVA) const {
+  constexpr auto Word = sizeof(int32_t);
+  if (Count < 2 || Count > limits::kMaxRelativeTableSpanBytes / Word)
+    return std::nullopt;
+  const auto Storage = readOnlyOwner(Table, Count * Word);
+  if (!Storage || (OwnerVA != InvalidVA && *Storage != OwnerVA))
+    return std::nullopt;
+  const auto Bytes = readImmutableImageBytes(Image, Table, Count * Word);
+  if (!Bytes)
+    return std::nullopt;
+  const auto Offset = [&](size_t I) -> int64_t {
+    return std::bit_cast<int32_t>(
+        llvm::support::endian::read32le(Bytes->data() + I * Word));
+  };
+  const int64_t First = Offset(0);
+  const int64_t Stride = Offset(1) - First;
+  if (Stride <= 0 ||
+      uint64_t(Stride) > limits::kMaxRelativeTableSpanBytes / Count)
+    return std::nullopt;
+  for (size_t I = 2; I < Count; ++I)
+    if (Offset(I) != First + int64_t(I) * Stride)
+      return std::nullopt;
+
+  // No storage between the two sections is needed. Rebuilding a pointer
+  // from the original delta would instead depend on the linker's placement
+  // of unrelated C objects.
+  const va_t Base = Table + uint64_t(First);
+  const uint64_t Size = Count * Stride;
+  if ((First < 0) != (Base < Table))
+    return std::nullopt;
+  const auto Owner = sectionAnchorOwner(Base, Base, Size, InvalidVA);
+  if (!Owner || *Owner == *Storage)
+    return std::nullopt;
+  const auto *Sec = Image.getSectionFor(Base);
+  if (!Sec || (Sec->Type != llvm::ELF::SHT_PROGBITS &&
+               Sec->Type != llvm::ELF::SHT_NOBITS))
+    return std::nullopt;
+  if (!(Sec->VA == Base && Sec->Size == Size) &&
+      Image.dataObjectSizeAt(Base) != Size)
+    return std::nullopt;
+  return Array{Base, uint64_t(Stride), *Owner};
 }
 
 bool ELFIndexedData::crossesObjectBoundary(va_t Address, uint64_t Size) const {

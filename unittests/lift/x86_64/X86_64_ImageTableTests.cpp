@@ -12,8 +12,12 @@
 
 #include "HighCHostExecution.h"
 
+#include "llvm/Support/Program.h"
+
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <vector>
 
 class X86_64_ImageTable : public HighCHostExecutionTest {
 protected:
@@ -148,6 +152,103 @@ int pptr1(int a) {
 }
 )C",
                        "pptr1", {"pptr1", "QS", "QS_rel", "B0", "B1", "B2"});
+}
+
+// The three signed offsets start at a table without a size symbol. Its
+// padding precedes the next section, and its rows have relocated fields.
+// A pointer into the table's C array cannot reach those relocated rows.
+TEST_F(X86_64_ImageTable, RelativeOffsetsSelectRowsInAnotherSection) {
+  if (!hasCrossTargetClang() || !llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "needs a cross-target Clang and ld.lld";
+  const auto Source = tmpFile("lookup.s"), Object = tmpFile("lookup.o");
+  const auto Image = tmpFile("lookup.elf");
+  std::ofstream(Source) << R"asm(
+.text
+.globl find_row
+.type find_row,@function
+find_row:
+  sub $1, %edi
+  cmp $2, %edi
+  ja .Lnone
+  lea .Ltab(%rip), %rsi
+  mov %edi, %eax
+  movslq (%rsi,%rax,4), %rax
+  add %rsi, %rax
+  ret
+.Lnone:
+  xor %eax, %eax
+  ret
+.size find_row,.-find_row
+.globl first_row
+.type first_row,@function
+first_row:
+  lea rows(%rip), %rax
+  ret
+.size first_row,.-first_row
+.section .rodata,"a",@progbits
+.Lone: .asciz "first"
+.Ltwo: .asciz "second"
+.Lthree: .asciz "third"
+.p2align 3
+.zero 4
+.Ltab:
+  .long rows-.Ltab, rows+24-.Ltab, rows+48-.Ltab
+  .zero 8
+.section .data.rel.ro,"aw",@progbits
+.p2align 3
+.type rows,@object
+rows:
+  .quad 1,.Lone
+  .double 1.5
+  .quad 2,.Ltwo
+  .double 2.5
+  .quad 3,.Lthree
+  .double 3.5
+.size rows,.-rows
+)asm";
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_EQ(Assembled.exitCode, 0) << Assembled.err;
+  const auto Link =
+      exec("ld.lld", {"-pie", "--no-dynamic-linker", "-e", "find_row",
+                      Object.string(), "-o", Image.string()});
+  ASSERT_EQ(Link.exitCode, 0) << Link.err;
+  const auto Decompiled = decompileToHighC(Image);
+  ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+  const auto Host = tmpFile("decompiled_high.c");
+  std::ifstream Input(Host);
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  Input.close();
+  ASSERT_NE(C.find("first_row"), std::string::npos) << C;
+  if (const auto Reason = neverd::test::cannotRunX86C(C))
+    GTEST_SKIP() << *Reason;
+  std::ofstream(Host, std::ios::app) << R"C(
+#include <string.h>
+int main(void) {
+  const char *expected[] = {"first", "second", "third"};
+  struct row { int64_t id; const char *text; double value; } r;
+  if (find_row(-1) || find_row(0) || find_row(4)) return 1;
+  uintptr_t base = (uintptr_t)first_row();
+  for (int i = 0; i < 3; ++i) {
+    uintptr_t p = (uintptr_t)find_row(i + 1);
+    if (!p || p != base + i * sizeof(r)) return 2;
+    memcpy(&r, (const void *)p, sizeof(r));
+    if (r.id != i + 1 || r.value != i + 1.5) return 3;
+    if (!r.text || strcmp(r.text, expected[i])) return 4;
+  }
+  return 0;
+}
+)C";
+  const auto Program = tmpExecutable("lookup");
+  std::vector<std::string> Args = {"-std=gnu11",  "-O2", "-fno-strict-aliasing",
+                                   Host.string(), "-o",  Program.string()};
+  neverd::test::appendHostCLinkFlags(Args);
+  const auto Built = exec(NEVERD_TEST_CLANG, Args);
+  ASSERT_EQ(Built.exitCode, 0) << Built.err << C;
+  const auto Run = exec(Program.string(), {});
+  EXPECT_EQ(Run.exitCode, 0) << Run.err << C;
 }
 
 // A 256-bit constant vector, here the counts of a variable shift, keeps its

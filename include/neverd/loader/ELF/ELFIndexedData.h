@@ -32,6 +32,17 @@ public:
   std::optional<va_t> sectionAnchorOwner(va_t Anchor, va_t Address,
                                          uint64_t Size, va_t OwnerVA) const;
 
+  struct Array {
+    va_t Base;
+    uint64_t Stride;
+    va_t Owner;
+  };
+
+  /// Prove that every reachable signed 32-bit offset from Table names
+  /// the corresponding element of one complete data object.
+  std::optional<Array> relativeArray(va_t Table, uint64_t Count,
+                                     va_t OwnerVA) const;
+
 private:
   bool crossesObjectBoundary(va_t Address, uint64_t Size) const;
 

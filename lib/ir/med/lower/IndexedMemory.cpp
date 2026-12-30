@@ -8,6 +8,8 @@
 /// A compiler can address several objects from one section anchor. The
 /// address of an access is (anchor + index) + displacement, even when
 /// the first addition is shared with another use of the anchor.
+/// A relative table can also select elements of a separate array. Recover
+/// that array when every reachable offset has the same progression.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -16,14 +18,17 @@
 #include "../pass/MedScalarBounds.h"
 #include "InsertPending.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -36,12 +41,14 @@ bool plain(const MedOp &Op) {
          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
 }
 
+enum class AccessKind { Section, ReadOnly, Relative };
+
 struct AccessPath {
   va_t Anchor;
   va_t Bias;
   va_t Owner;
   const MedVar *Index;
-  bool ReadOnly;
+  AccessKind Kind;
 };
 
 struct AddressMatcher {
@@ -98,7 +105,8 @@ struct AddressMatcher {
         continue;
       if (!Base.isConst()) {
         if (const auto Word = literal(Base))
-          return AccessPath{*Word, Bias, InvalidVA, &Index, false};
+          return AccessPath{*Word, Bias, InvalidVA, &Index,
+                            AccessKind::Section};
         continue;
       }
       const bool Scalar = Base.Provenance == ConstantAddressProvenance::Scalar;
@@ -110,9 +118,60 @@ struct AddressMatcher {
       if (ReadOnly ||
           (Bias && (Exact || (Scalar && Image.numbersAreAddresses()))))
         return AccessPath{Base.ConstVal, Bias, Base.AddressOwnerVA, &Index,
-                          ReadOnly};
+                          ReadOnly ? AccessKind::ReadOnly
+                                   : AccessKind::Section};
     }
     return std::nullopt;
+  }
+
+  // Table + sext32(load32(Table + 4 * Index)). Both addresses must
+  // identify the same table, including its address space and owner.
+  std::optional<AccessPath> relative(const MedBlock &Block,
+                                     const MedOp &Op) const {
+    if (Op.NumInputs != 2 || Op.Output.Size != Width ||
+        Op.Inputs[0].Size != Width || Op.Inputs[1].Size != Width || !plain(Op))
+      return std::nullopt;
+    const unsigned Side = copied(Op.Inputs[0]).isConst() ? 0 : 1;
+    const auto &Table = copied(Op.Inputs[Side]);
+    if (!Table.isConst() || Op.Inputs[1 - Side].isConst() ||
+        (Table.Provenance != ConstantAddressProvenance::Address &&
+         !isDataAddressProvenance(Table.Provenance)))
+      return std::nullopt;
+    const auto *Extend = Def(Op.Inputs[1 - Side]);
+    constexpr unsigned Word = sizeof(int32_t);
+    if (!Extend || Extend->Opcode != NdOp::INT_SEXT ||
+        Extend->Output.Size != Width || Extend->NumInputs != 1 ||
+        Extend->Inputs[0].Size != Word || Extend->Inputs[0].isConst() ||
+        !plain(*Extend))
+      return std::nullopt;
+    const auto *Load = Def(Extend->Inputs[0]);
+    const std::less<const MedOp *> Before;
+    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->Output.Size != Word || Load->Inputs[0].Size != Width ||
+        !plain(*Load) || Before(Load, Block.Ops.data()) || !Before(Load, &Op))
+      return std::nullopt;
+    const auto *Sum = sumOf(Load->Inputs[0]);
+    if (!Sum)
+      return std::nullopt;
+    const unsigned Base = copied(Sum->Inputs[0]).isConst() ? 0 : 1;
+    const auto &Offset = Sum->Inputs[1 - Base];
+    if (!(copied(Sum->Inputs[Base]) == Table) || Offset.isConst())
+      return std::nullopt;
+    const auto *Scale = Def(Offset);
+    if (!Scale || Scale->Output.Size != Width || Scale->NumInputs != 2 ||
+        !plain(*Scale))
+      return std::nullopt;
+    const auto &Index = Scale->Inputs[0];
+    const auto &Amount = Scale->Inputs[1];
+    if (Index.Size != Width || Index.isConst() || Index.Id < 0 ||
+        !Amount.isConst() || isAddressProvenance(Amount.Provenance) ||
+        !((Scale->Opcode == NdOp::INT_MULT && Amount.Size == Width &&
+           Amount.ConstVal == Word) ||
+          (Scale->Opcode == NdOp::INT_LEFT &&
+           Amount.ConstVal == llvm::Log2_32(Word))))
+      return std::nullopt;
+    return AccessPath{Table.ConstVal, 0, Table.AddressOwnerVA, &Index,
+                      AccessKind::Relative};
   }
 
   std::optional<AccessPath> match(const MedVar &V, bool Load) const {
@@ -120,7 +179,7 @@ struct AddressMatcher {
     const MedOp *Sum = sumOf(Ptr);
     if (!Sum) {
       if (const auto Word = literal(Ptr))
-        return AccessPath{*Word, 0, InvalidVA, nullptr, false};
+        return AccessPath{*Word, 0, InvalidVA, nullptr, AccessKind::Section};
       return std::nullopt;
     }
     for (unsigned Side : {0U, 1U}) {
@@ -134,7 +193,8 @@ struct AddressMatcher {
         if (const auto Address = indexed(*Nested, Bias.ConstVal, Load))
           return Address;
       } else if (const auto Word = literal(Inner)) {
-        return AccessPath{*Word, Bias.ConstVal, InvalidVA, nullptr, false};
+        return AccessPath{*Word, Bias.ConstVal, InvalidVA, nullptr,
+                          AccessKind::Section};
       }
     }
     return indexed(*Sum, 0, Load);
@@ -148,7 +208,7 @@ struct Access {
   va_t Address;
   va_t Owner;
   std::optional<size_t> Index;
-  bool ReadOnly;
+  AccessKind Kind;
 };
 } // namespace
 
@@ -160,25 +220,36 @@ void recoverIndexedMemory(
   const unsigned Width = Matcher.Width;
   llvm::SmallVector<Access, 4> Uses;
   llvm::SmallVector<MedVar, 4> Indices;
-  for (MedBlock &Block : Func.Blocks)
+  llvm::SmallVector<const MedBlock *, 4> At;
+  const bool CanReadOffsets = Width == sizeof(uint64_t) && !Func.SkippedSSA &&
+                              supportsImmutableImageReads(Image);
+  for (MedBlock &Block : Func.Blocks) {
+    bool HasOffset = false;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
       const bool Load = Op.Opcode == NdOp::LOAD && Op.NumInputs == 1;
       const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
-      if ((!Load && !Store) || !plain(Op) || Op.Inputs[0].Size != Width ||
-          Op.Inputs[0].isConst())
+      if (CanReadOffsets && Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1 &&
+          Op.Inputs[0].Size == sizeof(int32_t) && Op.Output.Size == Width)
+        HasOffset = true;
+      const bool Relative = HasOffset && Op.Opcode == NdOp::INT_ADD;
+      if (!Relative && ((!Load && !Store) || !plain(Op) ||
+                        Op.Inputs[0].Size != Width || Op.Inputs[0].isConst()))
         continue;
-      const auto A = Matcher.match(Op.Inputs[0], Load);
+      const auto A = Relative ? Matcher.relative(Block, Op)
+                              : Matcher.match(Op.Inputs[0], Load);
       if (!A || A->Anchor > Matcher.MaxVA - A->Bias)
         continue;
       std::optional<size_t> Index;
       if (A->Index) {
         Index = Indices.size();
         Indices.push_back(*A->Index);
+        At.push_back(A->Kind == AccessKind::Relative ? &Block : nullptr);
       }
       Uses.push_back({&Block, I, A->Anchor, A->Anchor + A->Bias, A->Owner,
-                      Index, A->ReadOnly});
+                      Index, A->Kind});
     }
+  }
   if (Uses.empty())
     return;
 
@@ -186,9 +257,10 @@ void recoverIndexedMemory(
   const auto &Data = SharedData ? *SharedData : LocalData;
   std::vector<std::optional<uint64_t>> Bounds;
   if (!Indices.empty())
-    Bounds = unsignedScalarUpperBounds(Func, Image, Indices);
-  // Rebase only the memory operand. Numeric uses of the original sums
-  // retain the machine bits. Finish SSA queries before moving definitions.
+    Bounds = unsignedScalarUpperBounds(Func, Image, Indices, At);
+  // Finish SSA queries before moving definitions. Keep other uses of
+  // the original anchor, index and loaded distance intact.
+  uint64_t Remaining = limits::kMaxRelativeTableSpanBytes;
   struct AddressOp {
     size_t Position;
     MedOp Op;
@@ -200,16 +272,48 @@ void recoverIndexedMemory(
     for (; I < Uses.size() && Uses[I].Block == &Block; ++I) {
       const auto &R = Uses[I];
       MedOp &Op = Block.Ops[R.Position];
-      const unsigned Size =
-          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
-      if (!Size || (R.Index && !Bounds[*R.Index]))
+      if (R.Index && !Bounds[*R.Index])
         continue;
       const uint64_t Last = R.Index ? *Bounds[*R.Index] : 0;
+      const auto Insert = [&](NdOp Opcode, MedVar L, MedVar Rhs) {
+        auto &New = Pending.emplace_back(AddressOp{R.Position, {}}).Op;
+        New.Opcode = Opcode;
+        New.Addr = Op.Addr;
+        New.Output.Kind = MedVar::Temp;
+        New.Output.TheArch = Image.Arch;
+        New.Output.Size = Width;
+        New.Output.Id = NextVarId++;
+        New.addInput(L);
+        New.addInput(Rhs);
+        return New.Output;
+      };
+      if (R.Kind == AccessKind::Relative) {
+        const auto Count = llvm::checkedAddUnsigned(Last, uint64_t(1));
+        if (!Count || *Count > Remaining / sizeof(int32_t))
+          continue;
+        Remaining -= *Count * sizeof(int32_t);
+        const auto Rows = Data.relativeArray(R.Address, *Count, R.Owner);
+        if (!Rows || InDispatchTable(R.Address, *Count * sizeof(int32_t)) ||
+            InDispatchTable(Rows->Base, *Count * Rows->Stride))
+          continue;
+        Op.Inputs[0] = MedVar::makeConst(Rows->Base, Width,
+                                         ConstantAddressProvenance::DataAddress,
+                                         Rows->Owner);
+        Op.Inputs[1] =
+            Insert(NdOp::INT_MULT, Indices[*R.Index],
+                   MedVar::makeConst(Rows->Stride, Width,
+                                     ConstantAddressProvenance::Scalar));
+        continue;
+      }
+      const unsigned Size =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      if (!Size)
+        continue;
       const auto Span = llvm::checkedAddUnsigned(Last, uint64_t(Size));
       if (!Span || *Span - 1 > Matcher.MaxVA - R.Address)
         continue;
       const auto Owner =
-          R.ReadOnly
+          R.Kind == AccessKind::ReadOnly
               ? Data.readOnlyOwner(R.Address, *Span)
               : Data.sectionAnchorOwner(R.Anchor, R.Address, *Span, R.Owner);
       if (!Owner || InDispatchTable(R.Anchor, 1) ||
@@ -221,16 +325,7 @@ void recoverIndexedMemory(
         Op.Inputs[0] = Base;
         continue;
       }
-      auto &Address = Pending.emplace_back(AddressOp{R.Position, {}}).Op;
-      Address.Opcode = NdOp::INT_ADD;
-      Address.Addr = Op.Addr;
-      Address.Output.Kind = MedVar::Temp;
-      Address.Output.TheArch = Image.Arch;
-      Address.Output.Size = Width;
-      Address.Output.Id = NextVarId++;
-      Address.addInput(Base);
-      Address.addInput(Indices[*R.Index]);
-      Op.Inputs[0] = Address.Output;
+      Op.Inputs[0] = Insert(NdOp::INT_ADD, Base, Indices[*R.Index]);
     }
     insertPending(Block.Ops, Pending, &AddressOp::Position);
   }

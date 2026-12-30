@@ -4,6 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "MedIndependentEntry.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
@@ -37,19 +39,6 @@ uint64_t mask(unsigned Size) {
 }
 bool pointer(const MedVar &V) {
   return V.isConst() && isExactAddressProvenance(V.Provenance);
-}
-bool independentEntry(const MedFunc &Func, const MedBlock &Block,
-                      const BinaryImage &Image) {
-  auto Within = [&](va_t VA) {
-    return VA == Block.StartAddr ||
-           (VA > Block.StartAddr && VA < Block.EndAddr);
-  };
-  auto ContainsEntry = [&](const auto &Entries) {
-    const auto It = Entries.lower_bound(Block.StartAddr);
-    return It != Entries.end() && Within(*It);
-  };
-  return Within(Func.Entry) || ContainsEntry(Func.ModuleAnalysisRoots) ||
-         ContainsEntry(Image.CodeRefTargets);
 }
 
 // Every operation the evaluator can turn into a constant needs a concrete
@@ -262,7 +251,7 @@ public:
     if (Phi) {
       // An independently enterable root has an implicit incoming value that
       // no ordinary PHI arm describes.
-      if (CompletePhi && !independentEntry(Func, *Block, Image)) {
+      if (CompletePhi && !detail::hasIndependentEntry(Func, *Block, Image)) {
         bool AllValues = true;
         for (const auto &[Pred, Arg] : Phi->Args) {
           const MedBlock *Found = block(Pred);
@@ -512,7 +501,7 @@ bool foldScan(MedFunc &Func, MedBlock &Block, const BinaryImage &Image,
   if (Block.Id == 0 || Block.Preds.size() != 2 || Block.Succs.size() != 2 ||
       Block.Phis.empty() || Block.Ops.empty() ||
       !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty() ||
-      independentEntry(Func, Block, Image) ||
+      detail::hasIndependentEntry(Func, Block, Image) ||
       std::count(Block.Preds.begin(), Block.Preds.end(), Block.Id) != 1 ||
       std::count(Block.Succs.begin(), Block.Succs.end(), Block.Id) != 1 ||
       Block.Ops.back().Opcode != NdOp::COND_BR)

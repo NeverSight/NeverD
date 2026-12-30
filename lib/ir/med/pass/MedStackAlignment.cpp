@@ -15,6 +15,7 @@
 #include "../../AffineFrameState.h"
 #include "../MedMemoryGuard.h"
 #include "MedEntryStackOffsets.h"
+#include "MedIndependentEntry.h"
 #include "MedScalarBounds.h"
 #include "MedScalarSelectRange.h"
 #include "MedStackRecurrence.h"
@@ -664,7 +665,15 @@ public:
     return Root.Bound;
   }
 
-  llvm::ConstantRange scalar(const MedVar &Value) {
+  llvm::ConstantRange scalar(const MedVar &Value,
+                             const MedBlock *At = nullptr) {
+    if (At)
+      if (auto Constraint = entryConstraint(*At)) {
+        ScalarConstraints.push_back(std::move(*Constraint));
+        const auto Clear =
+            llvm::scope_exit([&] { ScalarConstraints.pop_back(); });
+        return scalar(Value);
+      }
     const auto Range = scalarRange(Value, 0);
     return Steps > kMaxProofSteps ? llvm::ConstantRange(Value.Size * 8, true)
                                   : Range;
@@ -750,6 +759,39 @@ private:
   std::map<Key, std::optional<CountedStackRecurrence>> Recurrences;
 
   std::vector<detail::ScalarConstraint> ScalarConstraints;
+
+  // A single ordinary edge is evidence for uses in this block only.
+  // Check both successors by address. Their order carries no truth value.
+  std::optional<detail::ScalarConstraint>
+  entryConstraint(const MedBlock &Block) {
+    if (!RangeImage || Func.SkippedSSA || Block.Role != MedBlockRole::Machine ||
+        Block.isRuntimeEntry() || Block.Preds.size() != 1 ||
+        detail::hasIndependentEntry(Func, Block, *RangeImage))
+      return std::nullopt;
+    const auto Machine = [&](int Id) -> const MedBlock * {
+      if (Id < 0 || size_t(Id) >= Func.Blocks.size())
+        return nullptr;
+      const auto &B = Func.Blocks[Id];
+      return B.Id == Id && B.Role == MedBlockRole::Machine ? &B : nullptr;
+    };
+    const auto *Pred = Machine(Block.Preds.front());
+    if (!Pred || Pred == &Block || Pred->Ops.empty() || Pred->Succs.size() != 2)
+      return std::nullopt;
+    const auto &Branch = Pred->Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.Dead ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst())
+      return std::nullopt;
+    const auto *A = Machine(Pred->Succs[0]);
+    const auto *B = Machine(Pred->Succs[1]);
+    const auto Target = Branch.Inputs[0].ConstVal;
+    if (!A || !B || (A != &Block && B != &Block) ||
+        (A->StartAddr == Target) == (B->StartAddr == Target))
+      return std::nullopt;
+    detail::ScalarSelectRange Proof(
+        [&](const MedVar &V) { return scalarDefinition(V); }, sameOccurrence,
+        [&](const MedVar &V) { return stableScalarConstant(V); }, Steps);
+    return Proof.condition(Branch.Inputs[1], Block.StartAddr == Target, 0);
+  }
 
   bool stableScalarConstant(const MedVar &Value) const {
     return Value.isConst() && !isAddressProvenance(Value.Provenance) &&
@@ -1830,14 +1872,15 @@ public:
 
 std::vector<std::optional<uint64_t>>
 unsignedScalarUpperBounds(const MedFunc &Func, const BinaryImage &Image,
-                          llvm::ArrayRef<MedVar> Values) {
+                          llvm::ArrayRef<MedVar> Values,
+                          llvm::ArrayRef<const MedBlock *> At) {
   StackOffsetProof Proof(Func, Image.Arch, Image.abiFormat(),
                          StackEntryKind::Call, false, {}, false, {}, nullptr,
                          &Image);
   std::vector<std::optional<uint64_t>> Bounds;
   Bounds.reserve(Values.size());
-  for (const MedVar &Value : Values) {
-    const auto Range = Proof.scalar(Value);
+  for (const auto &[I, Value] : llvm::enumerate(Values)) {
+    const auto Range = Proof.scalar(Value, I < At.size() ? At[I] : nullptr);
     Bounds.push_back(
         Range.isFullSet() || Range.isEmptySet()
             ? std::nullopt
