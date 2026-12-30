@@ -1894,6 +1894,20 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindSharesTheResumeValueOnlyWithExits) {
   }
 }
 
+// The direct declaration returns FARPROC. The address read from the IAT
+// must name the same stdcall import in the 32-bit SDK's import library.
+TEST(WindowsEHModesCorpus, Win32FunctionPointerResultUsesTheDecoratedSlot) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/x86/native/gs/o2/"
+      "windows-seh-tests/xframe_eh_exe-msvc-x86-native-gs-o2.exe";
+  auto Source = decompileToSource(Input, 120);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  const StringRef Text(*Source);
+  EXPECT_TRUE(Text.contains("*GetProcAddress("));
+  EXPECT_TRUE(Text.contains("__asm__(\"__imp__GetProcAddress@8\")"));
+}
+
 TEST(WindowsEHModesCorpus, Win32RawEntrySpillsLeaveTheHandlersIntact) {
   const auto Root =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";

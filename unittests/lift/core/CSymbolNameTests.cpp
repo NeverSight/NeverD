@@ -1387,6 +1387,58 @@ TEST(CSymbolNames, Win32ImportSlotLinksWithTheStdcallByteCount) {
   EXPECT_EQ(Conflict.find("__imp__TerminateProcess@8"), NotFound) << Conflict;
 }
 
+TEST(CSymbolNames, Win32HeaderImportUsesItsPhysicalStdcallSlots) {
+  class HeaderDebug : public NullDebugContext {
+  public:
+    FunctionSym Declaration;
+    std::optional<FunctionSym>
+    resolvePrototypeABI(llvm::StringRef Name) const override {
+      if (Name == Declaration.Name)
+        return Declaration;
+      return std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  auto &Decl = Debug.Declaration;
+  Decl.Name = "FromHeader";
+  Decl.ReturnType = NdType::makeInt(4);
+  Decl.Params = {{"number", NdType::makeInt(8)}, {"flags", NdType::makeInt(1)}};
+  Decl.PrototypeFromHeader = true;
+  Decl.CallConv = DebugCallConv::Stdcall;
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Import Imp;
+  Imp.Module = "example.dll";
+  Imp.Name = Decl.Name;
+  Imp.IATAddr = 0x2000;
+  Img.Imports.push_back(Imp);
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  const auto Source = [&]() {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    auto Thunk = slotThunk("_FromHeader", Imp.Name.c_str(), Img.Arch);
+    EXPECT_TRUE(HighCEmitter().emit({Thunk}, OS, Options, &Debug));
+    return Text;
+  };
+  const auto First = Source();
+  EXPECT_NE(First.find("__asm__(\"__imp__FromHeader@12\")"), NotFound) << First;
+  std::swap(Decl.Params.front(), Decl.Params.back());
+  const auto Last = Source();
+  EXPECT_NE(Last.find("__asm__(\"__imp__FromHeader@12\")"), NotFound) << Last;
+  Decl.IsVariadic = true;
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
+  Decl.IsVariadic = false;
+  Decl.CallConv = DebugCallConv::Unknown;
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
+  Decl.CallConv = DebugCallConv::Stdcall;
+  Decl.Params.back().second.reset();
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
+}
+
 TEST(CSymbolNames, AWrapperNamedLikeItsImportCallsTheSlotTheImageNames) {
   // MinGW's own `__getmainargs` (0x1000) calls msvcrt's through a stub
   // (0x3000) whose slot the linker named `__imp____msvcrt_getmainargs`, after

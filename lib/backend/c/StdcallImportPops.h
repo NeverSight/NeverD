@@ -6,9 +6,13 @@
 #ifndef NEVERD_BACKEND_C_STDCALLIMPORTPOPS_H
 #define NEVERD_BACKEND_C_STDCALLIMPORTPOPS_H
 
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/SymbolDecoration.h"
+
+#include "llvm/Support/MathExtras.h"
 
 #include <map>
 #include <optional>
@@ -20,13 +24,36 @@ namespace neverd::c_library {
 /// both its i386 jump thunk and the pointer it calls with the @N suffix.
 /// Only a complete fixed API prototype supplies that number.
 inline std::optional<unsigned> win32ImportBytes(const BinaryImage &Image,
-                                                const Import &Imp) {
+                                                const Import &Imp,
+                                                const DebugContext *Debug) {
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
       Image.IsRelocatable || Imp.IsDelayImport || !Imp.IATAddr ||
       Imp.Name.empty() || Imp.Name.find('@') != std::string::npos)
     return std::nullopt;
-  const auto *P = libc::libcPrototype(Imp.Name, Image.Format);
-  return P ? libc::i386WinapiStackBytes(*P) : std::nullopt;
+  if (const auto *P = libc::libcPrototype(Imp.Name, Image.Format))
+    return libc::i386WinapiStackBytes(*P);
+  if (!Debug)
+    return std::nullopt;
+  // Windows headers also declare APIs outside the C runtime catalog.
+  // Use the same physical argument placement as call recovery: a 64-bit
+  // integer takes two stack slots, even in a two-parameter prototype.
+  const auto Decl = Debug->resolvePrototypeABI(Imp.Name);
+  if (!Decl || Decl->CallConv != DebugCallConv::Stdcall)
+    return std::nullopt;
+  const auto Args =
+      libc::fixedIntegerCallArguments(*Decl, Image.Arch, Image.Format);
+  if (!Args)
+    return std::nullopt;
+  if (Args->Parameters.empty())
+    return 0;
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.Format);
+  const auto &Last = Args->Parameters.back();
+  if (Last.Kind != SourceABICarrierKind::Stack || !Layout.SlotBytes ||
+      Last.StackOffset < Layout.EntryStackBase)
+    return std::nullopt;
+  return static_cast<unsigned>(Last.StackOffset - Layout.EntryStackBase +
+                               llvm::alignTo(Last.Bytes, Layout.SlotBytes));
 }
 
 /// Bytes popped, by the name a routine is imported by.

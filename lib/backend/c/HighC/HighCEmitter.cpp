@@ -407,13 +407,13 @@ static bool isImageCursorBase(const HighExpr &E) {
 // The import library's stdcall jump owns the API's name. The translated
 // stub needs a different identifier even if it calls the API directly.
 static bool namesWin32Import(const CEmitterOptions &Opts, const HighFunc &Func,
-                             llvm::StringRef Name) {
+                             llvm::StringRef Name, const DebugContext *Debug) {
   if (!Func.Entry || !Opts.Image || Opts.TheArch != Arch::X86 ||
       Opts.Format != BinaryFormat::COFF)
     return false;
   const auto *Imp = Opts.Image->findImportStubAt(Func.Entry);
   return Imp && Imp->Name == Name &&
-         c_library::win32ImportBytes(*Opts.Image, *Imp);
+         c_library::win32ImportBytes(*Opts.Image, *Imp, Debug);
 }
 
 void HighCWriter::prepareFunctionIdentifiers(
@@ -565,7 +565,7 @@ void HighCWriter::prepareFunctionIdentifiers(
     else if (Opts.WholeProgram && Func.Entry && Stem == "main" &&
              !takesMainSignature(Func))
       Stem += "_" + llvm::utohexstr(Func.Entry);
-    else if (namesWin32Import(Opts, Func, Stem))
+    else if (namesWin32Import(Opts, Func, Stem, Dbg))
       Stem += "_" + llvm::utohexstr(Func.Entry);
     std::string Identifier = GlobalIdentifierAllocator.allocateVerbatim(Stem);
     FunctionIdentifiers.emplace(&Func, Identifier);
@@ -2943,7 +2943,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // A renamed import stub defines only its own identifier. A call
     // spelled with the original API name still needs its declaration.
     const bool Imported = Defined != DefinedFuncs.end() && Defined->second &&
-                          namesWin32Import(Opts, *Defined->second, Name);
+                          namesWin32Import(Opts, *Defined->second, Name, Dbg);
     if (((Defined != DefinedFuncs.end() && !Imported) ||
          DefinedFunctionsByIdentifier.count(Name)) &&
         !SourceRuntimeLinkNames.count(Name) && !CopiedRoutine)
@@ -3006,6 +3006,19 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     OS << "typedef struct " << Record << " " << Record << ";\n";
     RecordTypedefs.insert(Record);
   };
+  // Calls through an IAT slot and ordinary loads of that slot must link
+  // against the same decorated data symbol.
+  auto SlotLabel = [&](const std::string &Name) {
+    std::string Text;
+    const auto Slot = StdcallSlotSymbols.find(Name);
+    if (Slot != StdcallSlotSymbols.end() && !Slot->second.empty()) {
+      llvm::raw_string_ostream Label(Text);
+      Label << " __asm__(\"";
+      Label.write_escaped(Slot->second);
+      Label << "\")";
+    }
+    return Text;
+  };
   for (const std::string &Name : ExternFuncs) {
     // CallTargets already contains the C identifier returned by
     // functionIdentifier (or the source-call projection).  Removing another
@@ -3043,13 +3056,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // a comment spells as its language does.
     std::string LinkLabel, LinkComment;
     if (Win32 && ImportSlot)
-      if (auto Slot = StdcallSlotSymbols.find(Name);
-          Slot != StdcallSlotSymbols.end() && !Slot->second.empty()) {
-        llvm::raw_string_ostream Label(LinkLabel);
-        Label << " __asm__(\"";
-        Label.write_escaped(Slot->second);
-        Label << "\")";
-      }
+      LinkLabel = SlotLabel(Name);
     llvm::StringRef VariadicHeaderName;
     const std::string Declared =
         ImportSlot ? "(*" + Identifier + ")" : Identifier;
@@ -3511,7 +3518,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     } else {
       OS << "extern void *" << Identifier;
     }
-    if (Identifier != Symbol)
+    if (const auto Label = SlotLabel(Symbol); !Label.empty())
+      OS << Label;
+    else if (Identifier != Symbol)
       OS << " __asm__(\"" << Symbol << "\")";
     OS << ";\n";
     ImportDataSlotNames.emplace(Slot, Identifier);

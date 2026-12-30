@@ -2487,7 +2487,7 @@ std::string HighCWriter::importSlotIdentifier(const HighExpr &E) const {
     SlotSymbol =
         (Prefix + symbolOfImportName(Imp->Name, Opts.Format, Opts.TheArch))
             .str();
-    if (auto Bytes = c_library::win32ImportBytes(*Opts.Image, *Imp))
+    if (auto Bytes = c_library::win32ImportBytes(*Opts.Image, *Imp, Dbg))
       Link = SlotSymbol + "@" + std::to_string(*Bytes);
     // Another object can own either the plain name or the decorated
     // symbol that this declaration would actually link against.
