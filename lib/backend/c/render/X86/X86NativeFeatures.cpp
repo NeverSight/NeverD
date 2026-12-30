@@ -25,12 +25,12 @@
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
+#include "neverd/ir/high/HighExprVisits.h"
 
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 
-#include <functional>
 #include <set>
 
 namespace neverd {
@@ -172,10 +172,9 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
   bool Atomic = false, Compact = false, FourSource = false, NativeCall = false;
   bool Sgx = false, Rep = false, Compare = false, Bounded = false,
        BoundedEnclu = false, HasSite = false;
-  std::set<std::string> Required;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E)
-      return;
+  std::set<std::string> Required, Amx;
+  auto Collect = [&](const ExprPtr &E) {
+    collectX86AmxFeatures(*E, Amx);
     HasSite |= E->IntrinsicId == Intrinsic::X86LinuxEncls ||
                E->IntrinsicId == Intrinsic::X86LinuxWarn ||
                E->IntrinsicId == Intrinsic::X86LinuxJumpLabel;
@@ -216,18 +215,27 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       if (const auto *Feature = x86SystemNativeTargetFeature(
               std::string("llvm.x86.") + C.Mnemonic))
         Required.insert(Feature);
-    for (const auto &Operand : E->Operands)
-      Visit(Operand);
   };
-  walkStmts(Function.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
+  // Feature requirements belong to the expression, independent of how many
+  // ordinary operands or indirect call targets refer to it.
+  HighExprSet Seen;
+  auto Visit = [&](auto &Self, const ExprPtr &E) -> void {
+    if (!firstVisitThroughOwner(E, Seen))
+      return;
+    if (E->IntrinsicId != Intrinsic::None)
+      Collect(E);
+    E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+  };
+  walkStmts(Function.Body, [&](const HighStmt &S) {
+    forEachExpr(S, [&](const ExprPtr &E) { Visit(Visit, E); });
+  });
   if (NativeCall)
     Required.insert({"arch=x86-64", "no-avx", "no-avx2", "no-avx512f"});
   return std::string(Atomic ? X86APXAtomicCompilerDispatch : "") +
          (NativeCall ? X64CallRCXCompilerContract : "") +
          (Compact ? X86CompactCompilerDispatch : "") +
          (FourSource ? X86FourSourceCompilerDispatch : "") +
-         preamble(x86AmxFunctionFeatures(Function), Sgx, Rep, Compare, Bounded,
-                  BoundedEnclu, Required) +
+         preamble(Amx, Sgx, Rep, Compare, Bounded, BoundedEnclu, Required) +
          (HasSite ? SiteOwner : "");
 }
 std::string x86NativeFunctionPreamble(const llvm::Function &Function,

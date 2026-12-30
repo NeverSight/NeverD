@@ -32,7 +32,7 @@ renderX86AmxCall(Arch A, const llvm::CallInst &Call,
                  const std::string &Result = {}, bool ResultLive = false,
                  const std::string &Type = "unsigned _BitInt(512)");
 bool isX86AmxNativeRowCall(const llvm::CallInst &Call, Arch A);
-std::set<std::string> x86AmxFunctionFeatures(const HighFunc &Function);
+void collectX86AmxFeatures(const HighExpr &E, std::set<std::string> &Features);
 std::set<std::string> x86AmxFunctionFeatures(const llvm::Function &Function);
 } // namespace neverd
 #endif // NEVERD_LIB_BACKEND_C_RENDER_X86_X86AMXSTATE_H
