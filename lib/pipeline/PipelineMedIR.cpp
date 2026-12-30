@@ -2276,13 +2276,15 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                isMIPSN64(Img.Arch))
           ? Total
           : 0);
-  std::set<va_t> ConfinedCallees, ArgumentResults;
   const auto OriginalMIPSBody = [&](const LowFunc &Body) {
     return !Body.AnalysisOnly && !Img.functionHasBytePatch(Body.Entry) &&
            !Result.CallUserPrototypes.count(Body.Entry) &&
            !SourceSites.contains(Body.Entry) &&
            !SourceEntryHints.contains(Body.Entry);
   };
+  // Both sets must outlive every conversion that borrows the frame facts.
+  std::set<va_t> ArgumentResults;
+  std::set<va_t> ConfinedCallees;
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
