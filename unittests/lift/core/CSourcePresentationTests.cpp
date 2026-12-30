@@ -1161,6 +1161,44 @@ TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
   EXPECT_LT(Joined.find("if (ready)"), Joined.find("L_1040:")) << Joined;
   EXPECT_EQ(Joined.find("else"), std::string::npos) << Joined;
 
+  // The two writes and jump have the same cost as the two calls
+  // and nested test, even though only two statements own that work.
+  HighStmt Second = Store;
+  Second.StoreAddr = flowWord(1, 8, true);
+  Second.StoreVal = HighExpr::makeConst(6, 8);
+  F.Body.front().Body = {Store, Second, Jump};
+  const auto Copies = Emit();
+  const auto FirstWrite = Copies.find(" = 5;");
+  const auto SecondWrite = Copies.find(" = 6;");
+  const auto End = Copies.find("goto L_1040;");
+  EXPECT_LT(FirstWrite, SecondWrite) << Copies;
+  EXPECT_LT(SecondWrite, End) << Copies;
+  EXPECT_LT(End, Copies.find("if (ready)")) << Copies;
+  EXPECT_EQ(Copies.find("else"), std::string::npos) << Copies;
+
+  // Joining a lone test costs no indentation. Keep the else-if
+  // unless splitting it lets the inner choice release more work.
+  HighStmt Child = Next;
+  Child.Body = {Work, Work};
+  F.Body.front().ElseBody = {Child};
+  const auto Chain = Emit();
+  EXPECT_NE(Chain.find("} else if (ready)"), std::string::npos) << Chain;
+
+  Child.Kind = StmtKind::IfElse;
+  Child.Body = {Stop};
+  HighStmt Deep = Next;
+  Deep.Addr = 0x1024;
+  Deep.Cond = flowWord(2, 8, true);
+  Child.ElseBody = {Work, Deep};
+  F.Body.front().ElseBody = {Child};
+  const auto Released = Emit();
+  EXPECT_EQ(Released.find("else"), std::string::npos) << Released;
+  EXPECT_LT(Released.find("goto L_1040;"), Released.find("if (ready)"))
+      << Released;
+  EXPECT_LT(Released.find("if (ready)"), Released.find("return 3")) << Released;
+  EXPECT_LT(Released.find("return 3"), Released.find("if (skip)")) << Released;
+  EXPECT_NE(Released.find("if (skip)"), std::string::npos) << Released;
+
   // An unbraced else-if cannot release its continuation into the parent.
   HighStmt Outer;
   Outer.Kind = StmtKind::IfElse;

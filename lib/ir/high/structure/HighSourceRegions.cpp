@@ -109,6 +109,7 @@ struct OrdinaryPrefix {
   std::vector<HighStmt> &Body;
   size_t End;
   const HighStmt *Header = nullptr;
+  const HighStmt *Continuation = nullptr;
 
   HighStmt Reset{};
   bool Rotated = false;
@@ -479,8 +480,8 @@ bool panicCallsOnly(const ExceptionFunction &EH) {
 }
 
 // Check every edge before narrowing the graph. A prefix at function
-// scope must be closed in both directions. Inside an endless loop
-// the only allowed crossing is through its original header.
+// scope must be closed, except for its ordinary continuation. Inside
+// an endless loop the only allowed crossing is through its header.
 bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
   if (!G.Diagnostics.Complete || !G.Entry)
     return false;
@@ -530,13 +531,15 @@ bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
   }
 
   std::vector<size_t> Map(G.Nodes.size());
-  size_t Size = 1, Loop = 0;
+  size_t Size = 1, Loop = 0, Next = G.Nodes.size();
   for (size_t I = 1; I < G.Nodes.size(); ++I) {
     const auto *S = G.Nodes[I].Statement;
     if (!S)
       return false;
     if (S == Header)
       Loop = I;
+    if (S == Continuation)
+      Next = I;
     if (Inside.contains(S) || Prologue.contains(S)) {
       if (S->Kind == StmtKind::ItaniumTry)
         return false;
@@ -574,7 +577,9 @@ bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
           return false;
         continue;
       }
-      if (!Map[To]) {
+      // The continuation stays in place. Its unmapped edge becomes
+      // the planner's single fallthrough, never a loop retry.
+      if (!Map[To] && To != Next) {
         // A break or a fallthrough to a landing pad is not a retry.
         if (!Loop || To != Loop)
           return false;
@@ -638,13 +643,15 @@ bool recoverHighSourceRegions(HighFunc &Function,
   const HighStmt *First = nullptr;
   size_t Count = 0, End = Function.Body.size();
   bool HasCopies = false, HasTry = false;
-  bool HasJump = false, HasSwitch = false, HasLoop = false, Supported = true;
+  size_t FirstJump = Function.Body.size();
+  bool HasSwitch = false, HasLoop = false, Supported = true;
   for (size_t I = 0; I < Function.Body.size(); ++I) {
     walkStmt(Function.Body[I], [&](const HighStmt &S) {
       ++Count;
       HasCopies |= S.IsPhiCopy;
       HasTry |= S.Kind == StmtKind::ItaniumTry;
-      HasJump |= S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA;
+      if (S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA)
+        FirstJump = std::min(FirstJump, I);
       HasSwitch |= S.Kind == StmtKind::Switch;
       HasLoop |= S.Kind == StmtKind::While;
       Supported &= S.Kind != StmtKind::SEHTry && S.Kind != StmtKind::CxxTry &&
@@ -662,23 +669,35 @@ bool recoverHighSourceRegions(HighFunc &Function,
   if (!Supported || !Entries.empty() || (HasTry && !First) ||
       (Function.StructuredExceptionRegions && !HasTry))
     return false;
+  const bool HasJump = FirstJump < Function.Body.size();
   if (!Plain) {
     if (!HasJump || Count >= limits::ir::kHighSourceFlowMaxNodes)
       return false;
-    auto G = buildHighRegionGraph(Function);
-    HighRegions Regions(G, BeforeMove);
-    if (!First)
-      return Regions.rewrite(Function);
+    if (!First) {
+      auto G = buildHighRegionGraph(Function);
+      return HighRegions(G, BeforeMove).rewrite(Function);
+    }
     auto Recover = [&](OrdinaryPrefix Prefix) {
+      auto G = buildHighRegionGraph(Function);
       return Prefix.isolate(G, Function) &&
-             Regions.rewrite(Function, 0, &Prefix);
+             HighRegions(G, BeforeMove).rewrite(Function, 0, &Prefix);
     };
     auto &Outer = Function.Body[End];
     if (End + 1 == Function.Body.size() && Outer.Kind == StmtKind::While &&
         isEndlessLoop(Outer)) {
-      for (size_t I = 0; I < Outer.Body.size(); ++I)
-        if (&Outer.Body[I] == First)
-          return Recover({Outer.Body, I, &Outer});
+      for (size_t I = 0; I < Outer.Body.size(); ++I) {
+        if (&Outer.Body[I] != First)
+          continue;
+        bool Changed = Recover({Outer.Body, I, &Outer});
+        // The loop still owns the handlers. Plan its prologue separately:
+        // after rotation or a first-trip rewrite its statements may have
+        // moved. Only the loop itself may follow this sequence.
+        if (FirstJump < End) {
+          auto &Body = Function.Body;
+          Changed |= Recover({Body, Body.size() - 1, nullptr, &Body.back()});
+        }
+        return Changed;
+      }
     }
     return Recover({Function.Body, End});
   }
