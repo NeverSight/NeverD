@@ -21,8 +21,10 @@
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/HeaderImageKind.h"
 #include "neverd/loader/ImageProfile.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
 #include "neverd/support/ProjectWriteLock.h"
@@ -590,6 +592,16 @@ llvm::Error adoptDWARFTypes(Session &S, llvm::DWARFContext &Context,
   return llvm::Error::success();
 }
 
+void recordBTFStats(Session &S, types::BTFTypeImportStats Stats) {
+  S.LocalTypesSource = "btf";
+  S.LocalTypeStats.Structs = Stats.Structs;
+  S.LocalTypeStats.Unions = Stats.Unions;
+  S.LocalTypeStats.Enums = Stats.Enums;
+  S.LocalTypeStats.DeclaredOnly = Stats.DeclaredOnly;
+  S.LocalTypeSkipped = std::move(Stats.Skipped);
+  S.LocalTypeConflicts = std::move(Stats.Conflicts);
+}
+
 llvm::Error readKernelTypes(Session &S, types::TypeLibrary &Library) {
   auto Data = linuxKernelTypeBytes(S.Img);
   if (!Data)
@@ -599,16 +611,50 @@ llvm::Error readKernelTypes(Session &S, types::TypeLibrary &Library) {
   auto Read = types::importBTFTypes(*Data, Library, !S.Img.isELF());
   if (!Read)
     return Read.takeError();
-  if (Library.size()) {
-    S.LocalTypesSource = "btf";
-    S.LocalTypeStats.Structs = Read->Structs;
-    S.LocalTypeStats.Unions = Read->Unions;
-    S.LocalTypeStats.Enums = Read->Enums;
-    S.LocalTypeStats.DeclaredOnly = Read->DeclaredOnly;
-    S.LocalTypeSkipped = std::move(Read->Skipped);
-    S.LocalTypeConflicts = std::move(Read->Conflicts);
-  }
+  if (Library.size())
+    recordBTFStats(S, std::move(*Read));
   return llvm::Error::success();
+}
+
+llvm::Expected<types::BTFTypeImportStats>
+readSplitBTF(const BinaryImage &Module, const std::filesystem::path &Path,
+             types::TypeLibrary &Library) {
+  if (!linuxModuleInfo(Module))
+    return llvm::createStringError("expected a Linux module for split BTF");
+  auto Base = loadBinary(Path);
+  if (!Base)
+    return Base.takeError();
+  auto Split = linuxModuleTypeBytes(Module, *Base);
+  if (!Split)
+    return Split.takeError();
+  auto Data = linuxKernelTypeBytes(*Base);
+  if (!Data)
+    return Data.takeError();
+  if (Data->empty())
+    return llvm::createStringError("base kernel has no BTF");
+  return types::importSplitBTFTypes(*Data, *Split, Library, !Base->isELF());
+}
+
+bool loadSplitBTF(Session &S, const std::filesystem::path &Path, bool Select) {
+  auto Library = libraryFor(S.Img);
+  auto Read = readSplitBTF(S.Img, Path, *Library);
+  if (!Read) {
+    S.setError("cannot read split BTF: " + llvm::toString(Read.takeError()));
+    return false;
+  }
+  // A bad replacement must not evict a working type library or its analysis.
+  if (Select) {
+    const bool ReadPrototypes = S.LocalTypesChecked;
+    S.dropLocalTypes();
+    if (ReadPrototypes)
+      S.clearPipeline();
+    S.SplitBTFKernel = Path;
+  }
+  recordBTFStats(S, std::move(*Read));
+  S.LocalTypes = std::move(Library);
+  joinHeaders(S);
+  redeclare(S);
+  return true;
 }
 
 /// The session's local types, read once on demand; null with
@@ -616,6 +662,9 @@ llvm::Error readKernelTypes(Session &S, types::TypeLibrary &Library) {
 types::TypeLibrary *localTypes(Session &S) {
   if (S.LocalTypes)
     return S.LocalTypes.get();
+  if (!S.SplitBTFKernel.empty())
+    return loadSplitBTF(S, S.SplitBTFKernel, false) ? S.LocalTypes.get()
+                                                    : nullptr;
   if (S.DbgKind == DebugInfoKind::DWARF && S.Dbg) {
     if (llvm::Error Err =
             static_cast<const DWARFDebugContext &>(*S.Dbg).withDWARFContext(
@@ -1552,6 +1601,25 @@ const char *neverd_local_types_declare(neverd_session_t Sess,
                          {"problems", std::move(Problems)},
                          {"decompilation", Decompilation},
                          {"unread", Unread}})));
+}
+
+int neverd_local_types_load_split_btf(neverd_session_t Sess,
+                                      const char *KernelPath) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return 0;
+  S->clearError();
+  if (!S->Loaded || !KernelPath || !*KernelPath) {
+    S->setError("split BTF requires a loaded module and a kernel path");
+    return 0;
+  }
+  std::error_code EC;
+  auto Path = std::filesystem::absolute(pathFromUTF8(KernelPath), EC);
+  if (EC) {
+    S->setError("cannot resolve the base kernel path: " + EC.message());
+    return 0;
+  }
+  return loadSplitBTF(*S, Path, true);
 }
 
 int neverd_local_types_prepare(neverd_session_t Sess) {

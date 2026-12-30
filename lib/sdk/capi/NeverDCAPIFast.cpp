@@ -22,6 +22,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/COFF/PEProgramExports.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
+#include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/sdk/Limits.h"
 
 #include "llvm/BinaryFormat/COFF.h"
@@ -87,11 +88,16 @@ std::optional<fast::FastBytecodeOptions> bytecodeOptions(const Session &S) {
 }
 
 /// The session's functions with their names, as the route takes them.
-std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
+std::vector<std::pair<va_t, std::string>>
+listedFunctions(const Session &S, std::optional<va_t> Only = {}) {
   std::vector<std::pair<va_t, std::string>> Functions;
   Functions.reserve(S.Functions.size());
-  for (const FuncInfo &Function : S.Functions)
+  for (const FuncInfo &Function : S.Functions) {
     Functions.emplace_back(Function.Entry, Function.Name);
+    if (Only && Function.Entry == *Only &&
+        Function.Origin == NameOrigin::Synthesized)
+      nameSelectedKernelFunction(S.Img, *Only, Functions.back().second);
+  }
   return Functions;
 }
 
@@ -123,7 +129,7 @@ FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
   if (S.FastView && (S.FastView->Only != Only || S.FastView->Stated != Stated))
     S.FastView.reset();
   if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
-    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
+    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S, Only);
     if (Listed == S.FastView->Listed)
       // Only what the route does not read changed.
       S.FastView->Revision = S.FunctionListRevision;
@@ -134,7 +140,7 @@ FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
     auto View = std::make_shared<FastFunctionsView>();
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
-    View->Listed = listedFunctions(S);
+    View->Listed = listedFunctions(S, Only);
     View->Stated = Stated;
     S.FastView = std::move(View);
   }
@@ -171,7 +177,7 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   try {
     if (!readyForRoute(*S, Sess))
       return nullptr;
-    const auto Functions = listedFunctions(*S);
+    const auto Functions = listedFunctions(*S, Only);
     const auto Settings = bytecodeOptions(*S);
     const auto Stated = statedFunctions(*S);
     if (Only) {

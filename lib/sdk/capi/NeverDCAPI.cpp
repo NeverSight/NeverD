@@ -43,6 +43,7 @@
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/loader/ObjectFileUtils.h"
@@ -608,6 +609,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
                                           : S.ReadsStaticSymbols;
   // neverd_session_load() says so once the load is its own.
   S.ReadFromFile = false;
+  S.SplitBTFKernel.clear();
   S.dropLocalTypes();
   S.Loaded = true;
   S.LastPatch = {};
@@ -821,7 +823,13 @@ const char *neverd_dwarf_reference_json(const char *Path) {
   if (Format == BinaryFormat::ELF && isSBFELF(Bytes, SupportedSBF) &&
       !searchesDebugInfo(Arch::SBF))
     return Answer();
-  const auto Source = findDWARF(Input, Format);
+  std::vector<uint8_t> Payload;
+  if (Format != BinaryFormat::ELF && Format != BinaryFormat::MachO &&
+      LinuxBootLoader::recognizes(Bytes))
+    Payload = LinuxBootLoader::elfPayload(Bytes);
+  const auto Source = Payload.empty()
+                          ? findDWARF(Input, Format)
+                          : findDWARF(Input, BinaryFormat::ELF, Payload);
   if (!Source)
     return Answer();
   // A frontend keeps the path it shows, so it must not depend on the working

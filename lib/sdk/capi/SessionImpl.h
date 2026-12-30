@@ -166,6 +166,9 @@ struct Session {
   /// The program's local types, read from its debug information when first
   /// asked for (NeverDCAPILocalTypes.cpp).  A new image or PDB drops them.
   std::unique_ptr<types::TypeLibrary> LocalTypes;
+  /// Selected explicitly for this module. Reuse after a header-library
+  /// change, clear on image load, never infer from a neighbour on disk.
+  std::filesystem::path SplitBTFKernel;
   /// One filtered/sorted type index, reused across pages. Invalidated with
   /// the library or a successful declaration/removal, before the next query.
   struct LocalTypeListIndex {

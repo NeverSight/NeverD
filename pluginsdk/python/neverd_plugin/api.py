@@ -1057,6 +1057,10 @@ class Session:
 
     @property
     def relocations(self) -> object:
+        """Return relocation records. For Linux modules, target_section
+        identifies the section within which addr is a byte offset. The
+        section field names the relocation table itself.
+        """
         return self._json("neverd_relocs_json", "relocations")
 
     def unwind_frame(self, address: int) -> object:
@@ -1077,6 +1081,54 @@ class Session:
     @property
     def headers(self) -> object:
         return self._json("neverd_headers_json", "headers")
+
+    @property
+    def linux_config(self) -> object:
+        """Return the Linux .config text, options, original gzip_hex bytes and digests."""
+        return self._json("neverd_linux_config_json", "Linux IKCONFIG")
+
+    @property
+    def linux_kernel_exports(self) -> object:
+        """Return Linux kernel code and data exports with available version CRCs.
+
+        A link-time address may be a per-CPU offset. A table entry on its own
+        does not identify an executable function. When resolved, per_cpu gives
+        the template addr, size and exported variables with BTF byte ranges.
+        Check per_cpu_error for a template resolution failure.
+        An optional bitmap_abi.next_bit_args identifies the supported
+        _find_next_bit signature in the exported kernel's BTF.
+        """
+        return self._json("neverd_linux_kernel_exports_json", "Linux kernel exports")
+
+    @property
+    def linux_modinfo(self) -> object:
+        """Return ordered Linux module records and decoded ELF file offsets."""
+        return self._json("neverd_linux_modinfo_json", "Linux .modinfo")
+
+    @property
+    def linux_module_imports(self) -> object:
+        """Return module imports, version CRCs and available local exports.
+
+        The optional exports array uses static analysis addresses. An address
+        of zero can name the first symbol in a relocatable module.
+        """
+        return self._json("neverd_linux_module_imports_json", "Linux module imports")
+
+    def load_split_btf(self, kernel: os.PathLike[str] | str) -> None:
+        """Read the loaded Linux module's split BTF against its exact kernel build.
+
+        A failed pairing preserves the existing types. Loading a different
+        image clears the selection. Use local_type() to query either table.
+        """
+        path = _utf8_argument("kernel", os.fspath(kernel), allow_empty=False)
+        self._require_success(
+            self._call("neverd_local_types_load_split_btf", path), "load split BTF"
+        )
+
+    def local_type(self, name: str) -> object:
+        """Return one named type, including member layouts or enumeration values."""
+        key = _utf8_argument("type name", name, allow_empty=False)
+        return self._json("neverd_local_type_json", "local type", key, None)
 
     @property
     def entrypoints(self) -> object:

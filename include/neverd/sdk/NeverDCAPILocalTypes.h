@@ -33,6 +33,17 @@ extern "C" {
 #define NEVERD_API __attribute__((visibility("default")))
 #endif
 
+/// Load a Linux module's split BTF against the exact kernel it was built
+/// with. KernelPath is a UTF-8 path to a kernel image. Verify architecture,
+/// vermagic and available export versions. These do not uniquely identify a
+/// build. On success the session uses the combined BTF for local types and
+/// reports source "btf". The choice lasts until another image is loaded.
+/// Keep the kernel available for a rebuild after changing type libraries.
+/// Returns 1 on success or 0 with the session error on failure. A failed
+/// pairing leaves existing types in place.
+NEVERD_API int neverd_local_types_load_split_btf(neverd_session_t Sess,
+                                                 const char *KernelPath);
+
 /// The program's local types in brief:
 /// {"source":"pdb"|"dwarf"|"btf"|"none","dataModel":"LLP64"|"LP64"|"ILP32",
 /// "recordABI":"microsoft"|"mingw-x64"|"mingw-x86"|"itanium"|"apple-arm64"|

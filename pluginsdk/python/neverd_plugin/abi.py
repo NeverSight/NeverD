@@ -1476,6 +1476,7 @@ _declare(
     ["neverd_session_t", "const char *"],
     ownership=Ownership.OWNED_STRING,
 )
+_declare("neverd_local_types_load_split_btf", "int", ["neverd_session_t", "const char *"])
 _declare(
     "neverd_local_types_json",
     "const char *",
@@ -2499,6 +2500,30 @@ _declare(
 )
 _declare(
     "neverd_headers_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_config_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_kernel_exports_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_module_imports_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_modinfo_json",
     "const char *",
     ["neverd_session_t"],
     ownership=Ownership.OWNED_STRING,

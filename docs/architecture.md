@@ -5405,6 +5405,15 @@ once on demand for a unique bounded BTF stream. For linked arm64, x86-64
 and i386 kernels read the allocated .BTF section. A version string or an
 ELF section named .BTF alone does not identify a kernel. Modules can use
 split IDs and must not be interpreted as a standalone base table.
+`neverd_local_types_load_split_btf` explicitly selects the base for
+a loaded module. Match the architecture, UTS release and any shared
+version CRCs before combining tables. Module offsets point into the
+decoded ELF, including non-allocated sections. Reject distilled bases
+until their type IDs can be relocated. Keep base references within
+their own table, then resolve the extension against the joint ID and
+string ranges. Only replace the current library after a successful
+import. The selected path belongs to the current image and survives
+local type invalidation until the next load.
 
 `importBTFTypes` indexes the type stream by ID and resolves tags before
 typedefs. Named recursion stays a reference, anonymous definitions stay

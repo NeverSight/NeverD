@@ -14,6 +14,7 @@
 #include "ImportSlots.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
+#include "KernelTextExport.h"
 #include "LibraryPresentation.h"
 #include "SessionImpl.h"
 #include "UnwindSigningJSON.h"
@@ -29,6 +30,13 @@
 #include "neverd/loader/FunctionNames.h"
 #include "neverd/loader/ImageProfile.h"
 #include "neverd/loader/InputDigest.h"
+#include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
+#include "neverd/loader/LinuxKernelBuild.h"
+#include "neverd/loader/LinuxKernelConfig.h"
+#include "neverd/loader/LinuxKernelExports.h"
+#include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/LinuxModuleImports.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -38,10 +46,12 @@
 #include "neverd/support/ProjectFiles.h"
 #include "neverd/support/SHA256.h"
 #include "neverd/support/StringScan.h"
+#include "neverd/types/BTFKernelInfo.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/CRC.h"
@@ -61,6 +71,25 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace {
+
+// The EFI directory, if present, retains its ordinary ordinals. For kernels
+// without one, project verified code exports only while answering a query.
+llvm::ArrayRef<Export> inspectionExports(const BinaryImage &Image,
+                                         std::vector<Export> &Storage,
+                                         std::optional<va_t> Address = {}) {
+  const auto Entries = linuxArm64TextExports(Image, Address);
+  if (Entries.empty())
+    return Image.Exports;
+  Storage.reserve(Entries.size());
+  for (const auto &E : Entries)
+    Storage.push_back({E.Name.str(), 0, E.Address});
+  return Storage;
+}
+
+int64_t inspectionExportCount(const BinaryImage &Image) {
+  return static_cast<int64_t>(Image.Exports.size() +
+                              linuxArm64TextExports(Image).size());
+}
 
 /// Add the name C code calls the import \p Symbol by, when its format's
 /// decoration makes that differ from the symbol (Mach-O `_printf`).
@@ -216,9 +245,9 @@ public:
 
 } // namespace
 
-extern "C" void
-nd_cli_stream_function_list_json(neverd_session_t Sess,
-                                 NeverDFunctionListWrite Write, void *Context) {
+extern "C" void nd_cli_stream_function_list_json(neverd_session_t Sess,
+                                                 NeverDFunctionListWrite Write,
+                                                 void *Context) {
   FunctionListStream Output(Write, Context);
   llvm::json::OStream JSON(Output);
   JSON.arrayBegin();
@@ -241,9 +270,9 @@ nd_cli_stream_function_list_json(neverd_session_t Sess,
   Output << "\n";
 }
 
-extern "C" void
-nd_cli_visit_function_list_text(neverd_session_t Sess, NeverDFunctionTextRow Row,
-                                void *Context) {
+extern "C" void nd_cli_visit_function_list_text(neverd_session_t Sess,
+                                                NeverDFunctionTextRow Row,
+                                                void *Context) {
   auto *S = toSession(Sess);
   if (!S || !S->Loaded || !S->synchronizeFunctions())
     return;
@@ -380,6 +409,22 @@ const char *neverd_function_chunks_json(neverd_session_t Sess) {
   return dupStr(jsonToString(llvm::json::Value(std::move(Arr))));
 }
 
+extern "C" int nd_find_kernel_text_export(neverd_session_t Sess,
+                                          const char *Name,
+                                          neverd_va_t *Entry) {
+  const auto *S = toSession(Sess);
+  if (!S || !S->Loaded || !Entry)
+    return 0;
+  if (!Name)
+    return !linuxArm64TextExports(S->Img, *Entry).empty();
+  for (const auto &Export : linuxArm64TextExports(S->Img))
+    if (Export.Name == Name) {
+      *Entry = Export.Address;
+      return 1;
+    }
+  return 0;
+}
+
 const char *neverd_exports_json(neverd_session_t Sess) {
   auto *S = toSession(Sess);
   if (!S->Loaded)
@@ -390,7 +435,8 @@ const char *neverd_exports_json(neverd_session_t Sess) {
   llvm::raw_string_ostream OS(Buf);
   llvm::json::OStream J(OS);
   J.array([&] {
-    for (const auto &Exp : S->Img.Exports)
+    std::vector<Export> Storage;
+    for (const auto &Exp : inspectionExports(S->Img, Storage))
       J.object([&] {
         J.attribute("addr", vaHex(Exp.Addr));
         J.attribute("name", jsonSafeText(Exp.Name));
@@ -878,6 +924,14 @@ const char *neverd_relocs_json(neverd_session_t Sess) {
   if (!S->Loaded)
     return dupStr("[]");
 
+  LinuxModuleRelocationSections Sections;
+  if (S->Img.IsRelocatable && S->Img.isELF()) {
+    auto Names = linuxModuleRelocationSections(S->Img);
+    if (Names)
+      Sections = std::move(*Names);
+    else
+      llvm::consumeError(Names.takeError());
+  }
   llvm::json::Array Arr;
   for (const auto &Rel : S->Img.Relocations) {
     llvm::json::Object Obj;
@@ -885,11 +939,344 @@ const char *neverd_relocs_json(neverd_session_t Sess) {
     Obj["type"] = static_cast<int64_t>(Rel.Type);
     Obj["symbol"] = jsonSafeText(Rel.SymbolName);
     Obj["section"] = jsonSafeText(Rel.SectionName);
+    if (Rel.ELF && Rel.ELF->Source == ELFRelocationSource::SectionTable) {
+      auto It = Sections.Targets.find(Rel.ELF->TableFileOffset);
+      if (It != Sections.Targets.end()) {
+        Obj["target_section"] = jsonSafeText(Sections.Names[It->second]);
+        if (!Rel.HasExplicitAddend)
+          if (auto A = Sections.implicitAddend(Rel.ELF->TableFileOffset,
+                                               Rel.Type, Rel.ELF->RawOffset))
+            Obj["implicit_addend"] = *A;
+        // A local callback is often represented as an unnamed section
+        // symbol plus an addend. Keep the value relative to that section.
+        if (const auto &Sym = Rel.ELF->Symbol) {
+          Obj["symbol_type"] = static_cast<int64_t>(Sym->Type);
+          if (Sym->isDefined() &&
+              Sym->SectionIndex < llvm::ELF::SHN_LORESERVE &&
+              Sym->SectionIndex < Sections.Names.size()) {
+            Obj["symbol_section"] =
+                jsonSafeText(Sections.Names[Sym->SectionIndex]);
+            Obj["symbol_value"] = vaHex(Sym->Value);
+          }
+        }
+      }
+    }
     Obj["addend"] = Rel.Addend;
     Obj["sym_index"] = static_cast<int64_t>(Rel.SymbolIndex);
     Arr.push_back(std::move(Obj));
   }
   return dupStr(jsonToString(llvm::json::Value(std::move(Arr))));
+}
+
+namespace {
+llvm::json::Object kernelConfiguration(const LinuxKernelConfig &Config,
+                                       const BinaryImage &Image, bool Full) {
+  const auto Gzip = llvm::ArrayRef<uint8_t>(Image.Raw).slice(Config.GzipOffset,
+                                                             Config.GzipSize);
+  llvm::json::Object Row;
+  Row["gzip_offset"] = Config.GzipOffset;
+  Row["gzip_size"] = Config.GzipSize;
+  Row["gzip_sha256"] = llvm::toHex(neverd::sha256(Gzip), true);
+  Row["size"] = Config.Text.size();
+  Row["sha256"] = llvm::toHex(
+      neverd::sha256(llvm::arrayRefFromStringRef(Config.Text)), true);
+  Row["option_count"] = Config.Options.size();
+  llvm::json::Object Options;
+  if (Full) {
+    for (const auto &Option : Config.Options)
+      Options[Option.getKey().str()] = Option.getValue();
+    Row["options"] = std::move(Options);
+    Row["text"] = Config.Text;
+    Row["gzip_hex"] = llvm::toHex(Gzip, true);
+  } else {
+    // Keep the ordinary headers report small. Missing names stay unknown.
+    for (auto Name : {"CONFIG_64BIT",
+                      "CONFIG_ARM64",
+                      "CONFIG_X86_32",
+                      "CONFIG_X86_64",
+                      "CONFIG_X86_PAE",
+                      "CONFIG_PAGE_OFFSET",
+                      "CONFIG_X86_5LEVEL",
+                      "CONFIG_ARM64_4K_PAGES",
+                      "CONFIG_ARM64_16K_PAGES",
+                      "CONFIG_ARM64_64K_PAGES",
+                      "CONFIG_ARM64_VA_BITS",
+                      "CONFIG_RELOCATABLE",
+                      "CONFIG_RELR",
+                      "CONFIG_IKCONFIG_PROC",
+                      "CONFIG_PROC_FS",
+                      "CONFIG_PROC_SYSCTL",
+                      "CONFIG_SYSFS",
+                      "CONFIG_OF",
+                      "CONFIG_OF_FLATTREE",
+                      "CONFIG_OF_KOBJ",
+                      "CONFIG_KALLSYMS",
+                      "CONFIG_KALLSYMS_ALL",
+                      "CONFIG_DEBUG_INFO_BTF",
+                      "CONFIG_DEBUG_INFO_BTF_MODULES",
+                      "CONFIG_MODULES",
+                      "CONFIG_MODULE_UNLOAD",
+                      "CONFIG_MODVERSIONS",
+                      "CONFIG_EXTENDED_MODVERSIONS",
+                      "CONFIG_ANDROID_BINDER_IPC",
+                      "CONFIG_RSEQ",
+                      "CONFIG_DEBUG_RSEQ",
+                      "CONFIG_RSEQ_SLICE_EXTENSION",
+                      "CONFIG_RSEQ_DEBUG_DEFAULT_ENABLE",
+                      "CONFIG_SCHED_MM_CID",
+                      "CONFIG_SMP",
+                      "CONFIG_NR_CPUS",
+                      "CONFIG_PREEMPT",
+                      "CONFIG_HZ"}) {
+      auto I = Config.Options.find(Name);
+      if (I != Config.Options.end())
+        Options[Name] = I->getValue();
+    }
+    Row["features"] = std::move(Options);
+  }
+  return Row;
+}
+} // namespace
+
+const char *neverd_linux_config_json(neverd_session_t Sess) {
+  auto *S = toSession(Sess);
+  if (!S->Loaded) {
+    S->setError("no binary loaded");
+    return nullptr;
+  }
+  auto Config = readLinuxKernelConfig(S->Img);
+  if (!Config) {
+    S->setError(llvm::toString(Config.takeError()));
+    return nullptr;
+  }
+  if (!*Config) {
+    S->setError("no embedded Linux IKCONFIG in the loaded image");
+    return nullptr;
+  }
+  return dupStr(jsonToString(kernelConfiguration(**Config, S->Img, true)));
+}
+
+const char *neverd_linux_modinfo_json(neverd_session_t Sess) {
+  auto *S = toSession(Sess);
+  if (!S->Loaded) {
+    S->setError("no binary loaded");
+    return nullptr;
+  }
+  auto Records = linuxModuleRecords(S->Img);
+  if (!Records) {
+    S->setError(llvm::toString(Records.takeError()));
+    return nullptr;
+  }
+  llvm::json::Array Rows;
+  for (const auto &[Offset, Text] : *Records) {
+    llvm::json::Object Row{{"file_offset", Offset}};
+    auto [Key, Value] = Text.split('=');
+    if (!Key.empty() && Value.data() && llvm::json::isUTF8(Text)) {
+      Row["key"] = Key;
+      Row["value"] = Value;
+    } else {
+      Row["raw_hex"] = llvm::toHex(Text, true);
+    }
+    Rows.push_back(std::move(Row));
+  }
+  return dupStr(jsonToString(llvm::json::Object{{"records", std::move(Rows)}}));
+}
+
+/// The linked BTF DATASEC gives variable offsets and sizes. Only an ELF
+/// section or agreeing named exports establish its image address. Keep
+/// ordinary exports usable when the optional debug information is absent.
+static llvm::Expected<std::optional<llvm::json::Object>>
+kernelPerCPU(const BinaryImage &Image,
+             llvm::ArrayRef<LinuxKernelExport> Exports,
+             const types::BTFDataSection &Section) {
+  std::optional<va_t> Base;
+  if (Image.isELF()) {
+    for (const auto &S : Image.Sections) {
+      if (S.Name != ".data..percpu")
+        continue;
+      if (Base || !S.isReadable() || !S.isWritable() || S.isExecutable() ||
+          S.Size < Section.Size || S.FileSz < Section.Size)
+        return llvm::createStringError("invalid ELF per-CPU section");
+      Base = S.VA;
+    }
+    if (!Base)
+      return std::nullopt;
+  } else {
+    // Local variables may share a name across compilation units. Exclude
+    // those names and require two distinct offsets in a flat Image.
+    llvm::StringMap<std::optional<uint32_t>> Offsets;
+    for (const auto &V : Section.Variables) {
+      auto [It, Added] = Offsets.try_emplace(V.Name, V.Offset);
+      if (!Added)
+        It->second.reset();
+    }
+    std::optional<uint32_t> First;
+    bool Corroborated = false;
+    for (const auto &E : Exports) {
+      auto I = Offsets.find(E.Name);
+      if (I == Offsets.end() || !I->second)
+        continue;
+      const auto Offset = *I->second;
+      if (E.Address < Offset || (Base && *Base != E.Address - Offset))
+        return llvm::createStringError("inconsistent per-CPU export addresses");
+      Base = E.Address - Offset;
+      if (!First)
+        First = Offset;
+      else if (*First != Offset)
+        Corroborated = true;
+    }
+    if (!Corroborated)
+      return std::nullopt;
+  }
+  if (!Base || *Base > InvalidVA - Section.Size ||
+      !Image.readVA(*Base, Section.Size))
+    return llvm::createStringError("unmapped per-CPU template");
+
+  llvm::json::Array Variables;
+  for (const auto &E : Exports) {
+    if (E.Address < *Base || E.Address - *Base >= Section.Size)
+      continue;
+    const auto Offset = uint32_t(E.Address - *Base);
+    auto It = llvm::lower_bound(
+        Section.Variables, Offset,
+        [](const auto &V, uint32_t O) { return V.Offset < O; });
+    if (It == Section.Variables.end() || It->Offset != Offset)
+      continue;
+    llvm::json::Object Row{
+        {"name", jsonSafeText(E.Name)}, {"offset", Offset}, {"size", It->Size}};
+    if (It->Name != E.Name)
+      Row["btf_name"] = jsonSafeText(It->Name);
+    Variables.push_back(std::move(Row));
+  }
+  return llvm::json::Object{{"addr", vaHex(*Base)},
+                            {"size", Section.Size},
+                            {"variables", std::move(Variables)}};
+}
+
+static llvm::Error
+kernelExportTypes(llvm::json::OStream &J, const BinaryImage &Image,
+                  llvm::ArrayRef<LinuxKernelExport> Exports) {
+  auto Bytes = linuxKernelTypeBytes(Image);
+  if (!Bytes)
+    return Bytes.takeError();
+  if (Bytes->empty())
+    return llvm::Error::success();
+  auto Info = types::readBTFKernelInfo(*Bytes, !Image.isELF(),
+                                       Image.Arch == Arch::X86 ? 4 : 8);
+  if (!Info)
+    return Info.takeError();
+  if (Info->NextBitArgs && llvm::count_if(Exports, [](const auto &E) {
+                             return E.Name == "_find_next_bit";
+                           }) == 1)
+    J.attributeObject("bitmap_abi", [&] {
+      J.attribute("next_bit_args", *Info->NextBitArgs);
+    });
+  if (Info->PerCPU) {
+    auto PC = kernelPerCPU(Image, Exports, *Info->PerCPU);
+    if (!PC)
+      return PC.takeError();
+    if (*PC)
+      J.attribute("per_cpu", std::move(**PC));
+  }
+  return llvm::Error::success();
+}
+
+const char *neverd_linux_kernel_exports_json(neverd_session_t Sess) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return nullptr;
+  S->clearError();
+  if (!S->Loaded || !isLinuxKernelTypeImage(S->Img)) {
+    S->setError("expected a loaded Linux kernel image");
+    return nullptr;
+  }
+  const auto Entries = linuxKernelExports(S->Img);
+  if (Entries.empty()) {
+    S->setError("no consistent Linux kernel export tables in the loaded image");
+    return nullptr;
+  }
+  std::string Buffer;
+  llvm::raw_string_ostream Stream(Buffer);
+  llvm::json::OStream J(Stream);
+  J.object([&] {
+    J.attribute("arch", getArchName(S->Img.Arch));
+    if (auto E = kernelExportTypes(J, S->Img, Entries))
+      J.attribute("per_cpu_error", llvm::toString(std::move(E)));
+    J.attributeArray("exports", [&] {
+      for (const auto &Entry : Entries)
+        J.object([&] {
+          J.attribute("name", jsonSafeText(Entry.Name));
+          J.attribute("addr", vaHex(Entry.Address));
+          if (Entry.Version)
+            J.attribute("crc", *Entry.Version);
+        });
+    });
+  });
+  return dupStr(Buffer);
+}
+
+const char *neverd_linux_module_imports_json(neverd_session_t Sess) {
+  auto *S = toSession(Sess);
+  if (!S->Loaded) {
+    S->setError("no binary loaded");
+    return nullptr;
+  }
+  auto Imports = linuxModuleImports(S->Img);
+  if (!Imports) {
+    S->setError(llvm::toString(Imports.takeError()));
+    return nullptr;
+  }
+  auto Versions =
+      linuxModuleVersions(S->Img, limits::loader::kMaxLinuxModuleInfoRecords);
+  if (!Versions) {
+    S->setError(llvm::toString(Versions.takeError()));
+    return nullptr;
+  }
+  llvm::sort(*Versions);
+  llvm::json::Array VersionsJSON;
+  for (const auto &[Name, CRC] : *Versions)
+    VersionsJSON.push_back(llvm::json::Object{{"name", Name}, {"crc", CRC}});
+  llvm::json::Array Rows;
+  uint64_t Total = 0;
+  for (const auto &Item : *Imports) {
+    const char *Kind = "other";
+    switch (Item.Type) {
+    case llvm::ELF::STT_NOTYPE:
+      Kind = "unspecified";
+      break;
+    case llvm::ELF::STT_FUNC:
+      Kind = "function";
+      break;
+    case llvm::ELF::STT_OBJECT:
+      Kind = "object";
+      break;
+    }
+    Total += Item.Branches + Item.Addresses + Item.Other;
+    Rows.push_back(llvm::json::Object{
+        {"name", Item.Name},
+        {"binding", Item.Binding == llvm::ELF::STB_WEAK ? "weak" : "global"},
+        {"kind", Kind},
+        {"elf_type", Item.Type},
+        {"branches", Item.Branches},
+        {"addresses", Item.Addresses},
+        {"other", Item.Other}});
+  }
+  llvm::json::Object Result{{"arch", getArchName(S->Img.Arch)},
+                            {"relocations", Total},
+                            {"versions", std::move(VersionsJSON)},
+                            {"imports", std::move(Rows)}};
+  const auto Exports = linuxModuleImageExports(S->Img);
+  if (!Exports.empty()) {
+    llvm::json::Array Entries;
+    for (const auto &E : Exports) {
+      llvm::json::Object Row{{"name", E.Name}, {"addr", vaHex(E.Address)}};
+      if (E.Version)
+        Row["crc"] = *E.Version;
+      Entries.push_back(std::move(Row));
+    }
+    Result["exports"] = std::move(Entries);
+  }
+  return dupStr(jsonToString(std::move(Result)));
 }
 
 const char *neverd_headers_json(neverd_session_t Sess) {
@@ -940,6 +1327,87 @@ const char *neverd_headers_json(neverd_session_t Sess) {
   Target["evidence"] = std::move(TargetEvidence);
   Target["visual_studio_years"] = std::move(Years);
   Root["target_profile"] = std::move(Target);
+  if (auto H = linuxArm64ImageHeader(S->Img)) {
+    llvm::json::Object Row{{"text_offset", H->TextOffset},
+                           {"image_size", H->ImageSize},
+                           {"flags", H->Flags},
+                           {"endianness", H->bigEndian() ? "big" : "little"},
+                           {"near_dram_base", H->nearDRAMBase()}};
+    if (H->PageSize)
+      Row["page_size"] = *H->PageSize;
+    Root["linux_arm64_image"] = std::move(Row);
+  }
+  if (auto Build = readLinuxKernelBuild(S->Img)) {
+    llvm::json::Object Identity{
+        {"machine", Build->Machine},
+        {"sysname", "Linux"},
+        {"uname", llvm::json::Object{{"nodename", Build->NodeName},
+                                     {"release", Build->Release},
+                                     {"version", Build->Version},
+                                     {"domainname", Build->DomainName}}}};
+    if (!Build->ProcVersion.empty())
+      Identity["proc_version"] = Build->ProcVersion;
+    if (!Build->AndroidBranch.empty()) {
+      Identity["android_branch"] = Build->AndroidBranch;
+      Identity["kmi_version"] = Build->KMIVersion;
+    }
+    Root["linux_identity"] = std::move(Identity);
+  }
+  if (auto Config = readLinuxKernelConfig(S->Img)) {
+    if (*Config)
+      Root["linux_config"] = kernelConfiguration(**Config, S->Img, false);
+  } else {
+    Root["linux_config"] =
+        llvm::json::Object{{"error", llvm::toString(Config.takeError())}};
+  }
+  llvm::json::Object Kernel;
+  if (const auto &Boot = S->Img.LinuxContainer) {
+    Kernel = llvm::json::Object{
+        {"compression", Boot->Compression},
+        {"payload_offset", Boot->PayloadOffset},
+        {"payload_size", Boot->PayloadSize},
+        {Boot->IsModule ? "module_size" : "kernel_size", Boot->KernelSize},
+        {Boot->IsModule ? "module_sha256" : "kernel_sha256",
+         llvm::toHex(Boot->KernelSHA256, true)}};
+    if (Boot->AndroidHeaderVersion)
+      Kernel["android_header_version"] = *Boot->AndroidHeaderVersion;
+    if (Boot->X86Protocol)
+      Kernel["x86_boot_protocol"] = *Boot->X86Protocol;
+    if (Boot->UnifiedKernelImage)
+      Kernel["unified_kernel_image"] = true;
+    if (Boot->InitrdSize) {
+      Kernel["initrd_offset"] = Boot->InitrdOffset;
+      Kernel["initrd_size"] = Boot->InitrdSize;
+      Kernel["input_sha256"] = inputSha256(*S);
+    }
+    if (Boot->EFIZboot)
+      Kernel["efi_zboot"] = true;
+  }
+  if (auto M = linuxModuleInfo(S->Img)) {
+    Kernel["vermagic"] = jsonSafeText(M->VersionMagic);
+    if (!M->Name.empty())
+      Kernel["name"] = jsonSafeText(M->Name);
+    if (!M->Description.empty())
+      Kernel["description"] = jsonSafeText(M->Description);
+    if (!M->SourceVersion.empty())
+      Kernel["srcversion"] = jsonSafeText(M->SourceVersion);
+    Kernel["alias_count"] = M->AliasCount;
+    Kernel["firmware_count"] = M->FirmwareCount;
+    if (M->Dependencies) {
+      llvm::json::Array Dependencies;
+      auto Names = *M->Dependencies;
+      while (!Names.empty()) {
+        auto [First, Rest] = Names.split(',');
+        if (!First.empty())
+          Dependencies.push_back(jsonSafeText(First));
+        Names = Rest;
+      }
+      Kernel["depends"] = std::move(Dependencies);
+    }
+  }
+  if (!Kernel.empty())
+    Root[S->Img.IsRelocatable ? "linux_module" : "linux_boot"] =
+        std::move(Kernel);
   if (const auto &Selection = S->SigDB.automaticSelection()) {
     llvm::json::Object Statistics;
     Statistics["available_files"] = int64_t(Selection->AvailableFiles);
@@ -971,7 +1439,7 @@ const char *neverd_headers_json(neverd_session_t Sess) {
         S->SBFFunctionsSynchronized ? "recovered" : "image_inventory";
   Root["symbol_count"] = static_cast<int64_t>(S->Img.Symbols.size());
   Root["import_count"] = static_cast<int64_t>(S->Img.Imports.size());
-  Root["export_count"] = static_cast<int64_t>(S->Img.Exports.size());
+  Root["export_count"] = inspectionExportCount(S->Img);
   Root["reloc_count"] = static_cast<int64_t>(S->Img.Relocations.size());
   Root["base_reloc_count"] =
       static_cast<int64_t>(S->Img.BaseRelocations.size());
@@ -1422,7 +1890,7 @@ const char *neverd_dashboard_json(neverd_session_t Sess) {
   llvm::json::Object Counts;
   Counts["functions"] = static_cast<int64_t>(S->Functions.size());
   Counts["imports"] = static_cast<int64_t>(S->Img.Imports.size());
-  Counts["exports"] = static_cast<int64_t>(S->Img.Exports.size());
+  Counts["exports"] = inspectionExportCount(S->Img);
   int64_t StringCount = 0;
   for (const auto &Seg : S->Img.Segments) {
     if (Seg.isExecutable())
@@ -1487,7 +1955,8 @@ const char *neverd_resolve_addr(neverd_session_t Sess, neverd_va_t Addr) {
     return dupStr(jsonToString(llvm::json::Value(std::move(Obj))));
   }
 
-  for (const auto &Exp : S->Img.Exports) {
+  std::vector<Export> Storage;
+  for (const auto &Exp : inspectionExports(S->Img, Storage, Addr)) {
     if (Exp.Addr == Addr) {
       Obj["type"] = "export";
       Obj["name"] = jsonSafeText(Exp.Name);

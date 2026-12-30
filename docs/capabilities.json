@@ -102,6 +102,9 @@
           "neverd_lift_dump",
           "neverd_lift_module",
           "neverd_lift_to_obj",
+          "neverd_linux_config_json",
+          "neverd_linux_modinfo_json",
+          "neverd_linux_module_imports_json",
           "neverd_load_options_save",
           "neverd_local_type_json",
           "neverd_local_type_member_json",
@@ -959,6 +962,7 @@
           "neverd headers --hybrid-view",
           "neverd headers --ida-database",
           "neverd headers --json",
+          "neverd headers --kernel-config",
           "neverd headers --load-base",
           "neverd headers --load-entry",
           "neverd headers --load-offset",
@@ -967,6 +971,8 @@
           "neverd headers --macho-slice",
           "neverd headers --map",
           "neverd headers --map-unchecked",
+          "neverd headers --modinfo",
+          "neverd headers --module-imports",
           "neverd headers --no-debug",
           "neverd headers --no-dwarf",
           "neverd headers --no-map",
@@ -1676,6 +1682,7 @@
           "neverd types --match",
           "neverd types --member",
           "neverd types --merge-prototypes",
+          "neverd types --no-debug",
           "neverd types --no-offsets",
           "neverd types --o",
           "neverd types --origin",
@@ -1899,6 +1906,9 @@
           "neverd_ir_view_ex_json",
           "neverd_items_json",
           "neverd_items_range_json",
+          "neverd_linux_config_json",
+          "neverd_linux_modinfo_json",
+          "neverd_linux_module_imports_json",
           "neverd_local_type_json",
           "neverd_local_type_member_json",
           "neverd_local_types_fit_json",
@@ -2179,6 +2189,9 @@
           "Session.ir",
           "Session.is_64bit",
           "Session.last_error",
+          "Session.linux_config",
+          "Session.linux_modinfo",
+          "Session.linux_module_imports",
           "Session.load",
           "Session.load_annotations",
           "Session.loaded",
@@ -8998,6 +9011,139 @@
           "neverd_emulate_process_json",
           "neverd_elf_dependencies_json"
         ]
+      }
+    },
+    {
+      "id": "analysis.linux-kernel-exports",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "x86",
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md"
+      ],
+      "limitations": [
+        "The explicit query requires consistent link-time kernel export records. It includes data and may contain offsets into per-CPU storage. Export names alone cannot establish callable functions. Symbol versions are returned only when the parallel tables are present.",
+        "An optional per_cpu template requires linked BTF offsets and an ELF section or agreeing exports in a flat image. Only exported variables with known extents receive byte ranges."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.RelativeFieldsAbsoluteI386AndPhysicalEntry",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.LinkedVariablesUseTheirDataSectionOffsets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.InvalidDataSectionsCannotDescribeStorage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.FlatArm64UsesExactBoundariesAndParallelVersions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_linux_kernel_exports_json"
+        ],
+        "python": [
+          "Session.linux_kernel_exports"
+        ],
+        "cli": [
+          "neverd headers --kernel-exports"
+        ],
+        "json": [
+          "neverd_linux_kernel_exports_json"
+        ]
+      }
+    },
+    {
+      "id": "analysis.linux-split-btf",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md",
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "The caller supplies one Linux module and the exact kernel used to build its BTF. Matching the architecture, release and available export versions cannot identify every incompatible build.",
+        "Only conventional split string and type tables are supported. Distilled .BTF.base sections require relocation and are rejected. A new image load clears the pairing."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.SplitTypesUseBothStringTablesAndOneIDSpace",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.InvalidSplitCannotRepairOrPublishTheBase",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_local_types_load_split_btf"
+        ],
+        "python": [
+          "Session.load_split_btf",
+          "Session.local_type"
+        ],
+        "cli": [
+          "neverd types --btf-base"
+        ],
+        "json": []
       }
     },
     {

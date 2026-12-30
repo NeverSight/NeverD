@@ -708,7 +708,8 @@ cl::opt<bool> NoDebug(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd),
+    cl::sub(TypesCmd));
 
 cl::opt<bool> NoDwarf(
     "no-dwarf",
@@ -1508,6 +1509,10 @@ cl::opt<bool> TypesLayout(
     cl::desc("Lay each --type out member by member: offsets, sizes, bits and "
              "the padding between"),
     cl::sub(TypesCmd));
+cl::opt<std::string> TypesBTFBase(
+    "btf-base",
+    cl::desc("Read a Linux module's split BTF with its exact build kernel"),
+    cl::value_desc("kernel"), cl::sub(TypesCmd));
 cl::opt<std::string>
     TypesFilter("filter",
                 cl::desc("List the types whose name contains this, ignoring "

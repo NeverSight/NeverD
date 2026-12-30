@@ -13,6 +13,7 @@
 #include "FunctionAuditReason.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
+#include "KernelTextExport.h"
 #include "SessionImpl.h"
 #include "X86TextOutput.h"
 
@@ -124,15 +125,14 @@ std::string enumOperands(
   return Result;
 }
 
-std::string displayOperands(Session &S, const Decoder &D,
-                            const DecodedInsn &I, llvm::StringRef Operands) {
+std::string displayOperands(Session &S, const Decoder &D, const DecodedInsn &I,
+                            llvm::StringRef Operands) {
   std::optional<NativeOperands> Facts;
-  return enumOperands(
-      S, I.Addr, Operands, [&](unsigned Index) {
-        if (!Facts)
-          Facts = describeNativeOperands(D, I, S.Img.Arch, false);
-        return nativeImmediateAt(*Facts, I, S.Img.Arch, Index);
-      });
+  return enumOperands(S, I.Addr, Operands, [&](unsigned Index) {
+    if (!Facts)
+      Facts = describeNativeOperands(D, I, S.Img.Arch, false);
+    return nativeImmediateAt(*Facts, I, S.Img.Arch, Index);
+  });
 }
 
 struct InstructionText {
@@ -1092,6 +1092,10 @@ const char *neverd_disasm_text(neverd_session_t Sess,
     // With neither exact spelling, share export and C-name alias lookup.
     else if (!(Sym = S->Img.findSymbol(FN)) && Index)
       Function = S->Functions[*Index];
+    neverd_va_t KernelEntry = 0;
+    if (!Function && !Sym && !FN.empty() &&
+        nd_find_kernel_text_export(Sess, FN.c_str(), &KernelEntry))
+      Function = FuncInfo{KernelEntry, 0, FN};
     // A named PE export can point at a leaf with no unwind or symbol
     // metadata. Admit only an unambiguous, executable function entry.
     if (!Function && !Sym && !FN.empty() && S->Img.isCOFF()) {

@@ -3400,6 +3400,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "emulation.build-features": "experimental",
                 "emulation.cpu-configuration": "experimental",
                 "emulation.darwin-process": "experimental",
+                "analysis.linux-kernel-exports": "experimental",
+                "analysis.linux-split-btf": "experimental",
                 "emulation.linux-process": "experimental",
                 "emulation.windows-driver-initialization": "experimental",
                 "exception.itanium.ada-d": "experimental",
@@ -3626,6 +3628,18 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd emulate --o",
                 ],
                 "json": ["neverd_emulate_process_json"],
+            },
+            "analysis.linux-kernel-exports": {
+                "c": ["neverd_linux_kernel_exports_json"],
+                "python": ["Session.linux_kernel_exports"],
+                "cli": ["neverd headers --kernel-exports"],
+                "json": ["neverd_linux_kernel_exports_json"],
+            },
+            "analysis.linux-split-btf": {
+                "c": ["neverd_local_types_load_split_btf"],
+                "python": ["Session.load_split_btf", "Session.local_type"],
+                "cli": ["neverd types --btf-base"],
+                "json": [],
             },
             "emulation.linux-process": {
                 "c": [

@@ -271,6 +271,11 @@ NEVERD_API const char *neverd_data_symbols_json(neverd_session_t Sess);
 NEVERD_API const char *neverd_data_symbols_page_json(neverd_session_t Sess,
                                                      uint64_t First,
                                                      int MaxRows);
+/// Linux ET_REL modules can also report "target_section" from sh_info.
+/// For these records "addr" is an offset within the target section.
+/// "symbol_type" is ELF STT_*. For a symbol defined in an ordinary section,
+/// "symbol_section" and "symbol_value" give that section and raw st_value.
+/// The addend is separate, including for unnamed STT_SECTION symbols.
 NEVERD_API const char *neverd_relocs_json(neverd_session_t Sess);
 /// The image's headers.  "language" is the runtime that built the image as
 /// {"runtime","version"?,"secondary":[],"evidence":[],"pseudocode":[]}: "c",
@@ -282,7 +287,41 @@ NEVERD_API const char *neverd_relocs_json(neverd_session_t Sess);
 /// present, "tls_callback_table" describes the original image's table address
 /// and the accepted callback slot and entry pairs. "complete" requires a
 /// terminating zero and a valid entry in every preceding slot.
+/// Linux containers and modules can supply "linux_boot" and "linux_module".
+/// "linux_config" summarizes an embedded IKCONFIG, or reports a query error
+/// when the record is malformed. Absent configuration evidence omits the key.
 NEVERD_API const char *neverd_headers_json(neverd_session_t Sess);
+/// Return an owned JSON object with the verified Linux .config "text",
+/// SHA-256, gzip extent in the decoded image, the original "gzip_hex" bytes,
+/// "gzip_sha256" and an "options" object of CONFIG_ names to raw string values.
+/// Explicitly disabled entries map to "n".
+/// Missing or invalid evidence returns NULL and sets neverd_last_error().
+NEVERD_API const char *neverd_linux_config_json(neverd_session_t Sess);
+/// Return ordered Linux .modinfo records with uncompressed ELF file offsets.
+/// Each record has "key" and "value", or "raw_hex" for a non-UTF-8 or
+/// unstructured record. Failure returns NULL and sets neverd_last_error().
+NEVERD_API const char *neverd_linux_modinfo_json(neverd_session_t Sess);
+/// Return an owned JSON object with the architecture and undefined symbols
+/// referenced from allocated Linux module sections. Each row retains its ELF
+/// binding and type plus branch, exact-address and other relocation counts.
+/// The separate versions array pairs each declared name with its 32-bit CRC,
+/// including version checks without an allocated relocation. A consistent
+/// module export table adds "exports" with "name", analysis-time "addr"
+/// (which can be zero), and "crc" when available.
+/// Failure returns NULL and sets neverd_last_error().
+NEVERD_API const char *neverd_linux_module_imports_json(neverd_session_t Sess);
+/// Return owned JSON with "arch" and "exports" from a linked Linux kernel.
+/// Each export includes "name", hexadecimal "addr" and, when available,
+/// an unsigned 32-bit "crc". These are link-time identities, including data
+/// and per-CPU offsets. They do not establish function entry points.
+/// Optional "per_cpu" gives the template "addr", byte "size" and exported
+/// "variables" with BTF byte offsets and sizes. "per_cpu_error" describes
+/// template errors separately so the ordinary export list remains usable.
+/// Optional "bitmap_abi.next_bit_args" is 3 or 6 for a unique exported
+/// _find_next_bit with a matching BTF definition and parameter types.
+/// A missing or inconsistent kernel export table returns NULL and sets
+/// neverd_last_error(). This query does not alter neverd_exports_json().
+NEVERD_API const char *neverd_linux_kernel_exports_json(neverd_session_t Sess);
 NEVERD_API const char *neverd_entrypoints_json(neverd_session_t Sess);
 /// An overview of the loaded image: "file" (path, name, format, arch, bits,
 /// entry, base, size), "hashes" of the input file ("md5", "sha256" and

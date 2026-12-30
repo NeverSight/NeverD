@@ -553,6 +553,10 @@ int libraries(neverd_session_t Sess, raw_ostream &Out) {
 } // namespace
 
 int runTypesConvert() {
+  if (TypesBTFBase.getNumOccurrences()) {
+    WithColor::error() << "--btf-base needs a Linux module as input\n";
+    return 1;
+  }
   if (TypesDataModel.empty()) {
     WithColor::error() << "types: name a binary, or --data-model LLP64, LP64 "
                           "or ILP32 to convert --declare files without one\n";
@@ -715,6 +719,12 @@ int runTypes(neverd_session_t Sess) {
     return 1;
   if (TypesLayout && TypeNames.empty()) {
     WithColor::error() << "--layout needs a --type\n";
+    return 1;
+  }
+  if (TypesBTFBase.getNumOccurrences() &&
+      !neverd_local_types_load_split_btf(Sess,
+                                         TypesBTFBase.getValue().c_str())) {
+    WithColor::error() << "types: " << takeLastError(Sess) << "\n";
     return 1;
   }
   std::unique_ptr<raw_fd_ostream> File;

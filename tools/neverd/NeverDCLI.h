@@ -175,6 +175,10 @@ inline bool parseHexAddress(const std::string &Text, neverd_va_t &Addr) {
   return !Ref.getAsInteger(16, Addr);
 }
 
+/// A named function or a verified kernel text export selected explicitly.
+std::optional<neverd_va_t> namedFunctionEntry(neverd_session_t Sess,
+                                              const std::string &Text);
+
 /// The address \p Text names, as `disasm --func` reads a function: a listed
 /// function name or export alias, then an import by its name or C name, then
 /// a hexadecimal address.  An import names the first stub that forwards to
@@ -184,9 +188,8 @@ inline bool resolveAddressOrName(neverd_session_t Sess, const std::string &Text,
                                  neverd_va_t &Addr) {
   if (llvm::StringRef(Text).starts_with_insensitive("0x"))
     return parseHexAddress(Text, Addr);
-  if (const int Index = neverd_func_find_by_name(Sess, Text.c_str());
-      Index >= 0) {
-    Addr = neverd_func_entry(Sess, Index);
+  if (const auto Entry = namedFunctionEntry(Sess, Text)) {
+    Addr = *Entry;
     return true;
   }
   if (const char *Json = neverd_imports_json(Sess)) {
@@ -540,6 +543,7 @@ extern llvm::cl::list<std::string> TypeNames;
 extern llvm::cl::opt<bool> TypesAll;
 extern llvm::cl::opt<bool> TypesAlone;
 extern llvm::cl::opt<bool> TypesLayout;
+extern llvm::cl::opt<std::string> TypesBTFBase;
 extern llvm::cl::opt<std::string> TypesFilter;
 extern llvm::cl::opt<std::string> TypesLanguage;
 extern llvm::cl::opt<std::string> TypesSpelling;
@@ -905,6 +909,7 @@ extern llvm::cl::opt<std::string> UnpackOptions;
 
 // NeverDCmdInfo.cpp — metadata summaries.
 int runInfo(neverd_session_t Sess);
+bool headersExtractPayload();
 int runHeaders(neverd_session_t Sess);
 int runObjdump();
 /// The debug command: operations on a GDB remote stub.

@@ -391,7 +391,10 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
 
-  if (!JsonOutput) {
+  // Extraction modes reserve stdout for the requested data, including
+  // when an error leaves no data to emit.
+  const bool QuietLoad = JsonOutput || (HeadersCmd && headersExtractPayload());
+  if (!QuietLoad) {
     sayLoading(Path);
     neverd_session_set_load_progress(Sess, showLoadProgress, nullptr);
   }
@@ -455,7 +458,7 @@ static int realMain(int Argc, char *Argv[]) {
     Loaded = neverd_session_load(Sess, InputFile.getValue().c_str());
   }
   if (!Loaded) {
-    if (!JsonOutput)
+    if (!QuietLoad)
       errs() << "\n";
     WithColor::error() << "failed to load: " << takeLastError(Sess) << "\n";
     return 1;
@@ -472,7 +475,7 @@ static int realMain(int Argc, char *Argv[]) {
     if (Found < 0 || neverd_func_entry(Sess, Found) != NameHint) {
       neverd_session_restrict_function(Sess, 0);
       if (!neverd_session_load(Sess, InputFile.getValue().c_str())) {
-        if (!JsonOutput)
+        if (!QuietLoad)
           errs() << "\n";
         WithColor::error() << "failed to load: " << takeLastError(Sess) << "\n";
         return 1;
@@ -503,7 +506,7 @@ static int realMain(int Argc, char *Argv[]) {
 
   // Plain C redirected to a compiler must start with C, not the run
   // heading. File output and non-source commands keep their usual banner.
-  const bool Announce = !PatchBytesCmd && !JsonOutput && !SymbolicCmd &&
+  const bool Announce = !PatchBytesCmd && !QuietLoad && !SymbolicCmd &&
                         !ScanCmd && !(PatchCmd && PatchReport);
   if (Announce && !ExportCmd)
     maybeShowUpdatedSkill();
