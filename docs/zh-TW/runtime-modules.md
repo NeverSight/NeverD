@@ -173,6 +173,8 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 編�
 
 時間策略為 `active_work` 或 `absolute_deadline`，解碼它既不建立也不重設預算。`executionSupplyFromJSON` 只接受 `token` 與 `bindings`，權杖由 `owner`、`version` 與 `sequence` 構成。`guestInvocationFromJSON` 需要明確的進入點與純量 ABI，即 `win64`、`linux_kernel_i386`、`sysv_amd64` 或 `aapcs64`：空的 `instance_id` 選擇絕對客體位址，非空則使 `entry` 成為 RVA，緩衝區指標使用 `buffer` 與可選的 `offset`。所有輸入至多 2 MiB，未知或重複欄位、小數與 uint64 溢位會明確失敗，無號欄位接受 JSON 整數或十進位/`0x` 字串。編碼器回傳 `schema_version: 1`，並把每個 uint64 值寫成十六進位字串。
 
+在 i386 核心中，每個客體位址與引數槽都佔 32 位元。用 `{"u64":"0x1234567800000001"}` 傳入 64 位元整數，並在呼叫物件中設定 `"return_u64":true` 以合併回傳的兩個字。為了將兩個字一起放入堆疊而略過的暫存器，也計入 64 個字的上限。
+
 ## 持久工作負載與環境
 
 [`ExecutionRun`](../../include/neverd/emulation/ExecutionRun.h) 持有一個 CPU、一個 `ExecutionSession`、預算、模組實例表與一個 [`ExecutionEnvironment`](../../include/neverd/emulation/ExecutionEnvironment.h)。環境擁有規範的 OS 物件與階段狀態，只有執行本身執行 CPU，因此環境不得替換掛鉤、執行另一個 CPU 迴圈或確認資源停止。執行在建立時驗證階段清單與呼叫端的 `PauseStages`，`StageBoundary` 僅在被選中時暫停。同步生命週期如下：

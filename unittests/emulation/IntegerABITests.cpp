@@ -77,6 +77,28 @@ TEST(IntegerCallLayout, KernelI386RejectsWraparoundAndUsesRegparm3) {
   llvm::consumeError(Invalid.takeError());
 }
 
+TEST(IntegerCallLayout, KernelI386KeepsBothHalvesTogether) {
+  auto ABI = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelI386));
+  constexpr uint64_t Wide = 0xFEDCBA9876543210ULL;
+  constexpr uint64_t Pair[] = {0x76543210, 0xFEDCBA98};
+  constexpr uint64_t Spilled[] = {0, 0x76543210, 0xFEDCBA98};
+  for (size_t Used : {0, 1, 2, 3, 4, 5}) {
+    auto Words = ABI.u64Words(Used, Wide);
+    EXPECT_EQ(llvm::ArrayRef<uint64_t>(Words),
+              Used == 2 ? llvm::ArrayRef(Spilled) : llvm::ArrayRef(Pair));
+  }
+  for (auto Convention :
+       {IntegerCallingConvention::Win64, IntegerCallingConvention::SysVAMD64,
+        IntegerCallingConvention::LinuxKernelAMD64,
+        IntegerCallingConvention::AAPCS64}) {
+    auto Other = llvm::cantFail(IntegerABI::get(Convention));
+    auto Words = Other.u64Words(Other.info().Arguments.size() - 1, Wide);
+    ASSERT_EQ(Words.size(), 1u);
+    EXPECT_EQ(Words.front(), Wide);
+  }
+}
+
 TEST(IntegerCallLayout, KernelI386RejectsWideWordsBeforeChangingMemoryOrCPU) {
   auto B = createExecutionBackend(ExecutionBackendKind::Unicorn,
                                   ExecutionContract::Software, Limit,
@@ -109,6 +131,9 @@ TEST(IntegerCallLayout, KernelI386RejectsWideWordsBeforeChangingMemoryOrCPU) {
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X86EAX))[0], 11u);
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X86ESP))[0], Stack);
   EXPECT_EQ(llvm::cantFail(CPU.readInteger(Stack + PageSize - 8, 8)), Canary);
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86EDX, {0xFEDCBA98, 0}));
+  EXPECT_EQ(llvm::cantFail(ABI.readResult(CPU, false)), 11u);
+  EXPECT_EQ(llvm::cantFail(ABI.readResult(CPU, true)), 0xFEDCBA980000000BULL);
   const uint64_t Args[] = {UINT32_MAX, 2, 3, 4};
   auto Frame =
       llvm::cantFail(ABI.prepareCall(CPU, Stack, PageSize, Code, Args));

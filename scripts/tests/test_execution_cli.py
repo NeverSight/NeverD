@@ -27,7 +27,7 @@ from neverd_plugin.ffi import HostAPI
 from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
-from verify_linux_kernel import check_bit_counts, check_mount_options, check_unary_source
+from verify_linux_kernel import check_bit_counts, check_mount_options, check_ticks, check_unary_source
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -491,6 +491,48 @@ class KernelVerifier(unittest.TestCase):
             replay("aarch64", [-12, 0])
         with self.assertRaisesRegex(ValueError, "missing match_token"):
             check_mount_options(lambda *args, **kwargs: {"found": False}, "x86_64")
+
+    def test_ticks_check_wide_input_and_output_only_for_a_resolved_symbol(self):
+        def verify(available, truncate=False):
+            values = []
+            result = None
+
+            def request(op, **params):
+                nonlocal result
+                if op == "lookup":
+                    name = params["symbol"]
+                    return {"found": available or name != "jiffies64_to_nsecs", "address": name}
+                if op == "run":
+                    return {"reason": "invocation_complete", "invocation": {"value": hex(result)}}
+                self.assertEqual(op, "invoke")
+                call = params["invocation"]
+                arg, = call["arguments"]
+                if call["entry"] == "jiffies64_to_nsecs":
+                    self.assertTrue(call["return_u64"])
+                    values.append(int(arg["u64"], 16))
+                    result = values[-1] * 10_000_000 // 3
+                    if truncate:
+                        result &= 0xffffffff
+                elif call["entry"] == "clock_t_to_jiffies":
+                    result = 300
+                else:
+                    n = int(arg["value"], 16)
+                    scale = {"__msecs_to_jiffies": 1000, "__usecs_to_jiffies": 1_000_000}[call["entry"]]
+                    result = (1 << 30) - 2 if n == 0x80000000 else (n * 300 + scale - 1) // scale
+
+            ticks = check_ticks(request, "x86", "300")
+            if available:
+                self.assertEqual(ticks["nsec_cases"], 7)
+                self.assertIn(1 << 32, values)
+                self.assertLess(max(values) * 1_000_000_000, 1 << 64)
+            else:
+                self.assertNotIn("nsec_cases", ticks)
+                self.assertEqual(values, [])
+
+        verify(False)
+        verify(True)
+        with self.assertRaisesRegex(ValueError, "jiffies64_to_nsecs.*expected"):
+            verify(True, truncate=True)
 
     def test_bit_counts_resolve_each_width_and_check_the_guest_result(self):
         def only_32(op, **params):
@@ -3777,10 +3819,43 @@ class ExecutionCLI(unittest.TestCase):
         rows = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([(r["arch"], r["sqrt_cases"], r["return_value"], r["ticks"]["tick_hz"])
                           for r in rows], [("x86", 19, 42, 250)] * 2)
+        self.assertEqual([row["ticks"]["nsec_cases"] for row in rows], [7, 7])
         env = json.loads(subprocess.check_output([
             sys.executable, ROOT / "scripts/prepare_linux_kernel.py",
             "--neverd", self.cli, "--kernel", files[0], "--image-only"], timeout=60))
         self.assertEqual(env["environment"], {"kind": "linux-kernel", "module_id": "linux.target"})
+
+    def test_i386_wide_kernel_arguments_and_nested_buffer_call(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        for level in ("O0", "O2"):
+            kernel = Path(OPTIONS.kernel_fixtures) / f"I386-linked-{level}.elf"
+            if not kernel.is_file():
+                self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
+            with self.subTest(level=level):
+                base = self.write("call.json", {
+                    "environment": {"module_id": "core", "cpu": {"backend": "unicorn"},
+                                    "symbol": "spill_pair", "return_u64": True,
+                                    "arguments": ["0x12345678", "0xffffffff", {"u64": "0x8000000000000005"}, 2]},
+                    "run": {"pause_stages": ["loaded"]}})
+                prepared = json.loads(subprocess.check_output([
+                    sys.executable, ROOT / "scripts/prepare_linux_kernel.py", "--neverd", self.cli,
+                    "--kernel", kernel, "--image-only", "--options", base], timeout=60))
+                modules = self.write("core.json", {"modules": [{"id": "core", "image": str(kernel)}]})
+                with Execution(prepared, modules=modules, host=self.api) as guest:
+                    self.assertEqual(guest.command("run")["stage"], "loaded")
+                    address = guest.command("lookup", instance_id="core", symbol="pair_buffer")["address"]
+                    call = {"entry": address, "abi": "linux_kernel_i386", "return_u64": True,
+                            "arguments": [{"value": 41}, {"u64": "0x1234567800000001"}, {"buffer": 0}],
+                            "buffers": [{"size": 8}]}
+                    guest.command("invoke", invocation=call)
+                    result = guest.command("run")["invocation"]
+                    self.assertEqual(result["value"], "0xEDCBA987FFFFFFD5")
+                    self.assertEqual(result["buffers"][0]["bytes_hex"], "2a00000078563412")
+                    guest.command("resume")
+                    self.assertEqual(guest.command("run")["state"], "completed")
+                    report = guest.command("inspect")["environment_report"]
+                    self.assertEqual(report["return_value"], "0x9234567900000002")
 
     def test_kernel_bit_counts_cover_both_i386_registers_and_wide_words(self):
         if not OPTIONS.kernel_fixtures:
@@ -3818,6 +3893,7 @@ class ExecutionCLI(unittest.TestCase):
             for field in ("cfg_blocks", "decompile_bytes", "llvm_bytes", "fast-decompile_bytes"):
                 self.assertGreater(row[field], 0)
         self.assertEqual([row["ticks"]["tick_hz"] for row in rows], [250, 250])
+        self.assertEqual([row["ticks"]["nsec_cases"] for row in rows], [7, 7])
         self.assertEqual([row["sha256"] for row in rows],
                          [hashlib.sha256(path.read_bytes()).hexdigest() for path in files])
 

@@ -257,10 +257,47 @@ TEST(ExecutionJSON, InvocationPreservesScalarPointerBufferAndQuotaInputs) {
   EXPECT_EQ(R->Limits.Events, 17u);
   EXPECT_EQ(R->Limits.TimeoutMicroseconds, 12345u);
 }
+TEST(ExecutionJSON, ExplicitU64UsesTheSelectedABISlots) {
+  auto R = guestInvocationFromJSON(R"({"entry":1,"abi":"linux_kernel_i386",
+    "arguments":[{"value":1},{"buffer":0},{"u64":"0xFEDCBA9876543210"},
+                 {"value":2},{"u64":3}],"buffers":[{"size":8}],"return_u64":true})");
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  EXPECT_TRUE(R->ReturnU64);
+  const uint64_t Words[] = {1, 0, 0, 0x76543210, 0xFEDCBA98, 2, 3, 0};
+  ASSERT_EQ(R->Arguments.size(), std::size(Words));
+  for (unsigned I = 0; I < std::size(Words); ++I) {
+    EXPECT_EQ(R->Arguments[I].Value, Words[I]);
+    EXPECT_EQ(bool(R->Arguments[I].Buffer), I == 1);
+  }
+  auto Native = guestInvocationFromJSON(
+      R"({"entry":1,"abi":"aapcs64","arguments":[{"u64":"0xFFFFFFFFFFFFFFFF"}]})");
+  ASSERT_TRUE(bool(Native)) << llvm::toString(Native.takeError());
+  EXPECT_FALSE(Native->ReturnU64);
+  ASSERT_EQ(Native->Arguments.size(), 1u);
+  EXPECT_EQ(Native->Arguments.front().Value, UINT64_MAX);
+}
+
+TEST(ExecutionJSON, ExpandedI386ArgumentsIncludePaddingInTheWordLimit) {
+  std::string Prefix = R"({"entry":1,"abi":"linux_kernel_i386","arguments":[)";
+  for (unsigned I = 0; I < (execution_limit::Arguments - 2) / 2; ++I)
+    Prefix += R"({"u64":1},)";
+  auto Fits = guestInvocationFromJSON(Prefix + R"({"value":1}]})");
+  ASSERT_TRUE(bool(Fits)) << llvm::toString(Fits.takeError());
+  EXPECT_EQ(Fits->Arguments.size(), execution_limit::Arguments);
+  rejected(guestInvocationFromJSON(Prefix + R"({"u64":1}]})"));
+}
+
 TEST(ExecutionJSON, InvocationRejectsAmbiguousArgumentsAndOutOfBoundsBuffers) {
   for (const auto *Fields :
-       {R"("arguments":[42])", R"("arguments":[{}])",
-        R"("arguments":[{"value":1.0}])", R"("arguments":[{"buffer":0}])",
+       {R"("arguments":[42])",
+        R"("arguments":[{}])",
+        R"("arguments":[{"u64":"18446744073709551616"}])",
+        R"("arguments":[{"u64":-1}])",
+        R"("arguments":[{"u64":1,"value":1}])",
+        R"("arguments":[{"u64":1,"buffer":0}],"buffers":[{"size":8}])",
+        R"("return_u64":1)",
+        R"("arguments":[{"value":1.0}])",
+        R"("arguments":[{"buffer":0}])",
         R"("arguments":[{"value":1,"offset":0}])",
         R"("arguments":[{"buffer":0,"value":1}],"buffers":[{"size":1}])",
         R"("arguments":[{"buffer":0,"offset":2}],"buffers":[{"size":1}])",
@@ -270,7 +307,8 @@ TEST(ExecutionJSON, InvocationRejectsAmbiguousArgumentsAndOutOfBoundsBuffers) {
         R"("buffers":[{"size":1,"input_hex":"GG"}])",
         R"("buffers":[{"size":1,"input_hex":null}])",
         R"("buffers":[{"size":1,"capture":1}])",
-        R"("buffers":[{"size":1,"extra":true}])", R"("buffers":[{"size":17}])",
+        R"("buffers":[{"size":1,"extra":true}])",
+        R"("buffers":[{"size":17}])",
         R"("buffers":[{"size":1},{"size":1}])"})
     rejected(guestInvocationFromJSON(
         std::string("{\"entry\":1,\"abi\":\"win64\",") + Fields + "}", 16));

@@ -2843,7 +2843,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     if module is None:
         if arch == "x86":
             allowed = {"kind", "cpu", "module_id", "memory_limit", "symbol", "entry", "arguments",
-                       "tick_hz", "heap"}
+                       "return_u64", "tick_hz", "heap"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 kernel field " + min(extra))
@@ -2990,7 +2990,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("i386 requires qspinlock for spinlock_layout")
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
-                       "memory_limit", "symbol", "arguments", "cleanup", "tick_hz",
+                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",

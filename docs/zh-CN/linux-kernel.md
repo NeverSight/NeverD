@@ -317,7 +317,22 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-嵌套调用指定 `linux_kernel_i386`。每个参数和返回值均为一个无符号 32 位字，负数传入对应的位模式。按照 [Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)，前三个参数依次放在 EAX、EDX、ECX，第四个参数紧跟在栈上返回地址之后，栈按 4 字节对齐。返回值从 EAX 读取。这个 ABI 不适用于变参、全栈传参、多字和浮点签名。
+嵌套调用指定 `linux_kernel_i386`。普通参数和默认返回值各占一个无符号 32 位字。负数使用相应的位模式。[Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)使用 [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)。前三个字依次放在 EAX、EDX、ECX。栈上参数紧跟在返回地址之后，按 4 字节对齐。
+
+在环境或 `invoke` 的参数列表中用 `{"u64":"0x8000000000000005"}` 声明 64 位整数。即使数值较小，也要按函数签名声明宽度。低字在前，高字在后。如果只剩 ECX 可用，[整个双字都会放在栈上](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)，后续参数也都在栈上。空出的 ECX 槽计入 64 个字的上限。默认只读取 EAX，设置 `"return_u64":true` 可合并 EDX 和 EAX。`init_module` 固定返回有符号 32 位状态。x86-64 和 arm64 上的 `u64` 只占一个字，返回值本身就是 64 位。该接口不处理变参、全栈传参、聚合类型或浮点签名。
+
+以下示例把 `I386-linked-O2.elf` 绑定为 `core`。前两个单字参数占用 EAX 和 EDX，第三个双字参数及最后一个单字参数放在栈上，预期 `return_value` 为 `"0x9234567900000002"`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel", "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "spill_pair", "return_u64": true,
+    "arguments": ["0x12345678", "0xffffffff", {"u64": "0x8000000000000005"}, 2]
+  }
+}
+```
 
 模块链接支持 `R_386_32`、`R_386_PC32` 和 `R_386_PLT32`。按 [Linux 模块加载器](https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/module.c#L52-L67)的方式，把符号地址加到字段原值上，PC 相对字段再减去重定位位置，写回低 32 位。独立模块支持函数入口与返回、寄存器跳板、`memcpy`、`memcmp` 等内存和字符串操作，以及固定签名的堆分配函数。请为 `__kmalloc`、`kfree`、`kmemdup`、`kmemdup_nul`、`kstrdup` 等配置私有 `heap`。i386 的 `kmalloc_caches` 每个槽位保存 4 字节来宾指针。来宾调用 `printk`、`_printk`、`sprintf`、`snprintf`、`scnprintf`、`alloc_workqueue`、`alloc_workqueue_noprof` 或 [`__request_module`](#回放模块请求) 时，变参助手从[栈上读取全部参数](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/x86-Function-Attributes.html)，包括固定前缀。`long`、`size_t`、`ptrdiff_t` 各占一个 32 位字，`long long` 占连续两个字，低字在前。驱动注册支持[下表列出的总线接口](#重放驱动注册和卸载)、[文本搜索算法](#注册文本搜索算法)和[网络设备通知器](#注册网络设备通知器)。偏移须取自对应的 32 位模块。
 
@@ -4161,7 +4176,7 @@ x86-64 构建使用 `--arch x86_64`。默认用 Unicorn，宿主支持时也可�
 
 同时指定 `--backend` 和 `--bit-counts`，脚本会调用来宾的 `__sw_hweight32`，并检查镜像里能解析到的 8、16 和 64 位版本。输入覆盖零、逐个置位和多种密集位模式。i386 用 `eax` 和 `edx` 分别传递 64 位输入的低半和高半。结果的 `bit_counts` 按函数名列出检查次数。再加 `--decompile` 可以核对普通、LLVM 和快速模式是否都生成单参数、有返回值的 `__sw_hweight32` 定义。
 
-给执行命令加上 `--ticks` 后，脚本会调用镜像本身的 `clock_t_to_jiffies(100)` 测量每秒节拍数。若该名称无法解析，则将 499999 和 500001 微秒各自换算的节拍数相加再减一。`ticks.source` 记录所用函数。脚本核对可用的 `CONFIG_HZ`，再使用 `__msecs_to_jiffies` 和 `__usecs_to_jiffies` 检查舍入与饱和边界。高于 1000 Hz 时还需要 `jiffies_to_msecs`。结果中的 `ticks.tick_hz` 可用于同一内核所编译模块的 `environment.tick_hz`。
+给执行命令加上 `--ticks` 后，脚本会调用镜像本身的 `clock_t_to_jiffies(100)` 测量每秒节拍数。若该名称无法解析，则将 499999 和 500001 微秒各自换算的节拍数相加再减一。`ticks.source` 记录所用函数。脚本核对可用的 `CONFIG_HZ`，再使用 `__msecs_to_jiffies` 和 `__usecs_to_jiffies` 检查舍入与饱和边界。高于 1000 Hz 时还需要 `jiffies_to_msecs`。结果中的 `ticks.tick_hz` 可用于同一内核所编译模块的 `environment.tick_hz`。若能解析 [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)，脚本还会核对 7 组转换，包括超出 32 位的输入，结果记入 `ticks.nsec_cases`。若每个节拍对应整数纳秒，最后一组检查 64 位无符号回绕。其他频率下会限制输入，确保除法前的乘积不会溢出。
 
 对导出 `int_sqrt` 的镜像，可一次指定多个文件。脚本把每个文件单独复制到空目录，核对头信息和导出表，每个文件输出一行 JSON。任一文件验证失败时返回非零退出码。
 

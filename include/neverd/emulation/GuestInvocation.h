@@ -31,9 +31,12 @@ struct GuestInvocationRequest {
   std::string InstanceID;
   uint64_t Entry = 0;
   std::optional<IntegerCallingConvention> ABI;
+  /// Native words, including any padding from IntegerABI::u64Words().
   std::vector<GuestInvocationArgument> Arguments;
   std::vector<GuestInvocationBuffer> Buffers;
   ExecutionLimits Limits{1000000, 10000, 1000000};
+  /// On Linux i386, collect EDX:EAX instead of just EAX.
+  bool ReturnU64 = false;
 };
 struct GuestInvocationPlan {
   /// Environment-owned, private, already mapped RAM. The environment retains

@@ -173,6 +173,8 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 코�
 
 시간 정책은 `active_work` 또는 `absolute_deadline`이며, 디코딩해도 예산은 생성되거나 초기화되지 않습니다. `executionSupplyFromJSON`은 `token`과 `bindings`만 받으며, 토큰은 `owner`, `version`, `sequence`로 이루어집니다. `guestInvocationFromJSON`에는 명시적 진입점과 스칼라 ABI(`win64`, `linux_kernel_i386`, `sysv_amd64`, `aapcs64`)가 필요합니다. 비어 있는 `instance_id`는 절대 게스트 주소를 선택하고, 비어 있지 않으면 `entry`가 RVA가 되며, 버퍼 포인터는 `buffer`와 선택적 `offset`을 씁니다. 모든 입력은 최대 2 MiB이고, 알 수 없거나 중복된 필드, 소수, uint64 오버플로는 명시적으로 실패하며, 부호 없는 필드는 JSON 정수 또는 십진/`0x` 문자열을 받습니다. 인코더는 `schema_version: 1`을 반환하고 모든 uint64 값을 16진 문자열로 씁니다.
 
+i386 커널에서는 게스트 주소와 인수 슬롯이 각각 32비트입니다. 64비트 정수를 전달하려면 `{"u64":"0x1234567800000001"}`을 사용합니다. 호출 객체에 `"return_u64":true`를 지정하면 반환값의 두 워드를 하나로 합칩니다. 두 워드를 함께 스택에 놓기 위해 건너뛴 레지스터도 64워드 제한에 포함됩니다.
+
 ## 영속 워크로드와 환경
 
 [`ExecutionRun`](../../include/neverd/emulation/ExecutionRun.h)은 CPU 하나, `ExecutionSession`, 예산, 모듈 인스턴스 표, [`ExecutionEnvironment`](../../include/neverd/emulation/ExecutionEnvironment.h)를 보유합니다. 환경은 정규 OS 객체와 단계 상태를 소유하고 CPU를 실행하는 것은 실행 객체뿐이므로, 환경은 훅을 교체하거나 다른 CPU 루프를 실행하거나 리소스 정지를 확인 응답해서는 안 됩니다. 실행 객체는 생성 시 단계 목록과 호출자의 `PauseStages`를 검증하고, `StageBoundary`는 선택된 경우에만 일시 정지합니다. 동기 수명 주기는 다음과 같습니다.

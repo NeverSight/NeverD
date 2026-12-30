@@ -185,13 +185,13 @@ GuestInvocation::result(ExecutionSession &Session) const {
     return SP.takeError();
   if ((*SP)[0] != Frame.ReturnStackPointer)
     return failure("guest invocation returned with an unbalanced stack");
-  auto Value = Session.cpu().readRegister(ABI.info().Result);
+  auto Value = ABI.readResult(Session.cpu(), Request.ReturnU64);
   if (!Value)
     return Value.takeError();
   const auto Progress = progress(Session.budget());
   GuestInvocationResult Result{
       Frame.Entry,
-      (*Value)[0],
+      *Value,
       Progress.Instructions,
       Progress.Events,
       StartMicroseconds -

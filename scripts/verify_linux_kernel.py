@@ -76,11 +76,14 @@ def check_parameters(request, arch):
     return {"entries": entries, "boolean_inputs": accepted}
 
 
-def invoke_words(request, arch, entry, *numbers):
-    """Carry unsigned guest words, including values above INT64_MAX."""
-    arguments = [{"value": hex(n)} for n in numbers]
-    request("invoke", invocation={"entry": entry, "abi": KERNEL_ABI[arch],
-                                  "arguments": arguments})
+def invoke_words(request, arch, entry, *numbers, u64=False, return_u64=False):
+    """Pass unsigned native words or explicit 64-bit integers."""
+    kind = "u64" if u64 else "value"
+    invocation = {"entry": entry, "abi": KERNEL_ABI[arch],
+                  "arguments": [{kind: hex(n)} for n in numbers]}
+    if return_u64:
+        invocation["return_u64"] = True
+    request("invoke", invocation=invocation)
     event = request("run")
     require(event.get("reason") == "invocation_complete", event)
     return int(event["invocation"]["value"], 16)
@@ -194,9 +197,7 @@ def check_bit_counts(request, arch):
         if width == 64:
             inputs.extend((0xffffffff, 1 << 32 | 1, 0xfedcba9876543210))
         for x in inputs:
-            # Linux i386 passes the low and high halves in EAX and EDX.
-            words = (x & 0xffffffff, x >> 32) if arch == "x86" and width == 64 else (x,)
-            actual = invoke_words(request, arch, found["address"], *words)
+            actual = invoke_words(request, arch, found["address"], x, u64=width == 64)
             expected = bin(x).count("1")
             require(actual == expected, f"{name}({x:#x}) returned {actual}, expected {expected}")
         cases[name] = len(inputs)
@@ -245,7 +246,21 @@ def check_ticks(request, arch, configured):
     for value in (0, 1, 1000, 3334):
         require(convert("__usecs_to_jiffies", value) == (value * hz + 999999) // 1000000,
                 f"microsecond conversion differs for {value} at {hz} Hz")
-    return {"entries": entries, "tick_hz": hz, "source": source}
+    result = {"entries": entries, "tick_hz": hz, "source": source}
+    name = "jiffies64_to_nsecs"
+    found = request("lookup", instance_id="core", symbol=name)
+    if found["found"]:
+        entries[name] = found["address"]
+        # Integer nanoseconds per tick use wrapping multiplication. With
+        # a fractional tick, keep the product in range before division.
+        last = (1 << 64) - 1 if 1_000_000_000 % hz == 0 else (1 << 33) - 1
+        inputs = (0, 1, hz, 0xffffffff, 1 << 32, (1 << 32) + 1, last)
+        for value in inputs:
+            actual = invoke_words(request, arch, entries[name], value, u64=True, return_u64=True)
+            expected = (value * 1_000_000_000 // hz) & ((1 << 64) - 1)
+            require(actual == expected, f"{name}({value:#x}) returned {actual}, expected {expected}")
+        result["nsec_cases"] = len(inputs)
+    return result
 
 
 def call(cli, directory, options, arch, configured_hz):
@@ -491,8 +506,8 @@ def main():
     parser.add_argument("--mount-options", action="store_true",
                         help="check guest match_token captures and match_int substring bounds")
     parser.add_argument("--ticks", action="store_true",
-                        help="measure guest tick frequency and check millisecond "
-                             "and microsecond conversions against it")
+                        help="measure guest tick frequency and check millisecond, "
+                             "microsecond and available 64-bit nanosecond conversions")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per CLI process")
     parser.add_argument("images", type=Path, nargs="+")
     args = parser.parse_args()

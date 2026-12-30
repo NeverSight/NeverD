@@ -11472,6 +11472,26 @@ TEST_P(LinuxI386Execution, RegparmAndStackWordsAtBothOptimizationLevels) {
   }
 }
 
+TEST_P(LinuxI386Execution, ExplicitPairSpillsAsAUnitAndReturnsInEdxEax) {
+  for (auto Fixture : {"linked-O0.elf", "linked-O2.elf"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Wide : {false, true}) {
+      auto Scene = create(
+          Fixture,
+          std::string(
+              R"(,"symbol":"spill_pair","arguments":[305419896,4294967295,{"u64":"0x8000000000000005"},2])") +
+              (Wide ? R"(,"return_u64":true)" : ""),
+          R"({"instruction_quantum":1})");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto End = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
+      auto Snapshot = report(*Scene);
+      EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"),
+                Wide ? "0x9234567900000002" : "0x2");
+    }
+  }
+}
+
 TEST_P(LinuxI386Execution, PrivateCallBufferAndOriginalEntry) {
   auto Scene =
       create("linked-O2.elf", R"(,"symbol":"accumulate","arguments":[3,16])",
@@ -11510,6 +11530,11 @@ TEST_P(LinuxI386Execution, RejectsWideValuesAndWrongCPU) {
        {R"(,"entry":"0x1c1000000")",
         R"(,"symbol":"int_sqrt","arguments":["0x100000000"])",
         R"(,"symbol":"mix_words","arguments":[1,2,3,"0x100000000"])",
+        R"(,"symbol":"spill_pair","arguments":[{"u64":-1}])",
+        R"(,"symbol":"spill_pair","arguments":[{"u64":1,"value":2}])",
+        R"(,"symbol":"spill_pair","arguments":[{}])",
+        R"(,"symbol":"spill_pair","return_u64":"yes")",
+        R"(,"symbol":"init_module","return_u64":true)", R"(,"return_u64":true)",
         R"(,"current_task":{"size":4096})", R"(,"per_cpu":{"size":4096})",
         R"(,"shadow_call_stack":true)"}) {
     auto Bad = create("linked-O0.elf", Fields);

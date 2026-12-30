@@ -25,13 +25,14 @@ using enum CPURegister;
   constexpr CPURegister Name##Arguments[] = {__VA_ARGS__};
 #include "neverd/emulation/IntegerABI.def"
 #undef NEVERD_INTEGER_ARGUMENTS
-#define NEVERD_INTEGER_ABI(Name, ISA, Bank, SP, Result, Link, Word, Alignment, \
-                           Shadow, RedZone)                                    \
+#define NEVERD_INTEGER_ABI(Name, ISA, Bank, SP, Result, Link, HighResult,      \
+                           Word, Alignment, Shadow, RedZone)                   \
   constexpr IntegerABIInfo Name##Info{GuestArchitecture::ISA,                  \
                                       Bank##Arguments,                         \
                                       SP,                                      \
                                       Result,                                  \
                                       Link,                                    \
+                                      HighResult,                              \
                                       Word,                                    \
                                       Alignment,                               \
                                       Shadow,                                  \
@@ -56,6 +57,31 @@ llvm::Error IntegerABI::validateCPU(const ExecutionBackend &CPU) const {
   if (CPU.architecture() != Info->Architecture)
     return failure(Architecture);
   return llvm::Error::success();
+}
+
+llvm::SmallVector<uint64_t, 3> IntegerABI::u64Words(size_t Occupied,
+                                                    uint64_t Value) const {
+  if (Info->WordSize == 8)
+    return {Value};
+  const auto Registers = Info->Arguments.size();
+  if (Occupied < Registers && Registers - Occupied == 1)
+    return {0, uint32_t(Value), Value >> 32};
+  return {uint32_t(Value), Value >> 32};
+}
+
+llvm::Expected<uint64_t> IntegerABI::readResult(ExecutionBackend &CPU,
+                                                bool U64) const {
+  if (auto E = validateCPU(CPU))
+    return std::move(E);
+  auto Low = CPU.readRegister(Info->Result);
+  if (!Low)
+    return Low.takeError();
+  if (!U64 || Info->WordSize == 8)
+    return (*Low)[0];
+  auto High = CPU.readRegister(Info->HighResult);
+  if (!High)
+    return High.takeError();
+  return ((*High)[0] << 32) | uint32_t((*Low)[0]);
 }
 
 llvm::Error IntegerABI::validateStackPointer(uint64_t SP) const {

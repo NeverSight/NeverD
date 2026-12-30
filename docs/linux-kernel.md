@@ -716,8 +716,9 @@ the same arm64 workload.
   is not a match. This model does not certify module signatures, licenses,
   symbol namespace permissions, vermagic compatibility or kernel policy.
 * Choose `symbol` for a callable primary symbol, or `entry` for an absolute
-  executable guest address in a linked kernel. `arguments` takes integer
-  words. Use hexadecimal strings for full-width addresses. Omitting both
+  executable guest address in a linked kernel. `arguments` takes native
+  words or [explicit 64-bit integers](#run-an-i386-kernel-function).
+  Use hexadecimal strings for full-width addresses. Omitting both
   targets prepares the mappings without calling an implicit boot entry.
   `cleanup:true` is valid only with `init_module` and no arguments. It
   calls `cleanup_module` only on a zero signed 32-bit initialization result.
@@ -764,12 +765,38 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-Use `linux_kernel_i386` for a nested call. Each argument and the result
-must fit one unsigned 32-bit word. The [Linux i386 calling convention](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)
-passes the first three words in EAX, EDX and ECX. The fourth follows the
-return address on the 4-byte aligned stack. The result is in EAX.
-Use the appropriate bit pattern for a negative value. Variadic, stack-only,
-multiword and floating-point signatures are outside this ABI.
+Use `linux_kernel_i386` for a nested call. Plain arguments and the default
+result are unsigned 32-bit words. Pass a negative number as its bit pattern.
+The [Linux i386 compile flags](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)
+select [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html).
+The first three word slots use EAX, EDX and ECX. Stack arguments start
+immediately after the return address, with four-byte alignment.
+
+For an unsigned 64-bit parameter, use `{"u64":"0x8000000000000005"}` in
+either the environment or the `invoke` argument list, even when the value
+fits in one word. The low word goes first. If only ECX remains, the
+[whole pair moves to the stack](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)
+along with all following arguments. The unused ECX slot counts toward the
+64-word limit. Set `"return_u64":true` to read EDX:EAX. The default reads
+EAX alone. `init_module` always uses a signed 32-bit status. On x86-64 and
+arm64 each `u64` occupies one native word and the result already has 64 bits.
+Variadic, stack-only, aggregate and floating-point signatures are outside this
+call interface.
+
+For example, use `I386-linked-O2.elf` as `core`. Two single words leave only
+ECX free, so the pair and the last argument go on the stack. The expected
+`return_value` is `"0x9234567900000002"`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel", "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "spill_pair", "return_u64": true,
+    "arguments": ["0x12345678", "0xffffffff", {"u64": "0x8000000000000005"}, 2]
+  }
+}
+```
 
 The module linker accepts `R_386_32`, `R_386_PC32` and `R_386_PLT32`. It adds
 the symbol address to the original word and subtracts the relocation address
@@ -6941,3 +6968,7 @@ against `CONFIG_HZ` if present, then calls `__msecs_to_jiffies` and
 be available by name. The result includes `ticks.tick_hz` even on kernels
 without an embedded configuration. For a standalone module built for
 that kernel, use the measured value as `environment.tick_hz`.
+When [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
+is available, `ticks.nsec_cases` counts seven conversions including inputs
+above 32 bits. The last case checks unsigned wraparound for whole nanoseconds
+per tick. For fractional rates it keeps the product in range before division.

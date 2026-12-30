@@ -556,7 +556,7 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
   if (!O)
     return invalid("invocation must be an object");
   if (auto E = keys(*O, {"instance_id", "entry", "abi", "arguments", "buffers",
-                         "limits"}))
+                         "limits", "return_u64"}))
     return std::move(E);
   GuestInvocationRequest R;
   auto Instance =
@@ -579,6 +579,11 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
     R.ABI = IntegerCallingConvention::AAPCS64;
   else
     return invalid("invocation requires an explicit supported scalar ABI");
+  auto ABIInfo = IntegerABI::get(*R.ABI);
+  if (!ABIInfo)
+    return ABIInfo.takeError();
+  if (auto E = boolean(*O, "return_u64", R.ReturnU64))
+    return std::move(E);
   if (const auto *L = O->get("limits"))
     if (auto E = limits(*L, R.Limits))
       return std::move(E);
@@ -587,9 +592,6 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
     const auto *A = V->getAsArray();
     if (!A || A->size() > execution_limit::Buffers)
       return invalid("buffers must be a bounded array");
-    auto ABIInfo = IntegerABI::get(*R.ABI);
-    if (!ABIInfo)
-      return ABIInfo.takeError();
     const uint64_t Alignment = ABIInfo->info().StackAlignment;
     for (const auto &Row : *A) {
       const auto *B = Row.getAsObject();
@@ -629,6 +631,16 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
       const auto *Arg = Row.getAsObject();
       if (!Arg)
         return invalid("argument must be an object");
+      if (const auto *Wide = Arg->get("u64")) {
+        if (auto E = keys(*Arg, {"u64"}))
+          return std::move(E);
+        auto N = number(Wide, "u64 argument");
+        if (!N)
+          return N.takeError();
+        for (auto Word : ABIInfo->u64Words(R.Arguments.size(), *N))
+          R.Arguments.push_back({Word, std::nullopt});
+        continue;
+      }
       GuestInvocationArgument Argument;
       if (Arg->get("buffer")) {
         if (auto E = keys(*Arg, {"buffer", "offset"}))
@@ -653,6 +665,8 @@ guestInvocationFromJSON(llvm::StringRef JSON, uint64_t ByteLimit) {
       }
       R.Arguments.push_back(Argument);
     }
+    if (R.Arguments.size() > execution_limit::Arguments)
+      return invalid("expanded invocation exceeds the argument word limit");
   }
   return R;
 }

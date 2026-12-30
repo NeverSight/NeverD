@@ -652,8 +652,11 @@ and an optional `offset`. These representations cannot be mixed in one argument.
 
 The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
 [`linux_kernel_i386`](linux-kernel.md#run-an-i386-kernel-function).
-Each value, guest address and stack slot in that last ABI is one 32-bit
-word. The engine checks the
+In that last ABI, each guest address and slot occupies 32 bits. Use
+`{"u64":"0x1234567800000001"}` for a 64-bit integer argument and
+`"return_u64":true` on the invocation to collect both result words.
+The 64-slot limit includes any register skipped to keep a pair on the
+stack. The engine checks the
 actual architecture, stage, private stack and environment capabilities before
 installation. The codec bounds argument/buffer counts and the ABI-aligned
 aggregate payload against the supplied transfer limit. It decodes only supplied

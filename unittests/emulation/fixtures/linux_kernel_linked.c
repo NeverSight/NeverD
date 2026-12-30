@@ -37,7 +37,17 @@ Word __msecs_to_jiffies(unsigned value) {
 }
 Word __usecs_to_jiffies(unsigned value) { return (value + 3999UL) / 4000; }
 
+typedef unsigned long long U64;
+U64 jiffies64_to_nsecs(U64 ticks) { return ticks * 4000000ULL; }
+
 #if defined(__i386__)
+U64 spill_pair(Word a, Word b, U64 c, Word d) {
+  return (((U64)a << 32) | b) + c - d;
+}
+U64 pair_buffer(Word a, U64 b, U64 *out) {
+  *out = b + a;
+  return ~*out;
+}
 Word mix_words(Word a, Word b, Word c, Word d, Word e, Word f) {
   return a + 3 * b + 5 * c + 7 * d + 11 * e + 13 * f;
 }

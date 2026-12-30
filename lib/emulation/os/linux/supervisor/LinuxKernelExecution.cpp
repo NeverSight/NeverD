@@ -21,6 +21,7 @@
 #include "neverd/emulation/ExecutionReport.h"
 #include "neverd/emulation/ExecutionRunFactory.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FormatVariadic.h"
@@ -71,6 +72,14 @@ constexpr struct {
     {"slab_buckets", &KernelHeap::NodeABI::SlabBuckets},
     {"kvmalloc_align_arg", &KernelHeap::NodeABI::KVMallocAlign}};
 
+llvm::Expected<IntegerABI> kernelABI(GuestArchitecture ISA) {
+  return IntegerABI::get(ISA == GuestArchitecture::X86
+                             ? IntegerCallingConvention::LinuxKernelI386
+                         : ISA == GuestArchitecture::X64
+                             ? IntegerCallingConvention::LinuxKernelAMD64
+                             : IntegerCallingConvention::AAPCS64);
+}
+
 struct Configuration {
   ExecutionConfiguration CPU;
   std::string ID, KernelID, Symbol;
@@ -119,6 +128,7 @@ struct Configuration {
   std::optional<KernelThread> Thread;
   std::shared_ptr<uint64_t> EL0;
   std::vector<uint64_t> Arguments;
+  bool ReturnU64 = false;
   uint64_t Memory = limits::emulation::kLinuxKernelDefaultRAM;
   uint64_t HeapSize = 0;
   uint8_t HeapFill = 0;
@@ -230,6 +240,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "symbol",
                          "entry",
                          "arguments",
+                         "return_u64",
                          "cleanup",
                          "monotonic_ns",
                          "realtime_ns",
@@ -474,19 +485,29 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   }
   if (C.Entry && !C.Symbol.empty())
     return failure("choose one of symbol and entry");
+  if (auto E = boolean(*O, "return_u64", C.ReturnU64))
+    return std::move(E);
+  if (C.ReturnU64 &&
+      ((!C.Entry && C.Symbol.empty()) || C.Symbol == "init_module"))
+    return failure("return_u64 requires an explicit non-init call target");
+  llvm::SmallVector<std::pair<uint64_t, bool>, 8> Arguments;
   if (O->get("arguments")) {
     const auto *A = O->getArray("arguments");
     if (!A || A->size() > execution_limit::Arguments ||
         (!C.Entry && C.Symbol.empty()))
       return failure("arguments require a bounded array and a call target");
     for (const auto &Arg : *A) {
-      auto N = number(&Arg, "argument");
+      const auto *Wide = Arg.getAsObject();
+      if (Wide)
+        if (auto E = keys(*Wide, {"u64"}))
+          return std::move(E);
+      auto N = number(Wide ? Wide->get("u64") : &Arg, "argument");
       if (!N)
         return N.takeError();
-      C.Arguments.push_back(*N);
+      Arguments.emplace_back(*N, Wide != nullptr);
     }
   }
-  if (C.Cleanup && (C.Symbol != "init_module" || !C.Arguments.empty()))
+  if (C.Cleanup && (C.Symbol != "init_module" || !Arguments.empty()))
     return failure("cleanup requires init_module without arguments");
   if (O->get("cpu") && !O->getObject("cpu"))
     return failure("cpu must be an object");
@@ -495,8 +516,25 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     return Source.takeError();
   const auto &Image = (*Source)->image();
   const bool I386 = Image.Arch == Arch::X86;
-  if (!I386 && Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64)
+  const bool X64 = Image.Arch == Arch::X64;
+  if (!I386 && !X64 && Image.Arch != Arch::AArch64)
     return failure("execution requires x86, x86-64 or arm64");
+  const auto ISA = I386  ? GuestArchitecture::X86
+                   : X64 ? GuestArchitecture::X64
+                         : GuestArchitecture::AArch64;
+  auto ABI = kernelABI(ISA);
+  if (!ABI)
+    return ABI.takeError();
+  for (auto [Value, Wide] : Arguments) {
+    if (Wide) {
+      auto Words = ABI->u64Words(C.Arguments.size(), Value);
+      C.Arguments.insert(C.Arguments.end(), Words.begin(), Words.end());
+    } else {
+      C.Arguments.push_back(Value);
+    }
+  }
+  if (C.Arguments.size() > execution_limit::Arguments)
+    return failure("expanded kernel call exceeds the argument word limit");
   if (I386) {
     if (auto E = keys(*O, {"kind",
                            "cpu",
@@ -509,6 +547,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "symbol",
                            "entry",
                            "arguments",
+                           "return_u64",
                            "cleanup",
                            "tick_hz",
                            "jiffies",
@@ -729,7 +768,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     }
   }
 
-  const bool X64 = Image.Arch == Arch::X64;
   if (auto E = decodeContext(*O, C, Image.Arch == Arch::AArch64))
     return std::move(E);
   if (auto E = decodeKernelImports(*O, C.Imports, C.PerCPU.size(), I386))
@@ -860,9 +898,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   }
   if (!C.PerCPU.empty() && (!Image.IsRelocatable || !C.KernelID.empty()))
     return failure("per_cpu requires a module without kernel_id");
-  const auto ISA = I386  ? GuestArchitecture::X86
-                   : X64 ? GuestArchitecture::X64
-                         : GuestArchitecture::AArch64;
   if (auto *V = O->get("kernel_page_size")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("kernel_page_size requires a module without kernel_id");
@@ -1935,13 +1970,14 @@ public:
       State->Cleaned = true;
       Phase = Cleaned;
     } else {
-      auto V = CPU.readRegister(ABI.info().Result);
+      auto V =
+          ABI.readResult(CPU, Phase != StartingDependency && Config.ReturnU64);
       if (!V)
         return V.takeError();
       if (Phase == StartingDependency) {
         size_t Index = Config.Lifecycle[ActiveDependencies];
         auto &D = State->Dependencies[Index];
-        D.Status = int32_t((*V)[0]);
+        D.Status = int32_t(*V);
         if (*D.Status < 0) {
           State->FailedDependency = Index;
           Phase = UnloadDependencies;
@@ -1950,7 +1986,7 @@ public:
           Phase = LoadDependencies;
         }
       } else {
-        State->Result = (*V)[0];
+        State->Result = *V;
         Phase = Returned;
       }
     }
@@ -2163,12 +2199,7 @@ createLinuxKernelExecution(ExecutionCreationInput Input,
   auto Config = decode(Input.EnvironmentJSON, *Sources);
   if (!Config)
     return Config.takeError();
-  auto ABI =
-      IntegerABI::get(Config->CPU.Architecture == GuestArchitecture::X86
-                          ? IntegerCallingConvention::LinuxKernelI386
-                      : Config->CPU.Architecture == GuestArchitecture::X64
-                          ? IntegerCallingConvention::LinuxKernelAMD64
-                          : IntegerCallingConvention::AAPCS64);
+  auto ABI = kernelABI(Config->CPU.Architecture);
   if (!ABI)
     return ABI.takeError();
   auto Physical = PhysicalMemory::create(Config->Memory);

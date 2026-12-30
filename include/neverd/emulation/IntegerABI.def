@@ -3,22 +3,23 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-// Non-variadic native-word integer/pointer arguments and one word of
-// result. These profiles are not type classifiers.
+// Non-variadic word arguments and explicitly declared 64-bit integers.
+// No implicit signature classification.
 #ifdef NEVERD_INTEGER_ABI
-// Name, ISA, argument bank, SP, result, link, word, alignment, shadow, red
-// zone.
-NEVERD_INTEGER_ABI(Win64, X64, Win64, X64SP, X64AX, Invalid, 8, 16, 32, 0)
-NEVERD_INTEGER_ABI(SysVAMD64, X64, SysVAMD64, X64SP, X64AX, Invalid, 8, 16, 0,
-                   128)
+// Name, ISA, argument bank, SP, result, link, high result, word, alignment,
+// shadow, red zone.
+NEVERD_INTEGER_ABI(Win64, X64, Win64, X64SP, X64AX, Invalid, Invalid, 8, 16, 32,
+                   0)
+NEVERD_INTEGER_ABI(SysVAMD64, X64, SysVAMD64, X64SP, X64AX, Invalid, Invalid, 8,
+                   16, 0, 128)
 NEVERD_INTEGER_ABI(AAPCS64, AArch64, AAPCS64, AArch64SP, AArch64X0, AArch64X30,
-                   8, 16, 0, 0)
+                   Invalid, 8, 16, 0, 0)
 // arch/x86/Makefile builds the kernel with cc_stack_align8 and no red zone.
-NEVERD_INTEGER_ABI(LinuxKernelAMD64, X64, SysVAMD64, X64SP, X64AX, Invalid, 8,
-                   8, 0, 0)
+NEVERD_INTEGER_ABI(LinuxKernelAMD64, X64, SysVAMD64, X64SP, X64AX, Invalid,
+                   Invalid, 8, 8, 0, 0)
 // Linux i386 uses -mregparm=3 and aligns the stack to a machine word.
 NEVERD_INTEGER_ABI(LinuxKernelI386, X86, LinuxKernelI386, X86ESP, X86EAX,
-                   Invalid, 4, 4, 0, 0)
+                   Invalid, X86EDX, 4, 4, 0, 0)
 #endif
 #ifdef NEVERD_INTEGER_ARGUMENTS
 NEVERD_INTEGER_ARGUMENTS(LinuxKernelI386, X86EAX, X86EDX, X86ECX)
