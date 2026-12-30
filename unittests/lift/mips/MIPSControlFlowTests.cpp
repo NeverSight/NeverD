@@ -1408,6 +1408,50 @@ TEST(MIPSReturnTargets, NativeCallsObserveOnlyReachingArgumentWrites) {
         }
 }
 
+TEST(MIPSReturnTargets, RepeatedJoinsRecheckTheWordUnderLoopInduction) {
+  // Each diamond either increments a0 or passes it through. The header
+  // sees the initial argument and the whole chain again on the backedge.
+  // The ordinary cyclic query fails before the induction check succeeds.
+  enum class Escape { None, Initial, Arm, Slot };
+  constexpr unsigned Joins = 17;
+  for (const auto A :
+       {Arch::MIPS64EL, Arch::MIPS64, Arch::MIPS64N32EL, Arch::MIPS64N32})
+    for (const auto Leak :
+         {Escape::None, Escape::Initial, Escape::Arm, Escape::Slot}) {
+      SCOPED_TRACE(getArchName(A));
+      SCOPED_TRACE(static_cast<unsigned>(Leak));
+      constexpr uint32_t Frame = 0x03a02025; // move a0,sp
+      std::vector<uint32_t> Words{0x67bdffa0,
+                                  0xffbf0058, // allocate 96 bytes and save ra
+                                  0x30860007,
+                                  0x00802825, // a2 = a0 & 7 and a1 = a0
+                                  0x00003825, // move a3,zero
+                                  Leak == Escape::Initial ? Frame : 0};
+      for (unsigned I = 0; I < Joins; ++I)
+        Words.insert(Words.end(),
+                     {0x30a70000u | (1u << (I % 8)), // test one bit of a1
+                      0x10e00002, 0,                 // skip the write if clear
+                      Leak == Escape::Arm && I == Joins / 2
+                          ? Frame
+                          : 0x64840000u | (I + 1)});
+      Words.insert(Words.end(),
+                   {0x14c00000u | uint16_t(-int(4 * Joins + 1)), // bnez a2,loop
+                    0x64c6ffff, // decrement in slot
+                    0x3c190002, isMIPSN32(A) ? 0x8f390000u : 0xdf390000u,
+                    0x0320f809, Leak == Escape::Slot ? Frame : 0, // jalr t9
+                    0xdfbf0058, 0x03e00008, 0x67bd0060});
+      auto Image = image(Words, A);
+      const auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      if (Leak == Escape::None)
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+      else
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+    }
+}
+
 TEST(MIPSReturnTargets, PartialStoresMustLeaveTheSavedLinkAndFramePrivate) {
   for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
     for (auto [Base, Data] : {std::pair{4u, 5u}, {29u, 5u}, {4u, 29u}}) {

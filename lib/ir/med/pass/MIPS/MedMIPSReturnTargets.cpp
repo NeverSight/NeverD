@@ -1153,7 +1153,21 @@ bool hasMIPSSourceReturnTargets(
   std::map<Key, bool> Results;
   std::set<Key> Active;
   using SliceKey = std::tuple<Key, unsigned, unsigned>;
-  std::set<SliceKey> ProvenNonFrame;
+  struct Failure {
+    bool Cycle;
+    std::optional<va_t> Needed;
+  };
+  struct NonFrameFacts {
+    std::set<SliceKey> Proven;
+    std::map<SliceKey, Failure> Failed;
+  };
+  NonFrameFacts Independent, Inductive;
+  size_t DepthStops = 0;
+  size_t ResultRequests = 0;
+  const auto NeedResult = [&](va_t Callee) {
+    ++ResultRequests;
+    Frames->NeededResultTarget = Callee;
+  };
   std::set<std::pair<SliceKey, bool>> NonFrameActive;
   std::optional<Key> AssumedPhi;
   std::map<int, std::set<int>> LoopEdges;
@@ -1185,7 +1199,7 @@ bool hasMIPSSourceReturnTargets(
     const auto TargetVA = Call.Inputs[0].ConstVal;
     if (!Frames->NonFrameResults ||
         !Frames->NonFrameResults->contains(TargetVA)) {
-      Frames->NeededResultTarget = TargetVA;
+      NeedResult(TargetVA);
       return false;
     }
     // The result may be any incoming argument. Check the physical values
@@ -1203,11 +1217,27 @@ bool hasMIPSSourceReturnTargets(
     if (V.isConst())
       return true;
     const SliceKey K{key(V), First, Bytes};
-    if (AssumedPhi == key(V) || ProvenNonFrame.count(K))
+    if (AssumedPhi == key(V) || Independent.Proven.count(K) ||
+        (AssumedPhi && Inductive.Proven.count(K)))
       return true;
     if (!Remaining ||
-        NonFrameActive.size() >= limits::ir::kMIPSReturnIdentityDepth)
+        NonFrameActive.size() >= limits::ir::kMIPSReturnIdentityDepth) {
+      ++DepthStops;
       return false;
+    }
+    auto &Facts = AssumedPhi ? Inductive : Independent;
+    if (const auto It = Facts.Failed.find(K); It != Facts.Failed.end()) {
+      // Keep the loop check and the caller's module recheck observable
+      // even when the same failed slice occurs in several PHI arms.
+      --Remaining;
+      Cycles += It->second.Cycle;
+      if (It->second.Needed)
+        NeedResult(*It->second.Needed);
+      return false;
+    }
+    const size_t PriorCycles = Cycles;
+    const size_t PriorStops = DepthStops;
+    const size_t PriorRequests = ResultRequests;
     const auto Query = std::pair(K, AssumedPhi.has_value());
     if (!NonFrameActive.insert(Query).second) {
       ++Cycles;
@@ -1242,6 +1272,9 @@ bool hasMIPSSourceReturnTargets(
           Safe = llvm::all_of(D.Phi->Args, [&](const auto &A) {
             return !Back.contains(A.first) || IsNonFrame(A.second);
           });
+          // A proof under one induction hypothesis is private to it.
+          Inductive.Proven.clear();
+          Inductive.Failed.clear();
           AssumedPhi.reset();
         }
       }
@@ -1407,11 +1440,18 @@ bool hasMIPSSourceReturnTargets(
       }
     }
     NonFrameActive.erase(Query);
-    // A reaching-store walk can visit a later call-result spill while that
-    // call's argument is still being proved. Such a recursive failure depends
-    // on the active query; only completed positive proofs are reusable.
-    if (Safe && !AssumedPhi)
-      ProvenNonFrame.insert(K);
+    if (Safe) {
+      // A recursive failure may have depended on this unfinished proof,
+      // e.g. a load of the result of a call whose inputs we were checking.
+      Facts.Proven.insert(K);
+      Facts.Failed.clear();
+    } else if (Remaining && DepthStops == PriorStops) {
+      // A shallower use can finish a query that hit the depth limit.
+      Failure F{Cycles != PriorCycles, std::nullopt};
+      if (ResultRequests != PriorRequests)
+        F.Needed = Frames->NeededResultTarget;
+      Facts.Failed.emplace(K, F);
+    }
     return Safe;
   };
   if (RecordFrameMemory && !MergeStores.empty()) {
