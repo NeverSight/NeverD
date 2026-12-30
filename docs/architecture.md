@@ -30466,6 +30466,16 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+The arm64 loader checks groups of aligned offsets for the first two
+token offsets, zero and the length of the first token including its
+terminator. A group without a possible start needs no dictionary reads.
+Check candidates in file order, including a final index ending at EOF.
+
+For a three-byte name index, the padded size also fixes the number
+of marker groups. Each group of 256 indices already meets the table
+alignment, so the final partial group cannot cross a group boundary.
+Reject an incompatible marker count before looking for name lengths.
+
 For a kernel image without a separate export table, `imageFunctionNames`
 orders pointers to the symbols by address. It keeps the longest ordered
 run and merges the remaining symbols into it in source order at ties.

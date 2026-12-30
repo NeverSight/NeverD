@@ -15,6 +15,7 @@
 
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LinuxKernelNoReturn.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -1168,7 +1169,8 @@ std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
                                          size_t SequenceBytes = 0) {
   const size_t Alignment = Format.Alignment;
   const size_t LegacyNameBytes = MarkerStride * 256 + 2 * Alignment - 1;
-  for (auto [At, Start, BeforeGroup] : nameTables(Bytes, Limit, Format)) {
+  for (auto [At, Start, BeforeGroup] :
+       nameTables(Bytes, Limit, Format, SequenceBytes)) {
     const size_t Count = readLE<uint32_t>(&Bytes[At]);
     if (Alignment == Compact.Alignment) {
       if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
@@ -1379,7 +1381,25 @@ std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase) {
   const llvm::StringRef File = llvm::toStringRef(Bytes);
   Tokens Dictionary;
-  for (size_t I = 8; I + 512 <= Bytes.size(); I += 4) {
+  constexpr size_t IndexBytes = 256 * sizeof(uint16_t);
+  if (Bytes.size() < IndexBytes)
+    return std::nullopt;
+  const size_t Last = Bytes.size() - IndexBytes;
+  for (size_t I = 8; I <= Last; I += 4) {
+    // Most of the image is not a token index. Check a group of aligned
+    // offsets together, then visit hits and the final tail in file order.
+    constexpr size_t Batch = limits::loader::kKernelTokenIndexBatch;
+    static_assert(Batch > 0);
+    constexpr size_t Skip = 4 * (Batch - 1);
+    if ((I - 8) % (4 * Batch) == 0 && Last - I >= Skip) {
+      bool Any = false;
+      for (size_t K = 0; K < Batch; ++K)
+        Any |= possibleTokenIndex(Bytes.data() + I + 4 * K);
+      if (!Any) {
+        I += Skip;
+        continue;
+      }
+    }
     if (!possibleTokenIndex(Bytes.data() + I))
       continue;
     const auto Start = readTokens(File, I, Dictionary);
@@ -1387,21 +1407,21 @@ std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
       continue;
     if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0) {
       if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
-                                   I + 512, Standard))
+                                   I + IndexBytes, Standard))
         return Found;
       if (I % Wide.Alignment == 0)
         if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
-                                     I + 512, Wide))
+                                     I + IndexBytes, Wide))
           return Found;
     }
-    if (auto Found =
-            readMarkers(Bytes, *Start, Dictionary, ImageBase, I + 512, Compact))
+    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
+                                 I + IndexBytes, Compact))
       return Found;
     // Only the indexed writer requires a backwards search for the
     // permutation. Try fixed-position marker tables first.
     if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0)
-      if (auto Found =
-              readIndexedNames(Bytes, *Start, Dictionary, ImageBase, I + 512))
+      if (auto Found = readIndexedNames(Bytes, *Start, Dictionary, ImageBase,
+                                        I + IndexBytes))
         return Found;
   }
   return std::nullopt;

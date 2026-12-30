@@ -53,6 +53,10 @@ inline constexpr uint32_t kLanguageEHGoMaxBitmaps = 1u << 12;
 inline constexpr uint32_t kLanguageEHGoMaxBits = 1u << 16;
 inline constexpr uint32_t kLanguageEHGoMaxTotalBytes = 1u << 20;
 
+// lib/loader/AArch64LinuxKallsyms.cpp
+/// Candidate offsets checked together before reading a token dictionary.
+inline constexpr size_t kKernelTokenIndexBatch = 32;
+
 // lib/loader/COFF/COFFLoaderUtils.cpp
 /// Whole-image instruction/slot visits for indexed pointer-table evidence.
 /// Exhaustion publishes none of the partial scan's table classifications.

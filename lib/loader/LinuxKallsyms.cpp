@@ -92,7 +92,7 @@ bool validNameIndex(llvm::ArrayRef<uint8_t> Bytes, size_t Count) {
 }
 
 NameTables nameTables(llvm::ArrayRef<uint8_t> Bytes, size_t Limit,
-                      Layout Format) {
+                      Layout Format, size_t SequenceBytes) {
   const size_t Alignment = Format.Alignment, Width = Format.MarkerWidth;
   if (Limit < Alignment || Limit % Alignment)
     return {};
@@ -118,6 +118,12 @@ NameTables nameTables(llvm::ArrayRef<uint8_t> Bytes, size_t Limit,
       Start - Last < 2 * Alignment)
     return {};
   const size_t NumMarkers = (End - Start) / Width;
+  // A full group of three-byte sequence indices is already aligned.
+  // A shorter run of increasing words cannot describe this permutation.
+  // Reject it before searching the entire possible name-length window.
+  if (SequenceBytes &&
+      llvm::divideCeil(SequenceBytes, 3 * MarkerStride) != NumMarkers)
+    return {};
   const size_t MinCount = (NumMarkers - 1) * MarkerStride + 1;
   // The last marker points at the final group of at most 256 names, each
   // with a one- or two-byte length. Only this interval can contain the count.

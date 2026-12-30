@@ -85,7 +85,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                version="5.10.0", contexts=False, recovery=False,
                modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
                extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False,
-               boot_entry=None):
+               boot_entry=None, total_symbols=None):
     """Write a flat Image with embedded kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -322,6 +322,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
             symbols.append((target, "Tprimary_entry"))
             struct.pack_into("<I", data, 4, branch(4, target))
         data.extend(bytes(start + 0x1200 - len(data)))
+    if total_symbols is not None:
+        assert total_symbols >= len(symbols)
+        symbols.extend((start, f"tgroup{i}") for i in range(total_symbols - len(symbols)))
     symbols.sort(key=lambda item: item[0])
 
     packed = layout == "pc-relative"
@@ -1016,6 +1019,24 @@ def check_kallsyms_layouts(neverd, folder):
     path, output = folder / "layout.Image", folder / "layout.c"
     opts = [str(path), "--loader=binary", "--processor=aarch64"]
     start = 0x1000
+    # Several aligned offsets look like the start of the index. The
+    # real one can end at EOF, but all 256 offsets must be present.
+    data = make_image(start)
+    struct.pack_into("<64I", data, 0x640, *([0x10000] * 64))
+    for tail in (0, 1, 124, 127, 128):
+        path.write_bytes(data + bytes(tail))
+        assert "kallsyms" in subprocess.check_output([neverd, "info", *opts], text=True)
+    for missing in (1, 4, 512):
+        path.write_bytes(data[:-missing])
+        assert "kallsyms" not in subprocess.check_output([neverd, "info", *opts], text=True)
+
+    # A full group occupies exactly 768 sequence bytes. Padding the
+    # preceding or following partial group must preserve its marker count.
+    for count in (255, 256, 257, 511, 512, 513):
+        data = make_image(start, indexed_kallsyms=True, total_symbols=count)
+        path.write_bytes(data)
+        assert "kallsyms" in subprocess.check_output([neverd, "info", *opts], text=True), count
+
     aliases = [(start, f"talias{i}") for i in range(270)]
     # _text and _stext are distinct. The latter can be the first symbol in
     # a text-only build. Equal addresses have different PC-relative words.

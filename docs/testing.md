@@ -18731,6 +18731,9 @@ For a non-EFI Image with indexed text, verify that a frame push after
 padding is not rediscovered inside the body. A direct BL can still name
 it, and independent BTI and PAC entries must survive. Non-EFI fixtures
 also vary the linker aliases, init mapping and text-only mapping calls.
+Decoy token offsets precede a complete index at EOF. Try tails spanning a
+scan group and reject a missing byte, a truncated pair or the entire
+missing index before accepting an embedded name.
 They check that slices, unknown call arguments and contradictory bounds
 stay flat, and that a number in read-only data cannot create a mid-function
 entry.

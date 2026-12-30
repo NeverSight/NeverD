@@ -67,6 +67,6 @@ using NameTables = llvm::SmallVector<NameTable, 2>;
 /// Locate candidates from marker count and alignment. The architecture
 /// reader still checks every encoded name, marker and address.
 NameTables nameTables(llvm::ArrayRef<uint8_t> Bytes, size_t Limit,
-                      Layout Format);
+                      Layout Format, size_t SequenceBytes = 0);
 } // namespace neverd::linux_kallsyms
 #endif
