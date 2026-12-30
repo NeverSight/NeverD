@@ -1309,6 +1309,13 @@ Nested calls share writes. The report gives `per_cpu_base`, `per_cpu_size`
 and `per_cpu_source` set to `declared`. Use `import_data` slices for
 named variables. A linked kernel keeps its own template.
 
+Large zero fills in [arm64 `memset`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/memset.S#L126-L196)
+can select `DC ZVA`. The checked supervisor exposes 64-byte blocks in
+`DCZID_EL0`. A zero operation clears the aligned block containing the
+operand in writable guest RAM. A permission fault reports the original
+address. Cancelling a write observer leaves the entire block untouched.
+Checked user mode reports zero by address as prohibited.
+
 On arm64, functions with per-task stack guards may read
 [the current task through `SP_EL0`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/current.h).
 To supply a guest data block and a [shadow call stack](https://github.com/torvalds/linux/blob/v6.12/include/linux/scs.h),

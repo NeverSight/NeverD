@@ -27329,6 +27329,14 @@ locally, including TPIDR_EL1 and a read of SP_EL0 when supplied by the
 supervisor. These accesses cannot change the host masks or deliver an IRQ.
 Checked user mode rejects these privileged forms.
 
+The checked ARM64 CPU supplies a fixed `DCZID_EL0` independently of
+the host. The supervisor sees a 64-byte block. At EL0, `SCTLR_EL1.DZE`
+is clear, so the ID reports DZP and `DC ZVA` remains unsupported. For EL1
+the backend validates the original VA, rejects device mappings and
+publishes one aligned block through the same RAM transaction used for
+exclusive stores. Observers can cancel before publication. The write
+invalidates overlapping reservations even if the block was already zero.
+
 For arm64 register transfers, `Registers.def` defines 39 scalar fields and 32 128-bit vectors; `captureAArch64State` stages every read, applies declared widths and NZCV normalization, then publishes once. Unicorn, KVM, WHP and HVF transfer the same inventory, including TPIDR_EL0, TPIDRRO_EL0, TPIDR_EL1, FPCR and FPSR. Native adapters enable FP/SIMD through CPACR_EL1. Any scalar/vector read failure or cancelled entry preserves all caller state.
 
 ARM64 KVM/WHP/HVF startup executes the private `AArch64MachineProbe.def` program: NOP, FP32 addition rounded toward positive infinity, a two-lane SIMD addition, and A/B return-address signing/authentication with the keys disabled. Each step compares all 39 scalar fields and 32 vectors, including TLS, NZCV, cleared upper destination bits and retained/cumulative FPCR/FPSR state. The probe uses supervisor monitor storage and one overall deadline. The probes establish bounded initialization only. Linux ARM64 KVM and Windows ARM64 WHP workload validation remains pending; native macOS results are recorded in the [HVF guide](macos-hvf.md). The program also executes all four BTI forms on unguarded pages.

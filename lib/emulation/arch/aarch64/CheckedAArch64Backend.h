@@ -47,6 +47,7 @@ private:
   }
   llvm::Error execute(const cs_insn &) override;
   llvm::Expected<bool> executeAtomic(const cs_insn &);
+  llvm::Error zeroBlock(uint64_t Address, uint64_t NextPC);
   void onGuestException() override { Exclusive.reset(); }
   std::optional<ServiceRequest>
   decodeServiceRequest(const cs_insn &) const override;

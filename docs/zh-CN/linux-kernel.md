@@ -432,6 +432,8 @@ i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 
 
 若单独调用 x86-64 或 arm64 模块且没有 `kernel_id`，可在 `environment` 中传入 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}`。GS 或 `TPIDR_EL1` 指向来宾私有内存的起点，偏移 8 处的字节初始值为 41。大小按 4 KiB 整页指定，最大 1 MiB，前缀之后清零。嵌套调用能看到已有写入。报告给出 `per_cpu_base`、`per_cpu_size`，`per_cpu_source` 为 `declared`。按名称导入变量时，在 `import_data` 中声明其范围。关联内核时沿用内核模板。
 
+[arm64 的 `memset`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/memset.S#L126-L196) 在大块清零时可能采用 `DC ZVA`。受检内核态通过 `DCZID_EL0` 报告 64 字节的块。该指令清零可写来宾内存中包含目标地址的整个对齐块。权限故障保留原始地址，观察器取消写入时整块保持原值。受检用户态报告禁止使用此指令。
+
 ### arm64 当前任务和影子调用栈
 
 部分内核函数通过 `MRS Xt, SP_EL0` 取得当前任务，再读取栈保护值等字段。按实际需要将以下字段加入 `environment`。

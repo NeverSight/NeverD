@@ -107,15 +107,36 @@ structureMemoryEffects(uint32_t Word, const AArch64MachineState &State,
   return llvm::Error::success();
 }
 } // namespace
-bool executeAArch64SupervisorRegister(const cs_insn &I,
-                                      AArch64MachineState &State,
-                                      std::optional<uint64_t> EL0StackPointer,
-                                      uint64_t &DAIF) {
+std::optional<uint64_t>
+decodeAArch64ZeroByAddress(const cs_insn &I, const AArch64MachineState &State) {
+  if (State.UserMode || I.id != AARCH64_INS_SYS ||
+      I.size != aarch64::InstructionBytes)
+    return std::nullopt;
+  const uint32_t Word = llvm::support::endian::read32le(I.bytes);
+  if (!encoding::isZeroByAddress(Word))
+    return std::nullopt;
+  const unsigned Rt = Word & encoding::RegisterMask;
+  return Rt == aarch64::GPRCount ? 0 : State.Registers[Rt];
+}
+
+bool executeAArch64LocalRegister(const cs_insn &I, AArch64MachineState &State,
+                                 std::optional<uint64_t> EL0StackPointer,
+                                 uint64_t &DAIF) {
   using namespace encoding;
-  if (State.UserMode || I.size != aarch64::InstructionBytes)
+  if (I.size != aarch64::InstructionBytes)
     return false;
   const uint32_t Word = llvm::support::endian::read32le(I.bytes);
   const unsigned Rt = Word & RegisterMask;
+  if (I.id == AARCH64_INS_MRS && isReadZeroID(Word)) {
+    static_assert((aarch64::SCTLR & (1ull << 14)) == 0,
+                  "EL0 DZE must stay clear");
+    if (Rt != aarch64::GPRCount)
+      State.Registers[Rt] = aarch64::ZeroBlockSizeField |
+                            (State.UserMode ? aarch64::ZeroBlockProhibited : 0);
+    return true;
+  }
+  if (State.UserMode)
+    return false;
   if (I.id == AARCH64_INS_MRS) {
     if (isReadEL1ThreadPointer(Word)) {
       if (Rt != aarch64::GPRCount)

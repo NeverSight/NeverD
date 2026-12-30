@@ -7,6 +7,7 @@
 
 #include "../../core/ExecutionDiagnostics.h"
 #include "../../core/RAMTransaction.h"
+#include "AArch64AtomicMemory.h"
 #include "AArch64InstructionEffects.h"
 
 #include "llvm/ADT/SmallVector.h"
@@ -14,6 +15,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 
 namespace neverd::emulation {
@@ -148,10 +150,41 @@ CheckedAArch64Backend::decodeServiceRequest(const cs_insn &I) const {
   return std::nullopt;
 }
 
+llvm::Error CheckedAArch64Backend::zeroBlock(uint64_t Address,
+                                             uint64_t NextPC) {
+  constexpr auto Size = aarch64::ZeroBlockBytes;
+  static_assert(memory::PageSize % Size == 0);
+  if (!aarch64::canonicalRange(Address, 1))
+    return llvm::make_error<UnsupportedExecutionError>();
+  const auto Page = Memory->mappings().find(Address & ~(memory::PageSize - 1));
+  if (Page != Memory->mappings().end() && Page->second.IO)
+    return llvm::make_error<UnsupportedExecutionError>();
+
+  // The whole aligned block occupies one ordinary page. Report a translation
+  // or permission fault at the original VA, even for an interior operand.
+  if (auto E = access(Address, 1, Write, true, true))
+    return E;
+  auto Stopped = [&] { return StopRequested || FirstFault; };
+  if (Stopped())
+    return llvm::Error::success();
+  static constexpr std::array<uint8_t, Size> Zeros{};
+  auto Committed =
+      commitAArch64RAMWrite(llvm::alignDown(Address, Size), Zeros, *Memory,
+                            Hooks, Stopped, executionPermissions(Write));
+  if (!Committed)
+    return Committed.takeError();
+  if (*Committed)
+    setProgramCounter(NextPC);
+  return llvm::Error::success();
+}
+
 llvm::Error CheckedAArch64Backend::execute(const cs_insn &I) {
+  if (I.id == AARCH64_INS_SYS)
+    if (auto Address = decodeAArch64ZeroByAddress(I, CPU))
+      return zeroBlock(*Address, I.address + I.size);
   // Never expose or change the transport's stack or interrupt masks.
   if ((I.id == AARCH64_INS_MRS || I.id == AARCH64_INS_MSR) &&
-      executeAArch64SupervisorRegister(
+      executeAArch64LocalRegister(
           I, CPU,
           EL0StackPointer ? std::optional(*EL0StackPointer) : std::nullopt,
           DAIF)) {

@@ -10,6 +10,7 @@
 
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <tuple>
@@ -21,6 +22,8 @@ constexpr uint64_t Code = 0x400000, Data = 0x800000, PageSize = 4096;
 // Independently assembled MRS CTR_EL0, DC CVAU, IC IVAU, DSB ISH and ISB.
 constexpr uint32_t ReadCTR = 0xd53b0020, Clean = 0xd50b7b20,
                    Invalidate = 0xd50b7520, DSB = 0xd5033b9f, ISB = 0xd5033fdf;
+constexpr uint32_t ReadDCZID = 0xd53b00e0, ZeroBlock = 0xd50b7420;
+constexpr uint64_t BlockSize = 64;
 struct State {
   std::array<uint64_t, unsigned(AArch64Register::FPSR) + 1> Scalars;
   std::array<RegisterValue, 32> Vectors;
@@ -331,11 +334,133 @@ TEST_P(AArch64Cache, InaccessibleTargetsRejectBeforeStateAndObservers) {
   }
 }
 
+TEST_P(AArch64Cache, ZeroIDReportsBlockSizeAndUserProhibition) {
+  code({ReadDCZID, ReadDCZID | 30, ReadDCZID | 31, 0xd503201f});
+  auto Expected = state();
+  expectStopped(run(Code + 12));
+  Expected.Scalars[0] = Expected.Scalars[30] = userMode() ? 0x14 : 4;
+  Expected.Scalars[unsigned(AArch64Register::PC)] += 12;
+  expectState(Expected);
+  EXPECT_EQ(snapshot(Data, PageSize), Original);
+}
+
+TEST_P(AArch64Cache, ZeroByAddressUsesOneAlignedBlockAndPreservesState) {
+  constexpr uint64_t Alias = 0xc00000;
+  llvm::cantFail(
+      CPU->mapAlias(Alias, Data, PageSize, Read | Write | UserAccessible));
+  const auto Bytes = code({ZeroBlock | 19, 0xd503201f});
+  auto Expected = Original;
+  for (uint64_t N = 0; N != BlockSize; ++N) {
+    SCOPED_TRACE(N);
+    seed();
+    const auto Offset = N * BlockSize;
+    set(AArch64Register::X19, Alias + Offset + N);
+    auto Before = state();
+    unsigned Writes = 0;
+    BackendHooks Hooks;
+    Hooks.Read = [](uint64_t, uint32_t) { ADD_FAILURE() << "DC ZVA read"; };
+    Hooks.Write = [&](uint64_t Address, uint32_t Size, uint64_t Value) {
+      EXPECT_EQ(Address, Alias + Offset + Writes * 8);
+      EXPECT_EQ(Size, 8u);
+      EXPECT_EQ(Value, 0u);
+      ++Writes;
+    };
+    auto Exit = run(Code + 4, std::move(Hooks));
+    if (userMode()) {
+      EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation);
+      EXPECT_EQ(Writes, 0u);
+    } else {
+      expectStopped(Exit);
+      EXPECT_EQ(Writes, BlockSize / 8);
+      Before.Scalars[unsigned(AArch64Register::PC)] += 4;
+      std::fill_n(Expected.begin() + Offset, BlockSize, 0);
+    }
+    expectState(Before);
+    EXPECT_EQ(snapshot(Data, PageSize), Expected);
+    EXPECT_EQ(snapshot(Alias, PageSize), Expected);
+    EXPECT_EQ(snapshot(Code, Bytes.size()), Bytes);
+    if (userMode())
+      break;
+  }
+}
+
+TEST_P(AArch64Cache, ZeroBlockFaultKeepsOriginalOperandAndNoPrefix) {
+  for (uint64_t Operand : {Data + 31, Data + PageSize + 63, uint64_t(0)}) {
+    SCOPED_TRACE(Operand);
+    initialize();
+    llvm::cantFail(CPU->protect(Data, PageSize, Read | UserAccessible));
+    set(AArch64Register::X0, Operand);
+    code({ZeroBlock | (Operand ? 0u : 31u), 0xd503201f});
+    auto Before = state();
+    BackendHooks Hooks;
+    Hooks.Write = [](uint64_t, uint32_t, uint64_t) {
+      ADD_FAILURE() << "Fault published a write";
+    };
+    auto Exit = run(Code + 4, std::move(Hooks));
+    if (userMode()) {
+      EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation);
+    } else {
+      ASSERT_EQ(Exit.Kind, ExecutionExitKind::GuestFault) << Exit.Diagnostic;
+      ASSERT_TRUE(Exit.Fault);
+      EXPECT_EQ(Exit.Fault->Kind, Operand == Data + 31
+                                      ? BackendFaultKind::Protection
+                                      : BackendFaultKind::UnmappedMemory);
+      EXPECT_EQ(Exit.Fault->Address, Operand);
+      EXPECT_EQ(Exit.Fault->Access, BackendAccessKind::Write);
+    }
+    expectState(Before);
+    EXPECT_EQ(snapshot(Data, PageSize), Original);
+  }
+}
+
+TEST_P(AArch64Cache, ZeroBlockObserverCanCancelBeforeAnyBytesChange) {
+  set(AArch64Register::X0, Data + 23);
+  code({ZeroBlock, 0xd503201f});
+  auto Before = state();
+  unsigned Writes = 0;
+  BackendHooks Hooks;
+  Hooks.Write = [&](uint64_t, uint32_t, uint64_t) {
+    if (++Writes == 5)
+      CPU->stop();
+  };
+  const auto Exit = run(Code + 4, std::move(Hooks));
+  if (userMode()) {
+    EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation);
+    EXPECT_EQ(Writes, 0u);
+  } else {
+    expectStopped(Exit);
+    EXPECT_EQ(Writes, 5u);
+  }
+  expectState(Before);
+  EXPECT_EQ(snapshot(Data, PageSize), Original);
+  if (!userMode()) {
+    expectStopped(run(Code + 4));
+    std::fill_n(Original.begin(), BlockSize, 0);
+    EXPECT_EQ(snapshot(Data, PageSize), Original);
+  }
+}
+
+TEST_P(AArch64Cache, ZeroBlockInvalidatesOverlappingExclusiveReservation) {
+  set(AArch64Register::X1, Data + 40);
+  set(AArch64Register::X3, Data);
+  // LDXR X0, [X1], DC ZVA X3, STXR W2, X0, [X1].
+  code({0xc85f7c20, ZeroBlock | 3, 0xc8027c20, 0xd503201f});
+  auto Exit = run(Code + 12);
+  if (userMode()) {
+    EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation);
+  } else {
+    expectStopped(Exit);
+    EXPECT_EQ(llvm::cantFail(CPU->reg(AArch64Register::X2)), 1u);
+    std::fill_n(Original.begin(), BlockSize, 0);
+  }
+  EXPECT_EQ(snapshot(Data, PageSize), Original);
+}
+
 TEST_P(AArch64Cache, UnadmittedSystemWordsRemainUnsupported) {
-  // MSR CTR_EL0, DC ZVA, DC CVAC, IC IALLU and unadmitted barrier options.
+  // MSR CTR_EL0, MSR DCZID_EL0, DC CVAC, IC IALLU and unadmitted barriers.
   // Also reject unmodeled PRFM targets, register/literal forms and PRFUM.
   constexpr uint32_t Words[] = {
-      0xd51b0020, 0xd50b7420, 0xd50b7a20, 0xd508751f, 0xd50330df, 0xd503309f,
+      0xd51b0020, 0xd51b00e0, 0xd50b7a20, 0xd508751f, 0xd50330df, 0xd503309f,
       0xd503349f, 0xd503389f, 0xd5033c9f, 0xd50330bf, 0xd50334bf, 0xd50338bf,
       0xd5033cbf, 0xf9800006, 0xf9800018, 0xf8a26831, 0xd8000040, 0xf89fc031};
   for (uint32_t Word : Words) {
