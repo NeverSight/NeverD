@@ -14,6 +14,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -168,6 +169,45 @@ TEST(X86_32PICLibrary, ReloadedGOTAddressNamesItsData) {
       Source, std::regex("\\b0x" + llvm::utohexstr(GOT->Addr) + "\\b")))
       << Source;
   EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+// The whole program still has the slot that holds the old GOT address.
+// A read after the PLT call must reach the same factor as the direct reads.
+TEST(X86_32PICLibrary, TheLLVMModuleRebasesDataAfterAGOTReload) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const auto *Factor = Img->findSymbol("factor");
+  ASSERT_NE(Factor, nullptr);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = true;
+  const auto Result = Pipeline().run(*Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_NE(Result.LlvmModule, nullptr);
+  const auto *Reload = Result.LlvmModule->getFunction("clang_reload");
+  ASSERT_NE(Reload, nullptr);
+  const auto &Layout = Result.LlvmModule->getDataLayout();
+  unsigned Reads = 0;
+  for (const auto &Block : *Reload)
+    for (const auto &Inst : Block) {
+      const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
+      if (!Load || !Load->getType()->isIntegerTy(32))
+        continue;
+      int64_t Offset = 0;
+      const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
+          llvm::GetPointerBaseWithConstantOffset(Load->getPointerOperand(),
+                                                 Offset, Layout));
+      if (!Global || Offset < 0)
+        continue;
+      auto Base = parseNdCodePtrSymbol(Global->getName());
+      if (!Base)
+        Base = parseNdDataSymbol(Global->getName());
+      if (Base && *Base + Offset == Factor->Addr)
+        ++Reads;
+    }
+  EXPECT_EQ(Reads, 1u);
 }
 
 // The address of a function the call/pop and a GOTOFF displacement compute is
