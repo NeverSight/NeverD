@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, Workspace, run_fixture, terminal, tool_reply
+from terminal_session import DEFAULT_SEND_HINT, F5, Workspace, run_fixture, terminal, tool_reply
 from terminal_workspace import command, CTRL_K, ESC
 
 F6, F8 = b"\x1b[17~", b"\x1b[19~"
@@ -92,7 +92,7 @@ def exercise(tui, cli, root, server):
 
         # Use a separate conversation for each request. A follow-up on a
         # completed turn can be routed to text-only chat without any tools.
-        command(view, "new", "F5 Send", "READY")
+        command(view, "new", "Ask about this project", DEFAULT_SEND_HINT, "READY")
         command(view, "rename Project rule", "Project rule", "READY")
         view.submit("Register manifest.txt as an analysis object")
         open_request(view)
@@ -113,7 +113,7 @@ def exercise(tui, cli, root, server):
 
     with terminal(tui, root) as view:
         view.expect("Project rule", "Project choice recorded.")
-        command(view, "new", "F5 Send", "READY")
+        command(view, "new", "Ask about this project", DEFAULT_SEND_HINT, "READY")
         command(view, "rename Reopened", "Reopened", "READY")
         view.submit("Register manifest.txt as an analysis object")
         view.expect("Used saved choice.", "READY", absent=("F8 APPROVAL",))

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, Workspace, run_fixture, stream, terminal
+from terminal_session import DEFAULT_SEND_HINT, F5, Workspace, run_fixture, stream, terminal
 from terminal_workspace import command, CTRL_B, ESC
 
 CLEAR = b"\x15"
@@ -91,7 +91,7 @@ def exercise(tui, cli, root, server):
         menu(view, "Copper reply", "Next answer")
         view.expect("Silver reply.", "Answer 2 of 3", absent=("Follow-up retained.",))
         view.write(ESC)
-        view.expect("Main scratch", "F5 Send")
+        view.expect("Main scratch", DEFAULT_SEND_HINT)
         view.write(CTRL_B + b"\r")
         view.expect("Side chat", "Esc Main conversation")
         view.submit("Another question")

@@ -34,6 +34,9 @@ from prepare_source_dialect_corpus import native_elf
 from terminal_screen import TerminalScreen
 
 F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
+# ConPTY confirms bracketed paste. The private POSIX PTY leaves the mode
+# query unanswered until a test explicitly opts in.
+DEFAULT_SEND_HINT = "Enter Send" if os.name == "nt" else "F5 Send"
 CTRL_L = b"\x0c"
 SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
 

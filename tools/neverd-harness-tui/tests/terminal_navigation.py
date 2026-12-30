@@ -5,7 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, Workspace, run_fixture, stream, terminal
+from terminal_session import DEFAULT_SEND_HINT, F5, Workspace, run_fixture, stream, terminal
 from terminal_workspace import command, CTRL_P, ESC
 
 CTRL_F, F6 = b"\x06", b"\x1b[17~"
@@ -97,7 +97,7 @@ def exercise(tui, cli, root, server):
         view.resize(98, 28)
         view.expect("Older copy", "F6 Details")
         view.write(ESC)
-        view.expect("First draft", "F5 Send")
+        view.expect("First draft", DEFAULT_SEND_HINT)
         command(view, "messages Needle answer", "Message actions", "Needle answer")
         view.write(b"\rlinks and file locations\r")
         view.expect("My notes", "External", "Older copy", "F6 Details")
