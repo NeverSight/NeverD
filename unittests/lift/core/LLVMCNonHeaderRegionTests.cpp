@@ -1661,6 +1661,69 @@ end:
   )"));
 }
 
+TEST(LLVMCImageRegions, LargeBodiesCanEndAtAnIsolatedReturnPhi) {
+  // Either of the first two tests can pick short. The observation
+  // between them must not move out of the first branch. An actual
+  // call in the end block, unlike a bare return, must stay shared.
+  // The unused xor disappears after early return distribution, leaving
+  // a single PHI and return for the control-only projection.
+  std::string Prefix = R"(
+declare void @observe(i32, i32)
+declare void @llvm.sideeffect()
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+)";
+  for (int I = 0;
+       I < neverd::limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit;
+       ++I)
+    Prefix += "  call void @llvm.sideeffect()\n";
+  Prefix += R"(
+  %go = icmp ugt i32 %n, 4
+  br i1 %go, label %check, label %short
+check:
+  call void @observe(i32 1, i32 %n)
+  %again = icmp ne i32 %n, 6
+  br i1 %again, label %long, label %short
+long:
+  call void @observe(i32 2, i32 %seed)
+  br label %end
+short:
+  call void @observe(i32 3, i32 %n)
+  br label %end
+end:
+  %result = phi i32 [ %seed, %long ], [ 7, %short ]
+  %unused = xor i32 %n, 7
+)";
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    std::string IR = Prefix;
+    if (Shared)
+      IR += "  call void @observe(i32 4, i32 %result)\n";
+    IR += "  ret i32 %result\n}";
+    neverd::BinaryImage Image;
+    const auto C = emit(IR, &Image);
+    if (!Shared) {
+      EXPECT_EQ(llvm::StringRef(C).count("goto "), 0u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("guard"), 0u) << C;
+    } else {
+      EXPECT_EQ(llvm::StringRef(C).count("observe(4,"), 1u) << C;
+    }
+    std::string Effects = R"(
+      if (n > 4) expect(1, n);
+      if (n > 4 && n != 6) {
+        expect(2, seed);
+        expected = seed;
+      } else {
+        expect(3, n);
+        expected = 7;
+      }
+    )";
+    if (Shared)
+      Effects += "    expect(4, expected);\n";
+    runOracle(IR, C, harness(Effects));
+  }
+}
+
 TEST(LLVMCImageRegions, NamedTrappingEntryPreservesTheJoinTransfers) {
   // Two disjoint cold reads share different joins with the live path.
   // Their original order separates both transfers from their targets.
@@ -1713,6 +1776,82 @@ uint32_t live(uint32_t x) { return x + 1; }
 uint32_t missing(void) { __builtin_trap(); }
 )";
     runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, CountOnlyTheTransfersLeftBetweenChains) {
+  // Two cold inputs are distinct section entries. Their join also
+  // accepts values from the live path. Do not charge the section
+  // planner for an edge it eliminates through fallthrough.
+  const char *IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %first = icmp eq i32 %n, 7
+  br i1 %first, label %one, label %next
+one:
+  %x = call i32 @missing()
+  call void @observe(i32 2, i32 %x)
+  br label %join
+next:
+  %second = icmp eq i32 %n, 8
+  br i1 %second, label %two, label %check
+check:
+  %large = icmp ugt i32 %n, 9
+  br i1 %large, label %work, label %join
+work:
+  call void @observe(i32 1, i32 %n)
+  %large2 = icmp ugt i32 %n, 13
+  br i1 %large2, label %again, label %live
+again:
+  call void @observe(i32 5, i32 %seed)
+  br label %live
+live:
+  %changed = add i32 %seed, %n
+  br label %join
+two:
+  %y = call i32 @missing()
+  call void @observe(i32 3, i32 %y)
+  br label %join
+join:
+  %v = phi i32 [ %seed, %check ], [ %changed, %live ], [ %x, %one ], [ %y, %two ]
+  call void @observe(i32 4, i32 %v)
+  ret i32 %v
+})";
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    auto C = emit(IR, &Image, &Debug);
+    // Counting the fallthrough charges five transfers, enough to reject
+    // the region and print eight gotos. Only four remain after layout.
+    EXPECT_LE(llvm::StringRef(C).count("goto "), 4u) << C;
+    EXPECT_GE(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+    auto H = harness(R"(
+      if (n == 7 || n == 8) continue;
+      if (n > 9) expect(1, n);
+      if (n > 13) expect(5, seed);
+      expected = n > 9 ? seed + n : seed;
+      expect(4, expected);
+    )");
+    H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    EXPECT_EQ(llvm::StringRef(C).count("observe(4, "), 1u) << C;
+    runOracle(IR, C, H);
+
+    // A dead calculation vanishes after the early return-edge pass.
+    // Without the final call there is only the selected value to return.
+    std::string Tail = IR;
+    replaceAll(Tail, "call void @observe(i32 4, i32 %v)",
+               "%unused = xor i32 %v, 1");
+    const auto Direct = emit(Tail, &Image, &Debug);
+    EXPECT_EQ(Direct.find("goto L_join;"), std::string::npos) << Direct;
+    EXPECT_GE(llvm::StringRef(Direct).count("__builtin_trap()"), 2u) << Direct;
+    replaceAll(H, "expect(4, expected);", "");
+    runOracle(Tail, Direct, H);
   }
 }
 
