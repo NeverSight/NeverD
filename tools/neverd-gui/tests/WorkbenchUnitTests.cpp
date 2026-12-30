@@ -3800,6 +3800,12 @@ private slots:
     QCOMPARE(progress.stepText(), QStringLiteral("Parsing the format"));
     QCOMPARE(progress.detail(), QStringLiteral("PE/COFF code literals"));
     QCOMPARE(progress.statusText(), QStringLiteral("AU: loading"));
+    progress.loadProgress(QStringLiteral("load-discovery"), -1, {});
+    QCOMPARE(progress.stepText(), QStringLiteral("Finding code"));
+    progress.loadProgress(QStringLiteral("prepare_views"), -1,
+                          QStringLiteral("Preparing the decompiler"));
+    QCOMPARE(progress.stepText(), QStringLiteral("Preparing the decompiler"));
+    QVERIFY(progress.detail().isEmpty());
     // Loaded: the worker reports its background work after the open, finds
     // functions, then indexes their references.
     progress.update(false, true, true, QString(), {});

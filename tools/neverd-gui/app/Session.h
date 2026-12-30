@@ -658,6 +658,7 @@ private:
   std::function<QHash<QString, QByteArray>()> stateProvider_;
   QString generation_;
   std::optional<quint64> BackgroundSequence;
+  bool waitingForDiscovery_ = false;
   qint64 functionCount_ = -1;
   QJsonObject metadata_, background_, history_, selection_;
   /// The reads of the history that are on their way, and the step asked for

@@ -201,6 +201,11 @@ that the SDK discovery result has been consumed; it does not promise that the
 derived listing or reference index has been rebuilt. The executor admits
 requests for up to its existing 150 ms idle grace at that transition, waking
 as soon as one arrives, before continuing derived background work.
+With background analysis enabled, loading a PDB for analysis, a MAP or a
+DWARF file starts a new discovery cycle. This also applies to selections
+replayed during `open`. The client can wait for discovery without first
+requesting a function list. Display-only PDB aliases do not trigger discovery.
+
 `open.write_behind:true` lets the reply to an edit that names data or a
 function, defines data, edits a function, declares a type, edits source
 (`code_edit`, a local's name among them) or formats an operand go before its write:
@@ -222,6 +227,16 @@ Stepped SDK discovery is opt-in through `open.step_discovery:true`; it defaults
 to false so older clients do not acquire an extra image snapshot. Only clients
 that coordinate large-image replica startup with `discovery_complete` should
 enable it. SDKs without the optional polling export retain synchronous discovery.
+
+When the worker advertises `initial_analysis_snapshot`, a writable client
+using stepped discovery can request `open.initial_analysis_snapshot:true`.
+If the response includes that snapshot, the client may restore one analysis
+replica immediately. The owner then discovers functions on its own image
+without copying it, yielding to queued foreground requests and shutdown.
+If the SDK lacks cancellable discovery, writes are pending or the snapshot
+does not fit, the field is absent and the discovery gate still applies.
+The snapshot is valid only for the returned project and revision.
+
 Heartbeat is liveness, not percent progress. `cancel` takes
 `{request_id:"target"}`. A queued target returns `cancelled` and the cancel reply
 has `{accepted:true,stopped:true,state:"stopped",requires_restart:false}`.
@@ -613,8 +628,11 @@ keeps the PDB at. The GUI asks before an `open` and passes the answer as `pdb`:
 a `{path,mode:"verified"}` selection, or `{mode:"none"}`, which opens the PE
 without the PDB it names and is saved with the project like a selection. With a
 `pdb` value the open searches for no PDB itself, so the selection is the only
-one that loads. `pdb_reference` is listed in `capabilities` when the engine has
-it.
+one that loads. On interactive opens the strict loader can read a verified
+PDB together with the image. The browse cache can supply the displayed name
+count for the same image digest and PDB stamp. It never supplies evidence of
+identity or substitutes for loading symbols and types. `pdb_reference` is
+listed in `capabilities` when the engine has it.
 
 `local_types {filter?,origin?,language?,offset?,limit?,sort?,descending?,locate?,diagnostics_offset?}`, `local_type {name,spelling?}`
 and `local_types_source {language?,spelling?,offsets?,hexOffsets?,asserts?,
@@ -1141,9 +1159,16 @@ widths, debug types, symbol names and the first function page through
 means these shared indexes are ready, not that all functions were decompiled.
 The restore option is execution policy and does not participate in later snapshot
 identity checks. Restoration suppresses the open option until all owner edits
-and chosen debug inputs have been applied. The GUI requests it while opening
-large files with automatic analysis enabled and for large-image replicas, and queues their
-initial preparation after discovery, without waiting for the first F5.
+and chosen debug inputs have been applied. On large files with automatic
+analysis enabled, the GUI publishes the browsing session before the replica
+finishes. It can start that replica from an initial analysis snapshot or
+queue it behind discovery. An early F5 shares the same replica. A verified
+PDB in the snapshot suppresses automatic companion
+search. The replica reuses the owner's displayed name count, checks the file
+stamp and uses the SDK's strict PDB loader for its own identity check.
+When there is no selected opening function, the idle replica can prepare
+the shared listing after discovery. It leaves the choice of the first
+function to decompile to the foreground request.
 
 A client that warms views while idle can also request `defer_view_preparation:true`
 when the worker advertises that capability. For a completed render store, restore

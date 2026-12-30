@@ -39,6 +39,25 @@ def indexed(client, opened):
     assert message["background"]["functions"] == 601, message
 
 
+def opening_snapshot(executable):
+    """A replica admitted early must not compete with an owned image copy."""
+    with tempfile.TemporaryDirectory(prefix="open-early-") as temp, Client(executable) as client:
+        path = Path(temp) / "early.bin"
+        path.write_bytes(b"fixture")
+        marker = lambda suffix: Path(str(path) + suffix)
+        marker(".pause-opening-discovery").touch()
+        opened = ok(client, "open", dict(path=str(path), step_discovery=True,
+                                         initial_analysis_snapshot=True))
+        snapshot = opened["payload"]["initial_analysis_snapshot"]
+        assert "initial_analysis_snapshot" not in snapshot["open"]
+        wait_for_file(marker(".opening-discovery-waiting"))
+        reply = ok(client, "metadata")
+        assert marker(".opening-discovery-cancelled").exists()
+        assert not reply["background"]["discovery_complete"]
+        marker(".finish-opening-discovery").touch()
+        ready(client, opened)
+
+
 def run(executable):
     with tempfile.TemporaryDirectory(prefix="neverd-discovery-ready-") as directory, Client(executable) as client:
         assert client.call("analysis_snapshot")["error"]["code"] == "not_loaded"
@@ -126,5 +145,6 @@ def run(executable):
 
 
 if __name__ == "__main__":
+    opening_snapshot(sys.argv[1])
     run(sys.argv[1])
     print("Discovery notification, snapshot priority, indexing, reload and failure checks passed")

@@ -111,7 +111,7 @@ public:
   const char *functionInventory() const;
   /// Background work (the reference index) runs between requests.
   bool hasIdleWork() const;
-  bool idleStep();
+  bool idleStep(std::function<bool()> requestWaiting = {});
   /// {state, done, total, generation} for heartbeats; null before a load.
   Json backgroundState() const;
   static std::string version();
@@ -261,6 +261,8 @@ private:
   Json browseCacheIdentity(Json identity,
                            const std::vector<project_files::File> &unread);
   Json restoreAnalysis(const Json &snapshot);
+  enum class PdbAction { Inspect, Load, Restore };
+  Json pdbFile(const Json &selection, PdbAction action);
   void prepareViews(std::function<bool()> requestWaiting = {});
   Json updateAnalysisNames(const Json &snapshot);
   /// Whether the project's files hold \p snapshot's user state.
@@ -345,6 +347,9 @@ private:
   std::optional<std::uint64_t> slowWarmPage_;
   /// A completed store can warm shared indexes after acknowledging restore.
   bool openingViewWarmup_ = false;
+  /// Prepare the shared listing against the final catalog when the engine
+  /// did not identify a particular opening view.
+  bool openingListingPreparation_ = false;
   /// One completed store's listed entry, consumed after its restore reply.
   std::optional<std::uint64_t> openingSourcePreparation_;
   std::chrono::steady_clock::duration slowWarmDuration_{};
@@ -681,6 +686,7 @@ private:
   /// workbench preference that outlives the open file.
   std::string stringOptions_;
   Listing &newListing();
+  void resetDebugAnalysis();
   std::string textKey_, textCache_;
   std::vector<std::size_t> textLines_;
   /// A completed, self-contained view. It borrows no Session or IR state, so

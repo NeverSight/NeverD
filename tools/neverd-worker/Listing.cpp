@@ -739,6 +739,8 @@ struct Listing::Impl {
   FunctionPresentationFunction functionPresentation = nullptr;
   DiscoverFunctionsFunction discoverFunctions = nullptr;
   DiscoverFunctionsFunction discoverFunctionsStep = nullptr;
+  decltype(&neverd_session_discover_functions_cancellable) discoverInPlace =
+      nullptr;
   PointerAtFunction pointerAtQuery = nullptr;
   DataSymbolsFunction dataSymbols = nullptr;
   DataSymbolPageFunction dataSymbolPage = nullptr;
@@ -6372,6 +6374,12 @@ void Listing::setSteppedDiscovery(bool enabled) {
   impl_->allowSteppedDiscovery = enabled;
 }
 
+bool Listing::enableInPlaceDiscovery() {
+  impl_->discoverInPlace = engineSymbol<decltype(impl_->discoverInPlace)>(
+      "neverd_session_discover_functions_cancellable");
+  return impl_->discoverInPlace != nullptr;
+}
+
 void Listing::discoverFunctions() {
   impl_->discover();
   // A separate failure while indexing references must not hide a valid list.
@@ -6398,13 +6406,24 @@ bool Listing::indexing() const {
          impl_->indexState == Impl::IndexState::Building;
 }
 
-bool Listing::idleStep() {
+bool Listing::idleStep(std::function<bool()> requestWaiting) {
   // Function discovery comes first, so the reference index covers its
   // functions.
   if (!impl_->discovered) {
-    if (impl_->allowSteppedDiscovery && impl_->discoverFunctionsStep) {
-      const auto status = impl_->discoverFunctionsStep(impl_->session);
-      if (!status)
+    if (impl_->discoverInPlace ||
+        (impl_->allowSteppedDiscovery && impl_->discoverFunctionsStep)) {
+      const auto waiting = [](void *context) -> int {
+        const auto &probe =
+            *static_cast<const std::function<bool()> *>(context);
+        return probe && probe();
+      };
+      const auto status =
+          impl_->discoverInPlace
+              ? impl_->discoverInPlace(impl_->session, waiting, &requestWaiting)
+              : impl_->discoverFunctionsStep(impl_->session);
+      // The cancellable call returns a count (including zero) or -2 on
+      // cancellation. The stepped API returns zero while its job runs.
+      if (impl_->discoverInPlace ? status == -2 : status == 0)
         return false;
       impl_->discovered = true;
       if (status < 0) {
