@@ -37,6 +37,7 @@
 #include "neverd/support/StackSizeMain.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -2505,6 +2506,81 @@ TEST(PipelineOutcome,
     EXPECT_EQ(Actual,
               (std::vector<std::string>{"first", "second", "third", "other_z",
                                         "other_a", "other_m"}));
+  }
+}
+
+TEST(PipelineOutcome, ShardObservationsKeepAnonymousAndRenamedLocalOwners) {
+  llvm::LLVMContext Context;
+  auto Result = PipelineTestPeer::runShards(
+      {}, Context, 2, 2, /*NoOpt=*/true,
+      [](unsigned Shard, llvm::LLVMContext &C) {
+        const va_t Base = Shard * 0x10000;
+        const auto Name = "entry_" + std::to_string(Shard);
+        PipelineTestPeer::LLVMEmissionResult E;
+        E.Module = shardModule(C, Name);
+        E.Sources = std::make_shared<LLVMSourceMap>();
+        auto *Entry = E.Module->getFunction(Name);
+        E.Sources->Functions[Base + 0x1000] = Entry;
+        auto *Exit = Entry->front().getTerminator();
+        llvm::IRBuilder<> B(Exit);
+        const auto MakeCall = [&](va_t Address, unsigned Value,
+                                  const char *Symbol) {
+          auto *F = llvm::Function::Create(
+              llvm::FunctionType::get(B.getInt32Ty(), false),
+              llvm::GlobalValue::InternalLinkage, Symbol, *E.Module);
+          auto *Ret = llvm::IRBuilder<>(llvm::BasicBlock::Create(C, "", F))
+                          .CreateRet(B.getInt32(Value));
+          B.CreateCall(F);
+          E.Sources->Functions[Address] = F;
+          return Ret;
+        };
+        auto *First = MakeCall(Base + 0x2000, 17, "");
+        auto *Second = MakeCall(Base + 0x3000, 31, "");
+        MakeCall(Base + 0x4000, 73, "local_helper");
+        // Neither the observation order nor the source entry is a reliable
+        // instruction coordinate after optimization.
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1010, 3}, Second, true});
+        E.Sources->Observations.push_back(
+            {Base + 0x2000, {Base + 0x2004, 1}, First});
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1014, 2}, B.getInt32(7)});
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1018, 0}, Exit});
+        E.Sources->Observations.push_back(
+            {Base + 0x3000, {Base + 0x3004, 0}, Second});
+        return E;
+      });
+  ASSERT_TRUE(Result.Module) << Result.Error;
+  ASSERT_TRUE(Result.Sources);
+  ASSERT_EQ(Result.Sources->Observations.size(), 8u);
+  for (unsigned Shard : {0u, 1u}) {
+    SCOPED_TRACE(Shard);
+    const va_t Base = Shard * 0x10000;
+    auto *Entry = Result.Module->getFunction("entry_" + std::to_string(Shard));
+    ASSERT_NE(Entry, nullptr);
+    std::vector<llvm::Function *> Callees;
+    for (auto &I : Entry->front())
+      if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+        Callees.push_back(Call->getCalledFunction());
+    ASSERT_EQ(Callees.size(), 3u);
+    for (auto *Callee : Callees)
+      ASSERT_NE(Callee, nullptr);
+    ASSERT_NE(Callees[0], Callees[1]);
+    const auto &Obs = Result.Sources->Observations;
+    EXPECT_EQ(Obs[4 * Shard].Function, Base + 0x1000u);
+    EXPECT_EQ(Obs[4 * Shard].Occurrence.Sequence, 3);
+    EXPECT_TRUE(Obs[4 * Shard].ExpressionDerived);
+    EXPECT_EQ(Obs[4 * Shard].Value, Callees[1]->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 1].Value, Callees[0]->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 2].Value, Entry->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 3].Value, Callees[1]->front().getTerminator());
+    EXPECT_FALSE(Obs[4 * Shard + 3].ExpressionDerived);
+    auto &Functions = Result.Sources->Functions;
+    EXPECT_EQ(Functions[Base + 0x1000], Entry);
+    EXPECT_EQ(Functions[Base + 0x2000], Callees[0]);
+    EXPECT_EQ(Functions[Base + 0x3000], Callees[1]);
+    EXPECT_EQ(Functions[Base + 0x4000], Callees[2]);
   }
 }
 

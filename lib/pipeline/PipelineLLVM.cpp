@@ -24,12 +24,16 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/StackSizeMain.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/Instruction.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ValueHandle.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Linker/Linker.h"
 #include "llvm/Support/Error.h"
@@ -59,63 +63,83 @@ namespace {
 /// They are discarded immediately after parsing its bitcode; transforms and
 /// linking use weak LLVM handles again, never stale instruction ordinals.
 struct SerializedSources {
+  // A name identifies an external symbol across the link. A local name
+  // can change, and two unnamed functions have the same empty spelling.
   std::map<va_t, std::string> Functions;
+  std::map<va_t, size_t> LocalBodies;
   struct Observation {
     va_t Entry;
     sigs::LibraryOccurrence Occurrence;
-    std::string Function;
     size_t Instruction;
     bool ExpressionDerived;
   };
   std::vector<Observation> Observations;
 };
 
+bool needsLocalSourceAnchor(const llvm::Function &F) {
+  return !F.isDeclaration() && (!F.hasName() || F.hasLocalLinkage());
+}
+
 SerializedSources serializeSources(const LLVMSourceMap &Sources,
                                    const llvm::Module &Module) {
   SerializedSources Result;
-  std::map<const llvm::Instruction *, size_t> Ordinals;
+  // Number instructions across this module. A function name and a local
+  // ordinal give the same key to the first instruction of every unnamed body.
+  llvm::DenseMap<const llvm::Function *, size_t> Locals;
+  llvm::DenseMap<const llvm::Instruction *, size_t> Ordinals;
   for (const auto &Function : Module) {
-    size_t Index = 0;
-    for (const auto &Block : Function)
-      for (const auto &Instruction : Block)
-        Ordinals[&Instruction] = Index++;
+    if (needsLocalSourceAnchor(Function))
+      Locals.try_emplace(&Function, Locals.size());
+    if (!Sources.Observations.empty())
+      for (const auto &Block : Function)
+        for (const auto &Instruction : Block)
+          Ordinals.try_emplace(&Instruction, Ordinals.size());
   }
-  for (const auto &[Entry, Handle] : Sources.Functions)
-    if (auto *Function = llvm::dyn_cast_or_null<llvm::Function>(Handle);
-        Function && Function->getParent() == &Module)
+  for (const auto &[Entry, Handle] : Sources.Functions) {
+    auto *Function = llvm::dyn_cast_or_null<llvm::Function>(Handle);
+    if (!Function || Function->getParent() != &Module)
+      continue;
+    if (auto It = Locals.find(Function); It != Locals.end())
+      Result.LocalBodies.emplace(Entry, It->second);
+    else if (Function->hasName())
       Result.Functions.emplace(Entry, Function->getName().str());
+  }
   for (const auto &Source : Sources.Observations) {
     auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(Source.Value);
     auto Found = Ordinals.find(Instruction);
     if (!Instruction || Found == Ordinals.end())
       continue;
     Result.Observations.push_back({Source.Function, Source.Occurrence,
-                                   Instruction->getFunction()->getName().str(),
                                    Found->second, Source.ExpressionDerived});
   }
   return Result;
 }
 
+using LocalSourceAnchors = std::vector<std::pair<va_t, llvm::WeakTrackingVH>>;
+
 void restoreSources(const SerializedSources &Sources, llvm::Module &Module,
-                    LLVMSourceMap &Result) {
-  std::map<std::string, std::vector<llvm::Instruction *>> Instructions;
+                    LLVMSourceMap &Result, LocalSourceAnchors &Anchors) {
+  std::vector<llvm::Function *> Locals;
+  std::vector<llvm::Instruction *> Instructions;
   for (auto &Function : Module) {
-    auto &At = Instructions[Function.getName().str()];
-    for (auto &Block : Function)
-      for (auto &Instruction : Block)
-        At.push_back(&Instruction);
+    if (needsLocalSourceAnchor(Function))
+      Locals.push_back(&Function);
+    if (!Sources.Observations.empty())
+      for (auto &Block : Function)
+        for (auto &Instruction : Block)
+          Instructions.push_back(&Instruction);
   }
   for (const auto &[Entry, Name] : Sources.Functions)
     if (auto *Function = Module.getFunction(Name))
       Result.Functions[Entry] = Function;
-  for (const auto &Source : Sources.Observations) {
-    auto Function = Instructions.find(Source.Function);
-    if (Function != Instructions.end() &&
-        Source.Instruction < Function->second.size())
+  for (const auto &[Entry, Index] : Sources.LocalBodies)
+    if (Index < Locals.size())
+      Anchors.emplace_back(Entry, &Locals[Index]->getEntryBlock());
+  for (const auto &Source : Sources.Observations)
+    if (Source.Instruction < Instructions.size())
       Result.Observations.push_back({Source.Entry, Source.Occurrence,
-                                     Function->second[Source.Instruction],
+                                     Instructions[Source.Instruction],
                                      Source.ExpressionDerived});
-  }
 }
 
 bool isFatalOptimizationStop(OptimizationStopReason Stop) {
@@ -508,10 +532,11 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         return Result;
       }
       Phase = "shard " + std::to_string(S) + " linking";
+      LocalSourceAnchors Anchors;
       if (Shards[S].Sources) {
         if (!Result.Sources)
           Result.Sources = std::make_shared<LLVMSourceMap>();
-        restoreSources(*Shards[S].Sources, **Module, *Result.Sources);
+        restoreSources(*Shards[S].Sources, **Module, *Result.Sources, Anchors);
         LinkedFunctionNames.insert(Shards[S].Sources->Functions.begin(),
                                    Shards[S].Sources->Functions.end());
       }
@@ -519,6 +544,12 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         Result.Error = "LLVM " + Phase + " failed";
         return Result;
       }
+      // The linker moves blocks out of the old Function. Its entry block
+      // follows the body even when a local symbol is renamed or anonymous.
+      for (const auto &[Entry, Handle] : Anchors)
+        if (auto *Block = llvm::dyn_cast_or_null<llvm::BasicBlock>(Handle);
+            Block && Block->getModule() == Linked.get())
+          Result.Sources->Functions[Entry] = Block->getParent();
       ++LinkedShards;
     }
     if (LinkedShards != NumShards) {
