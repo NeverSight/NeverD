@@ -1284,6 +1284,34 @@ TEST(SymExpr, ReadabilityCostCountsEveryPrintedUse) {
   EXPECT_EQ(Ctx.readabilityCost(Ctx.mkNeg(Shared)), 4u);
 }
 
+TEST(SymExpr, ReadabilityAndPrintingAgreeAtSignedWordBoundaries) {
+  for (unsigned W : {1u, 2u, 63u, 64u, 65u, 127u, 128u, 129u, 257u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Check = [&](const llvm::APInt &K) {
+      auto Term = C.mkMul(C.mkConst(K), Y);
+      auto Sum = C.mkAdd(C.mkNeg(X), Term);
+      const bool Negative = K.isNegative() && !K.isMinSignedValue();
+      EXPECT_EQ(C.toString(Term).starts_with("-"), Negative);
+      // The most negative coefficient stays unsigned and can lead
+      // the sum, absorbing the unary minus on x into a subtraction.
+      EXPECT_EQ(C.toString(Sum).starts_with("-x "), Negative);
+      EXPECT_EQ(C.readabilityCost(Sum),
+                C.readabilityCost(Term) + 2 + (Negative && !K.isAllOnes()));
+    };
+    const auto Min = llvm::APInt::getSignMask(W);
+    Check(Min);
+    Check(llvm::APInt::getAllOnes(W));
+    if (W > 1) {
+      Check(Min - 1);
+      Check(Min + 1);
+    }
+    if (W > 65)
+      Check(Min | llvm::APInt::getOneBitSet(W, 64));
+  }
+}
+
 TEST(SymExpr, CollectVarsReportsEveryReachableVariableOnce) {
   SymContext Ctx;
   SymRef X = Ctx.mkVar("x", W32);
