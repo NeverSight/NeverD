@@ -94,6 +94,15 @@ struct ExceptionInfo {
   ExceptionParseStatus AggregatedParseStatus = ExceptionParseStatus::Complete;
   bool HasAggregatedSummary = false;
 
+  /// Only these range starts can be continuations. The first record's
+  /// current parse status and any independent entry still decide a hit.
+  /// An index supplied without rebuildIndex() has no such filter.
+  struct ContinuationRecord {
+    va_t Begin;
+    size_t Index;
+  };
+  std::optional<std::vector<ContinuationRecord>> PossibleContinuations;
+
   /// Preserve the compatibility state of decoders that have not adopted
   /// structured provenance yet.
   ///
@@ -168,13 +177,55 @@ struct ExceptionInfo {
       Models.push_back(Model);
   }
 
+  static bool isContinuationRange(const ExceptionFunction &F) {
+    return F.Kind != RuntimeFunctionKind::Primary ||
+           (F.FunctionEntry && F.FunctionEntry != F.CodeRange.Begin);
+  }
+
   void rebuildIndex() {
+    // Break ties by original position so that equal ranges keep their order.
+    // A strictly ordered index of the right size already covers every record.
+    const auto Before = [&](size_t A, size_t B) {
+      const auto &RA = Functions[A].CodeRange;
+      const auto &RB = Functions[B].CodeRange;
+      if (RA.Begin != RB.Begin)
+        return RA.Begin < RB.Begin;
+      if (RA.size() != RB.size())
+        return RA.size() < RB.size();
+      return A < B;
+    };
+    const bool Ordered =
+        FunctionIndex.size() == Functions.size() &&
+        std::all_of(FunctionIndex.begin(), FunctionIndex.end(),
+                    [&](size_t I) { return I < Functions.size(); }) &&
+        std::adjacent_find(FunctionIndex.begin(), FunctionIndex.end(),
+                           [&](size_t A, size_t B) { return !Before(A, B); }) ==
+            FunctionIndex.end();
+    if (!Ordered) {
+      FunctionIndex.resize(Functions.size());
+      for (size_t I = 0; I < Functions.size(); ++I)
+        FunctionIndex[I] = I;
+      if (!std::is_sorted(FunctionIndex.begin(), FunctionIndex.end(), Before))
+        std::sort(FunctionIndex.begin(), FunctionIndex.end(), Before);
+    }
+
     MaxCodeSize = 0;
+    if (!PossibleContinuations)
+      PossibleContinuations.emplace();
+    auto &Starts = *PossibleContinuations;
+    Starts.clear();
     PrimaryFunctionEntries.clear();
     PrimaryFunctionEntries.reserve(Functions.size());
-    for (const ExceptionFunction &F : Functions) {
+    std::optional<va_t> Previous;
+    for (size_t I : FunctionIndex) {
+      const ExceptionFunction &F = Functions[I];
       if (F.CodeRange.size() > MaxCodeSize)
         MaxCodeSize = F.CodeRange.size();
+      // findFunctionEntry selects the first range at a given start, even
+      // when that range is malformed or empty.
+      if (Previous != F.CodeRange.Begin && isContinuationRange(F))
+        Starts.push_back({F.CodeRange.Begin, I});
+      Previous = F.CodeRange.Begin;
       if (F.Kind != RuntimeFunctionKind::Primary || !F.CodeRange.isValid() ||
           F.ParseStatus == ExceptionParseStatus::Malformed)
         continue;
@@ -188,37 +239,6 @@ struct ExceptionInfo {
     PrimaryFunctionEntries.erase(std::unique(PrimaryFunctionEntries.begin(),
                                              PrimaryFunctionEntries.end()),
                                  PrimaryFunctionEntries.end());
-    // The order a rebuild makes: by start, then size, then position, which
-    // the stable sort keeps among equals.  An index already in it with one
-    // entry per record, as when no range changed since the last rebuild, is
-    // that order already.
-    const auto Before = [&](size_t A, size_t B) {
-      const auto &RA = Functions[A].CodeRange;
-      const auto &RB = Functions[B].CodeRange;
-      if (RA.Begin != RB.Begin)
-        return RA.Begin < RB.Begin;
-      if (RA.size() != RB.size())
-        return RA.size() < RB.size();
-      return A < B;
-    };
-    if (FunctionIndex.size() == Functions.size() &&
-        std::all_of(FunctionIndex.begin(), FunctionIndex.end(),
-                    [&](size_t I) { return I < Functions.size(); }) &&
-        std::adjacent_find(FunctionIndex.begin(), FunctionIndex.end(),
-                           [&](size_t A, size_t B) { return !Before(A, B); }) ==
-            FunctionIndex.end())
-      return;
-    FunctionIndex.resize(Functions.size());
-    for (size_t I = 0; I < Functions.size(); ++I)
-      FunctionIndex[I] = I;
-    std::stable_sort(FunctionIndex.begin(), FunctionIndex.end(),
-                     [&](size_t A, size_t B) {
-                       const auto &RA = Functions[A].CodeRange;
-                       const auto &RB = Functions[B].CodeRange;
-                       if (RA.Begin != RB.Begin)
-                         return RA.Begin < RB.Begin;
-                       return RA.size() < RB.size();
-                     });
   }
 
   const ExceptionFunction *findFunction(va_t Address) const {
@@ -383,13 +403,24 @@ struct ExceptionInfo {
   }
 
   bool isFunctionContinuationAt(va_t Address) const {
+    const ExceptionFunction *F;
+    if (PossibleContinuations) {
+      const auto &Starts = *PossibleContinuations;
+      const auto It = std::lower_bound(
+          Starts.begin(), Starts.end(), Address,
+          [](const ContinuationRecord &R, va_t A) { return R.Begin < A; });
+      if (It == Starts.end() || It->Begin != Address ||
+          It->Index >= Functions.size())
+        return false;
+      F = &Functions[It->Index];
+    } else {
+      F = findFunctionEntry(Address);
+    }
     if (hasPrimaryFunctionEntry(Address))
       return false;
-    const ExceptionFunction *F = findFunctionEntry(Address);
-    return F && F->CodeRange.isValid() &&
+    return F && F->CodeRange.Begin == Address && F->CodeRange.isValid() &&
            F->ParseStatus != ExceptionParseStatus::Malformed &&
-           (F->Kind != RuntimeFunctionKind::Primary ||
-            (F->FunctionEntry && F->FunctionEntry != Address));
+           isContinuationRange(*F);
   }
 
   /// First runtime-function whose Begin is strictly greater than Address.

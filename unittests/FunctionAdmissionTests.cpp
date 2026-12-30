@@ -164,6 +164,36 @@ TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
     }
 }
 
+TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
+  const auto Check = [](Arch Target, InstructionMode Mode, bool Tagged) {
+    BinaryImage Img;
+    Img.Arch = Target;
+    Img.Mode = Mode;
+    for (va_t Address : {0x1000u, 0x1001u}) {
+      Img.ContinuationCodeStarts = {Address};
+      EXPECT_TRUE(Img.isFunctionContinuationAt(Address));
+      EXPECT_EQ(Img.isFunctionContinuationAt(Address ^ 1), Tagged);
+      EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
+    }
+    Img.ContinuationCodeStarts.clear();
+    ExceptionFunction F;
+    F.Kind = RuntimeFunctionKind::Chained;
+    F.CodeRange = {0x1000, 0x1020};
+    Img.ExceptionMetadata.Functions.push_back(F);
+    Img.ExceptionMetadata.rebuildIndex();
+    EXPECT_TRUE(Img.isFunctionContinuationAt(0x1000));
+    EXPECT_EQ(Img.isFunctionContinuationAt(0x1001), Tagged);
+    EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
+  };
+  Check(Arch::X64, InstructionMode::Default, false);
+  Check(Arch::ARM, InstructionMode::ARM, false);
+  Check(Arch::ARM, InstructionMode::Thumb, true);
+  Check(Arch::ARM, InstructionMode::MixedARMThumb, true);
+  Check(Arch::MIPS32, InstructionMode::MIPSClassic, false);
+  Check(Arch::MIPS32EL, InstructionMode::MIPS16, true);
+  Check(Arch::MIPS32, InstructionMode::MicroMIPS, true);
+}
+
 TEST(FunctionAdmission, UnwindRecordOrderDoesNotVetoSelectedCode) {
   constexpr va_t Primary = 0x140001000;
   constexpr va_t NonLeaf = 0x140001010;

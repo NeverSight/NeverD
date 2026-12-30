@@ -113,6 +113,61 @@ TEST(SEHRecordTries, ACatchAllRepeatedOverItsRangeIsOneTry) {
                    {0, 0x1010, 0x1020}}));
 }
 
+TEST(ExceptionInfoIndex, ContinuationsRespectTheFirstRangeAndPrimaryEntries) {
+  ExceptionInfo Info;
+  const auto Add = [&](va_t Begin, va_t End, RuntimeFunctionKind Kind,
+                       va_t Entry = 0) {
+    ExceptionFunction F;
+    F.CodeRange = {Begin, End};
+    F.Kind = Kind;
+    F.FunctionEntry = Entry;
+    Info.Functions.push_back(F);
+  };
+  using Kind = RuntimeFunctionKind;
+  Add(0x2200, 0x2220, Kind::Chained);
+  Add(0x2100, 0x2110, Kind::Primary, 0x20f0);
+  Add(0x2000, 0x2020, Kind::Fragment);
+  Add(0x2000, 0x2010, Kind::Chained);
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  Add(0x2300, 0x2310, Kind::Chained);
+  Add(0x2300, 0x2320, Kind::Primary);
+  Add(0x2400, 0x2400, Kind::Fragment);
+  Add(0x2500, 0x2508, Kind::Fragment);
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Partial;
+  Info.rebuildIndex();
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x20f0));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2100));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2200));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2201));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2300));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2400));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2500));
+  // Language data can be resolved after the ranges have been indexed.
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2500));
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Complete;
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2500));
+  // The range order is unchanged. The index must still pick up a change
+  // to a record's role, entry or parse status.
+  Info.Functions[0].Kind = Kind::Primary;
+  Info.Functions[1].FunctionEntry = 0;
+  Info.Functions[3].ParseStatus = ExceptionParseStatus::Complete;
+  Info.rebuildIndex();
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2100));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2200));
+  ExceptionInfo Manual;
+  Manual.Functions = Info.Functions;
+  Manual.FunctionIndex = Info.FunctionIndex;
+  Manual.PrimaryFunctionEntries = Info.PrimaryFunctionEntries;
+  EXPECT_TRUE(Manual.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Manual.isFunctionContinuationAt(0x2300));
+  Info.Functions.clear();
+  Info.rebuildIndex();
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2000));
+}
+
 TEST(ExceptionInfoIndex, RebuildKeepsAnIndexInOrderAndPlacesChangedRanges) {
   ExceptionInfo Info;
   const auto Add = [&](va_t Begin, va_t End) {

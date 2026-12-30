@@ -2268,14 +2268,19 @@ struct BinaryImage {
     return true;
   }
 
-  /// A mode-tagged Thumb address and its instruction VA have the same owner.
+  /// A mode-tagged address and its instruction VA have the same owner.
   bool isFunctionContinuationAt(va_t Addr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
-    return ContinuationCodeStarts.count(Addr) ||
-           ContinuationCodeStarts.count(Normalized) ||
-           (normalizeCodeAddress(Normalized | 1, Arch, Mode) == Normalized &&
-            ContinuationCodeStarts.count(Normalized | 1)) ||
-           ExceptionMetadata.isFunctionContinuationAt(Normalized);
+    if (!ContinuationCodeStarts.empty()) {
+      if (ContinuationCodeStarts.count(Normalized))
+        return true;
+      const va_t Tagged = Normalized | 1;
+      if (Tagged != Normalized &&
+          normalizeCodeAddress(Tagged, Arch, Mode) == Normalized &&
+          ContinuationCodeStarts.count(Tagged))
+        return true;
+    }
+    return ExceptionMetadata.isFunctionContinuationAt(Normalized);
   }
 
   /// True when p Addr is an authenticated callable entry, rather than merely
