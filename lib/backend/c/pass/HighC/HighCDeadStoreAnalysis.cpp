@@ -170,14 +170,6 @@ void collectExprVars(const HighExpr &E, std::set<std::string> &Out,
   });
 }
 
-void collectLoadAddrVars(const HighExpr &E, std::set<std::string> &Out,
-                         VarNameFn VarFn) {
-  walkExprNodes(E, [&](const HighExpr &Ex) {
-    if (Ex.Kind == ExprKind::Load && !Ex.Operands.empty())
-      collectExprVars(*Ex.Operands[0], Out, VarFn);
-  });
-}
-
 // Memory is observable through a parameter, a global, or an escaped frame
 // address even when this function never reloads it. Only private frame slots
 // can participate in this emitter's store elimination. Reject unknown aliases,
@@ -337,8 +329,24 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
   State.AddressKeys.clear();
   State.CanElideFrameStores = false;
 
+  // Keep one entry per occurrence in the original walk. A shared load
+  // may belong to a dead store and a live statement, or appear in a filter.
+  struct MemoryAccess {
+    const HighExpr *Address;
+    const HighStmt *Reader;
+  };
+  llvm::SmallVector<MemoryAccess, 8> Accesses;
+  llvm::SmallVector<const HighStmt *, 4> Stores;
+  ExprDefinitions Defs;
   bool HasOrderedMemory = false;
   walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+        S.Dst->Kind == ExprKind::Var)
+      Defs.add(S.Dst->Var, S.Val.get());
+    if (S.Kind == StmtKind::Store && S.StoreAddr) {
+      Stores.push_back(&S);
+      Accesses.push_back({S.StoreAddr.get(), nullptr});
+    }
     if (S.MemoryOrdering != NdMemoryOrdering::None ||
         S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
       HasOrderedMemory = true;
@@ -349,106 +357,56 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
         if (Node.MemoryOrdering != NdMemoryOrdering::None ||
             Node.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           HasOrderedMemory = true;
+        const bool Load = Node.Kind == ExprKind::Load;
+        if ((Load || Node.Kind == ExprKind::Store) && !Node.Operands.empty())
+          Accesses.push_back(
+              {Node.Operands.front().get(), Load ? &S : nullptr});
       });
     });
-  });
-
-  ExprDefinitions Defs;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-        S.Dst->Kind == ExprKind::Var)
-      Defs.add(S.Dst->Var, S.Val.get());
   });
   State.CanElideFrameStores =
       !HasOrderedMemory && hasOnlyPrivateFrameMemory(Func, Defs);
 
-  auto RecordAddress = [&](const HighExpr &Addr) {
-    auto Reduced = reduceAddr(Addr, Defs);
-    State.AddressKeys[&Addr] =
-        Reduced ? reducedAddrKey(*Reduced) : ExprFn(Addr);
-  };
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Store && S.StoreAddr)
-      RecordAddress(*S.StoreAddr);
-    forEachExprAndFilter(S, [&](const ExprPtr &Expr) {
-      if (!Expr)
-        return;
-      walkExprNodes(*Expr, [&](const HighExpr &Node) {
-        if ((Node.Kind == ExprKind::Load || Node.Kind == ExprKind::Store) &&
-            !Node.Operands.empty())
-          RecordAddress(*Node.Operands[0]);
-      });
-    });
-  });
-
+  // Addresses can use definitions later in the walk. Reduce each occurrence
+  // after collecting every definition, before asking for live load names.
   std::set<ReducedAddrKey> ReducedLoads;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExprAndFilter(S, [&](const ExprPtr &E) {
-      if (!E)
-        return;
-      walkExprNodes(*E, [&](const HighExpr &Expr) {
-        if (Expr.Kind == ExprKind::Load && !Expr.Operands.empty())
-          if (auto Addr = reduceAddr(*Expr.Operands[0], Defs))
-            ReducedLoads.insert(keyOf(*Addr));
-      });
-    });
-  });
+  for (const auto &[Address, Reader] : Accesses) {
+    auto Reduced = reduceAddr(*Address, Defs);
+    State.AddressKeys[Address] =
+        Reduced ? reducedAddrKey(*Reduced) : ExprFn(*Address);
+    if (Reader && Reduced)
+      ReducedLoads.insert(keyOf(*Reduced));
+  }
 
   std::set<std::string> LoadVars;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExprAndFilter(S, [&](const ExprPtr &E) {
-      if (E)
-        collectLoadAddrVars(*E, LoadVars, VarFn);
-    });
-  });
+  for (const auto &[Address, Reader] : Accesses)
+    if (Reader)
+      collectExprVars(*Address, LoadVars, VarFn);
 
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::Store || !S.StoreAddr)
-      return;
-    if (!State.CanElideFrameStores)
-      return;
-    if (S.MemoryOrdering != NdMemoryOrdering::None)
-      return;
-    std::set<std::string> AddrVars;
-    collectExprVars(*S.StoreAddr, AddrVars, VarFn);
-    bool AnyLoaded = false;
-    for (auto &V : AddrVars) {
-      if (LoadVars.count(V)) {
-        AnyLoaded = true;
-        break;
-      }
+  if (State.CanElideFrameStores)
+    for (const HighStmt *S : Stores) {
+      std::set<std::string> AddrVars;
+      collectExprVars(*S->StoreAddr, AddrVars, VarFn);
+      if (!AddrVars.empty() &&
+          std::none_of(
+              AddrVars.begin(), AddrVars.end(),
+              [&](const auto &Name) { return LoadVars.count(Name); }) &&
+          !matchesReducedAddr(*S->StoreAddr, Defs, ReducedLoads))
+        State.DeadStmts.insert(S);
     }
-    if (!AnyLoaded && !AddrVars.empty() &&
-        !matchesReducedAddr(*S.StoreAddr, Defs, ReducedLoads))
-      State.DeadStmts.insert(&S);
-  });
 
   std::set<std::string> LoadedAddrs;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S))
-      return;
-    forEachExprAndFilter(S, [&](const ExprPtr &E) {
-      if (E)
-        walkExprNodes(*E, [&](const HighExpr &Expr) {
-          if (Expr.Kind == ExprKind::Load && !Expr.Operands.empty())
-            LoadedAddrs.insert(ExprFn(*Expr.Operands[0]));
-        });
-    });
-  });
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S))
-      return;
-    if (S.Kind != StmtKind::Store || !S.StoreAddr)
-      return;
-    if (!State.CanElideFrameStores)
-      return;
-    if (S.MemoryOrdering != NdMemoryOrdering::None)
-      return;
-    std::string Addr = ExprFn(*S.StoreAddr);
-    if (!LoadedAddrs.count(Addr) &&
-        !matchesReducedAddr(*S.StoreAddr, Defs, ReducedLoads))
-      State.DeadStmts.insert(&S);
-  });
+  for (const auto &[Address, Reader] : Accesses)
+    if (Reader && !State.DeadStmts.count(Reader))
+      LoadedAddrs.insert(ExprFn(*Address));
+  if (State.CanElideFrameStores)
+    for (const HighStmt *S : Stores) {
+      if (State.DeadStmts.count(S))
+        continue;
+      if (!LoadedAddrs.count(ExprFn(*S->StoreAddr)) &&
+          !matchesReducedAddr(*S->StoreAddr, Defs, ReducedLoads))
+        State.DeadStmts.insert(S);
+    }
 
   // A plain assignment none of whose values a live statement reads is dead,
   // and what it reads is read once less. Removing one only lowers the counts,

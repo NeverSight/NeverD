@@ -391,6 +391,58 @@ HighStmt ret(ExprPtr Value) {
   return Result;
 }
 
+TEST(HighCStoreForwarding, SharedLoadKeepsEachStatementAndFilterUse) {
+  const auto Word = NdType::makeInt(8, false);
+  MedVar Address;
+  Address.Kind = MedVar::Temp;
+  Address.Id = 7;
+  Address.Size = 8;
+  Address.TheArch = Arch::X64;
+  HighStmt Setup;
+  Setup.Kind = StmtKind::Assign;
+  Setup.Dst = HighExpr::makeVar(Address, Word);
+  Setup.Val = frameSlot(8);
+  auto Load = HighExpr::makeLoad(frameSlot(16), Word);
+
+  // In straight-line code the store dies and the return keeps its read.
+  // Ordered memory or a protected region keeps the store too.
+  HighStmt Region;
+  Region.Kind = StmtKind::SEHTry;
+  Region.Body.push_back(ret(Load));
+  Region.EHClauses.emplace_back();
+  Region.EHClauses.front().FilterValue = Load;
+  Region.EHClauseBodies.push_back({ret(HighExpr::makeConst(0, 8))});
+  HighFunc Func;
+  Func.FrameSize = 16;
+  HighCAnalysisState State;
+  enum class Mode { Plain, Ordered, Protected };
+  for (Mode M : {Mode::Plain, Mode::Ordered, Mode::Protected, Mode::Plain}) {
+    SCOPED_TRACE(static_cast<unsigned>(M));
+    const bool Private = M == Mode::Plain;
+    Func.Body = {Setup, store(Setup.Dst, Load),
+                 M == Mode::Protected ? Region : ret(Load)};
+    Load->MemoryOrdering =
+        M == Mode::Ordered ? NdMemoryOrdering::Acquire : NdMemoryOrdering::None;
+    std::vector<const HighExpr *> Visits;
+    analyzeDeadStores(
+        State, Func, [](const MedVar &V) { return "v" + std::to_string(V.Id); },
+        [&](const HighExpr &Expr) {
+          Visits.push_back(&Expr);
+          return std::string("slot");
+        });
+    EXPECT_EQ(State.CanElideFrameStores, Private);
+    EXPECT_EQ(State.DeadStmts.count(&Func.Body[0]), Private);
+    EXPECT_EQ(State.DeadStmts.count(&Func.Body[1]), Private);
+    EXPECT_EQ(State.DeadVars.count("v7"), Private);
+    EXPECT_EQ(State.AddressKeys.size(), 2u);
+    const std::vector<const HighExpr *> Expected(M == Mode::Protected ? 3
+                                                 : Private            ? 1
+                                                                      : 2,
+                                                 Load->Operands.front().get());
+    EXPECT_EQ(Visits, Expected);
+  }
+}
+
 TEST(HighCStoreForwarding, BitwiseOperandsParenthesizeComparisons) {
   auto U64 = NdType::makeInt(8, false);
   for (NdOp Bitwise : {NdOp::INT_AND, NdOp::INT_OR, NdOp::INT_XOR}) {
