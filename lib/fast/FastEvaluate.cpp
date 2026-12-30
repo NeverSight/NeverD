@@ -30,6 +30,7 @@
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/GraphCycles.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -2496,6 +2497,276 @@ static bool isPreparedValue(const ValueGraph &Values, Value V) {
   return !Values.isStackRelative(N.A) ||
          (Values.isStack(N.A) &&
           Values.stackOffset(N.A) >= Values.node(N.A).Size);
+}
+
+Value neverd::fast::cellAtEnd(const RegisterModel &Registers,
+                              const FunctionBody &Body, ValueGraph &Values,
+                              uint32_t Block, uint32_t Cell) {
+  const BlockBody &B = Body.Blocks[Block];
+  for (const CellValue &Out : Body.outs(B))
+    if (Out.Cell == Cell)
+      return Out.V;
+  const unsigned Width = Registers.cellBytes(Cell);
+  if (Cell < 64 ? (B.Lost >> Cell) & 1
+                : B.WideLost && !Registers.CallPreserved[Cell]) {
+    // What a call of the block left there.
+    const uint32_t Results[3] = {Registers.IntegerResult,
+                                 Registers.IntegerResultHigh,
+                                 Registers.FloatResult};
+    for (unsigned K = 0; K < 3; ++K)
+      if (Cell == Results[K] && B.ResultOf[K] != NoStatement)
+        return Values.result(B.ResultOf[K], K, Width);
+    return Values.clobbered(B.LastCall, Cell, Width);
+  }
+  for (const CellValue &Fact : Body.known(B))
+    if (Fact.Cell == Cell)
+      return Fact.V;
+  return Values.entry(Cell, Block, Width);
+}
+
+namespace {
+
+// The consecutive bytes that initialize a local string through its
+// terminator. Do not extend the buffer to an adjacent local merely because
+// another byte-sized variable follows it.
+uint32_t initializedStringBytes(const FunctionGraph &Graph,
+                                const FunctionBody &Body,
+                                const ValueGraph &Values, uint32_t Call,
+                                int64_t Base) {
+  uint32_t At = Body.Statements[Call].Block;
+  uint32_t End = Call;
+  int64_t Next = 0;
+  uint32_t Span = 0;
+  unsigned Budget = fast::limits::kMaxSourceValues;
+  for (unsigned Depth = 0; Depth < fast::limits::kMaxGuardChain; ++Depth) {
+    const BlockBody &B = Body.Blocks[At];
+    while (End > B.FirstStatement) {
+      if (Budget-- == 0)
+        return 0;
+      const Statement &S = Body.Statements[--End];
+      if (!S.ChangesMemory)
+        continue;
+      if (S.Kind != StatementKind::Store || S.Space || S.Size != 1 ||
+          !Values.isStack(S.A))
+        return 0;
+      const int64_t Offset = Values.stackOffset(S.A);
+      if (Offset < Base || Offset >= 0)
+        return 0;
+      if (!Span) {
+        if (Values.asConstant(S.B) != 0)
+          return 0;
+        Span = static_cast<uint32_t>(Offset - Base + 1);
+      } else if (Offset != Next)
+        return 0;
+      if (Offset == Base)
+        return Span;
+      Next = Offset - 1;
+    }
+    const Block &G = Graph.Blocks[At];
+    if (G.PredCount != 1 || G.ExceptionEntry || At == Graph.Entry)
+      break;
+    At = Graph.preds(G).front();
+    const BlockBody &Pred = Body.Blocks[At];
+    End = Pred.FirstStatement + Pred.StatementCount;
+  }
+  return 0;
+}
+
+// Use equality only on its own edge, with the value the register
+// actually carries across it. A delay slot can replace the tested value.
+Value indexOnEdge(const FunctionGraph &Graph, const FunctionBody &Body,
+                  const ValueGraph &Values, uint32_t Pred, uint32_t To,
+                  Value V) {
+  const Block &P = Graph.Blocks[Pred];
+  const auto Statements = Body.statements(Body.Blocks[Pred]);
+  if ((P.Taken == To) == (P.Next == To) || P.CaseCount || Statements.empty() ||
+      Statements.back().Kind != StatementKind::Branch)
+    return V;
+  const Value Test = Statements.back().A;
+  if (!Values.isOperation(Test,
+                          P.Taken == To ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL))
+    return V;
+  const ValueNode &C = Values.node(Test);
+  if (C.A != V && C.B != V)
+    return V;
+  const Value Other = C.A == V ? C.B : C.A;
+  if (Values.isConstant(Other) && !Values.node(Other).Aux &&
+      Values.node(Other).Size == Values.node(V).Size)
+    return Other;
+  return V;
+}
+
+// A branch can append one byte and increment an index, or leave it alone.
+// At a join keep the displacement common to every path and the largest
+// constant reached on any path. A length contributes only an observed span.
+struct FrameIndices {
+  uint32_t Bias = 0;
+  uint32_t Last = 0;
+  uint32_t StringBytes = 0;
+};
+
+std::optional<FrameIndices>
+frameByteRange(const RegisterModel &Registers, const ImageNames &Names,
+               const FunctionGraph &Graph, const FunctionBody &Body,
+               ValueGraph &Values, Value Index, int64_t Offset) {
+  // Paths that append individual bytes repeatedly meet at the same
+  // register. Visit each value once. A revisit before it is known is a
+  // cycle, for which this proof gives no range.
+  const unsigned Word = Registers.AddressBytes;
+  llvm::SmallDenseMap<Value, std::optional<FrameIndices>, 16> Seen;
+  auto Visit = [&](auto &&Self, Value V) -> std::optional<FrameIndices> {
+    if (auto It = Seen.find(V); It != Seen.end())
+      return It->second;
+    if (Seen.size() >= fast::limits::kMaxSourceValues)
+      return std::nullopt;
+    Seen.try_emplace(V, std::nullopt);
+    // cellAtEnd can grow the value graph.
+    const ValueNode N = Values.node(V);
+    if (N.Size != Word)
+      return std::nullopt;
+    FrameIndices Range;
+    if (const auto C = Values.asConstant(V)) {
+      if (*C > INT32_MAX)
+        return std::nullopt;
+      Range.Last = static_cast<uint32_t>(*C);
+    } else if (N.Kind == ValueKind::Entry) {
+      const Block &B = Graph.Blocks[N.B];
+      if (B.Dominator == NoBlock || B.ExceptionEntry || !B.PredCount ||
+          B.PredCount > fast::limits::kMaxSourceValues)
+        return std::nullopt;
+      Range.Bias = UINT32_MAX;
+      for (uint32_t Pred : Graph.preds(B)) {
+        if (!Body.Blocks[Pred].Evaluated)
+          return std::nullopt;
+        const Value Out = cellAtEnd(Registers, Body, Values, Pred, N.A);
+        const auto Path =
+            Self(Self, indexOnEdge(Graph, Body, Values, Pred, N.B, Out));
+        if (!Path)
+          return std::nullopt;
+        Range.Bias = std::min(Range.Bias, Path->Bias);
+        Range.Last = std::max(Range.Last, Path->Last);
+        Range.StringBytes = std::max(Range.StringBytes, Path->StringBytes);
+      }
+    } else if (Values.isOperation(V, NdOp::INT_ADD)) {
+      const bool Left = Values.isConstant(N.A);
+      const Value Delta = Left ? N.A : N.B;
+      const auto Add = Values.asConstant(Delta);
+      if (!Add || Values.node(Delta).Size != Word)
+        return std::nullopt;
+      const auto Base = Self(Self, Left ? N.B : N.A);
+      if (!Base || Base->StringBytes || *Add > INT32_MAX - Base->Last)
+        return std::nullopt;
+      Range.Bias = Base->Bias + static_cast<uint32_t>(*Add);
+      Range.Last = Base->Last + static_cast<uint32_t>(*Add);
+    } else if (N.Kind == ValueKind::Result && N.B == 0) {
+      // On normal return from strlen(buf), buf + length addresses the
+      // terminator in that same object. A different argument or a truncated
+      // result gives no such guarantee.
+      const Statement &S = Body.Statements[N.A];
+      if (S.Kind != StatementKind::Call || S.A || !S.ThroughSlot ||
+          Registers.IntegerArguments.empty() || Body.operands(S).empty())
+        return std::nullopt;
+      const std::string *Name = Names.importAt(S.Target);
+      const Value Arg = Body.operands(S).front();
+      if (!Name || *Name != "strlen" || !Values.isStack(Arg) ||
+          Values.node(Arg).Size != Word || Values.stackOffset(Arg) != Offset)
+        return std::nullopt;
+      Range.StringBytes = std::max(
+          1u, initializedStringBytes(Graph, Body, Values, N.A, Offset));
+    } else {
+      return std::nullopt;
+    }
+    Seen[V] = Range;
+    return Range;
+  };
+  return Visit(Visit, Index);
+}
+
+// In a byte write to buf[i], a compiler may form the buffer's frame offset
+// in pieces. Prove the final address without treating each summand as a
+// pointer the function could have handed to another operation.
+Value frameByteAddress(const RegisterModel &Registers, const ImageNames &Names,
+                       const FunctionGraph &Graph, const FunctionBody &Body,
+                       ValueGraph &Values, Value Address, uint32_t &Span) {
+  const unsigned Word = Registers.AddressBytes;
+  if (!Values.isOperation(Address, NdOp::INT_ADD))
+    return NoValue;
+  Value Frame = NoValue, Index = NoValue;
+  int64_t Offset = 0;
+  llvm::SmallVector<Value, 8> Terms{Address};
+  unsigned Budget = fast::limits::kMaxAddressTerms;
+  while (!Terms.empty()) {
+    if (Budget-- == 0)
+      return NoValue;
+    const Value Term = Terms.pop_back_val();
+    const ValueNode &N = Values.node(Term);
+    if (N.Size != Word)
+      return NoValue;
+    if (Values.isOperation(Term, NdOp::INT_ADD)) {
+      Terms.push_back(N.A);
+      Terms.push_back(N.B);
+    } else if (Values.isStack(Term)) {
+      if (Frame != NoValue)
+        return NoValue;
+      Frame = Term;
+    } else if (Values.isConstant(Term)) {
+      if (llvm::AddOverflow(Offset, Values.signedConstant(Term), Offset))
+        return NoValue;
+    } else {
+      if (Index != NoValue)
+        return NoValue;
+      Index = Term;
+    }
+  }
+  if (!Frame || !Index ||
+      llvm::AddOverflow(Offset, Values.stackOffset(Frame), Offset) ||
+      !llvm::isIntN(Word * 8, Offset) || Offset >= 0)
+    return NoValue;
+  const auto Range =
+      frameByteRange(Registers, Names, Graph, Body, Values, Index, Offset);
+  if (!Range || Offset + Range->Last >= 0)
+    return NoValue;
+  const uint32_t Bias = Range->Bias;
+  const uint32_t Bytes = std::max(Range->Last - Bias + 1, Range->StringBytes);
+  Offset += Bias;
+  if (Offset < Values.stackOffset(Frame))
+    return NoValue;
+  // Never subsume an independently saved word in an inferred buffer.
+  // Keep the old expression if the frame needs more than a linear scan.
+  if (Body.FrameStores.size() > fast::limits::kMaxLinearFrameSlots)
+    return NoValue;
+  for (uint32_t Id : Body.FrameStores) {
+    const Statement &Store = Body.Statements[Id];
+    if (Store.Size > 1 &&
+        frameSlotsOverlap(Offset, Bytes, Values.stackOffset(Store.A),
+                          Store.Size))
+      return NoValue;
+  }
+  if (Bias)
+    Index = Values.operation(NdOp::INT_SUB, Word, Index,
+                             Values.constant(Bias, Word));
+  if (Bytes > 1)
+    Span = Bytes;
+  return Values.operation(NdOp::INT_ADD, Word, Values.stack(Offset, Word),
+                          Index);
+}
+
+} // namespace
+
+void neverd::fast::normalizeFrameByteStores(const BinaryImage &Image,
+                                            const RegisterModel &Registers,
+                                            const ImageNames &Names,
+                                            const FunctionGraph &Graph,
+                                            FunctionBody &Body,
+                                            ValueGraph &Values) {
+  if (!isMIPSO32(Image.Arch) || !Image.isELF() ||
+      Image.getPointerSize() != Registers.AddressBytes)
+    return;
+  for (Statement &S : Body.Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == 1)
+      if (const Value Address = frameByteAddress(
+              Registers, Names, Graph, Body, Values, S.A, S.IndexedFrameBytes))
+        S.A = Address;
 }
 
 bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,

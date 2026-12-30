@@ -1502,6 +1502,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       }
       break;
     }
+    normalizeFrameByteStores(Image, Registers, Names, Graph, Body, Values);
     // What the evaluation was given to assume has to hold of the values
     // it made. A cell is checked around its loops by the evaluation, which
     // went on without the ones that failed. A slot is checked by every

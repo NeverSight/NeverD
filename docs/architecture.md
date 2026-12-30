@@ -20331,6 +20331,19 @@ No frame address at or below the slot can be used as a value in its own
 right. With those checks, the reader trusts a callee and stores through
 other pointers to leave the slot alone, as for a saved register.
 
+In o32 ELF code, Fast combines the pieces of a buffer's frame offset
+before checking saved registers or naming the bytes of the buffer.
+Every incoming index must be a constant inside the frame or the full
+result of the imported `strlen` on that buffer. Adding the length
+selects the terminator on normal return. Fast follows increments of
+constant indices across joins. A branch supplies a constant only on the
+edge proving equality and only for the value left after the delay slot.
+An independent use of an intermediate address remains visible.
+A conflicting frame word or an unproved operand keeps the original
+expression. Observed indices and consecutive byte stores through a
+terminating zero provide a minimum span for printing the array. They
+give no bound on a length or a jump-table index.
+
 The same bounded checks apply to an indirect call that would fall through
 into the next procedure, and to one that appeared to end a path before
 the jump table revealed more predecessors. A saved base may cross a loop

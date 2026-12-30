@@ -231,6 +231,9 @@ struct Statement {
   Value B = NoValue;
   uint32_t FirstOperand = 0;
   uint32_t OperandCount = 0;
+  /// An indexed byte store at a fixed frame base. Its observed span
+  /// is a minimum extent, not a bound on the index.
+  uint32_t IndexedFrameBytes = 0;
   uint64_t Target = 0;
   va_t Address = 0;
 };
@@ -535,6 +538,20 @@ struct FunctionBody : BodyMarks {
                                                  S.OperandCount);
   }
 };
+
+/// What register cell \p Cell holds where \p Block ends, in the values of
+/// that block.
+Value cellAtEnd(const RegisterModel &Registers, const FunctionBody &Body,
+                ValueGraph &Values, uint32_t Block, uint32_t Cell);
+
+/// Use the buffer's actual frame offset in a byte store whose displacement
+/// was split into several additions. Keep the index and any independent
+/// uses of the partial address. May add nodes to \p Values.
+void normalizeFrameByteStores(const BinaryImage &Image,
+                              const RegisterModel &Registers,
+                              const ImageNames &Names,
+                              const FunctionGraph &Graph, FunctionBody &Body,
+                              ValueGraph &Values);
 
 /// What an evaluation takes for granted on behalf of a computed transfer that
 /// could not be read without it. Each is checked against the values the

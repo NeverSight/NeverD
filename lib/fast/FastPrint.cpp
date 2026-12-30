@@ -46,6 +46,20 @@ using namespace neverd::fast;
 
 namespace {
 
+// Recover the operands of a normalized frame-byte store. The value graph
+// can place the frame base on either side of the addition.
+std::pair<Value, Value> frameByteIndex(const ValueGraph &Values,
+                                       const Statement &S) {
+  if (!S.IndexedFrameBytes || !Values.isOperation(S.A, NdOp::INT_ADD))
+    return {};
+  const ValueNode &N = Values.node(S.A);
+  if (Values.isStack(N.A))
+    return {N.A, N.B};
+  if (Values.isStack(N.B))
+    return {N.B, N.A};
+  return {};
+}
+
 /// The floating formats the text writes as C types: float, double, and the
 /// x87's extended format as the long double it is where that format is
 /// read.
@@ -861,7 +875,7 @@ void FunctionPrinter::declareObjects(std::string &Text, size_t Start) {
   Slots.reserve(SlotBytes.size());
   for (const auto &[Offset, Use] : SlotBytes)
     if (Offset < 0)
-      Slots.emplace_back(Offset, Use.Widest);
+      Slots.emplace_back(Offset, std::max<unsigned>(Use.Widest, Use.Span));
   llvm::sort(Slots);
   // The names written behind the mark, and whether each is an array's.
   llvm::StringMap<bool> Objects;
@@ -4021,7 +4035,24 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     // A floating value is written through a pointer of its type.
     const unsigned Float =
         S.B < FloatOf.size() && FloatOf[S.B] == S.Size ? FloatOf[S.B] : 0;
-    memory(S.A, S.Size, S.Space, Float);
+    const auto [Base, Subscript] = frameByteIndex(Values, S);
+    const auto Buffer =
+        Base ? SlotBytes.find(Values.stackOffset(Base)) : SlotBytes.end();
+    if (Buffer != SlotBytes.end() && Buffer->second.Array && !TempOf[S.A] &&
+        !TempOf[Base] && !Float) {
+      const int64_t Start = Buffer->second.Container;
+      const uint64_t Delta = static_cast<uint64_t>(Buffer->first - Start);
+      slot(Start);
+      Out->push_back('[');
+      operand(Subscript, Delta ? PrecAdditive : PrecLowest, Need::Zero);
+      if (Delta) {
+        Out->append(" + ");
+        decimal(Delta);
+      }
+      Out->push_back(']');
+    } else {
+      memory(S.A, S.Size, S.Space, Float);
+    }
     Out->append(" = ");
     // A variable the text declares a pointer is given one, and so is an
     // element that is one.
@@ -8401,6 +8432,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       } else {
         Dereferences.push_back(
             {S.A, S.B, static_cast<uint8_t>(S.Size), /*Written=*/true});
+        if (const Value Base = frameByteIndex(Values, S).first) {
+          if (SlotUse *Buffer = Slot(Base, 1))
+            Buffer->Span = std::max(Buffer->Span, S.IndexedFrameBytes);
+        }
       }
     } else if (S.isNamedTransfer() && S.Block < G.Blocks.size() &&
                G.Blocks[S.Block].OrderIndex != NoBlock) {
@@ -8418,6 +8453,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     for (auto &[Offset, Use] : SlotBytes)
       Offsets.emplace_back(Offset, &Use);
     llvm::sort(Offsets, llvm::less_first());
+    // A constant index of a byte store can reach a later slot even if
+    // the individual byte reads and writes do not overlap.
+    const auto Width = [](const SlotUse &Use) {
+      return std::max<unsigned>(Use.Widest, Use.Span);
+    };
     // A save can overlap an incoming argument, even across offset zero.
     // Carry the furthest reach of all earlier accesses, so a wide slot
     // covers every narrower one inside it. Adjacent slots stay separate.
@@ -8426,7 +8466,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       const auto [Previous, Before] = Offsets[K - 1];
       const auto [Offset, Use] = Offsets[K];
       const uint64_t Gap = uint64_t(Offset) - uint64_t(Previous);
-      Reach = std::max<unsigned>(Reach, Before->Widest);
+      Reach = std::max(Reach, Width(*Before));
       if (Gap < Reach) {
         Use->Overlaps = Before->Overlaps = true;
         Reach -= static_cast<unsigned>(Gap);
@@ -8440,11 +8480,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     size_t First = 0;
     int64_t End = INT64_MIN;
     const auto Close = [&](size_t Last) {
-      if (Last - First < 2)
+      if (Last == First || (Last - First == 1 && !Offsets[First].second->Span))
         return;
       const int64_t Start = Offsets[First].first;
       SlotUse &Head = *Offsets[First].second;
-      const bool Holds = Start + Head.Widest == End;
+      const bool Holds = !Head.Span && Start + Head.Widest == End;
       if (!Holds)
         Head.Span = static_cast<uint32_t>(End - Start);
       for (size_t K = First; K != Last; ++K) {
@@ -8456,7 +8496,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     };
     for (size_t K = 0; K != Offsets.size(); ++K) {
       const int64_t Offset = Offsets[K].first;
-      const int64_t Ends = Offset + Offsets[K].second->Widest;
+      const int64_t Ends = Offset + Width(*Offsets[K].second);
       if (Offset >= End) {
         Close(K);
         First = K;

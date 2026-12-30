@@ -1559,6 +1559,234 @@ TEST(FastMIPS, ASpilledN32PointerMustClearTheOutgoingArgument) {
     }
 }
 
+// The intermediate sp + 16 lies below the saved base at sp + 24. Only
+// the final address is used: sp + 48 plus either a constant or the length of
+// the string at sp + 48. A write there cannot reach the saved word.
+TEST(FastMIPS, ChecksTheWholeFrameAddressBeforeRejectingASavedBase) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    enum class Path {
+      Normal,
+      Live,
+      Overlap,
+      Halfword,
+      Unknown,
+      Truncated,
+      Increment,
+      Constant,
+      String,
+      Gap,
+      Linear,
+      LinearFolded
+    };
+    const auto Read = [&](const char *Routine, uint32_t Offset,
+                          uint32_t Argument, Path Mode = Path::Normal) {
+      std::vector<uint32_t> Code = {
+          0x27bdffa0,
+          0xafbf005c,
+          0xafb00058, // frame, ra, s0
+          0x27281000,
+          0xafa80018,
+          0x00808025, // save the table and index
+          0x10a00007,
+          0xa3a00030, // constant alternative
+          0x273c2000,
+          0x8f990010,
+          0x0320f809, // call through the GOT
+          0x27a40000 | Argument,
+          0x10000002,
+          0,                   // pass a frame address, join
+          0x24020000 | Offset, // v0 = other index
+          0x27a30010,
+          0x24420030,
+          0x00431021, // v0 = sp + 16 + idx + 48
+          0xa040fff0, // *(v0 - 16) = 0
+          0x2e030002,
+          0x1060000c,
+          0x8fa80018, // bound and reload
+          0x00101080,
+          0x00481021,
+          0x8c420000, // look up
+          0x00400008,
+          0, // jump
+          0x2402000a,
+          0x10000005,
+          0, // case 0
+          0x2402000b,
+          0x10000002,
+          0,          // case 1
+          0x2402ffff, // default
+          0x8fb00058,
+          0x8fbf005c,
+          0x03e00008,
+          0x27bd0060,
+      };
+      switch (Mode) {
+      case Path::Normal:
+        break;
+      case Path::Live: // v1 remains live after the address calculation.
+        Code[19] = 0x2e020002;
+        Code[20] = 0x1040000c;
+        break;
+      case Path::Overlap: // The stored byte may be at the saved base itself.
+        Code[16] = 0x24420018;
+        break;
+      case Path::Halfword: // Widen the write beyond the proven byte.
+        Code[18] = 0xa440fff0;
+        break;
+      case Path::Unknown: // An input register can hold any index.
+        Code[14] = 0x00c01025;
+        break;
+      case Path::Truncated: // Use only a part of the length.
+        Code[13] = 0x304200ff;
+        break;
+      case Path::Increment: // strlen(buf) + 1 can go past the object.
+        Code[13] = 0x24420001;
+        break;
+      case Path::Constant: // Both arms pass a constant instead.
+        Code[13] = 0x24020003;
+        break;
+      case Path::Linear:
+      case Path::LinearFolded:
+        if (Mode == Path::LinearFolded) {
+          Code[15] = 0x27a30030; // the buffer base is already explicit
+          Code[16] = 0;
+          Code[18] = 0xa0400000;
+        }
+        Code.resize(19);
+        Code.insert(Code.end(), {0x93a20030, 0x8fb00058, 0x8fbf005c, 0x03e00008,
+                                 0x27bd0060});
+        break;
+      case Path::String:
+      case Path::Gap:
+        // The terminator is in the branch delay slot. One version
+        // initializes every preceding byte of this four-byte string.
+        Code[7] = 0xa3a00033;
+        Code.insert(
+            Code.begin() + 6,
+            {0xa3a60030, Mode == Path::String ? 0xa3a70031u : 0u, 0xa3a60032});
+        break;
+      }
+      auto Image = classicImage(A, Code);
+      Image.LoadsAtLinkAddress = true;
+      const uint8_t Slots[32] = {};
+      fasttest::mapBytes(Image, ".got", 0x403000,
+                         SegmentFlags::Readable | SegmentFlags::Writable,
+                         std::begin(Slots), std::end(Slots));
+      fasttest::bindImport(Image, Routine, 0x403010);
+      if (Mode == Path::Linear || Mode == Path::LinearFolded)
+        return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+      std::vector<uint8_t> Table;
+      const uint32_t First =
+          Image.Entry + (Code.size() - 11) * sizeof(uint32_t);
+      for (uint32_t Address : {First, First + 12u})
+        for (unsigned K = 0; K != sizeof(Address); ++K)
+          Table.push_back(
+              uint8_t(Address >> (8 * (archLittleEndian(A) ? K : 3 - K))));
+      fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                         Table.data(), Table.data() + Table.size());
+      return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+    };
+    for (const auto &Good :
+         {Read("strlen", 1, 48), Read("other", 39, 48, Path::Constant)}) {
+      EXPECT_NE(Good.find("case 1:"), std::string::npos) << Good;
+      EXPECT_EQ(Good.find("runtime target"), std::string::npos) << Good;
+    }
+    const auto Range = Read("strlen", 3, 48);
+    EXPECT_NE(Range.find("uint8_t local_30[4];"), std::string::npos) << Range;
+    EXPECT_NE(Range.find("local_30[0] = 0;"), std::string::npos) << Range;
+    EXPECT_EQ(Range.find("local_50"), std::string::npos) << Range;
+    const auto String = Read("strlen", 1, 48, Path::String);
+    EXPECT_NE(String.find("uint8_t local_30[4];"), std::string::npos) << String;
+    EXPECT_NE(String.find("local_30[3] = 0;"), std::string::npos) << String;
+    EXPECT_EQ(String.find("local_2d"), std::string::npos) << String;
+    for (Path P : {Path::Linear, Path::LinearFolded}) {
+      const auto Straight = Read("strlen", 3, 48, P);
+      EXPECT_NE(Straight.find("uint8_t local_30[4];"), std::string::npos)
+          << Straight;
+      EXPECT_NE(Straight.find("local_30[v0] = 0;"), std::string::npos)
+          << Straight;
+    }
+    const auto Gap = Read("strlen", 1, 48, Path::Gap);
+    EXPECT_EQ(Gap.find("local_30[4]"), std::string::npos) << Gap;
+    for (const auto &Bad :
+         {Read("strlen", 0xffe8, 48), Read("strlen", 1, 52),
+          Read("other", 1, 48), Read("strlen", 1, 48, Path::Live),
+          Read("strlen", 0, 24, Path::Overlap),
+          Read("strlen", 1, 48, Path::Halfword),
+          Read("strlen", 1, 48, Path::Unknown),
+          Read("strlen", 1, 48, Path::Truncated),
+          Read("strlen", 1, 48, Path::Increment),
+          Read("other", 40, 48, Path::Constant),
+          Read("other", 48, 48, Path::Constant)}) {
+      EXPECT_EQ(Bad.find("switch ("), std::string::npos) << Bad;
+      EXPECT_NE(Bad.find("runtime target"), std::string::npos) << Bad;
+    }
+  }
+}
+
+// Append a byte for each set bit. The address in the delay slot already
+// includes a displacement. A later store uses that register, while the
+// terminator uses the final count directly.
+TEST(FastMIPS, SharesTheCountAcrossConditionalByteAppends) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    std::vector<uint32_t> Code = {
+        0x27bdffa0, 0x30830001, 0x10600004, 0x00001025, // v0 = 0
+        0x24050041, 0xa3a50020, 0x24020001,             // first byte, v0 = 1
+    };
+    for (unsigned I = 1; I != 7; ++I)
+      Code.insert(Code.end(), {
+                                  0x30830000u | (1u << I),
+                                  0x10600005,
+                                  0x24430030, // v1 = v0 + 48
+                                  0x24050041u + I,
+                                  0x007d1821,
+                                  0x24420001,
+                                  0xa065fff0, // append
+                              });
+    Code.insert(Code.end(), {
+                                0x24420030,
+                                0x005d1021,
+                                0xa040fff0, // buffer[count] = 0
+                                0x93a20020,
+                                0x03e00008,
+                                0x27bd0060,
+                            });
+    const auto Text = classicBody(A, Code);
+    EXPECT_NE(Text.find("uint8_t local_40[8];"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("local_40[v0] = 0;"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("local_60"), std::string::npos) << Text;
+    // An arm that can decrement a zero count no longer proves the span.
+    Code[12] = 0x2442ffff;
+    const auto Bad = classicBody(A, Code);
+    EXPECT_EQ(Bad.find("local_40[8]"), std::string::npos) << Bad;
+  }
+}
+
+TEST(FastMIPS, UsesTheComparedIndexOnlyWhereItStillEqualsTheConstant) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    std::vector<uint32_t> Code = {
+        0x27bdffa0, 0x00801025, 0x10400002, 0, // v0 = a0, skip if zero
+        0x24020003,                            // otherwise v0 = 3
+        0x24430030, 0x007d1821, 0x24050051, 0xa065fff0,
+        0xa060fff1, // buf[v0] = 'Q', buf[v0+1] = 0
+        0x93a20020, 0x03e00008, 0x27bd0060,
+    };
+    const auto Text = classicBody(A, Code);
+    EXPECT_NE(Text.find("uint8_t local_40[5];"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("local_40[v0 + 1] = 0;"), std::string::npos) << Text;
+    Code[3] = 0x00a01025; // the delay slot replaces the tested value
+    const auto Changed = classicBody(A, Code);
+    EXPECT_EQ(Changed.find("local_40[5]"), std::string::npos) << Changed;
+    Code[3] = 0;
+    Code[2] = 0x14400002; // skip on inequality
+    const auto Unequal = classicBody(A, Code);
+    EXPECT_EQ(Unequal.find("local_40[5]"), std::string::npos) << Unequal;
+  }
+}
+
 // The index has travelled unchanged through many blocks. Looking all
 // the way back for its origin must not hide the immediate table reload.
 TEST(FastMIPS, ChecksTheSpilledBaseBeforeTracingDistantIndexSources) {

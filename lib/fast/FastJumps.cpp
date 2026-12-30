@@ -306,32 +306,6 @@ private:
   llvm::DenseMap<Value, Value> Memo;
 };
 
-/// What register cell \p Cell holds where \p Block ends, in the values of
-/// that block.
-Value cellAtEnd(const RegisterModel &Registers, const FunctionBody &Body,
-                ValueGraph &Values, uint32_t Block, uint32_t Cell) {
-  const BlockBody &B = Body.Blocks[Block];
-  for (const CellValue &Out : Body.outs(B))
-    if (Out.Cell == Cell)
-      return Out.V;
-  const unsigned Width = Registers.cellBytes(Cell);
-  if (Cell < 64 ? (B.Lost >> Cell) & 1
-                : B.WideLost && !Registers.CallPreserved[Cell]) {
-    // What a call of the block left there.
-    const uint32_t Results[3] = {Registers.IntegerResult,
-                                 Registers.IntegerResultHigh,
-                                 Registers.FloatResult};
-    for (unsigned K = 0; K < 3; ++K)
-      if (Cell == Results[K] && B.ResultOf[K] != NoStatement)
-        return Values.result(B.ResultOf[K], K, Width);
-    return Values.clobbered(B.LastCall, Cell, Width);
-  }
-  for (const CellValue &Fact : Body.known(B))
-    if (Fact.Cell == Cell)
-      return Fact.V;
-  return Values.entry(Cell, Block, Width);
-}
-
 Value Resolver::atEnd(uint32_t Block, uint32_t Cell) {
   return cellAtEnd(Registers, Body, Values, Block, Cell);
 }
@@ -2820,7 +2794,7 @@ bool neverd::fast::sourcesOf(const RegisterModel &Registers,
     if (Next == NoValue || Budget-- == 0)
       return false;
     Seen.push_back(Next);
-    const ValueNode &N = Values.node(Next);
+    const ValueNode N = Values.node(Next);
     switch (N.Kind) {
     case ValueKind::Constant:
       Constants.push_back(Values.constantBits(Next));
