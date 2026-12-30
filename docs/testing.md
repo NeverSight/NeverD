@@ -19252,6 +19252,15 @@ function's own reloaded address stays one. `ExceptionFunctionUnwindOnly`
 checks that an LSDA, a personality routine, handler data or a partial parse
 each count as a handler.
 
+`IndirectTailFrame.ResumingABreakPreservesOnlyTheRegisterFrame` exercises
+both resumable AArch64 breaks and rejects an ordinary spilled link or a
+changed LR. In `NeverDWindowsEHCorpusTests` the two
+`WindowsEHModesCorpus.Arm64DebugBreak*` tests use the optimized clang-cl
+`xframe_eh_exe` lookup. They check the tail callback and retained breaks
+in both C routes, then vary the stack escape, saved word, reload,
+writeback, native scope and decoded unwind operations. Moving the link
+slot works only when the instructions and both unwind descriptions agree.
+
 `IndirectTailFrame.RestoredNativeFrameRetainsItsFunctionPointerTailCall` also
 covers libc++'s `__shared_weak_count::__release_weak` (an acquire load and an
 `ldaxr`/`stlxr` decrement loop before a virtual tail call), an exclusive pair

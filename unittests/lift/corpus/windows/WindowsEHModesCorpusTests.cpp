@@ -21,6 +21,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallString.h"
@@ -3920,6 +3921,121 @@ TEST(WindowsEHModesCorpus, ThumbEmptyFinallyKeepsOnlyItsParentContinuation) {
   const StringRef Owner = functionIn(*Output, "401308");
   EXPECT_FALSE(Owner.contains("sub_4041E0("));
   EXPECT_TRUE(Owner.contains("sub_4041FC("));
+}
+
+// The lookup routine saves LR in its unwind record. Every failed lookup
+// breaks into the debugger, then rejoins the path to the same tail call.
+TEST(WindowsEHModesCorpus, Arm64DebugBreakReachesTheDeclaredTailEpilog) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+      "windows-seh-tests/xframe_eh_exe-clang-cl-aarch64-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  constexpr va_t Entry = 0x140001000, Branch = 0x14000110c;
+  auto Check = [&](bool Tail) {
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(*Image, Dec, Entry);
+    ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+    bool Call = false, Jump = false;
+    for (const auto &B : Low.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Addr == Branch) {
+          Call |= Op.Opcode == NdOp::INDIR_CALL;
+          Jump |= Op.Opcode == NdOp::INDIR_BR;
+        }
+    EXPECT_EQ(Call, Tail);
+    EXPECT_EQ(Jump, !Tail);
+  };
+  Check(true);
+  auto Replace = [&](va_t At, uint32_t Word) {
+    SCOPED_TRACE(At);
+    SCOPED_TRACE(Word);
+    const auto *Bytes = Image->readVA(At, sizeof(Word));
+    ASSERT_NE(Bytes, nullptr);
+    const uint32_t Old = readLE<uint32_t>(Bytes);
+    ASSERT_NE(Old, Word);
+    uint8_t Buffer[sizeof(Word)];
+    writeLE(Buffer, Word);
+    ASSERT_TRUE(Image->writeVA(At, Buffer, sizeof(Buffer)));
+    Check(false);
+    writeLE(Buffer, Old);
+    ASSERT_TRUE(Image->writeVA(At, Buffer, sizeof(Buffer)));
+  };
+  Replace(0x14000101c, 0x910003e2); // mov x2, sp: pass the frame out
+  Replace(0x14000102c, 0xd4210000); // brk #0x800: not a Windows debug break
+  Replace(0x1400010ec, 0x390043e8); // strb w8, [sp, #16]: partial overlap
+  Replace(0x140001104, 0xf9400ffe); // ldr lr, [sp, #24]: another slot
+  Replace(0x140001108, 0xa8c153f3); // ldp x19, x20, [sp], #16: short pop
+  Image->BytePatchRanges.emplace_back(Entry, 4);
+  Check(false);
+  Image->BytePatchRanges.clear();
+  auto &Functions = Image->ExceptionMetadata.Functions;
+  auto EH = llvm::find_if(Functions, [&](const ExceptionFunction &F) {
+    return F.CodeRange.Begin == Entry;
+  });
+  ASSERT_NE(EH, Functions.end());
+  ASSERT_EQ(EH->Epilogs.size(), 1u);
+  // Replacing the native program invalidates the cached decode as well.
+  ASSERT_NE(EH->UnwindInfoVA, 0u);
+  ASSERT_GE(EH->NativeUnwindBytes.size(), 2 * sizeof(uint32_t));
+  ASSERT_NE(EH->RuntimeFunctionRVA, 0u);
+  Replace(Image->Base + EH->RuntimeFunctionRVA,
+          uint32_t(Entry - Image->Base) + 4);
+  const uint32_t Scope =
+      readLE<uint32_t>(EH->NativeUnwindBytes.data() + sizeof(uint32_t));
+  Replace(EH->UnwindInfoVA + sizeof(uint32_t), Scope + 1);
+  // Even matching raw bytes do not validate a stale normalized scope.
+  auto *RawScope = EH->NativeUnwindBytes.data() + sizeof(uint32_t);
+  writeLE(RawScope, Scope + 1);
+  Replace(EH->UnwindInfoVA + sizeof(uint32_t), Scope + 1);
+  writeLE(RawScope, Scope);
+  auto &Exit = EH->Epilogs.front();
+  Exit.StartOffset += 4;
+  Check(false);
+  Exit.StartOffset -= 4;
+  ASSERT_FALSE(Exit.Operations.empty());
+  Exit.Operations.front().StackOffset += 8;
+  Check(false);
+  Exit.Operations.front().StackOffset -= 8;
+  Check(true);
+  // Move the save and restore together. The fresh native unwind
+  // program must agree too, even when both decoded operations agree.
+  ASSERT_EQ(EH->NativeUnwindBytes.size(), 12u);
+  ASSERT_EQ(EH->NativeUnwindBytes[9], 0xc2);
+  ASSERT_FALSE(EH->UnwindOperations.empty());
+  EH->UnwindOperations.front().StackOffset += 8;
+  Exit.Operations.front().StackOffset += 8;
+  uint8_t Buffer[sizeof(uint32_t)];
+  writeLE<uint32_t>(Buffer, 0xf9000ffe); // str lr, [sp, #24]
+  ASSERT_TRUE(Image->writeVA(Entry + 4, Buffer, sizeof(Buffer)));
+  writeLE<uint32_t>(Buffer, 0xf9400ffe); // ldr lr, [sp, #24]
+  ASSERT_TRUE(Image->writeVA(0x140001104, Buffer, sizeof(Buffer)));
+  Check(false);
+  EH->NativeUnwindBytes[9] = 0xc3;
+  ASSERT_TRUE(
+      Image->writeVA(EH->UnwindInfoVA + 9, &EH->NativeUnwindBytes[9], 1));
+  Check(true);
+}
+
+TEST(WindowsEHModesCorpus, Arm64DebugBreakKeepsTheResolvedCallbackInBothViews) {
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    const auto Text = sourceOf(
+        {"xframe_eh_exe", "clang-cl", "aarch64", "native", false, "o2"}, LLVMC);
+    const auto Body = functionIn(Text, "140001000");
+    ASSERT_FALSE(Body.empty());
+    EXPECT_TRUE(Body.contains("brk #0xF000"));
+    EXPECT_TRUE(Body.contains("setup_data_dll"));
+    EXPECT_TRUE(Body.rsplit("setup_data_dll")
+                    .second.contains("__neverd_aarch64_raw_call("));
+    EXPECT_FALSE(Body.contains("__builtin_trap"));
+  }
 }
 
 TEST(WindowsEHModesCorpus, Arm64CallbackBeforeASavedPointerSlot) {

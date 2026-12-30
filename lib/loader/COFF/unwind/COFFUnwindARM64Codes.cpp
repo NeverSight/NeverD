@@ -6,11 +6,17 @@
 
 #include "COFFUnwindARMDetail.h"
 
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/COFFUnwindARM.h"
+#include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/Support/ARMWinEH.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -460,6 +466,123 @@ decodeARM64UnwindFrame(const ExceptionFunction &EH) {
     }
   }
   return Frame;
+}
+
+namespace {
+/// The sole explicit epilogue must share the prologue's program. Read
+/// the native scope too, since decoded fields may outlive a table edit.
+std::optional<ARMUnwindDecode> sharedLinkProgram(const BinaryImage &Image,
+                                                 const ExceptionFunction &F) {
+  const auto Entry = F.CodeRange.Begin;
+  llvm::support::ulittle32_t Header[2];
+  constexpr size_t RowSize = 2 * sizeof(uint32_t);
+  if (!F.RuntimeFunctionRVA || !F.UnwindInfoRVA ||
+      F.RuntimeFunctionRVA > UINT64_MAX - Image.Base ||
+      F.UnwindInfoVA < Image.Base ||
+      F.UnwindInfoVA - Image.Base != F.UnwindInfoRVA ||
+      F.NativeUnwindBytes.size() < sizeof(Header))
+    return {};
+  const va_t Row = Image.Base + F.RuntimeFunctionRVA;
+  const auto *PData = Image.readVA(Row, RowSize);
+  const auto *XData = Image.readVA(F.UnwindInfoVA, F.NativeUnwindBytes.size());
+  if (!PData || !XData || Image.hasBytePatchIn(Row, RowSize) ||
+      Image.hasBytePatchIn(F.UnwindInfoVA, F.NativeUnwindBytes.size()) ||
+      Entry < Image.Base || readLE<uint32_t>(PData) != Entry - Image.Base ||
+      readLE<uint32_t>(PData + sizeof(uint32_t)) != F.UnwindInfoRVA)
+    return {};
+  std::memcpy(Header, XData, sizeof(Header));
+  const llvm::ARM::WinEH::ExceptionDataRecord Record(Header,
+                                                     /*isAArch64=*/true);
+  const auto ScopeAt = llvm::ARM::WinEH::HeaderWords(Record) * sizeof(uint32_t);
+  const auto CodesAt = ScopeAt + sizeof(uint32_t);
+  const auto CodeBytes = Record.CodeWords() * sizeof(uint32_t);
+  if (Record.Vers() || Record.X() || Record.E() ||
+      Record.EpilogueCount() != 1 ||
+      Record.FunctionLengthInBytesAArch64() != F.CodeRange.End - Entry ||
+      F.NativeUnwindBytes.size() != CodesAt + CodeBytes ||
+      !std::equal(F.NativeUnwindBytes.begin(), F.NativeUnwindBytes.end(),
+                  XData))
+    return {};
+  const llvm::ARM::WinEH::EpilogueScope Scope{
+      llvm::support::ulittle32_t(readLE<uint32_t>(XData + ScopeAt))};
+  if (Scope.ResAArch64() || Scope.EpilogueStartIndexAArch64() ||
+      int64_t(Scope.EpilogueStartOffset()) * kARM64InstructionSize !=
+          F.Epilogs.front().StartOffset)
+    return {};
+  return decodeARM64UnwindCodes({XData + CodesAt, CodeBytes});
+}
+} // namespace
+
+std::optional<ARM64LinkEpilog> arm64LinkEpilog(const BinaryImage &Image,
+                                               const ExceptionFunction &F) {
+  const auto Entry = F.CodeRange.Begin;
+  using K = UnwindOperationKind;
+  constexpr auto Insn = kARM64InstructionSize;
+  constexpr auto Word = sizeof(uint64_t);
+  const va_t End = F.CodeRange.End;
+  if (Image.Arch != Arch::AArch64 || !Image.isCOFF() || Image.IsRelocatable ||
+      F.Encoding != ExceptionEncoding::ARM64Unpacked ||
+      !F.describesUnwindOnly() || !F.FragmentRanges.empty() || End <= Entry ||
+      (Entry | End) % Insn || F.PrologueSize != 2 * Insn ||
+      F.Epilogs.size() != 1 || F.UnwindOperations.size() != 3 ||
+      !Image.isCodeRange(Entry, End - Entry) ||
+      Image.hasBytePatchIn(Entry, End - Entry))
+    return {};
+  const auto &Exit = F.Epilogs.front();
+  if (Exit.StartOffset < int64_t(F.PrologueSize) || Exit.StartOffset % Insn ||
+      Exit.FirstOperationOffset || Exit.Operations.size() != 3 ||
+      uint64_t(Exit.StartOffset) + 3 * Insn > End - Entry ||
+      Exit.LastInstructionOffset != uint64_t(Exit.StartOffset) + 2 * Insn)
+    return {};
+  const auto Frame = decodeARM64UnwindFrame(F);
+  if (!Frame)
+    return {};
+  const auto Depth = Frame->StackBytes;
+  const auto Link = F.UnwindOperations.front().StackOffset;
+  const auto First = F.UnwindOperations[1].Register;
+  // STP's writeback has a signed seven-bit offset in doublewords.
+  // Both the allocation and the matching deallocation must fit.
+  if (Depth % (2 * Word) || Depth / Word >= (1u << 6) || Link % Word ||
+      Link < 2 * Word || Link >= Depth || First < kFirstSavedIntReg ||
+      First >= kFramePointer)
+    return {};
+  const auto Native = sharedLinkProgram(Image, F);
+  if (!Native || Native->Status != ExceptionParseStatus::Complete ||
+      Native->PrologueSize != F.PrologueSize || Native->Operations.size() != 3)
+    return {};
+  for (const auto *Program :
+       {&F.UnwindOperations, &Exit.Operations, &Native->Operations}) {
+    const auto &LR = (*Program)[0];
+    const auto &Pair = (*Program)[1];
+    if (LR.Kind != K::SaveRegister || LR.InstructionSize != Insn ||
+        LR.RegisterClass != UnwindRegisterClass::GeneralPurpose ||
+        LR.Register != kLinkRegister ||
+        LR.RegisterMask != (1u << kLinkRegister) || LR.StackOffset != Link ||
+        Pair.Kind != K::SaveRegisterPairPreIndexed ||
+        Pair.RegisterClass != UnwindRegisterClass::GeneralPurpose ||
+        Pair.Register != First || Pair.RegisterMask != (3u << First) ||
+        Pair.StackOffset != Depth || Pair.InstructionSize != Insn ||
+        (*Program)[2].Kind != K::End)
+      return {};
+  }
+  const va_t Restore = Entry + Exit.StartOffset;
+  const auto *Push = Image.readVA(Entry, 2 * Insn);
+  const auto *Pop = Image.readVA(Restore, 3 * Insn);
+  const uint32_t Pair = (31u << 5) | First | ((First + 1u) << 10);
+  const uint32_t Slot = uint32_t(Link / Word) << 10;
+  const uint32_t Words = Depth / Word;
+  // STP Xm,Xn,[SP,#-depth]! / STR LR,[SP,#slot] and the inverse
+  // LDR LR,[SP,#slot] / LDP Xm,Xn,[SP],#depth / BR Xt.
+  if (!Push || !Pop ||
+      readLE<uint32_t>(Push) !=
+          (0xa9800000u | Pair | (((-Words) & 0x7f) << 15)) ||
+      readLE<uint32_t>(Push + Insn) != (0xf90003feu | Slot) ||
+      readLE<uint32_t>(Pop) != (0xf94003feu | Slot) ||
+      readLE<uint32_t>(Pop + Insn) != (0xa8c00000u | Pair | (Words << 15)) ||
+      (readLE<uint32_t>(Pop + 2 * Insn) & 0xfffffc1fu) != 0xd61f0000u)
+    return {};
+  return ARM64LinkEpilog{Entry, Restore, Restore + 2 * Insn, Depth,
+                         Depth - Link};
 }
 
 } // namespace neverd::coff_loader

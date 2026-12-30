@@ -15501,6 +15501,18 @@ identity or source ABI. Successful classification emits an explicit
 successorless `INDIR_BR`. An unresolved transfer without a usable switch
 remains an explicit failure path.
 
+A resumable AArch64 break preserves the register context. Its handler
+can change memory, so a live spill normally prevents this proof. For
+Windows `__debugbreak`, a saved LR can be part of the caller's unwind
+context. `coff_loader::arm64LinkEpilog` checks the current runtime function,
+native unwind codes, decoded operations and instructions for a paired
+nonvolatile save followed by a separate LR save. The one explicit epilogue
+must restore them in reverse order and end in the indirect branch. The
+transfer proof still needs the original LR in that exact private word,
+the same SP on every path and no other use of SP outside those saves and
+restores. This condition only carries the caller's link across the break.
+Outgoing arguments still require evidence after the break.
+
 An x86-64 candidate has no link register to restore: its caller's CALL left
 the return address on the stack, so `restoredX64IndirectTailFrames`
 (`X86/IndirectTailFrameX86.cpp`) requires every reaching path to leave RSP at
