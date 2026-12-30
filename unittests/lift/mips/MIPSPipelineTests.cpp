@@ -1923,30 +1923,31 @@ TEST(MIPSScalarCalls, WrapperResultNeedsEveryReturningPath) {
   }
 }
 
-TEST(MIPSScalarCalls, TranslatedMessagesMayBeTheOriginalString) {
+// Publish a pointer result that can designate storage in one argument.
+// The call's executed delay slot may replace that argument with sp + 16.
+void expectPublishedImport(const char *Name, unsigned Parameters,
+                           uint32_t FrameArgument) {
+  SCOPED_TRACE(Name);
   enum class Source { Caller, Frame, Patched };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
     SCOPED_TRACE(getArchName(A));
     for (Source S : {Source::Caller, Source::Frame, Source::Patched}) {
       SCOPED_TRACE(int(S));
-      // The library returns the untranslated msgid when no translation
-      // exists. Saving its result must never publish a private address.
       const uint32_t Caller[] = {0x67bdffd0,
                                  0xffbf0028,
                                  0xffb00020,
                                  0x00e08025, // move s0,a3
                                  0x24060005, // li a2,5
-                                 0x0c004058, // jal dcgettext
-                                 S == Source::Frame ? 0x67a50010u
-                                                    : 0u, // daddiu a1,sp,16
+                                 0x0c004058, // jal import stub
+                                 S == Source::Frame ? FrameArgument : 0u,
                                  isMIPSN32(A) ? 0xae020000u : 0xfe020000u,
                                  0x90420000, // lbu v0,0(v0)
                                  0xdfb00020,
                                  0xdfbf0028,
                                  0x03e00008,
                                  0x67bd0030};
-      auto Image = scalarImportImage(A, "dcgettext", Caller);
+      auto Image = scalarImportImage(A, Name, Caller);
       ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
       Image->MIPS->FPABI = 1;
       if (S == Source::Patched)
@@ -1970,12 +1971,24 @@ TEST(MIPSScalarCalls, TranslatedMessagesMayBeTheOriginalString) {
               ++Calls;
               ASSERT_TRUE(Op.ScalarCallSignature);
               EXPECT_EQ(Op.ScalarCallSignature->ReturnKind, NdTypeKind::Ptr);
-              EXPECT_EQ(Op.NumInputs, 4u);
+              EXPECT_EQ(Op.NumInputs, Parameters + 1);
             }
         EXPECT_EQ(Calls, 1u);
       }
     }
   }
+}
+
+TEST(MIPSScalarCalls, TranslatedMessagesMayBeTheOriginalString) {
+  // The library can return the untranslated msgid.
+  expectPublishedImport("dcgettext", 3, 0x67a50010); // daddiu a1,sp,16
+}
+
+TEST(MIPSScalarCalls, ASearchCanPublishAnAddressInTheFirstArgument) {
+  const uint32_t Frame = 0x67a40010; // daddiu a0,sp,16
+  expectPublishedImport("strchr", 2, Frame);
+  expectPublishedImport("strstr", 2, Frame);
+  expectPublishedImport("memrchr", 3, Frame);
 }
 
 TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {

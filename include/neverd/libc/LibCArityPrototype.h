@@ -33,6 +33,23 @@ inline bool isStandardAllocation(std::string_view Name) {
   return Name == "malloc" || Name == "calloc" || Name == "realloc";
 }
 
+/// A match can point inside the first argument. It need not be the
+/// argument itself. The character arguments are int even on LP64.
+enum class ByteSearch { Character, BoundedCharacter, String, Memory };
+
+inline std::optional<ByteSearch> byteSearchArguments(std::string_view Name) {
+  if (Name == "strchr" || Name == "strrchr" || Name == "strchrnul" ||
+      Name == "rawmemchr")
+    return ByteSearch::Character;
+  if (Name == "memchr" || Name == "memrchr")
+    return ByteSearch::BoundedCharacter;
+  if (Name == "strstr" || Name == "strcasestr" || Name == "strpbrk")
+    return ByteSearch::String;
+  if (Name == "memmem")
+    return ByteSearch::Memory;
+  return std::nullopt;
+}
+
 /// Scalar ABI types for GNU imports without a selected header declaration.
 /// On GNU ILP32 and LP64 targets, long, size_t, ssize_t and the original
 /// off_t follow the pointer width. Large file offsets, long long and
@@ -66,6 +83,25 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
     Function.Params.emplace_back("s2", Pointer());
     if (Name != "strcmp" && Name != "strcasecmp")
       Function.Params.emplace_back("n", Size());
+  } else if (auto Search = byteSearchArguments(Name)) {
+    Function.ReturnType = Pointer();
+    Function.Params.emplace_back("s", Pointer());
+    switch (*Search) {
+    case ByteSearch::Character:
+    case ByteSearch::BoundedCharacter:
+      Function.Params.emplace_back("c", Integer());
+      if (*Search == ByteSearch::BoundedCharacter)
+        Function.Params.emplace_back("n", Size());
+      break;
+    case ByteSearch::String:
+      Function.Params.emplace_back("s2", Pointer());
+      break;
+    case ByteSearch::Memory:
+      Function.Params.emplace_back("n", Size());
+      Function.Params.emplace_back("needle", Pointer());
+      Function.Params.emplace_back("needlelen", Size());
+      break;
+    }
   } else if (Name == "strcpy" || Name == "strncpy" || Name == "strcat" ||
              Name == "strncat" || Name == "memcpy" || Name == "memmove" ||
              Name == "memset") {

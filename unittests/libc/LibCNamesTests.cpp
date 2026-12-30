@@ -695,6 +695,42 @@ TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
   }
 }
 
+TEST(LibCArity, ByteSearchCanReturnAnInteriorPointer) {
+  for (uint16_t Width : {4, 8}) {
+    SCOPED_TRACE(Width);
+    for (const std::string_view Name :
+         {"strchr", "strrchr", "strchrnul", "strstr", "strcasestr", "strpbrk",
+          "memchr", "memrchr", "rawmemchr", "memmem"}) {
+      SCOPED_TRACE(Name);
+      const auto Find = gnuScalarPrototype(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Find);
+      EXPECT_FALSE(Find->ReturnedParameter);
+      ASSERT_TRUE(Find->ReturnType);
+      EXPECT_EQ(Find->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Find->ReturnType->Size, Width);
+      const bool Strings =
+          Name == "strstr" || Name == "strcasestr" || Name == "strpbrk";
+      const bool Bounded = Name == "memchr" || Name == "memrchr";
+      const bool Pair = Name == "memmem";
+      ASSERT_EQ(Find->Params.size(), Pair ? 4u : Bounded ? 3u : 2u);
+      for (unsigned I = 0; I != Find->Params.size(); ++I) {
+        const bool Pointer = !I || Strings || (Pair && I == 2);
+        const bool Character = I == 1 && !Strings && !Pair;
+        const auto &T = Find->Params[I].second;
+        ASSERT_TRUE(T);
+        EXPECT_EQ(T->Kind, Pointer ? NdTypeKind::Ptr : NdTypeKind::Int);
+        EXPECT_EQ(T->Size, Character ? 4 : Width);
+        if (!Pointer)
+          EXPECT_EQ(T->IsSigned, Character);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Width));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Width));
+    }
+    EXPECT_FALSE(gnuScalarPrototype("strchr_l", LibCVariant::GNU, Width));
+    EXPECT_FALSE(gnuScalarPrototype("memccpy", LibCVariant::GNU, Width));
+  }
+}
+
 TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
   for (uint16_t Bytes : {4, 8}) {
     SCOPED_TRACE(Bytes);

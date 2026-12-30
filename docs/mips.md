@@ -3816,6 +3816,15 @@ in the current frame cannot qualify the result as external storage.
 The C writers retain the original function and argument list even when
 glibc supplies forwarding macros in optimized builds.
 
+For GNU byte searches the result may be an interior pointer into the
+first argument. Its exact offset and a possible null result still come
+from the call. A caller can publish the result only after the frame
+analysis accounts for every input. The character in `strchr`, `strrchr`,
+`strchrnul`, `memchr`, `memrchr` and `rawmemchr` is an `int`. The bounded
+memory searches take a `size_t` count. The two strings in `strstr`,
+`strcasestr` and `strpbrk` are pointers. For `memmem` each pointer has
+its own `size_t` length.
+
 The six integer conversions from `strtol` through `strtoumax` take a
 string, a pointer to the end pointer and an `int` base. The result of
 `strtol` or `strtoul` has the width of `long`. The signed and unsigned

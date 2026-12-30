@@ -659,6 +659,8 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
     return MIPSImportedPointer::Destination;
   if (libc::libintlFormatArguments(Bound->Name))
     return MIPSImportedPointer::Message;
+  if (libc::byteSearchArguments(Bound->Name))
+    return MIPSImportedPointer::Match;
   if (libc::isStandardAllocation(Bound->Name))
     return MIPSImportedPointer::Allocation;
   return std::nullopt;

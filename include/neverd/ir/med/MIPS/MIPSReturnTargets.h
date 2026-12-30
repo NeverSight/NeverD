@@ -23,9 +23,10 @@ struct MedFunc;
 
 /// The origin of a pointer returned by a bound call. A translated string
 /// may be any input message or a string from the library's catalog. An
-/// allocation can fail and a resize can use the original storage.
+/// allocation can fail and a resize can use the original storage. A byte
+/// search may designate part of its first argument or return null.
 struct MIPSImportedPointer {
-  enum Kind { Destination, Message, Allocation };
+  enum Kind { Destination, Message, Allocation, Match };
   uint32_t CallSiteId;
   Kind Origin;
 };
