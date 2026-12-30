@@ -4908,6 +4908,102 @@ bool collectUnscaledSum(const SymContext &Ctx, SymRef U, SymRef V,
   return true;
 }
 
+// A square observed modulo four is just its low bit. A product
+// observed modulo two is idempotent in every factor. Read these
+// independent columns before a speculative alignment can lose either.
+SymRef joinTopPowers(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                     size_t Bytes, ProductFold &Status) {
+  const unsigned W = Ctx.width(Root);
+  auto Terms = Ctx.operands(Root);
+  if (W < 2 || W > 64 || Terms.size() < 3 ||
+      Terms.size() > limits::kMaxQuadraticRowTerms)
+    return {};
+  const auto Sign = uint64_t{1} << (W - 1);
+  SymRef Square, Top;
+  // One scan and one rebuild, the product operands, the low mask
+  // and its scale, and the top product. A sum exposed inside that
+  // product needs its own charge.
+  size_t Work = 2 * Terms.size() + 3;
+  for (auto T : Terms) {
+    if (Ctx.op(T) != SymOp::Mul ||
+        Ctx.numOperands(T) > limits::kMaxSliceProductFactors + 1)
+      return {};
+    auto F = Ctx.operands(T);
+    auto K = uint64_t{1};
+    if (Ctx.isConst(F.front())) {
+      K = Ctx.constWords(F.front()).front();
+      F = F.drop_front();
+    }
+    Work += F.size();
+    if (!Top && K == Sign && F.size() >= 3 &&
+        std::adjacent_find(F.begin(), F.end()) != F.end())
+      Top = T;
+    if (!Square && F.size() == 2 && F.front() == F.back() &&
+        (K & (Sign - 1)) == Sign / 2)
+      Square = T;
+  }
+  if (!Square || !Top)
+    return {};
+  const auto V = Ctx.operands(Square).back();
+  // A mask over an addition or a flattened intersection may open its
+  // operands. Retain the ordinary projection path for these inputs.
+  if (!Ctx.isVar(V) && (!isBitwise(Ctx.op(V)) || Ctx.op(V) == SymOp::And ||
+                        Ctx.numOperands(V) > limits::kMaxSliceProductFactors))
+    return {};
+  Work += Ctx.numOperands(V);
+  if (Work > Bytes / sizeof(SymRef) || !Budget.canConsume(Work))
+    return {};
+  Budget.consume(Work);
+  SliceSum Sum{Ctx, Budget, Bytes - Work * sizeof(SymRef), W, 1, {}, {}};
+  auto Kept = llvm::to_vector(Terms);
+  auto Low = Ctx.mkAnd(V, Ctx.mkOne(W));
+  if (auto K = Sum.outerScale(Square))
+    Low = Ctx.mkMul(K, Low);
+  // K*P*(A+(P&B)) = K*P*(A+B) for K at the sign bit:
+  // if P is even the whole term is zero; otherwise P&B has B's parity.
+  auto Project = [&]() -> SymRef {
+    const auto Factors = Sum.unscaled(Top);
+    auto X = Factors.front(), Y = Factors.back();
+    // A third factor, even between two runs, must not be discarded.
+    if (X == Y ||
+        !llvm::all_of(Factors, [&](SymRef V) { return V == X || V == Y; }))
+      return {};
+    for (auto S : {X, Y}) {
+      auto P = S == X ? Y : X;
+      if (Ctx.op(S) != SymOp::Add || Ctx.numOperands(S) != 2)
+        continue;
+      for (unsigned J : {0u, 1u}) {
+        auto Gate = Ctx.operand(S, J);
+        if (Ctx.op(Gate) != SymOp::And || Ctx.numOperands(Gate) != 2 ||
+            !llvm::is_contained(Ctx.operands(Gate), P))
+          continue;
+        auto B = Ctx.operand(Gate, Ctx.operand(Gate, 0) == P ? 1 : 0);
+        auto A = Ctx.operand(S, 1 - J);
+        llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Add;
+        if (!collectUnscaledSum(Ctx, A, B, Add))
+          continue;
+        auto Extra = Add.size() * (Add.size() + 1);
+        if (!Budget.canConsume(Extra) || Extra > Sum.Bytes / sizeof(SymRef))
+          return {};
+        Budget.consume(Extra);
+        return Ctx.mkMul({Ctx.operand(Top, 0), P, Ctx.mkAdd(Add)});
+      }
+    }
+    return {};
+  };
+  auto High = Project();
+  if (!High)
+    High = Sum.reducePowers(Top, 1);
+  *llvm::find(Kept, Square) = Low;
+  *llvm::find(Kept, Top) = High;
+  auto Out = Ctx.mkAdd(Kept);
+  if (readingScore(Ctx, Out) >= readingScore(Ctx, Root))
+    return {};
+  if (!Budget.unlimited())
+    Status = ProductFold::Local;
+  return Out;
+}
+
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
@@ -6861,6 +6957,9 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     if (Joined != Root)
       return Joined;
   }
+  if (auto Joined =
+          joinTopPowers(Ctx, Root, Budget, Opts.MaxTableBytes, Status))
+    return Joined;
   auto Terms = Ctx.operands(Root);
   if (Terms.size() > limits::kMaxPolynomialCofactorTerms)
     return Root;

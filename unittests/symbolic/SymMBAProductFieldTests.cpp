@@ -2349,3 +2349,44 @@ TEST(SymMBAProductField, CollectsAnImplicitMiddleSquareCorrection) {
     for (unsigned V = 0; V < 16; ++V)
       ASSERT_EQ(Plan.evalU64({U, V}), (U * U - (U & V) * (U & ~V)) & 15);
 }
+
+TEST(SymMBAProductField, PreservesParityAndSquaresAcrossSearchBudgets) {
+  for (unsigned W : {2u, 3u, 8u, 64u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto S = C.mkOr(X, Z), P = C.mkXor(X, Z), A = C.mkXor(Y, Z);
+    auto F = C.mkAdd(A, C.mkAnd(P, Y)), Tail = C.mkMul(X, Y);
+    auto K = C.mkConst(W, uint64_t{1} << (W - 1));
+    auto L = C.mkConst(W, uint64_t{1} << (W - 2));
+    auto In = C.mkAdd({C.mkMul({L, S, S}), C.mkMul({K, P, F, F}), Tail});
+    auto Want = C.mkAdd({C.mkMul(L, C.mkAnd(S, C.mkOne(W))),
+                         C.mkMul({K, P, C.mkAdd(A, Y)}), Tail});
+    MBAOptions O;
+    for (unsigned M : {128u, 512u, 10000u}) {
+      O.MaxWork = M;
+      auto R = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(R.Expr, Want);
+      EXPECT_LT(R.Work, M);
+    }
+    if (W == 3) {
+      auto Extra =
+          C.mkAdd({C.mkMul({L, S, S}), C.mkMul({K, P, Y, F, F}), Tail});
+      auto Shifted = C.mkAdd({C.mkMul({L, S, S}), C.mkMul({L, P, F, F}), Tail});
+      O.MaxWork = 128;
+      O.VerifySamples = 0;
+      auto Third = simplifyMBADeep(C, Extra, O);
+      auto Other = simplifyMBADeep(C, Shifted, O);
+      SymEvalPlan Plan(C, Want), Three(C, Third.Expr), Below(C, Other.Expr);
+      for (unsigned U = 0; U < 8; ++U)
+        for (unsigned V = 0; V < 8; ++V)
+          for (unsigned T = 0; T < 8; ++T) {
+            auto G = U | T, H = U ^ T, N = (V ^ T) + (H & V);
+            auto Base = 2 * G * G + U * V;
+            ASSERT_EQ(Plan.evalU64({U, V, T}), (Base + 4 * H * N * N) & 7);
+            ASSERT_EQ(Three.evalU64({U, V, T}), (Base + 4 * H * V * N * N) & 7);
+            ASSERT_EQ(Below.evalU64({U, V, T}), (Base + 2 * H * N * N) & 7);
+          }
+    }
+  }
+}
