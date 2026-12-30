@@ -443,6 +443,85 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
   }
 }
 
+TEST(CSourcePresentation, FixedImageStringsBelongOnlyToTheirReadingArgument) {
+  enum class Case {
+    String,
+    Buffer,
+    Movable,
+    Object,
+    Writable,
+    WritableBuffer,
+    Fragment,
+    Relocation,
+    TooLong,
+    Wrap,
+    Code
+  };
+  for (Case C : {Case::String, Case::Buffer, Case::Movable, Case::Object,
+                 Case::Writable, Case::WritableBuffer, Case::Fragment,
+                 Case::Relocation, Case::TooLong, Case::Wrap, Case::Code}) {
+    SCOPED_TRACE(int(C));
+    constexpr va_t Text = 0x204000;
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.LoadsAtLinkAddress = C != Case::Movable;
+    Image.IsRelocatable = C == Case::Object;
+    Segment Data;
+    Data.VA = Text;
+    Data.Data = {'d', 'o', 'n', 'e', '\n', 0, 'x', 0};
+    Data.Size = Data.FileSz = Data.Data.size();
+    Data.Flags = SegmentFlags::Readable;
+    if (C == Case::Writable || C == Case::WritableBuffer)
+      Data.Flags = Data.Flags | SegmentFlags::Writable;
+    if (C == Case::Code)
+      Data.Flags = Data.Flags | SegmentFlags::Executable;
+    if (C == Case::Relocation)
+      Image.DataPtrRelocSlots.insert(Text);
+    Image.Segments.push_back(std::move(Data));
+
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "print_number";
+    Function.ReturnType = NdType::makeInt(8, false);
+    const auto Value = HighExpr::makeConst(
+        Text, 8,
+        C == Case::Fragment ? ConstantAddressProvenance::AddressFragment
+                            : ConstantAddressProvenance::Scalar);
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    const bool Buffer = C == Case::Buffer || C == Case::TooLong ||
+                        C == Case::Wrap || C == Case::WritableBuffer;
+    if (Buffer) {
+      const auto Size = C == Case::Wrap ? UINT64_MAX : 1;
+      const auto Count = C == Case::TooLong ? 7 : 5;
+      Call.CallExpr = HighExpr::makeCall("fwrite", 0x3000,
+                                         {Value, HighExpr::makeConst(Size, 8),
+                                          HighExpr::makeConst(Count, 8),
+                                          HighExpr::makeConst(0, 8)});
+    } else
+      Call.CallExpr = HighExpr::makeCall("puts", 0x3000, {Value});
+    Function.Body.push_back(std::move(Call));
+    auto &Return = Function.Body.emplace_back();
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = Value;
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    Options.EmitComments = false;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit({Function}, Out, Options));
+    EXPECT_EQ(Source.find(Buffer ? "fwrite(\"done\\n\"" : "puts(\"done\\n\"") !=
+                  std::string::npos,
+              C == Case::String || C == Case::Buffer)
+        << Source;
+    EXPECT_NE(Source.find("return 0x204000"), std::string::npos) << Source;
+  }
+}
+
 TEST(CSourcePresentation, WindowsFormatsInCodeKeepTheirAddressesOnBothRoutes) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
