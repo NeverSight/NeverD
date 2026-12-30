@@ -2195,6 +2195,7 @@
           "Session.load",
           "Session.load_annotations",
           "Session.loaded",
+          "Session.open",
           "Session.patch_from_c",
           "Session.patch_from_ir",
           "Session.patch_result",
