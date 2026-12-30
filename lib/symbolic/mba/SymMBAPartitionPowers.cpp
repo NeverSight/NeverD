@@ -3635,7 +3635,7 @@ SymRef foldPowerFactors(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
 // Use one consistent truth-table binding for both sides. The gate proof
 // treats even an arithmetic word as an independent input. The polynomial
 // reader must instead leave its sums and products open for expansion.
-template <bool Opaque> struct ProofColumns {
+template <bool Opaque, bool LowBit = false> struct ProofColumns {
   const SymContext &Ctx;
   WorkBudget &Proof;
   unsigned Width;
@@ -3695,7 +3695,14 @@ template <bool Opaque> struct ProofColumns {
       Bits = Cache.Column;
       return true;
     }
-    const auto Op = Ctx.op(V);
+    auto Op = Ctx.op(V);
+    if constexpr (LowBit) {
+      // There is no carry into the least significant bit.
+      if (Op == SymOp::Add)
+        Op = SymOp::Xor;
+      if (Op == SymOp::Mul)
+        Op = SymOp::And;
+    }
     // Treat each distinct view as an independent word. Only
     // identical shifts can share a binding across count spellings.
     if ((Opaque && !isBitwise(Op)) || Op == SymOp::Var || Op == SymOp::AShr ||
@@ -3747,7 +3754,7 @@ template <bool Opaque> struct ProofColumns {
 // simplifier. The only multiplication needed is by the same opaque word.
 struct GateIdentity : ProofColumns<true> {
   using Summands = llvm::SmallVector<SymRef, MaxDegree>;
-  bool Coefficients = false;
+  bool Coefficients = false, Parity = false;
 
   bool equal(SymRef L, SymRef R) {
     uint64_t A, B;
@@ -3870,9 +3877,18 @@ struct GateIdentity : ProofColumns<true> {
     Scale -= Ctx.constValue(H);
     if (Scale.isOne())
       return T[1] == L;
-    return product(T[1], 2) && Ctx.operand(T[1], 1) == L &&
-           Ctx.isConst(Ctx.operand(T[1], 0)) &&
-           Ctx.constValue(Ctx.operand(T[1], 0)) == Scale;
+    if (!product(T[1], 2) || !Ctx.isConst(Ctx.operand(T[1], 0)) ||
+        Ctx.constValue(Ctx.operand(T[1], 0)) != Scale)
+      return false;
+    auto V = Ctx.operand(T[1], 1);
+    if (V == L)
+      return true;
+    if (!Parity || !Scale.isSignMask())
+      return false;
+    // Bit zero is the only live bit of the product. Its table
+    // must not share bindings or memoized columns with a word proof.
+    ProofColumns<true, true> Check{Ctx, Proof, Width, Words, MaxInputs, {}, {}};
+    return Check.column(V, X) && Check.column(L, Y) && X == Y;
   }
 
   // Equal scales on L and ~L leave only -K*P. With K=-1
@@ -3898,6 +3914,35 @@ struct GateIdentity : ProofColumns<true> {
     return Sum.isZero();
   }
 
+  // Re-read a unit offset after a surviving product moves its
+  // sign to the other field. Verify the actual minus-one coefficient.
+  bool sameTail(SymRef Before, SymRef After) {
+    if (!Coefficients || !product(Before, 2) || !product(After, 2))
+      return false;
+    auto A = Ctx.operands(Before), B = Ctx.operands(After);
+    for (unsigned I = 0; I < 2; ++I)
+      for (unsigned J = 0; J < 2; ++J) {
+        auto X = A[I], Y = B[J];
+        if (A[1 - I] != B[1 - J] || Ctx.op(X) != SymOp::Add ||
+            Ctx.op(Y) != SymOp::Add || Ctx.numOperands(X) != 3 ||
+            Ctx.numOperands(Y) != 2)
+          continue;
+        auto S = Ctx.operands(X);
+        if (!Ctx.isConst(S[0]) || !Proof.consume(3 * Words) ||
+            !Ctx.constValue(S[0]).isOne())
+          continue;
+        for (unsigned K = 0; K < 2; ++K) {
+          SymRef M = Ctx.operand(Y, K);
+          if (Ctx.operand(Y, 1 - K) == S[1] && product(M, 2) &&
+              Ctx.isConstOnes(Ctx.operand(M, 0)) &&
+              Ctx.op(Ctx.operand(M, 1)) == SymOp::Not &&
+              Ctx.operand(Ctx.operand(M, 1), 0) == S[2])
+            return true;
+        }
+      }
+    return false;
+  }
+
   // With two explicit scales, recompute the sum using ordinary APInt
   // arithmetic. The witness must account for the complete product and
   // the correct remaining term; testing a low-word cancellation is not enough.
@@ -3913,8 +3958,17 @@ struct GateIdentity : ProofColumns<true> {
             return true;
     SymRef Extra = Out;
     if (Tail) {
-      if (!strip(Out, Tail, {}, Extra))
-        return false;
+      if (!strip(Out, Tail, {}, Extra)) {
+        if (Ctx.op(Out) != SymOp::Add || Ctx.numOperands(Out) != 2)
+          return false;
+        auto Terms = Ctx.operands(Out);
+        if (sameTail(Tail, Terms[0]))
+          Extra = Terms[1];
+        else if (sameTail(Tail, Terms[1]))
+          Extra = Terms[0];
+        else
+          return false;
+      }
     } else if (Ctx.isConst(Out)) {
       if (!Proof.consume(Words) || !Ctx.isConstZero(Out))
         return false;
@@ -4053,6 +4107,8 @@ struct GateIdentity : ProofColumns<true> {
       return unscaled(Terms[0], Terms[1], Out);
     // Only a retained coefficient needs two wide temporaries.
     Coefficients = Words <= Bytes / (2 * sizeof(uint64_t));
+    Parity = Coefficients && Bytes - 2 * Words * sizeof(uint64_t) >=
+                                 sizeof(ProofColumns<true, true>);
     if (Terms.size() <= 3) {
       SymRef A, B, Tail;
       for (auto V : Terms) {

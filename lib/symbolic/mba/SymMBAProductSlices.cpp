@@ -5606,6 +5606,134 @@ bool directFieldMix(const SymContext &Ctx, SymRef V) {
   return Product && Shift;
 }
 
+// A surviving field product can have paid for a wide unit offset.
+// Bring the sign back into the spelling: X+Y+1 = X-~Y. This is
+// independent of the two coefficients and their chosen polarity.
+SymRef foldUnitTail(SymContext &Ctx, SymRef Tail, WorkBudget &Budget,
+                    size_t Bytes) {
+  auto Field = [&](SymRef V) {
+    const auto Op = Ctx.op(V);
+    return Op == SymOp::SExt || Op == SymOp::ZExt || Op == SymOp::Var;
+  };
+  for (unsigned I = 0; I < 2; ++I) {
+    auto Sum = Ctx.operand(Tail, I);
+    if (Ctx.op(Sum) != SymOp::Add || Ctx.numOperands(Sum) != 3)
+      continue;
+    auto K = Ctx.operand(Sum, 0), X = Ctx.operand(Sum, 1),
+         Y = Ctx.operand(Sum, 2);
+    if (!Ctx.isConst(K) || !Field(X) || !Field(Y) ||
+        Ctx.constWords(K).front() != 1)
+      continue;
+    const auto N = Ctx.constWords(K).size();
+    const size_t Work = 12 + gateRowWork(N);
+    if (N > Bytes / (4 * sizeof(uint64_t)) || !Budget.canConsume(Work))
+      continue;
+    Budget.consume(Work);
+    if (!Ctx.constValue(K).isOne())
+      continue;
+    auto V = Ctx.operand(Tail, 1 - I);
+    auto D = Ctx.mkSub(X, Ctx.mkNot(Y));
+    auto Out = Ctx.mkMul(D, V);
+    if (readingCost(Ctx, Out) < readingCost(Ctx, Tail))
+      return Out;
+  }
+  return Tail;
+}
+
+// With only bit zero observable, XOR and addition coincide. Group
+// (a+px)^(b+py) as (a^b)+p(x+y). Do not lift this through a
+// smaller scale: the carry out of bit zero would then be live.
+SymRef joinGateParity(SymContext &Ctx, SymRef L, WorkBudget &Budget,
+                      size_t Bytes) {
+  if (Ctx.op(L) != SymOp::Xor || Ctx.numOperands(L) != 2)
+    return L;
+  auto A = Ctx.operand(L, 0), B = Ctx.operand(L, 1);
+  if (Ctx.op(A) != SymOp::Add || Ctx.numOperands(A) != 2 ||
+      Ctx.op(B) != SymOp::Add || Ctx.numOperands(B) != 2)
+    return L;
+  auto Plain = [&](SymRef P) {
+    return Ctx.op(P) == SymOp::Mul && Ctx.numOperands(P) == 2 &&
+           !Ctx.isConst(Ctx.operand(P, 0));
+  };
+  auto Short = [&](SymRef V) {
+    auto Op = Ctx.op(V);
+    return !Ctx.isConst(V) && Op != SymOp::Mul && Op != SymOp::Add &&
+           (Op != SymOp::Xor || Ctx.numOperands(V) == 2);
+  };
+  constexpr auto Work = 24;
+  if (Bytes < Work * sizeof(SymRef) || !Budget.canConsume(Work))
+    return L;
+  for (unsigned I = 0; I < 2; ++I) {
+    auto P = Ctx.operand(A, I), X = Ctx.operand(A, 1 - I);
+    if (!Plain(P) || !Short(X))
+      continue;
+    for (unsigned J = 0; J < 2; ++J) {
+      auto Q = Ctx.operand(B, J), Y = Ctx.operand(B, 1 - J);
+      if (!Plain(Q) || !Short(Y) || X == Y)
+        continue;
+      for (unsigned M = 0; M < 2; ++M) {
+        auto T = Ctx.operand(P, M), U = Ctx.operand(P, 1 - M);
+        const auto N = Ctx.operand(Q, 0) == T ? 1u : 0u;
+        auto V = Ctx.operand(Q, N);
+        if (Ctx.operand(Q, 1 - N) != T || U == V || !Short(U) || !Short(V))
+          continue;
+        Budget.consume(Work);
+        auto Sum = Ctx.mkMul(T, Ctx.mkAdd(U, V));
+        auto Out = Ctx.mkAdd(Sum, Ctx.mkXor(X, Y));
+        return readingCost(Ctx, Out) < readingCost(Ctx, L) ? Out : L;
+      }
+    }
+  }
+  return L;
+}
+
+// After joining the gate parity, do not solve the same low digit
+// again as an unrestricted product. Stop only on a small forest of
+// direct fields, shifts of those fields and factored sums. A second
+// product in a sum is a reason to look for another common factor.
+bool directParityForm(const SymContext &Ctx, SymRef Root, WorkBudget &Budget) {
+  size_t Left = limits::kMaxBooleanBoundaryNodes;
+  auto Read = [&](auto &Self, SymRef V) -> bool {
+    if (!Left || Ctx.numOperands(V) > limits::kMaxSliceProductFactors)
+      return false;
+    --Left;
+    if (Ctx.isConst(V) || Ctx.isVar(V))
+      return true;
+    auto Op = Ctx.op(V);
+    if (Op == SymOp::Extract)
+      return Ctx.isVar(Ctx.operand(V, 0));
+    if (Op == SymOp::Add) {
+      bool Product = false;
+      for (auto X : Ctx.operands(V)) {
+        if (Ctx.op(X) != SymOp::Mul)
+          continue;
+        if (Product)
+          return false;
+        Product = true;
+      }
+    } else if (Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) {
+      if (isLogicalSelfShift(Ctx, V))
+        return false;
+      for (auto X : Ctx.operands(V))
+        if (Ctx.op(X) != SymOp::ZExt && !Ctx.isVar(X))
+          return false;
+    } else if (!isBitwise(Op) && Op != SymOp::Mul && Op != SymOp::ZExt)
+      return false;
+    return llvm::all_of(Ctx.operands(V),
+                        [&](SymRef X) { return Self(Self, X); });
+  };
+  // A trailing product is checked separately from the reconstructed
+  // product. Do not interpret their sum as a nested polynomial.
+  if (!Budget.canConsume(Left))
+    return false;
+  auto Closed = Ctx.op(Root) == SymOp::Add
+                    ? llvm::all_of(Ctx.operands(Root),
+                                   [&](SymRef V) { return Read(Read, V); })
+                    : Read(Read, Root);
+  Budget.consume(limits::kMaxBooleanBoundaryNodes - Left);
+  return Closed;
+}
+
 // The shared word can have two explicit scales. If the gate columns
 // coincide, only their sum survives. Complementary gates leave a
 // difference and a bias instead. A nonzero low limb with
@@ -5655,6 +5783,7 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
       // Prefer one addition to a cancellation scan followed by a
       // second pass. A full carry proof can still succeed without
       // enough scratch space for either of the two APInts.
+      bool Parity = false;
       const auto Price = Work + (Opposite ? 2 : 1) * gateRowWork(Words);
       const bool SameScale = Opposite && K == H;
       const bool Flatten = SameScale && Tail && Ctx.op(Common) == SymOp::Add;
@@ -5677,7 +5806,13 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
           if (Delta.isZero())
             Out = Ctx.mkMul(Common, Ctx.mkConst(Other));
           else {
-            auto D = Ctx.mkMul(Ctx.mkConst(Delta), L);
+            auto Base = Delta.isSignMask()
+                            ? joinGateParity(Ctx, L, Budget,
+                                             Bytes - Work * sizeof(SymRef) -
+                                                 8 * Words * sizeof(SymRef))
+                            : L;
+            Parity = Base != L;
+            auto D = Ctx.mkMul(Ctx.mkConst(Delta), Base);
             Out = Ctx.mkMul(Common, Ctx.mkAdd(D, Ctx.mkConst(Other)));
           }
         } else if (Delta.isZero()) {
@@ -5710,13 +5845,18 @@ SymRef combineGateScales(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
         auto Left = Ctx.mkMul(K, L), Right = Ctx.mkMul(H, R);
         Out = Ctx.mkMul(Common, Ctx.mkAdd(Left, Right));
       }
-      if (Tail)
+      if (Tail) {
+        if (!SameScale)
+          Tail = foldUnitTail(Ctx, Tail, Budget, Bytes - Work * sizeof(SymRef));
         Out = Ctx.mkAdd(Tail, Out);
+      }
       auto Cost = readingCost(Ctx, Out);
       if (Cost >= readingCost(Ctx, Root))
         return Root;
-      if (!Budget.unlimited() && Budget.available() / Words / kFactorPasses <
-                                     limits::kStructuralFactorMaxEdges)
+      if (!Budget.unlimited() &&
+          (Budget.available() / Words / kFactorPasses <
+               limits::kStructuralFactorMaxEdges ||
+           (Parity && directParityForm(Ctx, Out, Budget))))
         Status = ProductFold::Local;
       return Out;
     }

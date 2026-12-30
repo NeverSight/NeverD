@@ -2212,3 +2212,48 @@ TEST(SymMBAProductField, FieldSurvivorsStillExposeTheirInnerArithmetic) {
     Check(C.mkAnd(C.mkNot(U), C.mkNot(V)), C.mkNot(Cover));
   }
 }
+
+TEST(SymMBAProductField,
+     RechecksTopDigitProductsAndOffsetsInTheSurvivingField) {
+  for (unsigned W : {8u, 129u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W),
+         P = C.mkVar("p", W);
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W), S = C.mkVar("s", W);
+    auto Left = C.mkAdd(A, C.mkMul(X, Z)), Right = C.mkAdd(B, C.mkMul(Y, Z));
+    auto L = C.mkXor(Left, Right), R = C.mkNot(L);
+    auto K = C.mkConst(W, 9);
+    auto Top = llvm::APInt::getSignMask(W);
+    auto TailWord = C.mkAdd({C.mkOne(W), X, Y});
+    auto Tail = C.mkMul(S, TailWord);
+    auto Short = C.mkMul(S, C.mkSub(X, C.mkNot(Y)));
+    auto Input = [&](llvm::APInt D) {
+      auto H = C.mkConst(9 - D);
+      return C.mkAdd({Tail, C.mkMul({K, P, L}), C.mkMul({H, P, R})});
+    };
+    auto Joined = C.mkAdd(C.mkXor(A, B), C.mkMul(Z, C.mkAdd(X, Y)));
+    auto Want = [&](llvm::APInt D, SymRef Word, SymRef Rest) {
+      auto Inner = C.mkAdd(C.mkConst(D - 9), C.mkMul(C.mkConst(D), Word));
+      return C.mkAdd(Rest, C.mkMul(P, Inner));
+    };
+    auto In = Input(Top), Expected = Want(Top, Joined, Short);
+    MBAOptions O;
+    O.MaxWork = 128;
+    EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Expected, O));
+    EXPECT_FALSE(detail::proveGateProductIdentity(
+        C, In, Want(Top, C.mkXor(A, B), Short), O));
+    EXPECT_FALSE(detail::proveGateProductIdentity(
+        C, In, Want(Top, Joined, C.mkMul(S, C.mkSub(X, Y))), O));
+    auto Under = Top.lshr(1);
+    EXPECT_FALSE(detail::proveGateProductIdentity(
+        C, Input(Under), Want(Under, Joined, Short), O));
+    for (unsigned Limit : {128u, 65536u}) {
+      O.MaxWork = Limit;
+      auto Out = simplifyMBADeep(C, In, O);
+      EXPECT_EQ(Out.Expr, Expected);
+      EXPECT_LT(Out.Work, Limit);
+      EXPECT_TRUE(detail::proveGateProductIdentity(C, In, Out.Expr, O));
+    }
+  }
+}
