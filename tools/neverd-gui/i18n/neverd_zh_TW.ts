@@ -7737,6 +7737,36 @@ Target: %1</source>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>僅限可列印的 ASCII 字元，不含引號或反斜線。</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>位址</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>編輯位址</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>編輯大小</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>編輯全部 %1 個位元組</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>還原整個目錄項目</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · 大小：%2（%3 個位元組）</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+原始目標：%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

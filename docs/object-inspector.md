@@ -53,6 +53,14 @@ a section header, opens as hexadecimal bytes, not as the area it describes.
 On mixed tables, **Find editable field** checks the current page and the
 first page of each visible table. A miss does not rule out later pages.
 
+In **Data Directories** for a PE file, each 8-byte entry holds two 4-byte
+numbers: an RVA (a file offset for the certificate table) and a size in bytes.
+For example, `00 50 00 00 b0 01 00 00` means RVA `0x5000` and size `0x1b0`
+(432 bytes).
+Double-click the address or the size to edit just that number. On a writable
+entry, right-click and choose **Edit all 8 bytes** to edit the entire record.
+The target ranges still refer to the original file until you open the copy.
+
 **Details** marks original bytes with `−` and changed bytes with `+`.
 **File Hex** still reads the file on disk. Use **Undo**, **Redo** or
 **Restore original value** to revise a change. **Save As…** validates

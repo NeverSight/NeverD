@@ -7743,6 +7743,36 @@ Target: %1</translation>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>Use printable ASCII without quotes or backslashes.</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>Address</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Edit address</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Edit size</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Edit all %1 bytes</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Restore original entry</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Size: %2 (%3 bytes)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Original target: %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

@@ -7737,6 +7737,36 @@ Target: %1</source>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>引用符とバックスラッシュを除く、印字可能な ASCII 文字を使用してください。</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>アドレス</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>アドレスを編集</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>サイズを編集</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>%1 バイト全体を編集</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>項目全体を元に戻す</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · サイズ：%2（%3 バイト）</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+元の参照先：%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

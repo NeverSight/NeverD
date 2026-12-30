@@ -35,6 +35,8 @@ Bei einem gewöhnlichen Ordner zeigt der Tab nur die aktuelle Ebene. Filtern Sie
 
 Klicken Sie mit der rechten Maustaste auf die gewünschte Zeile und wählen Sie **Wert bearbeiten**. Sie können auch auf die Zeile doppelklicken oder sie markieren und F2 oder die Eingabetaste drücken. Bei Text fester Länge muss die Anzahl druckbarer ASCII-Zeichen gleich bleiben. Bei **Als Hex bearbeiten** bilden zwei Ziffern ein Byte. Die Bytezahl bleibt unverändert. Die Eingabetaste bestätigt den Wert, Esc verwirft die Eingabe. Sie können Änderungen rückgängig machen und wiederholen. Im Kontextmenü steht außerdem **Ursprungswert wiederherstellen** zur Verfügung.
 
+Im PE-Datenverzeichnis besteht jeder 8-Byte-Eintrag aus zwei 4-Byte-Werten: der RVA (bei der Zertifikattabelle dem Dateioffset) und der Größe in Bytes. So stehen die Bytes `00 50 00 00 b0 01 00 00` für die RVA `0x5000` und die Größe `0x1b0` (432 Bytes). Doppelklicken Sie auf die Adresse oder die Größe, um nur diesen Wert zu ändern. Um den ganzen Eintrag zu ändern, wählen Sie bei bearbeitbaren Einträgen im Kontextmenü **Alle 8 Bytes bearbeiten**. Bis Sie die Kopie öffnen, beziehen sich die Zielbereiche auf das Original.
+
 In den Felddetails kennzeichnet `−` die ursprünglichen und `+` die geänderten Bytes. Jeder Wert lässt sich ohne das Zeichen markieren. **Speichern unter…** schreibt eine geprüfte Kopie in eine neue Datei. Das Original wird nicht überschrieben. Auch bei ausgeblendetem Tab fragt die Workbench vor dem Beenden nach ungespeicherten Änderungen.
 
 Filtern Sie die Struktur nach dem angezeigten Tabellennamen, dem englischen Namen oder der ID. In Mach-O führen „Dynamische Bibliotheken“, `Dynamic Libraries` und `dylibs` zur selben Tabelle.

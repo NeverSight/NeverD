@@ -7749,6 +7749,36 @@ Target: %1</source>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>Используйте печатные символы ASCII без кавычек и обратных косых черт.</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>Адрес</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Изменить адрес</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Изменить размер</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Изменить все %1 байт</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Восстановить исходную запись</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Размер: %2 (%3 байт)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Исходная цель: %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

@@ -324,6 +324,11 @@ empty and populated drafts.
   the dock when the project layout is restored. Verify actual rows, not just
   the title. Close the target and check for one quiet message, not a second
   file picker. Switch files with the tab hidden and reopen it.
+- Match the unit the user sees, copies and edits. In a PE directory row,
+  show both address and size. Editing either one must preserve the other,
+  including a pending change. Keep the full record behind a named byte
+  action. Test a true 64-bit number, an unmapped entry and the certificate
+  file offset as well; an eight-byte span alone does not identify a type.
 - Check the inline confirmation mark on both light and dark fields. Use
   the theme-colored edit tick, not the white tick of a filled checkbox.
   Test a click as well as Return; neither should reopen the editor.

@@ -7767,6 +7767,36 @@ Target: %1</source>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>استخدم محارف ASCII القابلة للطباعة دون علامات اقتباس أو شرطات مائلة عكسية.</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>العنوان</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>تعديل العنوان</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>تعديل الحجم</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>تعديل البايتات كلها (%1)</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>استعادة الإدخال الأصلي</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · الحجم: %2 (%3 بايت)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+الهدف الأصلي: %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

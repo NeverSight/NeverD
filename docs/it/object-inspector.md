@@ -35,6 +35,8 @@ Per le cartelle normali la scheda elenca solo il livello corrente. Filtra per no
 
 Fai clic con il pulsante destro sulla riga desiderata e scegli **Modifica valore** per intervenire direttamente nella tabella. Puoi anche fare doppio clic sulla riga o selezionarla e premere F2 o Invio. Per i testi a lunghezza fissa mantieni lo stesso numero di caratteri ASCII stampabili. Con **Modifica in esadecimale**, due cifre rappresentano un byte e il numero totale di byte deve restare invariato. Premi Invio per confermare o Esc per annullare. Puoi annullare e ripetere le modifiche o scegliere **Ripristina valore originale** dal menu contestuale.
 
+Ogni voce di 8 byte della directory dei dati PE contiene due valori di 4 byte: la RVA (un offset nel file per la tabella dei certificati) e la dimensione in byte. Ad esempio, `00 50 00 00 b0 01 00 00` indica la RVA `0x5000` e una dimensione di `0x1b0` (432 byte). Fai doppio clic sull’indirizzo o sulla dimensione per modificare solo quel valore. Per modificare l’intera voce, fai clic con il pulsante destro su una riga modificabile e scegli **Modifica tutti gli 8 byte**. Fino all’apertura della copia, gli intervalli di destinazione si riferiscono al file originale.
+
 Nei dettagli del campo, `−` indica i byte originali e `+` quelli modificati. Puoi selezionare ciascun valore senza il segno. **Salva con nome…** salva una copia verificata in un nuovo file senza sovrascrivere l’originale. Anche se la scheda è nascosta, all’uscita compare un avviso se ci sono modifiche non salvate.
 
 Puoi filtrare l’albero per nome visualizzato, nome inglese o ID della tabella. Nei file Mach-O, «Librerie dinamiche», `Dynamic Libraries` e `dylibs` portano alla stessa tabella.

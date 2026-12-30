@@ -7737,6 +7737,36 @@ Target: %1</source>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>따옴표와 역슬래시를 제외한 인쇄 가능한 ASCII 문자를 사용하세요.</translation>
     </message>
+    <message>
+        <source>Address</source>
+        <translation>주소</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>주소 편집</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>크기 편집</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>%1바이트 전체 편집</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>원래 항목 복원</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · 크기: %2(%3바이트)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+원래 대상: %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::OutputWindow</name>

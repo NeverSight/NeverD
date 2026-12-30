@@ -35,6 +35,8 @@ En una carpeta normal, la pestaña solo muestra el nivel actual. Filtra por nomb
 
 Haz clic con el botón derecho en la fila deseada y elige **Editar valor** para cambiar el valor en la propia tabla. También puedes hacer doble clic en la fila o seleccionarla y pulsar F2 o Intro. En los textos de longitud fija, conserva el número de caracteres ASCII imprimibles. Con **Editar en hexadecimal**, cada par de dígitos representa un byte y debes mantener el número total de bytes. Pulsa Intro para confirmar o Esc para cancelar. Puedes deshacer y rehacer los cambios confirmados o elegir **Restaurar valor original** en el menú contextual.
 
+Cada entrada de 8 bytes del directorio de datos PE consta de dos valores de 4 bytes: la RVA (un desplazamiento de archivo para la tabla de certificados) y el tamaño en bytes. Por ejemplo, `00 50 00 00 b0 01 00 00` representa la RVA `0x5000` y el tamaño `0x1b0` (432 bytes). Haz doble clic en la dirección o el tamaño para editar solo ese valor. Para editar toda la entrada, haz clic con el botón derecho en una fila editable y elige **Editar los 8 bytes**. Los intervalos de destino corresponden al original hasta que abras la copia.
+
 En los detalles del campo, `−` indica los bytes originales y `+` los modificados. Puedes seleccionar cada valor sin el signo. **Guardar como…** guarda una copia verificada en un archivo nuevo sin sobrescribir el original. Aunque la pestaña esté oculta, se te avisará si quedan cambios sin guardar al salir.
 
 Puedes filtrar el árbol por el nombre visible de la tabla, su nombre en inglés o su ID. En Mach-O, «Bibliotecas dinámicas», `Dynamic Libraries` y `dylibs` llevan a la misma tabla.
