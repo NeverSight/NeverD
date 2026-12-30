@@ -1868,6 +1868,11 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     for (const llvm::BasicBlock *BB : Clause.Body)
       writeBasicBlock(*BB, Indent + 1);
   };
+  if (Clause.Kind == EHWrapClause::Kind::SEHFinally &&
+      !WrappedFinallyNormalExit.empty()) {
+    emitIndent(Indent + 1);
+    OS << WrappedFinallyNormalExit << " = 1;\n";
+  }
   emitIndent(Indent);
   switch (Clause.Kind) {
   case EHWrapClause::Kind::SEHExcept:
@@ -1884,10 +1889,6 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     // renderFunctionProjection checks, so AbnormalTermination() tells the two
     // apart. A try around every block also returns, and its returns set the
     // normal-exit flag.
-    if (!WrappedFinallyNormalExit.empty()) {
-      emitIndent(Indent + 1);
-      OS << WrappedFinallyNormalExit << " = 1;\n";
-    }
     OS << "} __finally {\n";
     emitIndent(Indent + 1);
     if (WrappedFinallyNormalExit.empty())

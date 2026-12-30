@@ -4043,6 +4043,9 @@ TEST(COFFExceptionIR, LLVMCFinallyWrapContainsCleanupBody) {
   const auto FinallyAt = Source.find("} __finally {");
   const auto CallAt = Source.find("run_finally();");
   EXPECT_NE(FinallyAt, std::string::npos) << Source;
+  EXPECT_NE(Source.find("\n        neverd_seh_normal = 1;\n    } __finally {"),
+            std::string::npos)
+      << Source;
   EXPECT_NE(CallAt, std::string::npos) << Source;
   EXPECT_LT(FinallyAt, CallAt) << Source;
   // The cleanup pad runs only while an exception unwinds the try; a C
