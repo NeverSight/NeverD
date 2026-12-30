@@ -569,6 +569,18 @@ void dataNames() {
                       "total"),
         "A name that only begins as the new one was read as numbered after it");
   {
+    // A table of rows is declared with a size for each of its indexes.
+    const std::string prelude = "/* neverd.image: 0x2000 .. 0x2030 */\n"
+                                "int counter[3][4] = {\n"
+                                "    {1, 2, 3, 4},\n"
+                                "};\n";
+    auto table = page(prelude + "int target(int value) {\n"
+                                "  return counter[value][1];\n}\n");
+    table["prelude"]["end_byte"] = prelude.size();
+    check(takesDataName(table, nullptr, "", "total"),
+          "A table of rows did not take its new name");
+  }
+  {
     // The data's own name numbered after one the text spells.
     const std::string prelude = "/* neverd.image: 0x2000 */\nint value_1;\n";
     auto numbered = page(prelude + "int target(int value) {\n"
