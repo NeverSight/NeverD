@@ -105,6 +105,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1486,9 +1487,22 @@ std::string HighCWriter::atomicCompareExchangeExpr(
 void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                                          std::set<std::string> &Targets) {
   HighExprSet Seen;
-  std::function<void(const HighExpr &)> Visit = [&](const HighExpr &Ex) {
+  llvm::SmallVector<const HighExpr *, 16> Work;
+  const auto Schedule = [&](const HighExpr *E) {
+    if (E && (E->Kind == ExprKind::Call || !E->Operands.empty() ||
+              E->IndirectTarget))
+      Work.push_back(E);
+  };
+  Schedule(&Expr);
+  while (!Work.empty()) {
+    const HighExpr &Ex = *Work.pop_back_val();
     if (!Seen.insert(&Ex).second)
-      return;
+      continue;
+    // Preserve the first use of a name. Visit the operands left to right,
+    // then the indirect target, including calls with source type hints.
+    Schedule(Ex.IndirectTarget.get());
+    for (const auto &Operand : llvm::reverse(Ex.Operands))
+      Schedule(Operand.get());
     if (Ex.Kind == ExprKind::Call) {
       if (Ex.SourceCallHint) {
         const auto &Hint = *Ex.SourceCallHint;
@@ -1848,12 +1862,7 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
           NeedsObjCSuper2 |=
               Hint.CallKind == SourceCallTypeHint::Kind::ObjCSuper2;
         }
-        for (const auto &Operand : Ex.Operands)
-          if (Operand)
-            Visit(*Operand);
-        if (Ex.IndirectTarget)
-          Visit(*Ex.IndirectTarget);
-        return;
+        continue;
       }
       if (Ex.IntrinsicId == Intrinsic::A64_Frinti)
         NeedsFEnvAccess = true;
@@ -1956,9 +1965,7 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
         }
       }
     }
-    Ex.forEachChildExpr([&](const ExprPtr &Op) { Visit(*Op); });
-  };
-  Visit(Expr);
+  }
 }
 
 void HighCWriter::collectCallTargets(const std::vector<HighStmt> &Stmts,

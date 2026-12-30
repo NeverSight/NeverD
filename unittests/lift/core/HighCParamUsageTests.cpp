@@ -10,9 +10,13 @@
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/lift/X86/X86Regs.h"
+
+#include <memory>
+#include <set>
 
 using namespace neverd;
 
@@ -49,6 +53,35 @@ void addCall(HighFunc &F, const HighFunc &Callee, bool ReadParameters) {
   Call.Kind = StmtKind::Call;
   Call.CallExpr = HighExpr::makeCall(Callee.Name, Callee.Entry, Arguments);
   F.Body.insert(F.Body.begin(), std::move(Call));
+}
+
+TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+
+  auto Arg = HighExpr::makeCall("argument", 0x1010, {});
+  auto Lookup = HighExpr::makeCall("lookup", 0x1020, {});
+  auto Call = HighExpr::makeCall("indirect", InvalidVA, {Arg});
+  Call->IsIndirectCall = true;
+  Call->IndirectTarget = Lookup;
+  auto Hint = std::make_shared<SourceCallTypeHint>();
+  Hint->CallKind = SourceCallTypeHint::Kind::Analyst;
+  Call->SourceCallHint = Hint;
+
+  // Reach both the argument and the indirect target through a deep DAG.
+  // Keep every level alive so that teardown does not recurse either.
+  std::vector<ExprPtr> Chain{Call};
+  for (unsigned I = 0; I != 8192; ++I)
+    Chain.push_back(HighExpr::makeBinop(NdOp::INT_ADD, Chain.back(), Arg));
+  std::set<std::string> Targets;
+  Writer.collectCallTargetsExpr(*Chain.back(), Targets);
+  EXPECT_EQ(Targets, (std::set<std::string>{"argument", "lookup"}));
+  while (!Chain.empty())
+    Chain.pop_back();
 }
 
 TEST(HighCParamUsage, OnlyTheWin32EntryFrameIsTheSavedCallerWord) {
