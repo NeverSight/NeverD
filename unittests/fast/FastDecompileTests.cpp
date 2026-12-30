@@ -2823,6 +2823,71 @@ TEST(FastDecompile, AWin64FunctionNamesTheStackWordsItReads) {
 // The routine that touches a large frame leaves the size of the frame in the
 // register the convention returns a value in: the stack pointer it is taken
 // from is known, and so are the words above the frame.
+TEST(FastDecompile, Win64LocalReadsKeepCheckedProbeAllocations) {
+  // A result width is not enough to recover a frame. The direct call must
+  // reach the complete helper that returns the incoming allocation in RAX.
+  std::vector<uint8_t> Code = {
+      0xb8, 0x28, 0x20, 0,    0,          // mov eax, 0x2028
+      0xe8, 0x16, 0,    0,    0,          // call touch_pages
+      0x48, 0x29, 0xc4,                   // sub rsp, rax
+      0x48, 0x81, 0xc4, 0x28, 0x20, 0, 0, // add rsp, 0x2028
+      0xff, 0x25, 0xe6, 0x1f, 0,    0};   // jmp [GetTickCount]
+  constexpr size_t Probe = 32;
+  Code.resize(Probe, 0xcc);
+  // The MinGW probe used in OwnInteriorCallTests, including both touches.
+  Code.insert(Code.end(),
+              {0x51, 0x50, 0x48, 0x3d, 0,    0x10, 0,    0,    0x48, 0x8d,
+               0x4c, 0x24, 0x18, 0x72, 0x19, 0x48, 0x81, 0xe9, 0,    0x10,
+               0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
+               0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
+               0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+  const auto Read = [&](const BinaryImage &Image) {
+    const std::vector<std::pair<va_t, std::string>> Listed = {
+        {Image.Entry, "dispatch"}, {Image.Entry + Probe, "touch_pages"}};
+    fast::FastDecompileOutput Output;
+    auto Error =
+        fast::fastDecompileFunction(Image, Listed, Image.Entry, Output);
+    if (Error) {
+      ADD_FAILURE() << llvm::toString(std::move(Error));
+      return std::string();
+    }
+    EXPECT_EQ(Output.Functions.size(), 1u);
+    return Output.Functions.empty() ? std::string()
+                                    : Output.Functions.front().Text;
+  };
+  auto Image = win64Caller(Code, 3, "KERNEL32.dll", "GetTickCount");
+  const auto Text = Read(Image);
+  EXPECT_NE(Text.find("touch_pages(/* rax */ 0x2028)"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("rcx"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("GetTickCount("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+
+  // The other SUB encoding and a destination read from a stack
+  // argument exercise the register jump path, separately from the IAT.
+  constexpr uint8_t ThroughRegister[] = {
+      0x48, 0x2b, 0xe0,                         // sub rsp, rax
+      0x48, 0x8b, 0x84, 0x24, 0x50, 0x20, 0, 0, // mov rax, [rsp+0x2050]
+      0x48, 0x81, 0xc4, 0x28, 0x20, 0,    0,    // add rsp, 0x2028
+      0xff, 0xe0};                              // jmp rax
+  auto Indirect = Image;
+  std::copy(std::begin(ThroughRegister), std::end(ThroughRegister),
+            Indirect.Segments[0].Data.begin() + 10);
+  const auto Tail = Read(Indirect);
+  EXPECT_NE(Tail.find("touch_pages(/* rax */ 0x2028)"), std::string::npos)
+      << Tail;
+  EXPECT_NE(Tail.find("jumps there"), std::string::npos) << Tail;
+  EXPECT_EQ(Tail.find("Partial listing"), std::string::npos) << Tail;
+
+  // Change only the register popped in place of RAX.
+  Image.Segments[0].Data[Code.size() - 3] = 0x5a;
+  EXPECT_NE(Read(Image).find("frame still in place"), std::string::npos);
+  Image.Segments[0].Data[Code.size() - 3] = 0x58;
+  // Even a checked helper cannot make an incomplete release a tail call.
+  Image.Segments[0].Data[16] = 0x18;
+  EXPECT_NE(Read(Image).find("frame still in place"), std::string::npos);
+}
+
 TEST(FastDecompile, AWin64FunctionBehindAStackProbeNamesTheStackWordsItReads) {
   constexpr uint8_t Code[] = {
       0x4c, 0x8d, 0x54, 0x24, 0x08,                // lea r10, [rsp+8]
