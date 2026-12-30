@@ -361,6 +361,42 @@ ordinary single-link files qualify as modules. The reader checks CRC-format
 regular files, skips non-files, rejects truncated members and stages
 no device nodes.
 
+### Read DLKM partitions from an Android super image
+
+List the [logical partitions](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)
+before selecting a module. Listing needs only the Python standard library.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package super.img --list-partitions
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package super.img --metadata-slot 0 --partition system_dlkm_a \
+  --stage-dir gki-modules hci_uart.ko > modules.json
+```
+
+Use a name from the list. The first `--partition` supplies the target. Repeat
+it to include dependencies from other partitions, for example when a vendor
+module imports symbols from `system_dlkm_a`. `--package-root` applies to the
+first partition only. The others use `lib/modules`. Selected partitions and
+other provider packages count toward the same limit of four sources.
+The reader runs read-only `debugfs` for ext4 or `dump.erofs` for EROFS.
+It never mounts a filesystem.
+
+`--metadata-slot` selects a table, with slot zero as the default. A slot
+suffix is added only when the metadata marks a name as slot-dependent.
+`--backup-metadata` reads the backup geometry and corresponding backup
+table instead. The reader checks the SHA-256 digests of the selected
+geometry, header and tables. It never silently changes copies or slots.
+The manifest describes the image on disk. It cannot determine the active
+boot slot, apply an update snapshot or verify AVB.
+
+Use a single-device raw or Android sparse v1 image with metadata 10.0–10.2.
+The input and logical image each have a 64 GiB limit. Metadata per slot is
+limited to 4 MiB, with up to 65,536 rows per table and 65,536 sparse chunks.
+The reader maps linear and zero extents in logical order. It copies at most
+512 MiB of selected partitions in total to private temporary files. Sparse
+CRC32 records still cover their entire declared prefixes. Multi-device,
+missing, empty, disabled and overlapping selections fail before staging.
+
 ### Kernel identity
 
 Use `headers --json` or Python's `Session.headers` to read `linux_identity`.

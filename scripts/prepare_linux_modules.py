@@ -27,12 +27,14 @@ if __package__:
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver
     from .linux_module_package import module_package
+    from .linux_super import SuperImage
 else:
     from linux_device_tree import read_tree
     from linux_image import image_headers, module_records
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver
     from linux_module_package import module_package
+    from linux_super import SuperImage
 
 
 def main():
@@ -44,12 +46,21 @@ def main():
     parser.add_argument("--package", type=Path,
                         help="local tar, tar.gz, raw or Android sparse ext4/EROFS, initramfs, "
                              "UKI, boot, init_boot "
-                             "or vendor_boot image")
+                             "vendor_boot or single-device super image")
     parser.add_argument("--provider-package", type=Path, action="append", default=[],
                         help="search lib/modules in another package for dependencies, "
                              "repeatable up to four packages total")
-    parser.add_argument("--list-ramdisks", action="store_true",
-                        help="show the vendor_boot table in --package and exit without staging")
+    listing = parser.add_mutually_exclusive_group()
+    listing.add_argument("--list-ramdisks", action="store_true",
+                         help="show the vendor_boot table in --package and exit without staging")
+    listing.add_argument("--list-partitions", action="store_true",
+                         help="show the super partition table in --package and exit without staging")
+    parser.add_argument("--partition", action="append", default=[],
+                        help="exact super partition name, repeat for dependency partitions")
+    parser.add_argument("--metadata-slot", type=int,
+                        help="zero-based super metadata slot, default 0")
+    parser.add_argument("--backup-metadata", action="store_true",
+                        help="read the backup geometry and table of the selected super slot")
     parser.add_argument("--ramdisk-index", type=int, action="append",
                         help="zero-based vendor_boot v4 fragment index, repeat to share modules")
     parser.add_argument("--package-root", help="relative module tree inside the package "
@@ -63,16 +74,28 @@ def main():
     parser.add_argument("--modules-alias", type=Path, help="matching text modules.alias from depmod")
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
-    if args.list_ramdisks:
+    if args.partition and (not args.package or args.ramdisk_index):
+        parser.error("--partition requires --package without --ramdisk-index")
+    if args.metadata_slot is not None or args.backup_metadata:
+        if not (args.partition or args.list_partitions):
+            parser.error("super metadata options require --partition or --list-partitions")
+        if args.metadata_slot is not None and args.metadata_slot < 0:
+            parser.error("--metadata-slot must be nonnegative")
+    if args.list_ramdisks or args.list_partitions:
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
-                                    args.dtb, args.dtb_index is not None, args.node, args.modules_alias)):
-            parser.error("use --list-ramdisks with --package vendor_boot.img alone")
+                                    args.dtb, args.dtb_index is not None, args.node, args.modules_alias,
+                                    args.partition)):
+            parser.error("list a --package without staging or module selection")
         try:
             if not args.package.is_file():
-                raise ValueError("expected a vendor_boot file")
+                raise ValueError("expected a package file")
             with args.package.open("rb") as source:
-                print(json.dumps(vendor_manifest(source), indent=2))
+                if args.list_partitions:
+                    manifest = SuperImage(source, args.metadata_slot or 0, args.backup_metadata).manifest()
+                else:
+                    manifest = vendor_manifest(source)
+                print(json.dumps(manifest, indent=2))
         except (OSError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
@@ -108,7 +131,8 @@ def main():
                 driver = select_driver(read_tree(source, args.dtb_index), args.node, aliases)
         source = (module_package(args.package, args.package_root or "lib/modules",
                                  args.stage_dir, args.timeout, args.ramdisk_index, headers,
-                                 providers=args.provider_package)
+                                 providers=args.provider_package, partitions=args.partition,
+                                 metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata)
                   if packaged else nullcontext())
         with source as package:
             result = catalogue(args.primary, args.kernel, args.module_dir, headers, package,

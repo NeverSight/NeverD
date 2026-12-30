@@ -144,6 +144,23 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 支持 [Linux 初始内存盘](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)开头的零填充、早期未压缩 CPIO 与后续压缩归档的组合。gzip、bzip2、旧式 LZMA 和 XZ 使用标准库，Zstd 需要 Python 3.14 或 `backports.zstd`，旧式 LZ4 需要 Python `lz4` 包且须位于片段末尾。所选片段合计最多占 512 MiB，解压后合计最多 512 MiB，最多包含 128 个压缩成员与 65,536 个 CPIO 条目。只提取普通单链接文件，遇到校验不符或截断时停止。
 
+### 从 Android super 镜像读取 DLKM 分区
+
+先列出[逻辑分区](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)，再按列表中的准确名称选择。列出分区只需 Python 标准库。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package super.img --list-partitions
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package super.img --metadata-slot 0 --partition system_dlkm_a \
+  --stage-dir gki-modules hci_uart.ko > modules.json
+```
+
+第一个 `--partition` 提供目标模块。若厂商模块依赖系统模块，可以在厂商分区之后再加 `--partition system_dlkm_a`。只有首个分区使用 `--package-root`，其余分区从 `lib/modules` 查找依赖。所选分区和其他依赖包合计最多四个来源。脚本通过 `debugfs` 或 `dump.erofs` 只读查询 ext4 或 EROFS，不挂载文件系统。
+
+`--metadata-slot` 选择元数据槽位，默认为 0。仅当元数据标记名称需要槽位后缀时，读取器才会添加后缀。`--backup-metadata` 明确选择备份几何信息及对应的备份表。脚本核验所选几何信息、表头和数据表的 SHA-256，失败时不会自动更换副本或槽位。清单仅描述磁盘内容，不能判定当前启动槽位、合并 OTA 快照或验证 AVB。
+
+支持单设备的原始镜像和 Android sparse v1 稀疏镜像，元数据版本为 10.0 至 10.2。输入与逻辑镜像分别以 64 GiB 为限，每个槽位的元数据上限为 4 MiB，每张表最多 65,536 行，稀疏镜像最多 65,536 个块记录。脚本按逻辑顺序读取线性区段和零填充区段，仅将合计不超过 512 MiB 的所选分区写入私有临时文件。稀疏镜像中声明的 CRC32 仍核验完整的对应范围。多设备、分区缺失、空分区、禁用分区或区段重叠都会在暂存模块前报错。
+
 ### 把镜像里的版本信息用于进程仿真
 
 `headers --json` 和 Python 的 `Session.headers` 都能读取 `linux_identity`。查询会交叉检查启动横幅、[初始 UTS 命名空间](https://github.com/torvalds/linux/blob/v6.12/init/version-timestamp.c)和文件架构。内容相同的记录合并，证据缺失或存在冲突时省略结果。主机名和域名在真实系统启动后可能改变。

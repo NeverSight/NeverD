@@ -21,9 +21,11 @@ import threading
 if __package__:
     from . import linux_initramfs as ramdisk
     from . import linux_sparse
+    from .linux_super import SuperImage
 else:
     import linux_initramfs as ramdisk
     import linux_sparse
+    from linux_super import SuperImage
 
 
 MODULE_FILE = re.compile(r"([a-zA-Z0-9_-]+)\.ko(?:\.(?:gz|bz2|xz|zst|lz4|lzma))?")
@@ -226,7 +228,7 @@ def uki_initrd(source, length, header, stack):
 
 
 @contextmanager
-def package_source(path, root, timeout, ramdisk_index, headers):
+def package_source(path, root, timeout, ramdisk_index, headers, *, filesystem_only=False):
     path = path.resolve(strict=True)
     if not path.is_file():
         raise ValueError(f"expected a module package file, got {path}")
@@ -243,7 +245,7 @@ def package_source(path, root, timeout, ramdisk_index, headers):
         if ramdisk_index is not None and not vendor:
             raise ValueError("--ramdisk-index requires vendor_boot v4")
         sparse = header.startswith(linux_sparse.MAGIC)
-        if sparse:
+        if sparse and not filesystem_only:
             if size > 2 * MAX_BYTES:
                 raise ValueError("Android sparse package too large")
             path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "partition.img"
@@ -253,24 +255,29 @@ def package_source(path, root, timeout, ramdisk_index, headers):
                 header = output.read(1082)
         erofs = header[1024:1028] == b"\xe2\xe1\xf5\xe0"
         ext = header[1080:1082] == b"\x53\xef"
-        if sparse and not (erofs or ext):
-            raise ValueError("expected a single ext4 or EROFS partition in Android sparse image")
+        if sparse or filesystem_only:
+            if not (erofs or ext):
+                source = "super partition" if filesystem_only else "Android sparse image"
+                raise ValueError(f"expected ext4 or EROFS in {source}")
+            partition = Partition(path, erofs, timeout)
+            yield partition.entries(root), partition.query
+            return
         efi = header.startswith(b"MZ") and header[257:262] != b"ustar"
         compressed = header.startswith(ramdisk.GZIP)
         prefix = header
-        if header.startswith(b"\0") and not (sparse or erofs or ext) and size <= MAX_BYTES:
+        if header.startswith(b"\0") and not (erofs or ext) and size <= MAX_BYTES:
             prefix = ramdisk.next_member(raw, size)
             raw.seek(0)
         cpio = prefix.startswith(ramdisk.MEMBER_HEADERS)
         # gzip is also used by staging archives. Peek at its first member
         # before choosing the CPIO or tar reader.
-        if compressed and not sparse:
+        if compressed:
             if size > MAX_BYTES:
                 raise ValueError("module archive too large")
             with gzip.GzipFile(fileobj=raw) as gz:
                 cpio = gz.read(6) in ramdisk.NEWC
             raw.seek(0)
-        if not sparse and (vendor or android or cpio or efi):
+        if vendor or android or cpio or efi:
             if efi:
                 if not headers or size > 2 * MAX_BYTES:
                     raise ValueError("UKI package requires NeverD headers and at most 1 GiB")
@@ -283,7 +290,7 @@ def package_source(path, root, timeout, ramdisk_index, headers):
                 extents = [(0, size)]
             entries = ramdisk.ramdisk_entries(raw, extents, stack, MAX_BYTES, MAX_ENTRIES)
             yield module_entries(entries, root + "/"), ramdisk.write_extent
-        elif sparse or ((erofs or ext) and not compressed and header[257:262] != b"ustar"):
+        elif (erofs or ext) and not compressed and header[257:262] != b"ustar":
             partition = Partition(path, erofs, timeout)
             yield partition.entries(root), partition.query
         else:
@@ -307,13 +314,27 @@ def package_source(path, root, timeout, ramdisk_index, headers):
 
 
 @contextmanager
-def module_package(path, root, stage, timeout, ramdisk_index=None, headers=None, providers=()):
+def module_package(path, root, stage, timeout, ramdisk_index=None, headers=None, providers=(),
+                   *, partitions=(), metadata_slot=None, backup_metadata=False):
     """Read the target from its selected source, then search all sources for providers."""
-    if len(providers) + int(path is not None) > MAX_PACKAGES:
+    if not partitions and (metadata_slot is not None or backup_metadata):
+        raise ValueError("super metadata selection requires a partition")
+    if len(providers) + (len(partitions) or int(path is not None)) > MAX_PACKAGES:
         raise ValueError(f"at most {MAX_PACKAGES} module packages can be open together")
     package = ModulePackage(stage.parent.resolve(strict=True) / stage.name)
     with ExitStack() as stack:
-        if path is not None:
+        if partitions:
+            if path is None or not path.is_file() or ramdisk_index is not None:
+                raise ValueError("super partitions require a package file without ramdisk selection")
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            with path.open("rb") as stream:
+                image = SuperImage(stream, metadata_slot or 0, backup_metadata)
+                paths = image.extract(partitions, directory, MAX_BYTES)
+            for i, item in enumerate(paths):
+                source = package_source(item, root if not i else "lib/modules", timeout,
+                                        None, None, filesystem_only=True)
+                package.add(*stack.enter_context(source), primary=i == 0)
+        elif path is not None:
             source = package_source(path, root, timeout, ramdisk_index, headers)
             package.add(*stack.enter_context(source), primary=True)
         for provider in providers:
