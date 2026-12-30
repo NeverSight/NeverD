@@ -29346,7 +29346,12 @@ write to that slot still prevents naming the captured call.
 
 For n32, keep the exact slot address on both the word load and its
 alignment guard. When an image array covers a guarded interior address,
-the backing storage must preserve the address residue. A caller that
+the backing storage must preserve the address residue. For a linked MIPS
+ELF with an aligned PIC GP and a readable, aligned GOT word, the external
+source image must retain pointer alignment when the span starts at a
+pointer boundary. LLVM can then discharge a guard on an aligned slot
+without reading its contents. The n32 width here is four bytes.
+A caller that
 reloads a saved output pointer after a direct call can be retried once
 using independently proved callees whose writes stay below their entry
 SP. This does not establish a recursive or indirect call summary.

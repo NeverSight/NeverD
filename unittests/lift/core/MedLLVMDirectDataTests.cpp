@@ -32,6 +32,8 @@
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
+#include <optional>
+#include <tuple>
 
 using namespace neverd;
 
@@ -2548,6 +2550,69 @@ TEST(MedLLVMDirectData, MaskedBodiesDoNotDemandTheirPointerDependencies) {
   ASSERT_NE(Module, nullptr);
   EXPECT_TRUE(Module->getFunction("target")->isDeclaration());
   EXPECT_FALSE(Module->getFunction("probe")->isDeclaration());
+}
+
+TEST(MedLLVMDirectData, LinkedMIPSGOTPreservesPointerAlignmentInSource) {
+  for (auto [A, ABI, CC] :
+       {std::tuple{Arch::MIPS32EL, MIPSABI::O32, CallingConv::MIPS_O32},
+        std::tuple{Arch::MIPS64N32EL, MIPSABI::N32, CallingConv::MIPS_N32},
+        std::tuple{Arch::MIPS64EL, MIPSABI::N64, CallingConv::MIPS_N64}}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const unsigned Width = ABI == MIPSABI::N64 ? 8 : 4;
+    constexpr va_t GP = DataVA + 0x7ff0;
+    struct Layout {
+      va_t Start;
+      std::optional<va_t> Pointer;
+      va_t GOT;
+      unsigned Alignment;
+    };
+    for (Layout L :
+         {Layout{CodeVA, GP, DataVA, Width}, Layout{CodeVA - 1, GP, DataVA, 1},
+          Layout{CodeVA, std::nullopt, DataVA, 1},
+          Layout{CodeVA, GP + 1, DataVA, 1}, Layout{CodeVA, GP, 0, 1},
+          Layout{CodeVA, GP, DataVA + 1, 1},
+          Layout{CodeVA, GP, DataVA + 0x80, 1}}) {
+      SCOPED_TRACE(L.Start);
+      SCOPED_TRACE(L.GOT);
+      BinaryImage Image = image(A, BinaryFormat::ELF);
+      Image.Bits = Width == 8 ? Bitness::Bits64 : Bitness::Bits32;
+      Image.Segments.front().VA = L.Start;
+      Image.CodePtrRelocSlots.clear();
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = ABI;
+      Image.MIPS->PICGP = L.Pointer;
+      Image.DynInfo.PltGotAddr = L.GOT;
+      MedFunc F = function(Image);
+      F.CC = CC;
+      store(F, Image, FlagVA, 1);
+      finish(F, Image);
+      llvm::LLVMContext Context;
+      MedLLVMEmitter Emitter;
+      Emitter.setOriginalImageStorageForSource(true);
+      auto Module = Emitter.emit({F}, Context, "source-got", Image.Arch, {},
+                                 &Image, Image.Format);
+      ASSERT_NE(Module, nullptr);
+      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      unsigned Spans = 0;
+      for (const auto &Global : Module->globals())
+        if (llvm_original_image::isMarked(Global)) {
+          EXPECT_EQ(Global.getAlign().valueOrOne().value(), L.Alignment);
+          ++Spans;
+        }
+      EXPECT_EQ(Spans, 1u);
+      CEmitterOptions Options;
+      Options.TheArch = A;
+      Options.Format = Image.Format;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+      Out.flush();
+      const std::string Prefix =
+          "_Alignas(" + std::to_string(Width) + ") extern uint8_t ";
+      EXPECT_EQ(Source.find(Prefix) != std::string::npos, L.Alignment == Width)
+          << Source;
+    }
+  }
 }
 
 TEST(MedLLVMDirectData, AtomicByteStorageRetainsOriginalAddressAlignment) {
