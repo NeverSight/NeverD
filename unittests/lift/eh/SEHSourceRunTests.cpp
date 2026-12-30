@@ -304,6 +304,10 @@ TEST(SEHSourceRuns, AResumedFunctionFindsWhatTheRuntimeLeavesInRegisters) {
       "handled 9 0: 540\nhandled 9 1: 41");
 }
 
+TEST(SEHSourceRuns, VariadicCallsKeepTheFormatAndUntouchedWords) {
+  expectExportsRunAsOriginal({{"seh_variadic_format.c"}, "146 76 32 1092"});
+}
+
 /// Scopes in the part of a function laid out apart from its entry, a filter
 /// that ends the program, and a guarded `__fastfail`.
 TEST(SEHSourceRuns, APartLaidOutApartKeepsItsScopes) {
