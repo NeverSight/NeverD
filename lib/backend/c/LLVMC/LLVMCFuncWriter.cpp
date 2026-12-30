@@ -6569,7 +6569,8 @@ bool LLVMCWriter::instructionIsPrinted(const llvm::Instruction &Inst) {
   if (const auto *Freeze = llvm::dyn_cast<llvm::FreezeInst>(&Inst))
     return !Freeze->use_empty() && !isCallClobberValue(Freeze);
   if (Analysis.Inlinable.count(&Inst) ||
-      Analysis.DeadFrameStores.count(&Inst) || isUnusedCallClobber(Inst))
+      Analysis.DeadFrameStores.count(&Inst) || isUnusedCallClobber(Inst) ||
+      isImportCalleeOnlyCast(Inst))
     return false;
   if ((llvm::isa<llvm::CastInst, llvm::FreezeInst>(&Inst) ||
        isUnknownCopyInst(Inst)) &&
@@ -10473,7 +10474,7 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
           continue;
         if (Analysis.DeadFrameStores.count(&Inst))
           continue;
-        if (isUnusedCallClobber(Inst))
+        if (isUnusedCallClobber(Inst) || isImportCalleeOnlyCast(Inst))
           continue;
         if ((llvm::isa<llvm::CastInst, llvm::FreezeInst, llvm::PHINode>(
                  &Inst) ||

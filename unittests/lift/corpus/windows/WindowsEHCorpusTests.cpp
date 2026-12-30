@@ -512,6 +512,22 @@ TEST(WindowsEHCorpus, AnArm64CatchRestoresTheParentsStackAndFramePointers) {
   }
 }
 
+TEST(WindowsEHCorpus, Arm64SharedImportUsesOnlyTheNamedCallsInLLVMC) {
+  const auto Probe =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+      "windows-seh-tests/nested_collided-clang-cl-aarch64-native-gs-o2.exe";
+  // The two success paths reuse a single IAT load. Emitting its cast after
+  // both calls have been named would read an uninitialized load temporary.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Probe.string(), {}, true, Source));
+  const auto Body =
+      StringRef(Source).split("sub_140001190() {").second.split("\n}").first;
+  ASSERT_EQ(Body.count(" = puts("), 2u) << Body.str();
+  EXPECT_FALSE(Body.contains(" = (void*)ld")) << Body.str();
+}
+
 TEST(WindowsEHCorpus, Arm64CatchResumesInWholeImageLLVMC) {
   const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"

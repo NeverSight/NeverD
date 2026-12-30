@@ -965,6 +965,8 @@ public:
   const llvm::LoadInst *n32ExtendedCalleeLoad(const llvm::Value *Callee) const;
   /// resolveImportCalleeName before UserImportIdentifiers renames it.
   std::string importCalleeCName(const llvm::Value *Callee) const;
+  bool isNamedImportCalleeUse(const llvm::Use &U) const;
+  bool isImportCalleeOnlyCast(const llvm::Instruction &Inst) const;
   bool isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const;
   bool isInlineFrameFill(const llvm::CallBase &Call) const;
   /// The routine that a copy or a fill LLVM knows by itself prints as a call

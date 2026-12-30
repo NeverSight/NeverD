@@ -1990,6 +1990,8 @@ void LLVMCWriter::writeInstructionImpl(
     return;
   // A named import call already represents the machine's read of its slot.
   // Decide before image-byte, volatile and scalar load rendering diverge.
+  if (isImportCalleeOnlyCast(Inst))
+    return;
   if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
       Load && isImportCalleeOnlyLoad(Load))
     return;
@@ -10883,22 +10885,34 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
   return {};
 }
 
+bool LLVMCWriter::isNamedImportCalleeUse(const llvm::Use &U) const {
+  const auto *Call = llvm::dyn_cast<llvm::CallBase>(U.getUser());
+  return Call && Call->isCallee(&U) &&
+         !resolveImportCalleeName(Call->getCalledOperand()).empty();
+}
+
+// A pointer used by two named calls need not be inlinable. Materializing
+// its cast would read a temporary whose defining load neither call prints.
+bool LLVMCWriter::isImportCalleeOnlyCast(const llvm::Instruction &Inst) const {
+  const auto *Cast = llvm::dyn_cast<llvm::CastInst>(&Inst);
+  if (!Cast || Cast->use_empty())
+    return false;
+  const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Cast->getOperand(0));
+  return Load && !Load->isAtomic() && !Load->getPointerAddressSpace() &&
+         llvm::all_of(Cast->uses(), [&](const llvm::Use &U) {
+           return isNamedImportCalleeUse(U);
+         });
+}
+
 bool LLVMCWriter::isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const {
   // An atomic load orders other accesses, which C keeps only by printing it.
   if (!LI || LI->use_empty() || LI->isAtomic() || LI->getPointerAddressSpace())
     return false;
-  const auto NamedCalleeUse = [&](const llvm::Use &U) {
-    const auto *Call = llvm::dyn_cast<llvm::CallBase>(U.getUser());
-    return Call && Call->isCallee(&U) &&
-           !resolveImportCalleeName(Call->getCalledOperand()).empty();
-  };
   for (const llvm::Use &U : LI->uses()) {
     if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(U.getUser())) {
-      if (Cast->user_empty())
+      if (!isImportCalleeOnlyCast(*Cast))
         return false;
-      if (!llvm::all_of(Cast->uses(), NamedCalleeUse))
-        return false;
-    } else if (!NamedCalleeUse(U))
+    } else if (!isNamedImportCalleeUse(U))
       return false;
   }
   return true;
