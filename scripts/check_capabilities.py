@@ -123,6 +123,10 @@ GTEST_FILTER_PATTERNS = (
     re.compile(r"^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$"),  # TEST/TEST_F
 )
 CXX_NON_CODE = re.compile(
+    # A raw string can contain unmatched quotes, comment delimiters and
+    # apparent test declarations. Match its own delimiter before ordinary
+    # literals so the next real declaration stays visible.
+    r'\b(?:u8|[uUL])?R"(?P<delimiter>[^\s()\\]{0,16})\(.*?\)(?P=delimiter)"|'
     r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\r\n]*|/\*.*?\*/',
     re.DOTALL,
 )
@@ -284,7 +288,7 @@ def _cxx_without_comments(text: str) -> str:
     return CXX_NON_CODE.sub(
         lambda match: (
             match.group(0)
-            if match.group(0).startswith(('"', "'"))
+            if not match.group(0).startswith(("//", "/*"))
             else _replace_preserving_newlines(match)
         ),
         text,

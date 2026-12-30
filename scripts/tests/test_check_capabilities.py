@@ -1688,6 +1688,28 @@ class CapabilitySchemaTests(unittest.TestCase):
 
             self.assertNotEqual(diagnostics, [])
 
+    def test_raw_literals_preserve_the_next_test_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unittests").mkdir()
+            source = "unittests/Fixture.cpp"
+            content = (
+                'auto partial = R"("driver_registrations": [{"tty":")";\n'
+                'TEST_P(Kernel, Serial) {}\n'
+                'auto nested = u8R"json("// /* )" \n'
+                'TEST(Kernel, Embedded) {} \n'
+                ')json"; // comment\n'
+                'TEST(Kernel, Later) {}\n'
+            )
+            (root / source).write_text(content, encoding="utf-8")
+            declarations, _ = capabilities.collect_test_declarations(root)
+            self.assertEqual(set(declarations), {(source, "Kernel.Serial"),
+                                                   (source, "Kernel.Later")})
+            self.assertEqual(capabilities._cxx_code(content).count("\n"), 6)
+            stripped = capabilities._cxx_without_comments(content)
+            self.assertIn('u8R"json("// /* )" \n', stripped)
+            self.assertNotIn("// comment", stripped)
+
     def test_commented_test_declarations_are_not_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
