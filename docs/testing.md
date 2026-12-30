@@ -27550,6 +27550,10 @@ report the missing observation, not an earlier event or the timeout; neither
 the result slots nor the remaining time may change.
 `LinuxPoll.SuspendedAliasesKeepEverySlotAcrossALargeArray` checks a suspended
 array of duplicate, aliased and ignored descriptors through final copyout.
+`LinuxPoll.SynchronousEpollDeliversOnceThenWaitsForTheDeadline` checks
+one-shot delivery followed by a timed wait with an unread byte.
+`LinuxSelect.FailedReceiveWakeKeepsTheArrivalForRetry` checks that clock
+overflow leaves the receive buffer and the scheduled byte untouched.
 
 `LinuxNetwork.MismatchOffsetsUseSharedCursorWithoutConsumingPrefix` checks
 first-difference diagnostics after short writes through descriptor aliases,

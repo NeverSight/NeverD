@@ -214,6 +214,10 @@ private:
   awaitDescriptors(std::unique_ptr<KernelWait> Pending, ProcessResult &Result,
                    ThreadContext *Thread);
   llvm::Expected<std::optional<uint64_t>>
+  scheduleDescriptorWait(std::unique_ptr<KernelWait> Pending,
+                         ProcessResult &Result, ThreadContext *Thread,
+                         const char *MissingSchedule);
+  llvm::Expected<std::optional<uint64_t>>
   receiveSocket(std::shared_ptr<Descriptor> Owner, uint64_t Address,
                 uint64_t Size, ProcessResult &Result, ThreadContext *Thread,
                 uint32_t Flags = 0, uint64_t PeerAddress = 0,

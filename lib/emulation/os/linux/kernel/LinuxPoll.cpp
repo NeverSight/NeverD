@@ -139,15 +139,27 @@ LinuxFiles::awaitDescriptors(std::unique_ptr<KernelWait> Pending,
                              ProcessResult &Result, ThreadContext *Thread) {
   if (Pending->ready())
     return Pending->resume(Result);
+  return scheduleDescriptorWait(
+      std::move(Pending), Result, Thread,
+      "descriptor wait requires a virtual readiness schedule");
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::scheduleDescriptorWait(std::unique_ptr<KernelWait> Pending,
+                                   ProcessResult &Result, ThreadContext *Thread,
+                                   const char *MissingSchedule) {
+  // A single-thread workload is already idle. Otherwise the scheduler must
+  // let other runnable threads make progress before advancing virtual time.
   if (Thread) {
     assert(!Thread->Pending && !Thread->Exit);
     Thread->Pending = std::move(Pending);
     return std::optional<uint64_t>();
   }
-  if (!Clock || !Clock->advancesOnIdle() || !Pending->nextWake())
-    return unsupported(Result,
-                       "descriptor wait requires a virtual readiness schedule");
-  if (!Clock->advanceTo(*Pending->nextWake(), Result))
+  const auto Wake =
+      Clock && Clock->advancesOnIdle() ? Pending->nextWake() : std::nullopt;
+  if (!Wake)
+    return unsupported(Result, MissingSchedule);
+  if (!Clock->advanceTo(*Wake, Result))
     return std::optional<uint64_t>();
   return Pending->resume(Result);
 }

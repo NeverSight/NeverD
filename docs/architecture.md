@@ -33372,6 +33372,10 @@ readiness. `LinuxSocketReadiness` is shared with select and receive; every wait
 uses the same `LinuxClock` and scheduler. Poll scheduler queries check each
 slot up to the first unknown observation without building a result array.
 Only resumption collects per-slot readiness for copyout.
+Poll, epoll, select and socket receive share the same suspension step. When
+no other thread can run, a blocking single-threaded call queries its next
+wake once, advances virtual time and rechecks readiness. No observation is
+cached across a clock change or a scheduler turn.
 
 Epoll registrations borrow description
 identity weakly while a pending epoll operation owns its set. No backend owns

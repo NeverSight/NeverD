@@ -504,7 +504,8 @@ TEST_P(LinuxPoll, ZeroCountDeadlinesAndMillisAdapterDoNotNeedGKI) {
   EXPECT_EQ(call(ServiceKind::Poll, 0, 0, 2), 0u);
   EXPECT_EQ(Kernel->clock().elapsed(), 2000014u);
   EXPECT_FALSE(call(ServiceKind::Poll, 0, 0, uint32_t(-1)));
-  EXPECT_NE(Report.Diagnostic.find("readiness schedule"), std::string::npos);
+  EXPECT_EQ(Report.Diagnostic,
+            "descriptor wait requires a virtual readiness schedule");
 }
 TEST_P(LinuxPoll, MissingReadObservationReportsAcceptedBytesAcrossAliases) {
   auto &C = Options.LinuxNetwork->Connections.front();
@@ -609,6 +610,31 @@ TEST_P(LinuxPoll, EpollLevelOneShotModifyAndOpaqueDataRoundTrip) {
   EXPECT_EQ(call(ServiceKind::EpollCtl, 4, 2, 3, 1), uint64_t(-2));
   EXPECT_EQ(epoll(4), 0u);
 }
+TEST_P(LinuxPoll, SynchronousEpollDeliversOnceThenWaitsForTheDeadline) {
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  C.ReceiveEvents = {{{0x5a}, 0, 0, 7}};
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);
+  registration(1 | (1u << 30), 77);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 4, 1, 3, Base + 128), 0u);
+
+  ASSERT_EQ(epoll(4, Base + 512, 1, 1), 1u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 7u);
+  EXPECT_EQ(uint32_t(word(Base + 512)), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 77u);
+
+  // The unread byte is still there, but the one-shot registration is off.
+  word(Base + 512, UINT64_MAX);
+  word(Base + 520, UINT64_MAX);
+  EXPECT_EQ(epoll(4, Base + 512, 1, 1), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1'000'007u);
+  EXPECT_EQ(word(Base + 512), UINT64_MAX);
+  EXPECT_EQ(word(Base + 520), UINT64_MAX);
+  EXPECT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+}
+
 TEST_P(LinuxPoll, EpollDupCloseReuseAndRegistrationIdentity) {
   ASSERT_EQ(socket(), 3u);
   ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);
