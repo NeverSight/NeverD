@@ -3366,6 +3366,19 @@ struct SliceSum {
         Quotients[I] = Ctx.mkMul(Q);
       }
     }
+    // A single remaining edge can hide an arbitrarily wide sum.
+    // Two disjoint masks can also restore the entire word and expose
+    // a product to the final multiplication. Pay for those extra
+    // operand lists before either builder can open them.
+    for (auto Q : Quotients) {
+      if (Ctx.op(Q) == SymOp::And && Ctx.numOperands(Q) == 2 &&
+          Ctx.isConst(Ctx.operand(Q, 0)))
+        Q = Ctx.operand(Q, 1);
+      if ((Ctx.op(Q) == SymOp::Add || Ctx.op(Q) == SymOp::Mul) &&
+          Ctx.numOperands(Q) > limits::kMaxSliceProductFactors &&
+          !reserveProjection(Q))
+        return E;
+    }
     if (Rest.size() > 1) {
       auto Other = factor(Ctx.mkAdd(Rest), Depth + 1, IncludeScales);
       Rest.assign(1, Other);
@@ -5133,7 +5146,145 @@ struct ProductViews {
     return Ctx.mkAdd(Signed ? Ctx.mkNeg(Product) : Product, Other);
   }
 
+  // A mask after a fixed right shift reads an interior slice, not
+  // bit zero of the unshifted input. The shift alone supplies the
+  // whole unsigned field only at the zero-filled upper boundary.
+  SymRef offsetView(SymRef View, size_t Cost) {
+    auto S = Ctx.operand(Masked, 1);
+    const auto Op = Ctx.op(S);
+    if (Signed || (Op != SymOp::LShr && Op != SymOp::AShr) ||
+        !Ctx.isConst(Ctx.operand(S, 1)))
+      return {};
+    const unsigned W = Ctx.width(S), N = Ctx.width(Low);
+    const auto Offset = Ctx.constWords(Ctx.operand(S, 1)).front();
+    if (Offset > W - N)
+      return {};
+    auto Word = Ctx.operand(S, 0);
+    const bool Direct =
+        Ctx.op(Low) == SymOp::Extract && Ctx.operand(Low, 0) == Word;
+    const bool Same = Direct && Ctx.node(Low).Aux == Offset;
+    const bool Whole = Op == SymOp::LShr && Offset == W - N;
+    // Two products and the sum are bounded. A fresh interior
+    // extraction additionally reserves the unshifted source walk.
+    const size_t Work = Whole || Same ? 8 : Cost + 8;
+    if (Cost + 8 > Bytes / (4 * sizeof(std::pair<SymRef, bool>)) ||
+        !Budget.canConsume(Work))
+      return {};
+    if (!Direct) {
+      // A distributed truncation of the original word is a distinct
+      // reading. Prove it independently and keep both offsets.
+      if (Ctx.op(Low) != Ctx.op(Word) || !Budget.canConsume(Work + Cost + 8) ||
+          project(Word, Cost) != Low)
+        return {};
+    }
+    Budget.consume(Work);
+    if (Same)
+      return Ctx.mkMul(Whole ? S : View, Ctx.mkAdd(X, Y));
+    if (!Whole && Direct && !Ctx.fitsU64(Word))
+      return {};
+    if (!Direct && readingCost(Ctx, View) > Cost)
+      View = Ctx.mkAnd(Ctx.operand(Masked, 0), Word);
+    auto Digit = Whole ? S : Ctx.mkZExt(Ctx.mkExtract(Word, Offset, N), W);
+    return Ctx.mkAdd(Ctx.mkMul(View, X), Ctx.mkMul(Digit, Y));
+  }
+
+  // For a W-bit count C, C >> C is zero: C < 2^C, including
+  // zero, and a logical overshift is zero. Thus U = V or V ^ C
+  // gives U >> C == V >> C. In ashr(~U,C) + (V >> C) the payload
+  // bits are complementary (no carry); above them only ~U's sign
+  // survives. The answer is all ones shifted by C iff U is negative,
+  // otherwise all ones. This includes C >= W, with no payload left.
+  SymRef fillPair(size_t Cost) {
+    auto Source = Ctx.operand(Masked, 1);
+    if (Ctx.width(Low) == 1 || Ctx.op(Source) != SymOp::Add ||
+        Ctx.numOperands(Source) > limits::kMaxSliceProductFactors)
+      return {};
+    SymRef A, B;
+    for (auto T : Ctx.operands(Source)) {
+      if (Ctx.op(T) == SymOp::AShr) {
+        if (A)
+          return {};
+        A = T;
+      }
+      if (Ctx.op(T) == SymOp::LShr) {
+        if (B)
+          return {};
+        B = T;
+      }
+    }
+    if (!A || !B)
+      return {};
+    const auto W = Ctx.width(Source);
+    auto Count = Ctx.operand(A, 1);
+    if (Count != Ctx.operand(B, 1) || !Ctx.isVar(Count) ||
+        Ctx.width(Count) != W)
+      return {};
+    auto P = Ctx.operand(A, 0), V = Ctx.operand(B, 0);
+    const bool Toggle = !isDirectComplement(Ctx, P, V);
+    if (Toggle) {
+      if (Ctx.op(P) != SymOp::Xor || Ctx.numOperands(P) != 2)
+        return {};
+      auto L = Ctx.operand(P, 0), R = Ctx.operand(P, 1);
+      if (R == Count || isDirectComplement(Ctx, R, Count))
+        std::swap(L, R);
+      if (!(L == Count && isDirectComplement(Ctx, R, V)) &&
+          !(R == V && isDirectComplement(Ctx, L, Count)))
+        return {};
+    }
+    // Charge the new sum, a second low-word projection and the
+    // two products separately from proving the original reading.
+    using Terms = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+    const size_t Work = 2 * Cost + 24;
+    if (!Budget.canConsume(Work + Cost + 8) || Bytes < sizeof(Terms) ||
+        Cost + 8 >
+            (Bytes - sizeof(Terms)) / (4 * sizeof(std::pair<SymRef, bool>)))
+      return {};
+    auto Original = project(Source, Cost);
+    if (!Original)
+      return {};
+    Budget.consume(Work);
+    SymRef Bias;
+    if (Original != Low) {
+      if (Ctx.op(Low) != SymOp::Add || !Ctx.isConst(Ctx.operand(Low, 0)))
+        return {};
+      Bias = Ctx.operand(Low, 0);
+      if (Ctx.mkAdd(Original, Bias) != Low)
+        return {};
+    }
+    auto U = Toggle ? Ctx.mkXor(V, Count) : V;
+    auto Sign = Ctx.mkAShr(U, Ctx.mkConst(W, W - 1));
+    Terms Ops;
+    for (auto T : Ctx.operands(Source))
+      if (T != A && T != B)
+        Ops.push_back(T);
+    Ops.push_back(Ctx.mkLShr(Ctx.mkOnes(W), Ctx.mkAnd(Count, Sign)));
+    auto Sum = Ctx.mkAdd(Ops);
+    if (readingCost(Ctx, Sum) >= Cost)
+      return {};
+    auto Mask = Ctx.operand(Masked, 0);
+    auto Base = Ctx.mkAnd(Mask, Sum);
+    if (!Signed && !Bias)
+      return Ctx.mkMul(Base, Ctx.mkAdd(X, Y));
+    if (Bias)
+      Sum = Ctx.mkAdd(Sum, Ctx.mkZExt(Bias, W));
+    auto Left = Signed ? Ctx.mkSExt(Ctx.mkExtract(Sum, 0, Ctx.width(Low)), W)
+                       : Ctx.mkAnd(Mask, Sum);
+    return Ctx.mkAdd(Ctx.mkMul(X, Left), Ctx.mkMul(Y, Base));
+  }
+
   SymRef fold(SymRef Root, SymRef View, size_t Cost, ProductFold &Status) {
+    if (auto D = fillPair(Cost);
+        D && readingCost(Ctx, D) < readingCost(Ctx, Root)) {
+      if (!Budget.unlimited())
+        Status = ProductFold::Local;
+      return D;
+    }
+    if (auto D = offsetView(View, Cost);
+        D && readingCost(Ctx, D) < readingCost(Ctx, Root)) {
+      if (!Budget.unlimited())
+        Status = ProductFold::Local;
+      return D;
+    }
     const auto Bits = Ctx.width(Low);
     const bool Shift = Signed && Bits != 1;
     const bool Refine =
@@ -5214,6 +5365,15 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
         if (Ctx.numOperands(X) > limits::kMaxSliceProductFactors ||
             Ctx.numOperands(Y) > limits::kMaxSliceProductFactors ||
             Ctx.op(X) == SymOp::Add || Ctx.op(Y) == SymOp::Add)
+          continue;
+        // Adding two disjoint constant masks can expose an unbounded
+        // sum or product under them. Doubling a right shift can open
+        // its full input as an AND. Neither walk is in the field bill.
+        auto MaskedFactor = [&](SymRef V) {
+          return Ctx.op(V) == SymOp::And && Ctx.isConst(Ctx.operand(V, 0));
+        };
+        if ((MaskedFactor(X) && MaskedFactor(Y)) ||
+            (X == Y && Ctx.op(X) == SymOp::LShr))
           continue;
         ProductViews Pair{Ctx, Budget, Bytes, Low, Masked, X, Y, Q, Signed};
         return Pair.fold(Root, View, Cost, Status);

@@ -21,6 +21,110 @@ static SymRef simplifyWindow(SymContext &C, SymRef Root,
   return simplifyMBADeep(C, Root, Options).Expr;
 }
 
+TEST(SymMBAObservedWindow, KeepsTheSecondCopyOfADisplacedShiftSum) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto Signed = C.mkAShr(C.mkXor(C.mkNot(Y), X), X);
+  auto Shift = C.mkLShr(Y, X);
+  auto Term = C.mkShl(X, Y);
+  auto V = C.mkAdd({Signed, Shift, Term});
+  auto M = C.mkConst(5, 3);
+  for (unsigned K : {0u, 1u, 2u, 3u}) {
+    auto Sum = C.mkAdd(V, C.mkConst(5, K));
+    auto View = C.mkZExt(C.mkExtract(Sum, 0, 2), 5);
+    auto Masked = C.mkAnd(M, V);
+    auto In = C.mkAdd(C.mkMul(View, X), C.mkMul(Masked, Y));
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    Opts.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, In, Opts);
+    EXPECT_LT(R.Work, 128u);
+    auto Displaced = C.mkMul(C.mkAnd(M, Sum), X);
+    auto Ref = K ? C.mkAdd(Displaced, C.mkMul(Masked, Y))
+                 : C.mkMul(Masked, C.mkAdd(X, Y));
+    EXPECT_LT(R.SizeAfter, C.readabilityCost(Ref));
+    SymEvalPlan After(C, R.Expr);
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B) {
+        auto T = (A ^ ~B) & 31u;
+        auto High = T & 16 ? ~31u : 0u;
+        const auto Word = (A << std::min(B, 5u)) +
+                          ((High | T) >> std::min(A, 5u)) +
+                          (B >> std::min(A, 5u));
+        unsigned Expected = (((Word + K) & 3u) * A + (Word & 3u) * B) & 31u;
+        ASSERT_EQ(After.evalU64({A, B}), Expected);
+      }
+  }
+}
+
+TEST(SymMBAObservedWindow,
+     KeepsTheArithmeticFillAboveComplementaryShiftedBits) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto Check = [&](SymRef Arithmetic, SymRef Logical, bool Bias, bool Match) {
+    auto Word = C.mkAdd({C.mkShl(Y, X), Arithmetic, Logical});
+    auto Left = Bias ? C.mkAdd(Word, C.mkOne(5)) : Word;
+    auto Signed = C.mkSExt(C.mkExtract(Left, 0, 2), 5);
+    auto Masked = C.mkAnd(C.mkConst(5, 3), Word);
+    auto Root = C.mkAdd(C.mkMul(Signed, X), C.mkMul(Masked, Y));
+    MBAOptions Options;
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, Root, Options, Budget, Status);
+    if (Match) {
+      EXPECT_LT(Budget.used(), 128u);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Root));
+    }
+    SymEvalPlan Before(C, Root), After(C, Out);
+    // Counts 5..31 include overshifts of both signs.
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B)
+        ASSERT_EQ(After.evalU64({A, B}), Before.evalU64({A, B}));
+  };
+  auto A = C.mkAShr(C.mkXor(X, C.mkNot(Y)), X);
+  auto B = C.mkLShr(Y, X);
+  Check(A, B, false, true);
+  Check(A, B, true, true);
+  Check(C.mkAShr(C.mkNot(Y), X), B, false, true);
+  Check(C.mkAShr(C.mkXor(X, Y), X), B, false, false);
+  Check(A, C.mkLShr(Y, C.mkExtract(X, 0, 2)), true, false);
+}
+
+TEST(SymMBAObservedWindow, DistinguishesAnInteriorFieldFromItsLowProjection) {
+  SymContext C;
+  auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5);
+  auto Word = C.mkXor(C.mkShl(X, Y), C.mkLShr(Y, X));
+  auto Field = [&](unsigned At) {
+    return C.mkZExt(C.mkExtract(Word, At, 2), 5);
+  };
+  auto Check = [&](SymRef Shifted, unsigned At, bool Common) {
+    auto Masked = C.mkAnd(C.mkConst(5, 3), Shifted);
+    auto Root = C.mkAdd(C.mkMul(X, Field(At)), C.mkMul(Y, Masked));
+    MBAOptions Options;
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto Out = detail::foldProductSlices(C, Root, Options, Budget, Status);
+    EXPECT_LT(Budget.used(), 128u);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Root));
+    auto Shared = C.mkMul(Field(At), C.mkAdd(X, Y));
+    SymEvalPlan Before(C, Root), After(C, Out), Joined(C, Shared);
+    bool Distinct = false;
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B) {
+        auto Expected = Before.evalU64({A, B});
+        ASSERT_EQ(After.evalU64({A, B}), Expected);
+        Distinct |= Joined.evalU64({A, B}) != Expected;
+      }
+    EXPECT_EQ(Distinct, !Common);
+  };
+  auto Right = C.mkLShr(Word, C.mkOne(5));
+  Check(Right, 1, true);
+  Check(Right, 0, false);
+  Check(Right, 2, false);
+  // The arithmetic form must retain the mask above bit one.
+  Check(C.mkAShr(Word, C.mkConst(5, 3)), 3, true);
+}
+
 TEST(SymMBAObservedWindow, ReserveAnExposedMaskBeforeRemovingDuplicateShifts) {
   SymContext C;
   llvm::SmallVector<SymRef, 32> Atoms;

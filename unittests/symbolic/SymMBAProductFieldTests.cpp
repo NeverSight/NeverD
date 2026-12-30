@@ -26,6 +26,44 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, InteriorFieldsCannotUnpackAnUnpricedCoefficient) {
+  SymContext C;
+  auto W = C.mkVar("w", 8);
+  auto S = C.mkLShr(W, C.mkOne(8));
+  auto V = C.mkZExt(C.mkExtract(W, 1, 3), 8);
+  auto M = C.mkAnd(S, C.mkConst(8, 7));
+  llvm::SmallVector<SymRef> Vars;
+  for (unsigned I = 0; I < 256; ++I)
+    Vars.push_back(C.mkVar("u" + std::to_string(I), 8));
+  auto Check = [&](SymRef X, SymRef Y) {
+    auto In = C.mkAdd(C.mkMul(X, V), C.mkMul(Y, M));
+    MBAOptions Opts;
+    detail::WorkBudget Budget(128);
+    auto Status = detail::ProductFold::Partial;
+    auto First = C.numNodes();
+    auto Out = detail::foldProductSlices(C, In, Opts, Budget, Status);
+    // Other projections can still improve the two products. None
+    // may copy the whole coefficient into a fresh AND or product.
+    for (size_t I = First; I < C.numNodes(); ++I)
+      EXPECT_LT(C.numOperands(SymRef(I)), Vars.size());
+    EXPECT_LE(Budget.used(), 128u);
+    llvm::SmallVector<uint64_t> Values(C.numVars(), 3);
+    for (unsigned I : {0u, 2u, 7u, 14u, 255u}) {
+      Values.front() = I;
+      EXPECT_EQ(C.evalU64(In, Values), C.evalU64(Out, Values));
+    }
+    return Out;
+  };
+  for (auto Whole : {C.mkAdd(Vars), C.mkMul(Vars)}) {
+    auto Out = Check(C.mkAnd(Whole, C.mkConst(8, 0x55)),
+                     C.mkAnd(Whole, C.mkConst(8, 0xaa)));
+    // Re-interning an old sum would hide its traversal from numNodes.
+    EXPECT_NE(Out, C.mkMul(Whole, V));
+  }
+  auto Repeated = C.mkLShr(C.mkAnd(Vars), C.mkOne(8));
+  Check(Repeated, Repeated);
+}
+
 TEST(SymMBAProductField, RetainsEveryOverlappingBitOfAProductCover) {
   SymContext C;
   auto X = C.mkVar("x", 3), Y = C.mkVar("y", 3);
