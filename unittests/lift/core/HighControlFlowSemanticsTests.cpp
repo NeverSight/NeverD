@@ -11947,6 +11947,7 @@ TEST(HighControlFlowSemantics, Win32PreciseMathRequiresTheImportedXMMCall) {
         << Source;
     EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
               Expected);
+    EXPECT_EQ(llvm::StringRef(Source).contains("target(\"sse2\")"), Expected);
   };
   Check(true);
   Call->CallAddr = 0x5100;

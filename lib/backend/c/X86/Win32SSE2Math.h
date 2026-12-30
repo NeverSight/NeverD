@@ -58,7 +58,8 @@ struct Win32SSE2Math {
   /// A pure import jump passes both lanes unchanged, even if no ordinary
   /// stack argument or integer result was recovered for its body.
   void writeThunk(llvm::raw_ostream &OS, llvm::StringRef Name) const {
-    OS << Vector << " __attribute__((vectorcall)) " << Name << "(" << Vector
+    OS << Vector << " __attribute__((target(\"sse2\"))) "
+       << "__attribute__((vectorcall)) " << Name << "(" << Vector
        << " value) {\n    return " << Callee << "(value);\n}\n";
   }
 };
@@ -79,8 +80,11 @@ inline Win32SSE2Math writeWin32SSE2Math(llvm::raw_ostream &OS,
   OS << "typedef uint64_t " << Vector << " __attribute__((vector_size("
      << XMMBytes << ")));\nextern " << Vector << " __attribute__((vectorcall)) "
      << Callee << "(" << Vector << ") __asm__(\"" << Symbol(Name) << "\");\n";
+  // The default i686 target can lower even a vectorcall vector through
+  // general registers and a hidden result buffer. Enable XMM transport in
+  // the adapter only, leaving the caller's floating-point mode unchanged.
   const std::string Signature =
-      std::string("static inline ") +
+      std::string("static inline __attribute__((target(\"sse2\"))) ") +
       (LowHalfOnly ? "uint64_t " : "unsigned _BitInt(128) ") + Name.str() +
       "(unsigned _BitInt(128) bits)";
   OS << Signature << " __asm__(\"" << Symbol(Adapter) << "\");\n"

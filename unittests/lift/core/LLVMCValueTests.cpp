@@ -37,6 +37,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
@@ -82,7 +83,8 @@ void compileAndRun(const std::string &Source,
                    const std::string &ReferenceIR = {},
                    bool CheckUndefinedBehavior = false, bool NativeI386 = false,
                    const std::string &CompilerOverride = {},
-                   const std::string &ReferenceC = {}) {
+                   const std::string &ReferenceC = {},
+                   llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
 #ifdef NEVERD_TEST_CLANG
   std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -152,6 +154,7 @@ __attribute__((noreturn, force_align_arg_pointer)) void _start(void) {
       SourcePath,
       "-o",
       BinaryPath};
+  Arguments.append(ExtraArguments.begin(), ExtraArguments.end());
   if (!CompilerOverride.empty()) {
     Arguments.push_back("-fno-lto");
     Arguments.push_back("-fno-builtin-mimalloc");
@@ -6177,6 +6180,33 @@ define i64 @apply_exp(i128 %x) {
         << Source;
     EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
               Expected);
+    if (!Expected)
+      return;
+    source_call_execution_test::checkSyntax(
+        Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__x86_64__) || defined(__i386__)) &&        \
+    defined(__SSE2__)
+    // Clang decorates a 16-byte vectorcall argument with @@16 on ELF.
+    // Swap XMM0's two halves and complement them. Neither stack words
+    // nor an integer result buffer can satisfy the register contract.
+    Source += R"(
+__asm__(".pushsection .text\n"
+        "\"__libm_sse2_exp_precise@@16\":\n"
+        "pshufd $0x4e, %xmm0, %xmm0\n"
+        "pcmpeqd %xmm1, %xmm1\n"
+        "pxor %xmm1, %xmm0\n"
+        "ret\n"
+        ".popsection\n");
+int main(void) {
+  const uint64_t high = 0x1020304050607080ULL;
+  unsigned _BitInt(128) bits = (unsigned _BitInt(128))high << 64;
+  return apply_exp(bits | 0x1122334455667788ULL) != ~high;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      compileAndRun(Source, Level, {}, false, /*NativeI386=*/true, {}, {},
+                    {"-mno-sse"});
+#endif
   };
   Check(true);
   Image.Imports.front().IsDelayImport = true;

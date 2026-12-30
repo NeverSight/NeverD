@@ -26733,6 +26733,15 @@ handlers. When running the rebuilt program, check for the filter entry
 and success without an intervening unexpected exception. The process
 can still exit successfully after reporting one.
 
+The Win32 precise-math tests in `NeverDHighControlFlowTests` and
+`NeverDLLVMCValueTests` require a unique, matching XMM import. The latter
+also compiles the scalar caller for i386 with `-mno-sse` on Linux x86 hosts
+with SSE2. Its test callee exchanges and complements the halves of XMM0.
+The caller must receive the complement of the upper input half at both
+`-O0` and `-O2`. Enabling SSE2 for the whole translation unit would hide
+the failure in the adapter. In the PE32 `xcpt4` replay, check the floating
+exception reports with the original control-word settings.
+
 `X64CRTFrame` in that target and `NeverDLiftTests` checks `_controlfp_s` output
 extents with adjacent, partial-overlap, home-area, released-storage and return-PC
 controls. Wrong providers, delay imports, missing or conflicting import storage,
