@@ -16,6 +16,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 
 #include "llvm/ADT/ArrayRef.h"

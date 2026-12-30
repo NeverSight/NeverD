@@ -14,6 +14,7 @@
 #include "HighDCEDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include <functional>

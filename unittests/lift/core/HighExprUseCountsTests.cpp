@@ -10,6 +10,8 @@
 #include "../../../lib/ir/high/HighExprUseCounts.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ir/high/HighExprVisits.h"
+
 #include <algorithm>
 #include <utility>
 #include <vector>

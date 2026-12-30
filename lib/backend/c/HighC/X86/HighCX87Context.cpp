@@ -9,6 +9,7 @@
 #include "../HighCWriter.h"
 
 #include "neverd/backend/c/render/X86/X87ContextRender.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/X86/X87ContextShape.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -304,7 +305,7 @@ std::string HighCWriter::renderX87ContextCall(const HighExpr &E) {
 void HighCWriter::writeX87ContextHelpers(const std::vector<HighFunc> &Funcs) {
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
+    if (!firstVisitThroughOwner(E, Seen))
       return;
     if (E->Kind == ExprKind::Call && isX87ContextIntrinsic(E->IntrinsicId)) {
       if (!x87ContextHighShapeIsValid(*E, Opts.TheArch))

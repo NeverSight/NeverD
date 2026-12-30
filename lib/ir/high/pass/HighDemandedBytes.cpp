@@ -25,6 +25,7 @@
 #include "HighDCEDetail.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/HighSourceFlow.h"

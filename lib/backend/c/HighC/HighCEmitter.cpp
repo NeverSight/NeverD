@@ -60,6 +60,7 @@
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/CxxObjectActions.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
@@ -436,7 +437,7 @@ void HighCWriter::prepareFunctionIdentifiers(
   MayHaveCursorBase = false;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &Expr) {
-    if (!Expr || !Seen.insert(Expr.get()).second)
+    if (!firstVisitThroughOwner(Expr, Seen))
       return;
     // Reuse this unit-wide walk. An indirect target is the one child
     // this name inventory does not visit; leave it to the full proof.
@@ -569,7 +570,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   NumberedStems.clear();
   HighExprSet Calls;
   std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
-    if (!Expr || !Calls.insert(Expr.get()).second)
+    if (!firstVisitThroughOwner(Expr, Calls))
       return;
     for (const auto &Child : Expr->Operands)
       VisitCall(Child);
@@ -2049,7 +2050,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   c_detail::CallWrappers<HighFunc> Wrappers;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> CheckExpr = [&](const ExprPtr &Expr) {
-    if (!Expr || !Seen.insert(Expr.get()).second)
+    if (!firstVisitThroughOwner(Expr, Seen))
       return;
     if (Opts.Format == BinaryFormat::COFF && isPlatformRegisterEntry(*Expr))
       NeedsMsvcIntrinsics = true;
@@ -6711,7 +6712,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   std::set<Intrinsic> Transfers;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
+    if (!firstVisitThroughOwner(E, Seen))
       return;
     if (E->Kind == ExprKind::Undef && Win64CallStackInput::from(E->Var))
       NeedsWin64CallStackInput = true;

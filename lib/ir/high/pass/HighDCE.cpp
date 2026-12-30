@@ -21,6 +21,7 @@
 #include "HighSemanticSimplifier.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/loader/BinaryImage.h"
