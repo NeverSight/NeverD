@@ -24,6 +24,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <optional>
@@ -758,6 +759,84 @@ TEST(FastPrototype, AStatementTheConventionDoesNotFitIsNotUsed) {
   Misplaced.add(ReadsThird, Odd);
   EXPECT_EQ(functionText(decompile(&Misplaced), "reads_third"),
             functionText(decompile(nullptr), "reads_third"));
+}
+
+TEST(FastPrototype, RepeatedLocalReadsUseOnlyTheStatedFacts) {
+  StatedFunctions Stated;
+  fill(Stated);
+  Stated.add(ReadsMore, prototype(Result::Integer, 8, {8}));
+  Stated.add(StoresAddress, prototype(Result::Nothing, 0, {8, 8}));
+  const BinaryImage Image = fixtureImage();
+  const auto Functions = fixtureFunctions();
+  const fast::FastViewReader Reader(Image, Functions, &Stated);
+  fast::FastDecompileOutput Local;
+  for (const auto &[Entry, Name] : Functions) {
+    SCOPED_TRACE(Name);
+    fast::FastDecompileOutput Once;
+    auto Failure = fast::fastDecompileFunction(Image, Functions, Entry, Once,
+                                               nullptr, nullptr, &Stated);
+    ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+    ASSERT_EQ(Once.Functions.size(), 1u);
+    // Interleaving exact and local reads must not retain any inferred facts.
+    auto Page = Reader.read(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    Failure = Reader.readLocal(Entry, Local);
+    ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+    ASSERT_EQ(Local.Functions.size(), 1u);
+    const auto &Want = Once.Functions.front();
+    const auto &Got = Local.Functions.front();
+    EXPECT_EQ(Got.Entry, Entry);
+    EXPECT_EQ(Got.Text, Want.Text);
+    EXPECT_EQ(Got.Lines, Want.Lines);
+    EXPECT_EQ(Got.Instructions, Want.Instructions);
+    EXPECT_EQ(Got.LeftOut, Want.LeftOut);
+  }
+  EXPECT_NE(llvm::toString(Reader.readLocal(ReadsMore + 1, Local))
+                .find("no listed function"),
+            std::string::npos);
+  EXPECT_TRUE(Local.Functions.empty());
+}
+
+TEST(FastPrototype, ConcurrentLocalReadsKeepTheirOwnDeclarations) {
+  const BinaryImage Image = fixtureImage();
+  const auto Functions = fixtureFunctions();
+  StatedFunctions Stated;
+  fill(Stated);
+  Stated.add(ReadsMore, prototype(Result::Integer, 8, {8}));
+  Stated.add(StoresAddress, prototype(Result::Nothing, 0, {8, 8}));
+  fast::FastDecompileOutput Body, Caller;
+  auto Failure = fast::fastDecompileFunction(Image, Functions, ReadsMore, Body,
+                                             nullptr, nullptr, &Stated);
+  ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+  Failure = fast::fastDecompileFunction(Image, Functions, CallsMore, Caller,
+                                        nullptr, nullptr, &Stated);
+  ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+  ASSERT_EQ(Body.Functions.size(), 1u);
+  ASSERT_EQ(Caller.Functions.size(), 1u);
+
+  // A misplaced argument on the caller, repeated declarations and
+  // thousands of other entries must not affect either function.
+  StatedFunction Odd = prototype(Result::Integer, 8, {8});
+  Odd.Arguments[0].At = getTargetRegInfo(Arch::X64).StackPointer;
+  Stated.add(CallsMore, Odd);
+  Stated.add(ReadsMore, prototype(Result::Nothing, 0, {8, 8}));
+  Stated.add(ReadsMore, prototype(Result::Integer, 8, {8}));
+  for (va_t I = 0; I != 2048; ++I)
+    Stated.add(Base + 0x4000 + I * 16, prototype(Result::Integer, 4, {4}));
+  const fast::FastViewReader Reader(Image, fixtureFunctions(), &Stated);
+  fast::FastDecompileOutput ReadBody, ReadCaller;
+  auto First = std::async(std::launch::async, [&] {
+    return Reader.readLocal(ReadsMore, ReadBody);
+  });
+  auto Second = std::async(std::launch::async, [&] {
+    return Reader.readLocal(CallsMore, ReadCaller);
+  });
+  Failure = llvm::joinErrors(First.get(), Second.get());
+  ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+  ASSERT_EQ(ReadBody.Functions.size(), 1u);
+  ASSERT_EQ(ReadCaller.Functions.size(), 1u);
+  EXPECT_EQ(ReadBody.Functions.front().Text, Body.Functions.front().Text);
+  EXPECT_EQ(ReadCaller.Functions.front().Text, Caller.Functions.front().Text);
 }
 
 // A page of the text says of every function, and of every call, what the

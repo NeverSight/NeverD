@@ -313,9 +313,9 @@ struct CallFacts {
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
   llvm::DenseMap<va_t, CalleeFacts> Slots;
-  /// What is stated of functions Functions does not have, by entry, where
-  /// several readings of one image share it; or null.
-  const llvm::DenseMap<va_t, CalleeFacts> *Stated = nullptr;
+  /// A single view can consult the image's declarations on demand. Its
+  /// own facts still take precedence over those declarations.
+  llvm::function_ref<const CalleeFacts *(va_t)> Stated;
   /// The entries, import stubs and import slots of the routines that read
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
@@ -407,7 +407,7 @@ private:
   }
   const CalleeFacts *ofFunction(va_t Entry) const {
     const CalleeFacts *Known = lookup(Functions, Entry);
-    return Known || !Stated ? Known : lookup(*Stated, Entry);
+    return Known || !Stated ? Known : Stated(Entry);
   }
 };
 

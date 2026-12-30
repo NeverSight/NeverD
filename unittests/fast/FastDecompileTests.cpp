@@ -41,6 +41,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Support/Error.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -332,6 +333,44 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
   goOnAt(Explorer, Function, {Text + 7});
   EXPECT_NE(Function.Refusal.find("another function starts"),
             std::string::npos);
+}
+
+TEST(FastDecompile, IndependentWalkStopsAtTheFirstCall) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {
+      0xe8, 0x06, 0, 0, 0, // call the next function
+      0xb8, 7,    0, 0, 0, // mov eax, 7
+      0xc3, 0xc3,          // return in the caller and in the callee
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry, Entry + 11};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  fast::ExploredFunction Function;
+  size_t Budget = 3;
+  Explorer.setReadBudget(&Budget, nullptr, /*Independent=*/true);
+  Explorer.explore(Entry, Function);
+  EXPECT_FALSE(Function.Refusal.empty());
+  EXPECT_EQ(Budget, 2u);
+
+  // The same reader can still walk a leaf and read ordinary summaries.
+  Explorer.explore(Entries[1], Function);
+  EXPECT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+  EXPECT_EQ(Function.Instructions.size(), 1u);
+  Budget = 3;
+  Explorer.setReadBudget(&Budget, nullptr);
+  Explorer.explore(Entry, Function);
+  EXPECT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+  EXPECT_EQ(Function.Instructions.size(), 3u);
+  EXPECT_EQ(Budget, 0u);
 }
 
 TEST(FastDecompile, SharedReturnAnswersKeepInferencesLocalToThePass) {
@@ -3424,6 +3463,28 @@ TEST(FastDecompile, ReaderKeepsNamesAfterTheInputListChanges) {
   ASSERT_TRUE(Single->has_value());
   EXPECT_NE((**Single).Text.find("nd_fixture_42"), std::string::npos);
   EXPECT_EQ((**Single).Text.find("nd_fixture_43"), std::string::npos);
+}
+
+TEST(FastDecompile, BorrowedNamesKeepTheirDisambiguatedSpellings) {
+  const auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  ASSERT_GE(Listed.size(), 2u);
+  Listed.front().second = "7steps";
+  Listed.back().second = "_7steps";
+  using Reader = fast::FastViewReader;
+  const Reader Shared(Image, Listed, nullptr, Reader::NameLifetime::Borrow);
+  const Reader Copied(Image, Listed);
+  for (const va_t Entry : {Listed.front().first, Listed.back().first}) {
+    fast::FastDecompileOutput Got, Want;
+    auto Error = llvm::joinErrors(Shared.readLocal(Entry, Got),
+                                  Copied.readLocal(Entry, Want));
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Got.Functions.size(), 1u);
+    ASSERT_EQ(Want.Functions.size(), 1u);
+    EXPECT_EQ(Got.Functions.front().Text, Want.Functions.front().Text);
+    if (Entry == Listed.front().first)
+      EXPECT_NE(Got.Functions.front().Text.find("_7steps_"), std::string::npos);
+  }
 }
 
 TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {

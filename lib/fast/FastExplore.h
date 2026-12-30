@@ -147,6 +147,12 @@ struct ExploredInstruction {
     return !CallNeverReturns && !FallsIntoEntry &&
            (Leaves == Transfer::None || Leaves == Transfer::ConditionalJump);
   }
+  /// An independent page excludes these transfers even when evaluating the
+  /// function later removes the corresponding statement.
+  bool preventsIndependentRead() const {
+    return Calls || LeavesFunction || FallsIntoEntry ||
+           Leaves == Transfer::IndirectJump;
+  }
 };
 // Every instruction a walk reads is one of these, copied and sorted:
 // the flags above share a byte to make room for the chunk index.
@@ -622,9 +628,12 @@ public:
 
   /// A foreground page shares one instruction budget across all walks and
   /// records every inferred noreturn lookup, including walks that later fail.
-  void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads) {
+  /// An independent summary can stop on the first transfer that rules it out.
+  void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads,
+                     bool Independent = false) {
     InstructionBudget = Budget;
     NoReturnReads = Reads;
+    IndependentOnly = Independent;
   }
 
   /// Called under the reading's storage lock after setting the budget.
@@ -779,6 +788,7 @@ private:
   std::vector<LowOp> Lifted;
   bool Ready = false;
   bool Listing = false;
+  bool IndependentOnly = false;
   bool StopAtSharedCode = false;
   bool InteriorStackStops = false;
   /// Boundaries to stop at before executing the disputed instruction.

@@ -367,6 +367,37 @@ TEST(FastLibraryRecords, ACallPassesTheArgumentsTheHeadersList) {
   expectLines(Text, "waits", {" waits(RTL_CRITICAL_SECTION *rcx)\n"});
 }
 
+TEST(FastLibraryRecords, LocalReadsKeepOnlyTheImagesImportDeclarations) {
+  const auto Check = [](const BinaryImage &Image, const Entries &Functions) {
+    const fast::FastViewReader Reader(Image, Functions);
+    for (const auto &[Address, Name] : Functions) {
+      SCOPED_TRACE(Name);
+      fast::FastDecompileOutput Single;
+      auto Error =
+          fast::fastDecompileFunction(Image, Functions, Address, Single);
+      ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+      ASSERT_EQ(Single.Functions.size(), 1u);
+      // A page can discover extra thunks while following callees. A local
+      // read starts with the same imports as a fresh one-off read.
+      auto Page = Reader.read(Address);
+      ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+      fast::FastDecompileOutput Local;
+      Error = Reader.readLocal(Address, Local);
+      ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+      ASSERT_EQ(Local.Functions.size(), 1u);
+      const auto &Got = Local.Functions.front();
+      const auto &Want = Single.Functions.front();
+      EXPECT_EQ(Got.Text, Want.Text);
+      EXPECT_EQ(Got.Instructions, Want.Instructions);
+      EXPECT_EQ(Got.Lines, Want.Lines);
+      EXPECT_EQ(Got.LeftOut, Want.LeftOut);
+    }
+  };
+  Check(linuxImage(Linux, Arch::X64), LinuxAt);
+  Check(windowsImage(), WindowsAt);
+  Check(linuxImage(Aligned, Arch::AArch64), AlignedAt);
+}
+
 // What a function tells its callers depends neither on the order they are read
 // in nor on which are written.
 TEST(FastLibraryRecords, EveryOrderAndEveryPageReadsTheSame) {

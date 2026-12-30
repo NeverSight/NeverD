@@ -80,6 +80,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -439,7 +440,8 @@ public:
          const ExecutableCodeOwnerIndex &Owners,
          const libc::NoReturnTargetIndex &NoReturn, const RegisterModel &Model,
          const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
-         size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr)
+         size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr,
+         bool IndependentOnly = false)
       : Image(Image), Entries(Entries), Registers(Model), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
@@ -453,7 +455,8 @@ public:
     if (!Entries.empty())
       Values.watch(Entries.front(), Entries.back() | Registers.JumpClears);
     Explorer.setAlsoNeverReturn(&NeverReturns);
-    Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
+    Explorer.setReadBudget(InstructionBudget, Names.ImportReads,
+                           IndependentOnly);
     if (Storage)
       Function = Storage->take(Explorer, Evaluator, Model);
     Explorer.setImportStubs(Names.ImportStubs);
@@ -4260,15 +4263,97 @@ static void buildFastIndexes(size_t Count,
                      Work);
 }
 
-// Synchronous views borrow the inventory until all workers have joined.
-// A reader can outlive the supplied function list.
-enum class NameLifetime { Borrow, Copy };
+using NameLifetime = FastViewReader::NameLifetime;
+
+static ImageNames importNames(const BinaryImage &Image,
+                              const ListedNames &Functions) {
+  ImageNames Names(Functions);
+  for (const auto &[Address, Name] : Image.getImportAddressNames())
+    Names.Imports.try_emplace(Address, Name);
+  {
+    // The pointer slots the loader binds to imports.
+    const ImportStorageSlotCollection Storage =
+        Image.collectImportStorageSlots();
+    for (const auto &[Address, Slot] : Storage.Slots)
+      if (!Storage.Conflicts.count(Address) && Slot.Addend == 0 &&
+          !Slot.Name.empty())
+        Names.Imports.try_emplace(Address, Slot.Name);
+  }
+  // The slots the dynamic linker binds by name to a function the image
+  // defines, as the stubs of .plt.got jump through: a module loaded before
+  // may define the name too, so a call through one calls the name, as
+  // through an import's slot, and not for certain the image's own function.
+  if (Image.Format == BinaryFormat::ELF)
+    for (const RelocationEntry &R : Image.Relocations)
+      if (R.ELF && R.ELF->Symbol && R.ELF->Symbol->isDefined() &&
+          R.ELF->Symbol->isFunction() && !R.SymbolName.empty() &&
+          (!R.HasExplicitAddend || R.Addend == 0) &&
+          elf_loader::isELFSlotBinding(Image.Arch, R.Type))
+        Names.Imports.try_emplace(R.Address, R.SymbolName);
+  // An x86 PLT stub that jumps through one of those slots no import of the
+  // loader's owns, as the stubs of .plt.got jump through a slot that only a
+  // GLOB_DAT relocation binds: a call of the stub calls the slot's name.
+  if (Image.Format == BinaryFormat::ELF &&
+      (Image.Arch == Arch::X64 || Image.Arch == Arch::X86))
+    for (const Section &Sec : Image.Sections) {
+      const llvm::StringRef SectionName = Sec.Name;
+      if (SectionName != section_names::elf::Plt &&
+          SectionName != section_names::elf::Iplt &&
+          !SectionName.starts_with(section_names::elf::PltPrefix))
+        continue;
+      if (Sec.Size == 0 || Sec.Size > std::numeric_limits<size_t>::max())
+        continue;
+      const size_t Size = !Sec.Data.empty()
+                              ? std::min<size_t>(Sec.Data.size(), Sec.Size)
+                              : static_cast<size_t>(Sec.Size);
+      const uint8_t *Bytes =
+          !Sec.Data.empty() ? Sec.Data.data() : Image.readVA(Sec.VA, Size);
+      forEachX86ImportThunk(Image, Bytes, Size, Sec.VA,
+                            [&](uint64_t Thunk, size_t, uint64_t Slot) {
+                              const auto Named = Names.Imports.find(Slot);
+                              if (Named == Names.Imports.end() ||
+                                  Names.Imports.count(Thunk))
+                                return;
+                              std::string Name = Named->second;
+                              if (libc::isNoReturnWhereverDefined(Name))
+                                Names.NeverReturningStubs.insert(Thunk);
+                              Names.Imports.try_emplace(Thunk, std::move(Name));
+                              Names.StubSlots.try_emplace(Thunk, Slot);
+                            });
+    }
+  // ELFv1 binds a TOC-relative veneer to this name only for the expected
+  // r2. The evaluator checks the live register before using the import slot.
+  if (isPowerPC64ELFv1(Image.Arch))
+    for (const auto &[Address, Stub] : Image.PPC64LinkageStubs)
+      if (descriptorImportTOC(Image, Address))
+        Names.Imports.erase(Address);
+  // The stubs among them: the addresses that are code. A slot may lie in a
+  // segment that also holds code, as SPARC's GOT does beside its PLT. An
+  // object file's undefined function has a slot of no bytes that its calls
+  // reach directly, as they reach a stub.
+  for (const auto &[Address, Name] : Names.Imports)
+    if (Image.isCodeAddress(Address) ||
+        Image.ObjectExternFunctionEntries.count(Address))
+      Names.ImportStubs.push_back(Address);
+  llvm::sort(Names.ImportStubs);
+  return Names;
+}
+
+// What is said of an import by its name. A slot and the stub that jumps
+// through it share one, which is looked up once.
+struct NamedImport {
+  std::optional<CalleeFacts> Known;
+  /// Where a register stack carries floating results: whether the catalog
+  /// says that it returns on it.
+  bool ReturnsOnStack = false;
+  bool FloatingEnvironment = false;
+};
 
 struct NativeFunctionIndex {
   NativeFunctionIndex(
       const BinaryImage &Image,
       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-      NameLifetime Lifetime, const StatedFunctions *Prototypes,
+      NameLifetime Lifetime, const StatedFunctions *Prototypes, bool WholeImage,
       llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready = nullptr);
 
   void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
@@ -4283,6 +4368,27 @@ struct NativeFunctionIndex {
     return Definitions;
   }
 
+  const ImageNames &importNamesForView(const BinaryImage &Image) const {
+    std::call_once(NamesOnce,
+                   [&] { Imports.emplace(importNames(Image, Names)); });
+    return *Imports;
+  }
+
+  /// Store only what the image and catalog say. Which stubs are bodies of
+  /// the requested view, and which declarations win, depend on the read.
+  llvm::ArrayRef<std::pair<va_t, NamedImport>> declaredImports(
+      const ImageNames &Initial,
+      llvm::function_ref<const NamedImport &(llvm::StringRef)> Lookup) const {
+    std::call_once(DeclarationsOnce, [&] {
+      for (const auto &[Address, Name] : Initial.Imports) {
+        const NamedImport &Import = Lookup(Name);
+        if (Import.Known || Import.ReturnsOnStack || Import.FloatingEnvironment)
+          Declarations.emplace_back(Address, Import);
+      }
+    });
+    return Declarations;
+  }
+
   std::optional<ExecutableCodeOwnerIndex> Owners;
   std::optional<libc::NoReturnTargetIndex> NoReturn;
   std::optional<ReadOnlyBytesIndex> Fixups;
@@ -4290,10 +4396,15 @@ struct NativeFunctionIndex {
   std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   ListedNames Names;
+  /// Names which identify floating environment operations, independent of
+  /// the entry being read and of any facts inferred from its instructions.
+  std::vector<va_t> FloatingEnvironment;
   CodeLabels Labels;
   /// What is stated of functions of the image, by entry, where the places
   /// it puts their arguments in are ones the route names.
   llvm::DenseMap<va_t, CalleeFacts> Stated;
+  /// Single-function reads place only declarations they consult.
+  const StatedFunctions *Deferred = nullptr;
 
 private:
   // Appending a disambiguated spelling must not invalidate earlier ones.
@@ -4302,12 +4413,15 @@ private:
   llvm::ArrayRef<Export> Exports;
   mutable std::once_flag DefinitionsOnce;
   mutable DefinitionIndex Definitions;
+  mutable std::once_flag NamesOnce, DeclarationsOnce;
+  mutable std::optional<ImageNames> Imports;
+  mutable std::vector<std::pair<va_t, NamedImport>> Declarations;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-    NameLifetime Lifetime, const StatedFunctions *Prototypes,
+    NameLifetime Lifetime, const StatedFunctions *Prototypes, bool WholeImage,
     llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
     : Labels(Image, Names), Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
@@ -4327,10 +4441,17 @@ NativeFunctionIndex::NativeFunctionIndex(
     indexListedNames(Functions, Lifetime, &Image.ObjectExternFunctionEntries);
     if (Ready)
       Ready(Listed);
+    for (size_t I = 0; I < Listed.size(); ++I)
+      if (isFloatingEnvironmentRoutine(*Names.Spellings[I]))
+        FloatingEnvironment.push_back(Listed[I]);
   };
   const auto Statements = [&] {
     if (!Prototypes || Prototypes->empty())
       return;
+    if (!WholeImage) {
+      Deferred = Prototypes;
+      return;
+    }
     const RegisterModel Registers = registerModel(Image);
     Stated.reserve(Prototypes->size());
     Prototypes->forEach([&](va_t Entry, const StatedFunction &Function) {
@@ -4512,11 +4633,17 @@ FastViewReader::FastViewReader(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     const StatedFunctions *Stated)
+    : FastViewReader(Image, Functions, Stated, NameLifetime::Copy) {}
+
+FastViewReader::FastViewReader(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    const StatedFunctions *Stated, NameLifetime Lifetime)
     : Image(Image) {
   if (Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
       !fastDecompileRefusal(Image))
-    Index = std::make_unique<NativeFunctionIndex>(Image, Functions,
-                                                  NameLifetime::Copy, Stated);
+    Index = std::make_unique<NativeFunctionIndex>(Image, Functions, Lifetime,
+                                                  Stated, /*WholeImage=*/false);
 }
 
 FastViewReader::~FastViewReader() = default;
@@ -4535,6 +4662,16 @@ FastViewPages::read(const BinaryImage &Image,
 llvm::Expected<std::optional<FastFunctionText>>
 FastViewReader::read(va_t Entry) const {
   return exactFunction(Image, {}, Entry, exactViewOf(Image), Index.get());
+}
+
+llvm::Error FastViewReader::readLocal(va_t Entry,
+                                      FastDecompileOutput &Output) const {
+  Output = {};
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
+    return llvm::createStringError(
+        "a local reader requires a native processor");
+  return run(Image, {}, nullptr, nullptr, false, &Output, Entry, nullptr,
+             ExactView::None, Index.get());
 }
 
 llvm::Error
@@ -4597,7 +4734,7 @@ llvm::Error run(const BinaryImage &Image,
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
     Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
-                                   Stated, PrepareWalks);
+                                   Stated, /*WholeImage=*/!Only, PrepareWalks);
   else
     PrepareWalks(Prepared->Listed);
   const auto &Listed = Prepared->Listed;
@@ -4644,75 +4781,10 @@ llvm::Error run(const BinaryImage &Image,
   if (CalledFunctions && (Registers.returnsPairs() ||
                           Registers.ArgumentsOnStack || Registers.RebaseStack))
     return llvm::Error::success();
-  ImageNames Names(Prepared->Names);
-  for (const auto &[Address, Name] : Image.getImportAddressNames())
-    Names.Imports.try_emplace(Address, Name);
-  {
-    // The pointer slots the loader binds to imports.
-    const ImportStorageSlotCollection Storage =
-        Image.collectImportStorageSlots();
-    for (const auto &[Address, Slot] : Storage.Slots)
-      if (!Storage.Conflicts.count(Address) && Slot.Addend == 0 &&
-          !Slot.Name.empty())
-        Names.Imports.try_emplace(Address, Slot.Name);
-  }
-  // The slots the dynamic linker binds by name to a function the image
-  // defines, as the stubs of .plt.got jump through: a module loaded before
-  // may define the name too, so a call through one calls the name, as
-  // through an import's slot, and not for certain the image's own function.
-  if (Image.Format == BinaryFormat::ELF)
-    for (const RelocationEntry &R : Image.Relocations)
-      if (R.ELF && R.ELF->Symbol && R.ELF->Symbol->isDefined() &&
-          R.ELF->Symbol->isFunction() && !R.SymbolName.empty() &&
-          (!R.HasExplicitAddend || R.Addend == 0) &&
-          elf_loader::isELFSlotBinding(Image.Arch, R.Type))
-        Names.Imports.try_emplace(R.Address, R.SymbolName);
-  // An x86 PLT stub that jumps through one of those slots no import of the
-  // loader's owns, as the stubs of .plt.got jump through a slot that only a
-  // GLOB_DAT relocation binds: a call of the stub calls the slot's name.
-  if (Image.Format == BinaryFormat::ELF &&
-      (Image.Arch == Arch::X64 || Image.Arch == Arch::X86))
-    for (const Section &Sec : Image.Sections) {
-      const llvm::StringRef SectionName = Sec.Name;
-      if (SectionName != section_names::elf::Plt &&
-          SectionName != section_names::elf::Iplt &&
-          !SectionName.starts_with(section_names::elf::PltPrefix))
-        continue;
-      if (Sec.Size == 0 || Sec.Size > std::numeric_limits<size_t>::max())
-        continue;
-      const size_t Size = !Sec.Data.empty()
-                              ? std::min<size_t>(Sec.Data.size(), Sec.Size)
-                              : static_cast<size_t>(Sec.Size);
-      const uint8_t *Bytes =
-          !Sec.Data.empty() ? Sec.Data.data() : Image.readVA(Sec.VA, Size);
-      forEachX86ImportThunk(Image, Bytes, Size, Sec.VA,
-                            [&](uint64_t Thunk, size_t, uint64_t Slot) {
-                              const auto Named = Names.Imports.find(Slot);
-                              if (Named == Names.Imports.end() ||
-                                  Names.Imports.count(Thunk))
-                                return;
-                              std::string Name = Named->second;
-                              if (libc::isNoReturnWhereverDefined(Name))
-                                Names.NeverReturningStubs.insert(Thunk);
-                              Names.Imports.try_emplace(Thunk, std::move(Name));
-                              Names.StubSlots.try_emplace(Thunk, Slot);
-                            });
-    }
-  // ELFv1 binds a TOC-relative veneer to this name only for the expected
-  // r2. The evaluator checks the live register before using the import slot.
-  if (isPowerPC64ELFv1(Image.Arch))
-    for (const auto &[Address, Stub] : Image.PPC64LinkageStubs)
-      if (descriptorImportTOC(Image, Address))
-        Names.Imports.erase(Address);
-  // The stubs among them: the addresses that are code. A slot may lie in a
-  // segment that also holds code, as SPARC's GOT does beside its PLT. An
-  // object file's undefined function has a slot of no bytes that its calls
-  // reach directly, as they reach a stub.
-  for (const auto &[Address, Name] : Names.Imports)
-    if (Image.isCodeAddress(Address) ||
-        Image.ObjectExternFunctionEntries.count(Address))
-      Names.ImportStubs.push_back(Address);
-  llvm::sort(Names.ImportStubs);
+  // Each read may discover more thunks. Start it with its own copy of
+  // the loader's names, excluding those inferred by earlier reads.
+  ImageNames Names = LocalIndex ? importNames(Image, Prepared->Names)
+                                : Prepared->importNamesForView(Image);
   // Where the loader's reads of immutable memory do not take the image's
   // machine, the route reads a jump table's offsets itself and has to know
   // where the loader relocates; so it does to read the constants a machine
@@ -4734,12 +4806,32 @@ llvm::Error run(const BinaryImage &Image,
   CallFacts Facts;
   Facts.Records = LibraryRecords(Image);
   Facts.CookieChecks = Image.DynInfo.SecurityCookieCheckVAs;
-  // What is stated of the listed functions is known before any is read, as
-  // what the catalog says of an import is.
-  if (LocalIndex)
+  // A whole image uses its eagerly placed declarations. A viewer may only
+  // ever ask for one leaf of a large image. Place the declarations that
+  // reading consults, with stable addresses and no shared mutable state
+  // between concurrent reads of the same index.
+  std::map<va_t, std::optional<CalleeFacts>> Placed;
+  std::mutex PlacementMutex;
+  const auto Statement = [&](va_t Entry) -> const CalleeFacts * {
+    const auto *Function = Prepared->Deferred->find(Entry);
+    if (!Function)
+      return nullptr;
+    std::lock_guard Lock(PlacementMutex);
+    auto [It, New] = Placed.try_emplace(Entry);
+    if (New)
+      It->second = statedFacts(Registers, *Function);
+    return It->second ? &*It->second : nullptr;
+  };
+  if (LocalIndex && !Only)
     Facts.Functions = std::move(LocalIndex->Stated);
-  else
-    Facts.Stated = &Prepared->Stated;
+  else if (Prepared->Deferred) {
+    Facts.Stated = Statement;
+    // A local read can refine its own declaration. Keep those refinements
+    // in the local facts, leaving the image index immutable.
+    if (View == ExactView::None)
+      if (const auto *Known = Facts.stated(*Only))
+        Facts.Functions.try_emplace(*Only, *Known);
+  }
   // The catalog counts arguments. Where the convention passes them on the
   // stack each integer one is at least a word there, and an integer of
   // 64 bits is two: the routine is passed at least as many words as it
@@ -4932,15 +5024,6 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Known;
   };
-  // What is said of an import by its name. A slot and the stub that jumps
-  // through it share one, which is looked up once.
-  struct NamedImport {
-    std::optional<CalleeFacts> Known;
-    /// Where a register stack carries floating results: whether the catalog
-    /// says that it returns on it.
-    bool ReturnsOnStack = false;
-    bool FloatingEnvironment = false;
-  };
   llvm::StringMap<NamedImport> NamedImports;
   const auto ImportNamed = [&](llvm::StringRef Name) -> const NamedImport & {
     const auto [Entry, New] = NamedImports.try_emplace(Name);
@@ -4957,12 +5040,11 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Import;
   };
-  for (const auto &[Address, Name] : Names.Imports) {
-    const NamedImport &Import = ImportNamed(Name);
+  const auto Apply = [&](va_t Address, const NamedImport &Import) {
     if (Import.FloatingEnvironment)
       Facts.FloatingEnvironment.insert(Address);
     if (!Import.ReturnsOnStack && !Import.Known)
-      continue;
+      return;
     const bool IsStub = !HasEntry(Address) &&
                         std::binary_search(Names.ImportStubs.begin(),
                                            Names.ImportStubs.end(), Address);
@@ -4970,13 +5052,20 @@ llvm::Error run(const BinaryImage &Image,
       (IsStub ? Facts.StackResults : Facts.SlotStackResults).insert(Address);
     if (Import.Known) {
       Facts.Slots.try_emplace(Address, *Import.Known);
-      if (IsStub)
+      if (IsStub && !Facts.stated(Address))
         Facts.Functions.try_emplace(Address, *Import.Known);
     }
+  };
+  if (LocalIndex) {
+    for (const auto &[Address, Name] : Names.Imports)
+      Apply(Address, ImportNamed(Name));
+  } else {
+    for (const auto &[Address, Import] :
+         Prepared->declaredImports(Names, ImportNamed))
+      Apply(Address, Import);
   }
-  for (size_t I = 0; I < Listed.size(); ++I)
-    if (isFloatingEnvironmentRoutine(*Names.Functions.Spellings[I]))
-      Facts.FloatingEnvironment.insert(Listed[I]);
+  Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
+                                   Prepared->FloatingEnvironment.end());
   // Where a callee may take its arguments off the stack: what each import
   // takes off, through its slot or a call of its stub. A stub of an import
   // nothing says it of may take off anything.
@@ -5020,7 +5109,7 @@ llvm::Error run(const BinaryImage &Image,
   llvm::DenseMap<va_t, size_t> StubOwners;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
   for (va_t Stub : Names.ImportStubs)
-    if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
+    if (!HasEntry(Stub) && !Facts.Functions.count(Stub) && !Facts.stated(Stub))
       if (const std::optional<va_t> Own =
               NamedLike(Names.Imports.find(Stub)->second)) {
         const size_t I = CalledFunctions
@@ -5431,7 +5520,8 @@ llvm::Error run(const BinaryImage &Image,
       return std::move(Resident);
     }
     return std::make_unique<Worker>(Image, Listed, Owners, NoReturn, Registers,
-                                    Names, NeverReturns, Budget, &Walks);
+                                    Names, NeverReturns, Budget, &Walks,
+                                    IndependentOnly);
   };
   const auto KeepWorker = [&](std::unique_ptr<Worker> W) {
     if (!Only && OnCaller() && !W->outgrown())
@@ -5538,16 +5628,14 @@ llvm::Error run(const BinaryImage &Image,
                  (NeverNothing(Entry, S, nullptr) &&
                   ReturnsAnyway(Entry, S, /*Handed=*/false, nullptr) &&
                   WidthKnown(Entry, S, S.Shape.settled())));
-            Independent =
-                S.MayReturn && Settled && !S.CallsUnknown &&
-                S.Callees.empty() && S.SlotCallees.empty() &&
-                S.Addresses.empty() && !Names.Imports.count(Entries[I]) &&
-                llvm::none_of(W.function().Instructions,
-                              [](const ExploredInstruction &Insn) {
-                                return Insn.Calls || Insn.LeavesFunction ||
-                                       Insn.FallsIntoEntry ||
-                                       Insn.Leaves == Transfer::IndirectJump;
-                              });
+            Independent = S.MayReturn && Settled && !S.CallsUnknown &&
+                          S.Callees.empty() && S.SlotCallees.empty() &&
+                          S.Addresses.empty() &&
+                          !Names.Imports.count(Entries[I]) &&
+                          llvm::none_of(W.function().Instructions,
+                                        [](const ExploredInstruction &Insn) {
+                                          return Insn.preventsIndependentRead();
+                                        });
           }
         }
         KeepWorker(std::move(Own));

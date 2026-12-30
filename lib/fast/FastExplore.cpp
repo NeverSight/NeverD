@@ -2069,6 +2069,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
+      // No later evaluation can make this an independent page. Keep the
+      // final check as well for fall-throughs and instructions added in runs.
+      if (IndependentOnly && !Listing && Insn.preventsIndependentRead())
+        return Refuse("the transfer needs a whole-program FAST reading");
       // An operation written in place of a lifted one has no address, and
       // belongs to this instruction alone.
       const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(
