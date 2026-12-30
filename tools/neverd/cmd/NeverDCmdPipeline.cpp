@@ -949,6 +949,31 @@ int auditEveryLoadedFunction(neverd_session_t Sess) {
 }
 
 static reading::StackProof sourceStackProof(const json::Object &Page) {
+  if (const auto *Views = Page.getObject("frame_views")) {
+    reading::StackProof Proof;
+    Proof.Bytes = Views->getInteger("bytes").value_or(0);
+    const auto *Objects = Views->getArray("objects");
+    const auto *Zeros = Views->getArray("zeros");
+    if (Proof.Bytes <= 0 || !Objects || !Zeros)
+      return {};
+    for (const auto &Value : *Objects) {
+      const auto *Part = Value.getAsObject();
+      if (!Part)
+        return {};
+      Proof.Objects.push_back({Part->getInteger("offset").value_or(-1),
+                               Part->getString("kind").value_or("").str()});
+    }
+    for (const auto &Value : *Zeros) {
+      const auto *Zero = Value.getAsObject();
+      if (!Zero)
+        return {};
+      Proof.Zeros.push_back({Zero->getInteger("begin").value_or(-1),
+                             Zero->getInteger("end").value_or(-1),
+                             Zero->getInteger("offset").value_or(-1),
+                             Zero->getInteger("bytes").value_or(0)});
+    }
+    return Proof;
+  }
   if (const auto *Suffix = Page.getObject("frame_suffix"))
     return {Suffix->getInteger("bytes").value_or(0),
             Suffix->getInteger("scalar_bytes").value_or(0),
@@ -966,12 +991,13 @@ static reading::StackProof sourceStackProof(const json::Object &Page) {
 
 // Ordinary CLI emission also accepts non-paged sources and has its own
 // refusal semantics. Only ask for a presentation proof on an explicitly
-// aligned frame candidate. Bind it to the *entire* unit before applying it,
-// never to a name or the page that happens to contain the declaration.
+// aligned or address-taken frame. Bind it to the *entire* unit, never to
+// a name or the page that happens to contain the declaration.
 static reading::StackProof matchingStackProof(neverd_session_t Sess,
                                               uint64_t Entry, StringRef Text) {
-  if (!Text.contains("_Alignas(") ||
-      (!Text.contains("} stack_storage;") && !Text.contains("} frame")))
+  if ((!Text.contains("} stack_storage;") && !Text.contains("} frame")) ||
+      (!Text.contains("_Alignas(") && !Text.contains("&frame") &&
+       !Text.contains("&stack_storage")))
     return {};
   reading::StackProof Proof;
   size_t Offset = 0;

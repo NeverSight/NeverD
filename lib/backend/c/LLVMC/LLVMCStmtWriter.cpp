@@ -5278,9 +5278,38 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (const auto Routine = memoryRoutine(Call); !Routine.empty()) {
     emitIndent(Indent);
+    // The two C spellings of a real call and of a synthesized fill can
+    // be identical. Only the intrinsic can supply reading-view evidence.
+    std::optional<size_t> Zero;
+    if (Routine == "memset" && SourceRecorder && FunctionEntry && FrameRecord &&
+        !IndirectFrameRecord && SyntheticFrame) {
+      const auto &Fill = llvm::cast<llvm::MemSetInst>(Call);
+      const auto *Length = llvm::dyn_cast<llvm::ConstantInt>(Fill.getLength());
+      const auto *Value = llvm::dyn_cast<llvm::ConstantInt>(Fill.getValue());
+      if (!Fill.isVolatile() && Value && Value->isZero() && Length &&
+          !Length->isZero() && Length->getBitWidth() <= 64) {
+        int64_t At = 0;
+        const auto *Base = llvm::GetPointerBaseWithConstantOffset(
+            Fill.getRawDest(), At, Call.getModule()->getDataLayout());
+        const auto Begin = frameRecordBegin();
+        const auto End =
+            FrameRecordBounds ? FrameRecordBounds->second : frameBytesFrom(0);
+        const auto Bytes = Length->getZExtValue();
+        if (Base == SyntheticFrame && At >= 0 && uint64_t(At) >= Begin &&
+            uint64_t(At) < End && Bytes <= End - At &&
+            Bytes <= frameBytesFrom(At))
+          Zero = SourceRecorder->frameZero(*FunctionEntry, End - Begin,
+                                           At - Begin, Bytes);
+      }
+    }
+    if (Zero)
+      OS << SourceRecorder->begin(*Zero);
     OS << Routine << "(" << valueStr(Call.getArgOperand(0)) << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
-       << valueStr(Call.getArgOperand(2)) << ");\n";
+       << valueStr(Call.getArgOperand(2)) << ");";
+    if (Zero)
+      OS << SourceRecorder->end(*Zero);
+    OS << "\n";
     return true;
   }
   if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&

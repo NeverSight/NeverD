@@ -41,7 +41,24 @@ La compilación requiere C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Netwo
 
 ## Apertura de archivos
 
-Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sobre el inicio rápido, el banco de trabajo o una vista flotante; los directorios y las URL web no se abren, y el archivo de origen permanece donde está. **Archivo → Nueva instancia** inicia otro banco de trabajo con su propio worker. Un archivo que otro banco de trabajo tiene abierto no se abre dos veces, porque su bloqueo de escritura lo limita a un solo banco de trabajo. Con un programa abierto, **Archivo → Abrir**, un archivo reciente y un archivo soltado inician un banco de trabajo aparte, como hace IDA de forma predeterminada, y dejan este y sus cambios sin guardar intactos; **Abrir otros archivos en una nueva instancia** en **Opciones → General** lo desactiva.
+Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sobre el inicio rápido, el banco de trabajo o una vista flotante. El archivo de origen permanece en su sitio. No se aceptan URL web. **Archivo → Nueva instancia** inicia otro banco de trabajo con su propio worker. Un archivo que otro banco de trabajo tiene abierto no se abre dos veces, porque su bloqueo de escritura lo limita a un solo banco de trabajo. Si ya hay un programa abierto, al abrir otro mediante **Archivo → Abrir**, los archivos recientes o arrastrándolo y soltándolo, se inicia por defecto un banco de trabajo aparte, como en IDA. El actual conserva los cambios sin guardar; **Abrir otros archivos en una nueva instancia** en **Opciones → General** lo desactiva.
+
+Las herramientas de **Ver → Herramientas de revisión** también están en el menú del mismo nombre de **Inicio rápido**. Se abren en pestañas acoplables, sin sustituir el programa actual ni abrir ventanas independientes. Al cerrar una pestaña, solo se oculta. Use el mismo menú para volver a verla. También puede soltar archivos o carpetas locales en el inicio rápido o en el banco de trabajo:
+
+- **Inspector de objetos**: si no hay ningún proyecto abierto, suelte un único archivo `.o`, `.obj`, `.a` o `.lib`, o una carpeta de artefactos. Para cargar un archivo objeto como programa, use **Archivo → Abrir**.
+- **Revisión de paquetes sin conexión**: al soltar `package.json`, `package-lock.json`, `npm-shrinkwrap.json` o un archivo TAR, TGZ o ZIP, solo se muestra una vista previa. No se guarda nada automáticamente. Un archivo `.ndreview` permite consultar una revisión guardada sin aplicar sus decisiones hasta que confirme la restauración.
+- **Comparar binarios**: suelte a la vez dos archivos distintos, por ejemplo dos archivos `.o`. El primero ocupa el campo **Principal** y el segundo, **Secundario**. Compruebe el orden y pulse **Comparar** para iniciar la comparación.
+- **Grafo de comparación de versiones**: suelte uno o varios informes `.nddiff` o un solo grafo `.ndlineage`. Para restaurar una comparación concreta, seleccione las dos entradas originales en la pestaña **Comparación binaria**, suelte allí un archivo `.nddiff` y pulse **Reabrir comparación**.
+
+**Intercambiar lados** cambia las rutas, formatos y direcciones base. En las listas, **F8** y **Shift+F8** recorren los cambios del par de funciones de forma circular. **Solo diferencias** compara los valores completos y oculta los campos iguales en ambos lados.
+
+**Añadir al grafo de versiones** abre la comparación guardada sin enviar los borradores.
+
+En la revisión de paquetes sin conexión, los controles de evidencia aparecen tras capturar lo previsualizado. El nombre del archivo sugiere el formato del contenedor o del manifiesto. Comprueba la selección antes de inspeccionar un archivo comprimido o evaluar un manifiesto. Previsualizar otro paquete no altera el informe actual.
+
+Tras comparar los binarios, seleccione un par de funciones. Las dos listas de instrucciones se desplazan juntas. En los informes guardados, **Comparar instantáneas** muestra ambos lados del informe seleccionado. En la evaluación de un paquete, seleccione un resultado para ver **Detalles** o el JSON. Use **Entradas** para volver a mostrar los ajustes.
+
+Los detalles de la revisión se abren en la misma pestaña de comparación. Pulse **Volver** o Esc para retroceder una página. El borrador se conserva sin enviarse.
 
 Arrastre un archivo de [Lua](lua-recovery.md), [Java](jvm-recovery.md) o [Python](python-recovery.md) al inicio rápido o al banco de trabajo. En un JAR o paquete de Python, elija el miembro encima del desensamblado. Seleccione una función a la izquierda: **Bytecode** muestra las instrucciones originales de la máquina virtual y **Pseudocódigo** el código fuente recuperado. Si hay correspondencia entre líneas, al seleccionar una se localiza la otra. Los archivos fuente se muestran tal cual, sin generar bytecode. Al cerrar el documento se restaura la disposición anterior.
 
@@ -68,6 +85,8 @@ Una captura PE sin los datos finales de TLS o de certificado se carga informando
 En Windows se usan como mínimo 13 píxeles lógicos, Noto Sans SemiBold para el texto latino de la interfaz y JetBrains Mono NL Bold para el código. Prueba la fuente incluida durante una sesión con `neverd-gui --default-code-font` sin modificar tu preferencia guardada.
 
 Hacer doble clic en el nombre de una función en una vista de código la sigue en la misma ventana. Atrás y Adelante permanecen en la ventana de código activa y vuelven a donde estaba: cada salto añade una parada al historial, los clics y las teclas posteriores a un salto no añaden ninguna, y la flecha junto al botón de la barra de herramientas enumera las paradas que alcanza. Hacer doble clic en una etiqueta goto pasa al bloque que etiqueta, y Atrás vuelve al goto.
+
+En el pseudocódigo, haga doble clic en el nombre de una función auxiliar integrada de NeverD, como `neverd_x86_write_mxcsr`. Las declaraciones se despliegan y la vista salta a la definición en el mismo panel. Pulse **Esc** para volver al punto exacto de la llamada y recuperar la posición de desplazamiento y el estado anterior de las declaraciones (plegadas o desplegadas). Para volver a la definición, elija **Saltar a la posición siguiente** en la barra de herramientas o pulse **Ctrl+Enter**.
 
 ## Disposición
 

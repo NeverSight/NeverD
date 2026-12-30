@@ -558,6 +558,96 @@ class GuardedSections {
     return Best;
   }
 
+  // Find the only test that can break this loop. A retry may
+  // still continue it from anywhere inside the body.
+  List::iterator singleExit(List &Inner, unsigned Depth) {
+    auto Exit = Inner.end();
+    for (auto I = Inner.begin(); I != Inner.end(); ++I) {
+      if (!spend() || I->K == Region::Break)
+        return Inner.end();
+      if (I->K != Region::If)
+        continue;
+      if (I->Arms[0].size() == 1 && I->Arms[0].front().K == Region::Break &&
+          I->Arms[1].empty()) {
+        if (Exit != Inner.end())
+          return Inner.end();
+        Exit = I;
+        continue;
+      }
+      // Other choices must not be able to exit the inner loop. A
+      // nested switch or loop still owns its own breaks.
+      for (const auto &Arm : I->Arms)
+        if (!canSeparateCase(Arm, Depth + 1, false))
+          return Inner.end();
+    }
+    return Exit;
+  }
+
+  // A saved choice can guard a retry loop, with a shorter latch B:
+  //   for (;;) { if (g) { g = false; do A; while (p); } B; }
+  // A neither reads nor writes g. Keep it set through any continue
+  // in A, then let the test itself select the next trip. B sees the
+  // original cleared flag. Both paths still retry the outer loop.
+  bool shareRetry(Region &Outer, unsigned Depth, llvm::ArrayRef<Block> Guarded,
+                  const auto &Keep) {
+    auto &Body = Outer.Arms.front();
+    auto Forever = [](const Region &R) {
+      return R.K == Region::Loop && R.Condition.K == Test::Constant &&
+             !R.Condition.Invert;
+    };
+    if (Body.size() < 2 || !Forever(Outer))
+      return false;
+    auto &Entry = Body.front();
+    const Test Gate = Entry.Condition;
+    if (Entry.K != Region::If || Gate.K != Test::Flag || !Entry.Arms[1].empty())
+      return false;
+    auto &Arm = Entry.Arms[0];
+    if (Arm.size() != 2 || Arm.front().K != Region::Set ||
+        Arm.front().Index != Gate.Index ||
+        Arm.front().Condition.K != Test::Constant ||
+        Arm.front().Condition.Invert == Gate.Invert || !Forever(Arm.back()))
+      return false;
+
+    auto &Inner = Arm.back().Arms.front();
+    if (Inner.size() < 2 ||
+        singleExit(Inner, Depth + 3) != std::prev(Inner.end()))
+      return false;
+    auto UsesGate = [&](const Region &R) {
+      return ((R.K == Region::Set || R.K == Region::Declare) &&
+              R.Index == Gate.Index) ||
+             (R.Condition.K == Test::Flag && R.Condition.Index == Gate.Index);
+    };
+    if (contains(Arm.back(), Depth + 2, UsesGate) ||
+        (!Guarded.empty() && contains(Outer, Depth, Keep)))
+      return false;
+
+    List Latch;
+    Latch.splice(Latch.end(), Body, std::next(Body.begin()), Body.end());
+    auto Height = [&](const List &Code) {
+      return guardRank(Code, Work, limits::ir::kSourceRegionNesting).first;
+    };
+    const auto LatchHeight = Height(Latch);
+    // The latch gains a guard. Only move it if it will still be
+    // strictly shallower than the work that stops needing one.
+    if (Height(Inner) <= LatchHeight + 1 ||
+        Work > limits::ir::kSourceRegionWork) {
+      append(Body, Latch);
+      return false;
+    }
+    const Test Stop = Inner.back().Condition;
+    Inner.pop_back();
+    Inner.emplace_back(Region::Set, Gate.Index).Condition =
+        Gate.Invert ? Stop : Stop.inverted();
+    Latch.emplace_back(Region::Continue);
+    // The latch already has its own guard. Only process its contents.
+    run(Latch, Guarded, Depth + 2);
+    run(Inner, Guarded, Depth + 1);
+    append(Body, Inner);
+    Entry.Condition = Gate.inverted();
+    Arm = std::move(Latch);
+    return true;
+  }
+
   // while (...) { while (true) { A; if (p) break; B; } C; }
   // Both B and C retry the same header. They can share one loop if the
   // extra trip through the outer test can only read an unchanged flag.
@@ -568,25 +658,7 @@ class GuardedSections {
         Body.front().Condition.K != Test::Constant)
       return;
     auto &Inner = Body.front().Arms.front();
-    auto Exit = Inner.end();
-    for (auto I = Inner.begin(); I != Inner.end(); ++I) {
-      if (!spend() || I->K == Region::Break)
-        return;
-      if (I->K != Region::If)
-        continue;
-      if (I->Arms[0].size() == 1 && I->Arms[0].front().K == Region::Break &&
-          I->Arms[1].empty()) {
-        if (Exit != Inner.end())
-          return;
-        Exit = I;
-        continue;
-      }
-      // Other choices must not be able to exit the inner loop. A
-      // nested switch or loop still owns its own breaks.
-      for (const auto &Arm : I->Arms)
-        if (!canSeparateCase(Arm, Depth + 3, false))
-          return;
-    }
+    auto Exit = singleExit(Inner, Depth + 2);
     auto ChangesTest = [&](const Region &R) {
       return Outer.Condition.K == Test::Flag &&
              (R.K == Region::Set || R.K == Region::Declare) &&
@@ -842,12 +914,14 @@ public:
           I->Arms[0].swap(I->Arms[1]);
         }
       }
-      for (auto &Arm : I->Arms)
-        run(Arm, Guarded, Depth + 1);
+      auto Keep = [&](const Region &R) {
+        return !Guarded.empty() && NeedsGuard(R);
+      };
+      if (I->K != Region::Loop || !shareRetry(*I, Depth, Guarded, Keep))
+        for (auto &Arm : I->Arms)
+          run(Arm, Guarded, Depth + 1);
       if (I->K == Region::Loop) {
-        joinRetries(*I, Depth, [&](const Region &R) {
-          return !Guarded.empty() && NeedsGuard(R);
-        });
+        joinRetries(*I, Depth, Keep);
         recoverLoopTest(*I, Depth);
       }
       ++I;

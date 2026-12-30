@@ -83,7 +83,8 @@ class Terminal:
         self.transport.resize(columns, rows)
         self.screen.resize(columns, rows)
 
-    def expect(self, *texts):
+    def expect(self, *texts, absent=()):
+        """Wait for all required text and removals in the same visible frame."""
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             data = self.transport.read(max(0, deadline - time.monotonic()))
@@ -93,10 +94,13 @@ class Terminal:
             if self.screen.synchronized:
                 continue
             screen = self.screen.text()
-            if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
-                   for text in texts):
+            if (all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
+                    for text in texts) and all(text not in screen for text in absent)):
                 return screen
-        raise AssertionError(f"Expected {texts!r} in the terminal. Last screen:\n{self.screen.text()}")
+        missing = f" without {absent!r}" if absent else ""
+        raise AssertionError(
+            f"Expected {texts!r}{missing} in the terminal. Last screen:\n{self.screen.text()}"
+        )
 
     def submit(self, text, *, chat=True):
         if os.name == "nt":

@@ -575,9 +575,9 @@ jobs:
     name: Harness handoff (${{ matrix.runner }})
     if: ${{ inputs.handoff_only && (!inputs.handoff_head || inputs.handoff_head == github.sha) }}
     runs-on: ${{ matrix.runner }}
-    # A cold build of LLVM and the SDK can take over two hours.
+    # Cold LLVM and SDK builds have exceeded three hours on Ubuntu.
     # Keep the individual CTest timeouts independent of the build allowance.
-    timeout-minutes: ${{ matrix.host == 'windows' && 210 || 180 }}
+    timeout-minutes: ${{ matrix.host == 'linux' && 240 || matrix.host == 'windows' && 210 || 180 }}
     strategy:
       max-parallel: 2
       fail-fast: false

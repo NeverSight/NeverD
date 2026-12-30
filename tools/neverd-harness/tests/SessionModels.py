@@ -753,7 +753,8 @@ def workbench_copies(cli, root):
             assert "First reply" in saved and "Second reply" not in saved
     # Storage and edit handles stay in commit order. The matching follow-up
     # and brief reply must *display* above the revised answer, also on reopen.
-    messages.insert(2, dict(row("user", "One correction", "saved"),
+    # The wording alone cannot tell the question from its update.
+    messages.insert(2, dict(row("user", "First question", "saved"),
                             inputKind="steer", steerReply="Noted."))
     transcript["messages"] = messages
     path.write_text(json.dumps(transcript), encoding="utf-8")
@@ -761,12 +762,33 @@ def workbench_copies(cli, root):
         assert ready["session"] == ""
         public = until("messages")["entries"]
         assert [item["text"] for item in public] == [
-            "First question", "One correction", "First reply", "Second question", "Second reply"]
-        assert public[1]["steerReply"] == "Noted." and "editKey" not in public[1]
+            "First question", "First question", "First reply", "Second question", "Second reply"]
+        assert public[1]["steerReply"] == "Noted." and public[1].get("editKey")
         assert messages[2]["id"] not in json.dumps(public)
+        key = public[1]["editKey"]
+        assert key != public[0]["editKey"]
+        # The new edit handle must not also offer a rewind to the middle of a turn.
+        invoke("rewindChat", "", key)
+        assert not until("error")["fatal"]
+        invoke("editMessage", "", key, "Updated correction")
+        delta = until("messages")
+        changed = delta["entries"][1 - delta["from"]]
+        assert changed["text"] == "Updated correction" and changed["edited"]
+        assert changed["steerReply"] == "Noted." and changed["editKey"] != key
+        assert delta["entries"][2 - delta["from"]]["text"] == "First reply"
+        until("chats")
+        invoke("editMessage", "", key, "Stale")
+        assert not until("error")["fatal"]
         invoke("editMessage", "", public[2]["editKey"], "Revised")
         delta = until("messages")
         assert delta["entries"][2 - delta["from"]]["text"] == "Revised"
+    with conversation(cli, home, context) as (_, until, ready):
+        assert ready["session"] == ""
+        public = until("messages")["entries"]
+        assert [item["text"] for item in public] == [
+            "First question", "Updated correction", "Revised", "Second question", "Second reply"]
+        assert public[1]["inputKind"] == "steer" and public[1]["edited"]
+        assert public[1]["steerReply"] == "Noted." and public[1]["editKey"] != key
     assert not (home / "config.json").exists()
 
 

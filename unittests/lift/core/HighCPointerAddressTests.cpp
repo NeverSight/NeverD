@@ -45605,8 +45605,8 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
   const auto ExceptAt =
       Source.find("} __except (sub_1400024E0(GetExceptionInformation(), ");
   const auto HandlerAt = Source.find("L_bb_4:");
-  EXPECT_NE(ExceptAt, std::string::npos) << Source;
-  EXPECT_NE(HandlerAt, std::string::npos) << Source;
+  ASSERT_NE(ExceptAt, std::string::npos) << Source;
+  ASSERT_NE(HandlerAt, std::string::npos) << Source;
   EXPECT_LT(ExceptAt, HandlerAt) << Source;
   EXPECT_EQ(Source.find(
                 "/* recovered handler labels remain in the protected body */"),
@@ -45615,10 +45615,8 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
   EXPECT_EQ(Source.find("_call_clobber"), std::string::npos) << Source;
   expectCapturedSehExceptionCode(Source);
   EXPECT_EQ(Source.find("_140003000"), std::string::npos) << Source;
-  // Split ranges can share an out-of-line handler. Keep both the conditional
-  // skip and handler rejoin edges without requiring one lexical try body.
-  // The skip is the first jump of the protected body, and lands past the
-  // range's end marker, which only jumps and prints nothing.
+  // The conditional skip must pass the raise and still perform the
+  // protected normal store.
   const auto FirstTryAt = Source.find("__try {");
   ASSERT_NE(FirstTryAt, std::string::npos) << Source;
   const auto SkipAt = Source.find("goto L_", FirstTryAt);
@@ -45633,19 +45631,26 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
   EXPECT_LT(SkipAt, RaiseAt) << Source;
   EXPECT_LT(RaiseAt, SkipTargetAt) << Source;
   EXPECT_TRUE(insidePrintedTry(Source, RaiseAt)) << Source;
-  EXPECT_NE(Source.find("goto L_bb_5;"), std::string::npos) << Source;
-  const auto JoinAt = Source.find("L_bb_5:");
+  const auto NormalAt = Source.find(" = -100;");
+  ASSERT_NE(NormalAt, std::string::npos) << Source;
+  EXPECT_LT(SkipTargetAt, NormalAt) << Source;
+  EXPECT_TRUE(insidePrintedTry(Source, NormalAt)) << Source;
+  // The handler now falls through. Its store belongs inside the handler,
+  // and the shared volatile store must follow the whole SEH statement.
   const auto ExceptCloseAt = Source.find("\n    }\n", ExceptAt);
   ASSERT_NE(ExceptCloseAt, std::string::npos) << Source;
-  ASSERT_NE(JoinAt, std::string::npos) << Source;
-  // The handler rejoins the normal path after the whole SEH statement.
-  // Jumping from __except into its __try is invalid Windows C.
-  EXPECT_LT(ExceptCloseAt, JoinAt) << Source;
+  const auto StoreAt = Source.find(" = 0x29;");
+  ASSERT_NE(StoreAt, std::string::npos) << Source;
+  EXPECT_LT(HandlerAt, StoreAt) << Source;
+  EXPECT_LT(StoreAt, ExceptCloseAt) << Source;
+  EXPECT_EQ(Source.substr(ExceptAt, ExceptCloseAt - ExceptAt).find("goto "),
+            std::string::npos)
+      << Source;
   const std::string NormalSlot = assignedNameBefore(Source, "= -100;");
   const std::string ExceptSlot = assignedNameBefore(Source, "= 0x29;");
   ASSERT_FALSE(NormalSlot.empty()) << Source;
   EXPECT_EQ(NormalSlot, ExceptSlot) << Source;
-  const std::string Join = Source.substr(JoinAt);
+  const std::string Join = Source.substr(ExceptCloseAt);
   // The RSP PHI has one proven frame displacement. Its joined loads must use
   // the object that both branches wrote, never a separate byte-frame slot.
   EXPECT_NE(Join.find(NormalSlot), std::string::npos) << Source;
@@ -45873,13 +45878,16 @@ TEST(LLVMCPointerAddresses, CorpusSehProbeCliLlvmcKeepsProtectedEffects) {
   // a member of that frame.
   const std::string Member = assignedNameBefore(Source, "= -100;");
   ASSERT_FALSE(Member.empty()) << Source;
-  const std::string Slot = "frame0." + Member;
-  EXPECT_NE(Source.find(Slot + " = -100;"), std::string::npos) << Source;
-  EXPECT_NE(Source.find(Slot + " = 0x29;"), std::string::npos) << Source;
+  const std::string Frame =
+      assignedNameBefore(Source, "." + Member + " = -100;");
+  ASSERT_FALSE(Frame.empty()) << Source;
+  EXPECT_NE(Source.find("} " + Frame + ";"), std::string::npos) << Source;
+  const std::string Slot = Frame + "." + Member;
   EXPECT_NE(Source.find("uint32_t " + Member + ";"), std::string::npos)
       << Source;
   EXPECT_NE(Source.find("sub_1400024E0(GetExceptionInformation(), "
-                        "(void *)((char *)&frame0 + 16))"),
+                        "(void *)((char *)&" +
+                        Frame + " + 16))"),
             std::string::npos)
       << Source;
   const size_t SuccessAt = Source.find(Slot + " = -100;");
@@ -45897,8 +45905,9 @@ TEST(LLVMCPointerAddresses, CorpusSehProbeCliLlvmcKeepsProtectedEffects) {
   EXPECT_LT(ExceptAt, HandlerAt) << Source;
   const size_t ExceptCloseAt = Source.find("\n    }\n", ExceptAt);
   ASSERT_NE(ExceptCloseAt, std::string::npos) << Source;
+  EXPECT_LT(HandlerAt, ExceptCloseAt) << Source;
   EXPECT_FALSE(insidePrintedTry(Source, HandlerAt)) << Source;
-  const std::string Continuation = Source.substr(HandlerAt);
+  const std::string Continuation = Source.substr(ExceptCloseAt);
   const auto Sink =
       capturedVolatileImageStore(Continuation, "unk_140001000", 16608);
   ASSERT_TRUE(Sink.has_value()) << Source;

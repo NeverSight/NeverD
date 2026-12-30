@@ -124,17 +124,8 @@ LinuxFiles::receiveSocket(std::shared_ptr<Descriptor> Owner, uint64_t Address,
     if (!Pending->Deadline)
       return Reply();
   }
-  if (Thread) {
-    assert(!Thread->Pending && !Thread->Exit);
-    Thread->Pending = std::move(Pending);
-    return Reply();
-  }
-  // No runnable guest thread remains in a single-thread workload.
-  if (!Clock || !Clock->advancesOnIdle() || !Pending->nextWake())
-    return unsupported(Result,
-                       "blocking receive requires a readiness schedule");
-  if (!Clock->advanceTo(*Pending->nextWake(), Result))
-    return Reply();
-  return Pending->resume(Result);
+  return scheduleDescriptorWait(
+      std::move(Pending), Result, Thread,
+      "blocking receive requires a readiness schedule");
 }
 } // namespace neverd::emulation::linux_model

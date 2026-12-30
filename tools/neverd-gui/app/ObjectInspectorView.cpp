@@ -26,6 +26,8 @@
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
+#include "neverd/object/Limits.h"
+
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -65,6 +67,7 @@
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace neverd::gui {
@@ -72,6 +75,25 @@ namespace {
 constexpr int kPageRows = 100;
 constexpr int kHexDisplayBytes = 256;
 constexpr auto kObjectOperation = "object_inspect";
+
+enum FieldColumn {
+  kNameColumn,
+  kValueColumn,
+  kSizeColumn,
+  kLocationColumn,
+  kStateColumn,
+  kColumnCount
+};
+
+// A PE data directory is one stored record but two independent DWORDs.
+// Identify it by the worker's stable field ID, not by the visible row or by
+// width alone (ImageBase, for example, can be a genuine 64-bit scalar).
+constexpr qsizetype kDirectoryWordDigits = 2 * sizeof(quint32);
+bool directoryEntry(const QJsonObject &Row) {
+  return Row["id"].toString().startsWith(QLatin1String("pe.directory.")) &&
+         Row["byte_order"] == "little" &&
+         Row["bytes"].toString().size() == 2 * kDirectoryWordDigits;
+}
 
 QJsonObject location(const QJsonObject &Field, const char *Key,
                      const QString &Kind) {
@@ -120,17 +142,17 @@ QString formatLocation(const QJsonObject &Loc,
 }
 
 quint64 editWidth(const QJsonObject &Row) {
-  if (!Row["editable"].toBool())
+  if (!Row["editable"].toBool() && !Row["copy_edit"].isObject())
     return 0;
   const auto Size = location(Row, "encoding", QStringLiteral("file"))["size"]
                         .toString()
                         .toULongLong(nullptr, 0);
-  return Size <= 4096 ? Size : 0;
+  return Size <= ::neverd::object::limits::kMaxFieldBytes ? Size : 0;
 }
 
 // Formatting a value belongs to the view. The worker still decides which
 // fields are writable and rechecks the original bytes before saving a copy.
-enum class ValueForm { Text, Hex, Number, Version };
+enum class ValueForm { Text, Hex, Number, Little, Big, Version };
 
 ValueForm valueForm(const QJsonObject &Row, const QString &Hex) {
   const auto Format = Row["evidence"].toObject()["edit_format"].toString();
@@ -138,6 +160,11 @@ ValueForm valueForm(const QJsonObject &Row, const QString &Hex) {
     return ValueForm::Number;
   if (Format == "version")
     return ValueForm::Version;
+  const auto Copy = Row["copy_edit"].toObject()["format"].toString();
+  if (Copy == "uint")
+    return Row["byte_order"] == "big" ? ValueForm::Big : ValueForm::Little;
+  if (Copy == "record")
+    return ValueForm::Hex;
   const auto Bytes = QByteArray::fromHex(Hex.toLatin1());
   return std::all_of(Bytes.cbegin(), Bytes.cend(),
                      [](char C) { return C >= ' ' && C <= '~'; })
@@ -153,7 +180,17 @@ QString formatValue(ValueForm Form, const QString &Hex) {
   case ValueForm::Hex:
     return QString::fromLatin1(Bytes.toHex(' '));
   case ValueForm::Number:
-    return QString::number(qFromLittleEndian<quint16>(Bytes.constData()));
+  case ValueForm::Little:
+  case ValueForm::Big: {
+    quint64 Value = 0;
+    for (qsizetype I = 0; I < Bytes.size(); ++I) {
+      const auto Index = Form == ValueForm::Big ? I : Bytes.size() - 1 - I;
+      Value = (Value << 8) | static_cast<quint8>(Bytes.at(Index));
+    }
+    return Form == ValueForm::Number
+               ? QString::number(Value)
+               : QStringLiteral("0x") + QString::number(Value, 16);
+  }
   case ValueForm::Version: {
     // Each PE version DWORD holds the earlier component in the high word.
     QStringList Parts;
@@ -166,6 +203,11 @@ QString formatValue(ValueForm Form, const QString &Hex) {
   Q_UNREACHABLE();
 }
 
+quint64 maximumValue(qsizetype Width) {
+  Q_ASSERT(Width > 0 && Width <= qsizetype(sizeof(quint64)));
+  return std::numeric_limits<quint64>::max() >> ((sizeof(quint64) - Width) * 8);
+}
+
 QString valueHint(ValueForm Form, qsizetype Width) {
   switch (Form) {
   case ValueForm::Text:
@@ -175,7 +217,11 @@ QString valueHint(ValueForm Form, qsizetype Width) {
     return ObjectInspectorView::tr("Enter %1 hexadecimal byte pairs.")
         .arg(Width);
   case ValueForm::Number:
-    return ObjectInspectorView::tr("Enter a number from 0 to 65535.");
+  case ValueForm::Little:
+  case ValueForm::Big:
+    return ObjectInspectorView::tr(
+               "Enter 0 to %1 in decimal or hexadecimal (0x…).")
+        .arg(maximumValue(Width));
   case ValueForm::Version:
     return ObjectInspectorView::tr(
         "Use four numbers from 0 to 65535, e.g. 1.0.0.0.");
@@ -201,23 +247,33 @@ QString encodeValue(ValueForm Form, QString Text, qsizetype Width) {
       return {};
     return QString::fromLatin1(Text.toLatin1().toHex());
   case ValueForm::Number:
+  case ValueForm::Little:
+  case ValueForm::Big: {
+    Text = Text.trimmed();
+    const bool Hex = Text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
+    bool OK = false;
+    auto Value = Text.toULongLong(&OK, Hex ? 16 : 10);
+    if (!OK || Value > maximumValue(Width))
+      return {};
+    QByteArray Bytes(Width, Qt::Uninitialized);
+    for (qsizetype I = 0; I < Width; ++I) {
+      Bytes[Form == ValueForm::Big ? Width - 1 - I : I] =
+          static_cast<char>(Value & 0xff);
+      Value >>= 8;
+    }
+    return QString::fromLatin1(Bytes.toHex());
+  }
   case ValueForm::Version: {
     const auto Parts = Text.trimmed().split(QLatin1Char('.'));
-    if (Parts.size() != (Form == ValueForm::Number ? 1 : 4))
+    if (Parts.size() != 4)
       return {};
-    QByteArray Bytes(Parts.size() * 2, Qt::Uninitialized);
+    QByteArray Bytes(8, Qt::Uninitialized);
     for (int I = 0; I < Parts.size(); ++I) {
-      const auto &Part = Parts.at(I);
-      const int Base = Form == ValueForm::Number &&
-                               Part.startsWith("0x", Qt::CaseInsensitive)
-                           ? 16
-                           : 10;
       bool OK = false;
-      const auto Word = Part.toUShort(&OK, Base);
+      const auto Word = Parts.at(I).toUShort(&OK);
       if (!OK)
         return {};
-      const int Index = Form == ValueForm::Number ? I : (I ^ 1);
-      qToLittleEndian<quint16>(Word, Bytes.data() + 2 * Index);
+      qToLittleEndian<quint16>(Word, Bytes.data() + 2 * (I ^ 1));
     }
     return QString::fromLatin1(Bytes.toHex());
   }
@@ -325,20 +381,23 @@ QString describeStatus(const QString &State) {
   return State;
 }
 
-// Keep addresses and read-only labels behind the values. A modified row
-// already has a pencil on its name, so use the comparison ink, not a
-// second icon. Leave the active editor untouched on a theme change.
+// Copy a bare number, not its translated coordinate label or bidi marks.
+QString copyValue(const QTableWidgetItem &Cell) {
+  const auto Plain = Cell.data(Qt::UserRole);
+  return Plain.isValid() ? Plain.toString() : Cell.text();
+}
+
+// Keep type and location quieter than the value. Recolor indicators without
+// replacing a live editor on a theme change.
 void styleFieldLabels(QTableWidget &Fields, int Index) {
   const auto &Colors = Theme::instance();
   const auto Secondary = Colors.chrome("SecondaryText");
-  Fields.item(Index, 2)->setForeground(Secondary);
-  auto *State = Fields.item(Index, 3);
+  Fields.item(Index, kLocationColumn)->setForeground(Secondary);
+  auto *State = Fields.item(Index, kStateColumn);
   if (State->data(Qt::UserRole).toBool())
     State->setForeground(Colors.color(ColorRole::DiffChanged));
-  else if (!Fields.item(Index, 1)->flags().testFlag(Qt::ItemIsEditable))
-    State->setForeground(Secondary);
   else
-    State->setForeground({});
+    State->setForeground(Secondary);
 }
 
 // Tag only rows we create from actual byte changes, never decoded field
@@ -594,29 +653,42 @@ struct ObjectInspectorView::ValueDelegate final : QStyledItemDelegate {
     const ValueForm Form;
     const qsizetype Width;
     const bool Annotation;
+    // Only the selected word of a directory entry is exposed to the editor.
+    // The worker still receives the complete record as one undoable change.
+    qsizetype WordOffset = -1;
     QString PreviousStatus;
   };
 
   QWidget *createEditor(QWidget *Parent, const QStyleOptionViewItem &,
                         const QModelIndex &Index) const override {
-    const auto Row = Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject();
+    const auto Row =
+        Index.siblingAtColumn(kNameColumn).data(Qt::UserRole).toJsonObject();
     const auto Width = editWidth(Row);
     const auto Current =
         View.changeFor(Row)["new_bytes"].toString(Row["bytes"].toString());
     if (!Width || Current.size() != qsizetype(Width * 2))
       return nullptr;
-    const auto Form =
-        View.EditAsBytes ? ValueForm::Hex : valueForm(Row, Current);
-    auto *Value =
-        new Editor(Parent, Form, Width, Row["id"] == "evm.annotation.label");
+    const bool Word = !View.EditAsBytes && directoryEntry(Row);
+    const auto Form = Word               ? ValueForm::Little
+                      : View.EditAsBytes ? ValueForm::Hex
+                                         : valueForm(Row, Current);
+    auto *Value = new Editor(Parent, Form, Word ? sizeof(quint32) : Width,
+                             Row["id"] == "evm.annotation.label");
     Value->PreviousStatus = View.Status->text();
     Value->setObjectName(QStringLiteral("objectValueEditor"));
-    Value->setAccessibleName(Row["name"].toString());
+    auto Label = Row["name"].toString();
+    if (Word) {
+      Value->WordOffset =
+          Index.column() == kSizeColumn ? kDirectoryWordDigits : 0;
+      Label += QStringLiteral(" · ") +
+               View.Table->horizontalHeaderItem(Index.column())->text();
+    }
+    Value->setAccessibleName(Label);
     Value->setLayoutDirection(Qt::LeftToRight);
     Value->setFrame(false);
     Value->setAutoFillBackground(true);
     Value->setFont(codeColumnFont());
-    const auto Hint = valueHint(Form, Width);
+    const auto Hint = valueHint(Form, Value->Width);
     Value->setToolTip(Hint);
     Value->setAccessibleDescription(Hint);
     // Use the edit-colored tick, not the white glyph for a filled checkbox.
@@ -639,9 +711,12 @@ struct ObjectInspectorView::ValueDelegate final : QStyledItemDelegate {
 
   void setEditorData(QWidget *Widget, const QModelIndex &Index) const override {
     auto *Value = static_cast<Editor *>(Widget);
-    const auto Row = Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject();
-    const auto Bytes =
+    const auto Row =
+        Index.siblingAtColumn(kNameColumn).data(Qt::UserRole).toJsonObject();
+    auto Bytes =
         View.changeFor(Row)["new_bytes"].toString(Row["bytes"].toString());
+    if (Value->WordOffset >= 0)
+      Bytes = Bytes.mid(Value->WordOffset, kDirectoryWordDigits);
     Value->setText(formatValue(Value->Form, Bytes));
     Value->selectAll();
   }
@@ -650,10 +725,18 @@ struct ObjectInspectorView::ValueDelegate final : QStyledItemDelegate {
                     const QModelIndex &Index) const override {
     const auto *Value = static_cast<Editor *>(Widget);
     View.Status->setText(Value->PreviousStatus);
-    const auto Bytes = Value->bytes();
-    if (!Bytes.isEmpty())
-      View.commitValue(
-          Index.siblingAtColumn(0).data(Qt::UserRole).toJsonObject(), Bytes);
+    auto Bytes = Value->bytes();
+    if (Bytes.isEmpty())
+      return;
+    const auto Row =
+        Index.siblingAtColumn(kNameColumn).data(Qt::UserRole).toJsonObject();
+    if (Value->WordOffset >= 0) {
+      auto Record =
+          View.changeFor(Row)["new_bytes"].toString(Row["bytes"].toString());
+      Record.replace(Value->WordOffset, kDirectoryWordDigits, Bytes);
+      Bytes = std::move(Record);
+    }
+    View.commitValue(Row, Bytes);
   }
 
   bool eventFilter(QObject *Object, QEvent *Event) override {
@@ -793,10 +876,10 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   connect(StructureFilter, &QLineEdit::textChanged, this,
           &ObjectInspectorView::filterStructure);
   auto *Body = new QSplitter(Qt::Vertical, Split);
-  Table = new QTableWidget(0, 4, Body);
+  Table = new QTableWidget(0, kColumnCount, Body);
   Table->setObjectName(QStringLiteral("objectFields"));
   Table->setHorizontalHeaderLabels(
-      {tr("Field"), tr("Value"), tr("Location"), tr("Status")});
+      {tr("Field"), tr("Value"), tr("Size"), tr("Location"), tr("Status")});
   Table->setSelectionBehavior(QAbstractItemView::SelectRows);
   Table->setSelectionMode(QAbstractItemView::SingleSelection);
   Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -809,22 +892,30 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   Table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
   auto *Header = Table->horizontalHeader();
   Header->setMinimumSectionSize(Header->defaultSectionSize());
-  Header->setSectionResizeMode(0, QHeaderView::Stretch);
+  Header->setSectionResizeMode(kNameColumn, QHeaderView::Stretch);
+  Table->setColumnWidth(
+      kSizeColumn, QFontMetrics(codeColumnFont())
+                       .horizontalAdvance(QStringLiteral(" 0xffffffff    ")));
+  Table->setColumnHidden(kSizeColumn, true);
   if (InputBar) {
     // Reserve enough room for a full version plus the inline checkmark.
     // The name takes the spare space; the user can still resize the value.
     const auto Metrics = Table->fontMetrics();
-    Table->setColumnWidth(1, QFontMetrics(codeColumnFont())
-                                 .horizontalAdvance(QStringLiteral(
-                                     " 65535.65535.65535.65535    ")));
+    Table->setColumnWidth(
+        kValueColumn,
+        QFontMetrics(codeColumnFont())
+            .horizontalAdvance(QStringLiteral(" 65535.65535.65535.65535    ")));
     const auto Example =
         formatRange(QStringLiteral("file"), QStringLiteral("0x00000000"),
                     QStringLiteral("0x00"));
     Table->setColumnWidth(
-        2, Metrics.horizontalAdvance(QStringLiteral("  %1  ").arg(Example)));
+        kLocationColumn,
+        Metrics.horizontalAdvance(QStringLiteral("  %1  ").arg(Example)));
   }
   Header->setSectionsClickable(true);
-  Table->setItemDelegateForColumn(1, new ValueDelegate(*this));
+  auto *Delegate = new ValueDelegate(*this);
+  Table->setItemDelegateForColumn(kValueColumn, Delegate);
+  Table->setItemDelegateForColumn(kSizeColumn, Delegate);
   Table->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(Table, &QTableWidget::customContextMenuRequested, this,
           &ObjectInspectorView::fieldMenu);
@@ -841,8 +932,11 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   connect(Copy, &QShortcut::activated, this, [this] {
     const auto Row = selection();
     if (!Row.isEmpty()) {
-      QStringList Cells{Row["name"].toString(),
-                        Table->item(Table->currentRow(), 1)->text()};
+      QStringList Cells{
+          Row["name"].toString(),
+          copyValue(*Table->item(Table->currentRow(), kValueColumn))};
+      if (directoryEntry(Row))
+        Cells << Table->item(Table->currentRow(), kSizeColumn)->text();
       for (const auto &V : Row["encoding"].toArray())
         Cells << formatLocation(V.toObject(), LocationText::Raw);
       for (const auto &V : Row["target"].toArray())
@@ -922,6 +1016,14 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
   HexActions->addWidget(ShowEncoding);
   HexActions->addWidget(ShowTarget);
   Actions->addLayout(HexActions);
+  if (Registry) {
+    CompareCopy = new QPushButton(tr("Compare with original"), this);
+    CompareCopy->setObjectName(QStringLiteral("objectCompareCopy"));
+    styleCommandButton(*CompareCopy, "compare");
+    connect(CompareCopy, &QPushButton::clicked, this,
+            [this] { emit compareCopyRequested(Input, SavedPath); });
+    Actions->addWidget(CompareCopy);
+  }
   auto *OpenActions = new QHBoxLayout;
   OpenActions->addWidget(Disassemble);
   OpenActions->addWidget(Extract);
@@ -968,10 +1070,12 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent,
           [this](int Row, int, int PreviousRow) {
             if (Row != PreviousRow)
               showField();
+            else if (!Table->isColumnHidden(kSizeColumn))
+              updateActions();
           });
   connect(Table->horizontalHeader(), &QHeaderView::sectionClicked, this,
           [this](int Column) {
-            if (Column > 1)
+            if (Column > kValueColumn)
               return;
             const QString Key =
                 Column ? QStringLiteral("value") : QStringLiteral("name");
@@ -1298,9 +1402,10 @@ void ObjectInspectorView::findEditable() {
   const int Rows = Table->rowCount();
   for (int I = 1; I <= Rows; ++I) {
     const int Row = (Table->currentRow() + I) % Rows;
-    const auto Field = Table->item(Row, 0)->data(Qt::UserRole).toJsonObject();
+    const auto Field =
+        Table->item(Row, kNameColumn)->data(Qt::UserRole).toJsonObject();
     if (editWidth(Field)) {
-      Table->setCurrentCell(Row, 0);
+      Table->setCurrentCell(Row, kNameColumn);
       focusEditor();
       return;
     }
@@ -1428,7 +1533,7 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
       return;
     }
     Row["bytes"] = Bytes;
-    Table->item(Table->currentRow(), 0)->setData(Qt::UserRole, Row);
+    Table->item(Table->currentRow(), kNameColumn)->setData(Qt::UserRole, Row);
     renderValue(Table->currentRow());
     Status->clear();
     updateActions();
@@ -1463,8 +1568,12 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
       return;
     }
     Saved = History.at(HistoryIndex);
-    Status->setText(tr("Saved a validated copy: %1")
-                        .arg(leftToRight(QFileInfo(Destination).fileName())));
+    SavedPath = Destination;
+    const auto SaveStatus = Report["signature_impact"] == "may_be_invalid"
+                                ? tr("Saved %1 · Signature may be invalid")
+                                : tr("Saved a validated copy: %1");
+    Status->setText(
+        SaveStatus.arg(leftToRight(QFileInfo(Destination).fileName())));
     Destination.clear();
   } else {
     const auto Loc = Report["range"].toObject();
@@ -1578,6 +1687,19 @@ void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
   const auto Rows = Report["rows"].toArray();
   Total = Report["total"].toInteger();
   const QSignalBlocker Block(Table);
+  // One active Edit command is enough for an entire table of stored
+  // fields. Keep the finder and pencil cues for mixed pages only.
+  const bool AllStored =
+      !Rows.isEmpty() &&
+      std::all_of(Rows.begin(), Rows.end(), [](const QJsonValue &V) {
+        return V.toObject()["copy_edit"].isObject();
+      });
+  FindEditable->setVisible(!AllStored);
+  const bool Directories =
+      Report["table"] == "directories" && ArtifactSummary["format"] == "pe";
+  Table->horizontalHeaderItem(kValueColumn)
+      ->setText(Directories ? tr("Address") : tr("Value"));
+  Table->setColumnHidden(kSizeColumn, !Directories);
   Table->setRowCount(static_cast<int>(Rows.size()));
   for (qsizetype I = 0; I < Rows.size(); ++I) {
     const auto Row = Rows.at(I).toObject();
@@ -1586,22 +1708,24 @@ void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
     auto *Name = new QTableWidgetItem(Row["name"].toString());
     Name->setData(Qt::UserRole, Row);
     Name->setFlags(Name->flags() & ~Qt::ItemIsEditable);
-    if (editWidth(Row))
+    if (!AllStored && editWidth(Row))
       Name->setIcon(icon(QStringLiteral("rename")));
-    Table->setItem(I, 0, Name);
-    Table->setItem(I, 1, new QTableWidgetItem);
+    Table->setItem(I, kNameColumn, Name);
+    Table->setItem(I, kValueColumn, new QTableWidgetItem);
+    if (directoryEntry(Row))
+      Table->setItem(I, kSizeColumn, new QTableWidgetItem);
     auto *Location =
         new QTableWidgetItem(formatLocation(File.isEmpty() ? Target : File));
     Location->setToolTip(Qt::convertFromPlainText(Location->text()));
     Location->setFlags(Location->flags() & ~Qt::ItemIsEditable);
-    Table->setItem(I, 2, Location);
+    Table->setItem(I, kLocationColumn, Location);
     auto *State = new QTableWidgetItem;
     State->setFlags(State->flags() & ~Qt::ItemIsEditable);
-    Table->setItem(I, 3, State);
+    Table->setItem(I, kStateColumn, State);
     renderValue(I);
   }
   if (!Rows.isEmpty())
-    Table->setCurrentCell(Current, 0);
+    Table->setCurrentCell(Current, kNameColumn);
   auto Text = Rows.isEmpty()
                   ? (PageFilter.isEmpty() ? tr("No items") : tr("No results"))
                   : tr("%1–%2 of %3")
@@ -1617,7 +1741,7 @@ void ObjectInspectorView::showPage(const QJsonObject &Report, int Current) {
 }
 
 QJsonObject ObjectInspectorView::selection() const {
-  const auto *Item = Table->item(Table->currentRow(), 0);
+  const auto *Item = Table->item(Table->currentRow(), kNameColumn);
   return Item ? Item->data(Qt::UserRole).toJsonObject() : QJsonObject{};
 }
 
@@ -1644,41 +1768,65 @@ void ObjectInspectorView::showField() {
     Details->setCurrentWidget(FieldDetails);
   const auto Row = selection();
   auto Text = Row["description"].toString();
+  const auto Change = changeFor(Row);
+  const bool Directory = directoryEntry(Row);
+  if (Directory) {
+    const auto Size = Table->item(Table->currentRow(), kSizeColumn)->text();
+    const auto Address = Table->item(Table->currentRow(), kValueColumn)->text();
+    const auto Pair = tr("%1 · Size: %2 (%3 bytes)")
+                          .arg(Address, leftToRight(Size))
+                          .arg(Size.toUInt(nullptr, 16));
+    // A mapping diagnostic belongs to the original, not the pending pair.
+    Text =
+        Change.isEmpty() && Row["status"] != "ok" && Row["status"] != "absent"
+            ? Pair + QLatin1Char('\n') + Text
+            : Pair;
+  }
   if (!Row.isEmpty()) {
-    const auto State = !changeFor(Row).isEmpty() ? tr("Edited")
-                       : editWidth(Row)          ? tr("Editable")
-                                                 : tr("Read-only");
+    const auto State = !Change.isEmpty() ? tr("Edited")
+                       : editWidth(Row)  ? tr("Editable")
+                                         : tr("Read-only");
     Text = Text.isEmpty() ? State : State + QStringLiteral("  ·  ") + Text;
   }
   for (const auto &V : Row["encoding"].toArray())
     Text += tr("\nField: %1").arg(formatLocation(V.toObject()));
   for (const auto &V : Row["target"].toArray())
-    Text += tr("\nTarget: %1").arg(formatLocation(V.toObject()));
+    Text +=
+        (Change.isEmpty() ? tr("\nTarget: %1") : tr("\nOriginal target: %1"))
+            .arg(formatLocation(V.toObject()));
   if (const auto Order = Row["byte_order"].toString(); !Order.isEmpty()) {
     const auto Label = Order == "little" ? tr("little-endian")
                        : Order == "big"  ? tr("big-endian")
                                          : Order;
     Text += tr("\nByte order: %1").arg(Label);
   }
-  const auto Change = changeFor(Row);
+  const auto DisplayBytes = [Directory](const QString &Bytes) {
+    if (!Directory)
+      return Bytes;
+    return leftToRight(
+        formatValue(ValueForm::Hex, Bytes.left(kDirectoryWordDigits)) +
+        QStringLiteral("  |  ") +
+        formatValue(ValueForm::Hex, Bytes.mid(kDirectoryWordDigits)));
+  };
   if (Change.isEmpty()) {
     if (const auto Bytes = Row["bytes"].toString(); !Bytes.isEmpty())
-      Text += tr("\nRaw bytes: %1").arg(Bytes);
+      Text += tr("\nRaw bytes: %1").arg(DisplayBytes(Bytes));
   }
   if (Row["id"].isString())
     Text += tr("\nField ID: %1").arg(Row["id"].toString());
-  // Write the plain description first, then mark only real byte changes.
-  // A field name containing a newline must not be able to style a row.
+  // Start a fresh description: replacing the previous selection in place
+  // can leave its last diff block's color role on the new first line.
+  FieldDetails->setPlainText(Text.trimmed());
   QTextCursor Cursor(FieldDetails->document());
-  Cursor.select(QTextCursor::Document);
-  Cursor.insertText(Text.trimmed(), QTextCharFormat{});
-  Cursor.block().setUserState(-1);
   if (!Change.isEmpty()) {
+    Cursor.movePosition(QTextCursor::End);
     Cursor.insertBlock();
-    Cursor.insertText(QStringLiteral("−  ") + Change["old_bytes"].toString());
+    Cursor.insertText(QStringLiteral("−  ") +
+                      DisplayBytes(Change["old_bytes"].toString()));
     Cursor.block().setUserState(int(ColorRole::DiffRemoved));
     Cursor.insertBlock();
-    Cursor.insertText(QStringLiteral("+  ") + Change["new_bytes"].toString());
+    Cursor.insertText(QStringLiteral("+  ") +
+                      DisplayBytes(Change["new_bytes"].toString()));
     Cursor.block().setUserState(int(ColorRole::DiffAdded));
     styleChangeBytes(FieldDetails);
   }
@@ -1730,15 +1878,31 @@ void ObjectInspectorView::fieldMenu(const QPoint &Point) {
   Menu->setObjectName(QStringLiteral("objectFieldMenu"));
   Menu->setAttribute(Qt::WA_DeleteOnClose);
   Menu->addAction(Edit);
+  const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
+  const bool Directory = directoryEntry(Row);
+  const bool Size = Directory && Index.column() == kSizeColumn;
   if (Edit->isEnabled()) {
-    const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
-    if (valueForm(Row, Bytes) == ValueForm::Text &&
-        Row["id"] != "evm.annotation.label")
-      Menu->addAction(icon("bytes"), tr("Edit as hex"), this,
-                      [this] { focusEditor(true); });
+    if (Directory)
+      Menu->addAction(
+          icon("rename"), Size ? tr("Edit address") : tr("Edit size"), this,
+          [this, Size] {
+            Table->setCurrentCell(Table->currentRow(),
+                                  Size ? kValueColumn : kSizeColumn);
+            focusEditor();
+          });
+    if (Directory || (valueForm(Row, Bytes) != ValueForm::Hex &&
+                      Row["id"] != "evm.annotation.label")) {
+      const auto Label = Directory ? tr("Edit all %1 bytes").arg(editWidth(Row))
+                                   : tr("Edit as hex");
+      auto *Raw = Menu->addAction(icon("bytes"), Label, this,
+                                  [this] { focusEditor(true); });
+      Raw->setObjectName(QStringLiteral("objectEditBytes"));
+    }
     if (!Change.isEmpty())
-      Menu->addAction(icon("undo"), tr("Restore original value"), this,
-                      [this, Row, Change] {
+      Menu->addAction(icon("undo"),
+                      Directory ? tr("Restore original entry")
+                                : tr("Restore original value"),
+                      this, [this, Row, Change] {
                         commitValue(Row, Change["old_bytes"].toString());
                       });
   } else if (FindEditable->isEnabled()) {
@@ -1746,7 +1910,8 @@ void ObjectInspectorView::fieldMenu(const QPoint &Point) {
                     &QPushButton::click);
   }
   Menu->addSeparator();
-  const auto Value = Table->item(Index.row(), 1)->text();
+  const auto Value =
+      copyValue(*Table->item(Index.row(), Size ? kSizeColumn : kValueColumn));
   Menu->addAction(rowIcon("copy"), tr("Copy value"), this,
                   [Value] { QApplication::clipboard()->setText(Value); });
   if (ShowEncoding->isEnabled())
@@ -1778,9 +1943,12 @@ void ObjectInspectorView::focusEditor(bool Bytes) {
     send(Reply::ReadValue, {{"action", "bytes"}, {"range", Range}});
     return;
   }
-  Table->setCurrentCell(Table->currentRow(), 1);
+  const bool Size =
+      !Bytes && Table->currentColumn() == kSizeColumn && directoryEntry(Row);
+  Table->setCurrentCell(Table->currentRow(), Size ? kSizeColumn : kValueColumn);
   Table->scrollToItem(Table->currentItem());
   Table->editItem(Table->currentItem());
+  EditAsBytes = false;
 }
 
 void ObjectInspectorView::commitValue(const QJsonObject &Row,
@@ -1802,8 +1970,12 @@ void ObjectInspectorView::commitValue(const QJsonObject &Row,
     return;
   }
   auto Edits = History.at(HistoryIndex);
-  const QJsonObject Edit{
+  QJsonObject Edit{
       {"field", Row["id"]}, {"old_bytes", Original}, {"new_bytes", HexValue}};
+  if (const auto Copy = Row["copy_edit"].toObject(); !Copy.isEmpty()) {
+    Edit["kind"] = "stored_field";
+    Edit["table"] = Copy["table"];
+  }
   if (Current.isEmpty())
     Edits.append(Edit);
   else {
@@ -1827,6 +1999,7 @@ void ObjectInspectorView::resetChanges() {
   History = {QJsonArray{}};
   HistoryIndex = 0;
   Saved = {};
+  SavedPath.clear();
   PendingEdit = {};
   Binding = {};
   Destination.clear();
@@ -1843,24 +2016,47 @@ QJsonObject ObjectInspectorView::changeFor(const QJsonObject &Row) const {
 }
 
 void ObjectInspectorView::renderValue(int Index) {
-  const auto Row = Table->item(Index, 0)->data(Qt::UserRole).toJsonObject();
+  const auto Row =
+      Table->item(Index, kNameColumn)->data(Qt::UserRole).toJsonObject();
   const auto Change = changeFor(Row);
   const auto Width = editWidth(Row);
   const auto Bytes = Change["new_bytes"].toString(Row["bytes"].toString());
-  auto *Value = Table->item(Index, 1);
+  auto *Value = Table->item(Index, kValueColumn);
   // For a note, the wire value may describe the length rather than the
   // contents. Show the same value on both sides of an edit or an undo.
-  Value->setText(Width && Bytes.size() == qsizetype(2 * Width)
-                     ? formatValue(valueForm(Row, Bytes), Bytes)
-                     : Row["value"].toString());
+  const auto Format = Row["copy_edit"].toObject()["format"].toString();
+  const bool Directory = directoryEntry(Row);
+  if (Directory) {
+    // The certificate entry stores a physical file offset, never an RVA.
+    const auto Kind = Row["id"] == "pe.directory.4" ? tr("File offset")
+                                                    : QStringLiteral("RVA");
+    const auto Address =
+        formatValue(ValueForm::Little, Bytes.left(kDirectoryWordDigits));
+    Value->setData(Qt::UserRole, Address);
+    Value->setText(Kind + QLatin1Char(' ') + leftToRight(Address));
+    auto *Size = Table->item(Index, kSizeColumn);
+    Size->setText(
+        formatValue(ValueForm::Little, Bytes.mid(kDirectoryWordDigits)));
+    Size->setToolTip(tr("%1 bytes").arg(Size->text().toUInt(nullptr, 16)));
+    Size->setFlags(Size->flags().setFlag(Qt::ItemIsEditable, Width > 0));
+  } else {
+    // Keep a record's summary (e.g. a section size) until a raw edit.
+    const bool Encoded = Format != "record" || !Change.isEmpty();
+    Value->setText(Width && Encoded && Bytes.size() == qsizetype(2 * Width)
+                       ? formatValue(valueForm(Row, Bytes), Bytes)
+                       : Row["value"].toString());
+  }
   Value->setToolTip(Qt::convertFromPlainText(Value->text()));
   Value->setFlags(Value->flags().setFlag(Qt::ItemIsEditable, Width > 0));
-  auto *State = Table->item(Index, 3);
+  auto *State = Table->item(Index, kStateColumn);
   const auto Status = Row["status"].toString();
-  State->setText(!Change.isEmpty() ? tr("Edited")
-                 : Status != "ok"  ? describeStatus(Status)
-                 : Width           ? tr("Editable")
-                                   : tr("Read-only"));
+  State->setText(!Change.isEmpty()    ? tr("Edited")
+                 : Status != "ok"     ? describeStatus(Status)
+                 : Directory && Width ? QStringLiteral("2 × uint32")
+                 : Format == "uint"   ? QStringLiteral("uint%1").arg(Width * 8)
+                 : Format == "record" ? tr("%1 bytes").arg(Width)
+                 : Width              ? tr("Editable")
+                                      : tr("Read-only"));
   State->setData(Qt::UserRole, !Change.isEmpty());
   styleFieldLabels(*Table, Index);
 }
@@ -1937,13 +2133,27 @@ void ObjectInspectorView::saveCopy(QWidget *Owner,
     Request["action"] = "prepare";
     send(Reply::Prepare, Request);
   } else {
-    applyCopy();
+    const bool Signed = ArtifactSummary["signature"] == "present_unverified";
+    if (Signed) {
+      QMessageBox Confirm(QMessageBox::Warning, tr("Save As…"),
+                          tr("Changes may invalidate the signature on the "
+                             "copy. The original file will not change."),
+                          QMessageBox::Save | QMessageBox::Cancel, Owner);
+      Confirm.setDefaultButton(QMessageBox::Cancel);
+      if (Confirm.exec() != QMessageBox::Save) {
+        Destination.clear();
+        return;
+      }
+    }
+    applyCopy(Signed);
   }
   AfterRequest = std::move(Resume);
 }
 
-void ObjectInspectorView::applyCopy() {
+void ObjectInspectorView::applyCopy(bool ConfirmedSignatureImpact) {
   auto Request = options();
+  if (ConfirmedSignatureImpact)
+    Request["acknowledge_signature_impact"] = true;
   auto Changes = Binding;
   Changes["operations"] = History.at(HistoryIndex);
   Request["plan"] = Changes;
@@ -2086,10 +2296,31 @@ void ObjectInspectorView::updateActions() {
   const bool HasTable = HasInput && Structure->currentItem();
   FindEditable->setEnabled(Idle && HasTable);
   Edit->setEnabled(HasInput && Idle && editWidth(Row));
-  Edit->setToolTip(Edit->isEnabled() ? tr("Edit value") : tr("Read-only"));
+  if (directoryEntry(Row))
+    Edit->setText(Table->currentColumn() == kSizeColumn ? tr("Edit size")
+                                                        : tr("Edit address"));
+  else
+    Edit->setText(Row["copy_edit"].toObject()["format"] == "record"
+                      ? tr("Edit as hex")
+                      : tr("Edit value"));
+  Edit->setToolTip(Edit->isEnabled() ? Edit->text() : tr("Read-only"));
   Undo->setEnabled(Idle && HistoryIndex > 0);
   Redo->setEnabled(Idle && HistoryIndex + 1 < History.size());
   const auto Format = ArtifactSummary["format"].toString();
+  if (CompareCopy) {
+    // This action is about the last validated pair, not a new unsaved
+    // draft. Undoing a later edit can bring that exact pair back.
+    const auto Architecture = ArtifactSummary["architecture"].toString();
+    const bool Native = (Format == "pe" || Format == "elf" ||
+                         Format == "macho" || Format == "coff") &&
+                        (Architecture == "x86_64" || Architecture == "i386" ||
+                         Architecture == "x86" || Architecture == "aarch64" ||
+                         Architecture == "arm64");
+    CompareCopy->setVisible(HasInput && Native && !SavedPath.isEmpty() &&
+                            !Saved.isEmpty() &&
+                            Saved == History.at(HistoryIndex));
+    CompareCopy->setEnabled(Idle);
+  }
   Save->setEnabled(HasInput && Idle &&
                    (!History.at(HistoryIndex).isEmpty() || Format == "model" ||
                     Format == "web"));

@@ -1768,6 +1768,163 @@ TEST(SourceFrameAlignment, CopyOperandsRemainInsideOneObject) {
   EXPECT_FALSE(Check()); // No return alias may be observed.
 }
 
+TEST(SourceFrameZeroRuns, OnlyCompleteAdjacentOrdinaryStores) {
+  const auto Image = image();
+  Frame F;
+  F.moveStack(-96);
+  F.Func.ObjectRegions = FrameObjects{{{-64, -8}}};
+  F.store(F.place(-56), number(0));
+  const auto Runs = [&] { return sourceFrameZeroRuns(F.Func, Image, 56); };
+  EXPECT_TRUE(Runs().empty()); // A single write is not a coalesced fill.
+  F.store(F.place(-48), MedVar::makeConst(0, 4));
+  F.store(F.place(-44), MedVar::makeConst(0, 4));
+  ASSERT_EQ(Runs().size(), 1u);
+  EXPECT_EQ(Runs().at(8), 16u);
+  EXPECT_TRUE(sourceFrameZeroRuns(F.Func, Image, 48).empty());
+
+  F.store(F.place(-32), number(0));
+  F.store(F.place(-24), number(0));
+  ASSERT_EQ(Runs().size(), 2u);
+  EXPECT_EQ(Runs().at(32), 16u);
+  auto &Last = F.Func.Blocks.front().Ops.back();
+  Last.SourceObserved = true;
+  EXPECT_FALSE(Runs().contains(32));
+  Last.SourceObserved = false;
+  Last.Inputs[1] = number(1);
+  EXPECT_FALSE(Runs().contains(32));
+  Last.Inputs[1] = number(0);
+  F.Func.AnalystStackFrame = true;
+  EXPECT_TRUE(Runs().empty());
+}
+
+TEST(SourceFrameZeroRuns, NeverJoinAcrossAnAccessOrBlock) {
+  Frame F;
+  F.moveStack(-96);
+  F.Func.ObjectRegions = FrameObjects{{{-64, -8}}};
+  F.store(F.place(-64), number(0));
+  F.load(F.place(-64), 4);
+  F.store(F.place(-56), number(0));
+  F.block({0});
+  F.store(F.place(-48), number(0));
+  EXPECT_TRUE(sourceFrameZeroRuns(F.Func, image(), 56).empty());
+}
+
+struct NameBorrows {
+  Frame F;
+  BinaryImage Image = image();
+  MedVar Handle, Buffer;
+
+  explicit NameBorrows(uint64_t Count = 12, bool RegistersOnly = true) {
+    auto &Section = Image.Sections.emplace_back();
+    Section.VA = Constants;
+    Section.Size = Section.FileSz = 0x1000;
+    Section.Flags = SegmentFlags::Readable;
+    auto &Literal = Image.Segments[1].Data;
+    Literal[0] = '%';
+    Literal[2] = 'd';
+    for (const char *Name : {"_snwprintf", "RtlInitUnicodeString",
+                             "IoCreateSynchronizationEvent"}) {
+      const auto Slot = Variables + 8 * Image.Imports.size();
+      Image.Imports.push_back({"ntoskrnl.exe", Name, 0, Slot});
+    }
+    F.moveStack(-136);
+    F.Func.ObjectRegions = FrameObjects{{{-104, -8}}};
+    Handle = F.place(-104);
+    auto Name = F.place(-96);
+    Buffer = F.place(-80);
+    F.store(Handle, number(0));
+    const auto Format =
+        MedVar::makeConst(Constants, 8, ConstantAddressProvenance::DataAddress);
+    const auto Value = F.add(NdOp::INT_ZEXT, F.value(), {F.load(First, 4)});
+    const auto Pass = [&](int Index, std::vector<MedVar> Args) {
+      const auto &Import = Image.Imports[Index];
+      if (!Index && RegistersOnly) {
+        const auto &Regs = getTargetRegInfo(Arch::X64).Win64ParamRegs;
+        for (unsigned I = 0; I < Args.size(); ++I)
+          F.add(NdOp::COPY, reg(F.Values++, Regs[I], 1), {Args[I]});
+      }
+      F.pass(Args, 0, Import.Name);
+      auto &Call = F.Func.CallInfos.back();
+      Call.IsIndirect = true;
+      Call.ArgumentsFromPrototype = Index != 0;
+      Call.VarArgFixedCount = Index ? -1 : 3;
+      Call.TargetAddr = Import.IATAddr;
+      auto &Op = F.Func.Blocks[0].Ops.back();
+      Op.Opcode = NdOp::INDIR_CALL;
+      Op.Inputs[0] = number(Import.IATAddr);
+      if (Index || !RegistersOnly)
+        for (const auto &Arg : Args)
+          Op.addInput(Arg);
+    };
+    Pass(0, {Buffer, number(Count), Format, Value});
+    Pass(1, {Name, Buffer});
+    Pass(2, {Name, Handle});
+    Pass(0, {F.place(-48), number(13), Format, Value});
+  }
+
+  std::vector<SourceFrameObject> objects() const {
+    return sourceFrameObjects(F.Func, Image);
+  }
+};
+
+TEST(SourceFrameObjects, TerminationSeparatesStorageNotTheWriteCount) {
+  using Kind = SourceFrameObject::Kind;
+  for (bool Registers : {false, true}) {
+    for (unsigned Count : {11, 12}) {
+      NameBorrows B(Count, Registers);
+      const auto Parts = B.objects();
+      ASSERT_EQ(Parts.size(), 4u);
+      EXPECT_EQ(Parts[0].Type, Kind::Handle);
+      EXPECT_EQ(Parts[1].Type, Kind::UnicodeString);
+      EXPECT_EQ(Parts[2].Type, Kind::WideBuffer);
+      EXPECT_EQ(Parts[2].Offset, 24);
+      EXPECT_EQ(Parts[3].Offset, 56);
+      EXPECT_EQ(Parts[3].Type, Count == 11 ? Kind::WideView : Kind::WideBuffer);
+    }
+  }
+  // A fixed decimal value can fit where an arbitrary signed int would not.
+  NameBorrows Fixed(3, false);
+  auto &Call = Fixed.F.Func.CallInfos.front();
+  Fixed.F.Func.Blocks[0].Ops[Call.OpIdx].Inputs[4] = Call.Args[3] = number(12);
+  const auto Parts = Fixed.objects();
+  ASSERT_EQ(Parts.size(), 4u);
+  EXPECT_EQ(Parts.back().Type, Kind::WideBuffer);
+}
+
+TEST(SourceFrameObjects, EveryAliasAndImportMustMatchItsContract) {
+  const auto Reject = [](auto Change) {
+    NameBorrows B;
+    Change(B);
+    EXPECT_TRUE(B.objects().empty());
+  };
+  Reject([](auto &B) { B.Image.Imports[1].Module = "other.dll"; });
+  Reject([](auto &B) { B.Image.Imports[0].IsDelayImport = true; });
+  Reject([](auto &B) { B.Image.Segments[1].Data[2] = 'n'; });
+  Reject([](auto &B) { B.Image.Segments[1].Flags = SegmentFlags::Writable; });
+  Reject([](auto &B) { B.F.Func.CallInfos[0].Args[1] = number(2); });
+  Reject([](auto &B) {
+    // A late partial register write invalidates an otherwise sound binding.
+    const auto &Call = B.F.Func.CallInfos[0];
+    B.F.Func.Blocks[0].Ops[Call.OpIdx - 1].Output.Size = 4;
+  });
+  Reject([](auto &B) { B.F.Func.CallInfos[0].Args[3] = B.Handle; });
+  Reject([](auto &B) { B.F.Func.CallInfos[1].Args[1] = B.Handle; });
+  Reject([](auto &B) { B.F.Func.CallInfos[1].TargetAddr += 8; });
+  Reject([](auto &B) { B.F.Func.AnalystStackFrame = true; });
+  Reject([](auto &B) { B.F.store(B.Handle, MedVar::makeConst(0, 4)); });
+  Reject([](auto &B) { B.F.store(B.Handle, number(1)); });
+  Reject([](auto &B) { B.F.store(First, B.Buffer); });
+  Reject([](auto &B) { B.F.load(B.Buffer, 2); });
+  Reject([](auto &B) { B.F.call("unresolved"); });
+  Reject([](auto &B) { B.F.add(NdOp::INTRINSIC, none(), {}); });
+  Reject([](auto &B) { B.F.block({0}); });
+  Reject([](auto &B) {
+    B.F.add(NdOp::INT_EQUAL, B.F.value(1), {B.Buffer, B.Handle});
+  });
+  NameBorrows Crossing(17);
+  EXPECT_TRUE(Crossing.objects().empty());
+}
+
 TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
   BorrowedSuffix F;
   F.Callee.store(F.Parameter, number(0));

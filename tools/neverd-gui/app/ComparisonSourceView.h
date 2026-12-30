@@ -30,7 +30,8 @@ class ComparisonSourceView final : public QWidget {
   Q_OBJECT
 public:
   explicit ComparisonSourceView(ComparisonSession &Session,
-                                QWidget *Parent = nullptr);
+                                QWidget *Parent = nullptr,
+                                bool Embedded = false);
   void setFunctions(const QJsonObject &Primary, const QJsonObject &Secondary);
 
 signals:

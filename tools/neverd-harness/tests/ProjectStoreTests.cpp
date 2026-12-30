@@ -11,6 +11,7 @@
 
 #include "Config.h"
 #include "app/HarnessController.h"
+#include "app/ReplyVersions.h"
 #include "platform/AppPaths.h"
 #include "project/ProjectStore.h"
 #include "runtime/ArmFunctionModes.h"
@@ -33,6 +34,92 @@ using namespace neverd::harness;
 class ProjectStoreTests : public QObject {
   Q_OBJECT
 private slots:
+  void segmentedReplyVersionsRoundTrip() {
+    QTemporaryDir temp;
+    QString error;
+    const auto project = ProjectStore::create(temp.path(), "Replies", error);
+    QVERIFY2(project, qPrintable(error));
+    QJsonObject value;
+    QVERIFY(ProjectStore::readConversation(*project, value, error));
+    const auto pair = [](QString text) {
+      const auto row = [](const QString &role, const QString &text,
+                          const QString &status) {
+        return QJsonObject{
+            {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {"role", role},
+            {"text", text},
+            {"status", status},
+            {"objectId", ""},
+            {"createdAt", "2026-12-14T10:00:00.123Z"}};
+      };
+      return QJsonArray{row("user", "question", "saved"),
+                        row("assistant", text, "succeeded")};
+    };
+    const auto current = pair("current");
+    const auto old = pair(QString(kMaxStateBytes * 2 / 3, 'a'));
+    const auto other = pair(QString(kMaxStateBytes * 2 / 3, 'b'));
+    const auto id = current.first().toObject()["id"].toString();
+    value["messages"] = current;
+    value["replyVersions"] = QJsonObject{
+        {id, QJsonObject{{"current", 2},
+                         {"versions", QJsonArray{old, other, QJsonArray{}}}}}};
+    QVERIFY2(ProjectStore::saveConversation(*project, value, error),
+             qPrintable(error));
+    QJsonObject restored;
+    QVERIFY2(ProjectStore::readConversation(*project, restored, error),
+             qPrintable(error));
+    QCOMPARE(restored, value);
+    const auto path = QDir(ProjectStore::stateDirectory(*project))
+                          .filePath("router/conversation.json");
+    QJsonObject disk;
+    QVERIFY(ProjectStore::readJson(path, disk, error));
+    QVERIFY(!disk["messageSegments"].toArray().isEmpty());
+    auto index = disk["replyIndex"].toArray().first().toObject();
+    // A well-formed pair in a hidden continuation cannot be the owner of
+    // its own version set: there would be no way to restore these answers.
+    auto unreachable = index;
+    unreachable["id"] = old.first().toObject()["id"];
+    disk["replyIndex"] = QJsonArray{unreachable};
+    QVERIFY(ProjectStore::writeJson(path, disk, error));
+    QVERIFY(!ProjectStore::readConversation(*project, restored, error));
+    QVERIFY(!error.isEmpty());
+    error.clear();
+    for (const auto lengths : {QJsonArray{0, 2, 2}, QJsonArray{-1, 2, 0},
+                               QJsonArray{2, 200, 0}, QJsonArray{2, 1, 0}}) {
+      index["lengths"] = lengths;
+      disk["replyIndex"] = QJsonArray{index};
+      QVERIFY(ProjectStore::writeJson(path, disk, error));
+      QVERIFY(!ProjectStore::readConversation(*project, restored, error));
+      QVERIFY(!error.isEmpty());
+      error.clear();
+    }
+
+    // A version switch must restore the whole transcript, even if the
+    // provider's expanded public history cannot fit one router state file.
+    const auto earlier = old.first().toObject()["id"].toString();
+    const auto followUp = pair("last reply");
+    value["messages"] =
+        QJsonArray{old.at(0), old.at(1), followUp.at(0), followUp.at(1)};
+    value["replyVersions"] = QJsonObject{
+        {earlier,
+         QJsonObject{{"current", 0},
+                     {"versions", QJsonArray{QJsonArray{}, other, current}}}}};
+    QJsonObject usage, context;
+    QString notice;
+    QVERIFY2(saveReplyRevision(*project, {}, ModelProfile{}, value, usage,
+                               notice, error),
+             qPrintable(error));
+    QVERIFY(!notice.isEmpty());
+    QVERIFY(ProjectStore::readConversation(*project, restored, error));
+    QCOMPARE(restored, value);
+    const auto router = QFileInfo(path).absoluteDir();
+    QVERIFY(ProjectStore::readJson(router.filePath("context.json"), context,
+                                   error));
+    const auto retained = context["groups"].toArray();
+    QCOMPARE(retained.size(), 1);
+    QCOMPARE(retained.first().toObject()["answer"].toString(), "last reply");
+  }
+
   void segmentedTranscriptKeepsOneCommittedRevision() {
     QTemporaryDir temp;
     QString error;

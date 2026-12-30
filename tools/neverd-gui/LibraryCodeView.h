@@ -29,15 +29,16 @@ public:
              const QJsonArray &regions, qint64 byteOffset = 0,
              bool keepFolded = false, bool sourceBlocks = false,
              const QJsonObject &frameSuffix = {},
-             const QJsonObject &frameAlignment = {});
+             const QJsonObject &frameAlignment = {},
+             const QJsonObject &frameViews = {});
   QString text() const { return text_; }
   /// The rows' mappings as the projection shows them: each on the display
   /// line its source line moved to, without the rows a folded block hides.
   /// Read from the projection when first asked for.
   QVariantList mappings() const;
-  /// The display line the mappings of source row \p sourceLine show on; -1
-  /// for a row that is not of the text or that a folded block hides.
-  int mappedLine(int sourceLine) const;
+  /// First visible line for a source row, or -1 for an absent/hidden row.
+  /// An expanded fill has one source row for all its projected statements.
+  int mappedLine(int sourceLine, int *lineCount = nullptr) const;
   /// Holds the projection as it is through several changes to the source
   /// or to what is folded, and builds it once as the last hold lets go.  The
   /// projection, its text, lines and mappings, is not to be read meanwhile.
@@ -161,7 +162,8 @@ private:
     return compactStack() && !frame_.keepStorage && id == frame_.id;
   }
   void readStackLayout(const QByteArray &bytes, const QJsonObject &frameSuffix,
-                       const QJsonObject &frameAlignment);
+                       const QJsonObject &frameAlignment,
+                       const QJsonObject &frameViews);
   struct Assembly {
     Span span;
     QString intel, att;
@@ -172,10 +174,12 @@ private:
   void rebuild();
   std::optional<Region> localDeclarations(int begin, int end, int owner) const;
   void addSourceBlocks(const QByteArray &bytes, const QJsonObject &frameSuffix,
-                       const QJsonObject &frameAlignment);
+                       const QJsonObject &frameAlignment,
+                       const QJsonObject &frameViews);
   QString original_, text_;
   QString blockStructure_;
   QVector<int> sourceLines_, displayLines_;
+  QHash<int, int> extraStackLines_;
   QVariantList originalMappings_;
   /// The projected mappings, once someone asked for them.
   mutable QVariantList mappings_;

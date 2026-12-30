@@ -1,6 +1,7 @@
 """Filter chat results, search across wraps and revisit the original draft without sending links."""
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -11,8 +12,10 @@ CTRL_F, F6 = b"\x06", b"\x1b[17~"
 
 
 def exercise(tui, cli, root, server):
+    archive = "prior-builds/archive/service-team/january/previous.md"
     reply = (
         "Needle answer.\n[My notes](notes.md#L2C2)\n"
+        f"[Older copy]({archive})\n"
         '[Second copy](<version (2).md#L2C3> "show file")\n'
         r"[Escaped copy](version \(2\).md#L2C1)" "\n"
         "[External](https://example.invalid/a(b))"
@@ -33,6 +36,9 @@ def exercise(tui, cli, root, server):
     finally:
         ws.close()
     (ws.book / "version (2).md").write_bytes("line one\n第二版\n".encode())
+    previous = ws.book / archive
+    previous.parent.mkdir(parents=True)
+    previous.write_text("Archived release", encoding="utf-8")
     note = ws.book / "notes.md"
     with note.open("w", encoding="utf-8") as file:
         file.write("Opening\n中间\n")
@@ -81,6 +87,43 @@ def exercise(tui, cli, root, server):
         view.expect("Open in browser?", "Y Confirm", "example.invalid")
         view.write(ESC)
         view.expect("First draft")
+        command(view, "links", "Older copy")
+        view.write(b"older copy" + F6)
+        view.expect("Show in folder", "Copy file path", "previous.md")
+        view.resize(42, 20)
+        view.expect("Show in folder", "Copy file path", re.compile(r"…[^\n]*previous\.md"))
+        view.write(ESC)
+        view.expect("Older copy", absent=("Copy file path",))
+        view.resize(98, 28)
+        view.expect("Older copy", "F6 Details")
+        view.write(ESC)
+        view.expect("First draft", "F5 Send")
+        command(view, "messages Needle answer", "Message actions", "Needle answer")
+        view.write(b"\rlinks and file locations\r")
+        view.expect("My notes", "External", "Older copy", "F6 Details")
+        view.write(ESC)
+        view.expect("Start of reply", "Details", "Links and file locations")
+        view.write(ESC)
+        view.expect("Message actions", "Needle answer")
+        view.write(ESC)
+        view.expect("First draft")
+        command(view, "links", "My notes", "External")
+        view.write(b"My notes" + F6)
+        view.expect("Show in folder", "Copy file path", "notes.md")
+        view.write(b"copy file path\r")
+        view.expect("OSC 52", "notes.md", "Y Confirm")
+        view.check_copy(str(note.resolve()), "My notes", "F6 Details")
+        view.write(F6)
+        view.expect("Show in folder", "Copy file path")
+        view.write(b"show in folder\r")
+        view.expect("Show in folder", "notes.md", "Y Confirm")
+        # A link that disappeared during confirmation must never open the desktop.
+        moved = note.rename(note.with_suffix(".moved"))
+        try:
+            view.write(b"y")
+            view.expect("Could not show this file in its folder.", "First draft")
+        finally:
+            moved.rename(note)
         command(view, "links", "Second copy", "version (2).md#L2C3")
         view.write(b"second copy\r")
         view.expect("Ln 2, Col 3", "第二版")
@@ -94,6 +137,10 @@ def exercise(tui, cli, root, server):
         command(view, "links", "My notes")
         view.write(b"My notes\r")
         view.expect("Ln 2, Col 2", "中间")
+        view.resize(48, 20)
+        view.expect("中间", "Ctrl-S Save", "Esc")
+        view.resize(98, 28)
+        view.expect("Ln 2, Col 2", "Ctrl-O Code editor", "Esc")
         view.write(ESC)
         view.expect("First draft")
         command(view, "files notes", "notes.md")
@@ -106,7 +153,9 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         view.expect("sentinel-110", "Ctrl-F Find", "F6 Select text")
         view.write(ESC)
-        view.expect("Project files")
+        # The reader footer also says "Project files". Wait for the filtered
+        # picker before sending the next shortcut, even across split redraws.
+        view.expect("Project files", "notes.md", "Filter  notes", absent=("Ctrl-F Find",))
         command(view, "next", "Spare chat", "Second draft")
         command(view, "back", "Current chat", "First draft")
         command(view, "forward", "Spare chat", "Second draft")

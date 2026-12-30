@@ -13,6 +13,7 @@
 #include "Theme.h"
 #include "mcp/GuiSessionBroker.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
@@ -514,8 +515,24 @@ void GuiPluginUiHost::moveViews(QWidget &surface,
   scheduleLayout();
 }
 
-bool GuiPluginUiHost::eventFilter(QObject *, QEvent *event) {
+void GuiPluginUiHost::keepClear(QWidget &control) {
+  if (Controls.contains(&control))
+    return;
+  Controls.insert(&control);
+  control.installEventFilter(this);
+  connect(&control, &QObject::destroyed, this, [this, button = &control] {
+    Controls.remove(button);
+    scheduleLayout();
+  });
+  scheduleLayout();
+}
+
+bool GuiPluginUiHost::eventFilter(QObject *object, QEvent *event) {
   switch (event->type()) {
+  case QEvent::Move:
+    if (Controls.contains(qobject_cast<QWidget *>(object)))
+      scheduleLayout();
+    break;
   case QEvent::Resize:
   case QEvent::Show:
   case QEvent::Hide:
@@ -544,6 +561,24 @@ void GuiPluginUiHost::scheduleLayout() {
     LayoutQueued = false;
     layoutViews();
   });
+}
+
+void GuiPluginUiHost::clearActions(QRect &geometry, int gap, int top) const {
+  // A narrow footer can wrap. Move above each intersecting row without
+  // covering a button on the preceding one or changing the launcher's size.
+  while (geometry.top() > top) {
+    int y = geometry.top();
+    for (auto *control : Controls) {
+      if (!control->isVisible() || control->window() != Surface)
+        continue;
+      const QRect action(control->mapTo(Surface, QPoint()), control->size());
+      if (geometry.intersects(action))
+        y = std::min(y, action.top() - gap - geometry.height());
+    }
+    if (y == geometry.top() || y < top)
+      break;
+    geometry.moveTop(y);
+  }
 }
 
 void GuiPluginUiHost::layoutViews() {
@@ -623,11 +658,14 @@ void GuiPluginUiHost::layoutViews() {
                                  : bounds.left();
         y = anchorRect.center().y() - size.height() / 2;
       }
-      const QRect geometry(
+      QRect geometry(
           QPoint(
               std::clamp(x, bounds.left(), bounds.right() - size.width() + 1),
               std::clamp(y, bounds.top(), bounds.bottom() - size.height() + 1)),
           size);
+      if (bottom && !requested && !anchor &&
+          qobject_cast<QAbstractButton *>(widget))
+        clearActions(geometry, gap, bounds.top());
       if (!requested && !movingAnchor) {
         const int occupied = bottom ? area.bottom() - geometry.top() + 1
                                     : geometry.bottom() - area.top() + 1;

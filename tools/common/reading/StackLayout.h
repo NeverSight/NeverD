@@ -36,6 +36,17 @@ struct StackProof {
   // A whole-object proof never implies independent storage.
   bool Whole = false;
   int64_t ElementBytes = 0;
+
+  struct Object {
+    int64_t Offset;
+    std::string Kind;
+  };
+  struct Zero {
+    // Exact UTF-8 statement span and the bytes of the backing record.
+    int64_t Begin, End, Offset, Bytes;
+  };
+  std::vector<Object> Objects = {};
+  std::vector<Zero> Zeros = {};
 };
 
 struct StackEdit {
@@ -58,12 +69,12 @@ struct StackLayout {
 
 /// Build a navigation plan for one unambiguous generated frame.
 std::optional<StackLayout> stackLayout(std::string_view Source,
-                                       StackProof Proof = {});
+                                       const StackProof &Proof = {});
 
 /// Apply the same edits to a C translation unit. Each function owns only
 /// its own locals. Returns no string when nothing needs changing.
 std::optional<std::string> compactStacks(std::string_view Source,
-                                         StackProof Proof = {});
+                                         const StackProof &Proof = {});
 
 } // namespace neverd::reading
 

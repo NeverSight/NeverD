@@ -1011,10 +1011,6 @@
         <translation>現在のアドレスから命令を定義します</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>パッケージのオフラインレビュー(&amp;R)...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>ローカルにあるパッケージの証拠とアナリストのレビューを確認します</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>レジスターの静的値...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>バイナリを比較(&amp;B)…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>2 つのバイナリを比較し、変更と関数の対応関係を確認</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>保存済み比較をまたいで関数を追跡し、矛盾する証拠を調べます</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>バージョン比較グラフ(&amp;G)…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>解析セクションを追加...</translation>
     </message>
@@ -1487,16 +1475,28 @@
         <translation>オブジェクトファイルを検査…</translation>
     </message>
     <message>
-        <source>Inspect an object file or artifact folder</source>
-        <translation>オブジェクトファイルまたは成果物フォルダーを調べる</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>オブジェクトインスペクター</translation>
     </message>
     <message>
         <source>Jump to a line or instruction PC</source>
         <translation>行番号または命令 PC に移動</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>バイナリを比較(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>オブジェクトファイルまたは成果物フォルダーを調べる</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>パッケージのオフラインレビュー(&amp;R)</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>バージョン比較グラフ(&amp;G)</translation>
     </message>
 </context>
 <context>
@@ -7224,6 +7224,38 @@ After:
         <source>Bytecode</source>
         <translation>バイトコード</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>バイナリ比較</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>ドロップしてファイルを比較</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>ドロップしてフォルダーを調べる</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>ドロップしてオブジェクトを調べる</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>ドロップしてパッケージのオフラインレビューを開く</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>ドロップしてバージョン比較グラフを開く</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>パッケージのオフラインレビュー</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>バージョン比較グラフ</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7246,6 +7278,10 @@ Raw bytes: %1</source>
 生バイト %1</translation>
     </message>
     <message>
+        <source>%1 bytes</source>
+        <translation>%1 バイト</translation>
+    </message>
+    <message>
         <source>%1–%2 of %3</source>
         <translation>%3 件中 %1–%2 件</translation>
     </message>
@@ -7264,6 +7300,14 @@ Raw bytes: %1</source>
     <message>
         <source>Cancelled</source>
         <translation>キャンセル済み</translation>
+    </message>
+    <message>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>変更によりコピーの署名が無効になる可能性があります。元のファイルは変更されません。</translation>
+    </message>
+    <message>
+        <source>Compare with original</source>
+        <translation>元のファイルと比較</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7292,6 +7336,10 @@ Raw bytes: %1</source>
     <message>
         <source>Enter %1 hexadecimal byte pairs.</source>
         <translation>十六進数の桁を 2 桁ずつ %1 組入力してください。</translation>
+    </message>
+    <message>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>0 から %1 までの整数を 10 進数または 16 進数（0x…）で入力してください。</translation>
     </message>
     <message>
         <source>Entry %1</source>
@@ -7630,10 +7678,6 @@ Target: %1</source>
         <translation>印字可能な ASCII 文字を %1 文字入力してください。</translation>
     </message>
     <message>
-        <source>Enter a number from 0 to 65535.</source>
-        <translation>0～65535 の数値を入力してください。</translation>
-    </message>
-    <message>
         <source>Modified fields: %1</source>
         <translation>変更したフィールド数：%1</translation>
     </message>
@@ -7670,6 +7714,10 @@ Target: %1</source>
         <translation>%1 の変更内容を新しいファイルに保存しますか？</translation>
     </message>
     <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>%1 を保存しました · 署名が無効になった可能性があります</translation>
+    </message>
+    <message>
         <source>Saved a validated copy: %1</source>
         <translation>検証済みのコピーを保存しました：%1</translation>
     </message>
@@ -7688,6 +7736,36 @@ Target: %1</source>
     <message>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>引用符とバックスラッシュを除く、印字可能な ASCII 文字を使用してください。</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>アドレス</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>アドレスを編集</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>サイズを編集</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>%1 バイト全体を編集</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>項目全体を元に戻す</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · サイズ：%2（%3 バイト）</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+元の参照先：%1</translation>
     </message>
 </context>
 <context>
@@ -8990,10 +9068,6 @@ Target: %1</source>
         <translation>オフラインの証拠を上限付きで読み取り中…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>プレビュー：アーティファクト %1 個、%2 バイト。キャプチャではローカルのバイトを読み取ります。ソースと名前は非公開のままです。</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>検出結果 %1 件 · アナリストの判断 %2 件 · 網羅範囲は部分的 · ヘッド %3</translation>
     </message>
@@ -9036,6 +9110,158 @@ Target: %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>未保存のアナリストの主張を破棄して続行しますか？</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>パッケージ、マニフェスト、フォルダーをここにドロップ</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>プレビュー：%1。取り込むまで下のレビューは変わりません。</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>アドバイザリ</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>アドバイザリ照合</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>分析者の判断</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>選択した証拠を評価すると、ここに結果が表示されます。</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>証明</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>証明のメタデータ</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>動作</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>動作の比較</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>比較</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>識別情報が競合</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>対象範囲</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>宣言のみ</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>詳細</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>識別情報を宣言済み</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>識別情報が不完全</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>入力</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>アーカイブを調べてからマニフェストを選択してください。</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>インストール</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>インストールの記録</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>完全性</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>インベントリ</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>インベントリ比較</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>インベントリ項目</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>未レビュー</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>証明内の元のダイジェスト</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>元ファイルの完全性</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>一部の証拠</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>選択のみ</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>ソースの動作</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>未一致のアドバイザリ</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>成果物：%1 件 · バイト数：%2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>取り込み時にはローカルデータが読み込まれます。ソースと名前は公開されません。</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>アーカイブ内のファイル</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>取得したファイル</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>npm ロックファイル</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>判定</translation>
     </message>
 </context>
 <context>
@@ -10648,10 +10874,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 選択した対応を記録します。元に戻す操作で以前のペアを復元できます。</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 関数 · 行を選択して現在のペアを確認してください。</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 はすでにこの関数とペアになっています。</translation>
     </message>
@@ -10762,14 +10984,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>関数を並べ替え</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>比較が変更されました。このウィンドウを閉じて関数を選択し直してください。</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>比較ワーカーは利用できません。このウィンドウを閉じて比較を再試行してください。</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>この関数には保持された曖昧性グループがありません。「すべての関数」を選んで対応する関数を選択してください。</translation>
     </message>
@@ -10780,6 +10994,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>副入力</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>比較が変更されました。関数を選び直してください。</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>比較用のワーカーを利用できません。比較をやり直してください。</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>関数：%1 · 行を選ぶと現在の対応を確認できます。</translation>
     </message>
 </context>
 <context>
@@ -10829,6 +11055,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>一致 %1 件  ·  変更 %2 件  ·  曖昧 %3 件  ·  不一致 %4 / %5 件  ·  不完全 %6 / %7 件  ·  不確定 %8</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>バージョングラフに追加</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11041,6 +11271,10 @@ Coverage: %7</source>
         <translation>NeverD 比較 (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>次の差分</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>承認済みの対応する関数がありません。曖昧な候補を調べるか、手動でペアを選択してください。</translation>
     </message>
@@ -11051,6 +11285,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>ペアにする…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>前の差分</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11155,6 +11393,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>比較ワーカーを起動中…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>左右を入れ替え</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11315,6 +11557,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>呼び出し先が対応付けられた直接呼び出しをまたいで共有領域を拡張します。結果は現在の関数の対応付けに依存し、対応付けが変わると再計算されます。呼び出しの動作は検証しません。</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>この比較で保存していない変更を破棄しますか？</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>現在の比較を保存してから置き換えてください。</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>主ファイルの命令をコピー</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>副ファイルの命令をコピー</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>入力</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>ペア設定</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>レビュー</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
     </message>
 </context>
 <context>
@@ -12501,6 +12775,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>個別に対応付けた呼び出し元の一意かつ完全な基本ブロック内で呼び出し位置が一致</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>アドレス取得箇所</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>グラフを下から比較</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>分岐条件の反転</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>呼び出しグラフ上の位置</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>呼び出し箇所</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>ブロック内の呼び出し箇所</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>呼び出し元と呼び出し先の役割</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>呼び出し</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>インポート関数の呼び出し</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>定数の変更</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>定数</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>制御フローの辺</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>データイニシャライザー</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>データ参照</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>入口ブロック</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>グラフの近傍</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>一致</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>バイト列の一致</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>インポート名</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>初期化のコンテキスト</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>インライン化した末尾呼び出し</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>挿入</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>ループ</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>手動</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>ニーモニックの出現回数</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>ニーモニックとグラフ</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>移動</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>正規化した関数本体</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>オペランドの変更</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>オペランド</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>参照</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>再配置</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>置換</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>スタック上の役割</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>文字列参照</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>シンボル名</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>グラフを上から比較</translation>
     </message>
 </context>
 <context>
@@ -13859,10 +14289,6 @@ Secondary SHA-256: %3
         <translation> · 未保存</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>スナップショット %1 · 元の比較 %2 · 関数 %3 · 競合グループ %4 · 不完全なレポート %5%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>比較を追加(&amp;A)…</translation>
     </message>
@@ -13989,6 +14415,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>現在の元レポートページの図です。配置はリリース順序を表しません。</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>差分のみ</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14425,6 +14855,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>すべての SSA 区間</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>解析リビジョン</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>スナップショットを比較</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>このレポートに一致する項目はありません。</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>パス</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>保存済みのペアが見つかりません。</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>関数の総数</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>、</translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>スナップショット：%1 · 元のレポート：%2 · 関数：%3 · 競合グループ：%4 · 不完全なレポート：%5%6</translation>
     </message>
 </context>
 <context>

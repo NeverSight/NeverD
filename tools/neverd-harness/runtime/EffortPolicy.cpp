@@ -301,6 +301,8 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   // of tools advertised by the workspace change the difficulty.
   if (LastBatch == ToolBatch::Failed)
     return choose(Task::Analysis, "failure");
+  if (LastBatch == ToolBatch::Declined)
+    return choose(Task::Analysis, "object_declined");
   // Extra user messages in the same run are not failed attempts. Apply
   // ordinary effort selection to the combined request, not repair effort.
   if (RequestedArgumentCorrection || RequestedAnswerCorrection ||

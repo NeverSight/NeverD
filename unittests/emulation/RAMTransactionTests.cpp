@@ -66,6 +66,34 @@ protected:
   }
 };
 
+TEST_F(RAMEffects, FirstAccessFailureKeepsTheFaultingPageFragment) {
+  const uint64_t Next = Data + memory::PageSize;
+  const uint64_t Hole = Next + memory::PageSize;
+  EXPECT_FALSE(Memory->firstAccessFailure(Hole, 0, Read));
+  auto Failure = Memory->firstAccessFailure(Hole - WordBytes, PairBytes, Read);
+  ASSERT_TRUE(Failure);
+  EXPECT_EQ(Failure->Kind, BackendFaultKind::UnmappedMemory);
+  EXPECT_EQ(Failure->Address, Hole);
+  EXPECT_EQ(Failure->Size, WordBytes);
+
+  llvm::cantFail(Memory->protect(Next, memory::PageSize, Read));
+  Failure = Memory->firstAccessFailure(Next - WordBytes, PairBytes, Write);
+  ASSERT_TRUE(Failure);
+  EXPECT_EQ(Failure->Kind, BackendFaultKind::Protection);
+  EXPECT_EQ(Failure->Address, Next);
+  EXPECT_EQ(Failure->Size, WordBytes);
+
+  const uint64_t Last = UINT64_MAX - memory::PageSize + 1;
+  llvm::cantFail(Memory->map(Last, memory::PageSize, Read | Write));
+  EXPECT_FALSE(Memory->firstAccessFailure(UINT64_MAX, 1, Read));
+  EXPECT_FALSE(Memory->firstAccessFailure(UINT64_MAX, 0, Read));
+  Failure = Memory->firstAccessFailure(UINT64_MAX, WordBytes, Read);
+  ASSERT_TRUE(Failure);
+  EXPECT_EQ(Failure->Kind, BackendFaultKind::InvalidMemoryRange);
+  EXPECT_EQ(Failure->Address, UINT64_MAX);
+  EXPECT_EQ(Failure->Size, WordBytes);
+}
+
 TEST_F(RAMEffects, DestructionRestoresOnlyTheDeclaredPhysicalFootprint) {
   start();
   {
@@ -157,7 +185,10 @@ TEST_F(RAMEffects, MissingLeaseAndCrossThreadAccessAreRejected) {
 TEST_F(RAMEffects, InvalidRangesPermissionsDevicesAndBudgetsHaveNoEffects) {
   unsigned DeviceEffects = 0;
   GuestMMIOCallbacks IO;
-  IO.Validate = [](uint64_t, uint64_t, bool) { return llvm::Error::success(); };
+  IO.Validate = [&](uint64_t, uint64_t, bool) {
+    ++DeviceEffects;
+    return llvm::Error::success();
+  };
   IO.Read = [&](uint64_t, unsigned) -> llvm::Expected<uint64_t> {
     ++DeviceEffects;
     return AfterWord;
@@ -168,6 +199,33 @@ TEST_F(RAMEffects, InvalidRangesPermissionsDevicesAndBudgetsHaveNoEffects) {
   };
   llvm::cantFail(
       Memory->addressSpace()->mapMMIO(Device, memory::PageSize, std::move(IO)));
+  llvm::cantFail(
+      Memory->map(Device - memory::PageSize, memory::PageSize, Read | Write));
+  const uint64_t Split = Device - WordBytes;
+  std::array<uint8_t, PairBytes> Bytes{};
+  Bytes.fill(AfterByte);
+  const auto Before = Bytes;
+  EXPECT_EQ(llvm::toString(Memory->read(Split, Bytes)),
+            diagnostic::MemoryAccess);
+  EXPECT_EQ(Bytes, Before);
+  EXPECT_EQ(llvm::toString(Memory->write(Split, Bytes)),
+            diagnostic::MemoryAccess);
+  expectBytes(Split, WordBytes, 0);
+
+  // CPU checks admit a mapped device. A RAM-only range cannot use it,
+  // and a later hole is still an invalid mapping, not a protection change.
+  EXPECT_FALSE(Memory->firstAccessFailure(Device, WordBytes, Read));
+  auto A = Memory->addressSpace();
+  EXPECT_FALSE(llvm::cantFail(A->canAccess(Split, PairBytes, Read)));
+  EXPECT_EQ(llvm::toString(A->protect(Device, memory::PageSize, Read)),
+            diagnostic::DeviceProtection);
+  EXPECT_EQ(llvm::toString(A->protect(Device, 2 * memory::PageSize, Read)),
+            diagnostic::InvalidMapping);
+  const uint64_t Next = Device + memory::PageSize;
+  llvm::cantFail(A->map(Next, memory::PageSize, Read | Write));
+  EXPECT_FALSE(llvm::cantFail(A->canAccess(Next - WordBytes, PairBytes, Read)));
+  EXPECT_TRUE(llvm::cantFail(A->canAccess(Next, WordBytes, Read)));
+
   llvm::cantFail(Memory->protect(Data, memory::PageSize, Read | Write));
   start();
   for (RAMWriteRange R : {RAMWriteRange{Data, 0},

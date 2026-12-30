@@ -1166,11 +1166,12 @@ TEST(TableSEHSourceScopes, LLVMCPrintsNoTryAroundBlocksThatOnlyJump) {
   EXPECT_EQ(countOf(Function, "} __except ("), 1u) << Function;
   EXPECT_EQ(countOf(Function, "inner_finally();"), 2u) << Function;
   EXPECT_EQ(countOf(Function, "outer_finally();"), 2u) << Function;
-  // Execution enters the first block from above: it keeps its label and jump.
-  const size_t First = Function.find("\nL_");
-  ASSERT_NE(First, std::string::npos) << Function;
-  EXPECT_TRUE(llvm::StringRef(Function).substr(First).starts_with(
-      "\nL_frame_setup:\n    goto L_"))
+  // The frame setup only led to the first protected block. Enter
+  // that block from above, including the initial normal-exit reset.
+  const llvm::StringRef Before = llvm::StringRef(Function).take_front(Body);
+  EXPECT_EQ(Before.find("goto "), llvm::StringRef::npos) << Function;
+  EXPECT_EQ(Before.find("\nL_"), llvm::StringRef::npos) << Function;
+  EXPECT_LT(Before.find("neverd_seh_normal = 0;"), Before.find("__try {"))
       << Function;
 }
 

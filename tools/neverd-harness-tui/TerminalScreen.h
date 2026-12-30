@@ -407,6 +407,7 @@ private:
   void showEvidencePage(bool raw = false, EvidencePosition position = {});
   void wrapReader(int width);
   void approvals();
+  void approval(QVariantMap request);
   void actions();
   Element sectionTabs(int width);
   void languages();
@@ -526,6 +527,10 @@ private:
   // Message actions, history, reply navigation and copy.
   void messagePicker(QString mode = {}, QString query = {});
   void messageActions(QVariantMap message);
+  void replyActions(const QVariantMap &message);
+  void editQuestion(QVariantMap origin, QVariantMap question, QString text);
+  void reviewReply(QVariantMap origin, QVariantMap question,
+                   std::optional<QString> replacement = std::nullopt);
   void branch(QVariantMap message, QString mode);
   void outline(QVariantMap message);
   void jumpTo(const QVariantMap &message, qsizetype position = 0,

@@ -280,6 +280,52 @@ TEST(MemoryLifecycle, ViewSubrangesPreflightEveryAllocationBeforeEffects) {
   ASSERT_EQ(llvm::toString(View.read(0, Bytes)), "");
   EXPECT_EQ(Bytes, Before);
 }
+TEST(MemoryLifecycle, RAMTransfersRequireEveryVirtualPageInOrder) {
+  auto A = space(ram());
+  llvm::cantFail(A->map(Data, 3 * PageSize, Read | Write));
+  llvm::cantFail(
+      A->mapAlias(Alias, Data + 2 * PageSize, PageSize, Read | Write));
+  llvm::cantFail(A->mapAlias(Alias + 2 * PageSize, Data + PageSize, PageSize,
+                             Read | Write));
+  constexpr uint64_t Half = sizeof(uint32_t);
+  constexpr uint64_t Start = Alias + PageSize - Half;
+  constexpr uint64_t Head = Data + 3 * PageSize - Half;
+  constexpr std::array<uint8_t, 2 * Half> Input{1, 2, 3, 4, 5, 6, 7, 8};
+  std::array<uint8_t, Input.size()> Output{};
+
+  // The next entry in the page map is readable and writable but beyond a
+  // hole. Neither a partial read nor either half of a write can escape.
+  llvm::cantFail(A->writeInteger(Head, Value, Half));
+  const auto Before = Output;
+  EXPECT_FALSE(llvm::cantFail(A->canAccess(Alias + PageSize, Half, Read)));
+  EXPECT_FALSE(llvm::cantFail(A->canAccess(Start, Output.size(), Read)));
+  EXPECT_NE(llvm::toString(A->read(Start, Output)), "");
+  EXPECT_EQ(Output, Before);
+  EXPECT_NE(llvm::toString(A->write(Start, Input)), "");
+  auto Missing = A->pinBacking(Start, Input.size());
+  ASSERT_FALSE(bool(Missing));
+  llvm::consumeError(Missing.takeError());
+  EXPECT_EQ(*A->readInteger(Head, Half), Value);
+  EXPECT_EQ(*A->readInteger(Data + PageSize, Half), 0u);
+
+  // Fill the gap with the first physical page, not the one after the head.
+  llvm::cantFail(A->mapAlias(Alias + PageSize, Data, PageSize, Read | Write));
+  llvm::cantFail(A->write(Start, Input));
+  EXPECT_EQ(*A->readInteger(Head, Half),
+            llvm::support::endian::read32le(Input.data()));
+  EXPECT_EQ(*A->readInteger(Data, Half),
+            llvm::support::endian::read32le(Input.data() + Half));
+  auto View = llvm::cantFail(A->pinBacking(Start, Input.size()));
+  ASSERT_EQ(View.slices().size(), 2u);
+  llvm::cantFail(View.read(0, Output));
+  EXPECT_EQ(Output, Input);
+
+  llvm::cantFail(A->protect(Alias + PageSize, PageSize, Read));
+  EXPECT_NE(llvm::toString(A->write(Start, Before)), "");
+  Output = Before;
+  llvm::cantFail(A->read(Start, Output));
+  EXPECT_EQ(Output, Input);
+}
 TEST(MemoryLifecycle, PartialAliasRemovalLeavesExactRetirableFragments) {
   auto RAM = ram();
   auto A = space(RAM);

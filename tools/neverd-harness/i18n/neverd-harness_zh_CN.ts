@@ -702,6 +702,10 @@
         <translation>简短的开场消息</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>已拒绝添加分析对象</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>工具调用失败</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>编辑消息</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>补充 · 已编辑</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>已编辑</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>复制 %1 轮完整对话 · 跳过 %2 条消息</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>重新回答</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>编辑后重发</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>上一个回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>下一个回答</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>第 %1 个回答，共 %2 个</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>未能重新发送这个问题。</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>在侧边聊天中追问</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>在文件夹中显示</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>复制文件路径</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · 来自 %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>拒绝</translation>
+        <source>Decline this time</source>
+        <translation>拒绝本次</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>允许一次</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>更多审批选项</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>仅对本项目之后的请求生效。可在「工作区设置 → 常规」中更改。</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>本项目始终拒绝</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>本项目始终允许</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>请先选择「自定义 API」，再修改 API 连接。</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>本次选择仅生效一次，无法保存项目设置：%1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>请先完成待处理的操作，再切换回答。</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>完整对话仍可查看。模型上下文空间不足，未包含较早的消息。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot create directory: %1</source>
         <translation>无法创建目录：%1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>无法在文件夹中显示此文件。</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6731,7 +6803,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Require approval each time</source>
-        <translation>逐次审批</translation>
+        <translation>每次询问</translation>
     </message>
     <message>
         <source>Export, restore or permanently delete a conversation.</source>
@@ -6772,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>任务运行时按回车</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>工作区默认设置</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>当前项目：%1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>跟随工作区</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>自动拒绝</translation>
     </message>
 </context>
 <context>

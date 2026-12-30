@@ -19,6 +19,12 @@ Open the [terminal workspace](../neverd-harness-tui/README.md) with
 `ndh-tui --project /path/to/project`. It resumes the project's selected
 conversation through the same standalone Harness runtime.
 
+On first launch the desktop shows **New project** and **Open project** in
+the center. Keyboard shortcuts and workspace settings are in the title bar.
+The sidebar appears as soon as there is a project, including a project whose
+folder is temporarily unavailable. Removing the last entry brings back the
+welcome screen without changing the preferred sidebar width or visibility.
+
 The desktop workspace starts each request in a single conversation. That
 conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
@@ -227,8 +233,15 @@ For native images the worker makes `inspect_binary_overview`, `search`,
 first request, and `assume_arm_modes` once NeverD named a function of a
 32-bit ARM object it could not decode for want of a mode. Once an object's
 session says it is a WebAssembly module the native loader does not read,
-`list_wasm_module` and `read_wasm_source` are available too: its functions and
-data segments, and the C NeverD recovers from them. Python bytecode likewise
+`list_wasm_module` and `read_wasm_source` are available too. Inspect the
+module with `{"part":"summary"}`, then use the exact `function_index` for
+instructions, calls, exceptions or C. Use `callers` and `path` (with
+`target_index`) for direct edges. Use `flow` for argument and return
+origins and `fields` for memory evidence. Ask `read_wasm_source` with
+`infer_fields: true` for a C view with candidate offset-based field names.
+Check `analysis_complete` and
+`unresolved_address_roots`. An initial table slot is a separate query. See the [Wasm inspection views](../../docs/wasm.md).
+Python bytecode likewise
 offers `list_python_code` and `read_python_code`. The first look at such an
 object (`inspect_binary_overview`) names these readers, and so does the
 refusal of an image tool. Instructions and mapped bytes are what a doubtful decompilation is
@@ -1034,9 +1047,36 @@ messages and the original run record stay intact. Saving does not send a
 request. The conversation and its Markdown export mark changed messages
 **Edited**.
 
-Only edit an idle chat's own messages, not inherited snapshots, goal rounds
-or steering inputs. A retained edited turn supplies its public question and
-answer to future requests instead of replaying the original tool exchange.
+In the standalone workspace, choose **Regenerate answer** under a reply
+to ask the same question again, including after a failed request. To change
+the question first, use its pencil or **Message actions → Edit and resend**
+on the reply. Choose **Edit and resend** in the editor to actually send.
+**Save** and the keyboard shortcut still only edit the text. A retry uses
+the current chat's model settings and the original question's references,
+not the draft in the composer. Wait for queued or pending work to finish.
+
+The new answer appears in place. Use the arrows beside the answer number
+to switch between versions without making another request or creating a
+chat. Each version keeps its question and subsequent conversation. If you
+retry an earlier question, switch back to the original answer to see its
+follow-ups again. Reopening the chat restores the selected version. Markdown
+export and new questions follow that selection. Switching versions rebuilds
+context from completed public turns. If they exceed local context storage,
+Harness tells you and keeps the most recent complete exchanges that fit
+for the model. The transcript remains available in full. Switching does
+not replay tools, undo file changes, erase project memory or remove past
+runs. Use the separate branch or rewind commands when you want another
+chat.
+
+Once the chat is idle, you can also edit an update you sent while the
+answer was running. Hover over that update or tab to its pencil. **Save**
+changes just the update, even if its text matches the original question.
+The label changes to **Update · Edited**. Saving does not resend the
+turn, rewrite the answer or create another chat.
+Pending or undelivered updates, inherited snapshots and goal rounds are
+not editable. A retained edited turn supplies its public question, accepted
+updates in order and answer to future requests instead of replaying the
+original tool exchange.
 After compaction, editing a preserved request marks the new text as replacing
 the original. A plain-chat summary covering it is retired: generated claims
 cannot reliably be assigned to individual turns. **Next message context** shows the
@@ -1378,11 +1418,13 @@ to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
 
 **Edit message** changes the saved text in place without making a request,
-replaying tools or rewriting later replies. Saving or cancelling restores
-the draft. To keep the original, choose **⋯ → New chat from…** or use the
-message context menu. Start after a reply or return to a question as an
-unsent draft. Only the public messages up to that point are copied, not
-attachments, execution state or permissions.
+replaying tools or rewriting later replies. When the chat is idle, the same
+pencil appears between **Copy message** and **Use as draft** on each
+accepted update. Saving or cancelling restores the draft. To keep the
+original, choose **⋯ → New chat from…** or use the message context menu.
+Start after a reply or return to a question as an unsent draft. Only the
+public messages up to that point are copied, not attachments, execution
+state or permissions.
 
 Open an analysis object and send a question with **Enter**. **Shift+Enter**
 inserts a new line. **Attach current selection** adds
@@ -1936,8 +1978,13 @@ and publishes an `operation_error`.
 A workspace client that presents approval requests can set
 `interactiveObjectApprovals: true` in `initialize`. It receives pending
 requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
-and calls `resolveAnalysisObjectApproval`
-with the request ID and a boolean decision. The terminal `run` command reports
+and calls `resolveAnalysisObjectApproval(id, allow)` for a one-time decision or
+`rememberAnalysisObjectApproval(id, allow)` after an explicit project opt-in.
+`activeProject.objectApprovalMode` is `inherit`, `ask`, `allow` or `deny`.
+`updateProjectWorkspaceSettings(sharing, lightTheme, guiPath, autoAddObjects, projectId, mode)`
+writes the workspace and current project settings together. The original
+`updateWorkspaceSettings` still changes only workspace settings.
+The terminal `run` command reports
 that interactive approval is unavailable when a new object requires it.
 
 Workspace clients can request short model-generated conversation titles by
@@ -3140,6 +3187,12 @@ and export materialize at most 128 MiB of stored transcript per chat.
 Both desktop clients can restore their own segmented transcripts without
 raising the 16 MiB limit on individual protocol frames.
 
+A standalone chat with alternate answers uses a v3 index. It records which
+version is selected at each revised question and stores the other versions
+with their follow-ups in the same transcript store. They count toward the
+same size limits. Only the selected conversation and version positions travel
+to the view. Chats without alternatives continue to use v1 or v2.
+
 Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
 An object receives a separate local ID in every project, even when its file hash
 is identical. Paths inside a project are stored relatively so moving the whole
@@ -3326,9 +3379,25 @@ In **Workspace settings → General → Analysis objects added by AI**, **Requir
 appears just above the initiating conversation's composer with the resolved file
 path, destination project, dependency source and reason. While the request
 waits, users can edit drafts, queue messages, browse history and switch projects.
-Choosing **Allow once** registers the file in that project. Declining resumes
-the task with the existing objects. **Allow automatically** is an explicit application-wide
-setting that approves Harness-requested additions automatically. Files stay in their
+**Allow once** registers the file in that project. **Decline this time** resumes
+the task with the existing objects. Neither button changes future requests.
+Open the arrow next to **Allow once** (or press Down on the button) for both
+one-time options and **Always allow for this project** or **Always decline
+for this project**. These last two choices apply to future requests in that
+project's main and side chats. Escape closes the menu without choosing. On the
+card itself, Escape declines only this request. Other pending requests still
+need an answer. A declined addition appears as skipped in the execution
+record. The model still receives the denial. Actual tool errors count as
+failures, including errors in a batch with a declined request.
+
+In **General**, a project can use the workspace default, ask every time,
+allow automatically or decline automatically. Save to apply the change.
+**Require approval each time** on a project also overrides an existing
+workspace-wide **Allow automatically**. The workspace stores the preference
+locally, keyed by project directory and ID. Removing the project forgets it.
+Copying a project does not carry the grant, and desktop approval does not
+enable new unattended imports in non-interactive clients. These choices do
+not grant tool access or permission to edit files. Files stay in their
 original locations and are opened for read-only analysis. Registration records
 the file hash and the execution record shows the tool outcome.
 
@@ -5696,8 +5765,14 @@ Markdown project files use the same renderer. Other text files remain
 literal, with optional wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
-current project open in the preview. Standalone file previews and recognized
-Markdown code blocks share local, theme-aware lexical highlighting, including
+current project open in the preview. Right-click a link to an existing project
+file in a standalone reply or Markdown preview and choose **Show in folder**
+or **Copy file path**.
+The first reveals the file in Finder or Explorer, or opens its containing
+directory. It never launches the linked file. Web links, missing files,
+private Harness state and links outside the project do not offer these actions.
+
+Standalone file previews and recognized Markdown code blocks share local, theme-aware lexical highlighting, including
 scripts and styles inside HTML. This does not start a language server or
 use a model. Unrecognized fences stay plain.
 

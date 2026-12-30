@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.155"
+  version: "1.158"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Restore the active target, edit a field in its own row and check paired listings across themes."
+  changelog: "Keep standalone Harness commands neutral. Check current destinations, status and file icons separately."
 ---
 # Qt UI Design
 
@@ -142,7 +142,10 @@ narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
 Compare the project, object, conversation and add-view menus side by side.
-Keep the identity of explicit icon colors through hover, press and selection.
+In standalone Harness, compare Open with an actual folder. The command
+brightens on hover or keyboard focus, the folder keeps its identity.
+Check Copy before, during and after confirmation. Only one settings
+section should have an accent. Don't transfer this rule to the workbench.
 Sample the background while holding a row, on release and on pressing the
 selected row again. A settled screenshot can hide an intermediate flash.
 Inspect the painted glyph, not just its configured color. Check a disabled
@@ -161,8 +164,13 @@ In a diagram, select a report and a snapshot separately. Read the line
 between two nodes before zooming. Check three similarly named releases
 at minimum width and resize again after dragging a column. In both chats,
 type past the visible lines; inspect both ends of the draft after resizing.
-Open object approval at a large font and in a mirrored layout; measure
-both labels inside the expanded list, not just the collapsed field.
+Start with no projects. New and Open should appear only once, with Settings
+and keyboard help still reachable. Try again with an unavailable folder.
+Open object approval at a large font and in a mirrored layout. Can you tell
+a one-time choice from a project rule, including the last words? Dismiss
+the menu and check that nothing happened. Change the pending file between
+press and release: the next file must not inherit the click. Hold Return
+or Escape across the same transition; one press decides at most one request.
 Check Binary comparison with one path, expanded settings, a failed attempt
 and a result. The empty form should not resemble a report with zero rows.
 Restore Object Inspector before and after a project opens. Does it show

@@ -16,6 +16,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../tools/neverd-gui/Config.h"
+#include "ChatDialog.h"
 #include "ChatEvidence.h"
 #include "ChatFind.h"
 #include "ChatImages.h"
@@ -1696,9 +1697,6 @@ public:
                             Qt::NoDropShadowWindowHint),
         Color(appearance) {
     setAttribute(Qt::WA_TranslucentBackground);
-    setAttribute(Qt::WA_DeleteOnClose);
-    // Keep open() from changing the window flags for a macOS sheet.
-    setWindowModality(Qt::WindowModal);
   }
 
   QHBoxLayout *header(const QString &title, QToolButton *close) {
@@ -2073,7 +2071,6 @@ private:
           QCoreApplication::translate(
               "AttachmentButton",
               "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)"));
-      picker->setAttribute(Qt::WA_DeleteOnClose);
       picker->setFileMode(QFileDialog::ExistingFiles);
       connect(picker, &QFileDialog::filesSelected, this,
               [this, chat = ActiveChat](const QStringList &paths) {
@@ -2086,7 +2083,7 @@ private:
                 data.setUrls(urls);
                 Prompt->InsertImages(&data);
               });
-      picker->open();
+      showChatDialog(*picker);
     });
     if (auto *investigation = dynamic_cast<InvestigationContext *>(&Host)) {
       Transfer =
@@ -3136,8 +3133,7 @@ private:
             .arg(shortcut),
         QMessageBox::Ok, Ball->parentWidget());
     hint->setObjectName("NeverDHarnessLauncherHint");
-    hint->setAttribute(Qt::WA_DeleteOnClose);
-    hint->open();
+    showChatDialog(*hint);
   }
 
   void updateTitle() {
@@ -3237,7 +3233,7 @@ private:
             apply();
         });
     cancel->setFocus(Qt::OtherFocusReason);
-    dialog->open();
+    showChatDialog(*dialog);
   }
 
   void confirmThread(Tool action, const QString &key, const QString &source) {
@@ -3833,7 +3829,6 @@ private:
     auto *dialog = new QFileDialog(Panel, tr("Save as Markdown…"), "Chat.md",
                                    QStringLiteral("Markdown (*.md)"));
     dialog->setObjectName("NeverDHarnessSaveMarkdown");
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setAcceptMode(QFileDialog::AcceptSave);
     dialog->setDefaultSuffix("md");
     const auto name = QFileInfo(suggestion).fileName();
@@ -3847,7 +3842,7 @@ private:
               file.write(contents) != contents.size() || !file.commit())
             setStatus(file.errorString());
         });
-    dialog->open();
+    showChatDialog(*dialog);
   }
 
   void exportChat(const QString &name) {

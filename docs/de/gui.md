@@ -41,7 +41,24 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 ## Dateien öffnen
 
-Öffnen Sie eine Binärdatei oder ein Projekt mit **Datei → Öffnen** oder ziehen Sie eine Datei auf den Schnellstart, die Arbeitsumgebung oder eine schwebende Ansicht; Verzeichnisse und Web-URLs werden nicht geöffnet, und die Quelldatei bleibt an Ort und Stelle. **Datei → Neue Instanz** startet eine weitere Arbeitsumgebung mit eigenem Worker. Eine Datei, die eine andere Arbeitsumgebung geöffnet hat, wird nicht doppelt geöffnet, weil ihre Schreibsperre sie auf eine Arbeitsumgebung beschränkt. Ist ein Programm geöffnet, starten **Datei → Öffnen**, eine zuletzt verwendete Datei und eine abgelegte Datei wie standardmäßig in IDA eine eigene Arbeitsumgebung und lassen diese und ihre ungespeicherten Änderungen unberührt; **Weitere Dateien in einer neuen Instanz öffnen** unter **Optionen → Allgemein** schaltet das ab.
+Öffnen Sie eine Binärdatei oder ein Projekt mit **Datei → Öffnen** oder ziehen Sie eine Datei auf den Schnellstart, die Arbeitsumgebung oder eine schwebende Ansicht. Dabei bleibt die Quelldatei an ihrem Platz. Web-URLs werden nicht geöffnet. **Datei → Neue Instanz** startet eine weitere Arbeitsumgebung mit eigenem Worker. Eine Datei, die eine andere Arbeitsumgebung geöffnet hat, wird nicht doppelt geöffnet, weil ihre Schreibsperre sie auf eine Arbeitsumgebung beschränkt. Öffnen Sie ein weiteres Programm über **Datei → Öffnen**, die zuletzt verwendeten Dateien oder per Drag-and-drop, startet wie in IDA standardmäßig eine eigene Arbeitsumgebung. Die aktuelle Arbeitsumgebung und ungespeicherte Änderungen bleiben erhalten; **Weitere Dateien in einer neuen Instanz öffnen** unter **Optionen → Allgemein** schaltet das ab.
+
+Die Werkzeuge unter **Ansicht → Prüfwerkzeuge** finden Sie auch im gleichnamigen Menü im **Schnellstart**. Sie öffnen sich als andockbare Tabs statt in eigenen Fenstern. Das aktuelle Programm bleibt geöffnet. Schließen blendet den Tab nur aus. Über dasselbe Menü kehren Sie zurück. Sie können lokale Dateien oder Ordner auch direkt auf den Schnellstart oder die Arbeitsumgebung ziehen:
+
+- **Objektinspektor**: Wenn kein Projekt geöffnet ist, ziehen Sie eine einzelne `.o`-, `.obj`-, `.a`- oder `.lib`-Datei oder einen Artefaktordner hierher. Um eine Objektdatei als Programm zu laden, verwenden Sie **Datei → Öffnen**.
+- **Offline-Paketprüfung**: Für `package.json`, `package-lock.json`, `npm-shrinkwrap.json` und TAR-, TGZ- oder ZIP-Archive erscheint nur eine Vorschau. Es wird nichts automatisch gespeichert. Eine `.ndreview`-Datei zeigt die gespeicherte Prüfung an. Erst wenn Sie die Wiederherstellung bestätigen, werden die Einträge übernommen.
+- **Binärdateien vergleichen**: Ziehen Sie zwei verschiedene Dateien gleichzeitig hierher, etwa zwei `.o`-Dateien. Die erste wird als primäre, die zweite als sekundäre Eingabe eingetragen. Prüfen Sie die Reihenfolge und starten Sie den Vergleich mit **Vergleichen**.
+- **Versionsvergleichsgraph**: Legen Sie einen oder mehrere `.nddiff`-Berichte oder einen einzelnen `.ndlineage`-Graphen ab. Um nur einen Vergleich wiederherzustellen, wählen Sie im Tab **Binärvergleich** zuerst die beiden ursprünglichen Eingaben aus. Ziehen Sie eine `.nddiff`-Datei auf diesen Tab und wählen Sie **Vergleich erneut öffnen**.
+
+**Seiten tauschen** vertauscht Pfade, Formate und Basisadressen gemeinsam. In beiden Listen springen **F8** und **Shift+F8** zyklisch zur nächsten bzw. vorigen Änderung im Funktionspaar. **Nur Unterschiede** vergleicht vollständige Werte und blendet gleiche Felder beidseitig aus.
+
+**Zu Versionsgraph hinzufügen** öffnet den gespeicherten Vergleich, ohne Entwürfe zu übermitteln.
+
+In der Offline-Paketprüfung der Workbench erscheinen die Auswahlelemente für Belege nach dem Erfassen der Vorschau. Der Dateiname gibt das Container- oder Manifestformat vor. Prüfen Sie die Vorauswahl, bevor Sie ein Archiv untersuchen oder ein Manifest auswerten. Die Vorschau eines anderen Pakets allein ändert den aktuellen Bericht nicht.
+
+Wählen Sie nach dem Binärvergleich ein Funktionspaar. Die beiden Befehlslisten scrollen gemeinsam. Bei gespeicherten Berichten zeigt **Snapshots vergleichen** beide Seiten des ausgewählten Berichts. Wählen Sie bei einer Paketprüfung einen Befund aus, um **Details** oder JSON zu lesen. **Eingaben** blendet die Einstellungen wieder ein.
+
+Die Prüfdetails öffnen sich im selben Vergleichsreiter. Mit **Zurück** oder Esc kehren Sie jeweils eine Seite zurück. Ihr Entwurf bleibt erhalten und wird nicht eingereicht.
 
 Ziehen Sie eine Datei für [Lua](lua-recovery.md), [Java](jvm-recovery.md) oder [Python](python-recovery.md) in den Schnellstart oder die Arbeitsumgebung. Bei JAR- und Python-Paketen wählen Sie den Eintrag über dem Listing. Wählen Sie links eine Funktion. **Bytecode** zeigt die ursprünglichen VM-Befehle, **Pseudocode** den rekonstruierten Quelltext. Liegt eine Zeilenzuordnung vor, folgt die jeweils andere Ansicht der Auswahl. Quelldateien werden unverändert angezeigt, ohne Bytecode zu erzeugen. Beim Schließen des Dokuments wird die bisherige Anordnung wiederhergestellt.
 
@@ -68,6 +85,8 @@ Eine PE-Aufnahme ohne abschließende TLS- oder Zertifikatsdaten wird geladen, wo
 Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-gui --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.
 
 Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selben Fenster. Zurück und Vor bleiben im aktiven Codefenster und kehren dorthin zurück, wo es zuvor stand: Jeder Sprung fügt dem Verlauf einen Verlaufspunkt hinzu, Klicks und Tasten nach einem Sprung fügen keinen hinzu, und der Pfeil neben der Symbolleistenschaltfläche listet die erreichbaren Verlaufspunkte auf. Ein Doppelklick auf ein goto-Label springt zu dem Block, den es benennt, und Zurück führt zum goto zurück.
+
+Doppelklicken Sie im Pseudocode auf den Namen einer integrierten NeverD-Hilfsfunktion wie `neverd_x86_write_mxcsr`. Die Ansicht klappt die Deklarationen auf und springt im selben Bereich zur Definition. Mit **Esc** kehren Sie genau zur Aufrufstelle zurück. Die Scrollposition wird wiederhergestellt, und zuvor eingeklappte Deklarationen werden wieder eingeklappt. Wählen Sie in der Symbolleiste **Zur nächsten Position springen** oder drücken Sie **Ctrl+Enter**, um die Definition erneut aufzurufen.
 
 ## Layout
 

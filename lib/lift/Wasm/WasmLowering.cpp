@@ -21,6 +21,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/Limits.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/Twine.h"
 
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace neverd::wasm {
 namespace {
@@ -65,7 +67,7 @@ struct Carrier {
     SourceABIValueLocation Location;
   };
   std::vector<Part> Params;
-  std::optional<SourceABIValueLocation> Result;
+  llvm::SmallVector<SourceABIValueLocation, 2> Results;
 };
 
 llvm::Expected<Carrier> carrierOf(const FunctionType &Type) {
@@ -104,14 +106,20 @@ llvm::Expected<Carrier> carrierOf(const FunctionType &Type) {
                 " results has no carrier yet");
   if (!Type.Results.empty()) {
     const ValueType T = Type.Results.front();
-    if (!isNumberType(T))
-      return fail(valueTypeWithArticle(T) + " result has no carrier yet");
-    SourceABIValueLocation L;
-    L.ValueBytes = bytesOf(T);
-    L.Kind = isFloat(T) ? SourceABICarrierKind::FloatingRegister
-                        : SourceABICarrierKind::IntegerRegister;
-    L.RegisterOffset = isFloat(T) ? a64reg::V(0) : a64reg::X0;
-    C.Result = L;
+    if (T == V128) {
+      // Reuse the carrier's unsigned 128-bit integer result convention.
+      for (auto Reg : {a64reg::X0, a64reg::X1})
+        C.Results.push_back({SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+    } else {
+      if (!isNumberType(T))
+        return fail(valueTypeWithArticle(T) + " result has no carrier yet");
+      SourceABIValueLocation L;
+      L.ValueBytes = bytesOf(T);
+      L.Kind = isFloat(T) ? SourceABICarrierKind::FloatingRegister
+                          : SourceABICarrierKind::IntegerRegister;
+      L.RegisterOffset = isFloat(T) ? a64reg::V(0) : a64reg::X0;
+      C.Results.push_back(L);
+    }
   }
   return C;
 }
@@ -122,6 +130,8 @@ TypeRef sourceType(ValueType T) {
     return NdType::makeInt(4, true);
   case I64:
     return NdType::makeInt(8, true);
+  case V128:
+    return NdType::makeInt(16, false);
   case F32:
     return NdType::makeFloat(4);
   default:
@@ -158,8 +168,9 @@ struct Label {
 class Lowering {
 public:
   Lowering(const Module &M, const FunctionCode &Code, const FunctionType &Type,
-           Carrier Signature)
-      : M(M), Code(Code), Type(Type), Signature(std::move(Signature)) {}
+           Carrier Signature, const ExceptionFlow &Flow)
+      : M(M), Code(Code), Type(Type), Signature(std::move(Signature)),
+        Flow(Flow), Relay(Flow.Relays.count(Code.Function)) {}
 
   llvm::Expected<LowFunc> run();
 
@@ -168,6 +179,9 @@ private:
   const FunctionCode &Code;
   const FunctionType &Type;
   Carrier Signature;
+  const ExceptionFlow &Flow;
+  bool Relay;
+  std::set<uint32_t> Rethrown;
   LowFunc F;
   int Current = -1;
   uint64_t Frame = 0;
@@ -425,9 +439,14 @@ private:
   }
 
   void ret() {
-    if (!Type.Results.empty()) {
+    if (Signature.Results.size() == 2) {
+      const auto V = vectorOperand(0);
+      for (unsigned K = 0; K < 2; ++K)
+        emit(NdOp::CONCAT, location(Signature.Results[K]),
+             {V[2 * K + 1], V[2 * K]});
+    } else if (!Signature.Results.empty()) {
       const NdVar V = operand(0);
-      emit(NdOp::COPY, location(*Signature.Result), {V});
+      emit(NdOp::COPY, location(Signature.Results.front()), {V});
     }
     emit(NdOp::INT_ADD, SP, {SP, NdVar::scalar(Frame, 8)});
     emit(NdOp::RETURN, {}, {});
@@ -464,6 +483,7 @@ private:
   NdVar exceptionValue(WasmLayout::Helper H, uint32_t Index, ValueType T);
   llvm::Error dispatchException(const Label &L);
   llvm::Error localThrow(const Instruction &I);
+  void raiseException(const Instruction &I, llvm::ArrayRef<ValueType> Args);
   llvm::Error instruction(const Instruction &I, uint32_t Index);
   void atomicAccess(const Instruction &I);
   void prune();
@@ -528,6 +548,26 @@ void Lowering::atomicAccess(const Instruction &I) {
   case AtomicOp::Exchange:
     emit(NdOp::ATOMIC_XCHG, Old, {Address, narrow(0)}, Order);
     break;
+  case AtomicOp::And:
+  case AtomicOp::Or:
+  case AtomicOp::Xor: {
+    // The carrier's LDCLR applies the complement of its argument. Invert
+    // the mask at the access width so the single RMW computes old & mask.
+    NdVar Bits = narrow(0);
+    if (I.Atomic == AtomicOp::And) {
+      const NdVar Inverse = temp(Bytes);
+      emit(NdOp::INT_NOT, Inverse, {Bits});
+      Bits = Inverse;
+    }
+    const auto Id = I.Atomic == AtomicOp::And  ? Intrinsic::A64_AtomicAnd
+                    : I.Atomic == AtomicOp::Or ? Intrinsic::A64_AtomicOr
+                                               : Intrinsic::A64_AtomicXor;
+    emit(NdOp::INTRINSIC, Old,
+         {NdVar::cst(uint64_t(Id), 2), Bits, Address, NdVar::scalar(Bytes, 2),
+          NdVar::scalar(5, 1)},
+         Order);
+    break;
+  }
   case AtomicOp::CompareExchange:
     emit(NdOp::ATOMIC_CMPXCHG, Old, {Address, narrow(1), narrow(0)}, Order);
     break;
@@ -739,6 +779,19 @@ int Lowering::exceptionDestination() {
     const int Saved = Current;
     Current = Resume = sideBlock();
     emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    if (Relay) {
+      // The caller consumes the token before observing the normal result.
+      // The carrier still needs an initialized return register on this edge.
+      emit(NdOp::CALL, {},
+           {NdVar::cst(WasmLayout::helperAddress(Helper::Publish), 8)});
+      for (const auto &Result : Signature.Results)
+        emit(NdOp::COPY, location(Result),
+             {NdVar::scalar(0, Result.ValueBytes)});
+      emit(NdOp::INT_ADD, SP, {SP, NdVar::scalar(Frame, 8)});
+      emit(NdOp::RETURN, {}, {});
+      Current = Saved;
+      return Resume;
+    }
     const va_t Target = WasmLayout::helperAddress(Helper::Resume);
     emit(NdOp::CALL, {}, {NdVar::cst(Target, 8)});
     auto &B = F.Blocks[Current];
@@ -803,6 +856,31 @@ llvm::Error Lowering::dispatchException(const Label &L) {
   return llvm::Error::success();
 }
 
+void Lowering::raiseException(const Instruction &I,
+                              llvm::ArrayRef<ValueType> Args) {
+  const int Target = exceptionDestination();
+  spill();
+  emit(NdOp::COPY, NdVar::reg(a64reg::X0, 4), {NdVar::scalar(I.Index, 4)});
+  emit(NdOp::CALL, {},
+       {NdVar::cst(WasmLayout::helperAddress(Helper::NewException), 8)});
+  emit(NdOp::COPY, *Pending, {NdVar::reg(a64reg::X0, 8)});
+  for (unsigned K = 0; K < Args.size(); ++K) {
+    // Preserve the original bits, including NaN payloads and signed zero.
+    auto Bits = operand(unsigned(Args.size() - 1 - K));
+    if (Bits.Size < 8) {
+      auto Wide = temp(8);
+      emit(NdOp::INT_ZEXT, Wide, {Bits});
+      Bits = Wide;
+    }
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {*Pending});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 8, 4), {NdVar::scalar(K, 4)});
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0 + 16, 8), {Bits});
+    emit(NdOp::CALL, {},
+         {NdVar::cst(WasmLayout::helperAddress(Helper::SetPayloadBits), 8)});
+  }
+  branchTo(Target);
+}
+
 llvm::Error Lowering::localThrow(const Instruction &I) {
   const auto &Args = M.Types[M.TagTypes[I.Index]].Params;
   if (auto E = numbers(Args, "exception payload"))
@@ -826,8 +904,11 @@ llvm::Error Lowering::localThrow(const Instruction &I) {
           return exceptionFailure(I, "distinct imported tags may alias");
         continue;
       }
-      // A direct local throw transferred only the values, not an opaque
-      // identity. Never reuse a token from another predecessor on rethrow.
+      if (Rethrown.count(H)) {
+        raiseException(I, Args);
+        return llvm::Error::success();
+      }
+      // Local handlers without rethrows need only the scalar payload.
       Caught.emplace(H, std::nullopt);
       const auto Kept = Stack;
       if (Catch.Code == 0x07)
@@ -840,7 +921,8 @@ llvm::Error Lowering::localThrow(const Instruction &I) {
       return llvm::Error::success();
     }
   }
-  return exceptionFailure(I, "exception escapes this function");
+  raiseException(I, Args);
+  return llvm::Error::success();
 }
 
 llvm::Error Lowering::convert(const Instruction &I) {
@@ -1083,7 +1165,8 @@ llvm::Error Lowering::vectorMemory(const Instruction &I) {
                 " requires unshared wasm32 memory 0 at 0x" +
                 llvm::utohexstr(I.Offset));
   const bool ZeroLoad = I.Code == 0xFD5C || I.Code == 0xFD5D;
-  const unsigned Depth = I.Code == 0xFD00 || ZeroLoad ? 0 : 1;
+  const bool Splat = I.Code >= 0xFD07 && I.Code <= 0xFD0A;
+  const unsigned Depth = I.Code == 0xFD00 || ZeroLoad || Splat ? 0 : 1;
   const unsigned Bytes = I.AccessBytes;
   auto address = [&] {
     const NdVar Wide = temp(8), A = temp(8);
@@ -1093,12 +1176,44 @@ llvm::Error Lowering::vectorMemory(const Instruction &I) {
   };
   trapIf(outsideMemory(address(), Bytes));
   const NdVar Base = address();
-  const bool Load = !Depth || I.Code == 0xFD56;
+  const bool Load = I.PushesValue;
   Words V{};
   if (Depth)
     V = vectorOperand(0);
   else if (ZeroLoad)
     V.fill(NdVar::scalar(0, 4));
+  // Sub-word lanes must not touch an adjacent byte, even on a memory
+  // boundary. Read or replace the little-endian field in its 32-bit word.
+  if (Bytes < 4) {
+    const unsigned Offset = I.Lane * Bytes;
+    NdVar &Word = V[Offset / 4];
+    const auto Narrow = temp(Bytes);
+    if (!Load) {
+      emit(NdOp::SUBBYTES, Narrow, {Word, NdVar::scalar(Offset % 4, 4)});
+      emit(NdOp::STORE, {}, {Base, Narrow});
+      pop(2);
+      return llvm::Error::success();
+    }
+    emit(NdOp::LOAD, Narrow, {Base});
+    const auto Extended = temp(4);
+    emit(NdOp::INT_ZEXT, Extended, {Narrow});
+    if (Splat) {
+      const auto Broadcast = temp(4);
+      emit(NdOp::INT_MULT, Broadcast,
+           {Extended, NdVar::scalar(Bytes == 1 ? 0x01010101 : 0x00010001, 4)});
+      V.fill(Broadcast);
+    } else {
+      const unsigned Shift = (Offset % 4) * 8;
+      const uint32_t Mask = (Bytes == 1 ? 0xffu : 0xffffu) << Shift;
+      const auto Rest = temp(4), Field = temp(4);
+      emit(NdOp::INT_AND, Rest, {Word, NdVar::scalar(~Mask, 4)});
+      emit(NdOp::INT_LEFT, Field, {Extended, NdVar::scalar(Shift, 4)});
+      Word = temp(4);
+      emit(NdOp::INT_OR, Word, {Rest, Field});
+    }
+    pushVector(V, Depth + 1);
+    return llvm::Error::success();
+  }
   for (unsigned K = 0; K < Bytes / 4; ++K) {
     NdVar A = Base;
     if (K) {
@@ -1112,6 +1227,9 @@ llvm::Error Lowering::vectorMemory(const Instruction &I) {
     } else
       emit(NdOp::STORE, {}, {A, Word});
   }
+  if (Splat)
+    for (unsigned K = Bytes / 4; K < V.size(); ++K)
+      V[K] = V[K % (Bytes / 4)];
   if (Load)
     pushVector(V, Depth + 1);
   else
@@ -1120,12 +1238,19 @@ llvm::Error Lowering::vectorMemory(const Instruction &I) {
 }
 
 llvm::Error Lowering::vectorOp(const Instruction &I) {
+  if (I.AccessBytes)
+    return vectorMemory(I);
   const Opcode C = I.Code;
   Words R{};
   auto binary = [&](NdOp Op, NdVar A, NdVar B) {
     const NdVar V = temp(4);
     emit(Op, V, {A, B});
     return V;
+  };
+  const auto wideLane = [&](const Words &V, unsigned L) {
+    const auto Wide = temp(8);
+    emit(NdOp::CONCAT, Wide, {V[2 * L + 1], V[2 * L]});
+    return Wide;
   };
   unsigned Inputs = 1;
   switch (C) {
@@ -1155,14 +1280,6 @@ llvm::Error Lowering::vectorOp(const Instruction &I) {
     }
     break;
   }
-  case 0xFD00:
-  case 0xFD0B:
-  case 0xFD56:
-  case 0xFD5A:
-  case 0xFD5B:
-  case 0xFD5C:
-  case 0xFD5D:
-    return vectorMemory(I);
   case 0xFD0C:
     Inputs = 0;
     for (unsigned L = 0; L < 4; ++L)
@@ -1172,6 +1289,24 @@ llvm::Error Lowering::vectorOp(const Instruction &I) {
   case 0xFD13:
     R.fill(operand(0));
     break;
+  case 0xFD1D: {
+    const auto V = wideLane(vectorOperand(0), I.Lane);
+    pop(1);
+    push(I64, V);
+    return llvm::Error::success();
+  }
+  case 0xFDA4: {
+    const auto V = vectorOperand(0);
+    NdVar Mask = NdVar::scalar(0, 4);
+    for (unsigned L = 0; L < 4; ++L) {
+      const auto Bit = binary(NdOp::INT_RIGHT, V[L], NdVar::scalar(31, 4));
+      Mask = binary(NdOp::INT_OR, Mask,
+                    binary(NdOp::INT_LEFT, Bit, NdVar::scalar(L, 4)));
+    }
+    pop(1);
+    push(I32, Mask);
+    return llvm::Error::success();
+  }
   case 0xFD1B:
   case 0xFD1F: {
     // Snapshot the scalar before a following vector reuses the same height.
@@ -1223,6 +1358,40 @@ llvm::Error Lowering::vectorOp(const Instruction &I) {
     }
     break;
   }
+  case 0xFD87:
+  case 0xFD88:
+  case 0xFD89:
+  case 0xFD8A:
+  case 0xFDA7:
+  case 0xFDA8:
+  case 0xFDA9:
+  case 0xFDAA: {
+    const auto V = vectorOperand(0);
+    const unsigned Bytes = C < 0xFDA7 ? 1 : 2;
+    const unsigned Mode = C - (Bytes == 1 ? 0xFD87 : 0xFDA7);
+    const unsigned Half = Mode % 2;
+    const auto Extend = Mode < 2 ? NdOp::INT_SEXT : NdOp::INT_ZEXT;
+    // Each half contains two words. Widen every element before packing,
+    // including the upper byte of a pair whose lower byte is negative.
+    for (unsigned L = 0; L < 4; ++L) {
+      const auto Word = V[2 * Half + L / 2];
+      auto widen = [&](unsigned K) {
+        const auto Input = temp(Bytes), Output = temp(2 * Bytes);
+        emit(NdOp::SUBBYTES, Input, {Word, NdVar::scalar(2 * (L % 2) + K, 4)});
+        emit(Extend, Output, {Input});
+        return Output;
+      };
+      const auto Low = widen(0);
+      if (Bytes == 2)
+        R[L] = Low;
+      else {
+        const auto High = widen(1);
+        R[L] = temp(4);
+        emit(NdOp::CONCAT, R[L], {High, Low});
+      }
+    }
+    break;
+  }
   case 0xFDAB:
   case 0xFDAC:
   case 0xFDAD: {
@@ -1236,11 +1405,63 @@ llvm::Error Lowering::vectorOp(const Instruction &I) {
       R[L] = binary(Op, V[L], Shift);
     break;
   }
+  case 0xFD4D:
+  case 0xFDE1: {
+    // f32x4.neg flips only the sign bit, including for NaNs and zeros.
+    const auto V = vectorOperand(0);
+    const auto Mask = NdVar::scalar(C == 0xFD4D ? UINT32_MAX : 0x80000000u, 4);
+    for (unsigned L = 0; L < 4; ++L)
+      R[L] = binary(NdOp::INT_XOR, V[L], Mask);
+    break;
+  }
+  case 0xFD4F: {
+    Inputs = 2;
+    const auto A = vectorOperand(1), B = vectorOperand(0);
+    for (unsigned L = 0; L < 4; ++L) {
+      const auto Inverse = temp(4);
+      emit(NdOp::INT_NOT, Inverse, {B[L]});
+      R[L] = binary(NdOp::INT_AND, A[L], Inverse);
+    }
+    break;
+  }
+  case 0xFD5F: {
+    const auto V = vectorOperand(0);
+    for (unsigned L = 0; L < 2; ++L) {
+      const auto Double = temp(8);
+      emit(NdOp::FLOAT_FLOAT2FLOAT, Double, {V[L]});
+      for (unsigned K = 0; K < 2; ++K) {
+        R[2 * L + K] = temp(4);
+        emit(NdOp::SUBBYTES, R[2 * L + K], {Double, NdVar::scalar(4 * K, 4)});
+      }
+    }
+    break;
+  }
+  case 0xFDF8:
+  case 0xFDF9: {
+    // Use the scalar NaN and range checks at this stack height. Save each
+    // result in its own word before the next lane crosses the branch.
+    const auto Slot = vectorOperand(0);
+    pop(1);
+    Instruction Scalar{};
+    Scalar.Code = C == 0xFDF8 ? 0xFC00 : 0xFC01;
+    for (auto Word : Slot) {
+      push(F32, Word);
+      if (auto E = convert(Scalar))
+        return E;
+      emit(NdOp::COPY, Word, {operand(0)});
+      pop(1);
+    }
+    Stack.push_back(V128);
+    Values.push_back(std::nullopt);
+    return llvm::Error::success();
+  }
   case 0xFDE0:
+  case 0xFDE3:
   case 0xFDFA:
   case 0xFDFB: {
     const auto V = vectorOperand(0);
     const auto Op = C == 0xFDE0   ? NdOp::FLOAT_ABS
+                    : C == 0xFDE3 ? NdOp::FLOAT_SQRT
                     : C == 0xFDFA ? NdOp::FLOAT_INT2FLOAT
                                   : NdOp::FLOAT_UINT2FLOAT;
     for (unsigned L = 0; L < 4; ++L) {
@@ -1249,15 +1470,29 @@ llvm::Error Lowering::vectorOp(const Instruction &I) {
     }
     break;
   }
-  case 0xFD37: {
+  case 0xFD37:
+  case 0xFD43:
+  case 0xFD44:
+  case 0xFDD6: {
     Inputs = 2;
     const auto A = vectorOperand(1), B = vectorOperand(0);
-    for (unsigned L = 0; L < 4; ++L) {
+    const bool Wide = C == 0xFDD6;
+    for (unsigned L = 0; L < (Wide ? 2u : 4u); ++L) {
       const NdVar Truth = temp(1);
-      emit(NdOp::INT_EQUAL, Truth, {A[L], B[L]});
-      R[L] = temp(4);
-      emit(NdOp::SELECT, R[L],
+      if (Wide)
+        emit(NdOp::INT_EQUAL, Truth, {wideLane(A, L), wideLane(B, L)});
+      else if (C == 0xFD37)
+        emit(NdOp::INT_EQUAL, Truth, {A[L], B[L]});
+      else
+        emit(NdOp::FLOAT_LESS, Truth,
+             {C == 0xFD43 ? A[L] : B[L], C == 0xFD43 ? B[L] : A[L]});
+      const NdVar Mask = temp(4);
+      emit(NdOp::SELECT, Mask,
            {Truth, NdVar::scalar(0xFFFFFFFF, 4), NdVar::scalar(0, 4)});
+      if (Wide)
+        R[2 * L] = R[2 * L + 1] = Mask;
+      else
+        R[L] = Mask;
     }
     break;
   }
@@ -1539,12 +1774,24 @@ llvm::Error Lowering::instruction(const Instruction &I, uint32_t Index) {
            {NdVar::cst(WasmLayout::functionAddress(M, I.Index), 8)});
     else
       emit(NdOp::INDIR_CALL, {}, {Target});
-    if (Carried->Result) {
-      const NdVar R = temp(Carried->Result->ValueBytes);
-      emit(NdOp::COPY, R, {location(*Carried->Result)});
+    if (Carried->Results.size() == 2) {
+      Words Parts;
+      for (unsigned N = 0; N < 4; ++N) {
+        Parts[N] = temp(4);
+        emit(
+            NdOp::SUBBYTES, Parts[N],
+            {location(Carried->Results[N / 2]), NdVar::scalar((N % 2) * 4, 4)});
+      }
+      pushVector(Parts, 0);
+    } else if (!Carried->Results.empty()) {
+      const auto &Result = Carried->Results.front();
+      const NdVar R = temp(Result.ValueBytes);
+      emit(NdOp::COPY, R, {location(Result)});
       push(Callee->Results.front(), R);
     }
-    if (Protected) {
+    if (Protected || Relay ||
+        (C == 0x10 ? Flow.Relays.count(I.Index)
+                   : Flow.RelayTypes.count(M.TypeIdentities[I.Index]))) {
       // Preserve the ordinary result before the carrier reads the other
       // exit. The handler sees only the prefix below try and its payload.
       spill();
@@ -1842,6 +2089,8 @@ llvm::Expected<LowFunc> Lowering::run() {
   // pointer.
   uint64_t Outgoing = 0;
   for (const Instruction &I : Code.Instructions) {
+    if (I.Code == 0x09)
+      Rethrown.insert(I.Targets.front());
     if (I.Code != 0x10 && I.Code != 0x11)
       continue;
     auto Carried =
@@ -2022,8 +2271,11 @@ carrierSignature(const FunctionType &Type) {
   ABI.HasExplicitABI = true;
   ABI.ReturnType = Type.Results.empty() ? NdType::makeVoid()
                                         : sourceType(Type.Results.front());
-  if (Carried->Result)
-    ABI.ReturnLocation = *Carried->Result;
+  if (Carried->Results.size() == 2)
+    ABI.ReturnComponents.assign(Carried->Results.begin(),
+                                Carried->Results.end());
+  else if (!Carried->Results.empty())
+    ABI.ReturnLocation = Carried->Results.front();
   for (const auto &[K, Word, L] : Carried->Params) {
     SourceParameterTypeHint P;
     P.Name = "a" + std::to_string(K);
@@ -2036,8 +2288,8 @@ carrierSignature(const FunctionType &Type) {
   return ABI;
 }
 
-llvm::Expected<LowFunc> lowerFunction(const Module &M,
-                                      const FunctionCode &Code) {
+llvm::Expected<LowFunc> lowerFunction(const Module &M, const FunctionCode &Code,
+                                      const ExceptionFlow &Flow) {
   const FunctionType *Type = M.functionType(Code.Function);
   if (!Type)
     return fail("function " + llvm::Twine(Code.Function) + " has no type");
@@ -2046,7 +2298,7 @@ llvm::Expected<LowFunc> lowerFunction(const Module &M,
     return Carried.takeError();
   if (auto E = numbers(Code.Locals, "local", true))
     return std::move(E);
-  Lowering L(M, Code, *Type, std::move(*Carried));
+  Lowering L(M, Code, *Type, std::move(*Carried), Flow);
   return L.run();
 }
 

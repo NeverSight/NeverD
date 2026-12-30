@@ -114,10 +114,28 @@ void WorkspaceScreen::workspaceSettings() {
 void WorkspaceScreen::workspaceAccess() {
   const auto prefsPath = appearance::filePath(Client.dataDirectory());
   const auto prefs = QJsonObject::fromVariantMap(appearance::read(prefsPath));
+  const auto project = Client.activeProject();
+  const auto id = field(project, "id");
+  const auto original = field(project, "objectApprovalMode");
+  const QStringList modes{"inherit", "ask", "allow", "deny"};
+  const QStringList names{
+      guiText("WorkspaceSettings", "Use workspace default"),
+      guiText("WorkspaceSettings", "Require approval each time"),
+      guiText("WorkspaceSettings", "Allow automatically"),
+      guiText("WorkspaceSettings", "Decline automatically")};
+  const auto label = guiText("WorkspaceSettings", "This project: %1")
+                         .arg(field(project, "name"));
+  const bool supported = !id.isEmpty() && modes.contains(original);
+  auto workspace = guiText("WorkspaceSettings", "Analysis objects added by AI");
+  if (supported)
+    workspace =
+        guiText("WorkspaceSettings", "Workspace default") + "  ·  " + workspace;
   options(
       {guiText("WorkspaceSettings", "General"),
        {{"sharing", Client.sharing()},
-        {"objects", Client.autoAddAnalysisObjects()},
+        {"objects", Client.autoAddAnalysisObjects() ? "allow" : "ask"},
+        {"projectMode", original},
+        {"hasProjectMode", supported},
         {"path", Client.guiPath()},
         {"use", Client.useMemory()},
         {"generate", Client.generateMemory()},
@@ -129,9 +147,9 @@ void WorkspaceScreen::workspaceAccess() {
         {"generate",
          guiText("WorkspaceSettings",
                  "Organize long-term memory automatically when idle")},
-        {"objects",
-         guiText("WorkspaceSettings", "Analysis objects added by AI") +
-             "  ·  " + guiText("WorkspaceSettings", "Allow automatically")},
+        {"objects", workspace, {"ask", "allow"}, names.mid(1, 2)},
+        {"projectMode", label, modes, names, false, PathKind::None,
+         "hasProjectMode"},
         {"followUp",
          guiText("WorkspaceSettings", "Enter while a task is running"),
          {"queue", "steer"},
@@ -144,20 +162,29 @@ void WorkspaceScreen::workspaceAccess() {
          false,
          PathKind::File}},
        guiText("WorkspaceSettings", "Save settings"),
-       [this, prefsPath, prefs](const QVariantMap &data) {
+       [this, prefsPath, prefs, project, id, original, label, workspace, modes,
+        names](const QVariantMap &data) {
          const auto sharing = data.value("sharing").toBool(),
-                    objects = data.value("objects").toBool();
+                    objects = field(data, "objects") == "allow";
          const auto use = data.value("use").toBool(),
                     generate = data.value("generate").toBool();
          const auto path = field(data, "path");
          const auto followUp = field(data, "followUp");
+         const auto mode = field(data, "projectMode");
+         const bool projectChange = mode != original;
          auto apply = [this, sharing, objects, use, generate, path, prefsPath,
-                       prefs, followUp] {
-           if ((sharing != Client.sharing() ||
-                objects != Client.autoAddAnalysisObjects() ||
-                path != Client.guiPath()) &&
-               !Client.updateWorkspaceSettings(sharing, Client.lightTheme(),
-                                               path, objects))
+                       prefs, followUp, mode, id, projectChange] {
+           // The runtime persists the default and override atomically, and
+           // rejects a form bound to a project that is no longer active.
+           if (projectChange) {
+             if (!Client.updateProjectWorkspaceSettings(
+                     sharing, Client.lightTheme(), path, objects, id, mode))
+               return;
+           } else if ((sharing != Client.sharing() ||
+                       objects != Client.autoAddAnalysisObjects() ||
+                       path != Client.guiPath()) &&
+                      !Client.updateWorkspaceSettings(
+                          sharing, Client.lightTheme(), path, objects))
              return;
            if ((use != Client.useMemory() ||
                 generate != Client.generateMemory()) &&
@@ -174,11 +201,13 @@ void WorkspaceScreen::workspaceAccess() {
            chat();
          };
          QStringList changes;
-         if (objects && !Client.autoAddAnalysisObjects())
-           changes << guiText("WorkspaceSettings",
-                              "Analysis objects added by AI") +
-                          "  ·  " +
-                          guiText("WorkspaceSettings", "Allow automatically");
+         if (projectChange)
+           changes << label + "\n" + field(project, "directory") + "\n" +
+                          guiText("WorkspaceSettings",
+                                  "Analysis objects added by AI") +
+                          "  ·  " + names.value(modes.indexOf(mode));
+         if (objects != Client.autoAddAnalysisObjects())
+           changes << workspace + "\n" + names.at(objects ? 2 : 1);
          if (sharing && !Client.sharing())
            changes << guiText("WorkspaceSettings",
                               "Share analysis object memory across projects");

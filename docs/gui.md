@@ -85,11 +85,10 @@ set `NEVERD_ENGINE_LIBRARY` to the runtime DLL and `NEVERD_ENGINE_IMPLIB` to its
 matching import `.lib`; make runtime dependencies available alongside the
 worker.
 
-Open a binary or a project with **File → Open**, or drag one file from
-the system file manager onto the quick-start dialog, workbench or a floating
-view. File drops use the same open workflow. Drop one existing file at a time;
-directories and web URLs are not opened. Opening by drag and drop leaves the
-source file in place.
+Open a binary or a project with **File → Open**, or drag it from the system
+file manager onto Quick Start, the workbench or a floating view. A folder,
+a pair of binaries or saved reports can open a [review tab](#layout) instead.
+Drops leave the originals in place. Web URLs are not accepted.
 
 Drag a [Lua](lua-recovery.md), [Java](jvm-recovery.md) or
 [Python](python-recovery.md) file onto Quick Start or the workbench. For a JAR
@@ -148,11 +147,12 @@ binary and a database packed from it are separate copies with locks of their
 own, so two workbenches can have one each; **File → Save** asks before it replaces
 what another wrote into the database.
 
-With a program open, **File → Open**, a recent file in the File menu and a dropped
-file go to a workbench of their own, as IDA's do under its default
-`OPEN_IDB_IN_NEW_WINDOW`, and this one stays as it is, unsaved edits included. For
-**File → Open** and a drop the new workbench asks how to load the file, and closes
-if that is declined (`neverd-gui --ask-loader FILE`). A file another workbench has
+By default, **File → Open**, the File menu's recent list and a drop open
+a second program in its own workbench.
+As in IDA with its default `OPEN_IDB_IN_NEW_WINDOW`, the first workbench stays
+as it is, unsaved edits included. For **File → Open** and a drop, the new
+workbench asks how to load the file and closes if you decline
+(`neverd-gui --ask-loader FILE`). A file another workbench has
 open brings that workbench to the front instead of starting one that could not
 have it, and the program this workbench has reopens here. **File → Quick start**
 over the workbench replaces the program here, asking first about unsaved changes,
@@ -279,8 +279,51 @@ worker never links the test engine.
 
 ## Layout
 
-**File → Offline package review** opens a separate modeless evidence workbench.
-Preview/capture a local file or directory, select a manifest/lock file or an
+Choose **Review tools** in Quick Start or **View → Review tools** in the
+workbench. Each tool opens a dockable tab without replacing the current
+program. Closing the tab hides it. Use the same menu to return.
+
+By default, local drops on Quick Start or the workbench open these tabs:
+
+- If there is no open target, a folder or a single `.o`, `.obj`, `.a` or
+  `.lib` opens **Object Inspector**. Use **File → Open** to load an object
+  as a program instead.
+- **Offline package review** previews `package.json`, `package-lock.json`,
+  `npm-shrinkwrap.json` and tar, tgz or zip packages. A `.ndreview` file
+  loads a journal without applying it.
+- Two distinct binaries or object files open the
+  [Binary comparison](binary-diff.md) tab (**Compare binaries** in the menu).
+  **Primary** and **Secondary** follow drop order. You can also drop a file
+  on either field. Check both before choosing **Compare**.
+- One or more `.nddiff` reports go to the
+  [Version comparison graph](binary-diff-lineage.md). A `.ndlineage` file
+  reopens a saved graph. To reopen a report with its original inputs instead,
+  drop it directly on **Binary comparison**.
+
+In the workbench tab, capture makes the evidence controls available.
+The filename suggests the container or manifest format. Check the selection
+before inspecting an archive or assessing a manifest. Previewing a second
+package alone does not change the current report.
+
+**Swap sides** exchanges both paths, formats and image bases before a run.
+After a binary comparison, select a function pair. The two instruction
+listings scroll together. With either listing focused, **F8** and **Shift+F8**
+move to the next or previous changed instruction in that pair, wrapping
+at the end. For saved reports, **Compare snapshots** shows both sides of the
+selected report. **Differences only** hides matching fields on both sides;
+the comparison uses full values even for shortened digests. In a package assessment,
+select a finding to read **Details** or JSON. Use **Inputs**
+to show the original settings again.
+
+After saving the comparison, **Add to version graph** opens the saved revision
+in the version tab. It does not submit review drafts.
+
+Review details open in the same comparison tab. Choose **Back** or press
+Esc to return one page at a time. A draft stays in memory; going back
+does not submit it.
+
+In **Offline package review**, drop a file or folder on the pane, choose
+**Capture preview**, then select a manifest/lock file or an
 available tar/tgz/zip member, and optionally select captured registry declarations.
 For a loose manifest, archive controls stay out of the way. Choose an archive
 in **Container** to show **Inspect archive** and **Manifest member**.
@@ -328,8 +371,8 @@ then choose **Clear history**. Only a file row offers actions on that file.
 Confirm to forget recent paths and opening times. **Cancel** is the default:
 pressing Enter or Esc when the question opens keeps the list. Files on disk
 and the separate jump history are unaffected.
-When the list is empty, **New** is the default. A file dragged over the dialog shows that a
-drop opens it. **Display at startup** decides whether the next
+When the list is empty, **New** is the default. Drag files over Quick Start
+to see where they will open. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
 workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
@@ -559,7 +602,11 @@ in the command palette. The page has no file picker buttons.
 
 Right-click a writable row and choose **Edit value**, double-click it, or
 press **F2**. Enter accepts the value in the table; Escape cancels. **Save
-As…** writes a validated copy to a new path, never over the source.
+As…** writes a validated copy to a new path, never over the source. Enter
+header values in decimal or hexadecimal (0x prefix). For a PE with a
+certificate table, saving requires confirmation because changing the copy
+can invalidate its signature. **Compare with original** opens supported
+saved pairs in the workbench without replacing the current target.
 
 In a narrow inspector, commands move below the filter and the page range
 stays beside **Previous** and **Next**. Scroll the field table horizontally
@@ -837,7 +884,12 @@ The declarations and an LLVM view's attributes and metadata also carry the gutte
 triangle on their first line, as a brace block does: a click there opens
 them or folds them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
-double-clicking it goes there. Hovering the name of an import a call names
+double-clicking it goes there. Double-click a NeverD inline helper such as
+`neverd_x86_write_mxcsr` to unfold the declarations and jump to its definition
+in the same pane. Press **Esc** to return to the exact call site, restoring
+the scroll position and whether the declarations were folded. Click **Forward**
+or press **Ctrl+Enter** to revisit the helper definition. Hovering the name of
+an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already
 shows (`int32_t(char* __s1, char* __s2)` on `strcmp`), and under it each
 parameter after where it is passed (`rdi  char *__s1`); the hint goes once the
@@ -1553,13 +1605,19 @@ beside **Close** when a report is available. If you cancel a later page
 request, you can still go back. The previous report is no longer
 offered for export.
 
+In **Offline package review**, **Binary comparison** and
+**Version comparison graph**, Ctrl+F focuses the filter and Ctrl+S opens
+the tab's save command when available, rather than saving the program.
+
 In Binary comparison, commands for a function pair appear once a
 comparison is available and wrap in groups as the pane narrows.
 Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,
 scroll the table horizontally to see the other side.
 
-In the version comparison graph, selecting a report highlights its line.
+In the version comparison graph, the snapshot list moves above the other
+views in a narrow pane. In **Graph / sources**, use `Ctrl++` and `Ctrl+-` to
+zoom and `Ctrl+0` to fit the diagram. Selecting a report highlights its line.
 The selected snapshot has a separate outline. Selecting either keeps the
 current zoom. Positions do not indicate release order. A long snapshot name
 shows its beginning and end. Hover over the node for its full name and ID.

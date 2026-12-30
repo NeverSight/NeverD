@@ -144,6 +144,8 @@ HARNESS_ACTION(bool, selectSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(void, selectObject, (const QString &id), (id))
 HARNESS_ACTION(void, addObject, (const QString &path), (path))
+HARNESS_ACTION(bool, rememberAnalysisObjectApproval,
+               (const QString &id, bool allow), (id, allow))
 HARNESS_ACTION(bool, resolveAnalysisObjectApproval,
                (const QString &id, bool allow), (id, allow))
 HARNESS_ACTION(void, relocateObject,
@@ -191,6 +193,11 @@ HARNESS_ACTION(QVariantMap, promptSettingsFor, (const QVariantMap &target),
                (target))
 HARNESS_ACTION(bool, updatePromptSettings, (const QVariantMap &changes),
                (changes))
+HARNESS_ACTION(bool, updateProjectWorkspaceSettings,
+               (bool sharing, bool lightTheme, const QString &guiPath,
+                bool autoAddObjects, const QString &projectId,
+                const QString &mode),
+               (sharing, lightTheme, guiPath, autoAddObjects, projectId, mode))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
                (bool sharing, bool lightTheme, const QString &guiPath,
                 bool autoAddObjects),
@@ -258,6 +265,14 @@ HARNESS_ACTION(QVariantMap, usageReport, (bool side, const QVariantMap &tariff),
 HARNESS_ACTION(bool, manageCompaction,
                (bool side, const QString &runId, const QString &action),
                (side, runId, action))
+HARNESS_ACTION(bool, regenerateAnswer,
+               (const QString &answerId, bool side), (answerId, side))
+HARNESS_ACTION(bool, editAndResend,
+               (const QString &questionId, const QString &text, bool side),
+               (questionId, text, side))
+HARNESS_ACTION(bool, selectReplyVersion,
+               (const QString &answerId, int index, bool side),
+               (answerId, index, side))
 HARNESS_ACTION(bool, editMessage,
                (const QString &id, const QString &text, bool side),
                (id, text, side))

@@ -6,6 +6,7 @@
 
 #include "ChatImages.h"
 
+#include "ChatDialog.h"
 #include "Config.h"
 #include "client/ImageInput.h"
 
@@ -33,7 +34,6 @@ void preview(QWidget *parent, const QPixmap &pixmap, const ChatImage &image,
              std::function<void(const ChatImage &)> attach) {
   auto *dialog = new QDialog(parent);
   dialog->setObjectName("NeverDHarnessImagePreview");
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle(image.Title);
   auto *layout = new QVBoxLayout(dialog);
   auto *area = new QScrollArea(dialog);
@@ -72,7 +72,7 @@ void preview(QWidget *parent, const QPixmap &pixmap, const ChatImage &image,
   const auto limit = parent->screen()->availableSize() * 0.85;
   dialog->resize(
       (pixmap.size() + QSize(36, 84)).expandedTo({410, 240}).boundedTo(limit));
-  dialog->open();
+  showChatDialog(*dialog);
   resizePreview(false);
 }
 

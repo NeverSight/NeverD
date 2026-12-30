@@ -400,7 +400,6 @@ SheetDialog {
                 Layout.alignment: Qt.AlignTop
                 hint: qsTr("Refresh")
                 glyph: "refresh"
-                glyphColor: Theme.resultInk
                 onClicked: dialog.manage(["list"])
             }
         }
@@ -671,7 +670,6 @@ SheetDialog {
                         objectName: "browseTool"
                         field: program
                         glyph: dialog.page === "plugin" ? "file" : "open"
-                        glyphColor: dialog.page === "plugin" ? Theme.chrome("IconFile") : Theme.folderInk
                     }
                 }
                 Label {
@@ -690,7 +688,6 @@ SheetDialog {
                         objectName: "browseCatalog"
                         field: catalog
                         glyph: "outline"
-                        glyphColor: Theme.resultInk
                     }
                 }
                 Label {
@@ -743,7 +740,7 @@ SheetDialog {
                     id: addArgument
                     objectName: "addToolArgument"
                     visible: dialog.page === "mcp"
-                    glyph: "plus"; glyphColor: Theme.activityInk; text: qsTr("Add argument")
+                    glyph: "plus"; text: qsTr("Add argument")
                     onClicked: argumentsList.append({value: ""})
                 }
             }
@@ -1026,7 +1023,6 @@ SheetDialog {
                 // Let the link elide before it widens the list and hides Close.
                 Layout.maximumWidth: Math.max(0, dialog.availableWidth - back.implicitWidth - 2 * footer.spacing)
                 glyph: "link"; text: qsTr("Connect external clients…")
-                glyphColor: Theme.workbenchInk
                 enabled: !!dialog.gateway
                 onClicked: dialog.changePage("gateway")
             }

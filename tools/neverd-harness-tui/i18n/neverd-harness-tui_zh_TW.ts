@@ -4,6 +4,10 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>沿用原問題的上下文重新傳送？目前的草稿會保留。切回原答案即可查看當時的追問。</translation>
+    </message>
+    <message>
       <source>Cannot read the collaboration profile.</source>
       <translation>無法讀取協作設定檔。</translation>
     </message>

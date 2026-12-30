@@ -82,8 +82,10 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
         (mode == "rewind" && (role != "user" || state != "saved" ||
                               !field(row, "goalId").isEmpty())))
       continue;
-    if (mode == "edit" && (running() || Client.reviewBusy() ||
-                           (state != "saved" && state != "succeeded")))
+    if (mode == "edit" &&
+        (running() || Client.reviewBusy() || !field(row, "goalId").isEmpty() ||
+         row.value("inherited").toBool() ||
+         (state != "saved" && state != "succeeded")))
       continue;
     if (Located && field(row, "id") == Located->Id)
       Selected = static_cast<int>(Choices.size());
@@ -162,6 +164,7 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
     choose(guiText("ExecutionView", "Execution"),
            [this, run] { execution(run); });
   }
+  replyActions(row);
   for (const auto &item : context) {
     const auto value = item.toMap();
     if (photoOnly && !Selected && field(value, "kind") == "image")
@@ -231,7 +234,8 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
                askInSideChat(text, [this, row] { messageActions(row); });
              });
   }
-  if (!running() && !Client.reviewBusy() &&
+  if (!running() && !Client.reviewBusy() && field(row, "goalId").isEmpty() &&
+      !row.value("inherited").toBool() &&
       (status == "saved" || status == "succeeded"))
     choose(guiText("ChatTranscript", "Edit message"),
            [this, row] { editMessage(row); });
@@ -268,6 +272,126 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
       });
     }
   }
+}
+
+void WorkspaceScreen::replyActions(const QVariantMap &row) {
+  // Only the runtime can identify a replaceable pair. Older runtimes and
+  // one-off updates don't supply replyQuestionId.
+  const bool answer = field(row, "role") == "assistant";
+  const auto questionId = field(row, answer ? "replyQuestionId" : "id");
+  if (questionId.isEmpty() || Ticket || running() || Client.running() ||
+      Client.reviewBusy() || !pending().empty() ||
+      !Client.pendingInputs().empty())
+    return;
+  for (const auto &side : Client.sideChats())
+    if (side.toMap().value("running").toBool())
+      return;
+  for (qsizetype i = 1; i < Messages.size(); ++i) {
+    const auto reply = Messages[i].toMap();
+    if (field(reply, "replyQuestionId") != questionId)
+      continue;
+    const auto question = Messages[i - 1].toMap();
+    const auto id = field(reply, "id");
+    if (field(question, "id") != questionId ||
+        (answer && id != field(row, "id")))
+      return;
+    if (answer) {
+      const int current = reply.value("replyVersion").toInt();
+      const int total = reply.value("replyVersionCount").toInt();
+      const auto version = [this, id, i, total](const QString &label,
+                                                int number) {
+        choose(label + "  ·  " + QString::number(number) + "/" +
+                   QString::number(total),
+               [this, key = chatKey(), id, i, number] {
+                 if (chatKey() != key ||
+                     !Client.selectReplyVersion(id, number - 1, isSide())) {
+                   Feedback = guiText("Main", "Operation not completed");
+                   return;
+                 }
+                 // Switching replaces the rest of the conversation. Keep the
+                 // selected answer in view and bind F4 to its own run.
+                 refreshMessages();
+                 jumpTo(Messages.value(i).toMap());
+               });
+      };
+      if (current > 1)
+        version(guiText("ChatTranscript", "Previous answer"), current - 1);
+      if (current > 0 && current < total)
+        version(guiText("ChatTranscript", "Next answer"), current + 1);
+      choose(guiText("ChatTranscript", "Regenerate answer"),
+             [this, row, question] { reviewReply(row, question); });
+    }
+    choose(guiText("ChatTranscript", "Edit and resend"), [this, row, question] {
+      editQuestion(row, question, field(question, "text"));
+    });
+    return;
+  }
+}
+
+void WorkspaceScreen::editQuestion(QVariantMap origin, QVariantMap question,
+                                   QString text) {
+  edit(guiText("ChatTranscript", "Edit and resend"), std::move(text),
+       [this, origin, question](const QString &replacement) {
+         if (replacement.trimmed().isEmpty()) {
+           Feedback =
+               guiText("ChatTranscript", "Could not resend this question.");
+           return false;
+         }
+         reviewReply(origin, question, replacement);
+         return false;
+       });
+  Back = [this, origin] { messageActions(origin); };
+}
+
+void WorkspaceScreen::reviewReply(QVariantMap origin, QVariantMap question,
+                                  std::optional<QString> replacement) {
+  const auto title = replacement
+                         ? guiText("ChatTranscript", "Edit and resend")
+                         : guiText("ChatTranscript", "Regenerate answer");
+  auto preview = question;
+  if (replacement)
+    preview["text"] = *replacement;
+  QStringList summary{
+      TerminalText::tr("Send again with the original context? Your draft stays "
+                       "here. Switch back "
+                       "to the previous answer to see its follow-ups.")};
+  for (const auto &item : question.value("context").toList()) {
+    const auto name = field(item.toMap(), "title");
+    if (!name.isEmpty())
+      summary << "↳ " + name;
+  }
+  summary << "\n" + inputSummary(preview);
+  auto back = [this, origin, question, replacement] {
+    if (replacement)
+      editQuestion(origin, question, *replacement);
+    else
+      messageActions(origin);
+  };
+  confirm(
+      title, summary.join('\n'),
+      [this, key = chatKey(), question, answerId = field(origin, "id"),
+       replacement, back] {
+        if (key != chatKey()) {
+          chat();
+          Feedback = guiText("Main", "Operation not completed");
+          return;
+        }
+        const bool started = replacement
+                                 ? Client.editAndResend(field(question, "id"),
+                                                        *replacement, isSide())
+                                 : Client.regenerateAnswer(answerId, isSide());
+        if (!started) {
+          back();
+          Feedback =
+              guiText("ChatTranscript", "Could not resend this question.");
+          return;
+        }
+        Located.reset();
+        Follow = true;
+        refreshMessages();
+        chat();
+      },
+      back);
 }
 
 void WorkspaceScreen::editMessage(QVariantMap row) {

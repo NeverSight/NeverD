@@ -147,6 +147,7 @@ private:
   Instruction &current() { return Code.Instructions.back(); }
 
   void push(Operand V) {
+    current().PushesValue = true;
     Values.push_back(V);
     Code.MaxHeight = std::max(Code.MaxHeight, uint32_t(Values.size()));
   }
@@ -697,19 +698,28 @@ llvm::Error Validator::instruction(Opcode C) {
   }
   case 0xFD1B:   // i32x4.extract_lane
   case 0xFD1C:   // i32x4.replace_lane
+  case 0xFD1D:   // i64x2.extract_lane
   case 0xFD1F:   // f32x4.extract_lane
   case 0xFD20:   // f32x4.replace_lane
+  case 0xFD54:   // v128.load8_lane
+  case 0xFD55:   // v128.load16_lane
   case 0xFD56:   // v128.load32_lane
+  case 0xFD57:   // v128.load64_lane
+  case 0xFD58:   // v128.store8_lane
+  case 0xFD59:   // v128.store16_lane
   case 0xFD5A:   // v128.store32_lane
   case 0xFD5B: { // v128.store64_lane
-    const unsigned Width = C == 0xFD5B ? 8 : 4;
-    if (C >= 0xFD56) {
-      const bool Load = C == 0xFD56;
+    const bool Memory = C >= 0xFD54;
+    const unsigned Width = Memory        ? 1u << ((C - 0xFD54) % 4)
+                           : C == 0xFD1D ? 8
+                                         : 4;
+    if (Memory) {
+      const bool Load = C < 0xFD58;
       if (auto E = memoryAccess(Signature{1, V128, {}, Width, Load, !Load}))
         return E;
     } else {
       const bool Replace = C == 0xFD1C || C == 0xFD20;
-      const ValueType Scalar = C < 0xFD1F ? I32 : F32;
+      const ValueType Scalar = C == 0xFD1D ? I64 : C < 0xFD1F ? I32 : F32;
       if (Replace)
         if (auto V = pop(Scalar); !V)
           return V.takeError();

@@ -663,9 +663,18 @@ void WorkspaceScreen::showOptions(int focus) {
       text = value.toBool() ? "[✓]" : "[ ]";
     else if (const auto index = row.Values.indexOf(text); index >= 0)
       text = row.Names.value(index, text);
-    choose(row.Label + "   ·   " + (text.isEmpty() ? "—" : text.simplified()),
+    // Keep switches and choices lined up. Searching still accepts the value,
+    // even if the terminal is too narrow for both columns.
+    const auto display =
+        text.isEmpty() ? QStringLiteral("—") : text.simplified();
+    const bool choice =
+        value.typeId() == QMetaType::Bool || !row.Values.isEmpty();
+    choose(choice ? row.Label : row.Label + "   ·   " + display,
            [this, i] { editOption(i); });
-    if (row.Path == PathKind::File)
+    if (choice) {
+      Choices.back().Trailing = display;
+      Choices.back().Aliases = display;
+    } else if (row.Path == PathKind::File)
       Choices.back().FullTitle = text.simplified();
   }
   choose("F5   " + Sheet.ApplyLabel, [this] { applyOptions(); });

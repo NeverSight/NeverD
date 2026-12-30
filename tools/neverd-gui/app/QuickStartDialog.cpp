@@ -487,6 +487,7 @@ public:
   QLabel *heading = new QLabel(this);
   QLabel *count = new QLabel(this);
   QToolButton *pick = new QToolButton(this);
+  QToolButton *review = nullptr;
 
 protected:
   void resizeEvent(QResizeEvent *event) override {
@@ -495,9 +496,21 @@ protected:
     const int labels =
         heading->fontMetrics().horizontalAdvance(heading->text()) +
         count->sizeHint().width();
-    const int available = width() - layout()->contentsMargins().left() -
-                          layout()->contentsMargins().right() -
-                          2 * layout()->spacing();
+    int available = width() - layout()->contentsMargins().left() -
+                    layout()->contentsMargins().right() -
+                    2 * layout()->spacing();
+    if (review) {
+      if (review->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
+        reviewWidth_ = review->sizeHint().width();
+      available -= layout()->spacing();
+      review->setToolButtonStyle(labels + reviewWidth_ +
+                                             pick->iconSize().width() +
+                                             layout()->spacing() * 2 <=
+                                         available
+                                     ? Qt::ToolButtonTextBesideIcon
+                                     : Qt::ToolButtonIconOnly);
+      available -= review->sizeHint().width();
+    }
     pick->setToolButtonStyle(labels + labelledWidth_ <= available
                                  ? Qt::ToolButtonTextBesideIcon
                                  : Qt::ToolButtonIconOnly);
@@ -506,6 +519,7 @@ protected:
 
 private:
   int labelledWidth_ = 0;
+  int reviewWidth_ = 0;
 };
 
 /// The recent files, with a word of what belongs there while it is empty.
@@ -569,7 +583,7 @@ protected:
   }
 };
 
-/// What dropping the file dragged over the dialog does: open it.
+/// Show the destination of the drag without opening or parsing any input.
 class DropVeil final : public QWidget {
 public:
   explicit DropVeil(QWidget *parent) : QWidget(parent) {
@@ -606,17 +620,19 @@ protected:
     const QFont font = sized(this->font(), EmptyPixels, QFont::DemiBold);
     painter.setFont(font);
     painter.setPen(chrome("QuickStartTitle"));
-    painter.drawText(
-        QRect(0, center.y() + 12, width(), QFontMetrics(font).height()),
-        Qt::AlignCenter,
-        QCoreApplication::translate("neverd::gui::QuickStartDialog",
-                                    "Drop a file here to open it"));
+    constexpr int inset =
+        ::neverd::limits::gui_config::kQuickStartDialogDropInset;
+    painter.drawText(QRect(inset, center.y() + 12, width() - 2 * inset,
+                           height() - center.y() - inset),
+                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+                     accessibleName());
   }
 };
 
 } // namespace
 
-QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
+QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
+                                   QMenu *reviewTools)
     : QDialog(parent), pickFile_(std::move(pickFile)) {
   setObjectName(QStringLiteral("quickStartDialog"));
   setWindowTitle(tr("Quick start"));
@@ -750,6 +766,25 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   header->addWidget(count);
   header->addStretch();
   header->addWidget(pick);
+  if (reviewTools) {
+    // Host the popup on the greeting itself. Its actions are the very
+    // same commands as View > Review tools, including their enable state.
+    auto *review = bar->review = new QToolButton(bar);
+    review->setObjectName(QStringLiteral("quickStartReviews"));
+    review->setIcon(reviewTools->icon());
+    review->setIconSize(pick->iconSize());
+    review->setText(reviewTools->title());
+    review->setToolTip(review->text());
+    review->setAccessibleName(review->text());
+    review->setFocusPolicy(Qt::StrongFocus);
+    review->setAutoRaise(true);
+    review->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    review->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(review);
+    menu->addActions(reviewTools->actions());
+    review->setMenu(menu);
+    header->addWidget(review);
+  }
   filesLayout->addWidget(bar);
   auto *recentList = new RecentList(files);
   recentList->forget = [this] { removeSelected(); };
@@ -847,7 +882,14 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   });
 }
 
-void QuickStartDialog::showDropTarget(bool shown) {
+void QuickStartDialog::showDropTarget(bool shown, const QString &hint) {
+  if (shown) {
+    const auto text = hint.isEmpty() ? tr("Drop a file here to open it") : hint;
+    if (text != dropTarget_->accessibleName()) {
+      dropTarget_->setAccessibleName(text);
+      dropTarget_->update();
+    }
+  }
   dropTarget_->setGeometry(rect());
   dropTarget_->setVisible(shown);
   if (shown)

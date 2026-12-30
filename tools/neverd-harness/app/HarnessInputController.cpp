@@ -5,11 +5,14 @@
 //===----------------------------------------------------------------------===//
 #include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "ReplyVersions.h"
 #include "models/ProviderCodec.h"
+#include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "project/ImageStore.h"
 
 #include <QDir>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -77,11 +80,18 @@ bool reviseQueue(QJsonObject &conversation, const QString &id,
   return false;
 }
 
-QString messagePrompt(const QJsonObject &message) {
-  ConversationInput input;
-  input.Text = message["text"].toString();
-  input.Context = message["context"].toArray();
-  return input.prompt();
+// Stored as [question, reply, updates…]. Only delivered updates joined
+// the model input, and in the same order in which they were accepted.
+QList<qsizetype> turnInputs(const QJsonArray &messages, qsizetype replyIndex) {
+  QList<qsizetype> inputs{replyIndex - 1};
+  for (auto i = replyIndex + 1; i < messages.size(); ++i) {
+    const auto update = messages.at(i).toObject();
+    if (update["inputKind"] != "steer")
+      break;
+    if (update["role"] == "user" && update["status"] == "saved")
+      inputs.append(i);
+  }
+  return inputs;
 }
 
 // Only retained turns participate in future requests. Never reconstruct a
@@ -89,7 +99,16 @@ QString messagePrompt(const QJsonObject &message) {
 bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
                 qsizetype index, const QJsonObject &change) {
   const bool user = change["role"] == "user";
-  const auto replyIndex = user ? index + 1 : index;
+  // Presentation moves updates before the reply. Neither rendered
+  // positions nor repeated text identify which input to change.
+  auto replyIndex = index;
+  if (change["inputKind"] == "steer") {
+    while (replyIndex > 0 &&
+           messages.at(replyIndex).toObject()["inputKind"] == "steer")
+      --replyIndex;
+  } else if (user) {
+    ++replyIndex;
+  }
   if (replyIndex <= 0 || replyIndex >= messages.size())
     return false;
   const auto question = messages[replyIndex - 1].toObject();
@@ -98,6 +117,7 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
   if (run.isEmpty() || question["role"] != "user" ||
       reply["role"] != "assistant")
     return false;
+  auto inputs = turnInputs(messages, replyIndex);
   auto groups = context["groups"].toArray();
   // Older contexts have no turn IDs. Align from the retained tail and
   // require both original texts; never replace by a text search alone.
@@ -110,29 +130,60 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
   for (qsizetype i = 0; i < groups.size(); ++i) {
     auto group = groups[i].toObject();
     const bool requestOnly = group.value("requestOnly").toBool();
-    if (requestOnly && (!user || !group.contains("runId")))
+    if (requestOnly && !user)
       continue;
-    if (group.contains("runId")
-            ? group["runId"] != run
-            : (i != legacy || group["prompt"] != messagePrompt(question) ||
-               group["answer"] != reply["text"]))
+    if (group.contains("messageId")) {
+      // Restoring a reply version uses publicHistory: each earlier user
+      // input has its own request-only group, and only the last one is
+      // paired with the answer. Do not merge them or repeat an attachment.
+      const auto target = user ? index : inputs.last();
+      const auto key = target == inputs.last() ? reply["id"] : change["id"];
+      if (group["messageId"] != key)
+        continue;
+      inputs = {target};
+    } else if (group.contains("runId")) {
+      if (group["runId"] != run)
+        continue;
+    } else if (requestOnly || inputs.size() != 1 || i != legacy ||
+               group["prompt"] != messagePrompt(question) ||
+               group["answer"] != reply["text"]) {
       continue;
+    }
 
-    const auto prompt =
-        user ? messagePrompt(change) : group["prompt"].toString();
+    // Use the same order and retention anchor as live steering. Retire
+    // old tool/reasoning items without dropping the other public inputs.
+    QStringList prompts;
+    QJsonArray items;
+    for (const auto row : std::as_const(inputs)) {
+      const auto input = row == index ? change : messages.at(row).toObject();
+      const auto text = !user && inputs.size() == 1 ? group["prompt"].toString()
+                                                    : messagePrompt(input);
+      prompts.append(text);
+      if (!requestOnly) {
+        auto item = ProviderCodec::message("user", text);
+        const auto photos = images::references(input["context"].toArray());
+        if (!photos.isEmpty())
+          item["ndImages"] = photos;
+        items.append(item);
+      }
+    }
+    const auto prompt = prompts.join(HarnessLoop::FollowUpSeparator);
     const auto answer =
         user ? reply["text"].toString() : change["text"].toString();
     if (user)
       group.remove("protectedRange");
     group["prompt"] = prompt;
-    group["runId"] = run;
+    if (!group.contains("messageId"))
+      group["runId"] = run;
     if (requestOnly) {
       group["edited"] = true;
       group.remove("excerpt");
-    } else
+      items.append(ProviderCodec::message(
+          "user", HarnessLoop::historicalRequest(prompt, true)));
+    } else {
       group["answer"] = answer;
-    // The old tool calls and provider reasoning belong to the original
-    // exchange. Replay only the edited, public pair, as on a model switch.
+      items.append(ProviderCodec::message("assistant", answer));
+    }
     group.remove("requiresTextOnly");
     group.remove("pendingReport");
     group.remove("pendingEffect");
@@ -141,17 +192,6 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       context.remove("importFacts");
       context.remove("investigationNotes");
     }
-    QJsonArray items{ProviderCodec::message(
-        "user",
-        requestOnly ? HarnessLoop::historicalRequest(prompt, true) : prompt)};
-    const auto photos = images::references(question["context"].toArray());
-    if (!requestOnly && !photos.isEmpty()) {
-      auto item = items.first().toObject();
-      item["ndImages"] = photos;
-      items[0] = item;
-    }
-    if (!requestOnly)
-      items.append(ProviderCodec::message("assistant", answer));
     group["items"] = items;
     groups[i] = group;
     context["groups"] = groups;
@@ -194,11 +234,7 @@ bool saveMessageEdit(const Project &project, const QString &session,
     auto entry = messages[i].toObject();
     if (entry["id"] != id)
       continue;
-    if (entry.value("inherited").toBool() || entry["status"] == "snapshot" ||
-        entry["status"] == "running" || entry["status"] == "pending" ||
-        entry["status"] == "save_pending" ||
-        entry.value("inputKind") == "steer" ||
-        !entry.value("goalId").toString().isEmpty())
+    if (!editableMessage(entry))
       return false;
     if (entry["text"] == text)
       return true;
@@ -315,6 +351,8 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   qsizetype lastKept = 0;
   QString lastKind;
   QString branch, latest, reason;
+  QString turnKey;
+  qsizetype pairedInput = -1;
   bool retry = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
     const auto entry = messages[i].toObject();
@@ -334,11 +372,32 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     } else if (status == "succeeded")
       retry = false;
 
-    auto key = run.isEmpty() ? id : run;
-    if (user && !retained.contains(key) && i + 1 < messages.size()) {
-      const auto next = messages[i + 1].toObject();
-      if (next["role"] == "assistant")
-        key = next["runId"].toString(next["id"].toString());
+    // Match the same identities as reviseTurn, including after a version
+    // switch. A retained run covers all saved inputs. A restored reply
+    // covers only its final input; earlier inputs keep their own IDs.
+    auto key = id;
+    if (!user) {
+      if (retained.contains(run))
+        key = run;
+    } else {
+      if (entry["inputKind"] != "steer") {
+        turnKey.clear();
+        const auto next = i + 1 < messages.size()
+                              ? messages.at(i + 1).toObject()
+                              : QJsonObject{};
+        if (next["role"] == "assistant") {
+          turnKey = next["runId"].toString();
+          pairedInput = -1;
+          if (!retained.contains(turnKey) &&
+              retained.contains(next["id"].toString())) {
+            turnKey = next["id"].toString();
+            pairedInput = turnInputs(messages, i + 1).last();
+          }
+        }
+      }
+      if (status == "saved" && !turnKey.isEmpty() && !retained.contains(id) &&
+          (pairedInput < 0 || pairedInput == i))
+        key = turnKey;
     }
     const bool selectable =
         user ? status == "saved" : status == "succeeded" || status == "partial";
@@ -654,6 +713,126 @@ QVariantMap HarnessController::usageReport(bool side,
                               chatModel(side), tariff);
 }
 
+bool HarnessController::regenerateAnswer(const QString &answerId, bool side) {
+  return changeReply(answerId, side, std::nullopt, std::nullopt);
+}
+bool HarnessController::editAndResend(const QString &questionId,
+                                      const QString &text, bool side) {
+  return !text.trimmed().isEmpty() &&
+         changeReply(questionId, side, text, std::nullopt);
+}
+bool HarnessController::selectReplyVersion(const QString &answerId, int index,
+                                           bool side) {
+  return changeReply(answerId, side, std::nullopt, index);
+}
+
+bool HarnessController::changeReply(const QString &id, bool side,
+                                    const std::optional<QString> &edit,
+                                    const std::optional<int> &selection) {
+  const auto session = activeSession();
+  const auto *project = findProject(ActiveId);
+  auto *chat = side ? sideChat() : nullptr;
+  if (id.isEmpty() || !project || (side && !chat) || WorkbenchClient ||
+      !WorkbenchAttachment.isEmpty() || WritingProjects.contains(ActiveId) ||
+      !SessionIndexes.value(ActiveId).visible(session.Id) || reviewBusy() ||
+      sessionBusy(session, true))
+    return false;
+  auto revision = side ? chat->revisionSource() : activeConversation();
+  const auto rows = revision.value("messages").toArray();
+  qsizetype start = -1;
+  for (qsizetype i = 0; i < rows.size(); ++i) {
+    const auto row = rows.at(i).toObject();
+    const auto status = row.value("status");
+    if (status == "save_pending" || status == "pending" || status == "running")
+      return false;
+    if (row["id"] == id) {
+      if (start >= 0 || (!edit && i == 0))
+        return false;
+      start = edit ? i : i - 1;
+    }
+  }
+  if (start < 0 || start + 1 >= rows.size())
+    return false;
+  const auto question = rows.at(start).toObject();
+  if (!isReplyPair(question, rows.at(start + 1).toObject()))
+    return false;
+
+  // One slot is live in messages. Save only the replaced suffix, including
+  // its follow-ups. Nested version sets follow their question IDs, so they
+  // survive changing a much earlier reply without copying the shared prefix.
+  auto groups = revision.value("replyVersions").toObject();
+  const auto questionId = question["id"].toString();
+  auto group = groups.take(questionId).toObject();
+  auto versions = group["versions"].toArray();
+  const int current = group["current"].toInt();
+  if (versions.isEmpty())
+    versions.append(QJsonArray{});
+  if (selection && (*selection < 0 || *selection >= versions.size() ||
+                    *selection == current))
+    return false;
+  QJsonArray before, previous;
+  for (qsizetype i = 0; i < rows.size(); ++i)
+    (i < start ? before : previous).append(rows.at(i));
+  versions[current] = previous;
+  QString nextId;
+  QString error;
+  std::optional<ConversationInput> input;
+  if (selection) {
+    const auto next = versions.at(*selection).toArray();
+    nextId = next.first().toObject()["id"].toString();
+    for (const auto &row : next)
+      before.append(row);
+    versions[*selection] = QJsonArray{};
+    group["current"] = *selection;
+  } else {
+    // Validate the originally captured references, not the editor's draft.
+    // The normal send path will also recheck object, bindings and model.
+    auto source = question;
+    if (!source.contains("context"))
+      source["context"] = QJsonArray{};
+    const auto original = ConversationInput::fromJson(source, error);
+    if (!original) {
+      emit operationError(error);
+      return false;
+    }
+    input =
+        ConversationInput::capture(edit.value_or(original->Text),
+                                   original->ObjectId, original->Context, true);
+    input->TextRecovery = original->TextRecovery;
+    nextId = input->Id;
+    group["current"] = versions.size();
+    versions.append(QJsonArray{});
+    // Only stage this item in the local copy. The composer, recovery flag,
+    // attachments and saved draft stay put. Persist once the pair exists.
+    revision["pendingInputs"] = QJsonArray{input->toJson()};
+    revision["queuePaused"] = false;
+  }
+  group["versions"] = versions;
+  groups[nextId] = group;
+  revision["replyVersions"] = groups;
+  revision["messages"] = before;
+  revision.remove("chatReceipt");
+
+  if (input) {
+    const auto started =
+        side ? startSideRequest("queue", revision)
+             : beginRequest(session, input->prompt(), input->ObjectId, false,
+                            input->toJson(), revision);
+    // A local start failure after publication is a real, switchable
+    // failed answer. A preflight rejection never touched the transcript.
+    return started || (side ? chat->revisionSource() : activeConversation())
+                          .value("replyVersions")
+                          .toObject()
+                          .contains(nextId);
+  }
+  if (!chat)
+    return commitConversation(session, revision, true);
+  if (chat->commitRevision(chatModel(true), revision, error))
+    return true;
+  emit operationError(error);
+  return false;
+}
+
 bool HarnessController::editMessage(const QString &id, const QString &text,
                                     bool side) {
   if (side) {
@@ -704,14 +883,22 @@ bool SideChat::editMessage(const QString &id, const QString &text) {
 }
 
 bool HarnessController::commitConversation(const SessionKey &session,
-                                           const QJsonObject &value) {
+                                           const QJsonObject &value,
+                                           bool revised) {
   QString error;
   const auto *project = findProject(session.ProjectId);
   if (!project)
     return false;
-  if (!ProjectStore::saveConversation(
-          *project, ResearchRuntime::autosave(value, Runtimes.value(session)),
-          error, session.Id)) {
+  auto *runtime = Runtimes.value(session);
+  QJsonObject usage;
+  QString message;
+  const bool saved =
+      revised ? saveReplyRevision(*project, session.Id, effectiveModel(session),
+                                  value, usage, message, error)
+              : ProjectStore::saveConversation(
+                    *project, ResearchRuntime::autosave(value, runtime), error,
+                    session.Id);
+  if (!saved) {
     emit operationError(error);
     return false;
   }
@@ -719,7 +906,11 @@ bool HarnessController::commitConversation(const SessionKey &session,
       Conversations.value(session)["messages"].toArray().isEmpty() &&
       !value["messages"].toArray().isEmpty();
   Conversations[session] = value;
-  if (firstMessage)
+  if (revised && runtime)
+    runtime->messageEdited(usage);
+  if (!message.isEmpty())
+    emit notice(message);
+  if (firstMessage || revised)
     emit workspaceChanged();
   if (session == activeSession()) {
     DraftTimer.stop();

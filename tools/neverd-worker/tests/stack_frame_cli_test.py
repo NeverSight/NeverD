@@ -6,6 +6,7 @@ import copy
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 
@@ -15,6 +16,120 @@ from source_variable_types_test import ok, source
 from transport_test import Client
 from call_site_types_test import pe
 from stack_frame_test import indexed_fixture
+from pe_browse_test import image
+
+
+def name_fixture(module=b"ntoskrnl.exe", count=16, second=False):
+    """Standalone Win64 fixture: two output handles borrow one name."""
+    pe_data, _ = image()
+    data = bytearray(pe_data)
+    # Use a native image with an immutable wide literal in section 3.
+    struct.pack_into("<H", data, 0x98 + 68, 1)
+    section = 0x98 + 240 + 2 * 40
+    data[section:section + 8] = b".rdata\0\0"
+    struct.pack_into("<I", data, section + 36, 0x40000040)
+    data[0x480:0x480 + len(module) + 1] = module + b"\0"
+    for i, name in enumerate((b"_snwprintf", b"RtlInitUnicodeString",
+                              b"IoCreateSynchronizationEvent")):
+        pos = 0x4a0 + 32 * i
+        for table in (0x500, 0x580):
+            struct.pack_into("<Q", data, table + 8 * i, 0x2000 + pos - 0x400)
+        data[pos:pos + len(name) + 3] = b"\0\0" + name + b"\0"
+    literal = "item%d\0".encode("utf-16le")
+    data[0x600:0x600 + len(literal)] = literal
+    # Clear adjacent slots, format a single buffer, initialize a name,
+    # then pass that same name with two different output slots.
+    code = bytearray.fromhex("4883ec78 31c0 4889442420 4889442428")
+
+    def relative(prefix, rva):
+        code.extend(bytes.fromhex(prefix))
+        code.extend(struct.pack("<i", rva - (0x1000 + len(code) + 4)))
+
+    code.extend(bytes.fromhex("41b907000000"))  # promoted int: 7
+    relative("4c8d05", 0x3000)
+    code.extend(b"\xba" + struct.pack("<I", count))
+    code.extend(bytes.fromhex("488d4c2440"))
+    relative("ff15", 0x2180)
+    code.extend(bytes.fromhex("488d542440 488d4c2430"))
+    relative("ff15", 0x2188)
+    for at in (0x20, 0x28):
+        code.extend(bytes.fromhex("488d5424") + bytes([at]) + bytes.fromhex("488d4c2430"))
+        relative("ff15", 0x2190)
+    if second:
+        code.extend(bytes.fromhex("41b907000000"))
+        relative("4c8d05", 0x3000)
+        code.extend(bytes.fromhex("ba0c000000 488d4c2460"))
+        relative("ff15", 0x2180)
+    code.extend(bytes.fromhex("31c0 4883c478 c3"))
+    data[0x200:0x200 + len(code)] = code
+    return bytes(data)
+
+
+def check_borrowed_locals(invoke, root, compiler):
+    fixture_path = root / "borrowed.exe"
+    fixture_path.write_bytes(name_fixture())
+    for flags in ([], ["--llvm"]):
+        args = ["--func", "0x140001000", *flags]
+        compact = invoke(*args, path=fixture_path).stdout
+        pages = json.loads(invoke(*args, "--json", path=fixture_path).stdout)["pages"]
+        raw = invoke(*args, "--stack-layout", path=fixture_path).stdout
+        assert raw == "".join(page["text"] for page in pages)
+        assert raw == invoke(*args, "--exact", path=fixture_path).stdout
+        assert "_Alignas(16) struct" in raw
+        views = pages[0]["frame_views"]
+        assert views["bytes"] == 88
+        assert [(x["kind"], x["offset"]) for x in views["objects"]] == [
+            ("handle", 0), ("handle", 8), ("unicode", 16), ("wide", 32)]
+        if flags:
+            zero, = views["zeros"]
+            assert (zero["offset"], zero["bytes"]) == (0, 16)
+            assert raw.encode()[zero["begin"]:zero["end"]] == (
+                b"memset(&frame0.var_m58, 0, 0x10);")
+        else:
+            assert not views["zeros"]
+        assert not any(s in compact for s in
+                       ("frame.", "frame0.", "stack_storage", "memset(", "_Alignas"))
+        assert "void *var_m58;\n    void *var_m50;" in compact, compact
+        assert "_UNICODE_STRING var_m48;" in compact
+        assert "wchar_t var_m38[28];" in compact  # Not the write limit of 16.
+        assert "var_m58 = 0;\n    var_m50 = 0;" in compact
+        assert "_snwprintf(var_m38, 0x10," in compact
+        assert ", (int32_t)(7));" in compact
+        assert "RtlInitUnicodeString(&var_m48, var_m38);" in compact
+        for name in ("var_m58", "var_m50"):
+            assert f"IoCreateSynchronizationEvent(&var_m48, &{name})" in compact
+        if Path(compiler).stem.lower() not in ("cl", "clang-cl"):
+            # Win64 wchar_t has two bytes. Compile but never execute the PE.
+            unit = root / "borrowed.c"
+            unit.write_text(compact, encoding="utf-8")
+            subprocess.run([compiler, "-std=c17", "-fshort-wchar",
+                            "-fno-strict-aliasing", "-fsyntax-only", str(unit)],
+                           cwd=root, check=True, timeout=60)
+
+    # "item7" has five units. At exactly five the first scan could
+    # observe the second destination. Its pointer must not move away.
+    for count in (5, 16):
+        fixture_path.write_bytes(name_fixture(count=count, second=True))
+        for flags in ([], ["--llvm"]):
+            compact = invoke("--func", "0x140001000", *flags, path=fixture_path).stdout
+            if count == 5:
+                assert "wchar_t var_m38[28];" in compact
+                assert "wchar_t *const var_m18 = &var_m38[16];" in compact
+            else:
+                assert "wchar_t var_m38[16];" in compact
+                assert "wchar_t var_m18[12];" in compact
+
+    # The optimizer's fill and the independence of the address-taken
+    # fields are different facts. Losing the latter must retain the frame.
+    for change in (dict(module=b"other.dll"), dict(count=29),
+                   dict(count=17, second=True)):
+        fixture_path.write_bytes(name_fixture(**change))
+        for flags in ([], ["--llvm"]):
+            args = ["--func", "0x140001000", *flags]
+            compact = invoke(*args, path=fixture_path).stdout
+            assert "_Alignas(16) struct" in compact and "} frame;" in compact, compact
+            assert "wchar_t var_m38[" not in compact, compact
+            assert "frame.var_m58 = 0;" in compact and "frame.var_m50 = 0;" in compact
 
 
 def check_layout(invoke, root, compiler):
@@ -138,6 +253,7 @@ def run(worker, cli, compiler):
             policy_file.write_text(json.dumps(policy), encoding="utf-8")
 
         check_layout(invoke, root, compiler)
+        check_borrowed_locals(invoke, root, compiler)
 
         inspected = inspect()
         policy = inspected["policy"]

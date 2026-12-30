@@ -42,9 +42,11 @@ def exercise(tui, cli, root, server):
         view.check_copy(reply, "Explain this exact block")
         command(view, "outline", "Notes")
         view.write(b"\r")
-        view.expect("Reply outline", "Summary", "text")
+        view.expect("Reply outline", "Summary", "text", "End of reply")
         view.write(ESC)
-        view.expect("Start of reply")
+        # Both menus contain "Start of reply". Wait for the message actions
+        # before sending Ctrl-P, even when a redraw arrives in fragments.
+        view.expect("Start of reply", "Details", "Add to draft", absent=("End of reply",))
         command(view, "copy", "Full reply", "Code", "second = 23")
         view.write(b"code\r")
         selected = view.expect("OSC 52", "second = 23", "Y Confirm")

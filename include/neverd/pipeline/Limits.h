@@ -442,7 +442,16 @@ inline constexpr int kSingleRegisterPairRoundLimit = 8;
 // calls the last proved (recoverStructReturnFromBody).
 inline constexpr int kStructReturnFromBodyRoundLimit = 8;
 
+// lib/pipeline/WasmAnalysis.cpp
+/// Separate ceilings for validated instructions and locals per query,
+/// control state per summary, and per-site replay including call bindings.
+inline constexpr size_t kWasmFlowWork = 256u << 10;
+/// Keep the address history in a single evidence row bounded.
+inline constexpr unsigned kWasmOriginSteps = 16;
+
 // lib/pipeline/WasmRecovery.cpp
+/// Through a forwarding wrapper and its accessor when projecting fields.
+inline constexpr unsigned kWasmFieldCallDepth = 2;
 /// The most bytes of a WebAssembly module's linear memory data that the C
 /// writer's image maps, run by run in address order; later runs are left
 /// unmapped.

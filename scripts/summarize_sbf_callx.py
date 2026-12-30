@@ -2,12 +2,14 @@
 
 import argparse
 from collections import Counter
+import copy
 from dataclasses import dataclass, field
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import struct
 
 try:
     from .run_sbf_corpus import QUALIFICATION_COUNTS, callx_details
@@ -65,13 +67,111 @@ class Site:
                 "match_outcomes": dict(self.match_outcomes) if compared else None}
 
 
+# LiteSVM: eleven little-endian register words followed by the slot PC.
+REGISTER_ROW = struct.Struct("<88xQ")
+
+
+def read_registers(directory, trace):
+    # checkRegisterTrace already checked the entry, encodings, wide slots
+    # and successors. Only read the very same bytes it authenticated.
+    checksum = trace["registers_sha256"]
+    path = directory / (checksum[:16] + ".regs")
+    size = trace["steps"] * REGISTER_ROW.size
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        raise ValueError(f"missing or wrong-sized register stream: {path.name}")
+    with path.open("rb") as stream:
+        raw = stream.read(size + 1)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != checksum:
+        raise ValueError(f"register stream SHA-256 differs: {path.name}")
+    return raw
+
+
+@dataclass
+class EntryCoverage:
+    slots: int
+    logical: int
+    observed: int = 0
+    successful: int = 0
+
+    @classmethod
+    def from_decode(cls, row, size):
+        stage = row["requests"]["callx-qualification"]["stages"]["decode"]
+        layout = stage["details"]["coverage"]
+        slots = number(layout, "decoded_slots")
+        logical = number(layout, "logical_instructions")
+        if (stage["state"] != "passed" or slots != number(layout, "expected_slots")
+                or number(layout, "invalid_slots") or logical + number(layout, "continuation_slots") != slots
+                or slots * 8 > size):
+            raise ValueError("incomplete instruction coverage layout")
+        return cls(slots, logical)
+
+    def add(self, raw, outcome):
+        bits = bytearray((self.slots + 7) // 8)
+        for (pc,) in REGISTER_ROW.iter_unpack(raw):
+            if pc >= self.slots:
+                raise ValueError("recorded PC outside decoded slots")
+            bits[pc // 8] |= 1 << (pc % 8)
+        entered = int.from_bytes(bits, "little")
+        self.observed |= entered
+        if outcome == "success":
+            self.successful |= entered
+
+
+def difference(pairs, select, cardinality):
+    """Compare position bitmaps or sets of matching sites, scoped to each image."""
+    if not pairs:
+        return None
+    shared = added = baseline_only = 0
+    for before, after in pairs:
+        left, right = select(before), select(after)
+        common = cardinality(left & right)
+        shared += common
+        added += cardinality(right) - common
+        baseline_only += cardinality(left) - common
+    return {"shared": shared, "added": added, "baseline_only": baseline_only,
+            "union": shared + added + baseline_only}
+
+
+def entry_summary(images, baseline):
+    measured = [image for image in images if image.outcomes]
+    known = [image for image in measured if image.has_outcome()]
+    result = {
+        "logical_instructions": sum(i.coverage.logical for i in images),
+        "measured_images": len(measured), "measured_logical_instructions": sum(i.coverage.logical for i in measured),
+        "images_with_outcomes": len(known), "logical_instructions_with_outcomes": sum(i.coverage.logical for i in known),
+        "observed": sum(i.coverage.observed.bit_count() for i in measured) if measured else None,
+        "observed_on_success": sum(i.coverage.successful.bit_count() for i in known) if known else None}
+    if baseline is not None:
+        # A program missing from one run has no comparable measurement, not
+        # an empty set. Compare before adding counts across distinct images.
+        pairs = [(a, b) for a, b in zip(baseline, images, strict=True) if a.outcomes and b.outcomes]
+        labeled = [(a, b) for a, b in pairs if a.has_outcome() and b.has_outcome()]
+        result["vs_baseline"] = {
+            "baseline_traces": sum(i.outcomes.total() for i in baseline),
+            "baseline_over_input_budget_traces": sum(i.over_input_budget for i in baseline),
+            "measured_images": len(pairs), "images_with_outcomes": len(labeled),
+            "logical_instructions": sum(a.coverage.logical for a, _ in pairs),
+            "logical_instructions_with_outcomes": sum(a.coverage.logical for a, _ in labeled),
+            "observed": difference(pairs, lambda image: image.coverage.observed, int.bit_count),
+            "observed_on_success": difference(labeled, lambda image: image.coverage.successful, int.bit_count),
+            "matched_sites": difference(pairs, Image.matched_sites, len)}
+    return result
+
+
 @dataclass
 class Image:
     sites: dict[int, Site]
     fixed_bytes: int
-    streams: set[str] = field(default_factory=set)
+    coverage: EntryCoverage | None = None
+    streams: dict[str, str | None] = field(default_factory=dict)
     outcomes: Counter = field(default_factory=Counter)
     over_input_budget: int = 0
+
+    def has_outcome(self):
+        return "success" in self.outcomes or "error" in self.outcomes
+
+    def matched_sites(self):
+        return {slot for slot, site in self.sites.items() if site.match_outcomes}
 
 
 def decisions(native, details):
@@ -123,14 +223,14 @@ def read_qualification(directory, asset, profile, row):
     return decisions(json.loads(raw), details)
 
 
-def observe(image, trace, outcome, within_input_budget):
+def observe(image, trace, outcome, within_input_budget, registers_dir):
     transitions = number(trace, "checked_pc_transitions")
     steps = number(trace, "steps")
     if steps != transitions + 1:
         raise ValueError("incomplete PC transition count")
     # checkRegisterTrace charges the ELF, program ID, hex digest, then
     # r0..r10, PC and an instruction (all u64) for every complete row.
-    oversized = image.fixed_bytes + steps * (12 * 8 + 8) > LIMITS.max_file_bytes
+    oversized = image.fixed_bytes + steps * (REGISTER_ROW.size + 8) > LIMITS.max_file_bytes
     image.over_input_budget += oversized
     include = not (within_input_budget and oversized)
     # Validate even excluded receipts. Never count a prefix of a stream.
@@ -161,10 +261,14 @@ def observe(image, trace, outcome, within_input_budget):
         if include:
             image.sites[slot].terminal_traces += 1
     if include:
+        if registers_dir is not None:
+            if oversized:
+                raise ValueError("full trace exceeds input budget; use --within-input-budget")
+            image.coverage.add(read_registers(registers_dir, trace), outcome)
         image.outcomes[outcome] += 1
 
 
-def read_traces(path, images, within_input_budget):
+def read_traces(path, images, within_input_budget, registers_dir, *, baseline=None, save_bindings=False):
     """Each line is one native receipt, optionally paired with its own outcome."""
     if path.stat().st_size > LIMITS.max_output_bytes:
         raise ValueError("trace ledger exceeds byte budget")
@@ -189,13 +293,16 @@ def read_traces(path, images, within_input_budget):
                     raise ValueError("program ID or executable SHA-256 differs")
                 image = images[key]
                 registers = digest(trace, "registers_sha256")
-                digest(trace, "instructions_sha256")
+                instructions = digest(trace, "instructions_sha256")
                 if registers in image.streams:
                     raise ValueError("duplicate register stream")
-                observe(image, trace, outcome, within_input_budget)
-                image.streams.add(registers)
+                if baseline is not None and baseline[key].streams.get(registers, instructions) != instructions:
+                    raise ValueError("instruction digest differs for the same register stream")
+                observe(image, trace, outcome, within_input_budget, registers_dir)
+                image.streams[registers] = instructions if save_bindings else None
             except (KeyError, TypeError, ValueError, AttributeError) as error:
-                raise ValueError(f"trace receipt {line}: {error}") from error
+                location = f"{path.name}: " if registers_dir is not None else ""
+                raise ValueError(f"{location}trace receipt {line}: {error}") from error
     return checksum.hexdigest()
 
 
@@ -217,13 +324,18 @@ def summary(rows, outcomes, over_input_budget):
             "sites_matched_on_success": sum("success" in r["match_outcomes"] for r in compared) if known else None}
 
 
-def compare_observations(manifest_path, report_path, traces_path, *, within_input_budget=False):
+def compare_observations(manifest_path, report_path, traces_path, *, within_input_budget=False,
+                         registers_dir=None, baseline_traces=None):
+    if baseline_traces is not None and registers_dir is None:
+        raise ValueError("--baseline-traces requires --registers-dir")
     manifest = load_manifest(manifest_path)
     assets = manifest["artifacts"]
     if report_path.stat().st_size > LIMITS.max_output_bytes:
         raise ValueError("qualification report exceeds byte budget")
     raw = report_path.read_bytes()
+    qualification_hash = hashlib.sha256(raw).hexdigest()
     report = json.loads(raw)
+    del raw
     identity = report["identity"]
     worker = digest(identity, "worker_sha256")
     if (identity["manifest_sha256"] != sha256(manifest_path)
@@ -240,25 +352,48 @@ def compare_observations(manifest_path, report_path, traces_path, *, within_inpu
             raise ValueError(f"{name}: missing qualification or manifest program ID")
         try:
             sites = read_qualification(report_path.parent, asset, manifest["profile"], rows[name])
+            coverage = EntryCoverage.from_decode(rows[name], asset["size"]) if registers_dir is not None else None
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise ValueError(f"{name}: {error}") from error
         fixed_bytes = asset["size"] + len(asset["program_id"].encode()) + len(asset["sha256"])
-        images[asset["program_id"], asset["sha256"]] = Image(sites, fixed_bytes)
-    trace_hash = read_traces(traces_path, images, within_input_budget)
+        images[asset["program_id"], asset["sha256"]] = Image(sites, fixed_bytes, coverage)
+    del rows, report
+    baseline = None
+    if baseline_traces is not None:
+        # Start both ledgers with the same unpopulated, manifest-ordered
+        # inventory. Do not fold older calls into the current site's counts.
+        baseline = copy.deepcopy(images)
+        before_hash = read_traces(baseline_traces, baseline, within_input_budget, registers_dir, save_bindings=True)
+    trace_hash = read_traces(traces_path, images, within_input_budget, registers_dir, baseline=baseline)
     artifacts, combined, totals = [], [], Counter()
     for asset in assets:
-        image = images[asset["program_id"], asset["sha256"]]
+        key = asset["program_id"], asset["sha256"]
+        image = images[key]
         results = [s.result(slot, bool(image.outcomes)) for slot, s in image.sites.items()]
-        artifacts.append({"name": asset["name"], "sha256": asset["sha256"],
-                          "summary": summary(results, image.outcomes, image.over_input_budget), "sites": results})
+        totals_for_image = summary(results, image.outcomes, image.over_input_budget)
+        if registers_dir is not None:
+            previous = baseline[key] if baseline is not None else None
+            # The layout counts logical instructions, not both words of a
+            # wide instruction. Neither ledger nor their union may exceed it.
+            union = image.coverage.observed | (previous.coverage.observed if previous else 0)
+            if union.bit_count() > image.coverage.logical:
+                raise ValueError(f"{asset['name']}: more observed positions than logical instructions")
+            totals_for_image["entry_coverage"] = entry_summary([image], [previous] if previous else None)
+        artifacts.append({"name": asset["name"], "sha256": asset["sha256"], "summary": totals_for_image,
+                          "sites": results})
         combined.extend(results)
         totals.update(image.outcomes)
-    return {"schema": 1, "scope": "recorded_callx_comparison",
-            "trace_input_limit_bytes": LIMITS.max_file_bytes, "within_input_budget": within_input_budget,
-            "manifest_sha256": identity["manifest_sha256"], "worker_sha256": worker,
-            "qualification_sha256": hashlib.sha256(raw).hexdigest(), "traces_sha256": trace_hash,
-            "summary": summary(combined, totals, sum(i.over_input_budget for i in images.values())),
-            "artifacts": artifacts}
+    report_summary = summary(combined, totals, sum(i.over_input_budget for i in images.values()))
+    if registers_dir is not None:
+        report_summary["entry_coverage"] = entry_summary(images.values(), baseline.values() if baseline else None)
+    result = {"schema": 1, "scope": "recorded_callx_comparison",
+              "trace_input_limit_bytes": LIMITS.max_file_bytes, "within_input_budget": within_input_budget,
+              "manifest_sha256": identity["manifest_sha256"], "worker_sha256": worker,
+              "qualification_sha256": qualification_hash, "traces_sha256": trace_hash,
+              "summary": report_summary, "artifacts": artifacts}
+    if baseline is not None:
+        result["baseline_traces_sha256"] = before_hash
+    return result
 
 
 def main():
@@ -266,15 +401,20 @@ def main():
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--qualification", required=True, type=Path, help="retained corpus report.json")
     parser.add_argument("--traces", required=True, type=Path, help="one trusted callx-trace receipt per line")
+    parser.add_argument("--registers-dir", type=Path,
+                        help="count positions from matching LiteSVM .regs; oversized inputs must be filtered")
+    parser.add_argument("--baseline-traces", type=Path,
+                        help="compare paired images with an earlier ledger (requires --registers-dir)")
     parser.add_argument("--within-input-budget", action="store_true",
-                        help="count only full traces that fit the corpus worker input budget")
+                        help="in both ledgers count only full traces that fit the corpus worker input budget")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("choose a new output file")
     try:
         result = compare_observations(args.manifest, args.qualification, args.traces,
-                                      within_input_budget=args.within_input_budget)
+                                      within_input_budget=args.within_input_budget,
+                                      registers_dir=args.registers_dir, baseline_traces=args.baseline_traces)
         atomic_json(args.output, result)
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         parser.error(str(error))

@@ -11,6 +11,7 @@
 | Entry point | Responsibility | Boundary |
 |---|---|---|
 | `neverd-harness-gui` and `neverd-harness run` | Manage investigations across objects, with goals, conversations, evidence and reviewed proposals. | The [Harness runtime](../tools/neverd-harness/README.md) owns the project. Both use the selected conversation, not a shared live process. |
+| [`neverd-harness-tui`](../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Resume a saved conversation in a terminal, switch answer versions and use `F4` to inspect evidence for the selected turn. | The Harness runtime keeps each answer with its follow-ups. Press `A` to attach a record to the draft and `F5` to send. |
 | `neverd-gui` and `neverd-harness-ui` | Inspect code, graphs, references and types. Ask Harness about the current selection and follow an answer back to an address. | The [plugin](gui-plugins.md) is a client, not the runtime. Its chat is separate. Switching projects cancels the attached request. |
 | `neverd`, `neverd-worker` and `libneverd` | Provide command-line analysis, worker sessions and binary semantics. | Harness normally reads through a worker per object. The workbench plugin reads the active session through a local bridge. The model does not define instruction semantics. |
 
@@ -105,6 +106,15 @@ the new input as a user message. Neither client classifies free text as a
 stop command, and the runtime starts no separate acknowledgement request.
 Automatic effort still recognizes multilingual reasoning cues in each
 message. Those cues select an effort level, never a cancellation.
+
+An accepted update stays with its original turn. Storage keeps the question
+and answer together, followed by the updates; both desktops display the
+updates before the answer. In an idle chat, edit an update by its message
+ID (a temporary edit handle in the workbench), never its displayed position
+or text. An update is not an independent reply, resend or workbench rewind
+point. Saving preserves the draft and the original execution record. Future
+context uses only retained inputs: a live turn groups them by run, while
+restored reply versions can have a separate public record per input.
 
 An ordinary final answer ends a chat turn. Where ongoing
 research requires a checked result, the first response to a live update can

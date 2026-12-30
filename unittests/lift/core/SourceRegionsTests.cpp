@@ -730,6 +730,29 @@ unsigned depth(const Region::List &Code) {
   return Result;
 }
 
+TEST(SourceRegions, SavedGateSelectsRetryOrShortLatch) {
+  // 2 can restart at 1 (with a copy on its self edge), stay at 2
+  // or leave for 3. From 3-6 one path loops back into that retry.
+  // A saved decision already tells us whether to run the short
+  // latch at 3. Don't add a loop around both alternatives.
+  std::vector<Block> G(8);
+  G[0].Edges = {{1}};
+  G[1].Edges = {{1, true}, {2}};
+  G[2].Switch = true;
+  G[2].Edges = {{3}, {2}, {1}};
+  G[3].Edges = {{2}, {4}};
+  G[4].Edges = {{3}, {5}};
+  G[5].Switch = true;
+  G[5].Edges = {{6}, {3}, {0}};
+  G[6].Edges = {{3}, {7}};
+  G[7].MustBeLast = true;
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  EXPECT_LE(loopCount(P->Code), 5u);
+  EXPECT_LE(depth(P->Code), 6u);
+}
+
 TEST(SourceRegions, KnownExitDoesNotBuryTheOtherRetryLoop) {
   // Enter 4 from 3 or 9. Its first edge leads back to 2, while
   // the other enters the nested retries at 5. A guard shared with

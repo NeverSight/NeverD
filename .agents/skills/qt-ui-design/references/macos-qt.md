@@ -105,6 +105,17 @@ purpose accessible, and verify Return and keypad Enter on the icon trigger
 only that picker. Calling `setFocus()` on the icon bypasses the very
 transition being tested. Do not change every toolbar's focus policy.
 
+- Compare a custom-framed attachment picker with File → Open on Cocoa.
+  On an already polished `QFileDialog`, `open()` can switch to `Qt::Sheet`
+  and bring back AppKit's opaque backing and shadow outside the Qt frame.
+  For an asynchronous window-modal dialog, set `Qt::WindowModal` before
+  `show()` and keep the live owner. Check both docked and floating, Esc,
+  and the native background and shadow. A widget grab misses the native rim.
+  Conversely, a shadow-free NSWindow can still have a full-height dark strip
+  from the workbench's own shadow gutter. Attached dialogs use the theme's
+  FloatingWindowBorder all the way out to the edge, not the desktop fade.
+  Sample all four sides of the widget grab too: one physical pixel (one
+  logical pixel in high contrast), then the surface, never a gradient.
 - Give main-window geometry one owner. NeverD's application settings restore
   it at startup; automatic global/project desktop restoration only arranges
   panes. KDDockWidgets' default `LayoutSaver` temporarily unmaximizes, applies

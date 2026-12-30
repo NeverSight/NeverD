@@ -702,6 +702,10 @@
         <translation>Короткое первое сообщение</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Добавление объекта отклонено</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Ошибка инструмента</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Изменить сообщение</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Уточнение · Изменено</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Изменено</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Завершено обменов: %1 · Не скопировано сообщений: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Ответить заново</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Изменить и отправить снова</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Предыдущий ответ</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Следующий ответ</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Ответ %1 из %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Не удалось отправить вопрос повторно.</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>Уточнить в побочном чате</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Показать в папке</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Копировать путь к файлу</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · Источник: %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Отклонить</translation>
+        <source>Decline this time</source>
+        <translation>Отклонить в этот раз</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Разрешить один раз</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Другие варианты подтверждения</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Применяется к будущим запросам в этом проекте. Изменить можно в разделе «Настройки → Основные».</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Всегда отклонять в этом проекте</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Всегда разрешать в этом проекте</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Чтобы изменить подключение к API, выберите «Свой API».</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Решение действует только один раз. Не удалось сохранить настройку проекта: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Завершите ожидающее действие, прежде чем менять ответ.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>Вся беседа доступна для просмотра. Ранние сообщения больше не помещаются в контекст модели.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot create directory: %1</source>
         <translation>Не удалось создать каталог: %1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Не удалось показать файл в папке.</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6772,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>Клавиша Enter во время задачи</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>По умолчанию в рабочей области</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Текущий проект: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Как в рабочей области</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Отклонять автоматически</translation>
     </message>
 </context>
 <context>

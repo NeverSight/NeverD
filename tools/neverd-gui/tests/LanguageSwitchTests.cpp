@@ -77,7 +77,13 @@ private slots:
             std::pair{"QFileDialog", "&Look in:"},
             std::pair{"QFileDialog", "Files of &type:"},
             std::pair{"McpConnectionManager", "Disconnected"},
-            std::pair{"Actions", "Version comparison &graph…"},
+            std::pair{"Menus", "Review tools"},
+            std::pair{"Actions", "Object Inspector"},
+            std::pair{"Actions", "Inspect object file…"},
+            std::pair{"Actions", "Inspect artifact folder…"},
+            std::pair{"Actions", "Offline package &review"},
+            std::pair{"Actions", "Compare &binaries"},
+            std::pair{"Actions", "Version comparison &graph"},
             std::pair{"neverd::gui::LineageDialog", "Version comparison graph"},
             std::pair{"neverd::gui::LineagePageView", "Rows per page"},
             std::pair{"neverd::gui::LineageSession", "Version graph loaded."},
@@ -101,7 +107,7 @@ private slots:
         const auto text = translator.translate(context, source);
         QVERIFY2(!text.isEmpty(),
                  qPrintable(language.code + QStringLiteral(": ") +
-                            QLatin1String(source)));
+                            QString::fromUtf8(source)));
       }
     }
   }
@@ -148,6 +154,8 @@ private slots:
       QJsonArray steps;
       QStringList english, translated;
       for (const auto &[key, message] : reasons) {
+        const auto method = ComparisonModel::matchStepText(key);
+        QVERIFY2(!method.isEmpty() && method != QLatin1String(key), key);
         const auto original = QString::fromLatin1(message);
         const auto reason = ComparisonModel::matchExplanation(
             {{"step", key}, {"explanation", original}});
@@ -176,6 +184,36 @@ private slots:
                    {{"steps", steps}, {"explanation", detail}}),
                detail);
     }
+  }
+
+  void splitComparisonLabelsPreserveUnknownValues() {
+    static constexpr const char *changes[] = {
+#define NEVERD_DIFF_CHANGE(Id, Bit, Letter, Name, Description) Name,
+#include "neverd/diff/ChangeKinds.def"
+    };
+    for (const auto *key : changes) {
+      const auto text = ComparisonModel::changeKindText(key);
+      QVERIFY2(!text.isEmpty() && text != QLatin1String(key), key);
+    }
+    for (const auto *key : {"identical", "moved", "constant", "operand",
+                            "replaced", "inserted", "deleted", "uncertain"}) {
+      const auto text = ComparisonModel::instructionChangeText(key);
+      QVERIFY2(!text.isEmpty() && text != QLatin1String(key), key);
+    }
+    // A known ID in another field is not a reason to rewrite it.
+    QCOMPARE(ComparisonModel::matchStepText("entry"), QString("entry"));
+    QCOMPARE(ComparisonModel::changeKindText("constant"), QString("constant"));
+    QCOMPARE(ComparisonModel::instructionChangeText("symbol_name"),
+             QString("symbol_name"));
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("zh-CN"));
+    QCOMPARE(ComparisonModel::changeKindText("entry"),
+             QStringLiteral("入口块"));
+    QCOMPARE(ComparisonModel::matchStepText("symbol_name"),
+             QStringLiteral("符号名"));
+    QCOMPARE(ComparisonModel::matchStepText("symbol_name_v2"),
+             QString("symbol_name_v2"));
   }
 
   void fixedWorkerFailuresAreTranslatedOnlyAsWholeMessages() {

@@ -9,6 +9,8 @@
 
 #ifdef TEST_REAL_WORKER
 #include "../../../unittests/object/ObjectInspectorFixture.h"
+#include "ComparisonSession.h"
+#include "web/PackageSession.h"
 #endif
 #include "../Config.h"
 #include "AddressSpace.h"
@@ -609,15 +611,18 @@ private:
 };
 #endif
 
-bool dropFile(QWidget *target, const QString &path) {
+bool dropFiles(QWidget *target, const QStringList &paths) {
   QMimeData mime;
-  mime.setUrls({QUrl::fromLocalFile(path)});
-  QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction | Qt::MoveAction, &mime,
+  QList<QUrl> urls;
+  for (const auto &path : paths)
+    urls.append(QUrl::fromLocalFile(path));
+  mime.setUrls(urls);
+  QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction | Qt::MoveAction, &mime,
                         Qt::LeftButton, Qt::ShiftModifier);
   QApplication::sendEvent(target, &enter);
   if (!enter.isAccepted() || enter.dropAction() != Qt::CopyAction)
     return false;
-  QDragMoveEvent move(QPoint(10, 10), Qt::CopyAction | Qt::MoveAction, &mime,
+  QDragMoveEvent move(QPointF(10, 10), Qt::CopyAction | Qt::MoveAction, &mime,
                       Qt::LeftButton, Qt::ShiftModifier);
   QApplication::sendEvent(target, &move);
   if (!move.isAccepted() || move.dropAction() != Qt::CopyAction)
@@ -626,6 +631,10 @@ bool dropFile(QWidget *target, const QString &path) {
                   Qt::LeftButton, Qt::ShiftModifier);
   QApplication::sendEvent(target, &drop);
   return drop.isAccepted() && drop.dropAction() == Qt::CopyAction;
+}
+
+bool dropFile(QWidget *target, const QString &path) {
+  return dropFiles(target, {path});
 }
 
 void dragText(QWidget *viewport, const QPoint &begin, const QPoint &end) {
@@ -1829,13 +1838,22 @@ private slots:
             "permission");
   }
 
-  void fileReviewWindowsOfferWindowControls_data() {
+  void reviewActionsOpenReusableWorkbenchTabs_data() {
     QTest::addColumn<int>("command");
     QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("id");
+    QTest::newRow("object") << int(ActionId::ViewObjectInspector)
+                            << QStringLiteral("objectInspector")
+                            << QStringLiteral("object-inspector");
     QTest::newRow("offline-package") << int(ActionId::FilePackageReview)
-                                     << QStringLiteral("offlinePackageReview");
+                                     << QStringLiteral("offlinePackageReview")
+                                     << QStringLiteral("package-review");
     QTest::newRow("binary-comparison")
-        << int(ActionId::FileCompare) << QStringLiteral("binaryComparison");
+        << int(ActionId::FileCompare) << QStringLiteral("binaryComparison")
+        << QStringLiteral("binary-comparison");
+    QTest::newRow("versions") << int(ActionId::FileLineage)
+                              << QStringLiteral("versionComparisonGraph")
+                              << QStringLiteral("version-graph");
   }
 
   void focusToolbarKeepsWorkbenchCommands_data() {
@@ -2218,52 +2236,105 @@ private slots:
     QCOMPARE(code->window(), bench.window.get());
   }
 
-  void fileReviewWindowsOfferWindowControls() {
+  void reviewsBorrowOnlyIdlePanes() {
+    Workbench bench;
+    auto *host = bench.window.get();
+    auto *band = host->findChild<QToolBar *>("toolbarNavigationBand");
+    auto *output = host->findChild<OutputWindow *>();
+    auto *functions = bench.functions();
+    QVERIFY(band && output && functions);
+    QTRY_VERIFY(band->isVisible() && output->isVisible() &&
+                functions->isVisible());
+    QVERIFY(!host->reviewInWorkbench());
+    auto *listing = bench.dockFor(host->disassembly());
+    QVERIFY(listing);
+    const auto before = host->disassembly()->size();
+    bench.action(ActionId::FileCompare)->trigger();
+    auto *page = host->findChild<QWidget *>("binaryComparison");
+    QVERIFY(page);
+    auto *pane = bench.dockFor(page);
+    QVERIFY(pane);
+    QTRY_VERIFY(page->width() > before.width() &&
+                page->height() > before.height());
+    QVERIFY(host->reviewInWorkbench());
+    QVERIFY(!band->isVisible() && !functions->isVisible() &&
+            !output->isVisible());
+    bench.action(ActionId::FileLineage)->trigger();
+    QTRY_VERIFY(!page->isVisible());
+    QVERIFY(!functions->isVisible() && !output->isVisible());
+    // A normal tab restores the user's tools. An explicitly closed one
+    // must not be resurrected on the next trip through a review.
+    listing->setAsCurrentTab();
+    QTRY_VERIFY(band->isVisible() && output->isVisible() &&
+                functions->isVisible());
+    QVERIFY(!host->reviewInWorkbench());
+    QCOMPARE(functions->window(), host);
+    QCOMPARE(output->window(), host);
+    bench.dockFor(output)->forceClose();
+    band->hide();
+    pane->setAsCurrentTab();
+    QTRY_VERIFY(page->isVisible() && !functions->isVisible());
+    listing->setAsCurrentTab();
+    QTRY_VERIFY(functions->isVisible());
+    QVERIFY(!output->isVisible() && band->isHidden());
+  }
+
+  void reviewActionsOpenReusableWorkbenchTabs() {
     QFETCH(int, command);
     QFETCH(QString, name);
+    QFETCH(QString, id);
     Workbench bench;
-    bench.action(ActionId(command))->trigger();
-    QTRY_VERIFY(visibleDialog(name));
-    QPointer<QDialog> dialog = visibleDialog(name);
-    QVERIFY(dialog->windowFlags() & Qt::WindowMinimizeButtonHint);
-    QVERIFY(dialog->windowFlags() & Qt::WindowMaximizeButtonHint);
-    // The command identifies the window once, in its caption. A second
-    // title in the setup form only pushes useful details farther down.
-    QVERIFY(dialog->testAttribute(Qt::WA_SetWindowIcon));
-    QCOMPARE(dialog->windowIcon().pixmap(16).toImage(),
-             bench.action(ActionId(command))->icon().pixmap(16).toImage());
-    for (const auto *label : dialog->findChildren<QLabel *>())
-      QVERIFY(!label->isVisible() || label->text() != dialog->windowTitle());
+    auto *action = bench.action(ActionId(command));
+    QVERIFY(action->isEnabled());
+    action->trigger();
+    QVERIFY(!visibleDialog(name));
+    const QPointer<QWidget> view = bench.window->findChild<QWidget *>(name);
+    QVERIFY(view);
+    QTRY_VERIFY(view->isVisible());
+    auto *dock = bench.dockFor(view);
+    QVERIFY(dock);
+    QCOMPARE(dock->uniqueName(), id);
+    QVERIFY(!dock->title().isEmpty());
+    QCOMPARE(view->window(), bench.window.get());
+    QVERIFY(!view->isWindow());
+    QVERIFY(!view->findChild<TitleBar *>());
+    if (command == int(ActionId::ViewObjectInspector)) {
+      QVERIFY(!view->findChild<QToolButton *>("inspectFile"));
+      QVERIFY(!view->findChild<QToolButton *>("inspectDirectory"));
+      QVERIFY(bench.action(ActionId::FileObjectInspector)->isEnabled());
+      QVERIFY(
+          bench.action(ActionId::FileObjectInspectorDirectory)->isEnabled());
+    }
+    QTest::keyClick(view, Qt::Key_Escape);
+    QApplication::processEvents();
+    QVERIFY(view && view->isVisible());
+    // Hiding the tab is not an instruction to forget in-progress work.
+    dock->forceClose();
+    QTRY_VERIFY(!dock->isOpen());
+    action->trigger();
+    QTRY_VERIFY(view && view->isVisible());
+    QCOMPARE(bench.dockFor(view), dock);
+    QCOMPARE(bench.window->findChildren<QWidget *>(name).size(), 1);
     const QString captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
     if (!captures.isEmpty()) {
       auto &theme = Theme::instance();
-      const auto mode = theme.mode();
-      const auto restoreTheme = qScopeGuard([&] { theme.setMode(mode); });
+      const auto choice = theme.choice();
+      const auto restoreTheme = qScopeGuard([&] {
+        theme.setChoice(choice);
+        theme.apply();
+      });
       QDir().mkpath(captures);
-      for (bool dark : {false, true}) {
-        theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+      for (auto mode :
+           {Theme::Choice::Dark, Theme::Choice::Light,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        theme.setChoice(mode);
         theme.apply();
         QApplication::processEvents();
-        QVERIFY(dialog->grab().save(captures + "/" + name +
-                                    (dark ? "-dark.png" : "-light.png")));
+        QVERIFY(bench.window->grab().save(captures + "/" + id + "-" +
+                                          Theme::choiceName(mode) + ".png"));
       }
     }
-    if (auto *bar = dialog->findChild<TitleBar *>()) {
-      auto *maximize =
-          bar->findChild<QAbstractButton *>(QStringLiteral("maximizeButton"));
-      auto *minimize =
-          bar->findChild<QAbstractButton *>(QStringLiteral("minimizeButton"));
-      QVERIFY(maximize && minimize);
-      QVERIFY(maximize->isVisible() && minimize->isVisible());
-      if (maximize->isVisible()) {
-        QTest::mouseClick(maximize, Qt::LeftButton);
-        QTRY_VERIFY(dialog->isMaximized());
-        QTest::mouseClick(maximize, Qt::LeftButton);
-        QTRY_VERIFY(!dialog->isMaximized());
-      }
-    }
-    dialog->close();
-    QTRY_VERIFY(!dialog || !dialog->isVisible());
   }
 
   void closingWorkbenchClosesDetachedWindows() {
@@ -2351,6 +2422,10 @@ private slots:
           std::pair{"ir-a", ActionId::ViewMedIR},
           std::pair{"local-types", ActionId::ViewLocalTypes},
           std::pair{"type-libraries", ActionId::ViewTypeLibraries},
+          std::pair{"object-inspector", ActionId::ViewObjectInspector},
+          std::pair{"package-review", ActionId::FilePackageReview},
+          std::pair{"binary-comparison", ActionId::FileCompare},
+          std::pair{"version-graph", ActionId::FileLineage},
           std::pair{"pathfinder", ActionId::ViewPathfinder},
           std::pair{"extensions", ActionId::ViewExtensions},
           std::pair{"output", ActionId::ViewOutput},
@@ -9541,6 +9616,52 @@ private slots:
     }
   }
 
+  void stackFillKeepsBothAssignmentsOnTheIntrinsicRow() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "code-fill.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const auto restore =
+        qScopeGuard([] { SourceDefaults::instance().setStackLayout(false); });
+    for (const auto *route : {"source", "llvmc"}) {
+      CodeView view(bench.session, QString::fromLatin1(route));
+      const Address function = Base + 0x140;
+      view.show();
+      view.showFunction(function);
+      auto *code = view.text();
+      QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+      auto *layout = view.findChild<QToolButton *>("codeStackLayout");
+      QVERIFY(layout && !layout->isChecked());
+      const auto original = code->allText();
+      const auto version = code->documentVersion();
+      const bool expanded = code->representation() == "llvmc";
+      QStringList assignments;
+      for (int i = 0; i < code->lineCount(); ++i) {
+        code->setCursorLine(i);
+        const auto line = code->cursorLineText().trimmed();
+        if (line.startsWith("memset(") || line.endsWith(" = 0;")) {
+          assignments << line;
+          QCOMPARE(code->currentAddress(),
+                   std::optional<Address>(function + 4));
+        }
+      }
+      if (expanded)
+        QCOMPARE(assignments, QStringList({"var_m30 = 0;", "var_m28 = 0;"}));
+      else
+        QCOMPARE(assignments,
+                 QStringList({"memset(&frame.var_m30, 0, 0x10);"}));
+      code->selectAll();
+      QCOMPARE(code->selectedText(), original);
+      layout->click();
+      QVERIFY(layout->isChecked());
+      code->setCursorLine(8);
+      QVERIFY(code->cursorLineText().contains("memset("));
+      QCOMPARE(code->currentAddress(), std::optional<Address>(function + 4));
+      layout->click();
+      QCOMPARE(code->documentVersion(), version);
+    }
+  }
+
   void stackLayoutOnOptionalNativeInput() {
     const auto worker = qEnvironmentVariable("NEVERD_STACK_WORKER");
     const auto input = qEnvironmentVariable("NEVERD_STACK_INPUT");
@@ -9554,6 +9675,8 @@ private slots:
     QVERIFY(QFile::copy(input, path));
     Session session(worker);
     LoadOptions options;
+    options.debugInfo = false;
+    options.pdb = {{"mode", "none"}};
     options.analysis = false;
     session.open(path, options);
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), NativeOpenTimeoutMs);
@@ -15336,6 +15459,135 @@ private slots:
       QVERIFY(static_cast<QLineEdit *>(target)->text().isEmpty());
   }
 
+  void reviewDropRoutesToWorkbench_data() {
+    QTest::addColumn<QStringList>("names");
+    QTest::addColumn<QString>("page");
+    QTest::newRow("folder") << QStringList{"."} << QString("objectInspector");
+    QTest::newRow("object")
+        << QStringList{"module.OBJ"} << QString("objectInspector");
+    QTest::newRow("archive")
+        << QStringList{"objects.a"} << QString("objectInspector");
+    QTest::newRow("object-pair")
+        << QStringList{"before.o", "after.obj"} << QString("binaryComparison");
+    QTest::newRow("package")
+        << QStringList{"library.tgz"} << QString("offlinePackageReview");
+    QTest::newRow("manifest")
+        << QStringList{"package.json"} << QString("offlinePackageReview");
+    QTest::newRow("journal")
+        << QStringList{"audit.ndreview"} << QString("offlinePackageReview");
+    QTest::newRow("comparison")
+        << QStringList{"v2.nddiff"} << QString("versionComparisonGraph");
+    QTest::newRow("versions")
+        << QStringList{"v2.nddiff", "v3.nddiff", "v4.nddiff"}
+        << QString("versionComparisonGraph");
+    QTest::newRow("graph") << QStringList{"versions.ndlineage"}
+                           << QString("versionComparisonGraph");
+  }
+
+  void reviewDropRoutesToWorkbench() {
+    QFETCH(QStringList, names);
+    QFETCH(QString, page);
+    QTemporaryDir directory;
+    QStringList paths;
+    for (const auto &name : names)
+      paths << (name == "." ? directory.path() : writeFixture(directory, name));
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    QVERIFY(dropFiles(bench.window.get(), paths));
+    QTRY_VERIFY(bench.window->findChild<QWidget *>(page));
+    auto *view = bench.window->findChild<QWidget *>(page);
+    QTRY_VERIFY(view->isVisible());
+    QVERIFY(bench.dockFor(view));
+    QVERIFY(!visibleDialog(page));
+    QCOMPARE(loads.accepted(), 0);
+    QVERIFY(!bench.session.loaded());
+    if (page == "objectInspector") {
+      auto *label = view->findChild<QLabel *>("objectSummary");
+      QVERIFY(label);
+      QTRY_COMPARE(label->accessibleName(),
+                   QFileInfo(paths.front()).fileName());
+      QVERIFY(!label->text().isEmpty());
+    }
+    if (page == "binaryComparison") {
+      auto *primary = view->findChild<QLineEdit *>("comparisonPrimary");
+      auto *secondary = view->findChild<QLineEdit *>("comparisonSecondary");
+      QVERIFY(primary && secondary);
+      QCOMPARE(primary->text(), paths.first());
+      QCOMPARE(secondary->text(), paths.last());
+    }
+  }
+
+  void reviewDropRespectsTheChosenField() {
+    Workbench bench;
+    QTemporaryDir directory;
+    const auto first = writeFixture(directory, "a.o");
+    const auto second = writeFixture(directory, "b.o");
+    const auto third = writeFixture(directory, "c.o");
+    bench.action(ActionId::FileCompare)->trigger();
+    auto *view = bench.window->findChild<QWidget *>("binaryComparison");
+    QVERIFY(view);
+    QTRY_VERIFY(view->isVisible());
+    auto *primary = view->findChild<QLineEdit *>("comparisonPrimary");
+    auto *secondary = view->findChild<QLineEdit *>("comparisonSecondary");
+    QVERIFY(primary && secondary);
+    QVERIFY(dropFile(secondary, second));
+    QTRY_COMPARE(secondary->text(), second);
+    QVERIFY(primary->text().isEmpty());
+    QVERIFY(dropFile(primary, first));
+    QTRY_COMPARE(primary->text(), first);
+    QVERIFY(dropFile(primary, third));
+    QTRY_COMPARE(primary->text(), third);
+    QCOMPARE(secondary->text(), second);
+    QVERIFY(!bench.window->findChild<ObjectInspectorView *>());
+    QVERIFY(!bench.session.loaded());
+  }
+
+  void reviewDropKeepsCurrentProgramAndInputOrder() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    const auto program = writeFixture(directory, "current.bin");
+    bench.window->openFile(program);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const auto newer = writeFixture(directory, "new.bin");
+    const auto older = writeFixture(directory, "before.bin");
+    QVERIFY(dropFiles(bench.functions()->table()->viewport(), {newer, older}));
+    QTRY_VERIFY(bench.window->findChild<QWidget *>("binaryComparison"));
+    auto *view = bench.window->findChild<QWidget *>("binaryComparison");
+    auto *primary = view->findChild<QLineEdit *>("comparisonPrimary");
+    auto *secondary = view->findChild<QLineEdit *>("comparisonSecondary");
+    QVERIFY(primary && secondary);
+    QCOMPARE(primary->text(), newer);
+    QCOMPARE(secondary->text(), older);
+    auto *report = view->findChild<QLineEdit *>("comparisonRestorePath");
+    QVERIFY(report);
+    const auto saved = writeFixture(directory, "report.nddiff");
+    QVERIFY(dropFile(view, saved));
+    QTRY_COMPARE(report->text(), saved);
+    QCOMPARE(primary->text(), newer);
+    QCOMPARE(secondary->text(), older);
+    QVERIFY(!dropFile(bench.window.get(), directory.path()));
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    auto *inspector = bench.window->findChild<ObjectInspectorView *>();
+    QVERIFY(inspector && inspector->isVisible());
+    auto *summary = inspector->findChild<QLabel *>("objectSummary");
+    QVERIFY(summary);
+    QCOMPARE(summary->accessibleDescription(),
+             QDir::toNativeSeparators(program));
+    QVERIFY(!dropFile(inspector, newer));
+    QVERIFY(!dropFile(inspector, directory.path()));
+    QVERIFY(!bench.action(ActionId::FileObjectInspector)->isEnabled());
+    QVERIFY(!bench.action(ActionId::FileObjectInspectorDirectory)->isEnabled());
+    QCOMPARE(summary->accessibleDescription(),
+             QDir::toNativeSeparators(program));
+    bench.action(ActionId::FileCompare)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QCOMPARE(primary->text(), newer);
+    QCOMPARE(secondary->text(), older);
+    QCOMPARE(bench.session.filePath(), program);
+    QCOMPARE(loads.accepted(), 0);
+  }
+
   void objectInspectorFollowsHiddenAndClosedTargets() {
     QTemporaryDir directory;
     Workbench bench;
@@ -15377,6 +15629,98 @@ private slots:
     QVERIFY(dropFile(view, first));
     QTRY_COMPARE(summary->accessibleDescription(),
                  QDir::toNativeSeparators(first));
+    QVERIFY(!bench.session.loaded());
+  }
+
+  void reviewShortcutsLeaveNativeHistoryAlone() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "current.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.session.rename(Base + 16, QStringLiteral("keep_this_name"));
+    auto *undo = bench.action(ActionId::EditUndo);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.canUndo() && undo->isEnabled(),
+                             OpenTimeoutMs);
+    auto *listing = bench.window->disassembly()->listing();
+    auto *functions = bench.functions()->table();
+    for (auto id : {ActionId::FileCompare, ActionId::ViewObjectInspector,
+                    ActionId::FilePackageReview, ActionId::FileLineage}) {
+      bench.action(id)->trigger();
+      auto *view = bench.window->findChild<QWidget *>(
+          id == ActionId::FileCompare           ? "binaryComparison"
+          : id == ActionId::ViewObjectInspector ? "objectInspector"
+          : id == ActionId::FilePackageReview   ? "offlinePackageReview"
+                                                : "versionComparisonGraph");
+      QVERIFY(view && view->isVisible());
+      // Selecting an already active tab should also transfer keyboard focus.
+      functions->setFocus();
+      QTRY_VERIFY(functions->hasFocus());
+      QVERIFY(undo->isEnabled());
+      bench.action(id)->trigger();
+      QTRY_VERIFY(view->hasFocus() ||
+                  view->isAncestorOf(QApplication::focusWidget()));
+      QVERIFY(!undo->isEnabled());
+      QTest::keySequence(QApplication::focusWidget(), QKeySequence::Undo);
+      QVERIFY(bench.session.canUndo());
+    }
+    bench.action(ActionId::ViewDisassembly)->trigger();
+    QTRY_VERIFY(listing->isVisible());
+    listing->setFocus();
+    QTRY_VERIFY(listing->hasFocus() && undo->isEnabled());
+    undo->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.canRedo(), OpenTimeoutMs);
+  }
+
+  void quickStartSharesWorkbenchReviewActions() {
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    bench.window->showQuickStart();
+    QTRY_VERIFY(visibleQuickStart());
+    auto *start = visibleQuickStart();
+    auto *button = start->findChild<QToolButton *>("quickStartReviews");
+    QVERIFY(button && button->isVisible() && !button->icon().isNull());
+    auto *menu = button->menu();
+    QVERIFY(menu && menu->parentWidget() == button);
+    QCOMPARE(menu->actions(),
+             bench.window->actions().menu("ReviewTools")->actions());
+    for (auto id : {ActionId::ViewObjectInspector, ActionId::FilePackageReview,
+                    ActionId::FileCompare, ActionId::FileLineage}) {
+      QVERIFY(menu->actions().contains(bench.action(id)));
+      QVERIFY(!bench.window->actions().menu("File")->actions().contains(
+          bench.action(id)));
+      QVERIFY(bench.action(id)->isEnabled());
+    }
+    const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
+    if (!captures.isEmpty()) {
+      QDir().mkpath(captures);
+      QVERIFY(start->grab().save(captures + "/quick-review.png"));
+    }
+    start->resize(start->minimumSize());
+    QApplication::processEvents();
+    QVERIFY(button->parentWidget()->rect().contains(button->geometry()));
+    QVERIFY(!button->accessibleName().isEmpty());
+    if (!captures.isEmpty())
+      QVERIFY(start->grab().save(captures + "/quick-review-narrow.png"));
+    menu->popup(button->mapToGlobal(button->rect().bottomLeft()));
+    QTRY_VERIFY(menu->isVisible());
+    auto *item = bench.action(ActionId::FileCompare);
+    QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                      menu->actionGeometry(item).center());
+    QTRY_VERIFY(!visibleQuickStart() && bench.window->isVisible());
+    QTRY_VERIFY(bench.window->findChild<QWidget *>("binaryComparison"));
+    QVERIFY(!visibleDialog("binaryComparison"));
+  }
+
+  void reviewDropLeavesQuickStartInTheWorkbench() {
+    QTemporaryDir directory;
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    bench.window->showQuickStart();
+    QTRY_VERIFY(visibleQuickStart());
+    QVERIFY(dropFile(visibleQuickStart(), directory.path()));
+    QTRY_VERIFY(!visibleQuickStart());
+    QTRY_VERIFY(bench.window->isVisible());
+    QTRY_VERIFY(bench.window->findChild<ObjectInspectorView *>());
+    QVERIFY(bench.window->findChild<ObjectInspectorView *>()->isVisible());
     QVERIFY(!bench.session.loaded());
   }
 
@@ -15468,36 +15812,414 @@ private slots:
     QTRY_VERIFY(!view->hasInput());
   }
 
+  void reviewInputsShareTheDesktop() {
+    // Follow the same local objects from inspection to a saved comparison
+    // and a version graph. No analysis project or secondary window is needed.
+    QTemporaryDir dir;
+    const auto write = [&dir](const QString &name, const QByteArray &bytes) {
+      QFile file(dir.filePath(name));
+      if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+        return QString();
+      return file.fileName();
+    };
+    const auto object =
+        write("module.o",
+              QByteArray::fromStdString(neverd::object::test::machoUserNote()));
+    const auto manifest =
+        write("package.json", R"({"name":"canvas","version":"1.0.0"})");
+    const auto first =
+        write("release-1.bin", QByteArray::fromHex("b801000000c3"));
+    const auto second =
+        write("release-2.bin", QByteArray::fromHex("b802000000c3"));
+    const auto saved = dir.filePath("release-1-2.nddiff");
+    QVERIFY(!object.isEmpty() && !manifest.isEmpty() && !first.isEmpty() &&
+            !second.isEmpty());
+
+    const auto captures = qEnvironmentVariable("NEVERD_REVIEW_CAPTURES");
+    QTranslator language;
+    const auto qm = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    const auto direction = QApplication::layoutDirection();
+    const auto resetDirection =
+        qScopeGuard([&] { QApplication::setLayoutDirection(direction); });
+    if (!qm.isEmpty()) {
+      QVERIFY(language.load(qm));
+      QVERIFY(QCoreApplication::installTranslator(&language));
+      QApplication::setLayoutDirection(
+          QLocale(language.language()).textDirection());
+    }
+    auto &theme = Theme::instance();
+    const auto original = theme.choice();
+    const auto restore = qScopeGuard([&] {
+      theme.setChoice(original);
+      theme.apply();
+    });
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    const auto capture = [&](const QString &id) {
+      if (captures.isEmpty())
+        return;
+      QDir().mkpath(captures);
+      for (const auto choice :
+           {Theme::Choice::Dark, Theme::Choice::Light,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        theme.setChoice(choice);
+        theme.apply();
+        QApplication::processEvents();
+        QVERIFY(bench.window->grab().save(captures + "/" + id + "-" +
+                                          Theme::choiceName(choice) + ".png"));
+      }
+      theme.setChoice(Theme::Choice::Dark);
+      theme.apply();
+      const auto size = bench.window->size();
+      bench.window->resize(960, 660);
+      QApplication::processEvents();
+      QVERIFY(bench.window->grab().save(captures + "/" + id + "-narrow.png"));
+      bench.window->resize(size);
+      QApplication::processEvents();
+    };
+
+    auto *target = bench.window.get();
+    constexpr int timeout = 30000;
+    bench.action(ActionId::ViewObjectInspector)->trigger();
+    auto *hint = target->findChild<QLabel *>("objectEmptyHint");
+    QVERIFY(hint && hint->isVisible() && !hint->text().isEmpty());
+    capture("empty");
+    QVERIFY(dropFile(target, object));
+    QTRY_VERIFY(target->findChild<ObjectInspectorView *>());
+    auto *view = target->findChild<ObjectInspectorView *>();
+    auto *table = view->findChild<QTableView *>("objectFields");
+    QVERIFY(table && table->model());
+    QTRY_VERIFY_WITH_TIMEOUT(table->model()->rowCount(), timeout);
+    capture("object");
+    auto *filter = view->findChild<QLineEdit *>("objectFilter");
+    auto *cancel = view->findChild<QPushButton *>("objectCancel");
+    QVERIFY(filter && cancel);
+    table->setFocus();
+    QTest::keySequence(table, QKeySequence::Find);
+    QTRY_VERIFY(filter->hasFocus());
+    // Cancel before the summary arrives. Dropping the identical path must
+    // retry the read rather than redisplay "Cancelled".
+    view->setInput(object);
+    QVERIFY(cancel->isEnabled());
+    cancel->click();
+    QCOMPARE(table->model()->rowCount(), 0);
+    QVERIFY(dropFile(target, object));
+    QTRY_VERIFY_WITH_TIMEOUT(table->model()->rowCount(), timeout);
+
+    // The restored page has no file pickers. Editing a row stays in the
+    // table, and never opens a second dialog or writes the source.
+    QVERIFY(!view->findChild<QToolButton *>("inspectFile"));
+    QVERIFY(!view->findChild<QToolButton *>("inspectDirectory"));
+    auto *findEditable = view->findChild<QPushButton *>("objectFindEditable");
+    auto *saveAs = view->findChild<QToolButton *>("objectSaveAsButton");
+    auto *undo = view->findChild<QToolButton *>("objectUndoButton");
+    QVERIFY(findEditable && saveAs && undo);
+    auto *structure = view->findChild<QLineEdit *>("objectStructureFilter");
+    QVERIFY(structure);
+    structure->setText("notes");
+    QTRY_VERIFY_WITH_TIMEOUT(findEditable->isVisible() &&
+                                 findEditable->isEnabled() &&
+                                 table->model()->rowCount() == 2,
+                             timeout);
+    structure->clear();
+    findEditable->click();
+    QTRY_VERIFY_WITH_TIMEOUT(table->findChild<QLineEdit *>("objectValueEditor"),
+                             timeout);
+    QPointer<QLineEdit> value =
+        table->findChild<QLineEdit *>("objectValueEditor");
+    QTRY_VERIFY(value->hasFocus() && value->hasSelectedText());
+    QCOMPARE(value->text(), QString("Original"));
+    QCOMPARE(value->window(), target);
+    capture("inline");
+    QVERIFY(value && value->isVisible());
+    QTest::keyClicks(value, "Revised!");
+    QTest::keyClick(value, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(saveAs->isEnabled(), timeout);
+    QCOMPARE(table->currentIndex().siblingAtColumn(1).data().toString(),
+             QString("Revised!"));
+    QVERIFY(!visibleDialog());
+    capture("edit");
+    undo->click();
+    QVERIFY(!saveAs->isEnabled());
+
+    // Ordinary folders have no object header. Browse just this level;
+    // the worker reads a file only after an explicit activation.
+    const auto folder = dir.filePath("Artifacts");
+    QVERIFY(QDir().mkpath(folder + "/Archive"));
+    QVERIFY(QDir().mkpath(folder + "/Canvas.app"));
+    QVERIFY(QFile::copy(object, folder + "/module.o"));
+    QVERIFY(QFile::copy(object, folder + "/Archive/example.o"));
+    QVERIFY(QFile::copy(object, folder + "/Canvas.app/Canvas"));
+    QVERIFY(QFile::copy(second, folder + "/release.bin"));
+#ifdef Q_OS_UNIX
+    QVERIFY(QFile::link(object, folder + "/link.o"));
+#endif
+    QVERIFY(dropFile(target, folder));
+    auto *summary = view->findChild<QLabel *>("objectSummary");
+    QVERIFY(summary);
+    QTRY_COMPARE(summary->text(), QStringLiteral("Artifacts"));
+    auto *entries = view->findChild<QTreeView *>("objectFolderEntries");
+    auto *query = view->findChild<QLineEdit *>("objectFolderFilter");
+    auto *back = view->findChild<QToolButton *>("objectFolderBack");
+    auto *empty = view->findChild<QLabel *>("objectFolderHint");
+    QVERIFY(entries && query && back && empty);
+    QVERIFY(entries->isVisible() && !table->isVisible() && !back->isVisible());
+    const auto count = [entries] {
+      return entries->model()->rowCount(entries->rootIndex());
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(count(), 4, timeout);
+    capture("folder");
+    entries->setFocus();
+    QTest::keySequence(entries, QKeySequence::Find);
+    QTRY_VERIFY(query->hasFocus());
+    query->setText("missing");
+    QTRY_VERIFY(empty->isVisible() && !count());
+    query->setText("MODULE");
+    QTRY_VERIFY(!empty->isVisible() && count() == 1);
+    QTest::keyClick(query, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(table->isVisible() && table->model()->rowCount(),
+                             timeout);
+    QVERIFY(summary->text().contains("module.o") && back->isVisible());
+    back->click();
+    QTRY_VERIFY(entries->isVisible() && !back->isVisible() && count() == 1);
+    QCOMPARE(query->text(), QString("MODULE"));
+    query->setText("Archive");
+    QTRY_COMPARE(entries->currentIndex().data().toString(), QString("Archive"));
+    const auto at = entries->visualRect(entries->currentIndex()).center();
+    QTest::mouseClick(entries->viewport(), Qt::LeftButton, {}, at);
+    QTest::mouseDClick(entries->viewport(), Qt::LeftButton, {}, at);
+    QTRY_COMPARE(summary->text(), QStringLiteral("Archive"));
+    QTRY_COMPARE_WITH_TIMEOUT(entries->currentIndex().data().toString(),
+                              QString("example.o"), timeout);
+    QVERIFY(query->text().isEmpty() && back->isVisible());
+    back->click();
+    QTRY_COMPARE(query->text(), QString("Archive"));
+    // A known application bundle still belongs to the existing reader.
+    QVERIFY(dropFile(target, folder + "/Canvas.app"));
+    QTRY_VERIFY_WITH_TIMEOUT(!entries->isVisible() && table->isVisible() &&
+                                 table->model()->rowCount(),
+                             timeout);
+    QVERIFY(summary->text().startsWith("Canvas.app"));
+    QVERIFY(!back->isVisible() && !bench.session.loaded());
+
+    QVERIFY(dropFile(target, manifest));
+    QTRY_VERIFY(target->findChild<web::PackageSession *>());
+    auto *package = target->findChild<web::PackageSession *>();
+    QTRY_VERIFY_WITH_TIMEOUT(!package->busy(), timeout);
+    if (package->ready()) {
+      QVERIFY2(!package->preview().isEmpty(), qPrintable(package->error()));
+      QVERIFY(package->artifacts().isEmpty());
+      auto *commit = target->findChild<QPushButton *>("packageCommit");
+      QVERIFY(commit && commit->isEnabled());
+      capture("preview");
+      commit->click();
+      auto *assess = target->findChild<QPushButton *>("packageAssess");
+      QVERIFY(assess);
+      QTRY_VERIFY_WITH_TIMEOUT(assess->isEnabled(), timeout);
+      capture("inputs");
+      assess->click();
+      QTRY_VERIFY_WITH_TIMEOUT(!package->findings().isEmpty(), timeout);
+      capture("review");
+    } else {
+      QCOMPARE(package->error(), QStringLiteral("capability_unavailable"));
+    }
+
+    QVERIFY(dropFiles(target, {first, second}));
+    QTRY_VERIFY(target->findChild<ComparisonSession *>());
+    auto *comparison = target->findChild<ComparisonSession *>();
+    QTRY_VERIFY_WITH_TIMEOUT(comparison->ready(), timeout);
+    QVERIFY(!comparison->busy() && comparison->revision().isEmpty());
+    for (auto key : {"primaryLoader", "secondaryLoader"}) {
+      auto *loader = target->findChild<QComboBox *>(QString::fromLatin1(key));
+      QVERIFY(loader);
+      loader->setCurrentIndex(1);
+    }
+    for (auto key : {"primaryBase", "secondaryBase"}) {
+      auto *base = target->findChild<QLineEdit *>(QString::fromLatin1(key));
+      QVERIFY(base);
+      base->setText("0x1000");
+    }
+    auto *start = target->findChild<QPushButton *>("comparisonStart");
+    QVERIFY(start && start->isEnabled());
+    capture("pair");
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!comparison->busy() &&
+                                 !comparison->cancellable() &&
+                                 !comparison->revision().isEmpty(),
+                             timeout);
+    // An accepted revision can arrive before the matched instructions.
+    auto *instructions =
+        target->findChild<QTableView *>("comparisonInstructions");
+    QVERIFY(instructions);
+    QTRY_VERIFY_WITH_TIMEOUT(instructions->model()->rowCount() &&
+                                 !comparison->cancellable(),
+                             timeout);
+    capture("compare");
+    auto *toGraph = target->findChild<QPushButton *>("comparisonAddToVersions");
+    QVERIFY(toGraph && !toGraph->isVisible());
+    comparison->command("comparison_save", {{ "path", saved }});
+    QTRY_VERIFY_WITH_TIMEOUT(!comparison->busy() &&
+                                 !comparison->cancellable() &&
+                                 QFileInfo::exists(saved),
+                             timeout);
+    QTRY_VERIFY(toGraph->isVisible() && toGraph->isEnabled());
+    // A hidden tab still owns the analyst's work. Declining to discard
+    // the edit must keep both the workbench and the comparison alive.
+    const auto initialRevision = comparison->revision();
+    auto *pairing = target->findChild<QPushButton *>("comparisonPairing");
+    QVERIFY(pairing && pairing->isVisible() && pairing->menu());
+    auto *choose = pairing->menu()->findChild<QAction *>("comparisonPairWith");
+    auto *confirm =
+        pairing->menu()->findChild<QAction *>("comparisonConfirmPair");
+    QVERIFY(choose && confirm);
+    choose->trigger();
+    auto *scope = target->findChild<QComboBox *>("counterpartScope");
+    auto *candidates = target->findChild<QTableView *>("counterpartFunctions");
+    auto *apply = target->findChild<QPushButton *>("counterpartPair");
+    QVERIFY(scope && candidates && candidates->isVisible() && apply);
+    QCOMPARE(candidates->window(), target);
+    QVERIFY(!visibleDialog());
+    scope->setCurrentIndex(1);
+    QTRY_COMPARE_WITH_TIMEOUT(candidates->model()->rowCount(), 1, timeout);
+    candidates->selectRow(0);
+    QVERIFY(!apply->isEnabled());
+    capture("pairing");
+    auto *backToPair = target->findChild<QPushButton *>("comparisonReviewBack");
+    QVERIFY(backToPair && backToPair->isVisible());
+    backToPair->click();
+    QTRY_VERIFY(start->isVisible());
+    QCOMPARE(comparison->revision(), initialRevision);
+    confirm->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!comparison->busy() && !comparison->cancellable(),
+                             timeout);
+    QVERIFY2(comparison->revision() != initialRevision,
+             qPrintable(comparison->operationMessage()));
+    QVERIFY(toGraph->isHidden());
+    auto *pairDock = bench.dockFor(start);
+    QVERIFY(pairDock);
+    pairDock->forceClose();
+    bool asked = false;
+    QTimer answer;
+    connect(&answer, &QTimer::timeout, target, [&asked, &answer, target] {
+      if (auto *box =
+              qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        answer.stop();
+        asked =
+            box->parentWidget() == target && box->button(QMessageBox::Discard);
+        box->reject();
+      }
+    });
+    answer.start(10);
+    QVERIFY(!target->close());
+    QVERIFY(asked && target->isVisible());
+    const auto edited = dir.filePath("edited.nddiff");
+    comparison->command("comparison_save", {{ "path", edited }});
+    QTRY_VERIFY_WITH_TIMEOUT(!comparison->busy() && QFileInfo::exists(edited),
+                             timeout);
+    // Exporting the report does not include unsubmitted review notes.
+    bench.action(ActionId::FileCompare)->trigger();
+    auto *review = target->findChild<QPushButton *>("comparisonReviewHistory");
+    QVERIFY(review);
+    // History can open without a pair, but a new note needs one. Confirming
+    // the mapping reloads the selection asynchronously.
+    QTRY_VERIFY_WITH_TIMEOUT(
+        instructions->model()->rowCount() && review->isEnabled(), timeout);
+    review->click();
+    auto *note = target->findChild<QPlainTextEdit *>("reviewNote");
+    QVERIFY(note && note->isVisible());
+    QCOMPARE(note->window(), target);
+    QVERIFY(!visibleDialog());
+    auto *newDraft = target->findChild<QPushButton *>("reviewNewDraft");
+    auto *append = target->findChild<QPushButton *>("reviewAppend");
+    auto *caseId = target->findChild<QLineEdit *>("reviewCase");
+    auto *author = target->findChild<QLineEdit *>("reviewAuthor");
+    QVERIFY(newDraft && append && caseId && author);
+    QTRY_VERIFY_WITH_TIMEOUT(newDraft->isEnabled(), timeout);
+    caseId->setText("Canvas-02");
+    author->setText("Studio");
+    const auto draft = QStringLiteral("release-1.bin → release-2.bin\n"
+                                      "0x1000  mov eax, 1 → mov eax, 2");
+    note->setPlainText(draft);
+    QTRY_VERIFY_WITH_TIMEOUT(append->isEnabled(), timeout);
+    capture("note");
+    QVERIFY(backToPair->isVisible());
+    backToPair->click();
+    QTRY_VERIFY(start->isVisible() && !note->isVisible());
+    pairDock->forceClose();
+    asked = false;
+    answer.start(10);
+    QVERIFY(!target->close());
+    QVERIFY(asked && target->isVisible());
+    QCOMPARE(note->toPlainText(), draft);
+    QCOMPARE(caseId->text(), QString("Canvas-02"));
+    note->clear();
+    caseId->clear();
+    author->clear();
+    bench.action(ActionId::FileCompare)->trigger();
+    QTRY_VERIFY(toGraph->isVisible() && toGraph->isEnabled());
+    QVERIFY(toGraph->toolTip().contains("edited.nddiff"));
+    capture("saved");
+    toGraph->click();
+    QTRY_VERIFY(target->findChild<QTableView *>("lineageVersionsTable"));
+    auto *versions = target->findChild<QTableView *>("lineageVersionsTable");
+    QTRY_COMPARE_WITH_TIMEOUT(versions->model()->rowCount(), 2, timeout);
+    auto *changes = target->findChild<QLabel *>("lineagePairChanges");
+    QVERIFY(changes);
+    QTRY_VERIFY_WITH_TIMEOUT(changes->isVisible() && !changes->text().isEmpty(),
+                             timeout);
+    capture("versions");
+    QVERIFY(!bench.session.loaded());
+    QVERIFY(!visibleDialog());
+    bench.action(ActionId::FileCompare)->trigger();
+    QTRY_VERIFY(start->isVisible());
+    QVERIFY(!comparison->revision().isEmpty());
+
+    // Importing the same report creates a new graph. An unattended
+    // launch should exit without waiting for someone to save it.
+    QProcess smoke;
+    smoke.start(QString::fromLocal8Bit(TEST_GUI),
+                {QStringLiteral("--smoke-test"), QStringLiteral("--worker"),
+                 QString::fromLocal8Bit(TEST_REAL_WORKER), saved});
+    QVERIFY2(smoke.waitForFinished(timeout), qPrintable(smoke.errorString()));
+    QCOMPARE(smoke.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(smoke.exitCode() == 0, smoke.readAllStandardError().constData());
+  }
 #endif
 
   void fileDropRejectsInvalidInputs() {
     QTemporaryDir directory;
     const auto path = writeFixture(directory, QStringLiteral("fixture.bin"));
+    const auto report = writeFixture(directory, QStringLiteral("one.nddiff"));
+    const auto second = writeFixture(directory, QStringLiteral("second.bin"));
+    const auto third = writeFixture(directory, QStringLiteral("third.bin"));
     Workbench bench;
     const QList<QList<QUrl>> rejected{
         {},
         {QUrl(QStringLiteral("https://example.com/fixture.bin"))},
-        {QUrl::fromLocalFile(directory.path())},
+        {QUrl::fromLocalFile(directory.path()), QUrl::fromLocalFile(path)},
+        {QUrl::fromLocalFile(path), QUrl::fromLocalFile(report)},
+        {QUrl::fromLocalFile(path), QUrl::fromLocalFile(second),
+         QUrl::fromLocalFile(third)},
         {QUrl::fromLocalFile(directory.filePath("missing.bin"))},
         {QUrl::fromLocalFile(path), QUrl::fromLocalFile(path)},
         {QUrl(QStringLiteral("file:relative.bin"))}};
     for (const auto &urls : rejected) {
       QMimeData mime;
       mime.setUrls(urls);
-      QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime,
+      QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, &mime,
                             Qt::LeftButton, Qt::NoModifier);
       QApplication::sendEvent(bench.window.get(), &enter);
       QVERIFY(!enter.isAccepted());
     }
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(path)});
-    QDragEnterEvent moveOnly(QPoint(10, 10), Qt::MoveAction, &mime,
+    QDragEnterEvent moveOnly(QPointF(10, 10), Qt::MoveAction, &mime,
                              Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(bench.window.get(), &moveOnly);
     QVERIFY(!moveOnly.isAccepted());
     QMimeData text;
     text.setText(path);
-    QDragEnterEvent plainText(QPoint(10, 10), Qt::CopyAction, &text,
+    QDragEnterEvent plainText(QPointF(10, 10), Qt::CopyAction, &text,
                               Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(bench.window.get(), &plainText);
     QVERIFY(!plainText.isAccepted());
@@ -17470,12 +18192,12 @@ private slots:
 
   void quickStartShowsWhatADropWouldDo() {
     // A file dragged over the quick start shows that a drop opens it, until
-    // it leaves; a folder, which cannot open, shows nothing.
+    // it leaves; a folder advertises inspection rather than a program load.
     QTemporaryDir directory;
     const auto path = writeFixture(directory, QStringLiteral("fixture.bin"));
     Workbench bench;
     QTimer drag;
-    bool shown = false, hidden = false, folderShown = true;
+    bool shown = false, hidden = false, folderShown = false;
     connect(&drag, &QTimer::timeout, this, [&] {
       auto *dialog = visibleQuickStart();
       if (!dialog)
@@ -17496,14 +18218,16 @@ private slots:
       QApplication::sendEvent(dialog, &leave);
       hidden = target && !target->isVisible();
       enter(directory.path());
-      folderShown = target && target->isVisible();
+      folderShown =
+          target && target->isVisible() &&
+          target->accessibleName().contains("folder", Qt::CaseInsensitive);
       dialog->reject();
     });
     drag.start(10);
     bench.window->showQuickStart();
     QTRY_VERIFY(shown);
     QVERIFY(hidden);
-    QVERIFY(!folderShown);
+    QVERIFY(folderShown);
   }
 
   void reloadReadsTheInputFileAgainWithItsSavedComments() {

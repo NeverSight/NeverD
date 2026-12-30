@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../abi/MedABIPassDetail.h"
+#include "../abi/Win64WideFormat.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -27,10 +28,12 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -629,7 +632,315 @@ std::optional<unsigned> solePointerInput(const MedFunc &Func,
   return Arg;
 }
 
+const FrameRegion *readingRegion(const MedFunc &Func,
+                                 const BinaryImage &Image) {
+  if (!Func.ObjectRegions || Func.ObjectRegions->Regions.size() != 1 ||
+      Func.ObjectRegions->ByNumber || Func.ObjectRegions->ReturnsAgain ||
+      Func.ObjectRegions->Indexed || !ordinaryBody(Func) ||
+      !supportedABI(Func, Image))
+    return nullptr;
+  const auto &R = Func.ObjectRegions->Regions.front();
+  if (R.End > 0 || R.Begin >= R.End || Func.FrameSize <= 0 ||
+      R.Begin < -Func.FrameSize)
+    return nullptr;
+  return &R;
+}
+
+// A variadic call may carry its bindings only in CallInfos. In that
+// case require the actual, last full-width register definitions since
+// the previous call. A prototype alone is not an argument binding.
+using RegisterWrites = std::array<const MedOp *, 4>;
+
+bool formatArguments(const MedOp &Op, const MedCallInfo &Call,
+                     const RegisterWrites &Writes) {
+  if (Call.VarArgFixedCount != 3 ||
+      (Call.Args.size() != 3 && Call.Args.size() != 4) ||
+      (Op.NumInputs != 1 && Op.NumInputs != Call.Args.size() + 1))
+    return false;
+  for (unsigned I = 0; I < Call.Args.size(); ++I) {
+    const auto &Arg = Call.Args[I];
+    if (Arg.Size != 8)
+      return false;
+    if (Op.NumInputs != 1) {
+      if (Op.Inputs[I + 1] != Arg || Op.Inputs[I + 1].Size != Arg.Size)
+        return false;
+      continue;
+    }
+    const auto *Def = Writes[I];
+    if (!Def || Def->Output.Size != Arg.Size ||
+        (Def->Output != Arg &&
+         (Def->Opcode != NdOp::COPY || Def->Inputs[0] != Arg ||
+          Def->Inputs[0].Size != Arg.Size)))
+      return false;
+  }
+  return true;
+}
+
+// Only literal units, %% and one promoted signed decimal are supported.
+// Never assume a load retains a value observed in a different function
+// (or at an earlier call). The count alone does not guarantee termination.
+std::optional<size_t> maximumWideOutput(const MedCallInfo &Call,
+                                        const BinaryImage &Image,
+                                        size_t &Work) {
+  const auto &Format = Call.Args[2];
+  if (!Format.isConst() || !isExactAddressProvenance(Format.Provenance))
+    return std::nullopt;
+  const auto Text = win64WideFormat(Image, Format.ConstVal);
+  if (!Text || Text->size() >= Work)
+    return std::nullopt;
+  Work -= Text->size();
+  bool Decimal = false;
+  size_t Units = 0;
+  for (size_t I = 0; I < Text->size(); ++I) {
+    if ((*Text)[I] != '%') {
+      ++Units;
+      continue;
+    }
+    if (++I == Text->size())
+      return std::nullopt;
+    if ((*Text)[I] == '%') {
+      ++Units;
+      continue;
+    }
+    if (Decimal || Call.Args.size() != 4 ||
+        ((*Text)[I] != 'd' && (*Text)[I] != 'i'))
+      return std::nullopt;
+    Decimal = true;
+    const auto &Value = Call.Args.back();
+    if (Value.isConst() && !scalar(Value))
+      return std::nullopt;
+    Units += Value.isConst() ? std::to_string(int32_t(Value.ConstVal)).size()
+                             : std::numeric_limits<int32_t>::digits10 + 2;
+  }
+  if (Decimal != (Call.Args.size() == 4))
+    return std::nullopt;
+  return Units;
+}
+
 } // namespace
+
+std::map<uint64_t, uint64_t> sourceFrameZeroRuns(const MedFunc &Func,
+                                                 const BinaryImage &Image,
+                                                 uint64_t RecordBytes) {
+  const auto *Region = readingRegion(Func, Image);
+  if (!Region || uint64_t(Region->End - Region->Begin) != RecordBytes)
+    return {};
+  // Do not infer the input operation from the pretty-printed call. Only a
+  // run of stores, separated at most by address calculations in one block,
+  // can corroborate a fill introduced by the optimizer.
+  EntryStackOffsetProof Entry(Func, Image.Arch, Image.abiFormat());
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  std::map<uint64_t, uint64_t> Runs;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Ops.size() >= Work || !Block.ExceptionalPreds.empty() ||
+        !Block.ExceptionalSuccs.empty())
+      return {};
+    Work -= Block.Ops.size();
+    int64_t Start = 0, End = 0;
+    unsigned Stores = 0;
+    const auto Finish = [&] {
+      if (Stores > 1) {
+        // Ambiguous starts are not a unique correspondence.
+        auto [It, Added] = Runs.emplace(Start - Region->Begin, End - Start);
+        if (!Added)
+          It->second = 0;
+      }
+      Stores = 0;
+    };
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead || (transfersAddress(Op) && !Op.SourceObserved))
+        continue;
+      if (Op.Opcode != NdOp::STORE || Op.PrologueSave ||
+          !scalar(Op.Inputs[1]) || Op.Inputs[1].ConstVal) {
+        Finish();
+        continue;
+      }
+      const auto Size = memoryBytes(Op);
+      const auto At = Entry.offset(Op.Inputs[0]);
+      if (!Size || Size > 8 || !llvm::isPowerOf2_32(Size) || !At ||
+          *At < Region->Begin || *At >= Region->End ||
+          uint64_t(Region->End - *At) < Size) {
+        Finish();
+        continue;
+      }
+      if (Stores && *At != End)
+        Finish();
+      if (!Stores)
+        Start = *At;
+      End = *At + Size;
+      ++Stores;
+    }
+    Finish();
+  }
+  return Runs;
+}
+
+std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
+                                                  const BinaryImage &Image) {
+  // Model straight-line, register-only borrows. Require real import slots,
+  // not the display name of a user function or a prototype annotation.
+  if (Func.Blocks.size() != 1 || !Func.Blocks.front().Succs.empty() ||
+      !Func.Blocks.front().Phis.empty() || Func.CallInfos.empty() ||
+      Func.CC != CallingConv::Win64 || Image.Format != BinaryFormat::COFF ||
+      llvm::none_of(Func.CallInfos, [](const MedCallInfo &C) {
+        return C.IsIndirect && C.TargetName == "RtlInitUnicodeString";
+      }))
+    return {};
+  const auto *Region = readingRegion(Func, Image);
+  if (!Region)
+    return {};
+  const auto [Begin, End] = *Region;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Registers = TRI.integerParamRegs(Image.abiFormat());
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  AddressUses Uses(Func, TRI, Work);
+  if (!Uses.index())
+    return {};
+  EntryStackOffsetProof Entry(Func, Image.Arch, Image.abiFormat());
+  const auto Position = [&](const MedVar &Arg) -> std::optional<int64_t> {
+    if (Arg.Size != TRI.PointerSize || !Uses.derived(Arg))
+      return std::nullopt;
+    const auto At = Entry.offset(Arg);
+    if (!At || *At < Begin || *At >= End)
+      return std::nullopt;
+    return *At;
+  };
+
+  using Kind = SourceFrameObject::Kind;
+  struct Object {
+    Kind Type;
+    int64_t Required;
+    bool Terminated = true;
+    bool Scanned = false;
+  };
+  std::map<int64_t, Object> Objects;
+  const auto &Block = Func.Blocks.front();
+  std::vector<const MedCallInfo *> Calls(Block.Ops.size());
+  for (const auto &Call : Func.CallInfos) {
+    if (Call.BlockId != Block.Id || size_t(Call.OpIdx) >= Calls.size() ||
+        Calls[Call.OpIdx] || !Call.IsIndirect || Call.SourceCallHint ||
+        Call.ArgumentsInCalleeRegisterOrder ||
+        Call.FloatingRegisterArgCount > 0 ||
+        !Call.StackArgumentOffsets.empty() || Call.IndirectResultArgument)
+      return {};
+    Calls[Call.OpIdx] = &Call;
+  }
+
+  RegisterWrites Writes{};
+  for (size_t I = 0; I < Block.Ops.size(); ++I) {
+    const auto &Op = Block.Ops[I];
+    const auto *Call = Calls[I];
+    if (!Call) {
+      if (Op.Dead)
+        continue;
+      // Opaque operations can have additional register outputs or
+      // effects that are not part of this straight-line argument proof.
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::BRANCH ||
+          Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::INDIR_BR)
+        return {};
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.Size)
+        for (size_t R = 0; R < Writes.size(); ++R)
+          if (Op.Output.RegOff / TRI.PointerSize ==
+              Registers[R] / TRI.PointerSize)
+            Writes[R] = Op.Output.RegOff == Registers[R] ? &Op : nullptr;
+      continue;
+    }
+    if (Op.Dead || Op.Opcode != NdOp::INDIR_CALL || Op.IsTailCall ||
+        Op.SourceCallHint || !Op.NumInputs || !Op.Inputs[0].isConst() ||
+        Op.Inputs[0].ConstVal != Call->TargetAddr || Call->Args.empty())
+      return {};
+    const auto *Import = Image.findImportAt(Call->TargetAddr);
+    if (!Import || Import->IATAddr != Call->TargetAddr ||
+        Import->IsDelayImport ||
+        !llvm::StringRef(Import->Module).equals_insensitive("ntoskrnl.exe") ||
+        Import->Name != Call->TargetName ||
+        importCalleeName(Image, Call->TargetAddr) != Import->Name)
+      return {};
+    const auto First = Position(Call->Args[0]);
+    if (!First)
+      return {};
+    if (Import->Name == "_snwprintf") {
+      if (!formatArguments(Op, *Call, Writes) ||
+          (Call->Args.size() == 4 && Uses.derived(Call->Args[3])))
+        return {};
+      const auto &Count = Call->Args[1];
+      const auto Max = maximumWideOutput(*Call, Image, Work);
+      if (!Max || !scalar(Count) || !Count.ConstVal ||
+          Count.ConstVal > uint64_t(End - *First) / 2 ||
+          !Objects
+               .emplace(*First,
+                        Object{Kind::WideBuffer, int64_t(Count.ConstVal * 2),
+                               *Max < Count.ConstVal})
+               .second)
+        return {};
+    } else {
+      if (Call->Args.size() != 2 || borrowCall(Func, *Call) != &Op)
+        return {};
+      const auto Second = Position(Call->Args[1]);
+      if (!Second)
+        return {};
+      if (Import->Name == "RtlInitUnicodeString") {
+        // Buffer retains the *same* address for the life of the descriptor.
+        const auto Buffer = Objects.find(*Second);
+        if (Buffer == Objects.end() ||
+            Buffer->second.Type != Kind::WideBuffer || Uses.resultRead(Op) ||
+            !Objects.emplace(*First, Object{Kind::UnicodeString, 16}).second)
+          return {};
+        Buffer->second.Scanned = true;
+      } else if (Import->Name == "IoCreateNotificationEvent" ||
+                 Import->Name == "IoCreateSynchronizationEvent") {
+        const auto Name = Objects.find(*First);
+        if (Name == Objects.end() || Name->second.Type != Kind::UnicodeString ||
+            !Objects.emplace(*Second, Object{Kind::Handle, 8}).second)
+          return {};
+      } else {
+        return {};
+      }
+    }
+    Writes = {};
+  }
+
+  // Every other stack use must be an ordinary complete null initialization
+  // of a handle. In particular no descriptor field, pointer difference,
+  // outgoing slot, partial write or later read can escape this inventory.
+  if (!Uses.check([&](const MedBlock &, const MedOp &Op, unsigned I) {
+        if (Op.Opcode == NdOp::INDIR_CALL)
+          return I != 0; // All live call bindings were checked above.
+        if (I || Op.Opcode != NdOp::STORE)
+          return false;
+        const auto Width = memoryBytes(Op);
+        const auto At = Entry.offset(Op.Inputs[0]);
+        if (!Width || !At)
+          return false;
+        if (Op.PrologueSave)
+          return *At >= End || (*At < Begin && uint64_t(Begin - *At) >= Width);
+        const auto Slot = Objects.find(*At);
+        return Slot != Objects.end() && Slot->second.Type == Kind::Handle &&
+               Width == TRI.PointerSize && scalar(Op.Inputs[1]) &&
+               Op.Inputs[1].ConstVal == 0;
+      }) ||
+      !Work || Objects.size() < 2 || Objects.begin()->first != Begin)
+    return {};
+
+  // The next independently justified start bounds the storage, not the
+  // formatter's count. A scan that may exceed this count must keep all
+  // following wide storage contiguous. Never cut it at the next writer.
+  std::vector<SourceFrameObject> Result;
+  bool SharedTail = false;
+  for (auto It = Objects.begin(); It != Objects.end(); ++It) {
+    const auto &[Start, O] = *It;
+    const auto Next = std::next(It);
+    const auto Size = (Next == Objects.end() ? End : Next->first) - Start;
+    const bool Wide = O.Type == Kind::WideBuffer;
+    if (Size < O.Required || (Wide ? Size % 2 != 0 : Size != O.Required) ||
+        (Start - Begin) % (Wide ? 2 : 8) || (SharedTail && !Wide))
+      return {};
+    Result.push_back({SharedTail ? Kind::WideView : O.Type, Start - Begin});
+    SharedTail |= O.Scanned && !O.Terminated;
+  }
+  return Result;
+}
 
 bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image) {
   // The bounded nonconstant index below requires a PHI. Most functions

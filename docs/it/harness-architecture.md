@@ -13,6 +13,7 @@
 | Punto di accesso | Compito | Limiti |
 |---|---|---|
 | `neverd-harness-gui` e `neverd-harness run` | Gestire indagini su più oggetti, con obiettivi, conversazioni, riscontri e proposte sottoposte a revisione. | Il [runtime di Harness](../../tools/neverd-harness/README.md) gestisce il progetto. Entrambi usano la conversazione selezionata, ma non condividono un processo in esecuzione. |
+| [`neverd-harness-tui`](../../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Riprendere una conversazione nel terminale, passare da una versione della risposta all’altra ed esaminare le prove del turno selezionato con `F4`. | Harness salva ogni risposta insieme al seguito della conversazione. Premi `A` per allegare il record alla bozza e `F5` per inviarla. |
 | `neverd-gui` e `neverd-harness-ui` | Esaminare codice, grafi, riferimenti e tipi. Interrogare Harness sulla selezione corrente e risalire da una risposta a un indirizzo. | Il [plugin](gui-plugins.md) è un client, non il runtime. Ha una chat separata. Cambiare progetto annulla la richiesta associata alla sessione. |
 | `neverd`, `neverd-worker` e `libneverd` | Fornire l’analisi da riga di comando, le sessioni dei worker e la semantica del codice binario. | Di norma Harness legge i dati tramite un worker per oggetto. Il plugin dell’ambiente di lavoro consulta la sessione attiva tramite un ponte locale. Non è il modello a definire la semantica delle istruzioni. |
 

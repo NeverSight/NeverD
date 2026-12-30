@@ -21,6 +21,7 @@
 
 #include "neverd/emulation/ProcessReportFields.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
@@ -227,10 +228,17 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
 
 void writeHexArray(llvm::json::OStream &J, llvm::StringRef Key,
                    llvm::ArrayRef<uint64_t> Values) {
-  J.attributeArray(Key, [&] {
-    for (uint64_t Value : Values)
-      J.value(bits(Value));
+  // Only bits(uint64_t) contributes text here. Its hexadecimal digits need
+  // no escaping; keep arbitrary strings on the regular JSON writer.
+  J.attributeBegin(Key);
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << '[';
+    llvm::interleave(
+        Values, OS, [&](uint64_t Value) { OS << '"' << bits(Value) << '"'; },
+        ",");
+    OS << ']';
   });
+  J.attributeEnd();
 }
 
 void writeNativeCalls(llvm::json::OStream &J, const ProcessResult &Result) {
@@ -306,10 +314,8 @@ void writeServices(llvm::json::OStream &J, const ProcessResult &Result) {
     }
   });
 }
-} // namespace
 
-void writeProcessResultJSON(llvm::raw_ostream &OS,
-                            const ProcessResult &Result) {
+void writeReport(llvm::raw_ostream &OS, const ProcessResult &Result) {
   llvm::json::OStream J(OS);
   // Keep the lexical key order of the original llvm::json::Object reports.
   J.object([&] {
@@ -364,11 +370,23 @@ void writeProcessResultJSON(llvm::raw_ostream &OS,
       });
   });
 }
+} // namespace
+
+void writeProcessResultJSON(llvm::raw_ostream &OS,
+                            const ProcessResult &Result) {
+  // LLVM quotes JSON one byte at a time. The Windows console decodes each
+  // unbuffered write as UTF-8. Give displays complete text, but keep files
+  // and pipes streaming.
+  if (OS.is_displayed())
+    OS << processResultJSON(Result);
+  else
+    writeReport(OS, Result);
+}
 
 std::string processResultJSON(const ProcessResult &Result) {
   std::string Text;
   llvm::raw_string_ostream OS(Text);
-  writeProcessResultJSON(OS, Result);
+  writeReport(OS, Result);
   return Text;
 }
 } // namespace neverd::emulation

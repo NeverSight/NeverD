@@ -253,7 +253,6 @@ SheetDialog {
         ActionButton {
             quiet: true
             glyph: "settings"
-            glyphColor: Theme.workspaceInk(glyph)
             wrapLabel: true
             text: qsTr("Global model settings…")
             objectName: "sessionGlobalSettings"

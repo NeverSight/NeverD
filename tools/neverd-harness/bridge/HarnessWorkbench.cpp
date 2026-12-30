@@ -8,6 +8,7 @@
 
 #include "Config.h"
 #include "client/HarnessProtocol.h"
+#include "project/ConversationInput.h"
 #include "project/ImageStore.h"
 
 #include <QCoreApplication>
@@ -25,16 +26,6 @@ struct Text {
 };
 
 constexpr qsizetype ExecutionRowsPerMessage = 64;
-
-bool editableMessage(const QJsonObject &message) {
-  const auto status = message["status"];
-  return (message["role"] == "user" || message["role"] == "assistant") &&
-         !message["id"].toString().isEmpty() &&
-         !message["inherited"].toBool() &&
-         message["goalId"].toString().isEmpty() &&
-         message["inputKind"] != "steer" && status != "snapshot" &&
-         status != "pending" && status != "running" && status != "save_pending";
-}
 
 // Saved turns can also contain context previews, replay receipts and provider
 // metadata. A timing disclosure needs counters, not that private envelope.

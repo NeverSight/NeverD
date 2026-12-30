@@ -72,6 +72,52 @@ MCP_TEST(CompactStackPlansBelongToOneFunction) {
   require(!compactStacks(*Compact), "compact output is stable");
 }
 
+MCP_TEST(StackFillRequiresWholeOrdinaryFields) {
+  using namespace neverd::reading;
+  const auto Check = [](std::string Second, std::string Value, unsigned Bytes,
+                        std::string Prefix, bool Expand) {
+    const std::string Call = "memset(&frame4.var_m18, " + Value + ", " +
+                             std::to_string(Bytes) + ");";
+    const std::string Source = "void f(int cond) {\n"
+                               "    _Alignas(16) struct {\n"
+                               "        uint64_t var_m20;\n"
+                               "        uint64_t var_m18;\n"
+                               "        " +
+                               Second +
+                               ";\n"
+                               "    } frame4;\n" +
+                               Prefix + "    " + Call + "\n}\n";
+    const auto Begin = int64_t(Source.find(Call));
+    StackProof Proof;
+    Proof.Bytes = 24;
+    Proof.Zeros.push_back({Begin, Begin + int64_t(Call.size()), 8, Bytes});
+    const auto Visible = [&](const StackProof &P) {
+      return compactStacks(Source, P).value_or(Source);
+    };
+    const auto Expanded = [](const std::string &Text) {
+      return contains(Text, "var_m18 = 0;\n    var_m10 = 0;") &&
+             !contains(Text, "} frame;");
+    };
+    require(Expanded(Visible(Proof)) == Expand, "whole unsigned fields only");
+    require(!Expanded(Visible({})), "a real call has no intrinsic evidence");
+    Proof.Zeros.front().Offset = 0;
+    require(!Expanded(Visible(Proof)), "the fill names another field");
+    Proof.Zeros.front().Offset = 8;
+    Proof.Zeros.push_back(Proof.Zeros.front());
+    require(!Expanded(Visible(Proof)), "overlapping spans cannot be replayed");
+  };
+  Check("uint64_t var_m10", "0", 16, "", true);
+  Check("uint64_t var_m10", "1", 16, "", false);
+  Check("uint64_t var_m10", "0", 12, "", false);
+  Check("uint64_t var_m10", "0", 8, "", false);
+  Check("uint64_t var_m10", "0", 16, "    if (cond)\n", false);
+  Check("int64_t var_m10", "0", 16, "", false);
+  Check("uint8_t var_m10[8]", "0", 16, "", false);
+  Check("uint8_t gap10[8]", "0", 16, "", false);
+  Check("volatile uint64_t var_m10", "0", 16, "", false);
+  Check("uint64_t *var_m10", "0", 16, "", false);
+}
+
 MCP_TEST(CompactStackKeepsDeclarationRunsLocal) {
   const auto Compact = neverd::reading::compactStacks(R"(#define PTR uint64_t *
 void f(void) {

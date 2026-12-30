@@ -702,6 +702,10 @@
         <translation>短い最初のメッセージ</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>解析対象の追加を拒否</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>ツール呼び出し失敗</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>メッセージを編集</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>補足 · 編集済み</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>編集済み</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>完了したターン：%1 · コピーしないメッセージ：%2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>もう一度回答する</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>編集して再送信</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>前の回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>次の回答</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>%2 件中 %1 件目の回答</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>質問を再送信できませんでした。</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>サイドチャットで追加質問</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>フォルダーに表示</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>ファイルのパスをコピー</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · %2 から</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>拒否</translation>
+        <source>Decline this time</source>
+        <translation>今回は拒否</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>今回のみ許可</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>その他の承認オプション</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>このプロジェクトでの今後のリクエストに適用されます。「設定 → 一般」で変更できます。</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>このプロジェクトでは常に拒否</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>このプロジェクトでは常に許可</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>API 接続を変更するには「カスタム API」を選択してください。</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>今回の選択は一度だけ有効です。プロジェクト設定を保存できませんでした：%1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>保留中の操作を完了してから回答を切り替えてください。</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>会話全体を表示しています。古いメッセージはモデルのコンテキストに収まりませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot create directory: %1</source>
         <translation>ディレクトリを作成できません：%1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>ファイルをフォルダーに表示できませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6772,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>タスク実行中に Enter を押したとき</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>ワークスペースの既定値</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>現在のプロジェクト：%1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>ワークスペースの設定に従う</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>自動的に拒否</translation>
     </message>
 </context>
 <context>

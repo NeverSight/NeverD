@@ -702,6 +702,10 @@
         <translation>Short opening message</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Object addition declined</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Tool failure</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Edit message</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Update · Edited</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Edited</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Completed turns: %1 · Messages not copied: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Regenerate answer</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Edit and resend</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Previous answer</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Next answer</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Answer %1 of %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Could not resend this question.</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Analysis revision %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Follow up in side chat</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Show in folder</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copy file path</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Analysis revision %3 · %4</translation>
         <translation>%1 · From %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Decline</translation>
+        <source>Decline this time</source>
+        <translation>Decline this time</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Allow once</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>More approval options</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Applies to future requests in this project. Change it in Settings → General.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Always decline for this project</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Always allow for this project</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Notes, scripts and reports appear here.</translation>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Choose Custom API to change the API connection.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>This decision applies only once. Could not save the project preference: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Finish the pending action before changing answers.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>The full conversation is visible. Earlier messages no longer fit in the model context.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Cannot create directory: %1</source>
         <translation>Cannot create directory: %1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Could not show this file in its folder.</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6772,6 +6844,22 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Enter while a task is running</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Workspace default</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>This project: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Use workspace default</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Decline automatically</translation>
     </message>
 </context>
 <context>

@@ -168,6 +168,37 @@ TEST_F(ParallelMemory, AnUnrelatedProjectionCannotBorrowAnotherCPUsAuthority) {
       llvm::toString(Space->writeInteger(Data, Updated, sizeof(uint64_t))), "");
 }
 
+TEST_F(ParallelMemory, PrivateTransportPreflightsVirtualPagesBeforeCopying) {
+  constexpr uint64_t Width = sizeof(uint64_t);
+  constexpr uint64_t Tail = memory::PageSize - Width;
+  llvm::cantFail(
+      Space->mapAlias(Alias + memory::PageSize, Code, memory::PageSize, Read));
+  llvm::cantFail(Space->writeInteger(Data + Tail, Updated, Width));
+  llvm::cantFail(Space->writeInteger(Code, Initial, Width));
+  auto M = llvm::cantFail(MemoryProjection::create(Space));
+  llvm::cantFail(M->enableParallel(true));
+  const auto Registration = M->registrations()[1];
+  auto Page = [&](uint64_t Address) {
+    return Registration.Backing +
+           (M->mappings().at(Address).Physical - Registration.Physical);
+  };
+  auto *First = Page(Data) + Tail;
+  auto *Second = Page(Code);
+  llvm::support::endian::write64le(First, 0);
+  llvm::support::endian::write64le(Second, 0);
+
+  llvm::cantFail(M->beginParallelRun({Clock::now() + Wait}));
+  auto End = llvm::scope_exit([&] { M->endRun(); });
+  auto Instruction = llvm::cantFail(M->beginInstruction());
+  // Data ends at a hole. The alias instead continues on a different page.
+  EXPECT_EQ(llvm::toString(M->prepareTransportRead(Data + Tail, 2 * Width)),
+            diagnostic::RAMTransactionRange);
+  EXPECT_EQ(llvm::support::endian::read64le(First), 0u);
+  llvm::cantFail(M->prepareTransportRead(Alias + Tail, 2 * Width));
+  EXPECT_EQ(llvm::support::endian::read64le(First), Updated);
+  EXPECT_EQ(llvm::support::endian::read64le(Second), Initial);
+}
+
 TEST_F(ParallelMemory,
        PrivateTransportBytesStageOutputsAndRetainExceptionPrefixes) {
   auto M = llvm::cantFail(MemoryProjection::create(Space));

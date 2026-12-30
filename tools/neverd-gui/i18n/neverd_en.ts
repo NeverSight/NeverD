@@ -1011,10 +1011,6 @@
         <translation>Define instructions from the current address</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>Offline package &amp;review...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>Inspect local package evidence and analyst reviews</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>Static register value...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>Compare &amp;binaries…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>Compare two binaries, inspect changes and review function correspondence</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>Trace functions and inspect conflicting evidence across saved comparisons</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>Version comparison &amp;graph…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>Add analysis section...</translation>
     </message>
@@ -1487,16 +1475,28 @@
         <translation>Inspect object file…</translation>
     </message>
     <message>
-        <source>Inspect an object file or artifact folder</source>
-        <translation>Inspect an object file or artifact folder</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>Object Inspector</translation>
     </message>
     <message>
         <source>Jump to a line or instruction PC</source>
         <translation>Jump to a line or instruction PC</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>Compare &amp;binaries</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Inspect an object file or artifact folder</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>Offline package &amp;review</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>Version comparison &amp;graph</translation>
     </message>
 </context>
 <context>
@@ -7230,6 +7230,38 @@ After:
         <source>Bytecode</source>
         <translation>Bytecode</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>Binary comparison</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>Drop to compare these files</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>Drop to inspect this folder</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>Drop to inspect this object</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>Drop to open offline package review</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>Drop to open the version graph</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>Offline package review</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>Version comparison graph</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7252,6 +7284,10 @@ Raw bytes: %1</source>
 Raw bytes: %1</translation>
     </message>
     <message>
+        <source>%1 bytes</source>
+        <translation>%1 bytes</translation>
+    </message>
+    <message>
         <source>%1–%2 of %3</source>
         <translation>%1–%2 of %3</translation>
     </message>
@@ -7270,6 +7306,14 @@ Raw bytes: %1</translation>
     <message>
         <source>Cancelled</source>
         <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>Changes may invalidate the signature on the copy. The original file will not change.</translation>
+    </message>
+    <message>
+        <source>Compare with original</source>
+        <translation>Compare with original</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7298,6 +7342,10 @@ Raw bytes: %1</translation>
     <message>
         <source>Enter %1 hexadecimal byte pairs.</source>
         <translation>Enter %1 hexadecimal byte pairs.</translation>
+    </message>
+    <message>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>Enter 0 to %1 in decimal or hexadecimal (0x…).</translation>
     </message>
     <message>
         <source>Entry %1</source>
@@ -7636,10 +7684,6 @@ Target: %1</translation>
         <translation>Enter %1 printable ASCII characters.</translation>
     </message>
     <message>
-        <source>Enter a number from 0 to 65535.</source>
-        <translation>Enter a number from 0 to 65535.</translation>
-    </message>
-    <message>
         <source>Modified fields: %1</source>
         <translation>Modified fields: %1</translation>
     </message>
@@ -7676,6 +7720,10 @@ Target: %1</translation>
         <translation>Save changes to %1 as a new file?</translation>
     </message>
     <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>Saved %1 · Signature may be invalid</translation>
+    </message>
+    <message>
         <source>Saved a validated copy: %1</source>
         <translation>Saved a validated copy: %1</translation>
     </message>
@@ -7694,6 +7742,36 @@ Target: %1</translation>
     <message>
         <source>Use printable ASCII without quotes or backslashes.</source>
         <translation>Use printable ASCII without quotes or backslashes.</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Address</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Edit address</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Edit size</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Edit all %1 bytes</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Restore original entry</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Size: %2 (%3 bytes)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Original target: %1</translation>
     </message>
 </context>
 <context>
@@ -8998,10 +9076,6 @@ Target: %1</translation>
         <translation>Reading bounded offline evidence…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>%1 findings · %2 analyst decisions · partial coverage · head %3</translation>
     </message>
@@ -9044,6 +9118,158 @@ Target: %1</translation>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>Discard unsaved analyst assertions and continue?</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>Drop a package, manifest or folder here</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>Preview: %1. The review below stays unchanged until capture.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>Advisory</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>Advisory matching</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>Analyst assertion</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>Assess the selected evidence to see findings here.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>Attestation</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>Attestation metadata</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>Behavior</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>Behavior comparison</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Comparison</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>Conflicting identity</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>Coverage</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>Declaration only</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>Identity declared</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>Incomplete identity</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Inputs</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>Inspect the archive, then select a manifest.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>Installation</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>Installation traces</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>Integrity</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>Inventory</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>Inventory comparison</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>Inventory entry</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>Not reviewed</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>Original digest in attestation</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>Original file integrity</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>Partial evidence</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>Selection only</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>Source behavior</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>Unmatched advisories</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>Artifacts: %1 · Bytes: %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>Capture reads local bytes; source and names remain private.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>Archive member</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>Captured file</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>npm lockfile</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>Disposition</translation>
     </message>
 </context>
 <context>
@@ -10685,10 +10911,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 This records your chosen correspondence. Undo restores previous pairs.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 functions · Select a row to review its current pairing.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 is already paired with this function.</translation>
     </message>
@@ -10799,14 +11021,6 @@ This records your chosen correspondence. Undo restores previous pairs.</translat
         <translation>Sort functions</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>The comparison changed. Close this window and choose the function again.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>The comparison worker is unavailable. Close this window and retry the comparison.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>This function has no retained ambiguity group. Choose All functions to select a counterpart.</translation>
     </message>
@@ -10817,6 +11031,18 @@ This records your chosen correspondence. Undo restores previous pairs.</translat
     <message>
         <source>secondary</source>
         <translation>secondary</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>The comparison changed. Choose the function again.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>The comparison worker is unavailable. Retry the comparison.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>Functions: %1 · Select a row to review its current pairing.</translation>
     </message>
 </context>
 <context>
@@ -10866,6 +11092,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>Add to version graph</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11078,6 +11308,10 @@ Coverage: %7</translation>
         <translation>NeverD comparison (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>Next change</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</translation>
     </message>
@@ -11088,6 +11322,10 @@ Coverage: %7</translation>
     <message>
         <source>Pair with…</source>
         <translation>Pair with…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Previous change</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11192,6 +11430,10 @@ Coverage: %7</translation>
     <message>
         <source>Starting comparison worker…</source>
         <translation>Starting comparison worker…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>Swap sides</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11352,6 +11594,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>Discard unsaved changes to this comparison?</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>Save the current comparison before replacing it.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>Copy primary instruction</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>Copy secondary instruction</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Inputs</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>Pairing</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Review</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Back</translation>
     </message>
 </context>
 <context>
@@ -12538,6 +12812,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>The same call position in unique complete blocks of independently matched callers</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>Address-taking site</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>Bottom-up graph</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>Branch inversion</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>Call graph position</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>Call site</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>Call site in block</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>Caller and callee roles</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>Calls</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>Calls to imports</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>Constant changed</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>Constants</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>Control-flow edges</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>Data initializer</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>Data references</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Deleted</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>Entry block</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>Graph neighborhood</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>Identical</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>Identical bytes</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>Import name</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>Initializer context</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>Inlined tail call</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>Inserted</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>Loops</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Manual</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>Mnemonic counts</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>Mnemonics and graph</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>Moved</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>Normalized body</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>Operand changed</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>Operands</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>References</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>Relocation</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>Replaced</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>Stack roles</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>String references</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>Symbol name</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>Top-down graph</translation>
     </message>
 </context>
 <context>
@@ -13896,10 +14326,6 @@ Secondary SHA-256: %3
         <translation> · unsaved</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>&amp;Add comparisons…</translation>
     </message>
@@ -14026,6 +14452,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>Diagram of the current source-report page; layout does not indicate release order.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>Differences only</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14462,6 +14892,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>All SSA spans</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>Analysis revision</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>Compare snapshots</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>No matches in this report.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Path</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>The saved pair could not be located.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>Function count</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</translation>
     </message>
 </context>
 <context>

@@ -7,6 +7,8 @@
 #include "LinuxTime.h"
 #include "LinuxUserMemory.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_model {
@@ -24,19 +26,19 @@ public:
   std::optional<uint64_t> Deadline;
   bool Immediate = false;
   struct Observation {
-    std::vector<uint16_t> Events;
     uint64_t Count = 0;
     std::optional<uint64_t> Wake;
     ReadinessFailure Unknown;
   };
-  Observation observe() const {
+  // Scheduler queries need no copyout buffer. Still visit every entry: a
+  // later descriptor can lack an observation even after one is ready.
+  Observation observe(llvm::MutableArrayRef<uint16_t> Events = {}) const {
     Observation O;
-    for (const auto &E : Input) {
-      Readiness R;
-      if (E.FD < 0) {
-        O.Events.push_back(0);
+    for (size_t Index = 0; Index < Input.size(); ++Index) {
+      const auto &E = Input[Index];
+      if (E.FD < 0)
         continue;
-      }
+      Readiness R;
       if (!E.Owner) {
         R.Available = PollInvalidDescriptor;
       } else {
@@ -51,7 +53,8 @@ public:
         O.Unknown = R.Unknown;
         return O;
       }
-      O.Events.push_back(R.Available);
+      if (!Events.empty())
+        Events[Index] = R.Available;
       O.Count += R.Available != 0;
       if (R.Wake && (!O.Wake || *R.Wake < *O.Wake))
         O.Wake = R.Wake;
@@ -90,13 +93,14 @@ public:
   }
   llvm::Expected<std::optional<uint64_t>>
   resume(ProcessResult &Result) override {
-    const auto O = observe();
+    llvm::SmallVector<uint16_t> Events(Input.size(), 0);
+    const auto O = observe(Events);
     if (O.Unknown)
       return O.Unknown.stop(Result);
     if (!O.Count && !Immediate &&
         (!Deadline || Files.Clock->elapsed() < *Deadline))
       return std::optional<uint64_t>(); // Another consumer won; rearm.
-    return copyResults(O.Events, O.Count, Result);
+    return copyResults(Events, O.Count, Result);
   }
   llvm::Expected<std::optional<uint64_t>>
   interrupt(ProcessResult &Result) override {
@@ -135,15 +139,27 @@ LinuxFiles::awaitDescriptors(std::unique_ptr<KernelWait> Pending,
                              ProcessResult &Result, ThreadContext *Thread) {
   if (Pending->ready())
     return Pending->resume(Result);
+  return scheduleDescriptorWait(
+      std::move(Pending), Result, Thread,
+      "descriptor wait requires a virtual readiness schedule");
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::scheduleDescriptorWait(std::unique_ptr<KernelWait> Pending,
+                                   ProcessResult &Result, ThreadContext *Thread,
+                                   const char *MissingSchedule) {
+  // A single-thread workload is already idle. Otherwise the scheduler must
+  // let other runnable threads make progress before advancing virtual time.
   if (Thread) {
     assert(!Thread->Pending && !Thread->Exit);
     Thread->Pending = std::move(Pending);
     return std::optional<uint64_t>();
   }
-  if (!Clock || !Clock->advancesOnIdle() || !Pending->nextWake())
-    return unsupported(Result,
-                       "descriptor wait requires a virtual readiness schedule");
-  if (!Clock->advanceTo(*Pending->nextWake(), Result))
+  const auto Wake =
+      Clock && Clock->advancesOnIdle() ? Pending->nextWake() : std::nullopt;
+  if (!Wake)
+    return unsupported(Result, MissingSchedule);
+  if (!Clock->advanceTo(*Wake, Result))
     return std::optional<uint64_t>();
   return Pending->resume(Result);
 }

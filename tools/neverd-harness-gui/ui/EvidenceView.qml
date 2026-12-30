@@ -324,9 +324,7 @@ ColumnLayout {
                                : modelData === "components" ? "folder"
                                : modelData === "functions" ? "outline"
                                : modelData === "source" ? "code" : "list_selection"
-                        glyphColor: Theme.highContrast ? foreground
-                                    : modelData === "components" ? Theme.folderRowInk
-                                    : modelData === "source" ? Theme.workbenchInk : Theme.chatRowInk
+                        glyphColor: checked && !Theme.highContrast ? Theme.navigationInk : commandInk
                         text: view.scriptLabels[modelData]
                         checked: view.scriptPage?.mode === modelData && !view.scriptPage.matches
                         enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue
@@ -371,7 +369,7 @@ ColumnLayout {
                     }
                     ActionButton {
                         id: searchButton; objectName: "scriptSearch"
-                        glyph: "search"; glyphColor: Theme.activityInk
+                        glyph: "search"
                         hint: scriptFilter.placeholderText + " · " + scriptScope.currentText
                         enabled: !view.backend.evidenceBusy && !view.backend.reviewBusy && !!objects.currentValue
                                  && scriptFilter.length > 0 && !scriptFilter.inputMethodComposing
@@ -443,7 +441,7 @@ ColumnLayout {
                 visible: !!view.record.id; Layout.fillWidth: true
                 ActionButton {
                     width: Math.min(implicitWidth, parent.width); wrapLabel: true
-                    quiet: true; glyph: "plus"; glyphColor: Theme.activityInk
+                    quiet: true; glyph: "plus"
                     text: qsTr("Attach as reference")
                     onClicked: view.backend.attachEvidence(view.record.id)
                 }
@@ -875,7 +873,7 @@ ColumnLayout {
                 objectName: "scriptBack"
                 visible: !!view.returnList && view.scriptPage?.fn != null
                 enabled: !view.backend.evidenceBusy
-                glyph: "back"; glyphColor: Theme.activityInk
+                glyph: "back"
                 hint: qsTranslate("PathDialog", "Back") + " · " + (view.returnList?.filter || "")
                 onClicked: view.backend.openEvidence(view.returnList.id, 0)
             }
@@ -899,7 +897,7 @@ ColumnLayout {
             readonly property int count: table.scriptList ? table.total : table.rows.length
             ActionButton {
                 id: backPage; objectName: "previousReferences"
-                glyph: "back"; glyphColor: Theme.activityInk; hint: qsTr("Previous page")
+                glyph: "back"; hint: qsTr("Previous page")
                 enabled: table.first > 0
                 onClicked: table.turn(-1, visualFocus)
             }
@@ -921,7 +919,7 @@ ColumnLayout {
             }
             ActionButton {
                 id: nextPage; objectName: "nextReferences"
-                glyph: "forward"; glyphColor: Theme.activityInk; hint: qsTr("Next page")
+                glyph: "forward"; hint: qsTr("Next page")
                 enabled: table.first + table.pageSize < table.rows.length
                 onClicked: table.turn(1, visualFocus)
             }

@@ -21,6 +21,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -166,7 +167,157 @@ public:
 
   bool run() { return visit(Func.Body); }
 
+  // A widened integer can have a record view at just a few of its uses.
+  // Give that view a name only when the same immutable scalar reaches each
+  // use in straight-line code. Never capture a load, a call, or a PHI.
+  void nameRecordViews() {
+    if (!Targets.empty())
+      return;
+    struct Group {
+      size_t Before = 0;
+      std::vector<ExprPtr> Uses;
+    };
+    std::vector<Group> Groups;
+    std::map<std::pair<VarKey, TypeRef>, size_t> GroupIndex;
+    HighExprSet Seen;
+    VarKeySet Available;
+    size_t Start = 0;
+    for (size_t N = 0; N < Func.Body.size(); ++N) {
+      const auto K = Func.Body[N].Kind;
+      if (K != StmtKind::Assign && K != StmtKind::Store &&
+          K != StmtKind::Call && K != StmtKind::Return && K != StmtKind::Nop)
+        Start = N + 1;
+    }
+    if (Start == Func.Body.size())
+      return;
+    // Nodes shared with an earlier path cannot be replaced in place.
+    for (size_t N = 0; N < Func.Body.size(); ++N) {
+      const auto &Stmt = Func.Body[N];
+      auto collect = [&](auto &&Self, const ExprPtr &E) -> void {
+        if (!E || !Seen.insert(E.get()).second)
+          return;
+        E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+        if (E->Kind != ExprKind::Cast || !E->SourcePointerType ||
+            E->Operands.size() != 1 || !E->Operands[0])
+          return;
+        if (N < Start)
+          return;
+        const auto &Wide = E->Operands[0];
+        if (Wide->Kind != ExprKind::UnaryOp || Wide->Op != NdOp::INT_ZEXT ||
+            Wide->Operands.size() != 1 || !Wide->Operands[0] ||
+            Wide->Operands[0]->Kind != ExprKind::Var)
+          return;
+        const auto &V = Wide->Operands[0]->Var;
+        const auto Key = varKey(V);
+        if (V.Kind == MedVar::Param
+                ? Definitions.count(Key) != 0
+                : (V.Kind != MedVar::Temp || Definitions[Key] != 1 ||
+                   !Available.count(Key)))
+          return;
+        auto [It, New] =
+            GroupIndex.try_emplace({Key, E->SourcePointerType}, Groups.size());
+        if (New)
+          Groups.push_back({N, {}});
+        auto &G = Groups[It->second];
+        if (G.Uses.empty() || G.Uses.front()->Operands[0]->structuralEq(*Wide))
+          G.Uses.push_back(E);
+      };
+      if (N < Start) {
+        walkStmt(Func.Body[N], [&](const HighStmt &Earlier) {
+          forEachExpr(Earlier, [&](const ExprPtr &E) { collect(collect, E); });
+        });
+        continue;
+      }
+      forEachRhsExpr(Stmt, [&](const ExprPtr &E) { collect(collect, E); });
+      if (Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
+          Stmt.Dst->Kind == ExprKind::Var)
+        Available.insert(varKey(Stmt.Dst->Var));
+    }
+    std::vector<HighStmt> Named;
+    size_t Pos = 0;
+    for (auto &G : Groups) {
+      const auto &First = G.Uses.front();
+      // Name a parameter view even for one access when that access feeds
+      // another repeated view. Keep nested casts off the same line.
+      if (G.Uses.size() < 2 &&
+          (Groups.size() == 1 ||
+           First->Operands[0]->Operands[0]->Var.Kind != MedVar::Param))
+        continue;
+      auto Local = freshLocal(First->SourcePointerType);
+      if (!Local)
+        break;
+      HighStmt Assign;
+      Assign.Kind = StmtKind::Assign;
+      Assign.KeepsName = true;
+      Assign.Dst = Local;
+      Assign.Val = std::make_shared<HighExpr>(*First->Operands.front());
+      Assign.Val->SourcePointerType = Local->Type;
+      for (auto &Use : G.Uses)
+        *Use = *Local;
+      while (Pos < G.Before)
+        Named.push_back(std::move(Func.Body[Pos++]));
+      Named.push_back(std::move(Assign));
+    }
+    if (!Named.empty()) {
+      while (Pos < Func.Body.size())
+        Named.push_back(std::move(Func.Body[Pos++]));
+      Func.Body = std::move(Named);
+      foldAddressLoads();
+    }
+  }
+
 private:
+  // Fuse only an adjacent, single-consumer scalar read into the view
+  // assignment. The read remains at its original position and width.
+  void foldAddressLoads() {
+    VarKeySet OtherUses;
+    VarKeyMap<unsigned> ViewUses;
+    HighExprSet Visited;
+    auto read = [&](auto &&Self, const ExprPtr &E) -> void {
+      if (!E || !Visited.insert(E.get()).second)
+        return;
+      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
+        OtherUses.insert(varKey(E->Var));
+      E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+    };
+    auto source = [](const HighStmt &S) -> const MedVar * {
+      if (!S.KeepsName || !S.Val || !S.Val->SourcePointerType ||
+          S.Val->Op != NdOp::INT_ZEXT || S.Val->Operands.size() != 1 ||
+          S.Val->Operands[0]->Kind != ExprKind::Var)
+        return nullptr;
+      return &S.Val->Operands[0]->Var;
+    };
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (const auto *V = source(S))
+        ++ViewUses[varKey(*V)];
+      else
+        forEachRhsExpr(S, [&](const ExprPtr &E) { read(read, E); });
+    });
+    for (size_t N = 1; N < Func.Body.size(); ++N) {
+      auto &View = Func.Body[N];
+      const auto *V = source(View);
+      if (!V || V->Kind != MedVar::Temp)
+        continue;
+      auto &Prev = Func.Body[N - 1];
+      if (Prev.Kind != StmtKind::Assign || Prev.KeepsName || Prev.IsPhiCopy ||
+          !Prev.Dst || Prev.Dst->Kind != ExprKind::Var ||
+          Prev.Dst->Var.Kind != V->Kind ||
+          varKey(Prev.Dst->Var) != varKey(*V) || !Prev.Val ||
+          !plainLoad(*Prev.Val) || Prev.Val->Type->Size != V->Size)
+        continue;
+      if (ViewUses[varKey(*V)] != 1 || OtherUses.count(varKey(*V))) {
+        // Preserve the snapshot if its integer bits also escape the view.
+        Prev.KeepsName = true;
+        continue;
+      }
+      View.Val->Operands[0] = std::move(Prev.Val);
+      Prev.Val = std::move(View.Val);
+      Prev.Dst = std::move(View.Dst);
+      Prev.KeepsName = true;
+      View = HighStmt();
+    }
+  }
+
   HighFunc &Func;
   std::set<va_t> Targets;
   std::set<const HighExpr *> Noted;
@@ -636,6 +787,8 @@ private:
 };
 
 } // namespace
+
+void nameRepeatedRecordViews(HighFunc &Func) { Namer(Func).nameRecordViews(); }
 
 bool nameRepeatedValues(HighFunc &Func) {
   if (!Namer(Func).run())

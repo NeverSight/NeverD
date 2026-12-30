@@ -149,7 +149,7 @@ SheetDialog {
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: SheetHeading {
         glyph: "chats"
-        ink: Theme.chatRowInk
+        ink: Theme.navigationInk
         text: qsTr("Cross-machine collaboration")
     }
 

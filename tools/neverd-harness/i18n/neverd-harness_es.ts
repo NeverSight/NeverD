@@ -702,6 +702,10 @@
         <translation>Mensaje inicial breve</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Adición del objeto rechazada</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Error de herramienta</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Editar mensaje</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Actualización · Editada</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Editado</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Turnos completos: %1 · Mensajes no copiados: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Generar otra respuesta</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Editar y reenviar</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Respuesta anterior</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Respuesta siguiente</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Respuesta %1 de %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>No se pudo reenviar esta pregunta.</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Revisión del análisis %3 · %4</translation>
         <source>Follow up in side chat</source>
         <translation>Preguntar en un chat lateral</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Mostrar en la carpeta</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copiar ruta del archivo</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Revisión del análisis %3 · %4</translation>
         <translation>%1 · De %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Rechazar</translation>
+        <source>Decline this time</source>
+        <translation>Rechazar esta vez</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Permitir una vez</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>Más opciones de aprobación</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Se aplica a las próximas solicitudes de este proyecto. Puedes cambiarlo en Ajustes → General.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Rechazar siempre en este proyecto</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Permitir siempre en este proyecto</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Choose Custom API to change the API connection.</source>
         <translation>Elige «API personalizada» para cambiar la conexión a la API.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>Esta decisión solo se aplicará una vez. No se pudo guardar la preferencia del proyecto: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Finaliza la acción pendiente antes de cambiar de respuesta.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>Se muestra la conversación completa. Los mensajes más antiguos ya no caben en el contexto del modelo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Cannot create directory: %1</source>
         <translation>No se puede crear el directorio: %1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>No se pudo mostrar el archivo en su carpeta.</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6772,6 +6844,22 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Enter while a task is running</source>
         <translation>Intro durante una tarea</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Valor predeterminado del espacio de trabajo</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>Este proyecto: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Usar valor predeterminado</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Rechazar automáticamente</translation>
     </message>
 </context>
 <context>

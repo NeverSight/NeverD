@@ -11,6 +11,7 @@
 
 #include "../../../unittests/object/ObjectInspectorFixture.h"
 #include "ActionRegistry.h"
+#include "BidiText.h"
 #include "EngineClient.h"
 #include "ObjectInspectorView.h"
 #include "Theme.h"
@@ -100,6 +101,56 @@ class ObjectInspectorViewTests final : public QObject {
         return Editor;
     return nullptr;
   }
+
+  struct InspectorAppearance {
+    using Theme = neverd::gui::Theme;
+    QTranslator Language;
+    Qt::LayoutDirection Direction = QApplication::layoutDirection();
+    Theme &Colors = Theme::instance();
+    Theme::Choice Original = Colors.choice();
+
+    ~InspectorAppearance() {
+      QApplication::removeTranslator(&Language);
+      QApplication::setLayoutDirection(Direction);
+      Colors.setChoice(Original);
+      Colors.apply();
+    }
+
+    bool apply() {
+      const auto File = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+      if (!File.isEmpty()) {
+        if (!Language.load(File) || !QApplication::installTranslator(&Language))
+          return false;
+        QApplication::setLayoutDirection(
+            QLocale(Language.language()).textDirection());
+      }
+      Colors.setChoice(Theme::Choice::Dark);
+      Colors.apply();
+      return true;
+    }
+
+    void capture(ObjectInspectorView &View, const QString &Name) {
+      const auto Captures = qEnvironmentVariable("NEVERD_OBJECT_SCREENSHOTS");
+      if (Captures.isEmpty())
+        return;
+      QDir().mkpath(Captures);
+      const auto Size = View.size();
+      View.resize(1360, 720);
+      for (const auto Choice :
+           {Theme::Choice::Dark, Theme::Choice::Light,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        Colors.setChoice(Choice);
+        Colors.apply();
+        QApplication::processEvents();
+        QVERIFY(View.grab().save(Captures + "/" + Name + "-" +
+                                 Theme::choiceName(Choice) + ".png"));
+      }
+      Colors.setChoice(Theme::Choice::Dark);
+      Colors.apply();
+      View.resize(Size);
+    }
+  };
 
 private slots:
   void initTestCase() {
@@ -240,7 +291,7 @@ private slots:
     QCOMPARE(Reactivated.count(), 0);
     QVERIFY(!valueEditor(View));
     QCOMPARE(Fields->item(1, 1)->text(), "Revised!");
-    QCOMPARE(Fields->item(1, 3)->text(), "Edited");
+    QCOMPARE(Fields->item(1, 4)->text(), "Edited");
     QCOMPARE(read(Path), Original);
     const auto Copy = Root.filePath("revised.o");
     chooseFile(View, Copy);
@@ -428,6 +479,11 @@ private slots:
     Fields->setCurrentCell(4, 0);
     QCOMPARE(Fields->item(4, 0)->data(Qt::UserRole).toJsonObject(),
              Expected["rows"].toArray().at(4).toObject());
+    QVERIFY(Fields->item(4, 1)->text().contains("File offset"));
+    QVERIFY(Fields->item(4, 1)->text().contains("0x400"));
+    QCOMPARE(Fields->item(4, 2)->text(), "0x10");
+    QVERIFY(!(Fields->item(4, 1)->flags() & Qt::ItemIsEditable));
+    QVERIFY(!(Fields->item(4, 2)->flags() & Qt::ItemIsEditable));
 
     QPushButton *Target = nullptr, *Disassemble = nullptr;
     for (auto *Button : View.findChildren<QPushButton *>()) {
@@ -520,13 +576,13 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() && Find->isEnabled(), 15000);
     QTRY_COMPARE(Heading->text(), QStringLiteral("module.o"));
     QVERIFY(Format->text().contains("macho"));
-    QVERIFY(!Edit->isEnabled() && !Export->isEnabled());
-    const auto *Initial = Tree->currentItem();
+    QVERIFY(Edit->isEnabled() && !Export->isEnabled());
+    QVERIFY(Find->isHidden());
     const auto First = Details->toPlainText();
-    QVERIFY(First.contains("Read-only"));
+    QVERIFY(First.contains("Editable"));
     QVERIFY(First.contains("Byte order: little-endian"));
     QVERIFY(First.contains("Field: File offset 0x0 (+0x4)"));
-    QCOMPARE(Fields->item(0, 2)->text(),
+    QCOMPARE(Fields->item(0, 3)->text(),
              QStringLiteral("File offset 0x0 (+0x4)"));
     // A display label must not change the coordinates copied for other tools.
     Fields->setFocus();
@@ -535,19 +591,29 @@ private slots:
     QVERIFY(Copied.contains("\tfile 0x0 (+0x4)"));
     QVERIFY(!Copied.contains("File offset"));
     QTest::keyClick(Fields, Qt::Key_Return);
-    QVERIFY(!valueEditor(View));
+    QTRY_VERIFY(valueEditor(View));
+    QCOMPARE(valueEditor(View)->selectedText(), "0xfeedfacf");
+    QTest::keyClick(valueEditor(View), Qt::Key_Escape);
+    QTRY_VERIFY(!valueEditor(View));
 
     // A miss or cancellation must not navigate through a series of tables.
-    Tables->setText(Initial->text(0));
+    Tables->setText("dylibs");
+    QTRY_VERIFY_WITH_TIMEOUT(Find->isVisible() && Find->isEnabled(), 15000);
+    const auto *Initial = Tree->currentItem();
+    QVERIFY(Initial == tableItem(Tree, "dylibs"));
+    QCOMPARE(Fields->rowCount(), 0);
+    const auto EmptyDetails = Details->toPlainText();
     Find->click();
     QTRY_VERIFY_WITH_TIMEOUT(Status->text().contains("No editable"), 15000);
-    QCOMPARE(Details->toPlainText(), First);
+    QCOMPARE(Details->toPlainText(), EmptyDetails);
     Tables->clear();
     Find->click();
     QVERIFY(Cancel->isEnabled());
     Cancel->click();
     QCOMPARE(Tree->currentItem(), Initial);
-    QCOMPARE(Details->toPlainText(), First);
+    QCOMPARE(Details->toPlainText(), EmptyDetails);
+    Tree->setCurrentItem(tableItem(Tree, "notes"));
+    QTRY_COMPARE_WITH_TIMEOUT(Fields->rowCount(), 2, 15000);
     Find->click();
     QTRY_VERIFY_WITH_TIMEOUT(valueEditor(View), 15000);
     auto *Editor = valueEditor(View);
@@ -614,9 +680,9 @@ private slots:
       QCOMPARE(To.charFormat().foreground().color(),
                Colors.color(ColorRole::DiffAdded));
       QCOMPARE(Report->textCursor().selectedText(), Revised);
-      QCOMPARE(Fields->item(Fields->currentRow(), 2)->foreground().color(),
-               Colors.chrome("SecondaryText"));
       QCOMPARE(Fields->item(Fields->currentRow(), 3)->foreground().color(),
+               Colors.chrome("SecondaryText"));
+      QCOMPARE(Fields->item(Fields->currentRow(), 4)->foreground().color(),
                Colors.color(ColorRole::DiffChanged));
       QVERIFY(Export->isEnabled());
     }
@@ -685,8 +751,8 @@ private slots:
     QVERIFY(Tree && Fields && Find && Edit && Save && Undo && Redo);
     Owner.show();
     View.followTarget(First);
-    QTRY_VERIFY_WITH_TIMEOUT(Find->isEnabled(), 15000);
-    Find->click();
+    QTRY_VERIFY_WITH_TIMEOUT(tableItem(Tree, "notes"), 15000);
+    Tree->setCurrentItem(tableItem(Tree, "notes"));
     Outside.setFocus();
     QTRY_VERIFY_WITH_TIMEOUT(Edit->isEnabled(), 15000);
     QVERIFY(Outside.hasFocus());
@@ -890,9 +956,367 @@ private slots:
     View.followTarget(Signed);
     QTRY_VERIFY_WITH_TIMEOUT(Version(), 15000);
     Fields->setCurrentItem(Version());
-    QVERIFY(!Edit->isEnabled() && !Save->isEnabled());
+    QVERIFY(Edit->isEnabled() && !Save->isEnabled());
+    // On the offscreen platform the last file chooser still owns
+    // activation. F2 is a widget shortcut and needs real table focus.
+    View.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&View));
+    Fields->setFocus();
+    QTRY_VERIFY(Fields->hasFocus());
     QTest::keyClick(Fields, Qt::Key_F2);
-    QVERIFY(!valueEditor(View));
+    QTRY_VERIFY(valueEditor(View));
+    QCOMPARE(valueEditor(View)->selectedText(), "0");
+    QTest::keyClick(valueEditor(View), Qt::Key_Escape);
+    QTRY_VERIFY(!valueEditor(View));
+  }
+
+  void peDirectoryEditsPreserveTheOtherWord() {
+    InspectorAppearance Appearance;
+    QVERIFY(Appearance.apply());
+    QTemporaryDir Root;
+    const auto Path = Root.filePath("directories.exe");
+    const auto Copy = Root.filePath("copy.exe");
+    auto PE = neverd::web::test::nativePE();
+    // Put the fixture's one section at RVA 0x5000. A directory is a
+    // pair of DWORDs, even in PE32+.
+    constexpr int Header = 0x98, Section = Header + 240;
+    constexpr int Entry = Header + 112 + 3 * 8;
+    fixture::nativePut(PE, Header + 16, 0x5000, 4);
+    fixture::nativePut(PE, Header + 20, 0x5000, 4);
+    fixture::nativePut(PE, Header + 56, 0x6000, 4);
+    fixture::nativePut(PE, Section + 8, 512, 4);
+    fixture::nativePut(PE, Section + 12, 0x5000, 4);
+    fixture::nativePut(PE, Entry, 0x5000, 4);
+    fixture::nativePut(PE, Entry + 4, 0x1b0, 4);
+    // A second entry without a mapped target must still show both words.
+    fixture::nativePut(PE, Entry + 4 * 8, 0x9000, 4);
+    fixture::nativePut(PE, Entry + 4 * 8 + 4, 0xffffffff, 4);
+    const auto Bytes = QByteArray::fromStdString(PE);
+    QVERIFY(write(Path, Bytes));
+    neverd::gui::ActionRegistry Registry;
+    ObjectInspectorView View(TEST_OBJECT_WORKER, nullptr, &Registry);
+    View.resize(1100, 640);
+    View.followTarget(Path);
+    View.show();
+    auto *Tree = View.findChild<QTreeWidget *>("objectStructure");
+    auto *Fields = View.findChild<QTableWidget *>("objectFields");
+    auto *Details = View.findChild<QPlainTextEdit *>("objectDetails");
+    auto *Edit = View.findChild<QAction *>("objectEditValue");
+    auto *Save = View.findChild<QAction *>("objectSaveAs");
+    auto *Undo = View.findChild<QAction *>("objectUndo");
+    auto *Redo = View.findChild<QAction *>("objectRedo");
+    QVERIFY(Tree && Fields && Details && Edit && Save && Undo && Redo);
+    QTRY_VERIFY_WITH_TIMEOUT(tableItem(Tree, "directories"), 15000);
+    Tree->setCurrentItem(tableItem(Tree, "directories"));
+    QTRY_COMPARE_WITH_TIMEOUT(Fields->rowCount(), 16, 15000);
+    Fields->setCurrentCell(3, 0);
+    QVERIFY(Edit->isEnabled());
+    QCOMPARE(Fields->item(7, 2)->text(), "0xffffffff");
+    Appearance.capture(View, "directory");
+    Edit->trigger();
+    QTRY_VERIFY(valueEditor(View));
+    auto *Value = valueEditor(View);
+    QCOMPARE(Value->selectedText(), "0x5000");
+    QVERIFY(!Fields->isColumnHidden(2));
+    QCOMPARE(Fields->horizontalHeaderItem(2)->text(),
+             ObjectInspectorView::tr("Size"));
+    auto *Address = Fields->item(3, 1);
+    auto *Size = Fields->item(3, 2);
+    QVERIFY(Address->text().contains("0x5000"));
+    QCOMPARE(Size->text(), "0x1b0");
+    QVERIFY(Details->toPlainText().contains("432"));
+    QVERIFY(Details->toPlainText().contains("00 50 00 00  |  b0 01 00 00"));
+    QCOMPARE(Fields->item(0, 2)->text(), "0x0");
+    Appearance.capture(View, "directory-address");
+    QTest::keyClicks(Value, "0x100000000");
+    QTest::keyClick(Value, Qt::Key_Return);
+    QCOMPARE(valueEditor(View), Value);
+    QVERIFY(Value->hasSelectedText() && !Save->isEnabled());
+    QTest::keyClicks(Value, "0x5010");
+    QTest::keyClick(Value, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled(), 15000);
+    QVERIFY(Address->text().contains("0x5010"));
+    QCOMPARE(Size->text(), "0x1b0");
+
+    View.resize(590, 490);
+    Fields->setCurrentItem(Size);
+    QTest::keyClick(Fields, Qt::Key_F2);
+    QTRY_VERIFY(valueEditor(View));
+    QCOMPARE(valueEditor(View)->selectedText(), "0x1b0");
+    QTRY_VERIFY(
+        Fields->viewport()->rect().contains(valueEditor(View)->geometry()));
+    View.resize(1100, 640);
+    Appearance.capture(View, "directory-size");
+    QTest::keyClicks(valueEditor(View), "12");
+    QTest::keyClick(valueEditor(View), Qt::Key_Return);
+    QTRY_COMPARE(Size->text(), "0xc");
+    QVERIFY(Address->text().contains("0x5010"));
+    // Replacing the previous diff must not paint the summary as added bytes.
+    auto *Document = Details->document();
+    QCOMPARE(Document->find("0x5010").charFormat().foreground().style(),
+             Qt::NoBrush);
+    QCOMPARE(Document->find("10 50 00 00").charFormat().foreground().color(),
+             neverd::gui::Theme::instance().color(
+                 neverd::gui::ColorRole::DiffAdded));
+    Undo->trigger();
+    QCOMPARE(Size->text(), "0x1b0");
+    QVERIFY(Address->text().contains("0x5010"));
+    Redo->trigger();
+    QCOMPARE(Size->text(), "0xc");
+    Fields->setCurrentCell(1, 0);
+    Fields->setCurrentItem(Size);
+    QCOMPARE(Document->find("0x5010").charFormat().foreground().style(),
+             Qt::NoBrush);
+    Fields->setFocus();
+    QTest::keySequence(Fields, QKeySequence::Copy);
+    QVERIFY(QApplication::clipboard()->text().contains("\t0x5010\t0xc\t"));
+
+    const auto Point = Fields->visualItemRect(Size).center();
+    QContextMenuEvent MenuEvent(QContextMenuEvent::Mouse, Point,
+                                Fields->viewport()->mapToGlobal(Point));
+    QApplication::sendEvent(Fields->viewport(), &MenuEvent);
+    auto *Menu = Fields->findChild<QMenu *>("objectFieldMenu");
+    QVERIFY(Menu && QTest::qWaitForWindowExposed(Menu));
+    auto *Raw = Menu->findChild<QAction *>("objectEditBytes");
+    QCOMPARE(Menu->actions().first()->text(),
+             ObjectInspectorView::tr("Edit size"));
+    QCOMPARE(Menu->actions().at(1)->text(),
+             ObjectInspectorView::tr("Edit address"));
+    QVERIFY(Raw && Raw->isEnabled());
+    QTest::mouseClick(Menu, Qt::LeftButton, {},
+                      Menu->actionGeometry(Raw).center());
+    QTRY_VERIFY(valueEditor(View));
+    QCOMPARE(valueEditor(View)->selectedText(), "10 50 00 00 0c 00 00 00");
+    Appearance.capture(View, "directory-bytes");
+    QTest::keyClick(valueEditor(View), Qt::Key_Escape);
+    QTRY_VERIFY(!valueEditor(View));
+    chooseFile(View, Copy);
+    Save->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled() && QFile::exists(Copy), 15000);
+    auto Expected = Bytes;
+    Expected.replace(Entry, 8, QByteArray::fromHex("105000000c000000"));
+    QCOMPARE(read(Copy), Expected);
+    QCOMPARE(read(Path), Bytes);
+
+    Tree->setCurrentItem(tableItem(Tree, "headers"));
+    QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 30, 15000);
+    QVERIFY(Fields->isColumnHidden(2));
+    QCOMPARE(Fields->horizontalHeaderItem(1)->text(),
+             ObjectInspectorView::tr("Value"));
+    Tree->setCurrentItem(tableItem(Tree, "directories"));
+    QTRY_COMPARE_WITH_TIMEOUT(Fields->rowCount(), 16, 15000);
+    QCOMPARE(Fields->item(3, 2)->text(), "0xc");
+  }
+
+  void storedHeaderValuesUseTheirOwnWidthsAndSaveACopy() {
+    InspectorAppearance Appearance;
+    QVERIFY(Appearance.apply());
+    QTemporaryDir Root;
+    const auto Source = Root.filePath("headers.exe");
+    const auto Copy = Root.filePath("headers.edited.exe");
+    const auto Bytes = QByteArray::fromStdString(fixture::certificatePE());
+    QVERIFY(write(Source, Bytes));
+    neverd::gui::ActionRegistry Registry;
+    ObjectInspectorView View(TEST_OBJECT_WORKER, nullptr, &Registry);
+    View.resize(1060, 620);
+    View.followTarget(Source);
+    View.show();
+    auto *Fields = View.findChild<QTableWidget *>("objectFields");
+    auto *Edit = View.findChild<QAction *>("objectEditValue");
+    auto *Save = View.findChild<QAction *>("objectSaveAs");
+    auto *Undo = View.findChild<QAction *>("objectUndo");
+    auto *Redo = View.findChild<QAction *>("objectRedo");
+    auto *Find = View.findChild<QPushButton *>("objectFindEditable");
+    auto *Compare = View.findChild<QPushButton *>("objectCompareCopy");
+    QVERIFY(Fields && Edit && Save && Find && Undo && Redo && Compare);
+    QSignalSpy Pair(&View, &ObjectInspectorView::compareCopyRequested);
+    QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 30 && Edit->isEnabled(),
+                             15000);
+    QVERIFY(Find->isHidden());
+    for (int I = 0; I < Fields->rowCount(); ++I) {
+      QVERIFY2(Fields->item(I, 1)->flags().testFlag(Qt::ItemIsEditable),
+               qPrintable(Fields->item(I, 0)->text()));
+      QVERIFY(Fields->item(I, 4)->text() != "Read-only");
+    }
+    const auto Field = [Fields](const QString &Name) -> QTableWidgetItem * {
+      for (int I = 0; I < Fields->rowCount(); ++I)
+        if (Fields->item(I, 0)->text() == Name)
+          return Fields->item(I, 1);
+      return nullptr;
+    };
+    const auto Begin = [&](const QString &Name, const QString &Value) {
+      auto *Cell = Field(Name);
+      QVERIFY(Cell);
+      Fields->setCurrentItem(Cell);
+      Fields->setFocus();
+      QTest::keyClick(Fields, Qt::Key_F2);
+      QTRY_VERIFY(valueEditor(View));
+      QCOMPARE(valueEditor(View)->selectedText(), Value);
+    };
+    auto *Magic = Field("Magic");
+    QVERIFY(Magic);
+    Fields->setCurrentItem(Magic);
+    Fields->scrollToItem(Magic, QAbstractItemView::PositionAtTop);
+    Appearance.capture(View, "header");
+    Begin("Magic", "0x20b");
+    QVERIFY(valueEditor(View));
+    QTest::keyClick(valueEditor(View), Qt::Key_Escape);
+    QTRY_VERIFY(!valueEditor(View));
+    auto *Linker = Field("MajorLinkerVersion");
+    QVERIFY(Linker);
+    Fields->scrollToItem(Linker);
+    const auto Point = Fields->visualItemRect(Linker).center();
+    QContextMenuEvent Context(QContextMenuEvent::Mouse, Point,
+                              Fields->viewport()->mapToGlobal(Point));
+    QApplication::sendEvent(Fields->viewport(), &Context);
+    auto *Menu = Fields->findChild<QMenu *>("objectFieldMenu");
+    QVERIFY(Menu && Menu->isVisible());
+    QCOMPARE(Menu->actions().first(), Edit);
+    QVERIFY(Edit->isEnabled());
+    // Let the platform expose the popup before clicking. Otherwise its
+    // queued activation can arrive after the inline editor has opened.
+    QVERIFY(QTest::qWaitForWindowExposed(Menu));
+    QTest::mouseClick(Menu, Qt::LeftButton, {},
+                      Menu->actionGeometry(Edit).center());
+    // The offscreen platform has no window manager to reactivate the
+    // owner when a popup goes away. Use real focus for the next shortcut.
+    View.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&View));
+    QTRY_VERIFY(valueEditor(View) && valueEditor(View)->hasFocus());
+    QCOMPARE(valueEditor(View)->selectedText(), "0x0");
+    Appearance.capture(View, "editor");
+    auto *Editor = valueEditor(View);
+    QVERIFY(Editor);
+    for (const auto *Invalid : {"256", "-1", "0x", "0x100", "1.2"}) {
+      QTest::keyClicks(Editor, Invalid);
+      QTest::keyClick(Editor, Qt::Key_Return);
+      QCOMPARE(valueEditor(View), Editor);
+      QVERIFY(Editor->hasSelectedText() && !Save->isEnabled());
+    }
+    QTest::keyClicks(Editor, "255");
+    QTest::keyClick(Editor, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled(), 15000);
+    QCOMPARE(Field("MajorLinkerVersion")->text(), "0xff");
+    Begin("ImageBase", "0x140000000");
+    Editor = valueEditor(View);
+    QVERIFY(Editor);
+    QTest::keyClicks(Editor, "18446744073709551616");
+    QTest::keyClick(Editor, Qt::Key_Return);
+    QCOMPARE(valueEditor(View), Editor);
+    QTest::keyClicks(Editor, "0x180000000");
+    QTest::keyClick(Editor, Qt::Key_Return);
+    QTRY_COMPARE(Field("ImageBase")->text(), "0x180000000");
+    Undo->trigger();
+    QCOMPARE(Field("ImageBase")->text(), "0x140000000");
+    Redo->trigger();
+    QCOMPARE(Field("ImageBase")->text(), "0x180000000");
+    auto SaveTo = [&](QMessageBox::StandardButton Choice) {
+      bool Asked = false;
+      QTimer Answer;
+      connect(&Answer, &QTimer::timeout, &View, [&] {
+        if (auto *Confirm = qobject_cast<QMessageBox *>(
+                QApplication::activeModalWidget())) {
+          Asked =
+              Confirm->parentWidget() == &View &&
+              Confirm->defaultButton() == Confirm->button(QMessageBox::Cancel);
+          if (auto *Button = Confirm->button(Choice))
+            Button->click();
+          else
+            Confirm->reject();
+        }
+      });
+      Answer.start(10);
+      chooseFile(View, Copy);
+      Save->trigger();
+      QVERIFY(Asked);
+    };
+    SaveTo(QMessageBox::Cancel);
+    QVERIFY(!QFile::exists(Copy));
+    QVERIFY(Save->isEnabled());
+    QVERIFY(Compare->isHidden());
+    SaveTo(QMessageBox::Save);
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled() && QFile::exists(Copy), 15000);
+    auto Expected = Bytes;
+    Expected[0x98 + 2] = char(255);
+    Expected.replace(0x98 + 24, 8, QByteArray::fromHex("0000008001000000"));
+    QCOMPARE(read(Copy), Expected);
+    QCOMPARE(read(Source), Bytes);
+    QTRY_VERIFY(Compare->isVisible());
+    auto *Status = View.findChild<QLabel *>("objectStatus");
+    QVERIFY(Status);
+    QCOMPARE(Status->text(),
+             ObjectInspectorView::tr("Saved %1 · Signature may be invalid")
+                 .arg(neverd::gui::leftToRight("headers.edited.exe")));
+    Appearance.capture(View, "saved");
+    Compare->click();
+    QCOMPARE(Pair.size(), 1);
+    QCOMPARE(Pair.first().at(0).toString(), Source);
+    QCOMPARE(Pair.first().at(1).toString(), Copy);
+    Undo->trigger();
+    QVERIFY(Compare->isHidden());
+    Redo->trigger();
+    QVERIFY(Compare->isVisible());
+  }
+
+  void numericEditsFollowTheFileNotTheHost_data() {
+    QTest::addColumn<QByteArray>("Bytes");
+    QTest::addColumn<QString>("Name");
+    QTest::addColumn<int>("Offset");
+    QTest::addColumn<QByteArray>("Stored");
+    // Sectionless big-endian PowerPC64 ELF object. e_flags is a four-byte
+    // field at 0x30. No cross compiler is needed to exercise the delegate.
+    QTest::newRow("elf64-be")
+        << QByteArray::fromHex("7f454c4602020100 0000000000000000"
+                               "0001001500000001 0000000000000000"
+                               "0000000000000000 0000000000000000"
+                               "0000000000400000 0000004000000000")
+        << QString("e_flags") << 48 << QByteArray::fromHex("00000002");
+    QTest::newRow("elf64-le")
+        << QByteArray::fromStdString(fixture::elfUserNote())
+        << QString("e_flags") << 48 << QByteArray::fromHex("02000000");
+    QTest::newRow("coff") << QByteArray::fromStdString(
+                                 fixture::coffUserMetadata())
+                          << QString("TimeDateStamp") << 4
+                          << QByteArray::fromHex("02000000");
+    QTest::newRow("macho") << QByteArray::fromStdString(
+                                  fixture::machoUserNote())
+                           << QString("reserved") << 28
+                           << QByteArray::fromHex("02000000");
+  }
+
+  void numericEditsFollowTheFileNotTheHost() {
+    QFETCH(QByteArray, Bytes);
+    QFETCH(QString, Name);
+    QFETCH(int, Offset);
+    QFETCH(QByteArray, Stored);
+    QTemporaryDir Root;
+    const auto Path = Root.filePath("module.o");
+    const auto Copy = Root.filePath("copy.o");
+    QVERIFY(write(Path, Bytes));
+    neverd::gui::ActionRegistry Registry;
+    ObjectInspectorView View(TEST_OBJECT_WORKER, nullptr, &Registry);
+    View.resize(1040, 580);
+    View.followTarget(Path);
+    View.show();
+    auto *Fields = View.findChild<QTableWidget *>("objectFields");
+    auto *Save = View.findChild<QAction *>("objectSaveAs");
+    QVERIFY(Fields && Save);
+    QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 0, 15000);
+    const auto Match = Fields->findItems(Name, Qt::MatchExactly);
+    QCOMPARE(Match.size(), 1);
+    Fields->setCurrentItem(Match.first());
+    Fields->setFocus();
+    QTest::keyClick(Fields, Qt::Key_F2);
+    QTRY_VERIFY(valueEditor(View));
+    QTest::keyClicks(valueEditor(View), "0x2");
+    QTest::keyClick(valueEditor(View), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled(), 15000);
+    chooseFile(View, Copy);
+    Save->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(Save->isEnabled() && QFile::exists(Copy), 15000);
+    QCOMPARE(read(Path), Bytes);
+    Bytes.replace(Offset, Stored.size(), Stored);
+    QCOMPARE(read(Copy), Bytes);
   }
 
   void versionPartsRoundTripInDisplayOrder() {

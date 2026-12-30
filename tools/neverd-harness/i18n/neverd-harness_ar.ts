@@ -702,6 +702,10 @@
         <translation>رسالة افتتاحية قصيرة</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>رُفضت إضافة الكائن</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>فشل استدعاء الأداة</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>تعديل الرسالة</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>إضافة · معدّلة</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>تم التعديل</translation>
     </message>
@@ -1085,6 +1093,30 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>إعادة إنشاء الإجابة</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>تعديل وإعادة إرسال</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>الإجابة %1 من %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>تعذّرت إعادة إرسال هذا السؤال.</translation>
     </message>
 </context>
 <context>
@@ -2879,6 +2911,14 @@ Analysis revision %3 · %4</source>
         <source>Follow up in side chat</source>
         <translation>المتابعة في دردشة جانبية</translation>
     </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>إظهار في المجلد</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>نسخ مسار الملف</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3366,12 +3406,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · من %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>رفض</translation>
+        <source>Decline this time</source>
+        <translation>رفض هذه المرة</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>السماح مرة واحدة</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>خيارات موافقة إضافية</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>ينطبق على الطلبات اللاحقة في هذا المشروع. يمكنك تغييره من الإعدادات ← عام.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>الرفض دائمًا في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>السماح دائمًا في هذا المشروع</translation>
     </message>
 </context>
 <context>
@@ -4589,6 +4645,18 @@ Notes, scripts and reports appear here.</source>
         <source>Choose Custom API to change the API connection.</source>
         <translation>اختر «واجهة API مخصصة» لتغيير اتصال API.</translation>
     </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>يسري هذا القرار مرة واحدة فقط. تعذّر حفظ تفضيل المشروع: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>أكمل الإجراء المعلّق قبل تبديل الإجابات.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>لا تزال المحادثة كاملة ظاهرة. لم تعد هناك مساحة للرسائل الأقدم في سياق النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -5739,6 +5807,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot create directory: %1</source>
         <translation>تعذّر إنشاء المجلد: %1</translation>
     </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>تعذّر إظهار هذا الملف في مجلده.</translation>
+    </message>
 </context>
 <context>
     <name>BackupKeys</name>
@@ -6772,6 +6844,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Enter while a task is running</source>
         <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>الإعداد الافتراضي لمساحة العمل</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>المشروع الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>اتباع إعداد مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>الرفض تلقائيًا</translation>
     </message>
 </context>
 <context>

@@ -248,6 +248,8 @@ TEST_P(LinuxSelect, ZeroLengthDatagramsAreReadableWithoutConsumption) {
 TEST_P(LinuxSelect, BlockingWaitsNeverBecomeUnobservedTimeoutSuccess) {
   EXPECT_EQ(select(0, 0), 0u);
   EXPECT_FALSE(select(0, 0, 0, 0, 0));
+  EXPECT_EQ(Report.Diagnostic,
+            "blocking select waits require a readiness schedule");
   word(Base + 96, 5);
   EXPECT_EQ(select(0, 0), 0u); // No descriptors: the timeout is sufficient.
   EXPECT_EQ(word(Base + 96), 0u);
@@ -434,6 +436,26 @@ TEST_P(LinuxSelect, FailedClockAdvanceDoesNotPublishAReadyDescriptor) {
   EXPECT_EQ(Kernel->clock().elapsed(), 0u);
   EXPECT_EQ(word(Base + 104), 10u);
   EXPECT_EQ(word(Base + 64), 8u);
+}
+
+TEST_P(LinuxSelect, FailedReceiveWakeKeepsTheArrivalForRetry) {
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  C.ReceiveEvents = {{{0x5a}, 0, 0, 7}};
+  ASSERT_EQ(socket(), 3u);
+  word(Base + 128, UINT64_MAX);
+  Options.LinuxTime->Clocks[1] = {INT64_MAX, 999999999};
+  EXPECT_FALSE(call(ServiceKind::Read, 3, Base + 128, 1));
+  EXPECT_EQ(Report.Diagnostic, linux_model::TimeAdvanceOverflow);
+  EXPECT_EQ(Kernel->clock().elapsed(), 0u);
+  EXPECT_EQ(word(Base + 128), UINT64_MAX);
+
+  // With a representable clock, the same arrival must still be pending.
+  Options.LinuxTime->Clocks[1] = {100, 0};
+  ASSERT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 7u);
+  EXPECT_EQ(word(Base + 128), 0xffffffffffffff5aULL);
 }
 
 TEST_P(LinuxSelect, MultipleDescriptionsWakeAtEarliestArrivalWithoutConsuming) {
