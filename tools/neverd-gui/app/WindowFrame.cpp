@@ -60,6 +60,13 @@ bool takesFrame(const QDialog &dialog) {
          type != Qt::ToolTip && type != Qt::SplashScreen;
 }
 
+// A sheet already has a dimmed owner behind it. A transparent band around
+// it would expose the platform's backing as well as our desktop shadow.
+bool attachedDialog(const QWidget &window) {
+  return window.windowModality() == Qt::WindowModal && window.parentWidget() &&
+         qobject_cast<const QDialog *>(&window);
+}
+
 /// Frames each dialog as it is first polished: Qt has created its native
 /// window by then, but shows it only after the dialog has taken its size.
 class DialogFrames final : public QObject {
@@ -361,9 +368,12 @@ bool WindowFrame::eventFilter(QObject *object, QEvent *event) {
     if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse)
       finishResize();
     // Some systems make the native window's frame only as it first shows.
-    if (event->type() == QEvent::Show)
+    if (event->type() == QEvent::Show) {
       platform::configureFrame(handle_);
-    else if (event->type() == QEvent::ShowToParent) {
+      // QFileDialog may polish itself before the caller sets its modality.
+      if (qobject_cast<QDialog *>(&window_))
+        updateMargins();
+    } else if (event->type() == QEvent::ShowToParent) {
       // QWidget sends ShowToParent after its native window has been shown.
       // Do not enter the hidden native-maximize path on the first Show.
       startupGeometry_.clear();
@@ -483,6 +493,19 @@ void WindowFrame::paint() {
   const auto &theme = Theme::instance();
   const QRect visible = window_.rect().marginsRemoved(margins_);
   QPainter painter(&window_);
+  const auto surface = window_.palette().brush(window_.backgroundRole());
+  if (!margins_.isNull() && attachedDialog(window_)) {
+    // Fill the whole backing, not just the content inside the old shadow.
+    // A single physical pixel is enough except in high-contrast themes.
+    const auto scale = window_.devicePixelRatioF();
+    painter.scale(1 / scale, 1 / scale);
+    const QRect bounds(QPoint(), window_.size() * scale);
+    const int line = theme.highContrast() ? qRound(scale) : 1;
+    painter.fillRect(bounds,
+                     theme.chrome(QStringLiteral("FloatingWindowBorder")));
+    painter.fillRect(bounds.adjusted(line, line, -line, -line), surface);
+    return;
+  }
   // Clear what an earlier frame left in the shadow; the style sheet's
   // background reaches the window through its palette.
   painter.setCompositionMode(QPainter::CompositionMode_Source);
@@ -492,7 +515,7 @@ void WindowFrame::paint() {
   // one pixel and the rings one pixel apart.
   DevicePixels device(painter);
   const QRect face = device.rect(visible);
-  painter.fillRect(face, window_.palette().brush(window_.backgroundRole()));
+  painter.fillRect(face, surface);
   if (margins_.isNull())
     return;
   // Rings fading away from the edge, then the edge's hairline over them.
@@ -513,15 +536,15 @@ void WindowFrame::paint() {
 
 void WindowFrame::updateMargins() {
   const bool framed = !(states_ & (Qt::WindowMaximized | Qt::WindowFullScreen));
-  const QMargins margins =
-      framed ? QMargins(::neverd::limits::gui_config::kWindowFrameShadowExtent,
-                        ::neverd::limits::gui_config::kWindowFrameShadowExtent,
-                        ::neverd::limits::gui_config::kWindowFrameShadowExtent,
-                        ::neverd::limits::gui_config::kWindowFrameShadowExtent)
-             : QMargins();
+  const bool sheet = attachedDialog(window_);
+  const int inset =
+      sheet ? 1 : ::neverd::limits::gui_config::kWindowFrameShadowExtent;
+  const auto margins =
+      framed ? QMargins(inset, inset, inset, inset) : QMargins();
   if (margins != margins_) {
     margins_ = margins;
-    platform::setShadowMargins(handle_, margins);
+    // The solid border is part of the window, not compositor shadow space.
+    platform::setShadowMargins(handle_, sheet ? QMargins() : margins);
     window_.update();
   }
   const int titleHeight = titleBar_ ? titleBar_->sizeHint().height() : 0;

@@ -77,6 +77,7 @@
 #include <QTextCursor>
 #include <QTimer>
 #include <QToolButton>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QWheelEvent>
 #include <QWindow>
@@ -152,6 +153,36 @@ void captureChat(QWidget *widget, const QString &name) {
     return;
   QVERIFY(QDir().mkpath(out));
   QVERIFY(widget->grab().save(QDir(out).filePath(name + ".png")));
+}
+
+void checkChatWindow(QDialog *dialog, QWidget *panel) {
+  QVERIFY(dialog && dialog->isVisible());
+  QCOMPARE(dialog->windowHandle()->transientParent(),
+           panel->window()->windowHandle());
+  QCOMPARE(dialog->windowModality(), Qt::WindowModal);
+  // Qt::Sheet gives a polished dialog a second, opaque native frame on macOS.
+  QCOMPARE(dialog->windowType(), Qt::Dialog);
+  QVERIFY(dialog->windowFlags().testFlag(Qt::FramelessWindowHint));
+  QVERIFY(dialog->windowFlags().testFlag(Qt::NoDropShadowWindowHint));
+  QVERIFY(dialog->testAttribute(Qt::WA_TranslucentBackground));
+  // A window can have no native shadow but still paint a black gradient
+  // of its own. The attached window must be opaque right to its hairline.
+  QVERIFY(QTest::qWaitForWindowExposed(dialog));
+  const auto frame = dialog->grab().toImage();
+  const auto &theme = Theme::instance();
+  const auto stroke =
+      theme.highContrast() ? qRound(frame.devicePixelRatio()) : 1;
+  const int x = frame.width() / 2;
+  const int y = frame.height() / 2;
+  for (int n = 0; n < stroke; ++n)
+    for (const auto point : {QPoint(n, y), QPoint(frame.width() - 1 - n, y),
+                             QPoint(x, n), QPoint(x, frame.height() - 1 - n)})
+      QCOMPARE(frame.pixelColor(point), theme.chrome("FloatingWindowBorder"));
+  for (const auto point :
+       {QPoint(stroke, y), QPoint(frame.width() - 1 - stroke, y),
+        QPoint(x, frame.height() - 1 - stroke)})
+    QCOMPARE(frame.pixelColor(point),
+             dialog->palette().color(dialog->backgroundRole()));
 }
 
 // Sample the physical edge, not the widget's logical margin. A second
@@ -827,6 +858,14 @@ private slots:
     QFETCH(QString, language);
     ScopedTestSettings settings("HarnessWindow");
     QVERIFY(settings.isValid());
+    // The plugin translates its own captions. The host supplies the file
+    // chooser's standard controls when recording a localized preview.
+    QTranslator workbench;
+    const auto translation = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!translation.isEmpty()) {
+      QVERIFY(workbench.load(translation));
+      QVERIFY(qApp->installTranslator(&workbench));
+    }
     const auto home = useHarnessHome(settings.filePath("."));
     auto &palette = Theme::instance();
     const auto prior = palette.choice();
@@ -924,6 +963,22 @@ private slots:
       QVERIFY(!QTest::currentTestFailed());
       auto *owner = panel->window()->windowHandle();
       QVERIFY(owner);
+      if (step == Step::Embedded || step == Step::Detached) {
+        auto *images =
+            panel->findChild<QToolButton *>("NeverDHarnessAddImages");
+        QVERIFY(images && images->isVisible() && images->isEnabled());
+        images->click();
+        QPointer<QFileDialog> picker = panel->findChild<QFileDialog *>();
+        QVERIFY(picker && picker->isVisible());
+        QCOMPARE(picker->fileMode(), QFileDialog::ExistingFiles);
+        checkChatWindow(picker, panel);
+        picker->setDirectory(settings.filePath("."));
+        captureChat(picker, QString::fromLatin1(QTest::currentDataTag()) +
+                                (detached ? "-images-floating" : "-images"));
+        QTest::keyClick(picker, Qt::Key_Escape);
+        QTRY_VERIFY(!picker && !QApplication::activeModalWidget());
+        QCOMPARE(prompt->toPlainText(), "Keep this draft");
+      }
       chats->click();
       QTRY_VERIFY(history->isVisible());
       QCOMPARE(history->windowHandle()->transientParent(), owner);
@@ -3388,7 +3443,34 @@ private slots:
         images->findChild<QToolButton *>("NeverDHarnessRemoveImage");
     QVERIFY(tile && removeImage);
     QTRY_VERIFY(!tile->icon().isNull());
+    tile->click();
+    QPointer<QDialog> imagePreview =
+        panel->findChild<QDialog *>("NeverDHarnessImagePreview");
+    QVERIFY(imagePreview);
+    checkChatWindow(imagePreview, panel);
+    imagePreview->reject();
+    QTRY_VERIFY(!imagePreview && !QApplication::activeModalWidget());
     removeImage->click();
+    QTRY_VERIFY(!images->isVisible() && !send->isEnabled());
+
+    // Check the real picker's successful path too. Nonblocking show() must
+    // still deliver filesSelected, without starting a model request.
+    QImage sample(48, 24, QImage::Format_RGB32);
+    sample.fill(Qt::darkCyan);
+    const auto path = settings.filePath("image sample.png");
+    QVERIFY(sample.save(path));
+    addImages->click();
+    QPointer<QFileDialog> picker = panel->findChild<QFileDialog *>();
+    QVERIFY(picker && picker->isVisible());
+    picker->setFocus();
+    picker->selectFile(path);
+    QTRY_COMPARE(picker->selectedFiles().size(), 1);
+    QCOMPARE(QFileInfo(picker->selectedFiles().first()), QFileInfo(path));
+    QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+    QTRY_VERIFY(!picker && images->isVisible() && send->isEnabled());
+    auto *picked = images->findChild<QToolButton *>("NeverDHarnessRemoveImage");
+    QVERIFY(picked);
+    picked->click();
     QTRY_VERIFY(!images->isVisible() && !send->isEnabled());
     QVERIFY(!QFileInfo::exists(dir.filePath("workbench")));
     QCOMPARE(model.Requests.size(), 0);
@@ -4233,9 +4315,8 @@ private slots:
     QTest::mouseClick(formats->viewport(), Qt::LeftButton, Qt::NoModifier,
                       formats->visualItemRect(formats->item(1)).center());
     QPointer<QFileDialog> fileDialog = reopened->findChild<QFileDialog *>();
-    QVERIFY(fileDialog && fileDialog->isVisible());
-    QCOMPARE(fileDialog->windowHandle()->transientParent(),
-             reopened->windowHandle());
+    QVERIFY(fileDialog);
+    checkChatWindow(fileDialog, reopened);
     fileDialog->reject();
     QTRY_VERIFY(!fileDialog && !QApplication::activeModalWidget());
     // Exercise both hosts for the same draft and branch confirmations.
@@ -4263,8 +4344,7 @@ private slots:
     auto *save =
         reopened->findChild<QFileDialog *>("NeverDHarnessSaveMarkdown");
     QTRY_VERIFY(save && save->isVisible());
-    QCOMPARE(save->windowHandle()->transientParent(),
-             chatOwner->windowHandle());
+    checkChatWindow(save, reopened);
     QCOMPARE(save->acceptMode(), QFileDialog::AcceptSave);
     QCOMPARE(save->selectedFiles().size(), 1);
     QCOMPARE(QFileInfo(save->selectedFiles().first()).fileName(),
