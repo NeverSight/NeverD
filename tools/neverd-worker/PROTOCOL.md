@@ -1907,7 +1907,10 @@ replaced runtime invalidates the local cache without hashing a large DLL on
 every Windows open. Input bytes always use their full SHA-256.
 They store function catalog, metadata, recovered instruction pages and stack
 frame query results. Initial function-table, navigation-overview and bounded
-viewport documents can be reused before reconstructing the live listing. These
+viewport documents can be reused before reconstructing the live listing.
+With stepped discovery and a catalog larger than one maximum function page,
+the initial address-ordered request caches only its first window and total.
+Size and category filters use the row-filtering path. These
 initial documents are produced from the untouched loader catalog, require the
 same function inventory and exact query parameters, and do not carry an old
 index's generation/progress into the new session. Later queries and discovery

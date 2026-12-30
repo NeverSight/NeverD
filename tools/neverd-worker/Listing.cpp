@@ -1116,14 +1116,22 @@ struct Listing::Impl {
     // functions operation pages listedFunctions instead, so the cache must
     // not build that table in the background.
     if (initialFunctions && cache.writable() &&
-        listedFunctions.size() <=
-            ::neverd::limits::worker::kEngineMaxFunctionRows)
+        cacheWholeTable(listedFunctions.size()))
       cache.defer("initial-functions-" + std::to_string(count),
                   [this, catalog = functions] {
                     const auto bytes = Json::to_cbor(functionTable(catalog));
                     return std::string(bytes.begin(), bytes.end());
                   });
     discoveryListingPending = false;
+  }
+
+  bool cacheWholeTable(std::size_t count) const {
+    // Stepped discovery replaces the opening catalog. Building and copying
+    // every demangled row for a single viewport can cost more than discovery.
+    using namespace ::neverd::limits::worker;
+    return count <= kEngineMaxFunctionRows &&
+           (!allowSteppedDiscovery ||
+            count <= kEngineExecuteImplFunctionsLimitSizeFieldMax);
   }
 
   void buildInventoryKey() {
@@ -7385,20 +7393,53 @@ Listing::FunctionWindowStatus
 Listing::functionWindow(const FunctionWindowRequest &request,
                         FunctionWindow &window, const QueryControl &control) {
   auto &d = *impl_;
-  // Before discovery or the first listing, functionRows() can read a saved
-  // table without building the index.
+  // Before discovery, use the saved table when one is expected. On larger
+  // interactive opens, go straight to the bounded address window below.
   const auto counted = neverd_func_count(d.session);
   if (!d.built && !d.discovered && counted >= 0 &&
-      static_cast<std::size_t>(counted) <=
-          ::neverd::limits::worker::kEngineMaxFunctionRows)
+      d.cacheWholeTable(static_cast<std::size_t>(counted)))
     return FunctionWindowStatus::FitsIndex;
+  const bool addressWindow =
+      request.filter.empty() &&
+      (request.sort.empty() || request.sort == "address");
+  // A warm overview and first viewport can be answered without building
+  // the listing. Preserve that property for the function pane between them.
+  if (d.allowSteppedDiscovery && !d.discovered && d.initialPage &&
+      counted > ::neverd::limits::worker::
+                    kEngineExecuteImplFunctionsLimitSizeFieldMax &&
+      addressWindow && !request.descending && !request.offset &&
+      !request.hasSeek && !request.hasFrom) {
+    const auto page = d.cache.query(
+        "initial-function-window-" + std::to_string(counted) + "-" +
+            std::to_string(request.limit),
+        [&] {
+          d.build();
+          Json rows = Json::array();
+          for (const auto index : d.listedFunctions) {
+            if (rows.size() == request.limit)
+              break;
+            rows.push_back(d.functionRow(d.functions[index]));
+          }
+          return Json{{"total", d.listedFunctions.size()},
+                      {"rows", std::move(rows)}};
+        },
+        [&](const Json &value) {
+          if (!value.is_object() || !value.at("total").is_number_unsigned() ||
+              !value.at("rows").is_array())
+            return false;
+          const auto total = value.at("total").get<std::size_t>();
+          return total <= static_cast<std::size_t>(counted) &&
+                 value.at("rows").size() == std::min(total, request.limit);
+        });
+    window.rows = page.at("rows");
+    window.total = page.at("total").get<std::size_t>();
+    window.offset = 0;
+    return FunctionWindowStatus::Served;
+  }
   d.build();
   const auto &listed = d.listedFunctions;
   // The resident index already has every entry in address order. Demangle
   // and publish just the requested rows, even when the full table would fit.
-  const bool addressWindow =
-      request.filter.empty() &&
-      (request.sort.empty() || request.sort == "address");
   if (!addressWindow &&
       listed.size() <= ::neverd::limits::worker::kEngineMaxFunctionRows)
     return FunctionWindowStatus::FitsIndex;

@@ -19,24 +19,24 @@ PHRASES = (
 )
 
 
-def elf_with_functions():
+def elf_with_functions(count=COUNT):
     # mov eax, 1; ret, then one ret per remaining function. Every function is
     # STB_LOCAL so the catalog is not a million exports.
-    text = b"\xb8\x01\x00\x00\x00\xc3" + b"\xc3" * (COUNT - 1)
+    text = b"\xb8\x01\x00\x00\x00\xc3" + b"\xc3" * (count - 1)
     code_off = 64 + 56
     entry0 = BASE + code_off
-    sym_count = COUNT + 1
+    sym_count = count + 1
     symbols = bytearray(sym_count * 24)
     view = memoryview(symbols)
     info = 2  # STB_LOCAL | STT_FUNC
     names = b"\0f\0"
     special = {}
     for index, name in ((5, "0x10"), (7, "0x2"),
-                        (COUNT - 2, "needle"),
-                        (COUNT - 1, "_ZN9LargeType4lastEv")):
+                        (count - 2, "needle"),
+                        (count - 1, "_ZN9LargeType4lastEv")):
         special[index] = len(names)
         names += name.encode() + b"\0"
-    for index in range(COUNT):
+    for index in range(count):
         if index == 0:
             value, size = entry0, 6
         else:

@@ -6692,8 +6692,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         sizeField(p, "offset", 0, std::numeric_limits<std::size_t>::max());
     request.limit = limit;
     Listing::FunctionWindow window;
-    const auto windowStatus = listingView.functionWindow(
-        request, window, {loadProgress_, cancelled_});
+    // Address windows cover an unfiltered catalog. Keep size and category
+    // predicates on the row-filtering path, including the opening request.
+    const auto windowStatus =
+        minSize || maxSize != MaxSize || !category.empty()
+            ? Listing::FunctionWindowStatus::FitsIndex
+            : listingView.functionWindow(request, window,
+                                         {loadProgress_, cancelled_});
     if (windowStatus == Listing::FunctionWindowStatus::Served) {
       Json items = Json::array();
       for (const auto &row : window.rows)

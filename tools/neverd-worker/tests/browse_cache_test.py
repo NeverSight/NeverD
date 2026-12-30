@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 
+from large_function_index_test import elf_with_functions
 from pe_listing_facts_test import BASE, ENTRY, BODY, fixture, ok
 from transport_test import Client
 
@@ -66,6 +67,23 @@ def run(worker):
                     stats = ok(client, "metadata")["browse_cache"]
                     assert stats["hits"] == 3 and stats["misses"] == 0, stats
                 previous = actual
+
+        # The initial address window should not force reconstruction of
+        # the entire index before a cached first disassembly page can load.
+        binary = Path(directory) / "paged.elf"
+        binary.write_bytes(elf_with_functions(2048)[0])
+        for read_only in (False, True):
+            with Client(worker) as client:
+                ok(client, "open", {"path": str(binary), "step_discovery": True,
+                                    "read_only": read_only})
+                first = ok(client, "functions", {"sort": "address", "limit": 8})
+                assert first["total"] == 2048 and len(first["items"]) == 8
+                if not read_only:
+                    expected = first
+                else:
+                    assert first == expected
+                    cache = ok(client, "metadata")["browse_cache"]
+                    assert cache["hits"] and not cache["misses"], cache
 
         # Closing the GUI's worker pipe is a clean exit too: pending facts
         # must be flushed rather than discarded by immediate termination.
