@@ -14,6 +14,12 @@ add_test(NAME NeverDLinuxSuperImageTests
 set_tests_properties(NeverDLinuxSuperImageTests PROPERTIES
   LABELS "NeverDLinuxSuperImageTests;Modules;Linux" TIMEOUT 30)
 
+add_test(NAME NeverDLinuxKUnitInventoryTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_linux_kunit.py")
+set_tests_properties(NeverDLinuxKUnitInventoryTests PROPERTIES
+  LABELS "NeverDLinuxKUnitInventoryTests;Modules;Linux" TIMEOUT 30)
+
 find_program(NEVERD_MODULE_LLD_LINK NAMES lld-link
   HINTS "${LLVM_TOOLS_BINARY_DIR}")
 if(NEVERD_TEST_CLANG_EXECUTABLE AND NEVERD_MODULE_LLD_LINK)

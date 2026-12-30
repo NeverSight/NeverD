@@ -90,14 +90,9 @@ def pointer_relocation(arch, obj, field, sections, relocations, role, optional=F
     return matches[0]
 
 
-def pointer_symbol(arch, obj, field, symbols, sections, relocations, *,
-                   data=False, simple_reader=False, optional=False, writable_id=False):
-    """Resolve one absolute pointer at the exact start of a symbol."""
+def pointer_target(arch, name, r, sections, *, data=False, simple_reader=False, writable_id=False):
+    """Resolve a pointer to a section and offset. The external simple reader has no section."""
     role = "object" if data else "callback"
-    name = obj["name"]
-    r = pointer_relocation(arch, obj, field, sections, relocations, role, optional)
-    if r is None:
-        return None
     section = r.get("symbol_section")
     stype = r.get("symbol_type")
     # An i386 REL field lives in the input file. The address already
@@ -107,7 +102,7 @@ def pointer_symbol(arch, obj, field, symbols, sections, relocations, *,
         raise ValueError(f"invalid {role} symbol in {name}")
     if (not data and not section and simple_reader and r["symbol"] == SIMPLE_READ and not addend and
             stype in (STT_NOTYPE, STT_FUNC) and "symbol_value" not in r):
-        return SIMPLE_READ
+        return None
     target_type = STT_OBJECT if data else STT_FUNC
     if not section or stype not in (target_type, STT_SECTION):
         raise ValueError(f"expected a local {role} in {name}")
@@ -126,11 +121,35 @@ def pointer_symbol(arch, obj, field, symbols, sections, relocations, *,
             raise ValueError(f"invalid writable pernet ID in {name}")
     elif not 0 <= delta < min(target["size"], target["file_sz"]):
         raise ValueError(f"{role} outside {section} in {name}")
+    return target, delta
+
+
+def pointer_symbol(arch, obj, field, symbols, sections, relocations, *,
+                   data=False, simple_reader=False, optional=False, writable_id=False):
+    """Resolve one absolute pointer at the exact start of a symbol."""
+    role = "object" if data else "callback"
+    r = pointer_relocation(arch, obj, field, sections, relocations, role, optional)
+    if r is None:
+        return None
+    return relocation_symbol(arch, obj["name"], r, symbols, sections, data=data,
+                             simple_reader=simple_reader, writable_id=writable_id)
+
+
+def relocation_symbol(arch, name, r, symbols, sections, *,
+                      data=False, simple_reader=False, writable_id=False):
+    """Match a checked pointer relocation to one symbol at its destination."""
+    role = "object" if data else "callback"
+    resolved = pointer_target(arch, name, r, sections, data=data, simple_reader=simple_reader,
+                              writable_id=writable_id)
+    if resolved is None:
+        return SIMPLE_READ
+    target, delta = resolved
     address = int(target["va"], 0) + delta
     candidates = [s for s in symbols if s["name"] and s["size"] > 0 and
                   int(s["addr"], 0) == address]
-    if stype == target_type:
-        candidates = [s for s in candidates if not addend and s["name"] == r["symbol"]]
+    if r["symbol_type"] != STT_SECTION:
+        candidates = [s for s in candidates if delta == int(r["symbol_value"], 0) and
+                      s["name"] == r["symbol"]]
     if (len(candidates) != 1 or
             sum(s["name"] == candidates[0]["name"] for s in symbols) != 1):
         raise ValueError(f"no unique {role} at {address:#x} for {name}, supply it explicitly")

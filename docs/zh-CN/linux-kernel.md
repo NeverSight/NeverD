@@ -4177,6 +4177,17 @@ Linux 和 Bionic 的 `readv`、`writev` 共用 LP64 参数表导入规则。阻�
 
 两套原生 ABI 的 `snprintf` 和 `vsnprintf` 支持 `%f`、`%F` 形式的双精度定点输出，分别消耗通用和向量寄存器，寄存器用完后按各自的调用约定从栈中取值。暂不支持长双精度、科学计数法和区域相关格式。
 
+### 离线列出 KUnit 套件和用例
+
+```sh
+python3 scripts/list_linux_kunit.py --library build/bin/libneverd.so \
+  --kernel /gki/kernel-6.12-gz /gki/kunit-example-test.ko
+```
+
+模块使用拆分 BTF 时提供配套内核。模块自带完整 BTF 时省略 `--kernel`。保留模块的局部符号和重定位表。共享库可以关闭 CPU 模拟。脚本从 [KUnit 注册表](https://github.com/torvalds/linux/blob/v6.18/include/kunit/test.h)读取普通套件和初始化套件，用 BTF 确定 `kunit_suite` 与 `kunit_case` 字段布局，再按 i386 REL、x86-64 或 arm64 RELA 解析指针。
+
+JSON 中的 `arch` 表示架构。`suites` 按注册顺序列出所在节、名称、对象符号、用例数组和回调。每个用例包含名称、`run_case` 和已设置的参数回调。若存在外部回调，`imports` 列出它们的名称，链接时仍需提供对应实现。没有注册表的模块返回空的 `suites`。指针无法解析、符号不唯一或数组不完整时，命令报错退出，不输出部分清单。列举过程不会运行模块。
+
 ### 用真实 GKI 模块验证 KUnit 调用
 
 准备同一构建的内核、`kunit.ko` 和 `kunit-example-test.ko`。示例模块需要保留 `example_gen_params` 和 `example_params_array` 两个局部符号。

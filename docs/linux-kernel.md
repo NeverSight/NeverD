@@ -1082,6 +1082,28 @@ ordinary single-link files qualify as modules. The reader checks CRC-format
 regular files, skips non-files, rejects truncated members and stages
 no device nodes.
 
+### List KUnit suites without executing a module
+
+```sh
+python3 scripts/list_linux_kunit.py --library build/bin/libneverd.so \
+  --kernel /gki/kernel-6.12-gz /gki/kunit-example-test.ko
+```
+
+Supply the matching kernel for split BTF. Omit `--kernel` for a module
+with self-contained BTF. The shared library can be built with CPU emulation
+disabled. The script reads the module's [KUnit registration tables](https://github.com/torvalds/linux/blob/v6.18/include/kunit/test.h),
+including the separate initialization suites. It uses the BTF layouts of
+`kunit_suite` and `kunit_case` and follows i386 REL or x86-64 and arm64
+RELA pointers. Keep the module's local symbols and relocations.
+
+The JSON lists the architecture and suites in registration order. Each
+suite includes its section, name, object symbol, case array and callbacks.
+Each case includes its name, `run_case` and any parameter callbacks.
+`imports` lists external callback names when present. A provider still
+needs to supply those functions at link time. A module without registration
+tables returns an empty `suites` array. An unresolved pointer, ambiguous
+symbol or incomplete case array fails the command before it writes JSON.
+
 ### Check a real GKI module with KUnit
 
 For a matching kernel, `kunit.ko` and `kunit-example-test.ko`, prepare
