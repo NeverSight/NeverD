@@ -22221,6 +22221,12 @@ linked data slots. Both variants pass the resume address, CR3 and CR4
 features; only amd64 also passes the temporary root and page list.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
+For an unresolved Win32 pointer call, HighIR uses MedIR's stack argument
+list as complete when the matching pushes start at entry ESP and the caller
+immediately undoes all of them (`callerCleansI386Pushes`). This keeps the
+target or its base in ECX out of the argument list. Cleanup of padding
+beside a callee-popped argument does not meet these conditions. Known
+imports and declared calls retain their own contracts.
 For a separate x86 cold entry, a leading JNE can use the ZF from a
 parent's adjacent accumulator CMP and JBE. The taken unsigned bound is
 not an equality test. Rebuild the equality comparison from the entry AX

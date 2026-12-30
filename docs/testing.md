@@ -29115,6 +29115,11 @@ See [Windows patch export](windows-patch-export.md) for the public reproducer.
 
 `NeverDSelfCompareFlagTests` executes original and reconstructed x86, x64, ARM32 and AArch64 functions. Run its default lifted-code route and each of `NEVERD_SEMANTIC_HIGHC=1` and `NEVERD_SEMANTIC_LLVMC=1` separately. The matrix covers self-CMP/SUB flags, branches and conditional values, with logical and shifted-operand controls; it also runs the existing signed-overflow regressions.
 
+`I386CallContract.ACallerCleanedPointerCallStartsWithItsPushedWord`
+checks one and two pushed arguments with ECX holding the record or the
+callee. Both C projections compile for Win32 and run on Linux x86 at
+-O0 and -O2. `FreeingPaddingKeepsAnIndirectCallsReceiver` keeps ECX
+when the same cleanup frees only padding.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either

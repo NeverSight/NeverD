@@ -103,6 +103,116 @@ BinaryImage makeImage(std::vector<uint8_t> Code,
   return Img;
 }
 
+// The first word of the record is a cdecl callback. The following words
+// are its arguments. ECX holds either the target or the record itself.
+TEST(I386CallContract, ACallerCleanedPointerCallStartsWithItsPushedWord) {
+  for (bool TwoWords : {false, true})
+    for (bool CallECX : {false, true}) {
+      std::vector<uint8_t> Code = {0x8b, 0x4c, 0x24, 0x04, // mov ecx, [esp+4]
+                                   0x8b, 0x01};            // mov eax, [ecx]
+      if (TwoWords)
+        Code.insert(Code.end(), {0xff, 0x71, 0x08}); // push [ecx+8]
+      Code.insert(Code.end(), {0xff, 0x71, 0x04});   // push [ecx+4]
+      if (CallECX)
+        Code.insert(Code.end(), {0x89, 0xc1}); // mov ecx, eax
+      Code.insert(Code.end(),
+                  {0xff, uint8_t(CallECX ? 0xd1 : 0xd0), // call ecx or eax
+                   0x83, 0xc4, uint8_t(TwoWords ? 8 : 4),
+                   0xc3}); // add esp, N; ret
+      const auto Image = makeImage(Code, {});
+      for (bool LLVM : {false, true})
+        for (bool NoOpt : {false, true}) {
+          SCOPED_TRACE(testing::Message() << TwoWords << ':' << CallECX << ':'
+                                          << LLVM << ':' << NoOpt);
+          llvm::LLVMContext Context;
+          PipelineOptions Opts;
+          Opts.EmitDumpOutput = false;
+          Opts.OnlyFunctionEntries = {Text};
+          Opts.LiftMode = LLVM;
+          Opts.SourceProjection = true;
+          Opts.NoOpt = NoOpt;
+          const auto Result = Pipeline().run(Image, Context, Opts);
+          ASSERT_TRUE(Result.Success) << Result.Error;
+          std::string Source;
+          llvm::raw_string_ostream Out(Source);
+          CEmitterOptions C;
+          C.TheArch = Image.Arch;
+          C.Format = Image.Format;
+          C.Image = &Image;
+          if (LLVM) {
+            ASSERT_TRUE(Result.LlvmModule);
+            ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, C));
+          } else {
+            ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+          }
+          source_call_execution_test::checkSyntax(
+              Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+          Source +=
+              TwoWords
+                  ? "static uint32_t consume(uint32_t n, uint32_t k) { "
+                    "return n - k; }\n"
+                  : "static uint32_t consume(uint32_t n) { return n - 5; }\n";
+          Source += R"(
+int main(void) {
+  uint32_t record[] = {(uintptr_t)consume, 47, 5};
+  return wrap()";
+          Source += LLVM ? "(uintptr_t)record" : "(void *)record";
+          Source += ") != 42;\n}\n";
+          for (llvm::StringRef Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(
+                Source, {"-m32", Level, "-fno-strict-aliasing"});
+#else
+          RecordProperty("native_i386_execution", "requires Linux x86");
+#endif
+        }
+    }
+}
+
+// A member call can pop its argument and leave the caller to free one
+// word of padding. The same add esp, 4 now leaves ECX as the receiver.
+TEST(I386CallContract, FreeingPaddingKeepsAnIndirectCallsReceiver) {
+  auto Image = makeImage({0x8b, 0x4c, 0x24, 0x04, // mov ecx, [esp+4]
+                          0x8b, 0x01,             // mov eax, [ecx]
+                          0x83, 0xec, 0x04,       // sub esp, 4
+                          0xff, 0x71, 0x04,       // push [ecx+4]
+                          0xff, 0xd0,             // call eax
+                          0x83, 0xc4, 0x04,       // add esp, 4
+                          0xc3},
+                         {});
+  llvm::LLVMContext Context;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.OnlyFunctionEntries = {Text};
+  const auto Result = Pipeline().run(Image, Context, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions C;
+  C.TheArch = Image.Arch;
+  C.Format = Image.Format;
+  C.Image = &Image;
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+  source_call_execution_test::checkSyntax(
+      Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+  Source += R"(
+static uint32_t consume(uintptr_t self, uint32_t n) {
+  return n - ((const uint32_t *)self)[2];
+}
+int main(void) {
+  uint32_t record[] = {(uintptr_t)consume, 47, 5};
+  return wrap((void *)record) != 42;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Source, {"-m32", Level, "-fno-strict-aliasing"});
+#else
+  RecordProperty("native_i386_execution", "requires Linux x86");
+#endif
+}
+
 TEST(I386CallContract, PhysicalCallReturnSlotsDoNotKeepOldSourceConstants) {
   for (bool Rewrite : {false, true})
     for (BinaryFormat Format :

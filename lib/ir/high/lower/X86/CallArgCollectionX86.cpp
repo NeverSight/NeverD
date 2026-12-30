@@ -47,6 +47,66 @@ ExprPtr slotPiece(ExprPtr Value, int64_t Width, int64_t Offset,
 
 } // namespace
 
+bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info) {
+  if (!Scan.Image || Scan.Image->abiFormat() != BinaryFormat::COFF ||
+      !Scan.Indirect || Scan.TailJump || Scan.CalleeRegisterArgs >= 0 ||
+      !Info.IsIndirect || Info.TargetAddr || Info.SourceCallHint ||
+      Info.SourceCalleeType || Info.ArgumentsInCalleeRegisterOrder ||
+      Info.VarArgFixedCount >= 0 || Info.IntegerRegisterArgCount != 0 ||
+      Info.FloatingRegisterArgCount != 0 || Info.Args.empty() ||
+      Info.StackArgumentOffsets.size() != Info.Args.size())
+    return false;
+  const int64_t Word = Scan.TRI->PointerSize;
+  const int64_t Bytes = static_cast<int64_t>(Info.Args.size()) * Word;
+  // A caller can undo padding while a fastcall callee pops its own
+  // arguments. Require the pushes to reach back to the entry stack and
+  // the caller to undo them all, with no room for an implicit pop.
+  if (Info.StackArgumentSlotBytes != Word ||
+      Scan.CallStackEntryOffset != -Bytes)
+    return false;
+  const auto &Ops = *Scan.Ops;
+  const auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == Scan.SpRegOff && V.Size == Word;
+  };
+  if (Scan.CallIdx + 1 >= Ops.size() ||
+      Ops[Scan.CallIdx].Opcode != NdOp::INDIR_CALL ||
+      Ops[Scan.CallIdx].NumInputs != 1)
+    return false;
+  const auto &Restore = Ops[Scan.CallIdx + 1];
+  if (Restore.Dead || Restore.Opcode != NdOp::INT_ADD ||
+      Restore.NumInputs != 2 || !IsSP(Restore.Output) ||
+      !IsSP(Restore.Inputs[0]) || !Restore.Inputs[1].isConst() ||
+      Restore.Inputs[1].ConstVal != static_cast<uint64_t>(Bytes))
+    return false;
+  // A local at the call stack pointer does not establish an argument.
+  // Match each recorded word to its own PUSH in reverse instruction order.
+  auto SP = Restore.Inputs[0];
+  size_t I = Scan.CallIdx;
+  for (size_t K = 0; K < Info.Args.size(); ++K) {
+    while (I && Ops[I - 1].Opcode != NdOp::STORE) {
+      const MedOp &Op = Ops[--I];
+      if (endsCallSetup(Op) || IsSP(Op.Output))
+        return false;
+    }
+    if (I < 2 || Info.StackArgumentOffsets[K] != int64_t(K) * Word)
+      return false;
+    const auto &Store = Ops[--I];
+    const auto &Push = Ops[--I];
+    if (Store.Dead || Store.Addr == InvalidVA || Store.NumInputs != 2 ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0] != SP || !IsSP(Store.Inputs[0]) ||
+        Store.Inputs[1].Size != Word || Info.Args[K].Size != Word ||
+        Store.Inputs[1] != Info.Args[K] || Push.Dead ||
+        Push.Addr != Store.Addr || Push.Opcode != NdOp::INT_SUB ||
+        Push.NumInputs != 2 || !IsSP(Push.Output) || Push.Output != SP ||
+        !IsSP(Push.Inputs[0]) || !Push.Inputs[1].isConst() ||
+        Push.Inputs[1].ConstVal != uint64_t(Word))
+      return false;
+    SP = Push.Inputs[0];
+  }
+  return true;
+}
+
 void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args) {
   const BinaryFormat Format =
