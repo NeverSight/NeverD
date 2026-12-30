@@ -14,6 +14,7 @@
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
@@ -144,76 +145,18 @@ bool nestedStates(const CxxExceptionInfo &Cxx) {
   return true;
 }
 
-// A lookup by containing range may pick the smaller of two records at
-// the same address. Neither is authoritative for a direct catch return.
-const ExceptionFunction *uniqueEntry(const ExceptionInfo &Table, va_t Entry) {
-  const auto &Index = Table.FunctionIndex;
-  const auto &Functions = Table.Functions;
-  if (Index.size() != Functions.size())
-    return nullptr;
-  auto It = std::partition_point(Index.begin(), Index.end(), [&](size_t I) {
-    return I < Functions.size() && Functions[I].CodeRange.Begin < Entry;
-  });
-  if (It == Index.end() || *It >= Functions.size())
-    return nullptr;
-  const auto &Found = Functions[*It++];
-  if (Found.CodeRange.Begin != Entry ||
-      (It != Index.end() &&
-       (*It >= Functions.size() || Functions[*It].CodeRange.Begin == Entry)))
-    return nullptr;
-  return &Found;
-}
-
 } // namespace
 
 const ExceptionFunction *arm64CatchRecord(const BinaryImage &Image,
                                           const ExceptionFunction &Parent,
                                           va_t Entry) {
-  const auto *Handler = uniqueEntry(Image.ExceptionMetadata, Entry);
-  if (!Parent.Cxx || !Parent.Cxx->NativeFuncInfoVA ||
-      Parent.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
-      !Handler || Handler->CodeRange.End <= Entry ||
-      Handler->Kind != RuntimeFunctionKind::Primary ||
-      Handler->Personality != ExceptionPersonality::CxxFrameHandler3 ||
-      Handler->Encoding != ExceptionEncoding::ARM64Unpacked ||
-      Handler->GSCookie ||
-      Handler->ParseStatus != ExceptionParseStatus::Complete || !Handler->Cxx ||
-      Handler->Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
-      !Handler->Cxx->IsCatchFunclet || Handler->Cxx->HasDynamicStackAlignment ||
-      Handler->Cxx->NativeFuncInfoVA != Parent.Cxx->NativeFuncInfoVA ||
-      Handler->Cxx->MaxState != Parent.Cxx->MaxState ||
-      Handler->Cxx->TryBlocks != Parent.Cxx->TryBlocks ||
-      Handler->Cxx->UnwindMap != Parent.Cxx->UnwindMap ||
-      Handler->Cxx->IPMap != Parent.Cxx->IPMap ||
-      msvcCxxPart(*Parent.Cxx, Entry).Role != MsvcCxxRole::CatchBlock ||
-      Image.functionHasBytePatch(Entry) ||
-      Image.hasBytePatchIn(Entry, Handler->CodeRange.End - Entry))
-    return nullptr;
-  return Handler;
+  return Image.Arch == Arch::AArch64 ? armFH3Catch(Image, Parent, Entry)
+                                     : nullptr;
 }
 
 const ExceptionFunction *arm64CatchParent(const BinaryImage &Image,
                                           const ExceptionFunction &Catch) {
-  if (Image.Arch != Arch::AArch64 || !Image.isCOFF() || Image.IsRelocatable ||
-      !Catch.Cxx || !Catch.Cxx->IsCatchFunclet || Catch.Cxx->IPMap.empty() ||
-      Catch.Kind != RuntimeFunctionKind::Primary || Catch.GSCookie ||
-      Catch.ParseStatus != ExceptionParseStatus::Complete)
-    return nullptr;
-  const auto &Table = Image.ExceptionMetadata;
-  const auto *Parent = Table.findFunction(Catch.Cxx->IPMap.front().IP);
-  if (!Parent || uniqueEntry(Table, Parent->CodeRange.Begin) != Parent ||
-      Parent->Kind != RuntimeFunctionKind::Primary ||
-      Parent->Encoding != ExceptionEncoding::ARM64Unpacked ||
-      Parent->ParseStatus != ExceptionParseStatus::Complete ||
-      !msvcSourceCxxPersonality(Parent->Personality) || !Parent->Cxx ||
-      Parent->Cxx->IsCatchFunclet)
-    return nullptr;
-  const auto *Child = arm64CatchRecord(Image, *Parent, Catch.CodeRange.Begin);
-  if (!Child || Child->CodeRange.End != Catch.CodeRange.End ||
-      Child->Personality != Catch.Personality ||
-      Child->Encoding != Catch.Encoding || *Child->Cxx != *Catch.Cxx)
-    return nullptr;
-  return Parent;
+  return Image.Arch == Arch::AArch64 ? armFH3Parent(Image, Catch) : nullptr;
 }
 
 namespace {
@@ -469,7 +412,7 @@ arm64LocalCatchResume(const BinaryImage &Image, const ExceptionFunction &Owner,
       !B.available(Start, End - Start) || B.word(Start) != 0xa9bf7bfdU)
     return std::nullopt;
   const auto *Parent =
-      uniqueEntry(Image.ExceptionMetadata, Info.IPMap.front().IP);
+      armFH3Entry(Image.ExceptionMetadata, Info.IPMap.front().IP);
   if (!Parent || Info.IPMap.front().State != -1 ||
       Parent->Personality != ExceptionPersonality::CxxFrameHandler3 ||
       !Parent->Cxx || Parent->Cxx->IsCatchFunclet ||

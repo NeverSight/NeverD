@@ -11,6 +11,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadataEncoder.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -740,6 +741,89 @@ TEST(WindowsEHCorpus, ThumbCrossModuleCallbackLoadsItsRuntimeDestination) {
     ASSERT_TRUE(Body.contains("return ")) << Body.str();
     EXPECT_TRUE(Body.contains(LLVM ? "+ 0xE0U" : ".b[224]")) << Body.str();
     EXPECT_TRUE(Body.contains("(*)(")) << Body.str();
+  }
+}
+
+TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs";
+  struct Layout {
+    va_t Entry;
+    unsigned Stack;
+    unsigned Local;
+    bool Guard = false;
+  };
+  for (bool Opt : {false, true}) {
+    const auto Input =
+        Root / (Opt ? "o2/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o2.exe"
+                    : "o0/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o0.exe");
+    auto Reader = Loader::create(Input);
+    ASSERT_TRUE(Reader);
+    auto Image = Reader->load(Input);
+    ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+    const auto &Info = Image->ExceptionMetadata;
+    const std::vector<Layout> Frames =
+        Opt ? std::vector<Layout>{{0x4010bc, 104, 88},
+                                  {0x401124, 48, 40},
+                                  {0x4011a0, 32, 24}}
+            : std::vector<Layout>{{0x40122c, 88, 68},
+                                  {0x4012d0, 40, 28},
+                                  {0x401308, 120, 96, true}};
+    for (const auto &Layout : Frames) {
+      SCOPED_TRACE(Layout.Entry);
+      const auto *F = Info.findFunction(Layout.Entry);
+      ASSERT_TRUE(F && F->Cxx);
+      const auto Frame = coff_loader::thumbFH3Frame(*Image, *F);
+      ASSERT_TRUE(Frame);
+      EXPECT_EQ(Frame->StackBytes, Layout.Stack);
+      EXPECT_EQ(Frame->LocalBytes, Layout.Local);
+      EXPECT_EQ(Frame->SaveGuard != 0, Layout.Guard);
+      EXPECT_EQ(Frame->CheckGuard != 0, Layout.Guard);
+      for (const auto &Try : F->Cxx->TryBlocks)
+        for (const auto &Handler : Try.Handlers) {
+          const auto *H =
+              coff_loader::armFH3Catch(*Image, *F, Handler.HandlerVA);
+          ASSERT_TRUE(H);
+          EXPECT_EQ(coff_loader::armFH3Parent(*Image, *H), F);
+          EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, *H));
+          if (Handler.CatchObjectOffset) {
+            const auto Offset =
+                int64_t(Layout.Stack) + Handler.CatchObjectOffset;
+            EXPECT_GE(Offset, 0);
+            EXPECT_LE(Offset + 4, Layout.Local);
+          }
+          auto Foreign = *H;
+          Foreign.Cxx->NativeFuncInfoVA += sizeof(uint32_t);
+          EXPECT_FALSE(coff_loader::armFH3Parent(*Image, Foreign));
+        }
+      auto Wrong = *F;
+      Wrong.Cxx->UnwindHelpOffset += sizeof(uint32_t);
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      ASSERT_GE(Wrong.UnwindOperations.size(), 2u);
+      Wrong.UnwindOperations[0].RegisterMask = 1u << 6;
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      Wrong.UnwindOperations[1].StackOffset += sizeof(uint32_t);
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      if (Layout.Guard) {
+        Wrong = *F;
+        ASSERT_TRUE(Wrong.GSCookie);
+        Wrong.GSCookie->CookieOffset -= sizeof(uint32_t);
+        EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      }
+    }
+    const auto Throw =
+        coff_loader::readMsvcThrowInfo(*Image, Opt ? 0x402a70 : 0x403d70);
+    ASSERT_TRUE(Throw);
+    ASSERT_EQ(Throw->CatchableTypes.size(), 2u);
+    EXPECT_TRUE(Throw->CatchableTypes[0].DecoratedName.starts_with(
+        ".?AUProbeDerived@"));
+    EXPECT_TRUE(
+        Throw->CatchableTypes[1].DecoratedName.starts_with(".?AUProbeBase@"));
+    EXPECT_EQ(Throw->Destructor, Opt ? 0x4010a0 : 0x4011b8);
+    EXPECT_EQ(Throw->CatchableTypes[0].CopyFunction, Opt ? 0x401050 : 0x4011d0);
+    EXPECT_EQ(Throw->CatchableTypes[1].CopyFunction, Opt ? 0x401020 : 0x40112c);
   }
 }
 

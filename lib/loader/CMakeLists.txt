@@ -97,6 +97,7 @@ add_neverd_component_library(NeverDLoader
   COFF/RichHeader.cpp
   COFF/RTTI.cpp
   COFF/ARM64CxxCatch.cpp
+  COFF/ARMFH3Frame.cpp
   COFF/MsvcCxxStates.cpp
   COFF/eh/COFFDelphiEH.cpp
   COFF/eh/COFFException.cpp
