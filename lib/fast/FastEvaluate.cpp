@@ -93,7 +93,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
       ResultPlace(Registers.CellCount, NoResult) {
   TouchedBits.assign((Registers.CellCount + 63) / 64, 0);
   EntryFacts.resize(Registers.CellCount);
-  Values.setAddressBytes(Registers.AddressBytes);
+  Values.setAddressBytes(Registers.AddressBytes, Registers.SignedPointerBytes);
   Values.setLittleEndian(Registers.LittleEndian);
   Values.setStackWindow(Registers.StackWindowBase, Registers.StackWindowBytes);
   uint8_t Position = 0;
@@ -1510,9 +1510,10 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
     }
     // A slot taken to hold a constant, in a block every path enters past a
     // block that stores it.
-    if (Given && Size == Registers.AddressBytes && After == 0)
+    if (Given && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
-        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current]) {
+        if (Given->Slots[K].Offset == Offset && Given->Slots[K].Bytes == Size &&
+            SlotCovered[K][Current]) {
           Body->Blocks[Current].AssumedSlotReads |= uint8_t(1u << K);
           return Values.constant(Given->Slots[K].Bits, Size,
                                  Given->Slots[K].Address);
@@ -1576,8 +1577,8 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
       // The next pass rebuilds SlotCovered before evaluating any block.
       if (Given)
         for (size_t K = 0; K < Given->Slots.size(); ++K)
-          Given->Slots[K].observeStore(Values, Offset, Registers.AddressBytes,
-                                       S, SlotCovered[K][Current]);
+          Given->Slots[K].observeStore(Values, Offset, S,
+                                       SlotCovered[K][Current]);
       if (const ValueNode &Kept = Values.node(V);
           Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
         Body->KeepsArguments |=

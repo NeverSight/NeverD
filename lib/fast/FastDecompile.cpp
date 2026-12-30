@@ -2093,12 +2093,11 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
 }
 
 bool Worker::assume(Value Destination, bool PreferSlots) {
-  const unsigned Word = Registers.AddressBytes;
   bool New = false;
   // Try a constant stored in the slot. If two constants disagree, only
   // propose the last one stored in the block of this read. The evaluation
   // and its subsequent check still have to account for every other write.
-  const auto Slot = [&](int64_t Offset, uint32_t ReadOrder) {
+  const auto Slot = [&](int64_t Offset, uint8_t Word, uint32_t ReadOrder) {
     if (Given.Slots.size() + NotHeld.Slots.size() >=
             fast::limits::kMaxAssumedSlots ||
         llvm::is_contained(NotHeld.Slots, Offset) ||
@@ -2126,7 +2125,8 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
         continue;
       }
       if (!Found)
-        Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address, {}};
+        Found =
+            Assumptions::Slot{Offset, Bits, Stored.Aux, Word, S.Address, {}};
       else if (!Found->namesStore(S.Address))
         Found->Others.push_back(S.Address);
     }
@@ -2136,6 +2136,7 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
       Found = Assumptions::Slot{Offset,
                                 Values.constantBits(Local->B),
                                 Values.node(Local->B).Aux,
+                                Word,
                                 Local->Address,
                                 {}};
     }
@@ -2193,8 +2194,11 @@ bool Worker::assume(Value Destination, bool PreferSlots) {
       break;
     }
     case ValueKind::Load:
-      if (N.Aux == 0 && N.Size == Word && Values.isStack(N.A))
-        Slot(Values.stackOffset(N.A), N.B);
+      if (N.Aux == 0 && Values.isStack(N.A) &&
+          (N.Size == Registers.AddressBytes ||
+           (Registers.SignedPointerBytes &&
+            N.Size == Registers.SignedPointerBytes)))
+        Slot(Values.stackOffset(N.A), N.Size, N.B);
       else if (Deeper)
         Work.emplace_back(N.A, Depth + 1);
       break;

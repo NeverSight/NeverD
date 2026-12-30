@@ -339,16 +339,24 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
   const uint8_t KindB = B != NoValue ? Nodes[B].Aux : uint8_t(NotAddress);
   uint8_t Kind = NotAddress;
   if (KindA != NotAddress || KindB != NotAddress) {
+    const bool FullAddress = Size == AddressBytes ||
+                             (SignedPointerBytes && Size == SignedPointerBytes);
     switch (Opcode) {
     case NdOp::COPY:
       Kind = KindA;
       break;
+    case NdOp::INT_SEXT:
+      if (!SignedPointerBytes || Size != AddressBytes ||
+          Nodes[A].Size != SignedPointerBytes || KindA != IsAddress)
+        return NoValue;
+      Kind = IsAddress;
+      break;
     case NdOp::INT_ADD:
-      Kind = Size == AddressBytes ? addressSum(KindA, KindB) : NoAddressKind;
+      Kind = FullAddress ? addressSum(KindA, KindB) : NoAddressKind;
       break;
     case NdOp::INT_SUB:
-      Kind = Size == AddressBytes ? addressSum(KindA, addressNegated(KindB))
-                                  : NoAddressKind;
+      Kind = FullAddress ? addressSum(KindA, addressNegated(KindB))
+                         : NoAddressKind;
       break;
     case NdOp::INT_EQUAL:
     case NdOp::INT_NOTEQUAL:
@@ -468,7 +476,16 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
     Exposed = true;
     return V;
   }
-  // The bytes of a number; those of an address move with the image.
+  // A saved ABI pointer keeps the address only when widening it back
+  // with its sign gives the whole register. Other slices of an address
+  // move with the image.
+  if (N.Kind == ValueKind::Constant && N.Aux == IsAddress &&
+      SignedPointerBytes && Offset == 0 && Size == SignedPointerBytes &&
+      N.Size == AddressBytes) {
+    const uint64_t Bits = constantBits(V);
+    if (uint64_t(llvm::SignExtend64(Bits, Size * 8)) == Bits)
+      return constant(Bits, Size, IsAddress);
+  }
   if (N.Kind == ValueKind::Constant && N.Aux == NotAddress) {
     const uint64_t Bits = constantBits(V);
     return constant(Offset >= 8 ? 0 : Bits >> (Offset * 8), Size);

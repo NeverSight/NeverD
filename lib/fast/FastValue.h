@@ -294,9 +294,12 @@ public:
       return std::nullopt;
     return constantBits(V);
   }
-  /// Bytes of an address of the image the values are computed for: a
-  /// constant keeps what it is to the image only at this width.
-  void setAddressBytes(unsigned Bytes) { AddressBytes = Bytes; }
+  /// The address register width and, on an ABI such as MIPS n32, the
+  /// width of the pointer it carries widened with its sign.
+  void setAddressBytes(unsigned Bytes, unsigned SignedBytes) {
+    AddressBytes = Bytes;
+    SignedPointerBytes = SignedBytes;
+  }
   /// Whether the machine keeps the low byte of a value first in memory.
   void setLittleEndian(bool Little) { LittleEndian = Little; }
   /// Where the stack lies in a window of the address space that pointers
@@ -421,6 +424,7 @@ private:
 
   unsigned AddressBytes = 8;
   bool LittleEndian = true;
+  uint8_t SignedPointerBytes = 0;
   uint64_t StackWindowBase = 0;
   unsigned StackWindowBytes = 0;
   bool NamesRepeated = false;

@@ -40,6 +40,34 @@ bool matchScaledIndex(const ValueGraph &Values, Value Address,
                       unsigned AddressBytes, unsigned Scale, Value &Index,
                       uint64_t &Table);
 
+/// An ABI such as MIPS n32 carries both the slot address and the code
+/// pointer in wider registers. Check each sign extension before working
+/// in the image's address space. A load widened with zeros is a different
+/// transfer even if its low bits would happen to name some code.
+bool matchSignedPointerTable(const ValueGraph &Values,
+                             const RegisterModel &Registers, Value V,
+                             JumpTableShape &Shape) {
+  const unsigned Bytes = Registers.SignedPointerBytes;
+  const auto WidensPointer = [&](Value X) {
+    return Values.isOperation(X, NdOp::INT_SEXT) &&
+           Values.node(X).Size == Registers.AddressBytes &&
+           Values.node(Values.node(X).A).Size == Bytes;
+  };
+  if (!WidensPointer(V))
+    return false;
+  const ValueNode &Read = Values.node(Values.node(V).A);
+  if (Read.Kind != ValueKind::Load || Read.Aux || !WidensPointer(Read.A) ||
+      !matchScaledIndex(Values, Values.node(Read.A).A, Bytes, Bytes,
+                        Shape.Index, Shape.Table) ||
+      Shape.Table % Bytes)
+    return false;
+  Shape.EntryBytes = Bytes;
+  Shape.Entries = JumpTableShape::Entry::Address;
+  Shape.Base = 0;
+  Shape.Shift = 0;
+  return true;
+}
+
 /// A table of indices between a guarded value and a jump table: where
 /// most values share a few cases, compilers keep an entry of a byte or two
 /// for each value, which picks its case's entry in the jump table.
@@ -1418,7 +1446,7 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
   std::optional<uint64_t> Slot = objectCodePointer(Image, At);
   if (!Slot)
     Slot = settledAddress(Image, Names.RelocatedAt, Names.RelativeAt, At,
-                          Registers.AddressBytes);
+                          Shape.EntryBytes);
   Settled = Slot.has_value();
   return Slot;
 }
@@ -1832,8 +1860,12 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
                             ResolvedJump &Jump) {
   JumpTableShape Shape;
   const auto Match = [&](Value V) {
-    return Registers.MatchJumpTable &&
-           Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
+    if (!Registers.MatchJumpTable)
+      return false;
+    if (Registers.SignedPointerBytes &&
+        matchSignedPointerTable(Values, Registers, V, Shape))
+      return true;
+    return Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
   };
   bool Matched = Match(Destination);
   // A delay slot of the guard's branch may scale the index before the jump's

@@ -19198,6 +19198,11 @@ argument, since compilers push a register for the room alone.
 
 MIPS, of 32-bit and of 64-bit code in either byte order, adds four facts to
 its model. The n32 convention uses 64-bit registers and 32-bit pointers.
+The low word of an image address remains a pointer if sign extension
+recovers the original register. The reader tracks the width of that
+word through a spill and accounts for either half of an outgoing stack
+argument. An n32 table of code pointers requires sign extension of both
+the slot address and the loaded pointer. Its entries are four bytes wide.
 Classic MIPS III o32 uses the low words of its wide argument and result
 registers. A function is called with its own address in `t9`, which it makes
 `gp` from: where nothing jumps back to a function's first block, that block

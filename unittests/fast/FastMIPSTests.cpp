@@ -1398,13 +1398,15 @@ TEST(FastMIPS, AFrameWordCanBeReusedOutsideItsSavedValue) {
 // A scratch word holds an argument before the guard saves a table address
 // there. Only an intervening overwrite can invalidate the later reload.
 TEST(FastMIPS, TracesAReusedTableSlotFromItsLastSaveOnEveryPath) {
-  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
     SCOPED_TRACE(getArchName(A));
-    const bool Wide = isMIPS64(A);
-    const auto Read = [&](uint32_t Change, uint32_t Back = 0) {
-      const uint32_t Pop = Wide ? 0x67bd0020 : 0x27bd0020;
+    const bool Wide = isMIPS64(A) && !isMIPSN32(A);
+    const auto Read = [&](uint32_t Change, uint32_t Back = 0,
+                          uint32_t Load = 0x8c820000) {
+      const uint32_t Pop = isMIPS64(A) ? 0x67bd0020 : 0x27bd0020;
       const uint32_t Words[] = {
-          Wide ? 0x67bdffe0u : 0x27bdffe0u,
+          isMIPS64(A) ? 0x67bdffe0u : 0x27bdffe0u,
           Wide ? 0xffa60010u : 0xafa60010u, // save a2
           0x10a0001b,
           0,                                // beqz a1,other
@@ -1419,7 +1421,7 @@ TEST(FastMIPS, TracesAReusedTableSlotFromItsLastSaveOnEveryPath) {
           Wide ? 0xdfa80010u : 0x8fa80010u, // reload in the slot
           Wide ? 0x000420f8u : 0x00042080u,
           Wide ? 0x0088202du : 0x00882021u,
-          Wide ? 0xdc820000u : 0x8c820000u,
+          Wide ? 0xdc820000u : Load,
           0x00400008,
           0,                                // jr v0
           Back ? 0xa7a60012u : 0x2402000au, // case 0: overwrite half a word
@@ -1462,12 +1464,99 @@ TEST(FastMIPS, TracesAReusedTableSlotFromItsLastSaveOnEveryPath) {
     EXPECT_NE(Reused.find("runtime target"), std::string::npos) << Reused;
     EXPECT_EQ(Reused.find("case 3:"), std::string::npos) << Reused;
     EXPECT_EQ(Reused.find("switch ("), std::string::npos) << Reused;
+    if (isMIPSN32(A)) {
+      // A zero-extended word need not be an n32 pointer. A doubleword
+      // starting at the same place consumes two entries.
+      for (uint32_t Other : {0x9c820000u, 0xdc820000u}) {
+        const auto Wrong = Read(0, 0, Other);
+        EXPECT_EQ(Wrong.find("switch ("), std::string::npos) << Wrong;
+        EXPECT_NE(Wrong.find("runtime target"), std::string::npos) << Wrong;
+      }
+    }
     for (uint32_t Change : {0xa7a60012u, Wide ? 0xffa60010u : 0xafa60010u}) {
       const auto Unproved = Read(Change);
       EXPECT_NE(Unproved.find("runtime target"), std::string::npos) << Unproved;
       EXPECT_EQ(Unproved.find("case 3:"), std::string::npos) << Unproved;
     }
   }
+}
+
+// A pointer occupies half a stack argument on n32. A caller storing one
+// in an outgoing word cannot rely on it surviving a call.
+TEST(FastMIPS, ASpilledN32PointerMustClearTheOutgoingArgument) {
+  constexpr unsigned Listed = fast::limits::kMaxStackArguments;
+  constexpr unsigned Frame = (Listed + 6) * 8;
+  static_assert(Frame < 0x8000);
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (bool Earlier : {false, true}) {
+      SCOPED_TRACE(getArchName(A));
+      SCOPED_TRACE(Earlier);
+      const auto Read = [&](unsigned Prefix, unsigned Within) {
+        const uint32_t Offset = 8 * Prefix + Within;
+        const uint32_t Save = 0xafa80000u + Offset;
+        const uint32_t Touch = 0x401070 + 4 * Prefix;
+        std::vector<uint32_t> Words{
+            0x67bd0000u | uint16_t(-Frame),
+            0xffbf0000u + Frame - 8,
+            0xffb00000u + Frame - 16, // frame, save ra and s0
+            0x00808025,
+            0x27281000, // s0 = a0, a4 = t9 + 0x1000
+        };
+        for (unsigned K = 0; K < Prefix; ++K)
+          Words.push_back(0xafa60000u + 8 * K);
+        const uint32_t Tail[] = {
+            0x10a00011,
+            Earlier ? Save : 0, // save before entering the call block
+            0x0c000000u | (Touch >> 2),
+            Earlier ? 0 : Save, // or in the call's slot
+            0x2e020002,
+            0x1040000c,
+            0x8fa80000u + Offset,
+            0x00101080,
+            0x00481021,
+            0x8c420000,
+            0x00400008,
+            0,
+            0x2402000a,
+            0x10000005,
+            0, // case 0
+            0x2402000b,
+            0x10000002,
+            0,          // case 1
+            0x2402ffff, // default
+            0xdfb00000u + Frame - 16,
+            0xdfbf0000u + Frame - 8,
+            0x03e00008,
+            0x67bd0000u + Frame,
+            0x03e00008,
+            0xffa00000u + 8 * Prefix, // overwrite the outgoing word
+        };
+        Words.insert(Words.end(), std::begin(Tail), std::end(Tail));
+        auto Image = classicImage(A, Words);
+        Image.LoadsAtLinkAddress = true;
+        std::vector<uint8_t> Table;
+        for (uint32_t Address : {Touch - 44, Touch - 32})
+          for (unsigned K = 0; K < sizeof(Address); ++K)
+            Table.push_back(
+                uint8_t(Address >> (8 * (archLittleEndian(A) ? K : 3 - K))));
+        fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                           Table.data(), Table.data() + Table.size());
+        return fasttest::decompile(Image,
+                                   {{Image.Entry, "pick"}, {Touch, "touch"}});
+      };
+      for (unsigned Prefix : {0u, 1u, Listed}) {
+        SCOPED_TRACE(Prefix);
+        const auto Local = Read(Prefix, 8);
+        EXPECT_NE(Local.find("case 1:"), std::string::npos) << Local;
+        for (unsigned Within : {0, 4}) {
+          SCOPED_TRACE(Within);
+          const auto Outgoing = Read(Prefix, Within);
+          EXPECT_EQ(Outgoing.find("switch ("), std::string::npos) << Outgoing;
+          EXPECT_NE(Outgoing.find("runtime target"), std::string::npos)
+              << Outgoing;
+        }
+      }
+    }
 }
 
 // The call and the computed jump use different slots. A partial

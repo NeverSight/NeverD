@@ -537,8 +537,9 @@ struct Assumptions {
   /// The register cells below 64 that hold, around a loop, the constant
   /// they hold where the loop starts.
   uint64_t Cells = 0;
-  /// A slot of the frame, as wide as an address, that holds a constant
-  /// once every path to a read has stored that value.
+  /// A slot of the frame that holds a constant once every path to a
+  /// read has stored that value. A saved pointer can be narrower than
+  /// the register that will carry it.
   struct Slot {
     /// From the stack pointer the function starts with.
     int64_t Offset = 0;
@@ -546,6 +547,7 @@ struct Assumptions {
     /// ValueGraph marks one.
     uint64_t Bits = 0;
     uint8_t Address = 0;
+    uint8_t Bytes = 0;
     va_t StoreAt = 0;
     llvm::SmallVector<va_t, 2> Others;
     bool namesStore(va_t At) const {
@@ -554,13 +556,13 @@ struct Assumptions {
     /// Update the coverage of this word at one store. Only an actual save
     /// named by the assumption can establish coverage. A redundant write
     /// of the same constant can leave it intact. Report a verified save.
-    bool observeStore(const ValueGraph &Values, int64_t At, unsigned Word,
-                      const Statement &S, uint8_t &Covered) const {
-      if (!frameSlotsOverlap(At, S.Size, Offset, Word))
+    bool observeStore(const ValueGraph &Values, int64_t At, const Statement &S,
+                      uint8_t &Covered) const {
+      if (!frameSlotsOverlap(At, S.Size, Offset, Bytes))
         return false;
       const ValueNode &N = Values.node(S.B);
-      if (At != Offset || S.Size != Word || N.Kind != ValueKind::Constant ||
-          N.Size != Word || Values.constantBits(S.B) != Bits ||
+      if (At != Offset || S.Size != Bytes || N.Kind != ValueKind::Constant ||
+          N.Size != Bytes || Values.constantBits(S.B) != Bits ||
           N.Aux != Address) {
         Covered = 0;
         return false;

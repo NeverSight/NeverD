@@ -18,6 +18,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
@@ -1783,6 +1784,61 @@ void FunctionFlow::secondResultsRead(
     }
 }
 
+namespace {
+
+/// Runs of consecutive argument words touched by frame stores. A narrow
+/// pointer can occupy either half of a word, and the arguments preceding
+/// it may have been stored in other blocks. Include all stores when the
+/// calling convention cannot list those arguments. A limit on how many
+/// arguments are printed cannot prove a later word safe.
+class StoredArgumentWords {
+  using Run = std::pair<int64_t, int64_t>;
+  llvm::SmallVector<Run, 16> Runs;
+
+public:
+  bool collect(const FunctionBody &Body, const ValueGraph &Values,
+               int64_t Word) {
+    for (uint32_t Id : Body.FrameStores) {
+      const auto &S = Body.Statements[Id];
+      const int64_t At = Values.stackOffset(S.A);
+      int64_t End;
+      if (!S.Size || llvm::AddOverflow(At, int64_t(S.Size), End))
+        return false;
+      Runs.emplace_back(llvm::divideFloorSigned(At, Word),
+                        llvm::divideCeilSigned(End, Word));
+    }
+    llvm::sort(Runs);
+    size_t Count = 0;
+    for (const auto &[First, End] : Runs) {
+      if (Count && First <= Runs[Count - 1].second)
+        Runs[Count - 1].second = std::max(End, Runs[Count - 1].second);
+      else
+        Runs[Count++] = {First, End};
+    }
+    Runs.resize(Count);
+    return true;
+  }
+
+  /// Extend the listed outgoing area over the run starting at the call.
+  bool extend(int64_t First, int64_t Word, int64_t &Base) const {
+    if (First % Word)
+      return false;
+    auto It =
+        llvm::upper_bound(Runs, First / Word, [](int64_t At, const Run &R) {
+          return At < R.first;
+        });
+    if (It == Runs.begin() || std::prev(It)->second <= First / Word)
+      return true;
+    int64_t End;
+    if (llvm::MulOverflow(std::prev(It)->second, Word, End))
+      return false;
+    Base = std::max(Base, End);
+    return true;
+  }
+};
+
+} // namespace
+
 std::optional<size_t>
 FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
                            llvm::ArrayRef<Assumptions::Slot> Slots,
@@ -1791,8 +1847,11 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
     return std::nullopt;
   if (!Body.Unknowns.empty())
     return 0;
-  const unsigned Word = Registers.AddressBytes;
   const unsigned ArgumentWord = Registers.stackWord();
+  StoredArgumentWords Narrow;
+  if (Registers.SignedPointerBytes &&
+      !Narrow.collect(Body, Values, ArgumentWord))
+    return 0;
   // The words the block stored into the frame since its last call.
   llvm::SmallVector<int64_t, 16> Stored;
   // The stores the evaluation was given, of each slot, that store it.
@@ -1831,7 +1890,7 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
         }
         const int64_t At = Values.stackOffset(S.A);
         for (size_t K = 0; K < Slots.size(); ++K)
-          if (Slots[K].observeStore(Values, At, Word, S, Preserved[K])) {
+          if (Slots[K].observeStore(Values, At, S, Preserved[K])) {
             Saved[Id] |= uint8_t(1u << K);
             if (!llvm::is_contained(Found[K], S.Address))
               Found[K].push_back(S.Address);
@@ -1868,14 +1927,19 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
       // the call's shape leaves the number of words open.
       const auto *Callee =
           Registers.ListsStackArguments ? calleeOf(S) : nullptr;
-      if (Registers.ArgumentsOnStack || !Callee || !Callee->ArgumentsKnown ||
-          Callee->Variadic || Callee->Counted)
+      const bool Open = Registers.ArgumentsOnStack || !Callee ||
+                        !Callee->ArgumentsKnown || Callee->Variadic ||
+                        Callee->Counted;
+      if (Open && !Registers.SignedPointerBytes)
         for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
           if (!llvm::is_contained(Stored, First + int64_t(K) * ArgumentWord))
             break;
           Words = std::max(Words, K + 1);
         }
-      const int64_t Base = First + int64_t(Words) * ArgumentWord;
+      int64_t Base = First + int64_t(Words) * ArgumentWord;
+      if (Open && Registers.SignedPointerBytes &&
+          !Narrow.extend(First, ArgumentWord, Base))
+        return 0;
       for (const auto &[K, Slot] : llvm::enumerate(Slots)) {
         if (Slot.Offset >= Base)
           continue;
@@ -1915,17 +1979,14 @@ FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
   }
   // An address reaches up from where it points: none at or below a slot
   // is a value of its own.
-  size_t Last = 0;
-  for (size_t K = 1; K < Slots.size(); ++K)
-    if (Slots[K].Offset > Slots[Last].Offset)
-      Last = K;
-  const int64_t Highest = Slots[Last].Offset;
   markUses(Graph, Body);
   for (Value V = 1; V < Values.size(); ++V)
     if ((Used[V] & 1) && Values.isStack(V)) {
       const int64_t At = Values.stackOffset(V);
-      if (At <= Highest || frameSlotsOverlap(At, 1, Highest, Word))
-        return Last;
+      for (const auto &[K, Slot] : llvm::enumerate(Slots))
+        if (At <= Slot.Offset ||
+            frameSlotsOverlap(At, 1, Slot.Offset, Slot.Bytes))
+          return K;
     }
   return std::nullopt;
 }
