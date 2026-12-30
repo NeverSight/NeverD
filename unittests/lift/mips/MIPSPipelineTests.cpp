@@ -2061,6 +2061,168 @@ TEST(MIPSScalarCalls, GNUScalarImportsUseTargetWidths) {
   }
 }
 
+TEST(MIPSScalarCalls, O32ReloadsTheLinkedGPOnlyFromAPrivateWord) {
+  enum class Path {
+    Exact,
+    ReadOnlyArgument,
+    SaveInSlot,
+    AfterLoad,
+    OtherByte,
+    OneEdge,
+    BothEdges,
+    AliasedTarget,
+    ReplacedTarget,
+    ShortLoad,
+    ShortStore,
+    ShiftInSlot,
+    Overlap,
+    UnknownStore,
+    Outgoing,
+    ChangedSP,
+    MisalignedSP,
+    WrongLoad,
+    WrongSave,
+    HitInSlot,
+    Patched,
+    Override,
+    OtherName,
+    OtherSignature,
+    WritesThroughArgument,
+    NoBinding
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL})
+    for (Path Via : {Path::Exact,
+                     Path::ReadOnlyArgument,
+                     Path::SaveInSlot,
+                     Path::AfterLoad,
+                     Path::OtherByte,
+                     Path::OneEdge,
+                     Path::BothEdges,
+                     Path::Overlap,
+                     Path::AliasedTarget,
+                     Path::ReplacedTarget,
+                     Path::ShortLoad,
+                     Path::ShortStore,
+                     Path::ShiftInSlot,
+                     Path::UnknownStore,
+                     Path::Outgoing,
+                     Path::ChangedSP,
+                     Path::MisalignedSP,
+                     Path::WrongLoad,
+                     Path::WrongSave,
+                     Path::HitInSlot,
+                     Path::Patched,
+                     Path::Override,
+                     Path::OtherName,
+                     Path::OtherSignature,
+                     Path::WritesThroughArgument,
+                     Path::NoBinding}) {
+      SCOPED_TRACE(getArchName(A));
+      SCOPED_TRACE(int(Via));
+      const bool Joined = Via == Path::OneEdge || Via == Path::BothEdges;
+      const bool Bound = Via == Path::Exact || Via == Path::ReadOnlyArgument ||
+                         Via == Path::SaveInSlot || Via == Path::AfterLoad ||
+                         Via == Path::OtherByte || Via == Path::BothEdges;
+      const uint32_t Save = Via == Path::Outgoing ? 0xafbc000c : 0xafbc0010;
+      const uint32_t Hit = 0xa3a00013; // sb zero,19(sp)
+      uint32_t Change = 0;
+      if (Via == Path::OneEdge || Via == Path::Overlap)
+        Change = Hit;
+      if (Via == Path::OtherByte || Via == Path::BothEdges)
+        Change = 0xa3a00014; // sb zero,20(sp)
+      if (Via == Path::UnknownStore)
+        Change = 0xac800000; // sw zero,0(a0)
+      if (Via == Path::ChangedSP)
+        Change = 0x27bd0008; // addiu sp,sp,8
+      if (Via == Path::ShiftInSlot)
+        Change = 0x27bdfff8; // recover the old SP after the call
+      const uint32_t Caller[] = {
+          0x3c1cffff, 0x279c4000,
+          0x0399e021, // gp = t9 - 0xc000
+          Via == Path::MisalignedSP ? 0x27bdffe4u : 0x27bdffe0u,
+          0xafbf0018, // sw ra,24(sp)
+          // An earlier write can change what the first GOT slot calls.
+          Via == Path::ReplacedTarget  ? 0xaf84ff00u
+          : Via == Path::AliasedTarget ? 0xaca40000u
+                                       : 0u,
+          Via == Path::SaveInSlot   ? 0u
+          : Via == Path::WrongSave  ? 0xafa40010u
+          : Via == Path::ShortStore ? 0xa7bc0010u
+                                    : Save,
+          0x8f99ff00, // lw t9,-256(gp)
+          0x0320f809, // jalr t9
+          Via == Path::SaveInSlot    ? Save
+          : Via == Path::HitInSlot   ? Hit
+          : Via == Path::ShiftInSlot ? 0x27bd0008u
+                                     : 0u,
+          Joined ? 0x14800002u : 0u, // bnez a0, reload
+          0, Change,
+          Via == Path::Outgoing    ? 0x8fbc000cu
+          : Via == Path::WrongLoad ? 0x8fbc0014u
+          : Via == Path::ShortLoad ? 0x97bc0010u
+                                   : 0x8fbc0010u,
+          Via == Path::AfterLoad ? Hit : 0u,
+          0x8f99ff04, // lw t9,-252(gp)
+          0x0320f809, 0, 0x8fbf0018, 0x03e00008, 0x27bd0020};
+      const char *Name = Via == Path::WritesThroughArgument ? "read"
+                         : Via == Path::ReadOnlyArgument    ? "strlen"
+                         : Via == Path::OtherName           ? "custom"
+                                                            : "getpid";
+      auto Image = scalarImportImage(A, Name, Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->PICGP = 0x4100;
+      Import Next;
+      Next.Name = "getppid";
+      Next.IATAddr = 0x4004;
+      Image->Imports.push_back(Next);
+      if (Via == Path::Patched)
+        Image->BytePatchRanges.emplace_back(0x4003, 1);
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "two_calls");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      const auto Word = NdType::makeInt(4);
+      auto NoArgs = floatingCallArguments(A, BinaryFormat::ELF, Word, {});
+      ASSERT_TRUE(NoArgs);
+      std::map<va_t, FloatingCallArguments> Calls{{0x4004, *NoArgs}};
+      auto Ptr = NdType::makePtr();
+      Ptr->Size = 4;
+      const auto Size = NdType::makeInt(4, false);
+      std::vector<TypeRef> Args;
+      if (Via == Path::OtherSignature || Via == Path::ReadOnlyArgument)
+        Args.push_back(Ptr);
+      if (Via == Path::WritesThroughArgument)
+        Args = {Word, Ptr, Size};
+      auto First = floatingCallArguments(
+          A, BinaryFormat::ELF, Via == Path::ReadOnlyArgument ? Size : Word,
+          Args);
+      ASSERT_TRUE(First);
+      if (Via != Path::NoBinding)
+        Calls.emplace(0x4000, *First);
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      Convert.setCallEntryFloatingArguments(&Calls);
+      std::set<va_t> Overrides{0x4000};
+      if (Via == Path::Override)
+        Convert.setUserPrototypeCallees(&Overrides);
+      const auto Med = Convert.convert(Low, A, BinaryFormat::ELF);
+      unsigned Transfers = 0, BoundLoads = 0;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode == NdOp::LOAD && Op.Inputs[0].isConst() &&
+              Op.Inputs[0].ConstVal == 0x4004) {
+            ++BoundLoads;
+            EXPECT_EQ(Op.Inputs[0].Provenance,
+                      ConstantAddressProvenance::DataAddress);
+          }
+          if (Op.Opcode == NdOp::INDIR_CALL && ++Transfers == 2)
+            EXPECT_EQ(bool(Op.ScalarCallSignature), Bound);
+        }
+      EXPECT_EQ(Transfers, 2u);
+      EXPECT_EQ(BoundLoads, unsigned(Bound));
+    }
+}
+
 TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
   using namespace llvm::ELF;
   enum class Path {

@@ -23,9 +23,11 @@ struct FloatingCallArguments;
 
 /// Bind the completed entry-relative GP calculation in a linked PIC function.
 /// Report the slot of a captured call target only after all paths agree.
+/// OriginalSignature excludes overrides and local definitions.
 std::optional<LowFunc> projectMIPSPICGlobalPointer(
     const LowFunc &Function, const BinaryImage &Image,
     llvm::function_ref<bool(va_t)> StaticSlot,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature,
     llvm::function_ref<void(int, size_t, va_t)> RecordCall);
 
 /// Classify a pointer result at its original slot or stub. Local definitions

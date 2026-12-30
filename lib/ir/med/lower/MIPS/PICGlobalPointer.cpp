@@ -6,13 +6,16 @@
 
 #include "PICGlobalPointer.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/libc/LibCLibintl.h"
+#include "neverd/libc/LibCNoWrite.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
@@ -31,7 +34,7 @@ namespace neverd {
 namespace {
 
 /// A loaded target carries the address of its slot, never its runtime bits.
-enum class Origin { Scalar, Entry, AdjustedEntry, LoadedTarget };
+enum class Origin { Scalar, Entry, AdjustedEntry, LoadedTarget, Stack };
 struct Value {
   uint64_t Bits;
   Origin Base;
@@ -41,28 +44,47 @@ struct Value {
   bool operator==(const Value &) const = default;
 };
 
-using Registers = llvm::SmallDenseMap<uint64_t, Value, 8>;
+using ValueMap = llvm::SmallDenseMap<uint64_t, Value, 8>;
 
-bool intersect(Registers &Into, const Registers &Other) {
+struct EntryState {
+  ValueMap GPRs;
+  // A store outside the frame can change the import itself, even before
+  // saving GP. A later spill cannot reestablish that call's contract.
+  bool PrivateStores = false;
+  // The exact word holding the linked GP relative to the entry SP.
+  std::optional<int64_t> SavedGP;
+};
+
+bool intersect(EntryState &Into, const EntryState &Other) {
   llvm::SmallVector<uint64_t, 8> Remove;
-  for (const auto &[Reg, V] : Into) {
-    const auto It = Other.find(Reg);
-    if (It == Other.end() || It->second != V)
+  for (const auto &[Reg, V] : Into.GPRs) {
+    const auto It = Other.GPRs.find(Reg);
+    if (It == Other.GPRs.end() || It->second != V)
       Remove.push_back(Reg);
   }
   for (uint64_t Reg : Remove)
-    Into.erase(Reg);
+    Into.GPRs.erase(Reg);
+  if (Into.PrivateStores && !Other.PrivateStores) {
+    Into.PrivateStores = false;
+    Into.SavedGP.reset();
+    return true;
+  }
+  if (Into.SavedGP && Into.SavedGP != Other.SavedGP) {
+    Into.SavedGP.reset();
+    return true;
+  }
   return !Remove.empty();
 }
 
 class EntryValues {
-  Registers GPRs, Temps;
+  EntryState State;
+  ValueMap Temps;
   bool WordPointers;
 
   std::optional<Value> read(const NdVar &V) const {
     if (V.isConst() && !isAddressProvenance(V.Provenance))
       return Value{V.Offset, Origin::Scalar, false, V.Size};
-    const auto &Values = V.isReg() ? GPRs : Temps;
+    const auto &Values = V.isReg() ? State.GPRs : Temps;
     auto It = Values.find(V.Offset);
     if ((!V.isReg() && !V.isTemp()) || It == Values.end() ||
         It->second.Size != V.Size)
@@ -112,16 +134,36 @@ class EntryValues {
       return B;
     if (A->Base != Origin::Scalar && Op.Inputs[1].isConst() && !B->Bits)
       return A;
+    const bool Stack = A->Base == Origin::Stack || B->Base == Origin::Stack;
     const uint64_t Sum = A->Bits + B->Bits;
     return Value{Op.Output.Size == 4 ? uint32_t(Sum) : Sum,
-                 Relative ? Origin::AdjustedEntry : Origin::Scalar, false};
+                 Stack      ? Origin::Stack
+                 : Relative ? Origin::AdjustedEntry
+                            : Origin::Scalar,
+                 false};
+  }
+
+  std::optional<int64_t> stackOffset(const NdVar &Var) const {
+    if (Var.Size != sizeof(uint32_t))
+      return std::nullopt;
+    const auto V = read(Var);
+    if (!V || V->Base != Origin::Stack)
+      return std::nullopt;
+    const int64_t Offset = llvm::SignExtend64<32>(V->Bits);
+    if (Offset < -limits::ir::kSourceFrameAnalysisMaxFrame || Offset > 0)
+      return std::nullopt;
+    return Offset;
+  }
+
+  std::optional<int64_t> stackPointer() const {
+    return stackOffset(NdVar::reg(mipsreg::SP, sizeof(uint32_t)));
   }
 
 public:
-  EntryValues(const Registers &Incoming, bool WordPointers)
-      : GPRs(Incoming), WordPointers(WordPointers) {}
+  EntryValues(const EntryState &Incoming, bool WordPointers)
+      : State(Incoming), WordPointers(WordPointers) {}
 
-  const Registers &registers() const { return GPRs; }
+  const EntryState &state() const { return State; }
   void nextInstruction() { Temps.clear(); }
 
   bool linksTo(Arch Target, va_t Resume) const {
@@ -129,28 +171,78 @@ public:
     return Link && Link->Base == Origin::Scalar && Link->Bits == Resume;
   }
 
-  bool resumeCall(Arch Target) {
+  bool resumeCall(Arch Target, std::optional<va_t> Slot,
+                  llvm::function_ref<bool(va_t)> PreservesFrame) {
     const auto &TRI = getTargetRegInfo(Target);
-    bool HasEntry = false;
+    if (State.PrivateStores) {
+      const auto SP = stackPointer();
+      const auto Alignment =
+          guaranteedEntryStackAlignment(Target, BinaryFormat::ELF);
+      if (!State.SavedGP || !SP || *SP % int64_t(Alignment) ||
+          *State.SavedGP < *SP + TRI.CallStackArgumentBase || !Slot ||
+          !PreservesFrame(*Slot))
+        abandonFrame();
+    }
+    bool HasEntry = State.SavedGP.has_value();
+    auto &GPRs = State.GPRs;
     for (auto It = GPRs.begin(); It != GPRs.end();) {
       const auto Reg = It++;
+      if (Reg->first == mipsreg::SP && Reg->second.Base == Origin::Stack)
+        continue;
       if (Reg->second.Base != Origin::LoadedTarget &&
           TRI.isCallPreserved(Reg->first, Reg->second.Size, BinaryFormat::ELF))
-        HasEntry |= Reg->second.Base != Origin::Scalar;
+        HasEntry |= Reg->second.Base == Origin::Entry ||
+                    Reg->second.Base == Origin::AdjustedEntry;
       else
         GPRs.erase(Reg);
     }
     return HasEntry;
   }
 
-  std::optional<Value> write(const LowOp &Op, std::optional<va_t> Slot) {
+  void store(const LowOp &Op, uint64_t GP) {
+    if (!State.PrivateStores)
+      return;
+    const auto At =
+        Op.NumInputs == 2 ? stackOffset(Op.Inputs[0]) : std::nullopt;
+    const auto SP = stackPointer();
+    if (!At || !SP || *At < *SP || !Op.Inputs[1].Size)
+      return abandonFrame();
+    const int64_t End = *At + Op.Inputs[1].Size;
+    if (End > 0)
+      return abandonFrame();
+    constexpr int64_t Word = sizeof(uint32_t);
+    if (State.SavedGP && *At < *State.SavedGP + Word && *State.SavedGP < End)
+      State.SavedGP.reset();
+    if (*At % Word || Op.Inputs[1].Size != Word)
+      return;
+    const auto Source = read(Op.Inputs[1]);
+    if (Source && Source->Base == Origin::AdjustedEntry && Source->Bits == GP)
+      State.SavedGP = At;
+  }
+
+  void abandonFrame() {
+    State.PrivateStores = false;
+    State.SavedGP.reset();
+  }
+
+  std::optional<Value> write(const LowOp &Op, std::optional<va_t> Slot,
+                             uint64_t GP) {
     auto V = Slot ? Value{*Slot, Origin::LoadedTarget, false} : result(Op);
-    auto &Values = Op.Output.isReg() ? GPRs : Temps;
+    if (State.SavedGP && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+        Op.Output.Size == sizeof(uint32_t) &&
+        stackOffset(Op.Inputs[0]) == State.SavedGP)
+      V = Value{GP, Origin::AdjustedEntry, false};
+    auto &Values = Op.Output.isReg() ? State.GPRs : Temps;
     if (V) {
       V->Size = Op.Output.Size;
       Values[Op.Output.Offset] = *V;
     } else {
       Values.erase(Op.Output.Offset);
+    }
+    if (State.SavedGP && Op.Output.isReg() && Op.Output.Offset == mipsreg::SP) {
+      const auto SP = stackPointer();
+      if (!SP || *SP > *State.SavedGP)
+        State.SavedGP.reset();
     }
     return V;
   }
@@ -210,7 +302,7 @@ struct BlockProof {
 
 struct SkippedSlot {
   va_t Resume, Taken;
-  Registers Before;
+  EntryState Before;
   size_t Words;
 };
 
@@ -219,7 +311,8 @@ struct SkippedSlot {
 bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
                 llvm::ArrayRef<va_t> UnmappedGOTPageSlots, EntryValues &Values,
                 BlockProof &Proof, std::optional<SkippedSlot> &Skipped,
-                llvm::function_ref<bool(va_t)> StaticSlot) {
+                llvm::function_ref<bool(va_t)> StaticSlot,
+                llvm::function_ref<bool(va_t)> PreservesFrame) {
   const uint16_t GPRBytes = isMIPS64(Target) ? 8 : 4;
   const bool SignedWordPointers = hasMIPS32BitAddressIn64BitGPR(Target);
   size_t End = 0;
@@ -258,11 +351,14 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
           return false;
         // The JALR snapshot belongs to this call, even when there is no
         // surviving entry-relative register after it (notably o32 GP).
+        std::optional<va_t> Slot;
         if (StaticSlot && Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
-            Op.Inputs[0].Size == GPRBytes)
-          if (auto Slot = Values.calledSlot(Op.Inputs[0]))
+            Op.Inputs[0].Size == GPRBytes) {
+          Slot = Values.calledSlot(Op.Inputs[0]);
+          if (Slot)
             Proof.StaticSlotCalls.emplace_back(I, *Slot);
-        if (!Values.resumeCall(Target))
+        }
+        if (!Values.resumeCall(Target, Slot, PreservesFrame))
           return false;
         continue;
       }
@@ -284,12 +380,19 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
                 LowInstructionControlFlag::InstructionGuard) &&
             I + 1 == Insn.FirstOp + Insn.DelaySlot->FirstOp) {
           Skipped.emplace(Insn.Address + Insn.Size, *Insn.Immediate,
-                          Values.registers(), Proof.Words.size());
+                          Values.state(), Proof.Words.size());
           continue;
         }
         return Direct && I + 1 == Block.Ops.size() && Op.NumInputs &&
                Op.Inputs[0].isConst() && Op.Inputs[0].Offset == *Insn.Immediate;
       }
+      if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.Opcode == NdOp::ATOMIC_XCHG || Op.Opcode == NdOp::ATOMIC_ADD ||
+          Op.Opcode == NdOp::ATOMIC_CMPXCHG)
+        Values.abandonFrame();
+      else if (Op.Opcode == NdOp::STORE)
+        Values.store(Op, GP);
       if (!Op.Output.isReg() && !Op.Output.isTemp())
         continue;
       std::optional<va_t> Slot;
@@ -305,7 +408,7 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
           Values.readsGOTPage(Op.Inputs[0], Op.Output.Size,
                               UnmappedGOTPageSlots))
         Proof.ReadsUnmappedGOTPage = true;
-      auto V = Values.write(Op, Slot);
+      auto V = Values.write(Op, Slot, GP);
       if (Call && Op.Output.isReg() && Op.Output.Offset == mipsreg::RA &&
           Op.Output.Size == GPRBytes &&
           (!Insn.DelaySlot || I < Insn.FirstOp + Insn.DelaySlot->FirstOp))
@@ -324,11 +427,52 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
   return Block.hasInstructionBoundaries() && End == Block.Ops.size();
 }
 
+// A declaration can supersede the library's argument count or widths.
+// Only the original carriers justify using the library contract.
+std::optional<FunctionSym>
+matchingGNUPrototype(const BinaryImage &Image, const Import &Bound,
+                     const FloatingCallArguments &Signature) {
+  auto Prototype = libc::gnuScalarPrototype(
+      Bound.Name, libc::libcVariantOf(Image), Image.getPointerSize());
+  if (!Prototype)
+    return std::nullopt;
+  llvm::SmallVector<TypeRef, 4> Parameters;
+  for (const auto &Param : Prototype->Params)
+    Parameters.push_back(Param.second);
+  if (floatingCallArguments(Image.Arch, Image.abiFormat(),
+                            Prototype->ReturnType, Parameters) != Signature)
+    return std::nullopt;
+  return Prototype;
+}
+
+// These fixed o32 calls take only register arguments and cannot write
+// through a caller-supplied pointer. They may still write their home area.
+bool preservesO32Frame(
+    const BinaryImage &Image, va_t Slot,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature) {
+  const auto *Signature = OriginalSignature(Slot);
+  const auto *Bound = Image.findImportAt(Slot);
+  if (!Signature || !Bound || Bound->IATAddr != Slot ||
+      importCalleeName(Image, Slot) != Bound->Name)
+    return false;
+  const auto &Name = Bound->Name;
+  // The scalar queries may set errno. None receives a caller address.
+  if (!libc::writesNoMemory(Name) && Name != "getpid" && Name != "getppid" &&
+      Name != "getpgrp" && Name != "sysconf" && Name != "isatty" &&
+      Name != "__ctype_get_mb_cur_max")
+    return false;
+  return matchingGNUPrototype(Image, *Bound, *Signature).has_value() &&
+         std::ranges::all_of(Signature->Scalars, [](const auto &Arg) {
+           return Arg.Kind == SourceABICarrierKind::IntegerRegister;
+         });
+}
+
 } // namespace
 
 std::optional<LowFunc> projectMIPSPICGlobalPointer(
     const LowFunc &Function, const BinaryImage &Image,
     llvm::function_ref<bool(va_t)> StaticSlot,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature,
     llvm::function_ref<void(int, size_t, va_t)> RecordCall) {
   if (!Image.MIPS || !Image.MIPS->PICGP || Function.Blocks.empty())
     return std::nullopt;
@@ -340,7 +484,7 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
     return std::nullopt;
 
   struct Input {
-    Registers GPRs;
+    EntryState Incoming;
     size_t Predecessors = 0;
     BlockProof Proof;
   };
@@ -351,13 +495,21 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   // The linker displacement includes the ISA bit of the callable entry in $t9.
   const uint64_t EntryPointer =
       serializeCodePointer(Function.Entry, Image.Arch, *Mode);
-  Inputs[0].GPRs[mipsreg::T9] = {
+  Inputs[0].Incoming.GPRs[mipsreg::T9] = {
       SignedWordPointers ? uint64_t(llvm::SignExtend64<32>(EntryPointer))
                          : EntryPointer,
       Origin::Entry, SignedWordPointers, GPRBytes};
   const uint64_t GP = *Image.MIPS->PICGP;
   const bool Complete = Function.hasCompleteLiftCoverage() &&
                         Function.UnsafeIndirectBranchAddresses.empty();
+  if (Complete && StaticSlot && OriginalSignature && isMIPSO32(Image.Arch) &&
+      !isMIPS64(Image.Arch)) {
+    Inputs[0].Incoming.PrivateStores = true;
+    Inputs[0].Incoming.GPRs[mipsreg::SP] = {0, Origin::Stack, false, GPRBytes};
+  }
+  const auto PreservesFrame = [&](va_t Slot) {
+    return preservesO32Frame(Image, Slot, OriginalSignature);
+  };
 
   // Start with the first incoming path. Later paths can only remove facts,
   // so a changing loop carrier becomes unknown on its first disagreement.
@@ -366,13 +518,13 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
   while (!Ready.empty()) {
     const int Id = Ready.pop_back_val();
     auto &In = Inputs.find(Id)->second;
-    EntryValues Values(In.GPRs, WordPointers);
+    EntryValues Values(In.Incoming, WordPointers);
     const LowBlock &Block = Function.Blocks[Id];
     BlockProof Proof;
     std::optional<SkippedSlot> Skipped;
     const bool Full =
         scanPrefix(Block, Image.Arch, GP, Image.MIPS->UnmappedGOTPageSlots,
-                   Values, Proof, Skipped, StaticSlot);
+                   Values, Proof, Skipped, StaticSlot, PreservesFrame);
     if (Complete && (Full || Skipped)) {
       for (int Succ : Block.Succs) {
         const auto &Next = Function.Blocks[Succ];
@@ -385,18 +537,17 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
         const bool Execute = !Skipped || Next.StartAddr == Skipped->Taken;
         if ((Execute && !Full) || (!Skip && !Execute))
           continue;
-        const Registers &Outgoing =
-            Execute ? Values.registers() : Skipped->Before;
+        const EntryState &Outgoing = Execute ? Values.state() : Skipped->Before;
         auto [At, New] = Inputs.try_emplace(Succ);
         auto &State = At->second;
         bool Changed = New;
         if (New)
-          State.GPRs = Outgoing;
+          State.Incoming = Outgoing;
         else
-          Changed = intersect(State.GPRs, Outgoing);
+          Changed = intersect(State.Incoming, Outgoing);
         // A branch to its own resume address still has two machine paths.
         if (Skip && Execute)
-          Changed |= intersect(State.GPRs, Skipped->Before);
+          Changed |= intersect(State.Incoming, Skipped->Before);
         if (Changed)
           Ready.insert(Succ);
         Proof.Edges.emplace_back(Succ,
@@ -501,17 +652,8 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
        (Overrides->contains(Target) || Overrides->contains(Bound->IATAddr))) ||
       importCalleeName(Image, Target) != Bound->Name)
     return std::nullopt;
-  const auto Prototype = libc::gnuScalarPrototype(
-      Bound->Name, libc::libcVariantOf(Image), Image.getPointerSize());
+  const auto Prototype = matchingGNUPrototype(Image, *Bound, Signature);
   if (!Prototype)
-    return std::nullopt;
-  // A declaration can supersede the library's argument count or widths.
-  // A proof of the result's origin must see all the original carriers.
-  llvm::SmallVector<TypeRef, 4> Parameters;
-  for (const auto &Param : Prototype->Params)
-    Parameters.push_back(Param.second);
-  if (floatingCallArguments(Image.Arch, Image.abiFormat(),
-                            Prototype->ReturnType, Parameters) != Signature)
     return std::nullopt;
   if (Prototype->ReturnedParameter == 0)
     return MIPSImportedPointer::Destination;

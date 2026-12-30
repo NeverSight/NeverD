@@ -3842,6 +3842,16 @@ contributes no load on its skipped edge. The target of `jalr` is captured
 before its own delay slot, even when that slot writes a different value
 to t9. On o32 the call can use this evidence before the ABI clobbers GP.
 
+With 32-bit o32 registers the caller can also save its computed GP in a
+private frame word. A reload after a call uses that word only if all paths
+agree on the save. The word must lie above the four argument homes at the
+stack pointer the callee sees, including any adjustment in the delay slot.
+The call must use an unmodified GNU import with its original fixed register
+arguments and must not write through caller pointers. This covers string
+comparisons and scalar queries such as `getpid`. Stores outside the frame
+can invalidate the import itself. An overlapping store to the saved word
+invalidates later reloads without changing a value already in a register.
+
 HighC names the import only when the observation still reaches the call.
 At a PHI it checks the load and the intervening memory effects on each
 incoming edge. A possible intervening write keeps the captured operand

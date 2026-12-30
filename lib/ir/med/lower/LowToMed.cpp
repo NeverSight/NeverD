@@ -2396,6 +2396,13 @@ MedFunc LowToMedConverter::convertFunction(
         StaticAllocatorSlots || TypedImports
             ? llvm::function_ref<bool(va_t)>(CallSlot)
             : nullptr,
+        [&](va_t Slot) -> const FloatingCallArguments * {
+          if (!TypedSlot(Slot) ||
+              (UserPrototypeCallees && UserPrototypeCallees->contains(Slot)) ||
+              importOwnRoutine(*Image, CallArgumentSources, Slot))
+            return nullptr;
+          return &CallEntryFloatingArguments->find(Slot)->second;
+        },
         [&](int Block, size_t Index, va_t Slot) {
           if (TypedSlot(Slot) &&
               !importOwnRoutine(*Image, CallArgumentSources, Slot))
