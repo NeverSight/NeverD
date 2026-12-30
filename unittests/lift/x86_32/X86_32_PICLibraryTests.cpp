@@ -512,6 +512,42 @@ TEST(X86_32PICLibrary, AnEqualImmediateIsNotAGetPCThunk) {
   Check(false);
 }
 
+TEST(X86_32PICLibrary, APLTCallNeedsBothAReaderAndAPairDefinition) {
+  const auto Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  for (bool NoOpt : {false, true}) {
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = true;
+    Opts.NoOpt = NoOpt;
+    const auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_NE(Result.LlvmModule, nullptr);
+    const auto &Module = *Result.LlvmModule;
+    for (llvm::StringRef Name : {"pair_value", "low_value", "low_only"}) {
+      SCOPED_TRACE(Name.str());
+      const auto *Function = Module.getFunction(Name);
+      ASSERT_NE(Function, nullptr);
+      EXPECT_TRUE(Function->getReturnType()->isIntegerTy(
+          Name == "pair_value" ? 64 : 32));
+    }
+    const auto *Caller = Module.getFunction("use_pair");
+    ASSERT_NE(Caller, nullptr);
+    unsigned Pairs = 0;
+    for (const auto &Block : *Caller)
+      for (const auto &Inst : Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+            Call &&
+            Call->getCalledFunction() == Module.getFunction("pair_value") &&
+            Call->getType()->isIntegerTy(64))
+          ++Pairs;
+    EXPECT_EQ(Pairs, 1u);
+  }
+}
+
 // The object those functions are linked from gives the pop's sum the GOT
 // base, not the PC: `clang_scale`'s pop is read only by that sum, and its
 // push stayed a local (`var_m24 = 0x7E;`).

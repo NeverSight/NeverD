@@ -16026,6 +16026,14 @@ address of either is (`i386PcRootedConstant`): C++ hands `__cxa_throw` its
 destructor this way. The PC itself, other code and the GOT address stay
 numbers.
 
+For an i386 PLT call whose caller reads EDX and EAX as a pair, the
+definition to check may be in the same image. `modelWideIntReturns` uses
+the loader binding already used for arguments. Only a split call result
+supplies the demand and the bound function must produce both words on
+every return path. The caller retains its PLT target when the pipeline
+rebuilds its SSA with the proved return width. User declarations take
+precedence over this inference.
+
 On 32-bit x86, ARM and MIPS a C record of two words returns through a hidden
 pointer, while the code returns two words in EDX:EAX, r0:r1 or v0:v1, as a Rust
 function returns a fat pointer. LLVM C declares and defines such a routine, and

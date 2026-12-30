@@ -256,6 +256,56 @@ gcc_lookup_split:
 	.cfi_endproc
 	.size	gcc_lookup_split, .-gcc_lookup_split
 
+// A PLT reader and a provider must agree on both halves of a return.
+	.macro pic_value name, writes_high
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	movl	$23, %eax
+	.if \writes_high
+	movl	$17, %edx
+	.endif
+	ret
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	pic_value pair_value, 1
+	pic_value low_value, 0
+	pic_value low_only, 1
+
+	.macro pic_read name, target, reads_high
+	.p2align 4
+	.globl	\name
+	.type	\name, @function
+\name:
+	.cfi_startproc
+	pushl	%ebx
+	.cfi_adjust_cfa_offset 4
+	.cfi_offset %ebx, -8
+	subl	$8, %esp
+	.cfi_adjust_cfa_offset 8
+	call	__x86.get_pc_thunk.bx
+	addl	$_GLOBAL_OFFSET_TABLE_, %ebx
+	call	\target@PLT
+	.if \reads_high
+	xorl	%edx, %eax
+	.else
+	addl	$1, %eax
+	.endif
+	addl	$8, %esp
+	.cfi_adjust_cfa_offset -8
+	popl	%ebx
+	.cfi_adjust_cfa_offset -4
+	ret
+	.cfi_endproc
+	.size	\name, .-\name
+	.endm
+	pic_read use_pair, pair_value, 1
+	pic_read use_low, low_value, 1
+	pic_read ignore_high, low_only, 0
+
 	.p2align 4
 	.globl	clang_lookup
 	.type	clang_lookup, @function
