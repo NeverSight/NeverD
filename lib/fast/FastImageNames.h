@@ -28,6 +28,7 @@
 namespace neverd {
 
 struct BinaryImage;
+class ExecutableCodeOwnerIndex;
 
 } // namespace neverd
 
@@ -132,6 +133,8 @@ struct ImageNames {
   /// What tells whether a pointer may lead back into the function that loads
   /// it.
   const CodeLabels *Labels = nullptr;
+  /// Shared function extents for checking the ownership of table targets.
+  const ExecutableCodeOwnerIndex *Owners = nullptr;
 };
 
 } // namespace neverd::fast

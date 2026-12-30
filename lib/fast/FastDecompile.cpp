@@ -5029,6 +5029,7 @@ llvm::Error run(const BinaryImage &Image,
                           Registers.ArgumentsOnStack || Registers.RebaseStack))
     return llvm::Error::success();
   ImageNames Names(Prepared->Names, Prepared->importNamesForView(Image));
+  Names.Owners = &Owners;
   // Where the loader's reads of immutable memory do not take the image's
   // machine, the route reads a jump table's offsets itself and has to know
   // where the loader relocates; so it does to read the constants a machine

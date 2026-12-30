@@ -16,6 +16,7 @@
 #include "FastOpenTables.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -284,6 +285,10 @@ private:
   bool packedPointer(Value V);
   bool zeroUpper(Value V, unsigned Bytes);
   bool mutableRecord(Value Index, uint32_t Block, uint64_t Table);
+  /// Return true for a fully modeled signed byte. An empty set means the
+  /// guards are contradictory or may allow a negative slot.
+  bool signedByteCases(Value Index, uint32_t Block,
+                       llvm::SmallVectorImpl<uint32_t> &Cases);
   bool earlierCases(Value Index, uint32_t Block,
                     llvm::SmallVectorImpl<uint32_t> &Cases);
   bool scalesIndex(Value V, unsigned Depth);
@@ -728,6 +733,144 @@ std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
     return Start + Width;
   }
   return std::nullopt;
+}
+
+// A mask can discard the sign bit and more besides. Where the guards
+// all compare the same loaded byte, intersect their exact domains. A
+// remaining negative value cannot index a forward table.
+static bool signedByteDomain(const ValueGraph &Values, Value Byte,
+                             llvm::ArrayRef<std::pair<Value, bool>> Tests,
+                             llvm::SmallVectorImpl<uint32_t> &Cases) {
+  struct Comparison {
+    NdOp Opcode;
+    unsigned Width;
+    uint64_t Mask;
+    uint64_t Limit;
+    bool Left;
+    bool Signed;
+    bool Holds;
+
+    bool allows(unsigned I) const {
+      const uint64_t X =
+          (Signed ? uint64_t(llvm::SignExtend64<8>(I)) : I) & Mask;
+      return compareLowIntegers(Opcode, Width, Left ? X : Limit,
+                                Left ? Limit : X) == Holds;
+    }
+  };
+  llvm::SmallVector<Comparison, 4> Constraints;
+  bool CheckNegative = true;
+  unsigned Last = INT8_MAX;
+  for (auto [Condition, Holds] : Tests) {
+    if (auto Known = Values.asConstant(Condition)) {
+      if (Values.node(Condition).Aux != ValueGraph::NotAddress ||
+          bool(*Known) != Holds)
+        return false;
+      continue;
+    }
+    const ValueNode &C = Values.node(Condition);
+    if (C.Kind != ValueKind::Operation || C.Size != 1 || C.C != NoValue ||
+        (C.Opcode != NdOp::INT_EQUAL && C.Opcode != NdOp::INT_NOTEQUAL &&
+         C.Opcode != NdOp::INT_LESS && C.Opcode != NdOp::INT_LESSEQUAL &&
+         C.Opcode != NdOp::INT_SLESS && C.Opcode != NdOp::INT_SLESSEQUAL))
+      return false;
+    const bool Left = Values.isConstant(C.B);
+    const Value K = Left ? C.B : C.A;
+    Value Input = Left ? C.A : C.B;
+    const auto Limit = Values.asConstant(K);
+    const unsigned W = Values.node(Input).Size;
+    if (!Limit || Values.node(K).Aux != ValueGraph::NotAddress ||
+        Values.node(K).Size != W || W <= 1 || W > sizeof(uint64_t))
+      return false;
+    // An independent parameter guard cannot exclude a particular byte.
+    // Keep it in the program, without using it as an index bound.
+    if (Values.node(Input).Kind == ValueKind::Entry)
+      continue;
+    uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * W);
+    if (Values.isOperation(Input, NdOp::INT_AND)) {
+      const auto &M = Values.node(Input);
+      const auto Bits = Values.asConstant(M.B);
+      if (!Bits || Values.node(M.B).Aux != ValueGraph::NotAddress ||
+          Values.node(M.B).Size != W)
+        return false;
+      Mask &= *Bits;
+      Input = M.A;
+    }
+    const bool Signed = Values.isOperation(Input, NdOp::INT_SEXT);
+    if ((!Signed && !Values.isOperation(Input, NdOp::INT_ZEXT)) ||
+        Values.node(Input).A != Byte || Values.node(Input).Size != W)
+      return false;
+    Constraints.push_back({C.Opcode, W, Mask, *Limit, Left, Signed, Holds});
+    const auto &Check = Constraints.back();
+    // In either half the two endpoints give the masked minimum and
+    // maximum, even if a masked-out bit creates holes in between.
+    if (C.Opcode != NdOp::INT_EQUAL && C.Opcode != NdOp::INT_NOTEQUAL &&
+        !Check.allows(INT8_MAX + 1) && !Check.allows(UINT8_MAX))
+      CheckNegative = false;
+    // When all low bits survive, every positive byte above the
+    // constant compares the same way as INT8_MAX.
+    if ((Mask & INT8_MAX) == INT8_MAX && *Limit < Last &&
+        !Check.allows(INT8_MAX))
+      Last = unsigned(*Limit);
+  }
+  if (Constraints.empty())
+    return false;
+  const auto Possible = [&](unsigned I) {
+    return llvm::all_of(Constraints,
+                        [I](const Comparison &C) { return C.allows(I); });
+  };
+  // A fully understood path that may go before slot zero must remain a
+  // runtime jump. A less precise upper bound cannot make it safe.
+  if (CheckNegative)
+    for (unsigned I = INT8_MAX + 1; I <= UINT8_MAX; ++I)
+      if (Possible(I))
+        return true;
+  for (unsigned I = 0; I <= Last; ++I)
+    if (Possible(I))
+      Cases.push_back(I);
+  return true;
+}
+
+bool Resolver::signedByteCases(Value Index, uint32_t Block,
+                               llvm::SmallVectorImpl<uint32_t> &Cases) {
+  llvm::SmallVector<std::pair<Value, bool>, 4> Tests;
+  for (unsigned D = 0; D < fast::limits::kMaxGuardChain; ++D) {
+    const auto &G = Graph.Blocks[Block];
+    if (Block == Graph.Entry || G.Joined || G.PredCount != 1 ||
+        G.ExceptionEntry || G.LandingPad)
+      return false;
+    const uint32_t Pred = Graph.Preds[G.FirstPred];
+    const auto &P = Body.Blocks[Pred];
+    const auto &Edges = Graph.Blocks[Pred];
+    if (!P.Evaluated || Pred == Block || Edges.Joined || Edges.CaseCount ||
+        Edges.ExceptionEntry || Edges.LandingPad)
+      return false;
+    Memo.clear();
+    Index = pullBack(Index, Block, Pred, 0);
+    if (Index == NoValue)
+      return false;
+    for (auto &Test : Tests) {
+      Test.first = pullBack(Test.first, Block, Pred, 0);
+      if (Test.first == NoValue)
+        return false;
+    }
+    const auto Statements = Body.statements(P);
+    if (!Statements.empty() &&
+        Statements.back().Kind == StatementKind::Branch) {
+      if ((Edges.Taken == Block) == (Edges.Next == Block))
+        return false;
+      Tests.emplace_back(Statements.back().A, Edges.Taken == Block);
+    }
+    // The index and all guards must agree on one load occurrence.
+    // No predicates are taken from before that load.
+    if (Values.isOperation(Index, NdOp::INT_SEXT)) {
+      const Value Byte = Values.node(Index).A;
+      const auto &Source = Values.node(Byte);
+      if (!Tests.empty() && Source.Kind == ValueKind::Load && Source.Size == 1)
+        return signedByteDomain(Values, Byte, Tests, Cases);
+    }
+    Block = Pred;
+  }
+  return false;
 }
 
 // A later switch can have the very same selector as an earlier one,
@@ -1996,7 +2139,20 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       return Bound;
     };
     Value Selector = Shape.Index;
-    auto Bound = FindBound(Selector);
+    llvm::SmallVector<uint32_t, 8> Cases;
+    const bool ByteCases = signedByteCases(Selector, Block, Cases);
+    std::optional<uint64_t> Bound;
+    if (ByteCases) {
+      if (Cases.empty()) {
+        Jump.OpenTarget = true;
+        Jump.Why = "its guards do not prove a nonempty set of forward slots";
+        return true;
+      }
+      First = Cases.front();
+      Bound = Cases.back();
+    } else {
+      Bound = FindBound(Selector);
+    }
     // For a table of indices the guard can constrain the value selecting
     // a byte or word. Keep both the ranges and case labels in that domain.
     IndexTable Indices;
@@ -2005,7 +2161,6 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       Selector = Indices.Index;
       Bound = FindBound(Selector);
     }
-    llvm::SmallVector<uint32_t, 8> Cases;
     if (!Bound && Image.Format == BinaryFormat::COFF &&
         Image.Arch == Arch::X64) {
       if (earlierCases(Selector, Block, Cases)) {
@@ -2073,8 +2228,11 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
     if (SignedAddress) {
       // Sign extension of the slot address must be linear across all cases.
       const auto Last = static_cast<int64_t>(*Bound * Shape.EntryBytes);
-      const uint64_t Size = Count * Shape.EntryBytes;
-      if (!OfTheTable || First || !llvm::isInt<32>(SlotBase + Last) ||
+      // Sparse cases can start after zero and leave gaps. The address
+      // proof still covers every byte up to the last possible slot.
+      const uint64_t Size = (*Bound + 1) * Shape.EntryBytes;
+      if ((!ByteCases && (!OfTheTable || First)) ||
+          !llvm::isInt<32>(SlotBase + Last) ||
           !llvm::isInt<32>(llvm::SignExtend64<32>(Shape.Table) + Last) ||
           Shape.Table + Size > (uint64_t{1} << 32) || Image.IsRelocatable ||
           !Image.readOnlyAfterRelocations(Shape.Table, Size) ||
@@ -2084,6 +2242,9 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
         return true;
       }
     }
+    const va_t CaseEnd =
+        ByteCases ? Image.getFunctionMetadataEnd(FunctionEntry, Names.Owners)
+                  : InvalidVA;
     // A mapped but unproved PE32 slot can still supply the original
     // runtime destination. Never carry a partial case list across a
     // failed read. For a table in code require independent work or a
@@ -2159,6 +2320,13 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       const std::optional<uint64_t> Target = destinationOf(Shape, At, Settled);
       const JumpCase Case =
           caseAt(Target.value_or(0), static_cast<uint32_t>(I));
+      if (Target && CaseEnd != InvalidVA &&
+          (Case.Target < FunctionEntry || Case.Target >= CaseEnd)) {
+        Jump.Targets.clear();
+        Jump.OpenTarget = true;
+        Jump.Why = "a byte index reaches code outside the function";
+        return true;
+      }
       // An address the loader leaves in the slot of an ELF image has to be
       // one of code.
       if (Settled && !Image.isCodeRange(Case.Target, 1)) {

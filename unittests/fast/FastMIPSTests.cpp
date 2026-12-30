@@ -1606,18 +1606,28 @@ TEST(FastMIPS, ChecksTheSpilledBaseBeforeTracingDistantIndexSources) {
 
 // lb supplies a signed index. The unsigned check of its low byte leaves
 // only nonnegative inputs, on which signed checks can tighten its limit.
-TEST(FastMIPS, IntersectsSignedChecksWithAProvenUnsignedIndexRange) {
+TEST(FastMIPS, IntersectsSignedAndMaskedTestsOfTheSameByte) {
   for (Arch A : ClassicProfiles) {
     SCOPED_TRACE(getArchName(A));
     const bool Wide = isMIPSN64(A);
-    const auto Read = [&](uint16_t Limit, uint16_t Mask, uint32_t Lower) {
+    enum class Layout {
+      Normal,
+      ShortFunction,
+      PatchedLastSlot,
+      AnotherByte,
+      ConstantThree
+    };
+    const auto Read = [&](uint16_t Limit, uint16_t Mask, uint32_t Lower,
+                          uint16_t Upper = 4, Layout L = Layout::Normal) {
       const uint32_t Words[] = {
           0x80840000,
           0x28820000u | Limit, // lb a0,0(a0); slti v0,a0,Limit
           0x10400012,
-          0x30880000u | Mask,
+          L == Layout::AnotherByte     ? 0x90a80001u // lbu t0,1(a1)
+          : L == Layout::ConstantThree ? 0x24080003u // li t0,3
+                                       : 0x30880000u | Mask,
           Lower | 0x10,
-          0x2d020004, // signed lower test; sltiu v0,t0,4
+          0x2d020000u | Upper, // signed lower test; sltiu v0,t0,Upper
           0x1040000e,
           Wide ? 0x67291000u : 0x27291000u,
           Wide ? 0x000410f8u : 0x00041080u,
@@ -1639,6 +1649,10 @@ TEST(FastMIPS, IntersectsSignedChecksWithAProvenUnsignedIndexRange) {
       auto Image = classicImage(A, Words);
       Image.LoadsAtLinkAddress = true;
       const unsigned Width = Image.getPointerSize();
+      if (L == Layout::ShortFunction)
+        Image.Symbols.push_back(Symbol::makeFunc(Image.Entry, 0x44));
+      if (L == Layout::PatchedLastSlot)
+        Image.BytePatchRanges.emplace_back(0x402000 + 3 * Width, 1);
       std::vector<uint8_t> Table;
       for (uint64_t Address : {0x401034, 0x40103c, 0x401044, 0x40104c})
         for (unsigned K = 0; K < Width; ++K)
@@ -1654,10 +1668,62 @@ TEST(FastMIPS, IntersectsSignedChecksWithAProvenUnsignedIndexRange) {
     const auto Two = Read(2, 0xff, 0x04800000);
     EXPECT_NE(Two.find("case 1:"), std::string::npos) << Two;
     EXPECT_EQ(Two.find("case 2:"), std::string::npos) << Two;
+    const auto Positive = Read(4, 0xff, 0x18800000); // blez a0
+    EXPECT_NE(Positive.find("case 3:"), std::string::npos) << Positive;
+    EXPECT_EQ(Positive.find("case 0:"), std::string::npos) << Positive;
+    const auto ClearSign = Read(4, 0x7f, 0x04800000);
+    EXPECT_NE(ClearSign.find("case 3:"), std::string::npos) << ClearSign;
+    EXPECT_EQ(ClearSign.find("runtime target"), std::string::npos) << ClearSign;
+
+    // (a0 & 1) < 1 admits only the even slots below the signed bound.
+    const auto Even = Read(4, 1, 0x04800000, 1);
+    EXPECT_NE(Even.find("case 0:"), std::string::npos) << Even;
+    EXPECT_NE(Even.find("case 2:"), std::string::npos) << Even;
+    EXPECT_EQ(Even.find("case 1:"), std::string::npos) << Even;
+    EXPECT_EQ(Even.find("case 3:"), std::string::npos) << Even;
+
+    // A different register's guard is irrelevant. Here the unsigned
+    // test on the sign bit alone keeps negative indices out.
+    const auto Other = Read(4, 0x80, 0x04a00000, 1);
+    EXPECT_NE(Other.find("case 3:"), std::string::npos) << Other;
+    EXPECT_EQ(Other.find("runtime target"), std::string::npos) << Other;
+    const auto Zero = Read(4, 0, 0x04800000);
+    EXPECT_NE(Zero.find("case 3:"), std::string::npos) << Zero;
+
+    const auto Nonzero = Read(4, 0xff, 0x10800000); // beqz a0
+    EXPECT_NE(Nonzero.find("case 3:"), std::string::npos) << Nonzero;
+    EXPECT_EQ(Nonzero.find("case 0:"), std::string::npos) << Nonzero;
+    const auto OnlyZero = Read(4, 0xff, 0x14800000); // bnez a0
+    EXPECT_NE(OnlyZero.find("case 0:"), std::string::npos) << OnlyZero;
+    EXPECT_EQ(OnlyZero.find("case 1:"), std::string::npos) << OnlyZero;
+    // Checking equality with 3 does not imply cases 0 through 2.
+    const auto OnlyThree = Read(4, 0, 0x14880000, 4, Layout::ConstantThree);
+    EXPECT_NE(OnlyThree.find("case 3:"), std::string::npos) << OnlyThree;
+    EXPECT_EQ(OnlyThree.find("case 0:"), std::string::npos) << OnlyThree;
+    EXPECT_EQ(OnlyThree.find("case 2:"), std::string::npos) << OnlyThree;
+
+    const auto Dead = Read(0, 0xff, 0x14800000);
+    EXPECT_EQ(Dead.find("switch ("), std::string::npos) << Dead;
+
+    // A narrow set of cases still needs evidence for its highest slot.
+    const auto Short = Read(4, 1, 0x04800000, 1, Layout::ShortFunction);
+    EXPECT_EQ(Short.find("switch ("), std::string::npos) << Short;
+    const auto Overrun = Read(153, 0xff, 0x04a00000, 4, Layout::ShortFunction);
+    EXPECT_EQ(Overrun.find("switch ("), std::string::npos) << Overrun;
+    if (isMIPSN32(A)) {
+      const auto Patched =
+          Read(4, 0xff, 0x18800000, 4, Layout::PatchedLastSlot);
+      EXPECT_EQ(Patched.find("switch ("), std::string::npos) << Patched;
+    }
+
+    // A test on a different byte cannot bound the selector.
+    const auto Different = Read(153, 0, 0x04800000, 4, Layout::AnotherByte);
+    EXPECT_EQ(Different.find("switch ("), std::string::npos) << Different;
+
     // Masking away the sign bit admits negative indices if a different
-    // register is checked. Excluding zero also changes the case set.
+    // register is checked or if only negative values reach the load.
     for (const auto &Open : {Read(4, 0x7f, 0x04a00000),    // bltz a1
-                             Read(4, 0xff, 0x18800000)}) { // blez a0
+                             Read(4, 0x7f, 0x04810000)}) { // bgez a0
       EXPECT_EQ(Open.find("switch ("), std::string::npos) << Open;
       EXPECT_NE(Open.find("runtime target"), std::string::npos) << Open;
     }
