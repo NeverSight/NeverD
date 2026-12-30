@@ -267,6 +267,48 @@ TEST(SymMBAHigherProduct, DropsOnlyProvenDeadOneBitSelectors) {
   Check(Live, Live);
 }
 
+TEST(SymMBAHigherProduct, PositiveOrArmsPreserveButDoNotIsolateAProduct) {
+  for (unsigned W : {4u, 64u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W);
+    auto D = C.mkVar("d", W), E = C.mkVar("e", W);
+    std::array<SymRef, 4> Vars{A, B, D, E};
+    std::array<uint32_t, 4> Ids{C.varId(A), C.varId(B), C.varId(D), C.varId(E)};
+    MBAOptions Opts;
+    Opts.MaxAtoms = Opts.MaxSynthesisAtoms = 4;
+    Opts.VerifySamples = 0;
+    auto P = C.mkMul(A, C.mkOr(D, E));
+    auto Q = C.mkMul(B, C.mkOr(D, C.mkNot(E)));
+    // The sum gives 2 and 1; the difference needs both isolated
+    // products to give +1 and -1. No minterm tables are necessary.
+    for (auto Root : {C.mkAdd(P, Q), C.mkSub(P, Q)}) {
+      detail::WorkBudget Small(32);
+      EXPECT_FALSE(detail::solvePolynomial(C, Root, Ids, Vars, Opts, Small));
+      EXPECT_LT(Small.used(), 32u);
+      EXPECT_FALSE(Small.exhausted());
+    }
+
+    // D*(A|B) - D*B really is one product. Clearing A while B is
+    // still asserted cannot turn the OR off, in either ordering.
+    for (auto Overlap : {A, B}) {
+      auto Shared = C.mkSub(C.mkMul(D, C.mkOr(A, B)), C.mkMul(D, Overlap));
+      detail::WorkBudget Full(65536);
+      auto V = detail::solvePolynomial(C, Shared, Ids, Vars, Opts, Full);
+      ASSERT_TRUE(V);
+      SymEvalPlan Result(C, *V);
+      auto M = llvm::APInt::getAllOnes(W).getZExtValue();
+      std::array<uint64_t, 4> Inputs{0, 1, M >> 1, M};
+      for (auto X : Inputs)
+        for (auto Y : Inputs)
+          for (auto Z : Inputs) {
+            auto Expected = (X | Y) - (Overlap == A ? X : Y);
+            ASSERT_EQ(Result.evalU64({X, Y, Z, 0}), (Expected * Z) & M);
+          }
+    }
+  }
+}
+
 TEST(SymMBAHigherProduct, ReconstructsOneBitRowsWithoutAssumingAPartition) {
   SymContext C;
   auto X = C.mkVar("x", 1), Y = C.mkVar("y", 1);

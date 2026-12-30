@@ -829,13 +829,29 @@ static bool incompatibleCorners(const SymContext &Ctx,
       Terms[1].Coeff.isZero())
     return false;
   llvm::SmallVector<SymRef, 4> A, B;
-  auto Variables = [&](const PolyTerm &T, auto &Input) {
+  llvm::SmallVector<SymRef, 2> KeepA, KeepB;
+  auto Variables = [&](const PolyTerm &T, auto &Input, auto &Keep) {
     for (auto X : T.Factors) {
       if (Ctx.isVar(X)) {
         Input.push_back(X);
         continue;
       }
-      if (Ctx.op(X) != SymOp::And || Ctx.numOperands(X) != 2)
+      if (Ctx.numOperands(X) != 2)
+        return false;
+      if (Ctx.op(X) == SymOp::Or) {
+        // A positive arm suffices to keep the gate at all ones.
+        // Clearing it does NOT prove the gate is zero. It must never
+        // be used as the reason a product vanishes.
+        auto L = Ctx.operand(X, 0), R = Ctx.operand(X, 1);
+        if (!Ctx.isVar(L))
+          std::swap(L, R);
+        if (!Ctx.isVar(L) || (!Ctx.isVar(R) && (Ctx.op(R) != SymOp::Not ||
+                                                !Ctx.isVar(Ctx.operand(R, 0)))))
+          return false;
+        Keep.push_back(L);
+        continue;
+      }
+      if (Ctx.op(X) != SymOp::And)
         return false;
       for (auto Y : Ctx.operands(X)) {
         if (!Ctx.isVar(Y))
@@ -845,20 +861,25 @@ static bool incompatibleCorners(const SymContext &Ctx,
     }
     return true;
   };
-  if (!Variables(Terms[0], A) || !Variables(Terms[1], B))
+  if (!Variables(Terms[0], A, KeepA) || !Variables(Terms[1], B, KeepB))
     return false;
-  auto CanIsolate = [](const auto &L, const auto &R) {
-    return llvm::any_of(R, [&](SymRef V) { return !llvm::is_contained(L, V); });
+  // All abstract inputs at -1 enable both products. Clear just one
+  // required input of R, preserving every witness of L, including
+  // the chosen arm of each OR. Failure to isolate proves nothing.
+  auto CanIsolate = [](const auto &L, const auto &R, const auto &Keep) {
+    return llvm::any_of(R, [&](SymRef V) {
+      return !llvm::is_contained(L, V) && !llvm::is_contained(Keep, V);
+    });
   };
-  const bool OnlyA = CanIsolate(A, B), OnlyB = CanIsolate(B, A);
-  // Enable both conjunctions, then the smaller support alone. If
-  // both can be isolated compare their own coefficients as well.
+  const bool OnlyA = CanIsolate(A, B, KeepA), OnlyB = CanIsolate(B, A, KeepB);
   const auto &K = Terms[0].Coeff, &Q = Terms[1].Coeff;
   if (!OnlyA && !OnlyB)
     return false;
   if ((K + Q).isZero() && !(OnlyA && OnlyB && K != Q))
     return false;
-  const unsigned Work = 4 + A.size() + B.size();
+  // Include both arm inspections and the retained witness per OR.
+  const unsigned Work =
+      4 + A.size() + B.size() + 3 * (KeepA.size() + KeepB.size());
   return Budget.canConsume(Work) && Budget.consume(Work);
 }
 
