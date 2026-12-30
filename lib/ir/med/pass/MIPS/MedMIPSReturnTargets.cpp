@@ -784,13 +784,15 @@ bool hasMIPSSourceReturnTargets(
           else if (Signature->ReturnKind == NdTypeKind::Ptr &&
                    Signature->ReturnBytes == TRI.PointerSize &&
                    !Signature->Scalars.empty() &&
-                   Signature->Scalars.front().Pointer &&
-                   Signature->Scalars.front().Bytes == TRI.PointerSize &&
                    Op.CallSiteId && !Op.IsTailCall && !Op.DoesNotReturn) {
             const auto It =
                 std::ranges::lower_bound(ImportedPointers, Op.CallSiteId, {},
                                          &MIPSImportedPointer::CallSiteId);
-            if (It != ImportedPointers.end() && It->CallSiteId == Op.CallSiteId)
+            if (It != ImportedPointers.end() &&
+                It->CallSiteId == Op.CallSiteId &&
+                (It->Origin == MIPSImportedPointer::Allocation ||
+                 (Signature->Scalars.front().Pointer &&
+                  Signature->Scalars.front().Bytes == TRI.PointerSize)))
               Frame.PointerOrigin = It->Origin;
           }
           if (Frame.PointerOrigin == MIPSImportedPointer::Destination &&
@@ -1129,8 +1131,8 @@ bool hasMIPSSourceReturnTargets(
         if (!QualifiedMemory && !MergeStores.empty())
           break;
         // A translated message may still point into one of the input
-        // strings. As with a returned destination or a numerical result,
-        // require the target and every argument to exclude this frame.
+        // strings, and a resize can keep its original buffer. Require the
+        // target and every argument to exclude this frame.
         if (UsedAllocator && isMIPSN32(Target) &&
             Op.Opcode == NdOp::INDIR_CALL && Op.Output.Kind == MedVar::Reg &&
             Op.Output.RegOff == TRI.IntReturnReg &&
@@ -1148,6 +1150,9 @@ bool hasMIPSSourceReturnTargets(
             (First + Bytes <= Call->second.NumericResultBytes ||
              (Call->second.PointerOrigin &&
               First + Bytes <= TRI.PointerSize))) {
+          if (Call->second.PointerOrigin == MIPSImportedPointer::Allocation &&
+              !BeforeFrameEscape(*D.Block, &Op - D.Block->Ops.data()))
+            break;
           Safe = IsNonFrame(Op.Inputs[0]);
           for (size_t I = 0; Safe && I < Call->second.Inputs.size(); ++I)
             Safe = NonFrameBytes(Op.Inputs[I + 1], 0,

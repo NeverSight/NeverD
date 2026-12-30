@@ -1690,6 +1690,72 @@ TEST(MIPSScalarCalls, ReturnedDestinationKeepsTheOriginOfItsArgument) {
   }
 }
 
+TEST(MIPSScalarCalls, PublishedStorageNeedsTheBoundAllocationSignature) {
+  enum class Input { Caller, Frame, Patched };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (const auto &[Name, Case] : {std::pair{"malloc", Input::Caller},
+                                     {"calloc", Input::Caller},
+                                     {"realloc", Input::Caller},
+                                     {"realloc", Input::Frame},
+                                     {"malloc", Input::Patched},
+                                     {"untyped_allocate", Input::Caller}}) {
+      SCOPED_TRACE(Name);
+      SCOPED_TRACE(int(Case));
+      // Publish a possibly null result, then use it on one edge. A store
+      // of an unknown return register might expose the link save.
+      const uint32_t Caller[] = {
+          0x67bdffd0,
+          0xffbf0028,
+          0xffb00020,
+          0x00e08025,                               // move s0,a3
+          0x0c004058,                               // jal import stub
+          Case == Input::Frame ? 0x67a40010u : 0u,  // daddiu a0,sp,16
+          0x10400002,                               // beqz v0,restore
+          isMIPSN32(A) ? 0xae020000u : 0xfe020000u, // sw/sd v0,0(s0)
+          0x90420000,                               // lbu v0,0(v0)
+          0xdfb00020,
+          0xdfbf0028,
+          0x03e00008,
+          0x67bd0030};
+      auto Image = scalarImportImage(A, Name, Caller);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->MIPS->FPABI = 1;
+      if (Case == Input::Patched)
+        Image->BytePatchRanges.emplace_back(0x4000, 1);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        const std::string_view Symbol(Name);
+        EXPECT_EQ(Result.Success,
+                  Case == Input::Caller && Symbol != "untyped_allocate")
+            << Result.Error;
+        if (!Result.Success)
+          continue;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        unsigned Calls = 0;
+        for (const auto &Block : Result.MedFuncs.front().Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+              ++Calls;
+              ASSERT_TRUE(Op.ScalarCallSignature);
+              EXPECT_EQ(Op.ScalarCallSignature->ReturnKind, NdTypeKind::Ptr);
+              EXPECT_EQ(Op.ScalarCallSignature->ReturnBytes,
+                        Image->getPointerSize());
+              EXPECT_EQ(Op.NumInputs, Symbol == "malloc" ? 2u : 3u);
+            }
+        EXPECT_EQ(Calls, 1u);
+      }
+    }
+  }
+}
+
 TEST(MIPSScalarCalls, TranslatedMessagesMayBeTheOriginalString) {
   enum class Source { Caller, Frame, Patched };
   for (Arch A :

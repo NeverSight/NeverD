@@ -4396,11 +4396,15 @@ MedFunc LowToMedConverter::convertFunction(
           !TailCall && LOp.NumInputs) {
         const va_t Target =
             LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
-        if (Target)
+        if (Target) {
+          // Static allocation analysis requires its own binding evidence.
           if (const auto Origin = mipsImportedPointerOrigin(
-                  *Image, Low.Entry, Target, CallArgumentSources,
-                  UserPrototypeCallees))
+                  *Image, Low.Entry, Target, *MOp.ScalarCallSignature,
+                  CallArgumentSources, UserPrototypeCallees);
+              Origin && (!StaticAllocatorSlots ||
+                         *Origin != MIPSImportedPointer::Allocation))
             ImportedPointers.push_back({MOp.CallSiteId, *Origin});
+        }
       }
       if (isMIPS(TheArch) && !isMIPS64(TheArch) && MOp.ScalarCallSignature &&
           MOp.ScalarCallSignature->MIPS16Parameters &&

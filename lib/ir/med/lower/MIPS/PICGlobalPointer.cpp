@@ -6,6 +6,7 @@
 
 #include "PICGlobalPointer.h"
 
+#include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
@@ -482,6 +483,7 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
 
 std::optional<MIPSImportedPointer::Kind>
 mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
+                          const FloatingCallArguments &Signature,
                           const std::map<va_t, va_t> *Sources,
                           const std::set<va_t> *Overrides) {
   if (!Image.isELF() || Image.IsRelocatable ||
@@ -499,10 +501,22 @@ mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
     return std::nullopt;
   const auto Prototype = libc::gnuScalarPrototype(
       Bound->Name, libc::libcVariantOf(Image), Image.getPointerSize());
-  if (Prototype && Prototype->ReturnedParameter == 0)
+  if (!Prototype)
+    return std::nullopt;
+  // A declaration can supersede the library's argument count or widths.
+  // A proof of the result's origin must see all the original carriers.
+  llvm::SmallVector<TypeRef, 4> Parameters;
+  for (const auto &Param : Prototype->Params)
+    Parameters.push_back(Param.second);
+  if (floatingCallArguments(Image.Arch, Image.abiFormat(),
+                            Prototype->ReturnType, Parameters) != Signature)
+    return std::nullopt;
+  if (Prototype->ReturnedParameter == 0)
     return MIPSImportedPointer::Destination;
-  if (Prototype && libc::libintlFormatArguments(Bound->Name))
+  if (libc::libintlFormatArguments(Bound->Name))
     return MIPSImportedPointer::Message;
+  if (libc::isStandardAllocation(Bound->Name))
+    return MIPSImportedPointer::Allocation;
   return std::nullopt;
 }
 

@@ -777,6 +777,25 @@ TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
       }
     }
     EXPECT_FALSE(Prototype("freeaddrinfo"));
+    for (const std::string_view Name : {"malloc", "calloc", "realloc"}) {
+      SCOPED_TRACE(Name);
+      const auto Allocate = Prototype(Name);
+      ASSERT_TRUE(Allocate);
+      EXPECT_FALSE(Allocate->ReturnedParameter);
+      EXPECT_EQ(Allocate->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Allocate->ReturnType->Size, Bytes);
+      ASSERT_EQ(Allocate->Params.size(), Name == "malloc" ? 1u : 2u);
+      for (unsigned I = 0; I < Allocate->Params.size(); ++I) {
+        const auto &Type = Allocate->Params[I].second;
+        const bool Old = Name == "realloc" && !I;
+        EXPECT_EQ(Type->Kind, Old ? NdTypeKind::Ptr : NdTypeKind::Int);
+        EXPECT_EQ(Type->Size, Bytes);
+        if (!Old)
+          EXPECT_FALSE(Type->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+    }
     for (const char *Name : {"strcpy", "strncpy", "strcat", "strncat", "memcpy",
                              "memmove", "memset"}) {
       SCOPED_TRACE(Name);

@@ -27,6 +27,12 @@
 
 namespace neverd::libc {
 
+/// The standard size-based allocation calls. A successful realloc may
+/// reuse its input, so none of these promises a particular argument back.
+inline bool isStandardAllocation(std::string_view Name) {
+  return Name == "malloc" || Name == "calloc" || Name == "realloc";
+}
+
 /// Scalar ABI types for GNU imports without a selected header declaration.
 /// On GNU ILP32 and LP64 targets, long, size_t, ssize_t and the original
 /// off_t follow the pointer width. Large file offsets, long long and
@@ -117,6 +123,13 @@ inline std::optional<FunctionSym> gnuScalarPrototype(std::string_view Name,
   } else if (Name == "fileno") {
     Function.ReturnType = Integer();
     Function.Params.emplace_back("stream", Pointer());
+  } else if (isStandardAllocation(Name)) {
+    Function.ReturnType = Pointer();
+    if (Name == "calloc")
+      Function.Params.emplace_back("count", Size());
+    if (Name == "realloc")
+      Function.Params.emplace_back("ptr", Pointer());
+    Function.Params.emplace_back("size", Size());
   } else if (Name == "free") {
     Function.ReturnType = NdType::makeVoid();
     Function.Params.emplace_back("ptr", Pointer());

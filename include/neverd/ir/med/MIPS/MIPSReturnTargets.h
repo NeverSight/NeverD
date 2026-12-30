@@ -22,9 +22,10 @@ struct LowFunc;
 struct MedFunc;
 
 /// The origin of a pointer returned by a bound call. A translated string
-/// may be any of the input messages or a string from the library's catalog.
+/// may be any input message or a string from the library's catalog. An
+/// allocation can fail and a resize can use the original storage.
 struct MIPSImportedPointer {
-  enum Kind { Destination, Message };
+  enum Kind { Destination, Message, Allocation };
   uint32_t CallSiteId;
   Kind Origin;
 };

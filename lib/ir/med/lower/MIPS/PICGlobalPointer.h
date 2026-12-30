@@ -19,6 +19,7 @@
 namespace neverd {
 
 struct BinaryImage;
+struct FloatingCallArguments;
 
 /// Bind the completed entry-relative GP calculation in a linked PIC function.
 /// Report the slot of a captured call target only after all paths agree.
@@ -31,6 +32,7 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
 /// and explicit overrides do not inherit the imported routine's promise.
 std::optional<MIPSImportedPointer::Kind>
 mipsImportedPointerOrigin(const BinaryImage &Image, va_t Entry, va_t Target,
+                          const FloatingCallArguments &Signature,
                           const std::map<va_t, va_t> *Sources,
                           const std::set<va_t> *Overrides);
 
