@@ -18,9 +18,11 @@
 #include "neverd/fast/FastDecompile.h"
 #include "neverd/fast/FastPrototype.h"
 #include "neverd/fast/FastViewPages.h"
+#include "neverd/fast/Limits.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -59,9 +61,12 @@ struct FastFunctionsView {
   fast::FastViewPages Local;
   std::vector<size_t> LocalLineStarts;
   fast::FastViewPages Pages;
-  /// The last entry that could not be read independently. Its answer
-  /// lasts only as long as this inventory, image and set of declarations.
-  std::optional<va_t> NeedsWhole;
+  /// Recent entries that need the full analysis. Only keep their addresses,
+  /// independently of the page slots, for the life of this inventory, image
+  /// and set of declarations.
+  llvm::SmallVector<va_t, fast::limits::kMaxIndependentViewFunctions>
+      NeedsWhole;
+  size_t NextMiss = 0;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;
   /// Independent pages are in cache order. A complete view is already

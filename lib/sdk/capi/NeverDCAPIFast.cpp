@@ -26,6 +26,7 @@
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
@@ -212,7 +213,8 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
     return false;
   }
   View.Pages = std::move(Pages);
-  View.NeedsWhole.reset();
+  View.NeedsWhole.clear();
+  View.NextMiss = 0;
   View.ByEntry.clear();
   View.LineStarts.clear();
   View.Complete = true;
@@ -368,7 +370,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!readLocalFastView(S, View, Entry))
       return nullptr;
   } else if (!View.Complete && !View.ByEntry.count(Entry)) {
-    if (View.Listed.size() > 1 && View.NeedsWhole != Entry &&
+    if (View.Listed.size() > 1 && !llvm::is_contained(View.NeedsWhole, Entry) &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
       auto Single =
@@ -393,7 +395,13 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
       } else {
         // An empty result, unlike an error, answers the same question for
         // every requested line. A whole view can still supply the page.
-        View.NeedsWhole = Entry;
+        if (View.NeedsWhole.size() ==
+            fast::limits::kMaxIndependentViewFunctions) {
+          View.NeedsWhole[View.NextMiss] = Entry;
+          View.NextMiss = (View.NextMiss + 1) % View.NeedsWhole.size();
+        } else {
+          View.NeedsWhole.push_back(Entry);
+        }
       }
     }
     if (!View.ByEntry.count(Entry)) {
