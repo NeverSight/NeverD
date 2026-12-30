@@ -549,6 +549,15 @@ void HighCWriter::prepareFunctionIdentifiers(
     else if (Opts.WholeProgram && Func.Entry && Stem == "main" &&
              !takesMainSignature(Func))
       Stem += "_" + llvm::utohexstr(Func.Entry);
+    // Linking the i386 IAT slot also pulls in the import library's
+    // identically named stdcall jump. Keep the translated thunk distinct.
+    else if (Func.Entry && Opts.Image && Opts.TheArch == Arch::X86 &&
+             Opts.Format == BinaryFormat::COFF) {
+      if (const auto *Imp = Opts.Image->findImportStubAt(Func.Entry);
+          Imp && Imp->Name == Stem &&
+          c_library::win32ImportBytes(*Opts.Image, *Imp))
+        Stem += "_" + llvm::utohexstr(Func.Entry);
+    }
     std::string Identifier = GlobalIdentifierAllocator.allocateVerbatim(Stem);
     FunctionIdentifiers.emplace(&Func, Identifier);
     DefinedFunctionsByIdentifier.emplace(Identifier, &Func);
@@ -3017,6 +3026,14 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // An import whose identifier is not its symbol links by the symbol, which
     // a comment spells as its language does.
     std::string LinkLabel, LinkComment;
+    if (Win32 && ImportSlot)
+      if (auto Slot = StdcallSlotSymbols.find(Name);
+          Slot != StdcallSlotSymbols.end() && !Slot->second.empty()) {
+        llvm::raw_string_ostream Label(LinkLabel);
+        Label << " __asm__(\"";
+        Label.write_escaped(Slot->second);
+        Label << "\")";
+      }
     llvm::StringRef VariadicHeaderName;
     const std::string Declared =
         ImportSlot ? "(*" + Identifier + ")" : Identifier;

@@ -1330,6 +1330,58 @@ TEST(CSymbolNames, AThunkNamedLikeItsImportCallsThroughTheSlot) {
   }
 }
 
+TEST(CSymbolNames, Win32ImportSlotLinksWithTheStdcallByteCount) {
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x100, 0xC3);
+  Img.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Module = "KERNEL32.dll";
+  Imp.Name = "TerminateProcess";
+  Imp.IATAddr = 0x2000;
+  Img.Imports.push_back(Imp);
+  ASSERT_TRUE(Img.recordImportStub(0x1000, 0));
+  const auto Source = [&]() {
+    auto Thunk = slotThunk("_TerminateProcess", Imp.Name.c_str(), Arch::X86);
+    return emitFor({Thunk}, Img.Format, Img.Arch, &Img);
+  };
+  const std::string C = Source();
+  // The import library also defines _TerminateProcess@8. The translated
+  // stub has its own identity and still goes through the imported pointer.
+  EXPECT_NE(C.find("TerminateProcess_1000("), NotFound) << C;
+  EXPECT_NE(C.find("(*_imp__TerminateProcess)("), NotFound) << C;
+  EXPECT_NE(C.find("__asm__(\"__imp__TerminateProcess@8\")"), NotFound) << C;
+  EXPECT_NE(C.find("_imp__TerminateProcess(arg0, arg1)"), NotFound) << C;
+
+  // A real symbol takes precedence over the API table. A library may
+  // supply its own slot whose name carries no byte count.
+  Symbol Named;
+  Named.Name = "__imp__other_TerminateProcess";
+  Named.Addr = Imp.IATAddr;
+  Img.Symbols.push_back(Named);
+  const auto Other = Source();
+  EXPECT_NE(Other.find("(*_imp__other_TerminateProcess)("), NotFound) << Other;
+  EXPECT_EQ(Other.find("__imp__TerminateProcess@8"), NotFound) << Other;
+
+  Img.Symbols.back().Name = "__imp__other_TerminateProcess@8";
+  const auto Decorated = Source();
+  EXPECT_NE(Decorated.find("__asm__(\"__imp__other_TerminateProcess@8\")"),
+            NotFound)
+      << Decorated;
+
+  Img.Symbols.back().Name = "__imp__TerminateProcess@8";
+  Img.Symbols.back().Addr = 0x3000;
+  const auto Conflict = Source();
+  EXPECT_EQ(Conflict.find("(*_imp__TerminateProcess)("), NotFound) << Conflict;
+  EXPECT_EQ(Conflict.find("__imp__TerminateProcess@8"), NotFound) << Conflict;
+}
+
 TEST(CSymbolNames, AWrapperNamedLikeItsImportCallsTheSlotTheImageNames) {
   // MinGW's own `__getmainargs` (0x1000) calls msvcrt's through a stub
   // (0x3000) whose slot the linker named `__imp____msvcrt_getmainargs`, after

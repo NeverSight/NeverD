@@ -914,6 +914,9 @@ public:
   /// importSlotIdentifier's answers, by call address: the image does not
   /// change while a unit is written.
   mutable std::unordered_map<va_t, std::string> ImportSlotIdentifierAt;
+  /// An i386 slot is a variable. Its stdcall pointer type does not decorate
+  /// the variable's name, so its declaration needs the actual link symbol.
+  mutable std::unordered_map<std::string, std::string> StdcallSlotSymbols;
   /// The physical dispatch bridge (x64DispatchFrame) at the entry of a
   /// function the unit writes, read once: a definition asks three times, and
   /// a bridge names two functions of the image.

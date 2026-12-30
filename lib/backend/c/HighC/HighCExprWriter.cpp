@@ -2478,25 +2478,38 @@ std::string HighCWriter::importSlotIdentifier(const HighExpr &E) const {
         break;
       }
   }
+  std::string Link;
   if (SlotSymbol.empty()) {
     SlotSymbol =
         (Prefix + symbolOfImportName(Imp->Name, Opts.Format, Opts.TheArch))
             .str();
-    const Symbol *Other = nullptr;
-    if (!SharedNameIndex)
-      Other = Opts.Image->findSymbol(SlotSymbol);
-    else if (const auto Named =
-                 SharedNameIndex->ImportSlotNamed.find(SlotSymbol);
-             Named != SharedNameIndex->ImportSlotNamed.end())
-      Other = Named->second;
-    if (Other && Other->Addr != Imp->IATAddr)
+    if (auto Bytes = c_library::win32ImportBytes(*Opts.Image, *Imp))
+      Link = SlotSymbol + "@" + std::to_string(*Bytes);
+    // Another object can own either the plain name or the decorated
+    // symbol that this declaration would actually link against.
+    auto Taken = [&](const std::string &Name) {
+      const Symbol *Other = nullptr;
+      if (!SharedNameIndex)
+        Other = Opts.Image->findSymbol(Name);
+      else if (const auto Named = SharedNameIndex->ImportSlotNamed.find(Name);
+               Named != SharedNameIndex->ImportSlotNamed.end())
+        Other = Named->second;
+      return Other && Other->Addr != Imp->IATAddr;
+    };
+    if (Taken(SlotSymbol) || (!Link.empty() && Taken(Link)))
       return {};
-  }
+  } else if (stdcallArgumentBytes(SlotSymbol, Opts.Format, Opts.TheArch))
+    Link = SlotSymbol;
   std::string Identifier =
       cNameOfSymbol(SlotSymbol, Opts.Format, Opts.TheArch).str();
   for (char &Ch : Identifier)
     if (!isCProjectionIdentifierByte(static_cast<unsigned char>(Ch)))
       Ch = '_';
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF) {
+    const auto [At, Added] = StdcallSlotSymbols.try_emplace(Identifier, Link);
+    if (!Added && At->second != Link)
+      At->second.clear();
+  }
   Answer = Identifier;
   return Identifier;
 }
