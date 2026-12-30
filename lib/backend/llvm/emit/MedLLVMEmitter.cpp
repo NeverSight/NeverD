@@ -82,6 +82,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -1561,18 +1562,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   StringDataAddrs.clear();
   GlobalStrCounter = 0;
 
-  // Suppression preflight invokes the same address/provenance resolvers as
-  // body emission. Establish the complete function/import key domain before
-  // that first query so a cached proof cannot observe names left by a prior
-  // emit or a smaller domain than the later body phase. Exact emitted names
-  // are rebuilt below once native-personality conflicts have been resolved.
   EmittedFuncNames.clear();
   PEImportCNames.clear();
   FuncNames.clear();
-  for (const MedFunc &Func : Funcs)
-    FuncNames.try_emplace(Func.Entry, Func.Name);
-  for (const auto &[Addr, Name] : Imports)
-    FuncNames.try_emplace(Addr, Name);
 
   // LowIR ownership establishes which relocation slots a recovered table may
   // suppress, but the backend can actually omit those mirror bytes only when
@@ -1587,6 +1579,15 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     // Only a recovered table asks for its loads.
     if (Func.JumpTables.empty())
       continue;
+    // Suppression and emission share cached address proofs. Populate the
+    // complete function and import domain before the first table query,
+    // even for bodies in other shards. Exact spellings come later.
+    if (FuncNames.empty()) {
+      for (const MedFunc &Other : Funcs)
+        FuncNames.try_emplace(Other.Entry, Other.Name);
+      for (const auto &[Addr, Name] : Imports)
+        FuncNames.try_emplace(Addr, Name);
+    }
     using LoadOccurrenceKey = std::tuple<va_t, int, uint16_t>;
     std::map<LoadOccurrenceKey, std::vector<const MedOp *>> LoadsByOccurrence;
     for (const MedBlock &Block : Func.Blocks)
@@ -1694,7 +1695,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // the same order, so all agree.
   const ObjectFunctionNames ObjectNames =
       collectObjectFunctionNames(Img, Fmt, Funcs, Declarations);
-  std::map<std::string, va_t, std::less<>> NameOwners;
+  llvm::StringMap<va_t> NameOwners;
   const auto NameFunction = [&](const MedFunc &F) {
     std::string EmittedName = F.Name;
     auto Personality = NativePersonalityNames.find(F.Entry);
@@ -1722,9 +1723,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     const auto NamedLike = [&](const Import *Imp) {
       return Imp && llvm_name::fromObjectSymbol(Imp->Name, Fmt) == EmittedName;
     };
-    const Import *Stub = Img ? Img->findImportAt(F.Entry) : nullptr;
-    if ((NamedLike(Stub) && Stub->IATAddr != F.Entry) ||
-        (Img && NamedLike(Img->findImportStubAt(F.Entry))))
+    // An ordinary IAT lookup can only find this same address or fall back
+    // to the veneer lookup. Only an auxiliary IAT can name a different slot.
+    if (Img && (NamedLike(Img->findImportStubAt(F.Entry)) ||
+                (Img->hybridImportSlot(F.Entry) != F.Entry &&
+                 NamedLike(Img->findImportAt(F.Entry)))))
       EmittedName += "_" + llvm::utohexstr(F.Entry);
     else if (auto Shadow = Img ? peImportShadowName(PEImportCNames, *Img,
                                                     F.Entry, EmittedName)
@@ -1808,9 +1811,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // Import function declarations are deferred to the CALL handler so
   // they get the correct parameter types from the actual call site.
 
+  bool HasSEH = false;
   for (const MedFunc &Func : Funcs) {
     if (!Func.ExceptionMetadata || !Func.ExceptionMetadata->SEH)
       continue;
+    HasSEH = true;
     for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes) {
       if (Scope.FilterOrFinallyVA == 0)
         continue;
@@ -1821,8 +1826,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   }
 
   SEHCallbackBodies.clear();
-  for (const MedFunc &Func : Funcs)
-    SEHCallbackBodies.emplace(Func.Entry, &Func);
+  if (HasSEH)
+    for (const MedFunc &Func : Funcs)
+      SEHCallbackBodies.emplace(Func.Entry, &Func);
 
   // Pre-declare every function before emitting any body so a body can reference
   // a sibling that is emitted later — e.g. a function-pointer dispatch table

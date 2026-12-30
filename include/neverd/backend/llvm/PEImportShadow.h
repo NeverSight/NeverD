@@ -46,8 +46,9 @@ inline std::set<std::string> peImportCNames(const BinaryImage &Img) {
 inline std::optional<std::string>
 peImportShadowName(const std::set<std::string> &ImportCNames,
                    const BinaryImage &Img, va_t Entry, llvm::StringRef Name) {
-  if (ImportCNames.empty() || Img.findImportAt(Entry) ||
-      !ImportCNames.count(cNameOfSymbol(Name, Img.Format, Img.Arch).str()))
+  if (ImportCNames.empty() ||
+      !ImportCNames.count(cNameOfSymbol(Name, Img.Format, Img.Arch).str()) ||
+      Img.findImportAt(Entry))
     return std::nullopt;
   return (Name + "_" + llvm::utohexstr(Entry)).str();
 }
