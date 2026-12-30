@@ -975,6 +975,125 @@ private slots:
     }
   }
 
+  void intrinsicZerosNeedTheirExactOriginalStatement() {
+    const QString source = QString::fromUtf8(R"(// 旧布局
+#include <stdint.h>
+#include <string.h>
+void observe(void *);
+void f(void) {
+    _Alignas(16) struct {
+        uint32_t var_m90;
+        uint32_t var_m8C;
+        uint64_t var_m88;
+    } frame3;
+    memset(&frame3.var_m90, 0, 0x10);
+    observe(&frame3.var_m90);
+}
+)");
+    const auto bytes = source.toUtf8();
+    const int begin = int(bytes.indexOf("memset("));
+    const int end = int(bytes.indexOf(';', begin)) + 1;
+    const int row = int(bytes.left(begin).count('\n'));
+    const QVariantList rows{QVariantMap{{"line", row}, {"address", "0xabc"}}};
+    QJsonObject zero{
+        {"begin", begin}, {"end", end}, {"offset", 0}, {"bytes", 16}};
+    QJsonObject facts{
+        {"bytes", 16}, {"objects", QJsonArray{}}, {"zeros", QJsonArray{zero}}};
+    LibraryCodeView view;
+    view.reset(source, rows, {}, 0, false, true, {}, {}, facts);
+    const auto shown = view.text();
+    QVERIFY2(shown.contains("frame.var_m90 = 0;\n    frame.var_m8C = 0;\n"
+                            "    frame.var_m88 = 0;"),
+             qPrintable(shown));
+    QVERIFY(shown.contains("observe(&frame.var_m90);"));
+    QCOMPARE(view.stackUses("var_m88"), (std::optional{QVector<int>{row}}));
+    QCOMPARE(view.sourceLineAt(int(shown.indexOf("frame.var_m8C"))), row);
+    const auto mappings = view.mappings();
+    QCOMPARE(mappings.size(), 3);
+    for (int i = 0; i < mappings.size(); ++i) {
+      QCOMPARE(mappings[i].toMap()["line"].toInt(), view.mappedLine(row) + i);
+      QCOMPARE(mappings[i].toMap()["address"].toString(), "0xabc");
+    }
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    compileSource(shown, false);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    QCOMPARE(view.mappings(), rows);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), shown);
+    for (const auto key : {"begin", "end", "offset", "bytes"}) {
+      auto bad = zero;
+      bad[key] = bad.value(key).toInt() + 1;
+      facts["zeros"] = QJsonArray{bad};
+      view.reset(source, rows, {}, 0, false, true, {}, {}, facts);
+      QVERIFY(!view.text().contains("var_m8C = 0;"));
+    }
+    view.reset(source, rows, {}, 0, false, true);
+    QVERIFY(view.text().contains("memset(&frame.var_m90, 0, 0x10);"));
+  }
+
+  void borrowedObjectsKeepOnlyTheUnboundedWideTail() {
+    const QString source = R"(#include <stddef.h>
+#include <stdint.h>
+typedef struct _UNICODE_STRING _UNICODE_STRING;
+struct _UNICODE_STRING {
+    uint16_t Length, MaximumLength;
+    uint16_t *Buffer;
+};
+void RtlInitUnicodeString(struct _UNICODE_STRING *, const void *);
+void *IoCreateSynchronizationEvent(struct _UNICODE_STRING *, void **);
+int _snwprintf(wchar_t *, size_t, const wchar_t *, ...);
+void f(void* arg0) {
+    _Alignas(16) struct frame_71 {
+        uint64_t var_m48;
+        _UNICODE_STRING var_m40;
+        uint8_t var_m30[16];
+        uint8_t var_m20[32];
+    } stack_storage;
+    stack_storage.var_m48 = 0;
+    _snwprintf((wchar_t *)&stack_storage.var_m30, 8, L"%d", *(int32_t *)(arg0 + 0x4));
+    RtlInitUnicodeString((struct _UNICODE_STRING *)&stack_storage.var_m40, (const uint16_t *)&stack_storage.var_m30);
+    IoCreateSynchronizationEvent((struct _UNICODE_STRING *)&stack_storage.var_m40, (void **)&stack_storage.var_m48);
+    _snwprintf((wchar_t *)&stack_storage.var_m20, 16, L"%d", 3);
+}
+)";
+    const auto part = [](int offset, const char *kind) {
+      return QJsonObject{{"offset", offset}, {"kind", kind}};
+    };
+    QJsonArray parts{part(0, "handle"), part(8, "unicode"), part(24, "wide"),
+                     part(40, "wide_view")};
+    QJsonObject facts{
+        {"bytes", 72}, {"objects", parts}, {"zeros", QJsonArray{}}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    const auto text = view.text();
+    QVERIFY2(text.contains("void *var_m48;\n    _UNICODE_STRING var_m40;\n"
+                           "    wchar_t var_m30[24];\n"
+                           "    wchar_t *const var_m20 = &var_m30[8];"),
+             qPrintable(text));
+    QVERIFY(text.contains("*(int32_t *)((uint8_t *)arg0 + 0x4)"));
+    QVERIFY(text.contains("RtlInitUnicodeString(&var_m40, var_m30);"));
+    QVERIFY(text.contains("IoCreateSynchronizationEvent(&var_m40, &var_m48);"));
+    QVERIFY(!text.contains("_Alignas") && !text.contains("stack_storage"));
+    const int use = int(text.indexOf("var_m20, 16"));
+    QCOMPARE(view.originalSelection(use, use + 7), "var_m20");
+    QCOMPARE(view.originalSelection(0, text.size()), source);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), text);
+    compileSource(text, false);
+    parts[3] = part(40, "wide");
+    facts["objects"] = parts;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    QVERIFY(
+        view.text().contains("wchar_t var_m30[8];\n    wchar_t var_m20[16];"));
+    parts[3] = part(38, "wide");
+    facts["objects"] = parts;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    QVERIFY(view.text().contains("} frame;"));
+  }
+
   void wholeFrameEvidenceCanRelaxButNeverSeparate() {
     const QString bytes =
         QStringLiteral("#include <stdint.h>\n"

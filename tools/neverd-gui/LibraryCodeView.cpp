@@ -25,7 +25,8 @@ void LibraryCodeView::reset(const QString &original,
                             const QJsonArray &regions, qint64 byteOffset,
                             bool keepFolded, bool sourceBlocks,
                             const QJsonObject &frameSuffix,
-                            const QJsonObject &frameAlignment) {
+                            const QJsonObject &frameAlignment,
+                            const QJsonObject &frameViews) {
   if (!keepFolded)
     folded_.clear();
   original_ = original;
@@ -154,7 +155,7 @@ void LibraryCodeView::reset(const QString &original,
   // Local brace folds are presentation ranges, not worker semantic evidence.
   // Keep the existing validation and wire budget for library regions intact.
   if (sourceBlocks)
-    addSourceBlocks(bytes, frameSuffix, frameAlignment);
+    addSourceBlocks(bytes, frameSuffix, frameAlignment, frameViews);
   QSet<QString> valid;
   for (const auto &region : regions_)
     if (region.available)
@@ -206,7 +207,8 @@ LibraryCodeView::localDeclarations(int begin, int end, int owner) const {
 
 void LibraryCodeView::addSourceBlocks(const QByteArray &bytes,
                                       const QJsonObject &frameSuffix,
-                                      const QJsonObject &frameAlignment) {
+                                      const QJsonObject &frameAlignment,
+                                      const QJsonObject &frameViews) {
   struct Open {
     int position, ordinal, locals;
   };
@@ -398,12 +400,13 @@ void LibraryCodeView::addSourceBlocks(const QByteArray &bytes,
     }
     regions_.append(std::move(block));
   }
-  readStackLayout(bytes, frameSuffix, frameAlignment);
+  readStackLayout(bytes, frameSuffix, frameAlignment, frameViews);
 }
 
 void LibraryCodeView::readStackLayout(const QByteArray &bytes,
                                       const QJsonObject &frameSuffix,
-                                      const QJsonObject &frameAlignment) {
+                                      const QJsonObject &frameAlignment,
+                                      const QJsonObject &frameViews) {
   neverd::reading::StackProof proof{
       frameSuffix.value("bytes").toInteger(),
       frameSuffix.value("scalar_bytes").toInteger(),
@@ -416,6 +419,27 @@ void LibraryCodeView::readStackLayout(const QByteArray &bytes,
              frameAlignment.value("alignment").toInteger(),
              true,
              frameAlignment.value("element_bytes").toInteger()};
+  if (!frameViews.isEmpty()) {
+    proof = {};
+    proof.Bytes = frameViews.value("bytes").toInteger();
+    if (proof.Bytes <= 0 || !frameViews.value("objects").isArray() ||
+        !frameViews.value("zeros").isArray())
+      return;
+    const auto objects = frameViews.value("objects").toArray();
+    for (const auto &value : objects) {
+      const auto part = value.toObject();
+      proof.Objects.push_back({part.value("offset").toInteger(-1),
+                               part.value("kind").toString().toStdString()});
+    }
+    const auto zeros = frameViews.value("zeros").toArray();
+    for (const auto &value : zeros) {
+      const auto zero = value.toObject();
+      proof.Zeros.push_back({zero.value("begin").toInteger(-1),
+                             zero.value("end").toInteger(-1),
+                             zero.value("offset").toInteger(-1),
+                             zero.value("bytes").toInteger()});
+    }
+  }
   const auto plan = neverd::reading::stackLayout(
       std::string_view(bytes.constData(), bytes.size()), proof);
   if (!plan)
@@ -726,6 +750,7 @@ void LibraryCodeView::rebuild() {
   });
   text_.clear();
   segments_.clear();
+  extraStackLines_.clear();
   int cursor = 0;
   auto append = [&](int begin, int end, const QString &text, const QString &id,
                     bool block = false, bool replacement = false,
@@ -743,6 +768,18 @@ void LibraryCodeView::rebuild() {
     // folded range. Expanding the parent reveals the child as it was.
     if (fold.span.begin < cursor)
       continue;
+    // Count only substitutions that actually survive surrounding folds.
+    // A repeated mapping is still the original row, not a new instruction.
+    if (fold.id.isEmpty() && !fold.assembly) {
+      if (const int extra = int(fold.summary.count('\n'))) {
+        const int row =
+            int(std::upper_bound(sourceLines_.cbegin(), sourceLines_.cend(),
+                                 fold.span.begin) -
+                sourceLines_.cbegin()) -
+            1;
+        extraStackLines_[row] += extra;
+      }
+    }
     append(cursor, fold.span.begin,
            original_.mid(cursor, fold.span.begin - cursor), {});
     append(fold.span.begin, fold.span.end,
@@ -762,7 +799,7 @@ void LibraryCodeView::rebuild() {
   emit changed();
 }
 
-int LibraryCodeView::mappedLine(int sourceLine) const {
+int LibraryCodeView::mappedLine(int sourceLine, int *lineCount) const {
   if (sourceLine < 0 || sourceLine >= sourceLines_.size())
     return -1;
   const auto next = std::upper_bound(
@@ -773,6 +810,8 @@ int LibraryCodeView::mappedLine(int sourceLine) const {
   // it; library-operation summaries retain their existing mapping behavior.
   if (next != segments_.cbegin() && (next - 1)->block)
     return -1;
+  if (lineCount)
+    *lineCount = 1 + extraStackLines_.value(sourceLine);
   const int at = displayPosition(sourceLines_[sourceLine]);
   return int(std::upper_bound(displayLines_.begin(), displayLines_.end(), at) -
              displayLines_.begin()) -
@@ -784,11 +823,14 @@ QVariantList LibraryCodeView::mappings() const {
     mappings_.clear();
     for (const auto &entry : originalMappings_) {
       auto row = entry.toMap();
-      const int line = mappedLine(row["line"].toInt());
+      int count = 1;
+      const int line = mappedLine(row["line"].toInt(), &count);
       if (line < 0)
         continue;
-      row["line"] = qsizetype(line);
-      mappings_.push_back(row);
+      for (int i = 0; i < count; ++i) {
+        row["line"] = qsizetype(line + i);
+        mappings_.push_back(row);
+      }
     }
     mappingsBuilt_ = true;
   }

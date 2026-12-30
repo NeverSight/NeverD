@@ -16616,6 +16616,26 @@ and no use observes the element type. Keep offsets, aliases and any member
 alignment used to place a field. A verified offset argument still pins
 the whole record. Unknown consumers retain the guarantee.
 
+The optional `frame_views` describes a single settled record (`bytes`).
+Its two permissions are independent. For `objects`, each ordered start
+has a byte `offset` and a `kind`. The next start or record end bounds its
+storage. `sourceFrameObjects` checks Win64 import slots, register bindings,
+immutable wide formats and all address uses before separating handle
+outputs, Unicode descriptors and retained buffers. A write count does not
+bound a subsequent scan. If termination within that count is unproved,
+`wide_view` keeps the next start inside the same array. Neither a second
+load from the same address nor one observed caller proves a value range.
+
+Each `zeros` entry matches adjacent ordinary stores in MedIR to a
+nonvolatile LLVM zero fill at the same record offset and byte count.
+The LLVMC recorder publishes its half-open UTF-8 statement span only
+when removing the markers reproduces the original C byte for byte.
+The shared reading plan checks the declaration and complete statement,
+then spells the covered unsigned scalars as separate assignments. It
+never infers an intrinsic from a call name. All projected lines refer
+to the original row; storage may remain a record. No new IR objects,
+analysis facts, SDK text edits or code generation changes follow.
+
 When storage is shared, only join adjacent plain members with the same
 base type. Keep every array dimension, name, offset and alignment. Unlike
 a list of independent locals, a record is never sorted by type. A write

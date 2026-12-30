@@ -8530,6 +8530,13 @@ Check pointer arguments, loads and stores at their original byte offsets
 in optimized IR. Run cross-view write/read tests on synthetic input only.
 `NeverDWorkerCLIStackFrame` compares default C on stdout, `-o -` and `-o file`
 to `--stack-layout`, `--exact` and original JSON page text on both routes.
+`SourceFrameObjects.*` checks argument binding, import identity, aliases
+and the termination boundary. `SourceFrameZeroRuns.*` checks the input
+stores. `StackFillRequiresWholeOrdinaryFields` tests the rendered bounds;
+`intrinsicZerosNeedTheirExactOriginalStatement` checks the UTF-8 span,
+one-to-many row mapping and restoration. The CLI fixture passes two
+different output slots with one retained name. Wrong-module imports and
+overlong writes must keep the record even when the fill can be expanded.
 Compile the compact file too. A unit with several functions cannot borrow
 a single function's separation proof. `SourceFrameAlignment.*` checks whole
 objects, register and stack arguments, bounded byte transfers and rejection

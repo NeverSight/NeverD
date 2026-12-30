@@ -35,6 +35,7 @@ CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
     throw std::invalid_argument(
         "call expression coverage needs an independent source recording");
   Map.Anchors.clear();
+  Map.FrameZeros.clear();
   if (Mode != Recording::Instructions) {
     Map.Regions.clear();
     Map.Definitions.clear();
@@ -342,6 +343,18 @@ CSourceRecorder::instruction(const llvm::Instruction &Value) {
                                       I->second.Region, I->second.Coverage));
 }
 
+std::optional<size_t> CSourceRecorder::frameZero(va_t Function,
+                                                 uint64_t RecordBytes,
+                                                 uint64_t Offset,
+                                                 uint64_t Bytes) {
+  if (Mode != Recording::Instructions)
+    return std::nullopt;
+  const auto Index = event(std::nullopt, {});
+  FrameZeros.emplace(
+      Index, CSourceFrameZero{Function, {}, RecordBytes, Offset, Bytes});
+  return Index;
+}
+
 std::optional<size_t> CSourceRecorder::statement(va_t Function,
                                                  const HighStmt &Stmt) {
   const auto At = HighStores.find({Function, Stmt.sourceAddress()});
@@ -386,6 +399,7 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   std::vector<Frame> Stack;
   std::vector<CSourceDefinition> Definitions;
   std::vector<CSourceAnchor> Anchors;
+  std::vector<CSourceFrameZero> Zeros;
   while (!Annotated.empty()) {
     size_t At = Annotated.find(Prefix);
     if (At == llvm::StringRef::npos) {
@@ -416,6 +430,11 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
       Stack.pop_back();
       if (Open.Begin != Clean.size()) {
         const auto &Target = Events[Event];
+        if (!FrameZeros.empty())
+          if (auto It = FrameZeros.find(Event); It != FrameZeros.end()) {
+            auto &Zero = Zeros.emplace_back(It->second);
+            Zero.Span = {Open.Begin, Clean.size()};
+          }
         if (Target.Region) {
           Candidate[*Target.Region].Spans.push_back({Open.Begin, Clean.size()});
           Covered[*Target.Region].insert(Target.Coverage.begin(),
@@ -463,9 +482,10 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   for (auto &Region : Candidate)
     if (!Region.Mapped)
       Region.Spans.clear();
-  if (recordsInstructions())
+  if (recordsInstructions()) {
     Map.Anchors = std::move(Anchors);
-  else
+    Map.FrameZeros = std::move(Zeros);
+  } else
     Map.Regions = std::move(Candidate);
   if (Mode != Recording::Instructions)
     Map.Definitions = std::move(Definitions);

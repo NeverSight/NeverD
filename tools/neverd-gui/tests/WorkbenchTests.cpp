@@ -9541,6 +9541,52 @@ private slots:
     }
   }
 
+  void stackFillKeepsBothAssignmentsOnTheIntrinsicRow() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "code-fill.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const auto restore =
+        qScopeGuard([] { SourceDefaults::instance().setStackLayout(false); });
+    for (const auto *route : {"source", "llvmc"}) {
+      CodeView view(bench.session, QString::fromLatin1(route));
+      const Address function = Base + 0x140;
+      view.show();
+      view.showFunction(function);
+      auto *code = view.text();
+      QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+      auto *layout = view.findChild<QToolButton *>("codeStackLayout");
+      QVERIFY(layout && !layout->isChecked());
+      const auto original = code->allText();
+      const auto version = code->documentVersion();
+      const bool expanded = code->representation() == "llvmc";
+      QStringList assignments;
+      for (int i = 0; i < code->lineCount(); ++i) {
+        code->setCursorLine(i);
+        const auto line = code->cursorLineText().trimmed();
+        if (line.startsWith("memset(") || line.endsWith(" = 0;")) {
+          assignments << line;
+          QCOMPARE(code->currentAddress(),
+                   std::optional<Address>(function + 4));
+        }
+      }
+      if (expanded)
+        QCOMPARE(assignments, QStringList({"var_m30 = 0;", "var_m28 = 0;"}));
+      else
+        QCOMPARE(assignments,
+                 QStringList({"memset(&frame.var_m30, 0, 0x10);"}));
+      code->selectAll();
+      QCOMPARE(code->selectedText(), original);
+      layout->click();
+      QVERIFY(layout->isChecked());
+      code->setCursorLine(8);
+      QVERIFY(code->cursorLineText().contains("memset("));
+      QCOMPARE(code->currentAddress(), std::optional<Address>(function + 4));
+      layout->click();
+      QCOMPARE(code->documentVersion(), version);
+    }
+  }
+
   void stackLayoutOnOptionalNativeInput() {
     const auto worker = qEnvironmentVariable("NEVERD_STACK_WORKER");
     const auto input = qEnvironmentVariable("NEVERD_STACK_INPUT");
@@ -9554,6 +9600,8 @@ private slots:
     QVERIFY(QFile::copy(input, path));
     Session session(worker);
     LoadOptions options;
+    options.debugInfo = false;
+    options.pdb = {{"mode", "none"}};
     options.analysis = false;
     session.open(path, options);
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), NativeOpenTimeoutMs);

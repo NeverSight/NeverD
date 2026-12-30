@@ -1755,6 +1755,65 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
   });
 }
 
+llvm::StringRef objectKind(SourceFrameObject::Kind K) {
+  using Kind = SourceFrameObject::Kind;
+  switch (K) {
+  case Kind::Handle:
+    return "handle";
+  case Kind::UnicodeString:
+    return "unicode";
+  case Kind::WideBuffer:
+    return "wide";
+  case Kind::WideView:
+    return "wide_view";
+  }
+  llvm_unreachable("unknown source frame object");
+}
+
+// A source spelling is not provenance. Intersect the original stores with
+// the optimized intrinsic spans and keep the original UTF-8 coordinates.
+void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
+                     const BinaryImage &Image, const CSourceMap &Map) {
+  const auto Objects = sourceFrameObjects(Func, Image);
+  if (Objects.empty() && Map.FrameZeros.empty())
+    return;
+  const auto Bytes = Objects.empty()
+                         ? Map.FrameZeros.front().RecordBytes
+                         : uint64_t(Func.ObjectRegions->Regions.front().End -
+                                    Func.ObjectRegions->Regions.front().Begin);
+  llvm::SmallVector<const CSourceFrameZero *, 2> Zeros;
+  if (!Map.FrameZeros.empty()) {
+    const auto Runs = sourceFrameZeroRuns(Func, Image, Bytes);
+    for (const auto &Zero : Map.FrameZeros) {
+      const auto It = Runs.find(Zero.Offset);
+      if (Zero.Function == Func.Entry && Zero.RecordBytes == Bytes &&
+          It != Runs.end() && It->second == Zero.Bytes)
+        Zeros.push_back(&Zero);
+    }
+  }
+  if (Objects.empty() && Zeros.empty())
+    return;
+  J.attributeObject("frame_views", [&] {
+    J.attribute("bytes", Bytes);
+    J.attributeArray("objects", [&] {
+      for (const auto &Object : Objects)
+        J.object([&] {
+          J.attribute("kind", objectKind(Object.Type));
+          J.attribute("offset", Object.Offset);
+        });
+    });
+    J.attributeArray("zeros", [&] {
+      for (const auto *Zero : Zeros)
+        J.object([&] {
+          J.attribute("begin", Zero->Span.Begin);
+          J.attribute("end", Zero->Span.End);
+          J.attribute("offset", Zero->Offset);
+          J.attribute("bytes", Zero->Bytes);
+        });
+    });
+  });
+}
+
 /// Both C pages read the same settled source IR. Do not request another
 /// decompilation, use a declaration for a missing body or change the map.
 void writeFrameProof(llvm::json::OStream &J, const Session &S,
@@ -1763,7 +1822,10 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
   if (!frameBufferView(Source.Route, Source.Options) || !completeFrameBody(Low))
     return;
   const auto *Func = S.findMedFunc(Low->Entry);
-  if (!Func || Func->CallInfos.empty())
+  if (!Func)
+    return;
+  writeFrameViews(J, *Func, S.Img, *Source.Map);
+  if (Func->CallInfos.empty())
     return;
   const auto Lookup = [&](va_t Target) -> const MedFunc * {
     if (S.PipeResult.CallPrototypeArguments.count(Target))

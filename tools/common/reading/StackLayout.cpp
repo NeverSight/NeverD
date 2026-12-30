@@ -672,6 +672,323 @@ std::optional<Declaration> declaration(Text First, Text Last) {
   return Declaration{Indent, Align, Tag, Close};
 }
 
+// References from the same token walk used for the ordinary record. Keep
+// the identifier out of the replacement when removing its qualifier.
+struct RecordUse {
+  size_t Field, Row, Edit;
+  size_t Begin, Member, End;
+  size_t ZeroEnd = 0; // Exclusive field index, zero if not a proved fill.
+};
+
+// Decode only a complete, standalone intrinsic statement in this exact
+// render. A matching name or a source-looking call is never evidence.
+size_t zeroEnd(const Lines &Code, const RecordUse &Use,
+               std::span<const Field> Known, const StackProof &Proof,
+               size_t Indent) {
+  if (Proof.Zeros.empty() || Use.Field >= Known.size() ||
+      Code.Starts[Use.Row] + Indent + Text("memset(&").size() != Use.Begin)
+    return 0;
+  const size_t Begin = Code.Starts[Use.Row] + Indent;
+  const size_t End = Code.Starts[Use.Row] + Code[Use.Row].size();
+  const auto At = std::lower_bound(
+      Proof.Zeros.begin(), Proof.Zeros.end(), Begin,
+      [](const auto &Z, size_t B) { return Z.Begin < int64_t(B); });
+  if (At == Proof.Zeros.end() || At->Begin != int64_t(Begin) ||
+      At->End != int64_t(End) || At->Offset < 0 || At->Bytes <= 0 ||
+      At->Offset > Proof.Bytes - At->Bytes ||
+      Known[Use.Field].Offset != uint64_t(At->Offset) ||
+      Code.Source.substr(Begin, Use.Begin - Begin) != "memset(&" ||
+      leftTrim(Code[Use.Row]).size() != End - Begin)
+    return 0;
+  // Never turn an unbraced conditional statement into two statements.
+  size_t Row = Use.Row;
+  while (Row && leftTrim(Code[Row - 1]).empty())
+    --Row;
+  if (!Row || Code[Row - 1].find("//") != Text::npos ||
+      (!Code[Row - 1].ends_with(';') && !Code[Row - 1].ends_with('{')))
+    return 0;
+
+  Text Tail = Code.Source.substr(Use.End, End - Use.End);
+  if (!take(Tail, ", 0, ") || !Tail.ends_with(");"))
+    return 0;
+  Tail.remove_suffix(2);
+  const int Base = take(Tail, "0x") ? 16 : 10;
+  uint64_t Count = 0;
+  const auto [Last, Error] =
+      std::from_chars(Tail.data(), Tail.data() + Tail.size(), Count, Base);
+  if (Error != std::errc{} || Last != Tail.data() + Tail.size() ||
+      Count != uint64_t(At->Bytes) || (Base == 10 && Tail.starts_with('0')))
+    return 0;
+
+  size_t Next = Use.Field;
+  for (uint64_t Remaining = Count; Remaining;) {
+    if (Next >= Known.size())
+      return 0;
+    const auto &F = Known[Next++];
+    if (!F.Type.starts_with('u') || !slot(F.Name) || F.Bytes > Remaining ||
+        F.Offset != uint64_t(At->Offset) + Count - Remaining)
+      return 0;
+    Remaining -= F.Bytes;
+  }
+  return Next > Use.Field + 1 ? Next : 0;
+}
+
+void expandZero(const Lines &Code, const RecordUse &Use,
+                std::span<const Field> Fields, size_t Indent,
+                StackLayout &Frame) {
+  const size_t Begin = Code.Starts[Use.Row] + Indent;
+  const size_t End = Code.Starts[Use.Row] + Code[Use.Row].size();
+  const std::string Prefix = Frame.KeepStorage ? "frame." : "";
+  Frame.Edits[Use.Edit] = {Begin, Use.Member, Prefix};
+  std::string Text = " = 0;";
+  for (size_t I = Use.Field + 1; I < Use.ZeroEnd; ++I) {
+    Text += "\n" + std::string(Indent, ' ') + Prefix;
+    Text += Fields[I].Name;
+    Text += " = 0;";
+    auto &Rows = Frame.Uses.at(Fields[I].Name);
+    Rows.insert(std::lower_bound(Rows.begin(), Rows.end(), int(Use.Row)),
+                int(Use.Row));
+  }
+  Frame.Edits.push_back({Use.End, End, std::move(Text)});
+}
+
+void byteAddresses(const Lines &Code, const Scope &Body, StackLayout &Frame) {
+  // HighC can spell a byte address through a void * parameter. Keep the
+  // original load/store and its operand token, but use standard C arithmetic.
+  std::set<Text> BytePointers;
+  for (const auto &T : Body.Names) {
+    const auto Name = T.text(Code.Source);
+    const auto Before = Code.Source.substr(0, T.Begin);
+    auto After = Code.Source.substr(T.End);
+    if (T.Begin < Body.Header) {
+      if ((Before.ends_with(", void* ") || Before.ends_with("(void* ")) &&
+          (After.starts_with(',') || After.starts_with(')')))
+        BytePointers.insert(Name);
+      continue;
+    }
+    if (!BytePointers.contains(Name) || !Before.ends_with(" *)(") ||
+        !take(After, " + 0x"))
+      continue;
+    const auto Stop = After.find_first_not_of("0123456789abcdefABCDEF");
+    if (Stop && Stop != Text::npos && After[Stop] == ')')
+      Frame.Edits.push_back({T.Begin - 1, T.Begin, "((uint8_t *)"});
+  }
+}
+
+// For a proved %d or %i operand LLVMC can still print the Win64 carrier,
+// not the promoted int read by the formatter. Keep the operand token.
+void signedDecimal(Text Line, size_t Start, StackLayout &Frame) {
+  constexpr Text Carrier = ", (uint64_t)(";
+  const auto At = Line.rfind(Carrier);
+  if (At == Text::npos || !Line.ends_with("));") ||
+      At + Carrier.size() >= Line.size() - 3)
+    return;
+  auto Value = Line.substr(At + Carrier.size());
+  Value.remove_suffix(3);
+  const bool Narrow = take(Value, "(uint32_t)(");
+  if (Narrow) {
+    if (!Value.ends_with(')'))
+      return;
+    Value.remove_suffix(1);
+  }
+  if (Value.empty() || !std::all_of(Value.begin(), Value.end(), word))
+    return;
+  const auto Begin = Start + At + 2;
+  if (!Narrow) {
+    Frame.Edits.push_back(
+        {Begin, Begin + Text("(uint64_t)").size(), "(int32_t)"});
+    return;
+  }
+  const size_t Name = Start + size_t(Value.data() - Line.data());
+  Frame.Edits.push_back({Begin, Name, "(int32_t)"});
+  Frame.Edits.push_back({Name + Value.size(), Start + Line.size() - 2, {}});
+}
+
+bool calls(Text Before, Text Callee) {
+  return Before.ends_with(Callee) &&
+         (Before.size() == Callee.size() ||
+          !word(Before[Before.size() - Callee.size() - 1]));
+}
+
+bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
+                  std::span<const Text> Roles, std::span<const Field> Fields,
+                  size_t Indent, StackLayout &Frame) {
+  Text Expected;
+  size_t Argument = 0;
+  for (const auto &U : Uses) {
+    const auto Role = Roles[U.Field];
+    const auto Start = Code.Starts[U.Row];
+    const auto Line = Code[U.Row];
+    auto Before = Line.substr(0, U.Begin - Start);
+    auto After = Line.substr(U.End - Start);
+    if (Role == "handle") {
+      if (leftTrim(Before).empty() && After == " = 0;")
+        continue;
+      if (U.ZeroEnd) {
+        for (size_t I = U.Field; I < U.ZeroEnd; ++I)
+          if (Roles[I] != "handle")
+            return false;
+        expandZero(Code, U, Fields, Indent, Frame);
+        continue;
+      }
+    }
+    // Only the immediate, erased address argument may change type. Do not
+    // silently change pointer arithmetic, a subscript or a stored address.
+    const bool Wrapped = Before.ends_with("(uintptr_t)(&");
+    if (Wrapped) {
+      Before.remove_suffix(Text("(uintptr_t)(&").size());
+      if (!take(After, ")"))
+        return false;
+      Frame.Edits.push_back({U.End, U.End + 1, {}});
+    } else if (Before.ends_with('&')) {
+      Before.remove_suffix(1);
+    } else {
+      return false;
+    }
+    if (After.empty() || (After.front() != ',' && After.front() != ')'))
+      return false;
+    Text Cast;
+    bool Pointer = false;
+    if (Role == "handle") {
+      Cast = "(void **)";
+      Pointer = true;
+    } else if (Role == "unicode") {
+      Cast = "(struct _UNICODE_STRING *)";
+      Pointer = true;
+    } else if (Role == "wide" || Role == "wide_view") {
+      Cast = Before.ends_with("(wchar_t *)") ? "(wchar_t *)"
+                                             : "(const uint16_t *)";
+    } else {
+      return false;
+    }
+    if (!Before.ends_with(Cast))
+      return false;
+    Before.remove_suffix(Cast.size());
+    if (Role == "unicode") {
+      if (!Expected.empty() || !After.starts_with(", "))
+        return false;
+      if (calls(Before, "RtlInitUnicodeString("))
+        Expected = "wide";
+      else if (calls(Before, "IoCreateNotificationEvent(") ||
+               calls(Before, "IoCreateSynchronizationEvent("))
+        Expected = "handle";
+      else
+        return false;
+      Argument = U.End + Wrapped + 2;
+    } else if (Cast == "(wchar_t *)") {
+      if (!Expected.empty() || !calls(Before, "_snwprintf(") ||
+          !After.starts_with(", "))
+        return false;
+      signedDecimal(Line, Start, Frame);
+    } else {
+      // The descriptor and its borrowed buffer/output must be the two
+      // complete arguments of this call, not two independent cast matches.
+      if (Expected != (Pointer ? "handle" : "wide") ||
+          Start + Before.size() != Argument || !After.starts_with(')'))
+        return false;
+      Expected = {};
+    }
+    Frame.Edits[U.Edit] = {Start + Before.size(), U.Member, Pointer ? "&" : ""};
+  }
+  return Expected.empty();
+}
+
+// Every projected type and start must have a counterpart in the complete
+// record. A named tail is storage: join it only when the proof covers every
+// byte and nothing independently observes that member.
+std::optional<StackLayout>
+objectLocals(const Lines &Code, const Scope &Body, const Declaration &Header,
+             std::span<const Field> Fields, std::span<const RecordUse> Uses,
+             size_t Known, const StackProof &Proof, StackLayout Frame) {
+  const auto &Parts = Proof.Objects;
+  if (Parts.size() < 2 || Parts.size() > Fields.size() ||
+      Parts.front().Offset || Proof.Bytes <= 0)
+    return std::nullopt;
+  const auto Indent = Header.Indent;
+  const auto Remove = [&](size_t Row) {
+    Frame.Edits.push_back({Code.Starts[Row], Code.Starts[Row + 1], {}, true});
+  };
+  std::vector<Text> Roles(Fields.size());
+  size_t I = 0;
+  Text Buffer;
+  int64_t Base = 0;
+  for (size_t P = 0; P < Parts.size(); ++P) {
+    const auto &[Offset, Kind] = Parts[P];
+    const int64_t End =
+        P + 1 < Parts.size() ? Parts[P + 1].Offset : Proof.Bytes;
+    if (Offset < 0 || End <= Offset || End > Proof.Bytes || I == Fields.size())
+      return std::nullopt;
+    const auto &F = Fields[I];
+    if (!slot(F.Name) || Frame.Uses.at(F.Name).empty() ||
+        (I < Known && F.Offset != uint64_t(Offset)))
+      return std::nullopt;
+    Roles[I++] = Kind;
+    const size_t Start = Code.Starts[F.Row], Stop = Code.Starts[F.Row + 1] - 1;
+    const auto Decl = leftTrim(Code[F.Row]);
+    const size_t Name = Stop - Decl.size() + Decl.find(' ') + 1;
+    const int64_t Size = End - Offset;
+    if (Kind == "handle" || Kind == "unicode") {
+      Buffer = {};
+      const bool Handle = Kind == "handle";
+      if (Offset % 8 || Size != (Handle ? 8 : 16) ||
+          (Handle ? F.Type != "uint64_t"
+                  : plainMemberType(F, Decl, Body) != "_UNICODE_STRING"))
+        return std::nullopt;
+      Frame.Edits.push_back(
+          {Start + Indent, Name, Handle ? "void *" : "_UNICODE_STRING "});
+      continue;
+    }
+    if ((Kind != "wide" && Kind != "wide_view") || Offset % 2 || Size % 2 ||
+        !F.Bytes ||
+        (!F.Array && (!F.Type.starts_with('u') || Offset % F.Bytes)))
+      return std::nullopt;
+    int64_t Used = F.Bytes;
+    while (Used < Size && I < Fields.size()) {
+      const auto &Tail = Fields[I++];
+      if (!Tail.Array || !Tail.Bytes || !Frame.Uses.at(Tail.Name).empty())
+        return std::nullopt;
+      Used += Tail.Bytes;
+      Remove(Tail.Row);
+    }
+    if (Used != Size)
+      return std::nullopt;
+    const size_t After = Name + F.Name.size();
+    if (Kind == "wide") {
+      Buffer = F.Name;
+      Base = Offset;
+      size_t Next = P + 1;
+      while (Next < Parts.size() && Parts[Next].Kind == "wide_view")
+        ++Next;
+      const int64_t Limit =
+          Next < Parts.size() ? Parts[Next].Offset : Proof.Bytes;
+      if (Limit <= Base || Limit > Proof.Bytes || Limit % 2)
+        return std::nullopt;
+      Frame.Edits.push_back({Start + Indent, Name, "wchar_t "});
+      Frame.Edits.push_back(
+          {After, Stop, "[" + std::to_string((Limit - Base) / 2) + "];"});
+    } else {
+      if (Buffer.empty())
+        return std::nullopt;
+      Frame.Edits.push_back({Start + Indent, Name, "wchar_t *const "});
+      Frame.Edits.push_back({After, Stop,
+                             " = &" + std::string(Buffer) + "[" +
+                                 std::to_string((Offset - Base) / 2) + "];"});
+      auto &Rows = Frame.Uses.at(Buffer);
+      Rows.insert(std::lower_bound(Rows.begin(), Rows.end(), int(F.Row)),
+                  int(F.Row));
+    }
+  }
+  if (I != Fields.size())
+    return std::nullopt;
+  Remove(Code.row(Body.Header));
+  Remove(Code.row(Body.Close));
+
+  if (!borrowedUses(Code, Uses, Roles, Fields, Indent, Frame))
+    return std::nullopt;
+  byteAddresses(Code, Body, Frame);
+  return Frame;
+}
+
 std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                                   const StackProof &Proof) {
   const Text Source = Code.Source;
@@ -688,7 +1005,8 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   Frame.Header = Body.Header;
   Frame.Record = true;
   Frame.Storage = Close;
-  bool Generated = !Tag.empty(), Automatic = true, Address = false;
+  bool Generated = !Tag.empty(), Automatic = true;
+  size_t Exposures = 0;
   std::set<size_t> AlignmentGaps;
   std::map<Text, uint64_t> Buffers;
   std::map<Text, size_t> Members;
@@ -704,7 +1022,7 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     const bool AtPlace = slot(F.Name) || F.Gap;
     Generated |= AtPlace;
     Automatic &= AtPlace;
-    Address |= Code[Row].find("][") != Text::npos;
+    Exposures += Code[Row].find("][") != Text::npos;
     // An integer followed by unused padding can be an address-only
     // buffer. No implicit bytes between them, even after an opaque type.
     if (F.Gap && Fields.size() > 1 && Align.Bytes) {
@@ -734,6 +1052,8 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   StackViews Views;
   if (Automatic && Offset)
     Views.prepare(Fields, *Offset, Align.Bytes);
+  std::vector<RecordUse> References;
+  bool Jumps = false;
   bool FrameTaken = false;
   bool Unbounded = false;
   bool KnownAlignment = true;
@@ -744,8 +1064,11 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     if (T.Begin >= Code.Starts[First] && T.Begin < Code.Starts[Last + 1])
       continue;
     const auto Name = T.text(Source);
-    if (T.Begin < Code.Starts[First] && (Name == "goto" || Name == "switch"))
-      Views.Elements.clear();
+    if (Name == "goto" || Name == "switch") {
+      Jumps = true;
+      if (T.Begin < Code.Starts[First])
+        Views.Elements.clear();
+    }
     if (Name != Frame.Storage) {
       FrameTaken |= Name == "frame";
       if (Name == "alignof" || Name == "_Alignof" || Name == "__alignof" ||
@@ -800,8 +1123,8 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     if (It == Members.end())
       return std::nullopt;
     const auto After = Source.substr(Body.Names[I].End);
-    Address |= Before.find('&') != Text::npos ||
-               (Fields[It->second].Array && !After.starts_with('['));
+    Exposures += Before.find('&') != Text::npos ||
+                 (Fields[It->second].Array && !After.starts_with('['));
     if (BareBuffer || Buffers.contains(Member) || !Views.Elements.empty()) {
       // In (uintptr_t)(&member + n) the addition still depends on the
       // original pointer's stride. Only the final result is erased.
@@ -818,8 +1141,33 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
         Views.member(Member, Prefix, Before, After, T.End + 1, Erased);
     }
     Frame.Uses.at(Member).push_back(int(Row));
+    if (!Proof.Objects.empty() || !Proof.Zeros.empty())
+      References.push_back({It->second, Row, Frame.Edits.size(), T.Begin,
+                            T.End + 1, Body.Names[I].End});
     Frame.Edits.push_back({T.Begin, T.End + 1, {}});
   }
+  const bool Exact = Automatic && !Unbounded && !References.empty() &&
+                     References.size() == Frame.Edits.size() &&
+                     Proof.Bytes > 0 &&
+                     (!Offset || *Offset == uint64_t(Proof.Bytes));
+  // A verified whole-field fill is not an address escape. If it was
+  // the only reason to keep scalar fields together, ordinary local
+  // projection can proceed. Other borrows keep their independent gates.
+  size_t Fills = 0;
+  if (Exact && !Proof.Zeros.empty()) {
+    for (auto &Use : References) {
+      Use.ZeroEnd =
+          zeroEnd(Code, Use, std::span(Fields).first(Known), Proof, Indent);
+      Fills += Use.ZeroEnd != 0;
+    }
+    if (Fills)
+      Views.Elements.clear();
+  }
+  const bool Address = Fills != Exposures;
+  if (Exact && !Jumps && !Proof.Objects.empty())
+    if (auto Locals = objectLocals(Code, Body, *Header, Fields, References,
+                                   Known, Proof, Frame))
+      return Locals;
   if (Unbounded)
     Buffers.clear();
   for (size_t N = 1; N < Fields.size() && !Buffers.empty(); ++N)
@@ -876,6 +1224,10 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       Edit.Text = "frame";
     }
   }
+  if (Fills)
+    for (const auto &Use : References)
+      if (Use.ZeroEnd)
+        expandZero(Code, Use, Fields, Indent, Frame);
 
   bool HasMember = Frame.KeepStorage, MovedAlignment = false;
   Text RunType;
@@ -1080,7 +1432,14 @@ bool isStackDeclaration(Text First, Text Last) {
   return declaration(First, Last).has_value();
 }
 
-std::optional<StackLayout> stackLayout(Text Source, StackProof Proof) {
+std::optional<StackLayout> stackLayout(Text Source, const StackProof &Proof) {
+  int64_t Previous = 0;
+  for (const auto &Fill : Proof.Zeros) {
+    if (Fill.Begin < Previous || Fill.End <= Fill.Begin ||
+        uint64_t(Fill.End) > Source.size())
+      return std::nullopt;
+    Previous = Fill.End;
+  }
   std::optional<StackLayout> Result;
   bool Multiple = false;
   if (!visitFrames(Source, Proof,
@@ -1093,7 +1452,7 @@ std::optional<StackLayout> stackLayout(Text Source, StackProof Proof) {
   return Result;
 }
 
-std::optional<std::string> compactStacks(Text Source, StackProof Proof) {
+std::optional<std::string> compactStacks(Text Source, const StackProof &Proof) {
   std::string Result;
   size_t Copied = 0;
   auto Apply = [&](const StackLayout &Layout) {

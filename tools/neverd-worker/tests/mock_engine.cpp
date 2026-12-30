@@ -3217,6 +3217,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
       session(s)->path.ends_with("code-numbers-paged.bin") ||
       session(s)->path.ends_with("code-labels.bin") ||
       session(s)->path.ends_with("code-frame.bin") ||
+      session(s)->path.ends_with("code-fill.bin") ||
       session(s)->path.ends_with("code-suffix.bin") ||
       session(s)->path.ends_with("code-folding.bin") ||
       session(s)->path.ends_with("code-folding-cpp.bin") ||
@@ -3273,7 +3274,9 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
     }
     // HighC names the record after the function. LLVM C leaves it anonymous.
     const bool suffix = session(s)->path.ends_with("code-suffix.bin");
-    const bool frame = suffix || session(s)->path.ends_with("code-frame.bin");
+    const bool fill = session(s)->path.ends_with("code-fill.bin");
+    const bool frame =
+        suffix || fill || session(s)->path.ends_with("code-frame.bin");
     if (frame) {
       char record[32];
       std::snprintf(record, sizeof record, "frame_%llX",
@@ -3293,6 +3296,19 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
               "  } " +
               storage + ";\n  " + storage + ".var_m32 = (uint16_t)v0;\n  " +
               storage + ".var_m30 = 2;\n  return " + storage + ".var_m32;\n}\n";
+      if (fill)
+        full = std::string("#include <stdint.h>\n"
+                           "#include <string.h>\n"
+                           "uint64_t f(void) {\n"
+                           "  _Alignas(16) struct ") +
+               (llvm ? "" : std::string(record) + " ") +
+               "{\n"
+               "    uint64_t var_m38;\n"
+               "    uint64_t var_m30;\n"
+               "    uint64_t var_m28;\n"
+               "  } " +
+               storage + ";\n  memset(&" + storage +
+               ".var_m30, 0, 0x10);\n  return " + storage + ".var_m28;\n}\n";
       if (suffix)
         full = std::string("#include <stdint.h>\n"
                            "uint32_t f(void (*fill)(uintptr_t), uint32_t n) {\n"
@@ -3468,6 +3484,16 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                                                {"end_byte", starts[top]}}})}}})
                : Json::array()},
         {"source_names", Json::array()}};
+    if (fill && std::string_view(representation) == "llvmc") {
+      const auto at = full.find("memset(");
+      const auto end = full.find(';', at) + 1;
+      page["frame_views"] = {
+          {"bytes", 24},
+          {"objects", Json::array()},
+          {"zeros",
+           Json::array(
+               {{{"begin", at}, {"end", end}, {"offset", 8}, {"bytes", 16}}})}};
+    }
     if (suffix)
       page["frame_suffix"] = {
           {"bytes", 16}, {"scalar_bytes", 4}, {"offset", 8}, {"alignment", 4}};

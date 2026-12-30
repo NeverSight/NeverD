@@ -60,6 +60,28 @@ actual command, not only the pages the SDK returns.
   Never drop its bytes or infer a larger source variable from its neighbour.
   The compiler can add implicit padding; don't infer adjacency by counting
   lines in a declaration.
+- For independent address-taken locals require the current function's
+  `frame_views.objects` from `sourceFrameObjects`, not a familiar field
+  pattern. Match every start, extent, type and use. In a straight-line
+  Win64 name construction, verify the actual import module, slots, argument
+  definitions and all stack uses. An output handle can be a `void *`,
+  a descriptor an `_UNICODE_STRING` and its retained buffer a `wchar_t`
+  array. A named byte tail may be **incorporated**, never discarded, when
+  this evidence covers it and nothing observes it independently.
+- A formatter count bounds writes, not the allocation or a subsequent
+  NUL scan. Check the immutable UTF-16 format and the promoted operand.
+  `_snwprintf` can fill its count without terminating. When the result
+  is not proved strictly shorter, preserve the following contiguous wide
+  storage and use an interior pointer (`wide_view`), or keep the record.
+  Do not assume two memory loads agree or import one caller's range.
+- Prove zero expansion independently of separation. Require both a run
+  of ordinary zero stores before optimization (`sourceFrameZeroRuns`)
+  and a matching nonvolatile constant LLVM fill in this exact C render
+  (`frame_views.zeros`). Expand only a standalone statement covering
+  multiple contiguous whole unsigned fields. Never match a call by text,
+  erase padding, cross a nested member, or change an unbraced conditional.
+  Keep the record if needed. Map all resulting lines back to the same
+  source row; the layout toggle and full copy restore the original call.
 - Optimize the reading view for meaning, not byte-for-byte reproduction.
   Keep it valid C. Never invent syntax such as `frame { ... }`.
   A fixed-width access wholly inside a proven scalar may use the member's
