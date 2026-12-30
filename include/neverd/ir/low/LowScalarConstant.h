@@ -14,8 +14,10 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -23,6 +25,40 @@
 namespace neverd {
 
 struct CallRegisterBodyView;
+
+/// Compare two scalar bit patterns after truncating both to the declared
+/// operand width. This also works for repeated queries over a finite domain
+/// without constructing a LowOp for every element.
+inline std::optional<bool> compareLowIntegers(NdOp Predicate, unsigned Bytes,
+                                              uint64_t L, uint64_t R) {
+  if (!Bytes || Bytes > sizeof(uint64_t))
+    return std::nullopt;
+
+  const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
+  L &= Mask;
+  R &= Mask;
+  if (Predicate == NdOp::INT_SLESS || Predicate == NdOp::INT_SLESSEQUAL) {
+    // Bias the sign bit instead of converting an out-of-range unsigned
+    // value to a host signed integer.
+    const uint64_t Sign = uint64_t{1} << (8 * Bytes - 1);
+    L ^= Sign;
+    R ^= Sign;
+  }
+  switch (Predicate) {
+  case NdOp::INT_EQUAL:
+    return L == R;
+  case NdOp::INT_NOTEQUAL:
+    return L != R;
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+    return L < R;
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+    return L <= R;
+  default:
+    return std::nullopt;
+  }
+}
 
 /// Evaluate the bounded scalar operations shared by exact frame-value
 /// propagation and image-address inventories. Results wrap at the declared

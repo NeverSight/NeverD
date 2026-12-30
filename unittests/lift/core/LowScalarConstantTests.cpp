@@ -363,6 +363,35 @@ TEST(LowScalarConstant, SelectReadsOnlyTheChosenWord) {
   EXPECT_FALSE(lowScalarConstantResult(Op, constant));
 }
 
+TEST(LowScalarConstant, ComparisonsUseTheOperandWidth) {
+  const BinaryImage Image;
+  for (uint16_t Width : {1, 2, 4, 8}) {
+    const uint64_t Sign = uint64_t{1} << (8 * Width - 1);
+    for (const auto Predicate :
+         {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL, NdOp::INT_LESS,
+          NdOp::INT_LESSEQUAL, NdOp::INT_SLESS, NdOp::INT_SLESSEQUAL}) {
+      for (uint64_t Left : {uint64_t{0}, Sign - 1, Sign, UINT64_MAX})
+        for (uint64_t Right : {uint64_t{0}, Sign - 1, Sign, UINT64_MAX}) {
+          SCOPED_TRACE(::testing::Message()
+                       << unsigned(Predicate) << ':' << Width << ':' << Left
+                       << ':' << Right);
+          auto Op = binary(Predicate, Width, Left, Right);
+          Op.Output = NdVar::reg(0, 1);
+          NdOpEmulator Emulator(Image);
+          ASSERT_TRUE(Emulator.step(Op));
+          const auto Expected = Emulator.getRegister(0);
+          ASSERT_TRUE(Expected);
+          EXPECT_EQ(compareLowIntegers(Predicate, Width, Left, Right),
+                    bool(*Expected & 1));
+          EXPECT_EQ(lowScalarConstantResult(Op, constant), *Expected & 1);
+        }
+    }
+  }
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_LESS, 0, 0, 1));
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_LESS, 9, 0, 1));
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_SBOR, 4, 0, 1));
+}
+
 TEST(LowScalarConstant, UnaryResultsMatchConcreteFixedWidthExecution) {
   for (uint16_t Width : {1, 2, 4, 8}) {
     const uint64_t Mask = UINT64_MAX >> ((8 - Width) * 8);

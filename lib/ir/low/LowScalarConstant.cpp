@@ -109,25 +109,13 @@ std::optional<uint64_t> lowScalarConstantResult(
     const auto Right = ValueOf(Op.Inputs[1]);
     if (Left && Right) {
       const auto Width = Op.Inputs[0].Size;
-      uint64_t L = *Left & Mask(Width), R = *Right & Mask(Width);
-      if (Op.Opcode == NdOp::INT_SBOR) {
-        bool Overflow;
-        (void)llvm::APInt(Width * 8, L).ssub_ov(llvm::APInt(Width * 8, R),
-                                                Overflow);
-        return Overflow;
-      }
-      if (Op.Opcode == NdOp::INT_SLESS || Op.Opcode == NdOp::INT_SLESSEQUAL) {
-        // Bias the sign bit instead of converting an out-of-range unsigned
-        // value to a host signed integer.
-        const uint64_t Sign = uint64_t{1} << (Width * 8 - 1);
-        L ^= Sign;
-        R ^= Sign;
-      }
-      Result = Op.Opcode == NdOp::INT_EQUAL      ? L == R
-               : Op.Opcode == NdOp::INT_NOTEQUAL ? L != R
-               : Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_SLESS
-                   ? L < R
-                   : L <= R;
+      if (Op.Opcode != NdOp::INT_SBOR)
+        return compareLowIntegers(Op.Opcode, Width, *Left, *Right);
+      const uint64_t L = *Left & Mask(Width), R = *Right & Mask(Width);
+      bool Overflow;
+      (void)llvm::APInt(Width * 8, L)
+          .ssub_ov(llvm::APInt(Width * 8, R), Overflow);
+      return Overflow;
     }
   } else if (Op.NumInputs == 2 &&
              (Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
