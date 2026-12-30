@@ -1061,7 +1061,10 @@ bool hasMIPSSourceReturnTargets(
       SavedFPRs.empty() && !SourceResultOperands && MergeStores.empty();
   const bool LinearStackLeaf =
       CheckStackLeaf && Low.Blocks.size() == 1 && Function.Blocks.size() == 1;
-  if ((MayForward || PrivateStores ||
+  const bool BranchedStackLeaf = CheckStackLeaf && !MemoryAddresses.empty() &&
+                                 Low.Blocks.size() > 1 &&
+                                 Low.Blocks.size() == Function.Blocks.size();
+  if ((MayForward || PrivateStores || BranchedStackLeaf ||
        (LinearStackLeaf && !MemoryAddresses.empty())) &&
       QualifiedMemory) {
     for (const auto &Entry : BlockSP)
@@ -1130,30 +1133,30 @@ bool hasMIPSSourceReturnTargets(
            Out.RegOff < TRI.StackPointer + SPBytes &&
            Out.RegOff + Out.Size > TRI.StackPointer;
   };
+  safety::detail::ExactPhiGraph Graph(Function);
   // The write check also applies to multi-block saves. A leaf that closes
   // a caller's unknown stack extent must additionally account for every
   // read and restore its entry SP at its physical return.
   const auto PrivateAccesses = [&](const MedBlock &B, bool CheckReads) {
-    if (CheckReads &&
-        (B.Role != MedBlockRole::Machine || B.StartAddr != Function.Entry ||
-         !B.Preds.empty() || !B.Succs.empty() || !B.Phis.empty() ||
-         B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN))
+    if (CheckReads && (B.Role != MedBlockRole::Machine ||
+                       !mips::isClosedLeafBlock(Function, B, Target, Graph) ||
+                       llvm::any_of(B.Phis, [&](const auto &Phi) {
+                         return WritesSP(Phi.Output);
+                       })))
       return false;
     const auto Entry = BlockSP.find(B.Id);
     std::optional<int64_t> SP =
         Entry == BlockSP.end() ? std::nullopt : Offset(Entry->second);
-    if (CheckReads)
-      SP = 0;
+    if (CheckReads) {
+      if (&B == &Function.Blocks.front() && B.StartAddr == Function.Entry)
+        SP = 0;
+      else if (!SP)
+        return false;
+    }
     for (const MedOp &Op : B.Ops) {
       if (Op.Opcode == NdOp::INDIR_BR)
         return false;
-      if (CheckReads &&
-          (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
-           Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
-           (Op.Opcode == NdOp::RETURN && &Op != &B.Ops.back()) ||
-           safety::detail::isAtomicMemoryAccess(Op.Opcode) ||
-           (Op.Opcode == NdOp::INTRINSIC &&
-            !isMemoryPreservingGuard(Op, Target))))
+      if (CheckReads && safety::detail::isAtomicMemoryAccess(Op.Opcode))
         return false;
       if (Op.Opcode == NdOp::STORE || (CheckReads && Op.Opcode == NdOp::LOAD)) {
         const auto *Addr = safety::detail::memoryAddress(Op);
@@ -1176,7 +1179,7 @@ bool hasMIPSSourceReturnTargets(
           return false;
       }
     }
-    return !CheckReads || SP == 0;
+    return !CheckReads || B.Ops.back().Opcode != NdOp::RETURN || SP == 0;
   };
   if (PrivateStores)
     *PrivateStores = QualifiedMemory && MergeStores.empty() &&
@@ -1184,7 +1187,6 @@ bool hasMIPSSourceReturnTargets(
                        return PrivateAccesses(B, false);
                      });
   MedDefSiteIndex Definitions(Function);
-  safety::detail::ExactPhiGraph Graph(Function);
   std::optional<safety::detail::StackSlotGraph> StackFlow;
   const auto StackGraph = [&]() -> const safety::detail::StackSlotGraph & {
     if (!StackFlow)
@@ -1968,6 +1970,15 @@ bool hasMIPSSourceReturnTargets(
     if (LinearStackLeaf)
       Frames->UsesOnlyPrivateStack =
           PrivateAccesses(Function.Blocks.front(), true);
+    if (BranchedStackLeaf) {
+      // Require one reaching SP definition per non-entry block. A join
+      // with different stack adjustments cannot borrow either arm's bounds.
+      sourceCallStackPointers(Function, Target, Remaining, BlockSP);
+      Frames->UsesOnlyPrivateStack =
+          Remaining && llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+            return PrivateAccesses(B, true);
+          });
+    }
   }
   if (CheckLeaf &&
       mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining)) {

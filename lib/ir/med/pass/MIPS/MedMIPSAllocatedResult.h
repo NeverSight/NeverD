@@ -20,6 +20,7 @@
 
 namespace neverd {
 class MedDefSiteIndex;
+struct MedBlock;
 struct MedFunc;
 struct MedOp;
 struct MedVar;
@@ -28,6 +29,11 @@ class ExactPhiGraph;
 }
 
 namespace mips {
+/// Check local control flow and effects. The caller verifies memory accesses
+/// or the origins of result and branch values separately.
+bool isClosedLeafBlock(const MedFunc &Function, const MedBlock &B, Arch Target,
+                       const safety::detail::ExactPhiGraph &Graph);
+
 /// An unprojected leaf must account for every returned v0 and every
 /// branch predicate selecting it. Independent checks their input origins.
 bool returnsLeafWord(const MedFunc &Function, Arch Target,

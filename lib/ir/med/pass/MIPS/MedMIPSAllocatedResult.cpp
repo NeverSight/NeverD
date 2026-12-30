@@ -74,6 +74,63 @@ bool allReturnWords(
 }
 } // namespace
 
+bool isClosedLeafBlock(const MedFunc &Function, const MedBlock &B, Arch Target,
+                       const safety::detail::ExactPhiGraph &Graph) {
+  if (B.Ops.empty() || !B.ExceptionalPreds.empty() ||
+      !B.ExceptionalSuccs.empty())
+    return false;
+  const auto &Last = B.Ops.back();
+  if (Function.Blocks.size() == 1) {
+    if (!B.Preds.empty() || !B.Succs.empty() || !B.Phis.empty() ||
+        Last.Opcode != NdOp::RETURN)
+      return false;
+  } else {
+    const bool First = &B == &Function.Blocks.front();
+    if (B.Role != MedBlockRole::Machine || First != B.Preds.empty() ||
+        First != (B.StartAddr == Function.Entry) ||
+        !Graph.hasCompleteNormalPredecessors(B))
+      return false;
+    const auto Reaches = [&](va_t Address) {
+      return llvm::count_if(B.Succs, [&](int Id) {
+               const MedBlock *Next = Graph.blockById(Id);
+               return Next && Next->StartAddr == Address;
+             }) == 1;
+    };
+    switch (Last.Opcode) {
+    case NdOp::RETURN:
+      if (!B.Succs.empty())
+        return false;
+      break;
+    case NdOp::COND_BR:
+      if (Last.NumInputs != 2 || !Last.Inputs[0].isConst() ||
+          Last.Inputs[1].Size != 1 || B.Succs.size() != 2 ||
+          Last.Inputs[0].ConstVal == B.EndAddr ||
+          !Reaches(Last.Inputs[0].ConstVal) || !Reaches(B.EndAddr))
+        return false;
+      break;
+    case NdOp::BRANCH:
+      if (Last.NumInputs != 1 || !Last.Inputs[0].isConst() ||
+          B.Succs.size() != 1 || !Reaches(Last.Inputs[0].ConstVal))
+        return false;
+      break;
+    default:
+      if (B.Succs.size() != 1 || !Reaches(B.EndAddr))
+        return false;
+      break;
+    }
+  }
+  for (const auto &Op : B.Ops)
+    if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+        Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INDIR_BR ||
+        ((Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::BRANCH ||
+          Op.Opcode == NdOp::COND_BR) &&
+         &Op != &Last) ||
+        (Op.Opcode == NdOp::INTRINSIC && !isMemoryPreservingGuard(Op, Target)))
+      return false;
+  return true;
+}
+
 bool returnsLeafWord(const MedFunc &Function, Arch Target,
                      const safety::detail::ExactPhiGraph &Graph,
                      llvm::function_ref<bool(const MedVar &)> Independent,
@@ -82,61 +139,9 @@ bool returnsLeafWord(const MedFunc &Function, Arch Target,
   // A predicate reading a saved register might depend on the caller's
   // frame even when each arm returns a constant.
   const auto ClosedLeaf = [&](const MedBlock &B) {
-    if (B.Ops.empty() || !B.ExceptionalPreds.empty() ||
-        !B.ExceptionalSuccs.empty())
-      return false;
-    const auto &Last = B.Ops.back();
-    if (Function.Blocks.size() == 1) {
-      if (!B.Preds.empty() || !B.Succs.empty() || !B.Phis.empty() ||
-          Last.Opcode != NdOp::RETURN)
-        return false;
-    } else {
-      const bool First = &B == &Function.Blocks.front();
-      if (B.Role != MedBlockRole::Machine || First != B.Preds.empty() ||
-          First != (B.StartAddr == Function.Entry) ||
-          !Graph.hasCompleteNormalPredecessors(B))
-        return false;
-      const auto Reaches = [&](va_t Address) {
-        return llvm::count_if(B.Succs, [&](int Id) {
-                 const MedBlock *Next = Graph.blockById(Id);
-                 return Next && Next->StartAddr == Address;
-               }) == 1;
-      };
-      switch (Last.Opcode) {
-      case NdOp::RETURN:
-        if (!B.Succs.empty())
-          return false;
-        break;
-      case NdOp::COND_BR:
-        if (Last.NumInputs != 2 || !Last.Inputs[0].isConst() ||
-            Last.Inputs[1].Size != 1 || B.Succs.size() != 2 ||
-            Last.Inputs[0].ConstVal == B.EndAddr ||
-            !Reaches(Last.Inputs[0].ConstVal) || !Reaches(B.EndAddr) ||
-            !Independent(Last.Inputs[1]))
-          return false;
-        break;
-      case NdOp::BRANCH:
-        if (Last.NumInputs != 1 || !Last.Inputs[0].isConst() ||
-            B.Succs.size() != 1 || !Reaches(Last.Inputs[0].ConstVal))
-          return false;
-        break;
-      default:
-        if (B.Succs.size() != 1 || !Reaches(B.EndAddr))
-          return false;
-        break;
-      }
-    }
-    for (const auto &Op : B.Ops)
-      if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
-          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::INDIR_BR ||
-          ((Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::BRANCH ||
-            Op.Opcode == NdOp::COND_BR) &&
-           &Op != &Last) ||
-          (Op.Opcode == NdOp::INTRINSIC &&
-           !isMemoryPreservingGuard(Op, Target)))
-        return false;
-    return true;
+    return isClosedLeafBlock(Function, B, Target, Graph) &&
+           (B.Ops.back().Opcode != NdOp::COND_BR ||
+            Independent(B.Ops.back().Inputs[1]));
   };
   return allReturnWords(Function, Target, Remaining, Independent, ClosedLeaf);
 }

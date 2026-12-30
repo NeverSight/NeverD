@@ -4225,6 +4225,16 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
     Local,
     Omitted,
     Split,
+    LocalSplit,
+    LocalJoin,
+    OmittedSplit,
+    SplitRead,
+    SplitWrite,
+    SplitIndirect,
+    SplitPop,
+    JoinPop,
+    SplitBelow,
+    SplitByte,
     LateSP,
     Repeated,
     TwoLeaves,
@@ -4246,14 +4256,17 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (Case C : {Case::Register,    Case::Local,         Case::Omitted,
-                   Case::Split,       Case::LateSP,        Case::Repeated,
-                   Case::TwoLeaves,   Case::BothOmitted,   Case::SecondOmitted,
-                   Case::BothInvalid, Case::SecondInvalid, Case::PatchedSecond,
-                   Case::Read,        Case::Write,         Case::IndirectRead,
-                   Case::CalleeSP,    Case::SecondCall,    Case::Indirect,
-                   Case::Patched,     Case::Published,     Case::FrameArgument,
-                   Case::PartialStore}) {
+    for (Case C : {Case::Register,      Case::Local,       Case::Omitted,
+                   Case::Split,         Case::LocalSplit,  Case::LocalJoin,
+                   Case::OmittedSplit,  Case::SplitRead,   Case::SplitWrite,
+                   Case::SplitIndirect, Case::SplitPop,    Case::JoinPop,
+                   Case::SplitBelow,    Case::SplitByte,   Case::LateSP,
+                   Case::Repeated,      Case::TwoLeaves,   Case::BothOmitted,
+                   Case::SecondOmitted, Case::BothInvalid, Case::SecondInvalid,
+                   Case::PatchedSecond, Case::Read,        Case::Write,
+                   Case::IndirectRead,  Case::CalleeSP,    Case::SecondCall,
+                   Case::Indirect,      Case::Patched,     Case::Published,
+                   Case::FrameArgument, Case::PartialStore}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The caller saves FP in a slot above the call SP. With no declared
       // argument extent, only the original leaf can bound stack accesses.
@@ -4274,6 +4287,35 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
         if (C == Case::LateSP)
           Target.back() = 0x67bdfff0; // daddiu sp,sp,-16
       }
+      if (C == Case::LocalSplit || C == Case::OmittedSplit ||
+          C == Case::SplitRead || C == Case::SplitWrite ||
+          C == Case::SplitIndirect || C == Case::SplitPop ||
+          C == Case::SplitBelow || C == Case::SplitByte) {
+        // Save a0 in this leaf. Both arms reload it and pop in the delay
+        // slot. A single access outside the active frame invalidates the leaf.
+        Target = {0x67bdfff0, 0xffa40008, 0x10800004, 0,          0xdfa20008,
+                  0x03e00008, 0x67bd0010, 0xdfa20008, 0x03e00008, 0x67bd0010};
+        if (C == Case::SplitRead)
+          Target[7] = 0xdfa20040; // ld v0,64(sp)
+        if (C == Case::SplitWrite)
+          Target[7] = 0xffa40040; // sd a0,64(sp)
+        if (C == Case::SplitIndirect)
+          Target[7] = 0xdca20000; // ld v0,0(a1)
+        if (C == Case::SplitPop)
+          Target[9] = 0;
+        if (C == Case::SplitBelow)
+          Target[7] = 0xdfa2fff8; // ld v0,-8(sp)
+        if (C == Case::SplitByte)
+          Target[7] = 0x93a20010; // lbu v0,16(sp)
+      }
+      if (C == Case::LocalJoin || C == Case::JoinPop) {
+        // Each arm writes before a common load and return. One store
+        // executes in a branch delay slot.
+        Target = {0x67bdfff0, 0xffa40008, 0x10800003, 0,          0x10000002,
+                  0xffa50008, 0xffa60008, 0xdfa20008, 0x03e00008, 0x67bd0010};
+        if (C == Case::JoinPop)
+          Target[5] = 0x67bd0010;
+      }
       if (C == Case::Read)
         Target[2] = 0xdfa20040; // ld v0,64(sp) reads caller's saved FP
       if (C == Case::Write)
@@ -4284,8 +4326,9 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
         Target[2] = 0xdca20000; // ld v0,0(a1)
       if (C == Case::CalleeSP)
         Target.back() = 0;
-      const bool OmitFirst = C == Case::Omitted || C == Case::BothOmitted ||
-                             C == Case::BothInvalid || C == Case::PatchedSecond;
+      const bool OmitFirst = C == Case::Omitted || C == Case::OmittedSplit ||
+                             C == Case::BothOmitted || C == Case::BothInvalid ||
+                             C == Case::PatchedSecond;
       const bool SecondLeaf = C == Case::TwoLeaves || C == Case::BothOmitted ||
                               C == Case::SecondOmitted ||
                               C == Case::PatchedSecond;
@@ -4348,8 +4391,10 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
         EXPECT_EQ(Result.Success,
                   C == Case::Register || C == Case::Local ||
                       C == Case::Omitted || C == Case::Split ||
-                      C == Case::Repeated || C == Case::TwoLeaves ||
-                      C == Case::BothOmitted || C == Case::SecondOmitted)
+                      C == Case::LocalSplit || C == Case::LocalJoin ||
+                      C == Case::OmittedSplit || C == Case::Repeated ||
+                      C == Case::TwoLeaves || C == Case::BothOmitted ||
+                      C == Case::SecondOmitted)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),
