@@ -100,10 +100,46 @@ class LightEntry(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(written, self.both("fast-decompile", X64, "-o", "out.c")[3])
 
+    def test_listed_elf_entry(self):
+        for name in ("mips", "mips64"):
+            image = FIXTURES / "safety/fixtures/elf-profiles/binaries" / name
+            header = image.read_bytes()[:32]
+            width = 4 if header[4] == 1 else 8
+            order = "little" if header[5] == 1 else "big"
+            entry = int.from_bytes(header[24:24 + width], order)
+            with self.subTest(name=name):
+                option = f"--func={entry:#x}"
+                status, text, _, _ = self.both("fast-decompile", option, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"first(", text)
+                self.assertNotIn(b"second(", text)
+                self.assertTrue(self.alone("fast-decompile", option, image))
+                args = ("fast-decompile", image, "--func", f"0X{entry:X}", "-o", "out.c")
+                self.assertTrue(self.alone(*args))
+                self.assertIn(self.both(*args)[3], text)
+                if Path("/dev/full").exists():
+                    status, output, error, _ = self.both(
+                        "fast-decompile", option, image, "-o", "/dev/full")
+                    self.assertEqual(status, 1)
+                    self.assertIn(b"cannot write", error)
+                    self.assertNotIn(b"Pseudocode written", output)
+                # An interior address still needs the session's warning and
+                # a temporary entry. An address outside code needs its error.
+                for address in (entry + 4, 1):
+                    args = ("fast-decompile", f"--func={address:#x}", image)
+                    self.assertFalse(self.alone(*args))
+                    self.both(*args)
+
     def test_other_commands_and_options(self):
         for args in ((), ("--version",), ("--help",), ("fast-decompile",),
                      ("fast-decompile", "--help"), ("info", X64), ("funcs", X64),
                      ("fast-decompile", X64, "--func", "main"),
+                     ("fast-decompile", X64, "--func"),
+                     ("fast-decompile", X64, "--func=--func"),
+                     ("fast-decompile", X64, "--func=0x10000000000000000"),
+                     ("fast-decompile", X64, "--func=0x1", "--func", "0x2"),
+                     ("fast-decompile", X64, "--func", "deadbeef"),
+                     ("fast-decompile", X64, "--func", "123"),
                      ("fast-decompile", X64, "--no-symtab"),
                      ("fast-decompile", "--no-debug", X64),
                      ("fast-decompile", X64, "-oout.c"),
@@ -121,6 +157,9 @@ class LightEntry(unittest.TestCase):
         self.assertFalse(self.alone("@arguments"))
         self.both("@arguments")
         self.assertFalse(self.alone("fast-decompile", "@arguments"))
+        (self.root / "arguments").write_text("0x1")
+        self.assertFalse(self.alone("fast-decompile", X64, "--func", "@arguments"))
+        self.both("fast-decompile", X64, "--func", "@arguments")
 
     def test_input_that_cannot_be_read(self):
         (self.root / "empty").touch()
@@ -159,9 +198,16 @@ class LightEntry(unittest.TestCase):
         shutil.copy2(X64, self.root / name)
         self.assertTrue(self.alone("fast-decompile", name))
         functions = self.both("fast-decompile", name)[1]
+        entries = self.run_program(WHOLE, "funcs", name)[1].decode().splitlines()
+        main = next(line.split()[0] for line in entries if line.split()[-1:] == ["main"])
+        selected = ("fast-decompile", name, "--func", main)
+        self.assertTrue(self.alone(*selected))
+        self.assertIn(b"main(", self.both(*selected)[1])
         renaming = self.run_program(WHOLE, "rename", name, "--func", "main", "--to", "renamed_main")
         self.assertEqual(renaming[0], 0, renaming)
         self.assertFalse(self.alone("fast-decompile", name))
+        self.assertFalse(self.alone(*selected))
+        self.assertIn(b"renamed_main(", self.both(*selected)[1])
         renamed = self.both("fast-decompile", name)[1]
         self.assertIn(b"renamed_main", renamed)
         self.assertNotEqual(renamed, functions)

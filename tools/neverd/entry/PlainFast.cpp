@@ -21,6 +21,7 @@
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Support/Error.h"
@@ -51,6 +52,7 @@ struct PlainArguments {
   const char *Input = nullptr;
   /// The file `-o` names, or null for standard output.
   const char *Output = nullptr;
+  std::optional<va_t> Entry;
 };
 
 /// Whether the option parser takes \p Text for an operand as it stands: not
@@ -60,10 +62,27 @@ bool isOperand(const char *Text) {
 }
 
 std::optional<PlainArguments> plainArguments(int Argc, char *const Argv[]) {
-  if ((Argc != 3 && Argc != 5) || Argv[1] != kCommand)
+  if (Argc < 3 || Argv[1] != kCommand)
     return std::nullopt;
   PlainArguments Plain;
   for (int I = 2; I < Argc; ++I) {
+    StringRef Arg(Argv[I]);
+    const bool Separate = Arg == "--func";
+    if (Separate || Arg.consume_front("--func=")) {
+      if (Separate) {
+        if (++I == Argc)
+          return std::nullopt;
+        Arg = Argv[I];
+      }
+      // Only an explicitly hexadecimal selector always means an address.
+      // Names, including strings of hex digits, need the session's index.
+      va_t Entry = 0;
+      if (Plain.Entry || !Arg.starts_with_insensitive("0x") ||
+          Arg.getAsInteger(0, Entry))
+        return std::nullopt;
+      Plain.Entry = Entry;
+      continue;
+    }
     const bool Named = StringRef(Argv[I]) == "-o" && I + 1 < Argc;
     const char *&Slot = Named ? Plain.Output : Plain.Input;
     if (Named)
@@ -77,7 +96,7 @@ std::optional<PlainArguments> plainArguments(int Argc, char *const Argv[]) {
 
 /// Whether \p Input is a regular file whose first bytes name a format that
 /// the loader reads as those bytes say, without a choice of the user's.
-bool isPlainImage(const char *Input) {
+bool isPlainImage(const char *Input, bool Selected) {
   const int File = open(Input, O_RDONLY | O_CLOEXEC);
   if (File < 0)
     return false;
@@ -94,12 +113,13 @@ bool isPlainImage(const char *Input) {
   case file_magic::elf_relocatable:
   case file_magic::elf_executable:
   case file_magic::elf_shared_object:
+    return true;
   case file_magic::pecoff_executable:
   case file_magic::macho_object:
   case file_magic::macho_executable:
   case file_magic::macho_dynamically_linked_shared_lib:
   case file_magic::macho_bundle:
-    return true;
+    return !Selected;
   default:
     return false;
   }
@@ -145,23 +165,23 @@ std::string errorText(Error Failure) {
 
 /// Writes the route's text of \p Image, which gives up its copy of the file.
 int writeText(BinaryImage &Image, const fast::StatedFunctions &Stated,
-              const char *Output) {
-  if (const std::optional<std::string> Why = fast::fastDecompileRefusal(Image))
-    return failed("fast decompile failed: " + *Why);
-  std::vector<std::pair<va_t, std::string>> Functions;
-  try {
-    Functions = sdk::imageFunctions(Image, sdk::detectsFunctions(Image)
-                                               ? sdk::detectFunctions(Image)
-                                               : std::nullopt);
-  } catch (const std::exception &E) {
-    return failed(Twine("fast decompile failed: function discovery failed: ") +
-                  E.what());
-  }
+              llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+              const PlainArguments &Plain) {
   // The route reads code from the image's segments.
   std::vector<uint8_t>().swap(Image.Raw);
-  WholeImageText Text(Output ? Output : "");
+  FastTextOutput Text(Plain.Output ? Plain.Output : "");
   try {
-    sdk::FastTextStream OS(WholeImageText::write, &Text);
+    if (Plain.Entry) {
+      fast::FastDecompileOutput View;
+      if (Error Failure = fast::fastDecompileFunction(
+              Image, Functions, *Plain.Entry, View, nullptr, nullptr, &Stated))
+        return failed("fast decompile failed: " + toString(std::move(Failure)));
+      const auto &Page = View.Functions.front();
+      if (!Page.LeftOut.empty())
+        return failed("fast decompile failed: " + Page.LeftOut);
+      return Text.writeFunction(Page.Text);
+    }
+    sdk::FastTextStream OS(FastTextOutput::write, &Text);
     if (Error Failure = fast::fastDecompile(Image, Functions, OS, nullptr,
                                             nullptr, &Stated))
       return failed("fast decompile failed: " + toString(std::move(Failure)));
@@ -172,38 +192,90 @@ int writeText(BinaryImage &Image, const fast::StatedFunctions &Stated,
   return Text.finish();
 }
 
-int runPlain(const PlainArguments &Plain) {
-  const auto Input = std::filesystem::u8path(Plain.Input);
-  sayLoading(Input);
+std::optional<int> runPlain(const PlainArguments &Plain) {
+  const auto Input = pathFromUTF8(Plain.Input);
+  // Do not print twice if the selected address needs a temporary entry
+  // or the session's diagnostic for an address inside a function.
+  std::string Pending;
+  if (!Plain.Entry)
+    sayLoading(Input);
   LoadProgress Progress;
+  if (Plain.Entry)
+    Progress.User = &Pending;
   Progress.Callback = showLoadProgress;
   Progress.report("image", 0, 1, "reading binary");
   BinaryLoadOptions Options;
   Options.Progress = Progress;
+  if (Plain.Entry && *Plain.Entry)
+    Options.OnlyFunctionEntries.insert(*Plain.Entry);
   // Nothing below asks which file the image was read from.
   Options.DigestInput = false;
   Expected<BinaryImage> Image = loadBinary(Input, Options);
-  if (!Image)
+  if (!Image) {
+    if (Plain.Entry) {
+      consumeError(Image.takeError());
+      return std::nullopt;
+    }
     return failedToLoad(errorText(Image.takeError()));
+  }
   DebugInfoRequest Request;
   Request.FrameVariables = false;
   DebugInfoResult Debug = loadDebugInfo(Input, *Image, Request, Progress);
-  if (!Debug.Error.empty())
+  if (!Debug.Error.empty()) {
+    if (Plain.Entry)
+      return std::nullopt;
     return failedToLoad(Debug.Error);
+  }
   applyDebugInfo(*Image, Debug);
   Progress.report("ready", 1, 1);
-  if (Decoder Dec; !Dec.init(*Image))
+  if (Decoder Dec; !Dec.init(*Image)) {
+    if (Plain.Entry)
+      return std::nullopt;
     return failedToLoad("failed to init decoder for arch");
+  }
 
-  maybeShowUpdatedSkill();
-  std::vector<NamesSource> Names;
-  for (const DebugInfoFile &File : Debug.Files)
-    Names.push_back(
-        {debugInfoKindName(File.Kind), pathToUTF8(File.Path.filename())});
-  printRunHeading(kCommand, Input, getArchName(Image->Arch), Names);
+  const auto Announce = [&] {
+    if (Plain.Entry) {
+      sayLoading(Input);
+      errs() << Pending;
+    }
+    maybeShowUpdatedSkill();
+    std::vector<NamesSource> Names;
+    for (const DebugInfoFile &File : Debug.Files)
+      Names.push_back(
+          {debugInfoKindName(File.Kind), pathToUTF8(File.Path.filename())});
+    printRunHeading(kCommand, Input, getArchName(Image->Arch), Names);
+  };
+  if (!Plain.Entry)
+    Announce();
+  if (const std::optional<std::string> Why =
+          fast::fastDecompileRefusal(*Image)) {
+    if (Plain.Entry)
+      return std::nullopt;
+    return failed("fast decompile failed: " + *Why);
+  }
+  std::vector<std::pair<va_t, std::string>> Functions;
+  try {
+    Functions = sdk::imageFunctions(*Image, sdk::detectsFunctions(*Image)
+                                                ? sdk::detectFunctions(*Image)
+                                                : std::nullopt);
+  } catch (const std::exception &E) {
+    if (Plain.Entry)
+      return std::nullopt;
+    return failed(Twine("fast decompile failed: function discovery failed: ") +
+                  E.what());
+  }
+  if (Plain.Entry) {
+    const auto It = llvm::lower_bound(
+        Functions, *Plain.Entry,
+        [](const auto &F, va_t Entry) { return F.first < Entry; });
+    if (It == Functions.end() || It->first != *Plain.Entry)
+      return std::nullopt;
+    Announce();
+  }
   const auto Stated =
       sdk::debugInfoPrototypes(*Image, Debug.Kind, Debug.Context.get());
-  const int Status = writeText(*Image, *Stated, Plain.Output);
+  const int Status = writeText(*Image, *Stated, Functions, Plain);
   outs().flush();
   // Everything is written, so the process ends without freeing the image and
   // what the route read of it. A failed write is left to the stream's own
@@ -222,10 +294,11 @@ bool readsPlainly(int Argc, char *const Argv[]) {
   // Without HOME the symbol cache is looked for in the user database, which
   // the C library reads by libraries that a static program must not load.
   return Plain && !std::getenv("NEVERD_NATIVE_PHASES") && std::getenv("HOME") &&
-         isPlainImage(Plain->Input) && !hasProject(Plain->Input);
+         isPlainImage(Plain->Input, Plain->Entry.has_value()) &&
+         !hasProject(Plain->Input);
 }
 
-int runPlainFast(int Argc, char *Argv[]) {
+std::optional<int> runPlainFast(int Argc, char *Argv[]) {
   InitLLVM X(Argc, Argv, /*InstallPipeSignalExitHandler=*/true,
              /*NeedsPOSIXUtilitySignalHandling=*/true);
   installOutOfMemoryReport();

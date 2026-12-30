@@ -54,10 +54,16 @@ void sayLoading(const std::filesystem::path &Input) {
   writeLine("Loading " + pathToUTF8(Input.filename()) + "...\n");
 }
 
-void showLoadProgress(void *, const char *Phase, unsigned long long Done,
+void showLoadProgress(void *Context, const char *Phase, unsigned long long Done,
                       unsigned long long Total, const char *Detail) {
   if (!Phase)
     return;
+  const auto Write = [&](const Twine &Text) {
+    if (Context)
+      static_cast<std::string *>(Context)->append(Text.str());
+    else
+      writeLine(Text);
+  };
   const StringRef Name(Phase);
   if (Name == "debug" && Total > 0) {
     std::string Line =
@@ -65,11 +71,11 @@ void showLoadProgress(void *, const char *Phase, unsigned long long Done,
     if (Detail && Detail[0])
       Line += (" (" + Twine(Detail) + ")").str();
     // Covers what a longer line before it leaves.
-    writeLine(Line + "                    ");
+    Write(Line + "                    ");
   } else if (Name == "ready") {
-    writeLine("\rLoaded                          \n");
+    Write("\rLoaded                          \n");
   } else if (Name == "image" && Done == 0) {
-    writeLine("Reading image...\n");
+    Write("Reading image...\n");
   }
 }
 
@@ -92,7 +98,7 @@ void installOutOfMemoryReport() {
   install_bad_alloc_error_handler(reportOutOfMemory);
 }
 
-void WholeImageText::open() {
+void FastTextOutput::open() {
   if (OS || Failure)
     return;
   OS.emplace(Path, Failure);
@@ -100,8 +106,8 @@ void WholeImageText::open() {
     OS.reset();
 }
 
-void WholeImageText::write(void *Text, const char *Bytes, std::size_t Size) {
-  WholeImageText &To = *static_cast<WholeImageText *>(Text);
+void FastTextOutput::write(void *Text, const char *Bytes, std::size_t Size) {
+  FastTextOutput &To = *static_cast<FastTextOutput *>(Text);
   if (To.Path.empty()) {
     outs().write(Bytes, Size);
     return;
@@ -111,7 +117,12 @@ void WholeImageText::write(void *Text, const char *Bytes, std::size_t Size) {
     To.OS->write(Bytes, Size);
 }
 
-int WholeImageText::finish() {
+int FastTextOutput::writeFunction(StringRef Page) {
+  write(this, Page.data(), Page.size());
+  return finish();
+}
+
+int FastTextOutput::finish() {
   if (Path.empty())
     return 0;
   open();

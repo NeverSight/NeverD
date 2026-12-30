@@ -15518,14 +15518,18 @@ shared library, the entry is dynamic and has the C++ runtime inside it.
 `cmake/NeverDZstd.cmake` has LLVM take Zstandard as an archive for that; a
 build tree configured before keeps `LLVM_USE_STATIC_ZSTD` as it was.
 
-An input is plain when the arguments are `fast-decompile FILE` with at most
-`-o OUTPUT`, the file's first bytes are those of an ELF, PE or thin Mach-O
-image, and no project belongs to it. The entry decides that by reading and
-writes nothing before, so it hands over whatever it does not know: any other
-option, a response file, an input it cannot open. What it runs, it runs by
-the functions a session uses: the function list and the prototypes debug
-information states come from `NeverDImageFunctions` (`ImageFunctions.h` and
-`DebugPrototypes.h` in `lib/sdk/capi`), and the text around the result from
+The light entry reads `fast-decompile FILE [-o OUTPUT]` when the file's first
+bytes identify an ELF, PE or thin Mach-O image and no project belongs to it.
+For ELF it also handles `--func 0xADDRESS` and `--func=0xADDRESS` when the
+address appears in the image's function list. It buffers load progress until
+it knows that. An interior address may need a temporary function and a
+warning. The full command line handles those requests, names, other options,
+response files and inputs the entry cannot read, with the original arguments
+and without printing progress twice.
+
+Both paths use the session's function list and debug prototypes from
+`NeverDImageFunctions` (`ImageFunctions.h` and `DebugPrototypes.h` in
+`lib/sdk/capi`). They share the progress, heading and checked file output in
 `NeverDRunText.h`. A change to what a session lists, names or declares of an
 image without edits belongs there, where both see it, and an option that
 changes what `fast-decompile` reads needs nothing of the entry.

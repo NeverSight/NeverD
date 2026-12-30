@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Handler of `fast-decompile`: the fast route's pseudocode of the whole
-/// image, to standard output or the file `-o` names.
+/// Handler of `fast-decompile`: the fast route's pseudocode of one
+/// function or the whole image, to standard output or the file `-o` names.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -17,8 +17,6 @@
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
-#include <system_error>
-
 using namespace llvm;
 
 namespace neverd::cli {
@@ -28,8 +26,8 @@ namespace {
 /// through one string of the whole text. Nothing reads the session after
 /// it, so its image gives up its copy of the file first.
 int writeWholeImage(neverd_session_t Sess) {
-  WholeImageText Text(OutputFile.getValue());
-  if (sdk::writeFastDecompile(Sess, WholeImageText::write, &Text,
+  FastTextOutput Text(OutputFile.getValue());
+  if (sdk::writeFastDecompile(Sess, FastTextOutput::write, &Text,
                               /*ReleaseFileBytes=*/true) < 0) {
     WithColor::error() << "fast decompile failed: " << takeLastError(Sess)
                        << "\n";
@@ -71,20 +69,8 @@ int runFastDecompile(neverd_session_t Sess, const char *Source) {
                        << "\n";
     return 1;
   }
-  int Status = 0;
-  if (!OutputFile.empty()) {
-    std::error_code EC;
-    raw_fd_ostream OS(OutputFile, EC);
-    if (EC) {
-      WithColor::error() << "cannot open: " << EC.message() << "\n";
-      Status = 1;
-    } else {
-      OS << Source;
-      outs() << "Pseudocode written to " << OutputFile.getValue() << "\n";
-    }
-  } else {
-    outs() << Source;
-  }
+  const int Status =
+      FastTextOutput(OutputFile.getValue()).writeFunction(Source);
   neverd_free_string(Source);
   return Status;
 }
