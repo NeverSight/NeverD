@@ -26,6 +26,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SetVector.h"
@@ -808,6 +809,27 @@ bool hasMIPSSourceReturnTargets(
     }
     return ReachesEntry;
   };
+  // An exact store is necessary even if the proof later splits a wider
+  // load. Index possible sources once, without treating them as reachable:
+  // every hit still needs the flow, call and escape checks at the load.
+  std::optional<llvm::DenseSet<std::pair<int64_t, unsigned>>> StoredSlots;
+  const auto HasStore = [&](int64_t At, unsigned Bytes) {
+    if (!StoredSlots) {
+      StoredSlots.emplace();
+      for (const MedBlock &Block : Function.Blocks)
+        for (const MedOp &Write : Block.Ops) {
+          const auto *Value = safety::detail::storedValue(Write);
+          if (!Value)
+            continue;
+          const auto *Address = safety::detail::memoryAddress(Write);
+          if (!Address)
+            continue;
+          if (const auto Start = Offset(*Address))
+            StoredSlots->insert({*Start, Value->Size});
+        }
+    }
+    return StoredSlots->contains({At, Bytes});
+  };
   std::map<Key, bool> Results;
   std::set<Key> Active;
   using SliceKey = std::tuple<Key, unsigned, unsigned>;
@@ -927,14 +949,18 @@ bool hasMIPSSourceReturnTargets(
                                          uint16_t Width) {
                 return At >= *ConfinedStart && At <= -int64_t(Width);
               };
-              const auto Reached =
-                  ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
-              if (!Reached.Reachable)
-                return false;
-              if (Reached.Complete)
-                return llvm::all_of(Reached.Values, [&](const MedVar &Stored) {
-                  return NonFrameBytes(Stored, Start - Begin, End - Start);
-                });
+              if (HasStore(*At + MemoryByte, Size)) {
+                const auto Reached =
+                    ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
+                if (!Reached.Reachable)
+                  return false;
+                if (Reached.Complete)
+                  return llvm::all_of(Reached.Values,
+                                      [&](const MedVar &Stored) {
+                                        return NonFrameBytes(
+                                            Stored, Start - Begin, End - Start);
+                                      });
+              }
               // GCC can assemble one double from separate word stores.
               // Prove every requested byte on every predecessor, retaining
               // the existing rejection of unknown writes and frame escapes.

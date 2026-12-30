@@ -1789,7 +1789,7 @@ TEST(MIPSSourceReturnTargets, SplitFloatingSpillsKeepEveryReachingByte) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL})
     for (bool FP64 : {false, true})
       for (unsigned Flow = 0; Flow != 3; ++Flow)
-        for (unsigned Variant = 0; Variant != 7; ++Variant) {
+        for (unsigned Variant = 0; Variant != 9; ++Variant) {
           SCOPED_TRACE(getArchName(Target));
           SCOPED_TRACE(FP64);
           SCOPED_TRACE(Flow);
@@ -1808,7 +1808,14 @@ TEST(MIPSSourceReturnTargets, SplitFloatingSpillsKeepEveryReachingByte) {
           uint32_t SecondStore = Variant == 1 || Variant == 3 ? 0u
                                  : Variant == 4 ? 0xafa5001cu // overwrite RA
                                                 : 0xafa50014u;
-          if (Variant >= 5) {
+          if (Variant >= 7) {
+            // Both the double and the low word lack a whole store. The
+            // two halves must reach the load separately. Repeating the
+            // first half leaves the other half uninitialized.
+            const uint32_t Low = archLittleEndian(Target) ? 16 : 20;
+            FirstStore = 0xa7a40000u | Low; // sh a0,Low(sp)
+            SecondStore = 0xa7a50000u | (Variant == 7 ? Low + 2 : Low);
+          } else if (Variant >= 5) {
             // A float call reads only the low word of the double load. The
             // uninitialized high word must not poison that proof, and swapping
             // the initialized word must fail in both byte orders.
@@ -1850,7 +1857,7 @@ TEST(MIPSSourceReturnTargets, SplitFloatingSpillsKeepEveryReachingByte) {
           Convert.setCallEntryFloatingArguments(&Calls);
           const bool Expected =
               Variant == 1 ||
-              ((Variant == 0 || Variant == 5) &&
+              ((Variant == 0 || Variant == 5 || Variant == 7) &&
                (Flow != 2 || (Variant == 5 && archLittleEndian(Target))));
           if (Expected)
             EXPECT_NO_THROW(Convert.convert(Low, Target, BinaryFormat::ELF));
