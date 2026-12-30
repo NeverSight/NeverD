@@ -173,6 +173,10 @@ cl::opt<bool> WasmInventory(
     "inventory",
     cl::desc("List functions and data as JSON without reading code"),
     cl::sub(WasmCmd));
+cl::opt<std::string>
+    WasmInspect("inspect", cl::value_desc("JSON object"),
+                cl::desc("Query module metadata and function instructions"),
+                cl::sub(WasmCmd));
 cl::list<std::string>
     WasmFunctions("function",
                   cl::desc("Recover only this function (repeatable)"),

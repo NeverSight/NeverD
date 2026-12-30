@@ -9,6 +9,7 @@ lowered to LowIR, then go through MedIR, HighIR and HighC.
 ```sh
 python3 scripts/build.py build-release --target neverd
 build-release/bin/neverd wasm module.wasm --inventory
+build-release/bin/neverd wasm module.wasm --inspect='{"part":"calls","function_index":0}'
 build-release/bin/neverd wasm module.wasm --function=add --function=1 --json
 build-release/bin/neverd wasm module.wasm -o module.c
 ```
@@ -40,6 +41,28 @@ one. `read_wasm_source` pages the C of the whole module, or of one function by
 name. A module with more functions than one read covers
 (`kToolsWasmWholeSourceMaxFunctions` in
 `tools/common/binary/ResourceLimits.h`) is read a function at a time.
+
+### Inspecting one module from the CLI or SDK
+
+Pass a JSON query to `neverd wasm module.wasm --inspect`. Use this option on
+its own without `--function` or `--inventory`. The SDK also accepts these
+queries as the sole `inspect` option of `neverd_wasm_recover_json_v1`, for
+example `{"inspect":{"part":"calls","function_index":42,"limit":10}}`.
+Inspection reads the definitions needed by the query. It does not generate C
+or require the whole module to fit in a VM document.
+
+| part | Input and result |
+| --- | --- |
+| `summary` | Imported and defined function counts, tables, tags and other module counts |
+| `imports`, `exports`, `types`, `tables`, `elements`, `tags` | A page of the corresponding records. Function indices include the imported prefix. |
+| `slot` | Supply `slot` and optional `table` (default 0). A successful query gives the initial function index and signature. |
+| `instructions`, `calls`, `exceptions` | Supply `function_index`. Instruction PCs are relative to the first instruction, while each row's offset is a file offset. Indirect calls retain the runtime table and type index. |
+
+Page with `offset` and `limit` in rows of the requested view. Continue at
+`next_offset`. For `slot` or `elements`, supply `table_base` when the
+value of the immutable i32 import `env.tableBase` is known. An unresolved
+slot is never mapped to a neighboring function. Inspecting an import as a
+body fails explicitly.
 
 ## Components
 

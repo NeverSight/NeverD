@@ -24,6 +24,19 @@ build-release/bin/neverd wasm module.wasm -o module.c
 
 原生加载器不读取的模块，在智能体会话中提供两个工具。`list_wasm_module` 分页列出函数（可按名称过滤）或数据段，小数据段直接给出字节，较大的段用 `read_file_bytes` 读取。`read_wasm_source` 分页读取整个模块的 C，或按名称读取单个函数的 C。函数多于一次读取上限（`tools/common/binary/ResourceLimits.h` 中的 `kToolsWasmWholeSourceMaxFunctions`）的模块按函数逐个读取。
 
+### 通过命令行或 SDK 查看模块
+
+命令行可传入 JSON 查询对象，例如 `neverd wasm module.wasm --inspect='{"part":"calls","function_index":0}'`。该选项输出 JSON，不能与 `--inventory` 或 `--function` 同用。SDK 可以把以下查询作为 `neverd_wasm_recover_json_v1` 的唯一选项 `inspect`，例如 `{"inspect":{"part":"calls","function_index":42,"limit":10}}`。查询指令时只解码指定函数，不生成 C，也不要求整个模块能放入 VM 文档。
+
+| part | 输入和结果 |
+| --- | --- |
+| `summary` | 分别列出导入和定义函数数目，以及表、标签等模块统计 |
+| `imports`、`exports`、`types`、`tables`、`elements`、`tags` | 分页读取对应记录。函数索引包含开头的导入函数。 |
+| `slot` | 指定 `slot`，可选 `table`（默认为 0）。查询成功时返回初始函数索引和签名。 |
+| `instructions`、`calls`、`exceptions` | 指定 `function_index`。PC 相对首条指令，行内的 offset 是文件偏移。间接调用保留运行时表号和类型索引。 |
+
+分页参数 `offset` 和 `limit` 按当前视图的行计数，下一页使用 `next_offset`。仅当已知不可变 i32 导入项 `env.tableBase` 的值时，才给 `slot` 或 `elements` 提供 `table_base`。未解析槽位不会绑定到相邻函数。请求导入函数的函数体会明确失败。
+
 ## 组成
 
 | 部分 | 所在文件 | 职责 |

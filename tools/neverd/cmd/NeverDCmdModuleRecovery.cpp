@@ -18,9 +18,21 @@ using namespace llvm;
 
 namespace neverd::cli {
 namespace {
-std::string options(bool Wasm) {
+Expected<std::string> options(bool Wasm) {
   json::Object Request;
-  if (Wasm) {
+  if (WasmInspect.getNumOccurrences()) {
+    if (WasmInventory || !WasmFunctions.empty())
+      return createStringError(
+          inconvertibleErrorCode(),
+          "--inspect cannot be combined with --inventory or --function");
+    auto Query = json::parse(WasmInspect.getValue());
+    if (!Query)
+      return Query.takeError();
+    if (!Query->getAsObject())
+      return createStringError(inconvertibleErrorCode(),
+                               "--inspect expects a JSON object");
+    Request["inspect"] = std::move(*Query);
+  } else if (Wasm) {
     Request["source"] = !WasmInventory;
     json::Array Selected;
     for (StringRef Name : WasmFunctions) {
@@ -81,12 +93,16 @@ int runModuleRecovery() {
     return 1;
   }
   const bool Wasm = static_cast<bool>(WasmCmd);
-  const auto Options = options(Wasm);
+  auto Options = options(Wasm);
+  if (!Options) {
+    WithColor::error() << toString(Options.takeError()) << '\n';
+    return 1;
+  }
   using Owned = std::unique_ptr<const char, decltype(&neverd_free_string)>;
   Owned Raw(
-      Wasm ? neverd_wasm_recover_json_v1(InputFile.c_str(), Options.c_str(),
+      Wasm ? neverd_wasm_recover_json_v1(InputFile.c_str(), Options->c_str(),
                                          nullptr, nullptr)
-           : neverd_cil_recover_json_v1(InputFile.c_str(), Options.c_str()),
+           : neverd_cil_recover_json_v1(InputFile.c_str(), Options->c_str()),
       neverd_free_string);
   if (!Raw) {
     WithColor::error() << "could not build module recovery report\n";
@@ -104,7 +120,7 @@ int runModuleRecovery() {
     return 1;
   }
   const bool Written = writeCommandOutput(OutputFile, [&](raw_ostream &Out) {
-    if (JsonOutput || WasmInventory)
+    if (JsonOutput || WasmInventory || WasmInspect.getNumOccurrences())
       Out << Raw.get() << '\n';
     else
       writeSource(Out, Report, Wasm);

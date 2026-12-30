@@ -293,6 +293,7 @@ extern llvm::cl::opt<unsigned> LuaPrototype;
 extern llvm::cl::SubCommand WasmCmd, CILCmd, BytecodeCmd, BytecodeObserveCmd;
 extern llvm::cl::SubCommand SigmakerCmd, BenchCmd;
 extern llvm::cl::opt<bool> WasmInventory;
+extern llvm::cl::opt<std::string> WasmInspect;
 extern llvm::cl::list<std::string> WasmFunctions;
 extern llvm::cl::list<std::string> CILReferences;
 extern llvm::cl::opt<std::string> BytecodeProfilePath, BytecodeFunctionsPath,

@@ -424,6 +424,67 @@ TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
   EXPECT_FALSE(Large.getInteger("root"));
 }
 
+TEST(NeverDSemanticCAPI, WasmInspectionSeparatesImportsSlotsAndRuntimeCalls) {
+  using namespace wasm_test;
+  const auto Module =
+      header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+      section(2, vec({name("env") + name("tableBase") + Bytes{3, I32, 0},
+                      name("env") + name("external") + Bytes{0, 0}})) +
+      section(3, vec({{0}})) + section(4, vec({{0x70, 0, 6}})) +
+      section(7, vec({name("choose") + Bytes{0, 1}})) +
+      section(9, vec({Bytes{0, 0x23, 0, End} + vec({{1}, {0}})})) +
+      section(10,
+              vec({body({}, {0x20, 0, 0x10, 0, 0x20, 0, 0x11, 0, 0, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("inspect", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  const auto query = [&](const std::string &Options) {
+    const auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Options.c_str(),
+                                                  nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    return Report;
+  };
+  const auto Info = query(R"({"inspect":{"part":"summary"}})");
+  ASSERT_EQ(Info.getBoolean("ok"), true);
+  EXPECT_EQ(Info.getInteger("imported_functions"), 1);
+  EXPECT_EQ(Info.getInteger("defined_functions"), 1);
+  const auto Calls =
+      query(R"({"inspect":{"part":"calls","function_index":1,"limit":1}})");
+  ASSERT_EQ(Calls.getInteger("total"), 2);
+  EXPECT_EQ(Calls.getInteger("next_offset"), 1);
+  const auto &Direct = *Calls.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Direct.getInteger("callee_index"), 0);
+  EXPECT_EQ(Direct.getBoolean("imported"), true);
+  const auto Page =
+      query(R"({"inspect":{"part":"calls","function_index":1,"offset":1}})");
+  ASSERT_EQ(Page.getBoolean("complete"), true);
+  const auto &Indirect = *Page.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Indirect.getString("resolution"), "runtime");
+  EXPECT_FALSE(Indirect.get("callee_index"));
+  EXPECT_EQ(Indirect.getInteger("table"), 0);
+  auto Slot = query(R"({"inspect":{"part":"slot","slot":3,"table_base":3}})");
+  EXPECT_EQ(Slot.getString("resolution"), "initial");
+  EXPECT_EQ(Slot.getInteger("function_index"), 1);
+  Slot = query(R"({"inspect":{"part":"slot","slot":4,"table_base":3}})");
+  EXPECT_EQ(Slot.getBoolean("imported"), true);
+  EXPECT_EQ(Slot.getString("name"), "external");
+  for (const auto *Invalid :
+       {R"({"inspect":{"part":"slot","slot":3}})",
+        R"({"inspect":{"part":"slot","slot":2,"table_base":3}})",
+        R"({"inspect":{"part":"instructions","function_index":0}})",
+        R"({"inspect":{"part":"calls","function_index":2}})",
+        R"({"inspect":{"part":"calls","function_index":1,"limit":0}})",
+        R"({"inspect":{"part":"tables","ignored":2}})",
+        R"({"inspect":{"part":"types"},"source":false})"})
+    EXPECT_EQ(query(Invalid).getBoolean("ok"), false) << Invalid;
+}
+
 TEST(NeverDSemanticCAPI, VMDocumentCILUsesTokensAndNeverLoadsNeighbors) {
   const auto Directory =
       neverd::pathFromUTF8(__FILE__).parent_path() / "../../Inputs/cil";
