@@ -320,6 +320,21 @@ bool hasOnlyPrivateFrameMemory(const HighFunc &Func,
   return Valid && !Slots.empty();
 }
 
+// Keep these types at file scope. With a function-local forward declaration
+// of Assignment, MSVC rejects SmallVector's base initializer (C2614).
+struct Assignment;
+struct Value {
+  size_t Uses = 0;
+  const HighStmt *LastReader = nullptr;
+  llvm::SmallVector<const Assignment *, 1> DefinedBy;
+  bool Assigned = false;
+};
+struct Assignment {
+  const HighStmt *Stmt;
+  llvm::SmallVector<Value *, 2> Reads;
+  llvm::SmallVector<Value *, 1> Defines;
+};
+
 } // anonymous namespace
 
 void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
@@ -411,19 +426,6 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
   // A plain assignment none of whose values a live statement reads is dead,
   // and what it reads is read once less. Removing one only lowers the counts,
   // so every order removes the same assignments.
-  struct Assignment;
-  struct Value {
-    size_t Uses = 0;
-    const HighStmt *LastReader = nullptr;
-    llvm::SmallVector<const Assignment *, 1> DefinedBy;
-    bool Assigned = false;
-  };
-  struct Assignment {
-    const HighStmt *Stmt;
-    llvm::SmallVector<Value *, 2> Reads;
-    llvm::SmallVector<Value *, 1> Defines;
-  };
-
   // Map nodes keep their addresses as more names are discovered. A
   // parameter has one permanent use in the function signature.
   std::map<std::string, Value> Values;
