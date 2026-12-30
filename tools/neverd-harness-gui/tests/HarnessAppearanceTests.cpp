@@ -8626,8 +8626,17 @@ private:
       QVERIFY(!find("collabAgentPeer"));
       press("collabAgentOptions");
       QTRY_VERIFY(find("collabAgentPeer"));
+      QTRY_VERIFY(find("collabAgentWait"));
+      QVERIFY(find("collabAgentWait")->property("checked").toBool());
       QVERIFY(!find("collabAgentEnable")->isEnabled());
       find("collabAgentPeer")->setProperty("text", "docs");
+      QTRY_VERIFY(find("collabAgentEnable")->isEnabled());
+      QVERIFY(!find("collabAgentBudget"));
+      QVERIFY(!find("collabAgentRate"));
+      captureSheet(*window, engine, appearance, "collaboration-unlimited");
+      press("collabAgentLimited");
+      QTRY_VERIFY(find("collabAgentRate"));
+      QVERIFY(!find("collabAgentEnable")->isEnabled());
       find("collabAgentRate")->setProperty("text", "1");
       // Type real edits. A new inbox item updates the room object but
       // must not rebind either local limit to its default.
@@ -8639,25 +8648,41 @@ private:
         QTest::keyClick(window, Qt::Key_2);
         QCOMPARE(field->property("text").toString(), "2");
       }
-      captureSheet(*window, engine, appearance, "collaboration-agents");
       page["next_cursor"] = 1;
       page["messages"] = QJsonArray{incoming};
       agents.sendJson(agents.Sockets.last(), page);
       QTRY_COMPARE(agents.Requests.size(), 3);
       QCOMPARE(find("collabAgentRounds")->property("text").toString(), "2");
       QCOMPARE(find("collabAgentBudget")->property("text").toString(), "2");
-      press("collabAgentEnable");
+      // The peer must work even when the manual inbox is not polling.
+      // Do not hold a mock inbox request across multiple theme captures.
+      press("collabAgentOptions");
+      press("collabQuestions");
       QTRY_COMPARE(agents.Requests.size(), 4);
+      auto questions = page;
+      questions["messages"] = QJsonArray{};
+      questions["next_cursor"] = 0;
+      agents.sendJson(agents.Sockets.last(), questions);
+      QTRY_COMPARE(
+          workspace.activeProject()["collaboration"].toMap()["mode"].toString(),
+          "questions");
+      press("collabAgentOptions");
+      QTRY_VERIFY(find("collabAgentBudget"));
+      captureSheet(*window, engine, appearance, "collaboration-agents");
+      press("collabAgentEnable");
+      QTRY_COMPARE(agents.Requests.size(), 5);
       page["peer"] = "docs";
+      page["peer_listening"] = false;
       page["messages"] = QJsonArray{};
       agents.sendJson(agents.Sockets.last(), page);
-      QTRY_COMPARE(agents.Requests.size(), 5);
+      QTRY_COMPARE(agents.Requests.size(), 6);
       const auto lane = [&] {
         return workspace.activeProject()["collaboration"]
             .toMap()["agent"]
             .toMap();
       };
       QCOMPARE(lane()["maxRounds"].toInt(), 2);
+      QVERIFY(lane()["limited"].toBool());
       QCOMPARE(lane()["budgetMicros"].toLongLong(), 2'000'000);
       QTRY_VERIFY(find("collabAgentStart"));
       QVERIFY(!find("collabAgentStart")->isEnabled());
@@ -8666,11 +8691,17 @@ private:
       find("collabAgentGoal")->setProperty("text", "Review a title");
       captureSheet(*window, engine, appearance, "collaboration-listening");
       press("collabAgentStart");
+      QTRY_COMPARE(agents.Requests.size(), 7);
+      QTRY_VERIFY(lane()["waitingForPeer"].toBool());
+      QVERIFY(!find("collabAgentStart")->isEnabled());
+      QVERIFY(model.Requests.isEmpty());
+      page["peer_listening"] = true;
+      agents.sendJson(agents.Sockets.last(), page);
       QTRY_COMPARE(model.Requests.size(), 1);
       QVERIFY(!model.Requests.first().contains("tools"));
       model.respond(
           0, test::answer(R"({"action":"handoff","body":"Short title?"})"));
-      QTRY_COMPARE(agents.Requests.size(), 6);
+      QTRY_COMPARE(agents.Requests.size(), 8);
       auto task = agents.Requests.last();
       QCOMPARE(task["dispatch"].toString(), "task");
       QCOMPARE(task["recipient"].toString(), "docs");
@@ -8678,7 +8709,16 @@ private:
       task["id"] = 2;
       task["thread_id"] = 0;
       agents.sendJson(agents.Sockets.last(), task);
-      QTRY_COMPARE(agents.Requests.size(), 7);
+      QTRY_COMPARE(agents.Requests.size(), 9);
+      page["claimed"] = QJsonArray{2};
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 10);
+      QTRY_VERIFY(find("collabTaskStatus"));
+      const auto accepted = find("collabTaskStatus")->property("text");
+      QVERIFY(!accepted.toString().isEmpty());
+      QCOMPARE(find("collabTaskBrief")->property("text").toString(),
+               "Short title?");
+      page.remove("claimed");
       page["next_cursor"] = 3;
       page["messages"] = QJsonArray{QJsonObject{{"id", 3},
                                                 {"seq", 3},
@@ -8693,8 +8733,46 @@ private:
       QTRY_COMPARE(lane()["completed"].toInt(), 1);
       QCOMPARE(lane()["usedMicros"].toLongLong(), 19);
       QCOMPARE(lane()["rounds"].toInt(), 1);
+      QTRY_VERIFY(find("collabTaskResult"));
+      QCOMPARE(find("collabTaskResult")->property("text").toString(),
+               "Local Guide");
+      QVERIFY(find("collabTaskResult")->property("readOnly").toBool());
+      QVERIFY(find("collabTaskStatus")->property("text") != accepted);
+      captureSheet(*window, engine, appearance, "collaboration-result");
+      QTRY_COMPARE(agents.Requests.size(), 11);
       press("collabAgentStop");
       QTRY_VERIFY(find("collabAgentEnable"));
+      QVERIFY(find("collabTaskResult"));
+      // The form still has a previous price. Disabling the limit must
+      // remove both values from the next grant, not submit a zero price.
+      press("collabAgentLimited");
+      QVERIFY(!find("collabAgentRate"));
+      press("collabAgentEnable");
+      QTRY_COMPARE(agents.Requests.size(), 12);
+      page["messages"] = QJsonArray{};
+      page["peer_listening"] = false;
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 13);
+      QVERIFY(!lane()["limited"].toBool());
+      QCOMPARE(lane()["reserveMicros"].toLongLong(), 0);
+      QVERIFY(!find("collabTaskResult"));
+      QTRY_VERIFY(find("collabAgentGoal"));
+      find("collabAgentGoal")->setProperty("text", "Check these words");
+      press("collabAgentAssign");
+      QTRY_COMPARE(agents.Requests.size(), 14);
+      QVERIFY(lane()["waitingForPeer"].toBool());
+      page["peer_listening"] = true;
+      agents.sendJson(agents.Sockets.last(), page);
+      QTRY_COMPARE(agents.Requests.size(), 15);
+      task = agents.Requests.last();
+      QCOMPARE(task["body"].toString(), "Check these words");
+      QCOMPARE(task["dispatch"].toString(), "task");
+      task["id"] = 4;
+      task["sender"] = "ci";
+      task["thread_id"] = 0;
+      agents.sendJson(agents.Sockets.last(), task);
+      QTRY_COMPARE(lane()["sent"].toInt(), 1);
+      QCOMPARE(lane()["rounds"].toInt(), 1);
       QCOMPARE(model.Requests.size(), 1);
       press("collabDisconnect");
       QTRY_VERIFY(find("collabServer"));

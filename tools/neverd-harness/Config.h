@@ -30,19 +30,21 @@ inline constexpr int kWorkTopicCharacters = 96;
 inline constexpr qsizetype kWorkCardLimit = 3;
 // Optional NeverD Collab v1 channel. The wire limit allows JSON escaping.
 inline constexpr int kCollabMessageBytes = 8192;
+inline constexpr int kCollabProfileBytes = 16 * 1024;
+inline constexpr int kCollabTokenCharacters = 64;
 inline constexpr int kCollabPageSize = 32;
 inline constexpr int kCollabPageBytes = 2 * 1024 * 1024;
 inline constexpr int kCollabPollSeconds = 15;
 inline constexpr int kCollabPollBackoffMs = 250;
 inline constexpr int kCollabTimeoutMs = 35'000;
-// An explicit per-chat grant. No zero/unlimited setting and no inferred price.
+// A per-chat grant always limits rounds. Monetary limits are opt-in; no
+// provider price is inferred when a grant omits the budget and rate.
 inline constexpr int kCollabDefaultRounds = 4;
 inline constexpr int kCollabMaxRounds = 32;
 inline constexpr int kCollabAgentOutputTokens = 1024;
 inline constexpr int kCollabMaxRateMillis =
     100'000'000; // USD mills per million tokens
 inline constexpr qint64 kCollabMaxBudgetMicros = 100'000'000'000;
-inline constexpr int kCollabDefaultBudgetUsd = 1;
 inline constexpr int kCollabPollRetries = 3;
 inline constexpr int kCollabPeerWaitMs = 180'000;
 // Only the latest delivery per expert goes in the chat's compact inbox.

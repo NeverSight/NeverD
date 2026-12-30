@@ -651,9 +651,12 @@ void WorkspaceScreen::showOptions(int focus) {
   picker(Sheet.Title);
   Current = Page::Options;
   Back = Sheet.Back;
-  Selected = focus;
   for (int i = 0; i < Sheet.Rows.size(); ++i) {
     const auto &row = Sheet.Rows[i];
+    if (!row.VisibleIf.isEmpty() && !Sheet.Data.value(row.VisibleIf).toBool())
+      continue;
+    if (i == focus)
+      Selected = static_cast<int>(Choices.size());
     auto value = Sheet.Data.value(row.Key);
     QString text = value.toString();
     if (value.typeId() == QMetaType::Bool)
@@ -662,6 +665,8 @@ void WorkspaceScreen::showOptions(int focus) {
       text = row.Names.value(index, text);
     choose(row.Label + "   ·   " + (text.isEmpty() ? "—" : text.simplified()),
            [this, i] { editOption(i); });
+    if (row.Path == PathKind::File)
+      Choices.back().FullTitle = text.simplified();
   }
   choose("F5   " + Sheet.ApplyLabel, [this] { applyOptions(); });
 }
@@ -678,6 +683,7 @@ void WorkspaceScreen::editOption(int index) {
   const auto value = Sheet.Data.value(row.Key);
   if (value.typeId() == QMetaType::Bool) {
     Sheet.Data[row.Key] = !value.toBool();
+    Feedback.clear();
     showOptions(index);
     return;
   }

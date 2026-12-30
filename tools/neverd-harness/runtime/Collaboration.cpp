@@ -93,7 +93,8 @@ bool Collaboration::start(const QVariantMap &request, const QString &directory,
       host == "127.0.0.1" || host == "::1" || host == "localhost";
   Channel = request.value("channel").toString();
   const auto token = request.value("token").toString().trimmed();
-  static const QRegularExpression credential(R"(\A[0-9a-f]{64}\z)");
+  static const QRegularExpression credential(
+      QStringLiteral(R"(\A[0-9a-f]{%1}\z)").arg(kCollabTokenCharacters));
   if (!base.isValid() || host.isEmpty() || base.authority().contains('@') ||
       base.hasQuery() || base.hasFragment() || base.port() == 0 ||
       (!base.path().isEmpty() && base.path() != "/") ||
@@ -128,7 +129,6 @@ QVariantMap Collaboration::view(const ModelProfile &profile) const {
                             CollaborationAgent::outputLimit(profile)},
       {"defaultRounds", kCollabDefaultRounds},
       {"maxRounds", kCollabMaxRounds},
-      {"defaultBudgetUsd", kCollabDefaultBudgetUsd},
       {"owner", Owner},
       {"mode", Mode},
       {"busy", Busy},

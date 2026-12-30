@@ -266,6 +266,51 @@ pub struct Query {
     pub wait: u64,
     pub tasks: bool,
     pub peer: Option<String>,
+    pub accepting: Option<bool>,
+    pub await_peer: bool,
+    pub tracking: Option<String>,
+}
+
+impl Query {
+    pub fn tracked_ids(&self) -> ApiResult<Vec<i64>> {
+        let Some(raw) = &self.tracking else {
+            return Ok(Vec::new());
+        };
+        if self.peer.is_none() || self.after.is_none() || raw.len() > PAGE * 20 {
+            return Err(ApiError::Invalid);
+        }
+        let mut ids = Vec::new();
+        for part in raw.split(',') {
+            let id = part.parse::<i64>().map_err(|_| ApiError::Invalid)?;
+            if id <= 0 || id.to_string() != part || ids.len() == PAGE || ids.contains(&id) {
+                return Err(ApiError::Invalid);
+            }
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+}
+
+// Only the sender can track its own outgoing turns, never an arbitrary
+// channel member. A missing, unrelated or unclaimed ID looks the same.
+pub fn claimed(
+    db: &Connection,
+    channel: &str,
+    actor: &Account,
+    peer: &str,
+    ids: &[i64],
+) -> ApiResult<Vec<i64>> {
+    let mut accepted = Vec::new();
+    let mut check = db.prepare_cached(
+        "SELECT 1 FROM messages WHERE id=? AND channel=? AND sender=? AND recipient=?
+         AND claimed=1 AND dispatch IN ('task','handoff')",
+    )?;
+    for id in ids {
+        if check.exists(params![id, channel, actor.name, peer])? {
+            accepted.push(*id);
+        }
+    }
+    Ok(accepted)
 }
 
 pub fn page(

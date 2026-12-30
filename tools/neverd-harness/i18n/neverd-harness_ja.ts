@@ -1784,6 +1784,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 ラウンド · 費用上限なし · %3 件保留中 · %4 件完了</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>このマシンの費用に上限を設定（既定は上限なし）</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 ラウンド · %3/%4 米ドル · 返信待ち %5 件 · 完了 %6 件</translation>
     </message>
@@ -1808,12 +1816,24 @@ Analysis revision %3 · %4</source>
         <translation>%1 に質問</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>原文のまま依頼</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>引き受け待ち</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>サーバーを読み取れません。アドレスを確認して更新してください。</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>チャンネル</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>チャットモデル、相手のエージェント、ラウンドの上限を確認してください。</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Analysis revision %3 · %4</source>
         <translation>マシン間の共同作業</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>モデルに分担させるか、入力文をそのまま依頼できます。依頼と結果はチャンネル全員に公開されます。</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>作業を分担</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>このチャットで有効にする</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>ここで共通の目標を入力するか、メインチャットでタスクを委任します。結果はチャンネルに表示されます。</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Analysis revision %3 · %4</source>
         <translation>NeverD Collab サーバー</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>次のタスク</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>メッセージなし</translation>
     </message>
@@ -1892,12 +1916,20 @@ Analysis revision %3 · %4</source>
         <translation>未回答の質問</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>相手が引き受けました</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>相手のエージェント</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>個人またはエージェントのトークン</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>前のタスク</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Analysis revision %3 · %4</source>
         <translation>チャンネルが変更されました。更新してから送信してください。</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>相手が待ち受けを開始しなかったため、保留中のタスクは送信されませんでした。</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>相手の待ち受けを確認するには、連携サーバーを更新してください。</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>入力・出力・キャッシュの最高単価を指定します。予算の対象はこの端末の自動呼び出しのみです。通常のチャットと相手の端末は別計算です。</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>相手が待ち受けを開始してからタスクを開始する</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>%1 が待ち受けを開始するまで送信を保留中</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -4778,6 +4826,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>run または collab listen|divide|assign 用の信頼できる JSON プロファイル。既定はオフ。設定しない限り費用の上限はありません。</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>タスクが 1 件完了したら collab listen を終了します。</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>NeverD Harness CLI の初期化に互換性がないか、重複しています。</translation>

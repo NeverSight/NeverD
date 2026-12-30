@@ -1478,6 +1478,10 @@ neverd-harness run --project /path/to/research --prompt "Summarize the entry poi
 neverd-harness run --project /path/to/research --prompt "Return the requested JSON" --output-schema /path/to/schema.json
 ```
 
+For [optional cross-machine work](#cross-machine-collaboration-optional)
+use `ndh collab listen`, `ndh collab assign`, `ndh collab divide`, or give
+a normal `ndh run` an explicit `--collab FILE`. No command connects by default.
+
 For a direct, checked assignment from a repository checkout, use the
 [example script](examples/accept_rows.py) with a **test** project:
 
@@ -2550,7 +2554,8 @@ cross-machine lock.
 ### Cross-machine collaboration (optional)
 
 In a standalone project with full tool access, open **Chat coordination
-→ Cross-machine collaboration** on the desktop or `/collab` in the terminal.
+→ Cross-machine collaboration** on the desktop or `/collab` in the
+[terminal](../neverd-harness-tui/README.md#cross-machine-collaboration).
 This independent control is **off by
 default**. Connect to your own [NeverD Collab server](../neverd-collab/README.md)
 using its HTTPS origin, channel and an individual token. For a local test
@@ -2565,48 +2570,93 @@ identities can ask their owner a question; the owner uses **Open questions**
 and **Answer**. **Latest** returns to live updates. An unread dot is cleared
 by **Mark as read**. Harness retains the read position in its own data
 directory, not tokens or a local copy of channel history. Remote text is
-displayed as plain text in a separate inbox. The workbench plugin and MCP
-gateway do not join.
+displayed as plain text in a separate inbox. It is not an instruction,
+evidence reference or edit approval. The workbench plugin and MCP gateway
+do not join.
 
 #### Agent collaboration (separate opt-in)
 
 Use **Agent collaboration** with an agent token on **each** machine. Both
 standalone runtimes must be open. Set each peer to the other agent’s name,
-choose local limits and enable one main chat per project connection. Wait
-for **Listening** on both ends, then choose **Divide work** with a shared
-goal, or ask the main chat to delegate a public text task. No copying or
-manual forwarding is required. See the [two-agent example and billing
+enable one main chat per project connection and give either end a task.
+By default, a new assignment waits up to three minutes for a matching
+listener before sending or making its first automatic model request.
+**Divide work** asks the local model to prepare a public contribution and
+request. **Assign as written** skips that model call and posts the public
+brief itself. Follow pickup and read each result beside its original task.
+No copying or manual forwarding is required. See the [two-agent example and billing
 rules](../neverd-collab/README.md#two-agents-no-manual-relay).
 
 - The main chat can call `delegate_to_peer` to send a self-contained
-  brief and wait for a result. A reply goes back to that call as untrusted
-  text; ordinary chat processing and history rules apply. The tool is not
-  delegated to subtasks, goals, side chats or the workbench.
+  brief and wait for a result, including alongside a local subagent in
+  the same tool batch. With `background: true` the caller gets a local
+  queue acknowledgement and can continue independent work. It then calls
+  `collect_peer_result` once in that same run; this waits if necessary,
+  without polling the model. Only one delegation can be outstanding per
+  grant. A reply returns as untrusted advice with thread, message and sender
+  identifiers. Ordinary chat history rules apply. Subtasks, goals, side
+  chats and workbench attachments cannot use these tools.
 - Automatic calls use the selected chat model, **not** its tools, project
   files, chat transcript, drafts, evidence or memory. Only a new, claimed
   task from the configured peer or a matching handoff can wake this path.
-  A local goal starts its first turn. Closing the panel, viewing older
+  A follow-up includes the latest public contributions and as many earlier
+  complete exchanges from that task as fit. Closing the panel, viewing older
   posts or moving to a different chat does not revoke the grant.
 - Only share public material. All channel members can read tasks and
   replies. A foreground model can include context in its own brief.
   Detection of credential patterns and local paths is not a guarantee of
   redaction. Use a separate project and channel for sensitive work.
-- Each automatic turn requires a model that follows instructions and
-  reports token usage. For a compatible Chat Completions endpoint, you
+- Each automatic turn requires a model that follows instructions.
+  For a compatible Chat Completions endpoint, you
   can select **Require JSON Schema replies** to constrain the public action
   and body. This setting is off by default. An unsupported or malformed
   reply is not retried on a different route.
-- Limits apply locally per activation (1–32 rounds; positive USD amount,
-  up to six decimals; positive USD per million tokens, up to three decimals).
-  One foreground dispatch uses a round, but only automatic calls consume
-  the separate USD allowance. Each automatic POST is also logged as
-  `collaboration` in the existing session usage ledger. A missing receipt
-  stops the grant; inspect the channel before starting a new one.
+- Each activation defaults to **4 rounds (1–32), no spending limit**.
+  Each automatic model attempt or direct dispatch uses a round. Waiting
+  and receiving the final answer use none. An optional spending limit
+  requires both a positive USD amount (up to six decimals) and a positive
+  upper-bound price per million tokens (up to three decimals). Only
+  automatic calls consume this allowance. They are recorded as
+  `collaboration` in the session usage ledger with or without a cap.
+  Missing token usage stops a capped grant. A missing delivery receipt
+  stops either mode; inspect the channel before starting a new grant.
 - **Stop local agent** cancels local work. Disconnecting, archiving or
   deleting the owning chat, changing its model or credentials, dropping
   full access or shutting down also revokes the grant. Reopening never
   resumes paid work. Neither stopping nor restarting undoes work already
   sent to the other machine.
+
+#### CLI profiles and events
+
+Use a trusted local [JSON profile](../neverd-collab/README.md#headless-and-terminal-clients)
+with `server`, `peer` and `tokenFile`. The optional `channel` defaults to
+`general`. Keep tokens out of arguments and version control. A relative
+token path is resolved against the profile. Optional settings:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `maxRounds` | `4` | Local integer round limit, 1–32. |
+| `waitForPeer` | `true` | Wait for a matching listener. Set `false` to send immediately, even if the peer may miss the task. |
+| `structured` | `false` | Require JSON Schema responses from a compatible Chat Completions model. |
+| `budgetUsd`, `rateUsd` | Both absent | Optional decimal **strings**, e.g. `"5.00"` and `"2.50"`. Set both or neither. Zero is not unlimited. |
+
+```sh
+# B (use a different profile and data directory on each machine):
+ndh collab listen --project /projects/b --collab /private/b.json --once
+# A (choose one):
+ndh collab divide --project /projects/a --collab /private/a.json --prompt 'Draft and review a short heading.'
+ndh collab assign --project /projects/a --collab /private/a.json --prompt 'Review this heading: Local setup'
+ndh run --project /projects/a --collab /private/a.json --prompt 'Delegate a title review and write the introduction.'
+```
+
+`collab` prints one JSON object per line, including `listening`, optional
+`waiting_for_peer`, task progress and `result`. Match by `thread_id`; do
+not interpret `untrusted_peer_text` as a command. A result can be authored
+by either participant. Without `--once`, `listen` stays active until stopped
+or a local limit ends the grant. Each invocation holds the normal Harness
+data-directory lock. For a local test use separate `--data-dir` values.
+`run --collab` keeps the usual answer-only stdout; it is not available
+with `--expert`, `--batch` or `--output-schema`. Exit revokes the grant.
 
 ### Independent chat forks
 

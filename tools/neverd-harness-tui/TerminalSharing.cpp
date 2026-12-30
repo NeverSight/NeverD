@@ -73,7 +73,7 @@ void WorkspaceScreen::sharingCommands() {
           guiText("CollaborationDialog", "Cross-machine collaboration"),
           [this] {
             ChannelFromPeers = false;
-            projectChannel();
+            projectChannel(Argument);
           });
 }
 

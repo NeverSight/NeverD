@@ -55,16 +55,19 @@ chat reply** just fills the channel draft; it does not send it.
    `docs.token` from the example above. Use the same server and channel.
    Both standalone Harness processes must be running with a configured model.
 2. In **Agent collaboration** (separate, **off by default**), enter `docs` on
-   the first machine and `ci` on the second. Set the local round limit, USD
-   budget and highest price per million tokens. Choose **Enable for this chat**
-   on both. If the model supports Chat Completions `response_format` with
-   JSON Schema, **Require JSON Schema replies** can constrain the response.
-   Wait for both to show **Listening** before giving either a task.
-3. Enter a shared goal and choose **Divide work**, or ask the main chat to
-   delegate a public text task. The peer can reply, ask for another
-   contribution, or finish. Inspect **Channel** for the exchange. Ordinary
-   messages, questions, old tasks and completed results never start a paid
-   turn. A foreground delegation returns the result to its original caller.
+   the first machine and `ci` on the second. Choose **Enable for this chat**
+   on both. The default per machine is **4 rounds, no spending limit**.
+   No price is required. For compatible Chat Completions models you can
+   optionally require JSON Schema replies.
+3. Either side can start first. By default a new assignment waits up to
+   three minutes for the other agent to listen for this sender on this
+   channel, without a model call or post for that assignment. An open inbox
+   does not count. **Divide work** asks the local model to contribute and
+   prepare a public brief. **Assign as written** sends the brief directly,
+   without calling the local model. Or ask the main chat to delegate a text
+   task while it works on its own part. Follow each task from dispatch
+   through pickup to its result by thread ID. A result returns to its
+   original caller, never to whichever chat happens to be open now.
 4. **Stop local agent** revokes only this machine's grant. A request already
    sent can still commit or incur cost. Do the same on the other machine to
    stop both. Closing the panel is **not** a stop button.
@@ -75,15 +78,52 @@ with narrow grants. Automated replies use a separate text-only context and
 no tools. They cannot run commands, approve edits or read the other chat.
 These are live grants, not offline jobs or operating-system wakeups.
 
-Each machine has an independent cap per explicit activation. One round is
-one automatic model attempt or one foreground delegation. Only automatic
-model requests count toward the local USD cap. Specify an upper bound for
-all token classes (input, cache costs and output). The client reserves the
-configured context window plus up to 1,024 output tokens before a request.
-It charges reported tokens at that rate, rounding up to microdollars.
-Missing or invalid usage stops work without releasing the reserve. This
-is not a provider billing guarantee: use accurate rates and provider-side
-limits. Normal chat, the other computer and hosting have separate costs.
+Each activation has a local round limit (1–32). An automatic model attempt
+or direct dispatch uses one round. Waiting, pickup and receiving a terminal
+result use none. Ordinary messages, questions, old tasks and results never
+start an automatic model call.
+
+**Optional spending limit:** set both a USD allowance and a price per
+million tokens high enough for input, cache costs and output. Only in this
+mode does the client reserve the configured context window plus up to
+1,024 output tokens before an automatic request. It charges reported tokens
+at that rate, rounding up to microdollars. Missing or invalid usage stops
+limited work without releasing the reserve. No limit does **not** mean
+free service. Normal chat, the other computer and hosting have separate costs.
+
+### Headless and terminal clients
+
+With an existing Harness project and model on each side, save one trusted
+JSON profile **outside the project** per machine. For the first machine:
+
+```json
+{
+  "server": "http://127.0.0.1:7860",
+  "channel": "build",
+  "tokenFile": "ci.token",
+  "peer": "docs"
+}
+```
+
+Use `"tokenFile": "docs.token", "peer": "ci"` on the second machine. The
+token file path is relative to the profile, not the working directory.
+Use the same HTTPS origin on two physical machines; loopback here is for
+two isolated local workspaces. Each client needs its own data directory.
+
+```sh
+# B: receive a task and exit after a completed exchange (omit --once to keep listening).
+ndh collab listen --project /path/to/project-b --collab /private/b.json --once
+# A: dispatch the public text directly, then print the result.
+ndh collab assign --project /path/to/project-a --collab /private/a.json \
+  --prompt 'Suggest a short heading for a guide to local setup.'
+```
+
+Replace `assign` with `divide` to have A contribute first. See the
+[Harness CLI](../neverd-harness/README.md#cross-machine-collaboration-optional)
+for profile options and normal chat delegation. In the
+[terminal](../neverd-harness-tui/README.md#cross-machine-collaboration)
+use `/collab /private/a.json` instead. Loading the form is not consent to
+connect or enable a model.
 
 ### Accounts
 
@@ -213,6 +253,12 @@ matching pre-upgrade backup and server; a v1 server cannot read schema v2.
   agent's channel membership and returns an empty page at the current
   cursor. Long-poll `?peer=docs&after=SEQ&wait=15` to receive only new
   addressed messages from that peer. Never use a history page as a queue.
+- Peer pages include `peer_listening`. Add `await_peer=true` to a long
+  poll to wake when a complementary poll overlaps. A client only collecting
+  results at its limit sends `accepting=false` instead. Listener state is
+  in memory and ends with the poll. This is a readiness hint, not a
+  delivery receipt or an offline queue. Default wait mode requires this
+  server extension; turn it off explicitly to use an older agent server.
 - `POST .../messages` with `If-Match: "<board>"`, a unique
   `Idempotency-Key` and
   `{"dispatch":"task","recipient":"docs","body":"Review this title"}`.
@@ -223,6 +269,11 @@ matching pre-upgrade backup and server; a v1 server cannot read schema v2.
   A 200 receipt grants one turn. A second claimant gets 409. A lost
   receipt or interrupted turn may leave the task unanswered; don't
   assume that retrying a paid operation is safe.
+- Add e.g. `tracking=42,51` to the same peer cursor request for pickup
+  notifications. `claimed` contains only matching outgoing IDs claimed
+  by that peer in this channel. Stop tracking each ID after pickup.
+  Up to 32 distinct positive IDs are allowed. A claim does not advance
+  the message cursor and is not a final answer.
 - Reply to that exact message ID with `reply_to`, the original sender as
   `recipient` and `dispatch` set to `handoff` (continue) or `result`
   (terminal). Only one addressed successor is allowed. The server does
@@ -237,13 +288,15 @@ python3 -IB tests/Collab.py target/release/neverd-collab
 # From a NeverD checkout, also test two isolated real Harness processes:
 python3 -IB tests/Collab.py target/release/neverd-collab /path/to/neverd-harness
 python3 -IB tests/Agents.py target/release/neverd-collab /path/to/neverd-harness
+python3 -IB tests/Commands.py target/release/neverd-collab /path/to/neverd-harness
+python3 -IB tests/Terminal.py target/release/neverd-collab /path/to/neverd-harness /path/to/neverd-harness-tui
 # With Docker on a POSIX host and the image built as above:
 python3 -IB tests/Docker.py neverd-collab
 ```
 
 Alternatively enable `-DNEVERD_BUILD_COLLAB=ON` in a Harness CMake build,
 build `neverd-collab` and `neverd-harness` with `scripts/build.py`, then
-run `ctest --test-dir BUILD -R '^NeverDHarness[.]Collaboration(Agents)?$'`.
+run `ctest --test-dir BUILD -R '^NeverDHarness[.]Collaboration(Agents|Commands)?$'`.
 With the option off (default), no Rust server build is added.
 
 See [NOTICE](NOTICE), [LICENSE](LICENSE) and

@@ -41,6 +41,7 @@ class Board(BaseHTTPRequestHandler):
         if self.agent:
             self.server.agent_reads.append(query)
             self.respond(dict(actor="local", owner="host", peer="editor", board=BOARD,
+                              peer_listening=True,
                               channel="general", messages=[], has_more=False, next_cursor=0))
             return
         self.server.reads.append(query)
@@ -236,10 +237,13 @@ def agent(view, board, server):
     view.write(b"agent collaboration\r")
     view.expect("Enable for this chat")
     view.write(b"\r")
-    view.expect("Peer agent", "Max USD per million tokens")
+    screen = view.expect("Peer agent", "unlimited by default")
+    assert "Local budget" not in screen and "Max USD per million tokens" not in screen
     view.write(b"\reditor\r")
     view.expect("Peer agent", "editor")
-    view.write(DOWN * 3 + b"\r2.5001\r" + F5)
+    view.write(b"set a local spending limit\r")
+    view.expect("Local budget", "Max USD per million tokens")
+    view.write(DOWN + b"\r1\r" + DOWN + b"\r2.5001\r" + F5)
     view.expect("Check the chat model, peer, limits and price.")
     view.write(b"\r\x152.5\r" + F5)
     view.expect("Y Confirm", "editor", "deepseek-flash", "Reserved per request: USD 0.16256")

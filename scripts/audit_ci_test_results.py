@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import re
@@ -24,8 +23,10 @@ from typing import Sequence
 
 if __package__:
     from . import audit_ci_test_inventory as inventory
+    from .release_digest import sha256_file
 else:
     import audit_ci_test_inventory as inventory
+    from release_digest import sha256_file
 
 
 # These contracts are already mandatory in CI or have no optional host backend.
@@ -537,12 +538,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "reused_passed": sum(result.outcome == "passed" for result in reused),
                 "reused_skipped": sum(result.outcome == "skipped" for result in reused),
                 "remaining_count": selected_count - len(reused),
-                "inventory_sha256": hashlib.sha256(arguments.inventory.read_bytes()).hexdigest(),
+                "inventory_sha256": sha256_file(arguments.inventory),
                 "completed_junit": [
-                    {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                    {"path": str(path), "sha256": sha256_file(path)}
                     for path in arguments.completed_junit
                 ],
-                "prior_results_sha256": hashlib.sha256(arguments.prior_results.read_bytes()).hexdigest(),
+                "prior_results_sha256": sha256_file(arguments.prior_results),
             }
         except (OSError, ValueError, ET.ParseError) as error:
             report = {"ok": False, "errors": [str(error)]}
@@ -580,7 +581,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "fresh_reported": fresh_count,
                 "prior_passed": sum(result.outcome == "passed" for result in reused),
                 "prior_skipped": sum(result.outcome == "skipped" for result in reused),
-                "prior_results_sha256": hashlib.sha256(arguments.prior_results.read_bytes()).hexdigest(),
+                "prior_results_sha256": sha256_file(arguments.prior_results),
             }
     except (OSError, ValueError, ET.ParseError) as error:
         report["errors"] = [str(error)]

@@ -2146,7 +2146,7 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
     notes = choice.Summary.split('\n', Qt::SkipEmptyParts);
     // Keep the distinguishing suffix of a long chat title visible even
     // when two conversations have the same prefix.
-    if (!choice.FullTitle.isEmpty() &&
+    if (Current != Page::Options && !choice.FullTitle.isEmpty() &&
         columns(choice.FullTitle) + columns(choice.Trailing) + 5 > column)
       notes.prepend(choice.FullTitle);
     if (Current == Page::Commands && count == 1 &&
@@ -2191,6 +2191,16 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
                           (Slash || Filter.startsWith('/')) &&
                           query.startsWith(command + " ", Qt::CaseInsensitive);
     auto caption = finding ? searchLabel(i, column) : choice->Label;
+    // Preserve the file name (notably the selected Collab token file)
+    // after its field label. The editor and filter keep the full path.
+    if (Current == Page::Options && !choice->FullTitle.isEmpty() &&
+        query.isEmpty()) {
+      const auto prefix = caption.chopped(choice->FullTitle.size());
+      const int room = space - 3 - columns(prefix);
+      if (room > 0)
+        caption = prefix + QString::fromStdString(
+                               clipped(plain(choice->FullTitle), room, true));
+    }
     if (!location.isEmpty())
       caption += ":" + location;
     auto row = menuRow(caption, Selected == i, argument ? QString{} : query,

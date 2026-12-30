@@ -1784,6 +1784,14 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>CollaborationDialog</name>
     <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 rondas · Sin límite de gasto · %3 pendientes · %4 completadas</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Limitar el gasto local (sin límite por defecto)</translation>
+    </message>
+    <message>
         <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
         <translation>%1/%2 rondas · %3/%4 USD · %5 pendientes · %6 finalizadas</translation>
     </message>
@@ -1808,12 +1816,24 @@ Revisión del análisis %3 · %4</translation>
         <translation>Preguntar a %1</translation>
     </message>
     <message>
+        <source>Assign as written</source>
+        <translation>Delegar tal cual</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Pendiente de aceptación</translation>
+    </message>
+    <message>
         <source>Cannot read this server. Check the address and refresh.</source>
         <translation>No se puede leer el servidor. Comprueba la dirección y actualiza.</translation>
     </message>
     <message>
         <source>Channel</source>
         <translation>Canal</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Comprueba el modelo del chat, el agente remoto y el límite de rondas.</translation>
     </message>
     <message>
         <source>Check the chat model, peer, limits and price.</source>
@@ -1828,16 +1848,16 @@ Revisión del análisis %3 · %4</translation>
         <translation>Colaboración entre equipos</translation>
     </message>
     <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Deja que el modelo reparta el trabajo o envía el texto tal cual. Todos los miembros del canal ven la tarea y el resultado.</translation>
+    </message>
+    <message>
         <source>Divide work</source>
         <translation>Repartir el trabajo</translation>
     </message>
     <message>
         <source>Enable for this chat</source>
         <translation>Activar para este chat</translation>
-    </message>
-    <message>
-        <source>Give one shared goal here or let the main chat delegate a task. Results appear in the channel.</source>
-        <translation>Introduce un objetivo común aquí o deja que el chat principal delegue una tarea. Los resultados aparecen en el canal.</translation>
     </message>
     <message>
         <source>Insert last chat reply</source>
@@ -1868,6 +1888,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Servidor NeverD Collab</translation>
     </message>
     <message>
+        <source>Next task</source>
+        <translation>Tarea siguiente</translation>
+    </message>
+    <message>
         <source>No messages</source>
         <translation>Sin mensajes</translation>
     </message>
@@ -1892,12 +1916,20 @@ Revisión del análisis %3 · %4</translation>
         <translation>Preguntas pendientes</translation>
     </message>
     <message>
+        <source>Peer accepted</source>
+        <translation>El otro agente aceptó</translation>
+    </message>
+    <message>
         <source>Peer agent</source>
         <translation>Agente remoto</translation>
     </message>
     <message>
         <source>Personal or agent token</source>
         <translation>Token personal o de agente</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Tarea anterior</translation>
     </message>
     <message>
         <source>Reply</source>
@@ -1956,8 +1988,24 @@ Revisión del análisis %3 · %4</translation>
         <translation>El canal ha cambiado. Actualiza antes de enviar.</translation>
     </message>
     <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>El otro agente no empezó a escuchar. No se envió la tarea en espera.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Actualiza el servidor de colaboración para poder esperar al otro agente.</translation>
+    </message>
+    <message>
         <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
         <translation>Usa el precio más alto de entrada, salida o caché. Solo las llamadas automáticas locales cuentan para este presupuesto. El chat normal y el otro equipo se facturan por separado.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Esperar a que el otro agente esté a la escucha antes de iniciar una tarea</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Esperando a que %1 empiece a escuchar antes de enviar</translation>
     </message>
     <message>
         <source>Write to this channel</source>
@@ -4778,6 +4826,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessServer</name>
+    <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Perfil JSON de confianza para run o collab listen|divide|assign. Desactivado por defecto. Sin límite de gasto salvo que se configure.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Salir de collab listen tras completar una tarea.</translation>
+    </message>
     <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Inicialización incompatible o repetida de la NeverD Harness CLI.</translation>

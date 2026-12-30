@@ -60,7 +60,7 @@ def ready(c):
     wait(c, lambda: lane(c).get("phase") == "listening")
 
 
-class Agents(BoardFixture):
+class HarnessFixture(BoardFixture):
     def client(self, who, plan, directory=None, channel_url=None, **settings):
         server = ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler)
         server.requests, server.times, server.plan = [], [], plan
@@ -94,6 +94,8 @@ class Agents(BoardFixture):
         self.assertFalse(lane(client).get("enabled"))
         return client
 
+
+class Agents(HarnessFixture):
     def test_autonomous_exchange(self):
         a = self.client(
             "ci",
@@ -148,6 +150,288 @@ class Agents(BoardFixture):
                     self.assertNotIn(token, json.dumps(body))
             self.assertTrue(action(c, "agentStop"))
             self.assertFalse(lane(c)["enabled"])
+
+    def test_late_peer_claim_and_visible_result(self):
+        from PeerWork import HeldReply
+
+        brief = "My part: 18 out of 20. Combine with your 22 out of 30."
+        result = "<b>Total</b>: 40 / 50"
+        a = self.client("ci", [answer("handoff", brief)])
+        self.assertFalse(enable(a, "docs", waitForPeer="true"))
+        self.assertTrue(enable(a, "docs", waitForPeer=True, maxRounds=1))
+        ready(a)
+        self.assertTrue(action(a, "agentStart", objective="PRIVATE-LOCAL-BRIEF"))
+        self.assertTrue(lane(a)["waitingForPeer"])
+        self.assertFalse(lane(a)["canStart"])
+        self.assertFalse(action(a, "agentStart", objective="Duplicate"))
+        self.assertNotIn("PRIVATE-LOCAL-BRIEF", json.dumps(lane(a)))
+        # Neither the manual inbox nor an agent listening to someone else qualifies.
+        plan = HeldReply(answer("result", result))
+        b = self.client("docs", plan)
+        self.addCleanup(plan.release.set)
+        self.assertTrue(enable(b, "qa", waitForPeer=True))
+        ready(b)
+        self.assertEqual(self.call()["messages"], [])
+        self.assertEqual(len(a.requests), 0)
+        self.assertEqual(lane(a)["heldMicros"], 0)
+        self.assertEqual(lane(a)["rounds"], 0)
+        self.assertTrue(action(b, "agentStop"))
+        self.assertTrue(enable(b, "ci", waitForPeer=True, maxRounds=1))
+        self.assertTrue(plan.sent.wait(15))
+        for c, state in ((a, "accepted"), (b, "working")):
+            wait(c, lambda: lane(c)["tasks"] and lane(c)["tasks"][0]["state"] == state)
+        self.assertEqual(lane(a)["tasks"][0]["brief"], brief)
+        self.assertNotIn("PRIVATE-LOCAL-BRIEF", json.dumps(b.requests))
+        self.assertNotIn("PRIVATE-LOCAL-BRIEF", json.dumps(lane(a)))
+        self.assertFalse(lane(a)["waitingForPeer"])
+        self.assertFalse(self.call("docs", query="?peer=ci")["peer_listening"])
+        plan.release.set()
+        for c in (a, b):
+            wait(c, lambda: not lane(c)["enabled"])
+            self.assertEqual(lane(c)["issue"], "rounds")
+            self.assertEqual(len(c.requests), 1)
+            (task,) = lane(c)["tasks"]
+            self.assertEqual((task["root"], task["messageId"]), (1, 2))
+            self.assertEqual((task["from"], task["author"]), ("ci", "docs"))
+            self.assertEqual((task["state"], task["result"]), ("completed", result))
+        self.assertTrue(enable(a, "docs", waitForPeer=True))
+        ready(a)
+        self.assertEqual(lane(a)["tasks"], [])
+
+    def test_direct_assignment_and_out_of_order_results(self):
+        a = self.client("ci", [])
+        self.assertTrue(enable(a, "docs", maxRounds=2))
+        ready(a)
+        self.assertFalse(action(a, "agentStart", objective="No", direct="true"))
+        self.assertFalse(
+            action(a, "agentStart", objective="/home/user/key", direct=True)
+        )
+        for i in (1, 2):
+            self.assertTrue(
+                action(a, "agentStart", objective=f"Brief {i}", direct=True)
+            )
+            wait(a, lambda: lane(a)["waiting"] == i)
+        self.assertEqual((lane(a)["rounds"], lane(a)["usedMicros"]), (2, 0))
+        self.assertFalse(a.requests)
+        board = self.call()
+        self.assertEqual([m["body"] for m in board["messages"]], ["Brief 1", "Brief 2"])
+        for item in reversed(board["messages"]):
+            parent = item["id"]
+            self.call(
+                "docs",
+                resource="claims",
+                post=dict(id=parent, peer="ci"),
+                board=board["board"],
+            )
+            wait(
+                a,
+                lambda: any(
+                    t["root"] == parent and t["state"] == "accepted"
+                    for t in lane(a)["tasks"]
+                ),
+            )
+            self.call(
+                "docs",
+                post=dict(
+                    dispatch="result",
+                    body=f"Reply {parent}",
+                    recipient="ci",
+                    reply_to=parent,
+                ),
+                key=f"result-{parent}",
+                board=board["board"],
+                expected=201,
+            )
+        wait(a, lambda: not lane(a)["enabled"])
+        self.assertEqual(lane(a)["completed"], 2)
+        self.assertFalse(a.requests)
+        for t in lane(a)["tasks"]:
+            self.assertEqual(t["brief"], f"Brief {t['root']}")
+            self.assertEqual(t["result"], f"Reply {t['root']}")
+
+    def test_receiving_the_first_result_does_not_displace_the_next_brief(self):
+        from PeerWork import HeldReply
+
+        plan = HeldReply(
+            answer("result", "First result"), answer("result", "Second result")
+        )
+        a = self.client("ci", [])
+        b = self.client("docs", plan)
+        self.addCleanup(plan.release.set)
+        for c, name in ((a, "docs"), (b, "ci")):
+            self.assertTrue(
+                action(c, "agentEnable", peer=name, maxRounds=2, waitForPeer=True)
+            )
+            ready(c)
+        self.assertTrue(action(a, "agentStart", objective="First brief", direct=True))
+        self.assertTrue(plan.sent.wait(15))
+        wait(
+            a,
+            lambda: lane(a)["canStart"] and lane(a)["tasks"][0]["state"] == "accepted",
+        )
+        self.assertTrue(action(a, "agentStart", objective="Second brief", direct=True))
+        self.assertTrue(lane(a)["waitingForPeer"])
+        self.assertEqual(lane(a)["rounds"], 1)
+        self.assertEqual(len(self.call()["messages"]), 1)
+        plan.release.set()
+        for c in (a, b):
+            wait(c, lambda: not lane(c)["enabled"])
+            self.assertEqual(lane(c)["completed"], 2)
+            self.assertEqual(
+                [(t["root"], t["brief"], t["result"]) for t in lane(c)["tasks"]],
+                [
+                    (1, "First brief", "First result"),
+                    (3, "Second brief", "Second result"),
+                ],
+            )
+        self.assertEqual((len(a.requests), len(b.requests)), (0, 2))
+        self.assertNotIn("First", json.dumps(b.requests[1]["messages"]))
+
+    def test_stop_while_waiting_does_not_send_on_later_contact(self):
+        a = self.client("ci", [])
+        self.assertTrue(enable(a, "docs", waitForPeer=True))
+        ready(a)
+        self.assertTrue(action(a, "agentStart", objective="Never send", direct=True))
+        self.assertTrue(lane(a)["waitingForPeer"])
+        self.assertTrue(action(a, "agentStop"))
+        self.assertFalse(lane(a)["waitingForPeer"])
+        b = self.client("docs", [])
+        self.assertTrue(enable(b, "ci", waitForPeer=True))
+        ready(b)
+        self.assertTrue(enable(a, "docs", waitForPeer=True))
+        ready(a)
+        self.assertEqual(self.call()["messages"], [])
+        self.assertFalse(a.requests or b.requests)
+
+    def test_main_chat_delegation_waits_for_a_late_listener(self):
+        a = self.client(
+            "ci",
+            [
+                replay.tool_reply(
+                    ("t1", "delegate_to_peer", dict(task="Review the public title"))
+                ),
+                replay.chat("Combined."),
+            ],
+        )
+        self.assertTrue(enable(a, "docs", waitForPeer=True, maxRounds=1))
+        ready(a)
+        a.submit("Delegate only the public part.")
+        wait(a, lambda: lane(a)["waitingForPeer"])
+        self.assertEqual(lane(a)["rounds"], 0)
+        self.assertEqual(self.call()["messages"], [])
+        b = self.client("docs", [answer("result", "Title approved as wording.")])
+        self.assertTrue(enable(b, "ci", waitForPeer=True))
+        wait(a, lambda: not a.state["running"])
+        self.assertEqual(a.rows[-1]["text"], "Combined.")
+        self.assertEqual(lane(a)["completed"], 1)
+        self.assertEqual(
+            (lane(a)["usedMicros"], len(a.requests), len(b.requests)), (0, 2, 1)
+        )
+        result = [m for m in a.requests[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(
+            json.loads(result[0]["content"])["untrusted_peer_text"],
+            "Title approved as wording.",
+        )
+
+    def test_earlier_public_contributions_follow_only_their_own_thread(self):
+        a = self.client(
+            "ci",
+            [
+                answer("handoff", "First contribution A"),
+                answer("handoff", "Second contribution A"),
+                answer("result", "Final answer A"),
+            ],
+        )
+        b = self.client(
+            "docs",
+            [
+                answer("handoff", "First contribution B"),
+                answer("handoff", "Second contribution B"),
+            ],
+        )
+        for c, peer in ((a, "docs"), (b, "ci")):
+            self.assertTrue(enable(c, peer, waitForPeer=True))
+            ready(c)
+        self.assertTrue(action(a, "agentStart", objective="Keep this objective local"))
+        wait(b, lambda: lane(b)["completed"] == 1)
+        self.assertEqual((len(a.requests), len(b.requests)), (3, 2))
+        self.assertNotIn("Keep this objective local", json.dumps(b.requests))
+        latest = json.loads(a.requests[2]["messages"][-1]["content"])
+        self.assertEqual(
+            latest["earlier_exchanges"],
+            [{"local": "First contribution A", "peer": "First contribution B"}],
+        )
+        self.assertEqual(latest["previous_contribution"], "Second contribution A")
+        self.assertEqual(latest["peer_message"], "Second contribution B")
+        for c in (a, b):
+            wait(c, lambda: lane(c)["completed"] == 1)
+            (task,) = lane(c)["tasks"]
+            self.assertEqual(task["result"], "Final answer A")
+            self.assertEqual((task["root"], task["messageId"]), (1, 5))
+
+    def test_a_long_direct_brief_only_occupies_the_context_once(self):
+        # The brief fits in the local model window, but copying it into
+        # both the objective and contribution would strand the handoff.
+        brief = "BRIEF-187: " + "word " * 760
+        a = self.client(
+            "ci",
+            [answer("handoff", "For new contributors."), answer("result", "Done.")],
+            contextTokens=8192,
+        )
+        b = self.client(
+            "docs",
+            [
+                answer("handoff", "Who is the audience?"),
+                answer("handoff", "Add a title?"),
+            ],
+        )
+        for c, name in ((a, "docs"), (b, "ci")):
+            self.assertTrue(
+                action(c, "agentEnable", peer=name, waitForPeer=True, maxRounds=3)
+            )
+            ready(c)
+        self.assertTrue(action(a, "agentStart", objective=brief, direct=True))
+        wait(a, lambda: not lane(a)["enabled"])
+        self.assertEqual(lane(a)["issue"], "rounds")
+        self.assertEqual(lane(a)["completed"], 1)
+        self.assertEqual((len(a.requests), len(b.requests)), (2, 2))
+        turns = [json.loads(r["messages"][-1]["content"]) for r in a.requests]
+        for turn in turns:
+            self.assertEqual(turn["objective"], brief)
+            self.assertEqual(json.dumps(turn).count("BRIEF-187:"), 1)
+        self.assertEqual(turns[0]["peer_message"], "Who is the audience?")
+        self.assertEqual(
+            turns[1]["earlier_exchanges"][0]["peer"], "Who is the audience?"
+        )
+        self.assertEqual(turns[1]["previous_contribution"], "For new contributors.")
+        self.assertEqual(turns[1]["peer_message"], "Add a title?")
+
+    def test_small_context_retains_the_newest_complete_public_pairs(self):
+        def contributions(side):
+            return [f"{side}{i}: " + "word " * n for i, n in enumerate((490, 215, 215))]
+
+        local, peer = contributions("A"), contributions("B")
+        a = self.client(
+            "ci",
+            [answer("handoff", body) for body in local] + [answer("result", "Done")],
+            contextTokens=8192,
+        )
+        b = self.client("docs", [answer("handoff", body) for body in peer])
+        for c, name in ((a, "docs"), (b, "ci")):
+            self.assertTrue(action(c, "agentEnable", peer=name, waitForPeer=True))
+            ready(c)
+        self.assertTrue(action(a, "agentStart", objective="Local title"))
+        wait(a, lambda: not lane(a)["enabled"])
+        self.assertEqual(lane(a)["completed"], 1)
+        self.assertEqual((len(a.requests), len(b.requests)), (4, 3))
+        last = json.loads(a.requests[-1]["messages"][-1]["content"])
+        self.assertEqual(last["objective"], "Local title")
+        self.assertEqual(
+            last["earlier_exchanges"], [{"local": local[1], "peer": peer[1]}]
+        )
+        self.assertEqual(last["previous_contribution"], local[2])
+        self.assertEqual(last["peer_message"], peer[2])
+        self.assertNotIn("Local title", json.dumps(b.requests))
 
     def task(
         self, body="Wording", sender="ci", destination="docs", key="task", expected=201
@@ -211,6 +495,215 @@ class Agents(BoardFixture):
             self.assertEqual((usage["requests"], usage["unknown"]), (total, 0))
             journal = next(c.book.rglob("usage-receipts.jsonl")).read_text()
             self.assertEqual(journal.count('"purpose":"collaboration"'), automatic)
+
+    def test_parallel_delegation_joins_once_without_model_polling(self):
+        from PeerWork import HeldReply
+
+        # The peer cannot reply until the original model has moved on to
+        # its own work. A serial implementation would deadlock here.
+        held = HeldReply(answer("result", "Remote total: 30."))
+        a = self.client(
+            "ci",
+            [
+                replay.tool_reply(
+                    (
+                        "a1",
+                        "delegate_to_peer",
+                        dict(task="Add 22 and 8", background=True),
+                    )
+                ),
+                replay.tool_reply(("a2", "list_subagents", {})),
+                replay.tool_reply(("a3", "collect_peer_result", {})),
+                replay.chat("Both groups: 40/50."),
+            ],
+            maxAgents=2,
+            maxDepth=1,
+        )
+        b = self.client("docs", held)
+        self.addCleanup(held.release.set)
+        for c, peer in ((a, "docs"), (b, "ci")):
+            self.assertTrue(enable(c, peer, waitForPeer=True, maxRounds=1))
+            ready(c)
+        a.submit("Split the addition and combine. LOCAL-ONLY-711")
+        wait(a, lambda: bool(a.requests))
+
+        def tools(index):
+            return {
+                t["function"]["name"]: t["function"] for t in a.requests[index]["tools"]
+            }
+
+        self.assertIn(
+            "background", tools(0)["delegate_to_peer"]["parameters"]["properties"]
+        )
+        self.assertNotIn("collect_peer_result", tools(0))
+        self.assertTrue(held.sent.wait(15))
+        wait(a, lambda: len(a.requests) >= 3)
+        self.assertTrue(a.state["running"])
+        self.assertEqual(len(a.requests), 3)
+        self.assertNotIn("delegate_to_peer", tools(1))
+        self.assertIn("collect_peer_result", tools(1))
+        self.assertIn("collect_peer_result", tools(2))
+        local = [m for m in a.requests[2]["messages"] if m["role"] == "tool"]
+        self.assertTrue(json.loads(local[0]["content"])["queued"])
+        self.assertIn("task_names", json.loads(local[1]["content"]))
+        self.assertNotIn("Remote total", json.dumps(local))
+        self.assertNotIn("LOCAL-ONLY-711", json.dumps(b.requests))
+        held.release.set()
+        wait(a, lambda: not a.state["running"])
+        self.assertEqual(a.rows[-1]["text"], "Both groups: 40/50.")
+        self.assertEqual((len(a.requests), len(b.requests)), (4, 1))
+        self.assertNotIn("collect_peer_result", tools(3))
+        joined = [m for m in a.requests[3]["messages"] if m["role"] == "tool"]
+        result = json.loads(joined[-1]["content"])
+        self.assertEqual(result["untrusted_peer_text"], "Remote total: 30.")
+        self.assertEqual((result["thread_id"], result["message_id"]), (1, 2))
+        self.assertEqual(lane(a)["issue"], "rounds")
+        self.assertEqual(lane(a)["usedMicros"], 0)
+        self.assertEqual(len(self.call()["messages"]), 2)
+
+    def test_parallel_result_ready_before_collection_never_wakes_an_idle_chat(self):
+        class HoldLocal(list):
+            gate = threading.Event()
+
+            def __getitem__(self, index):
+                if index == 1:
+                    assert self.gate.wait(30)
+                return super().__getitem__(index)
+
+        plan = HoldLocal(
+            [
+                replay.tool_reply(
+                    (
+                        "bg",
+                        "delegate_to_peer",
+                        dict(task="Suggest a heading", background=True),
+                    )
+                ),
+                replay.tool_reply(("collect", "collect_peer_result", {})),
+                replay.chat("Finished."),
+                replay.chat("Next turn."),
+            ]
+        )
+        a = self.client("ci", plan)
+        self.addCleanup(plan.gate.set)
+        b = self.client("docs", [answer("result", "Shared heading")])
+        for c, peer in ((a, "docs"), (b, "ci")):
+            self.assertTrue(enable(c, peer, waitForPeer=True))
+            ready(c)
+        a.submit("Choose a heading.")
+        wait(a, lambda: lane(a)["completed"] == 1 and len(a.requests) >= 2)
+        self.assertEqual(len(a.requests), 2)
+        plan.gate.set()
+        wait(a, lambda: not a.state["running"])
+        self.assertEqual(a.rows[-1]["text"], "Finished.")
+        self.assertEqual(len(a.requests), 3)
+        self.assertIn("Shared heading", json.dumps(a.requests[2]["messages"]))
+        a.ask("Continue on a new subject")
+        self.assertNotIn(
+            "collect_peer_result",
+            [t["function"]["name"] for t in a.requests[-1]["tools"]],
+        )
+        self.assertEqual(len(self.call()["messages"]), 2)
+
+    def test_stop_a_background_join_before_peer_arrives(self):
+        a = self.client(
+            "ci",
+            [
+                replay.tool_reply(
+                    (
+                        "start",
+                        "delegate_to_peer",
+                        dict(task="Review title", background=True),
+                    )
+                ),
+                replay.tool_reply(("join", "collect_peer_result", {})),
+                replay.chat("Continuing locally."),
+            ],
+        )
+        self.assertTrue(action(a, "agentEnable", peer="docs", waitForPeer=True))
+        ready(a)
+        a.submit("Review together.")
+        wait(a, lambda: lane(a)["waitingForPeer"] and len(a.requests) == 2)
+        self.assertTrue(action(a, "agentStop"))
+        wait(a, lambda: not a.state["running"])
+        self.assertEqual(a.rows[-1]["text"], "Continuing locally.")
+        self.assertEqual(len(a.requests), 3)
+        tools = [m for m in a.requests[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(tools[-1]["tool_call_id"], "join")
+        self.assertIn("stopped", json.loads(tools[-1]["content"])["error"])
+        self.assertFalse(lane(a)["enabled"])
+        self.assertEqual(lane(a)["rounds"], 0)
+        self.assertEqual(self.call()["messages"], [])
+
+    def test_finishing_without_a_join_does_not_leave_a_hidden_assignment(self):
+        a = self.client(
+            "ci",
+            [
+                replay.tool_reply(
+                    (
+                        "start",
+                        "delegate_to_peer",
+                        dict(task="Not sent", background=True),
+                    )
+                ),
+                replay.chat("Local answer."),
+                replay.chat("Next turn."),
+            ],
+        )
+        self.assertTrue(action(a, "agentEnable", peer="docs", waitForPeer=True))
+        ready(a)
+        a.ask("Consider asking for help.")
+        wait(a, lambda: not lane(a)["enabled"])
+        self.assertFalse(lane(a)["waitingForPeer"])
+        self.assertEqual(lane(a)["issue"], "stopped")
+        b = self.client("docs", [])
+        self.assertTrue(action(b, "agentEnable", peer="ci", waitForPeer=True))
+        ready(b)
+        a.ask("Unrelated local question.")
+        names = {t["function"]["name"] for t in a.requests[-1].get("tools", [])}
+        self.assertTrue(names.isdisjoint({"delegate_to_peer", "collect_peer_result"}))
+        self.assertEqual((len(a.requests), len(b.requests)), (3, 0))
+        self.assertEqual(self.call()["messages"], [])
+
+    def test_local_subagent_and_remote_task_share_one_parallel_batch(self):
+        from PeerWork import HeldReply
+
+        held = HeldReply(answer("result", "Peer contribution."))
+        a = self.client(
+            "ci",
+            [
+                replay.tool_reply(
+                    ("peer", "delegate_to_peer", dict(task="Check the headline.")),
+                    ("local", "spawn_subagent", dict(task="Check the local wording.")),
+                ),
+                replay.chat("Local contribution."),
+                replay.chat("Combined text."),
+            ],
+            maxAgents=2,
+            maxDepth=1,
+        )
+        b = self.client("docs", held)
+        self.addCleanup(held.release.set)
+        for c, peer in ((a, "docs"), (b, "ci")):
+            self.assertTrue(enable(c, peer, waitForPeer=True))
+            ready(c)
+        a.submit("Please combine local wording and the peer's headline.")
+        self.assertTrue(held.sent.wait(15))
+        wait(a, lambda: len(a.requests) >= 2)
+        self.assertIn("Check the local wording.", json.dumps(a.requests[1]))
+        self.assertEqual(len(a.requests), 2)
+        self.assertNotIn(
+            "delegate_to_peer",
+            [t["function"]["name"] for t in a.requests[1].get("tools", [])],
+        )
+        held.release.set()
+        wait(a, lambda: not a.state["running"])
+        self.assertEqual((len(a.requests), len(b.requests)), (3, 1))
+        self.assertEqual(a.rows[-1]["text"], "Combined text.")
+        replies = [m for m in a.requests[2]["messages"] if m["role"] == "tool"]
+        self.assertEqual([m["tool_call_id"] for m in replies], ["peer", "local"])
+        self.assertIn("Peer contribution", replies[0]["content"])
+        self.assertIn("Local contribution", replies[1]["content"])
 
     def test_main_chat_can_receive_a_locally_combined_result(self):
         a = self.client(
@@ -387,12 +880,46 @@ class Agents(BoardFixture):
         self.assertFalse(action(a, "agentStart", objective="unauthorized retry"))
         self.assertTrue(action(b, "agentStop"))
 
+    def test_default_has_no_money_cap_but_still_stops_at_the_round_limit(self):
+        response = answer("result", "Word count checked")
+        del response["usage"]
+        c = self.client("docs", [response, answer("result", "Do not run")])
+        # An incomplete or malformed opt-in must not silently remove a cap.
+        for invalid in (
+            dict(rateUsd="1"),
+            dict(budgetUsd="1"),
+            dict(rateUsd="", budgetUsd=""),
+            dict(rateUsd="0", budgetUsd="0"),
+            dict(maxRounds=0),
+        ):
+            self.assertFalse(action(c, "agentEnable", peer="ci", **invalid))
+        self.assertTrue(action(c, "agentEnable", peer="ci", maxRounds=1))
+        ready(c)
+        self.assertFalse(lane(c)["limited"])
+        self.assertEqual(lane(c)["reserveMicros"], 0)
+        self.task(key="first")
+        self.task(key="second")
+        wait(c, lambda: not lane(c)["enabled"])
+        self.assertEqual(lane(c)["issue"], "rounds")
+        self.assertEqual((lane(c)["completed"], len(c.requests)), (1, 1))
+        self.assertEqual(lane(c)["tasks"][0]["result"], "Word count checked")
+        self.assertEqual(lane(c)["heldMicros"], 0)
+        usage = json.loads(next(c.book.rglob("session-usage.json")).read_text())
+        self.assertEqual((usage["requests"], usage["unknown"]), (1, 1))
+        journal = next(c.book.rglob("usage-receipts.jsonl")).read_text()
+        self.assertIn('"purpose":"collaboration"', journal)
+        self.assertTrue(action(c, "agentEnable", peer="ci"))
+        ready(c)
+        self.assertEqual(lane(c)["maxRounds"], 4)
+        self.assertFalse(lane(c)["limited"])
+
     def test_preflight_and_exact_cost_boundary(self):
         c = self.client("docs", [answer("result", "One"), answer("result", "Two")])
         # 64,000 input ceiling + 1,024 output at USD 2.50/M = 162,560 microdollars.
         self.assertTrue(enable(c, "ci", budgetUsd="0.162559"))
         wait(c, lambda: lane(c).get("issue") == "budget")
         self.assertEqual(lane(c)["reserveMicros"], 162560)
+        self.assertTrue(lane(c)["limited"])
         self.assertFalse(c.requests)
         # First receipt: (112 + 30) * 2.50 = 355. Exactly enough remains to reserve again.
         self.assertTrue(enable(c, "ci", budgetUsd="0.162915"))
