@@ -15,6 +15,7 @@
 #include "AnalysisProgress.h"
 #include "AnalysisService.h"
 #include "ChooserView.h"
+#include "CodeTextTestAccess.h"
 #include "CodeView.h"
 #include "ComparisonFlowDialog.h"
 #include "ComparisonImpactDialog.h"
@@ -1407,6 +1408,85 @@ private slots:
     QCOMPARE(highlightLockRole(0), ColorRole::HighlightLock1);
     QCOMPARE(highlightLockRole(HighlightLocks::Colors - 1),
              ColorRole::HighlightLock8);
+  }
+
+  void pseudocodeDoubleClickRevealsInlineHelpers() {
+    Session session(QString{});
+    CodeText code(session);
+    code.resize(460, 120);
+    code.show();
+    const QString prelude = QStringLiteral(
+        "#include <stdint.h>\n"
+        "extern void neverd_external(void);\n"
+        "static inline void neverd_x86_write_mxcsr(uint32_t state) {\n"
+        "    __asm__ volatile(\"ldmxcsr %0\" :: \"m\"(state) : \"memory\");\n"
+        "}\n"
+        "static inline __attribute__((target(\"avx\"))) unsigned _BitInt(160) "
+        "neverd_x86_vcvtps2pd_source64(uint64_t bits, uint32_t state) {\n"
+        "    return bits;\n"
+        "}\n");
+    const QString body =
+        QStringLiteral("void caller(void) {\n"
+                       "    neverd_x86_write_mxcsr(0);\n"
+                       "    neverd_x86_write_mxcsr(1);\n"
+                       "    neverd_x86_vcvtps2pd_source64(0, 0);\n"
+                       "    neverd_external();\n"
+                       "}\n");
+    CodeTextTestAccess::showSourcePage(
+        code,
+        {{"text", prelude + body},
+         {"byte_offset", 0},
+         {"library_regions", QJsonArray{}},
+         {"prelude", QJsonObject{{"lines", prelude.count(u'\n')},
+                                 {"end_byte", prelude.toUtf8().size()}}}});
+    QSignalSpy names(&code, &CodeText::nameActivated);
+    const auto doubleClick = [&](const QString &name, int definition) {
+      code.setCursorLine(0);
+      QVERIFY(code.findText(QStringLiteral("void caller"), true));
+      QVERIFY(code.findText(name, true));
+      if (name == QStringLiteral("neverd_x86_write_mxcsr"))
+        QVERIFY(code.findText(name, true)); // Return to the second call.
+      code.horizontalScrollBar()->setValue(0);
+      const QPoint point = code.cursorViewportRect().center() + QPoint(22, 0);
+      QTest::mouseClick(code.viewport(), Qt::LeftButton, Qt::NoModifier, point);
+      QCOMPARE(code.currentToken(), name);
+      const bool folded = code.preludeFolded();
+      const int row = code.cursorLine(), column = code.cursorColumn();
+      const int top = code.verticalScrollBar()->value();
+      QTest::mouseDClick(code.viewport(), Qt::LeftButton, Qt::NoModifier,
+                         point);
+      if (definition < 0) {
+        QVERIFY(!code.canReturnFromHelper());
+        return;
+      }
+      QVERIFY(!code.preludeFolded());
+      QCOMPARE(code.cursorLine(), definition);
+      QCOMPARE(code.currentToken(), name);
+      // The target attribute and return type may be wider than the pane.
+      QVERIFY(
+          code.viewport()->rect().contains(code.cursorViewportRect().center()));
+      QVERIFY(code.canReturnFromHelper());
+      QVERIFY(code.returnFromHelper());
+      QCOMPARE(code.preludeFolded(), folded);
+      QCOMPARE(code.cursorLine(), row);
+      QCOMPARE(code.cursorColumn(), column);
+      QCOMPARE(code.verticalScrollBar()->value(), top);
+      QCOMPARE(code.horizontalScrollBar()->value(), 0);
+      QCOMPARE(code.currentToken(), name);
+      QVERIFY(!code.returnFromHelper());
+    };
+    QVERIFY(code.preludeFolded());
+    doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
+    doubleClick(QStringLiteral("neverd_x86_vcvtps2pd_source64"), 5);
+    code.setPreludeFolded(false);
+    doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
+    QVERIFY(names.isEmpty());
+    code.setPreludeFolded(true);
+    doubleClick(QStringLiteral("neverd_external"), -1);
+    QVERIFY(code.preludeFolded());
+    QCOMPARE(names.size(), 1);
+    QCOMPARE(names.first().first().toString(),
+             QStringLiteral("neverd_external"));
   }
 
   void pseudocodeWordsSplitMemberAccessesAtTheirDot() {

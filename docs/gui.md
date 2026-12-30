@@ -884,7 +884,11 @@ The declarations and an LLVM view's attributes and metadata also carry the gutte
 triangle on their first line, as a brace block does: a click there opens
 them or folds them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
-double-clicking it goes there. Hovering the name of an import a call names
+double-clicking it goes there. Double-click a NeverD inline helper such as
+`neverd_x86_write_mxcsr` to unfold the declarations and jump to its definition
+in the same pane. Press **Esc** to return to the exact call site, restoring
+the scroll position and whether the declarations were folded. Hovering the
+name of an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already
 shows (`int32_t(char* __s1, char* __s2)` on `strcmp`), and under it each
 parameter after where it is passed (`rdi  char *__s1`); the hint goes once the

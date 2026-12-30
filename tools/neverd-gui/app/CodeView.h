@@ -265,14 +265,16 @@ public:
   bool hasEpilogue() const;
   bool epilogueFolded() const;
   void setEpilogueFolded(bool folded);
-  /// The source line that declares type or macro \p name in this code: a
-  /// typedef, struct, union, enum or #define.  Functions are named in the
-  /// binary and navigate there instead.  In LLVM IR, the line that defines a
-  /// global (`@name`), type, value or block (`%name`), attribute group (`#0`)
-  /// or metadata (`!4`).
+  /// The source line declaring a type, macro or NeverD inline helper.
+  /// Image functions navigate to the binary instead. In LLVM IR, the line
+  /// defining a global (`@name`), type, value or block (`%name`), attribute
+  /// group (`#0`) or metadata (`!4`).
   std::optional<int> declarationLine(const QString &name) const;
   /// Show the declaration of \p name, expanding the fold that holds it.
   bool goToDeclaration(const QString &name);
+  /// Inline helpers have no address in the disassembly's jump history.
+  bool canReturnFromHelper() const { return !helperReturns_.isEmpty(); }
+  bool returnFromHelper();
   /// The block address the goto label \p name stands for, with the source
   /// line that defines it, when the shown code defines that label.
   std::optional<std::pair<Address, int>>
@@ -406,6 +408,8 @@ private:
   void rebuildLines(bool append = false);
   /// Position in the displayed text of a line and column.
   int displayPosition(int line, int column) const;
+  /// Scroll horizontally to show the given range on a displayed line.
+  void revealColumns(int line, int begin, int end);
   /// Cursor and optional selection anchor, in the worker's original text.
   std::pair<int, std::optional<int>> sourcePoints() const;
   QString regionAt(const QPoint &position) const;
@@ -539,6 +543,12 @@ private:
     int cursorLine = 0, cursorColumn = 0, topLine = 0;
   };
   std::optional<SourcePlace> placeAfterLoad_;
+  struct HelperReturn {
+    SourcePlace call;
+    int horizontal;
+    bool folded;
+  };
+  QVector<HelperReturn> helperReturns_;
   /// The places keepPlace kept, newest last, with the text they were in.
   struct KeptPlace {
     Address address = 0, function = 0;
@@ -550,6 +560,7 @@ private:
   /// The place kept at \p address, if the code is shown as it was then.
   const KeptPlace *keptPlace(Address address) const;
   SourcePlace currentPlace() const;
+  void restorePlace(SourcePlace place);
   /// The first shown line at or after a source line.
   int shownLine(int sourceLine) const;
   QString representation_, status_, highlight_;
@@ -681,6 +692,8 @@ private:
   struct Declarations {
     /// Types and macros, by their source lines.
     QHash<QString, int> types;
+    /// Inline helper definitions emitted alongside the function.
+    QHash<QString, int> helpers;
     /// Functions declared with an assembler label: source line and symbol.
     QHash<QString, std::pair<int, QString>> linked;
     /// Globals declared at image addresses.

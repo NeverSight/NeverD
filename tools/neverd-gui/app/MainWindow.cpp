@@ -3231,7 +3231,14 @@ void MainWindow::connectActions() {
   on(ActionId::EditCallType, [this] { editCallType(); });
   on(ActionId::EditResetCallTypes, [this] { editCallType(true); });
   on(ActionId::EditConvertToStruct, [this] { convertToStruct(); });
-  on(ActionId::JumpBack, [this] { navigateHistory(false); });
+  on(ActionId::JumpBack, [this] {
+    if (auto *view = focusedCodeView();
+        view && view->text()->returnFromHelper()) {
+      ++codeNavigationSerial_;
+      return;
+    }
+    navigateHistory(false);
+  });
   on(ActionId::JumpForward, [this] { navigateHistory(true); });
   on(ActionId::JumpNextFunction, [this] { stepFunction(true); });
   on(ActionId::JumpPreviousFunction, [this] { stepFunction(false); });
@@ -3793,7 +3800,10 @@ void MainWindow::updateActions() {
          loaded && !focusedCodeView() &&
              (hexActive_ ? hex_->byteSelection().has_value()
                          : !disassembly_->graphMode() && location));
-  enable(ActionId::JumpBack, loaded && disassembly_->canGoBack());
+  CodeView *code = focusedCodeView();
+  enable(ActionId::JumpBack,
+         loaded && (disassembly_->canGoBack() ||
+                    (code && code->text()->canReturnFromHelper())));
   enable(ActionId::JumpForward, loaded && disassembly_->canGoForward());
   // Review tabs own independent edit histories. A window shortcut must
   // never undo a native rename behind the active comparison or plan.
@@ -3887,7 +3897,6 @@ void MainWindow::updateActions() {
   enable(ActionId::EditDefineCode, dataItems && !focusedCodeView());
   const bool operandFormats =
       location && !session_.readOnly() && session_.keepsOperandFormats();
-  CodeView *code = focusedCodeView();
   // A pseudocode window's numbers take the bases; offsets, signs and
   // complements are the disassembly's.
   const bool codeNumbers = code && loaded && !session_.readOnly() &&
