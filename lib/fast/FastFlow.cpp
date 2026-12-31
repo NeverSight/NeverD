@@ -947,8 +947,9 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   // A single block has neither another exit nor a join to reconsider.
   if (Graph.Order.size() < 2 || ReturnsNothing || StackResult >= 0 ||
       Body.OpaqueFloating || Body.UnverifiedReturn || Body.StoppedAtGap ||
-      !Body.Unknowns.empty() || Integer == UINT32_MAX || Float == UINT32_MAX ||
-      CellIndex[Integer] >= 64 || CellIndex[Float] >= 64)
+      !Body.Unknowns.empty() || Integer == UINT32_MAX ||
+      CellIndex[Integer] >= 64 ||
+      (Float != UINT32_MAX && CellIndex[Float] >= 64))
     return;
 
   // Only a cell read before any write to it can be a forwarded argument.
@@ -973,14 +974,19 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         clearedResults(Id) || (Last[Id] && !Returns) ||
         (!Statements.empty() && Statements.back().hasUnknownSuccessor()))
       return;
+    IntegerInput |=
+        (B.ResultUses[0] & ResultReadFirst) && !writtenOnEntry(Id, Integer);
+    IntegerExit |= Returns && (IntegerUnread[Id] & SomePath);
+    // An integer-only convention can also return its first argument
+    // unchanged. There is no floating result to distinguish from it.
+    if (Float == UINT32_MAX)
+      continue;
     const Value Condition =
         !Statements.empty() && Statements.back().Kind == StatementKind::Branch
             ? Statements.back().A
             : NoValue;
     FloatInput |=
         (B.ResultUses[1] & ResultReadFirst) && !writtenOnEntry(Id, Float);
-    IntegerInput |=
-        (B.ResultUses[0] & ResultReadFirst) && !writtenOnEntry(Id, Integer);
     if (Dedicated && (B.ResultUses[0] & ResultWritten)) {
       for (const CellValue &C : Body.outs(B)) {
         if (C.Cell != Integer)
@@ -1092,7 +1098,6 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
     AllFloat &= (FloatUnread[Id] & AllPaths) != 0;
     ClearFloat |=
         (FloatUnread[Id] & AllPaths) && !(IntegerUnread[Id] & SomePath);
-    IntegerExit |= (IntegerUnread[Id] & SomePath) != 0;
     FloatExit |= (FloatUnread[Id] & SomePath) != 0;
     IntegerWritten |= writtenBefore(Id, Integer);
     FloatWritten |= writtenBefore(Id, Float);
