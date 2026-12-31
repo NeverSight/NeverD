@@ -970,10 +970,40 @@ struct State : IntegerLiftState {
     Audited = true;
   }
 
+  void compareBounds(const Operand &A, const Operand &B, uint16_t Bytes) {
+    if (CPU != Core::M68020 || (Bytes != 1 && Bytes != Word && Bytes != Long) ||
+        A.type != M68K_OP_MEM || A.address_mode == M68K_AM_REGI_ADDR_POST_INC ||
+        A.address_mode == M68K_AM_REGI_ADDR_PRE_DEC || B.type != M68K_OP_REG ||
+        (!isData(B.reg) && !isAddress(B.reg)))
+      refuse();
+    const auto Base = addressOf(A);
+    const uint16_t Width = isAddress(B.reg) ? Long : Bytes;
+    const auto Lower = resize(load(Base, Bytes), Width, true);
+    const auto Upper = resize(load(add(Base, Bytes), Bytes), Width, true);
+    const auto Value = resize(full(B.reg), Width);
+    // Translate the lower bound to zero at the comparison width. This
+    // covers signed and unsigned intervals, including ones crossing zero.
+    const auto Range = op(NdOp::INT_SUB, Upper, Lower);
+    const auto Offset = op(NdOp::INT_SUB, Value, Lower);
+    emit(NdOp::INT_LESS, flag(C), {Range, Offset});
+    emit(NdOp::BOOL_OR, flag(Z),
+         {op(NdOp::INT_EQUAL, Lower, Value, 1),
+          op(NdOp::INT_EQUAL, Upper, Value, 1)});
+    for (const auto Bit : {N, V})
+      assign(flag(Bit), literal(0, 1));
+    if (I.id == M68K_INS_CHK2)
+      emitIntrinsic(Intrinsic::M68KCheckBounds, {}, {flag(C)});
+    undefinedBit(N);
+    undefinedBit(V);
+    Audited = true;
+  }
+
   void binary(uint16_t Bytes) {
     if (isBitOperation(I.id))
       return bitOperation();
     const Operand &A = D.operands[0], &B = D.operands[1];
+    if (I.id == M68K_INS_CMP2 || I.id == M68K_INS_CHK2)
+      return compareBounds(A, B, Bytes);
     if (B.type == M68K_OP_REG && B.reg == M68K_REG_CCR)
       return writeCCR(A, Bytes);
     if (I.id == M68K_INS_MOVE && A.type == M68K_OP_REG &&

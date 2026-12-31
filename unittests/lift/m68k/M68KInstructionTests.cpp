@@ -612,6 +612,85 @@ TEST_F(M68KInstruction, ConditionalTrapsRejectMismatchedPhysicalDetails) {
   EXPECT_TRUE(Ops.empty());
 }
 
+TEST_F(M68KInstruction, ComparePairsAcceptBothBoundsAndWrappedIntervals) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  CPU.setRegister(A0, Base + 1);
+  CPU.setRegister(m68k::X, 1);
+  for (const auto &Pair :
+       {std::pair{0xfe, 2}, std::pair{2, 0xfe}, std::pair{0x80, 0x80}}) {
+    const auto [Lower, Upper] = Pair;
+    Data[1] = Lower;
+    Data[2] = Upper;
+    for (int I = 0; I < 256; ++I) {
+      SCOPED_TRACE(I);
+      const bool Inside =
+          Lower <= Upper ? I >= Lower && I <= Upper : I >= Lower || I <= Upper;
+      const auto Value = 0x12340000u + I;
+      CPU.setRegister(D0, Value);
+      ASSERT_TRUE(execute({0, 0xd0, 0, 0})); // CMP2.B (A0),D0
+      ASSERT_EQ(CPU.getRegister(m68k::Z), I == Lower || I == Upper);
+      ASSERT_EQ(CPU.getRegister(m68k::C), !Inside);
+      ASSERT_EQ(CPU.getRegister(m68k::X), 1u);
+      ASSERT_EQ(execute({0, 0xd0, 8, 0}), Inside); // CHK2.B (A0),D0
+      EXPECT_EQ(CPU.getRegister(m68k::C), !Inside);
+      EXPECT_EQ(CPU.getRegister(D0), Value);
+      EXPECT_EQ(CPU.getRegister(A0), Base + 1);
+    }
+  }
+}
+
+TEST_F(M68KInstruction, AddressBoundsSignExtendAndReadTheUpperBoundOnce) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write16be(Data.data() + 60, 0xfffe);
+  llvm::support::endian::write16be(Data.data() + 62, 2);
+  CPU.setRegister(A0, Base + 60);
+  const auto A1 = m68k::address(1);
+  for (uint32_t Value : {0xfffffffeu, 0xffffffffu, 0u, 2u, 0xfffeu, 0x10001u}) {
+    CPU.setRegister(A1, Value);
+    ASSERT_TRUE(execute({2, 0xd0, 0x90, 0})); // CMP2.W (A0),A1
+    EXPECT_EQ(CPU.getRegister(m68k::C), Value > 2 && Value < 0xfffffffeu);
+    EXPECT_EQ(CPU.getRegister(m68k::Z), Value == 2 || Value == 0xfffffffeu);
+    unsigned Loads = 0;
+    for (const auto &Op : Ops)
+      if (Op.Opcode == NdOp::LOAD) {
+        ++Loads;
+        EXPECT_EQ(Op.Output.Size, 2u);
+      }
+    EXPECT_EQ(Loads, 2u);
+  }
+  CPU.setRegister(A0, Base + 62);
+  EXPECT_FALSE(execute({2, 0xd0, 0x90, 0}));
+}
+
+TEST_F(M68KInstruction, BoundsExposeOnlyNVAsUndefinedAndUseExtensionPC) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data(), 0x7fffffff);
+  llvm::support::endian::write32be(Data.data() + 4, 0x80000000);
+  CPU.setRegister(D1, 0x80000000);
+  for (uint8_t Form : {0x10, 0x18}) {
+    const uint8_t Code[] = {4, 0xfa, Form, 0, 0x0f, 0xfc};
+    ASSERT_TRUE(execute(Code));
+    EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+    EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+    DecodedInsn Insn;
+    ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+    Ops.clear();
+    LowUndefinedTransfer Transfer;
+    Dec.liftWithUndefinedTransfer(Insn, Ops, {}, {}, Transfer);
+    ASSERT_TRUE(Transfer.Complete);
+    ASSERT_EQ(Transfer.Effects.size(), 2u);
+    for (unsigned K = 0; K < 2; ++K) {
+      const auto &E = Transfer.Effects[K];
+      EXPECT_EQ(E.Output, NdVar::reg(K ? m68k::V : m68k::N, 1));
+      EXPECT_EQ(E.AfterOp, Ops.size());
+      EXPECT_FALSE(E.When);
+    }
+  }
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
