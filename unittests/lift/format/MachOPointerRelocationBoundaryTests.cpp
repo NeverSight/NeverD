@@ -67,6 +67,14 @@ public:
     return Emitter.constUsedAsPointer(Value);
   }
 
+  static size_t callClobberHashCount(const MedLLVMEmitter &Emitter) {
+    using Key = decltype(Emitter.CallClobberIndex)::key_type;
+    std::set<unsigned> Hashes;
+    for (const auto &Entry : Emitter.CallClobberIndex)
+      Hashes.insert(llvm::DenseMapInfo<Key>::getHashValue(Entry.first));
+    return Hashes.size();
+  }
+
   static const MedCallClobber *callClobber(MedLLVMEmitter &Emitter,
                                            const MedFunc &Func,
                                            const MedVar &Value,
@@ -512,7 +520,7 @@ public:
 
   static std::pair<bool, size_t> frameAddressWalk(MedLLVMEmitter &Emitter,
                                                   const MedVar &Value) {
-    llvm::DenseSet<std::pair<int64_t, int>> Visited;
+    llvm::DenseSet<MedLLVMEmitter::SSAValueKey> Visited;
     const bool Result = Emitter.frameAddressRec(Value, Visited);
     return {Result, Visited.size()};
   }
@@ -29423,6 +29431,9 @@ TEST(LLVMCallClobberIndex, RepeatedQueriesVisitEachRecordOnce) {
     EXPECT_EQ(MedLLVMProvenanceTestPeer::callClobberRecordsIndexed(Emitter),
               Records);
   }
+  // All records use version one. Dropping the ID while hashing still gives
+  // the right answers, but turns the repeated probes into linear scans.
+  EXPECT_GT(MedLLVMProvenanceTestPeer::callClobberHashCount(Emitter), 1u);
 }
 
 TEST(LLVMCallClobberIndex, KeepsViewsDuplicatesAndFullWidthCallIds) {
