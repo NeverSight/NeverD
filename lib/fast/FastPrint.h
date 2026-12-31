@@ -1004,6 +1004,9 @@ private:
     uint8_t ArgumentInset = 0;
     /// The bytes of the widest one.
     uint8_t Widest = 0;
+    /// At least one store needs storage in the text. An outgoing word
+    /// already passed as a call operand need not widen a parameter.
+    bool Stored = false;
     /// A read or write at a different offset touches some of its bytes.
     bool Overlaps = false;
     /// The text names it.

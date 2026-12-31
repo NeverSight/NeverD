@@ -682,6 +682,49 @@ TEST(FastM68K, ReloadingTheLowPartOfALocalKeepsItOutOfTheCall) {
   Check(0x12, 3, false);
 }
 
+TEST(FastM68K, TailStorePassesTheWordAfterReadingItsIncomingByte) {
+  for (bool Exposed : {false, true}) {
+    SCOPED_TRACE(Exposed);
+    // moveq #0,d0; move.b 7(sp),d0; move.l d0,4(sp)
+    std::vector<uint8_t> Code = {0x70, 0, 0x10, 0x2f, 0, 7, 0x2f, 0x40, 0, 4};
+    if (Exposed)
+      // lea 4(sp),a0; move.l a0,8(sp). The second argument points at
+      // the word written for the first. The target can still inspect it.
+      Code.insert(Code.end(), {0x41, 0xef, 0, 4, 0x2f, 0x48, 0, 8});
+    // bra.s work; nop; work: move.l 4(sp),d0; rts
+    Code.insert(Code.end(),
+                {0x60, 2, 0x4e, 0x71, 0x20, 0x2f, 0, 4, 0x4e, 0x75});
+    const auto Image = image(Code);
+    const va_t Target = Image.Entry + Code.size() - 6;
+    const auto Int = NdType::makeInt(4);
+    auto Caller = fast::statedFunction(Image.Arch, Image.Format, Int,
+                                       {NdType::makeInt(1)});
+    auto Work =
+        Exposed
+            ? fast::statedFunction(Image.Arch, Image.Format, Int, {Int, Int})
+            : fast::statedFunction(Image.Arch, Image.Format, Int, {Int});
+    ASSERT_TRUE(Caller && Work);
+    fast::StatedFunctions Stated;
+    Stated.add(Image.Entry, std::move(*Caller));
+    Stated.add(Target, std::move(*Work));
+    fast::FastViewReader Reader(
+        Image, {{Image.Entry, "caller"}, {Target, "work"}}, &Stated);
+    fast::FastDecompileOutput Output;
+    if (auto E = Reader.readLocal(Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find("work("), std::string::npos) << Text;
+    if (Exposed)
+      EXPECT_NE(Text.find("stack_4 ="), std::string::npos) << Text;
+    else {
+      EXPECT_NE(Text.find("caller(uint8_t stack_7)"), std::string::npos)
+          << Text;
+      EXPECT_EQ(Text.find("stack_4"), std::string::npos) << Text;
+    }
+  }
+}
+
 TEST(FastM68K, ATailPromotionKeepsUntouchedEarlierArguments) {
   const auto Check = [](uint8_t Offset, bool Promotion) {
     // moveq #0,d0; move.b 11(sp),d0; move.l d0,8(sp); bra.s work
