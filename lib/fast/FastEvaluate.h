@@ -904,7 +904,16 @@ private:
   /// transfer statement \p Id the words of them it lists, which start at
   /// \p StackPointer, what that register holds there. \p Leaves says that it
   /// is a jump that leaves the function, not a call.
-  void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer);
+  /// For a call, Released is the number of outgoing words its next
+  /// instruction gives back on a stack-only, caller-cleanup convention.
+  void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer,
+                          unsigned Released = 0);
+  bool callerReleasesArguments() const {
+    return Registers.ListsStackArguments && !Registers.ArgumentsOnStack &&
+           Registers.IntegerArguments.empty() &&
+           Registers.FloatArguments.empty() &&
+           Registers.StackArgumentsFrom == 0;
+  }
   /// Whether what a call passes on the stack can be told a body evaluated
   /// without it (tellStackArguments()). Where arguments are pushed, a call
   /// lists the words it shows as well as the ones its callee takes; and a
@@ -1142,9 +1151,9 @@ private:
   /// Starts an __except body of 32-bit SEH with the frame the function set
   /// up (ExploredFunction::FrameEntries).
   void enterFrame();
-  /// Whether the instruction right after \p Insn adds \p Bytes to the
-  /// stack pointer.
-  bool releasedNext(const ExploredInstruction &Insn, uint64_t Bytes) const;
+  /// Bytes added to the stack pointer by the next instruction, or zero
+  /// if it shows no such adjustment.
+  uint64_t releasedNext(const ExploredInstruction &Insn) const;
   /// Every path from the instruction after this call replaces the stack
   /// pointer before reading it. Cache the answer at block entries only
   /// when the question crosses a block boundary.

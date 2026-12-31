@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 
 using namespace neverd;
 
@@ -240,6 +241,60 @@ TEST(FastM68K, AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf) {
       << Out;
   EXPECT_NE(Out.find("stack_4 << 0x10"), std::string::npos) << Out;
   EXPECT_NE(Out.find("((uint16_t *)&stack_8)[1]"), std::string::npos) << Out;
+}
+
+TEST(FastM68K, LocalCallsKeepOnlyTheWordsReleasedByTheCaller) {
+  // The first push is a local, read back after a call that takes two words.
+  // move.l 4(sp),-(sp); move.l 12(sp),-(sp); move.l 12(sp),-(sp)
+  // bsr.s combine; addq.l #8,sp; add.l (sp)+,d0; rts
+  // combine: move.l 4(sp),d0; sub.l 8(sp),d0; rts
+  auto Image = image({0x2f, 0x2f, 0,    4, 0x2f, 0x2f, 0,    12,   0x2f, 0x2f,
+                      0,    12,   0x61, 6, 0x50, 0x8f, 0xd0, 0x9f, 0x4e, 0x75,
+                      0x20, 0x2f, 0,    4, 0x90, 0xaf, 0,    8,    0x4e, 0x75});
+  const auto Run = [&]() {
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "outer"}, {Image.Entry + 20, "combine"}},
+            Image.Entry, Output)) {
+      ADD_FAILURE() << llvm::toString(std::move(E));
+      return std::string();
+    }
+    EXPECT_EQ(Output.Functions.size(), 1u);
+    return Output.Functions.empty() ? std::string()
+                                    : Output.Functions.front().Text;
+  };
+  const auto Out = Run();
+  EXPECT_NE(Out.find("combine(stack_4, stack_8)"), std::string::npos) << Out;
+  Image.Format = BinaryFormat::Raw;
+  Image.ConventionFormat = BinaryFormat::ELF;
+  EXPECT_EQ(Run(), Out);
+}
+
+TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
+  const auto Check = [](llvm::ArrayRef<uint8_t> Bytes) {
+    const auto Image = image(Bytes);
+    const auto Other = Image.Entry + Bytes.size() - 4;
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "outer"}, {Other, "target"}}, Image.Entry,
+            Output)) {
+      FAIL() << llvm::toString(std::move(E));
+    }
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find("target()"), std::string::npos) << Text;
+  };
+  // move.l 4(sp),-(sp); bsr.s target; add.l (sp)+,d0; rts
+  // Reading a saved local increments SP by a word too.
+  Check(
+      {0x2f, 0x2f, 0, 4, 0x61, 4, 0xd0, 0x9f, 0x4e, 0x75, 0x70, 7, 0x4e, 0x75});
+  // move.l d2,-(sp); bsr.s target; addq.l #4,sp; rts
+  // A saved, unmodified nonvolatile register is not an argument.
+  Check({0x2f, 2, 0x61, 4, 0x58, 0x8f, 0x4e, 0x75, 0x70, 7, 0x4e, 0x75});
+  // subq.l #4,sp; move.l 8(sp),-(sp); bsr.s target; addq.l #8,sp; rts
+  // The upper word has no reaching store.
+  Check({0x59, 0x8f, 0x2f, 0x2f, 0, 8, 0x61, 4, 0x50, 0x8f, 0x4e, 0x75, 0x70, 7,
+         0x4e, 0x75});
 }
 
 } // namespace

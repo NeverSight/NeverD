@@ -1131,12 +1131,11 @@ static bool checkedStackProbe(const BinaryImage &Image,
   return Probe && Probe->Helper.Begin == Target;
 }
 
-bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
-                                  uint64_t Bytes) const {
+uint64_t BlockEvaluator::releasedNext(const ExploredInstruction &Insn) const {
   const ExploredInstruction *Next = &Insn + 1;
   if (Next >= Function->Instructions.data() + Function->Instructions.size() ||
       Next->Address != Insn.Address + Insn.Size)
-    return false;
+    return 0;
   const auto IsStackPointer = [&](const WalkVar &Var) {
     uint32_t Cell = 0;
     unsigned Within = 0;
@@ -1144,16 +1143,23 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
            Registers.locate(Var.Offset, Cell, Within) &&
            Cell == Registers.StackPointer && Within == 0;
   };
+  // A release is the instruction's only operation on stack-only
+  // targets. In particular a load with post-increment also raises the
+  // stack pointer but reads a local instead of releasing arguments.
+  const auto Ops = Function->Ops[*Next];
+  if (callerReleasesArguments() && Ops.size() != 1)
+    return 0;
   // The first write of the stack pointer adds the bytes to it as the call
   // left it: LEAVE first gives it the frame register's value.
-  for (const WalkOp &Op : Function->Ops[*Next]) {
+  for (const WalkOp &Op : Ops) {
     if (!IsStackPointer(Op.Output))
       continue;
-    return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
-           IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst() &&
-           Op.Inputs[1].Offset == Bytes;
+    if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+        IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst())
+      return Op.Inputs[1].Offset;
+    return 0;
   }
-  return false;
+  return 0;
 }
 
 bool BlockEvaluator::replacesStackBeforeUse() {
@@ -1904,7 +1910,7 @@ void BlockEvaluator::formatArguments(Statement &S) {
 }
 
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
-                                        Value StackPointer) {
+                                        Value StackPointer, unsigned Released) {
   const unsigned Word = Registers.stackWord();
   const unsigned Address = Registers.AddressBytes;
   // A call's words start at the stack pointer, past any room the
@@ -1925,16 +1931,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // found it where no path from the function's start to the block may have
   // written it.
   const bool Pushed = Registers.ArgumentsOnStack;
-  Value Top = Pushed ? First() : NoValue;
+  // A caller that immediately releases its arguments can also show
+  // them. Require every released word to have been stored in this block,
+  // below the entry stack pointer. Adjacent locals are still live.
+  const unsigned Limit = Pushed ? fast::limits::kMaxStackArguments : Released;
+  Value Top = Limit ? First() : NoValue;
   unsigned Shown = 0;
-  if (Pushed && !Leaves && Values.isStackRelative(Top))
-    for (int64_t At = Values.stackOffset(Top);
-         Shown < fast::limits::kMaxStackArguments;) {
+  if (Limit && !Leaves &&
+      (Pushed ? Values.isStackRelative(Top)
+              : Values.isStack(Top) &&
+                    Values.stackOffset(Top) <= -int64_t(Released) * Word))
+    for (int64_t At = Values.stackOffset(Top); Shown < Limit;) {
       const Value Stored = storedInFrame(At, Values.stackAfter(Top));
       if (Stored == NoValue)
         break;
       const ValueNode &N = Values.node(Stored);
-      if (N.Size % Word != 0 ||
+      if (N.Size % Word != 0 || (Released && N.Size != Word) ||
           (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
            N.B == Current &&
            !(N.A < 64 && ((writtenBefore(Current) >> N.A) & 1))))
@@ -1950,7 +1962,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // room the function's frame keeps for them, they are as likely its
   // lowest locals: only a callee known to take words is passed any, and
   // only those it takes.
-  unsigned Count = Pushed ? Shown : 0;
+  unsigned Count = Pushed || Shown == Released ? Shown : 0;
   unsigned Taken = 0;
   // Whose shape says how wide each word's argument is.
   const ArgumentShape *Widths = nullptr;
@@ -2159,9 +2171,10 @@ bool BlockEvaluator::factsTaken(const CallFacts &Facts, va_t Target,
                     tellsStackArguments();
   const bool Pushed = Registers.ArgumentsOnStack;
   Flag(Told ? 0 : Takes, 8);
-  Flag(Pushed && (Shape ? Callee->Variadic || Callee->Counted
-                        : Callee || ThroughSlot || !Facts.Later ||
-                              !Facts.Later(Target)),
+  Flag(Shape ? Pushed && (Callee->Variadic || Callee->Counted)
+             : (Pushed || callerReleasesArguments()) &&
+                   (Callee || ThroughSlot || !Facts.Later ||
+                    !Facts.Later(Target)),
        1);
   // Whether the caller's cleanup can be told, which only a listing asks.
   Flag(Pushed && !ThroughSlot && Facts.UnbalancedStack.contains(Target), 1);
@@ -3820,8 +3833,18 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         snapshotArguments(S);
       }
       if (Calls && Registers.ListsStackArguments &&
-          stackProbeBytes(Body->Statements[Id]) == NoValue)
-        listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer));
+          stackProbeBytes(Body->Statements[Id]) == NoValue) {
+        unsigned Released = 0;
+        if (callerReleasesArguments()) {
+          const uint64_t Bytes = releasedNext(Insn);
+          const unsigned Word = Registers.stackWord();
+          if (Bytes % Word == 0 &&
+              Bytes / Word <= fast::limits::kMaxStackArguments)
+            Released = static_cast<unsigned>(Bytes / Word);
+        }
+        listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer),
+                           Released);
+      }
       // A jump through an import's slot leaves for the import with the
       // frame given back: it passes on the words above the address its own
       // caller is returned to, as many as the import takes.
@@ -3916,8 +3939,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           // words it listed for it is of a routine that leaves its
           // arguments: the caller would release them twice otherwise.
           if (Takes == CallFacts::UnknownPops && Made.StackArguments &&
-              releasedNext(Insn, uint64_t(Made.StackArguments) *
-                                     Registers.AddressBytes))
+              releasedNext(Insn) ==
+                  uint64_t(Made.StackArguments) * Registers.AddressBytes)
             Takes = 0;
           // A solution for the caller constrains only the continuation.
           // A displaced callee has no verified return to that position.
