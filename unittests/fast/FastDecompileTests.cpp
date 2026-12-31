@@ -4367,6 +4367,37 @@ TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {
   EXPECT_EQ(Values.bytes(Slice, 0, 1), Slice);
 }
 
+TEST(FastDecompile, AnExactMaskSelectsOneHalfOfARotation) {
+  fast::ValueGraph Values;
+  for (unsigned Size : {2u, 4u, 8u}) {
+    const auto X = Values.entry(1, 1, Size);
+    const auto Y = Values.entry(1, 2, Size);
+    const unsigned Bits = Size * 8;
+    const uint64_t All = UINT64_MAX >> (64 - Bits);
+    for (unsigned Up : {1u, Bits / 2, Bits - 1}) {
+      const uint64_t Low = (uint64_t(1) << Up) - 1;
+      const uint64_t High = All ^ Low;
+      const auto Down = Values.constant(Bits - Up, Size);
+      const auto Left =
+          Values.operation(NdOp::INT_LEFT, Size, X, Values.constant(Up, Size));
+      const auto Right = Values.operation(NdOp::INT_RIGHT, Size, X, Down);
+      const auto Mask = [&](fast::Value A, fast::Value B, uint64_t M) {
+        const auto Pair = Values.operation(NdOp::INT_OR, Size, A, B);
+        return Values.operation(NdOp::INT_AND, Size, Pair,
+                                Values.constant(M, Size));
+      };
+      EXPECT_EQ(Mask(Left, Right, High), Left);
+      EXPECT_EQ(Mask(Right, Left, Low), Right);
+      EXPECT_NE(Mask(Left, Right, High | 1), Left);
+      EXPECT_NE(Mask(Right, Left, Low | (uint64_t(1) << (Bits - 1))), Right);
+      const auto Other = Values.operation(NdOp::INT_RIGHT, Size, Y, Down);
+      EXPECT_NE(Mask(Left, Other, High), Left);
+      const auto Sign = Values.operation(NdOp::INT_ASHR, Size, X, Down);
+      EXPECT_NE(Mask(Left, Sign, High), Left);
+    }
+  }
+}
+
 TEST(FastDecompile, FindsIncomingCellsBeforeAndAfterIndexGrowth) {
   fast::ValueGraph Values;
   const auto First = Values.entryOnFirstCellRead(5, 2, 8);

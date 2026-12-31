@@ -24,6 +24,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -1307,6 +1308,33 @@ Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
   return NoValue;
 }
 
+/// A mask selecting exactly one side of a rotation keeps that shift.
+/// In particular, clearing the low word after a swap leaves the original
+/// low word shifted up, even if the low word is later written again.
+static Value maskedRotation(const ValueGraph &Values, const ValueNode &Pair,
+                            uint64_t Mask) {
+  Value Left = Pair.A, Right = Pair.B;
+  if (Values.isOperation(Right, NdOp::INT_LEFT))
+    std::swap(Left, Right);
+  if (!Values.isOperation(Left, NdOp::INT_LEFT) ||
+      !Values.isOperation(Right, NdOp::INT_RIGHT))
+    return NoValue;
+  const ValueNode &L = Values.node(Left), &R = Values.node(Right);
+  if (L.A != R.A || L.Size != Pair.Size || R.Size != Pair.Size ||
+      Values.node(L.A).Size != Pair.Size || L.B == NoValue || R.B == NoValue)
+    return NoValue;
+  const unsigned Bits = Pair.Size * 8;
+  const auto Up = Values.asConstant(L.B);
+  if (!Up || *Up == 0 || *Up >= Bits || Values.asConstant(R.B) != Bits - *Up ||
+      Values.node(L.B).Aux != ValueGraph::NotAddress ||
+      Values.node(R.B).Aux != ValueGraph::NotAddress)
+    return NoValue;
+  const uint64_t Low = (uint64_t(1) << *Up) - 1;
+  if (Mask == Low)
+    return Right;
+  return Mask == (maskOf(Pair.Size) ^ Low) ? Left : NoValue;
+}
+
 /// Whether \p N is zero or one by its operation.
 static bool isTruthValue(const ValueNode &N) {
   if (N.Kind == ValueKind::Constant)
@@ -1815,6 +1843,11 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
           return zeroExtended(Bit, Size);
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
+      if (Opcode == NdOp::INT_AND && Nodes[B].Aux == NotAddress &&
+          isOperation(A, NdOp::INT_OR))
+        if (const Value Shift = maskedRotation(*this, Nodes[A], *KB);
+            Shift != NoValue)
+          return Shift;
       // A mask that keeps nothing above the part of a register written last
       // masks that part, or what is computed from it: what the register held
       // above it does not count.

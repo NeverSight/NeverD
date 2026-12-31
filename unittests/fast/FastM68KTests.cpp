@@ -230,4 +230,16 @@ TEST(FastM68K, UnsignedProductsAndHighBitMasksUseUnsignedArithmetic) {
   }
 }
 
+TEST(FastM68K, AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf) {
+  // move.l 4(sp),d0; swap d0; clr.w d0; or.w 10(sp),d0; rts
+  const auto Image = image({0x20, 0x2f, 0, 4, 0x48, 0x40, 0x42, 0x40, 0x80,
+                            0x6f, 0, 10, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "join_words"}});
+  EXPECT_NE(Out.find("uint32_t join_words(uint32_t stack_4, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("stack_4 << 0x10"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("((uint16_t *)&stack_8)[1]"), std::string::npos) << Out;
+}
+
 } // namespace
