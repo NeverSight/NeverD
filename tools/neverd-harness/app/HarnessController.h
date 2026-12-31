@@ -55,8 +55,10 @@ public:
   // authorization to access the live analysis.
   bool openWorkbenchChats(const WorkbenchConversation &conversation,
                           QString &error);
-  QJsonObject workbenchChats(const WorkbenchConversation *preview,
-                             bool archived, QString &error) const;
+  enum class ChatScope { Current, Archived, Related };
+  QJsonObject chatList(const WorkbenchConversation *preview, ChatScope scope,
+                       QString &error) const;
+  QVariantList relatedChats();
   QJsonObject workbenchUsage(const WorkbenchConversation *preview,
                              const QString &id, QString &error) const;
   QJsonObject workbenchEvidence(const WorkbenchConversation *preview,

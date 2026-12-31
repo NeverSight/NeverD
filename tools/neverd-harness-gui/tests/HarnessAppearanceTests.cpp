@@ -6187,6 +6187,45 @@ private:
                  "A separate **answer**.");
         QCOMPARE(main->property("text").toString(), "Keep my draft.");
         QCOMPARE(model.Requests.size(), 1);
+
+        // Both sessions mention the same saved selection. A map search
+        // should neither switch sessions on hover nor consume the draft.
+        workspace.removeContext(0);
+        const auto project = workspace.activeId();
+        const auto original = workspace.activeProject()["sessionId"].toString();
+        const auto send = [&](const QString &prompt) {
+          const int request = model.Requests.size();
+          workspace.attachSelection("每一步都向下取整", "笔记", false);
+          workspace.setDraft(prompt);
+          QVERIFY(workspace.sendRequest(""));
+          QTRY_COMPARE(model.Requests.size(), request + 1);
+          model.respond(request, test::answer("记录已保存。"));
+          QTRY_VERIFY(!workspace.running());
+        };
+        send("取整的顺序");
+        QVERIFY(workspace.renameSession(project, original, "",
+                                        "每周例会 · 取整的顺序"));
+        QVERIFY(workspace.createSession(project));
+        const auto other = workspace.activeProject()["sessionId"].toString();
+        send("最后一步有什么不同？");
+        main->forceActiveFocus();
+        main->setProperty("text", "未发送");
+        QTest::keyClick(window, Qt::Key_L,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("mapRelatedChats"));
+        QVERIFY(QMetaObject::invokeMethod(find("mapRelatedChats"), "click"));
+        QTRY_VERIFY(find("conversationMapRows") &&
+                    find("conversationMapRows")->property("count").toInt() ==
+                        1);
+        QCOMPARE(workspace.activeProject()["sessionId"].toString(), other);
+        QCOMPARE(main->property("text").toString(), "未发送");
+        captureSheet(*window, engine, appearance, "related-chats");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(workspace.activeProject()["sessionId"].toString(),
+                     original);
+        QVERIFY(workspace.selectSession(project, other));
+        QTRY_COMPARE(main->property("text").toString(), "未发送");
+        QCOMPARE(model.Requests.size(), 3);
         return;
       }
       if (check == WindowCheck::ObjectApproval) {

@@ -172,6 +172,13 @@ QString chatStyle(const Colors &color) {
                                  .arg(prose.family());
   const bool contrast = color.highContrast();
   const auto surface = color.paper();
+  // A reading shelf belongs above the transcript, not in a dark cutout.
+  // Leave the stronger fill for the composer and the actual hover target.
+  const auto shelf =
+      contrast ? surface : color.layer(color.dark() ? 0.028f : 0.024f);
+  const auto quoteInk =
+      contrast ? color("Text")
+               : mix(color.foreground(), color("IconNavigation"), 0.47f);
   const auto edge =
       contrast ? color("FloatingWindowBorder") : color.layer(0.11f);
   const auto bubble =
@@ -222,10 +229,10 @@ QLabel#NeverDHarnessExecutionLatest, QLabel#NeverDHarnessTeachingText {
   color: %4;
 }
 QFrame#NeverDHarnessPassage, QFrame#NeverDHarnessSelectionBar, QFrame#NeverDHarnessEvidence {
-  background: %8; border: 1px solid %2; border-radius: 10px;
+  background: %8; border: 1px solid %2; border-radius: 12px;
 }
 QLabel#NeverDHarnessPassageQuestion, QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
-QLabel#NeverDHarnessEvidenceHint, QLabel#NeverDHarnessAnswerVersion {
+QLabel#NeverDHarnessEvidenceHint, QLabel#NeverDHarnessPassageHint, QLabel#NeverDHarnessAnswerVersion {
   color: %4; font-size: %12px;
 }
 QPlainTextEdit#NeverDHarnessPassagePrompt, QPlainTextEdit#NeverDHarnessEvidenceText {
@@ -239,6 +246,9 @@ QFrame#NeverDHarnessEvidence QToolButton {
 }
 QWidget#NeverDHarnessQuotes QToolButton#NeverDHarnessJumpQuote {
   background: %5; border-color: %9; color: %13;
+}
+QFrame#NeverDHarnessPassage QToolButton#NeverDHarnessJumpQuote {
+  background: transparent; color: %22;
 }
 QFrame#NeverDHarnessSelectionBar QToolButton { min-width: 24px; min-height: 24px; padding: 0 7px; }
 QFrame#NeverDHarnessPassage QToolButton:enabled:hover, QFrame#NeverDHarnessSelectionBar QToolButton:enabled:hover,
@@ -440,14 +450,13 @@ QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
       .arg(surface.name(QColor::HexArgb), edge.name(QColor::HexArgb),
            QString::number(CardRadius), secondary, bubble.name(QColor::HexArgb),
            QString::number(BubbleBorderWidth), hover.name(QColor::HexArgb),
-           hex(color.dark() ? "Base" : "AlternateBase"),
-           outline.name(QColor::HexArgb))
+           shelf.name(QColor::HexArgb), outline.name(QColor::HexArgb))
       .arg(promptFont, QString::number(qRound(pixels * 1.16)),
            QString::number(qRound(pixels * 0.94)))
       .arg(text, raised.name(QColor::HexArgb), focusEdge.name(QColor::HexArgb),
            hex("Menu"), contrast ? hex("ToolButtonCheckedText") : text,
            hex("DisabledText"), hex("IconError"), reading,
-           editEdge.name(QColor::HexArgb));
+           editEdge.name(QColor::HexArgb), quoteInk.name(QColor::HexArgb));
 }
 
 // Keep the 16-unit Codicons at vector resolution even at fractional scales.
@@ -3749,6 +3758,19 @@ private:
           });
         },
         true);
+    if (RelatedChats && MultipleChats && reading)
+      add(
+          "related",
+          QCoreApplication::translate("ChatTranscript", "Related chats"),
+          {"link", "RowIconNavigation"}, {}, sessions,
+          [this](const QString &query) {
+            requestChat("listRelatedChats", {},
+                        [this, query](const QJsonArray &items) {
+                          if (Body->isVisible())
+                            browseRelated(items, query);
+                        });
+          },
+          true);
     add("next",
         QCoreApplication::translate("ShortcutGuide", "Next conversation"),
         {"down"}, physical + "Tab", sessions && MultipleChats,
@@ -4025,6 +4047,47 @@ private:
     });
   }
 
+  void browseRelated(const QJsonArray &items, const QString &query) {
+    ChatPicker::Options rows;
+    for (const auto &item : items) {
+      const auto entry = item.toObject();
+      const auto id = entry["id"].toString();
+      const auto handle = entry["question"].toString();
+      auto title = entry["title"].toString().simplified();
+      if (title.isEmpty())
+        title = tr("New chat %1").arg(entry["number"].toInt());
+      auto detail = entry["detail"].toString();
+      if (const auto count = entry["count"].toInt(); count > 1)
+        detail += QStringLiteral("  +%1").arg(count - 1);
+      rows.append({title,
+                   "link",
+                   "RowIconNavigation",
+                   [this, id, handle, origin = ActiveChat](const QString &) {
+                     if (ActiveChat != origin)
+                       return;
+                     requestChat(
+                         "switchChat", {origin, id},
+                         [this, id, handle](const QJsonArray &) {
+                           // The restored draft changes the viewport height.
+                           // Let it settle before positioning the matching
+                           // turn.
+                           QTimer::singleShot(0, this, [this, id, handle] {
+                             if (ActiveChat == id && !handle.isEmpty())
+                               History->jumpToQuestion(handle);
+                           });
+                         });
+                   },
+                   {},
+                   {},
+                   detail});
+    }
+    Picker->browse(
+        std::move(rows),
+        QCoreApplication::translate("ChatTranscript", "Related chats"), query,
+        QCoreApplication::translate("ChatTranscript",
+                                    "No other chats share these references"));
+  }
+
   void browseChats(const QJsonArray &items, const QString &query,
                    bool archive = false) {
     if (!Panel->isVisible())
@@ -4140,6 +4203,7 @@ private:
       action("jump", navigate);
       action("outline", navigate);
       action("evidence", navigate);
+      action("related", navigate);
       if (History->hasRuns())
         action("runs", navigate);
       if (History->canReturn())
@@ -4470,6 +4534,14 @@ private:
     const auto action = std::exchange(PendingChat, {});
     const auto next = message["active"].toString();
     const auto applied = std::exchange(ChatApplied, {});
+    if (action == "listRelatedChats") {
+      // This is a subset, not the chat index: don't replace the title,
+      // pin state, or draft with fields from the first related chat.
+      updateControls();
+      if (applied && next == ActiveChat)
+        applied(message["items"].toArray());
+      return;
+    }
     if (action == "listArchivedChats") {
       updateControls();
       if (Panel->isVisible())
@@ -5322,6 +5394,7 @@ private:
       }
       Ready = true;
       ChatControls = message.value("chatControls").toBool();
+      RelatedChats = message.value("relatedChats").toBool();
       ImageInputs = message.value("imageInputs").toBool();
       ArchiveControls = message.value("archiveControls").toBool();
       UsageControls = message.value("usageControls").toBool();
@@ -5762,6 +5835,7 @@ private:
     QueueOperation.clear();
     finishInput();
     PausingToEdit.clear();
+    RelatedChats = false;
     MultipleChats = false;
     SessionModel = {};
     OpenModel = false;
@@ -5913,6 +5987,7 @@ private:
   GlyphButton *CancelEdit = nullptr;
   GlyphButton *RestoreDraft = nullptr;
   bool ChatControls = false;
+  bool RelatedChats = false;
   bool HistoryControls = false;
   QString ActiveChat, ActiveTitle, PendingChat, EditingKey;
   std::function<void(const QJsonArray &)> ChatApplied;

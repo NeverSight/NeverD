@@ -20,7 +20,8 @@ QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter, QLineEdit#jumpInput
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }
-QMenuBar::item:selected, QMenuBar::item:pressed { background: ${MenuBarSelection}; }
+QMenuBar::item:selected { background: ${MenuBarSelection}; }
+QMenuBar::item:pressed { background: ${TitleBarPressed}; color: ${MenuSelectionText}; }
 /* The menus in a title bar the window draws itself, dimmed while inactive. */
 QWidget#titleBar QMenuBar { background: transparent; color: ${TitleBarText}; }
 QWidget#titleBar[active="false"] QMenuBar { color: ${TitleBarInactiveText}; }
@@ -39,8 +40,9 @@ QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.sv
 /* The style fills a tool button under the pointer, while pressed or on, and
    frames it only for keyboard focus, not after a pointer click. */
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
-/* Keep the funnel within the height of the chooser's status line. */
-QToolButton#chooserFilterToggle, QToolBar#queryCommands QToolButton#qt_toolbar_ext_button { padding: 0; }
+/* Fixed-size targets already reserve room around their glyphs. */
+QToolButton#chooserFilterToggle, QToolButton#qt_menubar_ext_button,
+QToolButton#qt_toolbar_ext_button { padding: 0; }
 QToolButton:pressed, QToolButton:checked { color: ${ToolButtonCheckedText}; }
 QToolButton::menu-indicator { image: none; width: 0; }
 /* A button with a list beside its command, as Back lists its stops, opens the

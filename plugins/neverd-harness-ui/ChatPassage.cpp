@@ -145,8 +145,8 @@ ChatPassage::ChatPassage(const AppearanceContext *appearance, QWidget *parent)
     : QFrame(parent), Appearance(appearance) {
   setObjectName("NeverDHarnessPassage");
   auto *column = new QVBoxLayout(this);
-  column->setContentsMargins(8, 4, 8, 7);
-  column->setSpacing(4);
+  column->setContentsMargins(8, 6, 8, 8);
+  column->setSpacing(6);
   auto *header = new QHBoxLayout;
   header->setSpacing(4);
   Source = new ChatQuotes(appearance, false, this);
@@ -189,16 +189,20 @@ ChatPassage::ChatPassage(const AppearanceContext *appearance, QWidget *parent)
   auto *contents = new QWidget;
   contents->setObjectName("NeverDHarnessPassageTurns");
   Answers = new QVBoxLayout(contents);
-  Answers->setContentsMargins(4, 0, 4, 0);
+  Answers->setContentsMargins(5, 0, 5, 0);
   Answers->setSpacing(5);
   Answers->setAlignment(Qt::AlignTop);
   Answers->setSizeConstraint(QLayout::SetMinAndMaxSize);
   Notice = new QLabel(contents);
+  Notice->setObjectName("NeverDHarnessPassageHint");
+  Notice->setAlignment(Qt::AlignTop | Qt::AlignLeading);
   Notice->setWordWrap(true);
   Notice->setTextFormat(Qt::PlainText);
   Notice->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                   Qt::TextSelectableByKeyboard);
-  Notice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+  // Measure wrapped text at its actual width. Minimum reserves the taller
+  // natural size even when a translated hint fits on one or two lines.
+  Notice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   Answers->addWidget(Notice);
   Scroll->setWidget(contents);
   contents->setAutoFillBackground(false);
@@ -208,7 +212,7 @@ ChatPassage::ChatPassage(const AppearanceContext *appearance, QWidget *parent)
   connect(bar, &QScrollBar::valueChanged, this,
           [this, bar](int value) { Following = value == bar->maximum(); });
   connect(bar, &QScrollBar::rangeChanged, this, [this, bar](int, int maximum) {
-    if (Following)
+    if (Following && !Turns.isEmpty())
       bar->setValue(maximum);
   });
 
@@ -368,7 +372,7 @@ void ChatPassage::refresh() {
   label(Close, chatIcon("close_small", ink), tr("Close (Esc)"));
   Replace->setText(tr("Use this selection"));
   Replace->setAccessibleName(Replace->text());
-  label(Share, chatIcon("comment", ink),
+  label(Share, chatIcon("string_references", Colors(Appearance)("RowIconList")),
         tr("Quote latest answer in main chat"));
   Field->setHint(tr("Ask about this passage…"));
   Field->setToolTip(QCoreApplication::translate(
@@ -404,10 +408,11 @@ void ChatPassage::render(bool restyle) {
       auto *question = new QLabel(contents);
       question->setObjectName("NeverDHarnessPassageQuestion");
       question->setTextFormat(Qt::PlainText);
+      question->setAlignment(Qt::AlignTop | Qt::AlignLeading);
       question->setWordWrap(true);
       question->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                         Qt::TextSelectableByKeyboard);
-      question->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+      question->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
       auto *answer = new MessageText(Appearance, contents);
       answer->setObjectName("NeverDHarnessPassageAnswer");
       answer->QuoteEnabled = CanQuote;
@@ -448,5 +453,12 @@ void ChatPassage::render(bool restyle) {
   Notice->setText(notice);
   Notice->setVisible(!notice.isEmpty());
   updateActions();
+  // Reserve two lines for the explanation, including during the initial
+  // read. Once a turn starts, keep the same split throughout streaming.
+  const bool intro =
+      Turns.isEmpty() && !Archived && Thread["error"].toString().isEmpty();
+  setMaximumHeight(intro ? minimumSizeHint().height() +
+                               Notice->fontMetrics().lineSpacing()
+                         : QWIDGETSIZE_MAX);
 }
 } // namespace neverd::gui::pluginui

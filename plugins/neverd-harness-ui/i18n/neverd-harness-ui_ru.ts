@@ -781,6 +781,14 @@
         <source>Copy</source>
         <translation>Копировать</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Связанные чаты</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>В других чатах нет таких же ссылок</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>

@@ -168,6 +168,8 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
         Text::tr("Evidence belongs to a different analysis object/version.");
     return false;
   }
+  if (view == View::Descriptor)
+    return true;
   QFile file(QDir(root).filePath("content.txt"));
   if (!file.open(QIODevice::ReadOnly)) {
     error = Text::tr("Cannot read the requested evidence page.");

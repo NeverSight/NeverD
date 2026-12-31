@@ -1327,6 +1327,21 @@ void ChatTranscript::browseEvidence(ChatPicker &picker, const QString &query) {
                 QCoreApplication::translate("SidePanel", "Evidence"), query);
 }
 
+void ChatTranscript::jumpToQuestion(const QString &handle) {
+  for (int i = 0; i < Bubbles.size(); ++i) {
+    const auto *bubble = Bubbles.at(i);
+    if (bubble->User && bubble->identity()["messageId"] == handle) {
+      // Returning from a short chat can leave the old range at 0..0.
+      // Jumping to its minimum then emits no valueChanged; the next
+      // rangeChanged must not scroll the restored answer to its end.
+      FollowingTail = false;
+      Messages->activate();
+      goTo({bubble->source(), {}, i, 0});
+      return;
+    }
+  }
+}
+
 void ChatTranscript::browseQuestions(ChatPicker &picker, const QString &query,
                                      bool jump) {
   ChatPicker::Options rows;

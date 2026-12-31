@@ -54,7 +54,8 @@ public:
   void refreshCommands();
   void refreshIcons();
   bool complete();
-  void browse(Options options, const QString &hint, const QString &query = {});
+  void browse(Options options, const QString &hint, const QString &query = {},
+              const QString &emptyNotice = {});
   // Keep a field's text intact while searching an asynchronous list.
   void suggest(QLineEdit *field, Options options, const QString &hint,
                const QString &notice, QAction *refresh);

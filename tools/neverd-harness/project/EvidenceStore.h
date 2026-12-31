@@ -24,7 +24,9 @@ public:
                    const QString &text, QString &error);
   // The evidence reader pages a document as header + code. Runtime and
   // export offsets always refer to the original bytes saved on disk.
-  enum class View { Stored, Reader };
+  // Descriptor validates the saved identity and object binding without
+  // loading a page. It is not proof of the integrity of the content.
+  enum class View { Stored, Reader, Descriptor };
   static bool read(const Project &project, const QString &reference,
                    QJsonObject &evidence, QString &error, qint64 offset = 0,
                    View view = View::Stored);

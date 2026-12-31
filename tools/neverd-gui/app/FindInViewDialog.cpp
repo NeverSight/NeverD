@@ -58,7 +58,8 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Status->setProperty("statusLine", true);
   Boundary->setObjectName(QStringLiteral("findInViewBoundary"));
   Boundary->setTextFormat(Qt::PlainText);
-  Boundary->setProperty("statusLine", true);
+  // No further match in this direction. Keep the count in its own ink.
+  Boundary->setProperty("statusTone", QStringLiteral("miss"));
   Boundary->hide();
   ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
@@ -66,7 +67,11 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
-  // A pointer step should not interrupt typing or select the query again.
+  // Adjusting a search by pointer must not interrupt a mid-query edit.
+  // Leave every option reachable by Tab and Space.
+  for (auto *option : {MatchCase, WholeWords, Wrap})
+    option->setFocusPolicy(Qt::TabFocus);
+  Relax->setFocusPolicy(Qt::TabFocus);
   Previous->setFocusPolicy(Qt::TabFocus);
   Next->setFocusPolicy(Qt::TabFocus);
   Next->setDefault(true);

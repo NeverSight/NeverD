@@ -781,6 +781,14 @@
         <source>Copy</source>
         <translation>Kopieren</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Ähnliche Chats</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>Keine anderen Chats mit denselben Verweisen</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>

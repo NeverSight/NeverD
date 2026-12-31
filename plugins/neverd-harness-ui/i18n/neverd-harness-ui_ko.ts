@@ -781,6 +781,14 @@
         <source>Copy</source>
         <translation>복사</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>관련 대화</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>같은 참조가 있는 다른 대화가 없습니다</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>

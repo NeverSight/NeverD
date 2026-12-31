@@ -121,6 +121,7 @@
 #include <QTextCursor>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTranslator>
@@ -449,6 +450,49 @@ private slots:
     QVERIFY(
         contrast(theme.chrome("ToolTipText"), theme.chrome("ToolTipBase")) >=
         (theme.highContrast() ? 7.0 : 4.5));
+  }
+
+  void titleBarDistinguishesHoverFromAnOpenCommand_data() { addThemeChoices(); }
+
+  void titleBarDistinguishesHoverFromAnOpenCommand() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    const auto field = theme.chrome("CommandCenter");
+    const auto hover = theme.chrome("CommandCenterHover");
+    const auto held = theme.chrome("TitleBarPressed");
+    QVERIFY(contrast(theme.chrome("CommandCenterHint"), field) >= 4.5);
+    QVERIFY(contrast(theme.chrome("TitleBarText"), hover) >= 4.5);
+    QVERIFY(contrast(theme.chrome("MenuSelectionText"), held) >= 4.5);
+    for (const auto &surface : {hover, held})
+      QVERIFY(contrast(theme.chrome("IconNavigation"), surface) >= 3.0);
+    if (theme.highContrast()) {
+      QVERIFY(contrast(theme.chrome("CommandCenterHoverBorder"), held) >= 3.0);
+    } else {
+      QVERIFY(contrast(held, field) > contrast(hover, field));
+      QVERIFY(contrast(theme.chrome("RowIconNavigation"),
+                       theme.chrome("ListSelection")) >= 3.0);
+    }
+
+    // A popup deactivates its window on some desktops. The open menu
+    // should still identify itself against the dimmed titles beside it.
+    QMenuBar bar;
+    bar.setNativeMenuBar(false);
+    auto *menu = bar.addMenu(QStringLiteral("&File"));
+    menu->addAction(QStringLiteral("Open"));
+    bar.resize(280, bar.sizeHint().height());
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    const auto item = bar.actionGeometry(menu->menuAction());
+    QTest::mouseClick(&bar, Qt::LeftButton, {}, item.center());
+    QTRY_VERIFY(menu->isVisible());
+    const auto image = bar.grab().toImage();
+    menu->close();
+    const QPoint inset(item.left() + 4, item.center().y());
+    QCOMPARE(image.pixelColor(inset * image.devicePixelRatio()), held);
   }
 
   void closeButtonKeepsTheGlyphClearWithoutAHotFill() {
@@ -5989,6 +6033,88 @@ private slots:
       QTRY_VERIFY(selector->hasFocus());
       QCOMPARE(color(0).alpha(), 0);
     }
+  }
+
+  void narrowBarsOfferMoreInsteadOfForward_data() { addThemeChoices(); }
+  void narrowBarsOfferMoreInsteadOfForward() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *menus = new QMenuBar;
+    menus->setNativeMenuBar(false);
+    layout->addWidget(menus);
+    auto *tools = new QToolBar;
+    layout->addWidget(tools);
+    for (int i = 1; i <= 12; ++i) {
+      const auto title = QStringLiteral("View %1").arg(i);
+      menus->addMenu(title)->addAction(title);
+      tools->addAction(icon("open"), title);
+    }
+    // Do not let the menu bar's size hint widen the entire test window.
+    menus->setFixedWidth(220);
+    tools->setFixedWidth(220);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto more = icon("overflow").pixmap(16, 16).toImage();
+    QVERIFY(!more.isNull());
+    for (auto *strip :
+         {static_cast<QWidget *>(menus), static_cast<QWidget *>(tools)}) {
+      auto *button = strip->findChild<QToolButton *>(
+          strip == menus ? "qt_menubar_ext_button" : "qt_toolbar_ext_button");
+      QVERIFY(button);
+      QTRY_VERIFY(button->isVisible());
+      QVERIFY(button->width() >= 16);
+      QCOMPARE(button->icon().pixmap(16, 16).toImage(), more);
+    }
+    const auto path = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!path.isEmpty())
+      QVERIFY(window.grab().save(path + "/overflow-" + QTest::currentDataTag() +
+                                 ".png"));
+  }
+
+  void tabHoverKeepsSelectionOnItsOwnEdge_data() { addThemeChoices(); }
+  void tabHoverKeepsSelectionOnItsOwnEdge() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    QTabBar bar;
+    bar.ensurePolished();
+    const auto face = [&](QStyle::State state) {
+      QStyleOptionTab tab;
+      tab.initFrom(&bar);
+      tab.rect = QRect(0, 0, 140, 32);
+      tab.state = state;
+      QImage image(tab.rect.size(), QImage::Format_RGB32);
+      image.fill(theme.chrome("TabBar"));
+      QPainter painter(&image);
+      bar.style()->drawControl(QStyle::CE_TabBarTabShape, &tab, &painter, &bar);
+      painter.end();
+      return image;
+    };
+    const auto idle = face(QStyle::State_Enabled);
+    const auto over = face(QStyle::State_Enabled | QStyle::State_MouseOver);
+    const auto current = QStyle::State_Enabled | QStyle::State_Selected;
+    QCOMPARE(face(QStyle::State_MouseOver), idle);
+    QCOMPARE(face(current | QStyle::State_MouseOver), face(current));
+    if (theme.highContrast()) {
+      QCOMPARE(over.pixelColor(70, 0), idle.pixelColor(70, 0));
+      QCOMPARE(over.pixelColor(70, 31), theme.chrome("TabSeparator"));
+      QCOMPARE(face(current).pixelColor(70, 0),
+               theme.chrome("TabActiveBorder"));
+    } else {
+      const auto wash = over.pixelColor(70, 16);
+      QCOMPARE(wash, theme.chrome("TabHover"));
+      QVERIFY(contrast(wash, idle.pixelColor(70, 16)) >= 1.06);
+      QVERIFY(contrast(theme.chrome("TabHoverText"), wash) >= 4.5);
+    }
+    QCOMPARE(theme.chrome("MenuBarSelection"), theme.chrome("ToolBarHover"));
   }
 
   void hoveringATabDoesNotMakeItLookCurrent() {

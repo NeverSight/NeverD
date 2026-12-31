@@ -102,7 +102,9 @@ NEVERD_CHROME_COLOR(Border, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 // reads as one band.
 NEVERD_CHROME_COLOR(MenuBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(MenuBarText, "#333333", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(MenuBarSelection, "#E1E1E1", "#3C3C3C", "#00000000",
+// The menu and tools share a strip. A small cool wash follows the pointer
+// across both; opening the menu is a separate, stronger state.
+NEVERD_CHROME_COLOR(MenuBarSelection, "#DDE3E8", "#394045", "#00000000",
                     "#00000000")
 NEVERD_CHROME_COLOR(MenuBarSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
@@ -121,7 +123,7 @@ NEVERD_CHROME_COLOR(ComboBoxSelection, "#DFE1E4", "#373739", "#1A0F4A85",
                     "#00000000")
 NEVERD_CHROME_COLOR(MenuSeparator, "#D4D4D4", "#454545", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ToolBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(ToolBarHover, "#E1E1E1", "#3C3C3C", "#00000000",
+NEVERD_CHROME_COLOR(ToolBarHover, "#DDE3E8", "#394045", "#00000000",
                     "#00000000")
 NEVERD_CHROME_COLOR(ToolBarHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
@@ -147,6 +149,9 @@ NEVERD_CHROME_COLOR(TitleBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TitleBarText, "#333333", "#CCCCCC", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TitleBarInactiveText, "#808080", "#8C8C8C", "#292929",
                     "#FFFFFF")
+// The open menu or command center remains readable while its popup owns
+// activation. Cool just that small surface, not the whole title bar.
+NEVERD_CHROME_COLOR(TitleBarPressed, "#CDDBE7", "#394E5F", "#E0ECF5", "#253747")
 NEVERD_CHROME_COLOR(WindowControlHover, "#DBDBDB", "#424242", "#1A0F4A85",
                     "#1AFFFFFF")
 NEVERD_CHROME_COLOR(WindowControlPressed, "#C2C2C2", "#575757", "#330F4A85",
@@ -159,9 +164,12 @@ NEVERD_CHROME_COLOR(WindowClosePressed, "#E9CBCD", "#684249", "#711E30",
                     "#E99B9E")
 NEVERD_CHROME_COLOR(WindowCloseText, "#853544", "#FFC7C6", "#FFFFFF", "#2A0E13")
 NEVERD_CHROME_COLOR(CommandCenter, "#E5E5E6", "#3B3B3C", "#FFFFFF", "#000000")
+// SecondaryText is meant for Window, not the darker light-theme field.
+NEVERD_CHROME_COLOR(CommandCenterHint, "#5C646C", "#A7ADB4", "#292929",
+                    "#FFFFFF")
 NEVERD_CHROME_COLOR(CommandCenterBorder, "#00000000", "#00000000", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(CommandCenterHover, "#DCDCDD", "#444445", "#FFFFFF",
+NEVERD_CHROME_COLOR(CommandCenterHover, "#D9E0E6", "#41474D", "#FFFFFF",
                     "#000000")
 NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#00000000", "#00000000",
                     "#006BBD", "#F38518")
@@ -178,8 +186,9 @@ NEVERD_CHROME_COLOR(WindowShadow, "#30000000", "#66000000", "#00000000",
 // emphasis. High contrast needs a line where the page and strip match.
 NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TabHover, "#EFEFEF", "#29292A", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TabHoverText, "#4D5862", "#B8C1CB", "#292929", "#FFFFFF")
+// Hover moves away from the page color so it never resembles selection.
+NEVERD_CHROME_COLOR(TabHover, "#E2E9EF", "#30363B", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TabHoverText, "#475664", "#B7C4D0", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveText, "#242424", "#FFFFFF", "#292929", "#FFFFFF")

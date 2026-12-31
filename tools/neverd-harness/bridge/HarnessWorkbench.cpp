@@ -189,6 +189,7 @@ void HarnessWorkbench::announceReady() {
       {"threadControls", true},
       {"goalControls", true},
       {"passageThreads", true},
+      {"relatedChats", true},
       {"advisorControls", true},
       {"usageControls", true},
       {"evidencePreview", true},
@@ -517,7 +518,8 @@ void HarnessWorkbench::manageChat(const QString &method,
     return fail(Text::tr(
         "The analysis is already running or the session is not ready."));
   QString error;
-  if (method != "listChats" && method != "listArchivedChats") {
+  if (method != "listChats" && method != "listArchivedChats" &&
+      method != "listRelatedChats") {
     const auto unavailable = neverd::harness::HarnessController::tr(
         "This conversation is no longer available.");
     // An empty string identifies the original conversation. It is a
@@ -675,8 +677,12 @@ void HarnessWorkbench::manageChat(const QString &method,
     publishMessages();
     publishState();
   }
-  auto result = Controller.workbenchChats(Preview ? &*Preview : nullptr,
-                                          method == "listArchivedChats", error);
+  using Scope = HarnessController::ChatScope;
+  const auto scope = method == "listRelatedChats"    ? Scope::Related
+                     : method == "listArchivedChats" ? Scope::Archived
+                                                     : Scope::Current;
+  auto result =
+      Controller.chatList(Preview ? &*Preview : nullptr, scope, error);
   if (!error.isEmpty())
     return fail(error);
   if (method == "forkChat" || method == "rewindChat" || method == "newChat" ||
@@ -953,7 +959,8 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
     publishPrompts(method, args.first().toString(), args.last().toString());
     return QJsonValue{};
   }
-  if (((method == "listChats" || method == "listArchivedChats") &&
+  if (((method == "listChats" || method == "listArchivedChats" ||
+        method == "listRelatedChats") &&
        args.isEmpty()) ||
       (method == "setChatPrompts" && forRow(3) && args.at(1).isObject() &&
        args.at(2).isObject()) ||

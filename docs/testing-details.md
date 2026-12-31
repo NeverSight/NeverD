@@ -8315,6 +8315,8 @@ icon and default answer against a fresh dialog.
 expanding the details. Try both with a long translation.
 The controller's `appearanceChoicesPreviewOnlyUntilAccepted:font` exercises
 the reset command in the code font picker, then Cancel and OK.
+Its `general` row widens the byte column past the longest sample
+instruction and checks that the listing itself does not change.
 `fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
 and both kinds of combo across all four palettes. It checks that hover and
 focus change the edge, not the fill. Ordinary themes distinguish typing from
@@ -8839,9 +8841,20 @@ and type-library choices, including invalidation by a project edit.
 `jumpBrowserKeepsItsOpeningAddress` evaluates relative expressions after
 background navigation. `commandPaletteReturnsToItsSource` checks cancellation
 and dispatch into the original docked or floating pane.
-`commandPaletteDropsFromTheCommandCenter` clicks the title bar's command center
-and checks that the palette drops from it, while its key still opens the
-palette over the focused pane. Ordinary source xrefs
+`commandPaletteDropsFromTheCommandCenter` checks placement and the lifetime
+of the title-bar highlight. Its key still opens the palette over the
+focused pane. `titleBarDistinguishesHoverFromAnOpenCommand` samples an
+open menu and checks contrast on the command field. In
+`commandPaletteUsesListSelection`, check the leading cue before and after
+moving the keyboard selection and mirroring the list. Filter to one match
+and then none. The field stays put and the empty state uses the footer space.
+`findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
+keyboard access and the boundary message in both directions.
+`calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,
+key activation and the last copy acknowledgement. Run it with an isolated
+clipboard.
+
+Ordinary source xrefs
 also accept into their original code view after another code view gains focus.
 `changedSourceDismissesReferenceBrowsers` closes an already open ordinary xref
 browser when its source reloads, changes function or changes representation.

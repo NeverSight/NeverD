@@ -1134,6 +1134,30 @@
         <source>Follow-ups: %1</source>
         <translation>追加の質問：%1</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>関連するチャット</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>同じ参照を含む他のチャットはありません</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>共通の証拠 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>同じ位置 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>同じワークベンチのコンテキスト</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>同じ抜粋 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>

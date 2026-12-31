@@ -410,8 +410,15 @@ judge each change in the real window.
   `TabHover` and `TabHoverText` sit between idle and current in emphasis.
   The current tab joins its page. Emphasize the focused group's title rather
   than drawing a line immediately above the controls. In high contrast,
-  where the fills match, keep the top line on every selected tab. The
-  keyboard focus frame is independent of both.
+  where the fills match, keep the top line on every selected tab and use
+  only the bottom edge on a hovered, unselected tab. Keyboard focus is
+  an independent inset frame. Check that a pointer crossing the title
+  menus, tools, then tabs meets the same cool gray hover, not three
+  unrelated accents or a second selected page.
+- Check the menu and toolbar again after narrowing the real window.
+  Reserve a full icon face for the extension button. A quiet three-dot
+  **More** fits either direction and cannot be confused with Forward.
+  Check the actual Qt extension buttons rather than just rendering their SVG.
 - A toolbar selector is a choice, not a text field. The representation in
   `CodeView` and the origin and spelling in Local Types use
   `QComboBox::setFrame(false)` for the adjacent buttons' hover and open fills.
@@ -1792,6 +1799,8 @@ replacement and deletion with Cancel as the default.
   item so temporary messages hide both. The file summary remains permanent:
   shorten its middle before squeezing other labels, keep its full text
   available, and check that the glyph moves to the leading side in RTL.
+  Keep paths out of the bar but show the actual file and volume directory
+  on hover. Reopening a file of the same format must update that tooltip.
 
 ### Previewing appearance and reading type counts
 
@@ -2792,6 +2801,16 @@ the workbench.
   a changed answer version, an unfinished question and Escape. Returning
   to a passage should mark its exact occurrence or show the saved excerpt
   when it cannot be resolved; never highlight a guess.
+- Keep an empty follow-up shelf just tall enough for its source, short
+  explanation and input. Use a shallow paper layer, quiet explanatory ink
+  and one navigation accent on the source, not a dark well or an extra
+  full-width button. Reserve a stable split while answers stream. Check
+  both high-contrast themes, RTL, wrapped text and keyboard focus.
+- Keep cross-chat lookup in the conversation map or the compact inline
+  picker. Give each result a readable match reason, not a raw capture.
+  Check the empty original session key, repeated references, multiple
+  files with an equal address, and Escape. A hover, scope change or query
+  must not switch chats. Activate a row explicitly to reveal its question.
 - A citation in compact chat opens one read-only shelf above the composer.
   Mark only the clicked link. Keep the excerpt and the draft visible without
   resizing or moving a detached window. Test a second link, Esc, a saved

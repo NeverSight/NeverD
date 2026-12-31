@@ -98,8 +98,6 @@ protected:
       update();
     return QAbstractButton::event(event);
   }
-  bool lit() const { return underMouse() || isDown(); }
-
   QWidget &window_;
 };
 
@@ -134,18 +132,24 @@ class TitleBar::CommandCenter final : public HoverButton {
 public:
   using HoverButton::HoverButton;
   QPointer<QAction> action;
+  QPointer<QWidget> palettePopup;
 
 protected:
   void paintEvent(QPaintEvent *) override {
+    const bool pressed =
+        isDown() || (palettePopup && palettePopup->isVisible());
+    const bool active = underMouse() || pressed;
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     {
       // The field's outline on whole device pixels.
       DevicePixels device(painter);
       painter.setPen(QPen(
-          chrome(lit() ? "CommandCenterHoverBorder" : "CommandCenterBorder"),
+          chrome(active ? "CommandCenterHoverBorder" : "CommandCenterBorder"),
           device.width(1)));
-      painter.setBrush(chrome(lit() ? "CommandCenterHover" : "CommandCenter"));
+      painter.setBrush(chrome(pressed  ? "TitleBarPressed"
+                              : active ? "CommandCenterHover"
+                                       : "CommandCenter"));
       const qreal radius =
           device.length(::neverd::limits::gui_config::kTitleBarCenterRadius);
       painter.drawRoundedRect(device.outline(rect(), 1), radius, radius);
@@ -170,8 +174,10 @@ protected:
             ? width() - start - ::neverd::limits::gui_config::kTitleBarLensSize
             : start;
     const double middle = height() / 2.0;
-    const QColor ink = titleText(window_);
-    paintSearchLens(painter, left, middle, ink);
+    const QColor ink =
+        pressed ? chrome("MenuSelectionText") : titleText(window_);
+    paintSearchLens(painter, left, middle,
+                    active ? chrome("IconNavigation") : ink);
     painter.setPen(ink);
     const int nameWidth = metrics.horizontalAdvance(name);
     const double nameLeft =
@@ -192,11 +198,12 @@ protected:
     constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
     if (start < keyWidth + 2 * inset)
       return;
-    if (window_.isActiveWindow() && !lit())
-      painter.setPen(chrome("SecondaryText"));
+    if (window_.isActiveWindow() && !active)
+      painter.setPen(chrome("CommandCenterHint"));
+    // Mirror the position, not the modifier glyphs in a native shortcut.
     painter.drawText(QRect(reversed ? inset : width() - inset - keyWidth, 0,
                            keyWidth, height()),
-                     Qt::AlignCenter, key);
+                     Qt::AlignCenter | Qt::TextForceLeftToRight, key);
   }
 };
 
@@ -350,6 +357,18 @@ TitleBar::TitleBar(QWidget &window, QMenuBar *menuBar)
   retranslateUi();
   updateActive();
   updateWindowState();
+}
+
+QWidget *TitleBar::commandPaletteAnchor(QWidget &palette) {
+  if (!clicked_)
+    return nullptr;
+  // A modeless palette is deleted on close, including when its pane goes
+  // away. Don't synthesize a held mouse button or take focus from search.
+  commandCenter_->palettePopup = &palette;
+  commandCenter_->update();
+  connect(&palette, &QObject::destroyed, commandCenter_,
+          qOverload<>(&QWidget::update));
+  return clicked_;
 }
 
 void TitleBar::setCommandCenterText(const QString &text,

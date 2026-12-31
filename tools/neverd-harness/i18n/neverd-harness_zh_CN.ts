@@ -1134,6 +1134,30 @@
         <source>Follow-ups: %1</source>
         <translation>追问：%1</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>相关会话</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>其他会话中还没有相同的引用</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>共同证据 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>相同位置 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>相同的工作台上下文</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>相同摘录 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>

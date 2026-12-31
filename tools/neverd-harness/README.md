@@ -1051,6 +1051,18 @@ along with research steps and open questions. Search for a step's title
 to find citations of its recorded evidence. Selecting a citation opens the
 evidence and marks the occurrence. Navigation does not submit a question.
 
+With several chats in the same project, switch the map to **Related chats**
+(click or **Tab**) to find discussions that share a reference. The search
+field also filters the reason for the match. Select a result to open its
+latest matching question; **Esc** leaves the current draft in place.
+The list uses exact saved quotes or selections, shared evidence, and the
+same location on the same analysis object and file version. Separate
+captures of one location count once. A matching address in another file,
+similar wording or a missing evidence record is not a match. Only the
+current versions of main conversations participate, excluding archived
+chats, unsent drafts, side chats and independent follow-ups. This is local
+navigation, not a model request or an addition to project memory.
+
 **JSON** switches between a readable excerpt and its full reference. File
 references also open as text. Other references show their full records.
 **×** removes only that reference from the draft. Scroll the chips if there
@@ -1482,6 +1494,12 @@ to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
 Use `/outline` to find a heading, quote, follow-up or citation under its
 question, and `/evidence` to browse distinct linked evidence.
+When there is another chat for this workbench file, use **Related chats**
+in the same menu or `/related` followed by an optional filter. The inline
+list shows a chat title and a match reason, not a copy of the other
+transcript. A matching workbench capture is labeled without exposing its
+contents. Only choosing a result switches chats. Each editor keeps its
+own draft, and this does not move the workbench selection.
 
 When the workbench chat is idle, open a question or accepted update with
 its pencil or **Send from here** arrow. A thin outline marks the message
