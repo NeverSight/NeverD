@@ -1675,6 +1675,44 @@ TEST(PDBProcedureSignatures, AFoldedEntryHasEverySignatureOnce) {
   EXPECT_EQ(Read.Procedures.size(), 4u);
 }
 
+TEST(PDBProcedureSignatures, CallsAndEntriesShareTypesButKeepTheirPlaces) {
+  Program P;
+  const TypeIndex Called = P.function(Int32, {Int64});
+  const TypeIndex Shared = P.function(Void, {Float32});
+  const TypeIndex Entry = P.function(Float64, {});
+  const TypeIndex Missing = P.list({});
+  P.add({{0x030, Entry},
+         {0x000, Shared},
+         {0x010, Missing},
+         {0x020, Missing},
+         {0x040, Shared}});
+  P.Modules.back().Calls = {
+      {0x034, Shared}, {0x002, Called}, {0x008, Missing}, {0x034, Shared}};
+  for (bool Unindexed : {false, true}) {
+    const auto Read = P.signatures(Unindexed);
+    // Count every undescribed procedure, including repeated types. A
+    // missing call type says nothing about the number of procedures.
+    EXPECT_EQ(Read.Undescribed, 2u);
+    ASSERT_EQ(Read.Distinct.size(), 3u);
+    ASSERT_EQ(Read.Procedures.size(), 3u);
+    EXPECT_EQ(at(Read, 0x000), Stated{"void (f32)"});
+    EXPECT_EQ(at(Read, 0x030), Stated{"f64 ()"});
+    EXPECT_EQ(at(Read, 0x040), Stated{"void (f32)"});
+
+    ASSERT_EQ(Read.CallSites.size(), 2u);
+    const auto &First = Read.CallSites.front();
+    EXPECT_EQ(First.Address, ImageBase + TextRVA + 0x002);
+    EXPECT_EQ(First.Type, Called.getIndex());
+    ASSERT_LT(First.Signature, Read.Distinct.size());
+    EXPECT_EQ(spelled(Read.Distinct[First.Signature]), "i32 (i64)");
+    const auto &Last = Read.CallSites.back();
+    EXPECT_EQ(Last.Address, ImageBase + TextRVA + 0x034);
+    EXPECT_EQ(Last.Type, Shared.getIndex());
+    EXPECT_EQ(Last.Signature, Read.Procedures.front().Signature);
+    EXPECT_EQ(Last.Signature, Read.Procedures.back().Signature);
+  }
+}
+
 // Enough types to fill many blocks of the file, so that records and reads
 // cross them, with and without the index the file has of its records.
 TEST(PDBProcedureSignatures, ManyTypesReadAlikeWithoutTheirIndex) {

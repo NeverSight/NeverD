@@ -51,6 +51,7 @@
 #include "neverd/support/Parallel.h"
 
 #include <algorithm>
+#include <cassert>
 #include <compare>
 #include <limits>
 #include <mutex>
@@ -133,6 +134,32 @@ struct TypedPlace {
 struct TypedPlaces {
   std::vector<TypedPlace> Procedures, CallSites;
 };
+
+/// Put each list in type order and merge the uses they name. Borrow one
+/// occurrence of each distinct use from the lists, which stay in this order
+/// until their signatures have been assigned.
+std::vector<const TypeUse *> orderUses(TypedPlaces &Places) {
+  for (auto *Kind : {&Places.Procedures, &Places.CallSites})
+    llvm::sort(*Kind, [](const TypedPlace &A, const TypedPlace &B) {
+      return A.Use < B.Use;
+    });
+
+  llvm::ArrayRef<TypedPlace> Procedures = Places.Procedures;
+  llvm::ArrayRef<TypedPlace> Calls = Places.CallSites;
+  std::vector<const TypeUse *> Uses;
+  Uses.reserve(Procedures.size() + Calls.size());
+  while (!Procedures.empty() || !Calls.empty()) {
+    const bool TakeProcedure =
+        Calls.empty() ||
+        (!Procedures.empty() && Procedures.front().Use < Calls.front().Use);
+    auto &Next = TakeProcedure ? Procedures : Calls;
+    const TypeUse &Use = Next.front().Use;
+    if (Uses.empty() || *Uses.back() != Use)
+      Uses.push_back(&Use);
+    Next = Next.drop_front();
+  }
+  return Uses;
+}
 
 /// Whether the records from \p Offset to \p End of \p Stream, the inside of a
 /// procedure, name a parameter as isImplicitFlag says.  Clang writes the
@@ -1188,19 +1215,13 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
   if (Types.count() == 0)
     return Result;
   const PDBTypeStream Identifiers(File, llvm::pdb::StreamIPI);
-  const TypedPlaces Places = readProcedures(File, AddressOf);
-
-  std::vector<TypeUse> Uses;
-  Uses.reserve(Places.Procedures.size() + Places.CallSites.size());
-  for (const auto *Kind : {&Places.Procedures, &Places.CallSites})
-    for (const TypedPlace &Place : *Kind)
-      Uses.push_back(Place.Use);
-  sortUnique(Uses);
+  TypedPlaces Places = readProcedures(File, AddressOf);
+  const auto Uses = orderUses(Places);
   std::vector<SignatureRecord> Records(Uses.size());
   forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
     PDBTypeStream::Reader Type(Types), Identifier(Identifiers);
     for (size_t I = Begin; I < End; ++I)
-      Records[I] = readSignature(Type, Identifier, Uses[I]);
+      Records[I] = readSignature(Type, Identifier, *Uses[I]);
   });
 
   std::vector<uint32_t> Lists;
@@ -1240,7 +1261,7 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       if (Records[I].Read)
         if (const auto &List =
                 Arguments[indexIn(Lists, Records[I].Arguments.getIndex())])
-          Codes[I] = signatureCode(Uses[I], Records[I], *List, Values);
+          Codes[I] = signatureCode(*Uses[I], Records[I], *List, Values);
   });
 
   // One signature for the procedures that take and return the same.
@@ -1264,14 +1285,18 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
           std::vector<ProcedureSignatures::Place> &Described) {
         size_t Others = 0;
         Described.reserve(Found.size());
-        for (const TypedPlace &Place : Found) {
-          const size_t Use = indexIn(Uses, Place.Use);
-          if (SignatureOf[Use] == Undescribed)
-            ++Others;
-          else
-            Described.push_back({Place.Address, SignatureOf[Use],
-                                 Records[Use].Type.getIndex()});
-        }
+        // Both lists contributed all their uses in this order. Repeated
+        // occurrences share a signature but each still describes a place.
+        for (size_t I = 0; I < Uses.size() && !Found.empty(); ++I)
+          while (!Found.empty() && Found.front().Use == *Uses[I]) {
+            if (SignatureOf[I] == Undescribed)
+              ++Others;
+            else
+              Described.push_back({Found.front().Address, SignatureOf[I],
+                                   Records[I].Type.getIndex()});
+            Found = Found.drop_front();
+          }
+        assert(Found.empty() && "a place was missing from the merged uses");
         sortUnique(Described);
         return Others;
       };
