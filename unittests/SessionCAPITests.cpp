@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPI.h"
 #include "neverd/support/ProjectWriteLock.h"
 #include "neverd/types/HeaderLibrary.h"
@@ -4065,6 +4066,69 @@ TEST_F(SessionCAPITest, FastPageRowsKeepTheStatementAddressFirst) {
   ASSERT_EQ(B.size(), 2u);
   EXPECT_EQ(B[0].getAsString(), "0xAB");
   EXPECT_EQ(B[1].getAsString(), "0xA");
+}
+
+TEST_F(SessionCAPITest, FastPageWindowsKeepDiscontiguousInstructions) {
+  const auto Input = write("windows.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](size_t Offset, size_t Count = 1) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-local", Offset, Count));
+  };
+  const std::string Original = Page(0);
+  ASSERT_FALSE(Original.empty());
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  ASSERT_EQ(View.Local.Output.Functions.size(), 1u);
+  auto &Function = View.Local.Output.Functions.front();
+  constexpr uint16_t W = neverd::sdk::kFastViewLinesPerGroup;
+  constexpr uint16_t Last = neverd::sdk::kMinFastViewIndexedLines;
+  Function.Text.clear();
+  for (size_t I = 0; I <= Last; ++I)
+    Function.Text += "x\n";
+  Function.Lines = {{W - 1, 0x15}, {W, 0x12}, {Last, 0x13}};
+  Function.Instructions = {{0x11, W - 1}, {0x12, W},    {0x13, Last}, {0x14, W},
+                           {0x15, W - 1}, {0x16, Last}, {0x17, W - 1}};
+  View.LocalLineStarts.clear();
+  const std::string Across = Page(W - 1, 2);
+  EXPECT_TRUE(View.Windows.Groups.empty());
+  EXPECT_NE(Across.find(R"(["0x15","0x11","0x17"])"), std::string::npos);
+  EXPECT_NE(Across.find(R"(["0x12","0x14"])"), std::string::npos);
+  const std::string Tail = Page(Last);
+  ASSERT_FALSE(View.Windows.Groups.empty());
+  EXPECT_NE(Tail.find(R"(["0x13","0x16"])"), std::string::npos);
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_EQ(Page(Last), Tail);
+  EXPECT_NE(Page(2 * W).find(R"("addresses":[])"), std::string::npos);
+  EXPECT_NE(Page(Last + 1).find(R"("rows":[])"), std::string::npos);
+
+  // Replace the same slot with a short map. Its anchor prefix and an
+  // extra, earlier instruction must not shift the interval being visited.
+  Function.Lines.clear();
+  Function.Instructions.clear();
+  View.Local.Maps = {{0x10,
+                      3,
+                      {{5, W - 1},
+                       {2, W},
+                       {3, Last},
+                       {0, 2 * W},
+                       {1, W - 1},
+                       {2, W},
+                       {3, Last},
+                       {4, W},
+                       {5, W - 1},
+                       {6, Last},
+                       {7, W - 1}}}};
+  View.LocalLineStarts.clear();
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_TRUE(View.Windows.Groups.empty());
+  EXPECT_EQ(Page(Last), Tail);
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_EQ(Page(Last), Tail);
+  View.Local.Maps.clear();
+  View.LocalIsPreview = true;
+  EXPECT_EQ(Page(0), Original);
+  EXPECT_TRUE(View.Windows.Groups.empty());
 }
 
 TEST_F(SessionCAPITest, FastPageAdvancesOrRejectsAnOversizedLine) {

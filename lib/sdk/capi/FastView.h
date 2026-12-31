@@ -58,6 +58,18 @@ private:
   size_t Next = 0;
 };
 
+/// Only the most recently paged function can retain a group index. The
+/// same slot may have new contents when its line starts are rebuilt.
+struct FastPageWindows {
+  struct Span {
+    size_t First = SIZE_MAX;
+    size_t End = 0;
+  };
+  size_t Page = 0;
+  bool Local = false;
+  std::vector<Span> Groups;
+};
+
 /// Cached pseudocode for one function inventory. Only the image index can
 /// be shared between a local reading and a whole-program view.
 struct FastFunctionsView {
@@ -96,6 +108,7 @@ struct FastFunctionsView {
   /// By function, where each line of its text starts, made when a page of
   /// it is first asked for.
   llvm::DenseMap<size_t, std::vector<size_t>> LineStarts;
+  FastPageWindows Windows;
 };
 
 /// A bounded page must match Fast. A preview may only stand for itself.

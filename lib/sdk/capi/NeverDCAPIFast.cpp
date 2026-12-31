@@ -284,6 +284,44 @@ emptyFastPage(va_t Entry, llvm::StringRef Status,
   return dupStr(Buf);
 }
 
+/// Instruction positions are in address order. Lines can run backwards
+/// and recur, so keep an enclosing interval and still check each line.
+template <typename Fn>
+void visitPageInstructions(const fast::FastViewPages &Pages,
+                           FastPageWindows &Windows, bool Repeated,
+                           size_t Total, size_t Begin, size_t End, Fn Visit) {
+  if (Begin == End)
+    return;
+  constexpr size_t Width = kFastViewLinesPerGroup;
+  if (!Repeated || Total < kMinFastViewIndexedLines || End - Begin > Width)
+    return Pages.forEachInstruction(Windows.Page, Visit);
+
+  if (Windows.Groups.empty()) {
+    std::vector<FastPageWindows::Span> Groups(1 + (Total - 1) / Width);
+    size_t I = 0;
+    Pages.forEachInstruction(Windows.Page, [&](va_t Address, uint32_t Line) {
+      if (Line < Total) {
+        auto &G = Groups[Line / Width];
+        G.First = std::min(G.First, I);
+        G.End = I + 1;
+      }
+      ++I;
+      Visit(Address, Line);
+    });
+    Windows.Groups = std::move(Groups);
+    return;
+  }
+
+  FastPageWindows::Span Range;
+  for (size_t I = Begin / Width; I <= (End - 1) / Width; ++I) {
+    const auto &G = Windows.Groups[I];
+    Range.First = std::min(Range.First, G.First);
+    Range.End = std::max(Range.End, G.End);
+  }
+  if (Range.First < Range.End)
+    Pages.forEachInstruction(Windows.Page, Range.First, Range.End, Visit);
+}
+
 void writeFastRow(llvm::json::OStream &J, size_t Line,
                   llvm::ArrayRef<va_t> Addresses) {
   // Rows contain only fixed schema strings and numbers. Keep the source
@@ -499,6 +537,11 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   while (Text.ends_with("\n\n"))
     Text = Text.drop_back();
   auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
+  auto &Windows = View.Windows;
+  const bool Repeated =
+      !Starts.empty() && Windows.Page == Index && Windows.Local == Local;
+  if (!Repeated)
+    Windows = {Index, Local, {}};
   if (Starts.empty() && !Text.empty()) {
     Starts.push_back(0);
     for (size_t I = 0; I + 1 < Text.size(); ++I)
@@ -524,20 +567,23 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   }
   const size_t TextEnd = Position(End);
   // The statement's own instruction first, then the others placed there.
-  std::vector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
+  llvm::SmallVector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
   Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {
     Into[Line - Begin].push_back(Address);
   });
-  Pages.forEachInstruction(Index, [&](va_t Address, uint32_t Line) {
-    if (Line < Begin || Line >= End)
-      return;
-    auto &At = Into[Line - Begin];
-    if (!At.empty() && At.front() != Address)
-      At.push_back(Address);
-  });
+  visitPageInstructions(Pages, Windows, Repeated, Total, Begin, End,
+                        [&](va_t Address, uint32_t Line) {
+                          if (Line < Begin || Line >= End)
+                            return;
+                          auto &At = Into[Line - Begin];
+                          if (!At.empty() && At.front() != Address)
+                            At.push_back(Address);
+                        });
 
   // Write directly from the cached text and the anchors on this page.
   std::string Buf;
+  Buf.reserve(kFastViewEnvelopeReserveBytes + (TextEnd - TextBegin) +
+              (End - Begin) * kFastViewRowReserveBytes);
   llvm::raw_string_ostream OS(Buf);
   llvm::json::OStream J(OS);
   J.object([&] {

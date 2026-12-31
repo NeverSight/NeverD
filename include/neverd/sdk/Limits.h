@@ -35,6 +35,14 @@ inline constexpr size_t kMaxAnalysisSectionFunctions = 4096;
 
 /// Lines admitted by one C/IR view page, shared with transport adapters.
 inline constexpr int kMaxCodeViewPageLines = 2048;
+/// Index repeated narrow FAST reads in groups of this many source lines.
+/// Small functions and a first visit need no additional table.
+inline constexpr size_t kFastViewLinesPerGroup = 64;
+inline constexpr size_t kMinFastViewIndexedLines = 1024;
+/// Initial JSON capacity estimates. Extra addresses and escaped text may
+/// grow the buffer without changing either the line or the byte limit.
+inline constexpr size_t kFastViewEnvelopeReserveBytes = 320;
+inline constexpr size_t kFastViewRowReserveBytes = 128;
 inline constexpr int kDecodeBenchmarkMaxRepetitions = 100;
 /// Per-worker table of short x86 encodings proven to have no fixed data
 /// access. One entry per index, discarded at the end of the width scan.
