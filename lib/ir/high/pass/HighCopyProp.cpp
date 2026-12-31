@@ -40,7 +40,6 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <functional>
 #include <set>
 #include <unordered_set>
@@ -192,9 +191,7 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
     Users.push_back({Index, Nodes[Input].FirstUser});
     Nodes[Input].FirstUser = Users.size() - 1;
   };
-  // Wide ids keep both DenseMap sentinels outside the int id range,
-  // including a local with the maximum id and SSA version.
-  llvm::SmallDenseMap<std::pair<int64_t, int>, Variable, 8> Variables;
+  llvm::SmallDenseMap<DenseVarKey, Variable, 8> Variables;
   llvm::SmallDenseMap<const HighExpr *, size_t, 8> Expressions;
   llvm::SmallVector<std::pair<const HighExpr *, size_t>, 16> ExpressionsToVisit;
   struct Definition {

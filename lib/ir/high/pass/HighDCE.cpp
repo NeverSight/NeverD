@@ -297,7 +297,7 @@ public:
 };
 } // namespace
 
-using LiveKeys = llvm::SmallDenseSet<VarKey, 16>;
+using LiveKeys = llvm::SmallDenseSet<DenseVarKey, 16>;
 
 static void collectLiveRefs(const std::vector<HighStmt> &Stmts, LiveKeys &Live,
                             const AssignmentEffects &Effects,
@@ -312,7 +312,7 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, LiveKeys &Live,
   // this combined variable/expression graph visits a shared live node once.
   // A scalar SSA name usually has one definition. Joined PHI copies retain
   // all their incoming definitions, including repeated expression roots.
-  llvm::SmallDenseMap<VarKey, llvm::SmallVector<const ExprPtr *, 1>, 8>
+  llvm::SmallDenseMap<DenseVarKey, llvm::SmallVector<const ExprPtr *, 1>, 8>
       Definitions;
   llvm::SmallVector<const ExprPtr *, 16> Expressions;
   walkStmts(Stmts, [&](const HighStmt &S) {
@@ -326,12 +326,12 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, LiveKeys &Live,
       forEachExpr(S, [&](const ExprPtr &E) { Expressions.push_back(&E); });
     }
   });
-  auto FollowDefinitions = [&](VarKey Key) {
+  auto FollowDefinitions = [&](DenseVarKey Key) {
     if (auto It = Definitions.find(Key); It != Definitions.end())
       Expressions.insert(Expressions.end(), It->second.begin(),
                          It->second.end());
   };
-  for (VarKey Key : Live)
+  for (DenseVarKey Key : Live)
     FollowDefinitions(Key);
   HighExprSet Seen;
   while (!Expressions.empty()) {
