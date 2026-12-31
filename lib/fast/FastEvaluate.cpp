@@ -1341,17 +1341,45 @@ void BlockEvaluator::stackReleases(
   std::pair<uint32_t, uint64_t> FrameRelease{};
   if (Current == Graph->Entry)
     FrameRelease = releaseWithLocals(*Function, B, Stack, Word);
+  // Two arms may share one adjustment at their join. Look only at
+  // the first instruction on the block's sole continuation. A jump
+  // must transfer control without performing any other operation.
+  const auto Valid = [&](uint64_t Bytes) {
+    return Bytes < fast::limits::kMaxStackReach && Bytes % Word == 0 ? Bytes
+                                                                     : 0;
+  };
+  const auto &Last = Function->Instructions[B.First + B.Count - 1];
+  uint32_t End = B.Count;
+  uint32_t Next = NoBlock;
+  if (!Last.Gap && !Last.LeavesFunction && !Last.FallsIntoEntry) {
+    if (Last.Leaves == Transfer::None)
+      Next = B.Next;
+    else if (Last.Leaves == Transfer::Jump && !Last.Calls && !Last.SlotAt) {
+      const auto Ops = Function->Ops[Last];
+      if (Ops.size() == 1 && Ops.front().Opcode == NdOp::BRANCH) {
+        Next = B.Taken;
+        --End;
+      }
+    }
+  }
+  uint64_t Remaining = 0;
+  if (Next != NoBlock && Next != Current && Next != Graph->Entry) {
+    const Block &To = Graph->Blocks[Next];
+    const auto &First = Function->Instructions[To.First];
+    if (!To.ExceptionEntry && !First.Gap && !First.Calls &&
+        First.Leaves == Transfer::None)
+      Remaining = Valid(callerRelease(Function->Ops[First], Stack));
+  }
   // Work back once per block. A shared adjustment pays for the words
   // pushed between two calls first. Only the remainder can belong to
   // the earlier call. Each call still needs stores for all its words.
-  uint64_t Remaining = 0;
   uint64_t AtCall = 0;
   uint32_t Call = 0;
   const auto Record = [&](uint64_t Bytes) {
     if (Bytes && Bytes / Word <= fast::limits::kMaxStackArguments)
       Releases[Call] = static_cast<uint8_t>(Bytes / Word);
   };
-  for (uint32_t I = B.Count; I; --I) {
+  for (uint32_t I = End; I; --I) {
     const ExploredInstruction &Insn = Function->Instructions[B.First + I - 1];
     uint64_t Release = 0;
     if (!Insn.Gap && Insn.Leaves == Transfer::None) {
@@ -1375,9 +1403,7 @@ void BlockEvaluator::stackReleases(
     }
     Record(AtCall);
     AtCall = 0;
-    Remaining = Release < fast::limits::kMaxStackReach && Release % Word == 0
-                    ? Release
-                    : 0;
+    Remaining = Valid(Release);
   }
   Record(AtCall);
 }

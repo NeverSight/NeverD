@@ -489,6 +489,49 @@ TEST(FastM68K, AReadOfASeparatelyAllocatedLocalIsNotAnArgument) {
         "work(stack_4, stack_8)");
 }
 
+TEST(FastM68K, CallsCanShareAReleaseInTheirOnlySuccessor) {
+  const auto Check = [](uint8_t Op, uint8_t Mode, bool Release) {
+    // tst.l 4(sp); beq.s right; move.l 4(sp),-(sp); bsr.s work;
+    // addq.l #1,d0; bra.s join
+    // right: move.l 8(sp),-(sp); bsr.s work; subq.l #1,d0
+    // join: addq.l #4,sp (or add.l (sp)+,d0); rts
+    const auto Image =
+        image({0x4a, 0xaf, 0,    4,    0x67, 10,   0x2f, 0x2f, 0,    4,    0x61,
+               16,   0x52, 0x80, 0x60, 8,    0x2f, 0x2f, 0,    8,    0x61, 6,
+               0x53, 0x80, Op,   Mode, 0x4e, 0x75, 0x70, 3,    0x4e, 0x75});
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "caller"}, {Image.Entry + 28, "work"}},
+            Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    if (Release) {
+      EXPECT_NE(Text.find("work(stack_4)"), std::string::npos) << Text;
+      EXPECT_NE(Text.find("work(stack_8)"), std::string::npos) << Text;
+    } else {
+      EXPECT_EQ(Text.find("work(stack_"), std::string::npos) << Text;
+      EXPECT_NE(Text.find("work()"), std::string::npos) << Text;
+    }
+  };
+  Check(0x58, 0x8f, true);
+  Check(0xd0, 0x9f, false);
+
+  // After a conditional branch one exit releases a word but the
+  // other reads it. Neither exit proves the call passed it.
+  const auto Image =
+      image({0x2f, 0x2f, 0,    4,    0x61, 12,   0x4a, 0x80, 0x67, 4,    0x58,
+             0x8f, 0x4e, 0x75, 0xd0, 0x9f, 0x4e, 0x75, 0x70, 3,    0x4e, 0x75});
+  fast::FastDecompileOutput Output;
+  if (auto E = fast::fastDecompileFunction(
+          Image, {{Image.Entry, "caller"}, {Image.Entry + 18, "work"}},
+          Image.Entry, Output))
+    FAIL() << llvm::toString(std::move(E));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  const auto &Text = Output.Functions.front().Text;
+  EXPECT_NE(Text.find("work()"), std::string::npos) << Text;
+}
+
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
   const auto Check = [](llvm::ArrayRef<uint8_t> Bytes) {
     const auto Image = image(Bytes);
