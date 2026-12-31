@@ -445,7 +445,7 @@ public:
          const libc::NoReturnTargetIndex &NoReturn, const RegisterModel &Model,
          const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr,
-         bool IndependentOnly = false)
+         ViewRead Request = ViewRead::None)
       : Image(Image), Entries(Entries), Registers(Model), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
@@ -459,8 +459,7 @@ public:
     if (!Entries.empty())
       Values.watch(Entries.front(), Entries.back() | Registers.JumpClears);
     Explorer.setAlsoNeverReturn(&NeverReturns);
-    Explorer.setReadBudget(InstructionBudget, Names.ImportReads,
-                           IndependentOnly);
+    Explorer.setReadBudget(InstructionBudget, Names.ImportReads, Request);
     if (Storage)
       Function = Storage->take(Explorer, Evaluator, Model);
     Explorer.setImportStubs(Names.Bound.ImportStubs);
@@ -4547,13 +4546,10 @@ void NativeFunctionIndex::indexListedNames(
 
 namespace {
 
-enum class ExactView { None, Independent, Callees };
-
 /// What a page of one function of \p Image is read with: the functions it
 /// calls, or nothing, and then one that calls another has no page.
-ExactView exactViewOf(const BinaryImage &Image) {
-  return fast::readsCallers(Image) ? ExactView::Independent
-                                   : ExactView::Callees;
+ViewRead exactViewOf(const BinaryImage &Image) {
+  return fast::readsCallers(Image) ? ViewRead::Independent : ViewRead::Callees;
 }
 
 /// Reads the functions and writes the text of each to \p OS, or with
@@ -4565,7 +4561,7 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
                 const FastBytecodeOptions *Options = nullptr,
-                ExactView View = ExactView::None,
+                ViewRead View = ViewRead::None,
                 const NativeFunctionIndex *Prepared = nullptr,
                 std::vector<FastViewPages::ShortMap> *Maps = nullptr,
                 const StatedFunctions *Stated = nullptr);
@@ -4599,7 +4595,7 @@ llvm::Error neverd::fast::fastDecompile(
     llvm::raw_ostream &OS, FastDecompileStats *Stats,
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr,
-             std::nullopt, Options, ExactView::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunctions(
@@ -4609,7 +4605,7 @@ llvm::Error neverd::fast::fastDecompileFunctions(
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output,
-             std::nullopt, Options, ExactView::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunction(
@@ -4619,16 +4615,15 @@ llvm::Error neverd::fast::fastDecompileFunction(
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
   return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
-             ExactView::None, nullptr, nullptr, Stated);
+             ViewRead::None, nullptr, nullptr, Stated);
 }
 
 namespace {
 
 llvm::Expected<std::optional<FastFunctionText>>
-exactFunction(const BinaryImage &Image,
-              llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-              va_t Entry, ExactView View,
-              const NativeFunctionIndex *Prepared = nullptr) {
+viewFunction(const BinaryImage &Image,
+             llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
+             ViewRead View, const NativeFunctionIndex *Prepared = nullptr) {
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return std::nullopt;
   FastDecompileOutput Output;
@@ -4646,7 +4641,7 @@ llvm::Expected<std::optional<FastFunctionText>>
 neverd::fast::fastDecompileIndependentFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry) {
-  return exactFunction(Image, Functions, Entry, ExactView::Independent);
+  return viewFunction(Image, Functions, Entry, ViewRead::Independent);
 }
 
 llvm::Expected<std::optional<FastFunctionText>>
@@ -4683,12 +4678,17 @@ FastViewPages::read(const BinaryImage &Image,
   Output = {};
   Maps.clear();
   return run(Image, Functions, nullptr, nullptr, false, &Output, std::nullopt,
-             Options, ExactView::None, nullptr, &Maps, Stated);
+             Options, ViewRead::None, nullptr, &Maps, Stated);
 }
 
 llvm::Expected<std::optional<FastFunctionText>>
 FastViewReader::read(va_t Entry) const {
-  return exactFunction(Image, {}, Entry, exactViewOf(Image), Index.get());
+  return viewFunction(Image, {}, Entry, exactViewOf(Image), Index.get());
+}
+
+llvm::Expected<std::optional<FastFunctionText>>
+FastViewReader::preview(va_t Entry) const {
+  return viewFunction(Image, {}, Entry, ViewRead::Preview, Index.get());
 }
 
 llvm::Error FastViewReader::readLocal(va_t Entry,
@@ -4698,7 +4698,7 @@ llvm::Error FastViewReader::readLocal(va_t Entry,
     return llvm::createStringError(
         "a local reader requires a native processor");
   return run(Image, {}, nullptr, nullptr, false, &Output, Entry, nullptr,
-             ExactView::None, Index.get());
+             ViewRead::None, Index.get());
 }
 
 llvm::Error
@@ -4717,12 +4717,13 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
-                const FastBytecodeOptions *Options, ExactView View,
+                const FastBytecodeOptions *Options, ViewRead View,
                 const NativeFunctionIndex *Prepared,
                 std::vector<FastViewPages::ShortMap> *Maps,
                 const StatedFunctions *Stated) {
-  const bool IndependentOnly = View == ExactView::Independent;
-  const bool CalledFunctions = View == ExactView::Callees;
+  const bool IndependentOnly = View == ViewRead::Independent;
+  const bool CalledFunctions = View == ViewRead::Callees;
+  const bool Preview = View == ViewRead::Preview;
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -4856,7 +4857,7 @@ llvm::Error run(const BinaryImage &Image,
     Facts.Stated = Statement;
     // A local read can refine its own declaration. Keep those refinements
     // in the local facts, leaving the image index immutable.
-    if (View == ExactView::None)
+    if (View == ViewRead::None || Preview)
       if (const auto *Known = Facts.stated(*Only))
         Facts.Functions.try_emplace(*Only, *Known);
   }
@@ -5181,9 +5182,9 @@ llvm::Error run(const BinaryImage &Image,
   // the complete inventory for code boundaries, late callees and names.
   // Reads from outside the resulting set in either pass invalidate the page.
   FunctionDependencies Dependencies;
-  size_t RemainingInstructions = fast::limits::kMaxViewInstructions;
-  size_t *Budget =
-      CalledFunctions || IndependentOnly ? &RemainingInstructions : nullptr;
+  size_t RemainingInstructions = Preview ? fast::limits::kMaxPreviewInstructions
+                                         : fast::limits::kMaxViewInstructions;
+  size_t *Budget = View == ViewRead::None ? nullptr : &RemainingInstructions;
   // A bounded view already has an exact inventory in Names. Only the
   // import stubs need another address lookup while discovering dependencies.
   llvm::DenseMap<va_t, size_t> AllStubOwners;
@@ -5574,8 +5575,7 @@ llvm::Error run(const BinaryImage &Image,
       return std::move(Resident);
     }
     return std::make_unique<Worker>(Image, Listed, Owners, NoReturn, Registers,
-                                    Names, NeverReturns, Budget, &Walks,
-                                    IndependentOnly);
+                                    Names, NeverReturns, Budget, &Walks, View);
   };
   const auto KeepWorker = [&](std::unique_ptr<Worker> W) {
     if (!Only && OnCaller() && !W->outgrown())
@@ -5705,7 +5705,7 @@ llvm::Error run(const BinaryImage &Image,
       if (!CheckReads(false))
         return llvm::Error::success();
     }
-    if (IndependentOnly && (!Independent || !RemainingInstructions))
+    if ((IndependentOnly && !Independent) || !RemainingInstructions)
       return llvm::Error::success();
     const std::vector<va_t> Found = FindNeverReturning(Todo);
 
@@ -7269,7 +7269,7 @@ llvm::Error run(const BinaryImage &Image,
     const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
     // What the callers show of a function's parameters. One that calls
     // nothing is told by its own code: a page of it is written without its
-    // callers (ExactView::Independent).
+    // callers (ViewRead::Independent).
     if (fast::readsCallers(Image)) {
       if (const auto It = IndexOf.find(Image.Entry); It != IndexOf.end())
         Entered[It->second] = 1;

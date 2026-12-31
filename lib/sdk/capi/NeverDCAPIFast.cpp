@@ -185,7 +185,8 @@ llvm::Error readNativeLocal(Session &S, FastFunctionsView &View, va_t Entry,
 /// Read one body without following calls or populating the exact pages.
 bool readLocalFastView(Session &S, FastFunctionsView &View, va_t Entry) {
   auto &Output = View.Local.Output;
-  if (!Output.Functions.empty() && Output.Functions.front().Entry == Entry)
+  if (!View.LocalIsPreview && !Output.Functions.empty() &&
+      Output.Functions.front().Entry == Entry)
     return true;
   const auto Settings = bytecodeOptions(S);
   fast::FastDecompileOutput Local;
@@ -200,6 +201,7 @@ bool readLocalFastView(Session &S, FastFunctionsView &View, va_t Entry) {
     return false;
   }
   Output = std::move(Local);
+  View.LocalIsPreview = false;
   View.LocalLineStarts.clear();
   return true;
 }
@@ -384,7 +386,7 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
-                                      bool Local, bool Bounded) {
+                                      FastPageKind Kind) {
   if (!S.Loaded) {
     S.setError("no binary loaded");
     return nullptr;
@@ -397,7 +399,29 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     return nullptr;
   S.clearError();
   FastFunctionsView &View = currentFastView(S);
-  if (Local) {
+  const bool Preview = Kind == FastPageKind::Preview;
+  const bool Local = Preview || Kind == FastPageKind::Local;
+  const bool Bounded = Kind == FastPageKind::Bounded;
+  if (Preview) {
+    // Keep at most one speculative body. A preview neither warms the exact
+    // slots nor changes the answer to a later, unrestricted local request.
+    const auto &Cached = View.Local.Output.Functions;
+    if (!View.LocalIsPreview || Cached.empty() ||
+        Cached.front().Entry != Entry) {
+      auto Page =
+          runWithPipelineStack([&] { return reader(S, View).preview(Entry); });
+      if (!Page) {
+        S.setError(llvm::toString(Page.takeError()));
+        return nullptr;
+      }
+      if (!*Page)
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
+      View.Local = {};
+      View.Local.Output.Functions.push_back(std::move(**Page));
+      View.LocalLineStarts.clear();
+      View.LocalIsPreview = true;
+    }
+  } else if (Local) {
     if (!readLocalFastView(S, View, Entry))
       return nullptr;
   } else if (!View.Complete && !View.ByEntry.count(Entry)) {
@@ -514,6 +538,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     J.attribute("address", vaHex(Entry));
     J.attribute("complete", End == Total);
     J.attribute("dialect", "c");
+    if (Preview)
+      J.attribute("function_only", true);
     if (!Function.LeftOut.empty())
       J.attribute("left_out", Function.LeftOut);
     J.attribute("mapping_status", "instruction_anchors");

@@ -46,6 +46,8 @@ struct FastFunctionsView {
 
   /// Every listed function has been read together.
   bool Complete = false;
+  /// Local was populated by the budgeted preview, not an explicit local read.
+  bool LocalIsPreview = false;
   /// Session::FunctionListRevision it was last found current at. The
   /// revision also moves where nothing the route reads changes, such as a
   /// function's extent: the functions it was read for are then compared.
@@ -77,11 +79,14 @@ struct FastFunctionsView {
   llvm::DenseMap<size_t, std::vector<size_t>> LineStarts;
 };
 
+/// A bounded page must match Fast. A preview may only stand for itself.
+enum class FastPageKind { Fast, Bounded, Local, Preview };
+
 /// The page of the fast text of the function at \p Entry from line
 /// \p Offset, at most \p Limit lines, as neverd_ir_view_json() returns it;
 /// null with the session's error.
 const char *fastViewPage(Session &S, neverd_session_t Handle, va_t Entry,
-                         size_t Offset, size_t Limit, bool Local, bool Bounded);
+                         size_t Offset, size_t Limit, FastPageKind Kind);
 
 } // namespace sdk
 } // namespace neverd

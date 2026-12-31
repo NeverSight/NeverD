@@ -979,6 +979,18 @@ int neverd_prepare_function(neverd_session_t Sess, neverd_va_t FuncEntry) {
   return prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/true);
 }
 
+static std::optional<FastPageKind> fastPageKind(llvm::StringRef Stage) {
+  if (Stage == "fast")
+    return FastPageKind::Fast;
+  if (Stage == "fast-bounded")
+    return FastPageKind::Bounded;
+  if (Stage == "fast-local")
+    return FastPageKind::Local;
+  if (Stage == "fast-preview")
+    return FastPageKind::Preview;
+  return std::nullopt;
+}
+
 static Session::PipelineDepth viewDepth(llvm::StringRef Stage) {
   if (Stage == "cfg" || Stage == "low" || Stage == "call_sites")
     return Session::PipelineDepth::LowIR;
@@ -1024,7 +1036,7 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   if (S->Processor)
     return prepareProcessorView(*S, FuncEntry, Stage);
   // The fast reader owns its interprocedural facts and page preparation.
-  if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
+  if (fastPageKind(Stage))
     return 1;
   if (Stage != "cfg" && Stage != "call_sites" && Stage != "low" &&
       Stage != "med" && Stage != "high" && Stage != "llvm" &&
@@ -2839,10 +2851,9 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       return nullptr;
     }
     // The fast route's text needs no analysis of the function.
-    if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
+    if (const auto Kind = fastPageKind(Stage))
       return fastViewPage(*S, Sess, FuncEntry, static_cast<size_t>(Offset),
-                          Limit, Stage == "fast-local",
-                          Stage == "fast-bounded");
+                          Limit, *Kind);
     llvm::json::Object Result;
     Result["schema_version"] = 1;
     Result["address"] = vaHex(FuncEntry);

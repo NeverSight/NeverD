@@ -1116,7 +1116,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // Unwind entries and explicitly owned fragments belong to this frame.
     const bool Shared =
         Listing && Image.Arch == Arch::X86 &&
-        Image.Format == BinaryFormat::COFF && !InstructionBudget &&
+        Image.Format == BinaryFormat::COFF &&
+        (!InstructionBudget || Request == ViewRead::Preview) &&
         !inEntryRange(Cur) && Function.ExceptionEntries.empty() &&
         !isExplicitlyOwnedFunctionFragment(Image, Entry, Cur, &Owners);
     ReachedSharedCode |= Shared;
@@ -2130,7 +2131,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return;
       // No later evaluation can make this an independent page. Keep the
       // final check as well for fall-throughs and instructions added in runs.
-      if (IndependentOnly && !Listing && Insn.preventsIndependentRead())
+      if (Request == ViewRead::Independent && !Listing &&
+          Insn.preventsIndependentRead())
         return Refuse("the transfer needs a whole-program FAST reading");
       // An operation written in place of a lifted one has no address, and
       // belongs to this instruction alone.

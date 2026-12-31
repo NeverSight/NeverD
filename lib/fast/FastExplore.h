@@ -52,6 +52,10 @@ namespace fast {
 
 struct RegisterModel;
 
+/// Which foreground read a walk serves. A preview walks one local body
+/// under a budget but makes no claim about the whole program.
+enum class ViewRead : uint8_t { None, Independent, Callees, Preview };
+
 /// How control leaves an instruction.
 enum class Transfer : uint8_t {
   /// Falls through to the next instruction.
@@ -630,10 +634,10 @@ public:
   /// records every inferred noreturn lookup, including walks that later fail.
   /// An independent summary can stop on the first transfer that rules it out.
   void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads,
-                     bool Independent = false) {
+                     ViewRead Read = ViewRead::None) {
     InstructionBudget = Budget;
     NoReturnReads = Reads;
-    IndependentOnly = Independent;
+    Request = Read;
   }
 
   /// Called under the reading's storage lock after setting the budget.
@@ -789,7 +793,7 @@ private:
   std::vector<LowOp> Lifted;
   bool Ready = false;
   bool Listing = false;
-  bool IndependentOnly = false;
+  ViewRead Request = ViewRead::None;
   bool StopAtSharedCode = false;
   bool InteriorStackStops = false;
   /// Boundaries to stop at before executing the disputed instruction.

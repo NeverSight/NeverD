@@ -137,6 +137,10 @@ inline constexpr size_t kMaxViewDependencies = 512;
 /// Decoded instructions across all passes of one foreground page request.
 inline constexpr size_t kMaxViewInstructions = size_t{1} << 17;
 
+/// A speculative local preview shares this allowance across the summary
+/// and text walks. A missed preview must not hold up the owner's next read.
+inline constexpr size_t kMaxPreviewInstructions = size_t{1} << 12;
+
 /// Distinct exact pages retained per session. An unrestricted request then
 /// amortizes setup over a whole-image read. A bounded reader reuses slots.
 inline constexpr size_t kMaxIndependentViewFunctions = 16;

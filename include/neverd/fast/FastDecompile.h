@@ -151,6 +151,10 @@ public:
   /// An exact page, or no page if it would require reading the whole image.
   llvm::Expected<std::optional<FastFunctionText>> read(va_t Entry) const;
 
+  /// Read a single native body under the preview instruction limit.
+  /// No text on exhaustion. Its results never prove a whole-image page.
+  llvm::Expected<std::optional<FastFunctionText>> preview(va_t Entry) const;
+
   /// Read just the native body at Entry, as fastDecompileFunction() does.
   /// This can produce a local listing even when read() has no exact page.
   llvm::Error readLocal(va_t Entry, FastDecompileOutput &Output) const;

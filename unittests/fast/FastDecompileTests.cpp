@@ -356,7 +356,7 @@ TEST(FastDecompile, IndependentWalkStopsAtTheFirstCall) {
   fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
   fast::ExploredFunction Function;
   size_t Budget = 3;
-  Explorer.setReadBudget(&Budget, nullptr, /*Independent=*/true);
+  Explorer.setReadBudget(&Budget, nullptr, neverd::fast::ViewRead::Independent);
   Explorer.explore(Entry, Function);
   EXPECT_FALSE(Function.Refusal.empty());
   EXPECT_EQ(Budget, 2u);

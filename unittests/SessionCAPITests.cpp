@@ -4141,6 +4141,63 @@ TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
       Whole);
 }
 
+TEST_F(SessionCAPITest, FastPreviewDoesNotAnswerExactReads) {
+  const auto Input = write("preview.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const uint64_t Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](const char *Stage, size_t Offset = 0) {
+    return takeString(neverd_ir_view_json(Session, Entry, Stage, Offset, 32));
+  };
+  const auto Miss = Page("fast-bounded");
+  ASSERT_NE(Miss.find("needs_full_fast_analysis"), std::string::npos);
+  EXPECT_EQ(neverd_prepare_function_view(Session, Entry, "fast-preview"), 1);
+  const auto Preview = Page("fast-preview");
+  auto Parsed = llvm::json::parse(Preview);
+  ASSERT_TRUE(bool(Parsed)) << Preview;
+  const auto *Object = Parsed->getAsObject();
+  ASSERT_TRUE(Object);
+  EXPECT_EQ(Object->getBoolean("function_only"), true);
+  EXPECT_NE(Preview.find("return 7;"), std::string::npos);
+  EXPECT_NE(Page("fast-preview", 1).find("return 7;"), std::string::npos);
+  EXPECT_EQ(Page("fast-bounded"), Miss);
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  EXPECT_FALSE(View.Complete);
+  EXPECT_TRUE(View.ByEntry.empty());
+  const auto Local = Page("fast-local");
+  EXPECT_EQ(Local.find("function_only"), std::string::npos);
+  EXPECT_NE(Local.find("return 7;"), std::string::npos);
+  const auto Exact = Page("fast");
+  EXPECT_EQ(Exact.find("function_only"), std::string::npos);
+  EXPECT_EQ(Page("fast-bounded"), Exact);
+  EXPECT_EQ(Page("fast-preview"), Preview);
+  EXPECT_EQ(Page("fast"), Exact);
+}
+
+TEST_F(SessionCAPITest, FastPreviewStopsBeforeAnExpensiveLocalRead) {
+  // The summary fits. Re-reading the body to print the text exhausts
+  // the same allowance, so no partial listing is published.
+  std::string Body(neverd::fast::limits::kMaxPreviewInstructions / 2, '\x90');
+  Body.append("\xb8\x09\x00\x00\x00\xc3", 6);
+  const auto Input =
+      write("long-body.elf", makeNativeELF(false, 0x400000, {}, Body));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const uint64_t Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](const char *Stage) {
+    return takeString(neverd_ir_view_json(Session, Entry, Stage, 0, 32));
+  };
+  const auto Miss = Page("fast-preview");
+  EXPECT_NE(Miss.find("needs_full_fast_analysis"), std::string::npos);
+  EXPECT_EQ(Miss.find("\"text\""), std::string::npos);
+  const auto &View = neverd::sdk::toSession(Session)->FastView;
+  ASSERT_TRUE(View);
+  EXPECT_FALSE(View->Complete);
+  EXPECT_TRUE(View->ByEntry.empty());
+  EXPECT_TRUE(View->Local.Output.Functions.empty());
+  EXPECT_NE(Page("fast-local").find("return 9;"), std::string::npos);
+  EXPECT_EQ(Page("fast-preview"), Miss);
+  EXPECT_NE(Page("fast-local").find("return 9;"), std::string::npos);
+}
+
 TEST_F(SessionCAPITest, RepeatedBoundedMissDoesNotReadTheBodyAgain) {
   // Returning 7 needs the caller's result width. The second entry
   // computes a 32-bit sum whose width needs no caller.
