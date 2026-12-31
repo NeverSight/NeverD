@@ -23,6 +23,7 @@
 #include <array>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -357,6 +358,22 @@ TEST_F(InstructionHelp, PowerPcSuffixesAreExplainedNotListed) {
     }
 }
 
+TEST_F(InstructionHelp, BytecodeFamiliesAnswerAListingMnemonic) {
+  for (const auto &Q :
+       {std::pair{"jvm", "iadd"}, std::pair{"java", "iload_0"},
+        std::pair{"dex", "add-int/2addr"}, std::pair{"python", "LOAD_FAST"},
+        std::pair{"lua", "MOVE"}, std::pair{"luajit", "ADDVV"},
+        std::pair{"luau", "NAMECALL"}, std::pair{"luastack", "PUSHLOCAL0"},
+        std::pair{"wasm", "i32.add"}, std::pair{"cil", "ldarg.0"}}) {
+    SCOPED_TRACE(std::string(Q.first) + " " + Q.second);
+    const auto Reply = ask(Q.first, Q.second, "zh-CN");
+    ASSERT_EQ(Reply.getBoolean("found"), true);
+    EXPECT_FALSE(
+        Reply.getObject("entry")->getString("summary").value_or("").empty());
+    EXPECT_EQ(Reply.getObject("entry")->getBoolean("fallback"), false);
+  }
+}
+
 TEST_F(InstructionHelp, EvmAndSolanaAreDocumentedInFull) {
   for (const char *Architecture : {"evm", "sbf"}) {
     SCOPED_TRACE(Architecture);
@@ -446,7 +463,8 @@ TEST(InstructionHelpPublic, CLIAndCUseIdenticalReplies) {
   for (const Query &Q :
        {Query{"x86_64", "jz", "zh-CN"}, Query{"x86_64", "rep movsb", "ja"},
         Query{"aarch64", "b.eq", "de"}, Query{"evm", "push20", "ar"},
-        Query{"sbf", "add64", "ru"}}) {
+        Query{"sbf", "add64", "ru"}, Query{"jvm", "iadd", "zh-CN"},
+        Query{"wasm", "i32.add", "ja"}}) {
     SCOPED_TRACE(std::string(Q.Architecture) + " " + Q.Mnemonic + " " +
                  Q.Language);
     int ExitCode = -1;

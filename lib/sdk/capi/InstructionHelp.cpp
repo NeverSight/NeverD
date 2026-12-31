@@ -69,6 +69,33 @@ constexpr unsigned char EVMData[] = {
 constexpr unsigned char SBFData[] = {
 #include "sbf.json.inc"
 };
+constexpr unsigned char JVMData[] = {
+#include "jvm.json.inc"
+};
+constexpr unsigned char DEXData[] = {
+#include "dex.json.inc"
+};
+constexpr unsigned char PythonData[] = {
+#include "python.json.inc"
+};
+constexpr unsigned char LuaData[] = {
+#include "lua.json.inc"
+};
+constexpr unsigned char LuaJITData[] = {
+#include "luajit.json.inc"
+};
+constexpr unsigned char LuauData[] = {
+#include "luau.json.inc"
+};
+constexpr unsigned char LuaStackData[] = {
+#include "luastack.json.inc"
+};
+constexpr unsigned char WasmData[] = {
+#include "wasm.json.inc"
+};
+constexpr unsigned char CILData[] = {
+#include "cil.json.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -91,6 +118,15 @@ llvm::ArrayRef<FamilyInfo> familyTable() {
       {Family::PPC, "ppc", "PowerPC", bytes(PPCData)},
       {Family::EVM, "evm", "EVM", bytes(EVMData)},
       {Family::SBF, "sbf", "Solana SBF", bytes(SBFData)},
+      {Family::JVM, "jvm", "JVM", bytes(JVMData)},
+      {Family::DEX, "dex", "Dalvik / DEX", bytes(DEXData)},
+      {Family::Python, "python", "CPython bytecode", bytes(PythonData)},
+      {Family::Lua, "lua", "Lua", bytes(LuaData)},
+      {Family::LuaJIT, "luajit", "LuaJIT", bytes(LuaJITData)},
+      {Family::Luau, "luau", "Luau", bytes(LuauData)},
+      {Family::LuaStack, "luastack", "Classic Lua", bytes(LuaStackData)},
+      {Family::Wasm, "wasm", "WebAssembly", bytes(WasmData)},
+      {Family::CIL, "cil", "CIL", bytes(CILData)},
   };
   return Table;
 }
@@ -568,7 +604,16 @@ Candidates candidatesFor(Family F, llvm::StringRef Base) {
     return ppcCandidates(Base);
   case Family::EVM:
     return evmCandidates(Base);
-  case Family::SBF: {
+  case Family::SBF:
+  case Family::JVM:
+  case Family::DEX:
+  case Family::Python:
+  case Family::Lua:
+  case Family::LuaJIT:
+  case Family::Luau:
+  case Family::LuaStack:
+  case Family::Wasm:
+  case Family::CIL: {
     Candidates Out;
     add(Out, Base);
     return Out;
@@ -782,6 +827,24 @@ std::optional<Family> familyOf(llvm::StringRef Architecture) {
     return Family::EVM;
   if (S == "sbf")
     return Family::SBF;
+  if (S == "jvm" || S == "java" || S == "class")
+    return Family::JVM;
+  if (S == "dex" || S == "dalvik" || S == "smali")
+    return Family::DEX;
+  if (S == "python" || S == "cpython" || S == "pyc")
+    return Family::Python;
+  if (S == "luajit" || S.starts_with("luajit"))
+    return Family::LuaJIT;
+  if (S == "luau" || S.starts_with("luau"))
+    return Family::Luau;
+  if (S == "luastack" || S == "lua-stack" || S == "lua40" || S == "lua4")
+    return Family::LuaStack;
+  if (S == "lua" || S.starts_with("lua5") || S.starts_with("lua-5"))
+    return Family::Lua;
+  if (S == "wasm" || S == "wasm32" || S == "wasm64" || S == "webassembly")
+    return Family::Wasm;
+  if (S == "cil" || S == "msil" || S == "il" || S == "dotnet")
+    return Family::CIL;
   return std::nullopt;
 }
 
