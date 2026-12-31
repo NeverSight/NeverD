@@ -20,19 +20,13 @@
 
 #include "neverd/ir/high/HighIR.h"
 
-#include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 
 namespace neverd {
 
 /// Short alias used pervasively in DCE / copy-prop code.
 inline VarKey VK(const MedVar &V) { return varKey(V); }
-
-/// The two DenseMap sentinel pairs must lie outside the range of VarKey.
-/// Widen only the id and keep the same SSA and parameter identities.
-using DenseVarKey = std::pair<int64_t, int>;
 
 //===----------------------------------------------------------------------===//
 // Shared helpers  (defined in HighCopyProp.cpp)

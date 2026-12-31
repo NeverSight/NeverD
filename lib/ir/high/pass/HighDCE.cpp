@@ -915,8 +915,8 @@ static void iterativeDCE(HighFunc &Func,
       }
     }
     VarKeyMap<ExprPtr> InlineDefs;
-    VarKeyMap<int> InlineDefCount;
-    VarKeyMap<int> InlineUseCount;
+    HighVarCounts InlineDefCount;
+    HighVarCounts InlineUseCount;
     HighExprUseVisits Visits;
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -933,7 +933,8 @@ static void iterativeDCE(HighFunc &Func,
     for (auto It = InlineDefs.begin(); It != InlineDefs.end();) {
       // Prove effects only for candidates whose counts permit inlining.
       // containsNonMovableEffect also owns ordered-memory admission.
-      if (InlineDefCount[It->first] != 1 || InlineUseCount[It->first] != 1 ||
+      if (InlineDefCount.lookup(It->first) != 1 ||
+          InlineUseCount.lookup(It->first) != 1 ||
           containsNonMovableEffect(It->second))
         It = InlineDefs.erase(It);
       else

@@ -1174,7 +1174,7 @@ public:
               ? M
               : RunEnd[M + 1];
     for (size_t M = 0; M < Stmts.size(); ++M) {
-      VarKeyMap<int> Counts;
+      HighVarCounts Counts;
       HighExprUseVisits Visits;
       forEachExpr(Stmts[M], [&](const ExprPtr &E) {
         countExprVarUsesUpToTwo(E, Counts, Visits);
@@ -4422,7 +4422,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     if (Count > 1 && jumpsTo(Address))
       Pinned.insert(Address);
 
-  VarKeyMap<int> Reads;
+  HighVarCounts Reads;
   auto CountFast = [&](auto &&Self, const ExprPtr &E, size_t &Remaining,
                        unsigned Depth) -> bool {
     if (!E)
@@ -4873,10 +4873,10 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
             return Complete;
           };
           if (!CountKey(CountKey, L[I + 1].Cond, 0)) {
-            VarKeyMap<int> Counts;
+            HighVarCounts Counts;
             HighExprUseVisits Visits;
             countExprVarUsesUpToTwo(L[I + 1].Cond, Counts, Visits);
-            CondReads = Counts[Key];
+            CondReads = Counts.lookup(Key);
           }
           if (CondReads == 1 && Substitute(L[I + 1].Cond, Key, L[I].Val)) {
             ReadIt->second = 0;
