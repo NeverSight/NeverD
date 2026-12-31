@@ -26,6 +26,11 @@ inline constexpr unsigned kFirstArgument = 3;
 inline constexpr unsigned kLastArgument = 74;
 inline constexpr unsigned kFirstSaved = 80;
 inline constexpr unsigned kArgumentCount = kLastArgument - kFirstArgument + 1;
+/// Device call slots are numbered from the first word of r0, not the
+/// biased offsets used for IR registers.
+inline constexpr unsigned kFirstArgumentWord =
+    kFirstArgument * kWordsPerRegister;
+inline constexpr unsigned kArgumentWords = kArgumentCount * kWordsPerRegister;
 /// The back chain and the caller's link save precede the parameter area.
 inline constexpr unsigned kFrameHeaderBytes = 2 * kQuadwordBytes;
 

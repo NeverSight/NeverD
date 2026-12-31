@@ -20,6 +20,8 @@ struct MedFunc;
 namespace spu {
 /// Bind device stack, link and saved registers before local-store accesses.
 bool bindLocalRegisters(MedFunc &Func);
+/// Preserve device-supplied argument words before C parameter discovery.
+void bindCallbackInputs(MedFunc &Func);
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions);
 } // namespace spu
 } // namespace neverd

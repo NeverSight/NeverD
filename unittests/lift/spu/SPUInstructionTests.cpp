@@ -375,6 +375,53 @@ TEST_F(SPUInstruction, LocalEffectsKeepAllBytesAndCheckTheOffset) {
   expect(4, Value);
 }
 
+TEST(SPUInstructionShape, CallbackWordsRequireArgumentSlotsAndALocalPC) {
+  const auto Stage = spu::effect(Intrinsic::SPUCallWord);
+  const auto Call = spu::effect(Intrinsic::SPUCallIndirect);
+  ASSERT_TRUE(Stage && Call);
+  const auto Bits = [](const NdVar &V) { return V.Offset; };
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.addInput(
+      NdVar::scalar(static_cast<uint64_t>(Stage->Id), sizeof(Intrinsic)));
+  constexpr unsigned First = spu::kFirstArgument * spu::kWordsPerRegister;
+  constexpr unsigned End = (spu::kLastArgument + 1) * spu::kWordsPerRegister;
+  Op.addInput(NdVar::scalar(First, spu::kWordBytes));
+  Op.addInput(NdVar::tmp(0, spu::kWordBytes));
+  const auto ValidStage = [&]() { return Stage->matches(Arch::SPU, Op, Bits); };
+  EXPECT_TRUE(ValidStage());
+  Op.Inputs[1] = NdVar::scalar(End - 1, spu::kWordBytes);
+  EXPECT_TRUE(ValidStage());
+  Op.Inputs[2].Size = spu::kQuadwordBytes;
+  EXPECT_FALSE(ValidStage());
+  Op.Inputs[2].Size = spu::kWordBytes;
+  for (auto Bad : {NdVar::scalar(First - 1, spu::kWordBytes),
+                   NdVar::scalar(End, spu::kWordBytes),
+                   NdVar::address(First, spu::kWordBytes),
+                   NdVar::tmp(1, spu::kWordBytes)}) {
+    Op.Inputs[1] = Bad;
+    EXPECT_FALSE(ValidStage());
+  }
+  Op.Inputs[0] =
+      NdVar::scalar(static_cast<uint64_t>(Call->Id), sizeof(Intrinsic));
+  Op.Inputs[1] = NdVar::tmp(1, spu::kWordBytes);
+  Op.NumInputs = 2;
+  const auto ValidCall = [&]() { return Call->matches(Arch::SPU, Op, Bits); };
+  EXPECT_FALSE(ValidCall());
+  Op.Output = NdVar::tmp(2, spu::kWordBytes);
+  EXPECT_TRUE(ValidCall());
+  EXPECT_FALSE(Call->matches(Arch::X64, Op, Bits));
+  Op.Inputs[1] = NdVar::scalar(0, spu::kWordBytes);
+  EXPECT_TRUE(ValidCall());
+  for (auto Bad :
+       {NdVar::address(0, spu::kWordBytes), NdVar::scalar(2, spu::kWordBytes),
+        NdVar::scalar(spu::kLocalStoreBytes, spu::kWordBytes),
+        NdVar::tmp(1, 2)}) {
+    Op.Inputs[1] = Bad;
+    EXPECT_FALSE(ValidCall());
+  }
+}
+
 TEST(SPUInstructionShape, CallContextRequiresADevicePCAndFourStackWords) {
   const auto Enter = spu::effect(Intrinsic::SPUEnterFrame);
   const auto Leave = spu::effect(Intrinsic::SPULeaveFrame);

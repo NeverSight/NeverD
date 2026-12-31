@@ -686,6 +686,153 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, IndirectCallsPassLocalPCAndRegisterWordsToTheDevice) {
+  ImageFile File;
+  File.instructions(
+      {// bisled $0,$4. Both the frame and the call are conditional.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x35600200, 0x1c01c183, 0x3400c080,
+       0x1c080081, 0x35000000,
+       // il $3,59 sets all four words before bisl $0,$4.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x40801d83, 0x35200200, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 32, "maybe_apply");
+  addFunction(*Image, 32, 36, "apply_const");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          ASSERT_NE(Op.Opcode, NdOp::INDIR_CALL);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned pending, pc, depth, mask, called, link, input;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return r ? (quad)0x410 << 96 : 0;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a == 0x420 ? v != 0 : a != 0x3f0 || v != (quad)0x410 << 96)
+        __builtin_trap();
+}
+quad neverd_spu_lq(unsigned a) {
+    if (depth || a != 0x420) __builtin_trap();
+    return 0;
+}
+unsigned neverd_spu_external_event(void) { return pending; }
+void neverd_spu_enter_frame(unsigned lr, quad sp) {
+    if (depth || link != lr || (sp >> 96) != 0x3f0) __builtin_trap();
+    depth = 1;
+    mask = 0;
+}
+void neverd_spu_call_word(unsigned slot, unsigned value) {
+    if (depth != 1 || slot < 12 || slot > 16 ||
+        value != (slot == 16 ? pc : input)) __builtin_trap();
+    mask |= 1u << (slot - 12);
+}
+unsigned neverd_spu_call_indirect(unsigned target) {
+    if (depth != 1 || target != (pc & 0x3fffc) ||
+        mask != (link == 16 ? 17 : 31)) __builtin_trap();
+    ++called;
+    depth = 2;
+    return target + input;
+}
+void neverd_spu_leave_frame(void) {
+    if (depth != 2) __builtin_trap();
+    depth = 0;
+}
+int main(void) {
+    unsigned addresses[] = {0, 3, 0x40013, 0xffffffffu};
+    for (unsigned i = 0; i < sizeof(addresses)/sizeof(*addresses); ++i) {
+        pc = addresses[i];
+        input = ~pc;
+        called = 0;
+        pending = 0;
+        link = 16;
+        if ((unsigned)maybe_apply(input,pc) != input+7 || called) return 1;
+        pending = 1;
+        if ((unsigned)maybe_apply(input,pc) != input+(pc&0x3fffc)+7 ||
+            called != 1) return 2;
+        link = 52;
+        input = 59;
+        if ((unsigned)apply_const(3,pc) != 59+(pc&0x3fffc)+7 ||
+            called != 2 || depth) return 3;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, LoopBackEdgeDoesNotInventAnIncomingCallbackArgument) {
+  ImageFile File;
+  File.instructions(
+      {// Save the link, r80 and stack, then count down from two.
+       0x24004080, 0x24ffc0d0, 0x24ff4081, 0x1cf40081, 0x40800150,
+       // lqa $5,0x280; bisl $0,$5; il $3,37; ai $80,$80,-1; brnz $80,0x14
+       0x30805005, 0x35200280, 0x40801283, 0x1cffe850, 0x217ffe50, 0x40800003,
+       0x34010080, 0x340080d0, 0x1c0c0081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 60, "loop_device");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_TRUE(R.MedFuncs.front().Params.empty());
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned calls,mask;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r == 1) return (quad)0x410 << 96;
+    if (r == 3) return ((quad)11<<96)|((quad)12<<64)|((quad)13<<32)|14;
+    if (r == 0 || r == 80) return 0;
+    __builtin_trap();
+}
+void neverd_spu_stq(unsigned a, quad v) {}
+quad neverd_spu_lq(unsigned a) {
+    if (a == 0x280) return (quad)(0x40013+4*calls)<<96;
+    if (a != 0x420 && a != 0x400) __builtin_trap();
+    return 0;
+}
+void neverd_spu_enter_frame(unsigned lr, quad sp) {
+    if (lr != 28 || (sp>>96) != 0x3e0) __builtin_trap();
+    mask = 0;
+}
+void neverd_spu_call_word(unsigned slot, unsigned value) {
+    if (slot >= 20 && slot < 24) {
+        if (value != (slot == 20 ? 0x40013+4*calls : 0)) __builtin_trap();
+    } else if (slot < 12 || slot >= 16 ||
+               value != (calls ? 37 : slot-1)) __builtin_trap();
+    if (mask & (1u<<slot)) __builtin_trap();
+    mask |= 1u<<slot;
+}
+unsigned neverd_spu_call_indirect(unsigned pc) {
+    if (pc != 16+4*calls || mask != 0xf0f000 || calls >= 2) __builtin_trap();
+    ++calls;
+    return 99;
+}
+void neverd_spu_leave_frame(void) {}
+int main(void) { return loop_device() != 0 || calls != 2; }
+)c");
+  }
+}
+
 TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
   ImageFile File;
   // Save link and stack. bisled $0,$4 can leave $3 unchanged.

@@ -85,7 +85,8 @@ bool leafBody(const MedFunc &Func, size_t &Definitions, bool &Returns) {
         if (!hasValidMedIntrinsicId(Op))
           return false;
         const auto E = effect(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
-        if (!E || !spuEffectMedShapeIsValid(Op, Arch::SPU, *E))
+        if (!E || E->Id == Intrinsic::SPUCallIndirect ||
+            !spuEffectMedShapeIsValid(Op, Arch::SPU, *E))
           return false;
         if (E->terminates()) {
           if (&Op != &B.Ops.back() || !B.Succs.empty())
@@ -201,12 +202,57 @@ void recoverLeaf(MedFunc &Func) {
   }
 }
 
-} // namespace
+// A word written only on a loop back edge can also carry the original
+// device state into the first call. That path is not evidence of a C
+// argument. Follow PHIs, but keep a preferred word that the code itself
+// uses (for instance the callback target or an arithmetic operand).
+using InputWords = std::bitset<kArgumentWords>;
+unsigned argumentWord(uint64_t At) {
+  return (At - word(kFirstArgument)) / kWordBytes;
+}
 
-bool bindLocalRegisters(MedFunc &Func) {
+InputWords callbackInputs(const MedFunc &Func) {
+  const auto &TRI = getTargetRegInfo(Arch::SPU);
+  MedByteDemand Staged(TRI, false), Physical(TRI, false);
+  for (const auto &B : Func.Blocks) {
+    for (const auto &P : B.Phis) {
+      Staged.define(P);
+      Physical.define(P);
+    }
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || entryWord(Op))
+        continue;
+      bool Stage = hasValidMedIntrinsicId(Op) &&
+                   Op.Inputs[0].ConstVal ==
+                       static_cast<uint64_t>(Intrinsic::SPUCallWord);
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        if (V.Kind == MedVar::Reg && position(V.RegOff) < kArgumentCount)
+          (Stage ? Staged : Physical).need(V, medBytesOf(V));
+      }
+    }
+  }
+  Staged.settle();
+  Physical.settle();
+  InputWords FromDevice;
+  for (const auto &Op : Func.Blocks.front().Ops) {
+    if (!entryWord(Op))
+      break;
+    const auto &V = Op.Output;
+    if (position(V.RegOff) >= kArgumentCount)
+      continue;
+    if (V.RegOff % kQuadwordBytes || (Staged.reads(V) && !Physical.reads(V)))
+      FromDevice.set(argumentWord(V.RegOff));
+  }
+  return FromDevice;
+}
+
+bool bindRegisters(MedFunc &Func, const InputWords *Arguments) {
   auto &Ops = Func.Blocks.front().Ops;
   const auto End = llvm::find_if_not(Ops, entryWord);
-  const auto FrameRegister = [](uint64_t At) {
+  const auto FrameRegister = [&](uint64_t At) {
+    if (Arguments)
+      return position(At) < kArgumentCount && Arguments->test(argumentWord(At));
     return (At >= word(kLinkRegister) && At < word(kStackRegister + 1)) ||
            (At >= word(kFirstSaved) && At < word(kRegisterCount));
   };
@@ -303,7 +349,8 @@ bool bindLocalRegisters(MedFunc &Func) {
   // Keep device values distinct from the host calling convention
   // without changing any SSA edge.
   auto Local = [&](MedVar &V) {
-    if (V.Kind == MedVar::Reg && Bind(V.RegOff)) {
+    if (V.Kind == MedVar::Reg && (!Arguments || V.SSAVer == 0) &&
+        Bind(V.RegOff)) {
       V.Kind = MedVar::Temp;
       V.StackOff = 0;
     }
@@ -321,6 +368,18 @@ bool bindLocalRegisters(MedFunc &Func) {
     }
   }
   return true;
+}
+
+} // namespace
+
+bool bindLocalRegisters(MedFunc &Func) { return bindRegisters(Func, nullptr); }
+
+void bindCallbackInputs(MedFunc &Func) {
+  if (Func.Blocks.empty())
+    return;
+  const auto Words = callbackInputs(Func);
+  if (Words.any())
+    bindRegisters(Func, &Words);
 }
 
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions) {

@@ -17,6 +17,7 @@
 #include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 
 #include <cstdint>
 #include <optional>
@@ -53,12 +54,21 @@ struct Effect {
 
   // Halt predicates and local-store offsets can be computed words.
   constexpr bool takesWord() const {
-    return Selector || Id == Intrinsic::SPUHaltIf || accessesLocalStore();
+    return Selector || Id == Intrinsic::SPUHaltIf || accessesLocalStore() ||
+           Id == Intrinsic::SPUCallIndirect;
+  }
+
+  constexpr unsigned wordInputs() const {
+    return Id == Intrinsic::SPUCallWord ? 2 : unsigned(takesWord());
   }
 
   // STOP has a 14-bit signal. Channel and special register numbers
   // occupy the 7-bit RA field instead.
   constexpr bool acceptsSelector(uint64_t Value) const {
+    // A staged argument identifies a physical word, preferred lane first.
+    if (Id == Intrinsic::SPUCallWord)
+      return Value >= kFirstArgumentWord &&
+             Value < kFirstArgumentWord + kArgumentWords;
     // The link is a local byte offset, including zero after wrapping.
     if (Id == Intrinsic::SPUEnterFrame)
       return validPC(Value);
@@ -79,14 +89,18 @@ struct Effect {
              V.AddressOwnerVA == InvalidVA;
     };
     if (A != Arch::SPU || Op.Opcode != NdOp::INTRINSIC ||
-        Op.NumInputs != 1u + takesWord() + Quadwords ||
+        Op.NumInputs != 1u + wordInputs() + Quadwords ||
         Op.Output.Size != ResultBytes ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Op.MemoryOrdering != NdMemoryOrdering::None || !Scalar(Op.Inputs[0]) ||
         Op.Inputs[0].Size != sizeof(Intrinsic) ||
         Bits(Op.Inputs[0]) != static_cast<uint64_t>(Id))
       return false;
-    if (takesWord() && Op.Inputs[1].Size != kWordBytes)
+    for (unsigned I = 0; I < wordInputs(); ++I)
+      if (Op.Inputs[1 + I].Size != kWordBytes)
+        return false;
+    if (Id == Intrinsic::SPUCallIndirect && Op.Inputs[1].isConst() &&
+        (!Scalar(Op.Inputs[1]) || !validPC(Bits(Op.Inputs[1]))))
       return false;
     if (accessesLocalStore() && Op.Inputs[1].isConst() &&
         (!Scalar(Op.Inputs[1]) ||
@@ -96,7 +110,7 @@ struct Effect {
         (!Scalar(Op.Inputs[1]) || !acceptsSelector(Bits(Op.Inputs[1]))))
       return false;
     for (unsigned I = 0; I < Quadwords; ++I)
-      if (Op.Inputs[1 + takesWord() + I].Size != kQuadwordBytes)
+      if (Op.Inputs[1 + wordInputs() + I].Size != kQuadwordBytes)
         return false;
     return true;
   }
