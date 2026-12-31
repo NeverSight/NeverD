@@ -2525,6 +2525,12 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
            !LabelTables.count(Widest->second) &&
            ReadOnlyBytes(*Widest->second)->starts_with(*Bytes);
   };
+  struct PublicObject {
+    std::string Storage;
+    uint64_t Offset;
+    uint64_t Size;
+  };
+  std::map<std::string, PublicObject> PublicObjects;
   for (auto &GV : Mod.globals()) {
     if (OnlyFunction && !SelectedGlobals.count(&GV))
       continue;
@@ -2729,7 +2735,72 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
     if (!llvm::isa<llvm::ConstantAggregateZero>(Init))
       OS << " = " << wrapInitializer(constStr(Init));
     OS << ";\n";
+
+    // A writable relocation mirror can also hold ordinary public data.
+    // Other units need the symbol at its byte offset in this definition.
+    // A second definition would split the value that the program updates.
+    if (OnlyFunction || !Dbg || !Img || GV.isConstant() ||
+        GV.hasLocalLinkage() || Opts.Format != BinaryFormat::COFF)
+      continue;
+    const auto Base = parseNdCodePtrSymbol(RawName);
+    if (!Base)
+      continue;
+    const uint64_t Bytes =
+        Mod.getDataLayout().getTypeAllocSize(GV.getValueType()).getFixedValue();
+    for (auto It = ImageDataUses.lower_bound(*Base);
+         It != ImageDataUses.end() && It->first - *Base < Bytes; ++It) {
+      const auto &[Address, Use] = *It;
+      if (Use.CallSlot || Use.AccessBytes.size() != 1 || Opts.userName(Address))
+        continue;
+      const Symbol *Sym = Img->findSymbolAt(Address);
+      if (!Sym || Sym->IsFunc || Sym->IsSection || Sym->Name.empty() ||
+          Sym->Origin != NameOrigin::Stated ||
+          !llvm::isAlpha(Sym->Name.front()) ||
+          !llvm::all_of(Sym->Name,
+                        [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
+          GlobalIdentifierAllocator.holds(Sym->Name) ||
+          Mod.getNamedValue(Sym->Name))
+        continue;
+      const auto Object = Dbg->resolveDataObject(Address);
+      const uint64_t Offset = Address - *Base;
+      if (!Object || !Object->HasLinkerName || Object->Addr != Address ||
+          Object->Name != Sym->Name || !Object->Type || !Object->Size ||
+          Object->Size != Object->Type->Size || Object->Size > Bytes - Offset ||
+          Object->Size != *Use.AccessBytes.begin())
+        continue;
+      auto [Entry, Unique] = PublicObjects.try_emplace(
+          Sym->Name, PublicObject{Name, Offset, Object->Size});
+      if (!Unique)
+        Entry->second.Storage.clear();
+    }
   }
+  if (PublicObjects.empty())
+    return;
+  // C has no declaration for an alias at a nonzero byte offset. Use the
+  // compiler's label prefix for both symbols when emitting assembler names.
+  OS << "#if (defined(__GNUC__) || defined(__clang__)) && "
+        "defined(__USER_LABEL_PREFIX__)\n"
+        "#define __NEVERD_LABEL_STRING_I(x) #x\n"
+        "#define __NEVERD_LABEL_STRING(x) __NEVERD_LABEL_STRING_I(x)\n"
+        "#define __NEVERD_LABEL_PREFIX "
+        "__NEVERD_LABEL_STRING(__USER_LABEL_PREFIX__)\n";
+  for (const auto &[Name, Object] : PublicObjects) {
+    if (Object.Storage.empty() || EmittedGlobalNames.count(Name))
+      continue;
+    OS << "__asm__(\".globl \" __NEVERD_LABEL_PREFIX \"" << Name << "\\n\"\n"
+       << "        \".set \" __NEVERD_LABEL_PREFIX \"" << Name
+       << ", \" __NEVERD_LABEL_PREFIX \"" << Object.Storage << " + "
+       << Object.Offset << "\\n\"\n"
+       << "#if defined(__ELF__)\n"
+       << "        \".size \" __NEVERD_LABEL_PREFIX \"" << Name << ", "
+       << Object.Size << "\\n\"\n"
+       << "#endif\n"
+       << ");\n";
+  }
+  OS << "#undef __NEVERD_LABEL_PREFIX\n"
+        "#undef __NEVERD_LABEL_STRING\n"
+        "#undef __NEVERD_LABEL_STRING_I\n"
+        "#endif\n";
 }
 
 void LLVMCWriter::writeReferencedImageObjects(

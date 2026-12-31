@@ -205,10 +205,19 @@ struct VariableSym {
 /// extent is known; non-buffer objects are retained so an equal/overlapping
 /// address cannot silently borrow array capacity.
 struct DataObjectSym {
+  DataObjectSym() = default;
+  DataObjectSym(std::string Name, va_t Addr, uint64_t Size = 0,
+                bool IsBuffer = false, TypeRef Type = {})
+      : Name(std::move(Name)), Addr(Addr), Size(Size), IsBuffer(IsBuffer),
+        Type(std::move(Type)) {}
+
   std::string Name;
   va_t Addr = InvalidVA;
   uint64_t Size = 0;
   bool IsBuffer = false;
+  /// A unique public data symbol names this storage at link time. A local
+  /// variable with a source spelling alone does not provide this evidence.
+  bool HasLinkerName = false;
   /// Source declaration of this exact object, when the provider has one.
   /// Public symbols and unknown or conflicting declarations carry no type.
   TypeRef Type;

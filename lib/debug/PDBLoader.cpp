@@ -1128,6 +1128,7 @@ struct PDBDebugContext::Impl {
       Obj.Addr = Addr;
       Obj.Size = 0;
       Obj.IsBuffer = false;
+      Obj.HasLinkerName = true;
     }
     if (!Functions.count(Addr) && !DataObjects.count(Addr))
       AbsentPublics.insert(Addr);
@@ -2518,6 +2519,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
     Obj.Addr = VA;
     Obj.Size = 0;
     Obj.IsBuffer = false;
+    Obj.HasLinkerName = true;
   });
   if (!RestrictPublics)
     Ctx->PImpl->publishDeclaredData();
