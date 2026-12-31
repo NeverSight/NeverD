@@ -140,6 +140,16 @@ TEST(SourceAggregate, RecordTagsKeepWordAndPointeeTypeIdentity) {
   }
 }
 
+TEST(SourceAggregate, AnUnknownDebugResultDoesNotChooseAWordSize) {
+  auto Type = std::make_shared<NdType>();
+  EXPECT_TRUE(hasCSpelling(Type));
+  EXPECT_FALSE(hasCValueLayout(Type));
+  EXPECT_TRUE(hasCValueLayout(NdType::makePtr(Type)));
+  Type->Size = 8;
+  EXPECT_TRUE(hasCValueLayout(Type));
+  EXPECT_EQ(typeToC(Type), "uint64_t");
+}
+
 TEST(SourceAggregate, IndirectRecordSpellingDoesNotGrantDirectValueABI) {
   const auto Word = NdType::makeInt(sizeof(uint64_t), false);
   const auto Mixed = NdType::makeStruct(

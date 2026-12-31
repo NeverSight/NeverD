@@ -1114,9 +1114,10 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  // A run already owns one scope, with distinct names for its records.
+  // Share the landing transfer, not the lifetime of the argument records.
+  // Only reuse braces that end immediately after this call.
   const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
-  const bool Braced = Shared || Invoke.EndsBlock;
+  const bool Braced = Invoke.EndsBlock;
   const auto Record = Shared ? MemoryIdentifiers.allocate("eh_call")
                              : std::string("neverd_eh_call");
   if (Braced)

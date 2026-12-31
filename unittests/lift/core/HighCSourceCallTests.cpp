@@ -114,6 +114,30 @@ std::string emit(const std::vector<HighFunc> &Functions, bool Includes = true,
 
 using source_call_execution_test::compileAndRun;
 
+TEST(HighCSourceCalls, AnOpenCallKeepsEachWidthOfAForwardedWord) {
+  // Once argument stores are gone, three reads of the same incoming word
+  // name one parameter. No prototype at the call site narrows any of them.
+  const auto Word = NdType::makeInt(8, false);
+  auto Call = HighExpr::makeCall("check_views", 0x2000,
+                                 {parameter(0, Word),
+                                  parameter(0, NdType::makeInt(4, false)),
+                                  parameter(0, NdType::makeInt(2, false))});
+  Call->Type = NdType::makeInt(8, true);
+  auto Forward = returning("forward_views", Call, {Word});
+  Forward.Entry = 0x1000;
+  const auto Source = emit({Forward}) + R"C(
+int64_t check_views(uint64_t full, uint32_t low, int half) {
+  return full == UINT64_C(0x11223344f566abcd) &&
+         low == UINT32_C(0xf566abcd) && half == 0xabcd;
+}
+int main(void) {
+  return forward_views(UINT64_C(0x11223344f566abcd)) != 1;
+}
+)C";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, {Level});
+}
+
 TEST(HighCSourceCalls, AnalystResultLocalKeepsConvertedBits) {
   const auto Integer = NdType::makeInt(8, false);
   const auto Floating = NdType::makeFloat(8);

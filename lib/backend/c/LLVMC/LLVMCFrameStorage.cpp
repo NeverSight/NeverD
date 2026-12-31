@@ -284,6 +284,37 @@ bool LLVMCWriter::separateFrameObjects() {
   return true;
 }
 
+void LLVMCWriter::placeFrameTransfers(
+    const std::map<uint64_t, uint64_t> &Borrows) {
+  // Both lists are in address order. Like the anonymous ranges left to
+  // frameRecordDeclaration, a disjoint range is a byte array, not a
+  // scalar of whatever width the pointer happens to have.
+  auto Access = FrameAccessExtents.begin();
+  uint64_t PreviousEnd = 0;
+  for (auto It = Borrows.begin(); It != Borrows.end();) {
+    const auto [Begin, Bytes] = *It++;
+    const uint64_t End = llvm::SaturatingAdd(Begin, Bytes);
+    const bool Separate =
+        PreviousEnd <= Begin && (It == Borrows.end() || End <= It->first);
+    PreviousEnd = std::max(PreviousEnd, End);
+    if (FrameScalarWidths.count(Begin))
+      continue;
+    while (Access != FrameAccessExtents.end() && Access->second <= Begin)
+      ++Access;
+    if (Separate &&
+        (Access == FrameAccessExtents.end() || End <= Access->first) &&
+        llvm::isUInt<16>(Bytes) && Bytes <= frameBytesFrom(Begin) &&
+        !debugFrameVariable(frameDisplacement(Begin))) {
+      const auto Size = static_cast<uint16_t>(Bytes);
+      (void)accessedSlot(
+          Begin, NdType::makeArray(NdType::makeInt(1, false), Size, Size));
+    } else {
+      // A partial read does not make this a pointer-sized field either.
+      OverlappingFrameAccessOffsets.insert(Begin);
+    }
+  }
+}
+
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::frameRecordField(const NamedFrameSlot &Slot, uint64_t Rel,
                               uint16_t Bytes, bool AddressOf) const {
