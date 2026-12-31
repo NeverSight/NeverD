@@ -11,6 +11,8 @@
 
 #include "FastFlow.h"
 
+#include "PowerPC/FastPowerPCLinkage.h"
+
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -183,6 +185,13 @@ ArgumentShape FunctionFlow::arguments(const Statement &S,
   if (!Later) {
     if (passesItsObject(S))
       Shape.Integers = std::max(Shape.Integers, 1u);
+    if (S.A != NoValue && !Callee && Shape.Integers == 1 && Image &&
+        usesCellPPUDescriptors(*Image) && Analyzing &&
+        &S >= Analyzing->Statements.data() &&
+        &S < Analyzing->Statements.data() + Analyzing->Statements.size() &&
+        cellPPUForwardsPair(Values, Registers.IntegerArguments, S.A,
+                            Analyzing->operands(S)))
+      Shape.Integers = 2;
     Shape.Skipped |= LeftOut(0, IntegersNamed, Shape.Integers);
     Shape.FloatSkipped |= LeftOut(Integers, FloatsNamed, Shape.Floats);
     for (unsigned I = 1; I < Shape.Integers; I += 2)

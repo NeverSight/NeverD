@@ -20,6 +20,8 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/loader/ELF/PowerPCABI.h"
+
 #include "llvm/Support/Endian.h"
 
 #include <cstdint>
@@ -553,6 +555,46 @@ BinaryImage descriptorImage(llvm::ArrayRef<uint32_t> Code, bool Little) {
                      SegmentFlags::Readable | SegmentFlags::Writable,
                      std::begin(Contents), std::end(Contents));
   return Image;
+}
+
+TEST(FastPowerPC, CellPPUCallsTheDescriptorSuppliedByTheCaller) {
+  auto Body = [](std::vector<uint32_t> Loads, bool Cell = true,
+                 uint32_t SetFirst = 0x7c832378) {
+    std::vector<uint32_t> Code = {0x7c0802a6, 0xf821ff91, 0xf8010080,
+                                  0xf8410028};
+    Code.insert(Code.end(), Loads.begin(), Loads.end());
+    // mtctr r12; set r3 (usually mr r3,r4); bctrl; restore r2 and LR.
+    Code.insert(Code.end(),
+                {0x7d8903a6, SetFirst, 0x4e800421, 0xe8410028, 0x38630001,
+                 0x38210070, 0xe8010010, 0x7c0803a6, 0x4e800020});
+    auto Image = descriptorImage(Code, false);
+    if (Cell)
+      Image.ELFMetadata.emplace().OSABI = ppc_elf::CellOSABI;
+    Image.PPC64EntryContexts[Text].TOC = Data;
+    return functionText(fasttest::decompile(Image, {{Text, "probe"}}), "probe");
+  };
+  constexpr uint32_t Entry = 0x81830000; // lwz r12,0(r3)
+  constexpr uint32_t TOC = 0x80430004;   // lwz r2,4(r3)
+  for (const std::string &S : {Body({Entry, TOC}), Body({TOC, Entry})}) {
+    EXPECT_NE(S.find("(*r3)(r4, r4)"), std::string::npos) << S;
+    EXPECT_EQ(S.find("(uint32_t *)r3"), std::string::npos) << S;
+  }
+  for (const std::string &S :
+       {Body({Entry}), Body({Entry, 0x80440004}), Body({Entry, 0x80430008}),
+        Body({0xe9830002, TOC}), Body({Entry, TOC, 0x90830000}),
+        Body({Entry, 0xe8430006}), Body({Entry, TOC, 0x38420001}),
+        Body({Entry, TOC}, false)}) {
+    ASSERT_FALSE(S.empty());
+    EXPECT_EQ(S.find("(*r3)("), std::string::npos) << S;
+  }
+  // li r3,5 does not forward the incoming r4. Moving the incoming r3
+  // straight to CTR does not establish a descriptor call.
+  const std::string Constant = Body({Entry, TOC}, true, 0x38600005);
+  EXPECT_NE(Constant.find("(*r3)("), std::string::npos) << Constant;
+  EXPECT_EQ(Constant.find(", r4)"), std::string::npos) << Constant;
+  const std::string Raw = Body({0x7c6c1b78});
+  ASSERT_FALSE(Raw.empty());
+  EXPECT_EQ(Raw.find("(r4, r4)"), std::string::npos) << Raw;
 }
 
 TEST(FastPowerPC, SeedsEachELFv1EntryFromItsOwnDescriptor) {

@@ -4140,6 +4140,15 @@ bool BlockEvaluator::evaluateInstruction(
                   coff_loader::X64StackProbeCall::MaximumAllocation)
             S.B = Bytes;
         }
+        if (Calls && S.A != NoValue && !S.ThroughSlot && ModuleImage &&
+            usesCellPPUDescriptors(*ModuleImage)) {
+          const Value Target = jumpTarget(Values, Registers, S.A);
+          const Value TOC = cell(Registers.ModuleRegister);
+          if (const Value Descriptor =
+                  cellPPUDescriptor(Values, Target, TOC, S.Order);
+              Descriptor != NoValue)
+            S.A = Descriptor;
+        }
         snapshotArguments(S);
       }
       if (Calls && Registers.ListsStackArguments &&
