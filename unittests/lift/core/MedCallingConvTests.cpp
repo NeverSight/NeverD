@@ -6268,7 +6268,10 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
                                CI->Args[RegisterCount].ConstVal == 91 &&
                                CI->Args[RegisterCount].Size == Word;
         EXPECT_EQ(Recovered, Mode <= 1 || Mode == 11);
-        if ((Mode >= 12 && Mode != 18) ||
+        // An ARM sibling call uses the restored entry stack. As for a
+        // regular call, both complete stores reach its first stack word.
+        const bool ArmTailJoin = Mode == 17 && A == Arch::ARM;
+        if ((Mode >= 12 && Mode != 18 && !ArmTailJoin) ||
             (Mode >= 3 && Mode <= 10 && Mode != 9))
           EXPECT_TRUE(F.Blocks[3].Phis.empty());
         if (Mode == 23) {
@@ -6294,7 +6297,8 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           EXPECT_EQ(Outer.Args.front().second, Inner.Output);
           EXPECT_EQ(Outer.Args.back().second.ConstVal, 93u);
         }
-        if (JoinsStackWords && (Mode == 2 || Mode == 9)) {
+        if ((JoinsStackWords && (Mode == 2 || Mode == 9)) || ArmTailJoin) {
+          ASSERT_EQ(F.Blocks[3].Phis.size(), 1u);
           ASSERT_GT(CI->Args.size(), size_t(RegisterCount));
           const auto &Join = F.Blocks[3];
           const auto Phi = std::find_if(
@@ -6306,7 +6310,9 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           EXPECT_EQ(Phi->Args[0].first, 1);
           EXPECT_EQ(Phi->Args[0].second, Value);
           EXPECT_EQ(Phi->Args[1].first, 2);
-          EXPECT_EQ(Phi->Args[1].second.ConstVal, Mode == 2 ? 92u : 91u);
+          EXPECT_TRUE(Phi->Args[1].second.isConst());
+          EXPECT_EQ(Phi->Args[1].second.Size, Word);
+          EXPECT_EQ(Phi->Args[1].second.ConstVal, Mode == 9 ? 91u : 92u);
           EXPECT_EQ(Phi->Args[1].second.Provenance,
                     Mode == 9 ? ConstantAddressProvenance::DataAddress
                               : ConstantAddressProvenance::Scalar);
