@@ -125,6 +125,7 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -1502,12 +1503,10 @@ void bindAdvancedTableIndex(MedBlock &B, const MedOp &Test,
   }
 }
 
-// A per-CPU word may hold a pointer to ordinary data. Do not relocate
-// the segment displacement or every occurrence of an equal integer. A
-// folded branch names the Jcc, so authenticate the preceding CMP field
-// against the original instruction, not the branch displacement.
-bool bindSegmentComparison(const LowFunc &Low, MedBlock &B,
-                           const BinaryImage &Image, MedOp &Test) {
+// A folded branch names the Jcc. Authenticate the preceding CMP field,
+// not the branch displacement or another occurrence of the same number.
+bool bindLoadedPointerComparison(const LowFunc &Low, MedBlock &B,
+                                 const BinaryImage &Image, MedOp &Test) {
   auto &Limit = Test.Inputs[1];
   const auto *Sites = Image.X86LinuxSites.get();
   if (!Sites || Sites->CodeRelocations.empty() || Image.IsRelocatable ||
@@ -1531,12 +1530,33 @@ bool bindSegmentComparison(const LowFunc &Low, MedBlock &B,
   const auto *Load = localDefinition(B, Test.Inputs[0]);
   const auto Space = Image.Arch == Arch::X64 ? NdMemoryAddressSpace::X86GS
                                              : NdMemoryAddressSpace::X86FS;
-  if (!Load || Load->Opcode != NdOp::LOAD || Load->MemoryAddressSpace != Space)
+  if (!Load || Load->Opcode != NdOp::LOAD)
+    return false;
+  const bool Flat = Load->MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  if (!Flat && Load->MemoryAddressSpace != Space)
     return false;
   const auto Owner =
       Sites->immediateOwner(Image, Cmp.Address, Cmp.Size, 4, Limit.ConstVal);
   if (!Owner)
     return false;
+  // A per-CPU word can point into ordinary data without moving the
+  // segment displacement. For a flat load require an independent pointer
+  // relocation at the exact slot, with the same target and section. The
+  // slot can be reassigned: move the sentinel, never fold the live load.
+  if (Flat) {
+    if (Load->NumInputs != 1 || !Load->Inputs[0].isConst() ||
+        Load->Inputs[0].Size != Limit.Size)
+      return false;
+    const auto Slot = Load->Inputs[0].ConstVal;
+    const auto It = Image.DataPtrRelocTargetOwners.find(Slot);
+    if (It == Image.DataPtrRelocTargetOwners.end() || It->second != *Owner ||
+        !Image.DataPtrRelocSlots.count(Slot) ||
+        Image.hasBytePatchIn(Slot, Limit.Size))
+      return false;
+    const auto *Bytes = Image.readVA(Slot, Limit.Size);
+    if (!Bytes || readPtr(Bytes, Limit.Size == 8) != Limit.ConstVal)
+      return false;
+  }
   Limit.AddressOwnerVA = *Owner;
   Limit.Provenance = ConstantAddressProvenance::DataAddress;
   return true;
@@ -1559,7 +1579,7 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const LowFunc &Low,
   if (Limit.isConst()) {
     if (Limit.Provenance != ConstantAddressProvenance::Scalar)
       return;
-    if (bindSegmentComparison(Low, B, Image, *Test))
+    if (bindLoadedPointerComparison(Low, B, Image, *Test))
       return;
     if (selectsBroadcastDevice(Image, F, B, *Test)) {
       Limit.Provenance = ConstantAddressProvenance::DataAddress;

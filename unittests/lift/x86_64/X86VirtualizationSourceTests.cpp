@@ -27900,6 +27900,93 @@ TEST(X86LinuxKernelSource, RetainedAdjustedCopyAndTaggedStoreUseObjectSeed) {
   }
 }
 
+TEST(X86LinuxKernelSource, LoadedPointerComparedWithItsRetainedInitializer) {
+  enum Case {
+    Match,
+    NoField,
+    WrongField,
+    NoSlot,
+    OtherOwner,
+    OtherValue,
+    Edited
+  };
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    const unsigned Word = Wide ? 8 : 4;
+    for (auto K :
+         {Match, NoField, WrongField, NoSlot, OtherOwner, OtherValue, Edited}) {
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K);
+      // Compare the pointer in EAX or RAX with &initial. The slot is writable:
+      // the initializer identifies an address, not the live load result.
+      std::vector<uint8_t> Code =
+          Wide ? std::vector<uint8_t>{0x48, 0x8b, 0x05, 0xf9, 0x0f, 0, 0, 0x48}
+               : std::vector<uint8_t>{0xa1, 0, 0x20, 0, 0};
+      Code.push_back(0x3d);
+      const auto Field = Entry + Code.size();
+      Code.insert(Code.end(), {0, 0x21, 0, 0, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3,
+                               0xb8, 9, 0, 0, 0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".data.slot", Word);
+      I.LoadsAtLinkAddress = true;
+      I.addSymbol("slot", SiteTable, Word, false).Origin = NameOrigin::Stated;
+      I.addSymbol("initial", SiteData, 16, false).Origin = NameOrigin::Stated;
+      llvm::support::endian::write32le(I.Segments.back().Data.data(),
+                                       SiteData + (K == OtherValue ? 8 : 0));
+      if (K != NoSlot) {
+        I.DataPtrRelocSlots.insert(SiteTable);
+        I.DataPtrRelocTargetOwners[SiteTable] =
+            K == OtherOwner ? SiteTable : SiteData;
+      }
+      if (K == Edited)
+        I.BytePatchRanges.emplace_back(SiteTable + Word - 1, 1);
+      if (K != NoField) {
+        RelocationEntry R;
+        R.SectionName = Wide ? ".rela.text" : ".rel.text";
+        R.Address = Field + (K == WrongField ? 1 : 0);
+        R.HasExplicitAddend = Wide;
+        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                      : unsigned(llvm::ELF::R_386_32);
+        auto &Sym = R.ELF.emplace().Symbol.emplace();
+        Sym.SectionIndex = 2;
+        Sym.Type = llvm::ELF::STT_SECTION;
+        Sym.Value = SiteData;
+        I.Relocations.push_back(std::move(R));
+      }
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Load = false, Test = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Dead)
+              continue;
+            if (Op.Opcode == NdOp::LOAD && Op.Output.Size == Word &&
+                Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == SiteTable)
+              Load = true;
+            if ((Op.Opcode != NdOp::INT_EQUAL &&
+                 Op.Opcode != NdOp::INT_NOTEQUAL) ||
+                !Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal != SiteData)
+              continue;
+            Test = true;
+            EXPECT_EQ(Op.Inputs[1].Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      K == Match)
+                << Text.str();
+            if (K == Match)
+              EXPECT_EQ(Op.Inputs[1].AddressOwnerVA, SiteData);
+          }
+        EXPECT_TRUE(Load && Test) << Text.str();
+        if (K == Match) {
+          const auto Body = Text.rsplit("virtualization_test(").second;
+          ASSERT_FALSE(Body.empty()) << Text.str();
+          EXPECT_FALSE(Body.contains("0x2100") || Body.contains("8448"))
+              << Text.str();
+          EXPECT_FALSE(Body.contains("__builtin_trap")) << Text.str();
+        }
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, RetainedPointerComparedInPlaceUsesObjectExtent) {
   for (Arch A : {Arch::X64, Arch::X86}) {
     const bool Wide = A == Arch::X64;

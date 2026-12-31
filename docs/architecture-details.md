@@ -23579,6 +23579,13 @@ bytes and the stated extent. Conflicting aliases, overlapping fields and
 patched bytes rule this out. The word is mutable, not a constant or proof
 of a list.
 
+For a register loaded from a fixed data slot and compared with its
+initializer, verify the exact immediate field of the preceding `CMP`.
+The slot's data-pointer relocation must name the same section, and the
+unpatched pointer-sized word must contain that exact target. Rebase the
+compared address in MedIR, not other uses of its numeric value. Keep the
+load: the slot can point to a different object by the time the branch runs.
+
 Some writable i386 tables pair flags with string pointers but have no
 callbacks. Check the entire named extent, each REL field and the bounded
 literal it names. An iterator can add the relocated table base to an index;
