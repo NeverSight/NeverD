@@ -40,7 +40,7 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
 
   // The compact stride fixes each descriptor at two fields. The usual
   // ELFv1 layout may also contain a third field for the environment.
-  const bool Cell = Image.ELFMetadata && Image.ELFMetadata->OSABI == CellOSABI;
+  const bool Cell = usesCellPPUDescriptors(Image);
   const unsigned FieldSize = Cell ? CellDescriptorFieldSize : WordSize;
   const size_t Count = Table.Size / FieldSize;
   const bool Little = archLittleEndian(Image.Arch);

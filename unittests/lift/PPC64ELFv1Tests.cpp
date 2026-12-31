@@ -527,6 +527,77 @@ TEST(PPC64ELFv1, SourceCallsRequireTOCAndInitializerEvidence) {
   }
 }
 
+TEST(PPC64ELFv1, CellPPUIndirectCallRequiresBothCurrentCompactFields) {
+  auto Check = [](Fixture F, std::vector<uint32_t> Setup, bool Valid,
+                  llvm::StringRef Failure = "no proven function descriptor") {
+    SCOPED_TRACE(::testing::PrintToString(Setup));
+    F.SecondSymbol.reset();
+    F.Entry = OPD;
+    F.Code = {0x7c0802a6, 0xf821ff91, 0xf8010080, 0xf8410028};
+    F.Code.insert(F.Code.end(), Setup.begin(), Setup.end());
+    // mtctr r12; mr r3,r4; bctrl; restore the caller's r2 and LR.
+    F.Code.insert(F.Code.end(),
+                  {0x7d8903a6, 0x7c832378, 0x4e800421, 0xe8410028, 0x38630001,
+                   0x38210070, 0xe8010010, 0x7c0803a6, 0x4e800020});
+    auto I = F.load();
+    ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    Decoder D;
+    ASSERT_TRUE(D.init(*I));
+    auto L = CFGBuilder().build(*I, D, Text, "callback");
+    ASSERT_TRUE(L.hasCompleteLiftCoverage());
+    LowToMedConverter Convert;
+    Convert.setBinaryImage(&*I);
+    if (!Valid) {
+      try {
+        Convert.convert(L, I->Arch, BinaryFormat::ELF);
+        FAIL() << "accepted an unproven descriptor call";
+      } catch (const LowToMedConversionError &E) {
+        EXPECT_TRUE(llvm::StringRef(E.what()).contains(Failure)) << E.what();
+      }
+      return;
+    }
+    auto M = Convert.convert(L, I->Arch, BinaryFormat::ELF);
+    unsigned Calls = 0;
+    for (const auto &B : M.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::INDIR_CALL) {
+          ++Calls;
+          ASSERT_GT(Op.NumInputs, 0);
+          EXPECT_EQ(Op.Inputs[0].RegOff,
+                    getTargetRegInfo(I->Arch).IntParamRegs.front());
+          EXPECT_TRUE(
+              Op.Inputs[0].Kind == MedVar::Param ||
+              (Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].SSAVer == 0));
+        }
+    EXPECT_EQ(Calls, 1u);
+  };
+  Fixture F = cellPPU();
+  F.Table.resize(1);
+  constexpr uint32_t EntryLoad = 0x81830000; // lwz r12,0(r3)
+  constexpr uint32_t TOCLoad = 0x80430004;   // lwz r2,4(r3)
+  Check(F, {EntryLoad, TOCLoad}, true);
+  Check(F, {TOCLoad, EntryLoad}, true);
+  Check(F, {EntryLoad}, false);
+  Check(F, {EntryLoad, 0x80440004}, false);          // Different descriptor.
+  Check(F, {EntryLoad, 0x80430008}, false);          // Wrong displacement.
+  Check(F, {0xe9830000, TOCLoad}, false);            // ld, not lwz.
+  Check(F, {EntryLoad, 0xe8430004}, false);          // ld, not lwz.
+  Check(F, {0xe9830002, TOCLoad}, false);            // lwa sign-extends.
+  Check(F, {EntryLoad, TOCLoad, 0x90830000}, false); // stw after both loads.
+  Check(F, {EntryLoad, 0xe8430006}, false);          // lwa for the TOC.
+  Check(F, {EntryLoad, TOCLoad, 0x38420001}, false); // r2 overwritten.
+  Check(F, {0xe9830000, 0xe8430008, 0xe9630010}, false); // System V loads.
+  // An indirect call establishes a use, not permission to relocate the
+  // pointer in the caller's data. Check both widths of the pointer itself.
+  F.DataWords[0] = OPD << 32;
+  Check(F, {0x80628000, EntryLoad, TOCLoad}, false, "initializer");
+  F.DataWords[0] = OPD;
+  Check(F, {0xe8628000, EntryLoad, TOCLoad}, false, "initializer");
+  Fixture SysV{false};
+  SysV.Table = {Text, FirstTOC, 0};
+  Check(SysV, {EntryLoad, TOCLoad}, false);
+}
+
 TEST(PPC64ELFv1, IndirectCallRequiresMatchingEntryTOCAndEnvironment) {
   // Clang's callback sequence. Move the descriptor entry to CTR after saving
   // the caller's TOC and loading the two registers the callee receives.

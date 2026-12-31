@@ -84,12 +84,25 @@ std::optional<va_t> tocAddress(MedVar V, MedDefinitionIndex &Defs,
   return std::nullopt;
 }
 
+bool zeroExtendsCellAddress(const MedOp *Op) {
+  return Op && Op->Opcode == NdOp::INT_ZEXT && Op->NumInputs == 1 &&
+         Op->Output.Size == WordSize &&
+         Op->Inputs[0].Size == CellDescriptorFieldSize;
+}
+
 // Only loads still current at the branch can be replaced by the native ABI's
 // descriptor call. A store or another call can change the descriptor.
 std::optional<MedVar>
 fieldBase(MedVar V, unsigned Offset, MedDefinitionIndex &Defs,
-          const llvm::SmallPtrSetImpl<const MedOp *> &Loads) {
+          const llvm::SmallPtrSetImpl<const MedOp *> &Loads, bool Cell) {
   const auto *Load = Defs.find(stripCopies(V, Defs));
+  if (Cell) {
+    // lwz carries the whole effective address into a GPR. An lwa
+    // through the same bytes produces a different upper half.
+    if (!zeroExtendsCellAddress(Load))
+      return std::nullopt;
+    Load = Defs.find(Load->Inputs[0]);
+  }
   if (!Load || !Loads.contains(Load))
     return std::nullopt;
   MedVar EA = stripCopies(Load->Inputs[0], Defs);
@@ -111,7 +124,12 @@ void checkDescriptorInitializer(const MedVar &Base, MedDefinitionIndex &Defs,
                                 const BinaryImage &Image,
                                 std::optional<va_t> EntryTOC) {
   const auto *Load = Defs.find(Base);
-  if (!Load || Load->Opcode != NdOp::LOAD || Load->Output.Size != WordSize)
+  const bool CompactPointer =
+      usesCellPPUDescriptors(Image) && zeroExtendsCellAddress(Load);
+  if (CompactPointer)
+    Load = Defs.find(Load->Inputs[0]);
+  const unsigned Size = CompactPointer ? CellDescriptorFieldSize : WordSize;
+  if (!Load || Load->Opcode != NdOp::LOAD || Load->Output.Size != Size)
     return;
   const auto Address = stripCopies(Load->Inputs[0], Defs);
   std::optional<va_t> Slot;
@@ -121,9 +139,9 @@ void checkDescriptorInitializer(const MedVar &Base, MedDefinitionIndex &Defs,
     Slot = tocAddress(Address, Defs, *EntryTOC);
   if (!Slot || Image.CodePtrRelocSlots.count(*Slot))
     return;
-  if (const auto *Bytes = Image.readVA(*Slot, WordSize))
+  if (const auto *Bytes = Image.readVA(*Slot, Size))
     if (Image.PPC64Descriptors.contains(
-            readPtr(Bytes, true, archLittleEndian(Image.Arch))))
+            readPtr(Bytes, !CompactPointer, archLittleEndian(Image.Arch))))
       throw LowToMedConversionError("PPC64 ELFv1 function-pointer initializer "
                                     "has no supported relocation");
 }
@@ -441,6 +459,8 @@ void recoverPPC64ELFCalls(MedFunc &Function, const BinaryImage *Image,
   if (Image)
     recoverCallerTOCRestores(Function, *Image, Calls);
   MedDefinitionIndex Defs(Function);
+  const bool Cell = Descriptors && Image && usesCellPPUDescriptors(*Image);
+  const unsigned FieldSize = Cell ? CellDescriptorFieldSize : WordSize;
   const auto TOCReg = integerreg::gpr(TOCRegister);
   const auto EnvReg = integerreg::gpr(EnvironmentRegister);
   llvm::DenseSet<std::pair<int, int>> ClobberedTOCs;
@@ -478,7 +498,7 @@ void recoverPPC64ELFCalls(MedFunc &Function, const BinaryImage *Image,
     std::optional<MedVar> TOC, Env;
     std::optional<MedVar> IndirectEntry;
     auto TrackDescriptorState = [&](const MedOp &Op) {
-      if (Op.Opcode == NdOp::LOAD && Op.Output.Size == WordSize &&
+      if (Op.Opcode == NdOp::LOAD && Op.Output.Size == FieldSize &&
           Op.NumInputs == 1 &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           Op.MemoryOrdering == NdMemoryOrdering::None)
@@ -545,15 +565,18 @@ void recoverPPC64ELFCalls(MedFunc &Function, const BinaryImage *Image,
         continue;
       if (Op.Opcode == NdOp::INDIR_CALL) {
         const auto *Mask = Defs.find(stripCopies(Op.Inputs[0], Defs));
+        auto baseOf = [&](const MedVar &V, unsigned Offset) {
+          return fieldBase(V, Offset, Defs, Loads, Cell);
+        };
+        const unsigned R2Offset = Cell ? CellDescriptorFieldSize : TOCOffset;
         std::optional<MedVar> Base;
         if (Mask && Mask->Opcode == NdOp::INT_AND && Mask->NumInputs == 2 &&
             Mask->Inputs[1].isConst() &&
             Mask->Inputs[1].Provenance == ConstantAddressProvenance::Scalar &&
             Mask->Inputs[1].ConstVal == ~(uint64_t(InstructionAlignment) - 1))
-          Base = fieldBase(Mask->Inputs[0], EntryOffset, Defs, Loads);
-        if (!Base || !TOC || !Env ||
-            fieldBase(*TOC, TOCOffset, Defs, Loads) != Base ||
-            fieldBase(*Env, EnvironmentOffset, Defs, Loads) != Base)
+          Base = baseOf(Mask->Inputs[0], EntryOffset);
+        if (!Base || !TOC || baseOf(*TOC, R2Offset) != Base ||
+            (!Cell && (!Env || baseOf(*Env, EnvironmentOffset) != Base)))
           throw LowToMedConversionError(
               "PPC64 ELFv1 indirect call has no proven function descriptor");
         if (Image)
