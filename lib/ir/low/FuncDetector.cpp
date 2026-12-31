@@ -689,6 +689,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             Source != RegistrationPointerRoles->Sources.end() &&
             Source->second == Target)
           continue;
+      // Linked x64 records only the target of an ordinary slot. The first
+      // such slot already admitted it. A jump table never enters this set.
+      if (IsX64LinkedCodeAddresses && RelocationCodeTargets.contains(Target))
+        continue;
       if (Img.DataInCode.count(Target) || !IsEntryCandidate(Target) ||
           IsMachOLocalLabel(Target))
         continue;
@@ -836,7 +840,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     if (Proofs)
       Preverified = std::move(Proofs->Accepted);
     MarkedEntries = MarkedAArch64Entries;
-    Entries.insert(DirectCallTargets.begin(), DirectCallTargets.end());
+    auto NextEntry = Entries.begin();
+    for (va_t Target : DirectCallTargets)
+      NextEntry = std::next(Entries.insert(NextEntry, Target));
     if (isRISCV(Img.Arch) && !CodeNamedByCode.empty())
       func_detect_detail::recoverRISCVCallEntries(
           Img, Dec, CodeNamedByCode, Entries, DirectCallTargets, Cancellation);
@@ -920,9 +926,11 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const auto InsideGoFunction = [&](va_t Addr) {
     return goInsideRecordedFunction(Img, Addr);
   };
-  if (Img.Arch != Arch::AArch64 || Img.ExceptionMetadata.GoModule)
-    // ARM64 reaches this point with structurally admitted entries from every
-    // source. A Go image still needs the additional function ownership check.
+  // ARM64 and linked x64 PE/ELF reach this point with structurally admitted
+  // entries from every source. Raw x64 also scans for code pointers. A Go
+  // image still needs the additional function ownership check.
+  if ((Img.Arch != Arch::AArch64 && !IsX64LinkedCodeAddresses) ||
+      Img.ExceptionMetadata.GoModule)
     std::erase_if(Entries, [&](va_t Addr) {
       return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
     });
@@ -1359,8 +1367,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // code, such as a loop entered at its test, and stays inside it.
     if (!RelocationsOnly && (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)) {
       std::set<va_t> Starts;
+      auto NextStart = Starts.begin();
       for (const auto &R : Results)
-        Starts.insert(R.first);
+        NextStart = std::next(Starts.insert(NextStart, R.first));
       const auto UnwindTails = func_detect_detail::checkedUnwindTailTargetsX64(
           Img, Starts, Names, Cancellation);
       const bool PreviousDetail = Dec.detailEnabled();
@@ -1528,13 +1537,13 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // which the function that decodes it has to keep.
   std::vector<va_t> CodeNamed;
   if (!RelocationsOnly && hasEntryPoint(Img)) {
-    const std::set<va_t> Guesses = Img.boundaryGuessFunctionStarts();
+    // This pass publishes its confirmations only after the loop.
     const bool PreviousDetail = Dec.detailEnabled();
     Dec.setDetail(Img.Arch == Arch::ARM);
     for (const auto &[Addr, Name] : Results) {
       (void)Name;
       func_detect_detail::checkCancellation(Cancellation);
-      if (!Guesses.count(Addr) || !DirectCallTargets.count(Addr))
+      if (!PaddingGuessStarts.count(Addr) || !DirectCallTargets.count(Addr))
         continue;
       const va_t Normalized = normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
       Dec.resetX86FpuState();
