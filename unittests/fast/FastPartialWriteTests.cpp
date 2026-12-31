@@ -383,7 +383,7 @@ TEST(FastPartialWrite, WhatTheRegisterHeldAboveTheByteIsNoParameter) {
              "return (uint32_t)rdx << 6 & 0xfc0;"});
   expectHas(Text, "adds_low",
             {"void adds_low(uint8_t *rdi, uint64_t rsi)\n",
-             "rdi[2] = (uint8_t)((uint32_t)rcx + (uint32_t)rdx << 2);"});
+             "rdi[2] = (uint8_t)(((uint32_t)rcx + (uint32_t)rdx) << 2);"});
 }
 
 // Nor is it one a function takes that is called while the byte is set.

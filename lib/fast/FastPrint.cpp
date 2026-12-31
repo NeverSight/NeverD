@@ -1690,6 +1690,9 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent,
 
 FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
                                              unsigned Low) {
+  // A sum binds tighter than a shift in C. Group both the shifted
+  // value and the count so that e.g. (x - 1) << n is unambiguous.
+  constexpr unsigned ShiftOperand = PrecAdditive + 1;
   const ValueNode &N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::None:
@@ -1830,7 +1833,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     hex(All & ~Piece);
     Out->append(") | ");
     const size_t At = Out->size();
-    Shown TN = operand(N.B, Offset ? PrecShift : PrecBitOr + 1, Need::Zero);
+    Shown TN = operand(N.B, Offset ? ShiftOperand : PrecBitOr + 1, Need::Zero);
     if (Offset) {
       // Moved up inside the whole value's type where int would not hold
       // it.
@@ -1997,7 +2000,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = numberOperand(N.A, PrecShift, Cut ? Size : 0);
+    Shown T = numberOperand(N.A, ShiftOperand, Cut ? Size : 0);
     // C shifts in the left operand's type alone. Even a positive int
     // such as 1 cannot be shifted into its sign bit.
     if (T.Bytes < Natural)
@@ -2007,7 +2010,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
               promotedBits(Values, N.A, false) >= T.Bytes * 8u - CountLimit))
       T = cast(At, Out->size(), T.Bytes, false, T);
     Out->append(" << ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     return Close(Wrapped, Prec, Computed(T));
@@ -2020,15 +2023,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::Zero);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::Zero);
     // A narrower type shifts to the same number while the count stays
     // inside it.
     const std::optional<uint64_t> Count = Values.asConstant(N.B);
     if (T.Bytes < Natural && !(Count && *Count < T.Bytes * 8u))
       T = cast(At, Out->size(), N.Size, false, T);
     Out->append(" >> ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     T.Ext = Extension::Zero;
@@ -2036,11 +2039,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::SignedWide);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::SignedWide);
     Out->append(" >> ");
     if (unsignedBound(Values, N.B) < Width) {
-      operand(N.B, PrecShift + 1, Need::Zero);
+      operand(N.B, ShiftOperand, Need::Zero);
     } else {
       // Past the width nothing is left but the sign, as after a shift by
       // one less than the width.
@@ -2183,7 +2186,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     }
     if (oddBytes(N.Size)) {
       const size_t At = Out->size();
-      operand(N.A, PrecShift, Need::Wide);
+      operand(N.A, ShiftOperand, Need::Wide);
       Out->append(" >> ");
       decimal(Offset * 8);
       Shown T = typed(Values.node(N.A).Size, PrecShift);
@@ -2194,7 +2197,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     Out->push_back('(');
     type(N.Size);
     Out->append(")(");
-    operand(N.A, PrecShift, Need::Wide);
+    operand(N.A, ShiftOperand, Need::Wide);
     Out->append(" >> ");
     decimal(Offset * 8);
     Out->push_back(')');
@@ -2238,8 +2241,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     const unsigned Prec = Alone ? PrecShift : PrecBitOr;
     const bool Wrapped = Open(Prec);
     const size_t At = Out->size();
-    Shown TH = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                                : operand(N.A, PrecShift, Need::Zero);
+    Shown TH = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                                : operand(N.A, ShiftOperand, Need::Zero);
     if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");

@@ -72,6 +72,19 @@ TEST(FastSPU, ScalarRoutinesUseOnlyPreferredWords) {
   EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
 }
 
+TEST(FastSPU, ShiftsMakeTheOrderOfWordArithmeticExplicit) {
+  const auto Image = spuWords({
+      0x1cfe4183, 0x0f608183, 0x35000000, // ai $3,$3,-7; shli $3,$3,2; bi $0
+      0x1c004183, 0x0f3f4183, 0x35000000  // ai $3,$3,1; rotmi $3,$3,-3; bi $0
+  });
+  fast::FastDecompileStats Stats;
+  const auto Text =
+      fasttest::decompile(Image, {{0, "scale"}, {12, "shrink"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("(r3 - 7) << 2"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(r3 + 1) >> 3"), std::string::npos) << Text;
+}
+
 TEST(FastSPU, ChannelEffectsKeepTheirOrderAndWidth) {
   // rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
   const auto Image = spuWords({0x01a00e83, 0x21a00e03, 0x01e00c03, 0x35000000});
