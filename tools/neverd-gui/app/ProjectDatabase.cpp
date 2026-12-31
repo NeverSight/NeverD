@@ -6,6 +6,7 @@
 #include "neverd/support/ProjectDatabase.h"
 #include "neverd/support/ProjectFiles.h"
 #include "neverd/support/ProjectWriteLock.h"
+#include "neverd/support/WorkerThreadCount.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -15,14 +16,18 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUuid>
-#include <QtConcurrent/QtConcurrentMap>
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace neverd::gui {
@@ -184,9 +189,36 @@ bool writeState(QSqlDatabase &database, const QHash<QString, QByteArray> &state,
 struct Chunk {
   qint64 size = 0;
   QByteArray data;
+
+  void compress() { data = qCompress(data, CompressionLevel); }
 };
 
-/// The input in chunks compressed concurrently on the global thread pool.
+/// A save can itself occupy the last thread of the global pool. Give work
+/// only to immediately available threads and always do some here. Finish
+/// this batch before growing the vector that owns its chunks.
+void compressBatch(std::span<Chunk> batch, QThreadPool &pool) {
+  if (batch.size() == 1) {
+    batch.front().compress();
+    return;
+  }
+  // A waiter may resume while the last release is still returning.
+  const auto done = std::make_shared<QSemaphore>();
+  int started = 0;
+  const QScopeGuard join([&] { done->acquire(started); });
+  for (Chunk &chunk : batch.first(batch.size() - 1)) {
+    if (pool.tryStart([&chunk, done] {
+          chunk.compress();
+          done->release();
+        }))
+      ++started;
+    else
+      chunk.compress();
+  }
+  batch.back().compress();
+}
+
+/// Keep compressed pieces in input order. Only the current batch also
+/// needs room for the uncompressed bytes.
 std::optional<std::vector<Chunk>> compressInput(const QString &path,
                                                 QString &error) {
   QFile file(path);
@@ -195,22 +227,26 @@ std::optional<std::vector<Chunk>> compressInput(const QString &path,
                 .arg(path, file.errorString());
     return std::nullopt;
   }
+  auto &pool = *QThreadPool::globalInstance();
+  const auto batchSize = std::min<unsigned>(workerThreadCount(),
+                                            std::max(1, pool.maxThreadCount()));
   std::vector<Chunk> chunks;
   do {
-    Chunk chunk;
-    chunk.data =
-        file.read(::neverd::limits::support::kProjectDatabaseChunkBytes);
-    chunk.size = chunk.data.size();
-    chunks.push_back(std::move(chunk));
-  } while (!file.atEnd());
-  if (file.error() != QFileDevice::NoError) {
-    error = QCoreApplication::translate("ProjectDatabase", "Cannot read %1: %2")
+    const auto first = chunks.size();
+    do {
+      auto &chunk = chunks.emplace_back();
+      chunk.data =
+          file.read(::neverd::limits::support::kProjectDatabaseChunkBytes);
+      if (file.error() != QFileDevice::NoError) {
+        error =
+            QCoreApplication::translate("ProjectDatabase", "Cannot read %1: %2")
                 .arg(path, file.errorString());
-    return std::nullopt;
-  }
-  QtConcurrent::blockingMap(chunks, [](Chunk &chunk) {
-    chunk.data = qCompress(chunk.data, CompressionLevel);
-  });
+        return std::nullopt;
+      }
+      chunk.size = chunk.data.size();
+    } while (!file.atEnd() && chunks.size() - first < batchSize);
+    compressBatch(std::span(chunks).subspan(first), pool);
+  } while (!file.atEnd());
   return chunks;
 }
 } // namespace

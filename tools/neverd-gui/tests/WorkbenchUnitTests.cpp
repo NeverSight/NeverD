@@ -49,6 +49,8 @@
 #include "TypeSourceHighlighter.h"
 #include "WindowFrame.h"
 
+#include "neverd/support/Limits.h"
+
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
@@ -107,6 +109,7 @@
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -114,6 +117,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWindow>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <functional>
 #include <kddockwidgets/KDDockWidgets.h>
@@ -2514,6 +2518,42 @@ private slots:
         QCOMPARE(describe(solidColors(mark.pixmap(QSize(16, 16), state))),
                  QColor(0xC0, 0x30, 0x20).name());
     }
+  }
+
+  void databaseSaveCanUseTheLastPoolThread() {
+    QTemporaryDir directory, working;
+    QVERIFY(directory.isValid() && working.isValid());
+    const auto input = directory.filePath(QStringLiteral("pages.bin"));
+    const auto database = ProjectDatabase::pathFor(input);
+    // Several chunks, with a short final one. Keep their order observable.
+    constexpr auto chunk = neverd::limits::support::kProjectDatabaseChunkBytes;
+    QByteArray bytes(chunk, 'a');
+    bytes.append(QByteArray(chunk, 'b'));
+    bytes.append('c');
+    QFile file(input);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+
+    // Session saves on this pool. Compression must also work when the save
+    // itself is the only task the pool can run.
+    auto *pool = QThreadPool::globalInstance();
+    const QScopeGuard restore([pool, previous = pool->maxThreadCount()] {
+      pool->setMaxThreadCount(previous);
+    });
+    pool->setMaxThreadCount(1);
+    auto saved = QtConcurrent::run(pool, [input, database] {
+      return ProjectDatabase::save(database, input, {});
+    });
+    QTRY_VERIFY(saved.isFinished());
+    QCOMPARE(saved.result(), QString());
+    QString error;
+    const auto restored =
+        ProjectDatabase::unpack(database, working.path(), &error);
+    QVERIFY2(!restored.isEmpty(), qPrintable(error));
+    QFile copy(restored);
+    QVERIFY(copy.open(QIODevice::ReadOnly));
+    QCOMPARE(copy.readAll(), bytes);
   }
 
   void projectDatabaseRoundTrip() {
