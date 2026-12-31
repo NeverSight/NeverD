@@ -11320,6 +11320,16 @@ whole module as its text (`neverd_ir_llvm`), and its `llvm` pages report its
 architecture as unsupported, as its C pages do. A function another
 module only declares has no identity there, so the GUI resolves its name.
 
+For a linked image, the single-function LLVM view can declare a pointer
+table in a data segment as an external byte array. Its base, extent,
+mutability and instruction offsets still describe the same image storage.
+An ordinary slot pointing into mapped code needs no callable identity for
+this declaration. It establishes no function entry. Slot roles and ISA
+tags are checked, and a runtime-writable callable slot still needs its
+static fallback verified. Conflicting roles fail. Relocatable objects,
+tables among code and registration tables keep their ordinary resolution.
+Whole-module emission and reconstruction still resolve each initializer.
+
 The worker's `CodeEdits` owns pseudocode presentation aliases and unmapped line
 notes. `UserStateTables.def` includes this state in history, recovery, read-only
 replicas and database packing. Source identity and exact row anchors prevent
@@ -35532,6 +35542,13 @@ The LLVM emitter resolves an isolated code address by checking which function
 symbols start or end at that address. Repeated requests for that address
 reuse the result. A second distinct address builds the module's full index.
 Both paths use the image's entry admission rules and symbol order for aliases.
+
+Taking the address of an omitted x86 function establishes its identity.
+When the unit also calls it directly, the LLVM emitter leaves the name
+available for call lowering to specify the argument and result types. Once
+the bodies are complete, table entries and other address users bind to the
+declaration with that name and original address. When the selected bodies
+contain no such call, the address retains its external declaration.
 
 The two C routes and LLVM share the assembly owner in `X64CallRCXNative.h`.
 Its Windows x64 SSE2 profile prevents live AVX upper halves crossing an

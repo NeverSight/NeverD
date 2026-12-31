@@ -411,6 +411,153 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
   }
 }
 
+// The SDK reports the per-function refusal, independently of stderr.
+void expectPointerRefusal(const BinaryImage &Image,
+                          const std::vector<MedFunc> &Functions,
+                          const char *Reason) {
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  testing::internal::CaptureStderr();
+  auto Module = Emitter.emit(Functions, Context, "pointer-refusal", Image.Arch,
+                             {}, &Image, Image.Format);
+  const std::string Diagnostic = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(Module, nullptr);
+  EXPECT_NE(Diagnostic.find(Reason), std::string::npos) << Diagnostic;
+  ASSERT_EQ(Emitter.refusedBodies().size(), 1u);
+  const auto &Refusal = Emitter.refusedBodies().front();
+  EXPECT_EQ(Refusal.Index, 0u);
+  EXPECT_NE(Refusal.Reason.find(Reason), std::string::npos) << Refusal.Reason;
+}
+
+void directCall(MedFunc &F, va_t Entry, std::string Name,
+                std::vector<MedVar> Args, unsigned Width = 8) {
+  auto &Ops = F.Blocks.front().Ops;
+  MedOp Op;
+  Op.Opcode = NdOp::CALL;
+  Op.Addr = F.Entry + Ops.size();
+  Op.addInput(MedVar::makeConst(Entry, Width));
+  MedCallInfo Call;
+  Call.BlockId = 0;
+  Call.OpIdx = Ops.size();
+  Call.TargetAddr = Entry;
+  Call.TargetName = std::move(Name);
+  Call.Args = std::move(Args);
+  F.CallInfos.push_back(std::move(Call));
+  Ops.push_back(Op);
+}
+
+TEST(MedLLVMDirectData, TakingAnAddressDoesNotDeclareZeroArguments) {
+  constexpr va_t Entry = 0x1888;
+  for (bool Named : {false, true})
+    for (bool TableFirst : {false, true}) {
+      SCOPED_TRACE(Named);
+      SCOPED_TRACE(TableFirst);
+      BinaryImage Image = image();
+      Image.Segments.front().Data[Entry - CodeVA] = 0xc3;
+      if (Named)
+        Image.addSymbol("visit_record", Entry, 1, /*IsFunc=*/true);
+      else
+        Image.VerifiedFunctionEntries.insert(Entry);
+      MedFunc F = function(Image);
+      if (TableFirst)
+        load(F, Image, DataVA + 8, 8);
+      directCall(F, Entry, Named ? "visit_record" : "",
+                 {MedVar::makeConst(19, 8), MedVar::makeConst(23, 4)});
+      if (!TableFirst)
+        load(F, Image, DataVA + 8, 8);
+      finish(F, Image);
+
+      llvm::LLVMContext Context;
+      auto Module = emit(Image, {F}, Context);
+      ASSERT_NE(Module, nullptr);
+      auto *Target = Module->getFunction(Named ? "visit_record" : "sub_1888");
+      ASSERT_NE(Target, nullptr);
+      auto *Storage = Module->getNamedGlobal("__nd_codeptr_3000");
+      ASSERT_NE(Storage, nullptr);
+      ASSERT_TRUE(Storage->hasInitializer());
+      auto *Slot = llvm::dyn_cast<llvm::ConstantExpr>(
+          Storage->getInitializer()->getOperand(1));
+      ASSERT_NE(Slot, nullptr);
+      EXPECT_EQ(Slot->getOperand(0), Target);
+      ASSERT_EQ(Target->arg_size(), 2u);
+      EXPECT_TRUE(Target->getArg(0)->getType()->isIntegerTy(64));
+      EXPECT_TRUE(Target->getArg(1)->getType()->isIntegerTy(32));
+      unsigned Calls = 0;
+      for (auto *User : Target->users())
+        if (auto *Site = llvm::dyn_cast<llvm::CallInst>(User)) {
+          ASSERT_EQ(Site->arg_size(), 2u);
+          EXPECT_EQ(llvm::cast<llvm::ConstantInt>(Site->getArgOperand(0))
+                        ->getZExtValue(),
+                    19u);
+          EXPECT_EQ(llvm::cast<llvm::ConstantInt>(Site->getArgOperand(1))
+                        ->getZExtValue(),
+                    23u);
+          ++Calls;
+        }
+      EXPECT_EQ(Calls, 1u);
+    }
+}
+
+TEST(MedLLVMDirectData, OnlyAnEmittedCallerBindsTheTableTargetsSignature) {
+  constexpr va_t Entry = 0x1888;
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    BinaryImage Image = image(A, BinaryFormat::ELF);
+    Image.addSymbol("visit_list", Entry, 1, /*IsFunc=*/true);
+    const unsigned Width = Image.getPointerSize();
+    MedFunc Reader = function(Image);
+    Reader.CC = A == Arch::X86 ? CallingConv::CDECL : CallingConv::SysV_AMD64;
+    load(Reader, Image, DataVA + 8, Width);
+    finish(Reader, Image);
+    MedFunc Caller = function(Image, CodeVA + 0x100);
+    Caller.CC = Reader.CC;
+    directCall(Caller, Entry, "visit_list", {MedVar::makeConst(5, 4)}, Width);
+    directCall(Caller, Entry, "visit_list",
+               {MedVar::makeConst(7, 4), MedVar::makeConst(9, 4)}, Width);
+    finish(Caller, Image);
+    for (char Selected : {0, 1}) {
+      SCOPED_TRACE(int(Selected));
+      const std::vector<char> Mask{1, Selected};
+      llvm::LLVMContext Context;
+      auto Module = emit(Image, {Reader, Caller}, Context, false, &Mask);
+      ASSERT_NE(Module, nullptr);
+      auto *Target = Module->getFunction("visit_list");
+      ASSERT_NE(Target, nullptr);
+      EXPECT_TRUE(Target->isDeclaration());
+      EXPECT_TRUE(Target->hasAddressTaken());
+      EXPECT_EQ(Target->isVarArg(), bool(Selected));
+      EXPECT_EQ(Target->arg_size(), Selected ? 1u : 0u);
+      std::vector<unsigned> Counts;
+      for (auto *User : Target->users())
+        if (auto *Site = llvm::dyn_cast<llvm::CallInst>(User))
+          Counts.push_back(Site->arg_size());
+      std::sort(Counts.begin(), Counts.end());
+      EXPECT_EQ(Counts, Selected ? std::vector<unsigned>({1, 2})
+                                 : std::vector<unsigned>());
+    }
+  }
+}
+
+TEST(MedLLVMDirectData, AddressTakenMathUsesTheCallersFloatingPointType) {
+  constexpr va_t Entry = 0x1888;
+  BinaryImage Image = image(Arch::X64, BinaryFormat::ELF);
+  Image.addSymbol("sqrt", Entry, 1, /*IsFunc=*/true);
+  MedFunc F = function(Image);
+  F.CC = CallingConv::SysV_AMD64;
+  load(F, Image, DataVA + 8, 8);
+  directCall(F, Entry, "sqrt", {MedVar::makeConst(0x4010000000000000, 8)});
+  finish(F, Image);
+  llvm::LLVMContext Context;
+  auto Module = emit(Image, {F}, Context);
+  ASSERT_NE(Module, nullptr);
+  auto *Target = Module->getFunction("sqrt");
+  ASSERT_NE(Target, nullptr);
+  EXPECT_TRUE(Target->hasAddressTaken());
+  ASSERT_EQ(Target->arg_size(), 1u);
+  EXPECT_TRUE(Target->getArg(0)->getType()->isDoubleTy());
+  EXPECT_TRUE(Target->getReturnType()->isDoubleTy());
+}
+
 TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
   // A slot the relocations make both a code pointer and a data pointer has no
   // one role for its word: the mirror that holds it refuses, as one whose
@@ -421,20 +568,22 @@ TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
       SCOPED_TRACE(static_cast<int>(A));
       SCOPED_TRACE(static_cast<int>(Format));
       BinaryImage Image = image(A, Format);
-      Image.DataPtrRelocSlots.insert(DataVA + 8);
+      auto &Bytes = Image.Segments.back().Data;
+      std::copy_n(Bytes.begin() + 8, Image.getPointerSize(), Bytes.begin());
+      Image.CodePtrRelocSlots.insert(DataVA);
       MedFunc F = function(Image);
       load(F, Image, DataVA + 8, Image.getPointerSize());
       finish(F, Image);
       MedFunc Target = function(Image, 0x1888);
       finish(Target, Image);
-      llvm::LLVMContext Context;
-      testing::internal::CaptureStderr();
-      auto Module = emit(Image, {F, Target}, Context);
-      const std::string Diagnostic = testing::internal::GetCapturedStderr();
-      EXPECT_EQ(Module, nullptr);
-      EXPECT_NE(Diagnostic.find("is both a code and a data relocation"),
-                std::string::npos)
-          << Diagnostic;
+      // A read of the middle slot needs the whole mirror, including the
+      // first and the last complete pointer.
+      for (va_t Slot : Image.CodePtrRelocSlots) {
+        SCOPED_TRACE(Slot);
+        Image.DataPtrRelocSlots = {Slot};
+        expectPointerRefusal(Image, {F, Target},
+                             "is both a code and a data relocation");
+      }
     }
 }
 
@@ -557,9 +706,18 @@ TEST(MedLLVMDirectData, ARequiredPointerStillRejectsAnUnresolvedTarget) {
     MedFunc F = function(Image);
     load(F, Image, VA, Width);
     finish(F, Image);
-    llvm::LLVMContext Context;
-    EXPECT_EQ(emit(Image, {F}, Context), nullptr);
+    expectPointerRefusal(Image, {F}, "targets unresolved address");
   }
+}
+
+TEST(MedLLVMDirectData, AnUnmappedDataTargetReportsTheRefusingBody) {
+  BinaryImage Image = image(Arch::X64, BinaryFormat::COFF,
+                            /*Writable=*/true, DataVA + 0x800);
+  Image.DataPtrRelocSlots.swap(Image.CodePtrRelocSlots);
+  MedFunc F = function(Image);
+  load(F, Image, DataVA + 8, Image.getPointerSize());
+  finish(F, Image);
+  expectPointerRefusal(Image, {F}, "targets unmaterializable address");
 }
 
 enum class MirrorPointerForm {

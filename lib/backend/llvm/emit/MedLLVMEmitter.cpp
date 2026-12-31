@@ -1379,7 +1379,7 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
                                 ? (isRISCV32(TheArch) ? "ilp32d" : "lp64d")
                                 : (isRISCV32(TheArch) ? "ilp32" : "lp64")));
   Img = Img_;
-  RelocatedEntryProofs.reset();
+  ImageFunctions.reset();
   ImportStorageSnapshotImage = nullptr;
   EffectiveImportStorageSlots.clear();
   ConflictingImportStorageSlots.clear();
@@ -1981,6 +1981,8 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
     FatalCodePointerResolution |= CodeRefused;
     FatalDataPointerResolution |= DataRefused;
   }
+  if (!finalizeImageFunctionDeclarations())
+    return nullptr;
   ActiveCxxContinuationPlan.reset();
   finalizeCxxContinuationPlans();
   finalizeSourceMsvcCxx();

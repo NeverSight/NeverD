@@ -84,7 +84,6 @@ struct SyscallConvention;
 class DebugContext;
 struct MedDynamicStackLookups;
 class MedLLVMEmitterTestPeer;
-class RelocatedFunctionEntryVerifier;
 class MedLLVMProvenanceTestPeer;
 class LLVMSourceMap;
 class PreparedPortableX87Function;
@@ -146,6 +145,11 @@ public:
   /// pointer cells. Standalone reconstruction keeps the default mirror mode.
   void setOriginalImageStorageForSource(bool Enabled) {
     OriginalImageStorageForSource = Enabled;
+  }
+  /// A single-function IR view declares its image mirrors without their
+  /// initializers. It never supplies a definition for reconstruction.
+  void setDeclarePointerMirrorsForInspection(bool Enabled) {
+    DeclarePointerMirrorsForInspection = Enabled;
   }
   /// The native image loader relocates local label addresses in pointer slots.
   void setRelocatedDispatchLabels(bool Enabled) {
@@ -317,6 +321,7 @@ private:
   bool PreserveUnknownSourceValues = false;
   bool OriginalImageStorageForSource = false;
   bool RelocatedDispatchLabels = false;
+  bool DeclarePointerMirrorsForInspection = false;
   bool usesOriginalImageStorage() const;
   bool isOriginalImagePageAddress(const MedVar &Value) const;
   bool isOriginalImagePageBase(uint64_t Page) const;
@@ -2060,6 +2065,8 @@ private:
 
   llvm::Function *materializeImageFunctionDeclaration(va_t Entry,
                                                       llvm::StringRef Name);
+  /// Bind provisional image addresses to declarations from emitted calls.
+  bool finalizeImageFunctionDeclarations();
 
   /// Build (and cache) a constant global mirroring the entire read-only data
   /// segment that contains \p SlotVA, with every code-pointer relocation slot
@@ -2943,7 +2950,8 @@ private:
   std::map<uint64_t, llvm::Constant *> CodePtrTableGlobals;
   /// The runs [start, end) whose relocated slots passed the mirror's checks.
   std::set<std::pair<uint64_t, uint64_t>> VerifiedCodePtrRuns;
-  std::shared_ptr<RelocatedFunctionEntryVerifier> RelocatedEntryProofs;
+  struct ImageFunctionState;
+  std::shared_ptr<ImageFunctionState> ImageFunctions;
   bool ImageFunctionSymbolsIndexed = false;
   std::unordered_map<va_t, const Symbol *> ImageFunctionEntrySymbols;
   std::unordered_map<va_t, const Symbol *> ImageFunctionEndSymbols;

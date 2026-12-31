@@ -1455,6 +1455,9 @@ struct Session {
     Emitter.setPreserveUnknownSourceValues(true);
     Emitter.setSourceCalleeDeclarations(NativeCalleeDeclarations);
     Emitter.setOriginalImageStorageForSource(OriginalImageStorage);
+    // Only the isolated LLVM view slices all globals down to declarations.
+    Emitter.setDeclarePointerMirrorsForInspection(BodyMask && NoOpt &&
+                                                  !OriginalImageStorage);
     Emitter.setAnalysisRecoveryForSource(OriginalImageStorage);
     Emitter.setAnalystSourceProjection(UsingAnalystCallContracts);
     if (UsingAnalystCallContracts && CallVariant)
