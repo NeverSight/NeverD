@@ -186,14 +186,16 @@ struct State : IntegerLiftState {
   // whereas double precision uses the incoming value of RT.
   bool floatingArithmetic(Intrinsic Id) {
     const auto A = quadword(D.ra());
-    const auto B = quadword(D.rb());
+    const unsigned Count = effect(Id)->Quadwords;
     NdVar Result = makeTemp(kQuadwordBytes);
-    if (effect(Id)->Quadwords == 3)
-      emitIntrinsic(
-          Id, Result,
-          {A, B, quadword(D.format() == Format::RRR ? D.rc() : D.rt())});
+    if (Count == 1)
+      emitIntrinsic(Id, Result, {A});
+    else if (Count == 3)
+      emitIntrinsic(Id, Result,
+                    {A, quadword(D.rb()),
+                     quadword(D.format() == Format::RRR ? D.rc() : D.rt())});
     else
-      emitIntrinsic(Id, Result, {A, B});
+      emitIntrinsic(Id, Result, {A, quadword(D.rb())});
     write(D.rt(), unpack(Result));
     return true;
   }
@@ -214,6 +216,10 @@ struct State : IntegerLiftState {
     case Opcode::DSYNC:
       emitVoidIntrinsic(Intrinsic::SPUDataSync);
       return true;
+    case Opcode::FREST:
+      return floatingArithmetic(Intrinsic::SPUReciprocalEstimate);
+    case Opcode::FRSQEST:
+      return floatingArithmetic(Intrinsic::SPURootEstimate);
     case Opcode::FA:
       return floatingArithmetic(Intrinsic::SPUSingleAdd);
     case Opcode::FS:

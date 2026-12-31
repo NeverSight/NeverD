@@ -14,6 +14,7 @@
 #define NEVERD_LIB_IR_LOW_SPU_ARITHMETIC_H
 
 #include "DoubleArithmetic.h"
+#include "Estimates.h"
 #include "SingleArithmetic.h"
 
 #include "neverd/decode/SPU/Instruction.h"
@@ -37,6 +38,23 @@ inline bool evaluateArithmetic(const Effect &E,
   namespace endian = llvm::support::endian;
   if (Status.size() != kQuadwordBytes)
     return false;
+  if (E.Id == Intrinsic::SPUReciprocalEstimate ||
+      E.Id == Intrinsic::SPURootEstimate) {
+    // The four DBZ bits are together in the low FPSCR word. Slot
+    // zero is the high word of the register and sets bit 116.
+    uint32_t Flags = endian::read32le(Status.data());
+    for (unsigned I = 0; I < kQuadwordBytes / kWordBytes; ++I) {
+      const unsigned Offset = I * kWordBytes;
+      const auto A = endian::read32le(Operands[0].data() + Offset);
+      const auto Value =
+          estimate::evaluate(A, E.Id == Intrinsic::SPURootEstimate);
+      if ((A & 0x7f800000u) == 0)
+        Flags |= 0x100u << I;
+      endian::write32le(Result.data() + Offset, Value);
+    }
+    endian::write32le(Status.data(), Flags);
+    return true;
+  }
   if (E.LaneBytes == kWordBytes) {
     for (unsigned Offset = 0; Offset < kQuadwordBytes; Offset += kWordBytes) {
       auto read = [&](unsigned I) {

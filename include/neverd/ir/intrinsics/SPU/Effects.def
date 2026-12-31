@@ -39,4 +39,6 @@ NEVERD_SPU_EFFECT(SPUSingleMultiplyAdd, 18189, "neverd_spu_fma", 16, false, 3, 4
 NEVERD_SPU_EFFECT(SPUSingleMultiplySubtract, 18190, "neverd_spu_fms", 16, false, 3, 4)
 NEVERD_SPU_EFFECT(SPUSingleNegativeMultiplySubtract, 18191, "neverd_spu_fnms", 16, false, 3, 4)
 NEVERD_SPU_EFFECT(SPUSingleInterpolate, 18192, "neverd_spu_fi", 16, false, 2, 4)
+NEVERD_SPU_EFFECT(SPUReciprocalEstimate, 18193, "neverd_spu_frest", 16, false, 1, 4)
+NEVERD_SPU_EFFECT(SPURootEstimate, 18194, "neverd_spu_frsqest", 16, false, 1, 4)
 #undef NEVERD_SPU_EFFECT

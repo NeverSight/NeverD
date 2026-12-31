@@ -672,6 +672,38 @@ TEST_F(SPUInstruction, InterpolationUsesTheStepAndLowNineteenBits) {
   expect(5, {0, 3, 0, 1});
 }
 
+TEST_F(SPUInstruction, EstimatesProduceInterpolationFieldsAndSeparateDBZFlags) {
+  set(4, {0xf00, 2, 3, 0x204});
+  execute(0x77400200);
+  set(4, {0, 0x80000001, 0x3f800000, 0xff800000});
+  execute(0x37000203); // frest $3,$4
+  expect(3, {0x7ffffbe0, 0xfffffbe0, 0x3f7ffbe0, 0x807ffbe0});
+  execute(0x37200204); // frsqest $4,$4
+  expect(4, {0x7fb50160, 0x7fb50160, 0x3f7ffdf4, 0x1f7ffdf4});
+  execute(0x73000005);
+  expect(5, {0xf00, 2, 3, 0xe04});
+
+  set(4, {0x7fffffff, 0x40000000, 0x00800000, 0x807fffff});
+  execute(0x37000203);
+  expect(3, {0x00041d07, 0x3efffbe0, 0x7e7ffbe0, 0xff841d07});
+  execute(0x37200203);
+  expect(3, {0x1f37e8ba, 0x3f350160, 0x5efffdf4, 0x7f820c83});
+  execute(0x73000005);
+  expect(5, {0xf00, 2, 3, 0xf04});
+}
+
+TEST_F(SPUInstruction, EstimatesSelectBothHalvesOfAnInterpolationInterval) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x3f87ffff, 0x3f880000, 0x3fb33333, 0x3fcccccd});
+  execute(0x37000203);
+  expect(3, {0x3f7f87a6, 0x3f70ef72, 0x3f3a2e12, 0x3f23bd8e});
+  execute(0x37200203);
+  expect(3, {0x3f7fd1de, 0x3f7859c8, 0x3f5a4d33, 0x3f4cc8fe});
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+}
+
 TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
   set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
   execute(0x762b4203); // cflts $3,$4,0
@@ -827,8 +859,7 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0x37000203u, 0x37200203u, 0x35080000u, 0x35640182u,
-                        0x35400200u, 0x7f800200u}) {
+  for (uint32_t Word : {0x35080000u, 0x35640182u, 0x35400200u, 0x7f800200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
     llvm::support::endian::write32be(Code.data(), Word);
