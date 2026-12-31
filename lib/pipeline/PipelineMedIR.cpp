@@ -2154,9 +2154,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
   std::map<va_t, Intrinsic> OwnRuntimeRoutines;
   const std::map<va_t, Intrinsic> *RuntimeRoutines = &OwnRuntimeRoutines;
+  const ExecutableCodeOwnerIndex *CodeOwners = nullptr;
   if (PipelineAnalysisCache *Shared = sharedAnalysisCache(Img, Opts)) {
     Inventory = PipelineAnalysisCache::SymbolInventory::of(Img, *Shared);
     RuntimeRoutines = &Inventory->runtimeRoutineCalls(Img);
+    CodeOwners = Inventory->existingCodeOwners(*Shared);
   } else {
     OwnRuntimeRoutines = runtimeRoutineCallsOf(Img, Img.Arch);
   }
@@ -2167,10 +2169,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // all vmlinux fixups for each such read dominates conversion. Share one
   // lazy range index across workers and reconversions; the byte reader
   // still validates every overlap, including partial and duplicate records.
-  const ReadOnlyBytesIndex Fixups(Img);
+  std::optional<ReadOnlyBytesIndex> LocalFixups;
+  const ReadOnlyBytesIndex &Fixups =
+      Inventory ? Inventory->Fixups : LocalFixups.emplace(Img);
   const bool SettlesRecords = settlesMixedRecords(Img);
   auto Configure = [&](LowToMedConverter &Local) {
-    Local.setBinaryImage(&Img, &IndexedData);
+    Local.setBinaryImage(&Img, &IndexedData, CodeOwners);
     Local.setX86LinuxCalls(LinuxCalls);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
     if (!Opts.StaticAllocatorSlots.empty())

@@ -39,6 +39,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
@@ -1384,6 +1385,13 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   const bool FloatingCallees =
       Result.OmittedCallees && !Result.OmittedCallees->FloatResults.empty();
   if (SetupArguments || NeedsCallSetup || GoArguments || FloatingCallees) {
+    // Supplemental callee proofs read the same image as the selected bodies.
+    const auto Inventory =
+        Cache ? PipelineAnalysisCache::SymbolInventory::of(Img, *Cache)
+              : nullptr;
+    std::optional<ReadOnlyBytesScope> Reads;
+    if (Inventory)
+      Reads.emplace(Inventory->Fixups);
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true, Dbg);

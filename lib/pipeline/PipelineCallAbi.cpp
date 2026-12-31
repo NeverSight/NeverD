@@ -832,9 +832,7 @@ public:
   bool incomingStackCandidate(va_t Target) {
     // The candidate gate should not build a new index before any lift needs
     // it. Reuse the image metadata index across candidates when it exists.
-    const auto *Index =
-        Memo ? Memo->existingCodeOwners() : (Owners ? &*Owners : nullptr);
-    return mayReadIncomingStackLeaf(Img, Target, Dec, Index);
+    return mayReadIncomingStackLeaf(Img, Target, Dec, existingCodeOwners());
   }
   /// Whether \p Target is a callee the read takes: a function of this image.
   bool reads(va_t Target) const {
@@ -843,19 +841,19 @@ public:
     // Such guesses still never delimit ordinary fallthrough or become roots
     // merely because they occur in the symbol inventory.
     return entersOwnCode(Target) &&
-           (Entries->count(Target) || Img.hasKnownFunctionEntryAt(Target) ||
+           (Entries->count(Target) ||
+            Img.hasKnownFunctionEntryAt(Target, existingCodeOwners()) ||
             (Img.AArch64LinuxKernel &&
              Img.AArch64LinuxKernel->hasEmbeddedTextStart(Target)) ||
-            Img.hasFunctionSymbolAt(Target,
-                                    Memo ? &Memo->codeOwners() : nullptr));
+            Img.hasFunctionSymbolAt(Target, Memo ? &Memo->codeOwners()
+                                                 : existingCodeOwners()));
   }
   /// Whether a call of \p Target enters code of this image.  The call itself
   /// makes that a function: a run that loads the functions it shows alone
   /// lists no leaf without an unwind record.
   bool entersOwnCode(va_t Target) const {
-    return Img.isFunctionEntryCandidateAt(Target) &&
-           !Img.findImportAt(Target) && !Img.isImportStubAt(Target) &&
-           Img.hasExecutableCodeOwnerAt(Target);
+    return Img.isFunctionEntryCandidateAt(Target, existingCodeOwners()) &&
+           !Img.findImportAt(Target) && !Img.isImportStubAt(Target);
   }
   /// Where \p Target's reading is kept: the memo's, or \p Local where the
   /// run keeps none.
@@ -1014,6 +1012,10 @@ public:
   }
 
 private:
+  const ExecutableCodeOwnerIndex *existingCodeOwners() const {
+    return Memo ? Memo->existingCodeOwners() : (Owners ? &*Owners : nullptr);
+  }
+
   /// The operations of each block of \p Lifted, where the lift is complete
   /// and has no unsafe indirect branch.
   static std::optional<std::vector<size_t>> blockOps(const LowFunc &Lifted) {
@@ -1080,7 +1082,7 @@ private:
     std::set<va_t> Keys{Target};
     try {
       LowToMedConverter Converter;
-      Converter.setBinaryImage(&Img);
+      Converter.setBinaryImage(&Img, nullptr, existingCodeOwners());
       Converter.setX86LinuxCalls(linuxCalls());
       Converter.setSourceCallHintsEnabled(false);
       Converter.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());

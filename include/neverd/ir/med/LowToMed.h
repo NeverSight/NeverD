@@ -43,6 +43,7 @@ class StackProbeIndex;
 } // namespace libc
 class LowSEHRuntimeMemory;
 class ELFIndexedData;
+class ExecutableCodeOwnerIndex;
 
 struct BinaryImage;
 struct MIPSReturnFrameFacts;
@@ -67,9 +68,11 @@ public:
   /// Constant propagation uses this immutable layout evidence to avoid
   /// freezing arithmetic between addresses that will be rebuilt as distinct
   /// symbols. Optional for standalone IR clients; null preserves the generic
-  /// image-independent folding policy.
+  /// image-independent folding policy. Both indexes are borrowed for
+  /// conversion and must describe the same unchanged image.
   void setBinaryImage(const BinaryImage *I,
-                      const ELFIndexedData *IndexedData = nullptr) {
+                      const ELFIndexedData *IndexedData = nullptr,
+                      const ExecutableCodeOwnerIndex *CodeOwners = nullptr) {
     // What the converter read from another image does not describe this one.
     if (I != Image) {
       RuntimeRoutineCalls.reset();
@@ -79,6 +82,7 @@ public:
     }
     Image = I;
     SharedELFIndexedData = IndexedData;
+    SharedCodeOwners = CodeOwners;
   }
 
   void setX86LinuxCalls(std::shared_ptr<const X86LinuxCalls> Calls) {
@@ -626,6 +630,7 @@ private:
   const BinaryImage *Image = nullptr;
   std::shared_ptr<const X86LinuxCalls> LinuxCalls;
   const ELFIndexedData *SharedELFIndexedData = nullptr;
+  const ExecutableCodeOwnerIndex *SharedCodeOwners = nullptr;
   bool SourceCallHintsEnabled = false;
   bool SourceCallRuntimeHintsEnabled = true;
   const std::map<SourceCallOccurrenceKey, SourceCallTypeHint>

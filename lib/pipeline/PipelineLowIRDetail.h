@@ -18,6 +18,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ItaniumVTable.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -49,6 +50,11 @@ struct PipelineAnalysisCache::SymbolInventory {
   /// Whether this was read from \p Img as it stands.
   bool readFrom(const BinaryImage &Img) const;
 
+  /// Borrow the index already built by a LowIR selection over this
+  /// inventory. Conversion alone does not need to build another one.
+  const ExecutableCodeOwnerIndex *
+  existingCodeOwners(const PipelineAnalysisCache &Cache) const;
+
   /// The name of the function at every address an export or a symbol names
   /// (functionNamesAt), read from \p Img, which this was read from, on the
   /// first request.  Every other address is named `sub_` and its address.
@@ -73,6 +79,9 @@ struct PipelineAnalysisCache::SymbolInventory {
   const std::vector<va_t> Starts;
   /// The addresses the image's exports name, sorted and each once.
   const std::vector<va_t> ExportStarts;
+  /// Read-only range queries share the sorted fixups of the same unchanged
+  /// image across workers and successive function selections.
+  const ReadOnlyBytesIndex Fixups;
 
 private:
   const BinaryImage *Image;
