@@ -1,7 +1,9 @@
 """Persistent CLI/public C command equivalence for buffers and Linux kernels."""
 import argparse
+import calendar
 from contextlib import ExitStack
 import ctypes
+from datetime import datetime, timedelta
 import gzip
 import hashlib
 import json
@@ -27,8 +29,8 @@ from neverd_plugin.ffi import HostAPI
 from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
-from verify_linux_kernel import (check_bit_counts, check_memory_ops, check_mount_options,
-                                 check_ticks, check_unary_source)
+from verify_linux_kernel import (check_bit_counts, check_calendar, check_memory_ops,
+                                 check_mount_options, check_ticks, check_unary_source)
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -600,6 +602,80 @@ class KernelVerifier(unittest.TestCase):
                 run("aarch64", "aapcs64", fault)
         with self.assertRaisesRegex(ValueError, "missing memset"):
             check_memory_ops(lambda *args, **kwargs: {"found": False}, "x86")
+
+    def test_calendar_uses_guest_year_width_and_checked_buffers(self):
+        def run(arch, abi, fault=None):
+            fields = "<8i" if arch == "x86" else "<5i4xqii"
+            symbols = ("mktime64", "time64_to_tm", "rtc_time64_to_tm", "rtc_tm_to_time64",
+                       "rtc_valid_tm", "rtc_month_days")
+            spec = None
+
+            def guest(op, **params):
+                nonlocal spec
+                if op == "lookup":
+                    name = params["symbol"]
+                    if name not in symbols or name == fault:
+                        return {"found": False}
+                    return {"found": True, "address": hex(0x100 + symbols.index(name))}
+                if op == "invoke":
+                    spec = params["invocation"]
+                    self.assertEqual(spec["abi"], abi)
+                    return {}
+                self.assertEqual(op, "run")
+                name = symbols[int(spec["entry"], 16) - 0x100]
+                args = spec["arguments"]
+                result = {"value": "0x0"}
+                if name == "mktime64":
+                    self.assertTrue(spec["return_u64"])
+                    stamp = calendar.timegm([int(a["value"], 0) for a in args])
+                    result["value"] = hex(stamp & (0xffffffff if fault == "truncate" else (1 << 64) - 1))
+                elif name == "rtc_month_days":
+                    month, year = (int(a["value"], 0) for a in args)
+                    result["value"] = hex(calendar.monthrange(year, month + 1)[1])
+                else:
+                    self.assertEqual(args[-1], {"buffer": 0, "offset": 16})
+                    data = bytearray.fromhex(spec["buffers"][0]["input_hex"])
+                    if name in ("time64_to_tm", "rtc_time64_to_tm"):
+                        stamp = ctypes.c_int64(int(args[0]["u64"], 0)).value
+                        offset = ctypes.c_int32(int(args[1]["value"], 0)).value if len(args) == 3 else 0
+                        t = (datetime(1970, 1, 1) + timedelta(seconds=stamp + offset)).timetuple()
+                        row = [t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1,
+                               t.tm_year - 1900, (t.tm_wday + 1) % 7, t.tm_yday]
+                        if name == "time64_to_tm":
+                            row[-1] -= 1
+                            struct.pack_into(fields, data, 16, *row)
+                            if fault == "overrun":
+                                data[-16] = 0
+                        else:
+                            struct.pack_into("<9i", data, 16, *row, int(fault == "dst"))
+                    else:
+                        sec, minute, hour, day, mon, year, *_ = struct.unpack_from("<9i", data, 16)
+                        if name == "rtc_tm_to_time64":
+                            self.assertTrue(spec["return_u64"])
+                            value = calendar.timegm((year + 1900, mon + 1, day, hour, minute, sec))
+                            result["value"] = hex(value)
+                        else:
+                            try:
+                                datetime(year + 1900, mon + 1, day, hour, minute, sec)
+                                valid = year >= 70
+                            except ValueError:
+                                valid = False
+                            if not valid and fault != "ignore":
+                                result["value"] = "0xffffffea"
+                    result["buffers"] = [{"bytes_hex": data.hex()}]
+                return {"reason": "invocation_complete", "invocation": result}
+
+            return check_calendar(guest, arch)
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            with self.subTest(arch=arch):
+                self.assertEqual(run(arch, abi), dict(mktime64=16, time64_to_tm=48, rtc_time64_to_tm=12,
+                                                      rtc_tm_to_time64=12, rtc_month_days=12, rtc_valid_tm=19))
+        for fault, reason in (("time64_to_tm", "missing"), ("truncate", "mktime64"),
+                              ("overrun", "outside"), ("dst", "rtc_time64_to_tm"), ("ignore", "rtc_valid_tm")):
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, reason):
+                run("x86", "linux_kernel_i386", fault)
 
     def test_bit_counts_resolve_each_width_and_check_the_guest_result(self):
         def only_32(op, **params):

@@ -7373,6 +7373,27 @@ directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
 
+Use `--calendar` with `--backend` to call the kernel's
+[`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
+and [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c).
+Both symbols must resolve. The 16 timestamps include dates before 1970,
+leap years, and the signed and unsigned 32-bit boundaries in 2038 and
+2106. Each timestamp runs with three offsets. The script compares the
+[fields](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)
+and the bytes on both sides of the guest record. An i386 `struct tm` has
+a 32-bit year. On x86-64 and arm64 the year is 64 bits.
+
+The `calendar` object lists the call count for each tested symbol. The
+script also checks any available [RTC helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/rtc/lib.c)
+on dates from 1970 onwards. It checks the one-based day of year in
+`rtc_time` and seven invalid records when `rtc_valid_tm` is present.
+These checks use fixed inputs and independent calendar arithmetic.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --calendar /images/kernel
+```
+
 Add `--bit-counts` with `--backend` to check the guest's `__sw_hweight32`
 and each available 8-, 16- and 64-bit variant. Each width covers zero,
 every individual bit and several dense inputs. On i386 the low and high

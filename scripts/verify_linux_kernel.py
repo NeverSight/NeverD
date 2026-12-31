@@ -8,6 +8,8 @@ Only --backend requests execution of guest code.
 from __future__ import annotations
 
 import argparse
+import calendar
+from datetime import datetime, timedelta
 import gzip
 import hashlib
 import json
@@ -15,6 +17,7 @@ import math
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -243,6 +246,94 @@ def check_memory_ops(request, arch):
     return counts
 
 
+def check_calendar(request, arch):
+    """Exercise time64 and the available RTC helpers without reading a host clock."""
+    entries = {}
+    for name in ("mktime64", "time64_to_tm", "rtc_time64_to_tm", "rtc_tm_to_time64",
+                 "rtc_valid_tm", "rtc_month_days", "rtc_year_days"):
+        found = request("lookup", instance_id="core", symbol=name)
+        if found["found"]:
+            entries[name] = found["address"]
+        else:
+            require(name.startswith("rtc_"), f"missing {name}")
+    counts = dict.fromkeys(entries, 0)
+    # Linux struct tm has a long year and no DST field. The RTC struct has
+    # nine ints. Padding inside struct tm is unspecified, even on output.
+    tm = struct.Struct("<8i" if arch == "x86" else "<5i4xqii")
+    rtc = struct.Struct("<9i")
+    epoch = datetime(1970, 1, 1)
+    mask = (1 << 64) - 1
+
+    def record(name, fields, *args, expected=None):
+        layout = tm if name == "time64_to_tm" else rtc
+        before = b"\xa5" * layout.size if expected is None else layout.pack(*fields)
+        raw = b"\xbc" * 16 + before + b"\x5e" * 16
+        spec = {"entry": entries[name], "abi": KERNEL_ABI[arch],
+                "arguments": [*args, {"buffer": 0, "offset": 16}],
+                "buffers": [{"size": len(raw), "input_hex": raw.hex(), "capture": True}]}
+        if name == "rtc_tm_to_time64":
+            spec["return_u64"] = True
+        request("invoke", invocation=spec)
+        event = request("run")
+        label = f"{name} {fields}"
+        require(event.get("reason") == "invocation_complete", f"{label} stopped {event}")
+        result = event["invocation"]
+        buffer, = result["buffers"]
+        actual = bytes.fromhex(buffer["bytes_hex"])
+        require(len(actual) == len(raw) and actual[:16] == raw[:16] and actual[-16:] == raw[-16:],
+                f"{label} wrote outside its record")
+        observed = layout.unpack(actual[16:-16])
+        require(observed == fields, f"{label} observed {observed}")
+        if expected is not None:
+            width = mask if name == "rtc_tm_to_time64" else 0xffffffff
+            value = int(result["value"], 16) & width
+            require(value == (expected & width), f"{label} returned {value}, expected {expected}")
+        counts[name] += 1
+
+    def fields_at(seconds):
+        t = epoch + timedelta(seconds=seconds)
+        return (t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900,
+                (t.weekday() + 1) % 7, t.timetuple().tm_yday - 1)
+
+    # Both sides of the signed and unsigned 32-bit cutovers, a leap century,
+    # a non-leap century, and dates on both sides of the Unix epoch.
+    for stamp in (-2203891200, -(1 << 31) - 1, -86400, -1, 0, 1, 86399, 86400,
+                  951782400, 0x7fffffff, 0x80000000, 0xffffffff, 1 << 32,
+                  4107542400, 13574563200, 253402214400):
+        second, minute, hour, day, month, year, weekday, yday = fields_at(stamp)
+        actual = invoke_words(request, arch, entries["mktime64"], year + 1900, month + 1,
+                              day, hour, minute, second, return_u64=True)
+        require(actual == (stamp & mask), f"mktime64 returned {actual}, expected {stamp}")
+        counts["mktime64"] += 1
+        wide = {"u64": hex(stamp & mask)}
+        for offset in (0, 19800, -28800):
+            record("time64_to_tm", fields_at(stamp + offset), wide, {"value": hex(offset & 0xffffffff)})
+        if stamp < 0:
+            continue
+        fields = (second, minute, hour, day, month, year, weekday, yday + 1, 0)
+        if "rtc_time64_to_tm" in entries:
+            record("rtc_time64_to_tm", fields, wide)
+        if "rtc_tm_to_time64" in entries:
+            record("rtc_tm_to_time64", fields, expected=stamp)
+        if "rtc_valid_tm" in entries:
+            record("rtc_valid_tm", fields, expected=0)
+        for name, args, expected in (
+                ("rtc_month_days", (month, year + 1900), calendar.monthrange(year + 1900, month + 1)[1]),
+                ("rtc_year_days", (day, month, year + 1900), yday)):
+            if name in entries:
+                value = invoke_words(request, arch, entries[name], *args) & 0xffffffff
+                require(value == expected, f"{name}{args} returned {value}, expected {expected}")
+                counts[name] += 1
+
+    if "rtc_valid_tm" in entries:
+        for index, value in enumerate((60, 60, 24, 0, 12, 69)):
+            bad = [0, 0, 0, 1, 0, 70, 4, 1, 0]
+            bad[index] = value
+            record("rtc_valid_tm", tuple(bad), expected=-22)
+        record("rtc_valid_tm", (0, 0, 0, 29, 1, 200, 0, 0, 0), expected=-22)
+    return counts
+
+
 def check_bit_counts(request, arch):
     """Check every available software population count against the input bits."""
     cases = {}
@@ -335,11 +426,11 @@ def call(cli, directory, options, arch, configured_hz):
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     paused = (options.parameters or options.ticks or options.edge_cases or
-              options.bit_counts or options.mount_options or options.memory_ops)
+              options.bit_counts or options.mount_options or options.memory_ops or options.calendar)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
-                                  options.memory_ops):
+                                  options.memory_ops or options.calendar):
             config["environment"].update(current_task={"size": 16384},
                                          shadow_call_stack=True)
     for name, value in (("modules", modules), ("call", config)):
@@ -388,6 +479,8 @@ def call(cli, directory, options, arch, configured_hz):
                     checks["bit_counts"] = check_bit_counts(request, arch)
                 if options.memory_ops:
                     checks["memory_ops"] = check_memory_ops(request, arch)
+                if options.calendar:
+                    checks["calendar"] = check_calendar(request, arch)
                 if options.parameters:
                     checks["parameters"] = check_parameters(request, arch)
                 if options.mount_options:
@@ -563,6 +656,8 @@ def main():
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--calendar", action="store_true",
+                        help="check time64 calendar conversions and available RTC functions")
     parser.add_argument("--bit-counts", action="store_true",
                         help="call __sw_hweight32 and any available 8/16/64-bit helpers. "
                              "With --decompile also check the 32-bit function signature")
@@ -581,6 +676,8 @@ def main():
         parser.error("--edge-cases requires --backend")
     if args.memory_ops and not args.backend:
         parser.error("--memory-ops requires --backend")
+    if args.calendar and not args.backend:
+        parser.error("--calendar requires --backend")
     if args.bit_counts and not args.backend:
         parser.error("--bit-counts requires --backend")
     if args.parameters and not args.backend:

@@ -4416,6 +4416,15 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
 
+同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。
+
+`calendar` 对象按符号列出实测调用次数。对 1970 年及以后的日期，还会检查镜像可解析的 [RTC 函数](https://github.com/torvalds/linux/blob/v6.12/drivers/rtc/lib.c)。`rtc_time` 的年内天数从 1 开始。若能解析 `rtc_valid_tm`，则另测七组无效日期或时间。校验使用固定输入和独立的日期计算。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --calendar /images/kernel
+```
+
 同时指定 `--backend` 和 `--bit-counts`，脚本会调用来宾的 `__sw_hweight32`，并检查镜像里能解析到的 8、16 和 64 位版本。输入覆盖零、逐个置位和多种密集位模式。i386 用 `eax` 和 `edx` 分别传递 64 位输入的低半和高半。结果的 `bit_counts` 按函数名列出检查次数。再加 `--decompile` 可以核对普通、LLVM 和快速模式是否都生成单参数、有返回值的 `__sw_hweight32` 定义。
 
 给执行命令加上 `--ticks` 后，脚本会调用镜像本身的 `clock_t_to_jiffies(100)` 测量每秒节拍数。若该名称无法解析，则将 499999 和 500001 微秒各自换算的节拍数相加再减一。`ticks.source` 记录所用函数。脚本核对可用的 `CONFIG_HZ`，再使用 `__msecs_to_jiffies` 和 `__usecs_to_jiffies` 检查舍入与饱和边界。高于 1000 Hz 时还需要 `jiffies_to_msecs`。结果中的 `ticks.tick_hz` 可用于同一内核所编译模块的 `environment.tick_hz`。若能解析 [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)，脚本还会核对 7 组转换，包括超出 32 位的输入，结果记入 `ticks.nsec_cases`。若每个节拍对应整数纳秒，最后一组检查 64 位无符号回绕。其他频率下会限制输入，确保除法前的乘积不会溢出。
