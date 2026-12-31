@@ -2507,6 +2507,17 @@ TEST(DataSymbolBindings, AMachODataImportBindsItsNonLazyPointerSlot) {
   Image.ImportPtrSlots[Got.VA] = "_stderr";
   Image.Imports[0].Name = "_stderr";
   EXPECT_EQ(collectDataSymbolBindings(Image).at(Got.VA).Name, "_stderr");
+  // The guard is external storage even when no C header declares it. The
+  // failure routine is code, and an ambiguous slot proves neither.
+  Image.ImportPtrSlots[Got.VA] = Image.Imports[0].Name = "___stack_chk_fail";
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  Image.ImportPtrSlots[Got.VA] = Image.Imports[0].Name = "___stack_chk_guard";
+  const auto Guard = collectDataSymbolBindings(Image);
+  ASSERT_TRUE(Guard.contains(Got.VA));
+  EXPECT_EQ(Guard.at(Got.VA).Name, "___stack_chk_guard");
+  EXPECT_FALSE(Guard.at(Got.VA).Definition);
+  Image.ConflictingImportStorageSlots.insert(Got.VA);
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
 }
 
 TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
@@ -2997,8 +3008,8 @@ int main(void) {
 }
 )";
   static constexpr std::pair<const char *, const char *> Calls[] = {
-      {"do_pair", "pair("},   {"do_reals", "reals("}, {"do_mixed", "mixed("},
-      {"do_big", "big("},     {"do_wide", "wide("},   {"do_half", "half("},
+      {"do_pair", "pair("},   {"do_reals", "reals("},  {"do_mixed", "mixed("},
+      {"do_big", "big("},     {"do_wide", "wide("},    {"do_half", "half("},
       {"do_times", "times("}, {"tail_first", "pair("}, {"tail_half", "half("}};
   const auto Library = sharedLibrary("x86_64-linux-gnu", "constptr", Code);
   auto Loaded = loadBinary(Library);
