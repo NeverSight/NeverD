@@ -6104,6 +6104,39 @@ TEST_F(SessionCAPITest, UnsizedWidthsFollowBranchesPastANoReturnPath) {
   }
 }
 
+TEST_F(SessionCAPITest, ShortX86TailsKeepTheirOwnAddressAndLength) {
+  using namespace neverd;
+  using Access = sdk::SessionTestAccess;
+  auto &State = *sdk::toSession(Session);
+  auto &Img = State.Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Entry = 0x1000;
+  Segment Text;
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  // A register-based load and a fixed load share the opcode and ModR/M.
+  // The first body ends with exactly seven bytes left for the fixed load.
+  // The next body's final zero exists in the segment, outside its extent.
+  Text.Data = {0x90, 0x8b, 0x04, 0x21, 0x90, 0x8b, 0x04, 0x25, 0, 0x20,
+               0,    0,    0x8b, 0x04, 0x25, 0,    0x30, 0,    0};
+  Text.Size = Text.FileSz = Text.Data.size();
+  Img.Segments.push_back(std::move(Text));
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, 12));
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry + 12, 6));
+  State.Loaded = true;
+  Access::resetFunctions(State);
+  const auto *Widths = Access::dataAccessWidths(State);
+  ASSERT_NE(Widths, nullptr);
+  EXPECT_EQ(Widths->at(0x2000), 4u);
+  EXPECT_FALSE(Widths->at(0x3000));
+  const auto Full = Access::collectDataAccessWidths(State);
+  ASSERT_TRUE(Full);
+  EXPECT_TRUE(
+      std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
+}
+
 TEST_F(SessionCAPITest, DataAccessWidthsRespectCode32Transition) {
   using namespace neverd;
   auto &State = *sdk::toSession(Session);
