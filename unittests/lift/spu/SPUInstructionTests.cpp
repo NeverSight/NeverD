@@ -18,6 +18,7 @@
 #include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/ir/low/LowNoReturn.h"
+#include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPULifter.h"
@@ -1124,6 +1125,37 @@ TEST_F(SPUInstruction, InterruptReturnUsesSavedStateAndIgnoresRA) {
     EXPECT_FALSE(CPU.step(Op));
     Op.Inputs[1].Offset = 3;
     EXPECT_FALSE(isArchitecturalNoReturn(Op));
+  }
+}
+
+TEST_F(SPUInstruction, InterruptModeChangeKeepsTheSampledCallTarget) {
+  // ila $0,4096 followed by bisle or bislede $0,$0. Both instructions
+  // overwrite the link after sampling the target but before changing mode.
+  for (uint32_t Branch : {0x35240000u, 0x35640000u}) {
+    SCOPED_TRACE(Branch);
+    LowFunc F;
+    auto &Block = F.Blocks.emplace_back();
+    ASSERT_NO_FATAL_FAILURE(translate(0x42080000));
+    Block.Ops = Ops;
+    ASSERT_NO_FATAL_FAILURE(translate(Branch, 4));
+    Block.Ops.insert(Block.Ops.end(), Ops.begin(), Ops.end());
+    ASSERT_GE(Block.Ops.size(), 2u);
+    ASSERT_EQ(Block.Ops.back().Opcode, NdOp::INDIR_CALL);
+    auto &Mode = Block.Ops[Block.Ops.size() - 2];
+    ASSERT_EQ(Mode.Opcode, NdOp::INTRINSIC);
+    ASSERT_EQ(Mode.NumInputs, 2u);
+    ASSERT_EQ(Mode.Inputs[0].Offset,
+              static_cast<uint64_t>(Intrinsic::SPUSetInterrupts));
+    auto Targets = constantRegisterCallTargets(F);
+    EXPECT_EQ(Targets.size(), 1u);
+    if (!Targets.empty())
+      EXPECT_EQ(Targets.begin()->second, 4096u);
+    // A reserved mode or a malformed operand cannot prove the transfer.
+    Mode.Inputs[1].Offset = 3;
+    EXPECT_TRUE(constantRegisterCallTargets(F).empty());
+    Mode.Inputs[1].Offset = 2;
+    Mode.Inputs[1].Size = 1;
+    EXPECT_TRUE(constantRegisterCallTargets(F).empty());
   }
 }
 
