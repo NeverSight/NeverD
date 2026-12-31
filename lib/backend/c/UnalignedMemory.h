@@ -85,6 +85,23 @@ inline constexpr Scalar Scalars[] = {
 /// instructions, also a volatile one.
 inline constexpr bool assumesAlignment(uint64_t Bytes) { return Bytes >= 16; }
 
+/// MC68020 CAS.W and CAS.L can operate even at an odd address.
+inline bool byteAlignedCompareExchange(Arch Target, unsigned Bytes) {
+  return Target == Arch::M68K &&
+         (Bytes == sizeof(uint16_t) || Bytes == sizeof(uint32_t));
+}
+
+/// Give the builtin a pointer to a type aligned to one byte. Keep the local
+/// typedef inside typeof so it cannot shadow a name in Address.
+inline std::string byteAlignedAtomicPointer(llvm::StringRef Type,
+                                            llvm::StringRef Address,
+                                            bool Volatile = false) {
+  return "(__typeof__(({ typedef " + Type.str() +
+         " neverd_atomic_value __attribute__((aligned(1), may_alias)); (" +
+         (Volatile ? "volatile " : "") +
+         "neverd_atomic_value *)0; })))(uintptr_t)(" + Address.str() + ")";
+}
+
 /// The object of \p Type at \p Address, a pointer operand's text, as one
 /// access with \p Qualifiers that claims no alignment.
 inline std::string packedObject(llvm::StringRef Type,

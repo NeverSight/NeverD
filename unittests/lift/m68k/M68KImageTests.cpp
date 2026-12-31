@@ -714,6 +714,23 @@ TEST(M68KObject, CompareSwapKeepsAnAtomicUpdateAndTheObservedByte) {
                GuardCheck::StackOnly);
 }
 
+TEST(M68KObject, WordAndLongCompareSwapDoNotPromiseNaturalAlignment) {
+  for (uint8_t First : {0x0c, 0x0e}) {
+    // An argument supplies the address. Nothing proves its alignment.
+    const uint8_t Code[] = {0x20, 0x6f,  0,    4, 0x70, 0,    0x72,
+                            1,    First, 0xd0, 0, 0x40, 0x4e, 0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Mode = InstructionMode::M68020;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    verifySource(*Img, Options.Base, 1, "neverd_atomic_value", true,
+                 GuardCheck::StackOnly);
+  }
+}
+
 TEST(M68KObject, TestAndSetReturnsTheOldZeroFlagAcrossSourceRoutes) {
   // MOVEA.L 4(SP),A0 / MOVEQ #0,D0 / TAS (A0) / SEQ D0 / RTS
   const uint8_t Code[] = {0x20, 0x6f, 0,    4,    0x70, 0,

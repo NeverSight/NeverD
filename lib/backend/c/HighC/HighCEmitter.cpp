@@ -1520,9 +1520,12 @@ std::string HighCWriter::atomicCompareExchangeExpr(
   const std::string Slot = SuccessOnly
                                ? "&(" + Type + "){" + Expected.str() + "}"
                                : "&neverd_expected";
-  std::string Call = "__atomic_compare_exchange_n(" +
-                     memoryPointerCast(Type, Addr, AddressSpace, false) + ", " +
-                     Slot + ", " + atomicValueCast(Type, Desired) + ", 0, " +
+  const std::string Pointer =
+      Ty && c_memory::byteAlignedCompareExchange(Opts.TheArch, Ty->Size)
+          ? c_memory::byteAlignedAtomicPointer(Type, Addr)
+          : memoryPointerCast(Type, Addr, AddressSpace, false);
+  std::string Call = "__atomic_compare_exchange_n(" + Pointer + ", " + Slot +
+                     ", " + atomicValueCast(Type, Desired) + ", 0, " +
                      atomicOrderingToken(Ordering) + ", " +
                      atomicCmpXchgFailureOrderingToken(Ordering) + ")";
   if (SuccessOnly)

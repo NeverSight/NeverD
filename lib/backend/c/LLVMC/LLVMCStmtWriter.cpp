@@ -4322,12 +4322,17 @@ void LLVMCWriter::writeInstructionImpl(
                                  : 0;
     const auto Success = Exchange->getSuccessOrdering();
     const auto Failure = Exchange->getFailureOrdering();
-    // The C builtin requires native, naturally aligned objects in ordinary
-    // memory: 1, 2, 4 or 8 bytes, or 16 where C has a native 128-bit integer,
-    // as on the 64-bit targets whose pair compare-exchange (CASP, CMPXCHG16B)
-    // lifts to one. Atomic min/max already carries that width through the
-    // same builtin. Do not discard an address space or approximate a wider
-    // CAS.
+    // MC68020 word and long CAS use an explicitly byte-aligned type.
+    const bool ByteAligned =
+        !PointerType &&
+        c_memory::byteAlignedCompareExchange(Opts.TheArch, Bits / 8) &&
+        Exchange->getAlign().value() < Bits / 8;
+    // Otherwise the builtin requires native, naturally aligned objects in
+    // ordinary memory: 1, 2, 4 or 8 bytes, or 16 where C has a native 128-bit
+    // integer, as on the 64-bit targets whose pair compare-exchange (CASP,
+    // CMPXCHG16B) lifts to one. Atomic min/max already carries that width
+    // through the same builtin. Do not discard an address space or approximate
+    // a wider CAS.
     const bool NativeWidth =
         Bits == 8 || Bits == 16 || Bits == 32 || Bits == 64 ||
         (Bits == 128 && !PointerType && Layout.getPointerSizeInBits() == 64);
@@ -4335,7 +4340,7 @@ void LLVMCWriter::writeInstructionImpl(
         Exchange->getPointerAddressSpace() != 0 ||
         (PointerType && (PointerType->getAddressSpace() != 0 ||
                          Layout.isNonIntegralPointerType(PointerType))) ||
-        Exchange->getAlign().value() < Bits / 8 ||
+        (!ByteAligned && Exchange->getAlign().value() < Bits / 8) ||
         Exchange->getSyncScopeID() != llvm::SyncScope::System)
       throw std::runtime_error("unsupported LLVM C cmpxchg shape");
     // LLVM allows some failure orders that the C builtin cannot express.
@@ -4374,11 +4379,17 @@ void LLVMCWriter::writeInstructionImpl(
       Slot = "&" + Old;
     }
     emitIndent(Indent);
-    OS << Succeeded << " = __atomic_compare_exchange_n((" << Type
-       << (Exchange->isVolatile() ? " volatile" : "") << " *)("
-       << valueStr(Exchange->getPointerOperand()) << "), " << Slot << ", ("
-       << Type << ")(" << integerPointerOperandStr(Exchange->getNewValOperand())
-       << "), " << (Exchange->isWeak() ? 1 : 0) << ", "
+    const auto Pointer = valueStr(Exchange->getPointerOperand());
+    OS << Succeeded << " = __atomic_compare_exchange_n(";
+    if (ByteAligned)
+      OS << c_memory::byteAlignedAtomicPointer(Type, Pointer,
+                                               Exchange->isVolatile());
+    else
+      OS << "(" << Type << (Exchange->isVolatile() ? " volatile" : "") << " *)("
+         << Pointer << ")";
+    OS << ", " << Slot << ", (" << Type << ")("
+       << integerPointerOperandStr(Exchange->getNewValOperand()) << "), "
+       << (Exchange->isWeak() ? 1 : 0) << ", "
        << llvmCAtomicOrderingToken(Success) << ", "
        << llvmCAtomicOrderingToken(Failure) << ");\n";
     HasCIntrinsics = true;
