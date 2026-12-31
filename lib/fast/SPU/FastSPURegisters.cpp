@@ -328,15 +328,31 @@ SPUArguments neverd::fast::spuArguments(const FunctionFlow &Flow,
 
 bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
                                      const FunctionGraph &G) {
-  if (G.Blocks.size() != 1 || F.Instructions.empty() || !F.Gaps.empty() ||
-      !F.RuntimeNotes.empty() || !F.ExceptionEntries.empty() ||
-      !F.FrameEntries.empty() || !F.LandingRanges.empty() ||
-      F.Instructions.front().Address != F.Entry)
+  if (G.Entry == NoBlock || G.Order.size() != G.Blocks.size() ||
+      F.Instructions.empty() || !F.Gaps.empty() || !F.RuntimeNotes.empty() ||
+      !F.ExceptionEntries.empty() || !F.FrameEntries.empty() ||
+      !F.LandingRanges.empty() || F.Instructions.front().Address != F.Entry)
     return false;
-  for (const auto &I : F.Instructions) {
-    if (I.Calls || I.Gap || I.FallsIntoEntry || I.Threaded ||
-        (&I != &F.Instructions.back() && I.Leaves != Transfer::None))
+  // Entry liveness already combines the paths through a branch or a loop.
+  // Use it only if every possible successor is in this graph, or is a
+  // return or a proved stopping instruction.
+  bool HasExit = false;
+  for (const auto &B : G.Blocks) {
+    if (B.Joined || B.ExceptionEntry || B.LandingPad || B.CaseCount || !B.Count)
       return false;
+    const auto &Last = F.Instructions[B.First + B.Count - 1];
+    const bool Jumps = Last.Leaves == Transfer::Jump ||
+                       Last.Leaves == Transfer::ConditionalJump;
+    if (Jumps != (B.Taken != NoBlock) ||
+        Last.fallsThrough() != (B.Next != NoBlock))
+      return false;
+    HasExit |= Last.Leaves == Transfer::Return || Last.Leaves == Transfer::Stop;
+  }
+  for (const auto &I : F.Instructions) {
+    if (I.preventsIndependentRead() || I.CallNeverReturns || I.Gap ||
+        I.Threaded)
+      return false;
+    bool Stops = false;
     for (const auto &Op : F.Ops[I]) {
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::STORE)
@@ -350,11 +366,15 @@ bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
         if (!E || !E->matches(Arch::SPU, Op.expand(),
                               [](const NdVar &V) { return V.Offset; }))
           return false;
-        if (E->terminates())
-          return &I == &F.Instructions.back() && I.Leaves == Transfer::Stop &&
-                 I.Count == 1;
+        if (E->terminates()) {
+          if (I.Count != 1)
+            return false;
+          Stops = true;
+        }
       }
     }
+    if (Stops != (I.Leaves == Transfer::Stop))
+      return false;
   }
-  return F.Instructions.back().Leaves == Transfer::Return;
+  return HasExit;
 }

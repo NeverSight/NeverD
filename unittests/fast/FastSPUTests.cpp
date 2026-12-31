@@ -219,6 +219,53 @@ TEST(FastSPU, ScalarAndPackedInputsKeepTheirPositions) {
   EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
 }
 
+TEST(FastSPU, BranchesReadWordsFromTheSameIncomingRegister) {
+  // brz $3,other; rotqbyi $3,$4,4; bi $0; other: rotqbyi $3,$4,8; bi $0
+  const auto Image =
+      spuWords({0x20000183, 0x3f810203, 0x35000000, 0x3f820203, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "pick"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("pick(uint32_t r3, unsigned __int128 r4_in)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("(uint32_t)(r4_in >> 64)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("(uint32_t)(r4_in >> 32)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ABranchToAnotherFunctionKeepsTheScalarContract) {
+  // brz $3,other; rotqbyi $3,$4,4; bi $0; other: il $3,42; bi $0
+  const auto Image =
+      spuWords({0x20000183, 0x3f810203, 0x35000000, 0x40801503, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{0, "pick"}, {12, "other"}}, &Stats);
+  EXPECT_TRUE(fasttest::functionText(Out, "pick").empty()) << Out;
+  EXPECT_FALSE(fasttest::functionText(Out, "other").empty()) << Out;
+  EXPECT_EQ(Out.find("unsigned __int128"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AConditionalReturnAndAnOpenTransferHaveDifferentInputs) {
+  // biz $4,$0; rotqbyi $3,$3,4; bi $0
+  const auto Closed = spuWords({0x25000004, 0x3f810183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Text = fasttest::decompile(Closed, {{0, "guarded"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("guarded(unsigned __int128 r3_in, uint32_t r4)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("(uint32_t)(r3_in >> 96)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(uint32_t)(r3_in >> 64)"), std::string::npos) << Text;
+
+  // Reversing the operands jumps to r4. Its callee's inputs are unknown.
+  const auto Open = spuWords({0x25000200, 0x3f810183, 0x35000000});
+  fast::FastDecompileStats Skipped;
+  const auto Partial = fasttest::decompile(Open, {{0, "guarded"}}, &Skipped);
+  EXPECT_EQ(Skipped.LeftOut, 1u) << Partial;
+  EXPECT_TRUE(fasttest::functionText(Partial, "guarded").empty()) << Partial;
+}
+
 TEST(FastSPU, AStatedScalarDoesNotBecomeAVector) {
   const auto Image = spuWords({0x3e000183, 0x35000000});
   fast::StatedFunction Signature;
@@ -284,12 +331,21 @@ TEST(FastSPU, AJumpIntoTheShuffleCanBypassItsControl) {
   const auto Indirect =
       spuWords({0x40800005, 0x21000188, 0x42000a09, 0x35000480, 0x3ec00206,
                 0xb0614186, 0x35000000});
-  for (const auto *Image : {&Direct, &Indirect}) {
-    fast::FastDecompileStats Stats;
-    const auto Text = fasttest::decompile(*Image, {{0, "joined"}}, &Stats);
-    EXPECT_EQ(Stats.LeftOut, 1u) << Text;
-    EXPECT_TRUE(fasttest::functionText(Text, "joined").empty()) << Text;
-  }
+  // The direct edge can take the incoming control word instead of the
+  // insertion mask. The general shuffle needs all four words of r3.
+  fast::FastDecompileStats Stats;
+  const auto Text = fasttest::decompile(Direct, {{0, "joined"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("joined(unsigned __int128 r3_in"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("uint32_t r6,"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(uint8_t)r6"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("if (r8 != 0)"), std::string::npos) << Text;
+
+  fast::FastDecompileStats Open;
+  const auto Partial = fasttest::decompile(Indirect, {{0, "joined"}}, &Open);
+  EXPECT_EQ(Open.LeftOut, 1u) << Partial;
+  EXPECT_TRUE(fasttest::functionText(Partial, "joined").empty()) << Partial;
 }
 
 TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
