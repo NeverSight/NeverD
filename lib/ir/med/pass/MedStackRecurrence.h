@@ -10,6 +10,9 @@
 #define NEVERD_IR_MED_PASS_MEDSTACKRECURRENCE_H
 
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedStackAlignment.h"
+
+#include "llvm/ADT/ArrayRef.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +31,14 @@ struct CountedStackRecurrence {
 std::optional<CountedStackRecurrence>
 countedStackRecurrence(const MedFunc &Func, const PhiNode &Stack,
                        size_t &Remaining);
+
+/// For frame storage only. Complete otherwise unknown offsets for a cursor
+/// advancing under a finite count, including a cursor relative to another
+/// buffer. Does not make any pointer or its referent a constant.
+void boundCountedFrameCursors(
+    const MedFunc &Func, llvm::ArrayRef<MedVar> Addresses,
+    llvm::MutableArrayRef<std::optional<EntryStackOffsetRange>> Ranges,
+    EntryStackOffsetProof &Offsets, size_t &Remaining);
 
 } // namespace neverd
 

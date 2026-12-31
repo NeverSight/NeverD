@@ -13565,6 +13565,36 @@ TEST_F(SessionCAPITest, X86AsmDisplayDoesNotChangeSourceOrDisassembly) {
   EXPECT_EQ(Before, takeString(neverd_disasm_json(Session, Entry, 3)));
 }
 
+TEST_F(SessionCAPITest, ScalarX86DisplayKeepsTheValueAndReadsTheInstruction) {
+  // mov edx,edi; in al,dx; test al,al; setne al; movzx eax,al; ret.
+  // A consumer of the byte can also be an origin of the printed line.
+  constexpr char Code[] = "\x89\xfa\xec\x84\xc0\x0f\x95\xc0\x0f\xb6\xc0\xc3";
+  const auto Path =
+      write("scalar.elf",
+            makeNativeELF(false, 0x400000, {}, {Code, sizeof(Code) - 1}));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  for (const char *Stage : {"c", "llvmc"}) {
+    SCOPED_TRACE(Stage);
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+    ASSERT_TRUE(Page.getString("text"));
+    const auto Text = *Page.getString("text");
+    EXPECT_TRUE(Text.contains(" = __inbyte(")) << Text.str();
+    EXPECT_FALSE(Text.contains(" = NEVERD_X86_SCALAR_SYSTEM(")) << Text.str();
+    ASSERT_NE(Page.getArray("rows"), nullptr);
+    unsigned Count = 0;
+    for (const auto &Row : *Page.getArray("rows"))
+      if (const auto *Asm = Row.getAsObject()->getObject("x86_asm")) {
+        ++Count;
+        EXPECT_TRUE(Asm->getString("intel").value_or("").contains("in al, dx"));
+        EXPECT_TRUE(Asm->getString("att").value_or("").contains("%dx, %al"));
+        ASSERT_TRUE(Asm->getString("source"));
+        EXPECT_TRUE(Text.contains(*Asm->getString("source")));
+      }
+    EXPECT_EQ(Count, 1u) << Text.str();
+  }
+}
+
 TEST_F(SessionCAPITest, PartialSourceMarksEachRefusalStartingAtTheEntry) {
   // The CFG stops at the first XADD. The listing can still identify the
   // second one without treating either as a no-op or losing the final RET.

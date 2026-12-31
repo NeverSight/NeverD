@@ -108,6 +108,10 @@ set:    movslq  One(%rip), %rax
         .p2align 4
 get:    movq    -8(%rcx), %rax
         addq    (%rcx), %rax
+        .ifdef observe_address
+        andl    $15, %ecx
+        addq    %rcx, %rax
+        .endif
         retq
         .p2align 4
 five:   movl    40(%rsp), %eax
@@ -285,6 +289,29 @@ TEST_F(FrameSize, WhatMicrosoftsCompilerRoundsUpIsNoObject) {
     // It and the word that may be its as well.
     EXPECT_NE(BodyOf("anyones").find("uint8_t gap0[16];"), std::string::npos)
         << Text;
+  }
+}
+
+TEST_F(FrameSize, AnUnlistedLeafCanAlsoReadTheAddress) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("address.s"), Object = tmpFile("address.obj");
+  std::ofstream(Source) << ".set observe_address, 1\n" << kAssembly;
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  // Same two callers, same frame, same arity. The unexported reader now
+  // also masks the address. The second object needs a further eight bytes
+  // before it to reproduce that address modulo the stack alignment.
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Text = textOf(exportOf(Object, LLVM));
+    EXPECT_NE(Text.find("_Alignas(16)"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint8_t gap0[8];"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint8_t gap0[24];"), std::string::npos) << Text;
   }
 }
 
