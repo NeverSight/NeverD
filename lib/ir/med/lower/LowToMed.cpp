@@ -5218,6 +5218,11 @@ MedFunc LowToMedConverter::convertFunction(
     modelArmDivModCalls(Func);
     debugVerifyMedFunc(Func, "modelArmDivModCalls");
 
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      spu::prepareFrameCalls(Func, SourceCalleeFunctions, NextVarId,
+                             [&](const NdVar &V) { return ndVarToMedVar(V); });
+
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
     splitSEHHandlerResumes(Func);

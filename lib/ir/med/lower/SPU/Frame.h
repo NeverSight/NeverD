@@ -14,13 +14,21 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <map>
 
 namespace neverd {
 struct MedFunc;
+struct MedVar;
+struct NdVar;
 struct LowFunc;
 
 namespace spu {
+void prepareFrameCalls(MedFunc &Func,
+                       const std::map<va_t, const LowFunc *> *Callees,
+                       int &Next,
+                       llvm::function_ref<MedVar(const NdVar &)> Bind);
 bool projectMemory(MedFunc &Func,
                    const std::map<va_t, const LowFunc *> *Callees);
 }

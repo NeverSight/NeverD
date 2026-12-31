@@ -50,6 +50,8 @@ struct Effect {
   constexpr bool acceptsSelector(uint64_t Value) const {
     // The D:E field is applied only on a taken branch. Zero leaves
     // the state unchanged and setting both bits is reserved.
+    if (Id == Intrinsic::SPUEnterFrame)
+      return validPC(Value);
     if (Id == Intrinsic::SPUInterruptReturn)
       return Value <= 2;
     if (Id == Intrinsic::SPUSetInterrupts)

@@ -30,7 +30,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace neverd::spu {
 namespace {
@@ -56,7 +59,7 @@ bool independentLeaf(const MedOp &Call, const Functions *Callees,
   Budget -= Ops.size();
   for (const auto &Op : Ops)
     if ((&Op != &Ops.back() && Op.Opcode == NdOp::RETURN) ||
-        !independentOfCallerFrame(Op))
+        !independentOfCallerFrame(Op, &Ops.back()))
       return false;
   return true;
 }
@@ -214,6 +217,50 @@ bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
 
 } // namespace
 
+// Capture the register uses before SSA can discard words that only
+// the callee observes. A proven independent leaf needs no device frame.
+void prepareFrameCalls(MedFunc &Func, const Functions *Callees, int &Next,
+                       llvm::function_ref<MedVar(const NdVar &)> Bind) {
+  if (Func.AnalysisOnly || Func.SkippedSSA)
+    return;
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  auto Call = [](const MedOp &Op) {
+    return !Op.Dead && !Op.IsTailCall &&
+           (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL);
+  };
+  auto Temp = [&](uint16_t Size) {
+    if (Next == std::numeric_limits<int>::max())
+      throw LowToMedConversionError("SPU call frame identity overflow");
+    MedVar V;
+    V.Id = Next++;
+    V.Size = Size;
+    V.TheArch = Arch::SPU;
+    return V;
+  };
+  for (auto &B : Func.Blocks) {
+    if (llvm::none_of(B.Ops, Call))
+      continue;
+    std::vector<MedOp> Result;
+    Result.reserve(B.Ops.size());
+    for (auto &Op : B.Ops) {
+      if (!Call(Op) ||
+          (Op.Opcode == NdOp::CALL && independentLeaf(Op, Callees, Budget))) {
+        Result.push_back(std::move(Op));
+        continue;
+      }
+      const auto Address = Op.Addr;
+      if (!validPC(Address))
+        throw LowToMedConversionError("invalid SPU call address");
+      const bool Returns = !Op.DoesNotReturn;
+      enterFrame(Result, Address, Bind, Temp, scalar);
+      Result.push_back(std::move(Op));
+      if (Returns)
+        leaveFrame(Result, Address, scalar);
+    }
+    B.Ops = std::move(Result);
+  }
+}
+
 bool projectMemory(MedFunc &Func, const Functions *Callees) {
   if (Func.SkippedSSA || Func.AnalysisOnly || Func.Blocks.empty())
     return false;
@@ -239,7 +286,7 @@ bool projectMemory(MedFunc &Func, const Functions *Callees) {
       }
   }
   if (Local.empty() && Accesses.empty())
-    return false;
+    return bindLocalRegisters(Func);
   // An unproved spill, an incoming slot, or a callee can observe the
   // same storage as a computed address. Keep all transfers on the device
   // unless every reload is accounted for in the private frame.
@@ -286,6 +333,9 @@ bool projectMemory(MedFunc &Func, const Functions *Callees) {
   for (auto &B : Func.Blocks)
     std::erase_if(B.Ops,
                   [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  // Forwarding a saved link can expose its original words as data.
+  // Compute entry demand only after removing the private transfers.
+  bindLocalRegisters(Func);
   return true;
 }
 

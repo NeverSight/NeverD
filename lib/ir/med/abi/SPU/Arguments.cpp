@@ -202,44 +202,59 @@ void recoverLeaf(MedFunc &Func) {
 
 } // namespace
 
-void bindLocalRegisters(MedFunc &Func) {
+bool bindLocalRegisters(MedFunc &Func) {
   auto &Ops = Func.Blocks.front().Ops;
   const auto End = llvm::find_if_not(Ops, entryWord);
-  const auto OtherWord = [](uint64_t At, unsigned R) {
-    return At > word(R) && At < word(R + 1);
+  const auto FrameRegister = [](uint64_t At) {
+    return At >= word(kLinkRegister) && At < word(kStackRegister + 1);
   };
-  bool Link = false, Stack = false;
-  // Lane-wise arithmetic defines four words even when only the preferred
-  // stack offset reaches a local access. Avoid requiring a full register
-  // read just because unused lanes have not been deleted yet.
   const auto Entries = llvm::make_range(Ops.begin(), End);
-  if (llvm::any_of(Entries, [&](const MedOp &Op) {
-        return OtherWord(Op.Output.RegOff, kLinkRegister) ||
-               OtherWord(Op.Output.RegOff, kStackRegister);
-      })) {
-    const auto &TRI = getTargetRegInfo(Arch::SPU);
-    MedByteDemand Demand(TRI, false);
-    visitReturnedRegisters(
-        Func, TRI, [&](const MedVar &V) { Demand.need(V, medBytesOf(V)); });
-    Demand.settle(Func, Ops.size());
-    for (const auto &Op : Entries) {
-      if (!Demand.reads(Op.Output))
-        continue;
-      Link |= OtherWord(Op.Output.RegOff, kLinkRegister);
-      Stack |= OtherWord(Op.Output.RegOff, kStackRegister);
-    }
+  if (llvm::none_of(Entries, [&](const MedOp &Op) {
+        return FrameRegister(Op.Output.RegOff);
+      }))
+    return false;
+
+  // RETURN consumes the masked link as a destination. Only an independent
+  // data use needs a machine value in the source. Seed demand from actual
+  // return registers and effects, as for packed arguments.
+  const auto &TRI = getTargetRegInfo(Arch::SPU);
+  MedByteDemand Demand(TRI, false);
+  visitReturnedRegisters(
+      Func, TRI, [&](const MedVar &V) { Demand.need(V, medBytesOf(V)); });
+  for (const auto &C : Func.CallInfos)
+    for (const auto &Arg : C.Args)
+      Demand.need(Arg, medBytesOf(Arg));
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      Demand.define(Phi);
+    for (const auto &Op : B.Ops)
+      if (!Op.Dead && Op.Opcode != NdOp::RETURN)
+        Demand.define(Op);
   }
-  // Leave incoming argument definitions contiguous for ABI recovery.
-  // An ordinary return using only the link word needs no device read.
+  Demand.settle();
+  bool Link = false, Stack = false, Offset = false;
+  for (const auto &Op : Entries) {
+    const auto At = Op.Output.RegOff;
+    if (!FrameRegister(At) || !Demand.reads(Op.Output))
+      continue;
+    Link |= At < word(kStackRegister);
+    Offset |= At == word(kStackRegister);
+    Stack |= At > word(kStackRegister);
+  }
+  if (!Link && !Stack && !Offset)
+    return false;
+  auto Bind = [&](uint64_t At) {
+    if (!FrameRegister(At))
+      return false;
+    if (At < word(kStackRegister))
+      return Link;
+    return Stack || (Offset && At == word(kStackRegister));
+  };
+  // Keep the copies of incoming arguments contiguous for ABI recovery.
   const auto Start =
       std::stable_partition(Ops.begin(), End, [&](const MedOp &Op) {
-        const auto At = Op.Output.RegOff;
-        return At < word(Link ? kLinkRegister : kStackRegister) ||
-               At >= word(kStackRegister + 1) ||
-               (!Stack && At > word(kStackRegister));
+        return !Bind(Op.Output.RegOff);
       });
-  if (Start == End)
-    return;
 
   auto Scalar = [](uint64_t Bits, uint16_t Size) {
     return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
@@ -282,10 +297,8 @@ void bindLocalRegisters(MedFunc &Func) {
 
   // The device's local offset and link must not be rebound to the host
   // stack or host return address. Keep every SSA edge unchanged.
-  auto Local = [Link](MedVar &V) {
-    if (V.Kind == MedVar::Reg &&
-        V.RegOff >= word(Link ? kLinkRegister : kStackRegister) &&
-        V.RegOff < word(kStackRegister + 1)) {
+  auto Local = [&](MedVar &V) {
+    if (V.Kind == MedVar::Reg && Bind(V.RegOff)) {
       V.Kind = MedVar::Temp;
       V.StackOff = 0;
     }
@@ -302,6 +315,7 @@ void bindLocalRegisters(MedFunc &Func) {
         Local(Op.Inputs[I]);
     }
   }
+  return true;
 }
 
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions) {

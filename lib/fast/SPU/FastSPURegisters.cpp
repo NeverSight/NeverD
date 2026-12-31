@@ -77,7 +77,7 @@ bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
       return false;
     Budget -= Ops.size();
     for (const auto &Op : Ops) {
-      if (!spu::independentOfCallerFrame(Op))
+      if (!spu::independentOfCallerFrame(Op, &Ops.back()))
         return false;
       if (Op.Opcode == NdOp::RETURN)
         return &Op == &Ops.back() && Dec.returnsToCaller(I) == true;
@@ -282,6 +282,53 @@ void projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
   }
 }
 
+// Pin the current stack before a callee can observe it. The extra
+// operands belong to this occurrence, never to the shared instruction.
+bool projectCallFrames(ExploredFunction &Function, const BinaryImage &Image,
+                       bool &Device) {
+  size_t Budget = neverd::limits::ir::kSourceEntrySpillWork;
+  llvm::SmallVector<LowOp, 16> Ops;
+  for (auto &I : Function.Instructions) {
+    if (!I.Calls)
+      continue;
+    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes ||
+        !spu::validPC(I.Address))
+      return false;
+    const auto Body = Function.Ops[I];
+    auto Call = llvm::find_if(Body, [](const WalkOp &Op) {
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+    });
+    if (Call == Body.end())
+      continue;
+    if (Call->Opcode == NdOp::CALL && Call->NumInputs == 1 &&
+        Call->Inputs[0].isConst() && !I.CallNeverReturns &&
+        independentLeaf(Image, Call->Inputs[0].Offset, Budget))
+      continue;
+    Device = true;
+    Ops.clear();
+    uint64_t Next = 0;
+    for (const auto &Op : Body) {
+      if (Op.Elements)
+        return false;
+      if (Op.Output.isTemp())
+        Next = std::max(Next, Op.Output.Offset + 1);
+    }
+    auto Temp = [&](uint16_t Size) { return NdVar::tmp(Next++, Size); };
+    for (const auto &Op : Body) {
+      if (&Op == Call)
+        spu::enterFrame(
+            Ops, I.Address, [](NdVar V) { return V; }, Temp, NdVar::scalar);
+      Ops.push_back(Function.Ops.expand(I, Op));
+      if (&Op == Call && !I.CallNeverReturns)
+        spu::leaveFrame(Ops, I.Address, NdVar::scalar);
+    }
+    I.First = 0;
+    I.Count = Ops.size();
+    Function.Ops.append(I, Ops);
+  }
+  return true;
+}
+
 bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
   llvm::SmallVector<LowOp, 8> Ops;
   const auto Transfer = [](const auto &Op) {
@@ -289,7 +336,9 @@ bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
   };
   // A computed offset can also name a stack slot. Use a single
   // device view for every remaining transfer in that function.
-  bool Device = false, Saves = false;
+  bool Device = false, Saves = false, ReadsHeader = false;
+  if (!projectCallFrames(Function, Image, Device))
+    return false;
   for (const auto &I : Function.Instructions) {
     if (!llvm::any_of(Function.Ops[I], Transfer))
       continue;
@@ -305,10 +354,12 @@ bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
       break;
     }
     Saves |= D.opcode() == spu::Opcode::STQD;
+    ReadsHeader |=
+        D.opcode() == spu::Opcode::LQD && spu::inFrame(D.displacement(), 0);
   }
   // Stack-only saves still carry the physical register entry contract.
   // A load with no such save reads existing device bytes.
-  if (!Device && Saves)
+  if (!Device && Saves && !ReadsHeader)
     return true;
   for (auto &I : Function.Instructions) {
     if (!llvm::any_of(Function.Ops[I], Transfer))

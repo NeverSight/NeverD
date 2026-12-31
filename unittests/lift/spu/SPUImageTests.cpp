@@ -533,6 +533,129 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, AForwardedLinkSaveCanStillBeUsedAsData) {
+  ImageFile File;
+  File.instructions({// stqd $0,16($1); lqd $3,16($1); orx $3,$3; bi $0.
+                     0x24004080, 0x34004083, 0x3e000183, 0x35000000,
+                     // Reload only for control flow. No entry value is needed.
+                     0x24004080, 0x34004080, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "saved_link");
+  addFunction(*Image, 16, 12, "restored_link");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned reads;
+unsigned __int128 neverd_spu_entry_register(unsigned r) {
+    if (r) __builtin_trap();
+    ++reads;
+    return ((unsigned __int128)0x10204080 << 96) |
+           ((unsigned __int128)0x100 << 64) | 0x200000004ull;
+}
+int main(void) {
+    restored_link();
+    if (reads) return 1;
+    return saved_link() != 0x10204186 || reads != 1;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, TheCalleeSeesTheAdjustedStackAndTheCallerRecoversItsOwn) {
+  ImageFile File;
+  File.instructions({// consume reads the back chain through its incoming r1.
+                     0x34000083, 0x35000000,
+                     // Save link and r1, adjust all four words by -32, call
+                     // consume, increment the result and restore the frame.
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x337ffd80, 0x1c004183,
+                     0x3400c080, 0x1c080081, 0x35000000,
+                     // The callee can read the link without touching memory.
+                     0x3e000003, 0x35000000, // orx $3,$0; bi $0
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x337ffd80, 0x1c004183,
+                     0x3400c080, 0x1c080081, 0x35000000, 0x08200003,
+                     0x35000000,               // or $3,$0,$0; bi $0
+                     0x08204083, 0x35000000}); // or $3,$1,$1; bi $0
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "consume");
+  addFunction(*Image, 8, 32, "caller");
+  addFunction(*Image, 40, 8, "link_words");
+  addFunction(*Image, 48, 32, "link_caller");
+  addFunction(*Image, 80, 8, "link_word");
+  addFunction(*Image, 88, 8, "stack_word");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 6u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static quad cells[16384], entry[2], saved[2];
+static unsigned depth, trace;
+unsigned neverd_spu_sp(void) { return entry[1] >> 96; }
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return entry[r];
+}
+quad neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    trace = 10 * trace + 1;
+    return cells[a >> 4];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    trace = 10 * trace + 2;
+    cells[a >> 4] = v;
+}
+void neverd_spu_enter_frame(unsigned link, quad stack) {
+    if (depth || (link != 24 && link != 64)) __builtin_trap();
+    for (unsigned k = 0; k < 128; k += 32)
+        if ((unsigned)(stack >> k) != (unsigned)(entry[1] >> k) - 32u)
+            __builtin_trap();
+    saved[0] = entry[0]; saved[1] = entry[1];
+    entry[0] = (quad)link << 96; entry[1] = stack;
+    depth = 1; trace = 10 * trace + 3;
+}
+void neverd_spu_leave_frame(void) {
+    if (!depth) __builtin_trap();
+    entry[0] = saved[0]; entry[1] = saved[1];
+    depth = 0; trace = 10 * trace + 4;
+}
+int main(void) {
+    quad lr = ((quad)0x3818 << 96) | 0xff;
+    for (unsigned sp = 0; sp < 0x40000; sp += 16) {
+        quad stack = ((quad)sp << 96) | ((quad)7 << 64) | 0xfeedfaceu;
+        entry[0] = lr; entry[1] = stack; trace = 0;
+        cells[sp >> 4] = ~stack;
+        if ((unsigned)caller() != sp + 1 || depth || trace != 223141 ||
+            entry[0] != lr || entry[1] != stack ||
+            cells[((sp + 16) & 0x3fff0) >> 4] != lr ||
+            cells[((sp - 32) & 0x3fff0) >> 4] != stack) return 1;
+        trace = 0;
+        if (link_caller() != 65 || depth || trace != 22341 ||
+            link_word() != 0x3818 || link_words() != 0x38ff ||
+            (unsigned)stack_word() != sp) return 2;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, FrameProofIsBoundedByBothHeadersAndTheLocalStore) {
   EXPECT_TRUE(spu::inFrame(-48, 48));
   EXPECT_TRUE(spu::inFrame(16, 48));
