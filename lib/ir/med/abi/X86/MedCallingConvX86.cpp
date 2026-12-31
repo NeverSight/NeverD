@@ -850,18 +850,20 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
   if (Seeds.empty())
     return false; // no identifiable live-in value: keep existing behavior
 
-  // The BSR/BSF zero-source preserve `SELECT(src==0, old_dst, computed)` reads
-  // the register only as `old_dst` (input 1); `computed` is `(bits-1) -
-  // LZCOUNT`. Matching that shape (not an arbitrary cmov) keeps a genuine
-  // `cond?reg:y` parameter use out of the scratch bucket.
-  auto isBsrBsfPreserve = [&](const MedOp &Op, int TaintedIdx) {
-    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 || TaintedIdx != 1)
+  // A scan preserves its own old destination on a zero input. A
+  // following CMOV can choose a different, live argument on that same
+  // condition. After select folding the two expressions have the same
+  // shape, but only the scan's own selection belongs to the instruction
+  // that counted leading zeros and subtracted from the top bit index.
+  auto isBsrBsfPreserve = [&](const MedOp &Op) {
+    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3)
       return false;
     const MedOp *Comp = findDef(Op.Inputs[2]);
-    if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs < 2)
+    if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs != 2 ||
+        Comp->Addr != Op.Addr)
       return false;
     const MedOp *Lz = findDef(Comp->Inputs[1]);
-    return Lz && Lz->Opcode == NdOp::LZCOUNT;
+    return Lz && Lz->Opcode == NdOp::LZCOUNT && Lz->Addr == Op.Addr;
   };
 
   // Track the exact incoming bits that survive each lane view/splice.  Clang
@@ -992,7 +994,7 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
 
     // BSR/BSF's old-destination operand is architecturally undefined when
     // selected.  It must not make a scratch destination into an argument.
-    if (isBsrBsfPreserve(Op, 1)) {
+    if (isBsrBsfPreserve(Op)) {
       bool OnlyPreservedDestination = InputMasks[1] != 0;
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         if (I != 1)

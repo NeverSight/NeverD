@@ -22,6 +22,16 @@ class X86BsrParamRegRT : public SemanticRoundTripFixture,
                          public ::testing::WithParamInterface<RoundTripTC> {};
 TEST_P(X86BsrParamRegRT, Verify) { roundTripX86(GetParam()); }
 
+// Force the scan to write EAX and the zero case to come from EDX.
+// A folded select must still read the second parameter of the helper.
+static const char ScanAndMove[] =
+    "static unsigned __attribute__((fastcall,noinline)) pick(unsigned x,"
+    "unsigned fallback){ unsigned y;\n"
+    "  __asm__ volatile(\"bsrl %%ecx, %%eax\\n\\tcmovz %%edx, %%eax\""
+    " : \"=&a\"(y) : \"c\"(x), \"d\"(fallback) : \"cc\");\n"
+    "  return y; }\n"
+    "int f(unsigned x,unsigned fallback){ return pick(x,fallback) + 1u; }\n";
+
 // clang-format off
 static const std::vector<RoundTripTC> kX86 = {
   // Isolation: single cdecl function, no regparm, no helper.  `31-clz(x)` lowers
@@ -36,6 +46,9 @@ static const std::vector<RoundTripTC> kX86 = {
   {"iso_ctz",
    "int f(int x){ return x ? __builtin_ctz(x) : 77; }\n",
    {0x40u}, "BsrParamReg", 2},
+
+  {"bsr_cmov_zero", ScanAndMove, {0u, 0x19D5u}, "BsrParamReg", 2},
+  {"bsr_cmov_nonzero", ScanAndMove, {0x40u, 0x19D5u}, "BsrParamReg", 2},
 
   // regparm(2): helper(x->EAX, preserve->EDX).  preserve is only the bsr old_dst.
   // Zero source every 4th call -> result == preserve; a dropped EDX param diverges.
