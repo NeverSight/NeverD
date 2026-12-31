@@ -4882,6 +4882,9 @@ TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
   BinaryImage Img =
       makeImageObjectFixture(0x3000, std::vector<uint8_t>(48), true);
   Img.Format = BinaryFormat::ELF;
+  // This mirror belongs to a position-independent image. The loader moves
+  // the callback word, unlike the fixed addresses in the COFF fixture.
+  Img.LoadsAtLinkAddress = false;
   Img.Base = 0;
   auto &Seg = Img.Segments.front();
   Seg.FileSz = 32;
