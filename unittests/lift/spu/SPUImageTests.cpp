@@ -833,6 +833,72 @@ int main(void) { return loop_device() != 0 || calls != 2; }
   }
 }
 
+TEST(SPUImage, ConditionalCallbackKeepsTheEarlierScalarArgument) {
+  ImageFile File;
+  File.instructions(
+      {// brz $4,join; il $3,23; join: lqa $5,0x380; bisl $0,$5
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x20000104, 0x40800b83, 0x30807005,
+       0x35200280, 0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000,
+       // ori $3,$4,0 copies the preferred argument and three device words.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x04000203, 0x30807005, 0x35200280,
+       0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 44, "apply_select");
+  addFunction(*Image, 44, 40, "apply_copy");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs)
+      ASSERT_EQ(F.Params.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned a,b,copy,mask;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r == 1) return (quad)0x410 << 96;
+    if (r == 0) return 0;
+    if (r != (copy ? 4 : 3)) __builtin_trap();
+    return ((quad)99<<96) | ((quad)1<<64) | ((quad)2<<32) | 3;
+}
+void neverd_spu_stq(unsigned addr, quad value) {}
+quad neverd_spu_lq(unsigned addr) { return addr==0x380 ? (quad)0x43<<96 : 0; }
+void neverd_spu_enter_frame(unsigned lr,quad sp) { mask=0; }
+void neverd_spu_call_word(unsigned slot,unsigned value) {
+    unsigned lane=slot%4, wanted;
+    if (slot>=12 && slot<16)
+        wanted=copy ? (lane ? lane : b) : b ? 23 : lane ? lane : a;
+    else if (slot==16) wanted=b;
+    else if (slot>=20 && slot<24) wanted=lane ? 0 : 0x43;
+    else __builtin_trap();
+    if (value!=wanted || (mask & (1u<<slot))) __builtin_trap();
+    mask |= 1u<<slot;
+}
+unsigned neverd_spu_call_indirect(unsigned pc) {
+    if (pc!=0x40 || mask!=0xf1f000) __builtin_trap();
+    return 17;
+}
+void neverd_spu_leave_frame(void) {}
+int main(void) {
+    a=41;
+    for (b=0;b<2;++b) {
+        copy=0;
+        if (apply_select(a,b)!=24) return 1;
+        copy=1;
+        if (apply_copy(a,b)!=24) return 2;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
   ImageFile File;
   // Save link and stack. bisled $0,$4 can leave $3 unchanged.
