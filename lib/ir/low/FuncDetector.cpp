@@ -1148,18 +1148,20 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
           Trusted.push_back(Exp.Addr);
     std::vector<va_t> ExplicitFunctionStarts;
     const bool ClassicMIPS = mips::hasClassicProcedureMode(Img);
+    const bool RawM68K =
+        Img.Format == BinaryFormat::Raw && Img.Arch == Arch::M68K;
     for (const auto &Sym : Img.Symbols) {
       if (!Sym.IsFunc)
         continue;
       ExplicitFunctionStarts.push_back(
           normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
-      // A classic MIPS procedure descriptor states an entry without
-      // stating a size. Keep that entry for the pipeline audit even if
-      // a bounded trial decode would miss its exit or fail to lift it.
-      // Guesses and mixed-mode code still need the normal decode proof.
-      const bool LinkedMIPSEntry =
-          ClassicMIPS && !Sym.IsBoundaryGuess && !Sym.IsSection;
-      if (Sym.Size > 0 || LinkedMIPSEntry)
+      // Classic MIPS procedures and raw M68K entries (explicit addresses
+      // and assigned vectors) can name a function without stating its size.
+      // Keep them for the full pipeline audit even if a bounded trial
+      // decode misses the exit. Guesses still need the normal decode proof.
+      const bool StatedEntry =
+          (ClassicMIPS || RawM68K) && !Sym.IsBoundaryGuess && !Sym.IsSection;
+      if (Sym.Size > 0 || StatedEntry)
         Trusted.push_back(Sym.Addr);
     }
     llvm::sort(Trusted);

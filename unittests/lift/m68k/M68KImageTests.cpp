@@ -1096,6 +1096,77 @@ TEST(M68KRaw, ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots) {
   }
 }
 
+TEST(M68KRaw, ExplicitEntryOutlivesTheTrialDecode) {
+  // A short main followed by a separate straight-line function whose RTS
+  // lies beyond the trial decode used for speculative function starts.
+  std::vector<uint8_t> Code = {0x70, 0x01, 0x4e, 0x75};
+  constexpr unsigned Adds = 512;
+  for (unsigned I = 0; I < Adds; ++I)
+    Code.insert(Code.end(), {0x52, 0x80}); // ADDQ.L #1,D0
+  Code.insert(Code.end(), {0x4e, 0x75});
+
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Base = 0x1000;
+  const va_t Other = Options.Base + 4;
+  Options.AdditionalEntries = {Other};
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+
+  PipelineOptions Opts;
+  Opts.DeferMedIR = true;
+  Opts.EmitDumpOutput = false;
+  auto Entry =
+      std::find_if(Img->Symbols.begin(), Img->Symbols.end(),
+                   [&](const auto &S) { return S.IsFunc && S.Addr == Other; });
+  ASSERT_NE(Entry, Img->Symbols.end());
+  ASSERT_FALSE(Entry->IsBoundaryGuess);
+  for (bool Guess : {false, true}) {
+    SCOPED_TRACE(Guess);
+    if (Guess)
+      Entry->IsBoundaryGuess = true;
+    llvm::LLVMContext Ctx;
+    auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    auto Found =
+        std::find_if(Result.FunctionAudits.begin(), Result.FunctionAudits.end(),
+                     [&](const auto &A) { return A.Entry == Other; });
+    if (Guess) {
+      EXPECT_EQ(Found, Result.FunctionAudits.end());
+      continue;
+    }
+    ASSERT_NE(Found, Result.FunctionAudits.end());
+    EXPECT_EQ(Found->Disposition, PipelineFunctionDisposition::Accepted);
+    EXPECT_EQ(Found->LiftedInstructions, Adds + 1);
+    EXPECT_TRUE(Found->HasLowIR);
+  }
+}
+
+TEST(M68KRaw, StatedEntryStillNeedsACompleteInstruction) {
+  // MOVE.L #imm,D0 with neither word of the immediate mapped.
+  const uint8_t Code[] = {0x70, 0x01, 0x4e, 0x75, 0x20, 0x3c};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Base = 0x1000;
+  const va_t Other = Options.Base + 4;
+  Options.AdditionalEntries = {Other};
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  PipelineOptions Opts;
+  Opts.DeferMedIR = true;
+  Opts.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto Result = Pipeline().run(*Img, Ctx, Opts);
+  auto Found =
+      std::find_if(Result.FunctionAudits.begin(), Result.FunctionAudits.end(),
+                   [&](const auto &A) { return A.Entry == Other; });
+  ASSERT_NE(Found, Result.FunctionAudits.end());
+  EXPECT_EQ(Found->Disposition,
+            PipelineFunctionDisposition::RejectedIncomplete);
+  EXPECT_EQ(Found->DecodeFailures, std::vector<va_t>{Other});
+  EXPECT_FALSE(Found->HasLowIR);
+}
+
 TEST(M68KRaw, InvalidVectorsAndExplicitEntriesNeverFallBackToCode) {
   std::vector<uint8_t> Bytes(0x105);
   llvm::support::endian::write32be(Bytes.data(), 0xfffe00);
