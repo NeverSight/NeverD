@@ -18430,7 +18430,13 @@ ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MI
 big-endian stack argument, a partial result write, a direct call with a
 frame and a tail jump. A word read at an odd stack offset keeps its
 alignment check on the 68000. A pointer loaded from an aligned stack
-slot still needs its own check.
+slot still needs its own check. Check the low bytes of declared scalars
+in both the caller and the callee. Compare single-body and whole-image
+readings of tail calls, delayed releases and multiple calls sharing one
+release. Include a postincrement read, a partially overlapping load and
+a saved local overwritten before its next read. A branch that selects
+between two return values and a branch guarding only a store exercise
+different result decisions.
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the

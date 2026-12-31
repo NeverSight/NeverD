@@ -19331,6 +19331,26 @@ identified or selected at load time. Raw M68K code needs an explicit
 first integer argument starts four bytes above the entry stack pointer.
 A byte read at the start of that argument takes its most significant byte.
 The route keeps the enclosing word and the byte offset in the expression.
+A declaration can place a smaller scalar at the low end of a big-endian
+stack word. The declaration determines the byte offset in the function
+and at the call. If the body reads earlier bytes too, the function still
+needs the enclosing word.
+
+When M68K calls pass integer arguments on the stack, single-function
+analysis can use the words the caller stores and releases. Arithmetic on the result can
+precede the release. Calls that share a release are separated by the whole
+words pushed between them. A separate entry allocation can be excluded
+when its stores and later reads show that it holds locals across calls.
+A release at a join must start the sole successor of the calling block.
+A postincrement that reads the saved word provides no such evidence.
+
+At a direct tail jump with its frame restored, a caller can show outgoing
+arguments by replacing consecutive incoming words. When the calling convention
+disallows gaps, promoting a scalar in its own slot can also establish that
+earlier untouched words are arguments. A bare jump to
+another entry gives no count by itself. Whole-image analysis can use
+that entry's body, and a view reader can use an explicit declaration.
+
 For a relocatable object, the loader supplies the mapped sections and
 relocation evidence. An unresolved instruction operand affects its own
 function. EVM and Solana SBF use their VM instruction semantics and C
@@ -21615,6 +21635,11 @@ from it to another function is written as a call of that function followed
 by `return;`. The `return;` a function's text ends with is not written
 where the function returns nothing or where no way out of it returns a
 value: the function ends where its text does.
+
+An ordered comparison may select the return value. One path keeps the
+compared value in the result register and the other copies the opposite
+operand into it before the two paths rejoin. Reading the result register
+for this comparison still allows the function to return that value.
 
 A function's heading opens with the type it returns, so the text names a
 function as C does and a C parser reads its parameters and declarations.
