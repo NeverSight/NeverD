@@ -58,6 +58,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/NativeFormatting.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/xxhash.h"
 
@@ -2270,11 +2271,46 @@ void emitAssemblyView(neverd_session_t Sess, IRFunctionView &View,
                        });
 }
 
-/// Writes a bounded page from the kept source's physical row index. Function
+// A row repeats the same schema, status literals and object ID prefix.
+// Keep variable text, including assembly spellings, on the JSON writer.
+void writeSourceRow(llvm::json::OStream &J, const SourceFunctionView &View,
+                    llvm::StringRef Prefix, size_t Line, bool Slim) {
+  const auto &Row = View.Rows[Line];
+  auto Addresses = llvm::ArrayRef(Row.Addresses);
+  if (Slim && !Addresses.empty())
+    Addresses = Addresses.take_front();
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << R"({"addresses":[)";
+    for (auto [I, Address] : llvm::enumerate(Addresses)) {
+      if (I)
+        OS << ',';
+      OS << '"';
+      llvm::write_hex(OS, Address, llvm::HexPrintStyle::PrefixUpper);
+      OS << '"';
+    }
+    OS << R"(],"kind":"source","line":)" << Line << R"(,"mapping_status":")"
+       << Row.MappingStatus << R"(","object_id":")" << Prefix << Line << '"';
+    if (!Slim && !View.Assembly.empty()) {
+      const auto Asm = View.Assembly.find(Line);
+      if (Asm != View.Assembly.end()) {
+        OS << R"(,"x86_asm":)";
+        llvm::json::OStream Code(OS);
+        Code.object([&] {
+          Code.attribute("source", Asm->second.Source);
+          Code.attribute("intel", Asm->second.Intel);
+          Code.attribute("att", Asm->second.ATT);
+        });
+      }
+    }
+    OS << '}';
+  });
+}
+
+/// Return a bounded page from the kept source's physical row index. Function
 /// metadata and span validation have the same lifetime as the emitted text.
-void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
-                     neverd_va_t Entry, llvm::StringRef Stage, size_t Offset,
-                     size_t Limit, std::optional<SourceDialect> Dialect) {
+const char *sourcePageJSON(neverd_session_t Sess, neverd_va_t Entry,
+                           llvm::StringRef Stage, size_t Offset, size_t Limit,
+                           std::optional<SourceDialect> Dialect) {
   auto &S = *toSession(Sess);
   assert((Stage == "llvmc" || Dialect) && "an unoffered view reached a page");
   if (!(S.Processor ? prepareProcessorView(S, Entry, Stage)
@@ -2304,9 +2340,13 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
     ++End;
   }
   const llvm::StringRef Text = Full.slice(ByteOffset, PageEnd);
-  const std::string Prefix = (Stage + ":" + vaHex(Entry) + ":line:").str();
+  // Escape once per page. Each row appends only a decimal line number.
+  const std::string Quoted =
+      jsonToString((Stage + ":" + vaHex(Entry) + ":line:").str());
+  const auto Prefix = llvm::StringRef(Quoted).drop_front().drop_back();
+  std::string Body;
   auto emit = [&](bool Slim) {
-    std::string Body;
+    Body.clear();
     llvm::raw_string_ostream Out(Body);
     llvm::json::OStream J(Out);
     J.object([&] {
@@ -2321,32 +2361,8 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
       J.attribute("offset", static_cast<int64_t>(Offset));
       J.attribute("representation", Stage);
       J.attributeArray("rows", [&] {
-        for (size_t I = Begin; I < End; ++I) {
-          const auto &Row = View.Rows[I];
-          J.object([&] {
-            J.attributeArray("addresses", [&] {
-              if (Slim) {
-                if (!Row.Addresses.empty())
-                  J.value(vaHex(Row.Addresses.front()));
-              } else
-                for (va_t Address : Row.Addresses)
-                  J.value(vaHex(Address));
-            });
-            J.attribute("kind", "source");
-            J.attribute("line", static_cast<int64_t>(I));
-            J.attribute("mapping_status", Row.MappingStatus);
-            J.attribute("object_id", Prefix + std::to_string(I));
-            if (!Slim && !View.Assembly.empty()) {
-              const auto Asm = View.Assembly.find(I);
-              if (Asm != View.Assembly.end())
-                J.attributeObject("x86_asm", [&] {
-                  J.attribute("source", Asm->second.Source);
-                  J.attribute("intel", Asm->second.Intel);
-                  J.attribute("att", Asm->second.ATT);
-                });
-            }
-          });
-        }
+        for (size_t I = Begin; I < End; ++I)
+          writeSourceRow(J, View, Prefix, I, Slim);
       });
       J.attribute("schema_version", 1);
       if (Dialect) {
@@ -2371,24 +2387,34 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
       }
       J.attribute("text", Text);
     });
-    const std::string &Metadata = Slim ? View.SlimMetadata : View.FullMetadata;
-    // Both strings are complete objects from LLVM's JSON writer. Join their
-    // disjoint attributes without parsing or copying the function inventory.
-    std::string Page;
-    Page.reserve(Metadata.size() + Body.size());
-    Page.append(Metadata.data(), Metadata.size() - 1);
-    Page += ',';
-    Page.append(Body.data() + 1, Body.size() - 1);
-    return Page;
   };
-  const auto AdapterBytes = static_cast<size_t>(kMaxSourcePageJSONBytes);
-  bool Slim = View.FullMetadata.empty();
-  std::string Page = emit(Slim);
-  if (!Slim && Page.size() > AdapterBytes)
-    Page = emit(true);
-  if (Page.size() > AdapterBytes)
-    throw std::length_error("source view exceeds the UTF-8/32 MiB budget");
-  OS << Page;
+
+  // The cached metadata and the body are JSON objects with disjoint keys.
+  // Joining them replaces the two adjacent braces with a single comma.
+  constexpr size_t AdapterBytes = kMaxSourcePageJSONBytes;
+  llvm::StringRef Metadata = View.FullMetadata;
+  const auto fits = [&] {
+    return Metadata.size() <= AdapterBytes &&
+           Body.size() - 1 <= AdapterBytes - Metadata.size();
+  };
+  if (!Metadata.empty())
+    emit(false);
+  if (Metadata.empty() || !fits()) {
+    Metadata = View.SlimMetadata;
+    emit(true);
+    if (!fits())
+      throw std::length_error("source view exceeds the UTF-8/32 MiB budget");
+  }
+
+  // Write directly into the caller's allocation. The body contributes
+  // its terminating NUL in place of the opening brace we skip.
+  auto *Page = static_cast<char *>(std::malloc(Metadata.size() + Body.size()));
+  if (!Page)
+    return nullptr;
+  std::memcpy(Page, Metadata.data(), Metadata.size() - 1);
+  Page[Metadata.size() - 1] = ',';
+  std::memcpy(Page + Metadata.size(), Body.c_str() + 1, Body.size());
+  return Page;
 }
 
 } // namespace
@@ -2947,11 +2973,7 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
             S->Img.ExceptionMetadata.Runtime);
         return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
       }
-      std::string Page;
-      llvm::raw_string_ostream PageOS(Page);
-      writeSourcePage(PageOS, Sess, FuncEntry, Stage, Offset, Limit, Dialect);
-      PageOS.flush();
-      return dupStr(Page);
+      return sourcePageJSON(Sess, FuncEntry, Stage, Offset, Limit, Dialect);
     }
     if (Stage == "llvm") {
       if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/false))

@@ -13646,6 +13646,52 @@ TEST_F(SessionCAPITest, CSourcePagesRetainCanonicalReturnAnchors) {
   }
 }
 
+TEST_F(SessionCAPITest, SourcePagesKeepEscapedTextAndMetadata) {
+  const auto Input = write("page-join.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto &State = *neverd::sdk::toSession(Session);
+  using Route = neverd::sdk::Session::SourceRoute;
+  const std::string First = "/* \"{a,b}\" */\n";
+  const std::string Last = R"(return "x\\y";)";
+  neverd::CSourceMap Map;
+  Map.VariableSnapshot = "a\"b\\c\n{}";
+  for (const bool High : {true, false}) {
+    const char *Stage = High ? "c" : "llvmc";
+    SCOPED_TRACE(Stage);
+    const auto Fetch = [&](size_t Offset) {
+      return takeString(neverd_ir_view_json(Session, Entry, Stage, Offset, 1));
+    };
+    ASSERT_FALSE(Fetch(0).empty()) << takeString(neverd_last_error(Session));
+    const Route Kind = High ? Route::ImageViewC : Route::LLVMC;
+    State.rememberFunctionSource(Entry, Kind, First + Last, &Map);
+    for (size_t Offset : {1u, 0u, 2u}) {
+      SCOPED_TRACE(Offset);
+      const auto Json = Fetch(Offset);
+      auto Parsed = llvm::json::parse(Json);
+      ASSERT_TRUE(static_cast<bool>(Parsed)) << Json;
+      const auto *Page = Parsed->getAsObject();
+      ASSERT_NE(Page, nullptr);
+      EXPECT_EQ(Page->getString("variable_snapshot"), Map.VariableSnapshot);
+      EXPECT_EQ(Page->getString("text"), Offset == 0   ? First
+                                         : Offset == 1 ? Last
+                                                       : std::string());
+      EXPECT_EQ(Page->getBoolean("complete"), Offset != 0);
+      ASSERT_NE(Page->getArray("rows"), nullptr);
+      const auto &Rows = *Page->getArray("rows");
+      ASSERT_EQ(Rows.size(), Offset < 2 ? 1u : 0u);
+      if (!Rows.empty()) {
+        const auto *Row = Rows.front().getAsObject();
+        ASSERT_NE(Row, nullptr);
+        EXPECT_EQ(Row->getString("object_id"),
+                  std::string(Stage) + ":" + neverd::sdk::vaHex(Entry) +
+                      ":line:" + std::to_string(Offset));
+        EXPECT_EQ(Row->getString("mapping_status"), "unmapped");
+      }
+    }
+  }
+}
+
 TEST_F(SessionCAPITest, CSourcePagePublishesSpanOccurrencesOnTheOpeningLine) {
   // One anchor covers every line. Its occurrences belong on the line that
   // holds the span's first byte; every later line keeps that anchor's first
