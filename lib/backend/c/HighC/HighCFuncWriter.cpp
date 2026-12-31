@@ -371,6 +371,16 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
   }
   if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown)
     return debugCallConvAttribute(DebugFn->CallConv).str();
+  // Materialized variadic words make a fixed C signature. Keep the whole
+  // proven stack prefix there even under the i386 kernel's -mregparm=3.
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+      Func.IsVariadic && !Func.UsesNativeVariadicStack &&
+      !Func.Params.empty() && Opts.Image &&
+      isLinuxKernelTypeImage(*Opts.Image) &&
+      llvm::all_of(Func.Params, [](const HighParam &P) {
+        return P.MedIndex >= 0 && P.RegOff == kNoParamReg;
+      }))
+    return i386RegparmAttribute(0).str();
   return std::string();
 }
 

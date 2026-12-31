@@ -23103,6 +23103,12 @@ The ACPICA table operations `acpi_tb_resize_root_table_list`,
 `acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
 status without reading arguments, even after a logging call.
 On i386 the variadic prefix is stack-based even for a regparm kernel.
+When HighC materializes the variadic words as fixed parameters, the C
+compiler no longer sees an ellipsis. If all the parameters have known
+stack slots, keep `regparm(0)` on both the prototype and the definition.
+Otherwise recompiling with `-mregparm=3` moves the first words into
+registers. A native variadic signature, including the LLVMC form, already
+uses the stack.
 For a selected ACPICA logger, the fixed consumer `acpi_os_vprintf`
 takes the format in EAX and the list value in EDX. Recover a native
 list only when the format is the named parameter and the value points

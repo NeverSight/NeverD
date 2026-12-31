@@ -14,6 +14,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include <memory>
 #include <set>
@@ -826,6 +827,65 @@ TEST(HighCParamUsage, AWordAVariadicCalleeReadsIsNoZero) {
                                       .first;
   EXPECT_EQ(Printed.count("__builtin_trap()"), 1u) << Text;
   EXPECT_TRUE(Printed.starts_with("7, 0, (__builtin_trap()")) << Text;
+}
+
+TEST(HighCParamUsage, MaterializedI386VariadicWordsStayOnTheStack) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Format = BinaryFormat::ELF;
+  Image.ELFMetadata.emplace();
+  for (const char *Name : {".init.text", "__ex_table", "__ksymtab"})
+    Image.Sections.emplace_back().Name = Name;
+
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  HighCWriter Writer(OS, Options, nullptr);
+
+  HighFunc F;
+  F.Name = "format_words";
+  F.Entry = 0x1200;
+  F.ReturnType = NdType::makeInt(4);
+  F.IsVariadic = true;
+  F.Params = {{"tag", NdType::makeInt(4), kNoParamReg, 0},
+              {"word", NdType::makeInt(4), kNoParamReg, 1}};
+  MedVar Word;
+  Word.Kind = MedVar::Param;
+  Word.Id = 1;
+  Word.Size = 4;
+  Word.TheArch = Arch::X86;
+  HighStmt Ret;
+  Ret.Kind = StmtKind::Return;
+  Ret.RetVal = HighExpr::makeVar(Word, F.ReturnType);
+  F.Body.push_back(Ret);
+
+  HighFunc Caller;
+  Caller.Name = "send_words";
+  Caller.Entry = 0x1100;
+  Caller.ReturnType = F.ReturnType;
+  Ret.RetVal = HighExpr::makeCall(
+      F.Name, F.Entry, {HighExpr::makeConst(3, 4), HighExpr::makeConst(5, 4)});
+  Caller.Body.push_back(Ret);
+  Writer.writeAll({Caller, F});
+  // Both the caller's prototype and the definition must override -mregparm=3.
+  EXPECT_EQ(llvm::StringRef(Text).count("regparm(0)"), 2u) << Text;
+  F.UsesNativeVariadicStack = true;
+  EXPECT_TRUE(Writer.conventionPrefix(F, std::nullopt).empty());
+  F.UsesNativeVariadicStack = false;
+  F.Params[0].RegOff = x86reg::RAX;
+  EXPECT_TRUE(Writer.conventionPrefix(F, std::nullopt).empty());
+  F.Params[0].RegOff = kNoParamReg;
+  F.Params[1].MedIndex = -1;
+  EXPECT_TRUE(Writer.conventionPrefix(F, std::nullopt).empty());
+  F.Params[1].MedIndex = 1;
+  F.IsVariadic = false;
+  EXPECT_TRUE(Writer.conventionPrefix(F, std::nullopt).empty());
+  F.IsVariadic = true;
+  Image.IsRelocatable = true;
+  EXPECT_TRUE(Writer.conventionPrefix(F, std::nullopt).empty());
 }
 
 TEST(HighCParamUsage, RecursiveCallsKeepEveryReadOperand) {
