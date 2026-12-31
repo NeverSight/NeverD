@@ -7879,6 +7879,13 @@ single-function fast reads, a small caller can borrow one guarded stack on
 its own thread for successive batches. The scheduler still checks headroom
 at each batch. A caller with enough room keeps its stack. When a switch is
 unavailable, the ordinary worker and coordinator rules apply.
+On supported glibc hosts the scheduler can keep one idle request stack for
+the next caller. The caller takes it exclusively or maps its own without
+waiting. Each request creates a fresh context. Before reuse the scheduler
+clears the top 64 KiB, discards the deeper pages and retains the guard page.
+It releases the full 128 MiB reservation when either the address space or
+data limit is finite, when either limit is unknown, or if the discard fails.
+Explicit new-stack calls always use a separate mapping.
 `neverd_task_scheduler` is a component-facing facade. The shared core owns
 `neverd_task_scheduler_runtime` and a private static oneTBB archive. Targets
 linking `neverd_shared` select the shared callback boundary automatically;

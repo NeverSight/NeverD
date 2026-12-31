@@ -43,6 +43,10 @@
 namespace neverd {
 
 inline constexpr std::size_t kDecompilerMainStackSize = 128 * 1024 * 1024;
+/// Keep the cleared top of one idle request stack resident. A deeper call
+/// still gets the full main stack for the duration of the request.
+inline constexpr std::size_t kDecompilerWarmStackBytes = 64 * 1024;
+static_assert(kDecompilerWarmStackBytes < kDecompilerMainStackSize);
 
 /// Darwin gives ordinary pthreads a 512 KiB stack.  Match LLVM's 8 MiB Darwin
 /// worker stack so recursive pipeline phases have headroom without reserving a

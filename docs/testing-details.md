@@ -6476,7 +6476,9 @@ must run and pass; the jobs retain the source commit and JUnit records.
 The default scheduler retains oneTBB workers between synchronous calls. Large
 callers reuse spare stack headroom; small callers use a native coordinator.
 Scheduler tests exercise ordinary, weighted and explicitly serial small batches
-from a small caller stack. `NeverDBinaryDiffSDKTests` completes a deep source
+from a small caller stack. They also overlap two synchronous requests from
+small stacks and check that each keeps its thread, local values and exception
+delivery across repeated calls. `NeverDBinaryDiffSDKTests` completes a deep source
 page on an asynchronous caller without relying on cancellation to avoid analysis.
 It does not support fork after first use or dynamic SDK unloading; those hosts
 must select `NEVERD_ENABLE_TBB=OFF`.

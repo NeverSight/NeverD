@@ -208,6 +208,36 @@ TEST(TaskScheduler, ARequestRunsOnceAndHandsBackItsFailure) {
   neverd::runWithLargeStackThreads(1, Caller);
 }
 
+TEST(TaskScheduler, OverlappingRequestsKeepTheirStacksAndExceptionsSeparate) {
+  auto Caller = [] {
+    const auto Owner = std::this_thread::get_id();
+    for (unsigned Round : {1u, 2u}) {
+      auto Request = [&] {
+        volatile unsigned Saved = Round;
+        auto Other = [&] {
+          const auto Thread = std::this_thread::get_id();
+          neverd::runWithPipelineStack([&]() -> unsigned {
+            volatile unsigned Local = Round + 1;
+            EXPECT_NE(&Local, &Saved);
+            EXPECT_EQ(Thread, std::this_thread::get_id());
+            throw Failure{Local};
+          });
+        };
+        try {
+          neverd::runWithLargeStackThreads(1, Other);
+          ADD_FAILURE() << "the inner request lost its exception";
+        } catch (const Failure &F) {
+          EXPECT_EQ(F.Value, Round + 1);
+        }
+        EXPECT_EQ(Owner, std::this_thread::get_id());
+        return Saved;
+      };
+      EXPECT_EQ(neverd::runWithPipelineStack(Request), Round);
+    }
+  };
+  neverd::runWithLargeStackThreads(1, Caller);
+}
+
 TEST(TaskScheduler, SmallCallerUsesLargeWorkerStacks) {
   std::atomic<unsigned> Completed{0};
   auto Caller = [&] {
