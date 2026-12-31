@@ -33039,6 +33039,15 @@ the leaf may store a scalar there. The instruction must identify the
 complete destination by its absolute PE32 address. After a load through
 EAX replaces AL, only that byte is available until the leaf defines
 more bytes. A store of EAX or a return still needs a full scalar.
+
+Before activating the first scope, the installer can save the address
+of a local in a separate private word. The body and handlers can reload
+that word into EAX or ECX for one adjacent access at a fixed displacement.
+Record the bytes at the destination as well as the read of the pointer.
+The word must stay intact across calls and filters. Check both normal
+successors and handler entries for a use of the address before a full
+register overwrite, including implicit arguments and return values.
+
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

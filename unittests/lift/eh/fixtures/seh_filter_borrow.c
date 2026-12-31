@@ -74,8 +74,28 @@ __declspec(noinline) Word borrow_pair(volatile unsigned *P) {
   return First;
 }
 
+__declspec(noinline) Word local_slot(volatile unsigned *P) {
+  struct Parts {
+    unsigned Low;
+    unsigned High;
+  };
+  __declspec(align(8)) volatile struct Parts Local;
+  Local.Low = 0x55667788;
+  Local.High = 0x11223344;
+  volatile struct Parts *volatile Current = &Local;
+  __try {
+    ((volatile unsigned char *)Current)[4] = (unsigned char)read_word(P);
+  } __except (1) {
+    ((volatile unsigned char *)Current)[2] = 0xa5;
+  }
+  unsigned High = Current->High;
+  return ((Word)High << 32) | Local.Low;
+}
+
 int main(void) {
   unsigned Value = 11;
+  printf("slot %llx\n", local_slot(&Value));
+  printf("slot fault %llx\n", local_slot((volatile unsigned *)16));
   printf("normal %llx\n", observe(&Value));
   printf("filter %llx\n", observe((volatile unsigned *)16));
   printf("touch %llx\n", borrow(&Value));
