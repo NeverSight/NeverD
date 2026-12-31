@@ -2349,6 +2349,9 @@ const char *sourcePageJSON(neverd_session_t Sess, neverd_va_t Entry,
   auto emit = [&](bool Slim) {
     Body.clear();
     llvm::raw_string_ostream Out(Body);
+    // A source row writes many small fields. Flush them together before
+    // using the body length to select the full or slim representation.
+    Out.SetBuffered();
     llvm::json::OStream J(Out);
     J.object([&] {
       J.attribute("address", vaHex(Entry));
@@ -2388,6 +2391,7 @@ const char *sourcePageJSON(neverd_session_t Sess, neverd_va_t Entry,
       }
       J.attribute("text", Text);
     });
+    Out.flush();
   };
 
   // The cached metadata and the body are JSON objects with disjoint keys.
