@@ -86,9 +86,6 @@ const Block *variadicTailBlock(llvm::ArrayRef<Block> Blocks, va_t Entry,
     if (B->Succs.size() != 1 || Jump.Opcode != NdOp::BRANCH ||
         Jump.NumInputs != 1 || !Jump.Inputs[0].isConst())
       return nullptr;
-    for (const auto &Op : B->Ops)
-      if (&Op != &Jump && !isVariadicTailSetup(Op.Opcode))
-        return nullptr;
     const auto It = ById.find(B->Succs.front());
     if (It == ById.end())
       return nullptr;

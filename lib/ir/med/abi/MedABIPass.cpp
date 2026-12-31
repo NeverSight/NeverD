@@ -8266,38 +8266,53 @@ void med_calling_conv_detail::boundSourcePrintCalls(
 }
 
 /// An x64 low-byte or low-word write keeps the rest of its entry word.
-/// Check the actual SSA composition before forwarding stack arguments.
-static const MedVar *tailWordSource(const MedBlock &Block, size_t Before,
-                                    const MedVar &Arg) {
+/// On the proven single path, the slice and merge can precede a jump
+/// to the call block. Check both definitions and remember exactly which
+/// operations account for the partial write.
+static const MedVar *
+tailWordSource(const MedFunc &F, const MedBlock &Tail, size_t Before,
+               const MedVar &Arg, llvm::SmallVectorImpl<const MedOp *> &Parts) {
   if (Arg.Kind != MedVar::Temp)
     return &Arg;
-  const auto Find = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+  struct Definition {
+    const MedBlock *Block;
+    size_t Index;
+    const MedOp &op() const { return Block->Ops[Index]; }
+  };
+  const auto Find = [&](const MedVar &V,
+                        NdOp Code) -> std::optional<Definition> {
     if (V.Kind != MedVar::Temp)
-      return nullptr;
-    const MedOp *Def = nullptr;
-    for (size_t I = 0; I < Block.Ops.size(); ++I) {
-      const MedOp &Op = Block.Ops[I];
-      if (Op.Output != V)
-        continue;
-      if (Def || I >= Before || Op.Output.Size != V.Size || Op.Opcode != Code ||
-          !medScalarByteProjectionIsValid(Op))
-        return nullptr;
-      Def = &Op;
-      Before = I;
+      return std::nullopt;
+    std::optional<Definition> Def;
+    for (const auto &Block : F.Blocks) {
+      if (llvm::any_of(Block.Phis,
+                       [&](const auto &Phi) { return Phi.Output == V; }))
+        return std::nullopt;
+      for (auto [I, Op] : llvm::enumerate(Block.Ops)) {
+        if (Op.Output != V)
+          continue;
+        if (Def || Op.Output.Size != V.Size || Op.Opcode != Code ||
+            !medScalarByteProjectionIsValid(Op))
+          return std::nullopt;
+        Def = Definition{&Block, I};
+      }
     }
     return Def;
   };
-  const MedOp *Merge = Find(Arg, NdOp::CONCAT);
-  if (!Merge)
+  const auto Merge = Find(Arg, NdOp::CONCAT);
+  if (!Merge || (Merge->Block == &Tail && Merge->Index >= Before))
     return nullptr;
-  const auto &Low = Merge->Inputs[1];
+  const auto &Low = Merge->op().Inputs[1];
   if (!Low.isConst() || (Low.Size != 1 && Low.Size != 2))
     return nullptr;
-  const MedOp *High = Find(Merge->Inputs[0], NdOp::SUBBYTES);
-  if (!High || High->Inputs[1].ConstVal != Low.Size ||
-      High->Inputs[0].Size != Arg.Size)
+  const auto High = Find(Merge->op().Inputs[0], NdOp::SUBBYTES);
+  if (!High || High->Block != Merge->Block || High->Index >= Merge->Index ||
+      High->op().Inputs[1].ConstVal != Low.Size ||
+      High->op().Inputs[0].Size != Arg.Size)
     return nullptr;
-  return &High->Inputs[0];
+  Parts.push_back(&High->op());
+  Parts.push_back(&Merge->op());
+  return &High->op().Inputs[0];
 }
 
 void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
@@ -8399,8 +8414,9 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
     if (!Op.IsTailCall || Op.Opcode != NdOp::CALL || !Op.NumInputs ||
         !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != CI.TargetAddr)
       return nullptr;
+    llvm::SmallVector<const MedOp *> Parts;
     for (size_t I = F.VariadicFirstRegister; I < Registers.size(); ++I) {
-      const auto *Arg = tailWordSource(Block, CI.OpIdx, CI.Args[I]);
+      const auto *Arg = tailWordSource(F, Block, CI.OpIdx, CI.Args[I], Parts);
       const auto &Param = F.Params[I];
       if (!Arg || Param.Kind != MedVar::Param || Param.RegOff != Registers[I] ||
           (Arg->Kind != MedVar::Reg && Arg->Kind != MedVar::Param) ||
@@ -8412,6 +8428,14 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
       if (Arg->Kind == MedVar::Reg &&
           !isEntryLiveInValue(F, *Arg, Param.RegOff))
         return nullptr;
+    }
+    for (const auto &B : F.Blocks) {
+      if (&B == Last)
+        continue;
+      for (const auto &Setup : llvm::ArrayRef(B.Ops).drop_back())
+        if (!detail::isVariadicTailSetup(Setup.Opcode) &&
+            !llvm::is_contained(Parts, &Setup))
+          return nullptr;
     }
     return &CI;
   };

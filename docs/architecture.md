@@ -17637,8 +17637,11 @@ whole suffix. LowIR checks the original register writes and requires a
 single constant copy at the start of each affected register. A write of
 DH does not qualify. In MedIR the high part of a merged word must be
 a slice of the corresponding entry parameter, at exactly the offset
-occupied by the new low bytes. Only then may the jump pass on the
-caller's stack words.
+occupied by the new low bytes. The slice and merge must have unique,
+ordered definitions in one block on the path to the tail jump. Other
+slices in preceding blocks are not evidence of the same write. Only
+then may the jump pass on the caller's stack words.
+
 A jump passes the extra parameters directly, with no spill area of its
 own. The function that walks the list owns the spills. A longer call of
 that function can pad a shorter jump with zeros without adding parameters

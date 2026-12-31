@@ -103,3 +103,18 @@ next_byte:
 	movb	$90, %r8b
 	movl	$5, %ecx
 	jmp	collect
+
+# The updated register reaches the jump from an earlier block. The two
+# stack words still occupy their original positions.
+	.globl	split_word
+	.p2align	4
+split_word:
+	.seh_proc split_word
+	.seh_endprologue
+	movw	$0x125a, %r8w
+	jmp	.Lcount
+	.p2align	4
+.Lcount:
+	movl	$5, %ecx
+	jmp	collect
+	.seh_endproc

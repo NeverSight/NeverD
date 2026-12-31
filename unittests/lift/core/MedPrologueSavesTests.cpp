@@ -417,6 +417,10 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
     Disconnected,
     LowByte,
     LowWord,
+    WordBeforeJump,
+    RepeatedDefinition,
+    ReversedDefinition,
+    UnrelatedSlice,
     WrongSlice,
     WrongSource,
     DifferentInput,
@@ -447,6 +451,10 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
                     Shape::Disconnected,
                     Shape::LowByte,
                     Shape::LowWord,
+                    Shape::WordBeforeJump,
+                    Shape::RepeatedDefinition,
+                    Shape::ReversedDefinition,
+                    Shape::UnrelatedSlice,
                     Shape::WrongSlice,
                     Shape::WrongSource,
                     Shape::DifferentInput,
@@ -491,8 +499,12 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
         Again.TargetAddr = Through.Entry;
         Again.Args.assign(Target.Params.begin(), Target.Params.end());
       }
-      const bool Split = S == Shape::Across || S == Shape::StoreBeforeJump ||
-                         S == Shape::WrongEdge || S == Shape::WrongAddress ||
+      const bool BeforeJump =
+          S == Shape::WordBeforeJump || S == Shape::RepeatedDefinition ||
+          S == Shape::ReversedDefinition || S == Shape::UnrelatedSlice;
+      const bool Split = BeforeJump || S == Shape::Across ||
+                         S == Shape::StoreBeforeJump || S == Shape::WrongEdge ||
+                         S == Shape::WrongAddress ||
                          S == Shape::DuplicateAddress ||
                          S == Shape::Exceptional || S == Shape::Disconnected;
       Through.Blocks.resize(Split ? 2 : 1);
@@ -546,10 +558,10 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
         Jump.Args.back().Size = 4;
       if (S == Shape::OtherRegister)
         Jump.Args.back().RegOff = x86reg::R8;
-      if (S == Shape::LowByte || S == Shape::LowWord ||
+      if (BeforeJump || S == Shape::LowByte || S == Shape::LowWord ||
           S == Shape::WrongSlice || S == Shape::WrongSource ||
           S == Shape::DifferentInput || S == Shape::MissingSlice) {
-        const unsigned N = S == Shape::LowWord ? 2 : 1;
+        const unsigned N = BeforeJump || S == Shape::LowWord ? 2 : 1;
         auto High = temp(11);
         High.Size -= N;
         auto From = Jump.Args[S == Shape::WrongSource ? 1 : 2];
@@ -561,6 +573,20 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
         Jump.Args[2] = temp(12);
         B.Ops.push_back(
             op(NdOp::CONCAT, Jump.Args[2], {High, MedVar::makeConst(90, N)}));
+        if (BeforeJump) {
+          auto &First = Through.Blocks.front().Ops;
+          First.insert(First.begin(), B.Ops.begin(), B.Ops.end());
+          B.Ops.clear();
+          if (S == Shape::RepeatedDefinition)
+            B.Ops.push_back(First[1]);
+          if (S == Shape::ReversedDefinition)
+            std::swap(First[0], First[1]);
+          if (S == Shape::UnrelatedSlice) {
+            auto Extra = First.front();
+            ++Extra.Output.SSAVer;
+            First.insert(First.begin(), Extra);
+          }
+        }
       }
       Jump.OpIdx = static_cast<int>(B.Ops.size());
       B.Ops.push_back(
@@ -598,7 +624,8 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
       if (S != Shape::Alone)
         EXPECT_EQ(Jump.Args.back(), Word(0));
       if (S == Shape::Jump || S == Shape::Alone || S == Shape::EntryCopies ||
-          S == Shape::Across || S == Shape::LowByte || S == Shape::LowWord) {
+          S == Shape::Across || S == Shape::LowByte || S == Shape::LowWord ||
+          S == Shape::WordBeforeJump) {
         EXPECT_EQ(Through.VariadicOverflowCount, 0);
         EXPECT_EQ(Jump.Args[4], Through.Params[4]);
         EXPECT_EQ(Jump.Args[5], Through.Params[5]);
