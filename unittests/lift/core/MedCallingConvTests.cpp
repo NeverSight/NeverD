@@ -5754,6 +5754,130 @@ TEST(MedABIPass, X86CdeclSparseStackArgumentsKeepTheirBankAndOrder) {
         }
 }
 
+TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
+  enum Setup {
+    Both,
+    CommonFirst,
+    MissingFirst,
+    NarrowFirst,
+    ShortFirstOnBoth,
+    Scratch,
+    UnspecifiedFirst,
+    EntrySP,
+    MissingSecond,
+    ReusedFirst,
+    ReusedSecond,
+    OtherCall,
+    IndependentEntry,
+    Tail,
+    Declared,
+    OutsideImage
+  };
+  for (Setup Mode :
+       {Both, CommonFirst, MissingFirst, NarrowFirst, ShortFirstOnBoth, Scratch,
+        UnspecifiedFirst, EntrySP, MissingSecond, ReusedFirst, ReusedSecond,
+        OtherCall, IndependentEntry, Tail, Declared, OutsideImage}) {
+    SCOPED_TRACE(Mode);
+    CallStackProofCase C(Arch::X64);
+    const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
+    const auto Frame = C.setSP(NdOp::INT_SUB, C.EntrySP,
+                               C.constant(Mode == EntrySP ? 40 : 56));
+    const auto First =
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase));
+    const auto Second =
+        C.arithmetic(NdOp::INT_ADD, First, C.constant(Layout.SlotBytes));
+    C.F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      C.F.Blocks[I].Id = I;
+      C.F.Blocks[I].StartAddr = C.F.Entry + I * 16;
+    }
+    C.F.Blocks[0].Succs = {1, 2};
+    C.block().Preds = {1, 2};
+    for (int I : {1, 2}) {
+      auto &Path = C.F.Blocks[I];
+      Path.Preds = {0};
+      Path.Succs = {3};
+      auto Store = [&](MedVar Address, MedVar Value) {
+        MedOp Op;
+        Op.Opcode = NdOp::STORE;
+        Op.addInput(Address);
+        Op.addInput(Value);
+        Path.Ops.push_back(Op);
+      };
+      if (I == 1 || Mode != MissingFirst) {
+        auto Value = C.constant(Mode == CommonFirst ? 11 : 10 + I);
+        if (Mode == ShortFirstOnBoth || (Mode == NarrowFirst && I == 2))
+          Value.Size = 4;
+        if (Mode == Scratch && I == 2)
+          Value = reg(20, 0, 8, x86reg::RAX, C.A);
+        if (Mode == UnspecifiedFirst && I == 1)
+          Value = MedVar::makeUnspecified(8, C.A);
+        Store(First, Value);
+      }
+      if (I == 1 || Mode != MissingSecond)
+        Store(Second, C.constant(20 + I));
+      if (Mode == OtherCall && I == 2) {
+        MedOp Earlier;
+        Earlier.Opcode = NdOp::CALL;
+        Earlier.addInput(C.constant(0x3000));
+        Path.Ops.push_back(Earlier);
+      }
+    }
+    for (int I = 0; I < int(Layout.Registers.size()); ++I)
+      C.block().Ops.push_back(unary(NdOp::COPY,
+                                    reg(30 + I, 1, 8, Layout.Registers[I], C.A),
+                                    C.constant(100 + I)));
+    if (Mode == IndependentEntry)
+      C.F.ModuleAnalysisRoots.insert(C.block().StartAddr);
+    C.call();
+    C.block().Ops.back().IsTailCall = Mode == Tail;
+    if (Mode == Declared) {
+      auto Hint = std::make_shared<SourceCallTypeHint>();
+      Hint->TargetAddress = C.Callee;
+      C.block().Ops.back().SourceCallHint = std::move(Hint);
+    }
+    if (Mode == ReusedFirst || Mode == ReusedSecond)
+      C.block().Ops.push_back(unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A),
+                                    Mode == ReusedFirst ? First : Second));
+
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    if (Mode != OutsideImage) {
+      auto &Text = Image.Segments.emplace_back();
+      Text.VA = C.Callee;
+      Text.Size = 0x100;
+      Text.Flags = SegmentFlags::Executable | SegmentFlags::Readable;
+    }
+    std::map<va_t, int> Registers{{C.Callee, 1}}, Total{{C.Callee, 10}};
+    std::map<va_t, bool> Variadic{{C.Callee, true}};
+    recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
+                   &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
+    const auto &Phis = C.block().Phis;
+    const bool JoinFirst = Mode == Both || Mode == MissingSecond ||
+                           Mode == ReusedSecond || Mode == EntrySP;
+    const bool JoinSecond = Mode == Both || Mode == CommonFirst;
+    ASSERT_EQ(Phis.size(), size_t(JoinFirst) + size_t(JoinSecond));
+    if (Phis.empty())
+      continue;
+    ASSERT_EQ(C.F.CallInfos.size(), 1u);
+    const auto &Args = C.F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), JoinSecond ? 6u : 5u);
+    if (Mode == CommonFirst)
+      EXPECT_EQ(Args[4], C.constant(11));
+    for (size_t I = 0; I < Phis.size(); ++I) {
+      const auto &Phi = Phis[I];
+      const bool IsFirst = JoinFirst && I == 0;
+      EXPECT_EQ(Phi.Output, Args[IsFirst ? 4 : 5]);
+      EXPECT_EQ(Phi.Output.Size, 8);
+      ASSERT_EQ(Phi.Args.size(), 2u);
+      for (const auto &[Pred, Value] : Phi.Args)
+        EXPECT_EQ(Value, C.constant((IsFirst ? 10 : 20) + Pred));
+    }
+  }
+}
+
 TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

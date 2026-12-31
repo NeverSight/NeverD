@@ -138,3 +138,33 @@ inner_words:
 	movb	$90, %r8b
 	jmp	collect
 	.seh_endproc
+
+# Each side prepares the entire register suffix and both stack words.
+# A later jump changes only R8B.
+	.globl	branch_words
+	.p2align	4
+branch_words:
+	.seh_proc branch_words
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lother
+	movl	$2, %edx
+	movabsq	$0x300000207, %r8
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	movq	$29, 40(%rsp)
+	jmp	.Lboth
+.Lother:
+	movl	$13, %edx
+	movabsq	$0x700000411, %r8
+	movl	$19, %r9d
+	movq	$23, 32(%rsp)
+	movq	$31, 40(%rsp)
+.Lboth:
+	movl	$0, %ecx
+	callq	outer_words
+	addq	$56, %rsp
+	retq
+	.seh_endproc

@@ -4386,15 +4386,25 @@ void recoverCallAbi(
           !IsDirectImport && !PatchedCallee && !Logger && !GoArgumentLayout &&
           Img && isLinuxKernelTypeImage(*Img) &&
           Img->isCodeAddress(CI.TargetAddr);
+      const bool JoinCallSetup =
+          !CI.IsIndirect && !Op.SourceCallHint &&
+          (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
+          Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
+          CalleeArgs > StackPrefix;
       const bool RecoverStackJoins =
           (RegparmStack || ((Win64Stack || KernelStackTail ||
                              (TheArch == Arch::ARM && NeedsStackBoundary)) &&
                             !CI.ArgumentsInCalleeRegisterOrder)) &&
-          !CI.IsIndirect && !Op.SourceCallHint &&
-          (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
           (KernelStackPrefix || (!HeaderVariadic && !OpenVariadicArity)) &&
-          Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
-          CalleeArgs > StackPrefix;
+          JoinCallSetup;
+      // For a variadic routine in this image the arity bounds the search.
+      // It does not require any one caller to fill a particular stack slot.
+      const bool JoinVariadicWords =
+          JoinCallSetup && Win64Stack && OpenVariadicArity && !HeaderVariadic &&
+          !CI.ArgumentsInCalleeRegisterOrder && !UseVariableArity &&
+          !IsRelocExtern && !IsDirectImport && !PatchedCallee && !Logger &&
+          !GoArgumentLayout && HaveCallSpDelta && Img &&
+          Img->isCodeAddress(CI.TargetAddr);
       // Nothing says how many words a call through a pointer passes: in a
       // reserved area they are the ones every way to it stores, up to the
       // first that some way does not or that this function uses itself.  Its
@@ -4415,8 +4425,9 @@ void recoverCallAbi(
       bool ReusedStreamSlot = false;
       auto ReachingStackStores = callSetupStackStores(
           StackContext ? *StackContext : Ctx,
-          RecoverStackJoins || OpenStackWords ? &StackJoins : nullptr, nullptr,
-          NeedsStackBoundary ? &StackSetupIncomplete : nullptr,
+          RecoverStackJoins || OpenStackWords || JoinVariadicWords ? &StackJoins
+                                                                   : nullptr,
+          nullptr, NeedsStackBoundary ? &StackSetupIncomplete : nullptr,
           NeedsStackBoundary ? &WideStackSlots : nullptr,
           TheArch == Arch::X86 && Fmt == BinaryFormat::COFF &&
                   HaveCallSpDelta && CallSpDelta < 0 && !CI.IsIndirect &&
@@ -4520,6 +4531,42 @@ void recoverCallAbi(
         std::erase_if(ReachingStackStores, [&](const auto &Item) {
           return Item.first >= OffsetOf(RequiredWords);
         });
+      }
+      if (JoinVariadicWords && !StackJoins.Slots.empty()) {
+        // Every path must supply the whole word. An incoming scratch
+        // register can be an alignment save, even on just one edge.
+        const auto WholeWord = [&](const MedVar &Value) {
+          return Value.Size == CallLayout.SlotBytes &&
+                 Value.Kind != MedVar::Unspecified &&
+                 !UndefinedScratchSlot(Value);
+        };
+        // The plan lists children before their users. Check each input
+        // once, before allocating any PHIs.
+        std::vector<bool> Complete;
+        for (const auto &Node : StackJoins.Nodes)
+          Complete.push_back(llvm::all_of(Node.Args, [&](const auto &Arg) {
+            if (const auto *Value = std::get_if<MedVar>(&Arg.second))
+              return WholeWord(*Value);
+            return bool(Complete[std::get<size_t>(Arg.second)]);
+          }));
+
+        // Join only the consecutive prefix below the entry SP, up to a
+        // gap or a local. Leave independent scalar recovery unchanged.
+        int64_t Offset = CallLayout.CallStackBase;
+        for (int Slot = StackPrefix; Slot < std::min(RequiredWords, MaxArgs);
+             ++Slot, Offset += CallLayout.SlotBytes) {
+          if (CallSpDelta > -Offset - CallLayout.SlotBytes ||
+              ownPlaces().anyIn(CallSpDelta + Offset, CallLayout.SlotBytes))
+            break;
+          const auto Store = ReachingStackStores.find(Offset);
+          if (Store != ReachingStackStores.end() && WholeWord(Store->second))
+            continue;
+          const auto Join = StackJoins.Slots.find(Offset);
+          if (Join == StackJoins.Slots.end() || !Complete[Join->second])
+            break;
+        }
+        StackJoins.Slots.erase(StackJoins.Slots.lower_bound(Offset),
+                               StackJoins.Slots.end());
       }
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =

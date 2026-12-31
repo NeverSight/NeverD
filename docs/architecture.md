@@ -17634,6 +17634,14 @@ or an unsupported write stops the proof. A cycle cannot supply its own
 suffix. Stack word counts flow in the opposite direction, from outer
 callers towards the prologue, before shorter calls receive padding.
 
+Two branches can set up different trailing words for the same direct
+Win64 variadic call. `callSetupStackStores` proves the reaching stores
+on every incoming edge. The open arity is only a search bound. Call
+recovery joins the values of whole words in order above the home area
+and below the entry stack pointer. A gap, a narrow write, an undefined
+scratch register or a slot the caller uses itself stops these joins.
+The existing fixed-argument rules still own declared calls.
+
 A constant low-byte or low-word write can leave the rest of an unnamed
 word intact. In that case every observed caller must supply the whole
 suffix. For a chain of proven jumps the outer callers supply those words.

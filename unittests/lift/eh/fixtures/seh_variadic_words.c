@@ -21,6 +21,7 @@ extern Word next_byte(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word split_word(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word outer_words(unsigned Unused, Word A, Word B, Word C, Word D,
                         Word E);
+extern Word branch_words(unsigned Choose);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -84,6 +85,10 @@ int main(void) {
   Word Outer = outer_words(0, 0x100000203ULL, 0x300040005ULL, 0x50006000bULL,
                            0x700000011ULL, 0xb0000001dULL);
   printf("%u %u\n", (unsigned)Outer, (unsigned)(Outer >> 32));
+  Word Left = branch_words(1);
+  Word Right = branch_words(0);
+  printf("%u %u %u %u\n", (unsigned)Left, (unsigned)(Left >> 32),
+         (unsigned)Right, (unsigned)(Right >> 32));
   return 0;
 }
 
