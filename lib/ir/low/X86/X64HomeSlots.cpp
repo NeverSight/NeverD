@@ -478,13 +478,17 @@ namespace {
 /// call each other.
 class ArgumentRegisterCalls {
 public:
-  explicit ArgumentRegisterCalls(const LocalRegisterEffectRefs &Effects)
+  explicit ArgumentRegisterCalls(
+      const LocalRegisterEffectRefs &Effects,
+      llvm::ArrayRef<std::pair<va_t, va_t>> Tails = {})
       : Effects(Effects) {
     for (const uint64_t Register :
          getTargetRegInfo(Arch::X64)
              .integerArgumentLayout(BinaryFormat::COFF)
              .Registers)
       Families.push_back(*gprFamilyOf(Arch::X64, Register));
+    if (!Tails.empty())
+      collectCallers(Tails);
   }
 
   /// Whether some call enters \p Entry with nothing in the argument register
@@ -572,19 +576,36 @@ private:
     GPRFamilyMask Prepared = ~GPRFamilyMask{0};
   };
 
+  /// A proven tail can pass on the unnamed words it received. Defer
+  /// these edges until every other call site has contributed its own
+  /// setup. The register suffix is the same along the entire path.
+  void collectCallers(llvm::ArrayRef<std::pair<va_t, va_t>> Tails) {
+    const std::map<va_t, va_t> Forward(Tails.begin(), Tails.end());
+    for (const auto &[Caller, Effect] : Effects)
+      visitWholeRegisterSetups(
+          *Effect, [&](const RegisterStep &Step, GPRFamilyMask Set) {
+            auto &Known = Callers[Step.Callee];
+            const auto Jump =
+                Step.TailCallee ? Forward.find(Caller) : Forward.end();
+            if (Effect->Incomplete || Step.FixedArguments)
+              Known.Prepared = 0;
+            else if (Jump == Forward.end() || Jump->second != Step.Callee)
+              Known.Prepared &= Set;
+            if (!Effect->Incomplete &&
+                (Known.Callers.empty() || Known.Callers.back() != Caller))
+              Known.Callers.push_back(Caller);
+          });
+    // Tails are ordered from the prologue out. Meet the evidence in
+    // reverse so every outer caller contributes before its callee.
+    for (const auto &[Entry, Target] : llvm::reverse(Tails)) {
+      const auto &Outer = Callers[Entry];
+      Callers[Target].Prepared &= Outer.Callers.empty() ? 0 : Outer.Prepared;
+    }
+  }
+
   const Incoming &incoming(va_t Entry) {
     if (Callers.empty())
-      for (const auto &[Caller, Effect] : Effects)
-        visitWholeRegisterSetups(
-            *Effect, [&](const RegisterStep &Step, GPRFamilyMask Set) {
-              auto &Known = Callers[Step.Callee];
-              Known.Prepared &= Effect->Incomplete || Step.FixedArguments
-                                    ? GPRFamilyMask{0}
-                                    : Set;
-              if (!Effect->Incomplete &&
-                  (Known.Callers.empty() || Known.Callers.back() != Caller))
-                Known.Callers.push_back(Caller);
-            });
+      collectCallers({});
     return Callers[Entry];
   }
 
@@ -771,7 +792,7 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
       Paths.addJump(Entry, *E->StackTailCallees.begin());
   }
   std::vector<std::pair<va_t, va_t>> Tails;
-  ArgumentRegisterCalls Calls(Effects);
+  std::map<va_t, size_t> PartialFrom;
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto Registers =
       TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
@@ -780,7 +801,7 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
     if (First >= Registers.size())
       return false;
     const auto Partial = forwardedParts(E, Target, Registers.drop_front(First));
-    if (!Partial || (*Partial && !Calls.preparesSuffix(Entry, First)))
+    if (!Partial)
       return false;
     // StackTailCallees proves entry SP reaches the destination. Also
     // require the incoming stack words themselves to be untouched.
@@ -790,10 +811,25 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
         if (const auto Jump = x64VariadicTail(Body, Entry, First))
           Passes = Jump->Target == Target && Jump->Partial == *Partial;
     });
-    if (Passes)
+    if (Passes) {
       Tails.emplace_back(Entry, Target);
+      if (*Partial)
+        PartialFrom.emplace(Entry, First);
+    }
     return Passes;
   });
+  if (!PartialFrom.empty()) {
+    ArgumentRegisterCalls Calls(Effects, Tails);
+    std::set<va_t> Rejected;
+    for (const auto &[Entry, Target] : Tails) {
+      const auto It = PartialFrom.find(Entry);
+      if (Rejected.count(Target) ||
+          (It != PartialFrom.end() && !Calls.preparesSuffix(Entry, It->second)))
+        Rejected.insert(Entry);
+    }
+    llvm::erase_if(
+        Tails, [&](const auto &Edge) { return Rejected.count(Edge.first); });
+  }
   return Tails;
 }
 

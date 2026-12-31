@@ -501,9 +501,10 @@ TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
 /// The caller or wrapper may prepare words before a block boundary.
 /// Updates to DL, R8B and R8W leave the high bytes of the words live.
 TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
-  expectExportsRunAsOriginal({{"seh_variadic_words.c", "seh_variadic_jumps.s"},
-                              "111 484 3306 17\n476 239 23\n149 1916 734\n492 "
-                              "111\n1185092 23 10661156 239\n10785572 239"});
+  expectExportsRunAsOriginal(
+      {{"seh_variadic_words.c", "seh_variadic_jumps.s"},
+       "111 484 3306 17\n476 239 23\n149 1916 734\n492 "
+       "111\n1185092 23 10661156 239\n10785572 239\n10661156 239"});
 }
 
 TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {

@@ -118,3 +118,23 @@ split_word:
 	movl	$5, %ecx
 	jmp	collect
 	.seh_endproc
+
+# Two distinct functions. The outer jump sets only the count. The
+# inner jump changes one byte of the second unnamed word.
+	.globl	outer_words
+	.p2align	4
+outer_words:
+	.seh_proc outer_words
+	.seh_endprologue
+	movl	$5, %ecx
+	jmp	inner_words
+	.seh_endproc
+
+	.globl	inner_words
+	.p2align	4
+inner_words:
+	.seh_proc inner_words
+	.seh_endprologue
+	movb	$90, %r8b
+	jmp	collect
+	.seh_endproc

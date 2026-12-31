@@ -24,6 +24,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
@@ -107,6 +108,77 @@ TEST(CallRegisterUnread, AHighByteWriteChangesTheVariadicWord) {
     Steps.pop_back();
     Effect.BodyUnknown = true;
     EXPECT_FALSE(Forwards());
+  }
+}
+
+TEST(CallRegisterUnread, APartialTailNeedsAllTheOuterCallersWords) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  constexpr va_t Target = 0x2000;
+  const auto Tail = [](va_t Entry, va_t To, bool Partial) {
+    LowFunc F;
+    F.Entry = Entry;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = Entry;
+    const uint8_t Length = Partial ? 2 : 5;
+    B.Ops = directTailCallOperations(Arch::X64, Entry + Length, To);
+    LowOp Move;
+    Move.Opcode = NdOp::COPY;
+    Move.Addr = Entry;
+    Move.Output =
+        Partial ? NdVar::reg(x86reg::RDX, 1) : NdVar::reg(x86reg::RCX, 4);
+    Move.addInput(NdVar::cst(5, Move.Output.Size));
+    B.Ops.insert(B.Ops.begin(), Move);
+    B.InstructionBoundaries = {{Entry, Length, 0, 1, InstructionMode::Default},
+                               {Entry + Length, 5, 1, 2,
+                                InstructionMode::Default,
+                                LowInstructionControl::TailCall}};
+    return F;
+  };
+  auto Inner = Tail(0x1000, Target, true);
+  auto Outer = Tail(0x3000, Inner.Entry, false);
+  LocalRegisterEffect Homes;
+  Homes.VariadicFrom = 1;
+  auto I = localRegisterEffect(Image, Inner);
+  auto O = localRegisterEffect(Image, Outer);
+  RegisterStep Prepare, Enter;
+  for (uint64_t Register : {x86reg::RDX, x86reg::R8, x86reg::R9})
+    Prepare.Kills |= GPRFamilyMask{1} << (Register / 8);
+  Enter.Callee = Outer.Entry;
+  auto Caller = body({Prepare, Enter});
+  LocalRegisterEffectRefs Effects{{Target, &Homes},
+                                  {Inner.Entry, &I},
+                                  {Outer.Entry, &O},
+                                  {0x4000, &Caller}};
+  const auto Forward = [&] {
+    return x64VariadicTails(Effects, [&](va_t Entry, auto Visit) {
+      Visit(CallRegisterBodyView(Entry == Inner.Entry ? Inner : Outer));
+    });
+  };
+  const std::vector<std::pair<va_t, va_t>> Both{{Inner.Entry, Target},
+                                                {Outer.Entry, Inner.Entry}};
+  EXPECT_EQ(Forward(), Both);
+  Effects.erase(0x4000);
+  EXPECT_TRUE(Forward().empty());
+  Effects.emplace(0x4000, &Caller);
+  auto Other = body({Prepare, Enter});
+  Effects.emplace(0x5000, &Other);
+  auto &Steps = Other.Blocks.front().Steps;
+  for (const va_t Entry : {Outer.Entry, Inner.Entry}) {
+    Steps.back().Callee = Entry;
+    EXPECT_EQ(Forward(), Both);
+    Steps.front().Kills &= ~(GPRFamilyMask{1} << (x86reg::R8 / 8));
+    EXPECT_TRUE(Forward().empty());
+    Steps.front() = Prepare;
+    Other.Incomplete = true;
+    EXPECT_TRUE(Forward().empty());
+    Other.Incomplete = false;
+    Steps.back().FixedArguments.emplace();
+    EXPECT_TRUE(Forward().empty());
+    Steps.back().FixedArguments.reset();
   }
 }
 

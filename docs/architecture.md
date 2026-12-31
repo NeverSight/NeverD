@@ -17632,10 +17632,14 @@ suffix. Stack word counts flow in the opposite direction, from outer
 callers towards the prologue, before shorter calls receive padding.
 
 A constant low-byte or low-word write can leave the rest of an unnamed
-word intact. In that case every observed direct caller must supply the
-whole suffix. LowIR checks the original register writes and requires a
-single constant copy at the start of each affected register. A write of
-DH does not qualify. In MedIR the high part of a merged word must be
+word intact. In that case every observed caller must supply the whole
+suffix. For a chain of proven jumps the outer callers supply those words.
+The analysis intersects the prepared registers at every entry, starting
+with the outermost callers. An entry with no callers supplies no evidence.
+If a partial write lacks that evidence, jumps into that entry also lose
+their forwarding proof. LowIR checks the original register writes and
+requires one constant copy at the start of each affected register.
+A write of DH does not qualify. In MedIR the high part of a merged word must be
 a slice of the corresponding entry parameter, at exactly the offset
 occupied by the new low bytes. The slice and merge must have unique,
 ordered definitions in one block on the path to the tail jump. Other
