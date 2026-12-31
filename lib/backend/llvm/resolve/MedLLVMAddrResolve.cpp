@@ -3728,7 +3728,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     });
 
     if (const PhiNode *Nested = lookupPhi(Start)) {
-      bool SawPotential = false;
+      bool SawRecurrence = false;
       struct PhiArm {
         int Pred = -1;
         MedVar Arg;
@@ -3741,13 +3741,13 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
           continue;
         if (Edge != PhiEdgeFeasibility::ProvenFeasible)
           return stableOffsetFailure("unknown-phi-edge", Start, Depth);
-        SawPotential = true;
         Arms.push_back(
             {NestedPred, NestedArg,
              scalarValueReaches(NestedArg, keyOf(Start), 0) ||
                  phiIncomingClosesFeasibleControlCycle(*Nested, NestedPred)});
+        SawRecurrence |= Arms.back().Recurrent;
       }
-      if (!SawPotential)
+      if (Arms.empty())
         return stableOffsetFailure("no-feasible-phi-arm", Start, Depth);
 
       // Establish the PHI's authority only from its non-recurrent incoming
@@ -3764,6 +3764,12 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
           return stableOffsetFailure("unstable-phi-initializer", Start, Depth);
         SawInitializer = true;
       }
+      // A join with only initializers borrows no PHI anchor. Its proof can
+      // be shared when the incoming proofs were themselves independent.
+      // Only a recurrence needs an anchor and invalidates enclosing proofs.
+      if (!SawRecurrence)
+        return true;
+      ++ContextGeneration;
       if (!SawInitializer && !scalarRecurrenceHasInitializer(Start))
         return stableOffsetFailure("unanchored-phi-component", Start, Depth);
       const auto [AnchorIt, AddedAnchor] = AnchoredPhis.insert(keyOf(Start));
@@ -4429,9 +4435,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       }
     }
     const size_t GenerationBefore = ContextGeneration;
-    const MedOp *Def = Start.isConst() ? nullptr : lookupDef(Start);
-    if ((!Start.isConst() && lookupPhi(Start)) ||
-        (Cycle && !isExactSelfCopy(Def, Start)))
+    if (Cycle &&
+        (lookupPhi(Start) || !isExactSelfCopy(lookupDef(Start), Start)))
       ++ContextGeneration;
     const bool Result =
         proveUncached(Start, Depth, Seen, ActiveFrameSlots, AnchoredPhis);

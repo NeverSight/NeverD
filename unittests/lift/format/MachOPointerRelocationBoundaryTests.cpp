@@ -31110,6 +31110,39 @@ TEST(LLVMFrameSlotProof, ReachingStoreIterationsReuseOnlyIdenticalFootprints) {
 }
 
 TEST(LLVMDataPointerInvariantBoundary,
+     SharedScalarPhisDoNotRequirePathBudgetExhaustion) {
+  constexpr unsigned Levels = 16;
+  for (Arch TargetArch : {Arch::M68K, Arch::X86, Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(TargetArch));
+    FrameSlotProofFixture F(TargetArch);
+    BinaryImage Image;
+    Image.Arch = TargetArch;
+    Image.Format = BinaryFormat::ELF;
+    MedVar Input = F.temp();
+    Input.Kind = MedVar::Param;
+    Input.SSAVer = 0;
+    F.Func.Params = {Input};
+    F.Address = Input;
+    F.diamonds(Levels);
+    F.op(F.Func.Blocks.back().Id, NdOp::RETURN, {}, {F.Address});
+
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, F.Func, Image,
+                                                    TargetArch, Image.Format);
+    EXPECT_TRUE(
+        MedLLVMProvenanceTestPeer::stableOffset(Emitter, F.Address, nullptr));
+    const auto [PathNodes, GraphNodes] =
+        MedLLVMProvenanceTestPeer::stableOffsetNodeWork(Emitter);
+    // Each diamond adds two computations and one acyclic PHI. Its inputs
+    // share a completed proof of the previous level.
+    EXPECT_LE(PathNodes, 4 * Levels + 1);
+    EXPECT_EQ(GraphNodes, 0u);
+    EXPECT_FALSE(
+        MedLLVMProvenanceTestPeer::stableOffset(Emitter, F.Address, &Input));
+  }
+}
+
+TEST(LLVMDataPointerInvariantBoundary,
      SharedScalarLoadsDoNotRequirePathBudgetExhaustion) {
   enum class Source { Byte, Frame, Pointer, Data, Code, Forbidden };
   for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
