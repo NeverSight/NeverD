@@ -4606,10 +4606,10 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Msvc && (Msvc->Kind == MsvcCalleeKind::Ctor ||
                Msvc->Kind == MsvcCalleeKind::Dtor))
     if (const llvm::Function *Callee = Call.getCalledFunction())
-      if (const auto Symbol = FunctionSymbolNames.find(Callee);
-          Symbol != FunctionSymbolNames.end())
+      if (const auto Symbol = FunctionSpellings.find(Callee);
+          Symbol != FunctionSpellings.end())
         if (const std::optional<unsigned> Count =
-                msvcMemberArgCount(Symbol->second))
+                msvcMemberArgCount(Symbol->second.Symbol))
           Declared = Clamp(*Count);
   if (Msvc && Msvc->Kind == MsvcCalleeKind::Format && Have >= 2) {
     if (auto VA = imageDataVA(Call.getArgOperand(1))) {
@@ -11299,9 +11299,9 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
           "i386 get-PC helper body no longer matches its metadata");
     const std::string Identifier = functionIdentifier(Fn);
     std::string Symbol;
-    if (auto It = FunctionSymbolNames.find(&Fn);
-        Opts.EmitComments && It != FunctionSymbolNames.end())
-      Symbol = symbolComment(It->second, Identifier);
+    if (auto It = FunctionSpellings.find(&Fn);
+        Opts.EmitComments && It != FunctionSpellings.end())
+      Symbol = symbolComment(It->second.Symbol, Identifier);
     std::string Text;
     llvm::raw_string_ostream Stream(Text);
     c_stub::writeGetPcThunk(Stream, Identifier, typeToCLLVM(Fn.getReturnType()),
@@ -11367,9 +11367,9 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
           !userDeclaresRoutine(functionIdentifier(Fn))) {
         const std::string Identifier = functionIdentifier(Fn);
         std::string Symbol;
-        if (auto It = FunctionSymbolNames.find(&Fn);
-            Opts.EmitComments && It != FunctionSymbolNames.end())
-          Symbol = symbolComment(It->second, Identifier);
+        if (auto It = FunctionSpellings.find(&Fn);
+            Opts.EmitComments && It != FunctionSpellings.end())
+          Symbol = symbolComment(It->second.Symbol, Identifier);
         writeExceptionAnnotation(Fn);
         DefinitionDeclarations[&Fn] =
             Thunk->write(OS.stream(), Identifier,
@@ -12371,9 +12371,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   // one its demangled signature, as the C identifier keeps only its scopes
   // and name, and a start-up function the C runtime defines its own name.
   if (Opts.EmitComments)
-    if (auto Symbol = FunctionSymbolNames.find(&Fn);
-        Symbol != FunctionSymbolNames.end())
-      if (const std::string Demangled = symbolComment(Symbol->second, FName);
+    if (auto Symbol = FunctionSpellings.find(&Fn);
+        Symbol != FunctionSpellings.end())
+      if (const std::string Demangled =
+              symbolComment(Symbol->second.Symbol, FName);
           !Demangled.empty())
         OS << "/* " << Demangled << " */\n";
   writeExceptionAnnotation(Fn);

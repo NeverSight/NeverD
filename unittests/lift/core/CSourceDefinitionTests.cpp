@@ -613,6 +613,51 @@ TEST(CSourceDefinitions, LLVMCCombinesNavigationOnlyWithoutLibraryEvidence) {
   CheckNavigation(Combined);
 }
 
+TEST(CSourceDefinitions, LLVMSourceNamesKeepCollidingSymbolsAndSkipHelpers) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i64 @z.next()
+    declare i64 @z_next()
+    declare i64 @llvm.fshl.i64(i64, i64, i64)
+    define i64 @accumulate() {
+      %first = call i64 @z.next()
+      %second = call i64 @z_next()
+      %sum = add i64 %first, %second
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("accumulate");
+  rewrite_source::setOriginalVA(*Function, 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z.next"), 0x2000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z_next"), 0x3000);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  const auto Render = [&] {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+    return Text;
+  };
+  const auto Ordinary = Render();
+  std::vector<CSourceName> Names;
+  Options.SourceNames = &Names;
+  EXPECT_EQ(Render(), Ordinary);
+  const std::vector<CSourceName> Expected = {
+      {CSourceName::Kind::Function, "accumulate", "accumulate", 0x1000},
+      {CSourceName::Kind::Function, "z_next", "z.next", 0x2000},
+      {CSourceName::Kind::Function, "z_next_2", "z_next", 0x3000}};
+  EXPECT_EQ(Names, Expected);
+  CSourceMap Map;
+  Options.SourceNames = nullptr;
+  Options.SourceMap = &Map;
+  EXPECT_EQ(Render(), Ordinary);
+  EXPECT_EQ(Map.Names, Expected);
+  EXPECT_NE(Ordinary.find("z_next_2("), std::string::npos);
+}
+
 TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;

@@ -173,6 +173,7 @@ public:
   std::optional<DebugParamBindings>
   debugArgumentBindings(const llvm::Function &Fn,
                         const FunctionSym &Signature) const;
+  bool recordsSourceNames() const;
   /// Records which symbol each function identifier stands for
   /// (CSourceMap::Names), as HighC does, from the ordinary render.
   void recordSourceNames(const llvm::Module &Mod);
@@ -1266,15 +1267,22 @@ public:
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
   /// The helper each modeled supervisor call in the unit prints through.
   std::map<Intrinsic, std::string> SyscallHelperNames;
-  std::map<const llvm::Function *, std::string> FunctionIdentifiers;
+  struct FunctionSpelling {
+    std::string Identifier;
+    /// The C name of the symbol, before header aliases and suffixes.
+    std::string Symbol;
+    /// The original spelling for CSourceName, only in a render that records it.
+    std::string Source;
+  };
+  llvm::DenseMap<const llvm::Function *, FunctionSpelling> FunctionSpellings;
   /// The LLVM intrinsics a helper this unit defines stands for.
   std::set<const llvm::Function *> HelperIntrinsics;
   /// Whether this unit leaves out each definition whose C throws, and names
   /// it (CEmitterOptions::RefusedDefinitions), where nothing follows one
   /// pass's text.
   bool LeavesOutRefusedDefinitions = false;
-  /// The identifiers FunctionIdentifiers gives the module's functions.
-  std::set<std::string> FunctionIdentifierNames;
+  /// Includes identifiers reserved before a header forces an alias.
+  llvm::StringSet<> FunctionIdentifierNames;
   /// Names whose symbol, checked prototype or observed machine result
   /// rules out the synthetic Microsoft member declaration.
   mutable llvm::StringSet<> OrdinaryFunctions;
@@ -1303,13 +1311,9 @@ public:
   std::map<std::string, std::string> CallableImportSymbols;
   /// Global declarations called as code addresses, never data objects.
   std::set<const llvm::GlobalVariable *> CallableGlobalDeclarations;
-  /// The C name each function's symbol spells, for its definition's comment.
-  std::map<const llvm::Function *, std::string> FunctionSymbolNames;
   /// The image's own copies of C library routines, whose identifiers step
   /// aside from the names the headers declare.
   std::set<const llvm::Function *> HeaderRoutineCopies;
-  /// Each function's symbol as the image spells it (CSourceName::Symbol).
-  std::map<const llvm::Function *, std::string> FunctionSources;
   /// Import entry names that are C names (SymbolDecorations.def).
   llvm::StringSet<> ImportEntryCNames;
   /// The calls a function's next render keeps as statements: its text
