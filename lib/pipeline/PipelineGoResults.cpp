@@ -117,14 +117,12 @@ bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
           }
     if (Why.empty() && projectGoMixedResults(Func, Img.Arch, Own, Sites, Why))
       continue;
-    std::string Error = "source MedIR failed for " + Func.Name + ": " + Why;
-    if (FailsRun) {
-      Result.Error = std::move(Error);
-      return false;
-    }
-    Refused.emplace(I, std::move(Error));
+    Refused.emplace(I, "source MedIR failed for " + Func.Name + ": " + Why);
+    if (FailsRun)
+      break;
   }
-  omitRefusedFunctions(Result, Refused);
+  if (!applyMedIRRefusals(Result, Refused, FailsRun))
+    return false;
   for (const MedFunc &Func : Result.MedFuncs)
     Called.erase(Func.Entry);
   llvm::erase_if(Result.OmittedCalleeDeclarations,
