@@ -38,17 +38,21 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
            : Seg->isExecutable()))
     return llvm::createStringError("elf: unmapped PPC64 descriptor table");
 
-  const size_t Count = Table.Size / WordSize;
+  // The compact stride fixes each descriptor at two fields. The usual
+  // ELFv1 layout may also contain a third field for the environment.
+  const bool Cell = Image.ELFMetadata && Image.ELFMetadata->OSABI == CellOSABI;
+  const unsigned FieldSize = Cell ? CellDescriptorFieldSize : WordSize;
+  const size_t Count = Table.Size / FieldSize;
   const bool Little = archLittleEndian(Image.Arch);
   auto Word = [&](size_t I) {
-    return readPtr(Data + I * WordSize, true, Little);
+    return readPtr(Data + I * FieldSize, !Cell, Little);
   };
   std::vector<bool> Required(Count, false);
   if (Image.Entry) {
-    if (!Contains(Image.Entry) || Image.Entry % WordSize)
+    if (!Contains(Image.Entry) || Image.Entry % FieldSize)
       return llvm::createStringError(
           "elf: PPC64 entry does not name a descriptor");
-    Required[(Image.Entry - Start) / WordSize] = true;
+    Required[(Image.Entry - Start) / FieldSize] = true;
   }
   for (const auto &Sym : Image.Symbols) {
     if (!Sym.IsFunc)
@@ -59,10 +63,10 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
             "elf: PPC64 function symbol has no descriptor or code entry");
       continue;
     }
-    if (Sym.Addr % WordSize)
+    if (Sym.Addr % FieldSize)
       return llvm::createStringError(
           "elf: misaligned PPC64 function descriptor");
-    Required[(Sym.Addr - Start) / WordSize] = true;
+    Required[(Sym.Addr - Start) / FieldSize] = true;
   }
 
   // A shared image normally relocates each nonzero pointer. GNU ld's
@@ -70,8 +74,8 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
   // and DT_PPC64_OPDSZ instead. Retained static relocs are not new writers.
   std::vector<bool> Rebased(Count, false);
   for (const auto &R : Image.BaseRelocations)
-    if (Contains(R.Address) && R.Address % WordSize == 0)
-      Rebased[(R.Address - Start) / WordSize] = true;
+    if (Contains(R.Address) && R.Address % FieldSize == 0)
+      Rebased[(R.Address - Start) / FieldSize] = true;
   std::vector<bool> Written(Count, false);
   auto LocallyBound = [&](const ELFRelocationSymbol &Sym) {
     return Sym.isDefined() &&
@@ -83,13 +87,16 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
         (R.ELF->Source == ELFRelocationSource::SectionTable &&
          !R.ELF->TableVirtualAddress))
       continue;
+    if (Cell)
+      return llvm::createStringError(
+          "elf: unresolved CellOS PPU descriptor relocation");
     const auto &Sym = R.ELF->Symbol;
-    const size_t I = (R.Address - Start) / WordSize;
+    const size_t I = (R.Address - Start) / FieldSize;
     const bool LocalRelative =
         R.Type == llvm::ELF::R_PPC64_RELATIVE && !R.SymbolIndex;
     const bool LocalSymbol =
         R.Type == llvm::ELF::R_PPC64_ADDR64 && Sym && LocallyBound(*Sym);
-    if (R.Address % WordSize || Written[I] || !Rebased[I] ||
+    if (R.Address % FieldSize || Written[I] || !Rebased[I] ||
         !(LocalRelative || LocalSymbol))
       return llvm::createStringError(
           "elf: unresolved PPC64 descriptor relocation");
@@ -123,7 +130,7 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
                        CodeSeg->FileSz))
       continue;
     for (unsigned Words : {Short, Full}) {
-      if ((Table.EntrySize && Words * WordSize != Table.EntrySize) ||
+      if ((Table.EntrySize && Words * FieldSize != Table.EntrySize) ||
           Words > Count - I ||
           (Words == Full &&
            (Required[I + Short] ||
@@ -147,10 +154,10 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
     const auto Env =
         Layout[I].Words == Full ? std::optional(Word(I + Short)) : std::nullopt;
     Image.PPC64Descriptors.emplace(
-        Start + I * WordSize,
+        Start + I * FieldSize,
         BinaryImage::PPC64FunctionDescriptor{Code, TOC, Env});
     auto [It, New] = Image.PPC64EntryContexts.try_emplace(
-        Code, BinaryImage::PPC64EntryContext{TOC, Env, Start + I * WordSize});
+        Code, BinaryImage::PPC64EntryContext{TOC, Env, Start + I * FieldSize});
     if (!New) {
       It->second.Descriptor = InvalidVA;
       if (It->second.TOC != TOC)
@@ -166,7 +173,7 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
   // linker's relocation identifies that word as a pointer. Leave the bytes
   // intact so a later write, or inspection of the original file, sees storage.
   for (const auto &R : Image.Relocations) {
-    if (!R.ELF || Contains(R.Address))
+    if (Cell || !R.ELF || Contains(R.Address))
       continue;
     const auto &Sym = R.ELF->Symbol;
     const bool FunctionSymbol = R.Type == llvm::ELF::R_PPC64_ADDR64 && Sym &&

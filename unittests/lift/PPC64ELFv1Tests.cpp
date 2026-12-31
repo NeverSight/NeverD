@@ -22,6 +22,7 @@
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/LoadCandidate.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -63,6 +64,8 @@ struct Fixture {
   bool Interposed = false;
   std::vector<va_t> Dynamic;
   bool Sectionless = false;
+  uint8_t OSABI = llvm::ELF::ELFOSABI_NONE;
+  uint8_t ABIVersion = 0;
   std::string yaml() const {
     auto Result =
         llvm::formatv(
@@ -135,7 +138,8 @@ ProgramHeaders:
                     .str();
     return Result;
   }
-  llvm::Expected<BinaryImage> load() const {
+  llvm::Expected<BinaryImage>
+  load(std::vector<LoadCandidate> *Rows = nullptr) const {
     llvm::SmallVector<char, 0> Storage;
     std::string Diagnostic;
     auto Object = llvm::yaml::yaml2ObjectFile(
@@ -145,6 +149,8 @@ ProgramHeaders:
     llvm::support::endian::write32(
         Storage.data() + offsetof(llvm::object::ELF64LE::Ehdr, e_flags), Flags,
         Little ? llvm::endianness::little : llvm::endianness::big);
+    Storage[llvm::ELF::EI_OSABI] = OSABI;
+    Storage[llvm::ELF::EI_ABIVERSION] = ABIVersion;
     if (Sectionless) {
       using Header = llvm::object::ELF64LE::Ehdr;
       std::fill_n(Storage.data() + offsetof(Header, e_shoff),
@@ -154,6 +160,8 @@ ProgramHeaders:
       std::fill_n(Storage.data() + offsetof(Header, e_shstrndx),
                   sizeof(Header::e_shstrndx), 0);
     }
+    if (Rows)
+      ELFLoader::identify(Object->getMemoryBufferRef(), *Rows);
     return ELFLoader().loadBuffer(Object->getMemoryBufferRef());
   }
 };
@@ -165,6 +173,148 @@ void expectBothFunctionSymbols(const BinaryImage &Image) {
       Entries.push_back(S.Addr);
   std::sort(Entries.begin(), Entries.end());
   EXPECT_EQ(Entries, (std::vector<va_t>{Text, Text + 8}));
+}
+
+Fixture cellPPU() {
+  Fixture F{false};
+  F.Flags = 0;
+  F.OSABI = 0x66;
+  F.SecondSymbol = OPD + 8;
+  F.Entry = *F.SecondSymbol;
+  // Each pair of big-endian words is one descriptor, with no environment.
+  F.Table = {(Text << 32) | FirstTOC, ((Text + 8) << 32) | SecondTOC};
+  return F;
+}
+
+TEST(PPC64ELFv1, CellPPUResolvesCompactDescriptorsAndPreservesTheirBytes) {
+  for (bool Stripped : {false, true}) {
+    SCOPED_TRACE(Stripped);
+    Fixture F = cellPPU();
+    if (Stripped)
+      F.SecondSymbol.reset();
+    std::vector<LoadCandidate> Rows;
+    auto I = F.load(&Rows);
+    ASSERT_EQ(Rows.size(), 1u);
+    EXPECT_TRUE(Rows[0].Loadable) << Rows[0].Reason;
+    EXPECT_EQ(Rows[0].TheArch, Arch::PPC64ELFv1);
+    ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    EXPECT_EQ(I->Arch, Arch::PPC64ELFv1);
+    EXPECT_EQ(I->Entry, Text + 8);
+    ASSERT_EQ(I->PPC64Descriptors.size(), 2u);
+    for (va_t Off : {0u, 8u}) {
+      ASSERT_TRUE(I->PPC64Descriptors.count(OPD + Off));
+      const auto &D = I->PPC64Descriptors.at(OPD + Off);
+      EXPECT_EQ(D.Entry, Text + Off);
+      EXPECT_EQ(D.TOC, FirstTOC + Off);
+      EXPECT_FALSE(D.Environment);
+      ASSERT_TRUE(I->PPC64EntryContexts.count(D.Entry));
+      const auto &C = I->PPC64EntryContexts.at(D.Entry);
+      EXPECT_EQ(C.Descriptor, OPD + Off);
+      EXPECT_EQ(C.TOC, D.TOC);
+      EXPECT_TRUE(I->isRuntimeFunctionAt(D.Entry));
+      EXPECT_FALSE(I->isFunctionEntryCandidateAt(OPD + Off));
+      const auto *Bytes = I->readVA(OPD + Off, 8);
+      ASSERT_NE(Bytes, nullptr);
+      EXPECT_EQ(llvm::support::endian::read32be(Bytes), D.Entry);
+      EXPECT_EQ(llvm::support::endian::read32be(Bytes + 4), D.TOC);
+    }
+    EXPECT_EQ(I->Exports.size(), Stripped ? 0u : 2u);
+    for (const auto &E : I->Exports)
+      EXPECT_EQ(E.Addr, E.Name == "first" ? Text : Text + 8);
+    expectBothFunctionSymbols(*I);
+    if (!Stripped)
+      for (const auto &S : I->Symbols)
+        if (S.IsFunc)
+          EXPECT_EQ(S.Name, S.Addr == Text ? "first" : "second");
+  }
+}
+
+TEST(PPC64ELFv1, CellPPUSeedsEachFunctionWithItsOwnTOC) {
+  Fixture F = cellPPU();
+  F.SecondSymbol.reset();
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  for (va_t Off : {0u, 8u}) {
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Text + Off};
+    Options.LiftMode = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Ctx;
+    auto R = Pipeline().run(*I, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_TRUE(R.LlvmModule);
+    EXPECT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    bool Found = false;
+    for (const auto &B : R.MedFuncs.front().Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst()) {
+          EXPECT_EQ(Op.Inputs[0].ConstVal, Data + Off);
+          Found = true;
+        }
+    EXPECT_TRUE(Found);
+  }
+}
+
+TEST(PPC64ELFv1, CellPPUAcceptsOneCompleteDescriptor) {
+  Fixture F = cellPPU();
+  F.SecondSymbol.reset();
+  F.Entry = OPD;
+  F.Table.resize(1);
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_EQ(I->Entry, Text);
+  ASSERT_EQ(I->PPC64Descriptors.size(), 1u);
+  EXPECT_EQ(I->PPC64Descriptors.at(OPD).TOC, FirstTOC);
+  EXPECT_FALSE(I->isRuntimeFunctionAt(Text + 8));
+}
+
+TEST(PPC64ELFv1, CellPPUUsesOnlyTheEntryDescriptorWithoutSectionEvidence) {
+  Fixture F = cellPPU();
+  F.Sectionless = true;
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_EQ(I->Entry, Text + 8);
+  ASSERT_EQ(I->PPC64Descriptors.size(), 1u);
+  ASSERT_TRUE(I->PPC64Descriptors.count(F.Entry));
+  EXPECT_EQ(I->PPC64Descriptors.at(F.Entry).TOC, SecondTOC);
+  EXPECT_FALSE(I->isRuntimeFunctionAt(Text));
+}
+
+TEST(PPC64ELFv1, CellPPURequiresThePlatformAndCompleteCallableEntries) {
+  auto Reject = [](Fixture F) {
+    auto I = F.load();
+    ASSERT_FALSE(bool(I));
+    EXPECT_TRUE(
+        llvm::StringRef(llvm::toString(I.takeError())).starts_with("elf:"));
+  };
+  auto Bad = [&](auto Change) {
+    Fixture F = cellPPU();
+    Change(F);
+    Reject(F);
+  };
+  Bad([](auto &F) { F.Little = true; });
+  Bad([](auto &F) { F.Flags = 2; });
+  Bad([](auto &F) { F.ABIVersion = 1; });
+  Bad([](auto &F) { F.OSABI = llvm::ELF::ELFOSABI_NONE; });
+  Bad([](auto &F) { F.Shared = true; });
+  Bad([](auto &F) { F.Dynamic = {0, 0}; });
+  Bad([](auto &F) { F.Entry = 0; });
+  Bad([](auto &F) { F.Entry = OPD + 4; });
+  Bad([](auto &F) { F.Entry = Text; });
+  Bad([](auto &F) { F.SecondSymbol = OPD + 4; });
+  Bad([](auto &F) { F.Table[0] = (Data << 32) | FirstTOC; });
+  Bad([](auto &F) { F.Table[0] = ((Text + 2) << 32) | FirstTOC; });
+  Bad([](auto &F) { F.Table.pop_back(); });
+  Bad([](auto &F) {
+    F.Sectionless = true;
+    F.Entry = (va_t{1} << 32) | OPD;
+  });
+  Bad([](auto &F) {
+    F.Sectionless = true;
+    F.Entry += 4;
+  });
 }
 
 TEST(PPC64ELFv1, DescriptorsBindNamesEntriesAndInitializersInBothOrders) {

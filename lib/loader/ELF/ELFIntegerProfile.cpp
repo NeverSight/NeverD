@@ -47,6 +47,7 @@ llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
       return Names.takeError();
     SectionNames = *Names;
   }
+  const bool Cell = Header.e_ident[EI_OSABI] == ppc_elf::CellOSABI;
   PPC64LinkageTables Tables;
   for (const auto &S : Sections) {
     if (SectionNames.empty() || !S.sh_name)
@@ -56,11 +57,13 @@ llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
       return Name.takeError();
     if (*Name != ppc_elf::DescriptorSection)
       continue;
+    const bool ValidStride = Cell
+                                 ? S.sh_entsize == ppc_elf::CellDescriptorSize
+                                 : S.sh_entsize == ppc_elf::EnvironmentOffset ||
+                                       S.sh_entsize == ppc_elf::DescriptorSize;
     if (Tables.Size || S.sh_type != SHT_PROGBITS ||
         (S.sh_flags & (SHF_ALLOC | SHF_EXECINSTR)) != SHF_ALLOC || !S.sh_size ||
-        (S.sh_entsize && ((S.sh_entsize != ppc_elf::EnvironmentOffset &&
-                           S.sh_entsize != ppc_elf::DescriptorSize) ||
-                          S.sh_size % S.sh_entsize)))
+        (S.sh_entsize && (!ValidStride || S.sh_size % S.sh_entsize)))
       return llvm::createStringError("elf: invalid PPC64 .opd section");
     Tables = {S.sh_addr, S.sh_size, static_cast<unsigned>(S.sh_entsize)};
   }
@@ -72,6 +75,9 @@ llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
   for (const auto &P : *Segments) {
     if (P.p_type != PT_DYNAMIC)
       continue;
+    if (Cell)
+      return llvm::createStringError(
+          "elf: dynamic CellOS PPU images are unsupported");
     auto Bytes = File.getSegmentContents(P);
     if (!Bytes)
       return Bytes.takeError();
@@ -125,6 +131,25 @@ llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
       return llvm::createStringError(
           "elf: conflicting PPC64 descriptor tables");
     Tables = {*Address, *Size, Tables.EntrySize, true};
+  }
+  if (Cell) {
+    // No .opd extent means the header identifies just one descriptor.
+    // Do not interpret adjacent data as more function pointers.
+    if (!Tables.Size)
+      Tables = {Header.e_entry, ppc_elf::CellDescriptorSize};
+    Tables.EntrySize = ppc_elf::CellDescriptorSize;
+    if (Tables.Address % ppc_elf::CellDescriptorFieldSize ||
+        Tables.Address > UINT32_MAX ||
+        Tables.Size - 1 > UINT32_MAX - Tables.Address ||
+        Tables.Size % Tables.EntrySize || Header.e_entry < Tables.Address ||
+        Header.e_entry - Tables.Address >= Tables.Size ||
+        (Header.e_entry - Tables.Address) % Tables.EntrySize)
+      return llvm::createStringError(
+          "elf: invalid CellOS PPU descriptor bounds");
+    A = Arch::PPC64ELFv1;
+    if (Linkage)
+      *Linkage = Tables;
+    return llvm::Error::success();
   }
   if (Tables.Size && Header.e_flags == ppc_elf::ELFv2)
     return llvm::createStringError("elf: PPC64 ELFv2 conflicts with .opd");
@@ -331,8 +356,12 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
   if (Header.e_type != ET_EXEC && Header.e_type != ET_DYN &&
       Header.e_type != ET_REL)
     return llvm::createStringError("elf: unsupported integer ELF image type");
-  if (Header.e_ident[EI_OSABI] != ELFOSABI_NONE &&
-      Header.e_ident[EI_OSABI] != ELFOSABI_LINUX)
+  if (Header.e_ident[EI_OSABI] == ppc_elf::CellOSABI) {
+    if (A != Arch::PPC64 || Header.e_type != ET_EXEC ||
+        Header.e_ident[EI_ABIVERSION] || Header.e_flags || !Header.e_entry)
+      return llvm::createStringError("elf: unsupported CellOS PPU profile");
+  } else if (Header.e_ident[EI_OSABI] != ELFOSABI_NONE &&
+             Header.e_ident[EI_OSABI] != ELFOSABI_LINUX)
     return llvm::createStringError("elf: unsupported integer ELF platform ABI");
 
   if (A == Arch::M68K) {
