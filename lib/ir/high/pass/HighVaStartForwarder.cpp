@@ -19,11 +19,16 @@
 
 #include "HighFrameAddress.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/MedToHigh.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -62,6 +67,94 @@ const HighExpr *spilledValue(const HighExpr *E) {
   return nullptr;
 }
 
+/// An atomic update yields the old word, like a load. With only constant
+/// data operands it cannot store a frame pointer. The access itself stays
+/// in the function, including a locked add of zero used as a fence.
+bool constantAtomicUpdate(const HighExpr &E) {
+  if (E.Kind != ExprKind::BinOp ||
+      (E.Op != NdOp::ATOMIC_ADD && E.Op != NdOp::ATOMIC_XCHG &&
+       E.Op != NdOp::ATOMIC_CMPXCHG) ||
+      E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      E.Operands.size() != (E.Op == NdOp::ATOMIC_CMPXCHG ? 3u : 2u) ||
+      !E.Operands.front() || !E.Type || E.Type->Kind != NdTypeKind::Int ||
+      !E.Type->Size)
+    return false;
+  return std::all_of(
+      E.Operands.begin() + 1, E.Operands.end(), [&](const ExprPtr &Value) {
+        return Value && Value->Kind == ExprKind::Const && Value->Type &&
+               Value->Type->Kind == NdTypeKind::Int &&
+               Value->Type->Size == E.Type->Size;
+      });
+}
+
+/// A forwarder may put a pointer to a local buffer in the first word of
+/// the output record it passes alongside the va_list. Require the record
+/// below both reserved areas and the buffer above both. No access in the
+/// forwarder may reload or partially overwrite that pointer.
+bool passesLocalBuffer(
+    const HighFunc &Func, const HighStmt &Store, va_t Site, unsigned Word,
+    llvm::function_ref<std::optional<int64_t>(const ExprPtr &)> Offset,
+    size_t &Budget) {
+  if (Func.FrameSize <= 0 || Store.Kind != StmtKind::Store ||
+      Store.ObservedStore || Store.MemoryOrdering != NdMemoryOrdering::None ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Store.StoreVal || !Store.StoreVal->Type ||
+      Store.StoreVal->Type->Size != Word)
+    return false;
+  const auto Home = Offset(Store.StoreAddr);
+  const auto Buffer = Offset(Store.StoreVal);
+  const int64_t List = *Func.VaListDisplacement;
+  const int64_t Save = *Func.VaRegisterSaveArea;
+  if (!Home || !Buffer || *Home < -Func.FrameSize || *Home >= 0 ||
+      *Home + Word > std::min(List, Save) || *Buffer >= 0 ||
+      *Buffer < std::max(List + kVaListBytes, Save + kSaveAreaBytes))
+    return false;
+
+  const auto Separate = [&](const ExprPtr &Address, const TypeRef &Type) {
+    const auto At = Offset(Address);
+    return At && Type && Type->Size &&
+           (*At >= *Home + Word ||
+            (*At < *Home && Type->Size <= static_cast<uint64_t>(*Home - *At)));
+  };
+  bool Valid = true, Passed = false;
+  llvm::SmallVector<const HighExpr *> Work;
+  const auto Add = [&](const ExprPtr &E) { Work.push_back(E.get()); };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (!Valid)
+      return;
+    if (&S != &Store && S.Kind == StmtKind::Store &&
+        (!S.StoreVal || !Separate(S.StoreAddr, S.StoreVal->Type))) {
+      Valid = false;
+      return;
+    }
+    forEachExpr(S, Add);
+    while (Valid && !Work.empty()) {
+      if (!Budget) {
+        Valid = false;
+        return;
+      }
+      --Budget;
+      const HighExpr *E = Work.pop_back_val();
+      if (E->Kind == ExprKind::Load) {
+        Valid = E->Operands.size() == 1 && Separate(E->Operands[0], E->Type);
+      } else if (constantAtomicUpdate(*E)) {
+        Valid = Separate(E->Operands[0], E->Type);
+      } else if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+        Valid = E->Var.Kind != MedVar::Stack;
+      } else if (E->Kind == ExprKind::Call &&
+                 E->IntrinsicId != Intrinsic::RequireAligned) {
+        Valid = !Passed && E->CallSiteAddr == Site &&
+                std::any_of(
+                    E->Operands.begin(), E->Operands.end(),
+                    [&](const ExprPtr &Arg) { return Offset(Arg) == Home; });
+        Passed = true;
+      }
+      E->forEachChildExpr(Add);
+    }
+  });
+  return Valid && Passed && Budget;
+}
+
 } // namespace
 
 void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
@@ -80,6 +173,8 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
       return;
   const int64_t VaList = *Func.VaListDisplacement;
   const int64_t SaveArea = *Func.VaRegisterSaveArea;
+  if (VaList > -kVaListBytes || SaveArea > -kSaveAreaBytes)
+    return;
   const auto InVaList = [&](int64_t At) {
     return At >= VaList && At < VaList + kVaListBytes;
   };
@@ -92,6 +187,17 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
   const auto Reserved = [&](int64_t At) {
     return InVaList(At) || InSaveArea(At) || Incoming(At);
   };
+  // A wider access can begin in a local and end inside va_start's storage.
+  const auto TouchesReserved = [&](int64_t At, const TypeRef &Type) {
+    if (!Type || !Type->Size || Reserved(At))
+      return true;
+    const auto Crosses = [&](int64_t Start) {
+      return At < Start &&
+             static_cast<uint64_t>(Start) - static_cast<uint64_t>(At) <
+                 Type->Size;
+    };
+    return Crosses(VaList) || Crosses(SaveArea) || Crosses(0);
+  };
   // A parameter reads as its slot in Func.Params.
   const auto ParamPosition = [&](const HighExpr *E) -> std::optional<size_t> {
     if (!E || (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi) ||
@@ -103,10 +209,21 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
   // A local assigned once a frame address holds it at every use.
   std::map<HighSourceLocalIdentity, unsigned> Definitions;
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst &&
-        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+    if (S.Dst && (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
       ++Definitions[highSourceLocalIdentity(S.Dst->Var)];
   });
+  // An unnamed register used only for its prologue spill may have no
+  // parameter in HighIR. Version zero can also name a local definition.
+  const auto IncomingInteger = [&](const HighExpr &E) -> std::optional<size_t> {
+    if (E.Kind != ExprKind::Var || E.Var.Kind != MedVar::Reg ||
+        E.Var.SSAVer != 0 || E.Var.RenameTag >= 0 ||
+        Definitions.count(highSourceLocalIdentity(E.Var)))
+      return std::nullopt;
+    for (size_t I = Named; I < TRI.IntParamRegs.size(); ++I)
+      if (E.Var.RegOff == TRI.IntParamRegs[I])
+        return I;
+    return std::nullopt;
+  };
   // Every local whose value derives from the entry stack pointer.  Each must
   // hold one address, or an access through it could reach the areas this
   // proof does not see.
@@ -127,6 +244,8 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
       return true;
     if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi)
       return EntrySp(E) || FrameLocals.count(highSourceLocalIdentity(E.Var));
+    if (constantAtomicUpdate(E))
+      return false;
     if (E.Kind != ExprKind::BinOp && E.Kind != ExprKind::UnaryOp &&
         E.Kind != ExprKind::Cast && E.Kind != ExprKind::BitCast)
       return false;
@@ -180,13 +299,20 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
         Valid = false;
       return;
     }
-    if (E->Kind == ExprKind::Load) {
-      if (E->Operands.size() == 1 && E->Operands[0]) {
-        const auto At = Offset(E->Operands[0]);
-        if (At ? Reserved(*At) : FrameValue(*E->Operands[0], 0)) {
-          Valid = false;
-          return;
-        }
+    if (IncomingInteger(*E)) {
+      Valid = false;
+      return;
+    }
+    if (E->Kind == ExprKind::Load || constantAtomicUpdate(*E)) {
+      if (E->Kind == ExprKind::Load &&
+          (E->Operands.size() != 1 || !E->Operands[0])) {
+        Valid = false;
+        return;
+      }
+      const auto At = Offset(E->Operands[0]);
+      if (At ? TouchesReserved(*At, E->Type) : FrameValue(*E->Operands[0], 0)) {
+        Valid = false;
+        return;
       }
     } else if (E->Kind == ExprKind::Call) {
       for (size_t I = 0; I < E->Operands.size(); ++I) {
@@ -227,6 +353,27 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
       Check(Operand);
     Check(E->IndirectTarget);
   };
+  // MedIR located the list from its initial fields. Later writes to the
+  // same bytes need not be initializers. Only the expected offsets and
+  // pointers are represented by a C va_start over named integer registers.
+  const auto ListField = [&](int64_t Field, const ExprPtr &Value) {
+    if (!Value->Type)
+      return false;
+    const uint64_t GP = Named * limits::kX64VaGpOffsetStep;
+    constexpr uint64_t FP = limits::kX64VaFpOffsetMin;
+    if (Value->Kind == ExprKind::Const) {
+      if (Value->Type->Size == sizeof(uint32_t))
+        return (Field == 0 && Value->ConstVal == GP) ||
+               (Field == sizeof(uint32_t) && Value->ConstVal == FP);
+      return Field == 0 && Value->Type->Size == sizeof(uint64_t) &&
+             Value->ConstVal == ((FP << 32) | GP);
+    }
+    if (Field == TRI.PointerSize) {
+      const auto Layout = TRI.integerArgumentLayout(false);
+      return Offset(Value) == Layout.EntryStackBase - Layout.CallStackBase;
+    }
+    return Field == 2 * TRI.PointerSize && Offset(Value) == SaveArea;
+  };
   // Whether \p S is one of va_start's own stores: a field of the va_list, a
   // parameter saved to the register save area, or an overflow parameter
   // homed above the return address, or an alignment check of a save slot.
@@ -250,14 +397,37 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
     const auto At = Offset(Address);
     if (!At)
       return false;
+    if (!Reserved(*At)) {
+      if (TouchesReserved(*At, Value->Type))
+        Valid = false;
+      return false;
+    }
+    if (S.ObservedStore || S.MemoryOrdering != NdMemoryOrdering::None ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        (S.Kind == StmtKind::Assign &&
+         (S.Dst->MemoryOrdering != NdMemoryOrdering::None ||
+          S.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default)))
+      return false;
     if (InVaList(*At))
-      return Value->Kind == ExprKind::Const || Offset(Value).has_value();
+      return ListField(*At - VaList, Value);
+    if (InSaveArea(*At)) {
+      if (const auto Position = IncomingInteger(*Value)) {
+        // An unbound register stands for an argument only in its own
+        // pointer-wide System V save slot, never at another displacement.
+        return S.Kind == StmtKind::Store && Value->Type &&
+               Value->Type->Size == TRI.PointerSize &&
+               Value->Var.Size == TRI.PointerSize &&
+               static_cast<uint64_t>(*At - SaveArea) ==
+                   *Position * limits::kX64VaGpOffsetStep;
+      }
+    }
     if (InSaveArea(*At) || Incoming(*At)) {
       const auto Position = ParamPosition(spilledValue(Value.get()));
       return Position && *Position >= Named;
     }
     return false;
   };
+  const HighStmt *BufferStore = nullptr;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (!Valid)
       return;
@@ -269,19 +439,27 @@ void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
     if (VaStartStore(S))
       return;
     // A frame address stored to memory could come back through a load the
-    // proof cannot follow.
+    // proof cannot follow. Check a single local buffer separately.
     const ExprPtr &Stored =
         S.Kind == StmtKind::Store ? S.StoreVal
         : S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Load
             ? S.Val
             : nullptr;
     if (Stored && FrameValue(*Stored, 0)) {
-      Valid = false;
-      return;
+      if (BufferStore) {
+        Valid = false;
+        return;
+      }
+      BufferStore = &S;
     }
     forEachExpr(S, Check);
   });
   if (!Valid || !Budget)
+    return;
+  if (BufferStore &&
+      (Passes.size() != 1 || !Junk.empty() ||
+       !passesLocalBuffer(Func, *BufferStore, Passes.begin()->first,
+                          TRI.PointerSize, Offset, Budget)))
     return;
   Func.VaStart = HighFunc::VaStartForwarder{VaList, SaveArea, Named,
                                             std::move(Passes), std::move(Junk)};

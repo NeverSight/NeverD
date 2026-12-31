@@ -399,11 +399,10 @@ struct LocalRegisterEffect {
   /// the stub or slot they are reached through; they read this function's
   /// incoming stack arguments as their own.
   std::set<va_t> StackTailCallees;
-  /// A Win64 variadic function (`f(fmt, ...)`): the register position of its
-  /// first variadic argument, else -1.  Its prologue spills that register and
-  /// every later argument register to their home slots and hands a pointer to
-  /// the first of those slots on as the va_list.  Those spills are not
-  /// argument reads: a caller passes exactly the variadic arguments it sets.
+  /// First integer register saved for variadic arguments, else -1. Win64
+  /// hands a pointer to the first home slot on as the va_list. System V
+  /// saves the registers in a separate area and tests AL before saving the
+  /// vectors. The spills alone do not say how many arguments a call passes.
   int VariadicFrom = -1;
   /// A System V variadic function whose prologue tests AL and, where it is
   /// not zero, saves the vector argument registers to its register save

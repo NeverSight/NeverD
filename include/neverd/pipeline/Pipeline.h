@@ -560,9 +560,8 @@ struct PipelineResult {
   /// with on to a routine one of them names (argumentForwarders): call
   /// recovery passes such a function's parameters through its call.
   SharedValue<std::set<va_t>> CallArgumentForwarders;
-  /// Register position of the first variadic argument of each lifted Win64
-  /// variadic callee, keyed by callee entry: a call to one passes the fixed
-  /// arguments and the variadic argument registers its caller set.
+  /// First integer register saved for variadic arguments, keyed by callee
+  /// entry. Win64 uses the home slots and System V a register save area.
   SharedValue<std::map<va_t, int>> CallVariadicFrom;
   /// What the exception handlers of Win64 functions do with the stack
   /// arguments of their function, keyed by its entry (x64HandlerArguments).

@@ -2255,7 +2255,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     if (CallEntryReadGPRs && Convention &&
         Convention->ParametersFromIncomingReads)
       if (auto It = CallEntryReadGPRs->find(Func.Entry);
-          It != CallEntryReadGPRs->end())
+          It != CallEntryReadGPRs->end() &&
+          !hasVariadicRegisterSaveArea(*Convention, CallVariadicFrom,
+                                       Func.Entry))
         Summary = &It->second;
     // A Go function's stack-growth path names exactly the register arguments
     // it takes, without a summary (LowToMedConverter::GoArgumentSpillReads).

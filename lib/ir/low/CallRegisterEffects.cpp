@@ -213,19 +213,11 @@ std::set<size_t> overwrittenRegisterCopies(
   return Copies;
 }
 
-// MSVC 19.44 crashes when these helper types are function-local. Keep their
-// definitions private here without changing the save-area recognition.
-// An address as a base register family, how often that family had been
-// written when the address was formed, and a displacement.
-struct Slot {
-  unsigned Family = 0;
-  unsigned Version = 0;
-  int64_t Displacement = 0;
-};
+// MSVC 19.44 crashes when this helper type is function-local.
 struct Spill {
   size_t Block = 0;
   size_t Op = 0;
-  Slot Address;
+  int64_t Displacement = 0;
 };
 
 /// The stores of \p F, a System V function, that spill the incoming argument
@@ -233,20 +225,20 @@ struct Spill {
 /// op) indices.  The prologue reads AL, the count of vector registers the
 /// caller set, before writing RAX, branches on it around the vector register
 /// spills, and stores the argument registers from the first variadic
-/// position through the last, each still unwritten, to consecutive slots off
-/// one unchanged base register: in the entry block (GCC, optimizing Clang) or
+/// position through the last, each still unwritten, to consecutive slots in
+/// the same frame, in the entry block (GCC, optimizing Clang) or
 /// where the branch rejoins (Clang -O0).  Such a spill reads no parameter: a
 /// caller passes exactly the variadic arguments it sets.  The vector argument
 /// registers spilled in the block a test of AL alone branches around are the
-/// save area's too, which \p SavesVectors reports: a caller passes the vector
+/// save area's too, which \p Effect records: a caller passes the vector
 /// arguments AL counts.  Go code has no such prologue: Go passes a variadic
 /// argument as a slice, and RAX is its first argument register, which
 /// `runtime.spillArgs` stores with R8 and R9 into consecutive words.
 std::set<std::pair<size_t, size_t>>
 findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
-                           const BodyBlockIndex &Blocks, bool &SavesVectors) {
+                           const BodyBlockIndex &Blocks,
+                           LocalRegisterEffect &Effect) {
   std::set<std::pair<size_t, size_t>> Spills;
-  SavesVectors = false;
   if (Img.Arch != Arch::X64 || Img.abiFormat() == BinaryFormat::COFF ||
       F.Blocks.empty() || isGoCode(Img, F.Blocks.front().StartAddr))
     return Spills;
@@ -259,10 +251,9 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
              (Op.Output.isReg() && gprFamilyOf(Img.Arch, Op.Output.Offset));
     });
   };
-  // The prologue in execution order: the entry block, then, when it branches
-  // around a block that writes no integer register and the two paths rejoin
-  // with no other way in, the join.
-  std::vector<size_t> Prologue{0};
+  // Visit the entry, the optional vector stores and their join in order.
+  // The skipped block leaves every integer register unchanged.
+  llvm::SmallVector<size_t, 3> Prologue{0};
   std::optional<size_t> VectorSpillBlock;
   const LowBlock &Entry = F.Blocks.front();
   if (Entry.Succs.size() == 2)
@@ -276,13 +267,45 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
             Blocks.indexOf(Skipped.Succs.front()) == Join &&
             Skipped.Preds.size() == 1 && F.Blocks[Join].Preds.size() == 2 &&
             !WritesGPR(Skipped)) {
+          Prologue.push_back(Around);
           Prologue.push_back(Join);
           VectorSpillBlock = Around;
           break;
         }
       }
-  std::array<unsigned, kX64GPRBytes / 8> Versions{};
-  std::map<uint64_t, Slot> TempSlots;
+  // Every nonempty integer suffix contains the last register. Without
+  // that store or a conditional vector save, no slot needs tracking.
+  const auto MaySpill = [&](size_t BI) {
+    for (const LowOp &Op : F.Blocks[BI].Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        break;
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          Op.Inputs[1].isReg() &&
+          (BI == VectorSpillBlock ||
+           (!Registers.empty() && Op.Inputs[1].Offset == Registers.back())))
+        return true;
+    }
+    return false;
+  };
+  if (!llvm::any_of(Prologue, MaySpill))
+    return Spills;
+  // An optimizing compiler can form the save area's address once in an
+  // argument register. Compare exact offsets from the entry stack pointer,
+  // including stores that still use the stack or frame pointer directly.
+  // Keep this local to the prologue: a variable offset would require the
+  // whole body's scalar range analysis and cannot establish a fixed slot.
+  const StackKey SP{false, TRI.StackPointer};
+  StackAddressFlow Flow(Img, F, SP);
+  StackState Frame{{SP, StackValue::at(0)}};
+  auto SlotOf = [&](const NdVar &V) { return stackValueOf(Frame, V).exact(); };
+  auto TrackAddress = [&](const LowOp &Op) {
+    if ((Op.Opcode == NdOp::COPY && Op.NumInputs == 1) ||
+        ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+         Op.NumInputs == 2 && Op.Inputs[1].isConst()))
+      Flow.compute(Op, Frame);
+    else
+      Flow.set(Frame, Op.Output, {});
+  };
   GPRFamilyMask Written = 0;
   bool ReadsVectorCount = false;
   // `test al, al` reads AL alone, where an alignment `push rax` reads RAX.
@@ -290,26 +313,12 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   std::vector<std::optional<Spill>> Stored(Registers.size());
   // The stack slots holding a register's incoming value, by family: GCC's
   // `push rax; pop rax` puts RAX back unchanged before `test al, al`.
-  std::map<std::tuple<unsigned, unsigned, int64_t>, unsigned> EntryValueSlots;
-  auto SlotOf = [&](const NdVar &V) -> std::optional<Slot> {
-    if (V.isTemp()) {
-      if (auto It = TempSlots.find(V.Offset); It != TempSlots.end())
-        return It->second;
-      return std::nullopt;
-    }
-    if (const auto Family = V.isReg() && V.Size == TRI.PointerSize
-                                ? gprFamilyOf(Img.Arch, V.Offset)
-                                : std::nullopt)
-      return Slot{*Family, Versions[*Family], 0};
-    return std::nullopt;
-  };
+  std::map<int64_t, unsigned> EntryValueSlots;
   // The temporaries a pop loads such an incoming value into, by family.
   std::map<uint64_t, unsigned> EntryValueTemps;
   auto EntryValueAt = [&](const NdVar &Address) -> std::optional<unsigned> {
     if (auto Slot = SlotOf(Address))
-      if (auto It = EntryValueSlots.find(
-              {Slot->Family, Slot->Version, Slot->Displacement});
-          It != EntryValueSlots.end())
+      if (auto It = EntryValueSlots.find(*Slot); It != EntryValueSlots.end())
         return It->second;
     return std::nullopt;
   };
@@ -317,26 +326,43 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
       gprFamilyOf(Img.Arch, x86reg::RAX);
   for (const size_t BI : Prologue) {
     const LowBlock &Block = F.Blocks[BI];
-    TempSlots.clear();
+    EntryValueTemps.clear();
+    std::erase_if(Frame, [](const auto &It) { return It.first.first; });
+    if (BI == VectorSpillBlock && !TestsAL)
+      continue;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const LowOp &Op = Block.Ops[I];
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
         break;
+      if (BI == VectorSpillBlock) {
+        if (Op.Output.isTemp())
+          TrackAddress(Op);
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
+            !Op.Inputs[1].isReg() || !SlotOf(Op.Inputs[0]))
+          continue;
+        if (const auto Family = registerFamilyOf(Img.Arch, Op.Inputs[1].Offset);
+            Family && Family->first >= kX64VectorFamilyBase &&
+            Family->first < kX64VectorFamilyBase + kX64VectorArgumentFamilies &&
+            Family->second == 0) {
+          Spills.insert({BI, I});
+          Effect.SavesVectorArguments = true;
+        }
+        continue;
+      }
       for (uint8_t In = 0; In < Op.NumInputs; ++In)
         if (Op.Inputs[In].isReg() && VectorCount &&
             gprFamilyOf(Img.Arch, Op.Inputs[In].Offset) == VectorCount &&
             !((Written >> *VectorCount) & 1)) {
           ReadsVectorCount = true;
-          TestsAL |=
-              Op.Inputs[In].Offset == x86reg::RAX && Op.Inputs[In].Size == 1;
+          TestsAL |= BI == 0 && Op.Inputs[In].Offset == x86reg::RAX &&
+                     Op.Inputs[In].Size == 1;
         }
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           Op.Inputs[1].isReg() && Op.Inputs[1].Size == TRI.PointerSize)
         if (const auto Family = gprFamilyOf(Img.Arch, Op.Inputs[1].Offset);
             Family && !((Written >> *Family) & 1))
           if (auto Address = SlotOf(Op.Inputs[0]))
-            EntryValueSlots[{Address->Family, Address->Version,
-                             Address->Displacement}] = *Family;
+            EntryValueSlots[*Address] = *Family;
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           Op.Inputs[1].isReg() && Op.Inputs[1].Size == TRI.PointerSize)
         for (size_t K = 0; K < Registers.size(); ++K)
@@ -344,28 +370,13 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
               !((Written >> (Registers[K] / 8)) & 1))
             if (auto Address = SlotOf(Op.Inputs[0]))
               Stored[K] = Spill{BI, I, *Address};
-      // The lifter forms an address in a temporary, `t = base; t = t + d`,
-      // and reuses the temporary in later instructions.
       if (Op.Output.isTemp()) {
         EntryValueTemps.erase(Op.Output.Offset);
         if (Op.Opcode == NdOp::LOAD && Op.NumInputs >= 1 &&
             Op.Output.Size == TRI.PointerSize)
           if (auto Family = EntryValueAt(Op.Inputs[0]))
             EntryValueTemps[Op.Output.Offset] = *Family;
-        std::optional<Slot> Address;
-        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
-          Address = SlotOf(Op.Inputs[0]);
-        else if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-                 Op.NumInputs == 2 && Op.Inputs[1].isConst())
-          if ((Address = SlotOf(Op.Inputs[0]))) {
-            const auto Constant = static_cast<int64_t>(Op.Inputs[1].Offset);
-            Address->Displacement +=
-                Op.Opcode == NdOp::INT_ADD ? Constant : -Constant;
-          }
-        if (Address && Op.Output.Size == TRI.PointerSize)
-          TempSlots[Op.Output.Offset] = *Address;
-        else
-          TempSlots.erase(Op.Output.Offset);
+        TrackAddress(Op);
       }
       if (Op.Output.isReg())
         if (const auto Family = gprFamilyOf(Img.Arch, Op.Output.Offset)) {
@@ -381,7 +392,7 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
           if (Reloaded == *Family && Op.Output.Size == TRI.PointerSize &&
               !((Written >> *Family) & 1))
             continue;
-          ++Versions[*Family];
+          TrackAddress(Op);
           Written |= GPRFamilyMask(1) << *Family;
         }
     }
@@ -393,30 +404,21 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   size_t First = Registers.size();
   while (First > 0 && Stored[First - 1]) {
     if (First < Registers.size()) {
-      const Slot &Lower = Stored[First - 1]->Address,
-                 &Upper = Stored[First]->Address;
-      if (Lower.Family != Upper.Family || Lower.Version != Upper.Version ||
-          Lower.Displacement + TRI.PointerSize != Upper.Displacement)
+      int64_t Next = 0;
+      if (llvm::AddOverflow(Stored[First - 1]->Displacement,
+                            int64_t(TRI.PointerSize), Next) ||
+          Next != Stored[First]->Displacement)
         break;
     }
     --First;
   }
   for (size_t K = First; K < Registers.size(); ++K)
     Spills.insert({Stored[K]->Block, Stored[K]->Op});
-  if (TestsAL && VectorSpillBlock) {
-    const LowBlock &Block = F.Blocks[*VectorSpillBlock];
-    for (size_t I = 0; I < Block.Ops.size(); ++I) {
-      const LowOp &Op = Block.Ops[I];
-      if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2 || !Op.Inputs[1].isReg())
-        continue;
-      if (const auto Family = registerFamilyOf(Img.Arch, Op.Inputs[1].Offset);
-          Family && Family->first >= kX64VectorFamilyBase &&
-          Family->second == 0) {
-        Spills.insert({*VectorSpillBlock, I});
-        SavesVectors = true;
-      }
-    }
-  }
+  // A later read of the whole RAX hides the initial AL test in a width
+  // summary. Keep the independently established integer suffix so a caller
+  // cannot treat the remaining reads as a fixed signature.
+  if (Effect.SavesVectorArguments && First > 0 && First < Registers.size())
+    Effect.VariadicFrom = static_cast<int>(First);
   return Spills;
 }
 
@@ -1428,7 +1430,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     Step.SlotRead = static_cast<int32_t>(Effect.SlotReads.size());
     Effect.SlotReads.push_back(std::move(Read));
   }
-  Effect.VariadicFrom = VariadicFrom;
+  if (HomeSlots)
+    Effect.VariadicFrom = VariadicFrom;
   Effect.UnknownStackReads |= Unknown;
   Effect.StackArgs = StackArgs;
   Effect.ExactStackArgs = ExactStackArgs;
@@ -3207,7 +3210,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
            Out.Offset < FPReturn + 16 && FPReturn < Out.Offset + Out.Size;
   };
   const std::set<std::pair<size_t, size_t>> SaveAreaSpills =
-      findRegisterSaveAreaSpills(Img, F, Blocks, Effect.SavesVectorArguments);
+      findRegisterSaveAreaSpills(Img, F, Blocks, Effect);
   // System V's AL: how many vector registers a call passes a variadic callee
   // that saves them, where the call's own setup loads a constant there.
   const size_t VectorArguments =

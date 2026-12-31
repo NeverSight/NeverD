@@ -1344,6 +1344,14 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   const auto StackPointer = Registers.StackPointer;
   const auto FirstStack =
       Registers.sourceIntegerArgumentLayout(Img.abiFormat()).Registers.size();
+  std::set<va_t> VariadicBodies;
+  if (!SetupArguments && Convention &&
+      Convention->VariadicVectorCountRegister &&
+      !Result.CallVariadicFrom.empty())
+    for (const auto &MF : Result.MedFuncs)
+      if (MF.IsVariadic && MF.VaStartNamedGPRs >= 0 &&
+          Result.CallVariadicFrom.count(MF.Entry))
+        VariadicBodies.insert(MF.Entry);
   const bool NeedsCallSetup =
       !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
         // A cold transfer can carry both parent-frame slots and registers.
@@ -1368,6 +1376,14 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
             if (Op.Opcode != NdOp::CALL)
               continue;
             if (Cold && Op.CalleeStackArgs > 0)
+              return true;
+            // A direct variadic call can pass a full incoming word after
+            // reading just its low bytes. Recover that use even in a unit
+            // with no indirect calls to trigger argument recovery.
+            if (!VariadicBodies.empty() && Op.VariadicVectorCount >= 0 &&
+                Op.NumInputs && Op.Inputs[0].isConst() && !Op.SourceCallHint &&
+                !Op.ExactArguments &&
+                VariadicBodies.count(Op.Inputs[0].ConstVal))
               return true;
             Direct = true;
             // A summary gives the last incoming stack position, not which

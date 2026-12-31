@@ -2173,6 +2173,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
              CallEntryReadGPRs && MOp.NumInputs == 1 && !GoStackCallee)
     if (auto R = CallEntryReadGPRs->find(ArgumentsKey);
         R != CallEntryReadGPRs->end() &&
+        !hasVariadicRegisterSaveArea(*Convention, CallVariadicFrom,
+                                     ArgumentsKey) &&
         !summaryListsNoParameters(*Convention, R->second, GoCallee)) {
       const bool VectorSlots = Convention->VectorArgumentsFromCalleeSummary &&
                                Convention->PositionalArgumentSlots;

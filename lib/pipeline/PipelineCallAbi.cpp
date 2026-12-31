@@ -93,6 +93,7 @@ void copyCallSignatureFacts(const PipelineResult &Source,
   COPY_SIGNATURE_FACT(CallBodyMayWriteGPRs);
   COPY_SIGNATURE_FACT(CallExitConstants);
   COPY_SIGNATURE_FACT(CallEntryReadGPRs);
+  COPY_SIGNATURE_FACT(CallVariadicFrom);
   COPY_SIGNATURE_FACT(CallUnreadGPRs);
   COPY_SIGNATURE_FACT(CallUnreadStackWords);
   COPY_SIGNATURE_FACT(CallEntryStackArgs);
@@ -233,6 +234,7 @@ bool OmittedCalleeMemo::Conversion::readsHold(
            Same(StackArgs, Read.StackArgs) &&
            (StackSlots.count(Key) != 0) == Read.StackSlot &&
            Same(Counts, Read.ArgumentCount) &&
+           Same(Result.CallVariadicFrom, Read.VariadicFrom) &&
            Same(Integer, Read.IntegerArguments) &&
            Same(Floating, Read.FloatingArguments) &&
            Same(Variadic, Read.VariadicArguments);
@@ -1561,8 +1563,13 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
       }
       // System V's model takes every register a variadic prologue saves: as
       // an omitted callee's signature it would make its callers pass
-      // registers they never set.
-      if (Conversion.Body->takesVectorArgumentRegisters())
+      // registers they never set. The entry can prove the saves even
+      // when the body has no va_start (e.g. a terminating error path).
+      if (Conversion.Body->takesVectorArgumentRegisters() ||
+          (Convention && !Conversion.Body->SourceParametersBound &&
+           hasVariadicRegisterSaveArea(
+               *Convention, &Result.CallVariadicFrom.get(), Target) &&
+           !Result.CallPrototypeArguments.count(Target)))
         continue;
       Signatures.push_back(Conversion.Body);
       if (Inspected <= DirectReads)
