@@ -31,6 +31,7 @@
 #include "../X86/WindowsStartup.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
+#include "../pass/LLVMC/LLVMCBitTests.h"
 #include "../pass/LLVMC/LLVMCItaniumExceptions.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
@@ -3041,32 +3042,13 @@ LLVMCWriter::deferredUnknownLowBit(const llvm::Value *Value) {
                                       : std::nullopt;
       }
     }
-  if (!Or || Or->getOpcode() != llvm::Instruction::Or)
-    return std::nullopt;
   // Recognize a disjoint concatenation of an incoming argument's bits and
   // an opaque high suffix. It is a transport of an unavailable whole value,
   // not an observation at the PHI edge or an instruction before a later use.
-  for (unsigned I = 0; I != 2; ++I) {
-    const auto *Low = llvm::dyn_cast<llvm::ZExtInst>(Or->getOperand(I));
-    const auto *Shift =
-        llvm::dyn_cast<llvm::BinaryOperator>(Or->getOperand(1 - I));
-    if (!Low || !Shift || Shift->getOpcode() != llvm::Instruction::Shl)
-      continue;
-    const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
-    const auto *High = llvm::dyn_cast<llvm::ZExtInst>(Shift->getOperand(0));
+  if (const auto *Low = llvmc::incomingArgumentPrefix(Value)) {
     const unsigned LowBits = Low->getSrcTy()->getIntegerBitWidth();
-    if (!Count || !High || Count->getLimitedValue() != LowBits ||
-        High->getSrcTy()->getIntegerBitWidth() + LowBits !=
-            Or->getType()->getIntegerBitWidth() ||
-        !llvm_source_unknown::isValue(High->getOperand(0)))
-      continue;
-    const llvm::Value *Known = Low->getOperand(0);
-    if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Known);
-        Cast && (llvm::isa<llvm::BitCastInst, llvm::PtrToIntInst>(Cast)))
-      Known = Cast->getOperand(0);
-    if (llvm::isa<llvm::Argument, llvm::ConstantInt>(Known))
-      return ObservedBits > LowBits ? std::optional<unsigned>(LowBits)
-                                    : std::nullopt;
+    return ObservedBits > LowBits ? std::optional<unsigned>(LowBits)
+                                  : std::nullopt;
   }
   return std::nullopt;
 }

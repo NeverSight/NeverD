@@ -13,9 +13,15 @@
 
 namespace llvm {
 class Function;
-}
+class Value;
+class ZExtInst;
+} // namespace llvm
 
 namespace neverd::llvmc {
+/// The low argument of an exact concatenation with an unavailable upper
+/// register. The enclosing value still requires an availability check.
+const llvm::ZExtInst *incomingArgumentPrefix(const llvm::Value *Value);
+
 // Retains complete word users and existing effectful producers. Exhaustion
 // leaves the remaining tests unchanged; it does not establish a bit value.
 bool simplifyBitTests(

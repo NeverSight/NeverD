@@ -1039,6 +1039,11 @@ check belongs to an observation, not the earlier copy: a later overwrite must
 still run. Proven low-bit projections do not acquire the complete carrier's
 availability requirement. This does not establish arbitrary missing bits or
 replace the source demand/slice analyses.
+For a PHI with both narrow and full-width readers, LLVMC projects the exact
+incoming parameter prefix before the merge. Two zero extensions and a shift
+by the prefix width that fills the carrier prove LLVM's `or disjoint` and
+`shl nuw` promises. They do not prove `shl nsw`, a nonnegative extension
+input, or an overlapping shift. The full-width reader retains its check.
 When LLVM-C proves a deferred copy cycle unobserved, it records the omitted
 transport alongside removing its availability flag. Declarations, statement
 rendering and control-flow layout share that omission; printing the abandoned

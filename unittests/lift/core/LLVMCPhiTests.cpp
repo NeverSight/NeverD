@@ -4,9 +4,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/backend/c/pass/LLVMC/LLVMCBitTests.h"
 #include "../../../lib/backend/c/pass/LLVMC/LLVMCLoopPhases.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
 
@@ -271,6 +273,77 @@ int main(void) {
   return 0;
 }
 )");
+}
+
+TEST(LLVMCValues, DisjointArgumentPhiKeepsTheKnownPrefix) {
+  using namespace llvm;
+  LLVMContext Context;
+  Module M("incoming-words", Context);
+  IRBuilder<> B(Context);
+  auto *I32 = B.getInt32Ty(), *I64 = B.getInt64Ty();
+  auto *F = Function::Create(FunctionType::get(I64, {I32, I32, I32}, false),
+                             Function::ExternalLinkage, "pick_word", M);
+  auto *Entry = BasicBlock::Create(Context, "entry", F);
+  auto *Saved = BasicBlock::Create(Context, "saved", F);
+  auto *Join = BasicBlock::Create(Context, "join", F);
+  auto *Word = BasicBlock::Create(Context, "word", F);
+  auto *Whole = BasicBlock::Create(Context, "whole", F);
+  B.SetInsertPoint(Entry);
+  auto *High = neverd::llvm_source_unknown::create(B, I32);
+  auto *Shift = B.CreateShl(B.CreateZExt(High, I64), 32, "", /*HasNUW=*/true);
+  auto *Incoming = B.CreateDisjointOr(Shift, B.CreateZExt(F->getArg(0), I64));
+  B.CreateCondBr(B.CreateIsNotNull(F->getArg(1)), Saved, Join);
+  B.SetInsertPoint(Saved);
+  B.CreateBr(Join);
+  B.SetInsertPoint(Join);
+  auto *Carrier = B.CreatePHI(I64, 2);
+  Carrier->addIncoming(Incoming, Entry);
+  Carrier->addIncoming(B.getInt64(0x1122334455667788ULL), Saved);
+  B.CreateCondBr(B.CreateIsNotNull(F->getArg(2)), Whole, Word);
+  B.SetInsertPoint(Whole);
+  B.CreateRet(Carrier);
+  B.SetInsertPoint(Word);
+  B.CreateRet(B.CreateZExt(B.CreateTrunc(Carrier, I32), I64));
+  ASSERT_FALSE(verifyModule(M, &errs()));
+  std::string Source;
+  raw_string_ostream OS(Source);
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+  // Observing the entire incoming value must still fail.
+  EXPECT_NE(Source.find("__builtin_trap"), std::string::npos) << Source;
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source + R"c(
+int main(void) {
+  return pick_word(0xf1203040U, 0, 0) != 0xf1203040U ||
+         pick_word(7, 1, 0) != 0x55667788U ||
+         pick_word(7, 1, 1) != 0x1122334455667788ULL;
+}
+)c",
+                  Level);
+}
+
+TEST(LLVMCValues, AShiftPromiseCannotSupplyMissingArgumentBits) {
+  using namespace llvm;
+  for (unsigned Count : {31u, 32u}) {
+    LLVMContext Context;
+    Module M("unproved-shift", Context);
+    IRBuilder<> B(Context);
+    auto *I32 = B.getInt32Ty(), *I64 = B.getInt64Ty();
+    auto *F = Function::Create(FunctionType::get(I32, {I32}, false),
+                               Function::ExternalLinkage, "read_bits", M);
+    B.SetInsertPoint(BasicBlock::Create(Context, "entry", F));
+    auto *High = neverd::llvm_source_unknown::create(B, I32);
+    // 31 leaves an overlap. At 32, nuw is proved but nsw is not.
+    auto *Shift = B.CreateShl(B.CreateZExt(High, I64), Count, "",
+                              /*HasNUW=*/true, /*HasNSW=*/Count == 32);
+    auto *Bits = B.CreateDisjointOr(B.CreateZExt(F->getArg(0), I64), Shift);
+    auto *Slice = B.CreateTrunc(Bits, I32);
+    auto *Return = B.CreateRet(Slice);
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    EXPECT_FALSE(neverd::llvmc::simplifyIntegerSlices(*F));
+    EXPECT_EQ(Return->getReturnValue(), Slice);
+  }
 }
 
 TEST(LLVMCValues, IndependentLoopPhiUpdatesNeedNoSnapshotLocals) {
