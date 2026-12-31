@@ -858,6 +858,10 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
   auto isBsrBsfPreserve = [&](const MedOp &Op) {
     if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3)
       return false;
+    const MedVar &Old = Op.Inputs[1];
+    if (Old.Kind == MedVar::Reg && Op.Output.Kind == MedVar::Reg &&
+        Old.RegOff != Op.Output.RegOff)
+      return false;
     const MedOp *Comp = findDef(Op.Inputs[2]);
     if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs != 2 ||
         Comp->Addr != Op.Addr)

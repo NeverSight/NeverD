@@ -86,6 +86,18 @@ static const std::vector<RoundTripTC> kX86 = {
    "static unsigned cpr_h(unsigned x,unsigned preserve){\n"
    "  return x ? (unsigned)(31-__builtin_clz(x)) : preserve; }\n",
    {0xBCDEFu}, "BsrParamReg", 2},
+
+  // End on a zero source. One more iteration can hide a lost preserve
+  // argument because the next odd input has no trailing zeros.
+  {"ctz_ternary_preserve",
+   "static unsigned scan(unsigned x,unsigned keep) __attribute__((regparm(2),noinline));\n"
+   "int f(int a){ unsigned acc=(unsigned)a|1u;\n"
+   "  for(int i=0;i<49;i++){ unsigned x=((i&3)==0)?0u:(acc^(unsigned)i);\n"
+   "    acc=scan(x,acc)*131u+(unsigned)i; }\n"
+   "  return (int)acc; }\n"
+   "static unsigned scan(unsigned x,unsigned keep){\n"
+   "  return x ? (unsigned)__builtin_ctz(x) : keep; }\n",
+   {0xBCDEFu}, "BsrParamReg", 2},
 };
 // clang-format on
 

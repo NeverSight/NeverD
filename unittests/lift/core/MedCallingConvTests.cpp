@@ -10116,6 +10116,39 @@ MedFunc makeX86PartialWriteScratchFlow(bool UseMaskMerge, bool ConsumeFullValue,
   return Func;
 }
 
+TEST(MedCallingConvValueFlow, KeepsAConditionalMoveAfterABitScan) {
+  MedFunc F;
+  auto &B = F.Blocks.emplace_back();
+  const auto Src = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+  const auto Old = reg(2, 0, 4, x86reg::RDX, Arch::X86);
+  const auto Zero = temp(3, 0, 1, Arch::X86);
+  const auto Count = temp(4, 0, 4, Arch::X86);
+  const auto Bit = temp(5, 0, 4, Arch::X86);
+  addLiveIn(B, Src);
+  addLiveIn(B, Old);
+  B.Ops.push_back(binary(NdOp::INT_EQUAL, Zero, Src, MedVar::makeConst(0, 4)));
+  B.Ops.push_back(unary(NdOp::LZCOUNT, Count, Src));
+  B.Ops.push_back(binary(NdOp::INT_SUB, Bit, MedVar::makeConst(31, 4), Count));
+  auto &Choose = B.Ops.emplace_back();
+  Choose.Opcode = NdOp::SELECT;
+  Choose.addInput(Zero);
+  Choose.addInput(Old);
+  Choose.addInput(Bit);
+  Choose.Output = reg(2, 1, 4, x86reg::RDX, Arch::X86);
+  // bsr %ecx, %edx at offset zero preserves its own destination.
+  EXPECT_TRUE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RCX));
+
+  // The same expression after folding a conditional move can preserve a
+  // real argument. Its instruction or its destination distinguishes it.
+  Choose.Addr = 3;
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  Choose.Output = reg(6, 1, 4, x86reg::RAX, Arch::X86);
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  Choose.Addr = 0;
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+}
+
 TEST(MedCallingConvValueFlow, DistinguishesConcatLaneScratchFromFullUse) {
   EXPECT_TRUE(liveInOnlyFeedsScratch(
       makeX86PartialWriteScratchFlow(false, false), x86reg::RCX));
