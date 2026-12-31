@@ -288,7 +288,11 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
       0x3e000183, 0x35000000,             // orx $3,$3; bi $0
       0x3f810183, 0x35000000,             // rotqbyi $3,$3,4; bi $0
       0x3e000205, 0x18014183, 0x35000000, // orx $5,$4; a $3,$3,$5; bi $0
-      0x18010183, 0x3e000183, 0x35000000  // a $3,$3,$4; orx $3,$3; bi $0
+      0x18010183, 0x3e000183, 0x35000000, // a $3,$3,$4; orx $3,$3; bi $0
+      // orx $12,$4 is dead. Keep r4 only where r5 is an argument.
+      0x3e00020c, 0x1c004183, 0x35000000, // ai $3,$3,1; bi $0
+      0x3e00020c, 0x3e000183, 0x35000000, // orx $3,$3; bi $0
+      0x3e00020c, 0x18014183, 0x35000000  // a $3,$3,$5; bi $0
   };
   File.Sections[1].sh_size = sizeof(Code);
   File.Programs[0].p_filesz = File.Text.size();
@@ -309,6 +313,9 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
   Add(8, 8, "second_word");
   Add(16, 12, "mixed");
   Add(28, 12, "sum_words");
+  Add(40, 12, "discarded");
+  Add(52, 12, "discarded_packed");
+  Add(64, 12, "gap");
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     PipelineOptions Options;
@@ -318,13 +325,18 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
     llvm::LLVMContext Context;
     auto R = Pipeline().run(*Image, Context, Options);
     ASSERT_TRUE(R.Success) << R.Error;
-    ASSERT_EQ(R.MedFuncs.size(), 4u);
+    ASSERT_EQ(R.MedFuncs.size(), 7u);
     for (const auto &F : R.MedFuncs) {
-      ASSERT_EQ(F.Params.size(), F.Entry < 16 ? 1u : 2u) << F.Name;
+      const unsigned Count = F.Name == "gap"                              ? 3u
+                             : F.Name == "mixed" || F.Name == "sum_words" ? 2u
+                                                                          : 1u;
+      ASSERT_EQ(F.Params.size(), Count) << F.Name;
+      ASSERT_EQ(F.TypedParams.size(), Count) << F.Name;
       ASSERT_TRUE(F.ReturnType);
       EXPECT_EQ(F.ReturnType->Size, spu::kWordBytes) << F.Name;
       for (unsigned I = 0; I < F.Params.size(); ++I) {
-        const bool Scalar = F.Name == "mixed" && !I;
+        const bool Scalar = F.Name == "gap" || F.Name == "discarded" ||
+                            (F.Name == "mixed" && !I);
         EXPECT_EQ(F.Params[I].Size,
                   Scalar ? spu::kWordBytes : spu::kQuadwordBytes)
             << F.Name;
@@ -338,6 +350,9 @@ int main(void) {
         if ((uint32_t)reduce_words(arg) != v ||
             (uint32_t)second_word(arg) != (i==1?v:0) ||
             (uint32_t)mixed(19,arg) != v+19 ||
+            (uint32_t)discarded(v) != v+1 ||
+            (uint32_t)discarded_packed(arg) != v ||
+            (uint32_t)gap(v,v+1,19) != v+19 ||
             (uint32_t)sum_words(arg, arg) != v+v ||
             (uint32_t)sum_words(arg, (unsigned __int128)(0u-v)<<((3-i)*32)) != 0)
             return 1;

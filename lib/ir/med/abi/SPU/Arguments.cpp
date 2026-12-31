@@ -89,10 +89,29 @@ void recoverLeaf(MedFunc &Func) {
     }
   }
   Demand.settle(Func, Ops.size());
+  // Register discovery also sees the inputs of unused computations.
+  // Drop only a trailing run of dead positions. A gap before a later
+  // input still occupies an argument register, whatever its width.
   std::bitset<kArgumentCount> Packed;
-  for (const auto &Op : Entries)
-    if (Nonpreferred(Op) && Demand.reads(Op.Output))
-      Packed.set(position(Op.Output.RegOff));
+  unsigned Count = 0;
+  for (const auto &Op : Entries) {
+    const auto I = position(Op.Output.RegOff);
+    if (I >= Func.Params.size() || !Demand.reads(Op.Output))
+      continue;
+    Count = std::max(Count, I + 1);
+    if (Nonpreferred(Op))
+      Packed.set(I);
+  }
+  if (Result && Count < Func.Params.size()) {
+    for (unsigned I = Count; I < Func.Params.size(); ++I) {
+      const auto &P = Func.Params[I];
+      if (P.RegOff != word(kFirstArgument + I) || P.Size != kWordBytes ||
+          Demand.reads(P))
+        return;
+    }
+    Func.Params.resize(Count);
+    Func.TypedParams.resize(Count);
+  }
   if (Packed.none())
     return;
   auto Next = freshMedIdentities(Func).first;
