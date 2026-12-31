@@ -690,6 +690,114 @@ TEST(FastDecompile, ALocalSizeHintDoesNotLimitTheWalk) {
   }
 }
 
+TEST(FastDecompile, IndependentWalkStopsAtCachedTransfers) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {0xe8, 7,    0,    0, 0, 0xc3, // call target; ret
+                              0xff, 0xd0, 0xc3,             // call rax; ret
+                              0x75, 1,    0xc3,             // jne target; ret
+                              0xc3};                        // target
+  const va_t Entries[] = {Entry, Entry + 6, Entry + 9, Entry + 12};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::X64Templates::Table Table;
+  const auto Registers = fast::registerModel(Image);
+  fast::X64Templates Maker;
+  Maker.enable(Image, nullptr, &Table, std::nullopt, &Registers);
+  ASSERT_TRUE(Table);
+  EXPECT_EQ(Table->MarkedFor, &Registers);
+  for (const va_t At : {Entry, Entry + 6, Entry + 9}) {
+    SCOPED_TRACE(At);
+    fast::ExploredFunction Function;
+    {
+      fast::FunctionExplorer Seed(Image, Entries, Owners, NoReturn);
+      Seed.shareTemplates(Table);
+      Seed.explore(At, Function);
+      ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    }
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    size_t Budget = 3;
+    Reader.setReadBudget(&Budget, nullptr, fast::ViewRead::Independent);
+    Reader.shareTemplates(Table);
+    Reader.explore(At, Function);
+    EXPECT_TRUE(Function.Instructions.empty());
+    EXPECT_NE(Function.Refusal.find("whole-program"), std::string::npos);
+    EXPECT_EQ(Budget, 2u);
+
+    Budget = 3;
+    Reader.setReadBudget(&Budget, nullptr, fast::ViewRead::Preview);
+    Reader.explore(At, Function);
+    ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::ExploredFunction Expected;
+    size_t Left = 3;
+    Plain.setReadBudget(&Left, nullptr, fast::ViewRead::Preview);
+    Plain.explore(At, Expected);
+    ASSERT_TRUE(Expected.Refusal.empty()) << Expected.Refusal;
+    ASSERT_EQ(Function.Instructions.size(), Expected.Instructions.size());
+    // A conditional exit can also synthesize a separate transfer.
+    ASSERT_FALSE(Function.Instructions.empty());
+    for (size_t I = 0; I < Function.Instructions.size(); ++I) {
+      EXPECT_EQ(Function.Instructions[I].Address,
+                Expected.Instructions[I].Address);
+      EXPECT_EQ(Function.Instructions[I].Leaves,
+                Expected.Instructions[I].Leaves);
+      EXPECT_EQ(Function.Instructions[I].Target,
+                Expected.Instructions[I].Target);
+    }
+    EXPECT_EQ(Budget, Left);
+    EXPECT_EQ(Budget, 1u);
+  }
+  EXPECT_EQ(Table->Arenas.size(), 1u);
+}
+
+TEST(FastDecompile, PreparedPagesKeepTargetsAndArgumentsLocalToTheWalk) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  const fast::FastViewReader Reader(Image, Listed);
+  const auto Check = [](const fast::FastFunctionText &Got,
+                        const fast::FastFunctionText &Want) {
+    EXPECT_EQ(Got.Entry, Want.Entry);
+    EXPECT_EQ(Got.Text, Want.Text);
+    EXPECT_EQ(Got.LeftOut, Want.LeftOut);
+    EXPECT_EQ(Got.Partial, Want.Partial);
+    EXPECT_EQ(Got.Instructions, Want.Instructions);
+    EXPECT_EQ(Got.Lines, Want.Lines);
+  };
+  for (const va_t At :
+       {AddOne, Caller, Tail, Either, SumList, Caller, AddOne}) {
+    SCOPED_TRACE(At);
+    const fast::FastViewReader Fresh(Image, Listed);
+    for (const bool Preview : {false, true}) {
+      auto Want =
+          Preview ? Fresh.preview(At)
+                  : fast::fastDecompileIndependentFunction(Image, Listed, At);
+      auto Got = Preview ? Reader.preview(At) : Reader.read(At);
+      ASSERT_TRUE(bool(Want)) << llvm::toString(Want.takeError());
+      ASSERT_TRUE(bool(Got)) << llvm::toString(Got.takeError());
+      ASSERT_EQ(Got->has_value(), Want->has_value());
+      if (*Want)
+        Check(**Got, **Want);
+    }
+    fast::FastDecompileOutput Local, Standalone;
+    auto Error = llvm::joinErrors(
+        Reader.readLocal(At, Local),
+        fast::fastDecompileFunction(Image, Listed, At, Standalone));
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Local.Functions.size(), 1u);
+    ASSERT_EQ(Standalone.Functions.size(), 1u);
+    EXPECT_EQ(Local.Heading, Standalone.Heading);
+    Check(Local.Functions.front(), Standalone.Functions.front());
+  }
+}
+
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // Fill both the primary and the alternate bucket for this key.

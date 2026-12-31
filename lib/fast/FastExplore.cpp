@@ -1070,6 +1070,14 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Refuse("the foreground FAST instruction budget was reached");
   };
 
+  const auto NeedsProgram = [&](const ExploredInstruction &Insn) {
+    return Request == ViewRead::Independent && !Listing &&
+           Insn.preventsIndependentRead();
+  };
+  const auto RefuseProgram = [&] {
+    Refuse("the transfer needs a whole-program FAST reading");
+  };
+
   // Whether a conditional jump of the walk leads to another function.
   bool LeavesUnderCondition = false;
   size_t StoreChecksLeft = limits::kMaxStoreEntryChecks;
@@ -1289,6 +1297,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
           if (Opcode == NdOp::CALL) {
             DirectCall(Insn, Control.Target);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.CallNeverReturns)
               break;
           } else {
@@ -1296,6 +1306,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
                                                  : Transfer::ConditionalJump;
             FollowTarget(Insn, std::nullopt);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.Leaves == Transfer::Jump)
               break;
           }
@@ -1335,6 +1347,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Function.WritesVectors |= Slot->WritesVector;
           Insn.Intrinsic = Slot->Intrinsic;
           Insn.Calls = Slot->CallsIndirectly;
+          if (NeedsProgram(Insn))
+            return RefuseProgram();
           if (Insn.Calls && IsEndingSite(Cur)) {
             Insn.CallNeverReturns = true;
             break;
@@ -2143,9 +2157,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return;
       // No later evaluation can make this an independent page. Keep the
       // final check as well for fall-throughs and instructions added in runs.
-      if (Request == ViewRead::Independent && !Listing &&
-          Insn.preventsIndependentRead())
-        return Refuse("the transfer needs a whole-program FAST reading");
+      if (NeedsProgram(Insn))
+        return RefuseProgram();
       // An operation written in place of a lifted one has no address, and
       // belongs to this instruction alone.
       const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(

@@ -240,8 +240,9 @@ public:
   static constexpr size_t Slots = ScalarLiftSlots + X64ControlSlots;
   static_assert(limits::kX86TemplateIndexBits <= limits::kX64TemplateIndexBits);
   struct Storage {
-    Storage(bool Wide, bool BindImmediates, uint64_t CodeBytes)
-        : IndexBits(Wide ? indexBits(CodeBytes)
+    Storage(bool Wide, bool BindImmediates, uint64_t CodeBytes,
+            const RegisterModel *ViewModel = nullptr)
+        : IndexBits(Wide ? indexBits(CodeBytes, ViewModel != nullptr)
                          : limits::kX86TemplateIndexBits),
           Entries(std::make_unique<Entry[]>(scalarCount() + X64ControlSlots)),
           Controls(Entries.get() + scalarCount()),
@@ -250,7 +251,8 @@ public:
           KeptAtOnce(CodeBytes / limits::kX64TemplateCodeBytes <= scalarCount()
                          ? slotCount()
                          : slotCount() / limits::kX64TemplateOpenShare),
-          Wide(Wide), BindImmediates(BindImmediates) {}
+          MarkedFor(ViewModel), ForPages(ViewModel != nullptr), Wide(Wide),
+          BindImmediates(BindImmediates) {}
 
     size_t scalarCount() const {
       return (size_t{1} << IndexBits) * limits::kX64TemplateWays;
@@ -278,12 +280,17 @@ public:
 
     // A small image has few lifts to keep, and a table of every worker's
     // first reading that is mostly left empty would still be written once.
-    static unsigned indexBits(uint64_t CodeBytes) {
+    static unsigned indexBits(uint64_t CodeBytes, bool ForPages) {
+      static_assert(limits::kMinX64TemplateIndexBits <=
+                        limits::kX64ViewTemplateIndexBits &&
+                    limits::kX64ViewTemplateIndexBits <=
+                        limits::kX64TemplateIndexBits);
       const uint64_t Buckets = CodeBytes / (limits::kX64TemplateCodeBytes *
                                             limits::kX64TemplateWays);
       return std::clamp(static_cast<unsigned>(llvm::Log2_64_Ceil(Buckets | 1)),
                         limits::kMinX64TemplateIndexBits,
-                        limits::kX64TemplateIndexBits);
+                        ForPages ? limits::kX64ViewTemplateIndexBits
+                                 : limits::kX64TemplateIndexBits);
     }
 
     // Lifts write few different sets of registers. An entry names its own by
@@ -307,8 +314,8 @@ public:
       return 0;
     }
 
-    // A worker allocates from its own arena. The table retains all of
-    // them until the final reader releases its references.
+    // Keep one arena per whole-image worker, or one for all readers of
+    // a prepared view. The last reference releases the table and arenas.
     std::mutex Lock;
     std::deque<llvm::BumpPtrAllocator> Arenas;
     const unsigned IndexBits;
@@ -328,7 +335,10 @@ public:
     // instruction of the code can have a slot. A larger image fills its table,
     // and what comes after the first of its lifts has to recur.
     const size_t KeptAtOnce;
-    const RegisterModel *MarkedFor = nullptr;
+    // A view publishes the table with its immutable register model already
+    // attached. Separate page readers do not share a walk storage lock.
+    const RegisterModel *MarkedFor;
+    const bool ForPages;
     const bool Wide;
     const bool BindImmediates;
     std::array<uint64_t, 256> WriteSets{};
@@ -339,8 +349,13 @@ public:
   // A standalone explorer allocates its own table on its first walk.
   void enable(const BinaryImage &Image, const size_t *Budget,
               Table *Shared = nullptr,
-              std::optional<uint64_t> LocalBytes = std::nullopt) {
-    if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Budget ||
+              std::optional<uint64_t> LocalBytes = std::nullopt,
+              const RegisterModel *ViewModel = nullptr) {
+    // A budgeted walk may borrow the prepared viewer's table. It must
+    // never allocate its own or borrow one from a whole-program reading.
+    if (Budget && (!Shared || !*Shared || !(*Shared)->ForPages))
+      return;
+    if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) ||
         Image.IsRelocatable || !Image.I386GOTPCFields.empty() ||
         !Image.AmbiguousI386GOTPCFields.empty() ||
         !Image.AmbiguousI386GOTOFFFields.empty())
@@ -355,7 +370,7 @@ public:
       uint64_t Bytes = codeBytes(Image);
       if (Wide && LocalBytes)
         Bytes = std::min(Bytes, *LocalBytes);
-      Owner = std::make_shared<Storage>(Wide, BindImmediates, Bytes);
+      Owner = std::make_shared<Storage>(Wide, BindImmediates, Bytes, ViewModel);
     }
     if (Owner->Wide != Wide || Owner->BindImmediates != BindImmediates)
       return;
@@ -365,7 +380,7 @@ public:
     if (Shared)
       Published = Owner;
   }
-  /// Only workers of the same reading can retain operations by reference.
+  /// Only workers sharing a table can retain operations by reference.
   const Table &published() const { return Published; }
   bool enabled() const { return Cache != nullptr; }
 
@@ -983,7 +998,16 @@ private:
     static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
     static_assert(std::is_trivially_destructible_v<WalkOp> &&
                   std::is_trivially_destructible_v<WalkVar>);
-    if (!LiftArena) {
+    // Page workers are short-lived. Keep a single arena for their table
+    // instead of retaining one allocator per request that adds a lift.
+    // Only the publishing path takes the lock.
+    std::unique_lock<std::mutex> PageLock(Cache->Lock, std::defer_lock);
+    if (Cache->ForPages) {
+      PageLock.lock();
+      if (Cache->Arenas.empty())
+        Cache->Arenas.emplace_back();
+      LiftArena = &Cache->Arenas.front();
+    } else if (!LiftArena) {
       std::lock_guard Hold(Cache->Lock);
       LiftArena = &Cache->Arenas.emplace_back();
     }
