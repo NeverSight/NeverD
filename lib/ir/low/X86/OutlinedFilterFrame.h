@@ -51,10 +51,13 @@ struct OutlinedFilterUse {
 
 /// What the filter whose code is \p Blocks, entered at \p Root, does with the
 /// frame, when the runtime enters it with EBP at \p RuntimeFrame from the
-/// function's frame pointer.  Nothing when following it takes too much work.
+/// function's frame pointer. Nothing when following it takes too much work.
+/// PrivateLocals requires straight-line filters, identified destinations
+/// for every write and a separate proof that calls take no register inputs.
 std::optional<std::vector<OutlinedFilterUse>>
 outlinedFilterUses(llvm::ArrayRef<const LowBlock *> Blocks,
-                   const LowBlock &Root, int64_t RuntimeFrame);
+                   const LowBlock &Root, int64_t RuntimeFrame,
+                   bool PrivateLocals = false);
 
 } // namespace neverd::x86_registration
 

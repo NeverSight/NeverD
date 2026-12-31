@@ -131,6 +131,12 @@ both_filters(volatile unsigned *P, volatile Word Key, unsigned Replace) {
 
 int main(void) {
   unsigned Good = 11;
+  volatile unsigned *Bad = (volatile unsigned *)16;
+#if defined(_M_IX86)
+  Word Normal = both_filters(&Good, 0x1122334455667788ULL, 0);
+  printf("normal %x %x %x\n", (unsigned)Normal, (unsigned)(Normal >> 32),
+         Observed);
+#else
   for (unsigned I = 0; I < 2; ++I) {
     volatile unsigned *P = I ? (volatile unsigned *)16 : &Good;
     unsigned Count = count(P, 5);
@@ -145,11 +151,11 @@ int main(void) {
     Result = unwind(P, 5);
     printf("unwind %u %u\n", Result, Observed);
   }
-  volatile unsigned *Bad = (volatile unsigned *)16;
   unsigned OriginalByte = partial(Bad, 0x11223344, 0);
   unsigned FirstByte = Observed;
   unsigned FinalByte = partial(Bad, 0x11223344, 1);
   printf("byte %x %x %x %x\n", OriginalByte, FirstByte, FinalByte, Observed);
+#endif
   Word Initial = both_filters(Bad, 0x1122334455667788ULL, 0);
   unsigned First = Observed;
   Word Changed = both_filters(Bad, 0x1122334455667788ULL, 1);

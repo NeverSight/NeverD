@@ -32697,6 +32697,18 @@ LLVM backend follows the words independently through a registration unlink,
 stopping at a join without the required PHI, an exceptional predecessor
 or a clobbering call.
 
+For Win32 EH3 with an aligned local allocation, clang-cl keeps the incoming
+arguments relative to EBP and addresses locals through ESI. The dispatcher
+supplies a third coordinate, sixteen bytes above the registration record.
+The display pass can remove the alignment padding from its copy of the
+function when the installer, saved parent EBP, saved ESP and handler reloads
+agree. It proves that accesses stay within private locals or the disjoint
+incoming argument area. An address escaping to a filter or a callee, a
+partial use of a saved register, or a call outside the checked leaf
+contracts prevents the change. The source view then uses a fixed offset
+from the entry frame for ESI. The native graph retains the original
+alignment and registration offsets.
+
 Both C routes use `RegistrationDisplay.h`
 for the exception-pointer cell's frame coordinate. The catchpad carries the
 helper and capture allocas, which LLVMC

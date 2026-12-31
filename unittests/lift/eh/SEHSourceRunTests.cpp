@@ -387,6 +387,18 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
   }
 }
 
+TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_shared_values.c"},
+         "normal b 0 0\n"
+         "high 55667788 1122ee44 1122ee44 55667788 4433ee11 4433ee11",
+         Level,
+         Machine::X86});
+  }
+}
+
 TEST(SEHSourceRuns, OutOfLineFiltersReadOnlyTheirInstallersFrame) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);

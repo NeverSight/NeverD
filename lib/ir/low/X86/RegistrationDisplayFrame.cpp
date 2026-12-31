@@ -31,6 +31,7 @@
 
 #include "OutlinedFilterFrame.h"
 #include "RegistrationABIPrivate.h"
+#include "RegistrationAddress.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/RegistrationDisplay.h"
@@ -321,6 +322,11 @@ private:
   std::optional<int64_t> SharedSave;
   /// How far below the frame's EBP the runtime's is.
   int64_t RuntimeBias = 0;
+  const NdVar LocalBase = NdVar::reg(x86reg::RSI, sizeof(uint32_t));
+  std::set<uint64_t> InstallerAliases;
+  /// A place for the private local area in the source frame. Padding
+  /// between that area and the saved registers varies at run time.
+  std::optional<int64_t> LocalOffset;
   size_t AccessBudget = limits::kMaxRegistrationEHStateWork;
 
   /// The blocks of the filters clang-cl compiled to functions of their own, in
@@ -542,6 +548,11 @@ private:
           if (!Installed &&
               Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
             Installed = Op.Addr;
+            if (LocalOffset)
+              for (const auto Reg : {x86reg::RAX, x86reg::RCX, x86reg::RDX,
+                                     x86reg::RBX, x86reg::RDI})
+                if (Known.count(locationOf(NdVar::reg(Reg, sizeof(uint32_t)))))
+                  InstallerAliases.insert(Reg);
             if (const auto Record = Known.find(locationOf(Op.Inputs[1]));
                 Record != Known.end())
               InstalledRecord = Record->second;
@@ -564,6 +575,9 @@ private:
         }
         if (Op.Output.isReg())
           Written.insert(locationOf(Op.Output));
+        if (LocalOffset && Op.Addr == Chain.RealignedFrame->DefinitionVA &&
+            Op.Output == LocalBase && Known.count(locationOf(FP)))
+          Known[locationOf(SP)] = Known.at(locationOf(FP)) + *LocalOffset;
         note(Op, Known);
       }
       const auto Next = Block->Succs.size() == 1
@@ -574,10 +588,354 @@ private:
     return Known;
   }
 
+  enum class LeafInput { ECX, StackWord, FilterWords };
+
+  /// A scratch register can hold an address into the installation even
+  /// at a call. Check the leaf's reads independently of its stack balance.
+  /// It can take ECX or the outgoing word, or the filter's two words.
+  bool ignoresLocalBase(const LowOp &Call, LeafInput Input,
+                        size_t &Work) const {
+    if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+        !Call.Inputs[0].isConst())
+      return false;
+    const va_t Target = Call.Inputs[0].Offset;
+    if (!registration_abi::isPlainRegistrationCalleeEntry(*Image, Target) ||
+        getCheckedX86CalleeStackPop(*Image, Target, &Work) != 0)
+      return false;
+    const auto F =
+        registration_abi::readPlainCalleeGraph(*Image, Target, "aligned-local");
+    std::vector<ExceptionAddressRange> Code;
+    if (!F || F->Blocks.size() != 1 ||
+        !registration_abi::collectCalleeCodeRanges(*F, *Image, Work, Code))
+      return false;
+    const auto &Body = F->Blocks.front();
+    if (!Body.Succs.empty() || Body.Ops.empty() ||
+        Body.Ops.back().Opcode != NdOp::RETURN)
+      return false;
+    constexpr int64_t Word = sizeof(uint32_t);
+    constexpr uint8_t Setup[] = {0x55, 0x89, 0xe5}; // push ebp; mov ebp,esp
+    const bool Framed = Input != LeafInput::ECX;
+    const int64_t Arguments = Input == LeafInput::FilterWords ? 2 : 1;
+    const va_t Begin = Target + (Framed ? sizeof(Setup) : 0);
+    const va_t Past = Body.EndAddr - (Framed ? 2 : 1);
+    if (Body.StartAddr != Target || Begin >= Past || Body.EndAddr <= Past ||
+        Body.Ops.back().Addr != Body.EndAddr - 1)
+      return false;
+    const auto *Exit = codeAt(Past, Body.EndAddr - Past);
+    if (!Exit || Exit[Body.EndAddr - Past - 1] != 0xc3)
+      return false;
+    if (Framed) {
+      const auto *Entry = codeAt(Target, sizeof(Setup));
+      if (!Entry || !std::equal(std::begin(Setup), std::end(Setup), Entry) ||
+          Exit[0] != 0x5d || llvm::none_of(Body.Ops, [&](const LowOp &Op) {
+            return Op.Addr == Past && Op.Output == FP;
+          }))
+        return false;
+    }
+    std::map<Location, int64_t> Incoming;
+    va_t Instruction = InvalidVA;
+    NdVar Carrier;
+    std::optional<uint32_t> Address;
+    std::set<uint64_t> Defined;
+    for (const LowOp &Op : Body.Ops) {
+      if (Op.Addr < Begin || Op.Addr >= Past)
+        continue;
+      if (!registration_abi::chargeCalleeWork(Work, 1) || isCall(Op) ||
+          Op.Opcode == NdOp::INTRINSIC || writes(Op, LocalBase) ||
+          writes(Op, SP) || writes(Op, FP) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      if (Op.Addr != Instruction) {
+        Incoming = {{locationOf(FP), 0}};
+        Address.reset();
+        Instruction = Op.Addr;
+      }
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        if (overlaps(V, SP) || (overlaps(V, FP) && (!Framed || V.Size != Word)))
+          return false;
+        const auto It = Incoming.find(locationOf(V));
+        if (It == Incoming.end())
+          continue;
+        if (I || !Framed)
+          return false;
+        if (Op.Opcode == NdOp::LOAD) {
+          if (It->second < 2 * Word ||
+              It->second + Op.Output.Size > (2 + Arguments) * Word)
+            return false;
+        } else if (!Op.Output.isTemp() || Op.Output.Size < Word ||
+                   !distanceOf(Op, Incoming))
+          return false;
+      }
+      // A direct PE32 store can carry its address through COPY and a
+      // zero extension within the same instruction.
+      if (Op.Opcode == NdOp::STORE) {
+        if (Op.NumInputs != 2)
+          return false;
+        const auto Dest =
+            Address && Op.Inputs[0] == Carrier
+                ? Address
+                : registration_state::imageAddressConstant(Op.Inputs[0]);
+        if (!Dest || !registration_abi::hasSEHCallbackImageMemory(
+                         *Image, *Dest, Op.Inputs[1].Size, true, Work))
+          return false;
+      }
+      if (Op.NumInputs == 1 && Op.Output.isTemp() && Op.Opcode == NdOp::COPY &&
+          Op.Output.Size == Word)
+        Address = registration_state::imageAddressConstant(Op.Inputs[0]);
+      else if (!(Address && Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
+                 Op.Inputs[0] == Carrier && Op.Output.isTemp() &&
+                 Op.Output.Size == sizeof(uint64_t)))
+        Address.reset();
+      Carrier = Op.Output;
+      note(Op, Incoming);
+      for (const uint64_t R : {x86reg::RAX, x86reg::RCX, x86reg::RDX,
+                               x86reg::RBX, x86reg::RSI, x86reg::RDI}) {
+        if (Defined.count(R) || (!Framed && R == x86reg::RCX))
+          continue;
+        const auto Reg = NdVar::reg(R, sizeof(uint32_t));
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          if (overlaps(Op.Inputs[I], Reg))
+            return false;
+        if (Op.Output == Reg)
+          Defined.insert(R);
+      }
+    }
+    return Defined.count(x86reg::RAX);
+  }
+
+  /// Check accesses in the runtime's coordinate. These locals are below
+  /// the saved ESP and exclude the word that restores the entry EBP.
+  bool privateBytes(int64_t Begin, uint16_t Width) const {
+    const auto &Layout = *Chain.RealignedFrame;
+    const int64_t End = Begin + Width;
+    const int64_t Parent = Layout.SavedParentFrameOffset;
+    return Width && Begin >= Layout.BaseOffset && End <= kSavedStackSlot &&
+           (End <= Parent || Begin >= Parent + int64_t(sizeof(uint32_t)));
+  }
+
+  /// Once the record is installed, every use of ESI must be a bounded
+  /// reference to this allocation. EBP-relative accesses must stay in
+  /// the separate incoming argument area. In particular, an offset that
+  /// happens to land in the right place for one padding is not enough.
+  bool privateBody(const LowBlock &Block, bool Arm, size_t &Work) const {
+    constexpr int64_t Word = sizeof(uint32_t);
+    constexpr uint8_t Epilogue[] = {0x8d, 0x65, 0xf4, 0x5e,
+                                    0x5f, 0x5b, 0x5d, 0xc3};
+    va_t End = Block.EndAddr;
+    if (Block.Succs.empty()) {
+      if (End - Block.StartAddr < sizeof(Epilogue))
+        return false;
+      End -= sizeof(Epilogue);
+      const uint8_t *Bytes = codeAt(End, sizeof(Epilogue));
+      if (!Bytes ||
+          !std::equal(std::begin(Epilogue), std::end(Epilogue), Bytes))
+        return false;
+    }
+    const auto &Layout = *Chain.RealignedFrame;
+    std::map<Location, int64_t> Locals, Incoming;
+    const auto AX = NdVar::reg(x86reg::RAX, Word);
+    va_t Instruction = InvalidVA;
+    bool StackArgument = false;
+    bool WroteArgument = false;
+    // The register used to install the record can still name the
+    // allocation. Only a full overwrite kills such an alias.
+    auto Aliases = InstallerAliases;
+    for (const LowOp &Op : Block.Ops) {
+      if (Op.Addr <= Chain.ChainInstallVA || Op.Addr >= End ||
+          (Arm && Op.Addr < Block.StartAddr + 9))
+        continue;
+      if (Op.Opcode == NdOp::INTRINSIC || writes(Op, LocalBase) ||
+          writes(Op, SP) || writes(Op, FP))
+        return false;
+      for (const auto Reg : Aliases)
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          if (overlaps(Op.Inputs[I], NdVar::reg(Reg, Word)))
+            return false;
+      if (Op.Output.isReg() && Op.Output.Size == Word)
+        Aliases.erase(Op.Output.Offset);
+      if (isCall(Op)) {
+        if (StackArgument != WroteArgument ||
+            (!StackArgument && Aliases.count(x86reg::RCX)) ||
+            !ignoresLocalBase(
+                Op, StackArgument ? LeafInput::StackWord : LeafInput::ECX,
+                Work))
+          return false;
+        StackArgument = false;
+        WroteArgument = false;
+        continue;
+      }
+      // At -O0 clang-cl can address a reserved outgoing word via EAX.
+      // The following leaf takes no incoming EAX and returns a fresh one.
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Output == AX &&
+          Op.Inputs[0] == SP) {
+        StackArgument = true;
+        continue;
+      }
+      if (Instruction != Op.Addr) {
+        Locals = {{locationOf(LocalBase), Layout.BaseOffset}};
+        if (StackArgument)
+          Locals.emplace(locationOf(AX), Layout.BaseOffset);
+        Incoming = {{locationOf(FP), 0}};
+        Instruction = Op.Addr;
+      }
+      if (StackArgument && writes(Op, AX))
+        return false;
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        if (overlaps(V, SP) || ((overlaps(V, LocalBase) || overlaps(V, FP) ||
+                                 (StackArgument && overlaps(V, AX))) &&
+                                V.Size != Word))
+          return false;
+        if (!Locals.count(locationOf(V)) && !Incoming.count(locationOf(V)))
+          continue;
+        if (I != 0)
+          return false;
+        if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE &&
+            (!Op.Output.isTemp() || Op.Output.Size < Word ||
+             (!distanceOf(Op, Locals) && !distanceOf(Op, Incoming))))
+          return false;
+      }
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        const bool Store = Op.Opcode == NdOp::STORE;
+        const auto Key = locationOf(Op.Inputs[0]);
+        const uint16_t Size = Store ? Op.Inputs[1].Size : Op.Output.Size;
+        if (Op.MemoryAddressSpace == NdMemoryAddressSpace::X86FS && Store &&
+            Size == Word && !Locals.count(Key) && !Incoming.count(Key))
+          continue;
+        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (const auto It = Locals.find(Key); It != Locals.end()) {
+          const int64_t Offset = It->second;
+          if (StackArgument && Store && Offset < Layout.BaseOffset + Word)
+            WroteArgument = Offset == Layout.BaseOffset && Size == Word;
+          if (!privateBytes(Offset, Size) &&
+              !(Size == Word && !Store && Offset == -RuntimeFrameAboveRecord) &&
+              !(Size == Word && Store && Offset == -Word &&
+                Op.Inputs[1].isConst()))
+            return false;
+        } else if (Store || !Incoming.count(Key) ||
+                   Incoming.at(Key) < 2 * Word ||
+                   Incoming.at(Key) + Size >
+                       limits::kMaxSourceCallBorrowedBytes)
+          return false;
+      }
+      note(Op, Locals);
+      note(Op, Incoming);
+    }
+    return !StackArgument;
+  }
+
+  bool onlyPrivateLocals(int64_t Bias) const {
+    std::set<va_t> Arms;
+    for (const auto &S : Chain.Scopes)
+      Arms.insert(S.HandlerVA);
+    for (const auto &Use : FilterUses) {
+      const int64_t At = Use.FromFrame + Bias;
+      if (Use.What == OutlinedFilterUse::Kind::Read &&
+          At == -RuntimeFrameAboveRecord - int64_t(sizeof(uint32_t)) &&
+          Use.Size == sizeof(uint32_t))
+        continue;
+      if (Use.What == OutlinedFilterUse::Kind::Address ||
+          !privateBytes(At, Use.Size))
+        return false;
+    }
+    size_t Work = 0;
+    va_t End = 0;
+    for (const auto &[Start, Block] : ByStart) {
+      if (Start < End || Start >= Block->EndAddr ||
+          (Start != Func.Entry &&
+           Func.OrdinaryModuleAnalysisRoots.count(Start)) ||
+          !registration_abi::chargeCalleeWork(Work, 1 + Block->Ops.size()))
+        return false;
+      End = Block->EndAddr;
+      if (FilterBlocks.count(Block->Id)) {
+        if (Start == Func.Entry || Arms.count(Start))
+          return false;
+        for (const auto &Op : Block->Ops)
+          if (Op.Opcode == NdOp::INTRINSIC ||
+              (isCall(Op) &&
+               !ignoresLocalBase(Op, LeafInput::FilterWords, Work)))
+            return false;
+        continue;
+      }
+      if (Start < Func.Entry ||
+          (Arms.count(Start) && Start <= Chain.ChainInstallVA) ||
+          (Block->Preds.empty() && Start != Func.Entry && !Arms.count(Start)) ||
+          !privateBody(*Block, Arms.count(Start), Work))
+        return false;
+    }
+    return true;
+  }
+
+  /// The loader checked the installer's bytes up to its store to FS:[0].
+  /// Require the same ESI definition on one path, with no second way into
+  /// that prefix. The entry EBP and the runtime EBP are distinct.
+  LowOp *localBaseDefinition() {
+    const auto &Layout = *Chain.RealignedFrame;
+    constexpr int64_t Word = sizeof(uint32_t);
+    if (!Layout.hasSavedParentFrame() || SharedSave ||
+        Layout.Alignment < limits::kMinRegistrationFrameAlignment ||
+        Layout.Alignment > limits::kMaxRegistrationFrameAlignment ||
+        (Layout.Alignment & (Layout.Alignment - 1)) ||
+        Layout.AllocationBytes > limits::kMaxSourceCallBorrowedBytes ||
+        int64_t(Layout.AllocationBytes) + Layout.BaseOffset < 0 ||
+        Layout.SavedParentFrameOffset < Layout.BaseOffset ||
+        Layout.SavedParentFrameOffset + Word > kSavedStackSlot ||
+        Chain.RegistrationOffset != -RuntimeFrameAboveRecord ||
+        Chain.TryLevelOffset != -Word || Chain.SeededTryLevel != -1 ||
+        Func.Entry != EH.CodeRange.Begin || Func.Entry >= Layout.DefinitionVA ||
+        Layout.DefinitionVA >= Chain.ChainInstallVA || Chain.Scopes.empty() ||
+        llvm::any_of(
+            Chain.Scopes,
+            [](const auto &Scope) {
+              return Scope.IsFinally || !Scope.HandlerVA;
+            }) ||
+        ByStart.size() != Func.Blocks.size() ||
+        ById.size() != Func.Blocks.size() || !ByStart.count(Func.Entry))
+      return nullptr;
+    LowBlock *Block = ByStart.at(Func.Entry);
+    if (!Block->Preds.empty())
+      return nullptr;
+    LowOp *Definition = nullptr;
+    for (;;) {
+      if (Block->EndAddr <= Block->StartAddr)
+        return nullptr;
+      for (LowOp &Op : Block->Ops) {
+        if (Op.Addr == Layout.DefinitionVA && Op.Output == LocalBase) {
+          if (Definition || Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+              Op.Inputs[0] != SP)
+            return nullptr;
+          Definition = &Op;
+        } else if (Definition && Op.Addr <= Chain.ChainInstallVA &&
+                   (writes(Op, LocalBase) || writes(Op, FP) || writes(Op, SP)))
+          return nullptr;
+      }
+      if (Block->EndAddr > Chain.ChainInstallVA)
+        return Definition;
+      const auto Next = ByStart.find(Block->EndAddr);
+      if (Next == ByStart.end() || Block->Succs.size() != 1 ||
+          Block->Succs.front() != Next->second->Id ||
+          Next->second->Preds.size() != 1 ||
+          Next->second->Preds.front() != Block->Id)
+        return nullptr;
+      Block = Next->second;
+    }
+  }
+
   /// The runtime enters a handler with EBP sixteen bytes above the record.
   /// Where that is not the frame's EBP, as clang-cl has it, or nothing says
   /// where the record is, the handlers' code cannot be read as this function's.
   bool readsLikeItsRuntime() {
+    LowOp *Definition = nullptr;
+    if (Chain.RealignedFrame) {
+      Definition = localBaseDefinition();
+      if (!Definition)
+        return false;
+      LocalOffset =
+          -int64_t(Chain.RealignedFrame->AllocationBytes) -
+          int64_t(registration_display::EH3SaveWords * sizeof(uint32_t));
+    }
     if (SharedSave)
       return true;
     std::map<int64_t, int64_t> Saved;
@@ -591,10 +949,29 @@ private:
     if (Frame == Prologue.end() || !Record)
       return false;
     const int64_t Bias = Frame->second - RuntimeFrameAboveRecord - *Record;
-    if (!Bias)
+    if (LocalOffset) {
+      const auto &Layout = *Chain.RealignedFrame;
+      const auto Parent =
+          Saved.find(Frame->second - Bias + Layout.SavedParentFrameOffset);
+      const auto SavedSP = Saved.find(Frame->second - Bias + kSavedStackSlot);
+      if (Frame->second != -int64_t(sizeof(uint32_t)) || Bias <= 0 ||
+          Bias != Layout.BaseOffset - *LocalOffset ||
+          Installed != Chain.ChainInstallVA ||
+          Stack != Frame->second + *LocalOffset || Parent == Saved.end() ||
+          Parent->second != Frame->second || SavedSP == Saved.end() ||
+          SavedSP->second != *Stack || !readOutlinedEntries(Bias) ||
+          !onlyPrivateLocals(Bias))
+        return false;
+      // ESI now names only storage inside the local area. No use can
+      // distinguish the two possible amounts of alignment padding.
+      Definition->Opcode = NdOp::INT_ADD;
+      Definition->Inputs[0] = FP;
+      Definition->addInput(
+          NdVar::scalar(static_cast<uint64_t>(*LocalOffset), sizeof(uint32_t)));
+    } else if (!Bias)
       return true;
-    if (Bias < 0 || Bias > kMaxRuntimeFrameBias ||
-        Bias % int64_t(sizeof(uint32_t)) || !readOutlinedEntries(Bias))
+    else if (Bias < 0 || Bias > kMaxRuntimeFrameBias ||
+             Bias % int64_t(sizeof(uint32_t)) || !readOutlinedEntries(Bias))
       return false;
     RuntimeBias = Bias;
     Facts.RecordFromFrame =
@@ -684,14 +1061,51 @@ private:
         Erased.push_back(&Op);
   }
 
+  /// mov esp,[ebp-24]; lea esi,[ebp+base]; mov ebp,[esi+parent].
+  /// In the display frame EBP already denotes the caller-facing frame,
+  /// so rebase the LEA and consume the reload of that same EBP.
+  bool
+  restoreLocalBase(LowBlock &Block, va_t Root, std::vector<LowOp *> &Erased,
+                   std::vector<std::pair<LowOp *, LowOp>> &Replaced) const {
+    const auto &Layout = *Chain.RealignedFrame;
+    const uint8_t *Code = codeAt(Root, 9);
+    if (!Code || !Block.Preds.empty() || Block.EndAddr - Root < 9 ||
+        int8_t(Code[2]) != kSavedStackSlot || Code[3] != 0x8d ||
+        Code[4] != 0x75 || int8_t(Code[5]) != Layout.BaseOffset ||
+        Code[6] != 0x8b || Code[7] != 0x6e ||
+        int8_t(Code[8]) + int64_t(Layout.BaseOffset) !=
+            Layout.SavedParentFrameOffset)
+      return false;
+    LowOp *Local = nullptr;
+    bool Stack = false, Base = false, Parent = false;
+    for (LowOp &Op : Block.Ops) {
+      Stack |= Op.Addr == Root && Op.Output == SP;
+      Base |= Op.Addr == Root + 3 && Op.Output == LocalBase;
+      Parent |= Op.Addr == Root + 6 && Op.Output == FP;
+      if (Op.Addr == Root + 3 && Op.Opcode == NdOp::INT_ADD &&
+          Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+          signedValue(Op.Inputs[1]) == Layout.BaseOffset)
+        Local = &Op;
+    }
+    if (!Local || !Stack || !Base || !Parent)
+      return false;
+    LowOp New = *Local;
+    New.Inputs[1].Offset = static_cast<uint64_t>(*LocalOffset);
+    Replaced.emplace_back(Local, New);
+    eraseInstruction(Block, Root + 6, Erased);
+    return true;
+  }
+
   bool readOutlinedArm(va_t Root, int64_t Bias, std::vector<LowOp *> &Erased,
                        std::vector<std::pair<LowOp *, LowOp>> &Replaced) const {
     const auto It = ByStart.find(Root);
     const uint8_t *Code = codeAt(Root, 3);
     if (It == ByStart.end() || !Code || Code[0] != 0x8b || Code[1] != 0x65)
       return false;
-    const auto Add = afterFrameAdd(Root + 3, Bias);
-    if (!Add)
+    if (LocalOffset) {
+      if (!restoreLocalBase(*It->second, Root, Erased, Replaced))
+        return false;
+    } else if (!afterFrameAdd(Root + 3, Bias))
       return false;
     LowOp *Slot = nullptr;
     for (LowOp &Op : It->second->Ops)
@@ -706,7 +1120,8 @@ private:
     New.Inputs[1].Offset =
         static_cast<uint64_t>(signedValue(Slot->Inputs[1]) - Bias);
     Replaced.emplace_back(Slot, New);
-    eraseInstruction(*It->second, Root + 3, Erased);
+    if (!LocalOffset)
+      eraseInstruction(*It->second, Root + 3, Erased);
     return true;
   }
 
@@ -749,7 +1164,8 @@ private:
     std::vector<const LowBlock *> Blocks;
     for (const int Id : Reached)
       Blocks.push_back(ById.at(Id));
-    const auto Uses = outlinedFilterUses(Blocks, *It->second, -Bias);
+    const auto Uses =
+        outlinedFilterUses(Blocks, *It->second, -Bias, LocalOffset.has_value());
     if (!Uses)
       return false;
     // Distinct filter entries can share a suffix. Count each visit.
@@ -991,6 +1407,8 @@ private:
         if (Op.Addr != Instruction) {
           Instruction = Op.Addr;
           Local = {{locationOf(FP), 0}};
+          if (LocalOffset)
+            Local.emplace(locationOf(LocalBase), *LocalOffset);
           Indexed.clear();
           Load = nullptr;
         }
@@ -2317,13 +2735,16 @@ private:
     std::map<va_t, const RegistrationTryLevelStore *> Scanned;
     for (const RegistrationTryLevelStore &Store : Chain.TryLevelStores)
       Scanned.emplace(Store.StoreVA, &Store);
-    const int64_t LevelSlot = Chain.TryLevelOffset.value_or(-4);
+    const int64_t LevelSlot =
+        Chain.TryLevelOffset.value_or(-4) - (LocalOffset ? RuntimeBias : 0);
     // The constants each block leaves in the registers a call does not change.
     std::map<int, std::map<Location, int64_t>> Left;
     for (LowBlock &Block : Func.Blocks) {
       if (FilterBlocks.count(Block.Id))
         continue;
       std::map<Location, int64_t> Frame{{locationOf(FP), 0}};
+      if (LocalOffset)
+        Frame.emplace(locationOf(LocalBase), *LocalOffset);
       std::map<Location, int64_t> Constants;
       // One way in that has run says what the registers hold.
       if (Block.Preds.size() == 1)
@@ -2915,7 +3336,31 @@ void prepareRegistrationDisplayFrame(LowFunc &Func, const BinaryImage *Image) {
        EH.Personality != ExceptionPersonality::ExceptHandler4) ||
       EH.Registration->Scopes.size() > limits::kMaxRegistrationEHRecords)
     return;
-  DisplayFrame(Func, Image).run();
+  if (!EH.Registration->RealignedFrame) {
+    DisplayFrame(Func, Image).run();
+    return;
+  }
+  // A later filter, store, or unmatched handler can invalidate the whole
+  // layout. Publish no partial rewrite, and leave native recovery alone.
+  if (!Func.AnalysisOnly || !Image || Func.RegistrationStates->Display ||
+      EH.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
+      EH.Personality != ExceptionPersonality::ExceptHandler3)
+    return;
+  LowFunc Projected = Func;
+  DisplayFrame(Projected, Image).run();
+  const auto &Facts = Projected.RegistrationStates->Display;
+  if (!Facts || !Facts->FrameFromEntry || !Facts->StackFromEntry)
+    return;
+  // The projection has already expressed ESI and all the funclet bases
+  // in the installer's frame. Give its analyses the same coordinates.
+  // The image and the native CFG still describe the realigned machine.
+  auto &Chain = *Projected.ExceptionMetadata->Registration;
+  const int32_t Bias =
+      -registration_display::RuntimeFrameAboveRecord - Facts->RecordFromFrame;
+  Chain.RegistrationOffset = Facts->RecordFromFrame;
+  *Chain.TryLevelOffset -= Bias;
+  Chain.RealignedFrame.reset();
+  Func = std::move(Projected);
 }
 
 } // namespace neverd::x86_registration

@@ -27324,6 +27324,18 @@ argument and continues the search. The outer filter sees the updated
 high word and the handler returns both halves. Each case runs with
 the argument unchanged and with a replacement before the fault.
 
+`SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo` builds the
+same two-filter case for Win32 at all three levels. It checks a normal
+return and both choices of the eight-byte value on a fault. The inner
+filter writes byte 5 and returns zero in EAX. The outer filter observes
+the new high word, and the parent must return it in EDX along with the
+unchanged low word in EAX. Check both image bases for each C route.
+`X86SEHDisplay.OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame` checks
+the entry and runtime coordinates independently. It changes one access,
+reload or call at a time and checks that a failed proof leaves the
+original aligned allocation intact. It also covers partial accesses to
+a register saved by the filter and full replacement of its stack slot.
+
 `SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
 `seh_filter_entry.c` at the same three levels for Win32. The first pair of
 filters passes a parameter to a callee, increments it and selects the handler
