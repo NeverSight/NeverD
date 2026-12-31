@@ -772,10 +772,10 @@ public:
   std::string printedCalleeName(const llvm::CallBase &Call) const;
   /// The Microsoft special member \p Identifier names, or null.
   const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
-  /// Keep msvcMember from taking \p Identifier, made from \p Symbol, for a
-  /// member that \p Symbol is not.
-  void noteFunctionSymbol(llvm::StringRef Identifier,
-                          llvm::StringRef Symbol) const;
+  /// Return the member that \p Symbol and its identifier agree on, or
+  /// exclude a spurious match from later calls to msvcMember.
+  const MsvcCallee *noteFunctionSymbol(llvm::StringRef Identifier,
+                                       llvm::StringRef Symbol) const;
   /// Whether the local function passes its first argument to the UCRT
   /// narrow formatter without using it as a data address.
   bool forwardsPrintFormat(const llvm::CallBase &Call) const;
@@ -1270,8 +1270,8 @@ public:
   bool LeavesOutRefusedDefinitions = false;
   /// The identifiers FunctionIdentifiers gives the module's functions.
   std::set<std::string> FunctionIdentifierNames;
-  /// The identifiers of functions that are not the Microsoft member they look
-  /// like (noteFunctionSymbol).
+  /// Names whose symbol, checked prototype or observed machine result
+  /// rules out the synthetic Microsoft member declaration.
   mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifier each routine the user declares, called through its
   /// import, takes where a header the unit includes declares the C library's

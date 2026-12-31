@@ -252,6 +252,107 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, CheckedPrototypeOutranksASyntheticMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Envelope_assign(i64, i64)
+    define void @copy_payload(i64 %dst, i64 %src) {
+      %r = call i64 @Envelope_assign(i64 %dst, i64 %src)
+      ret void
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x2000];
+  auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Payload", 8));
+  Signature.Name = "Envelope_assign";
+  Signature.Params = {{"this", Pointer}, {"from", Pointer}};
+  Signature.ReturnType = Pointer;
+  Signature.PrototypeLibrary = "fixture-api";
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_EQ(Source.find("Envelope*"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+struct Payload { uint64_t word; };
+Payload *Envelope_assign(Payload *dst, Payload *src) {
+  dst->word = src->word;
+  return dst;
+}
+int main(void) {
+  Payload dst = {0}, src = {42};
+  copy_payload((uintptr_t)&dst, (uintptr_t)&src);
+  return dst.word != 42;
+}
+)c";
+  source_call_execution_test::compileAndRun(
+      Program, {"-O2", "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCSourcePointers, LiveMachineResultOutranksASyntheticVoidMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Parcel_dtor(ptr)
+    define i64 @pick_word(ptr %storage, i32 %enabled) {
+    entry:
+      %test = icmp ne i32 %enabled, 0
+      br i1 %test, label %read, label %done
+    read:
+      %word = call i64 @Parcel_dtor(ptr %storage)
+      br label %done
+    done:
+      %chosen = phi i64 [ %word, %read ], [ 0, %entry ]
+      %high = and i64 %chosen, -256
+      %result = or i64 %high, 7
+      ret i64 %result
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Drop = Module->getFunction("Parcel_dtor");
+  rewrite_source::setOriginalVA(*Drop, 0x2000);
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x2000];
+  Signature.Addr = 0x2000;
+  Signature.Name = "Parcel_dtor";
+  Signature.Params = {{"this", NdType::makePtr()}};
+  Signature.ReturnType = NdType::makeVoid();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (bool WithDebug : {false, true}) {
+    SCOPED_TRACE(WithDebug);
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options,
+                                    WithDebug ? &Debug : nullptr));
+    EXPECT_NE(Source.find("uint64_t Parcel_dtor("), std::string::npos)
+        << Source;
+    const std::string Program = Source + R"c(
+static int calls;
+uint64_t Parcel_dtor(void *p) {
+  ++calls;
+  return *(uint64_t *)p;
+}
+int main(void) {
+  uint64_t word = UINT64_C(0x1000000fe);
+  if (pick_word(&word, 0) != 7 || calls != 0) return 1;
+  return pick_word(&word, 1) != UINT64_C(0x100000007) || calls != 1;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

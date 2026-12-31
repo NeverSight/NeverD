@@ -380,6 +380,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   CallableGlobalDeclarations.clear();
   CallableImportIdentifiers.clear();
   CallableImportSymbols.clear();
+  llvm::SmallVector<const llvm::Function *> VoidMembers;
   const std::set<std::string> ImportCNames =
       Img ? peImportCNames(*Img) : std::set<std::string>{};
   for (llvm::Function &Fn : Mod) {
@@ -578,7 +579,12 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                      GlobalIdentifierAllocator.allocate(CName, "nd_function"))
             .first;
     FunctionIdentifierNames.insert(Entry->second);
-    noteFunctionSymbol(Entry->second, FunctionSymbolNames.at(&Fn));
+    const auto *Member =
+        noteFunctionSymbol(Entry->second, FunctionSymbolNames.at(&Fn));
+    if (Member && Member->ReturnKind == MsvcReturnKind::Void &&
+        Fn.isDeclaration() && !Fn.getReturnType()->isVoidTy() &&
+        !Fn.use_empty())
+      VoidMembers.push_back(&Fn);
   }
   for (const auto &Function : Mod)
     for (const auto &Block : Function)
@@ -608,6 +614,19 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       ExternalDataIdentifiers.emplace(
           &Global, GlobalIdentifierAllocator.allocate(
                        "neverd_data_" + Global.getName().str(), "neverd_data"));
+
+  // Names must be settled before checking which operands a call prints.
+  // A synthetic void prototype cannot supply an observed machine value,
+  // even through a join. Keep the ordinary declaration for all its calls.
+  for (const auto *Callee : VoidMembers)
+    for (const auto *User : Callee->users())
+      if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User);
+          Call && Call->getCalledFunction() == Callee &&
+          SelectedFunctions.contains(*Call->getFunction()) &&
+          valueFeedsPrintedUse(Call)) {
+        OrdinaryFunctions.insert(functionIdentifier(*Callee));
+        break;
+      }
 }
 
 void LLVMCWriter::requireCSpelling(const llvm::Function &Callee) const {
@@ -627,11 +646,15 @@ const MsvcCallee *LLVMCWriter::msvcMember(llvm::StringRef Identifier) const {
   return msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
 }
 
-void LLVMCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
-                                     llvm::StringRef Symbol) const {
-  if (const MsvcCallee *Member = msvcMember(Identifier);
-      Member && !isMsvcCallee(*Member, Symbol))
+const MsvcCallee *
+LLVMCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
+                                llvm::StringRef Symbol) const {
+  const auto *Member = msvcMember(Identifier);
+  if (Member && !isMsvcCallee(*Member, Symbol)) {
     OrdinaryFunctions.insert(Identifier);
+    return nullptr;
+  }
+  return Member;
 }
 
 std::string LLVMCWriter::functionIdentifier(const llvm::Function &Fn) const {
@@ -718,6 +741,11 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   // Header conflicts can rename a local import. Key its checked declaration
   // by that final C identifier while retaining the original lookup name.
   prepareSourceImportPrototypes(Mod);
+  // A checked prototype owns both the declaration and the conversions at
+  // every call. Do this only after checking all uses of an imported name.
+  for (const auto &Entry : SourceImportPrototypes)
+    if (msvcMember(Entry.first))
+      OrdinaryFunctions.insert(Entry.first);
   OS << "\n";
   // What follows names the program's records, whose definitions go before
   // it once it is written.
