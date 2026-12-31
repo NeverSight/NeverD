@@ -1215,6 +1215,42 @@ MCP_TEST(FastCodePageRetainsItsRouteAndRequestsOnlyOneFunction) {
           "one page reads the selected body");
 }
 
+MCP_TEST(AssemblyPagesKeepTheirRouteAndUnabridgedSpelling) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  const std::string Text = "uint64_t f(void) {\n    __asm {\n";
+  for (const char *View : {"asm", "asm-att", "asm-c", "asm-c-att"}) {
+    Session.Calls.clear();
+    Session.Response = {{"status", "ok"},
+                        {"revision", "3"},
+                        {"payload",
+                         {{"address", "0x10"},
+                          {"representation", View},
+                          {"dialect", "c"},
+                          {"mapping_status", "instruction_anchors"},
+                          {"partial", true},
+                          {"offset", 0},
+                          {"next_offset", 2},
+                          {"complete", false},
+                          {"text", Text}}}};
+    const auto [Header, Body] =
+        code(call(Service, "read_decompilation",
+                  {{"address", "0x10"}, {"representation", View}}));
+    require(Header.at("representation") == View &&
+                Header.at("dialect") == "c" && Header.at("partial") == true &&
+                Header.at("next_offset") == 2 &&
+                Header.at("mapping_status") == "instruction_anchors",
+            "a partial assembly page keeps its route, language and cursor");
+    require(Body == Text && !Header.contains("legend"),
+            "a C wrapper does not turn assembly into abbreviated C");
+    require(Session.Calls.size() == 1 &&
+                Session.Calls.front().Payload.at("representation") == View &&
+                !Session.Calls.front().Payload.contains("function_only"),
+            "assembly reads neither a whole C listing nor the fast route");
+  }
+}
+
 MCP_TEST(TablesAreColumnsAndRows) {
   FakeBackend Session;
   Server Service(Session);

@@ -262,6 +262,22 @@ selected body. The same view is available from `neverd fast-decompile --func`
 with a name or address. Whole-image fast decompilation can infer additional
 facts from other functions.
 
+For original instructions in a function wrapper, call `read_decompilation`
+with `{"address":"0x11e90","representation":"asm"}`. The engine chooses a
+C/C++ assembly block, Rust `asm!` or a Go comment block. `asm-c` forces the C
+wrapper. On x86, `asm-att` and `asm-c-att` request AT&T syntax except in Go
+comments. These pages preserve the engine's spelling and return the requested
+`representation` separately from the wrapper's `dialect`. A `partial: true`
+listing does not establish full coverage even on the last page. Both fast and
+assembly are read-only views; omit `source_options`. To continue, send the
+same representation with `offset` set to `next_offset` and `expected_revision`
+set to the first page's `revision`.
+
+The CLI equivalent of `asm` on x86 is
+`neverd decompile binary --func=0x11e90 --inline-asm --asm-syntax=intel`.
+Omit the syntax option for the CLI's format default, or pass
+`--asm-syntax=att` for `asm-att`. Add `--language=c` for the C wrapper.
+
 `read_disassembly` and `read_decompilation` accept `"format":"json"` for
 programmatic readers. The returned text parses as one JSON object containing
 the page metadata and a `text` string, including its original line breaks.

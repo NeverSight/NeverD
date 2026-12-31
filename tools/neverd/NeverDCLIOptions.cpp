@@ -151,8 +151,9 @@ cl::opt<uint64_t> MobileMaxBytes("max-bytes",
                                  cl::init(static_cast<unsigned long long>(
                                      neverd::mobile::Limits{}.max_bytes)),
                                  cl::sub(MobileCmd));
-cl::SubCommand DecompileCmd("decompile",
-                            "Decompile binary to C, Rust, or Solidity");
+cl::SubCommand
+    DecompileCmd("decompile",
+                 "Decompile to source or read native inline assembly");
 cl::SubCommand PatchBytesCmd("patch-bytes",
                              "Preview, apply, revert and export byte patches");
 cl::SubCommand PatchCmd("patch", "Patch binary with modified IR");
@@ -1378,6 +1379,18 @@ cl::opt<neverd_output_language_t>
 #include "neverd/OutputLanguages.def"
                    }),
                    cl::init(NEVERD_OUTPUT_C), cl::sub(DecompileCmd));
+
+cl::opt<bool> InlineAssembly(
+    "inline-asm",
+    cl::desc("Read native instructions inside the function signature (Go: "
+             "comment block). Defaults to the function's language; use "
+             "--language=c to force C. Not for recompilation"),
+    cl::sub(DecompileCmd));
+cl::opt<std::string> AssemblySyntax(
+    "asm-syntax",
+    cl::desc("x86 spelling for --inline-asm (auto: AT&T for ELF and Mach-O, "
+             "Intel otherwise)"),
+    cl::init("auto"), cl::value_desc("auto|intel|att"), cl::sub(DecompileCmd));
 
 cl::opt<evm::Hardfork> EVMHardfork("evm-hardfork", cl::desc("EVM hardfork"),
                                    cl::ValuesClass({

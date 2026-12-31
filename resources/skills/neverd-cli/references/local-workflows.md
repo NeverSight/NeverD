@@ -72,9 +72,10 @@ neverd funcs "./hello" --json
 neverd disasm "./hello" --func=main --json
 neverd decompile "./hello" --func=main --json
 neverd decompile "./hello" --func=main --language=source --json
+neverd decompile "./hello" --func=main --inline-asm --json
 ```
 
-`disasm` returns instructions. `decompile --json` **requires `--func`** and
+`disasm` returns instructions. For source, `decompile --json` **requires `--func`** and
 returns `pages[]`. Match `address` to the requested entry, check
 `representation` and `dialect` when present, then read `text`. For example,
 `source` can select `cpp`. A C++ input need not support a Go or Rust view.
@@ -83,6 +84,14 @@ Do not combine `--llvm` with a dedicated output language. Check
 A complete listing can still lack source mappings or retain inline assembly
 at refused sites. Preserve those addresses. It is not the original source or
 a guarantee of recompilable C.
+
+`decompile --inline-asm` is a read-only instruction listing inside the
+function signature, not a source transformation. It follows the function's
+language (C/C++, Rust `asm!`, Go comment block); `--language=c` forces C.
+For x86, `--asm-syntax=auto` uses AT&T for ELF and Mach-O, Intel otherwise.
+Use `--asm-syntax=intel` or `--asm-syntax=att` to override it outside Go.
+Omitting `--func` lists all discovered functions; limit with `--max-func`.
+With `--json`, group pages by address and check `partial` and instruction rows.
 
 | Different request | Use instead |
 | --- | --- |
