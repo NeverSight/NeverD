@@ -247,7 +247,8 @@ int main(void) {
 TEST(SPUImage, KeepFrameWhenTheCalleeCanObserveItOrTheViewIsPhysical) {
   // lqd $3,0($1) reads the caller's back chain. or $3,$1,$1 can
   // publish its address. Neither permits the prologue to disappear.
-  for (uint32_t First : {0x34000083u, 0x08204083u, 0x18010183u}) {
+  for (uint32_t First :
+       {0x34000083u, 0x08204083u, 0x40800001u, 0x40800000u, 0x18010183u}) {
     SCOPED_TRACE(First);
     auto File = scalarProgram();
     llvm::support::endian::write32be(File.Text.data(), First);

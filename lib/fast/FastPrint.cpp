@@ -22,6 +22,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -8756,6 +8757,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       break;
   }
   Dry = false;
+  if (Image.Arch == Arch::SPU)
+    CellNamed.resize(Registers.CellCount);
   std::fill(CellNamed.begin(), CellNamed.end(), 0);
   CellAssigned.assign(Registers.CellCount, 0);
   CellTaken.assign(Registers.CellCount, 0);
@@ -8975,15 +8978,26 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (CellNamed[Cell] && !Parameters[Cell])
       FloatDeclared.push_back(Cell);
   });
+  // A quadword save may observe the incoming link and stack words even
+  // in a function with only scalar parameters. Keep that state explicit
+  // when the complete frame could not be proven private.
+  llvm::SmallVector<uint32_t, 8> SPUInputs;
+  if (Image.Arch == Arch::SPU)
+    forEachSet(CellNamed, [&](uint32_t Cell) {
+      if (Cell < spu::kRegisterCount * spu::kWordsPerRegister &&
+          !CellTaken[Cell] && Flow->liveIn(G.Entry, Cell))
+        SPUInputs.push_back(Cell);
+    });
   // And the registers it assigns, which are its variables: all but those
   // its heading takes and the floating ones.
   RegistersDeclared.clear();
   forEachSet(CellAssigned, [&](uint32_t Cell) {
-    if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]))
+    if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]) &&
+        !llvm::is_contained(SPUInputs, Cell))
       RegistersDeclared.push_back(Cell);
   });
   if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty() &&
-      TakenInPart.empty())
+      TakenInPart.empty() && SPUInputs.empty())
     return;
   llvm::sort(Declared, [](const DeclaredSlot &L, const DeclaredSlot &R) {
     return L.Offset < R.Offset;
@@ -8993,6 +9007,17 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   std::string &Declarations = InsertionScratch;
   Declarations.clear();
   Out = &Declarations;
+  for (uint32_t Cell : SPUInputs) {
+    Declarations.append("    ");
+    typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
+    Declarations.push_back(' ');
+    Declarations.append(registerName(Cell));
+    Declarations.append(" = __spu_entry_word(");
+    decimal(Cell / spu::kWordsPerRegister);
+    Declarations.append(", ");
+    decimal(Cell % spu::kWordsPerRegister);
+    Declarations.append(");\n");
+  }
   // The registers of one width share a line, in the order of the first of
   // each width.
   for (size_t I = 0; I < RegistersDeclared.size(); ++I) {

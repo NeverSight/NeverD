@@ -17,6 +17,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -31,23 +32,6 @@ namespace neverd::spu {
 namespace {
 
 using Functions = std::map<va_t, const LowFunc *>;
-
-bool localOperation(NdOp Code) {
-  switch (Code) {
-  case NdOp::NOP:
-  case NdOp::COPY:
-  case NdOp::INT_ADD:
-  case NdOp::INT_SUB:
-  case NdOp::INT_AND:
-  case NdOp::INT_OR:
-  case NdOp::INT_XOR:
-  case NdOp::CONCAT:
-  case NdOp::SUBBYTES:
-    return true;
-  default:
-    return false;
-  }
-}
 
 // Even a direct call can read the caller's back chain. Only cross one
 // whose complete body uses neither memory nor a stack pointer.
@@ -66,15 +50,10 @@ bool independentLeaf(const MedOp &Call, const Functions *Callees,
   if (Ops.empty() || Ops.size() > Budget || Ops.back().Opcode != NdOp::RETURN)
     return false;
   Budget -= Ops.size();
-  for (const auto &Op : Ops) {
-    if ((&Op != &Ops.back() && !localOperation(Op.Opcode)) ||
-        Op.MemoryOrdering != NdMemoryOrdering::None ||
-        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+  for (const auto &Op : Ops)
+    if ((&Op != &Ops.back() && Op.Opcode == NdOp::RETURN) ||
+        !independentOfCallerFrame(Op))
       return false;
-    for (unsigned I = 0; I < Op.NumInputs; ++I)
-      if (Op.Inputs[I].isReg() && Op.Inputs[I].Offset == word(kStackRegister))
-        return false;
-  }
   return true;
 }
 
@@ -208,7 +187,7 @@ bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
           return false;
         continue;
       }
-      if (!localOperation(Op.Opcode) && &Op != &Last.Ops.back())
+      if (!localFrameOperation(Op.Opcode) && &Op != &Last.Ops.back())
         return false;
       for (unsigned I = 0; I < Op.NumInputs; ++I) {
         const MedVar &V = Op.Inputs[I];

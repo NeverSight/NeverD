@@ -10,29 +10,251 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../FastExplore.h"
 #include "../FastFlow.h"
+#include "../FastGraph.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
 
+#include "neverd/decode/Decoder.h"
+#include "neverd/fast/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Endian.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::fast;
+
+namespace {
+
+// Fast keeps proven spills in local cells outside the architectural file.
+// They never name an incoming register or a physical operand. A cell is
+// available again after the last reload of its saved value.
+constexpr unsigned kMaxSaves = fast::limits::kMaxHeldSlots;
+constexpr uint64_t kSaved = spu::kPC + spu::kWordBytes;
+constexpr unsigned kSavedCell = (kSaved - spu::word(0)) / spu::kWordBytes;
+
+bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
+  Decoder Dec;
+  if (!Dec.init(Image))
+    return false;
+  Dec.setText(false);
+  std::vector<LowOp> Ops;
+  while (Budget && spu::validPC(At) && Image.isCodeAddress(At)) {
+    auto *Bytes = Image.readVA(At, spu::kInstructionBytes);
+    DecodedInsn I;
+    if (!Bytes || Dec.decodeOne(Bytes, spu::kInstructionBytes, At, I) !=
+                      spu::kInstructionBytes)
+      return false;
+    Ops.clear();
+    try {
+      Dec.liftToLow(I, Ops);
+    } catch (const UnliftedInstruction &) {
+      return false;
+    }
+    if (Ops.empty() || Ops.size() > Budget)
+      return false;
+    Budget -= Ops.size();
+    for (const auto &Op : Ops) {
+      if (!spu::independentOfCallerFrame(Op))
+        return false;
+      if (Op.Opcode == NdOp::RETURN)
+        return &Op == &Ops.back() && Dec.returnsToCaller(I) == true;
+    }
+    At += spu::kInstructionBytes;
+  }
+  return false;
+}
+
+struct Access {
+  ExploredInstruction *Insn;
+  unsigned Reg;
+  bool Store;
+  int64_t At;
+  size_t LastUse;
+  size_t Source;
+  unsigned Slot = 0;
+};
+
+// Restrict forwarding to a complete linear path. A join, a call into
+// unknown code, or even one other memory access can expose a saved slot.
+bool collectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
+                  const BinaryImage &Image,
+                  llvm::SmallVectorImpl<Access> &Seq) {
+  using namespace spu;
+  auto &Body = Function.Instructions;
+  size_t Budget = neverd::limits::ir::kSourceEntrySpillWork;
+  if (Body.empty() || Body.size() > Budget || !Function.Gaps.empty() ||
+      !Function.RuntimeNotes.empty() || !Function.ExceptionEntries.empty() ||
+      !Function.LandingRanges.empty() || !Function.FrameEntries.empty() ||
+      Body.back().Leaves != Transfer::Return ||
+      Body.front().Address != Function.Entry)
+    return false;
+  for (const auto &B : Graph.Blocks)
+    if (B.PredCount > 1 || B.ExceptionEntry || B.LandingPad || B.Joined ||
+        B.CaseCount)
+      return false;
+  llvm::DenseMap<int64_t, size_t> Last;
+  int64_t Offset = 0, Bytes = 0;
+  va_t Next = Function.Entry;
+  bool EntryLink = true;
+  for (auto &I : Body) {
+    if (I.Address != Next || I.Size != kInstructionBytes || I.SlotAt ||
+        I.Template || I.Gap || I.CallNeverReturns || I.FallsIntoEntry ||
+        I.Threaded || (I.Leaves != Transfer::None && &I != &Body.back()) ||
+        I.Count > Budget)
+      return false;
+    Next += I.Size;
+    Budget -= I.Count;
+    const auto *Raw = Image.readVA(I.Address, I.Size);
+    if (!Raw)
+      return false;
+    const Instruction D(llvm::support::endian::read32be(Raw));
+    if (D.opcode() == Opcode::Invalid || D.interruptBits())
+      return false;
+    if (&I == &Body.back()) {
+      if (D.opcode() != Opcode::BI || D.ra() != kLinkRegister || !EntryLink)
+        return false;
+      continue;
+    }
+    if (I.Calls) {
+      if (D.opcode() != Opcode::BRSL && D.opcode() != Opcode::BRASL)
+        return false;
+      if (D.rt() != kLinkRegister || D.target(I.Address) != I.Target ||
+          !independentLeaf(Image, I.Target, Budget))
+        return false;
+      EntryLink = false;
+      continue;
+    }
+    if (D.opcode() == Opcode::AI && D.rt() == kStackRegister &&
+        D.ra() == kStackRegister) {
+      Offset += D.signed10();
+      if (!inFrame(Offset, -Offset))
+        return false;
+      Bytes = std::max(Bytes, -Offset);
+      continue;
+    }
+    const bool Store = D.opcode() == Opcode::STQD;
+    if (Store || D.opcode() == Opcode::LQD) {
+      if (D.ra() != kStackRegister || I.Count < kWordsPerRegister)
+        return false;
+      const auto At = Offset + D.displacement();
+      // The caller's link area can only hold the incoming link. Its
+      // back chain is never ours to overwrite.
+      if (At >= 0 && (At != kQuadwordBytes || D.rt() != kLinkRegister))
+        return false;
+      size_t Source = Seq.size();
+      if (Store) {
+        if (At >= 0 && !EntryLink)
+          return false;
+        Last[At] = Seq.size();
+      } else {
+        const auto Prev = Last.find(At);
+        if (Prev == Last.end() || D.rt() == kStackRegister)
+          return false;
+        Source = Prev->second;
+        if (Seq[Source].Reg == kStackRegister)
+          return false;
+        Seq[Source].LastUse = Seq.size();
+        if (D.rt() == kLinkRegister)
+          EntryLink = At == kQuadwordBytes;
+      }
+      Seq.push_back({&I, D.rt(), Store, At, Seq.size(), Source});
+      continue;
+    }
+    for (const auto &Op : Function.Ops[I]) {
+      if (Op.Elements || !independentOfCallerFrame(Op.expand()) ||
+          Op.Opcode == NdOp::RETURN)
+        return false;
+    }
+  }
+  if (Offset || Seq.empty())
+    return false;
+  std::array<size_t, kMaxSaves> LiveUntil{};
+  for (size_t I = 0; I < Seq.size(); ++I) {
+    Access &A = Seq[I];
+    if (!inFrame(A.At, Bytes))
+      return false;
+    if (!A.Store) {
+      A.Slot = Seq[A.Source].Slot;
+    } else if (A.LastUse != I) {
+      const auto Free =
+          llvm::find_if(LiveUntil, [&](size_t End) { return End <= I; });
+      if (Free == LiveUntil.end())
+        return false;
+      A.Slot = static_cast<unsigned>(Free - LiveUntil.begin());
+      *Free = A.LastUse;
+    }
+  }
+  return true;
+}
+
+bool projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
+                  const BinaryImage &Image, std::string &) {
+  // Ordinary leaf arithmetic needs no frame analysis.
+  if (!llvm::any_of(Function.Instructions, [&](const auto &I) {
+        return !I.Template && llvm::any_of(Function.Ops[I], [](const auto &Op) {
+          return Op.Opcode == NdOp::STORE;
+        });
+      }))
+    return true;
+  llvm::SmallVector<Access, 8> Seq;
+  if (!collectFrame(Function, Graph, Image, Seq))
+    return true;
+  for (size_t I = 0; I < Seq.size(); ++I) {
+    const auto &A = Seq[I];
+    auto &Insn = *A.Insn;
+    if (A.Store && A.LastUse == I) {
+      Insn.Count = 0;
+      continue;
+    }
+    auto Ops = Function.Ops.edit(Insn);
+    for (unsigned L = 0; L < spu::kWordsPerRegister; ++L) {
+      auto Slot = NdVar::reg(kSaved + A.Slot * spu::kQuadwordBytes +
+                                 L * spu::kWordBytes,
+                             spu::kWordBytes);
+      auto Reg = NdVar::reg(spu::word(A.Reg, L), spu::kWordBytes);
+      LowOp Op;
+      Op.Opcode = NdOp::COPY;
+      Op.Output = A.Store ? Slot : Reg;
+      Op.addInput(A.Store ? Reg : Slot);
+      Ops[L] = WalkOp(Op, nullptr);
+    }
+    Insn.Count = spu::kWordsPerRegister;
+  }
+  return true;
+}
+
+} // namespace
 
 RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Image.Arch);
   Model.Convention = Image.abiFormat();
-  Model.Ranges.push_back(
-      {spu::word(0), spu::kPC + spu::kWordBytes, 0, spu::kWordBytes});
+  Model.Ranges.push_back({spu::word(0),
+                          kSaved + kMaxSaves * spu::kQuadwordBytes, 0,
+                          spu::kWordBytes});
   // A conditional indirect transfer jumps over its own return or branch
   // when the test fails.
   Model.GuardsInstructions = true;
+  Model.SettleGraph = projectFrame;
   Model.bindConvention();
+  for (unsigned L = 0; L < kMaxSaves * spu::kWordsPerRegister; ++L)
+    Model.CallPreserved[kSavedCell + L] = 1;
   // A signature can name fewer arguments than the SPU can pass. Keep the
   // other cells for local computations. Check their live inputs separately.
   constexpr unsigned Named = ArgumentShape{}.RegisterBytes.size();

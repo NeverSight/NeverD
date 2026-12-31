@@ -12,9 +12,11 @@
 #include "FastTestImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Endian.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace neverd;
 
@@ -30,6 +32,14 @@ BinaryImage spuImage(llvm::ArrayRef<uint8_t> Code) {
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      Code.begin(), Code.end());
   return Image;
+}
+
+BinaryImage spuWords(llvm::ArrayRef<uint32_t> Insns) {
+  std::vector<uint8_t> Code(Insns.size() * sizeof(uint32_t));
+  for (size_t I = 0; I < Insns.size(); ++I)
+    llvm::support::endian::write32be(Code.data() + I * sizeof(uint32_t),
+                                     Insns[I]);
+  return spuImage(Code);
 }
 
 TEST(FastSPU, ScalarRoutinesUseOnlyPreferredWords) {
@@ -111,6 +121,128 @@ TEST(FastSPU, ConditionalLinkReturnKeepsItsFallthrough) {
       << Out;
   EXPECT_NE(Out.find("r4 + 9"), std::string::npos) << Out;
   EXPECT_NE(Out.find("return r3;"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, PrivateSpillRestoresTheWordBeforeTheClobber) {
+  // ai $1,$1,-48; stqd $3,32($1); il $3,0; lqd $3,32($1); ai $1,$1,48; bi $0
+  const auto Image = spuWords(
+      {0x1cf40081, 0x24008083, 0x40800003, 0x34008083, 0x1c0c0081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "spill"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 6u) << Out;
+  EXPECT_NE(Out.find("return r3;"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("r3_1"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
+}
+
+BinaryImage callFromSPUFrame(uint32_t First) {
+  // The caller saves its incoming link and back chain, allocates 32
+  // bytes, calls address zero, adds one and restores the old link.
+  return spuWords({First, 0x35000000, 0x24004080, 0x24ff8081, 0x1cf80081,
+                   0x337ffd80, 0x1c004183, 0x3400c080, 0x1c080081, 0x35000000});
+}
+
+TEST(FastSPU, PrivateLinkAndBackChainDoNotBecomeFreeVariables) {
+  const auto Image = callFromSPUFrame(0x18010183); // a $3,$3,$4
+  fast::FastDecompileStats Stats;
+  const std::string Out =
+      fasttest::decompile(Image, {{0, "add"}, {8, "caller"}}, &Stats);
+  const auto Caller = fasttest::functionText(Out, "caller");
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 10u) << Out;
+  EXPECT_NE(Caller.find("return add(r3, r4) + 1;"), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("r0_1"), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("r1_1"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Caller)) << Out;
+}
+
+TEST(FastSPU, DoesNotHideAFrameThatCanBeReadByTheCallee) {
+  const auto Image = callFromSPUFrame(0x34000083); // lqd $3,0($1)
+  fast::FastDecompileStats Stats;
+  const std::string Out =
+      fasttest::decompile(Image, {{0, "observe"}, {8, "caller"}}, &Stats);
+  // The physical stores must remain in the pseudocode, with the
+  // incoming link and other stack words bound explicitly.
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Caller = fasttest::functionText(Out, "caller");
+  EXPECT_NE(Caller.find("r0_1 = __spu_entry_word(0, 1);"), std::string::npos)
+      << Out;
+  EXPECT_NE(Caller.find("r1_3 = __spu_entry_word(1, 3);"), std::string::npos)
+      << Out;
+  EXPECT_NE(Caller.find("*(uint128_t *)"), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("observe("), std::string::npos) << Out;
+}
+
+TEST(FastSPU, TwoLiveSavesHaveIndependentValues) {
+  // Save r3 and r4 to different offsets in one frame. Reload in the
+  // other order after overwriting both source registers.
+  const auto Image =
+      spuWords({0x1cf00081, 0x24008083, 0x2400c084, 0x40800003, 0x40800004,
+                0x34008085, 0x3400c083, 0x1800c283, 0x1c100081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "pair"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("return r3 + r4;"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
+}
+
+TEST(FastSPU, ACallCannotOverwriteTheSavedArgumentOrTheLink) {
+  const auto Image = spuWords({0x18010183, 0x35000000, 0x24004080, 0x24ff4081,
+                               0x1cf40081, 0x24008083, 0x337ffd00, 0x34008085,
+                               0x18014183, 0x34010080, 0x1c0c0081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{0, "sum"}, {8, "caller"}}, &Stats);
+  const auto Caller = fasttest::functionText(Out, "caller");
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Caller.find("sum(r3, r4)"), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("+ r3"), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("r0_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Caller)) << Out;
+}
+
+TEST(FastSPU, AStackClobberOrIndirectContinuationIsNotAnIndependentLeaf) {
+  for (uint32_t Word : {0x40800001u, 0x40800000u}) { // il $1,0 or il $0,0
+    const auto Image = callFromSPUFrame(Word);
+    fast::FastDecompileStats Stats;
+    const auto Out =
+        fasttest::decompile(Image, {{0, "change"}, {8, "caller"}}, &Stats);
+    if (!Stats.LeftOut) {
+      const auto Caller = fasttest::functionText(Out, "caller");
+      EXPECT_NE(Caller.find("*(uint128_t *)"), std::string::npos) << Out;
+      EXPECT_NE(Caller.find("__spu_entry_word(0, 0)"), std::string::npos)
+          << Out;
+    }
+  }
+}
+
+TEST(FastSPU, AMultiBlockFrameStillHasAllPhysicalInputWords) {
+  // A branch prevents forwarding the two saves, but cannot erase the
+  // code that follows them, including on the path that skips the add.
+  const auto Image = spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x20000103,
+                               0x1c004183, 0x3400c080, 0x1c080081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "guarded"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 8u) << Out;
+  EXPECT_NE(Out.find("r0_3 = __spu_entry_word(0, 3);"), std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("r1_1 = __spu_entry_word(1, 1);"), std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("*(uint128_t *)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("r3 = __spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, UnalignedOrCallerOwnedSlotsCannotJustBeForwarded) {
+  for (uint32_t Word : {0x1cf44081u, 0x1cfc0081u}) { // ai $1,$1,-47 or -16
+    const auto Image = spuWords(
+        {Word, 0x24008083, 0x40800003, 0x34008083, 0x1c0c0081, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const std::string Out = fasttest::decompile(Image, {{0, "other"}}, &Stats);
+    EXPECT_NE(Stats.LeftOut, 0u) << Out;
+    EXPECT_EQ(Out.find("return r3;"), std::string::npos) << Out;
+  }
 }
 
 } // namespace
