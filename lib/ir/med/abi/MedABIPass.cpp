@@ -79,6 +79,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -5172,6 +5173,22 @@ void recoverCallAbi(
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K)
           if (FoundMask[K] && !ServesTarget(K, Found[K]))
             IndirectPrefix = K;
+      // Only the contiguous outgoing run, after excluding the caller's own
+      // frame places, can establish the whole shared register prefix.
+      const bool Win64StackPrefix =
+          UntypedWin64Callback && OpenStackWords &&
+          RequiredWords > StackPrefix && HaveCallSpDelta && !IsTailJump &&
+          CallSpDelta <= -CallLayout.CallStackBase - CallLayout.SlotBytes &&
+          !Op.ExactArguments && !Op.Inputs[0].isConst() &&
+          !Func.ExactRegisterParameters;
+      // Lowering may already have removed a load of a frame local. Only
+      // promote a word the caller-side summary also established.
+      const auto StackForwards = [&](int K) {
+        return Win64StackPrefix && K < NumIntParamRegs &&
+               K < std::numeric_limits<
+                       decltype(Func.Win64EntryWordReads)>::digits &&
+               (Func.Win64EntryWordReads & (1u << K));
+      };
       // A Win64 scalar can follow an untouched incoming integer register.
       // Search for those earlier positions using the usual live-in checks.
       // The scalar itself must still reach this call below.
@@ -5213,7 +5230,7 @@ void recoverCallAbi(
         }
       if (IntRegArgsApply)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K) {
-          if (UnboundIndirect && K > IndirectPrefix)
+          if (UnboundIndirect && K > IndirectPrefix && !StackForwards(K))
             break;
           // A PLT stub borrows the named prefix of a variadic definition.
           // Extend only the total, and only for consecutive arguments set
@@ -5259,7 +5276,8 @@ void recoverCallAbi(
                // by itself establish an incoming parameter of this caller.
                // Existing parameters and explicit writes are still searched.
                (!LocalRegparm &&
-                (UnboundIndirect ? IndirectPrefix : MaxRegArg) >= K &&
+                ((UnboundIndirect ? IndirectPrefix : MaxRegArg) >= K ||
+                 StackForwards(K)) &&
                 !PastArity)) &&
               takesIncomingRegister(IntParamRegs[K]);
           bool FromLiveIn = false;
@@ -6937,6 +6955,9 @@ void recoverCallAbi(
               !PromoteParams.count(Value.RegOff) ||
               PromotedBefore.count(Value.RegOff))
             continue;
+          if (StackForwards(K) && StackArgBase < MaxArgs &&
+              FoundMask[StackArgBase] && FromStackScan[StackArgBase])
+            continue;
           PromoteParams.erase(Value.RegOff);
           FoundMask[K] = false;
           Found[K] = MedVar();
@@ -7152,8 +7173,12 @@ void recoverCallAbi(
           // Only a register gap: stack arguments are contiguous, and a slot
           // past a stack gap holds whatever an earlier push left there (an
           // i386 get-PC call's return address).
-          if (CI.IsIndirect && FoundFP.empty() && !IndirectSretSetup &&
-              DarwinVarArgBase < 0 && K < StackArgBase) {
+          // Win64 reserves all four positions, including an unproven one.
+          // A stacked word cannot slide into that gap.
+          if (CI.IsIndirect &&
+              !(Win64Stack && PositionalSlots && OpenStackWords) &&
+              FoundFP.empty() && !IndirectSretSetup && DarwinVarArgBase < 0 &&
+              K < StackArgBase) {
             bool Higher = false;
             for (int H = K + 1; H < AssembleEnd; ++H)
               if (FoundMask[H] && FromStackScan[H]) {

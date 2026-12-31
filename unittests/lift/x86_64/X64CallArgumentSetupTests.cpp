@@ -514,6 +514,79 @@ TEST(CallArgumentSetups, AWin64ScalarForwardsLowerIntegerSlots) {
   Check(callsOther(Frame) + LoadFloat, false);
 }
 
+TEST(CallArgumentSetups, AWin64StackWordCanForwardTheFourthRegister) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Slots = TRI.integerArgumentLayout(Image.Format).Registers;
+  const auto Family = gprFamilyOf(Image.Arch, Slots[3]);
+  ASSERT_TRUE(Family);
+  const GPRFamilyMask Fourth = GPRFamilyMask{1} << *Family;
+  const auto Check = [&](const Bytes &Body, bool Forwarded) {
+    SCOPED_TRACE(::testing::PrintToString(Body));
+    const auto Setup = setupOf(Body, [&](LowFunc &F) {
+      const auto Summary = solveCallRegisterEffects(
+          {{F.Entry, localRegisterEffect(Image, F)}}, Fourth, Fourth);
+      ASSERT_TRUE(Summary.EntryReads.count(F.Entry));
+      EXPECT_EQ(Summary.EntryReads.at(F.Entry)[*Family],
+                Forwarded ? TRI.PointerSize : 0);
+    });
+    ASSERT_TRUE(Setup);
+  };
+  const Bytes Fifth = {0x48, 0xC7, 0x44, 0x24, 0x20, 29, 0, 0, 0};
+  const Bytes ShortFifth = {0xC7, 0x44, 0x24, 0x20, 29, 0, 0, 0};
+  const Bytes Home = {0x48, 0xC7, 0x44, 0x24, 0x18, 29, 0, 0, 0};
+  const Bytes SetFourth = {0x41, 0xB9, 11, 0, 0, 0};
+  const Bytes Reload = {0x48, 0x8B, 0x44, 0x24, 0x20};
+  const Bytes Address = {0x48, 0x8D, 0x54, 0x24, 0x20};
+  const Bytes After = {0x48, 0x83, 0xC4, 0x28, 0xC3};
+  Check(Frame + Fifth + CallAndLeave, true);
+  Check(Frame + ShortFifth + CallAndLeave, true);
+  // One edge changes SP. A transient exact offset from the first visit
+  // to the join cannot establish a word in the final frame.
+  const Bytes Split = {0x85, 0xD2, 0x74, 0x04, 0x48, 0x83, 0xEC, 0x10};
+  Check(Frame + Split + Fifth + CallAndLeave, false);
+  Check(Frame + Home + CallAndLeave, false);
+  Check(Frame + Fifth + SetFourth + CallAndLeave, false);
+  Check(Frame + Fifth + Reload + CallAndLeave, false);
+  Check(Frame + Fifth + Address + CallAndLeave, false);
+  Check(Frame + Fifth + Bytes{0x8B, 0x44, 0x24, 0x24} + CallAndLeave, false);
+  // An eight-byte load from the last home slot ends immediately before
+  // the first outgoing word. Moving it one byte up reads that word too.
+  const Bytes LastHome = {0x4C, 0x8B, 0x5C, 0x24, 0x18};
+  const Bytes Straddles = {0x4C, 0x8B, 0x5C, 0x24, 0x19};
+  const Bytes Wide = {0xF3, 0x0F, 0x6F, 0x64, 0x24, 0x18};
+  const Bytes FloatLoad = {0xDD, 0x44, 0x24, 0x1C};
+  const Bytes WithinHome = {0x44, 0x8B, 0x54, 0x24, 0x1C};
+  Check(Frame + Fifth + LastHome + CallAndLeave, true);
+  Check(Frame + Fifth + Straddles + CallAndLeave, false);
+  Check(Frame + Fifth + Wide + WithinHome + CallAndLeave, false);
+  Check(Frame + Fifth + FloatLoad + CallAndLeave, false);
+  // A later store that edits part of the word is not a scalar setup.
+  // An adjacent store or one overwritten by the setup is harmless.
+  const Bytes EditLow = {0xC7, 0x44, 0x24, 0x1F, 1, 0, 0, 0};
+  const Bytes EditHigh = {0xC7, 0x44, 0x24, 0x24, 1, 0, 0, 0};
+  Check(Frame + Fifth + Home + CallAndLeave, true);
+  Check(Frame + EditLow + Fifth + CallAndLeave, true);
+  Check(Frame + Fifth + EditLow + CallAndLeave, false);
+  Check(Frame + Fifth + EditHigh + CallAndLeave, false);
+  // fld1; fstp qword [rsp+28] and vcvtps2ph [rsp+28],xmm4,0.
+  const Bytes FloatEdit = {0xD9, 0xE8, 0xDD, 0x5C, 0x24, 0x1C};
+  const Bytes Halves = {0xC4, 0xE3, 0x79, 0x1D, 0x64, 0x24, 0x1C, 0};
+  Check(Frame + Fifth + FloatEdit + CallAndLeave, false);
+  Check(Frame + Fifth + Halves + CallAndLeave, false);
+  // At rsp+24 only the YMM form writes into the outgoing word.
+  const Bytes FourHalves = {0xC4, 0xE3, 0x79, 0x1D, 0x64, 0x24, 0x18, 0};
+  const Bytes EightHalves = {0xC4, 0xE3, 0x7D, 0x1D, 0x64, 0x24, 0x18, 0};
+  Check(Frame + Fifth + FourHalves + CallAndLeave, true);
+  Check(Frame + Fifth + EightHalves + CallAndLeave, false);
+  Check(Frame + Fifth + Bytes{0xFF, 0x10} + Reload + After, false);
+  Check(callsOther(Frame + Fifth) + CallAndLeave, false);
+  Check(callsOther(Frame) + Fifth + CallAndLeave, false);
+}
+
 TEST(CallArgumentSetups, AResultCopyCannotBorrowAPreCallWidth) {
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const Bytes Load = {0xF2, 0x0F, 0x10, 0x02}; // movsd xmm0,[rdx]

@@ -548,6 +548,60 @@ TEST(MedPositionalCallArguments, ForwardWordsOnlyBeforeAProvenScalar) {
   }
 }
 
+TEST(MedPositionalCallArguments, AStackWordCannotMoveIntoARegisterGap) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto GPR = TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
+  const auto Image = image(BinaryFormat::COFF);
+  enum Case { Forward, Local, Hole, EarlierCall, Exact, Written, Unread };
+  for (Case C : {Forward, Local, Hole, EarlierCall, Exact, Written, Unread}) {
+    SCOPED_TRACE(C);
+    auto F = function();
+    F.Win64EntryWordReads = 1u << (C == Unread ? 2 : 3);
+    F.ExactRegisterParameters = C == Exact;
+    auto &B = F.Blocks.front();
+    const auto SP = startFrame(F, TRI);
+    if (C == EarlierCall) {
+      auto Other = call(false);
+      Other.Addr = F.Entry;
+      Other.CallSiteId = 2;
+      Other.Output.Id = 99;
+      B.Ops.push_back(Other);
+    }
+    const auto Word = storeStackArgument(B, SP, C == Hole ? 1 : 0);
+    const auto Address = B.Ops.back().Inputs[0];
+    for (unsigned K = 0; K < (C == Written ? 4u : 3u); ++K)
+      B.Ops.push_back(copy(reg(K, GPR[K], TRI.PointerSize), 0x100 + K));
+    B.Ops.push_back(call(true));
+    if (C == Local) {
+      MedOp Reload;
+      Reload.Opcode = NdOp::LOAD;
+      Reload.Output = reg(300, TRI.IntReturnReg, TRI.PointerSize);
+      Reload.addInput(Address);
+      B.Ops.push_back(Reload);
+    }
+    recoverCallAbi(F, Arch::X64, {}, &Image);
+    ASSERT_FALSE(F.CallInfos.empty());
+    const auto &Args = F.CallInfos.back().Args;
+    if (C == Forward || C == Written || C == EarlierCall) {
+      ASSERT_EQ(Args.size(), 5u);
+      if (C == Forward)
+        EXPECT_EQ(Args[3].RegOff, GPR[3]);
+      else if (C == Written)
+        EXPECT_EQ(Args[3], MedVar::makeConst(0x103, TRI.PointerSize));
+      else
+        // The existing padding for an earlier call's clobber stays in
+        // position. It must not become an incoming register.
+        EXPECT_EQ(Args[3], MedVar::makeConst(0, TRI.PointerSize));
+      EXPECT_EQ(Args[4], Word);
+    } else {
+      EXPECT_EQ(Args.size(), 3u);
+    }
+    if (C != Forward)
+      for (const auto &P : F.Params)
+        EXPECT_NE(P.RegOff, GPR[3]);
+  }
+}
+
 TEST(MedPositionalCallArguments, ALocalCopyCanUseAnEarlierScalarTemporary) {
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto GPR = TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;

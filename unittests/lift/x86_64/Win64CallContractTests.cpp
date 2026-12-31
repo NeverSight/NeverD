@@ -13979,6 +13979,70 @@ int main(void) {
   }
 }
 
+TEST(Win64CallContract, AStackArgumentFollowsAnUntouchedFourthWord) {
+  // Only the callback consumes R9. An outgoing fifth word cannot take
+  // its place, nor can the direct caller drop the value it sets in R9.
+  constexpr va_t Invoke = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Text,
+      {0x48, 0x83, 0xEC, 0x28,                    // sub rsp,28h
+       0x48, 0xC7, 0x44, 0x24, 0x20, 29, 0, 0, 0, // mov [rsp+20h],29
+       0x48, 0x8B, 0x01,                          // mov rax,[rcx]
+       0x41, 0xB8, 19,   0,    0,    0,           // mov r8d,19
+       0xFF, 0x50, 0x08,                          // call [rax+8]
+       0x48, 0x83, 0xC0, 0x07,                    // add rax,7
+       0x48, 0x83, 0xC4, 0x28, 0xC3});
+  std::vector<uint8_t> Caller = {0x48, 0x83, 0xEC, 0x28,       // sub rsp,28h
+                                 0xBA, 17,   0,    0,    0,    // mov edx,17
+                                 0x41, 0xB8, 41,   0,    0, 0, // mov r8d,41
+                                 0x49, 0xB9, 23,   0,    0, 0,
+                                 1,    0,    0,    0, // mov r9,100000017h
+                                 0xE8};
+  for (uint8_t B : rel32(Invoke + Caller.size() + 4, Text))
+    Caller.push_back(B);
+  Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Invoke, Caller);
+  const auto Img =
+      makeImage(Code, {{Text, "pass_tag"}, {Invoke, "send_tag"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Text, Invoke})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "pass_tag")), 5) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t check_tag(uint64_t self, uint64_t a, uint64_t b,
+                          uint64_t tag, uint64_t last) {
+    return self && a == 17 && b == 19 && tag == 0x100000017ULL && last == 29;
+}
+int main(void) {
+    void *table[] = {0, (void *)check_tag};
+    void **receiver = table;
+    return ((uint64_t (*)(void *))(void *)send_tag)(&receiver) != 8;
+}
+)",
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
+TEST(Win64CallContract, ARemovedLocalLoadCannotEstablishAnIncomingWord) {
+  // A dead load can disappear before call recovery. The earlier register
+  // summary still says the caller had no reason to pass R9.
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, Text,
+      {0x48, 0x83, 0xEC, 0x28,                            // sub rsp,28h
+       0x48, 0xC7, 0x44, 0x24, 0x20, 29,   0,    0,    0, // mov [rsp+20h],29
+       0x4C, 0x8B, 0x5C, 0x24, 0x20,                      // mov r11,[rsp+20h]
+       0x48, 0x8B, 0x01,                                  // mov rax,[rcx]
+       0x41, 0xB8, 19,   0,    0,    0,                   // mov r8d,19
+       0xFF, 0x50, 0x08,                                  // call [rax+8]
+       0x48, 0x83, 0xC0, 0x07, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  const auto Img = makeImage(Code, {{Text, "local_word"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Text})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "local_word")), 3) << Source;
+  }
+}
+
 TEST(Win64CallContract, ScalarUnpackPreservesPreparedIntegerAndStackArguments) {
   // The upper double is moved into place after all the integer arguments,
   // including the fifth one on the stack. XMM0 holds only an intermediate.

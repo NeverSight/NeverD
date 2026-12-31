@@ -12291,6 +12291,16 @@ offset is computed once.
 positions across direct/indirect calls, all mixed four-slot masks, stack
 arguments and absolute XMM positions. It retains explicit source operands,
 nonstandard callee register order and SysV's independent register banks.
+For callbacks with stack arguments, `NeverDCallStackRangeTests` checks
+fourth-register forwarding against home slots, reloaded locals, escaped
+addresses, differing stack offsets and intervening calls.
+It pairs a load that ends at the boundary with one that crosses it, checks
+both widths of F16C stores and follows x87 loads of 4, 8 and 10 bytes. It also
+passes a home address to a reader of the first half or all of its bytes and
+rejects a malformed x87 selector as evidence of a bounded read.
+`NeverDWin64CallContractTests` runs both C projections of a direct caller
+whose callback wrapper forwards R9 before the fifth argument. It also
+checks that removing a local load cannot create an extra parameter.
 Run this focused owner and the shared ABI/call-contract suites after
 changing positional recovery.
 

@@ -767,6 +767,10 @@ struct MedFunc {
   /// Number of register words before a proven i386 Linux stack suffix
   /// that starts early because a complete pair or record did not fit.
   std::optional<uint8_t> I386Regparm;
+  /// Win64 positional slots whose whole incoming integer register the LowIR
+  /// summary reads. A later stack store alone cannot add a word that this
+  /// function's callers had no reason to pass.
+  uint8_t Win64EntryWordReads = 0;
   /// The most integer argument registers the function takes, in its order,
   /// where its metadata bounds them (goRegisterArgumentBound), or -1: no
   /// register past them is a parameter, read, passed on or raised.

@@ -18291,6 +18291,22 @@ the arguments end before it. A load that changes a word in place, and one that
 stands for an argument of a callee with a known declaration, make no local. An
 argument may be stored on each of the ways that meet at the call. Both C routes
 ask the same table, HighC for the words its own scan of the setup finds.
+An outgoing word after the Win64 home area always follows all four register
+positions. For an unresolved call the setup scan saves the mask of untouched
+integer registers. The stack walk checks for a scalar store to the first
+outgoing slot in the call block at a known frame offset. A retained address,
+a load touching any byte of the slot or a later partial overwrite rules it
+out. Ordered ranges of local reads keep the furthest byte reached so far,
+so an unaligned load starting below the slot counts too. The stack and home
+slot walks get floating-point operand positions and byte counts from
+`x64_walk::floatingAccess`, including x87 context steps and F16C stores.
+Only a surviving setup can establish an incoming register read for callers
+of the wrapper. MedIR retains the full-word entry reads and requires both
+that evidence and a surviving outgoing word
+before promoting an additional parameter. This keeps later removal of a
+dead load from changing the wrapper's signature. Recovery stops at an
+unproved position instead of shifting a stack value into it.
+
 Both C routes consume this shared Med ABI recovery, including System V x64.
 Physical integer slot width owns promoted carriers (eight bytes on n32),
 independently of pointer width. LLVM call argument symbolization only converts

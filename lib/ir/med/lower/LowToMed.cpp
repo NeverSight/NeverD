@@ -5153,17 +5153,25 @@ MedFunc LowToMedConverter::convertFunction(
         usesGoRegisterArguments(*Image, Low.Entry))
       if (const std::optional<uint64_t> Goroutine = goRoutineRegister(TheArch))
         elideGoWrapperPanicHandOff(Func, *Goroutine, GoGoroutinePanicOffset);
+    const GPRReadWidths *OwnEntryReads = nullptr;
+    if (CallEntryReadGPRs)
+      if (const auto Reads = CallEntryReadGPRs->find(Low.Entry);
+          Reads != CallEntryReadGPRs->end())
+        OwnEntryReads = &Reads->second;
+    // Keep the bound used by direct callers even if local simplification
+    // removes an access to a word in the outgoing area.
+    if (HasCall && OwnEntryReads && TheArch == Arch::X64 &&
+        Fmt == BinaryFormat::COFF)
+      for (size_t K = 0; K < ArgSlots; ++K)
+        if (const auto Family = gprFamilyOf(TheArch, ArgRegs[K]);
+            Family && (*OwnEntryReads)[*Family] == ConventionRegs.PointerSize)
+          Func.Win64EntryWordReads |= 1u << K;
     // Go's internal ABI enters a function with X15 zero, and its calls keep
     // it so (CallRegisterContract::GoInternal).  Assembly that takes Go's
     // argument registers follows that ABI (goAssemblyTakesRegisterArguments):
     // `runtime.memclrNoHeapPointers` stores X15 as its zero.  So does a Duff's
     // device routine (goDuffDeviceAt), which compiled code alone calls, at
     // whichever entry: `runtime.duffzero` stores X15 sixty-four times.
-    const GPRReadWidths *OwnEntryReads = nullptr;
-    if (CallEntryReadGPRs)
-      if (const auto Reads = CallEntryReadGPRs->find(Low.Entry);
-          Reads != CallEntryReadGPRs->end())
-        OwnEntryReads = &Reads->second;
     if (Image && TheArch == Arch::X64 && !Func.Blocks.empty() &&
         (usesGoRegisterArguments(*Image, Low.Entry) ||
          (goDuffDeviceAt(*Image, Low.Entry) &&
