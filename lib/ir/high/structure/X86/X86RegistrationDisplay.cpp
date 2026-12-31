@@ -932,6 +932,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
   std::vector<StackRead> Read;
   const HighStmt *Reader = nullptr;
   bool HasStackVariable = false;
+  bool UnresolvedLoad = false;
   std::optional<int64_t> Lowest;
   bool FrameEscapes = false;
   size_t MostArguments = 0;
@@ -948,6 +949,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
         Read.push_back({*Word, *Word + Size, Reader});
         return;
       }
+      UnresolvedLoad = true;
     } else if (E->Kind != ExprKind::Const) {
       if (const auto Word = AddressOf(E)) {
         // A pointer reaches up from where it points, and the frame's own
@@ -1064,6 +1066,19 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
       const int64_t Size = S.StoreVal->Type->Size;
       if (!Budget)
         break;
+      // A handler can restore the same local base as the protected path.
+      // After the two definitions join, AddressOf can miss the load.
+      // Keep every byte the installer saw read through either base, even
+      // if all other reads are covered by a later write in a finally.
+      if (UnresolvedLoad) {
+        const int64_t Slot = *Word - Frame;
+        if (Slot != static_cast<int32_t>(Slot))
+          continue;
+        const auto It =
+            Facts.FrameReads.lower_bound(static_cast<int32_t>(Slot));
+        if (It != Facts.FrameReads.end() && It->first < Slot + Size)
+          continue;
+      }
       if (!IsUnread(*Word, *Word + Size)) {
         if (&List == &Func.Body && ReusedInFinally(I, *Word))
           Dropped.insert(&S);

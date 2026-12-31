@@ -13951,9 +13951,45 @@ TEST(HighControlFlowSemantics, CodeAfterALoopInAnArmMovesToItsOnlyBreak) {
     EXPECT_EQ(execute(F, Inputs[I]), Results[I]) << Inputs[I];
 }
 
+TEST(HighControlFlowSemantics,
+     JoinedLoadsKeepEveryOverlappingRegistrationWrite) {
+  // ESI is defined both at installation and on a handler entry. HighIR
+  // no longer has a single address for its reload after the join.
+  MedVar SP;
+  SP.Kind = MedVar::Reg;
+  SP.TheArch = Arch::X86;
+  SP.RegOff = x86reg::RSP;
+  SP.Size = 4;
+  MedVar Base = SP;
+  Base.RegOff = x86reg::RSI;
+  Base.SSAVer = 3;
+  for (int32_t Byte : {-1, 0, 1, 3, 4}) {
+    SCOPED_TRACE(Byte);
+    HighFunc F;
+    F.FrameSize = 72;
+    HighStmt Write;
+    Write.Kind = StmtKind::Store;
+    Write.Addr = 0x1000;
+    Write.StoreAddr = HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
+                                          HighExpr::makeConst(72, 4));
+    Write.StoreVal = HighExpr::makeConst(0x12345678, 4);
+    HighStmt Load = assign(0x1010, 1, 0);
+    Load.Val = HighExpr::makeLoad(HighExpr::makeVar(Base), NdType::makeInt(1));
+    F.Body = {Write, Load};
+    RegistrationDisplayFacts Facts;
+    Facts.FrameFromEntry = -4;
+    Facts.StackFromEntry = -72;
+    Facts.FrameReads[-68 + Byte] = {Load.Addr};
+    dropUnreadRegistrationStackWrites(F, Facts, Arch::X86);
+    ASSERT_FALSE(F.Body.empty());
+    EXPECT_EQ(F.Body.front().Kind == StmtKind::Store, Byte >= 0 && Byte < 4);
+    EXPECT_EQ(F.Body.back().Addr, Load.Addr);
+  }
+}
+
 TEST(HighControlFlowSemantics, FinallyArgumentsOnlyReplaceFullyCoveredSaves) {
-  enum Case { Covered, Early, Partial, OtherPath, Interrupted };
-  for (Case Kind : {Covered, Early, Partial, OtherPath, Interrupted}) {
+  enum Case { Covered, Early, Partial, OtherPath, Interrupted, Joined };
+  for (Case Kind : {Covered, Early, Partial, OtherPath, Interrupted, Joined}) {
     SCOPED_TRACE(Kind);
     RegistrationDisplayFacts Facts;
     Facts.FrameFromEntry = -4;
@@ -13989,6 +14025,12 @@ TEST(HighControlFlowSemantics, FinallyArgumentsOnlyReplaceFullyCoveredSaves) {
       std::swap(Body.front(), Body.back());
     if (Kind == OtherPath)
       Try.Body.push_back(Load);
+    if (Kind == Joined) {
+      HighStmt Other = assign(0x1010, 2, 0);
+      Other.Val = HighExpr::makeLoad(local(4), NdType::makeInt(1));
+      Try.Body.push_back(Other);
+      Facts.FrameReads[-25] = {Other.Addr};
+    }
     if (Kind == Interrupted) {
       HighStmt Call;
       Call.Kind = StmtKind::Call;
