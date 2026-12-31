@@ -214,8 +214,8 @@ void expectExportsRunAsOriginal(const Program &P,
     // Wine can map both programs at their preferred base. Give the new
     // program a different one so that a stale PE address cannot work by
     // landing on the same data by accident.
-    else if (Image != Original)
-      Args.push_back("-base:0x160000000");
+    if (Image != Original)
+      Args.push_back(X86 ? "-base:0x600000" : "-base:0x160000000");
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
     return run(Tools->Link, Args, Dir, Output);

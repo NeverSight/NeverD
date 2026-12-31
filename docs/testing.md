@@ -27113,8 +27113,8 @@ the upper and lower halves of each stack word.
 ## Returning addresses into a linked image
 
 Run `SEHSourceRuns.DataTablesKeepTheBytesAfterTheirFirstText` in
-`NeverDSEHSourceRunTests`. The Win64 rebuilds use a different preferred
-image base so a literal address from the input cannot accidentally read
+`NeverDSEHSourceRunTests`. Win32 and Win64 rebuilds use different preferred
+image bases from the originals so a literal input address cannot read
 the same bytes under Wine. A second translation unit returns a string
 and interior pointers into read-only and writable arrays. The caller
 reads three words, updates one through a returned pointer and checks
