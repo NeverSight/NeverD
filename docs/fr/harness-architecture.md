@@ -149,6 +149,10 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **Diagnostic uniquement.** Au tour 214, la réponse était fausse et le journal de réponse contenait une marque de citation interne. Ce tour compte comme un échec, durée et consommation comprises, sans nouvel essai. Seuls 255 tours ont une évaluation complète. La correction ultérieure de l’isolation a été testée hors ligne uniquement. Une régression au contrôle strict et le ralentissement des tâches sur fichiers justifient le maintien de la désactivation par défaut.
 
+**Effort de raisonnement avec index (désactivé par défaut).** [`--indexed-draft-study`](../../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) conserve l’intégralité de l’index CSV local. Seule la première demande de réponse peut passer à `low`, à condition que la clé explicite désigne un seul enregistrement et qu’Auto ait choisi `high` uniquement en raison des lectures successives. Si l’index ne tient pas dans le contexte, le niveau reste inchangé. Seule une contradiction avérée entraîne une vérification indépendante à `high`. Une référence erronée échoue toujours au contrôle strict.
+
+**Étalonnage hors ligne sur les questions précédentes.** Les 184 requêtes témoins correspondaient champ par champ à celles de la version initiale. Par rapport à la combinaison précédente, seul l’effort de 7 demandes de réponse avec index a changé. Sur 432 tests distincts, les 48 références valides ont été acceptées et les 384 références erronées ou non étayées ont été refusées.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Collaboration facultative entre machines

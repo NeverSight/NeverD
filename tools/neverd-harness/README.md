@@ -9768,6 +9768,80 @@ private marker in a call ID, name or argument. It does not rewrite a
 claimed record or waive a failed read. The numbers above predate this
 fix. Neither switch is enabled by default.
 
+### Reasoning effort for indexed answers
+
+`--indexed-draft-study` is an **opt-in, billable** study. It does not
+change ordinary Auto, a manual choice or a saved profile. The experiment
+asks whether the last step really needs a multi-tool reasoning budget
+when the only remaining operation is a single, explicit lookup.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --indexed-draft-study --paired-rounds 4 \
+  --samples indexed-draft.jsonl
+```
+
+The existing version-1 experimental policy must match the Responses
+model, endpoint and output limit. With the same one-pass citation policy
+and `readRecordIndex`, the additional boolean `readIndexedDraft` lets
+Auto request `low` instead of `high` for **one** model request:
+
+- The user explicitly requested a read. The runtime verified each
+  dependency in order, the final table has a unique source key for
+  every record, and the full source-only index fits **at normal
+  effort**. There is no hint naming the match or supplying the answer.
+- Auto would have selected `high` because of completed tool steps
+  (`tools`), and its ladder supports `low`. The receipt records
+  `readIndexedDraft`, `readRecordIndex`, reason `read` and the sent
+  level. This is independent of `readQuickRoute` on pending reads.
+- A single read, a value derived from the previous reply, arithmetic,
+  filtering, sorting, an explicit depth request or a dropped index
+  cannot trigger this change. There is no new judge or output cap.
+  Nothing is removed from the tool results or the answer budget.
+
+Only a proven contradiction with a public claim permits a fresh,
+tool-free recheck. It uses ordinary `high`, the same admitted input
+including the full index, and neither the draft nor a supplied answer.
+A false record, reversed field, wrong key or unbound value is not a
+reason to rewrite a citation. An omitted reference proves nothing.
+Public answer grading, ordered call-ID and receipt checks, citation
+validation and the strict rejection rules are unchanged.
+
+#### Design and decision rule
+
+Keep one build, profile, cap, tool catalog and question order within
+each matched comparison. Each of four rounds rotates and reverses the
+order of these five arms for 12 file turns in 10 sessions. Two more
+untreated text questions run only on the first and last arms. That is
+**256 turns, not 256 different questions**. No paid warmup or replacement.
+
+| Arm | Difference from the preceding arm |
+| --- | --- |
+| `serial` | Original sequential reads, no experimental answer prompt |
+| `onePass` | Step-specific instructions, directed roles and private citation |
+| `indexed` | Local source-key index |
+| `combined` | Lower effort on unambiguous pending reads |
+| `draft` | Lower effort on the first eligible indexed answer request |
+
+Compare `serial` with `draft` on all 56 pairs. To isolate answer effort,
+compare `combined` with `draft` on the **same** file tasks, not with
+numbers from a different panel. Preassign the 20 shared-ID cases and
+28 lookup opportunities per indexing arm. Count failures in the
+denominators and end-to-end P90 (nearest rank across turns). Compare
+input plus output on complete pairs or five-way file blocks; include
+judges and rechecks, without adding cached input or reasoning twice.
+Measure the actual indexed request even if the model asks for another
+tool instead of answering. Report it separately from the last request
+before a possible recheck. A missing reasoning count is not zero.
+
+Keep the earlier quality, evidence, coverage, paired-loss, recheck and
+cost gates, including fewer correct answers with bad record numbers
+than `onePass`. On both files and overlapping IDs require complete
+indexed measurements and lower indexed reasoning, indexed request P90,
+end-to-end P90 and total tokens than **both** `indexed` and
+`combined`. Fail closed on missing coverage. A faster subset or a
+better aggregate does not cancel a paired regression.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
