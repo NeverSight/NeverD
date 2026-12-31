@@ -1212,6 +1212,16 @@ struct State : IntegerLiftState {
         (void)read(Dest);
       Value = literal(0, Bytes);
       break;
+    case M68K_INS_TAS: {
+      // The memory form needs a locked read-modify-write.
+      if (Bytes != 1 || A.type != M68K_OP_REG || !isData(A.reg))
+        refuse();
+      const auto Original = read(Dest);
+      logic(Original);
+      write(Dest, op(NdOp::INT_OR, Original, literal(0x80, 1)));
+      Audited = true;
+      return;
+    }
     case M68K_INS_TST:
       logic(read(Dest));
       finish(Dest);

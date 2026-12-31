@@ -691,6 +691,26 @@ TEST_F(M68KInstruction, BoundsExposeOnlyNVAsUndefinedAndUseExtensionPC) {
   }
 }
 
+TEST_F(M68KInstruction, RegisterTestAndSetObservesTheOriginalByte) {
+  for (auto Mode : {InstructionMode::Default, InstructionMode::M68010,
+                    InstructionMode::M68020}) {
+    ASSERT_TRUE(Dec.init(Arch::M68K, Mode));
+    for (unsigned Byte = 0; Byte < 256; ++Byte) {
+      CPU.setRegister(D1, 0x12340000 | Byte);
+      CPU.setRegister(m68k::C, 1);
+      CPU.setRegister(m68k::V, 1);
+      CPU.setRegister(m68k::X, Byte & 1);
+      ASSERT_TRUE(execute({0x4a, 0xc1})); // TAS D1
+      EXPECT_EQ(CPU.getRegister(D1), 0x12340080u | Byte);
+      EXPECT_EQ(CPU.getRegister(m68k::N), Byte >> 7);
+      EXPECT_EQ(CPU.getRegister(m68k::Z), Byte == 0);
+      EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+      EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+      EXPECT_EQ(CPU.getRegister(m68k::X), Byte & 1);
+    }
+  }
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
