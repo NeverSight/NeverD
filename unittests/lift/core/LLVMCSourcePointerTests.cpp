@@ -54,6 +54,82 @@ public:
   bool hasInfo() const override { return true; }
 };
 
+TEST(LLVMCSourcePointers, ConstructorAddressUsesTheFinalNestedMemberRead) {
+  // Projecting the constructor argument during declaration planning can
+  // precede the name of the snapshot taken before the field is cleared.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Ticket_ctor(i64, i64)
+    define i64 @fill_ticket(ptr %owner, i64 %slot) {
+      %child_at = getelementptr i8, ptr %owner, i64 8
+      %child = load i64, ptr %child_at
+      store i64 0, ptr %child_at
+      %base_at = add i64 %child, 8
+      %base_ptr = inttoptr i64 %base_at to ptr
+      %base = load i64, ptr %base_ptr
+      %offset = shl i64 %slot, 3
+      %address = add i64 %offset, %base
+      %ignored = call i64 @Ticket_ctor(i64 %address, i64 13)
+      ret i64 %slot
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Fn = Module->getFunction("fill_ticket");
+  rewrite_source::setOriginalVA(*Fn, 0x1000);
+
+  PointerContext Debug;
+  auto Word = NdType::makeInt(8, false);
+  auto Page = NdType::makeNamedRecord("Page", 16);
+  Page->FieldDisplayNames = {"first"};
+  Page->FieldDisplayOffsets = {8};
+  Page->FieldDisplayTypes = {Word};
+  auto Shelf = NdType::makeNamedRecord("Shelf", 16);
+  Shelf->FieldDisplayNames = {"page"};
+  Shelf->FieldDisplayOffsets = {8};
+  Shelf->FieldDisplayTypes = {NdType::makePtr(Page)};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "fill_ticket";
+  Signature.Params = {{"this", NdType::makePtr(Shelf)}, {"slot", Word}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.EmitIncludes = false;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, &Debug, nullptr, Fn));
+  EXPECT_NE(Text.find("->first"), std::string::npos) << Text;
+  std::string Program = R"c(
+#include <stdint.h>
+#define __fastcall
+typedef struct { uint64_t pad, first; } Page;
+typedef struct { uint64_t pad, page; } Shelf;
+)c" + Text + R"c(
+static uintptr_t address;
+void *Ticket_ctor(Ticket *p, ...) {
+  address = (uintptr_t)p;
+  return p;
+}
+int main(void) {
+  uint64_t data[4];
+  Page page = {0, (uintptr_t)data};
+  for (uint64_t i = 0; i < 4; ++i) {
+    Shelf shelf = {0, (uintptr_t)&page};
+    if (fill_ticket(&shelf, i) != i || shelf.page ||
+        address != (uintptr_t)&data[i]) return 1;
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-Werror=uninitialized"});
+}
+
 TEST(LLVMCSourcePointers, VariadicDebugParametersKeepTheMachineTail) {
   // A call can be lifted with a concrete type for every occupied register.
   // Only the named parameter precedes the ellipsis. The negative word must

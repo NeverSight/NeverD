@@ -12775,6 +12775,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   BufOS.flush();
   const size_t DeclInsertPos = Buffered.size();
   emitFunctionDecls(Fn);
+  // Probing a constructor's destination can cache an address before
+  // declarations have named its inputs. Render the body with those
+  // final names and member accesses.
+  InlineCache.clear();
   writeLabelTables(Fn);
   // A Win32 exception continuation can resume with the dispatcher's
   // nonvolatile registers. A realigned frame can save ESI yet still lose
