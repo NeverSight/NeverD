@@ -27499,6 +27499,12 @@ slot. Neither establishes a program-filled cell.
 PHIs and indexed addresses against integers with the same bits on
 x64 and AArch64. The index can follow a row offset, SELECT or PHI.
 A difference between two addresses stays numeric.
+The returned select or PHI may pass through two full-width copies.
+Check that a narrow extraction followed by zero extension stays numeric.
+Compile the ELF projections at `-O0` and `-O2` with address and undefined
+behavior sanitizers. Pass the old address itself as the runtime word.
+That arm keeps the original bits while the static arm reads the same
+byte from the rebuilt object.
 
 ## Linking named Win64 import thunks
 

@@ -360,9 +360,15 @@ const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
   const MedVar *Word = &V;
   llvm::SmallPtrSet<const MedOp *, 4> Seen;
   while (!Word->isConst()) {
-    if (lookupPhi(*Word) || lookupCallClobber(*Word))
+    if (lookupCallClobber(*Word))
       return nullptr;
     const auto *Def = lookupDef(*Word);
+    if (const auto *Phi = lookupPhi(*Word))
+      return !Def && !Phi->ExceptionalEntry &&
+                     addressProvenanceVarKey(Phi->Output) ==
+                         addressProvenanceVarKey(*Word)
+                 ? Word
+                 : nullptr;
     if (!Def || Def->Opcode != NdOp::COPY || isBoundEntryWord(*Word))
       break;
     if (!Seen.insert(Def).second ||

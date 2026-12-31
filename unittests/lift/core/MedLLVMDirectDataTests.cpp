@@ -787,6 +787,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     Copies,
     Phi,
     PhiIncoming,
+    PhiResultCopy,
+    PhiLowResult,
     PhiLoaded,
     PhiNarrowLoad,
     PhiSaved,
@@ -802,6 +804,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     CopiedAddress,
     Optional,
     Incoming,
+    ResultCopy,
+    LowResult,
     Loaded,
     Forwarded,
     Identity,
@@ -825,6 +829,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                             Choice::Copies,
                             Choice::Phi,
                             Choice::PhiIncoming,
+                            Choice::PhiResultCopy,
+                            Choice::PhiLowResult,
                             Choice::PhiLoaded,
                             Choice::PhiNarrowLoad,
                             Choice::PhiSaved,
@@ -840,6 +846,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                             Choice::CopiedAddress,
                             Choice::Optional,
                             Choice::Incoming,
+                            Choice::ResultCopy,
+                            Choice::LowResult,
                             Choice::Loaded,
                             Choice::Forwarded,
                             Choice::Identity,
@@ -926,9 +934,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           Arg.Kind = MedVar::Param;
           Arg.RegOff = TRI.integerParamRegs(Format)[0];
           F.Params.push_back(Arg);
-          const bool Incoming = Form == Choice::Incoming ||
-                                Form == Choice::Forwarded ||
-                                Form == Choice::Identity;
+          const bool Incoming =
+              Form == Choice::Incoming || Form == Choice::ResultCopy ||
+              Form == Choice::LowResult || Form == Choice::Forwarded ||
+              Form == Choice::Identity;
           const auto Left = Arm(1, DataVA + 0x20);
           auto Right = Form == Choice::Optional
                            ? MedVar::makeConst(
@@ -936,9 +945,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                            : Arm(2, DataVA + 0x50);
           const bool ForwardedPhi =
               Form == Choice::PhiForwarded || Form == Choice::PhiTruncated;
-          const bool PhiArgument = ForwardedPhi ||
-                                   Form == Choice::PhiIncoming ||
-                                   Form == Choice::PhiCopiedAddress;
+          const bool PhiArgument =
+              ForwardedPhi || Form == Choice::PhiIncoming ||
+              Form == Choice::PhiResultCopy || Form == Choice::PhiLowResult ||
+              Form == Choice::PhiCopiedAddress;
           const bool PhiLoad = SavedPhi || Form == Choice::PhiLoaded ||
                                Form == Choice::PhiNarrowLoad;
           const bool Loaded = PhiLoad || Form == Choice::Loaded || Saved;
@@ -993,6 +1003,22 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           MedVar Result = Value(4);
           Result.Kind = MedVar::Reg;
           Result.RegOff = TRI.IntReturnReg;
+          const bool LowResult =
+              Form == Choice::PhiLowResult || Form == Choice::LowResult;
+          const bool MoveResult = Form == Choice::PhiResultCopy ||
+                                  Form == Choice::ResultCopy || LowResult;
+          const auto ReturnChoice = [&](MedVar Word, unsigned Block) {
+            if (LowResult) {
+              auto Low = Value(11);
+              Low.Size = Size / 2;
+              Add(NdOp::SUBBYTES, Low, {Word, MedVar::makeConst(0, 1)}, Block);
+              Add(NdOp::INT_ZEXT, Result, {Low}, Block);
+            } else if (MoveResult) {
+              auto First = Add(NdOp::COPY, Value(11), {Word}, Block);
+              Add(NdOp::COPY, Result, {First}, Block);
+            }
+            Add(NdOp::RETURN, {}, {Result}, Block);
+          };
           if (Form == Choice::Direct)
             Add(NdOp::RETURN, {}, {Left});
           else if (Form == Choice::CopiedAddress) {
@@ -1058,11 +1084,11 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 Add(NdOp::BRANCH, {}, {Label(3)}, I);
               }
               F.Blocks[3].Preds = {1, 2};
-              F.Blocks[3].Phis.push_back(
-                  {MixedPhi ? Result : Value(3), {{1, Left}, {2, Right}}});
+              const auto Merged = MixedPhi && !MoveResult ? Result : Value(3);
+              F.Blocks[3].Phis.push_back({Merged, {{1, Left}, {2, Right}}});
               if (PhiArgument || PhiLoad)
                 Add(NdOp::INT_AND, Value(15),
-                    {Result, MedVar::makeConst(
+                    {Merged, MedVar::makeConst(
                                  255, Size, ConstantAddressProvenance::Scalar)},
                     3);
               if (Form == Choice::PhiIndex) {
@@ -1074,14 +1100,15 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 Add(NdOp::INT_ADD, Result, {Value(3), Index}, 3);
               } else if (!MixedPhi)
                 Add(NdOp::COPY, Result, {Value(3)}, 3);
-              Add(NdOp::RETURN, {}, {Result}, 3);
+              ReturnChoice(Merged, 3);
             }
           } else {
-            const auto Selected = Add(NdOp::SELECT, Copies ? Value(3) : Result,
-                                      {Arg, Left, Right});
+            const auto Selected = Add(
+                NdOp::SELECT, Copies || MoveResult ? Value(3) : Result,
+                {Arg, MoveResult ? Right : Left, MoveResult ? Left : Right});
             if (Copies)
               Add(NdOp::COPY, Result, {Selected});
-            Add(NdOp::RETURN, {}, {Result});
+            ReturnChoice(Selected, 0);
           }
           F.ReturnType = NdType::makeInt(Size, false);
           llvm::LLVMContext Context;
@@ -1136,7 +1163,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 for (const auto &In : Phi->incoming_values())
                   FoundIncoming |= In.get() == Probe->getArg(0);
               if (auto *Sel = llvm::dyn_cast<llvm::SelectInst>(V)) {
-                const llvm::Value *Other = Sel->getFalseValue();
+                const llvm::Value *Other =
+                    MoveResult ? Sel->getTrueValue() : Sel->getFalseValue();
                 if (auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Other))
                   Other = Cast->getOperand(0);
                 FoundIncoming |= Other == Probe->getArg(0);
@@ -1156,15 +1184,15 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             // result register can supply the data address in that case.
             const bool HasValue =
                 Form != Choice::Direct || TRI.ReturnOperandIsValue;
-            EXPECT_EQ(FoundStorage,
-                      !Numeric && HasValue && Form != Choice::Distance &&
-                          Form != Choice::Masked && Form != Choice::Unbound &&
-                          Form != Choice::PhiTruncated &&
-                          Form != Choice::PhiNarrowLoad &&
-                          Form != Choice::PhiNonzero &&
-                          Form != Choice::PhiRelocated &&
-                          Form != Choice::PhiMasked &&
-                          Form != Choice::PhiUnbound);
+            EXPECT_EQ(
+                FoundStorage,
+                !Numeric && HasValue && !LowResult &&
+                    Form != Choice::Distance && Form != Choice::Masked &&
+                    Form != Choice::Unbound && Form != Choice::PhiTruncated &&
+                    Form != Choice::PhiNarrowLoad &&
+                    Form != Choice::PhiNonzero &&
+                    Form != Choice::PhiRelocated && Form != Choice::PhiMasked &&
+                    Form != Choice::PhiUnbound);
             if (Incoming || PhiArgument)
               EXPECT_EQ(FoundIncoming, Form != Choice::PhiTruncated);
             if (Loaded) {
@@ -1197,6 +1225,33 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             }
           }
           EXPECT_TRUE(SawReturn);
+          if (Format != BinaryFormat::ELF || Numeric || !MoveResult ||
+              LowResult)
+            continue;
+          // Both branches can have the same bits in the input image.
+          // Only the one selected by a zero argument names its data.
+          CEmitterOptions Options;
+          Options.TheArch = A;
+          Options.Format = Format;
+          std::string Source;
+          llvm::raw_string_ostream Out(Source);
+          ASSERT_TRUE(
+              LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+          Out.flush();
+          Source +=
+              "\n#define old_address " + std::to_string(Left.ConstVal) + "\n";
+          Source += R"c(
+int main(void) {
+  uintptr_t p = probe(0);
+  if (!p || p == old_address || p != probe(0)) return 1;
+  if (probe(old_address) != old_address || probe(53) != 53) return 2;
+  return *(const unsigned char *)p != 0x20;
+}
+)c";
+          for (llvm::StringRef Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(
+                Source, {Level, "-fsanitize=address,undefined",
+                         "-fno-sanitize-recover=all"});
         }
 }
 

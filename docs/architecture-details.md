@@ -15296,8 +15296,11 @@ program-filled pointer slots also rules out an import table in the same
 section. Keep the load's SSA result even when the program replaces the
 cell before returning it.
 
-When the branches join at a PHI, a call result or an argument can already
-be a runtime pointer. For a direct full-width return, the ordinary edges
+Full-width SSA copies of a select or PHI can carry the choice to the
+return register. Follow those copies back to the choice for this use.
+Stop at a clobber, a width change or a mismatched definition. When the
+branches join at a PHI, a call result or an argument can already be a
+runtime pointer. For a full-width return, the ordinary edges
 also supply the return value. Each static edge uses its own verified
 read-only object. A runtime edge uses the exact word written by the
 parallel PHI copies. Other consumers retain the original PHI, even if a

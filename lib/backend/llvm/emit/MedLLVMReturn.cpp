@@ -89,7 +89,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   // An immutable table can share a run with unrelated arrays. Its
   // original addresses survive until a consumer proves which storage
   // they name. A return can be that consumer, even behind a copy.
-  const auto ReadOnlyReturn = [&](const MedVar &Returned) -> llvm::Value * {
+  const auto ReadOnlyReturn = [&](MedVar &Returned) -> llvm::Value * {
     if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
         usesOriginalImageStorage() || Returned.Size != Img->getPointerSize() ||
         !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()))
@@ -102,11 +102,21 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // Arithmetic on it may already carry an address bias.
       if (Source.Model != Model::Mixed || Source.SawAddressFragment)
         return nullptr;
-      const MedOp *Select = lookupDef(Returned);
+      const auto *Choice = returnedWordSource(Returned);
+      if (!Choice)
+        return nullptr;
+      if (lookupPhi(*Choice)) {
+        // Let planReturnedDataPhi see the return load of the original
+        // join. Copies used for arithmetic still read the raw integer.
+        if (RetTy->isIntegerTy())
+          Returned = *Choice;
+        return nullptr;
+      }
+      const MedOp *Select = lookupDef(*Choice);
       if (!Select || Select->NumInputs != 3 ||
           !selectPreservesPointerValues(*Select) ||
           addressProvenanceVarKey(Select->Output) !=
-              addressProvenanceVarKey(Returned))
+              addressProvenanceVarKey(*Choice))
         return nullptr;
       const auto &L = Select->Inputs[1];
       const auto &R = Select->Inputs[2];
@@ -118,7 +128,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
            summarizeConstantProvenance(R).Model == Model::Address) ||
           (FromRuntime(R) &&
            summarizeConstantProvenance(L).Model == Model::Address))
-        return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
+        return tryResolveSelectMergeTable(*Choice, /*SizeHint=*/0,
                                           /*FailClosed=*/false, Builder);
       return nullptr;
     }
@@ -178,9 +188,10 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     if (llvm::Value *Code =
             tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder))
       return Code;
-    if (llvm::Value *Sym = ReadOnlyReturn(V))
+    MedVar Returned = V;
+    if (llvm::Value *Sym = ReadOnlyReturn(Returned))
       return RetTy->isPointerTy() ? Sym : Builder.CreatePtrToInt(Sym, RetTy);
-    return getVar(V, Builder);
+    return getVar(Returned, Builder);
   };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
     if (Idx >= Op.NumInputs)
