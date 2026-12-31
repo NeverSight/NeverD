@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 357faa25d35cdc18d34278874ada320b88a65c6cdf37b684417328a1374a65b8 -->
+<!-- i18n-source: f135733e12828d295cf9938e8956e12f5dfce6c170645c5e77b8ae53ef42373f -->
 
 <div align="center" dir="rtl">
 
@@ -71,6 +71,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **Xtensa** ELF، صورة تطبيق ESP | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0، وصور تطبيقات ESP32 وESP32-S2 وESP32-S3: نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية والفاصلة العائمة أحادية الدقة والعمليات الذرية وسجلات المعالج الخاصة. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | تجريبي. الملفات التنفيذية لمتحكمات AVR الدقيقة ذات 8 بتات لأنوية avr2 حتى avr6، كما يربطها avr-gcc وClang: عمليات 16 بت على أزواج المسجلات، وإطار المكدس، والأعلام، وتعليمات التخطي، وذاكرة البرنامج. | [AVR](../avr.md) |
 | **Motorola 68000** ملفات ELF والملفات الثنائية المسطحة | دعم تجريبي لرفع تعليمات الأعداد الصحيحة وتوليد شيفرة C للملفات الكائنية ذات ترتيب البايتات الكبير أولاً والبرامج المرتبطة ساكناً وخراطيش Mega Drive ذات التخطيط الخطي. عند تحميل ملف ثنائي مسطح، يمكن اختيار المعالج 68010 أو 68020. | [تحليل 68000](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | دعم تجريبي لتحويل تعليمات الأعداد الصحيحة وإنتاج شيفرة C لملفات ELF32 التنفيذية المرتبطة سكونيًا بترتيب البايت الأعلى أولًا في الذاكرة المحلية. يتوقف التحويل عند عمليات القنوات ومعظم تعليمات الفاصلة العائمة. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
 | **Solana SBF** | برامج ELF بالإصدارات v0–v4 → LLVM وC11 المحمول وRust الآمن. | [Solana SBF](sbf.md) |
 | **Android / iOS** | الأمر التجريبي `neverd mobile`: من APK وDEX وsmali إلى Java؛ ومن IPA و`.app` وMach-O إلى C وObjective-C وSwift؛ مع تقارير JSON. | [نظرة عامة](mobile.md) و[Android](android.md) و[iOS](ios.md) |

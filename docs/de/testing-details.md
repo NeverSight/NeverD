@@ -7,6 +7,7 @@ Diese Referenz bewahrt die ausführliche Suite-Abdeckung, Fixtures und Validieru
 **Inhalt**
 
 - [Weitere Hinweise](#weitere-hinweise)
+- [Cell SPU](#cell-spu)
 - [Quelltextrekonstruktion von Eingangswerten auf dem Stack](#quelltextrekonstruktion-von-eingangswerten-auf-dem-stack)
 - [Tests des klassischen GS-Zustands](#tests-des-klassischen-gs-zustands)
 - [Prüfungen der MXCSR-Wiederherstellung](#prüfungen-der-mxcsr-wiederherstellung)
@@ -86,6 +87,15 @@ Die Maschinenzustands-Quelltests für begrenztes `REP MOVS/STOS` prüfen Benutze
 `NeverDLLVMCValueTests` kompiliert und führt den umgewandelten Varargs-Aufruf mit einer separaten Windows-x64-ABI-Funktion bei O0/O2 und beiden Typbeibehaltungsoptionen aus. Native x64-Hosts prüfen den Wert mit va_arg; andere Architekturen überspringen diese Ausführung ausdrücklich.
 
 [← Dokumentationsindex](README.md)
+
+## Cell SPU
+
+Den Einstieg bei Adresse null, fehlerhafte Segmente, reservierte Kodierungen und die Reihenfolge aller vier Wörter prüfen. Sicherstellen, dass ein möglicher Stackzugriff der aufgerufenen Funktion die direkte Weitergabe des gesicherten Werts verhindert und Fast nicht unterstützte Eingaben meldet.
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## Quelltextrekonstruktion von Eingangswerten auf dem Stack
 

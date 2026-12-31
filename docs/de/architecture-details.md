@@ -7,6 +7,7 @@ Diese Referenz bewahrt die ausführlichen Zuständigkeitsregeln und Verträge hi
 **Inhalt**
 
 - [Weitere Hinweise](#weitere-hinweise)
+- [Cell SPU](#cell-spu)
 - [Quelltextrekonstruktion von Eingangswerten auf dem Stack](#quelltextrekonstruktion-von-eingangswerten-auf-dem-stack)
 - [Wiederherstellung mit Ausrichtungsnachweis](#wiederherstellung-mit-ausrichtungsnachweis)
 - [Wiederherstellung des klassischen GS-Zustands](#wiederherstellung-des-klassischen-gs-zustands)
@@ -68,6 +69,14 @@ Diese Referenz bewahrt die ausführlichen Zuständigkeitsregeln und Verträge hi
 Weicht der LLVM-Aufruftyp von der Funktionsdeklaration ab, wertet LLVM C die Umwandlung über ein skalares zusammengesetztes Literal aus. Dies erhält die Aufruf-ABI einschließlich der Gleitkommakopie für Windows-x64-Varargs, ohne Deklarationsänderung oder volatile-Zugriffe.
 
 [← Dokumentationsindex](README.md)
+
+## Cell SPU
+
+Der Lader akzeptiert statisch gebundene `EM_SPU`-Programme im Big-Endian-Format, die in den 256 KiB großen lokalen Speicher passen. Adresse null ist als Einstieg zulässig, wenn die Datei dort einen Befehl bereitstellt. Überlappende Ladebereiche und nicht aufgelöste Verweise werden abgelehnt.
+
+Jedes Register enthält vier 32-Bit-Wörter. Skalare verwenden Wort null. Ein Vektorargument belegt auch dann nur ein Register, wenn mehrere Wörter gelesen werden. Ein auf dem Stack gesicherter Wert darf nur direkt weitergereicht werden, wenn er der Funktion gehört und für aufgerufene Funktionen unsichtbar ist.
+
+Der Decoder erkennt auch Befehle, die noch nicht übersetzt werden können. Unterstützt werden Ganzzahloperationen und vier Vergleiche mit erweiterter einfacher Genauigkeit. Nicht unterstützte Effekte wie die Kanalein- und -ausgabe führen zu einer Diagnose. Fast kennzeichnet die ausgelassene Funktion.
 
 ## Quelltextrekonstruktion von Eingangswerten auf dem Stack
 

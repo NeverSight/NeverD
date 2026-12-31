@@ -7,6 +7,7 @@
 **목차**
 
 - [추가 설명](#추가-설명)
+- [Cell SPU](#cell-spu)
 - [진입 스택 값의 소스 복원](#진입-스택-값의-소스-복원)
 - [레거시 GS 복원 테스트](#레거시-gs-복원-테스트)
 - [MXCSR 복원 검사](#mxcsr-복원-검사)
@@ -86,6 +87,15 @@
 `NeverDLLVMCValueTests`는 별도의 Windows x64 ABI 함수에 대한 가변 호출을 O0/O2와 두 형식 보존 설정으로 컴파일하고 실행합니다. 네이티브 x64에서 va_arg 값을 확인하며 다른 아키텍처는 명시적으로 건너뜁니다.
 
 [← 문서 인덱스](README.md)
+
+## Cell SPU
+
+주소 0의 진입점, 잘못된 세그먼트, 예약된 인코딩과 네 워드의 순서를 검사합니다. 호출 대상이 스택을 읽을 수 있을 때 저장한 값이 직접 전달되지 않는지, Fast가 지원하지 않는 입력을 명시하는지 확인합니다.
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## 진입 스택 값의 소스 복원
 

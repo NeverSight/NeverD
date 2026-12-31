@@ -7,6 +7,7 @@ Questo riferimento conserva le regole di proprietà e i contratti dettagliati di
 **Indice**
 
 - [Note aggiuntive](#note-aggiuntive)
+- [Cell SPU](#cell-spu)
 - [Recupero dei valori di stack in ingresso](#recupero-dei-valori-di-stack-in-ingresso)
 - [Ripristino con prova di allineamento](#ripristino-con-prova-di-allineamento)
 - [Recupero dello stato GS legacy](#recupero-dello-stato-gs-legacy)
@@ -68,6 +69,14 @@ Questo riferimento conserva le regole di proprietà e i contratti dettagliati di
 Quando il tipo di chiamata LLVM differisce dalla dichiarazione, LLVM C valuta la conversione tramite un letterale composto scalare. Conserva l’ABI del sito, compresa la duplicazione floating point delle chiamate variadiche Windows x64, senza cambiare la dichiarazione o aggiungere accessi volatile.
 
 [← Indice della documentazione](README.md)
+
+## Cell SPU
+
+Il caricatore accetta eseguibili `EM_SPU` big-endian con collegamento statico che rientrano nei 256 KiB di memoria locale. L’indirizzo zero è un punto di ingresso valido se il file contiene la relativa istruzione. Le aree di caricamento sovrapposte e i collegamenti irrisolti vengono rifiutati.
+
+Ogni registro contiene quattro parole da 32 bit. Gli scalari usano la parola zero. Un argomento vettoriale occupa un solo registro anche se si leggono più parole. Un valore salvato sullo stack si può inoltrare direttamente solo se è privato e nessuna funzione chiamata può osservarlo.
+
+Il decodificatore riconosce anche istruzioni che non è ancora possibile tradurre. Sono supportate le operazioni intere e quattro confronti in precisione singola estesa. Gli effetti non supportati, come le operazioni di ingresso e uscita sui canali, generano una diagnostica. Fast indica la funzione omessa.
 
 ## Recupero dei valori di stack in ingresso
 

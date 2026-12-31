@@ -7,6 +7,7 @@ Esta referencia conserva la cobertura detallada de las suites, los fixtures y lo
 **Contenido**
 
 - [Notas adicionales](#notas-adicionales)
+- [Cell SPU](#cell-spu)
 - [Recuperación de valores de pila de entrada](#recuperación-de-valores-de-pila-de-entrada)
 - [Pruebas del estado GS clásico](#pruebas-del-estado-gs-clásico)
 - [Pruebas de recuperación MXCSR](#pruebas-de-recuperación-mxcsr)
@@ -86,6 +87,15 @@ Las pruebas de código con estado de máquina para `REP MOVS/STOS` acotado cubre
 `NeverDLLVMCValueTests` compila y ejecuta una llamada variádica convertida con una función Windows x64 ABI separada, en O0/O2 y con ambas opciones de conservación de tipos. x64 nativo comprueba el valor con va_arg; las demás arquitecturas omiten explícitamente esta ejecución.
 
 [← Índice de documentación](README.md)
+
+## Cell SPU
+
+Comprobar la entrada en la dirección cero, los segmentos mal formados, las codificaciones reservadas y el orden de las cuatro palabras. Verificar que si la función llamada puede leer la pila se impida el reenvío directo del valor guardado y que Fast informe de las entradas no admitidas.
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## Recuperación de valores de pila de entrada
 

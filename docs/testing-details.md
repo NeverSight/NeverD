@@ -7,6 +7,7 @@ This reference keeps the detailed suite coverage, fixtures and validation record
 **Contents**
 
 - [Additional notes](#additional-notes)
+- [Cell SPU](#cell-spu)
 - [Allocator validation](#allocator-validation)
 - [Legacy GS recovery tests](#legacy-gs-recovery-tests)
 - [MXCSR recovery checks](#mxcsr-recovery-checks)
@@ -6185,6 +6186,18 @@ width under incoming MOV-SS/STI inhibition on the original CPU. LSS must not
 rearm that inhibition. Capture the fixture's `.oracle.json` sidecars when
 running `scripts/isa/x86/verify_event_delivery.py --family schedule`; they bind
 the reported comparison counts to the exact harness hash.
+
+## Cell SPU
+
+Check the entry at zero, malformed segments, reserved encodings and the
+order of all four words. Check that a call that can read the stack prevents
+a saved value from being forwarded. Verify that Fast reports unsupported
+inputs explicitly.
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## Allocator validation
 
@@ -18600,7 +18613,7 @@ calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MIPS|PowerPC|RISCV|SPARC|SPU|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
 
 `FastM68K` compares ELF with raw System V code. Check both ends of a

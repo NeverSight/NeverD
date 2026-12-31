@@ -7,6 +7,7 @@ Questo riferimento conserva la copertura dettagliata delle suite, i fixture e i 
 **Indice**
 
 - [Note aggiuntive](#note-aggiuntive)
+- [Cell SPU](#cell-spu)
 - [Recupero dei valori di stack in ingresso](#recupero-dei-valori-di-stack-in-ingresso)
 - [Test dello stato GS legacy](#test-dello-stato-gs-legacy)
 - [Test del recupero MXCSR](#test-del-recupero-mxcsr)
@@ -86,6 +87,15 @@ I test del sorgente con stato macchina per `REP MOVS/STOS` limitato coprono i pr
 `NeverDLLVMCValueTests` compila ed esegue una chiamata variadica convertita con una funzione Windows x64 ABI separata, a O0/O2 e con entrambe le opzioni di conservazione dei tipi. x64 nativo verifica il valore con va_arg; le altre architetture saltano esplicitamente questa esecuzione.
 
 [← Indice della documentazione](README.md)
+
+## Cell SPU
+
+Controllare l’ingresso all’indirizzo zero, i segmenti non validi, le codifiche riservate e l’ordine delle quattro parole. Verificare che una funzione chiamata che può leggere lo stack impedisca l’inoltro diretto del valore salvato e che Fast segnali gli ingressi non supportati.
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## Recupero dei valori di stack in ingresso
 

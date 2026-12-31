@@ -7,6 +7,7 @@
 **目录**
 
 - [其他说明](#其他说明)
+- [Cell SPU](#cell-spu)
 - [Motorola 68000](#motorola-68000)
 - [入口栈值的源码恢复](#入口栈值的源码恢复)
 - [传统 GS 恢复检查](#传统-gs-恢复检查)
@@ -90,6 +91,15 @@
 `NeverDLLVMCValueTests` 在 O0/O2、保留 LLVM 类型开关两种状态下，把转换后的可变参数调用与独立的 Windows x64 ABI 被调函数一起编译执行。原生 x64 通过 va_arg 验证浮点值；其他架构明确跳过此执行。
 
 [← 文档索引](README.md)
+
+## Cell SPU
+
+检查零地址入口、非法段、保留编码和四个字的顺序。验证被调函数可以读取栈时，保存的值不会被直接转发。检查 Fast 是否明确报告不支持的输入。
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## Motorola 68000
 

@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 357faa25d35cdc18d34278874ada320b88a65c6cdf37b684417328a1374a65b8 -->
+<!-- i18n-source: f135733e12828d295cf9938e8956e12f5dfce6c170645c5e77b8ae53ef42373f -->
 
 <div align="center">
 
@@ -71,6 +71,7 @@ Gli altri target hanno ciascuno una propria guida:
 | **Xtensa** ELF, immagine applicativa ESP | Sperimentale. Codice little-endian ESP32 ed ESP8266 con le ABI a finestre e CALL0, e immagini applicative di ESP32, ESP32-S2 ed ESP32-S3: finestre di registri, literal pool, cicli a overhead zero, virgola mobile a precisione singola, operazioni atomiche e i registri propri del processore. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Sperimentale. Eseguibili per microcontrollori AVR a 8 bit dei core da avr2 ad avr6, come li collegano avr-gcc e Clang: operazioni a 16 bit su coppie di registri, stack frame, flag, istruzioni di salto condizionato e memoria di programma. | [AVR](../avr.md) |
 | **Motorola 68000** ELF e binari piatti | Conversione sperimentale delle istruzioni su interi in IR e generazione di C per file oggetto big-endian, eseguibili statici e cartucce Mega Drive con mappatura lineare. Per i binari piatti si può scegliere anche il 68010 o il 68020. | [Analisi del 68000](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | Traduzione sperimentale delle istruzioni intere e uscita C per eseguibili ELF32 statici big-endian nella memoria locale. Le operazioni sui canali e la maggior parte delle istruzioni in virgola mobile interrompono la traduzione. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Tutti i 150 opcode assegnati fino a Fusaka → LLVM `i256`, C23 `_BitInt(256)` e Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmi ELF v0–v4 → LLVM, C11 portabile e Rust sicuro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` sperimentale: APK, DEX e smali → Java; IPA, `.app` e Mach-O → C, Objective-C e Swift; report JSON. | [Panoramica](mobile.md), [Android](android.md), [iOS](ios.md) |

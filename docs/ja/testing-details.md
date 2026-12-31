@@ -7,6 +7,7 @@
 **目次**
 
 - [補足](#補足)
+- [Cell SPU](#cell-spu)
 - [入口スタック値のソース復元](#入口スタック値のソース復元)
 - [レガシー GS 復元テスト](#レガシー-gs-復元テスト)
 - [MXCSR 復元のテスト](#mxcsr-復元のテスト)
@@ -86,6 +87,15 @@
 `NeverDLLVMCValueTests` は独立した Windows x64 ABI 関数への可変引数呼び出しを O0/O2 と両型保持設定でコンパイルして実行します。ネイティブ x64 で va_arg による値を検証し、他のアーキテクチャでは明示的にスキップします。
 
 [← ドキュメント索引](README.md)
+
+## Cell SPU
+
+アドレス 0 の開始点、不正なセグメント、予約されたエンコーディング、4 ワードの順序を確認します。呼び出し先がスタックを読める場合に退避値が直接転送されないことと、Fast が未対応の入力を明示することを確認します。
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## 入口スタック値のソース復元
 

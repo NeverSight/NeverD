@@ -7,6 +7,7 @@ This reference keeps the detailed ownership rules and contracts behind the [arch
 **Contents**
 
 - [Additional notes](#additional-notes)
+- [Cell SPU](#cell-spu)
 - [Mach-O object addresses](#mach-o-object-addresses)
 - [Apple arm64e analysis](#apple-arm64e-analysis)
 - [GUI project and search ownership](#gui-project-and-search-ownership)
@@ -2378,6 +2379,23 @@ Only the authenticated legacy representation is corrected; contradictory
 instruction detail still fails before LowIR effects. The two exits retain the
 original fallback and update EAX only after an abort. This transport does not
 supply a complete machine checkpoint or qualify hardware rollback.
+
+## Cell SPU
+
+The loader accepts statically linked, big-endian `EM_SPU` executables in the
+256 KiB local store. An entry at address zero is valid when it points to a
+file-backed instruction. Overlapping loads and unresolved linkage are
+rejected.
+
+Each register holds four 32-bit words. Word zero carries a scalar. A vector
+argument occupies one register slot even if several words are read. The
+analysis can forward a saved stack value only when the slot is private and
+no callee can observe it.
+
+The decoder recognizes more instructions than the lifter can translate. The
+lifter handles integer operations and four extended single-precision
+comparisons. Unsupported effects such as channel I/O produce a diagnostic.
+Fast marks the affected function as omitted.
 
 ## Mach-O object addresses
 
@@ -19519,8 +19537,8 @@ state transport.
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
 linked ELF, PE or Mach-O image for x86, x86-64, ARM (including Thumb) and
-AArch64. They also read linked M68K, MIPS, PowerPC, RISC-V, SPARC, Xtensa
-and AVR ELF images. Mapped raw x86 and ARM code uses the platform
+AArch64. They also read linked M68K, MIPS, PowerPC, RISC-V, SPARC, Xtensa,
+AVR and Cell SPU ELF images. Mapped raw x86 and ARM code uses the platform
 identified or selected at load time. Raw M68K code needs an explicit
 `--platform=sysv` when it follows the System V convention. On M68K the
 first integer argument starts four bytes above the entry stack pointer.
@@ -19576,7 +19594,7 @@ it answers as the ordinary scan of every relocation does:
 | Explore | `FastExplore`, `FastElements`, and `FastX64Templates` for x86 | The walk from each entry over direct transfers, with the default decoder and lifters. Instructions of the same bytes share one lift, and a run of its operations that do the same to every element of a register is kept as one. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastVectors`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastVectors`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters`, `FastM68KRegisters`, `FastSPURegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first, and where the others are live is solved from the values themselves (`solveWideLiveness`). |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -29944,7 +29962,7 @@ See the [target profiles, gaps and roundtrip fixtures](riscv-powerpc.md).
 
 The ELF loader admits linked AVR executables of the classic and enhanced
 cores, `avr2` to `avr6`, and records the core (`BinaryImage::AVR`), which
-the decoder reads. `Arch::AVR` is numbered after every other identity. Data
+the decoder reads. `Arch::AVR` retains its original numeric value. Data
 address `a` is image address `0x800000 + a`, and the stack pointer holds the
 image address of the last byte pushed, one above the free byte the
 processor's stack pointer names, so that a function starts with its return

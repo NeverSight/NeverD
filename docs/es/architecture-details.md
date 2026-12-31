@@ -7,6 +7,7 @@ Esta referencia conserva las reglas de propiedad y los contratos detallados detr
 **Contenido**
 
 - [Notas adicionales](#notas-adicionales)
+- [Cell SPU](#cell-spu)
 - [Recuperación de valores de pila de entrada](#recuperación-de-valores-de-pila-de-entrada)
 - [Recuperación con prueba de alineación](#recuperación-con-prueba-de-alineación)
 - [Recuperación del estado GS clásico](#recuperación-del-estado-gs-clásico)
@@ -68,6 +69,14 @@ Esta referencia conserva las reglas de propiedad y los contratos detallados detr
 Cuando el tipo de llamada LLVM difiere de la declaración, LLVM C evalúa la conversión mediante un literal compuesto escalar. Conserva la ABI del sitio, incluida la duplicación flotante de llamadas variádicas Windows x64, sin cambiar la declaración ni añadir accesos volatile.
 
 [← Índice de documentación](README.md)
+
+## Cell SPU
+
+El cargador acepta ejecutables `EM_SPU` big-endian con enlace estático que caben en los 256 KiB de memoria local. La dirección cero es un punto de entrada válido si el archivo contiene la instrucción correspondiente. Se rechazan las regiones de carga superpuestas y los enlaces sin resolver.
+
+Cada registro contiene cuatro palabras de 32 bits. Los escalares usan la palabra cero. Un argumento vectorial ocupa un solo registro aunque se lean varias palabras. Solo se puede reenviar directamente un valor guardado en la pila si es privado y ninguna función llamada puede observarlo.
+
+El decodificador también reconoce instrucciones que todavía no se pueden traducir. Se admiten operaciones enteras y cuatro comparaciones de precisión simple extendida. Los efectos no admitidos, como la entrada y salida por canales, generan un diagnóstico. Fast indica qué función se ha omitido.
 
 ## Recuperación de valores de pila de entrada
 

@@ -7,6 +7,7 @@
 **目錄**
 
 - [其他說明](#其他說明)
+- [Cell SPU](#cell-spu)
 - [入口堆疊值的原始碼恢復](#入口堆疊值的原始碼恢復)
 - [傳統 GS 復原檢查](#傳統-gs-復原檢查)
 - [MXCSR 還原檢查](#mxcsr-還原檢查)
@@ -86,6 +87,15 @@
 `NeverDLLVMCValueTests` 在 O0/O2 及兩種 LLVM 型別保留設定下，與獨立的 Windows x64 ABI 函式編譯執行可變參數呼叫。原生 x64 以 va_arg 驗證浮點值；其他架構明確略過。
 
 [← 文件索引](README.md)
+
+## Cell SPU
+
+檢查位址零的進入點、格式錯誤的區段、保留編碼和四個字的順序。確認被呼叫的函式可以讀取堆疊時，不會直接轉送保存值。確認 Fast 明確指出不支援的輸入。
+
+```sh
+cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+```
 
 ## 入口堆疊值的原始碼恢復
 

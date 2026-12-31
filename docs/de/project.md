@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 357faa25d35cdc18d34278874ada320b88a65c6cdf37b684417328a1374a65b8 -->
+<!-- i18n-source: f135733e12828d295cf9938e8956e12f5dfce6c170645c5e77b8ae53ef42373f -->
 
 <div align="center">
 
@@ -71,6 +71,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 | **Xtensa** ELF, ESP-App-Image | Experimentell. Little-Endian-Code für ESP32 und ESP8266 unter dem Fenster- und dem CALL0-ABI sowie App-Images für ESP32, ESP32-S2 und ESP32-S3: Registerfenster, Literal-Pools, Zero-Overhead-Schleifen, Gleitkomma einfacher Genauigkeit, atomare Operationen und die eigenen Register des Prozessors. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimentell. Ausführbare Dateien für 8-Bit-AVR-Mikrocontroller der Kerne avr2 bis avr6, wie avr-gcc und Clang sie linken: 16-Bit-Operationen auf Registerpaaren, der Stack-Frame, Flags, Skip-Befehle und der Programmspeicher. | [AVR](../avr.md) |
 | **Motorola 68000** ELF und flache Binärdateien | Experimentelle Überführung von Ganzzahlbefehlen in die IR und C-Ausgabe für Big-Endian-Objektdateien, statisch gelinkte Programme und linear abgebildete Mega-Drive-Module. Für flache Binärdateien lässt sich auch der 68010 oder 68020 auswählen. | [68000-Analyse](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | Experimentelle Übersetzung von Ganzzahlbefehlen und C-Ausgabe für statische ELF32-Programme im Big-Endian-Format im lokalen Speicher. Kanalzugriffe und die meisten Gleitkommabefehle beenden die Übersetzung. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
 | **Solana SBF** | ELF-Programme v0–v4 → LLVM, portables C11 und sicheres Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Experimentelles `neverd mobile`: APK, DEX und smali → Java; IPA, `.app` und Mach-O → C, Objective-C und Swift; JSON-Berichte. | [Überblick](mobile.md), [Android](android.md), [iOS](ios.md) |

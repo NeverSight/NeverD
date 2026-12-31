@@ -7,6 +7,7 @@ Cette référence conserve les règles de propriété et les contrats détaillé
 **Sommaire**
 
 - [Notes complémentaires](#notes-complémentaires)
+- [Cell SPU](#cell-spu)
 - [Récupération des valeurs de pile à l’entrée](#récupération-des-valeurs-de-pile-à-lentrée)
 - [Restauration avec preuve d’alignement](#restauration-avec-preuve-dalignement)
 - [Récupération de GS legacy](#récupération-de-gs-legacy)
@@ -68,6 +69,14 @@ Cette référence conserve les règles de propriété et les contrats détaillé
 Si le type de l’appel LLVM diffère de la déclaration nommée, LLVM C évalue la conversion via un littéral composé scalaire. Cela conserve l’ABI du site, notamment la duplication flottante des appels variadiques Windows x64, sans modifier la déclaration ni ajouter d’accès volatile.
 
 [← Index de la documentation](README.md)
+
+## Cell SPU
+
+Le chargeur accepte les exécutables `EM_SPU` gros-boutistes liés statiquement qui tiennent dans les 256 Kio de mémoire locale. L’adresse zéro peut servir de point d’entrée si le fichier fournit l’instruction correspondante. Le chargeur rejette les zones de chargement qui se chevauchent et les liaisons non résolues.
+
+Chaque registre contient quatre mots de 32 bits. Un scalaire utilise le mot zéro. Un argument vectoriel occupe un seul registre, même si plusieurs mots sont lus. Une valeur sauvegardée sur la pile peut être transmise directement si elle reste privée et invisible aux fonctions appelées.
+
+Le décodeur reconnaît aussi des instructions dont la traduction reste indisponible. Les opérations entières et quatre comparaisons en simple précision étendue sont prises en charge. Les effets non pris en charge, comme les entrées et sorties sur les canaux, donnent lieu à un diagnostic. Fast signale la fonction omise.
 
 ## Récupération des valeurs de pile à l’entrée
 
