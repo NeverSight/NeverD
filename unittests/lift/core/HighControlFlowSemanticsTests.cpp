@@ -7678,6 +7678,41 @@ TEST(HighControlFlowSemantics, CopyChainRetainsItsSourceBranchEntry) {
   }
 }
 
+TEST(HighControlFlowSemantics, SharedOperandsKeepDistinctUsesInLateCopies) {
+  // Each additional node doubles the paths to its child without adding
+  // another definition. Only a single read may take the original load.
+  const auto Shared = [](ExprPtr E) {
+    for (unsigned I = 0; I < 40; ++I)
+      E = HighExpr::makeBinop(NdOp::INT_ADD, E, E);
+    return E;
+  };
+  HighStmt Read = assign(0x1000, 2, 0);
+  Read.Val = HighExpr::makeLoad(local(9), Read.Dst->Type);
+  HighFunc F;
+  F.Body = {Read, result(0x1004, Shared(local(2)))};
+  EXPECT_FALSE(inlineAdjacentLoads(F));
+  ASSERT_EQ(F.Body.size(), 2u);
+
+  const auto Other = Shared(local(3));
+  F.Body = {Read, result(0x1004,
+                         HighExpr::makeBinop(NdOp::INT_ADD, Other, local(2)))};
+  ASSERT_TRUE(inlineAdjacentLoads(F));
+  ASSERT_EQ(F.Body.size(), 1u);
+  EXPECT_EQ(F.Body.front().RetVal->Operands.front(), Other);
+  EXPECT_EQ(F.Body.front().RetVal->Operands.back(), Read.Val);
+
+  HighStmt Between = assign(0x1004, 4, 0);
+  Between.Val = Other;
+  HighStmt Copy = assign(0x1008, 1, 0);
+  Copy.Val = local(2);
+  F.Body = {Read, Between, Copy, result(0x100c, local(1))};
+  ASSERT_TRUE(foldCopiesIntoDefinitions(F));
+  EXPECT_EQ(F.Body.front().Dst, Copy.Dst);
+  Between.Val = Shared(local(1));
+  F.Body = {Read, Between, Copy, result(0x100c, local(1))};
+  EXPECT_FALSE(foldCopiesIntoDefinitions(F));
+}
+
 TEST(HighControlFlowSemantics, AdjacentLoadRequiresUnconditionalUse) {
   auto Local = [](unsigned Id, unsigned Bytes) {
     MedVar V;
