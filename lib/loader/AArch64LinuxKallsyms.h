@@ -112,6 +112,10 @@ struct KernelSymbols {
 struct KernelTextNames {
   explicit KernelTextNames(const KernelSymbols &Symbols);
   void append(va_t Limit, llvm::ArrayRef<uint8_t> Group);
+  /// The spelling includes the kallsyms type byte. Its storage is valid
+  /// during the callback only. Stop at the first accepted spelling.
+  bool anyTextName(size_t Index,
+                   llvm::function_ref<bool(llvm::StringRef)> Accept) const;
   bool supports(size_t Index, va_t Address, uint64_t Length,
                 llvm::StringRef Name) const;
 

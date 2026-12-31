@@ -1363,12 +1363,19 @@ void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
 
 bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
                                llvm::StringRef Name) const {
-  const auto [Limit, End] = Ends[Index];
+  const auto Limit = Ends[Index].Limit;
   // The following label rules out a crossing, not padding before it.
   // A final label without an upper bound cannot establish an interval.
   if (Length &&
       (Limit <= Address || Limit == InvalidVA || Length > Limit - Address))
     return false;
+  return anyTextName(Index,
+                     [&](llvm::StringRef S) { return S.drop_front() == Name; });
+}
+
+bool KernelTextNames::anyTextName(
+    size_t Index, llvm::function_ref<bool(llvm::StringRef)> Accept) const {
+  const size_t End = Ends[Index].End;
   size_t Pos = Index ? Ends[Index - 1].End : 0;
   const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
   NameBuffer Buffer;
@@ -1383,8 +1390,7 @@ bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
     const auto Spelling =
         expandPaddedName(nextEncodedName(Bytes, Pos, Extended), Buffer, Get);
     if (!Spelling.empty() &&
-        llvm::StringRef("TtWw").contains(Spelling.front()) &&
-        Spelling.drop_front() == Name)
+        llvm::StringRef("TtWw").contains(Spelling.front()) && Accept(Spelling))
       return true;
   }
   return false;

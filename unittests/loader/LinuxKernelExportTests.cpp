@@ -323,6 +323,95 @@ TEST(LinuxKernelExports, Arm64TextNamesOwnTokensAndRespectExpansionLimits) {
   EXPECT_FALSE(Names.supports(4, 0x140, 1, Extended));
 }
 
+TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  auto &S = Image.addSegment("Image", ARMBase, 0x200);
+  S.Data.resize(0x200);
+  S.FileSz = S.Data.size();
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  const va_t Entry = ARMBase + 0x100;
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.AArch64LinuxKernel = Meta;
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.Tokens[1] = "Tguest";
+  Symbols.Tokens[2] = "tguest";
+  Symbols.Tokens[3] = "Wguest";
+  Symbols.Tokens[4] = "Tguests";
+  Symbols.Tokens[5] = "Dguest";
+  auto Labels = [&](uint8_t First, uint8_t Second, unsigned Length = 4) {
+    auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+    Names->append(Entry + Length, {1, First});
+    Names->append(Entry + 12, {1, Second});
+    Meta->EmbeddedTextStarts = {Entry, Entry + 8};
+    Meta->EmbeddedTextNames = Names;
+  };
+  auto BTF = [&](unsigned Linkage, unsigned Copies = 1, unsigned Proto = 1) {
+    // A zero-argument FUNC_PROTO followed by one or two named FUNC records.
+    const size_t Size = 12 * (1 + Copies);
+    std::string Data(24 + Size, 0);
+    nativePut(Data, 0, 0x0001eb9f, 4);
+    nativePut(Data, 4, 24, 4);
+    nativePut(Data, 12, Size, 4);
+    nativePut(Data, 16, Size, 4);
+    nativePut(Data, 20, 7, 4);
+    nativePut(Data, 28, 13u << 24, 4);
+    for (unsigned I = 0; I < Copies; ++I) {
+      nativePut(Data, 36 + I * 12, 1, 4);
+      nativePut(Data, 40 + I * 12, (12u << 24) | Linkage, 4);
+      nativePut(Data, 44 + I * 12, Proto, 4);
+    }
+    Data.append("\0guest\0", 7);
+    Image.Raw.assign(0x201, 0);
+    Image.Raw.insert(Image.Raw.end(), Data.begin(), Data.end());
+  };
+  Labels(1, 4);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  for (unsigned Linkage : {0u, 1u}) {
+    BTF(Linkage);
+    auto Definitions = linuxArm64TextDefinitions(Image);
+    ASSERT_EQ(Definitions.size(), 1u);
+    EXPECT_EQ(Definitions.front().Name, "guest");
+    EXPECT_EQ(Definitions.front().Address, Entry);
+    EXPECT_TRUE(linuxArm64TextExports(Image).empty());
+    EXPECT_TRUE(linuxKernelExports(Image).empty());
+    EXPECT_TRUE(Image.Symbols.empty());
+  }
+  const auto OtherTable = Image.Raw;
+  Image.Raw.insert(Image.Raw.end(), OtherTable.begin(), OtherTable.end());
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  BTF(2);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  BTF(1, 2);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  BTF(1, 1, 2);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  BTF(1);
+  for (unsigned I : {1, 2, 3}) {
+    Labels(1, I);
+    EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  }
+  for (unsigned I : {2, 3, 4, 5}) {
+    Labels(I, 4);
+    EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  }
+  Labels(1, 4, 3);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  Labels(1, 4);
+  Meta->ReadOnlyData = {Entry, Entry + 4};
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  Meta->ReadOnlyData = {};
+  Meta->ReplacementRanges.emplace_back(Entry, Entry + 4);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  Meta->ReplacementRanges.clear();
+  S.Flags = SegmentFlags::Readable;
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Exports.push_back({"native", 1, Entry});
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+}
+
 TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   auto B = strippedKernel(Arch::AArch64);
   nativePut(B, 0x224, 7, 4);

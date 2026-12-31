@@ -93,6 +93,12 @@ class BTFIntegerCallIndex;
 llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
 indexBTFIntegerCalls(llvm::ArrayRef<uint8_t> Bytes, unsigned PointerBytes);
 
+/// Locate and validate a single embedded table, borrowing its image bytes.
+/// A flat image without BTF yields a null index.
+llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+indexEmbeddedBTFIntegerCalls(llvm::ArrayRef<uint8_t> Image,
+                             unsigned PointerBytes);
+
 /// Number of ID slots in this validated table, including void at zero.
 size_t btfTypeCount(const BTFIntegerCallIndex &Index);
 

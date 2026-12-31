@@ -1499,15 +1499,22 @@ llvm::Error visitBTFIntegerFunctions(Bytes Data, unsigned PointerBytes,
   return llvm::Error::success();
 }
 
-llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
-indexBTFIntegerCalls(Bytes Data, unsigned PointerBytes) {
-  const auto Input = tableAt(Data);
-  if (!Input || (PointerBytes != 4 && PointerBytes != 8))
+static llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+buildCallIndex(const Table &Input, unsigned PointerBytes) {
+  if (PointerBytes != 4 && PointerBytes != 8)
     return llvm::createStringError("invalid .BTF header or pointer width");
-  auto Index = std::make_shared<BTFIntegerCallIndex>(*Input, PointerBytes);
+  auto Index = std::make_shared<BTFIntegerCallIndex>(Input, PointerBytes);
   if (auto Error = Index->build())
     return Error;
   return Index;
+}
+
+llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+indexBTFIntegerCalls(Bytes Data, unsigned PointerBytes) {
+  const auto Input = tableAt(Data);
+  if (!Input)
+    return llvm::createStringError("invalid .BTF header or pointer width");
+  return buildCallIndex(*Input, PointerBytes);
 }
 
 size_t btfTypeCount(const BTFIntegerCallIndex &Index) {
@@ -1666,6 +1673,16 @@ static llvm::Expected<std::optional<Table>> baseTable(Bytes Data,
     }
   }
   return Input;
+}
+
+llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+indexEmbeddedBTFIntegerCalls(Bytes Image, unsigned PointerBytes) {
+  auto Input = baseTable(Image, true);
+  if (!Input)
+    return Input.takeError();
+  if (!*Input)
+    return nullptr;
+  return buildCallIndex(**Input, PointerBytes);
 }
 
 llvm::Expected<std::optional<BTFDataSection>>

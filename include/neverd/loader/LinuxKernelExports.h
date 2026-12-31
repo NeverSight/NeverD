@@ -50,6 +50,16 @@ std::vector<LinuxKernelExport>
 linuxArm64TextExports(const BinaryImage &Image,
                       std::optional<va_t> Address = std::nullopt);
 
+/// Explicit name lookups can also use a uniquely defined BTF function
+/// at a unique global kallsyms text label. Entries borrow the image's BTF
+/// string table and do not participate in module import resolution.
+struct LinuxKernelTextDefinition {
+  llvm::StringRef Name;
+  va_t Address;
+};
+std::vector<LinuxKernelTextDefinition>
+linuxArm64TextDefinitions(const BinaryImage &Image);
+
 /// Replace a synthetic display name for a single explicitly selected
 /// function only when one corroborated kernel export names that address.
 /// This neither adds a function to the image nor changes its symbols.

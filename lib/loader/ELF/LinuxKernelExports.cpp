@@ -19,7 +19,9 @@
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxModuleImports.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/types/BTFTypeImport.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -440,6 +442,16 @@ std::vector<LinuxKernelExport> linuxKernelExports(const BinaryImage &Image) {
   return T.read(Image, false);
 }
 
+static bool usableArm64Text(const BinaryImage &Image, va_t Address,
+                            llvm::StringRef Name) {
+  const auto &K = *Image.AArch64LinuxKernel;
+  const auto [Start, End] = K.ReadOnlyData;
+  return !(Start <= Address && Address < End) &&
+         !K.isReplacementStorage(Address) &&
+         K.supportsTextLabel(Address, Name, 4) &&
+         Image.isFunctionEntryCandidateAt(Address) && Image.readVA(Address, 4);
+}
+
 std::vector<LinuxKernelExport>
 linuxArm64TextExports(const BinaryImage &Image, std::optional<va_t> Address) {
   const auto &K = Image.AArch64LinuxKernel;
@@ -448,16 +460,53 @@ linuxArm64TextExports(const BinaryImage &Image, std::optional<va_t> Address) {
       (Address && !K->hasEmbeddedTextStart(*Address)))
     return {};
   auto Entries = linuxKernelExports(Image);
-  const auto [Start, End] = K->ReadOnlyData;
   std::erase_if(Entries, [&](const LinuxKernelExport &E) {
     return (Address && E.Address != *Address) ||
-           (Start <= E.Address && E.Address < End) ||
-           K->isReplacementStorage(E.Address) ||
-           !K->supportsTextLabel(E.Address, E.Name, 4) ||
-           !Image.isFunctionEntryCandidateAt(E.Address) ||
-           !Image.readVA(E.Address, 4);
+           !usableArm64Text(Image, E.Address, E.Name);
   });
   return Entries;
+}
+
+std::vector<LinuxKernelTextDefinition>
+linuxArm64TextDefinitions(const BinaryImage &Image) {
+  const auto &K = Image.AArch64LinuxKernel;
+  if (!K || Image.isELF() || !Image.Exports.empty() ||
+      Image.Arch != Arch::AArch64 || !K->EmbeddedTextNames)
+    return {};
+  auto Index = types::indexEmbeddedBTFIntegerCalls(Image.Raw, 8);
+  if (!Index) {
+    // Supplemental evidence must not invalidate an independent export.
+    llvm::consumeError(Index.takeError());
+    return {};
+  }
+  if (!*Index)
+    return {};
+
+  // GKI can trim exports without stripping the function. BTF establishes
+  // a unique definition, but older producers mark every FUNC as static.
+  // Require global text in kallsyms and reject every repeated spelling,
+  // including collisions with local or weak labels.
+  llvm::DenseMap<llvm::StringRef, va_t> Locations;
+  for (size_t I = 0; I < K->EmbeddedTextStarts.size(); ++I) {
+    const auto Address = K->EmbeddedTextStarts[I];
+    K->EmbeddedTextNames->anyTextName(I, [&](llvm::StringRef S) {
+      const auto Name = types::btfDefinitionName(**Index, S.drop_front());
+      if (!Name.empty()) {
+        auto [It, Added] = Locations.try_emplace(Name, Address);
+        if (!Added || S.front() != 'T')
+          It->second = InvalidVA;
+      }
+      return false;
+    });
+  }
+
+  std::vector<LinuxKernelTextDefinition> Result;
+  for (const auto &[Name, Address] : Locations)
+    if (Address != InvalidVA && usableArm64Text(Image, Address, Name))
+      Result.push_back({Name, Address});
+  llvm::sort(Result,
+             [](const auto &L, const auto &R) { return L.Name < R.Name; });
+  return Result;
 }
 
 void nameSelectedKernelFunction(const BinaryImage &Image, va_t Address,

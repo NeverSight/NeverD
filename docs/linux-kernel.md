@@ -690,6 +690,15 @@ For a single selected function with only a synthetic name, normal and
 fast decompilation use a unique verified text export. If several names
 share the address, the output retains the address-based name.
 
+Some GKI builds keep code but trim its module export. For a name missing
+from the ordinary symbol, export and debug results, `modules lookup` and
+kernel execution can also use a unique global kallsyms text label (`T`)
+with exactly one matching definition in embedded BTF. This works even
+when the producer marks all BTF functions static. The same instruction
+and mapping checks apply. Local, weak, repeated or declaration-only names
+cannot establish an entry. This lookup uses the Image alone. It adds no
+export, module import binding or automatic analysis entry.
+
 ## Run a function
 
 Build with `NEVERD_ENABLE_CPU_EMULATION=ON`. The C SDK, Python execution

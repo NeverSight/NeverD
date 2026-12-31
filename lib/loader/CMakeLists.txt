@@ -307,6 +307,7 @@ add_neverd_component_library(NeverDLoader
   IR
   SBF
   Support
+  Types
   X64UnwindFrame
 
   LINK_LIBS
