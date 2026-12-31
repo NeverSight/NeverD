@@ -29,6 +29,7 @@
 #include "I386LinuxStackCall.h"
 #include "LowToMedCallReturnDetail.h"
 #include "M68K/ELFCalls.h"
+#include "M68K/LoopCalls.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 #include "X64LinuxStackCall.h"
@@ -3341,6 +3342,7 @@ MedFunc LowToMedConverter::convertFunction(
 
     // MB only grows while its operations are converted.
     PreSSAMedCallTargets CallTargets(TheArch, Image);
+    std::optional<m68k::LoopTargets> LoopTargets;
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
       if (&LB.Ops[LowOpIndex] == IRQ64.data()) {
@@ -3454,6 +3456,16 @@ MedFunc LowToMedConverter::convertFunction(
         }
         const bool AnalystSite = OriginalSite && SourceCallSiteHints &&
                                  SourceCallSiteHints->count(*OriginalSite);
+        if (!CachedTarget && !AnalystSite && OriginalSite &&
+            TheArch == Arch::M68K && SourceCalleeFunctions &&
+            Call.Inputs[0].isReg()) {
+          if (!LoopTargets)
+            LoopTargets = m68k::loopRegisterTargets(
+                *Image, Low, LB, *SourceCalleeFunctions, CallTargetWork);
+          if (const auto It = LoopTargets->find(Call.Inputs[0].Offset);
+              It != LoopTargets->end())
+            CachedTarget = MedCallTarget{It->second, false};
+        }
         if (CachedTarget && !CachedTarget->ThroughSlot && !AnalystSite) {
           const auto Target = qualifiedMIPSCallTarget(*Image, LB, LowOpIndex,
                                                       CachedTarget->Address);
