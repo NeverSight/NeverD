@@ -22,6 +22,7 @@ extern Word split_word(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word outer_words(unsigned Unused, Word A, Word B, Word C, Word D,
                         Word E);
 extern Word branch_words(unsigned Choose);
+extern Word overwriting(unsigned Choose);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -89,6 +90,10 @@ int main(void) {
   Word Right = branch_words(0);
   printf("%u %u %u %u\n", (unsigned)Left, (unsigned)(Left >> 32),
          (unsigned)Right, (unsigned)(Right >> 32));
+  Word TrueArm = overwriting(1);
+  Word FalseArm = overwriting(0);
+  printf("%u %u %u %u\n", (unsigned)TrueArm, (unsigned)(TrueArm >> 32),
+         (unsigned)FalseArm, (unsigned)(FalseArm >> 32));
   return 0;
 }
 

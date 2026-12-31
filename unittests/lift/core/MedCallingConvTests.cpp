@@ -5758,6 +5758,9 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
   enum Setup {
     Both,
     CommonFirst,
+    InheritedSecond,
+    PartlyOverwritten,
+    CallBeforeFirst,
     MissingFirst,
     NarrowFirst,
     ShortFirstOnBoth,
@@ -5774,9 +5777,10 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     OutsideImage
   };
   for (Setup Mode :
-       {Both, CommonFirst, MissingFirst, NarrowFirst, ShortFirstOnBoth, Scratch,
-        UnspecifiedFirst, EntrySP, MissingSecond, ReusedFirst, ReusedSecond,
-        OtherCall, IndependentEntry, Tail, Declared, OutsideImage}) {
+       {Both, CommonFirst, InheritedSecond, PartlyOverwritten, CallBeforeFirst,
+        MissingFirst, NarrowFirst, ShortFirstOnBoth, Scratch, UnspecifiedFirst,
+        EntrySP, MissingSecond, ReusedFirst, ReusedSecond, OtherCall,
+        IndependentEntry, Tail, Declared, OutsideImage}) {
     SCOPED_TRACE(Mode);
     CallStackProofCase C(Arch::X64);
     const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
@@ -5786,6 +5790,10 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
         C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase));
     const auto Second =
         C.arithmetic(NdOp::INT_ADD, First, C.constant(Layout.SlotBytes));
+    const bool Inherited = Mode == InheritedSecond ||
+                           Mode == PartlyOverwritten || Mode == CallBeforeFirst;
+    if (Inherited)
+      C.store(Second, 31);
     C.F.Blocks.resize(4);
     for (int I = 0; I < 4; ++I) {
       C.F.Blocks[I].Id = I;
@@ -5797,6 +5805,14 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
       auto &Path = C.F.Blocks[I];
       Path.Preds = {0};
       Path.Succs = {3};
+      auto Other = [&] {
+        MedOp Earlier;
+        Earlier.Opcode = NdOp::CALL;
+        Earlier.addInput(C.constant(0x3000));
+        Path.Ops.push_back(Earlier);
+      };
+      if (Mode == CallBeforeFirst && I == 2)
+        Other();
       auto Store = [&](MedVar Address, MedVar Value) {
         MedOp Op;
         Op.Opcode = NdOp::STORE;
@@ -5814,14 +5830,14 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
           Value = MedVar::makeUnspecified(8, C.A);
         Store(First, Value);
       }
-      if (I == 1 || Mode != MissingSecond)
-        Store(Second, C.constant(20 + I));
-      if (Mode == OtherCall && I == 2) {
-        MedOp Earlier;
-        Earlier.Opcode = NdOp::CALL;
-        Earlier.addInput(C.constant(0x3000));
-        Path.Ops.push_back(Earlier);
+      if (I == 1 || (Mode != MissingSecond && !Inherited)) {
+        auto Value = C.constant(20 + I);
+        if (Mode == PartlyOverwritten)
+          Value.Size = 4;
+        Store(Second, Value);
       }
+      if (Mode == OtherCall && I == 2)
+        Other();
     }
     for (int I = 0; I < int(Layout.Registers.size()); ++I)
       C.block().Ops.push_back(unary(NdOp::COPY,
@@ -5829,6 +5845,7 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
                                     C.constant(100 + I)));
     if (Mode == IndependentEntry)
       C.F.ModuleAnalysisRoots.insert(C.block().StartAddr);
+    const auto Site = C.block().Ops.size();
     C.call();
     C.block().Ops.back().IsTailCall = Mode == Tail;
     if (Mode == Declared) {
@@ -5855,14 +5872,16 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
                    &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
     const auto &Phis = C.block().Phis;
-    const bool JoinFirst = Mode == Both || Mode == MissingSecond ||
+    const bool JoinFirst = Inherited || Mode == Both || Mode == MissingSecond ||
                            Mode == ReusedSecond || Mode == EntrySP;
-    const bool JoinSecond = Mode == Both || Mode == CommonFirst;
+    const bool JoinSecond =
+        Mode == Both || Mode == CommonFirst || Mode == InheritedSecond;
     ASSERT_EQ(Phis.size(), size_t(JoinFirst) + size_t(JoinSecond));
     if (Phis.empty())
       continue;
-    ASSERT_EQ(C.F.CallInfos.size(), 1u);
-    const auto &Args = C.F.CallInfos.front().Args;
+    const auto *Info = C.F.findCall(C.block().Id, Site);
+    ASSERT_NE(Info, nullptr);
+    const auto &Args = Info->Args;
     ASSERT_EQ(Args.size(), JoinSecond ? 6u : 5u);
     if (Mode == CommonFirst)
       EXPECT_EQ(Args[4], C.constant(11));
@@ -5872,8 +5891,11 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
       EXPECT_EQ(Phi.Output, Args[IsFirst ? 4 : 5]);
       EXPECT_EQ(Phi.Output.Size, 8);
       ASSERT_EQ(Phi.Args.size(), 2u);
-      for (const auto &[Pred, Value] : Phi.Args)
-        EXPECT_EQ(Value, C.constant((IsFirst ? 10 : 20) + Pred));
+      for (const auto &[Pred, Value] : Phi.Args) {
+        const bool FromEntry = !IsFirst && Mode == InheritedSecond && Pred == 2;
+        EXPECT_EQ(Value,
+                  C.constant(FromEntry ? 31 : (IsFirst ? 10 : 20) + Pred));
+      }
     }
   }
 }

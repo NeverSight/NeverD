@@ -168,3 +168,33 @@ branch_words:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+# The last word is already present. One path overwrites it before the call.
+	.globl	overwriting
+	.p2align	4
+overwriting:
+	.seh_proc overwriting
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	movq	$31, 40(%rsp)
+	testl	%ecx, %ecx
+	jz	.Lfour
+	movl	$5, %ecx
+	movl	$2, %edx
+	movabsq	$0x300000005, %r8
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	movq	$29, 40(%rsp)
+	jmp	.Lsendwords
+.Lfour:
+	movl	$5, %ecx
+	movl	$13, %edx
+	movabsq	$0x700000007, %r8
+	movl	$19, %r9d
+	movq	$23, 32(%rsp)
+.Lsendwords:
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

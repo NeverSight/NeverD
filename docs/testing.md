@@ -27108,7 +27108,10 @@ local as the sixth argument. Check the word read after the call and,
 for the output pointer, distinguish the stored value from the incremented
 return value. For the variadic jumps, a correct register prefix can still
 hide a missing stack word. The longer calls include distinct values in
-the upper and lower halves of each stack word.
+the upper and lower halves of each stack word. One pair of paths
+sets the last word before the branch. Only the path with a later
+store may replace it. `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
+also checks the effect of a narrow overwrite and an intervening call.
 
 ## Returning addresses into a linked image
 
