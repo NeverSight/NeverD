@@ -134,6 +134,11 @@ void reg(Operand &O, m68k_reg R) {
     O.address_mode = M68K_AM_REG_DIRECT_ADDR;
 }
 
+void regPair(Operand &O, m68k_reg First, m68k_reg Second) {
+  O.type = M68K_OP_REG_PAIR;
+  O.reg_pair = {First, Second};
+}
+
 void immediate(Operand &O, uint32_t Value) {
   O.type = M68K_OP_IMM;
   O.address_mode = M68K_AM_IMMEDIATE;
@@ -339,10 +344,52 @@ struct Reader {
            finish({M68K_INS_MOVES, "moves"}, 2, Size);
   }
 
+  bool boundsCompare() {
+    uint16_t Ext;
+    if (!word(Ext) || (Ext & 0x07ff))
+      return false;
+    const auto Width = sizeField(X);
+    reg(B, m68k_reg(M68K_REG_D0 + (Ext >> 12)));
+    const Opcode Op = Ext & 0x0800 ? Opcode{M68K_INS_CHK2, "chk2"}
+                                   : Opcode{M68K_INS_CMP2, "cmp2"};
+    return ea(A, Bits, Control, Width) && finish(Op, 2, Width);
+  }
+
+  bool compareSwap() {
+    const auto Width = sizeField(X - 5);
+    uint16_t First, Second;
+    if (!word(First))
+      return false;
+    auto &C = D.operands[2];
+    if ((Bits & 0x3f) == 0x3c) {
+      // CAS2 uses the immediate EA slot. Both extension words encode a
+      // compare register, an update register and a Dn/An holding an address.
+      if (Width == Byte || !word(Second) || ((First | Second) & 0x0e38))
+        return false;
+      regPair(A, dataReg(First & 7), dataReg(Second & 7));
+      regPair(B, dataReg((First >> 6) & 7), dataReg((Second >> 6) & 7));
+      regPair(C, m68k_reg(M68K_REG_D0 + (First >> 12)),
+              m68k_reg(M68K_REG_D0 + (Second >> 12)));
+      return finish({M68K_INS_CAS2, "cas2"}, 3, Width);
+    }
+    if (First & 0xfe38)
+      return false;
+    reg(A, dataReg(First & 7));
+    reg(B, dataReg((First >> 6) & 7));
+    return ea(C, Bits, MemoryAlterable, Width) &&
+           finish({M68K_INS_CAS, "cas"}, 3, Width);
+  }
+
   bool bitsOrImmediate() {
     if (CPU != Core::M68000 && (Bits & 0xff00) == 0x0e00 && Size)
       return alternateSpaceMove();
     const bool Dynamic = Bits & 0x0100;
+    if (CPU == Core::M68020 && !Dynamic && !Size) {
+      if (X < 3)
+        return boundsCompare();
+      if (X >= 5)
+        return compareSwap();
+    }
     if (Dynamic && Mode == 1) {
       // MOVEP occupies the address-register holes in dynamic bit operations.
       const bool Store = Bits & 0x0080;
@@ -849,9 +896,19 @@ void printFullAddress(llvm::raw_ostream &OS, const m68k_op_mem &M,
   OS << ')';
 }
 
-void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
-                  const Operand &O, uint32_t Address) {
+void printOperand(llvm::raw_ostream &OS, const Reader &R, unsigned Index,
+                  uint32_t Address) {
+  const auto &O = R.D.operands[Index];
+  const auto Id = R.Op.Id;
+  const auto Width = R.D.op_size.cpu_size;
   switch (O.type) {
+  case M68K_OP_REG_PAIR:
+    if (Id == M68K_INS_CAS2 && Index == 2)
+      OS << '(' << regName(O.reg_pair.reg_0) << "):("
+         << regName(O.reg_pair.reg_1) << ')';
+    else
+      OS << regName(O.reg_pair.reg_0) << ':' << regName(O.reg_pair.reg_1);
+    return;
   case M68K_OP_REG:
     OS << regName(O.reg);
     return;
@@ -952,7 +1009,7 @@ void print(const Reader &R, cs_insn &Insn) {
     if (I)
       OS << ", ";
     const auto &O = R.D.operands[I];
-    printOperand(OS, R.Op.Id, Width, O, Insn.address);
+    printOperand(OS, R, I, Insn.address);
     if (O.mem.bitfield) {
       OS << '{';
       printBitSelector(OS, O.mem.offset);
