@@ -11,6 +11,7 @@
 
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 
 #include <optional>
 
@@ -21,7 +22,7 @@ namespace neverd {
 /// It writes no register
 /// and no memory.
 constexpr bool onlyChecksForAFault(Intrinsic Id) {
-  return Id == Intrinsic::RequireAligned ||
+  return m68k::exceptionVector(Id) || Id == Intrinsic::RequireAligned ||
          Id == Intrinsic::X86RequireDivPrecondition || Id == Intrinsic::Bound ||
          Id == Intrinsic::Into;
 }

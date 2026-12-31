@@ -34,6 +34,7 @@
 #include "neverd/ir/low/LowArchitecturalValue.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
+#include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -902,6 +903,10 @@ bool NdOpEmulator::stepWithState(
   if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
       Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (m68k::exceptionVector(Id))
+      return m68k::validTrap(Op, Img.Arch) &&
+             knownOperandBytes(Op.Inputs[1], 0, 1) &&
+             !readOperand(Op.Inputs[1]);
     if (mips::isScalarIntrinsic(Id))
       return executeMIPSScalar(Op);
     if (isAArch64WritebackMemoryIntrinsic(Id)) {

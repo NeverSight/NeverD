@@ -31772,6 +31772,10 @@ address from the pointer it contains. The declaration tests use different
 values in D0 and A0 to check that the caller and callee agree on a pointer
 result. The source tests verify LLVM IR and exercise both C outputs for
 extended subtraction and D0:D1 results through calls and tail jumps.
+Division tests check the returned halves, truncation toward zero and
+overflow, including the most negative 32-bit integer divided by minus one.
+Check V and C on overflow. N and Z have no specified value on that path.
+The interpreter tests cover both outcomes of each exception guard.
 
 For an additional cross-check, build a freestanding integer function with
 `m68k-linux-gnu-gcc -m68000 -msoft-float -fno-pic -O2 -c input.c`.

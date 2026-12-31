@@ -9,6 +9,7 @@
 #define NEVERD_IR_INTRINSICS_INTRINSICTERMINATION_H
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/intrinsics/X86/X86Interrupts.h"
 
 #include <optional>
@@ -64,6 +65,9 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   case Intrinsic::X86SmmReturnContext:
   case Intrinsic::X86SgxTransferAtContext:
     return true;
+#define NEVERD_M68K_INTEGER_TRAP(Name, ...) case Intrinsic::Name:
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
+    return Operand == 1;
   case Intrinsic::IntN:
     return Operand && isX86NoReturnInterrupt(*Operand);
   // x86 architectural returns (far, interrupt and syscall returns) and the

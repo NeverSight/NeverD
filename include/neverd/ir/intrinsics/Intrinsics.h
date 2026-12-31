@@ -650,6 +650,9 @@ enum class Intrinsic : uint16_t {
   // PowerPC's unconditional trap, `tw 31,rA,rB`. Control does not come back.
   PPCTrap = 18156,
 
+#define NEVERD_M68K_INTEGER_TRAP(Name, Value, ...) Name = Value,
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
+
   _Count = 21000
 };
 

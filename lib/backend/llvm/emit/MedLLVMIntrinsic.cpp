@@ -40,6 +40,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/M68K/IntegerTrap.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
@@ -717,6 +718,27 @@ void MedLLVMEmitter::emitVoidInlineAsm(const char *Mnemonic, const MedOp &Op,
 
 bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
                                              llvm::IRBuilder<> &Builder) {
+  const auto TrapWhen = [&](llvm::Value *Predicate, llvm::StringRef Label) {
+    auto *Function = Builder.GetInsertBlock()->getParent();
+    auto *Trap = llvm::BasicBlock::Create(*Ctx, Label + ".trap", Function);
+    auto *Continue = llvm::BasicBlock::Create(*Ctx, Label + ".ok", Function);
+    Builder.CreateCondBr(Predicate, Trap, Continue);
+    Builder.SetInsertPoint(Trap);
+    llvm::Function *TrapFn =
+        llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
+    Builder.CreateCall(TrapFn, {});
+    Builder.CreateUnreachable();
+    Builder.SetInsertPoint(Continue);
+  };
+  if (m68k::exceptionVector(IC)) {
+    if (!m68k::validTrap(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedTrap);
+    auto *Predicate = getVar(Op.Inputs[1], Builder);
+    if (!Predicate->getType()->isIntegerTy())
+      llvm::report_fatal_error(m68k::MalformedTrap);
+    TrapWhen(Builder.CreateIsNotNull(Predicate), "m68k.exception");
+    return true;
+  }
   if (IC == Intrinsic::RequireAligned) {
     if ((Op.NumInputs != 3 && Op.NumInputs != 4) || Op.Output.Size != 0 ||
         Op.Inputs[1].Size != 8 || Op.Inputs[2].Size != 8 ||
@@ -748,18 +770,7 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
       Misaligned =
           Builder.CreateAnd(Active, Misaligned, "active.and.misaligned");
     }
-    llvm::Function *Function = Builder.GetInsertBlock()->getParent();
-    llvm::BasicBlock *Trap =
-        llvm::BasicBlock::Create(*Ctx, "alignment.trap", Function);
-    llvm::BasicBlock *Continue =
-        llvm::BasicBlock::Create(*Ctx, "alignment.ok", Function);
-    Builder.CreateCondBr(Misaligned, Trap, Continue);
-    Builder.SetInsertPoint(Trap);
-    llvm::Function *TrapFn =
-        llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
-    Builder.CreateCall(TrapFn, {});
-    Builder.CreateUnreachable();
-    Builder.SetInsertPoint(Continue);
+    TrapWhen(Misaligned, "alignment");
     return true;
   }
   // An SMC or HVC #0 runs under the SMC Calling Convention with its registers

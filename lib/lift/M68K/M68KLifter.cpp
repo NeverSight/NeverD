@@ -502,6 +502,63 @@ struct State : IntegerLiftState {
     }
   }
 
+  LowInstructionUndefinedEffects *Undefined = nullptr;
+  bool Audited = false;
+
+  void undefinedBit(uint64_t Offset, std::optional<NdVar> When = std::nullopt) {
+    if (Undefined)
+      Undefined->Effects.push_back(
+          {Ops.size() - OpsStart, flag(Offset), 0, 1, When});
+  }
+
+  void divideWord(const Operand &A, m68k_reg Register, bool Signed) {
+    const auto Divisor = source(A, Word);
+    const auto Dest = full(Register);
+    const auto Zero = op(NdOp::INT_EQUAL, Divisor, literal(0, Word), 1);
+    emitIntrinsic(Intrinsic::M68KDivideByZero, {}, {Zero});
+
+    // Evaluate even INT32_MIN / -1 without host overflow. Keep the division
+    // defined if it is speculated above the guard by a later pass.
+    constexpr uint16_t Wide = sizeof(uint64_t);
+    const auto L = resize(Dest, Wide, Signed);
+    const auto R =
+        resize(select(Zero, literal(1, Word), Divisor), Wide, Signed);
+    const auto Quotient = op(Signed ? NdOp::INT_SDIV : NdOp::INT_DIV, L, R);
+    const auto Remainder = op(Signed ? NdOp::INT_SREM : NdOp::INT_REM, L, R);
+    const auto Low = resize(Quotient, Word);
+    const auto Overflow =
+        op(NdOp::INT_NOTEQUAL, Quotient, resize(Low, Wide, Signed), 1);
+    const auto Packed = op(NdOp::CONCAT, resize(Remainder, Word), Low, Long);
+    assign(Dest, select(Overflow, Dest, Packed));
+    assign(flag(V), Overflow);
+    assign(flag(C), literal(0, 1));
+
+    // N and Z follow the quotient on success. On overflow these same bits
+    // are only one possible realization. Record both independent choices
+    // at the original operation boundary using the saved overflow predicate.
+    signs(Low);
+    undefinedBit(N, Overflow);
+    undefinedBit(Z, Overflow);
+    Audited = true;
+  }
+
+  void checkBounds(const Operand &A, m68k_reg Register) {
+    const auto Upper = source(A, Word);
+    const auto Value = resize(full(Register), Word);
+    const auto Negative = op(NdOp::INT_SLESS, Value, literal(0, Word), 1);
+    const auto Above = op(NdOp::INT_SLESS, Upper, Value, 1);
+    assign(flag(N), Negative);
+    emitIntrinsic(Intrinsic::M68KCheckBounds, {},
+                  {op(NdOp::BOOL_OR, Negative, Above)});
+    // Only X is preserved on the ordinary continuation. Materialize one
+    // choice for each unspecified bit and expose the complete arbitrary set.
+    for (const auto Offset : {Z, V, C})
+      assign(flag(Offset), literal(0, 1));
+    for (const auto Offset : {N, Z, V, C})
+      undefinedBit(Offset);
+    Audited = true;
+  }
+
   void binary(uint16_t Bytes) {
     if (isBitOperation(I.id))
       return bitOperation();
@@ -584,6 +641,15 @@ struct State : IntegerLiftState {
     }
     if (Bytes != Long && Bytes != Word && Bytes != 1)
       refuse();
+    if (I.id == M68K_INS_DIVS || I.id == M68K_INS_DIVU ||
+        I.id == M68K_INS_CHK) {
+      if (Bytes != Word || B.type != M68K_OP_REG || !isData(B.reg) ||
+          (A.type == M68K_OP_REG && !isData(A.reg)))
+        refuse();
+      if (I.id == M68K_INS_CHK)
+        return checkBounds(A, B.reg);
+      return divideWord(A, B.reg, I.id == M68K_INS_DIVS);
+    }
     if (I.id == M68K_INS_MULS || I.id == M68K_INS_MULU) {
       if (Bytes != Word || B.type != M68K_OP_REG || !isData(B.reg))
         refuse();
@@ -813,6 +879,11 @@ struct State : IntegerLiftState {
       branch(Flow);
       return;
     }
+    if (I.id == M68K_INS_TRAPV && !D.op_count && I.size == Word) {
+      emitIntrinsic(Intrinsic::M68KTrapOverflow, {}, {flag(V)});
+      Audited = true;
+      return;
+    }
     if (I.id == M68K_INS_NOP && I.size == Word) {
       emit(NdOp::NOP, {}, {});
       return;
@@ -835,12 +906,28 @@ struct State : IntegerLiftState {
 
 } // namespace
 
-void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
+void lift(const cs_insn &I, std::vector<LowOp> &Ops,
+          LowInstructionUndefinedEffects *Undefined) {
   if (!I.detail || I.id == M68K_INS_INVALID)
     throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
   State S(I, Ops);
   llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
+  std::optional<LowInstructionUndefinedEffects> Draft;
+  if (Undefined)
+    S.Undefined = &Draft.emplace();
   S.run();
+  if (Undefined) {
+    Draft->OpCount = Ops.size() - S.OpsStart;
+    if (S.Audited) {
+      Draft->Coverage = LowUndefinedCoverage::Complete;
+      Draft->OperationDigest = lowUndefinedOperationDigest(
+          llvm::ArrayRef<LowOp>(Ops).drop_front(S.OpsStart));
+    } else {
+      Draft->Diagnostic =
+          "instruction form has no complete undefined-output audit";
+    }
+    *Undefined = std::move(*Draft);
+  }
   Rollback.release();
 }
 

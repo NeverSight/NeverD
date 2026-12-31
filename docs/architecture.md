@@ -29764,8 +29764,16 @@ mask includes that register. MOVEP visits alternate bytes in big-endian
 order. Word and long accesses require even addresses. MedIR can prove that
 a stack slot is even without assuming that a pointer loaded from the slot
 is even. See the [M68000 programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
-Unsupported operations such as privileged instructions and division
-produce explicit diagnostics.
+Word division puts the remainder above the quotient. A quotient outside
+the signed or unsigned word range leaves the destination intact and sets V.
+The undefined-output record marks N and Z arbitrary only on that path.
+For CHK.W the input and bound are signed words. A successful check leaves
+X intact and makes the other four flags arbitrary. The execution model
+records one possible set of values for those bits. Code relying on their
+values is not portable between implementations. Division by zero, failed
+bounds checks and TRAPV with V set stop at exception vectors 5, 6 and 7.
+Both C routes emit a conditional trap. They do not execute a guest handler.
+Unmodeled instructions, including privileged operations, fail explicitly.
 
 Under System V the first stack slot begins at entry SP + 4. A narrow scalar
 occupies the low bytes of its four-byte slot. A 64-bit integer uses two

@@ -13,6 +13,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/M68K/IntegerTrap.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedIR.h"
 
@@ -33,6 +34,8 @@ inline bool isMemoryPreservingGuard(const MedOp &Op, Arch Target) {
   if (Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord) ||
       Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSTrapIf))
     return mipsScalarMedShapeIsValid(Op, Target);
+  if (Target == Arch::M68K && m68k::validTrap(Op, Target))
+    return true;
   return Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned) &&
          (Op.NumInputs == 3 || Op.NumInputs == 4) &&
          intrinsicMemoryAddressSpaceShapeIsValid(

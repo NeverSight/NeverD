@@ -11,6 +11,7 @@
 #define NEVERD_LIFT_M68K_M68KLIFTER_H
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/IntegerControl.h"
 
 #include "capstone/capstone.h"
@@ -20,7 +21,8 @@
 namespace neverd::m68k {
 
 IntegerControl control(const cs_insn &I);
-void lift(const cs_insn &I, std::vector<LowOp> &Ops);
+void lift(const cs_insn &I, std::vector<LowOp> &Ops,
+          LowInstructionUndefinedEffects *Undefined = nullptr);
 
 } // namespace neverd::m68k
 

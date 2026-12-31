@@ -62,6 +62,7 @@
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/low/RegistrationABI.h"
@@ -2589,6 +2590,8 @@ MedFunc LowToMedConverter::convertFunction(
         HasAArch64SystemRegister |=
             TheArch == Arch::AArch64 &&
             (Id == Intrinsic::Mrs || Id == Intrinsic::Msr);
+        if (m68k::exceptionVector(Id) && !m68k::validTrap(Op, TheArch))
+          throw LowToMedConversionError(m68k::MalformedTrap);
         if (mips::isScalarIntrinsic(Id) &&
             !mipsScalarLowShapeIsValid(Op, TheArch))
           throw LowToMedConversionError(mips::kMalformedScalar);

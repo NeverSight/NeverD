@@ -891,7 +891,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
         It->second = InvalidVA;
     }
   } else if (TargetArch == Arch::M68K && Insn.Raw) {
-    m68k::lift(*Insn.Raw, Ops);
+    m68k::lift(*Insn.Raw, Ops, UndefinedEffects);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -911,6 +911,13 @@ void Decoder::liftWithUndefinedTransfer(
     return;
   }
   Transfer = {};
+  if (TargetArch == Arch::M68K) {
+    LowInstructionUndefinedEffects Effects;
+    liftToLow(Insn, Ops, Relocs, ScalarRelocs, &Effects);
+    Transfer.Complete = Effects.Coverage == LowUndefinedCoverage::Complete;
+    Transfer.Effects = std::move(Effects.Effects);
+    return;
+  }
   liftToLow(Insn, Ops, Relocs, ScalarRelocs);
 }
 

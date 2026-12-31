@@ -13,7 +13,10 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowUndefinedEffects.h"
+#include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/M68K/M68KLifter.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
@@ -315,6 +318,153 @@ TEST_F(M68KInstruction, RotateWithExtendHasAnExtraBit) {
   EXPECT_EQ(CPU.getRegister(D0), 0x1281u);
   EXPECT_EQ(CPU.getRegister(m68k::X), 0u);
   EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+}
+
+TEST_F(M68KInstruction, WordDivisionPacksRemainderAboveQuotient) {
+  CPU.setRegister(D0, 0x10000);
+  CPU.setRegister(D1, 0xffff0003);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0x80, 0xc1})); // DIVU.W D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x00015555u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  CPU.setRegister(D0, uint32_t(-17));
+  ASSERT_TRUE(execute({0x81, 0xfc, 0, 5})); // DIVS.W #5,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfffefffdu);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  CPU.setRegister(D0, 7);
+  ASSERT_TRUE(execute({0x80, 0xc0})); // DIVU.W D0,D0
+  EXPECT_EQ(CPU.getRegister(D0), 1u);
+  CPU.setRegister(D0, 2);
+  ASSERT_TRUE(execute({0x81, 0xfc, 0xff, 0xfb})); // DIVS.W #-5,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x00020000u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+}
+
+TEST_F(M68KInstruction, WordDivisionSeparatesOverflowFromZeroDivisor) {
+  CPU.setRegister(D0, 0x80000000);
+  CPU.setRegister(D1, 0xffff);
+  CPU.setRegister(m68k::X, 1);
+  CPU.setRegister(m68k::C, 1);
+  ASSERT_TRUE(execute({0x81, 0xc1})); // DIVS.W D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  CPU.setRegister(D0, 0x10000);
+  ASSERT_TRUE(execute({0x80, 0xfc, 0, 1})); // DIVU.W #1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x10000u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  CPU.setRegister(D1, 0x12340000);
+  EXPECT_FALSE(execute({0x80, 0xc1}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x10000u);
+}
+
+TEST_F(M68KInstruction, BoundsAndOverflowExceptionsTestSignedConditions) {
+  CPU.setRegister(D0, 0xfffe0005);
+  CPU.setRegister(D1, 5);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0x41, 0x81})); // CHK.W D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfffe0005u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  CPU.setRegister(D0, 6);
+  EXPECT_FALSE(execute({0x41, 0x81}));
+  CPU.setRegister(D0, 0xffff);
+  EXPECT_FALSE(execute({0x41, 0x81}));
+  CPU.setRegister(D0, 0);
+  CPU.setRegister(D1, 0xffff);
+  EXPECT_FALSE(execute({0x41, 0x81}));
+  CPU.setRegister(m68k::V, 0);
+  EXPECT_TRUE(execute({0x4e, 0x76})); // TRAPV
+  CPU.setRegister(m68k::V, 1);
+  EXPECT_FALSE(execute({0x4e, 0x76}));
+}
+
+TEST_F(M68KInstruction, ExceptionGuardsRequireAnExactPredicate) {
+  lift({0x4e, 0x76}); // TRAPV
+  ASSERT_EQ(Ops.size(), 1u);
+  auto Guard = Ops.front();
+  ASSERT_EQ(Guard.NumInputs, 2u);
+  EXPECT_EQ(m68k::exceptionVector(Intrinsic::M68KTrapOverflow), 7u);
+  EXPECT_EQ(m68k::exceptionVector(Intrinsic::M68KCheckBounds), 6u);
+  EXPECT_EQ(m68k::exceptionVector(Intrinsic::M68KDivideByZero), 5u);
+  EXPECT_TRUE(m68k::validTrap(Guard, Arch::M68K));
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::X86));
+  EXPECT_FALSE(CPU.step(Guard)); // V has no concrete value.
+  CPU.setStrictMode(false);
+  EXPECT_FALSE(CPU.step(Guard));
+  Guard.Inputs[1] = NdVar::scalar(0, 1);
+  EXPECT_TRUE(CPU.step(Guard));
+  Guard.Inputs[1] = NdVar::scalar(2, 1);
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+  Guard.Inputs[1] = NdVar::scalar(0, 4);
+  EXPECT_FALSE(CPU.step(Guard));
+  Guard.Inputs[1] = NdVar::scalar(0, 1);
+  Guard.Output = NdVar::reg(D0, 4);
+  EXPECT_FALSE(CPU.step(Guard));
+  Guard.Output = {};
+  Guard.MemoryOrdering = NdMemoryOrdering::Acquire;
+  EXPECT_FALSE(CPU.step(Guard));
+  Guard.MemoryOrdering = NdMemoryOrdering::None;
+  Guard.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  EXPECT_FALSE(CPU.step(Guard));
+  Guard.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Guard.NumInputs = 1;
+  EXPECT_FALSE(CPU.step(Guard));
+}
+
+TEST_F(M68KInstruction, OverflowMakesOnlyNZArbitraryOnTheNormalPath) {
+  DecodedInsn I;
+  const uint8_t Div[] = {0x81, 0xc1};
+  ASSERT_EQ(Dec.decodeOne(Div, sizeof(Div), PC, I), sizeof(Div));
+  LowInstructionUndefinedEffects Effects;
+  Ops.emplace_back();
+  Dec.liftToLow(I, Ops, {}, {}, &Effects);
+  const auto Body = llvm::ArrayRef<LowOp>(Ops).drop_front();
+  EXPECT_EQ(Effects.Coverage, LowUndefinedCoverage::Complete);
+  EXPECT_EQ(Effects.OpCount, Body.size());
+  EXPECT_EQ(Effects.OperationDigest, lowUndefinedOperationDigest(Body));
+  ASSERT_EQ(Effects.Effects.size(), 2u);
+  const auto When = Effects.Effects.front().When;
+  ASSERT_TRUE(When);
+  ASSERT_TRUE(When->isTemp());
+  EXPECT_EQ(When->Size, 1u);
+  bool Saved = false;
+  for (const auto &Op : Body)
+    if (Op.Output == *When)
+      Saved = Op.Opcode == NdOp::INT_NOTEQUAL;
+  EXPECT_TRUE(Saved);
+  for (unsigned K = 0; K < 2; ++K) {
+    const auto &E = Effects.Effects[K];
+    EXPECT_EQ(E.Output, NdVar::reg(K ? m68k::Z : m68k::N, 1));
+    EXPECT_EQ(E.When, When);
+    EXPECT_EQ(E.AfterOp, Effects.OpCount);
+    EXPECT_EQ(E.BitCount, 1u);
+    EXPECT_EQ(E.BitOffset, 0u);
+  }
+
+  const uint8_t Check[] = {0x41, 0x81}; // CHK.W D1,D0
+  ASSERT_EQ(Dec.decodeOne(Check, sizeof(Check), PC, I), sizeof(Check));
+  LowUndefinedTransfer Transfer;
+  Ops.clear();
+  Dec.liftWithUndefinedTransfer(I, Ops, {}, {}, Transfer);
+  EXPECT_TRUE(Transfer.Complete);
+  ASSERT_EQ(Transfer.Effects.size(), 4u);
+  for (const auto &E : Transfer.Effects) {
+    EXPECT_FALSE(E.When);
+    EXPECT_EQ(E.AfterOp, Ops.size());
+    EXPECT_NE(E.Output.Offset, m68k::X);
+  }
+  const uint8_t Trap[] = {0x4e, 0x76};
+  ASSERT_EQ(Dec.decodeOne(Trap, sizeof(Trap), PC, I), sizeof(Trap));
+  Ops.clear();
+  Dec.liftWithUndefinedTransfer(I, Ops, {}, {}, Transfer);
+  EXPECT_TRUE(Transfer.Complete);
+  EXPECT_TRUE(Transfer.Effects.empty());
 }
 
 TEST_F(M68KInstruction, MemoryShiftsUpdateOneWordAndItsFlags) {

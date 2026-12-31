@@ -129,10 +129,10 @@ void render(PipelineResult &R, BinaryImage &Img, bool LLVM, std::string &Text) {
   }
 }
 
-enum class AddressCheck { None, StackOnly, Pointer };
+enum class GuardCheck { None, StackOnly, Pointer, Arithmetic };
 void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
                   llvm::StringRef Expect, bool RequireImmutable = false,
-                  AddressCheck Check = AddressCheck::None,
+                  GuardCheck Check = GuardCheck::None,
                   llvm::StringRef Driver = {}) {
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
@@ -156,9 +156,9 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
     EXPECT_NE(Text.find(Expect.str()), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("__builtin_trap") != std::string::npos,
-              Check == AddressCheck::Pointer)
+              Check == GuardCheck::Pointer || Check == GuardCheck::Arithmetic)
         << Text;
-    if (Check != AddressCheck::None) {
+    if (Check != GuardCheck::None) {
       EXPECT_EQ(Text.find("stack_storage"), std::string::npos) << Text;
       EXPECT_EQ(Text.find("frame_base"), std::string::npos) << Text;
     }
@@ -573,7 +573,85 @@ int main(void) {
     return 0;
 }
 )c";
-    verifySource(*Img, Options.Base, 4, "arg3", true, AddressCheck::StackOnly,
+    verifySource(*Img, Options.Base, 4, "arg3", true, GuardCheck::StackOnly,
+                 Driver);
+  }
+}
+
+TEST(M68KObject, DivisionGuardsAndPackedResultsReachBothCOutputs) {
+  for (bool Signed : {false, true}) {
+    SCOPED_TRACE(Signed);
+    // MOVE.L 4(SP),D0 ; MOVE.L 8(SP),D1 ; DIVx.W D1,D0 ; RTS
+    const uint8_t Code[] = {
+        0x20, 0x2f, 0,   4, 0x22, 0x2f, 0, 8, uint8_t(Signed ? 0x81 : 0x80),
+        0xc1, 0x4e, 0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    auto Driver = "#define SIGNED_DIV " + std::to_string(Signed) + R"c(
+int main(void) {
+    const uint32_t a[] = {0, 1, 17, -17u, 32767, 32768, 65535, 65536,
+                          INT32_MAX, UINT32_C(1) << 31, UINT32_MAX};
+    const uint32_t b[] = {1, 2, 3, 5, 0x7fff, 0x8000, 0xabcdfffd, 0xffff};
+    for (unsigned i = 0; i < sizeof(a) / sizeof(*a); ++i)
+        for (unsigned j = 0; j < sizeof(b) / sizeof(*b); ++j) {
+            int64_t x = a[i], y = b[j] & 0xffff;
+            if (SIGNED_DIV) {
+                if (x > INT32_MAX) x -= INT64_C(1) << 32;
+                if (y > INT16_MAX) y -= INT64_C(1) << 16;
+            }
+            int64_t q = x / y, r = x - q * y;
+            int fits = SIGNED_DIV ? q >= INT16_MIN && q <= INT16_MAX
+                                  : q >= 0 && q <= UINT16_MAX;
+            uint32_t packed = ((uint32_t)r << 16) | (uint16_t)q;
+            if ((uint32_t)SUBJECT(a[i], b[j]) != (fits ? packed : a[i]))
+                return 1;
+        }
+    return 0;
+}
+)c";
+    verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::Arithmetic,
+                 Driver);
+  }
+}
+
+TEST(M68KObject, BoundsAndOverflowGuardsReachBothCOutputs) {
+  // CHK.W D1,D0 and TRAPV after ADD.W D1,D0. Both functions return D0.
+  for (bool Bounds : {false, true}) {
+    SCOPED_TRACE(Bounds);
+    const uint8_t Code[] = {0x20,
+                            0x2f,
+                            0,
+                            4,
+                            0x22,
+                            0x2f,
+                            0,
+                            8,
+                            uint8_t(Bounds ? 0x41 : 0xd0),
+                            uint8_t(Bounds ? 0x81 : 0x41),
+                            0x4e,
+                            uint8_t(Bounds ? 0x71 : 0x76),
+                            0x4e,
+                            0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    auto Driver = "#define BOUNDS " + std::to_string(Bounds) + R"c(
+int main(void) {
+    for (unsigned x = 0; x <= 32; ++x)
+        for (unsigned y = x; y <= 32; ++y)
+            if ((uint32_t)SUBJECT(x, y) != (BOUNDS ? x : x + y))
+                return 1;
+    return 0;
+}
+)c";
+    verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::Arithmetic,
                  Driver);
   }
 }
@@ -591,7 +669,7 @@ TEST(M68KObject, AlignmentChecksDoNotExposeStackArgumentAddresses) {
     Options.Base = 0x1000;
     auto Img = RawLoader(Options).loadBuffer(buffer(Code));
     ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
-    verifySource(*Img, Options.Base, 1, "arg0", true, AddressCheck::StackOnly);
+    verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::StackOnly);
   }
 }
 
@@ -604,7 +682,7 @@ TEST(M68KObject, AStackArgumentDoesNotGuaranteeAnAlignedPointee) {
   Options.Base = 0x1000;
   auto Img = RawLoader(Options).loadBuffer(buffer(Code));
   ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
-  verifySource(*Img, Options.Base, 1, "arg0", true, AddressCheck::Pointer);
+  verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::Pointer);
 }
 
 TEST(M68KCartridge, MapsOnlyTheProgramAsExecutable) {

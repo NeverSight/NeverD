@@ -22,6 +22,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 
 #include "llvm/Support/ErrorHandling.h"
@@ -79,6 +80,23 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
     DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
+  if (Call.Kind == ExprKind::Call && m68k::exceptionVector(Call.IntrinsicId)) {
+    const HighExpr *P =
+        Call.Operands.size() == 1 ? Call.Operands.front().get() : nullptr;
+    if (!P || !P->Type || P->Type->Kind != NdTypeKind::Int || PrimaryDst ||
+        !Call.IntrinsicOutputs.empty() ||
+        !m68k::validTrap(
+            TheArch, Call.IntrinsicId, Call.Type ? Call.Type->Size : 0,
+            P->Type->Size,
+            Call.MemoryOrdering == NdMemoryOrdering::None &&
+                Call.MemoryAddressSpace == NdMemoryAddressSpace::Default,
+            P->Kind == ExprKind::Const ? std::optional<uint64_t>(P->ConstVal)
+                                       : std::nullopt))
+      throw std::invalid_argument(m68k::MalformedTrap);
+    if (P->Kind == ExprKind::Const && P->ConstVal)
+      return "__builtin_trap();\n";
+    return "if ((uint8_t)(" + ExprFn(*P) + "))\n    __builtin_trap();\n";
+  }
   if (Call.Kind == ExprKind::Call &&
       Call.IntrinsicId == Intrinsic::RequireAligned)
     return renderAlignmentPrecondition(Call, std::move(ExprFn));
