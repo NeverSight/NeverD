@@ -21,6 +21,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -287,11 +288,56 @@ TEST(X86_64ColdFragment, APartThatBeginsWithALandingPadIsItsFunctionsCode) {
   const std::string Source = decompileAll(*Img);
   const std::string Parent = definitionOf(Source, "gcc_cold_pad");
   ASSERT_FALSE(Parent.empty()) << Source;
-  EXPECT_NE(Parent.find("__cxa_begin_catch("), std::string::npos) << Source;
-  EXPECT_NE(Parent.find("_Unwind_Resume("), std::string::npos) << Source;
+  EXPECT_NE(Parent.find("catch (...)"), std::string::npos) << Source;
+  EXPECT_NE(Parent.find("throw;"), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("__cxa_begin_catch("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("__cxa_end_catch("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("_Unwind_Resume("), std::string::npos) << Source;
   EXPECT_EQ(Parent.find("unknown"), std::string::npos) << Source;
   EXPECT_TRUE(definitionOf(Source, "sub_" + llvm::utohexstr(*Cold)).empty())
       << Source;
+
+  // Steps 1, 2 and 3 record themselves. Leaving the catch destroys the
+  // exception (4) before the guard leaves (5), even if step 3 throws.
+  const std::string Oracle = R"(
+static unsigned Mode, Steps, Trace;
+static void record(unsigned Value) { Trace = Trace * 10 + Value; }
+
+struct Caught {
+  ~Caught() { record(4); }
+};
+
+int64_t step(...) {
+  record(++Steps);
+  if (Steps == 1 && Mode == 1) throw 101;
+  if (Steps == 2 && Mode >= 2) throw Caught{};
+  if (Steps == 3 && Mode == 3) throw 103;
+  return 8 + Steps;
+}
+int64_t leave(...) { record(5); return 0; }
+
+int main() {
+  for (Mode = 0; Mode != 4; ++Mode) {
+    Steps = Trace = 0;
+    int Result = 0, Thrown = 0;
+    try { Result = gcc_cold_pad(125); }
+    catch (int X) { Thrown = X; }
+    if (Mode == 0 && (Trace != 125 || Result != 19 || Thrown)) return 1;
+    if (Mode == 1 && (Trace != 15 || Thrown != 101)) return 2;
+    if (Mode == 2 && (Trace != 12345 || Result != 2 || Thrown)) return 3;
+    if (Mode == 3 && (Trace != 12345 || Thrown != 103)) return 4;
+  }
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    source_call_execution_test::compileAndRun(
+        "#include <stdint.h>\nextern \"C\" void _Unwind_Resume(void "
+        "*);\nextern \"C\" void __cxa_end_catch();\nint64_t "
+        "step(...);\nint64_t leave(...);\n" +
+            Parent + "\n}\n" + Oracle,
+        {"--driver-mode=g++", "-x", "c++", "-std=c++17", Level});
+  }
 }
 
 // A frameless function's isolated trap part begins with the entry rule, so
