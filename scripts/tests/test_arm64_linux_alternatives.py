@@ -4979,34 +4979,50 @@ def check_hyp_va_width(neverd, folder):
 def check_allocation_forwarders(neverd, folder):
     # preferred_nid may disappear on non-NUMA builds, but the nodemask
     # still travels in x3. A genuine w2 setup must not disappear with it.
-    start, wrapper, allocate, zone = 0x1800, 0x400, 0x500, 0x600
-    for elf, name, supplied in (
-            (False, "__alloc_pages_nodemask", False),
-            (True, "__alloc_pages", False),
-            (False, "__alloc_pages_noprof", True)):
+    start, wrapper, allocate, zone, probe = 0x1800, 0x400, 0x500, 0x600, 0x680
+    for elf, name, helper, case in (
+            (False, "__alloc_pages_nodemask", "current_alloc_flags", "unused"),
+            (True, "__alloc_pages", "static_key_count", "unused"),
+            (False, "__alloc_pages_noprof", "static_key_count", "supplied"),
+            (False, "__alloc_pages_nodemask", "static_key_count", "late-read"),
+            (True, "__alloc_pages", "static_key_count_other", "unknown"),
+            (False, "__alloc_pages", "current_alloc_flags", "wrong-release")):
         base = 0x940000 if elf else 0x340000
         suffix = "_noprof" if name.endswith("_noprof") else ""
         free = "get_free_pages_noprof" if suffix else "__get_free_pages"
         zeroed = "get_zeroed_page" + suffix
         page = wrapper - 0x40
+        refill = 0x700
         bodies = {
             page: (zeroed, [
                 BTI, PUSH_LR, 0x32180000, 0x52800001,  # orr w0,w0,#0x100; mov w1,#0
                 branch(page + 16, wrapper) | 1 << 31, POP_LR, RET]),
             wrapper: (free, [
                 BTI, PUSH_LR, 0x121E7800, 0xD2800E63,  # and w0,w0,#-3; mov x3,#115
-                0x528002E2 if supplied else NOP,  # mov w2,#23
+                0x528002E2 if case == "supplied" else NOP,  # mov w2,#23
                 branch(wrapper + 20, allocate) | 1 << 31, POP_LR, RET]),
             allocate: (name, [
                 BTI, PUSH_LR, 0x0B010000, 0x8B030000,  # read w0, w1 and x3
-                branch(allocate + 16, zone) | 1 << 31, 0xAA1F03E2, POP_LR, RET]),
+                branch(allocate + 16, zone) | 1 << 31,
+                branch(allocate + 20, probe) | 1 << 31,
+                0x8B020000 if case == "late-read" else NOP,  # add x0,x0,x2
+                0xAA1F03E2, POP_LR, RET]),
             zone: ("gfp_zone", [BTI, 0x12000400, RET]),
+            probe: (helper, [BTI, 0x12000400, RET]),
+            refill: ("__page_frag_cache_refill", [
+                BTI, PUSH_LR, 0xA9BF53F3, 0xAA0003F3,  # save x19,x20; x19=nc
+                0x2A0103F4, 0x2A0103E0, 0x52800061, 0xAA1F03E3,  # flags,3,?,NULL
+                branch(refill + 32, allocate) | 1 << 31, 0xB50000A0,  # cbnz x0,store
+                0x2A1403E0, 0x52800001, 0xAA1F03E3,  # flags,0,?,NULL
+                branch(refill + 52, allocate) | 1 << 31,
+                0xF9000260, 0xA8C153F3, POP_LR, RET]),  # str x0,[x19]; restore
         }
         labels, symbols = [], []
         for at, (label, ops) in bodies.items():
             labels += [(at, "T" + label), (at + 4 * len(ops), "tend_" + label)]
             symbols.append((label, 0x12, 1, at, len(ops) * 4))
-        data = make_image(start, contexts=True, extra_symbols=labels)
+        version = "6.6.0" if case == "wrong-release" else "5.10.0"
+        data = make_image(start, contexts=True, extra_symbols=labels, version=version)
         for at, (_, ops) in bodies.items():
             struct.pack_into(f"<{len(ops)}I", data, at, *ops)
         path = folder / ("allocator.elf" if elf else "allocator.Image")
@@ -5014,14 +5030,29 @@ def check_allocation_forwarders(neverd, folder):
                          if elf else data)
         opts = [str(path)] if elf else [str(path), "--processor=aarch64", "--loader=binary",
                                          f"--load-base={base:#x}"]
+        if case == "unused":
+            for text in kernel_sources(neverd, opts, base + refill, folder / "refill.c"):
+                assert "__builtin_trap" not in text and "arg2" not in text, text
+                assert re.search(r"__page_frag_cache_refill\([^,]*\bnc, uint32_t gfp_mask\) \{", text), text
+                calls = [line for line in text.splitlines() if name + "(" in line and "gfp_mask" in line]
+                assert len(calls) == 2, text
+                for line, order in zip(calls, (3, 0)):
+                    operands = re.sub(r"\((?:u?int(?:32|64)_t)\)", "", line).split(",")
+                    assert len(operands) == 4 and int(operands[1].strip(), 0) == order, text
+                    assert int(operands[2].strip(), 0) == 0, text
+                    assert int(operands[3].strip().split(")")[0], 0) == 0, text
         for text in kernel_sources(neverd, opts, base + wrapper, folder / "allocator.c"):
             assert free + "(uint32_t gfp_mask, uint32_t order) {" in text, text
-            assert "__builtin_trap" not in text and "arg2" not in text, text
             line = next(s for s in text.splitlines() if name + "(" in s and "order" in s)
+            if case in ("late-read", "unknown", "wrong-release"):
+                # A fixed helper does not kill x2, and an unknown one can read it.
+                assert "__builtin_trap" in line, text
+                continue
+            assert "__builtin_trap" not in text and "arg2" not in text, text
             operands = re.sub(r"\((?:u?int(?:32|64)_t)\)", "", line).split(",")
             assert len(operands) == 4 and "gfp_mask" in operands[0], text
             assert operands[1].strip() == "order", text
-            assert int(operands[2].strip(), 0) == (23 if supplied else 0), text
+            assert int(operands[2].strip(), 0) == (23 if case == "supplied" else 0), text
             assert int(operands[3].strip().split(")")[0], 0) == 115, text
         for text in kernel_sources(neverd, opts, base + page, folder / "zeroed.c"):
             assert zeroed + "(uint32_t gfp_mask) {" in text, text

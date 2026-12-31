@@ -186,6 +186,14 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   // with a global. Only the probe's own body establishes that variant.
   if (Name == "sve_probe_vqs")
     return ABI::SVEProbeVQs;
+  // Only the original helpers have these fixed input bounds. In
+  // particular, do not apply them to a clone or a PI alias.
+  if (Name == "current_alloc_flags")
+    return ABI::CurrentAllocFlags;
+  if (Name == "static_key_count")
+    return ABI::StaticKeyCount;
+  if (Name == "__page_frag_cache_refill")
+    return ABI::PageFragCacheRefill;
   // arch/arm64/kvm/arch_timer.c updates the run structure in place.
   if (Name == "kvm_timer_update_run")
     return ABI::KVMVCPUOperation;
@@ -1367,6 +1375,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "cpus_write_",
       "crc32_",
       "create_hyp_",
+      "current_alloc_flags",
       "ct_idle_",
       "ct_irq_",
       "ct_kernel_",
@@ -1559,6 +1568,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "sparse_",
       "spectre_",
       "start_kernel",
+      "static_key_count",
       "static_key_disable",
       "static_key_enable",
       "stext",

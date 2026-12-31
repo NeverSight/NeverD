@@ -1028,6 +1028,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
   } else if (ABI == AArch64LinuxRoutineABI::AllocateZeroedPage) {
     Hint.ReturnType = Word;
     Hint.Parameters = {{"gfp_mask", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::PageFragCacheRefill) {
+    Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("page"));
+    Hint.Parameters = {
+        {"nc", NdType::makePtr(NdType::makeNamedRecord("page_frag_cache"))},
+        {"gfp_mask", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::GFPZone) {
     Hint.ReturnType = U32;
     Hint.Parameters = {{"flags", U32}};
@@ -3345,6 +3350,15 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (const auto Decl = Dbg->resolveFunction(Entry);
             Decl && Decl->ReturnType)
           continue;
+      // mm/page_alloc.c: current_alloc_flags(gfp_mask, alloc_flags)
+      // and static_key_count(key) can precede the first write to X2.
+      // Bound only the inputs they observe, not the registers they kill.
+      if (ABI == AArch64LinuxRoutineABI::CurrentAllocFlags ||
+          ABI == AArch64LinuxRoutineABI::StaticKeyCount) {
+        AllocationCallInputs.emplace(
+            Entry, ABI == AArch64LinuxRoutineABI::CurrentAllocFlags ? 3 : 1);
+        continue;
+      }
       // mte_sync_tags has one or two parameters depending on the build.
       // Its upper bound constrains forwarding, not its declaration.
       if (ABI == AArch64LinuxRoutineABI::PageTagSync ||
@@ -3420,12 +3434,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         const bool PhysicalCopy =
             ABI == AArch64LinuxRoutineABI::CopyUser &&
             Img.AArch64LinuxKernel->ExceptionBodies.contains(Entry);
-        // __get_free_pages takes gfp_mask and order; get_zeroed_page
-        // supplies order itself. Neither forwards a caller's preferred_nid.
+        // Neither the page wrappers nor the fragment cache refill
+        // forward a caller's preferred_nid.
         // __guest_enter saves the host registers and restores the guest
         // before ERET. Those physical live-ins are not arguments from C.
         const bool FixedEntry =
             PhysicalCopy || ABI == AArch64LinuxRoutineABI::AllocatePages ||
+            ABI == AArch64LinuxRoutineABI::PageFragCacheRefill ||
             ABI == AArch64LinuxRoutineABI::AllocateExactPages ||
             ABI == AArch64LinuxRoutineABI::FreeExactPages ||
             ABI == AArch64LinuxRoutineABI::DRMPrivateObjectInit ||
@@ -3816,8 +3831,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       return;
     }
     if (ABI == AArch64LinuxRoutineABI::NodePageAllocation) {
-      // On non-NUMA builds gfp_zone can precede the first assignment
-      // to x2. Neither its call nor an error exit kills that input.
+      // Non-NUMA builds can omit preferred_nid. The entire allocation
+      // body must still prove that no path observes the incoming X2.
       constexpr GPRFamilyMask Node = 1u << 2;
       if (unreadAArch64Arguments(Img, Body, AllocationCallInputs) & Node)
         Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Node);

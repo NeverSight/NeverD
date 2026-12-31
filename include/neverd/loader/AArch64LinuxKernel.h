@@ -408,7 +408,10 @@ enum class AArch64LinuxRoutineABI {
   AuditSyscallEntry,
   TimekeepingRead,
   TimekeepingClockRead,
-  SVEProbeVQs
+  SVEProbeVQs,
+  CurrentAllocFlags,
+  StaticKeyCount,
+  PageFragCacheRefill
 };
 
 constexpr bool aarch64LinuxMMIOTrace(AArch64LinuxRoutineABI ABI) {

@@ -2790,7 +2790,9 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
            ABI == Kind::KVMHypExecMappings || ABI == Kind::KVMHypIOMappings ||
            ABI == Kind::KVMHypPrivateMapping || ABI == Kind::LockClassInit ||
            ABI == Kind::FrequencyConstraintsInit ||
-           ABI == Kind::DeviceQoSAllocate || ABI == Kind::SVEProbeVQs;
+           ABI == Kind::DeviceQoSAllocate || ABI == Kind::SVEProbeVQs ||
+           ABI == Kind::CurrentAllocFlags || ABI == Kind::StaticKeyCount ||
+           ABI == Kind::PageFragCacheRefill;
   };
   const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
     // Limit the architecture setup interface and the Bluetooth timestamp
@@ -2803,6 +2805,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         return Release.Major == 6 && Release.Minor == 1;
       return Release.atLeast(6, 1);
     }
+    if (ABI == AArch64LinuxRoutineABI::CurrentAllocFlags)
+      return Release.Linux510;
     if (signatureOnly(ABI))
       return Release.atLeast(5, 10);
     // drivers/android/binder.c: the older macro has no callable ABI.
