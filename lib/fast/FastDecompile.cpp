@@ -4744,6 +4744,9 @@ struct NativeFunctionIndex {
     return Declarations;
   }
 
+  // Register layout and calling convention depend only on the image.
+  // Share the same immutable model for prototypes and all function reads.
+  const RegisterModel Registers;
   std::optional<ExecutableCodeOwnerIndex> Owners;
   std::optional<libc::NoReturnTargetIndex> NoReturn;
   std::optional<ReadOnlyBytesIndex> Fixups;
@@ -4785,7 +4788,8 @@ NativeFunctionIndex::NativeFunctionIndex(
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     NameLifetime Lifetime, const StatedFunctions *Prototypes, bool WholeImage,
     llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
-    : Labels(Image, Names), Exports(Image.Exports) {
+    : Registers(registerModel(Image)), Labels(Image, Names),
+      Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
   const auto Relocations = [&] {
@@ -4818,7 +4822,6 @@ NativeFunctionIndex::NativeFunctionIndex(
       Deferred = Prototypes;
       return;
     }
-    const RegisterModel Registers = registerModel(Image);
     Stated.reserve(Prototypes->size());
     Prototypes->forEach([&](va_t Entry, const StatedFunction &Function) {
       if (std::optional<CalleeFacts> Known = statedFacts(Registers, Function))
@@ -5149,7 +5152,7 @@ llvm::Error run(const BinaryImage &Image,
                            : IndexOf.count(Address) != 0;
   };
 
-  const RegisterModel Registers = registerModel(Image);
+  const RegisterModel &Registers = Prepared->Registers;
   if (CalledFunctions && (Registers.returnsPairs() ||
                           Registers.ArgumentsOnStack || Registers.RebaseStack))
     return llvm::Error::success();
