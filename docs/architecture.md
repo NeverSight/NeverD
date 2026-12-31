@@ -15131,6 +15131,9 @@ numeric model, and an incomplete mirror gains no eager materialization route.
 A full-width address can leave that deferred model at a function return.
 The LLVM emitter resolves the returned occurrence against the read-only
 object it names, including an interior address passed through copies.
+When a runtime index adjusts one deferred base, the same table lookup
+used for a load checks the index and computes the returned byte offset.
+Subtracting two addresses gives a number and does not select a table.
 A choice needs address provenance on every arm. An explicit integer with
 the same bits keeps its value. On targets where the return operand names
 the control destination, the result still comes from the ABI register.

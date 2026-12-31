@@ -71,12 +71,21 @@ APART void show_choice(unsigned Index) {
 extern const char *label(void);
 extern const unsigned *values(void);
 extern unsigned *current(void);
+extern const unsigned *word_at(unsigned Index);
+extern const char *text_at(unsigned Index);
 
 APART void show_returns(void) {
   unsigned *Stored = current();
   *Stored += 5;
   printf("roots %s %u %u %u\n", label(), sum(values(), 3), *current(),
          current()[1]);
+}
+
+APART void show_index(unsigned Index) {
+  const unsigned *Word = word_at(Index);
+  const char *Text = text_at(Index);
+  printf("index %u %s %u %d %d\n", Index, Text, *Word,
+         Word == values() - 1 + Index, Text == label() + Index);
 }
 
 int main(void) {
@@ -87,6 +96,9 @@ int main(void) {
   show_choice(0);
   show_choice(1);
   show_returns();
+  show_index(0);
+  show_index(2);
+  show_index(3);
   return 0;
 }
 

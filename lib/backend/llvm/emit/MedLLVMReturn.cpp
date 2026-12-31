@@ -105,10 +105,31 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                             /*FailClosed=*/false, Builder);
         return nullptr;
       }
-      const auto From = pointerPreservingInput(*Def);
-      if (!From ||
-          addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(V) ||
+      if (addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(V) ||
           !Seen.insert(Def).second)
+        return nullptr;
+      if ((Def->Opcode == NdOp::INT_ADD || Def->Opcode == NdOp::INT_SUB) &&
+          Def->NumInputs == 2 && V.Size == Returned.Size) {
+        // The address can be on either side of an addition. Require the
+        // same deferred base as for a direct return, then let the table
+        // resolver check the index and keep its sign and scale.
+        const auto Deferred = [&](const MedVar &Base) {
+          const auto Source = summarizeConstantProvenance(Base);
+          if (Source.SawAddressFragment ||
+              Source.Model != ConstantProvenanceSummary::ValueModel::Address)
+            return false;
+          const auto ID = pureReadOnlyBaseIdentity(Base, false);
+          return ID && !ID->Symbolized && !Img->isCodeAddress(ID->VA) &&
+                 addrInCodePtrMirrorRun(ID->VA);
+        };
+        if (Deferred(Def->Inputs[0]) ||
+            (Def->Opcode == NdOp::INT_ADD && Deferred(Def->Inputs[1])))
+          return tryResolveIndexedGlobalPtr(V, /*SizeHint=*/0,
+                                            /*FailClosed=*/false, Builder);
+        return nullptr;
+      }
+      const auto From = pointerPreservingInput(*Def);
+      if (!From)
         return nullptr;
       V = *From;
     }

@@ -780,19 +780,34 @@ void promoteRegisters(llvm::Function &Function) {
 /// A direct or conditional return must carry the array into the new image.
 /// Neither the segment nor the bits make a numeric choice an address.
 TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
-  enum class Choice { Select, Copies, Phi, Direct, CopiedAddress, Predecessor };
+  enum class Choice {
+    Select,
+    Copies,
+    Phi,
+    Direct,
+    CopiedAddress,
+    Predecessor,
+    Indexed,
+    Scaled,
+    Backwards,
+    Distance
+  };
   for (Arch A : {Arch::X64, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
       for (bool Numeric : {false, true})
         for (Choice Form :
              {Choice::Select, Choice::Copies, Choice::Phi, Choice::Direct,
-              Choice::CopiedAddress, Choice::Predecessor}) {
+              Choice::CopiedAddress, Choice::Predecessor, Choice::Indexed,
+              Choice::Scaled, Choice::Backwards, Choice::Distance}) {
           SCOPED_TRACE(static_cast<int>(A));
           SCOPED_TRACE(static_cast<int>(Format));
           SCOPED_TRACE(Numeric);
           SCOPED_TRACE(static_cast<int>(Form));
-          const bool Copies = Form == Choice::Copies;
+          const bool Copies = Form == Choice::Copies || Form == Choice::Scaled;
+          const bool Indexed = Form == Choice::Indexed ||
+                               Form == Choice::Scaled ||
+                               Form == Choice::Backwards;
           BinaryImage Image = image(A, Format, /*Writable=*/false, CodeVA);
           MedFunc F = function(Image);
           if (A == Arch::AArch64)
@@ -841,6 +856,25 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             Add(NdOp::RETURN, {}, {Left});
           else if (Form == Choice::CopiedAddress) {
             Add(NdOp::COPY, Result, {Left});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (Indexed) {
+            const auto Number = [&](uint64_t N) {
+              return MedVar::makeConst(N, Size,
+                                       ConstantAddressProvenance::Scalar);
+            };
+            const auto Index = Add(NdOp::INT_AND, Value(5), {Arg, Number(3)});
+            if (Form == Choice::Scaled) {
+              const auto Offset =
+                  Add(NdOp::INT_LEFT, Value(6), {Index, Number(2)});
+              const auto Address = Add(NdOp::INT_ADD, Value(7), {Offset, Left});
+              Add(NdOp::COPY, Result, {Address});
+            } else if (Form == Choice::Backwards)
+              Add(NdOp::INT_SUB, Result, {Right, Index});
+            else
+              Add(NdOp::INT_ADD, Result, {Left, Index});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (Form == Choice::Distance) {
+            Add(NdOp::INT_SUB, Result, {Right, Left});
             Add(NdOp::RETURN, {}, {Result});
           } else if (Form == Choice::Predecessor || Form == Choice::Phi) {
             F.Blocks.resize(Form == Choice::Predecessor ? 2 : 4);
@@ -898,10 +932,12 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 Return->getReturnValue()};
             llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
             bool FoundStorage = false;
+            bool FoundIndex = false;
             while (!Work.empty()) {
               const auto *V = Work.pop_back_val();
               if (!Seen.insert(V).second)
                 continue;
+              FoundIndex |= llvm::isa<llvm::Argument>(V);
               if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(V)) {
                 FoundStorage |= GV->getName().starts_with("__nd_codeptr_");
                 continue;
@@ -914,7 +950,16 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             // result register can supply the data address in that case.
             const bool HasValue =
                 Form != Choice::Direct || TRI.ReturnOperandIsValue;
-            EXPECT_EQ(FoundStorage, !Numeric && HasValue);
+            EXPECT_EQ(FoundStorage,
+                      !Numeric && HasValue && Form != Choice::Distance);
+            if (Indexed)
+              EXPECT_TRUE(FoundIndex);
+            if (Form == Choice::Distance) {
+              const auto *Number =
+                  llvm::dyn_cast<llvm::ConstantInt>(Return->getReturnValue());
+              ASSERT_NE(Number, nullptr);
+              EXPECT_EQ(Number->getZExtValue(), Right.ConstVal - Left.ConstVal);
+            }
             if (Numeric && HasValue &&
                 (Form == Choice::Direct || Form == Choice::CopiedAddress ||
                  Form == Choice::Predecessor)) {

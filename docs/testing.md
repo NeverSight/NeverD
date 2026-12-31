@@ -27118,11 +27118,14 @@ image base so a literal address from the input cannot accidentally read
 the same bytes under Wine. A second translation unit returns a string
 and interior pointers into read-only and writable arrays. The caller
 reads three words, updates one through a returned pointer and checks
-the update and its neighbor through fresh calls.
+the update and its neighbor through fresh calls. For a runtime index
+it compares returned addresses against the corresponding elements,
+reads the indexed word and prints the string starting at that byte.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
-`NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects
-and PHIs against integers with the same bits on x64 and AArch64.
+`NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
+PHIs and indexed addresses against integers with the same bits on
+x64 and AArch64. A difference between two addresses stays numeric.
 
 ## Linking named Win64 import thunks
 
