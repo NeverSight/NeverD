@@ -4486,10 +4486,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // definition declares, not the synthetic prototype's `this` record,
     // which nothing then declares.
     if (Msvc && !Defined) {
+      // The assignment prototype declares both the receiver and the
+      // source as pointers to the same class. Convert even a byte pointer
+      // to the declared object type, as for a debug prototype.
+      const bool Object = msvcTypesCallArgAsPointer(*Msvc, I);
       if (const TypeRef Expected =
-              I == 0 ? msvcSyntheticThis(msvcMemberStem(Name), *Msvc)
+              Object ? msvcSyntheticThis(msvcMemberStem(Name), *Msvc)
                      : msvcExpectedCallArgType(*Msvc, I)) {
-        S += exprStrAsTypedArg(*Op, Expected);
+        S += exprStrAsTypedArg(*Op, Expected, std::nullopt,
+                               /*Declared=*/Object);
         continue;
       }
     }

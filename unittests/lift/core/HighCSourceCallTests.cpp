@@ -1044,6 +1044,39 @@ TEST(HighCSourceCalls, HeaderOutputSlotUsesItsNestedPointeeQualifiers) {
                "-Werror=incompatible-pointer-types"});
 }
 
+TEST(HighCSourceCalls, AssignmentConvertsBothAddressesToTheClass) {
+  const auto Bytes = NdType::makePtr(NdType::makeInt(1));
+  auto Call = HighExpr::makeCall("Meter_assign", 0x2000,
+                                 {parameter(0, Bytes), parameter(1, Bytes)});
+  Call->Type = NdType::makePtr();
+  const auto Caller = returning("update_meter", Call, {Bytes, Bytes});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  source_call_execution_test::checkSyntax(
+      Source, {"--target=x86_64-w64-windows-gnu",
+               "-Werror=incompatible-pointer-types"});
+  for (const auto Level : {"-O0", "-O2"})
+    compileAndRun(
+        Source + R"(
+static void *in, *out;
+void *Meter_assign(Meter *dst, Meter *src) {
+  if (src != in || dst != out) __builtin_trap();
+  return dst;
+}
+int main(void) {
+  int8_t bytes[16] = {0};
+  in = bytes + 8;
+  out = bytes;
+  return update_meter(out, in) != out;
+}
+)",
+        {Level, "-D__fastcall=", "-Werror=incompatible-pointer-types"});
+}
+
 TEST(HighCSourceCalls, PortableDeclarationsOwnObjectPointerConversions) {
   class CalleeDebug final : public NullDebugContext {
   public:
