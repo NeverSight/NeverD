@@ -158,6 +158,17 @@ void resolveCopyChains(VarKeyMap<ExprPtr> &Map) {
   }
 }
 
+/// Taking the address of a local exposes that storage. Taking the address
+/// of a load instead uses its pointer by value.
+template <typename Visit>
+static void forEachAddressedLocal(const HighExpr &E, Visit Record) {
+  if (E.Kind != ExprKind::Addr)
+    return;
+  for (const auto &Op : E.Operands)
+    if (Op && (Op->Kind == ExprKind::Var || Op->Kind == ExprKind::Phi))
+      Record(VK(Op->Var));
+}
+
 // Source SSA operations become ordinary mutable assignments after PHIs are
 // lowered. A one-definition expression can still read a loop-carried value;
 // duplicating that expression after an edge write changes its value. All copy
@@ -224,10 +235,8 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
   auto RecordWrites = [&](const HighExpr *E) {
     for (const MedVar &Out : E->IntrinsicOutputs)
       MarkUnstable(InternVariable(VK(Out)).Node);
-    if (E->Kind == ExprKind::Addr)
-      for (const auto &Op : E->Operands)
-        if (Op && IsLocal(Op.get()))
-          MarkUnstable(InternVariable(VK(Op->Var)).Node);
+    forEachAddressedLocal(
+        *E, [&](VarKey Key) { MarkUnstable(InternVariable(Key).Node); });
   };
   auto IsLeaf = [](const HighExpr *E) {
     return E->Operands.empty() && !E->IndirectTarget;
@@ -686,7 +695,8 @@ struct AssignsAndReads {
     int Defs = 0;
     int Reads = 0;
     bool Copied = false;
-    bool singleUse() const { return Defs == 1 && Reads == 1; }
+    bool AddressTaken = false;
+    bool singleUse() const { return Defs == 1 && Reads == 1 && !AddressTaken; }
   };
   llvm::DenseMap<DenseVarKey, Local> Locals;
   std::set<va_t> Targets;
@@ -704,6 +714,8 @@ AssignsAndReads countAssignsAndReads(const HighFunc &Func) {
       }
       for (const MedVar &Output : E.IntrinsicOutputs)
         Counts.Locals[VK(Output)].Defs = 2;
+      forEachAddressedLocal(
+          E, [&](VarKey Key) { Counts.Locals[Key].AddressTaken = true; });
     });
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -953,7 +965,10 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
                   Copy.Val->Type && Copy.Val->Type->Size == Def.Dst->Type->Size;
               const bool Entered = Copy.Addr != 0 && Copy.Addr != InvalidVA &&
                                    Targets.count(Copy.Addr);
+              // An intervening call can read X through an earlier escape
+              // without naming X in the statements between the two writes.
               if (SameType && !Entered && !(X == T) &&
+                  !Counts.Locals.lookup(X).AddressTaken &&
                   std::none_of(
                       L.begin() + I + 1, L.begin() + J,
                       [&](const HighStmt &S) { return Mentions(S, X); })) {
