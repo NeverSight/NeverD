@@ -506,10 +506,14 @@ judge each change in the real window.
   between the commands, give it the full row underneath instead of
   wrapping it one word per line. Widening the pane restores one row.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
-  lightning bolt in the transformation accent when on) sits right after the
-  representation selector, and the padlock (`codeLock`) stands at the row's
-  end, after the stretch. On 2026-12-01 the user asked for a button in the
-  pseudocode window that starts the workbench in fast mode, with its design
+  lightning bolt) sits right after the representation selector. Keep the
+  F5 row in one muted ink (`IconMode`) at rest. Use shape to tell instruction
+  rows (`source_assembly`) from frame slots (`source_stack`). Hover gives
+  a hint of the command hue. Only a checked mode or a button holding its
+  menu open gets the full accent and the pressed fill. Keep the open padlock
+  (`codeLock`) neutral at the row's end, after the stretch. On 2026-12-01
+  the user asked for a button in the pseudocode window that starts the
+  workbench in fast mode, with its design
   worked out, and then whether the mode belongs in a startup setting or in
   the window: the answer was both and not the open-file dialog. The same
   night, looking at the window, the user found the padlock between Fast and
@@ -655,13 +659,17 @@ judge each change in the real window.
   parent. Leave the command palette's anchors alone.
 - Open the command palette where it was asked for. A click on the title bar's
   command center drops it from the bar's bottom edge, centered under the field
-  and at least as wide (`TitleBar::clickedCommandCenter`), as in Visual Studio
+  and at least as wide (`TitleBar::commandPaletteAnchor`), as in Visual Studio
   Code. Its key and menu item keep opening it over the pane its commands act
   on; focus mode, whose caption has no command center, relies on that.
   Without a file, name the action, not the application. Center the lens
   and filename together. Show the action's native shortcut only in spare
-  trailing space. Rebind it, clear it, mirror the title and try a long
-  filename. The hint must never cause an extra character to disappear.
+  trailing space. Mirror the slot but not the modifier order (try ⇧⌘P
+  in Arabic). Rebind the key, clear it and try a long filename. The hint
+  must never cause an extra character to disappear.
+  Check `CommandCenterHint` against the field at rest. Light's ordinary
+  secondary text on this inset surface fell below 4.5:1. Give the lens
+  navigation ink on hover, not a permanent accent on the filename.
 - Draw every glyph from `IconSet.def`. Arrows are its chevrons; message boxes,
   file dialogs and their tool buttons take its icons through
   `WorkbenchStyle::standardIcon` and `fileIcons()`, not the platform icon
@@ -832,7 +840,10 @@ font in a second script. Tab and scroll through each read-only panel;
 resizing must not send the reader back to the top.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
-context menus. The menu bar marks an open menu with `MenuBarSelection`.
+context menus. In the title bar, distinguish menu hover (`MenuBarSelection`)
+from an open menu or command center (`TitleBarPressed`). Keep the opener
+legible even when the popup dims its window. Close or cancel it and check
+the opener again. Don't light the command center for a shortcut over a pane.
 In Harness, the project tree's menus and the add-view menu keep their
 destination colors while highlighted. Use navigation blue for chat, list
 jade for progress, transform sand for memory, the folder role for paths
@@ -877,9 +888,15 @@ The command palette is a searchable list, not a menu. Use `Input` and
 `CommandInputActive` for search, not the form `TextField`. Its fill
 should be lighter than the window in both standard themes. Keep the results
 and footer on one window surface. Inset the rounded rows and let them inherit
-`ListSelection` from the view style. The selected shortcut takes the same
-`ListSelectionText` as its command. Check both the initial result and
-the next row after pressing Down in the list. For unselected shortcuts
+`ListSelection` from the view style. Put a short Return cue in the selected
+row's leading padding, not on hover. Mirror it and let the high-contrast
+outline replace it. Filter to one hit, then none: reserve one row, not the
+scroll area's default minimum. Keep the search field anchored and center
+the empty state without a blank footer. Prefer the name to the key in a
+narrow row, but show both on hover if the key won't fit.
+The selected shortcut takes the same `ListSelectionText` as its command.
+Check both the initial result and the next row after pressing Down
+in the list. For unselected shortcuts
 use `QPalette::Text`, as on the Shortcuts page. Keep plain descriptions
 secondary. Check the ink against `KeyHint` over the actual row: a sample
 can pass on the panel but fail on a key in Light. Measure inside
@@ -1796,6 +1813,9 @@ replacement and deletion with Cancel as the default.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
   preserve the address suffix when the full prefix would crowd out the text.
+  Try a byte column both shorter and longer than the longest example:
+  mark truncation with `+` and reserve spare columns as the listing does.
+  Verify the last spin-box step too, at normal reading size.
 - In Colors and General, put the sample above the theme field. While the
   popup is visible, paint the highlighted row's palette in the sample only.
   On Escape or an outside click, show the field's value again, which can
@@ -1834,9 +1854,14 @@ replacement and deletion with Cancel as the default.
   restoring a name. Check the 14 px glyph and at least 28 px target
   separately; reducing the glyph must not reduce the keyboard target.
 - Keep the calculator expression visible and available in full on hover.
+  Check both ends after elision: a padded label's automatic indent can
+  still crop a digit on the trailing edge at fractional scale.
   Align monospace digits, label each representation and name each copy
-  button for that representation. A copy takes only the displayed value;
-  feedback must not move the rows. Use plain text for the error, without
+  button for that representation. Let the hexadecimal result carry the
+  number color and weight, not every copy icon. Press Return on one copy
+  button, then another. Only the last should show a temporary check;
+  neither should close the result. Copy only the displayed value.
+  Feedback must not move the rows. Use plain text for the error, without
   stale values. Test a negative signed result, long expressions, RTL, and
   a detached owner. Run clipboard-writing checks on an isolated display.
 
@@ -1848,9 +1873,10 @@ replacement and deletion with Cancel as the default.
   empty, typing, waiting, a match, both ends with wrapping off, and a miss.
   Keep the count when showing the boundary. Share one trailing slot for
   the boundary and Clear filters; they cannot be needed together. Use
-  the match color for a result and search ink for a miss, not error red.
-  Check Up and Down in the query, then click Next mid-edit: the caret,
-  button row and keyboard hints must stay put. Leave pane arrows alone.
+  the match color for a result and search ink for a boundary or miss,
+  not error red. Select backwards in the query and click Next, a checkbox
+  or Clear filters mid-edit: the caret, selection and typing focus must
+  stay put. Also reach each option with Tab. Leave pane arrows alone.
 - Use one magnifier in the Find caption. Use the result line for the count
   or recovery action. Give the query the same raised surface as a command
   field. Emphasize Next, not all three commands. Keep a larger gap between
@@ -2759,6 +2785,13 @@ the workbench.
   archive member has loaded and the exact cited row is visible. On failure
   keep the preview, reading position and draft available. Try another
   document with the same filename, then a return to the first document.
+- Offer Quote and Ask separately next to the selected passage. Neither
+  selection nor preview sends text to the model. In compact chat use the
+  inline shelf, not another window; in standalone use the existing side
+  panel. Keep the main caret, draft and scope. Test a duplicate phrase,
+  a changed answer version, an unfinished question and Escape. Returning
+  to a passage should mark its exact occurrence or show the saved excerpt
+  when it cannot be resolved; never highlight a guess.
 - A citation in compact chat opens one read-only shelf above the composer.
   Mark only the clicked link. Keep the excerpt and the draft visible without
   resizing or moving a detached window. Test a second link, Esc, a saved
