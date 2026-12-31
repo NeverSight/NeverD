@@ -400,8 +400,9 @@ chooses the Stable or Nightly channel. Nightly is the default unless the
 install is stamped `stable` or Stable is requested. The startup check never
 downloads a package. When a newer release is found, the status bar shows
 **Update available**; click it or tab to it and press Space to open
-**Software Update**. Development
-builds leave the startup check off.
+**Software Update**. Short release notes expand to fit their wrapped lines.
+Longer notes scroll independently so the actions stay within reach.
+Development builds leave the startup check off.
 
 The command line uses the same check: `neverd --check-update` or
 `neverd update --check` prints the current release identity, install mode,
@@ -1709,7 +1710,9 @@ or press Esc to cancel.
 disassembly it searches the loaded lines, including visible addresses. In a
 code pane it searches the current function, including folded text. The result
 line keeps your position visible even when you reach either end with
-**Wrap around** off. In the field, press Down or Up to step through matches.
+**Wrap around** off. Switching the interface language keeps the current
+match and translates the start or end message in place. In the field,
+press Down or Up to step through matches.
 Clicking **Previous**, **Next** or a search option keeps the caret and
 selection in the query. To toggle an option by keyboard, Tab to it and
 press Space.
@@ -1764,6 +1767,8 @@ includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
+Adjacent key labels are alternatives. For example, either `;` or `/`
+opens the comment editor. A multi-stroke shortcut stays on one label.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter.
@@ -1967,8 +1972,9 @@ processor cannot be changed. Choosing **Binary file** expands the processor
 list and placement fields. Switching back hides them without discarding
 values typed into the fields. The optional ARM/Thumb modes field still
 appears for a 32-bit ARM image. If a value is invalid, the dialog marks
-the first field to fix and explains why **OK** is unavailable. Correcting
-the field clears the mark or moves it to the next error.
+the first field to fix and explains why **OK** is unavailable just below
+the fields, above **Analysis** and **Options**. Correcting the field clears
+the mark or moves it to the next error.
 
 **Plugins → Plugin manager… → Register processor…** adds a trusted Python
 [processor plugin](architecture-plugins.md#open-the-sample-in-the-workbench)

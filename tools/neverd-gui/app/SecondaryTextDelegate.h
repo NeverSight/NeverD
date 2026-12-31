@@ -26,6 +26,8 @@ void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
 /// Draws an item's text with a dimmed secondary text, such as an address or
 /// a shortcut, at the item's trailing edge, as quick-pick lists describe their
 /// entries.  The secondary text is the item's SecondaryTextRole data.
+/// Shortcut entries carry a list of distinct native labels instead of
+/// punctuation-delimited text.
 class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;

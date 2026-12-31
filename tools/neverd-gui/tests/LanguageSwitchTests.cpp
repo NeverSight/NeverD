@@ -8,6 +8,7 @@
 #include "DiagnosticText.h"
 #include "Docking.h"
 #include "ExportDataDialog.h"
+#include "FindInViewDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
 #include "LoadFileDialog.h"
@@ -27,6 +28,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
@@ -130,13 +132,26 @@ private slots:
       LoadFileDialog dialog("Canvas.o", formats);
       const auto boxes = dialog.findChildren<QCheckBox *>();
       QCOMPARE(boxes.size(), 3);
+      auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+      QVERIFY(modes);
+      QLabel *caption = nullptr;
+      for (auto *label : dialog.findChildren<QLabel *>())
+        if (label->buddy() == modes)
+          caption = label;
+      QVERIFY(caption);
       auto font = dialog.font();
       font.setPixelSize(20);
       for (auto *box : boxes)
         box->setFont(font);
+      // Long captions may wrap above the editor, not over its example.
+      caption->setFont(font);
       dialog.show();
       dialog.resize(1, dialog.height());
       QCoreApplication::processEvents();
+      QVERIFY2(modes->width() >= modes->fontMetrics().horizontalAdvance(
+                                     modes->placeholderText()),
+               qPrintable(language.code));
+      QVERIFY(!caption->geometry().intersects(modes->geometry()));
       for (const auto *box : boxes) {
         QVERIFY2(box->width() >= box->minimumSizeHint().width(),
                  qPrintable(language.code + ": " + box->objectName()));
@@ -768,6 +783,45 @@ private slots:
       QCOMPARE(input->text(), QStringLiteral("main+20"));
       QCOMPARE(input->selectedText(), QStringLiteral("main"));
     }
+  }
+
+  void findRangeFollowsLanguageWithoutStepping() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *text = view.text();
+    text->showRecovered("python", "return width * height");
+    FindInViewDialog dialog(nullptr);
+    dialog.search(text, nullptr, FindInViewDialog::Content::Bytecode);
+    dialog.show();
+    auto *input = dialog.findChild<QLineEdit *>("findInViewText");
+    auto *wrap = dialog.findChild<QCheckBox *>("findInViewWrap");
+    auto *edge = dialog.findChild<QLabel *>("findInViewBoundary");
+    auto *status = dialog.findChild<QLabel *>("findInViewStatus");
+    QVERIFY(input && wrap && edge && status);
+    wrap->setChecked(false);
+    input->setText("width");
+    QTRY_COMPARE(text->selectedText(), QStringLiteral("width"));
+    QTest::keyClick(input, Qt::Key_Return);
+    QVERIFY(edge->isVisible());
+    for (const auto *code : {"zh-CN", "ar", "en"}) {
+      applyLanguage(QString::fromLatin1(code));
+      QTRY_COMPARE(edge->text(), FindInViewDialog::tr("End of search range"));
+      QVERIFY(edge->isVisible());
+      QCOMPARE(text->selectedText(), input->text());
+      QVERIFY(input->accessibleDescription().contains(edge->text()));
+      QVERIFY(input->accessibleDescription().contains(status->text()));
+      dialog.layout()->activate();
+      QVERIFY(!edge->geometry().intersects(status->geometry()));
+      const auto folder = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+      if (!folder.isEmpty())
+        QVERIFY(dialog.grab().save(folder + "/find-end-" + code + ".png"));
+    }
+    wrap->setChecked(true);
+    QVERIFY(!edge->isVisible());
+    QCOMPARE(input->accessibleDescription(), status->text());
   }
 
   void foldedPageFollowsLanguage() {

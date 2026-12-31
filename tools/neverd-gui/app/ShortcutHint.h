@@ -21,14 +21,22 @@
 
 namespace neverd::gui {
 
-inline QString
-shortcutHint(const QList<QKeySequence> &keys,
-             QKeySequence::SequenceFormat format = QKeySequence::NativeText) {
+/// Keep alternative bindings distinct. A comma can be a key or part of a
+/// multi-stroke sequence, so never split a formatted hint at punctuation.
+inline QStringList
+shortcutLabels(const QList<QKeySequence> &keys,
+               QKeySequence::SequenceFormat format = QKeySequence::NativeText) {
   QStringList hints;
   for (const auto &key : keys)
     if (!key.isEmpty())
       hints.append(key.toString(format));
-  return hints.join(QStringLiteral(", "));
+  return hints;
+}
+
+inline QString
+shortcutHint(const QList<QKeySequence> &keys,
+             QKeySequence::SequenceFormat format = QKeySequence::NativeText) {
+  return shortcutLabels(keys, format).join(QStringLiteral(", "));
 }
 
 inline void setShortcutHint(QAbstractButton &button, const QKeySequence &key) {

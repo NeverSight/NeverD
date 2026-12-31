@@ -49,6 +49,7 @@
 #include "Session.h"
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
+#include "ShortcutHint.h"
 #include "SoftwareUpdateDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -75,6 +76,7 @@
 #include <QFontDatabase>
 #include <QFontDialog>
 #include <QFontInfo>
+#include <QFormLayout>
 #include <QGlyphRun>
 #include <QGraphicsItem>
 #include <QGraphicsView>
@@ -90,6 +92,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLibraryInfo>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -2094,6 +2097,142 @@ private slots:
     QCOMPARE(reopened.findChild<QListWidget *>("jumpMatches")->count(), 0);
   }
 
+  void loadFileKeepsItsChoicesAndFeedbackTogether_data() { addThemeChoices(); }
+
+  void loadFileKeepsItsChoicesAndFeedbackTogether() {
+    QFETCH(int, choice);
+    QTranslator translation, qt;
+    const auto catalog = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!catalog.isEmpty()) {
+      QVERIFY(translation.load(catalog));
+      QVERIFY(QCoreApplication::installTranslator(&translation));
+      // Use the same localized standard buttons as the desktop, if installed.
+      if (qt.load(QLocale(translation.language()), QStringLiteral("qtbase"),
+                  QStringLiteral("_"),
+                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QVERIFY(QCoreApplication::installTranslator(&qt));
+    }
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    const QJsonArray rows{QJsonObject{{"loader", "macho"},
+                                      {"processor", "arm"},
+                                      {"text", "Mach-O file (EXECUTE). ARM"},
+                                      {"loadable", true}},
+                          QJsonObject{{"loader", "binary"},
+                                      {"text", "Binary file"},
+                                      {"loadable", true},
+                                      {"detected", "arm"},
+                                      {"guesses", QJsonArray()},
+                                      {"evidence", "ARM Little-endian"}}};
+    LoadFileDialog dialog("/demo/Release/Canvas.bin", rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+    auto *analysis = dialog.findChild<QCheckBox *>("analysis");
+    auto *note = dialog.findChild<QLabel *>("note");
+    auto *ok = dialog.findChild<QPushButton *>("ok");
+    QVERIFY(list && modes && analysis && note && ok);
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    const auto capture = [&](const QString &state) {
+      if (!folder.isEmpty()) {
+        QDir().mkpath(folder);
+        QVERIFY(dialog.grab().save(folder + '/' + QTest::currentDataTag() +
+                                   "-load-" + state + ".png"));
+      }
+    };
+    dialog.resize(1, dialog.height());
+    QCoreApplication::processEvents();
+    capture("header");
+    auto *processor = dialog.findChild<QLabel *>("loadProcessor");
+    QVERIFY(processor && processor->isVisible());
+    auto *form = dialog.findChild<QFormLayout *>();
+    QVERIFY(form);
+    const auto *caption = form->labelForField(modes);
+    QVERIFY(caption);
+    QVERIFY(!caption->geometry().intersects(modes->geometry()));
+    if (caption->geometry().bottom() >= modes->y()) {
+      const auto leading = [&](const QWidget *widget) {
+        return dialog.isRightToLeft() ? widget->geometry().right()
+                                      : widget->x();
+      };
+      QCOMPARE(leading(processor), leading(modes));
+    } else {
+      QVERIFY(modes->width() >=
+              modes->fontMetrics().horizontalAdvance(modes->placeholderText()));
+    }
+    QVERIFY(list->property("readPanel").toBool());
+    modes->setFocus();
+    modes->setText("0x200:arm, 0x200:thumb");
+    QTRY_VERIFY(note->isVisible() && !ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("invalid");
+    const bool besideField =
+        modes->geometry().bottom() < note->y() &&
+        note->geometry().bottom() < analysis->parentWidget()->y();
+    QCOMPARE(dialog.focusWidget(), modes);
+    list->setFocus();
+    QTest::keyClick(list, Qt::Key_Down);
+    QTRY_VERIFY(!modes->isVisible() && ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("binary");
+    auto *tree = dialog.findChild<QTreeWidget *>("processors");
+    QVERIFY(tree && tree->isVisible() && tree->property("readPanel").toBool());
+    QVERIFY(besideField);
+    QVERIFY(note->isVisible());
+    QVERIFY(note->geometry().bottom() < analysis->parentWidget()->y());
+    QTest::keyClick(list, Qt::Key_Up);
+    QTRY_VERIFY(modes->isVisible() && !ok->isEnabled());
+    QCOMPARE(modes->text(), QStringLiteral("0x200:arm, 0x200:thumb"));
+    QCOMPARE(caption->palette().color(QPalette::WindowText),
+             theme.chrome("IconError"));
+    QCOMPARE(note->palette().color(QPalette::WindowText),
+             theme.chrome("SecondaryText"));
+
+    // Keep both formats visible even if the reading size changes after open.
+    auto large = list->font();
+    large.setPixelSize(list->fontMetrics().height() + 4);
+    list->setFont(large);
+    list->doItemsLayout();
+    QTRY_VERIFY(
+        list->viewport()->rect().contains(list->visualItemRect(list->item(1))));
+
+    modes->clear();
+    QTRY_VERIFY(!note->isVisible() && ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("large");
+  }
+
+  void loadListKeepsFiveCompleteRows() {
+    QJsonArray members;
+    for (int i = 0; i < 6; ++i)
+      members.append(QJsonObject{{"loader", "macho"},
+                                 {"processor", "arm"},
+                                 {"text", QStringLiteral("Canvas%1.o").arg(i)},
+                                 {"loadable", true},
+                                 {"archive_member", i}});
+    LoadFileDialog dialog("/demo/Release/libCanvas.a", members);
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list && list->count() == 6);
+    // Model a taller fallback font in one member, not necessarily the first.
+    auto tall = list->font();
+    tall.setPixelSize(2 * list->fontMetrics().height());
+    list->item(2)->setFont(tall);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(list->sizeHintForRow(2) > list->sizeHintForRow(0));
+    const auto room = list->viewport()->rect();
+    QVERIFY(list->visualItemRect(list->item(0)).top() >= room.top());
+    QVERIFY(list->visualItemRect(list->item(4)).bottom() <= room.bottom());
+    QVERIFY(list->visualItemRect(list->item(5)).top() > room.bottom());
+    QTest::keyClick(list, Qt::Key_End);
+    QTRY_COMPARE(list->currentRow(), 5);
+    QTRY_VERIFY(list->visualItemRect(list->item(5)).bottom() <= room.bottom());
+  }
+
   void loadModeFeedbackLeavesOptionsReadable() {
     const QJsonArray rows{QJsonObject{{"loader", "binary"},
                                       {"text", "Binary file"},
@@ -3483,6 +3622,33 @@ private slots:
       return image;
     };
     QCOMPARE(capImage(Qt::RightToLeft), capImage(Qt::LeftToRight));
+
+    // A literal comma and a multi-stroke chord are two alternatives,
+    // regardless of punctuation in their native labels.
+    const auto labels = shortcutLabels(
+        {QKeySequence(Qt::CTRL | Qt::Key_Comma),
+         QKeySequence(Qt::CTRL | Qt::Key_K, Qt::CTRL | Qt::Key_U)});
+    QCOMPARE(labels.size(), 2);
+    const QSize group = keyHintsSize(list.fontMetrics(), labels);
+    const auto first = keyHintSize(list.fontMetrics(), labels.first());
+    const auto last = keyHintSize(list.fontMetrics(), labels.last());
+    QVERIFY(group.width() > first.width() + last.width());
+    const auto groupImage = [&](Qt::LayoutDirection direction) {
+      QImage image(group, QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      QPainter painter(&image);
+      painter.setFont(list.font());
+      paintKeyHints(painter, image.rect(), labels, direction, Qt::gray);
+      painter.end();
+      return image;
+    };
+    const auto ltr = groupImage(Qt::LeftToRight);
+    const auto rtl = groupImage(Qt::RightToLeft);
+    QCOMPARE(ltr.copy(QRect(QPoint(), first)),
+             rtl.copy(QRect(QPoint(group.width() - first.width(), 0), first)));
+    QCOMPARE(ltr.copy(QRect(QPoint(group.width() - last.width(), 0), last)),
+             rtl.copy(QRect(QPoint(), last)));
+    QCOMPARE(ltr.pixelColor(first.width(), group.height() / 2).alpha(), 0);
 
     const auto match = theme.chrome("FilterMatch");
     for (const auto &surface : {paper, theme.chrome("Base")})

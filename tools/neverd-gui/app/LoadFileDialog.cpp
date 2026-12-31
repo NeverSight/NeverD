@@ -30,6 +30,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSize>
+#include <QSizePolicy>
 #include <QStyle>
 #include <QTextDocument>
 #include <QTreeWidget>
@@ -62,6 +63,25 @@ constexpr int ListedRows = 5;
 /// Whether a processor list item can read a binary file.
 constexpr int BinaryRole = Qt::UserRole + 1;
 constexpr int PluginRole = Qt::UserRole + 2;
+
+// The format list is only as tall as its rows. Measure with the current
+// font, not the font that happened to be set before the dialog was polished.
+class FormatList final : public QListWidget {
+public:
+  using QListWidget::QListWidget;
+
+  QSize sizeHint() const override {
+    const int shown = std::min(count(), ListedRows);
+    int height = 2 * frameWidth();
+    for (int row = 0; row < shown; ++row)
+      height += sizeHintForRow(row);
+    return {QListWidget::sizeHint().width(), height};
+  }
+
+  QSize minimumSizeHint() const override {
+    return {QListWidget::minimumSizeHint().width(), sizeHint().height()};
+  }
+};
 
 std::optional<QJsonObject> parseArmModes(const QString &text) {
   QJsonObject modes;
@@ -120,8 +140,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
 
   // The loaders that read the file, as the engine lists them.
   auto *heading = new QLabel(tr("Load &as"), this);
-  loaders_ = new QListWidget(this);
+  loaders_ = new FormatList(this);
+  loaders_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   loaders_->setObjectName(QStringLiteral("loaders"));
+  loaders_->setProperty("readPanel", true);
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
   loaders_->setIconSize(QSize(side, side));
   // A long member path must not steal the fifth row for a horizontal
@@ -158,16 +180,20 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       item->setToolTip(Qt::convertFromPlainText(text));
     }
   }
-  const int shown = std::clamp(loaders_->count(), 1, ListedRows);
-  loaders_->setFixedHeight(loaders_->sizeHintForRow(0) * shown +
-                           2 * loaders_->frameWidth());
-  layout->addWidget(heading);
-  layout->addWidget(loaders_);
+  // Keep each caption closer to its choices than to the previous section.
+  auto *formats = new QVBoxLayout;
+  formats->setSpacing(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2);
+  formats->addWidget(heading);
+  formats->addWidget(loaders_);
+  layout->addLayout(formats);
 
   // The processor the chosen loader reads the file as.
-  processorHeading_ = new QLabel(this);
+  processorHeading_ =
+      new QLabel(tr("Processor t&ype (double-click to set)"), this);
   processors_ = new QTreeWidget(this);
   processors_->setObjectName(QStringLiteral("processors"));
+  processors_->setProperty("readPanel", true);
   processors_->setColumnCount(2);
   processors_->setHeaderHidden(true);
   processorHeading_->setBuddy(processors_);
@@ -208,25 +234,30 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   processors_->header()->setStretchLastSection(false);
   processors_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   processors_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  auto *processorRow = new QHBoxLayout;
-  processorRow->addWidget(processorHeading_);
+  auto *processorSection = new QVBoxLayout;
+  processorSection->setSpacing(formats->spacing());
+  processorSection->addWidget(processorHeading_);
+  processorSection->addWidget(processors_, 1);
+  layout->addLayout(processorSection);
+
+  // A processor from the header is a fact. Line it up with the fields
+  // that follow it, rather than leaving the value at the far window edge.
+  placement_ = new QFormLayout;
+  placement_->setRowWrapPolicy(QFormLayout::WrapLongRows);
   processorSummary_ = new QLabel(this);
   processorSummary_->setObjectName(QStringLiteral("loadProcessor"));
   processorSummary_->setTextFormat(Qt::PlainText);
   processorSummary_->setWordWrap(true);
   processorSummary_->setAlignment(QStyle::visualAlignment(
-      layoutDirection(), Qt::AlignTrailing | Qt::AlignVCenter));
-  processorRow->addWidget(processorSummary_, 1);
-  layout->addLayout(processorRow);
-  layout->addWidget(processors_, 1);
+      layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
+  placement_->addRow(tr("Processor t&ype"), processorSummary_);
 
-  // Where a binary file's bytes map, as IDA's image base and memory
-  // organization ask.
-  placement_ = new QFormLayout;
+  // Where a binary file's bytes map.
   const auto field = [this](const char *name, const QString &text,
                             const QString &placeholder) {
     auto *edit = new QLineEdit(text, this);
     edit->setObjectName(QLatin1String(name));
+    edit->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     edit->setPlaceholderText(placeholder);
     connect(edit, &QLineEdit::textChanged, this, &LoadFileDialog::update);
     return edit;
@@ -248,6 +279,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   // The conventions the code follows, read from the code unless chosen.
   platform_ = new QComboBox(this);
   platform_->setObjectName(QStringLiteral("platform"));
+  platform_->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   platform_->setToolTip(
       tr("The platform the code was built for, whose conventions it "
          "follows: how calls pass arguments, which registers they keep, and "
@@ -260,6 +292,11 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   armModes_ = field("armFunctionModes", {}, tr("0x1000:arm, 0x1010:thumb"));
   armModes_->setToolTip(tr("Optional instruction states for function entries "
                            "whose ARM or Thumb mode is missing."));
+  // A partial example can hide the second mode. Give the editor its
+  // example and text insets even when the caption needs a line of its own.
+  armModes_->ensurePolished();
+  armModes_->setMinimumWidth(armModes_->fontMetrics().horizontalAdvance(
+      QStringLiteral("  %1  ").arg(armModes_->placeholderText())));
   placement_->addRow(tr("ARM/Thumb function modes"), armModes_);
   layout->addLayout(placement_);
 
@@ -291,8 +328,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   optionsLayout->addStretch();
   groups->addWidget(analysisGroup);
   groups->addWidget(optionsGroup);
-  layout->addLayout(groups);
 
+  // Explain the format or a rejected field here, before unrelated options.
   auto *feedback = new QHBoxLayout;
   note_ = new QLabel(this);
   note_->setObjectName(QStringLiteral("note"));
@@ -304,6 +341,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   feedback->addWidget(noteIcon_, 0, Qt::AlignTop);
   feedback->addWidget(note_, 1);
   layout->addLayout(feedback);
+  layout->addLayout(groups);
 
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -512,8 +550,6 @@ void LoadFileDialog::select() {
     pluginPlacement_ = registered;
   }
   // A header names the processor; a binary file's is the user's to pick.
-  processorHeading_->setText(raw ? tr("Processor t&ype (double-click to set)")
-                                 : tr("Processor t&ype"));
   const bool changingMode = processors_->isVisible() != raw;
   processors_->setEnabled(raw);
   processors_->setToolTip(
@@ -578,8 +614,8 @@ void LoadFileDialog::select() {
   processors_->setVisible(raw);
   if (raw && !current)
     processors_->scrollToTop();
-  processorHeading_->setVisible(raw || current);
-  processorSummary_->setVisible(!raw && current);
+  processorHeading_->setVisible(raw);
+  placement_->setRowVisible(processorSummary_, !raw && current);
   if (!raw && current) {
     processorSummary_->setText(current->text(0) + QStringLiteral(" · ") +
                                current->text(1));
@@ -748,10 +784,13 @@ void LoadFileDialog::showNote(QString note, QLineEdit *invalid,
              message.arg(value);
     }
   }
+  const bool error = invalid || unavailable;
+  // The field label and glyph already point at a typing error. Reserve
+  // an emphasized message for a format with no field the user can fix.
+  setStatusTone(*note_, unavailable ? QStringLiteral("error") : QString());
   if (!note.isEmpty())
-    noteIcon_->setIcon(icon(invalid || unavailable
-                                ? QStringLiteral("message_critical")
-                                : QStringLiteral("message_information")));
+    noteIcon_->setIcon(icon(error ? QStringLiteral("message_critical")
+                                  : QStringLiteral("message_information")));
   noteIcon_->setVisible(!note.isEmpty());
   setStatusMessage(*note_, *noteIcon_, note);
   note_->setVisible(!note.isEmpty());
