@@ -535,6 +535,7 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
            "optional ept 67 1 1\n"
            "chosen other 3\nchosen ept 4\nqueries 4\n"
            "request 1 67 1 16 1 6\n"
+           "replace 1 35 1 67 1 56 2\n"
            "index 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
            "index 3 t 68 1 1",
            Level,

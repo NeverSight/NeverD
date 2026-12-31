@@ -658,6 +658,8 @@ private:
   bool isBoundEntryWord(const MedVar &V) const;
   /// Strip only full-width SSA copies when proving a returned choice.
   const MedVar *returnedWordSource(const MedVar &V) const;
+  /// A bound argument or the word already read through one.
+  bool isCallerReturnWord(const MedVar &Source) const;
   struct ReturnedDataPhi {
     llvm::AllocaInst *Original = nullptr;
     llvm::AllocaInst *Slot = nullptr;

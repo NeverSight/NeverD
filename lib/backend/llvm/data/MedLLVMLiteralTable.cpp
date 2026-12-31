@@ -375,6 +375,24 @@ const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
   return Word;
 }
 
+bool MedLLVMEmitter::isCallerReturnWord(const MedVar &Source) const {
+  if (isBoundEntryWord(Source))
+    return true;
+  const auto *Load = lookupDef(Source);
+  if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+      Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load->MemoryOrdering != NdMemoryOrdering::None ||
+      Load->RegistrationRoot != MedOp::RegistrationRootKind::None ||
+      Load->ReturnAddressRead || Load->Dead ||
+      Source.Size != getTargetRegInfo(TargetArch).PointerSize ||
+      addressProvenanceVarKey(Load->Output) != addressProvenanceVarKey(Source))
+    return false;
+  // Check the origin of the slot. Keep the SSA value of the load, as
+  // another store or a call may have replaced the contents by the join.
+  const auto *Slot = returnedWordSource(Load->Inputs[0]);
+  return Slot && isBoundEntryWord(*Slot);
+}
+
 // One incoming edge returns a caller's pointer or a call result. A second
 // edge returns a deferred read-only address. Replacing the bits of the
 // merged integer cannot tell these apart when the bits happen to match.
@@ -423,7 +441,7 @@ MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
     if (!C)
       return {};
     const auto *Def = lookupDef(*C);
-    if (isBoundEntryWord(*C) ||
+    if (isCallerReturnWord(*C) ||
         (Def &&
          (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
          Def->NumInputs &&

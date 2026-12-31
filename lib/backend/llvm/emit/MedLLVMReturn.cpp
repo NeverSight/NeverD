@@ -98,8 +98,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     const auto Source = summarizeConstantProvenance(Returned);
     if (Source.Model != Model::Address) {
       // A caller's pointer selected against a static default has mixed
-      // provenance. Only a bound, full-width argument can stand for the
-      // caller here. Arithmetic on it may already carry an address bias.
+      // provenance. A word that came from the caller can stay as it is.
+      // Arithmetic on it may already carry an address bias.
       if (Source.Model != Model::Mixed || Source.SawAddressFragment)
         return nullptr;
       const MedOp *Select = lookupDef(Returned);
@@ -110,13 +110,13 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         return nullptr;
       const auto &L = Select->Inputs[1];
       const auto &R = Select->Inputs[2];
-      const auto FromArgument = [&](const MedVar &Arm) {
+      const auto FromCaller = [&](const MedVar &Arm) {
         const auto *Word = returnedWordSource(Arm);
-        return Word && isBoundEntryWord(*Word);
+        return Word && isCallerReturnWord(*Word);
       };
-      if ((FromArgument(L) &&
+      if ((FromCaller(L) &&
            summarizeConstantProvenance(R).Model == Model::Address) ||
-          (FromArgument(R) &&
+          (FromCaller(R) &&
            summarizeConstantProvenance(L).Model == Model::Address))
         return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
                                           /*FailClosed=*/false, Builder);

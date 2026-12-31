@@ -68,3 +68,9 @@ const unsigned *requested(unsigned Fetch) {
   ++Queries;
   return Word;
 }
+
+extern unsigned replace_word(const unsigned **Slot, unsigned Pick);
+const unsigned *before_replace(const unsigned **Slot, unsigned Pick) {
+  const unsigned *Saved = *Slot;
+  return replace_word(Slot, Pick) ? Saved : Values + 2;
+}

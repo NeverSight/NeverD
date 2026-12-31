@@ -27450,6 +27450,12 @@ check the original bits of a numeric use alongside a relocated return.
 For both a select and a PHI, copy the caller's pointer twice and require
 the argument itself on the runtime arm. Truncating and zero-extending
 before the copies must prevent this proof.
+Also load a pointer through the argument and overwrite its slot before
+the choice. Check that the return uses the only load and that a narrow
+read still fails the proof. In the PE fixture, a call replaces the saved
+pointer and selects either the old pointer or a read-only array element.
+After both calls, change the old and new objects. Verify both identities,
+their distinct values, the array element and the call count.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,

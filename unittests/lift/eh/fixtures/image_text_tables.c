@@ -167,6 +167,26 @@ APART void show_requests(void) {
          Fetched, queries());
 }
 
+static unsigned Replacement = 53;
+static unsigned Replaced;
+APART unsigned replace_word(const unsigned **Slot, unsigned Pick) {
+  ++Replaced;
+  *Slot = &Replacement;
+  return Pick & 1;
+}
+extern const unsigned *before_replace(const unsigned **Slot, unsigned Pick);
+
+APART void show_replaced(void) {
+  unsigned Word = 31;
+  const unsigned *Slot = &Word;
+  const unsigned *A = before_replace(&Slot, 3);
+  const unsigned *B = before_replace(&Slot, 2);
+  Word += 4;
+  Replacement += 3;
+  printf("replace %d %u %d %u %d %u %u\n", A == &Word, *A, B == values() + 1,
+         *B, Slot == &Replacement, *Slot, Replaced);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -200,6 +220,7 @@ int main(void) {
   show_indirect(optional_text, 1);
   printf("queries %u\n", queries());
   show_requests();
+  show_replaced();
   show_index(0);
   show_index(2);
   show_index(3);

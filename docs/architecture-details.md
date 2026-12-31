@@ -15273,6 +15273,14 @@ back to that value. Check each output against the exact SSA operand
 before following its input. The same-register entry marker ends the
 search. A cycle, a call clobber, a narrower value or arithmetic on the
 argument cannot establish this identity.
+
+The caller may pass a pointer to a slot. For a plain pointer-sized load
+through a bound argument, the runtime alternative is the SSA result of
+that load. The argument identifies the slot but does not say what the
+slot holds at the return. A store or a call can change it in between.
+Use the saved value on the edge or in the select. This proof cannot
+classify an arbitrary memory read or a partial load as a pointer.
+
 When the branches join at a PHI, a call result or an argument can already
 be a runtime pointer. For a direct full-width return, the ordinary edges
 also supply the return value. Each static edge uses its own verified
