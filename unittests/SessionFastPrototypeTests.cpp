@@ -148,6 +148,12 @@ TEST_F(SessionFastPrototype, TheUsersDeclarationComesFirst) {
   ASSERT_EQ(Declare(R"J({"type":"short f(void)"})J"), 0)
       << takeText(neverd_last_error(Session));
   EXPECT_EQ(heading(Entry, Name), "uint16_t interproc_isolation_entry()");
+  // The two entries have the same PDB signature. Editing one must leave
+  // the other with its original declaration in every view.
+  const std::string Other = "interproc_budget_entry";
+  const neverd_va_t Peer = entryOf(Other.c_str());
+  ASSERT_NE(Peer, Entry);
+  EXPECT_EQ(heading(Peer, Other), "void interproc_budget_entry()");
   // Without one the debug information's stands again.
   ASSERT_EQ(Declare(R"J({"type":null})J"), 0)
       << takeText(neverd_last_error(Session));

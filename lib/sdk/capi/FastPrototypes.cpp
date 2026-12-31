@@ -16,6 +16,8 @@
 #include "LocalTypesDebugContext.h"
 #include "SessionImpl.h"
 
+#include "llvm/ADT/DenseMap.h"
+
 #include <optional>
 #include <utility>
 #include <vector>
@@ -70,8 +72,14 @@ neverd::sdk::statedFunctions(Session &S) {
     return Known.All;
   auto Both = std::make_shared<fast::StatedFunctions>();
   Both->reserve(Known.DebugInfo->size() + Known.Declarations.size());
+  // Keep the sharing of the immutable table. Its first entry for a
+  // declaration might itself have an edit and be absent from this copy.
+  llvm::DenseMap<const fast::StatedFunction *, va_t> First;
   Known.DebugInfo->forEach([&](va_t Entry, const fast::StatedFunction &F) {
-    if (!Known.Declarations.count(Entry))
+    if (Known.Declarations.count(Entry))
+      return;
+    const auto [At, New] = First.try_emplace(&F, Entry);
+    if (New || !Both->share(Entry, At->second))
       Both->add(Entry, F);
   });
   if (S.LocalTypesDbg)

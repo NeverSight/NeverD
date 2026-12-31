@@ -22149,6 +22149,9 @@ have a copy constructor, which has the caller pass the address of a copy
 instead. Of an entry that several folded procedures share, `statedOfBoth`
 states the arguments all of them are given, since the code they share reads no
 other, and a result where one of them returns one.
+When the records at an address agree on one signature, entries with that
+signature share a single declaration. An edit replaces only the declaration
+at its own address. Unedited entries still share their original placement.
 
 Three reads of a result register are none. An instruction that writes the low
 bytes of a register and keeps the others, as x86's `sete %al` does in LowIR,

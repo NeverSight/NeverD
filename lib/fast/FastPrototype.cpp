@@ -179,19 +179,33 @@ void StatedFunctions::add(va_t Entry, StatedFunction Function) {
     return;
   for (StatedArgument &Argument : Function.Arguments)
     Argument.Name = Argument.Name.copy(Names);
-  const auto [Known, New] =
-      Index.try_emplace(Entry, static_cast<uint32_t>(Functions.size()));
-  if (New)
+  const auto [Known, New] = Index.try_emplace(Entry);
+  if (New || Known->second.Shared) {
+    Known->second = {static_cast<uint32_t>(Functions.size())};
     Functions.push_back(std::move(Function));
-  else
-    Functions[Known->second] = std::move(Function);
+  } else {
+    Functions[Known->second.Slot] = std::move(Function);
+  }
+}
+
+bool StatedFunctions::share(va_t Entry, va_t Source) {
+  if (!isAddressKey(Entry) || !isAddressKey(Source))
+    return false;
+  const auto Known = Index.find(Source);
+  if (Known == Index.end() || Index.contains(Entry))
+    return false;
+  // Growing the index can invalidate Known.
+  Known->second.Shared = true;
+  const Location From = Known->second;
+  Index.try_emplace(Entry, From);
+  return true;
 }
 
 const StatedFunction *StatedFunctions::find(va_t Entry) const {
   if (!isAddressKey(Entry))
     return nullptr;
   const auto Known = Index.find(Entry);
-  return Known == Index.end() ? nullptr : &Functions[Known->second];
+  return Known == Index.end() ? nullptr : &Functions[Known->second.Slot];
 }
 
 unsigned fast::statedStackInset(const RegisterModel &Registers,
