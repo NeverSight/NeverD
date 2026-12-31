@@ -197,6 +197,28 @@ the separately configured interpreter for process plugins. An unresolved Python
 runtime dependency stops packaging. MSVC builds install the selected compiler's
 redistributable libraries; the Python archive's bundled older VC runtime does
 not overwrite them.
+
+With the integrated Linux build, select the same Python major/minor interpreter
+and development library. The installer stages its standard-library modules and
+native extensions under `<engine-dir>/python/lib/pythonX.Y`, not site-packages
+or user startup hooks. The installed engine uses this private home. Windows
+uses the embeddable runtime's `._pth`. Both install `sdk/python` and
+`plugins/architectures/zenella` beside the engine. CPack rejects incomplete
+Python-enabled archives. To keep that runtime in a standalone CLI archive,
+pass the **extracted desktop prefix** to `scripts/package_cli.py --source`;
+a bare build directory need not contain a portable Python runtime.
+
+The manual [Desktop packages](../../.github/workflows/desktop-packages.yml)
+workflow builds Windows x64 and Linux x86-64 Release archives with the real
+Python host. It does not publish a release. To repeat its acceptance check,
+build `neverd-desktop-archive` and `neverd-gui-processor-tests` with testing
+and real worker tests enabled, then run
+`python3 tools/neverd-worker/tests/installed_zenella.py build-package`
+with Python 3.12. It extracts both products to a fresh path, uses the
+installed example to make a synthetic image, and checks automatic recognition,
+disassembly, CFG and source without a registry or explicit plugin path. The
+Qt test drives Open and F5 against the extracted desktop worker.
+
 Harness additionally needs Qt Quick, QuickControls2 and its platform credential
 dependencies listed in the [Harness build guide](../neverd-harness/README.md#build-and-run).
 `NEVERD_BUILD_HARNESS` is `AUTO` by default: the Harness is built when its

@@ -140,7 +140,9 @@ private slots:
     qputenv("NEVERD_PROCESSOR_REGISTRY", registration.toUtf8());
     // This preference must never send a processor through a native fast pass.
     SourceDefaults::instance().setFast(true);
-    Session session(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    Session session(
+        qEnvironmentVariable("NEVERD_TEST_INSTALLED_WORKER",
+                             QString::fromLocal8Bit(TEST_REAL_WORKER)));
     McpConnectionManager mcp;
     GuiSessionBroker broker;
     MainWindow workbench(session, mcp, broker);
