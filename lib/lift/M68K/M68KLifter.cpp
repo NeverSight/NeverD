@@ -17,6 +17,7 @@
 #include "neverd/decode/M68K/InstructionIDs.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
+#include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -1213,12 +1214,22 @@ struct State : IntegerLiftState {
       Value = literal(0, Bytes);
       break;
     case M68K_INS_TAS: {
-      // The memory form needs a locked read-modify-write.
-      if (Bytes != 1 || A.type != M68K_OP_REG || !isData(A.reg))
+      if (Bytes != 1)
         refuse();
-      const auto Original = read(Dest);
+      NdVar Original;
+      if (A.type == M68K_OP_REG && isData(A.reg)) {
+        Original = read(Dest);
+        write(Dest, op(NdOp::INT_OR, Original, literal(kTestAndSetMask, 1)));
+      } else if (A.type == M68K_OP_MEM && !pcRelative(A.address_mode)) {
+        Original = makeTemp(Bytes);
+        emitIntrinsic(
+            Intrinsic::M68KTestAndSet, Original,
+            {literal(kTestAndSetMask, Bytes), Dest.EA, literal(Bytes, Word)},
+            kTestAndSetOrder);
+        finish(Dest);
+      } else
+        refuse();
       logic(Original);
-      write(Dest, op(NdOp::INT_OR, Original, literal(0x80, 1)));
       Audited = true;
       return;
     }

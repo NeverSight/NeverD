@@ -84,6 +84,7 @@
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
 #include "neverd/ir/high/X86/X87ValueShape.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
@@ -3731,6 +3732,18 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // Operands added for the intrinsic's spelling have no width.
     if (OpBytes.size() != OpStrs.size())
       OpBytes.clear();
+    if (E.IntrinsicId == Intrinsic::M68KTestAndSet) {
+      if (Opts.TheArch != Arch::M68K || E.Operands.size() != 3 ||
+          OpStrs.size() != 3 || !E.Type || !E.Operands[0] || !E.Operands[1] ||
+          !E.Operands[2] || E.Operands[0]->Kind != ExprKind::Const ||
+          E.Operands[2]->Kind != ExprKind::Const || !E.Operands[1]->Type ||
+          !m68k::testAndSetShape(
+              E.Type->Size, E.Operands[1]->Type->Size, E.Operands[0]->ConstVal,
+              E.Operands[2]->ConstVal, E.MemoryOrdering, E.MemoryAddressSpace))
+        throw std::invalid_argument(m68k::MalformedTestAndSet);
+      return "__atomic_fetch_or((uint8_t *)(uintptr_t)(" + OpStrs[1] + "), " +
+             std::to_string(m68k::kTestAndSetMask) + ", __ATOMIC_SEQ_CST)";
+    }
     if (E.IntrinsicId == Intrinsic::X86HleState)
       return renderX86HleExpression(Opts.TheArch, E, OpStrs);
     if (isX86VirtualizationIntrinsic(E.IntrinsicId))

@@ -711,6 +711,75 @@ TEST_F(M68KInstruction, RegisterTestAndSetObservesTheOriginalByte) {
   }
 }
 
+TEST_F(M68KInstruction, MemoryTestAndSetIsOneAtomicByteAndUsesTheOldValue) {
+  auto &Data = Image.Segments.front().Data;
+  for (auto Mode : {InstructionMode::Default, InstructionMode::M68010,
+                    InstructionMode::M68020}) {
+    ASSERT_TRUE(Dec.init(Arch::M68K, Mode));
+    for (unsigned Byte : {0u, 1u, 0x7fu, 0x80u, 0xffu}) {
+      CPU.reset();
+      CPU.setStrictMode(true);
+      Data[2] = Data[4] = 0x5a;
+      Data[3] = Byte;
+      CPU.setRegister(A0, Base + 3);
+      CPU.setRegister(m68k::X, 1);
+      ASSERT_TRUE(execute({0x4a, 0xd8})); // TAS (A0)+
+      EXPECT_EQ(CPU.getRegister(A0), Base + 4);
+      EXPECT_EQ(CPU.getRegister(m68k::N), Byte >> 7);
+      EXPECT_EQ(CPU.getRegister(m68k::Z), Byte == 0);
+      EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+      EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+      EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+      unsigned RMWs = 0;
+      for (const auto &Op : Ops) {
+        ASSERT_NE(Op.Opcode, NdOp::LOAD);
+        ASSERT_NE(Op.Opcode, NdOp::STORE);
+        if (Op.Opcode == NdOp::INTRINSIC) {
+          ++RMWs;
+          EXPECT_EQ(Op.MemoryOrdering,
+                    NdMemoryOrdering::SequentiallyConsistent);
+          EXPECT_EQ(Op.Output.Size, 1u);
+        }
+      }
+      EXPECT_EQ(RMWs, 1u);
+      EXPECT_EQ(read(NdVar::dataAddress(Base + 2, 4), 1), 0x5au);
+      EXPECT_EQ(read(NdVar::dataAddress(Base + 3, 4), 1), Byte | 0x80u);
+      EXPECT_EQ(read(NdVar::dataAddress(Base + 4, 4), 1), 0x5au);
+      CPU.setRegister(m68k::SP, Base + 5);
+      ASSERT_TRUE(execute({0x4a, 0xe7})); // TAS -(SP)
+      EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 3);
+      EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+      EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+    }
+  }
+}
+
+TEST_F(M68KInstruction, MalformedTestAndSetCannotCommitAWrite) {
+  CPU.setRegister(A0, Base);
+  ASSERT_NO_FATAL_FAILURE(lift({0x4a, 0xd0})); // TAS (A0)
+  ASSERT_EQ(Ops.front().Opcode, NdOp::INTRINSIC);
+  const auto Valid = Ops.front();
+  ASSERT_EQ(Valid.NumInputs, 4u);
+  auto Changed = Valid;
+  Changed.MemoryOrdering = NdMemoryOrdering::None;
+  EXPECT_FALSE(CPU.step(Changed));
+  Changed = Valid;
+  Changed.Inputs[1] = NdVar::scalar(1, 1);
+  EXPECT_FALSE(CPU.step(Changed));
+  Changed = Valid;
+  Changed.Inputs[3] = NdVar::scalar(2, 2);
+  EXPECT_FALSE(CPU.step(Changed));
+  Changed = Valid;
+  Changed.Inputs[2] = NdVar::reg(m68k::address(1), 4);
+  EXPECT_FALSE(CPU.step(Changed));
+  CPU.setStrictMode(false);
+  EXPECT_FALSE(CPU.step(Changed));
+  EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 1), 0u);
+  CPU.setRegister(A0, Base + Image.Segments.front().Size);
+  EXPECT_FALSE(execute({0x4a, 0xd8}));
+  EXPECT_EQ(CPU.getRegister(A0), Base + Image.Segments.front().Size);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

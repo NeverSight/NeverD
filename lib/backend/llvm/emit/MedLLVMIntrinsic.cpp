@@ -41,6 +41,7 @@
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/M68K/IntegerTrap.h"
+#include "neverd/ir/med/M68K/TestAndSet.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
@@ -65,6 +66,8 @@ MedLLVMEmitter::atomicIntrinsicAddressInput(const MedOp &Op) const {
 
   using I = Intrinsic;
   const auto IC = static_cast<I>(Op.Inputs[0].ConstVal);
+  if (IC == I::M68KTestAndSet && m68k::validTestAndSet(Op, TargetArch))
+    return intrinsicMemoryAccessRoles(IC)->Address;
   if (isX86AtomicIntrinsic(IC) &&
       intrinsicApxAtomicShapeIsValid(IC, apxAtomicMedShape(Op, TargetArch)))
     return 1;
@@ -506,6 +509,16 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
           "segmented-memory intrinsic has an invalid operand/output shape");
   }
 
+  if (IC == I::M68KTestAndSet) {
+    if (!m68k::validTestAndSet(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedTestAndSet);
+    auto *Address = resolveAtomicMemoryPtr(Op.Inputs[2], Op.Output.Size,
+                                           Builder.getInt8Ty(), Builder);
+    return Builder.CreateAtomicRMW(
+        llvm::AtomicRMWInst::Or, Address,
+        Builder.getInt8(m68k::kTestAndSetMask), llvm::Align(1),
+        llvm::AtomicOrdering::SequentiallyConsistent);
+  }
   if (emitSideeffectIntrinsic(Op, IC, Builder))
     return nullptr;
 

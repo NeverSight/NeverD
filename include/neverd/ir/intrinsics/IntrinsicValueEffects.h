@@ -199,8 +199,8 @@ struct IntrinsicMemoryAccessRoles {
   bool ReturnsMemoryValue = false;
 };
 
-/// Roles of ARM and AArch64 exclusive accesses and scalar LSE
-/// read-modify-writes, in the shapes the lifters emit. Unknown IDs
+/// Roles of exclusive accesses and atomic read-modify-writes,
+/// in the shapes the lifters emit. Unknown IDs
 /// and unlisted operations retain conservative effect handling.
 constexpr std::optional<IntrinsicMemoryAccessRoles>
 intrinsicMemoryAccessRoles(Intrinsic Id) {
@@ -226,6 +226,13 @@ intrinsicMemoryAccessRoles(Intrinsic Id) {
   case Intrinsic::A64_Stxp:
   case Intrinsic::A64_Stlxp:
     return ExclusiveStore;
+  case Intrinsic::M68KTestAndSet:
+    // [id, mask, address, width] -> old byte.
+    return IntrinsicMemoryAccessRoles{.NumInputs = 4,
+                                      .Address = 2,
+                                      .StoredValue = 1,
+                                      .AccessSize = 3,
+                                      .ReturnsMemoryValue = true};
   case Intrinsic::A64_AtomicAnd:
   case Intrinsic::A64_AtomicOr:
   case Intrinsic::A64_AtomicXor:

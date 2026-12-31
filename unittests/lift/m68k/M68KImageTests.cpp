@@ -699,6 +699,20 @@ TEST(M68KObject, AlignmentChecksDoNotExposeStackArgumentAddresses) {
   }
 }
 
+TEST(M68KObject, TestAndSetReturnsTheOldZeroFlagAcrossSourceRoutes) {
+  // MOVEA.L 4(SP),A0 / MOVEQ #0,D0 / TAS (A0) / SEQ D0 / RTS
+  const uint8_t Code[] = {0x20, 0x6f, 0,    4,    0x70, 0,
+                          0x4a, 0xd0, 0x57, 0xc0, 0x4e, 0x75};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Platform = BinaryFormat::ELF;
+  Options.Base = 0x1000;
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  verifySource(*Img, Options.Base, 1, "__atomic_fetch_or", true,
+               GuardCheck::StackOnly);
+}
+
 TEST(M68KObject, AStackArgumentDoesNotGuaranteeAnAlignedPointee) {
   // MOVEA.L 4(SP),A0 followed by MOVE.L (A0),D0 and RTS.
   const uint8_t Code[] = {0x20, 0x6f, 0, 4, 0x20, 0x10, 0x4e, 0x75};

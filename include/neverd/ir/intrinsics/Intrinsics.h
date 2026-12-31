@@ -656,6 +656,9 @@ enum class Intrinsic : uint16_t {
   // The instruction word identifies ILLEGAL, a line emulator or TRAP #n.
   M68KInstructionException = 18160,
 
+  // One locked byte read-modify-write. Returns the byte before setting bit 7.
+  M68KTestAndSet = 18162,
+
   _Count = 21000
 };
 

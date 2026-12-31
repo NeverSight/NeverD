@@ -18,6 +18,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/low/LowIR.h"
 
 #include <iterator>
@@ -333,6 +334,17 @@ inline LowMemoryOperandView lowIntrinsicMemoryOperands(const LowOp &Op) {
       intrinsicMemoryAccessRoles(static_cast<Intrinsic>(Op.Inputs[0].Offset));
   if (!Roles || Op.NumInputs != Roles->NumInputs)
     return View;
+  if (Op.Inputs[0].Offset == uint64_t(Intrinsic::M68KTestAndSet)) {
+    const auto &Mask = Op.Inputs[1], &Address = Op.Inputs[2],
+               &Width = Op.Inputs[3];
+    if (isAddressProvenance(Op.Inputs[0].Provenance) || !Mask.isConst() ||
+        isAddressProvenance(Mask.Provenance) || !Width.isConst() ||
+        Width.Size != 2 || isAddressProvenance(Width.Provenance) ||
+        !m68k::testAndSetShape(Op.Output.Size, Address.Size, Mask.Offset,
+                               Width.Offset, Op.MemoryOrdering,
+                               Op.MemoryAddressSpace))
+      return View;
+  }
   for (uint8_t I = 1; I < Op.NumInputs; ++I) {
     const NdVar &Input = Op.Inputs[I];
     const bool Operand = I == Roles->Address || I == Roles->StoredValue;

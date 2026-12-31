@@ -26,6 +26,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
@@ -907,6 +908,21 @@ bool NdOpEmulator::stepWithState(
     // its eventual return are outside this interpreter's execution model.
     if (Id == Intrinsic::M68KInstructionException)
       return false;
+    if (Id == Intrinsic::M68KTestAndSet) {
+      const auto Memory = lowIntrinsicMemoryOperands(Op);
+      if (Img.Arch != Arch::M68K || !Memory.Complete ||
+          !knownOperandBytes(*Memory.Address, 0, Memory.Address->Size))
+        return false;
+      const auto Addr = resolveMemoryAddress(Op, readOperand(*Memory.Address));
+      if (!Addr || !canWriteMemoryBytes(*Addr, Memory.AccessSize))
+        return false;
+      const auto Old = loadMemory(*Addr, Memory.AccessSize);
+      if (!Old ||
+          !storeMemory(*Addr, Memory.AccessSize, *Old | m68k::kTestAndSetMask))
+        return false;
+      writeOutput(Op.Output, *Old);
+      return true;
+    }
     if (m68k::exceptionVector(Id))
       return m68k::validTrap(Op, Img.Arch) &&
              knownOperandBytes(Op.Inputs[1], 0, 1) &&
