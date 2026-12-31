@@ -16,6 +16,7 @@
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -655,6 +656,48 @@ int main(void) {
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(
         Program, {Level, "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCSourcePointers, ASelectedMemberBodyOwnsItsDeclaration) {
+  for (bool Selected : {true, false}) {
+    SCOPED_TRACE(Selected);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"(
+      target datalayout = "e-p:64:64"
+      define void @Crate_dtor(ptr %item) {
+        store i64 29, ptr %item
+        ret void
+      }
+      define i64 @close_crate(ptr %item) {
+        call void @Crate_dtor(ptr %item)
+        %after = load i64, ptr %item
+        ret i64 %after
+      }
+    )",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    Module->getFunction("Crate_dtor")->addFnAttr(LLVMSourceBody);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    auto *Only = Selected ? Module->getFunction("close_crate") : nullptr;
+    ASSERT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Only));
+    EXPECT_EQ(llvm::StringRef(Source).count("static void Crate_dtor("), 2u)
+        << Source;
+    const std::string Program = Source + R"(
+      int main(void) {
+        uint64_t item = 7;
+        return close_crate(&item) != 29 || item != 29;
+      }
+    )";
+    for (const char *Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-Werror=incompatible-pointer-types"});
+  }
 }
 
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {

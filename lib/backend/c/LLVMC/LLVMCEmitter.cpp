@@ -3966,7 +3966,9 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
                                Fn.hasExternalWeakLinkage());
         continue;
       }
-    if (const MsvcCallee *Msvc = msvcMember(Name)) {
+    // A selected source body can have a member name too. Its definition
+    // determines the linkage and parameter types of its forward declaration.
+    if (const auto *Msvc = Fn.isDeclaration() ? msvcMember(Name) : nullptr) {
       // Its `this` names its class record, which the unit declares
       // incomplete first, as HighC does: the class the debug information
       // names, else the one its own name spells.  A name the unit gives a
