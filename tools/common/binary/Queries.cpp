@@ -23,7 +23,7 @@ namespace neverd::binary_tools {
 namespace {
 /// Whether \p Payload is a page of C.
 bool cPage(const Json &Payload) {
-  if (member(Payload, "representation") == "fast")
+  if (isReadingView(Payload))
     return false;
   const auto &Dialect = member(Payload, "dialect");
   return (truthy(Dialect) ? Dialect : member(Payload, "representation")) == "c";

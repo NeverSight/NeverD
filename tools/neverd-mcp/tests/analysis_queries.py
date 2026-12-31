@@ -203,6 +203,29 @@ def file_only(session, server, image):
         assert "/" not in failure and "\\" not in failure, failure
 
 
+def reading_views(nd):
+    """Exercise the same read-only routes through both Harness providers."""
+    for view in ("fast", "asm", "asm-att", "asm-c", "asm-c-att"):
+        args = dict(address=ENTRY, representation=view, format="json")
+        first = nd.call("read_decompilation", **args, limit=2)
+        rest = nd.call(
+            "read_decompilation", **args, offset=first["next_offset"],
+            expected_revision=first["revision"],
+        )
+        assert not first["complete"] and rest["complete"], (first, rest)
+        assert first["representation"] == rest["representation"] == view
+        body = first["text"] + rest["text"]
+        if view == "fast":
+            assert "return" in body and "__asm" not in body, body
+        else:
+            assert first["dialect"] == "c" and "__asm" in body, first
+            assert ("%edi" in body) == view.endswith("-att"), body
+        refused = nd.call(
+            "read_decompilation", **args, source_options={"symbolic": True}, error=True
+        )
+        assert refused["error"]["code"] == "invalid_request", refused
+
+
 def analysis(session, server, image):
     # int f(int x) { if (x == 7) return 1; return 0; }
     original = elf(bytes.fromhex("83ff07 7506 b801000000 c3 31c0 c3"))
@@ -264,6 +287,7 @@ def analysis(session, server, image):
         variant = nd.call("read_decompilation", **args, source_options=options)
         assert variant["source_options"] == options and variant["text"], variant
         assert nd.call("read_decompilation", **args)["text"] == base["text"]
+        reading_views(nd)
     assert image.read_bytes() == original
 
 

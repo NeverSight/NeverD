@@ -15,6 +15,7 @@
 #include "ARMModes.h"
 #include "ResourceLimits.h"
 
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 
 #include <algorithm>
@@ -267,9 +268,13 @@ std::vector<Tool> catalog() {
           {"modes"}),
       tool(
           "read_decompilation", "decompile",
-          "Read one function's pseudocode (\"source\": its own language; or "
-          "C, Rust, Go) or IR. Starts at the definition; prelude=true adds "
-          "the includes and declarations that make it compile. C is "
+          "Read one function's pseudocode (source: its own language; or "
+          "C, Rust, Go) or IR. Read-only views: fast for a quick single-body "
+          "approximation; asm for original instructions in the function's "
+          "language (Go: comment block), asm-c to force C. Append -att to "
+          "either asm view for x86 AT&T except Go. Omit source_options for "
+          "read-only views. Source starts at the definition; prelude=true "
+          "adds includes and declarations. C is "
           "abbreviated as the header's legend says; exact=true gives the "
           "engine's spelling. Returns a JSON header followed by code. With "
           "format=json the code is in the text field of one JSON object. "
@@ -285,11 +290,7 @@ std::vector<Tool> catalog() {
                 {"source_options", sourceOptionsSchema()},
                 {"prelude", Flag},
                 {"exact", Flag},
-                {"representation",
-                 {{"type", "string"},
-                  {"enum",
-                   {"source", "c", "rust", "go", "llvmc", "low", "med", "high",
-                    "llvm", "fast"}}}}}),
+                {"representation", decompilationRepresentationSchema()}}),
           {"address"}),
       tool("read_bytes", "bytes",
            "Read up to 4096 mapped bytes at a virtual address.",
@@ -856,12 +857,15 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
   const auto &Representation = member(Payload, "representation");
-  Out["representation"] = Ordered(
-      Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
+  const bool Reading = isReadingView(Payload);
+  Out["representation"] =
+      Ordered(Reading || !truthy(Dialect) ? Representation : Dialect);
   if (truthy(member(Payload, "source_options")))
     copy(Payload, Out, {"source_options"});
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
+  else if (Reading)
+    copy(Payload, Out, {"dialect", "mapping_status", "partial"});
   for (const char *Key :
        {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
         "next_offset", "complete", "unread"}) {
@@ -1077,6 +1081,21 @@ Json address() {
   return {{"type", "string"},
           {"maxLength", ::neverd::limits::binary_tools::kToolsAddressMaxLength},
           {"format", "address"}};
+}
+
+Json decompilationRepresentationSchema() {
+  return {{"type", "string"},
+          {"enum",
+           {"source", "fast", "asm", "asm-att", "asm-c", "asm-c-att", "c",
+            "rust", "go", "llvmc", "low", "med", "high", "llvm"}}};
+}
+
+bool isReadingView(const Json &Payload) {
+  const auto &View = member(Payload, "representation");
+  if (View == "fast")
+    return true;
+  return View.is_string() &&
+         sdk::isAssemblyView(View.get_ref<const std::string &>());
 }
 
 Json sourceOptionsSchema() {

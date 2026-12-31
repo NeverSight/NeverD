@@ -515,6 +515,8 @@ extern llvm::cl::opt<bool> DumpHigh;
 // Decompile.
 extern llvm::cl::opt<bool> LlvmRoute;
 extern llvm::cl::opt<std::string> SupportDir;
+extern llvm::cl::opt<bool> InlineAssembly;
+extern llvm::cl::opt<std::string> AssemblySyntax;
 extern llvm::cl::opt<std::string> X64Continuation;
 extern llvm::cl::opt<std::string> X64XbeginObservation;
 extern llvm::cl::opt<std::string> X86LegacySource;

@@ -95,6 +95,17 @@ bool advertises(const QJsonObject &request, const QString &name) {
       return true;
   return false;
 }
+QJsonObject decompilationViews(const QJsonObject &request) {
+  for (const auto &entry : request["tools"].toArray()) {
+    const auto tool = entry.toObject();
+    if (tool["name"] == "read_decompilation")
+      return tool["parameters"]
+          .toObject()["properties"]
+          .toObject()["representation"]
+          .toObject();
+  }
+  return {};
+}
 class Server : public QObject {
   Q_OBJECT
 public:
@@ -1564,19 +1575,11 @@ private slots:
     QVERIFY2(output["evidence_complete"].toBool(), qPrintable(result));
     QVERIFY2(!output.contains("error") && !output["isError"].toBool(),
              qPrintable(result));
-    // The connected engine has its reading pseudocode beside the exact
-    // source, and the source stays the default.
-    for (const auto &entry : server.Requests[step]["tools"].toArray()) {
-      const auto tool = entry.toObject();
-      if (tool["name"] != "read_decompilation")
-        continue;
-      const auto representation = tool["parameters"]
-                                      .toObject()["properties"]
-                                      .toObject()["representation"]
-                                      .toObject();
-      QVERIFY(representation["enum"].toArray().contains("fast"));
-      QCOMPARE(representation["default"].toString(), "source");
-    }
+    // The connected engine offers reading views beside the default source.
+    const auto views = decompilationViews(server.Requests[step]);
+    for (const auto *mode : {"fast", "asm", "asm-att", "asm-c", "asm-c-att"})
+      QVERIFY2(views["enum"].toArray().contains(mode), mode);
+    QCOMPARE(views["default"].toString(), "source");
     const auto firstTools = server.Requests.first()["tools"].toArray();
     qsizetype totalBytes = 0;
     for (const auto &request : server.Requests)
@@ -3272,8 +3275,8 @@ private slots:
   void sameTurnDecompilationReuse_data() {
     QTest::addColumn<QString>("different");
     QTest::newRow("reuse complete source with prelude") << QString{};
-    for (const auto *mode : {"range", "offset", "representation", "revision",
-                             "intervening engine read"})
+    for (const auto *mode : {"range", "offset", "representation", "fast", "asm",
+                             "asm-att", "revision", "intervening engine read"})
       QTest::newRow(mode) << QString(mode);
   }
 
@@ -3416,22 +3419,21 @@ private slots:
                            project->Objects.first().Id, {}, error),
              qPrintable(error));
     QTRY_COMPARE(server.Requests.size(), 1);
+    const auto initial = decompilationViews(server.Requests[0]);
+    QCOMPARE(initial["default"].toString(), "source");
+    for (const auto *mode : {"fast", "asm", "asm-att", "asm-c", "asm-c-att"})
+      QVERIFY2(initial["enum"].toArray().contains(mode), mode);
+    const auto help = initial["description"].toString();
+    QVERIFY(help.contains("source:") && help.contains("fast:") &&
+            help.contains("asm:"));
+    QVERIFY(help.contains("read-only") && help.contains("source_options"));
     server.respond(0, response({toolCall("find_string_references", "probe",
                                          {{"filter", "anchors"}})}));
     QTRY_COMPARE(server.Requests.size(), 2);
-    QJsonArray representations;
-    for (const auto &entry : server.Requests[1]["tools"].toArray()) {
-      const auto tool = entry.toObject();
-      if (tool["name"] == "read_decompilation") {
-        representations = tool["parameters"]
-                              .toObject()["properties"]
-                              .toObject()["representation"]
-                              .toObject()["enum"]
-                              .toArray();
-        break;
-      }
-    }
-    QCOMPARE(representations, (QJsonArray{"source", "c"}));
+    const auto discovered = decompilationViews(server.Requests[1]);
+    QCOMPARE(discovered["enum"].toArray(), (QJsonArray{"source", "c"}));
+    QVERIFY(!discovered["description"].toString().contains("fast"));
+    QVERIFY(!discovered["description"].toString().contains("asm"));
     runtime.cancel();
     QTRY_VERIFY(!runtime.running());
   }
@@ -3478,6 +3480,8 @@ private slots:
       args["offset"] = 1;
     if (different == "representation")
       args["representation"] = "high";
+    if (different == "fast" || different == "asm" || different == "asm-att")
+      args["representation"] = different;
     if (different == "revision")
       args["expected_revision"] = "function-r2";
 

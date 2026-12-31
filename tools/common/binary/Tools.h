@@ -90,6 +90,10 @@ const AnalysisQuery *findAnalysisQuery(std::string_view Operation);
 /// Schemas shared by the catalog and the Harness's direct actions.
 Json address();
 Json sourceOptionsSchema();
+Json decompilationRepresentationSchema();
+
+/// A reading view keeps its own route and spelling, even with a C dialect.
+bool isReadingView(const Json &Payload);
 
 /// Input tool catalog. Discovery is filtered by the active backend.
 const std::vector<Tool> &projectTools();

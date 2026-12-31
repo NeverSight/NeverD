@@ -411,6 +411,14 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    {"choices", QJsonArray{"to", "from"}}},
        offset, pageLimit, revision},
       inspect("list_xrefs"), {"list_xrefs"});
+  // The loop describes the reading modes on the representation parameter
+  // after filtering them against the in-scope engines' catalogs.
+  const auto readDescription =
+      "Read one function. Continue at next_offset or skip declarations "
+      "with body_offset. For an editable LLVM module use llvm, prelude=true, "
+      "exact=true and format=json. source_options.symbolic toggles source "
+      "simplification; llvmc accepts custom optimization with selected "
+      "built-in llvm_passes.";
   if (bound.isEmpty()) {
     if (!McpPath.isEmpty())
       add("list_functions", "Find functions by name or address.",
@@ -421,24 +429,15 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    limits::binary_tools::kToolsPagePageLimitIntegerMaximum),
            revision},
           inspect("list_functions"), {"list_functions"});
-    // The exact source can carry inline assembly where C cannot say what an
-    // instruction does. The engine's reading pseudocode is the plain view of
-    // the same function, so both are offered and the engine decides which
-    // it has.
-    add("read_decompilation",
-        "Read exact source, fast pseudocode for reading, or IR. Continue at "
-        "next_offset or skip declarations with body_offset. For an editable "
-        "LLVM module use llvm, prelude=true, exact=true and format=json. "
-        "source_options.symbolic toggles source simplification; llvmc accepts "
-        "custom optimization with selected built-in llvm_passes.",
+    const auto representations =
+        NphTools::object(binary_tools::decompilationRepresentationSchema());
+    add("read_decompilation", readDescription,
         {objectId, param("address", "Function name or hex VA"),
-         QJsonObject{
-             {"id", "representation"},
-             {"type", "choice"},
-             {"title", "Exact source, reading pseudocode (fast) or IR"},
-             {"default", "source"},
-             {"choices", QJsonArray{"source", "fast", "c", "rust", "go",
-                                    "llvmc", "low", "med", "high", "llvm"}}},
+         QJsonObject{{"id", "representation"},
+                     {"type", "choice"},
+                     {"title", "Code view"},
+                     {"default", "source"},
+                     {"choices", representations["enum"]}},
          QJsonObject{{"id", "source_options"},
                      {"title", "Per-query source options"},
                      {"type", "object"},
@@ -763,7 +762,9 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     properties["object_id"] = QJsonObject{{"type", "string"}};
     auto description = QString::fromStdString(
         definition.Listed.at("description").get<std::string>());
-    if (name == "optimize_llvm_ir") {
+    if (name == "read_decompilation")
+      description = readDescription;
+    else if (name == "optimize_llvm_ir") {
       properties["edit"] = NphTools::object(moduleEditSchema());
       schema.remove("required");
       schema["oneOf"] =

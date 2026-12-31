@@ -1942,9 +1942,10 @@ After discovery, the provider's actual catalog controls availability. On
 current builds a disabled guest operation is absent even though its SDK
 entry point exists. An unopened object can still offer a tool provisionally.
 
-`read_decompilation` accepts `source_options` for per-request simplification
-and a selection of built-in LLVM-C passes. Use `representation: "llvm"` with
-`prelude: true`, `exact: true` and `format: "json"` to retrieve a module.
+For source views, `read_decompilation` accepts `source_options` for per-request
+simplification and a selection of built-in LLVM-C passes. Use
+`representation: "llvm"` with `prelude: true`, `exact: true` and
+`format: "json"` to retrieve a module.
 For one change to a complete page, use its `research_source` or `evidence_id`
 instead of sending the whole module back to `optimize_llvm_ir`:
 
@@ -2008,13 +2009,25 @@ After an analysis object's MCP session advertises its tools, subsequent model
 requests expose the ND actions supported by that session. Discovery uses the
 already-needed object connection. A multi-object project can still offer an
 action when another in-scope object supports it or awaits discovery.
-Once discovery resolves the in-scope decompilers, their advertised source and
-IR representations constrain the model's choices. `read_decompilation` also
-offers the engine's `fast` reading pseudocode where the engine has it. The
-exact source stays the default; `fast` is the plain view of a function whose
-exact source carries inline assembly. Grouped function previews
-share the captured object and revision in model context. Their complete
-results and evidence remain in the execution record.
+Once discovery resolves the in-scope decompilers, `read_decompilation` lists
+only the representations they advertise. The model sees the following choices
+in the `representation` parameter when the engine supports them:
+
+- `source` (default) reads the full pseudocode in the function's language.
+- `fast` gives a quick, single-function approximation. Check uncertain details
+  against the instructions.
+- `asm` shows the original instructions inside the function: a C/C++ assembly
+  block, Rust `asm!` or a Go comment block. `asm-c` forces the C wrapper.
+  For x86 AT&T syntax, choose `asm-att` or `asm-c-att` (not applicable to Go
+  comments).
+
+For example, call `read_decompilation` with
+`{"address":"0x11e90","representation":"asm"}`. Fast and assembly views are
+read-only, not editable source; omit `source_options`. Continue a page with the
+same object, address and representation, passing `next_offset` as `offset` and
+`revision` as `expected_revision`. Grouped function previews share the captured
+object and revision in model context. Their complete results and evidence
+remain in the execution record.
 
 `serve --stdio` reads and writes newline-delimited UTF-8 JSON objects. A client
 starts with `{"command":"initialize","protocol":1,"mode":"workspace"}` or

@@ -1707,11 +1707,9 @@ void HarnessLoop::describeResearchTools() {
 }
 
 void HarnessLoop::describeDecompilationRepresentations() {
-  const auto available = DecompilationRepresentations
-                             ? DecompilationRepresentations()
-                             : QJsonArray{};
-  if (available.isEmpty())
+  if (!DecompilationRepresentations)
     return;
+  const auto available = DecompilationRepresentations();
   for (qsizetype index = 0; index < VisibleTools.size(); ++index) {
     auto tool = VisibleTools[index].toObject();
     if (tool["name"] != "read_decompilation")
@@ -1721,20 +1719,43 @@ void HarnessLoop::describeDecompilationRepresentations() {
     auto parameter = properties["representation"].toObject();
     QJsonArray supported;
     for (const auto &choice : parameter["enum"].toArray())
-      if (available.contains(choice))
+      if (available.isEmpty() || available.contains(choice))
         supported.append(choice);
     if (supported.isEmpty()) {
       VisibleTools.removeAt(index);
       return;
     }
     parameter["enum"] = supported;
-    if (!supported.contains(parameter.value("default"))) {
+    if (!available.isEmpty() &&
+        !supported.contains(parameter.value("default"))) {
       parameter.remove("default");
       auto required = input["required"].toArray();
       if (!required.contains("representation"))
         required.append("representation");
       input["required"] = required;
     }
+    // Keep advice next to the actual choices, not in the system prompt:
+    // older providers may expose only source and C.
+    QStringList hints;
+    if (supported.contains("source"))
+      hints << "source: full pseudocode in the function's language.";
+    if (supported.contains("fast"))
+      hints << "fast: quick read-only pseudocode of one function; verify "
+               "uncertain details against instructions.";
+    const bool att =
+        supported.contains("asm-att") || supported.contains("asm-c-att");
+    if (supported.contains("asm"))
+      hints << "asm: read-only original instructions in a C/C++ assembly "
+               "block, Rust asm! or Go comment block.";
+    if (supported.contains("asm-c"))
+      hints << "asm-c: force a C wrapper for the read-only assembly.";
+    if (att)
+      hints << "-att: x86 AT&T syntax except Go.";
+    if (supported.contains("fast") || supported.contains("asm") ||
+        supported.contains("asm-c") || att)
+      hints << "Omit source_options for read-only views.";
+    if (!hints.isEmpty())
+      parameter["description"] = hints.join(' ');
     properties["representation"] = parameter;
     input["properties"] = properties;
     tool["input_schema"] = input;
