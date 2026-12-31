@@ -1,6 +1,7 @@
 #include "MobileIOSInternal.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/c/BitCast.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/CRotateBuiltins.h"
@@ -845,6 +846,39 @@ TEST(MobileIOSNative, ChangedOrNestedRawCallPreamblesRemainUnsupported) {
                    "recovered_method_count"),
             0);
 }
+TEST(MobileIOSNative, AcceptsOnlyTheLeadingCanonicalBitCastFallback) {
+  const auto prefix = neverd::c_bit_cast::BitCastCPrelude.str();
+  const std::string body =
+      "return __builtin_bit_cast(int64_t, (uint64_t)arg0);";
+  auto [batch, metadata] = objcFixture(body);
+  auto &method = *batch.getArray("methods")->front().getAsObject();
+  const auto source = requiredString(method, "source");
+  const auto full = prefix + neverd::c_float::ContractionPolicy.str() + source;
+  method["source"] = full;
+  EXPECT_EQ(nativeFunctionCount(prefix), 0u);
+  EXPECT_EQ(nativeFunctionCount(full), 1u);
+  Budget b;
+  const auto result = objcSources(batch, metadata, 8, b);
+  EXPECT_EQ(number(result.coverage, "recovered_method_count"), 1);
+  EXPECT_NE(result.source.find(prefix), result.source.npos);
+  EXPECT_NE(result.source.find(body), result.source.npos);
+
+  auto changed = prefix;
+  changed.replace(changed.find("__auto_type"), 11, "int");
+  for (const auto &invalid :
+       {changed, prefix.substr(0, prefix.find("#endif")),
+        "#if 0\n" + prefix + "#endif\n", "int earlier;\n" + prefix,
+        prefix + "#undef __builtin_bit_cast\n"}) {
+    SCOPED_TRACE(invalid);
+    EXPECT_THROW(nativeFunctionCount(invalid + source), Error);
+    Budget rejected;
+    method["source"] = invalid + source;
+    EXPECT_EQ(number(objcSources(batch, metadata, 8, rejected).coverage,
+                     "recovered_method_count"),
+              0);
+  }
+}
+
 TEST(MobileIOSNative, PreservesCanonicalRotateFallbacksInRecoveredSource) {
   std::string prefix = neverd::c_float::ContractionPolicy.str();
   for (const auto &builtin : neverd::CRotateBuiltins)

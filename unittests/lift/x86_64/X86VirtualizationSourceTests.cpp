@@ -22097,8 +22097,13 @@ TEST(X86LinuxKernelSource, MaterializesRegisterPairBeforeSelectingOneWord) {
   std::string Text;
   llvm::raw_string_ostream OS(Text);
   ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options)) << Text;
-  EXPECT_EQ(llvm::StringRef(Text).count("__builtin_bit_cast("), 1u) << Text;
-  const auto Cast = Text.find(" = __builtin_bit_cast(");
+  // Count the expression in the function, apart from the GNU C definition.
+  const auto Start = Text.find("low_word(");
+  ASSERT_NE(Start, std::string::npos) << Text;
+  EXPECT_EQ(
+      llvm::StringRef(Text).drop_front(Start).count("__builtin_bit_cast("), 1u)
+      << Text;
+  const auto Cast = Text.find(" = __builtin_bit_cast(", Start);
   ASSERT_NE(Cast, std::string::npos) << Text;
   const auto Field = Text.find(".field_0", Cast);
   ASSERT_NE(Field, std::string::npos) << Text;

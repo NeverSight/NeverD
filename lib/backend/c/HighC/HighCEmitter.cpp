@@ -49,6 +49,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
+#include "neverd/backend/c/BitCast.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
@@ -2231,8 +2232,6 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << mips::MicroModeReferenceCPrelude;
   if (NeedsMIPS16Mode)
     OS << mips::MIPS16ModeCPrelude;
-  if (isMIPS(Opts.TheArch))
-    OS << mips::BitCastCPrelude;
   if (wrapsRawAArch64Calls() && NeedsAArch64RawCall)
     OS << kAArch64PAuthCRawCallHeader;
   if (NeedsAArch64ResultStorageCall)
@@ -7651,6 +7650,31 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       }
     return Any;
   };
+  // Only the final spelling tells us whether the unit uses a bit cast.
+  // Prefix it after all recordings have agreed, without another render or
+  // a copy of the source. Maps use byte offsets from the start of the unit.
+  const auto Write = [&](llvm::StringRef Text) {
+    if (Text.contains(c_bit_cast::BitCastCallPrefix)) {
+      const auto Prefix = c_bit_cast::BitCastCPrelude;
+      Out << Prefix;
+      if (auto *Map = Opts.SourceMap) {
+        const auto Shift = [&](CSourceSpan &Span) {
+          Span.Begin += Prefix.size();
+          Span.End += Prefix.size();
+        };
+        for (auto &Definition : Map->Definitions)
+          Definition.Begin += Prefix.size();
+        for (auto &Region : Map->Regions)
+          for (auto &Span : Region.Spans)
+            Shift(Span);
+        for (auto &Anchor : Map->Anchors)
+          Shift(Anchor.Span);
+        for (auto &Zero : Map->FrameZeros)
+          Shift(Zero.Span);
+      }
+    }
+    Out << Text;
+  };
   // The support files the kept text calls into: those of the rendering that
   // printed it.
   std::set<std::string> Support;
@@ -7667,7 +7691,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
     }
     if (Opts.SupportFiles)
       *Opts.SupportFiles = std::move(Support);
-    Out << Text;
+    Write(Text);
     return true;
   }
   std::string Ordinary;
@@ -7700,7 +7724,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   if (Opts.SupportFiles)
     *Opts.SupportFiles = std::move(Support);
   if (Positions && Positions->finishPositions(Ordinary)) {
-    Out << Ordinary;
+    Write(Ordinary);
     return true;
   }
   if (!Opts.SourceMap->Recognitions || Opts.SourceMap->Recognitions->empty()) {
@@ -7721,7 +7745,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       // Independent recordings below can still recover either mapping.
     }
     if (Mapped) {
-      Out << Ordinary;
+      Write(Ordinary);
       return true;
     }
     // A failed combined proof must not lose a definition or instruction map
@@ -7751,7 +7775,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   } catch (const std::exception &) {
     // Missing navigation evidence leaves the successful source and library map.
   }
-  Out << Ordinary;
+  Write(Ordinary);
   return true;
 }
 

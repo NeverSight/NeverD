@@ -242,6 +242,38 @@ TEST(LLVMCValues, UnsupportedSymbolConstantsCannotBecomeNullAddresses) {
                std::runtime_error);
 }
 
+TEST(LLVMCValues, AScalarNaNRetainsItsPayloadInGeneratedC) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("scalar-payload", Context);
+  llvm::IRBuilder<> IR(Context);
+  auto *F = llvm::Function::Create(
+      llvm::FunctionType::get(IR.getFloatTy(), false),
+      llvm::Function::ExternalLinkage, "sample_value", Module);
+  IR.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+  IR.CreateRet(llvm::ConstantFP::get(
+      Context,
+      llvm::APFloat(llvm::APFloat::IEEEsingle(), llvm::APInt(32, 0x7fc03456))));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, Options));
+  EXPECT_NE(Text.find("__builtin_bit_cast(float,"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("#define __builtin_bit_cast"), std::string::npos) << Text;
+  Text += R"c(
+int main(void) {
+  float value = sample_value();
+  uint32_t word;
+  __builtin_memcpy(&word, &value, sizeof word);
+  return word != UINT32_C(0x7fc03456);
+}
+)c";
+  compileAndRun(Text);
+  if (auto GCC = llvm::sys::findProgramByName("gcc"))
+    compileAndRun(Text, *GCC);
+}
+
 TEST(LLVMCValues, FloatingVectorConstantsPreserveExactBitsInC) {
   for (bool Double : {false, true})
     compileAndRun(floatingVectorConstantSource(Double));

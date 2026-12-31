@@ -11,6 +11,7 @@
 #define NEVERD_BACKEND_MIPS_MIPSINSTRUCTIONMODESOURCE_H
 
 #include "neverd/Common.h"
+#include "neverd/backend/c/BitCast.h"
 #include "neverd/loader/BinaryImageModel.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -20,6 +21,10 @@
 #include <stdexcept>
 
 namespace neverd::mips {
+
+// Keep the original spellings for users of the MIPS source interface.
+using c_bit_cast::BitCastCallPrefix;
+using c_bit_cast::BitCastCPrelude;
 
 #define MIPS_SOURCE_MODE(Name, Feature, Exclude, Attribute)
 #define MIPS_SOURCE_TEXT(Name, Value)                                          \

@@ -78,6 +78,7 @@
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/BitCast.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
@@ -729,10 +730,9 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   }
   // The bodies already exist here. Pure integer requests need no GCC bit
   // copy helper; keep their cached source payload as small as before.
-  if (isMIPS(Opts.TheArch) &&
-      (llvm::StringRef(Rest).contains(mips::BitCastCallPrefix) ||
-       llvm::StringRef(Records).contains(mips::BitCastCallPrefix)))
-    OS << mips::BitCastCPrelude;
+  if (llvm::StringRef(Rest).contains(c_bit_cast::BitCastCallPrefix) ||
+      llvm::StringRef(Records).contains(c_bit_cast::BitCastCallPrefix))
+    OS << c_bit_cast::BitCastCPrelude;
   // A 16-byte integer spelled by its type, as a frame record's member is, is
   // `__int128`. Targets without that compiler type use C23 _BitInt, as in
   // HighC. Pointer width alone cannot distinguish n32 from a 32-bit ISA.
