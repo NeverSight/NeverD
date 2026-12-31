@@ -213,7 +213,9 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
                                  const llvm::DataLayout &Layout,
                                  const llvm::Instruction *Context,
                                  const llvm::DominatorTree &Dominators,
-                                 Arch Architecture) {
+                                 const CEmitterOptions &Options,
+                                 const auto &VectorGathers) {
+  const Arch Architecture = Options.TheArch;
   std::vector<const llvm::Value *> Work{Root}, Anchors;
   std::set<const llvm::Value *> Seen, Defined;
   std::map<const llvm::Value *, std::vector<const llvm::Value *>> Users;
@@ -236,6 +238,20 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
            {Exchange->getCompareOperand(), Exchange->getNewValOperand()}) {
         Users[Input].push_back(Value);
         Work.push_back(Input);
+      }
+      continue;
+    }
+    // A complete gather is printed as one C vector literal. Prove the
+    // scalar expressions it actually reads, even for overwritten seeds.
+    // A partial assembly has no such projection.
+    if (const auto *Insert = llvm::dyn_cast<llvm::InsertElementInst>(Value)) {
+      const auto Gather = VectorGathers.find(Insert);
+      if (Gather == VectorGathers.end() || Work.size() > Budget ||
+          Gather->second.size() > Budget - Work.size())
+        return false;
+      for (const auto *Lane : Gather->second) {
+        Users[Lane].push_back(Value);
+        Work.push_back(Lane);
       }
       continue;
     }
@@ -304,8 +320,16 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     }
     if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value)) {
       const auto *Callee = Call->getCalledFunction();
+      // A direct call to an ordinary Win64 function on its native target
+      // captures its scalar result just like a C call. The operands still
+      // need their own proofs below.
+      const bool NativeWin64 =
+          Architecture == Arch::X64 && Options.Format == BinaryFormat::COFF &&
+          Call->getCallingConv() == llvm::CallingConv::Win64 &&
+          llvm::isa<llvm::CallInst>(Call) && Callee && !Callee->isIntrinsic() &&
+          Callee->getCallingConv() == Call->getCallingConv();
       if (Call->hasOperandBundles() ||
-          Call->getCallingConv() != llvm::CallingConv::C)
+          (Call->getCallingConv() != llvm::CallingConv::C && !NativeWin64))
         return false;
       // An invoke defines its scalar result only along its normal edge.
       // writeInvokedCall assigns it there just as for an ordinary call.
@@ -418,9 +442,16 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     // One member of a call's result is part of the bit pattern the call
     // returned. As for a scalar result, the arguments need their own proof.
     if (llvm::isa<llvm::ExtractValueInst, llvm::ExtractElementInst>(Inst)) {
-      if (const auto *Index = llvm::dyn_cast<llvm::ExtractElementInst>(Inst);
-          Index && !llvm::isa<llvm::ConstantInt>(Index->getIndexOperand()))
-        return false;
+      if (const auto *Extract =
+              llvm::dyn_cast<llvm::ExtractElementInst>(Inst)) {
+        const auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(
+            Extract->getVectorOperandType());
+        const auto *Index =
+            llvm::dyn_cast<llvm::ConstantInt>(Extract->getIndexOperand());
+        if (!Vector || !Index ||
+            Index->getValue().uge(Vector->getNumElements()))
+          return false;
+      }
       const auto AddResult = [&](const llvm::Value *Producer) {
         const auto *Call = llvm::dyn_cast<llvm::CallInst>(Producer);
         if (!Call || Call->hasOperandBundles() ||
@@ -2046,7 +2077,7 @@ void LLVMCWriter::writeInstructionImpl(
           llvm::isGuaranteedNotToBeUndefOrPoison(Value, nullptr, Freeze,
                                                  &Dominators) ||
           freezeHasDefinedCProjection(Value, CurMod->getDataLayout(), Freeze,
-                                      Dominators, Opts.TheArch)) {
+                                      Dominators, Opts, VectorGathers)) {
         emitIndent(Indent);
         OS << Name << " = " << (ChooseZero ? "0" : valueStr(Value)) << ";\n";
         return;
