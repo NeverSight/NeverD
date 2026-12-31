@@ -17421,6 +17421,12 @@ original prototype, record storage, addresses, missing machine state or native
 rewriting contracts. Portable qualifiers and callback signatures remain owned
 by their existing declarations.
 
+An inferred pointer can outlive an address calculation in HighIR. When a
+right shift of that pointer is compared with an integer field, HighC keeps
+the shifted bits at the source width instead of casting them back to a
+pointer. This applies to either operand of equality and inequality, not to
+comparisons of two pointers or ordinary pointer/null tests.
+
 Already selected local bodies can carry these proven pointees back through
 acyclic wrapper chains. The pipeline indexes their call dependencies once,
 limits use graphs to callers connected to declared evidence, and runs each

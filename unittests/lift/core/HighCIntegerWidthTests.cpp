@@ -944,6 +944,18 @@ TEST(HighCIntegerWidths, IntegerUseOfPointerShiftKeepsUnsignedProduct) {
                              : HighExpr::makeBinop(NdOp::INT_ADD, Delta, Shift);
     Result->Type = Word;
     returnValue(Offset, Result);
+
+    // A packed address field is also an integer when compared to a mask
+    // result. Cover both operand orders and both equality operators.
+    auto &Compare = Functions.emplace_back();
+    Compare.Name = Arithmetic ? "asr_ne" : "lsr_eq";
+    Compare.ReturnType = NdType::makeInt(4, false);
+    Compare.Params = {{"arg0", Pointer}, {"arg1", Word}, {"arg2", Word}};
+    auto Field = parameter(2, Word);
+    returnValue(Compare,
+                Arithmetic
+                    ? HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Field, Bits)
+                    : HighExpr::makeBinop(NdOp::INT_EQUAL, Bits, Field));
   }
   const std::string Source = emitFunctions(Functions) + R"(
 int main(void) {
@@ -961,14 +973,19 @@ int main(void) {
       if (asr_low((void *)(uintptr_t)v, n) != (uint32_t)signed_bits) return 4;
       if (lsr_offset((void *)(uintptr_t)v, n) != logical + 256) return 5;
       if (asr_offset((void *)(uintptr_t)v, n) != signed_bits - 256) return 6;
+      if (!lsr_eq((void *)(uintptr_t)v, n, logical)) return 7;
+      if (lsr_eq((void *)(uintptr_t)v, n, logical ^ 1)) return 8;
+      if (asr_ne((void *)(uintptr_t)v, n, signed_bits)) return 9;
+      if (!asr_ne((void *)(uintptr_t)v, n, signed_bits ^ 1)) return 10;
     }
   }
   return 0;
 }
 )";
   for (llvm::StringRef Optimization : {"-O0", "-O2"})
-    compileAndExecute(Source, true, true, Optimization,
-                      {"-Werror=pointer-to-int-cast"});
+    compileAndExecute(
+        Source, true, true, Optimization,
+        {"-Werror=pointer-to-int-cast", "-Werror=pointer-integer-compare"});
 }
 
 TEST(HighCIntegerWidths, ConcatAndLeftShiftExecuteWithoutSignedShiftUB) {

@@ -259,9 +259,17 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
       IntegerViewOperands.erase(Source);
     return Text;
   }
-  // Integer arithmetic and bitwise operators cannot take an array operand;
-  // a string literal among the operands contributes its address.
   switch (E.Op) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL: {
+    const auto &Left = E.Operands[0]->Type;
+    const auto &Right = E.Operands[1]->Type;
+    if (!Left || !Right ||
+        !((Left->Kind == NdTypeKind::Ptr && Right->Kind == NdTypeKind::Int) ||
+          (Right->Kind == NdTypeKind::Ptr && Left->Kind == NdTypeKind::Int)))
+      return renderBinOpOperands(E, ParentPrec);
+    break;
+  }
   case NdOp::INT_AND:
   case NdOp::INT_OR:
   case NdOp::INT_XOR:
@@ -279,11 +287,15 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   default:
     return renderBinOpOperands(E, ParentPrec);
   }
+  // Only arithmetic and bitwise operators require an integer address for
+  // a string literal. Comparisons keep the ordinary literal and null rules.
+  const bool Equality = E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL;
   llvm::SmallVector<const HighExpr *, 2> Added;
-  for (const auto &Operand : E.Operands)
-    if (Operand && Operand->Kind == ExprKind::Const &&
-        LiteralAddressOperands.insert(Operand.get()).second)
-      Added.push_back(Operand.get());
+  if (!Equality)
+    for (const auto &Operand : E.Operands)
+      if (Operand && Operand->Kind == ExprKind::Const &&
+          LiteralAddressOperands.insert(Operand.get()).second)
+        Added.push_back(Operand.get());
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer, so a frame slot address used by one is an integer there.
   llvm::SmallVector<const HighExpr *, 2> IntegerViews;
@@ -291,7 +303,7 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
     if (!Operand)
       continue;
     const HighExpr *Source = Operand.get();
-    if (E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB) {
+    if (Equality || E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB) {
       // Keep genuine addresses, but a shifted pointer supplies machine
       // bits, not a C element offset or a pointer to an incomplete record.
       if (!Source->Type || Source->Type->Kind != NdTypeKind::Ptr)
