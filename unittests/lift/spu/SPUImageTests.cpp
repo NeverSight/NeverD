@@ -649,6 +649,61 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, ConditionalHaltsKeepTheFallthroughAndTheOldTarget) {
+  ImageFile File;
+  File.instructions({// heq $3,$3,$4; ai $3,$3,9; bi $0
+                     0x7b010183, 0x1c024183, 0x35000000,
+                     // hgti $3,$3,0; ai $3,$3,9; bi $0
+                     0x4f000183, 0x1c024183, 0x35000000,
+                     // hlgti $3,$3,-2; ai $3,$3,9; bi $0
+                     0x5fff8183, 0x1c024183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "on_equal");
+  addFunction(*Image, 12, 12, "on_positive");
+  addFunction(*Image, 24, 12, "on_max");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+static jmp_buf stopped;
+static unsigned halts;
+void neverd_spu_halt_if(unsigned condition) {
+    if (condition) {
+        ++halts;
+        longjmp(stopped, 1);
+    }
+}
+int main(void) {
+    if (on_equal(1, 2) != 10 || on_positive(-1) != 8 ||
+        on_max(-2) != 7 || halts)
+        return 1;
+    if (!setjmp(stopped)) {
+        on_equal(5, 5);
+        return 2;
+    }
+    if (!setjmp(stopped)) {
+        on_positive(4);
+        return 3;
+    }
+    if (!setjmp(stopped)) {
+        on_max(-1);
+        return 4;
+    }
+    return halts == 3 ? 0 : 5;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, CellMailboxesTransferOnlyThePreferredWord) {
   ImageFile File;
   File.instructions({// wrch $ch28,$3; wrch $ch30,$4; il $3,42; bi $0

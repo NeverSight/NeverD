@@ -215,6 +215,28 @@ struct State : IntegerLiftState {
       // The encoded registers constrain scheduling only.
       emitVoidIntrinsic(Intrinsic::SPUStopD);
       return true;
+    case Opcode::HEQ:
+    case Opcode::HEQI:
+    case Opcode::HGT:
+    case Opcode::HGTI:
+    case Opcode::HLGT:
+    case Opcode::HLGTI: {
+      // ISA section 7. All three immediate forms sign-extend I10,
+      // including the unsigned comparison. RT is a scheduling hint.
+      const auto A = lane(D.ra());
+      const auto B =
+          D.format() == Format::RI10 ? imm(D.signed10()) : lane(D.rb());
+      const auto Code = D.opcode();
+      const auto Test =
+          Code == Opcode::HEQ || Code == Opcode::HEQI   ? NdOp::INT_EQUAL
+          : Code == Opcode::HGT || Code == Opcode::HGTI ? NdOp::INT_SLESS
+                                                        : NdOp::INT_LESS;
+      // The environment decides when a requested halt takes effect.
+      // There is a normal fallthrough when the predicate is false.
+      const auto Halt = op(Test, B, A, 1);
+      emitVoidIntrinsic(Intrinsic::SPUHaltIf, {resize(Halt, kWordBytes)});
+      return true;
+    }
     case Opcode::SYNC:
       emitVoidIntrinsic(D.synchronizesChannels() ? Intrinsic::SPUChannelSync
                                                  : Intrinsic::SPUSync);

@@ -165,6 +165,20 @@ TEST(FastSPU, ControlEffectsStopBeforeAnUnreachableInstruction) {
   }
 }
 
+TEST(FastSPU, AConditionalHaltDoesNotEndItsSuccessfulPath) {
+  // heq $3,$3,$4; ai $3,$3,9; bi $0
+  const auto Image = spuWords({0x7b010183, 0x1c024183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "check"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 3u) << Out;
+  EXPECT_NE(Out.find("check(uint32_t r3, uint32_t r4)"), std::string::npos)
+      << Out;
+  const auto Return = Out.find("return ");
+  ASSERT_NE(Return, std::string::npos) << Out;
+  EXPECT_LT(Out.find("neverd_spu_halt_if("), Return) << Out;
+}
+
 TEST(FastSPU, AnUnspecifiedChannelWidthKeepsTheWholeRegister) {
   // wrch $ch126,$3; stop 0x102; invalid encoding
   const auto Image = spuWords({0x21a03f03, 0x00000102, 0x01a04000});

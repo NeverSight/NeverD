@@ -830,6 +830,12 @@ bool NdOpEmulator::stepWithState(
       if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
+      if (Id == Intrinsic::SPUHaltIf) {
+        const auto &Halt = Op.Inputs[1];
+        return !isAddressProvenance(Halt.Provenance) &&
+               knownOperandBytes(Halt, 0, spu::kWordBytes) &&
+               static_cast<uint32_t>(readOperand(Halt)) == 0;
+      }
       if (E->LaneBytes) {
         auto Status = getRegisterBytes(spu::kFPSCR);
         spu::ArithmeticInputs Operands{};

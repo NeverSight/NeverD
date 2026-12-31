@@ -2238,11 +2238,11 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
                                                 : "unsigned __int128";
       OS << (E.terminates() ? "extern _Noreturn " : "extern ") << Result << " "
          << Name << "(";
-      if (E.Selector)
+      if (E.takesWord())
         OS << "unsigned int";
       for (unsigned I = 0; I < E.Quadwords; ++I)
-        OS << (E.Selector || I ? ", " : "") << "unsigned __int128";
-      if (!E.Selector && !E.Quadwords)
+        OS << (E.takesWord() || I ? ", " : "") << "unsigned __int128";
+      if (!E.takesWord() && !E.Quadwords)
         OS << "void";
       OS << ");\n";
     }

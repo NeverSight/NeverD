@@ -385,11 +385,13 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     llvm::SmallVector<llvm::Value *, 2> Args;
     if (E->Selector)
       Args.push_back(Builder.getInt32(Op.Inputs[1].ConstVal));
-    for (unsigned I = 0; I < E->Quadwords; ++I) {
-      const auto &Data = Op.Inputs[1 + E->Selector + I];
+    // The effect shape already checked each operand's width. Preserve
+    // computed word predicates as well as whole register inputs.
+    for (unsigned I = 1 + E->Selector; I < Op.NumInputs; ++I) {
+      const auto &Data = Op.Inputs[I];
       rejectEscapingAddressFragment(Data, "SPU state");
       auto *V = getVar(Data, Builder);
-      if (!V->getType()->isIntegerTy(spu::kQuadwordBytes * 8))
+      if (!V->getType()->isIntegerTy(Data.Size * 8))
         return refuseUnhandled();
       Args.push_back(V);
     }

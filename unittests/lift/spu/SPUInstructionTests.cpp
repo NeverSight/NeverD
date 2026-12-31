@@ -894,6 +894,46 @@ TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
   }
 }
 
+TEST_F(SPUInstruction, ConditionalHaltsReadOnlyThePreferredWords) {
+  // RT is a false target. An untaken halt can execute in isolation. A
+  // taken one needs a device to decide when execution actually stops.
+  auto check = [&](uint32_t Word, uint32_t A, uint32_t B, bool Halt) {
+    SCOPED_TRACE(Word);
+    SCOPED_TRACE(A);
+    set(3, {A, 11, 13, 17});
+    set(4, {B, 5, 7, 19});
+    set(7, {1, 2, 3, 4});
+    translate(Word);
+    ASSERT_FALSE(spu::control(I).terminates());
+    unsigned Effects = 0;
+    for (const auto &Op : Ops) {
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        ++Effects;
+        EXPECT_FALSE(isArchitecturalNoReturn(Op));
+        EXPECT_EQ(CPU.step(Op), !Halt);
+      } else {
+        ASSERT_TRUE(CPU.step(Op));
+      }
+    }
+    EXPECT_EQ(Effects, 1u);
+    expect(3, {A, 11, 13, 17});
+    expect(4, {B, 5, 7, 19});
+    expect(7, {1, 2, 3, 4});
+  };
+  check(0x7b010187, 5, 5, true); // heq
+  check(0x7b010187, 5, 6, false);
+  check(0x4b010187, ~0u, 1, false); // hgt
+  check(0x4b010187, 1, ~0u, true);
+  check(0x5b010187, ~0u, 1, true); // hlgt
+  check(0x5b010187, 1, ~0u, false);
+  check(0x7fffc187, ~0u, 0, true); // heqi -1
+  check(0x7fffc187, 1023, 0, false);
+  check(0x4f800187, 1, 0, true); // hgti -512
+  check(0x4f800187, 0xfffffe00, 0, false);
+  check(0x5f800187, 1, 0, false); // hlgti -512
+  check(0x5f800187, 0xfffffe01, 0, true);
+}
+
 TEST_F(SPUInstruction, ControlEffectsNeedAnEnvironment) {
   set(3, {1, 2, 3, 4});
   for (uint32_t Word : {0x00600000u, 0x00400000u, 0x00500000u, 0x01800283u,
@@ -929,7 +969,7 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0x35080000u, 0x35640182u, 0x35400200u, 0x7f800200u}) {
+  for (uint32_t Word : {0x35080000u, 0x35640182u, 0x35400200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
     llvm::support::endian::write32be(Code.data(), Word);

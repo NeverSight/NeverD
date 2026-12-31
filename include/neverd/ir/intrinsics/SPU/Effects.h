@@ -33,6 +33,12 @@ struct Effect {
     return Id == Intrinsic::SPUStop || Id == Intrinsic::SPUStopD;
   }
 
+  // A halt predicate is a computed word. Unlike a channel number or
+  // signal code, its value need not be known at translation time.
+  constexpr bool takesWord() const {
+    return Selector || Id == Intrinsic::SPUHaltIf;
+  }
+
   // STOP has a 14-bit signal. Channel and special register numbers
   // occupy the 7-bit RA field instead.
   constexpr bool acceptsSelector(uint64_t Value) const {
@@ -43,19 +49,20 @@ struct Effect {
   template <typename Operation, typename ReadConstant>
   bool matches(Arch A, const Operation &Op, ReadConstant Bits) const {
     if (A != Arch::SPU || Op.Opcode != NdOp::INTRINSIC ||
-        Op.NumInputs != 1u + Selector + Quadwords ||
+        Op.NumInputs != 1u + takesWord() + Quadwords ||
         Op.Output.Size != ResultBytes ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
         Bits(Op.Inputs[0]) != static_cast<uint64_t>(Id))
       return false;
+    if (takesWord() && Op.Inputs[1].Size != kWordBytes)
+      return false;
     if (Selector &&
-        (!Op.Inputs[1].isConst() || Op.Inputs[1].Size != sizeof(uint32_t) ||
-         !acceptsSelector(Bits(Op.Inputs[1]))))
+        (!Op.Inputs[1].isConst() || !acceptsSelector(Bits(Op.Inputs[1]))))
       return false;
     for (unsigned I = 0; I < Quadwords; ++I)
-      if (Op.Inputs[1 + Selector + I].Size != kQuadwordBytes)
+      if (Op.Inputs[1 + takesWord() + I].Size != kQuadwordBytes)
         return false;
     return true;
   }

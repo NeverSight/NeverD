@@ -3533,14 +3533,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     }
     if (const auto Effect = spu::effect(E.IntrinsicId)) {
       if (Opts.TheArch != Arch::SPU || !E.IntrinsicOutputs.empty() ||
-          E.Operands.size() != unsigned(Effect->Selector) + Effect->Quadwords ||
+          E.Operands.size() !=
+              unsigned(Effect->takesWord()) + Effect->Quadwords ||
           (E.Type ? E.Type->Size : 0) != Effect->ResultBytes ||
+          (Effect->takesWord() && !E.Operands[0]) ||
           (Effect->Selector &&
-           (!E.Operands[0] || E.Operands[0]->Kind != ExprKind::Const ||
-            !Effect->acceptsSelector(E.Operands[0]->ConstVal))))
+           (E.Operands[0]->Kind != ExprKind::Const ||
+            !Effect->acceptsSelector(E.Operands[0]->ConstVal))) ||
+          (Effect->takesWord() && !Effect->Selector &&
+           (!E.Operands[0]->Type ||
+            E.Operands[0]->Type->Size != spu::kWordBytes)))
         throw std::runtime_error("invalid SPU instruction effect");
       for (unsigned I = 0; I < Effect->Quadwords; ++I) {
-        const auto &Data = E.Operands[Effect->Selector + I];
+        const auto &Data = E.Operands[Effect->takesWord() + I];
         if (!Data || !Data->Type || Data->Type->Size != spu::kQuadwordBytes)
           throw std::runtime_error("invalid SPU quadword input");
       }
