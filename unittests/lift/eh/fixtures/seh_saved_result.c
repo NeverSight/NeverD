@@ -72,6 +72,22 @@ NOINLINE Word send(Word A, Word B, Word C, Word D, Routine Fn,
   return Value + 1;
 }
 
+NOINLINE Word checked_sum(Word A, Word B, Word C, Word D, Routine Fn,
+                          const volatile Word *Address) {
+  Word Value = Fn(A, B, C, D);
+  if (Value >> 63)
+    return Value;
+  return Value + *Address;
+}
+
+NOINLINE Word checked_send(Word A, Word B, Word C, Word D, Routine Fn,
+                           volatile Word *Out) {
+  Word Value = Fn(A, B, C, D);
+  if (!(Value >> 63))
+    *Out = Value;
+  return Value;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -135,6 +151,18 @@ int main(void) {
          (unsigned)(SentBack >> 32), (unsigned)Written,
          (unsigned)(Written >> 32), (unsigned)AlsoSent, (unsigned)Slot,
          (unsigned)Saved);
+  Word Combined = checked_sum(0x500000007ULL, 0x40000000dULL, 0x100000011ULL,
+                              0x700000013ULL, change, &Saved);
+  Word Alone = checked_sum(12, 0x8000000000000009ULL, 1, 5, change, 0);
+  printf("%u %u %u %u %u\n", (unsigned)Combined, (unsigned)(Combined >> 32),
+         (unsigned)Alone, (unsigned)(Alone >> 32), (unsigned)Saved);
+  Word Reported =
+      checked_send(13, 0x200000007ULL, 0x90000000bULL, 17, change, &Saved);
+  Word Stored = Saved;
+  Word Ignored = checked_send(12, 0x8000000000000005ULL, 2, 7, change, 0);
+  printf("%u %u %u %u %u %u %u\n", (unsigned)Reported,
+         (unsigned)(Reported >> 32), (unsigned)Stored, (unsigned)(Stored >> 32),
+         (unsigned)Ignored, (unsigned)(Ignored >> 32), (unsigned)Saved);
   return 0;
 }
 

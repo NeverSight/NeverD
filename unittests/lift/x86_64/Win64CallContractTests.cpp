@@ -2623,6 +2623,61 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   EXPECT_FALSE(Forwards([](auto &) {}));
   Block.ExceptionalSuccs.clear();
 
+  // Insert a sign test just after the call. The update falls through
+  // to the release, which also receives the edge that skips the access.
+  const auto Guarded = [&](size_t Common, auto Change) {
+    LowFunc Other = Func;
+    Other.Blocks.resize(3);
+    auto &Entry = Other.Blocks[0];
+    auto &Step = Other.Blocks[1];
+    auto &Done = Other.Blocks[2];
+    Step.Id = 1;
+    Done.Id = 2;
+    Entry.EndAddr = Step.StartAddr = Text + 19;
+    Step.EndAddr = Done.StartAddr = Text + 25;
+    Done.EndAddr = Text + 31;
+    Entry.Succs = {Step.Id, Done.Id};
+    Step.Preds = {Entry.Id};
+    Step.Succs = {Done.Id};
+    Done.Preds = {Entry.Id, Step.Id};
+    Entry.Ops.resize(Call + 1);
+    const auto SF = NdVar::reg(x86reg::SF, 1);
+    Entry.Ops.push_back({.Opcode = NdOp::INT_SLESS,
+                         .Output = SF,
+                         .Inputs = {RAX, NdVar::scalar(0, 8)},
+                         .NumInputs = 2,
+                         .Addr = Text + 14});
+    Entry.Ops.push_back({.Opcode = NdOp::COND_BR,
+                         .Inputs = {NdVar::address(Done.StartAddr, 8), SF},
+                         .NumInputs = 2,
+                         .Addr = Text + 17});
+    for (size_t I = Base; I < Block.Ops.size(); ++I) {
+      auto Op = Block.Ops[I];
+      Op.Addr += 5;
+      (I < Common ? Step : Done).Ops.push_back(Op);
+    }
+    Change(Other);
+    return localRegisterEffect(Image, Other).ForwardsArguments;
+  };
+  EXPECT_TRUE(Guarded(Release, [](auto &) {}));
+  EXPECT_FALSE(Guarded(Release, [](auto &F) {
+    F.ModuleAnalysisRoots.insert(F.Blocks[1].StartAddr);
+  }));
+  EXPECT_FALSE(Guarded(
+      Release, [](auto &F) { F.Blocks[2].ExceptionalPreds.emplace_back(); }));
+  EXPECT_FALSE(Guarded(Release, [](auto &F) {
+    auto &Step = F.Blocks[1].Ops;
+    auto &Done = F.Blocks[2].Ops;
+    Step.push_back(Done.front());
+    Done.erase(Done.begin());
+  }));
+  EXPECT_FALSE(Guarded(Release, [](auto &F) {
+    auto &Entry = F.Blocks[0].Ops;
+    Entry.insert(Entry.end() - 2, F.Blocks[2].Ops.front());
+  }));
+  EXPECT_FALSE(Guarded(
+      Release, [&](auto &F) { F.Blocks[2].Ops.front().Inputs[1] = Word; }));
+
   // The same saved pointer can receive the callback's result. Replace
   // MOV RCX, [RSI] and ADD RAX, RCX with MOV [RSI], RAX and INC RAX.
   auto &Ops = Block.Ops;
@@ -2632,6 +2687,9 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   Write.addInput(RAX);
   Ops[Update].Inputs[1] = NdVar::scalar(1, 8);
   Ops.erase(Ops.begin() + Read + 1);
+  EXPECT_TRUE(Guarded(Release - 1, [](auto &) {}));
+  EXPECT_FALSE(Guarded(Release - 1,
+                       [&](auto &F) { F.Blocks[1].Ops[1].Inputs[1] = RCX; }));
   EXPECT_TRUE(Forwards([](auto &) {}));
   EXPECT_TRUE(Forwards([&](auto &O) {
     O[Read].Inputs[0] = RSI;
@@ -2654,6 +2712,115 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
     auto Extra = O[Read];
     O.insert(O.begin() + Read, Extra);
   }));
+}
+
+TEST(Win64CallContract, AResultTestCanGuardTheLoadOfThePointerItself) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto SP = NdVar::reg(x86reg::RSP, 8);
+  const auto SF = NdVar::reg(x86reg::SF, 1);
+  const auto A = NdVar::tmp(0x10000, 8);
+  const auto B = NdVar::tmp(0x10008, 8);
+  const auto Frame = NdVar::scalar(40, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  Func.Blocks.resize(3);
+  auto &Entry = Func.Blocks[0], &Step = Func.Blocks[1], &Done = Func.Blocks[2];
+  Entry.Id = 0;
+  Step.Id = 1;
+  Done.Id = 2;
+  Entry.StartAddr = Text;
+  Entry.EndAddr = Step.StartAddr = Text + 13;
+  Step.EndAddr = Done.StartAddr = Text + 24;
+  Done.EndAddr = Text + 29;
+  Entry.Succs = {Step.Id, Done.Id};
+  Step.Preds = {Entry.Id};
+  Step.Succs = {Done.Id};
+  Done.Preds = {Step.Id, Entry.Id};
+  auto Emit = [&](LowBlock &Block, unsigned Offset, NdOp Opcode, NdVar Out,
+                  std::initializer_list<NdVar> Inputs) {
+    auto &Op = Block.Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Block.StartAddr + Offset;
+    Op.Output = Out;
+    for (auto Input : Inputs)
+      Op.addInput(Input);
+  };
+  Emit(Entry, 0, NdOp::INT_SUB, SP, {SP, Frame});
+  Emit(Entry, 4, NdOp::INT_ADD, A, {SP, NdVar::scalar(80, 8)});
+  Emit(Entry, 4, NdOp::LOAD, B, {A});
+  Emit(Entry, 4, NdOp::INDIR_CALL, RAX, {B});
+  Emit(Entry, 8, NdOp::INT_SLESS, SF, {RAX, NdVar::scalar(0, 8)});
+  Emit(Entry, 11, NdOp::COND_BR, {}, {NdVar::address(Done.StartAddr, 8), SF});
+  // Neither the pointer nor its pointee is read on the taken path.
+  Emit(Step, 0, NdOp::COPY, A, {SP});
+  Emit(Step, 0, NdOp::INT_ADD, A, {A, NdVar::scalar(88, 8)});
+  Emit(Step, 0, NdOp::LOAD, B, {A});
+  Emit(Step, 0, NdOp::COPY, RCX, {B});
+  Emit(Step, 5, NdOp::COPY, A, {RCX});
+  Emit(Step, 5, NdOp::LOAD, B, {A});
+  Emit(Step, 5, NdOp::COPY, RCX, {B});
+  Emit(Step, 8, NdOp::INT_ADD, RAX, {RAX, RCX});
+  Emit(Done, 0, NdOp::INT_ADD, SP, {SP, Frame});
+  Emit(Done, 4, NdOp::RETURN, {}, {RAX});
+  const auto Forwards = [&](auto Change) {
+    auto Other = Func;
+    Change(Other.Blocks[1].Ops);
+    return localRegisterEffect(Image, Other).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_TRUE(Forwards([&](auto &O) {
+    O.resize(5);
+    O.emplace_back() = {.Opcode = NdOp::STORE,
+                        .Inputs = {A, RAX},
+                        .NumInputs = 2,
+                        .Addr = Step.StartAddr + 5};
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[0].Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[1].Inputs[1] = Frame; }));
+  EXPECT_FALSE(
+      Forwards([](auto &O) { O[1].Inputs[1] = NdVar::scalar(87, 8); }));
+  EXPECT_FALSE(
+      Forwards([](auto &O) { O[1].Inputs[1] = NdVar::dataAddress(88, 8); }));
+  EXPECT_FALSE(Forwards([](auto &O) { O[2].Output.Size = 4; }));
+  EXPECT_FALSE(Forwards(
+      [](auto &O) { O[2].MemoryAddressSpace = NdMemoryAddressSpace::X86GS; }));
+  EXPECT_FALSE(Forwards(
+      [](auto &O) { O[2].MemoryOrdering = NdMemoryOrdering::Relaxed; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[2].Inputs[0] = SP; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[3].Inputs[0] = A; }));
+  EXPECT_FALSE(Forwards([](auto &O) { ++O[3].Addr; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[4].Inputs[0] = SP; }));
+  EXPECT_FALSE(Forwards([](auto &O) { O.resize(4); }));
+  EXPECT_FALSE(Forwards([](auto &O) { O.resize(5); }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O.push_back(Done.Ops.front()); }));
+  // A guard cannot also change the callback result before the access.
+  Entry.Ops.insert(Entry.Ops.end() - 2,
+                   LowOp{.Opcode = NdOp::INT_ADD,
+                         .Output = RAX,
+                         .Inputs = {RAX, NdVar::scalar(1, 8)},
+                         .NumInputs = 2,
+                         .Addr = Text + 8});
+  EXPECT_FALSE(Forwards([](auto &) {}));
+  Entry.Ops.erase(Entry.Ops.end() - 3);
+  Done.Ops.front().Inputs[1] = NdVar::scalar(32, 8);
+  EXPECT_FALSE(Forwards([](auto &) {}));
+  Done.Ops.front().Inputs[1] = Frame;
+
+  // The same load can also follow the call unconditionally.
+  Entry.Ops.resize(4);
+  Entry.Ops.insert(Entry.Ops.end(), Step.Ops.begin(), Step.Ops.end());
+  Entry.Ops.insert(Entry.Ops.end(), Done.Ops.begin(), Done.Ops.end());
+  Entry.Succs.clear();
+  Entry.EndAddr = Done.EndAddr;
+  Func.Blocks.resize(1);
+  EXPECT_TRUE(localRegisterEffect(Image, Func).ForwardsArguments);
+  Entry.Ops[5].Inputs[1] = Frame;
+  EXPECT_FALSE(localRegisterEffect(Image, Func).ForwardsArguments);
 }
 
 TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
