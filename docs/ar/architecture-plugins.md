@@ -193,25 +193,29 @@ python3 -c 'open("tiny-sub.bin", "xb").write(bytes.fromhex("10 29 21 01 ff"))'
 <!-- i18n-section: zenella -->
 ## مثال Zenella وحدوده
 
-ملف [zenella.py](../../pluginsdk/python/examples/zenella.py) مثال مستقل لـ NeverD يستند
-إلى دراسة التنسيقات والتعليمات في [Zenella v2.2.0 من Kaya Ercihan](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)
-بترخيص GPL-3.0-only. لا يستورد تنفيذ Binary Ninja ولا يوزّعه.
+يستخدم المحوّل [zenella.py](../../pluginsdk/python/examples/zenella.py) مفكك الترميز المرفق من [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) ‏(GPL-3.0-only). أبقِ المجلد [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) بجوار `examples` في حزمة Python SDK. سجّل المحوّل فقط، فلا حاجة إلى Binary Ninja.
 
-- المعماريتان `amd_zen1_ucode` و`amd_zen2_ucode`: التنسيق 0x8004 والحجم 0xc80 بايت.
-  تبدأ 64 حزمة عند 0x380، وفي كل منها أربع عمليات بعرض 64 بت وكلمة تسلسل بعرض 32 بت.
-  تقابل أسماء ROM من `uc_1fc0` إلى `uc_1fff` بدايات الحزم. يدعم المثال النقل وحالتي
-  الطرف في MOVXY وحساب الأعداد الصحيحة والحمل والاستلاف والمنطق والإزاحة والتدوير بمقدار
-  فوري محدود وبعض عمليات الذاكرة المقطّعة واختبار الأعلام والفروع المباشرة ضمن النطاق
-  وإجراءات التسلسل. تشغل الحالة 312 بايت: 32 سجلًا وست قواعد مقاطع بعرض ثمانية بايتات
-  لكل منها ومجموعتان من أربعة أعلام منطقية ببايت لكل علم. العلمان SF/OF مدخلان ولا
-  تُفترض الكتابة إليهما. يتوقف التحويل عند جهل تأثير الأعلام أو مقدار الإزاحة أو عند
-  اختيار MOVXY شرطي أو معدّلات غير ممثّلة أو انتقال إلى ROM خارج التعيين.
-- المعمارية `amd_zen5_ucode`: الحجم 0x3820 بايت. يحدد الحقل عند 0x322 في الترويسة
-  الثانية عرض المطابقة والقناع 0x8015 عند 0x420 أو عرض المرشحين المتسلسلين 0x8010
-  عند 0x418. تظهر الحقول المستنتجة وكلمات التسلسل المخزّنة فقط، دون استنتاج مخطط أو شيفرة شبه برمجية.
-- المعمارية `amd_prezen_ucode`: ثلاثيات K8/K10 بحجم 28 بايت ومعلومات معالجاتها،
-  للعرض الخطي فقط. تبدأ العناوين المنطقية عند 0x15000 لا عند إزاحة الملف 0x40.
+افتح الأمثلة عبر **ملف ← فتح**. للتحديث المضمّن أدخل إزاحة الترويسة داخل الملف. افتح تقارير الجلسة للقراءة فقط من **الإضافات ← Zenella**. تُعرض الجداول كبيانات ويُمسح التقرير عند تغيير الملف.
 
-يقرأ المحلّل سجلًا واحدًا من الإزاحة المحددة. يرفض التنسيقات المبتورة وتعارض المعمارية
-والمحتوى المشفّر في التنسيقات الحديثة. لا يتحقق من أصالة التحديثات ولا يعدّلها أو يثبّتها
-أو ينفّذها. تستخدم الاختبارات بيانات اصطناعية وليست اختبارات مطابقة للعتاد.
+- `amd_zen1_ucode` و`amd_zen2_ucode`: اختر أي حزمة من الحزم الـ 64 في قائمة الدوال. يتتبع مفتاح المسافة وF5 القفزات إلى الحزم السابقة أيضًا. يعرض `listing` توجيهات ZenUtils وسجلات المطابقة المنطقية الـ 44. تتضمن الحالة البالغة 392 بايت 32 سجلًا و16 عنوان أساس للمقاطع ومجموعتين من الأعلام. يُحوّل MOVXY الشرطي والإزاحة والدوران بمقدار متغير إلى LowIR. يتوقف الاسترجاع عند الآثار المجهولة أو SCL/SCR أو القفز إلى ROM خارجي.
+- `amd_prezen_ucode`: في K8/K10 قارن الثلاثيات المخزنة عند `0x40` بالنسخة المفكوكة عند `0x15000`. يعرض مفتاح المسافة التفرعات ومسارات المعالجات. تأثير العمليات في البيانات مجهول فلا يتوفر F5.
+- `amd_zen5_ucode`: يعرض `layout` و`structure` معرّف CPUID وجداول المطابقة والأقنعة والمعاملات المستنتجة وسلاسل NOP وقسم الإنهاء. يقدّم `flow` و`flow-detail` تقارير تجريبية عن الترتيب، وليسا مخطط تحكم أو شيفرة زائفة. يظل المحتوى المشفّر بلا تفسير.
+
+اترك خيارات المعالج فارغة لاستخدام تخطيط المحمّل (0x8015: ‏31+31 كلمة ويبدأ المتن عند 0x420، و0x8010: البحث عن قسمين متساويين). للمقارنة أعد الفتح بأحد الخيارات أدناه. في سطر الأوامر ضع النص نفسه بعد معرّف المعمارية والنقطتين. لا تثبّت الأمثلة الاصطناعية أي تحديث ولا تشغّله.
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+في إضافتك تحدّد `roots` المداخل المسمّاة في نطاق مشترك و`data_base` أساس البيانات المخزّنة و`reports` النصوص. عند `graph_only=True` يعني غياب المدخل في `transfers` الاستمرار، وتعني `()` التوقف، ويحدّد الزوج هدف القفزة ثم عنوان المتابعة. يفعّل التلميح `configuration` الدالة `load_configured`.

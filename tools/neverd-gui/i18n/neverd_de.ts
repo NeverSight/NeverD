@@ -8397,6 +8397,14 @@ Ursprüngliches Ziel: %1</translation>
         <translation> [Prozessor-Plug-in]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Prozessoroptionen</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Mit der Leertaste den Kontrollflussgraphen öffnen. Pseudocode ist nicht verfügbar.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>Prozessorvorgabe</translation>
     </message>

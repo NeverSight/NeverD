@@ -114,6 +114,25 @@ class ArchitectureIntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "0x3c8: .*unknown opcode"):
                 zen.analyze(data, view=view, entry=0x3c8, api=self.api)
 
+    def test_shared_entry_backward_branch_uses_real_pcs_and_entry_first(self):
+        data = bytearray(zen2_example())
+        data[0x390:0x398] = data[0x3ac:0x3b4]  # remove the forward edge
+        data[0x3c4:0x3c8] = (0x21fc0).to_bytes(4, "little")
+        report = Zenella().analyze(bytes(data), entry=0x3a4, view="report", api=self.api)
+        self.assertEqual([b["start"] for b in report["cfg"]], [0x3a4, 0x380])
+        self.assertEqual(report["cfg"][0]["successors"], (0x380,))
+        self.assertIn("uc_1fc1(", report["text"])
+
+    def test_zenella_condition_mux_and_register_counts(self):
+        for opcode in (0x40, 0x42, 0x44, 0x48, 0x4a, 0x4c, 0x4e, *range(0x92, 0x9d), 0x9e):
+            word = (opcode << 47) | (7 << 42) | (18 << 31) | (16 << 26) | (17 << 21)
+            data = bytearray(zen2_example())
+            data[0x3a4:0x3ac] = word.to_bytes(8, "little")
+            with self.subTest(opcode=hex(opcode)):
+                result = Zenella().analyze(bytes(data), entry=0x3a4, view="lowir", api=self.api)
+                self.assertIn("SELECT", result["text"])
+                self.assertEqual(result["decoded_bytes"], 36)
+
     def test_native_validator_accepts_the_modeled_scalar_forms_and_flags(self):
         zen = Zenella()
         demo = zen2_example()

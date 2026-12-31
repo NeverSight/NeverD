@@ -28,7 +28,10 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -98,6 +101,24 @@ private slots:
     dialog.setOptions(plugin, false, false);
     QCOMPARE(dialog.row(), -1);
     QVERIFY(!ok->isEnabled());
+  }
+
+  void processorConfigurationRoundTrips() {
+    QJsonObject row{{"loader", "plugin"},
+                    {"plugin", "Example"},
+                    {"processor", "custom"},
+                    {"loadable", true},
+                    {"configuration", "split=1:1"}};
+    LoadFileDialog dialog("image.bin", QJsonArray{row});
+    auto *edit = dialog.findChild<QLineEdit *>("processorConfiguration");
+    QVERIFY(edit && edit->isEnabled());
+    QCOMPARE(dialog.options().processor, QStringLiteral("custom"));
+    edit->setText("split=2:3");
+    QCOMPARE(dialog.options().processor, QStringLiteral("custom:split=2:3"));
+    row["processor"] = "custom:split=7:8";
+    dialog.setOptions(row, false, false);
+    QCOMPARE(dialog.row(), 0);
+    QCOMPARE(edit->text(), QStringLiteral("split=7:8"));
   }
 
   void registeredProcessorUsesTheWorkbench() {
@@ -327,11 +348,38 @@ private slots:
             sourceView()->text()->allText().contains("uc_1fc0("),
         OpenTimeoutMs);
 
+    // The live mapping owns read-only reports. Selecting one must not
+    // replace the active document or retain its contents on the next open.
+    // A closed dock owns the plugin actions; discover its menu via the
+    // actual menu bar, not by assuming a QObject parent for the dock.
+    QMenu *menu = nullptr;
+    for (auto *action : window->menuBar()->actions())
+      if (action->menu() &&
+          action->menu()->objectName() == "processPluginsMenu")
+        menu = action->menu();
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    QMenu *reports = nullptr;
+    for (auto *action : menu->actions())
+      if (action->menu() && action->menu()->objectName() == "processorReports")
+        reports = action->menu();
+    QVERIFY(reports && reports->menuAction()->isVisible());
+    for (auto *item : reports->actions())
+      if (item->text() == QStringLiteral("listing"))
+        item->trigger();
+    auto *report = window->findChild<QPlainTextEdit *>("processorReport");
+    QVERIFY(report && report->isReadOnly());
+    QVERIFY(report->toPlainText().contains(".match_reg 43 "));
+    QVERIFY(report->toPlainText().contains("; Slot 63 @ 0x1fff"));
+    QCOMPARE(session.architecture(), QStringLiteral("amd_zen2_ucode"));
+    capture(window, "report");
+
     // Tiny8 has no identifying header. Reopening a packed database must
     // restore its manual processor choice, not guess it from the bytes.
     window->openFile(database);
     QTRY_COMPARE_WITH_TIMEOUT(session.architecture(), manual, OpenTimeoutMs);
     QCOMPARE(session.entryAddress(), Address(0));
+    QVERIFY(report->toPlainText().isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(window->disassembly()->currentFunction(),
                               std::optional<Address>(0), OpenTimeoutMs);
   }

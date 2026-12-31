@@ -8397,6 +8397,14 @@ Cible d’origine : %1</translation>
         <translation> [extension de processeur]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Options du processeur</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Ouvrez le graphe de flot de contrôle avec Espace. Le pseudo-code n’est pas disponible.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>Par défaut du processeur</translation>
     </message>

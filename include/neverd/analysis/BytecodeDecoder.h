@@ -16,6 +16,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace neverd::analysis {
 
@@ -134,11 +135,14 @@ public:
   /// Straight-line instructions share blocks; control targets and call
   /// continuations are leaders. Each operation retains its instruction PC.
   /// Unresolved indirect branches and overlapping instruction ranges fail.
+  /// Start defaults to Entry. A caller declaring a shared code window can
+  /// explicitly admit earlier addresses without changing the entry block.
   /// Only reachable instructions are claimed; DecodedBytes is coverage, not
   /// a claim that unvisited bytes are padding. No native provenance is minted.
   llvm::Expected<BytecodeFunction>
   function(llvm::ArrayRef<uint8_t> Code, va_t Base, va_t Entry, va_t End,
-           llvm::StringRef Name, const BytecodeDecodeLimits &Limits = {}) const;
+           llvm::StringRef Name, const BytecodeDecodeLimits &Limits = {},
+           std::optional<va_t> Start = std::nullopt) const;
 
   const BytecodeProfile &profile() const { return Profile; }
 

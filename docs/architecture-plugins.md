@@ -210,29 +210,29 @@ with logical PCs. Keep the plugin initialized until all queries finish.
 <!-- i18n-section: zenella -->
 ## Zenella example and limits
 
-[zenella.py](../pluginsdk/python/examples/zenella.py) is an independent NeverD
-example based on format and instruction research from
-[Kaya Ercihan's Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)
-(GPL-3.0-only). It does not import or distribute the Binary Ninja implementation.
+The adapter [zenella.py](../pluginsdk/python/examples/zenella.py) uses the bundled decoder from [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) (GPL-3.0-only). Keep the [neverd_zenella](../pluginsdk/python/neverd_zenella/NOTICE) directory beside the examples in the Python SDK. No Binary Ninja installation is needed. Register only the adapter.
 
-- `amd_zen1_ucode` and `amd_zen2_ucode`: 0x8004 layout, 0xc80 bytes. The 64
-  packages at 0x380 each contain four 64-bit operations and a 32-bit sequence
-  word. ROM names `uc_1fc0` through `uc_1fff` map to package starts. The
-  example models moves, MOVXY endpoints, integer arithmetic, carry/borrow,
-  logic, bounded immediate shifts/rotates, selected segmented loads/stores,
-  flag tests, in-range direct branches and sequence actions. State: 32
-  eight-byte registers, six eight-byte segment bases and two sets of four
-  one-byte Boolean flags (312 bytes). SF/OF are inputs, not inferred writes.
-  Unknown flag effects, unproven counts, conditional MOVXY selection,
-  unmodeled modifiers and out-of-map ROM transfers stop lifting.
-- `amd_zen5_ucode`: 0x3820-byte inputs. The second-header selector at 0x322
-  selects the 0x8015 match/mask view at 0x420 or the 0x8010 serialized
-  candidate view at 0x418. Only inferred fields and stored sequence words
-  are shown; no control flow or pseudocode is inferred.
-- `amd_prezen_ucode`: K8/K10 28-byte triads and handler metadata, listing
-  only. Logical triad addresses start at 0x15000, not file offset 0x40.
+Open the generated files with **File → Open**. For an embedded update enter the header’s file offset. **Plugins → Zenella** opens read-only reports for the same session. The loader maps stored tables as data; switching files clears the report.
 
-The parser reads one record at the chosen offset. It refuses truncated
-layouts, conflicting architecture selections and encrypted modern bodies.
-It does not authenticate, modify, install or run updates. The tests exercise
-synthetic data, not a hardware conformance suite.
+- `amd_zen1_ucode`, `amd_zen2_ucode`: choose any of the 64 packages in Functions. Space and F5 follow reachable code, including earlier packages. `listing` shows ZenUtils directives and 44 logical match registers. The 392-byte state holds 32 registers, 16 segment bases and two flag banks. Conditional MOVXY, variable shifts and rotations use LowIR. Unknown operations or effects, including SCL/SCR and external ROM transfers, stop recovery rather than invent source.
+- `amd_prezen_ucode`: K8/K10. Compare the stored triads at `0x40` with their decoded mirror at `0x15000`. Space shows branch targets and handler paths. Data effects are unknown: no F5.
+- `amd_zen5_ucode`: inspect CPUID, match/mask tables, inferred operands, NOP runs and finalization in `layout` and `structure`. `flow` and `flow-detail` are experimental sequence-order reports, not a CFG or pseudocode. Encrypted bodies are opaque.
+
+Leave **Processor options** empty for the loader default (0x8015: 31+31 words, body at 0x420; 0x8010: searched equal split). To test a hypothesis, reopen with one of the options below. The CLI takes the same string after the architecture ID and a colon. These synthetic examples never install or execute updates.
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+For your own plugin, use `roots` for labeled entries sharing one mapped extent, `data_base` for stored regions, and `reports` for named text. With `graph_only=True`, supply `transfers`: omitted means fall through, `()` stops, and a pair gives target then fallthrough. A `configuration` hint enables `load_configured`.

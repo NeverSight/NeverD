@@ -8397,6 +8397,14 @@ Destinazione originale: %1</translation>
         <translation> [plug-in del processore]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Opzioni del processore</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Premi Spazio per aprire il grafo del flusso di controllo. Pseudocodice non disponibile.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>Predefinito del processore</translation>
     </message>

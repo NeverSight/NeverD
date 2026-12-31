@@ -198,26 +198,29 @@ Lassen Sie das Plugin bis zum Ende aller Abfragen initialisiert.
 <!-- i18n-section: zenella -->
 ## Beispiel Zenella und Grenzen
 
-[zenella.py](../../pluginsdk/python/examples/zenella.py) ist ein eigenständiges NeverD-Beispiel
-auf Grundlage der Format- und Befehlsanalyse aus [Kaya Ercihans Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)
-(GPL-3.0-only). Es importiert oder verbreitet die Binary-Ninja-Implementierung nicht.
+Der Adapter [zenella.py](../../pluginsdk/python/examples/zenella.py) verwendet den mitgelieferten Decoder von [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) (GPL-3.0-only). Belassen Sie das Verzeichnis [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) im Python-SDK neben `examples`. Registrieren Sie nur den Adapter. Binary Ninja ist nicht erforderlich.
 
-- `amd_zen1_ucode` und `amd_zen2_ucode`: Format 0x8004, 0xc80 Bytes. Ab 0x380 enthalten
-  64 Pakete je vier 64-Bit-Operationen und ein 32-Bit-Sequenzwort. Die ROM-Namen `uc_1fc0` bis
-  `uc_1fff` bezeichnen Paketanfänge. Modelliert sind Transfers, MOVXY-Endpunkte, Ganzzahlarithmetik,
-  Übertrag und Entlehnung, Logik, Verschiebungen und Rotationen mit begrenztem Direktwert,
-  ausgewählte segmentierte Speicherzugriffe, Flag-Tests, direkte Sprünge im Bereich und
-  Sequenzaktionen. Der Zustand belegt 312 Bytes: 32 Register und sechs Segmentbasen zu je acht
-  Bytes sowie zwei Gruppen von je vier booleschen Ein-Byte-Flags. SF/OF sind Eingaben, es werden
-  keine Schreibzugriffe unterstellt. Unbekannte Flag-Effekte, ungesicherte Zählwerte, bedingte
-  MOVXY-Auswahl, nicht modellierte Modifikatoren und ROM-Sprünge außerhalb der Abbildung stoppen
-  die Übersetzung.
-- `amd_zen5_ucode`: 0x3820 Bytes. Der Selektor bei 0x322 im zweiten Kopf wählt die
-  Vergleichs-/Maskenansicht 0x8015 bei 0x420 oder die serialisierten Kandidaten 0x8010 bei 0x418.
-  Nur erschlossene Felder und gespeicherte Sequenzwörter werden angezeigt, kein CFG oder Pseudocode.
-- `amd_prezen_ucode`: 28-Byte-Triaden von K8/K10 mit Handler-Metadaten, nur als Liste.
-  Die logischen Adressen beginnen bei 0x15000, nicht beim Dateioffset 0x40.
+Öffnen Sie die Beispiele über **Datei → Öffnen**. Geben Sie für eingebettete Updates den Dateiversatz des Headers an. **Plugins → Zenella** öffnet schreibgeschützte Berichte der Sitzung. Tabellen sind als Daten abgebildet. Ein Dateiwechsel löscht den Bericht.
 
-Der Parser liest einen Datensatz am gewählten Offset. Er lehnt abgeschnittene Formate, widersprüchliche
-ISA-Angaben und verschlüsselte Nutzdaten neuerer Formate ab. Er authentifiziert, verändert, installiert
-oder startet keine Updates. Die Tests nutzen synthetische Daten, keine Hardware-Konformitätsprüfung.
+- `amd_zen1_ucode`, `amd_zen2_ucode`: Wählen Sie eines der 64 Pakete in der Funktionsliste. Leertaste und F5 verfolgen auch Sprünge zu früheren Paketen. `listing` zeigt ZenUtils-Direktiven und 44 logische Vergleichsregister. Der Zustand umfasst 392 Byte mit 32 Registern, 16 Segmentbasen und zwei Flag-Gruppen. Bedingtes MOVXY, variable Verschiebungen und Rotationen werden in LowIR übersetzt. Bei unbekannten Effekten, SCL/SCR und Sprüngen in externes ROM endet die Rekonstruktion.
+- `amd_prezen_ucode`: Vergleichen Sie bei K8/K10 die gespeicherten Triaden ab `0x40` mit dem dekodierten Abbild ab `0x15000`. Die Leertaste zeigt Verzweigungen und Handlerpfade. Unbekannte Datenwirkungen erlauben kein F5.
+- `amd_zen5_ucode`: `layout` und `structure` zeigen CPUID, Vergleichs- und Maskentabellen, vermutete Operanden, NOP-Folgen und Abschlussbereich. `flow` und `flow-detail` sind experimentelle Berichte zur Reihenfolge, kein CFG oder Pseudocode. Verschlüsselte Inhalte bleiben undurchsichtig.
+
+Leere Prozessoroptionen übernehmen die Vorgaben des Laders (0x8015: 31+31 Wörter, Beginn bei 0x420; 0x8010: Suche nach gleich großen Tabellen). Öffnen Sie die Datei zum Vergleich mit einer der folgenden Optionen erneut. In der CLI folgt die Zeichenfolge nach Architekturkennung und Doppelpunkt. Die synthetischen Beispiele installieren und starten keine Updates.
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+Im eigenen Plugin benennt `roots` Einsprungpunkte eines gemeinsamen Bereichs, `data_base` die Basis gespeicherter Daten und `reports` die Texte. Bei `graph_only=True` bedeutet ein fehlender Eintrag in `transfers` weiter, `()` Stopp, ein Paar Sprungziel und Folgeadresse. Der Hinweis `configuration` aktiviert `load_configured`.

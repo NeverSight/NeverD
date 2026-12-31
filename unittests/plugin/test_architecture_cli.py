@@ -86,6 +86,17 @@ class ArchitectureCLITests(unittest.TestCase):
         second = self.report("check", "--offset=6", "--entry=0x3a4", wrapped)
         self.assertEqual((second["decoded_bytes"], second["blocks"]), (36, 1))
 
+    def test_bundled_reports_with_no_binary_ninja_or_source_checkout(self):
+        listing = self.invoke("--view", "plugin:listing", self.sample).stdout
+        self.assertEqual(listing.count(".match_reg "), 44)
+        fixture = self.root / "zen5.bin"
+        subprocess.run([sys.executable, str(self.sdk / "fixtures/architecture_demo.py"),
+                        "--profile", "zen5", str(fixture)], check=True)
+        flow = self.report("plugin:flow-detail", "--arch", "amd_zen5_ucode:base=none", fixture)
+        self.assertEqual(flow["data"]["flow_chains"][0]["quads"], [0, 1])
+        self.assertIsNone(flow["data"]["flow_patch_base"])
+        self.invoke("--view", "cfg", fixture, success=False)
+
     def test_new_processor_created_after_build_can_choose_its_own_isa(self):
         plugin = self.root / "outside_sdk.py"
         plugin.write_text("""
@@ -167,7 +178,7 @@ class Processor(ArchitecturePlugin):
 int main(void) {
     const uint64_t inputs[] = {0, 41, 42, 43, UINT64_MAX};
     for (unsigned i = 0; i != sizeof(inputs) / sizeof(*inputs); ++i) {
-        uint8_t bytes[314], expected[314];
+        uint8_t bytes[394], expected[394];
         uint64_t a = inputs[i], c = a == 42 ? (a ^ 0x55) : (a + 1), d = a - 42;
         memset(bytes, 0xa5, sizeof bytes);
         memcpy(bytes + 1 + 128, &a, sizeof a);

@@ -8390,6 +8390,14 @@ Original target: %1</source>
         <translation> [处理器插件]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>处理器选项</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>按空格键打开控制流图。不支持伪代码。</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>使用处理器默认值</translation>
     </message>

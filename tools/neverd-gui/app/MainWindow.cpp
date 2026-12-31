@@ -966,6 +966,59 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   connect(plugins_, &AnalysisPlugins::navigateRequested, this,
           &MainWindow::navigate);
   connect(plugins_, &AnalysisPlugins::message, output_, &OutputWindow::append);
+  // Reports belong to the current processor mapping, not to a background
+  // task or a separately opened document. Never interpret plugin text as HTML.
+  auto *reports = new QMenu(plugins_);
+  reports->setObjectName(QStringLiteral("processorReports"));
+  connect(plugins_->menu(), &QMenu::aboutToShow, this, [this, reports] {
+    reports->clear();
+    const auto &metadata = session_.metadata();
+    const auto items = metadata.value("processor_reports").toObject();
+    const auto title = metadata.value("processor_plugin").toString();
+    reports->setTitle(title);
+    reports->menuAction()->setVisible(!items.isEmpty() && !hasBytecode());
+    if (!plugins_->menu()->actions().contains(reports->menuAction()))
+      plugins_->menu()->addMenu(reports);
+    for (const auto &key : items.keys()) {
+      auto *action = reports->addAction(key);
+      connect(action, &QAction::triggered, this,
+              [this, key, title, epoch = session_.epoch()] {
+                if (epoch != session_.epoch() || !session_.loaded() ||
+                    hasBytecode())
+                  return;
+                const auto id = QStringLiteral("processorReport");
+                auto *dock = docks_.value(id);
+                if (!dock) {
+                  auto *text = new QPlainTextEdit;
+                  text->setObjectName(id);
+                  text->setReadOnly(true);
+                  text->setLineWrapMode(QPlainTextEdit::NoWrap);
+                  dock =
+                      makeDock(id, nullptr, QStringLiteral("text_view"), text);
+                  connect(&session_, &Session::stateChanged, text,
+                          [this, dock, text] {
+                            if (!session_.loaded() ||
+                                text->property("epoch").toULongLong() !=
+                                    session_.epoch()) {
+                              text->clear();
+                              dock->forceClose();
+                            }
+                          });
+                }
+                auto *text = qobject_cast<QPlainTextEdit *>(dock->widget());
+                text->setProperty("epoch", QVariant::fromValue(epoch));
+                text->setFont(Theme::instance().codeFont());
+                text->setPlainText(session_.metadata()
+                                       .value("processor_reports")
+                                       .toObject()
+                                       .value(key)
+                                       .toString());
+                dock->setTitle(title + QStringLiteral(" — ") + key);
+                openDock(dock);
+                text->setFocus();
+              });
+    }
+  });
   buildStatusBar();
   connectSession();
   microsoftSymbols_ = new MicrosoftSymbols(session_, this);

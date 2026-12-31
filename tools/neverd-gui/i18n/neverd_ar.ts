@@ -8425,6 +8425,14 @@ Original target: %1</source>
         <translation> [إضافة معالج]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>خيارات المعالج</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>افتح مخطط تدفق التحكم بمفتاح المسافة. الشيفرة الزائفة غير متاحة.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>إعداد المعالج الافتراضي</translation>
     </message>

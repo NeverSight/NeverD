@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from examples.zenella import PREZEN, ZEN1, ZEN2, ZEN5, Zenella
-from fixtures.architecture_demo import zen2_example
+from fixtures.architecture_demo import prezen_example, zen2_example, zen5_example
 
 
 def replace(data, offset, value, width):
@@ -35,7 +35,7 @@ class ZenellaTests(unittest.TestCase):
         sample = replace(sample, 0x328, (0x1fc1 << 14) | 0x2134, 4)
         info = self.plugin.analyze(b"file" + sample + b"next", view="info", offset=4)
         self.assertEqual(info["architecture"], ZEN1.name)
-        self.assertEqual((info["base"], info["end"], info["register_bytes"]), (0x380, 0xc80, 312))
+        self.assertEqual((info["base"], info["end"], info["register_bytes"]), (0x380, 0xc80, 392))
         self.assertEqual(info["metadata"]["processor_signature"], "0x12348001")
         self.assertEqual(info["metadata"]["matches"][:2],
                          [{"rom": 0x134, "u": 1}, {"rom": 0x1fc1, "u": 0}])
@@ -106,9 +106,9 @@ class ZenellaTests(unittest.TestCase):
         self.assertEqual(store.operations[-1].opcode, "STORE")
         self.assertEqual(store.operations[-1].inputs[1].size, 2)
         for bad in ((0xa0 << 47) | (1 << 45) | fields,
-                    (0x40 << 47) | (1 << 19) | 8, 0x48 << 47,
+                    0x41 << 47, 0x49 << 47,
                     (0x5f << 47) | (2 << 42), (0xff << 47) | (1 << 39),
-                    0x94 << 47, (0x5f << 47) | (1 << 36)):
+                    0x9f << 47, (0x5f << 47) | (1 << 36)):
             self.assertTrue(lane(bad).unsupported, hex(bad))
             self.assertFalse(lane(bad).operations)
 
@@ -126,26 +126,85 @@ class ZenellaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicts"):
             self.plugin.analyze(self.sample, architecture=ZEN1.name, view="info")
 
+    def test_all_package_entries_cpuid_and_zenutils_report(self):
+        sample = replace(self.sample, 0x18, 0x8710, 2)
+        info = self.plugin.analyze(sample, view="info")
+        self.assertEqual(len(info["functions"]), 64)
+        self.assertEqual(info["metadata"]["expanded_cpuid"], "0x00870f10")
+        self.assertTrue(info["metadata"]["processors"])
+        listing = self.plugin.analyze(sample, view="plugin:listing")["text"]
+        self.assertIn(".cpuid 0x00008710", listing)
+        self.assertEqual(listing.count(".match_reg "), 44)
+        self.assertEqual(listing.count("; Slot "), 64)
+        self.assertIn("; Slot 63 @ 0x1fff", listing)
+
     def test_zen5_geometries_are_field_views_never_synthetic_control_flow(self):
-        for selector, base in ((0x8015, 0x420), (0x8010, 0x418)):
-            sample = zen5(selector)
-            info = self.plugin.analyze(sample, view="info")
-            self.assertEqual((info["base"], info["end"]), (base, base + 36))
-            self.assertEqual(info["regions"][-1]["name"], "padding")
-            self.assertEqual(sum(r["size"] for r in info["regions"]), 0x3820)
+        for selector, base, count in ((0x8015, 0x420, 1), (0x8010, 0x348, 375),
+                                      (0x8004, 0x380, 64), (0x8005, 0x3c0, 128)):
+            info = self.plugin.analyze(zen5(selector), view="info")
+            self.assertEqual((info["base"], info["end"]), (base, base + 36 * count))
             meta = info["metadata"]
+            self.assertEqual(sum(r["size"] for r in info["regions"]), meta["update_bytes"])
+            self.assertEqual(len(meta["matches"]), len(meta["masks"]))
             if selector == 0x8015:
+                self.assertEqual(info["regions"][-1]["name"], "padding")
                 self.assertEqual((len(meta["matches"]), meta["matches"][0]), (31, 0x1234))
                 self.assertEqual((len(meta["masks"]), meta["masks"][0]), (31, 0xcdab))
-            else:
-                self.assertEqual(len(meta["register_words"]), 60)
-                self.assertNotIn("matches", meta)
-            rows = self.plugin.analyze(sample, view="disasm")["instructions"]
-            self.assertIn("opcode=0x50 rd=0x12 rs=0x10", rows[0]["text"])
-            self.assertEqual(rows[-1]["text"], ".seq 0x00000000")
-            for view in ("pseudocode", "cfg", "xrefs", "check", "highc", "llvmc", "lowir", "report"):
-                with self.assertRaisesRegex(ValueError, "disassembly-only"):
-                    self.plugin.analyze(sample, view=view)
+        rows = self.plugin.analyze(zen5(), view="disasm")["instructions"]
+        self.assertIn("AMD_ZEN_REG_SUB", rows[0]["text"])
+        self.assertIn("asm=sub", rows[0]["text"])
+        self.assertIn("rd=0x12", rows[0]["text"])
+        self.assertTrue(rows[-1]["text"].startswith(".seq 0x00000000"))
+        for view in ("pseudocode", "cfg", "xrefs", "check", "highc", "llvmc", "lowir", "report"):
+            with self.assertRaisesRegex(ValueError, "disassembly-only"):
+                self.plugin.analyze(zen5(), view=view)
+
+    def test_experimental_layouts_and_sequence_order_are_opt_in(self):
+        sample = zen5_example()
+        for layout, base, count in (("exact", 0x418, 370), ("tail", 0x420, 256),
+                                    ("manual,split=31:31", 0x420, 2), ("sample-420", 0x420, 256),
+                                    ("zentool", 0x418, 370)):
+            view = self.plugin.analyze(sample, architecture=f"{ZEN5.name}:layout={layout}", view="info")
+            self.assertEqual((view["base"], view["end"]), (base, base + 36 * count))
+        scan = self.plugin.analyze(sample, architecture=f"{ZEN5.name}:layout=scan",
+                                   view="plugin:scan-boundary")
+        self.assertTrue(scan["data"]["boundary_scan"]["candidates"])
+        flat = self.plugin.analyze(sample, view="plugin:flow")
+        detail = self.plugin.analyze(sample, view="plugin:flow-detail")
+        self.assertEqual(flat["data"]["flow_chains"], detail["data"]["flow_chains"])
+        self.assertEqual(flat["data"]["flow_chains"][0]["quads"], [0, 1])
+        self.assertEqual(flat["data"]["flow_patch_base"], 0x1f00)
+        self.assertNotEqual(flat["text"], detail["text"])
+        no_base = self.plugin.analyze(sample, view="plugin:flow",
+                                      architecture=ZEN5.name + ":base=none,diagnostics=off")
+        self.assertIsNone(no_base["data"]["flow_patch_base"])
+        self.assertIsNone(no_base["data"]["alignment_diagnostics"])
+        for bad in ("layout=other", "split=30:300", "layout=manual", "base=-1", "layout=scan,split=4:4"):
+            with self.assertRaises(ValueError):
+                self.plugin.analyze(sample, view="info", architecture=f"{ZEN5.name}:{bad}")
+
+    def test_opaque_and_incomplete_inputs_have_no_sequence_interpretation(self):
+        for data in (replace(zen5(), 0x321, 1, 1), zen5()[:0x400]):
+            options = dict(architecture=ZEN5.name + ":layout=raw")
+            report = self.plugin.analyze(data, view="plugin:structure", **options)
+            self.assertEqual(report["data"]["confidence"], "raw-only")
+            self.assertFalse(report["metadata"]["candidate_quads"])
+            for view in ("disasm", "plugin:flow", "plugin:flow-detail"):
+                with self.assertRaises(ValueError):
+                    self.plugin.analyze(data, view=view, **options)
+
+    def test_prezen_structural_edges_and_roots_without_invented_operations(self):
+        sample = prezen_example()
+        info = self.plugin.analyze(sample, view="info")
+        self.assertTrue(info["graph_only"])
+        self.assertEqual([f["entry"] for f in info["functions"]], [0x15000, 0x1501c])
+        graph = self.plugin.analyze(sample, view="cfg")
+        self.assertEqual(graph["scope"], "structural")
+        self.assertEqual(graph["blocks"], 3)
+        self.assertEqual(graph["cfg"][0]["successors"], [0x1501c, 0x15008])
+        self.assertIn("uc_0c01", self.plugin.analyze(sample, view="plugin:listing")["text"])
+        with self.assertRaisesRegex(ValueError, "disassembly-only"):
+            self.plugin.analyze(sample, view="pseudocode")
 
     def test_legacy_triads_keep_stored_bytes_separate_from_logical_addresses(self):
         sample = bytearray(0x40 + 28)
@@ -159,8 +218,9 @@ class ZenellaTests(unittest.TestCase):
         self.assertEqual(info["regions"][-1]["offset"], 0x40)
         rows = self.plugin.analyze(data, view="disasm")["instructions"]
         self.assertEqual([row["address"] for row in rows], [0x15000, 0x15008, 0x15010, 0x15018])
-        self.assertEqual(rows[0]["text"], "add.b r0, 0x0")
-        self.assertEqual(rows[-1]["bytes"], "ffffefff")
+        self.assertEqual(rows[0]["text"], "add.b eax, 0x0")
+        self.assertEqual(rows[-1]["bytes"], "00400000")
+        self.assertTrue(info["metadata"]["stored_bytes"].endswith("ffffefff"))
         self.assertEqual(rows[-1]["text"], "sw.complete")
         with self.assertRaisesRegex(ValueError, "disassembly-only"):
             self.plugin.analyze(data)

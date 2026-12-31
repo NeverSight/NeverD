@@ -186,23 +186,29 @@ Python에서 `plugin.analyze(data, view="report", ...)`는 사전을 반환합�
 <!-- i18n-section: zenella -->
 ## Zenella 예제의 범위와 한계
 
-[zenella.py](../../pluginsdk/python/examples/zenella.py)는
-[Kaya Ercihan의 Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)(GPL-3.0-only)의 형식 및 명령어 연구를 참고하여
-NeverD용으로 독립적으로 작성했습니다. Binary Ninja 구현을 가져오거나 배포하지 않습니다.
+어댑터 [zenella.py](../../pluginsdk/python/examples/zenella.py) 는 함께 제공되는 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 디코더(GPL-3.0-only)를 사용합니다. Python SDK에서 [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) 디렉터리를 `examples`와 같은 위치에 두세요. 어댑터만 등록하면 되며 Binary Ninja는 필요 없습니다.
 
-- `amd_zen1_ucode`와 `amd_zen2_ucode`: 0x8004 형식, 0xc80바이트입니다. 0x380부터 패키지 64개가
-  있고 각각 64비트 연산 4개와 32비트 시퀀스 워드 1개를 포함합니다. `uc_1fc0`부터 `uc_1fff`까지의
-  ROM 이름은 각 패키지 시작점에 대응합니다. 이동, MOVXY 양 끝값, 정수 산술, 올림과 빌림, 논리,
-  범위를 제한한 즉시값 시프트와 회전, 일부 세그먼트 읽기와 쓰기, 플래그 검사, 범위 내 직접 분기와
-  시퀀스 동작을 지원합니다. 상태는 8바이트 레지스터 32개와 세그먼트 기준 주소 6개,
-  1바이트 불리언 플래그 4개씩 두 묶음으로 총 312바이트입니다. SF/OF는 입력이며 쓰기를 추측하지 않습니다.
-  플래그 효과나 횟수가 불명확하거나 조건부 MOVXY 선택, 미지원 수식어, 매핑 밖 ROM 전송이 있으면 변환을 중단합니다.
-- `amd_zen5_ucode`: 0x3820바이트입니다. 두 번째 헤더의 0x322 값으로 0x420의 0x8015 일치/마스크 뷰
-  또는 0x418의 0x8010 직렬화 후보 뷰를 선택합니다. 추정 필드와 저장된 시퀀스 워드만 표시하며
-  제어 흐름과 의사 코드는 추론하지 않습니다.
-- `amd_prezen_ucode`: K8/K10의 28바이트 트라이어드와 핸들러 메타데이터로, 목록만 지원합니다.
-  논리 시작 주소는 파일 오프셋 0x40이 아니라 0x15000입니다.
+**파일 → 열기**로 생성한 예제를 엽니다. 다른 파일에 포함되어 있다면 헤더의 파일 오프셋을 입력합니다. **플러그인 → Zenella**에서 현재 세션의 읽기 전용 보고서를 엽니다. 테이블은 데이터로 매핑하며 파일을 바꾸면 보고서가 지워집니다.
 
-선택한 오프셋에서 레코드 하나를 읽습니다. 잘린 형식, 충돌하는 ISA 선택, 암호화된 최신 형식의 본문은
-거부합니다. 업데이트를 인증, 수정, 설치하거나 실행하지 않습니다. 테스트는 합성 데이터를 사용하며
-실제 하드웨어 적합성 시험이 아닙니다.
+- `amd_zen1_ucode`, `amd_zen2_ucode`: 함수 목록에서 64개 패키지 중 하나를 선택합니다. 스페이스바와 F5는 앞 패키지로 가는 분기도 따라갑니다. `listing`은 ZenUtils 지시문과 논리 일치 레지스터 44개를 표시합니다. 392바이트 상태에는 레지스터 32개, 세그먼트 기준 주소 16개와 플래그 두 세트가 있습니다. 조건부 MOVXY와 가변 시프트 및 회전은 LowIR로 변환합니다. 효과가 불분명한 연산, SCL/SCR, 외부 ROM 분기에서는 복원을 멈춥니다.
+- `amd_prezen_ucode`: K8/K10의 저장된 트라이어드(`0x40`)와 디코딩된 사본(`0x15000`)을 비교합니다. 스페이스바로 분기와 핸들러 경로를 봅니다. 데이터 연산의 의미를 모르므로 F5는 지원하지 않습니다.
+- `amd_zen5_ucode`: `layout`과 `structure`에서 CPUID, 일치 및 마스크 테이블, 추정 피연산자, NOP 구간과 마무리 구간을 봅니다. `flow`와 `flow-detail`은 실험적인 순서 보고서이며 CFG나 의사 코드가 아닙니다. 암호화된 본문은 해석하지 않습니다.
+
+프로세서 옵션을 비우면 기본 배치를 사용합니다(0x8015는 31+31워드, 본문 시작 0x420, 0x8010은 균등 분할 탐색). 다른 가설은 아래 옵션을 넣어 다시 엽니다. CLI에서는 아키텍처 ID와 콜론 뒤에 같은 문자열을 씁니다. 합성 예제는 업데이트를 설치하거나 실행하지 않습니다.
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+직접 플러그인을 작성할 때 공유 영역의 진입점은 `roots`, 저장 데이터는 `data_base`, 이름이 있는 텍스트는 `reports`에 지정합니다. `graph_only=True`이면 `transfers` 생략은 순차 진행, `()`는 중단, 쌍은 분기 대상과 다음 명령을 뜻합니다. `configuration` 힌트는 `load_configured`를 활성화합니다.

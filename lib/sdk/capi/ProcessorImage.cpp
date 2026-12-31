@@ -77,6 +77,42 @@ llvm::Error mapFunctions(const llvm::json::Object &Description,
   return llvm::Error::success();
 }
 
+// Stored tables are opt-in. Preserve the original container and never
+// alias a transformed instruction mirror to the bytes from which it came.
+llvm::Error mapData(const llvm::json::Object &Description, BinaryImage &Image) {
+  const auto *Regions = Description.getArray("regions");
+  if (!Regions)
+    return llvm::Error::success();
+  const auto CodeEnd = Image.Base + Image.Segments.front().Size;
+  va_t Previous = 0;
+  for (const auto &Item : *Regions) {
+    auto *Row = Item.getAsObject();
+    if (!Row)
+      return invalid("invalid processor data region");
+    auto VA = address(*Row, "address"), Offset = address(*Row, "offset"),
+         Size = address(*Row, "size");
+    auto Name = Row->getString("name");
+    if (!VA || !Offset || !Size || !*Size || !Name || Name->empty() ||
+        Name->contains('\0') || *Offset > Image.Raw.size() ||
+        *Size > Image.Raw.size() - *Offset || *VA > UINT64_MAX - *Size ||
+        *VA < Previous || (*VA < CodeEnd && *VA + *Size > Image.Base))
+      return invalid("invalid or overlapping processor data region");
+    Previous = *VA + *Size;
+    auto &Segment = Image.Segments.emplace_back();
+    auto &Section = Image.Sections.emplace_back();
+    Section.Name = Section.SegmentName = Segment.Name = Name->str();
+    Section.VA = Segment.VA = *VA;
+    Section.Size = Section.FileSz = Segment.Size = Segment.FileSz = *Size;
+    Section.FileOff = Segment.FileOff = *Offset;
+    Section.Flags = Segment.Flags = SegmentFlags::Readable;
+    Segment.Data.assign(Image.Raw.begin() + *Offset,
+                        Image.Raw.begin() + *Offset + *Size);
+    Section.Data = Segment.Data;
+    Image.addSymbol(*Name, *VA, *Size);
+  }
+  return llvm::Error::success();
+}
+
 llvm::Expected<ProcessorMapping::Instruction>
 decode(ProcessorImage &Image, llvm::ArrayRef<uint8_t> Bytes, va_t PC,
        bool Lift) {
@@ -91,6 +127,85 @@ decode(ProcessorImage &Image, llvm::ArrayRef<uint8_t> Bytes, va_t PC,
   if (Lift && !Row.Unsupported.empty())
     return invalid(vaHex(PC) + ": " + Row.Text + ": " + Row.Unsupported);
   return Row;
+}
+
+// A processor may know the successor relation but not the register effects.
+// Build display-only blocks, never surrogate operations or a source function.
+llvm::Error prepareStructuralGraph(Session &S, ProcessorImage &Image,
+                                   va_t Entry) {
+  std::string Error;
+  auto Request = Image.Mapping->request(Entry, "graph", Error);
+  if (Request.empty())
+    return invalid(Error);
+  auto Graph = llvm::json::parse(Request);
+  if (!Graph)
+    return Graph.takeError();
+  const auto *Rows = Graph->getAsArray();
+  constexpr auto Limit = analysis::BytecodeDecodeLimits{}.MaxInstructions;
+  if (!Rows || Rows->empty() || Rows->size() > Limit)
+    return invalid("invalid processor graph size");
+
+  const auto &Segment = S.Img.Segments.front();
+  const llvm::ArrayRef<uint8_t> Code(Segment.Data);
+  std::map<va_t, ProcessorImage::Instruction> Instructions;
+  LowFunc F;
+  F.AnalysisOnly = true;
+  F.Entry = Entry;
+  if (const auto *Symbol = S.Img.findSymbolAt(Entry))
+    F.Name = Symbol->Name;
+  std::map<va_t, int> IDs;
+  for (const auto &Item : *Rows) {
+    const auto *Row = Item.getAsObject();
+    if (!Row)
+      return invalid("invalid processor block");
+    auto Start = address(*Row, "start"), End = address(*Row, "end");
+    if (!Start || !End || *Start < Segment.VA || *Start >= *End ||
+        *End > Segment.VA + Segment.Size || (IDs.empty() && *Start != Entry))
+      return invalid("invalid processor block range");
+    auto Next = IDs.lower_bound(*Start);
+    if ((Next != IDs.end() && *End > Next->first) ||
+        (Next != IDs.begin() &&
+         F.Blocks[std::prev(Next)->second].EndAddr > *Start))
+      return invalid("overlapping processor blocks");
+    auto &B = F.Blocks.emplace_back();
+    B.Id = F.Blocks.size() - 1;
+    B.StartAddr = *Start;
+    B.EndAddr = *End;
+    IDs.emplace(*Start, B.Id);
+    for (va_t PC = *Start; PC < *End;) {
+      if (Instructions.size() >= Limit)
+        return invalid("structural instruction budget exhausted");
+      auto Inst =
+          decode(Image, Code.slice(PC - Segment.VA, *End - PC), PC, false);
+      if (!Inst)
+        return Inst.takeError();
+      Instructions.emplace(
+          PC, ProcessorImage::Instruction{Inst->Size,
+                                          std::move(Inst->Text),
+                                          std::move(Inst->Unsupported),
+                                          {},
+                                          {}});
+      PC += Inst->Size;
+    }
+  }
+  for (auto &B : F.Blocks) {
+    auto *Edges = (*Rows)[B.Id].getAsObject()->getArray("successors");
+    if (!Edges || Edges->size() > 2)
+      return invalid("invalid processor edge count");
+    for (const auto &Edge : *Edges) {
+      auto Target = Edge.getAsUINT64();
+      if (!Target || !IDs.contains(*Target))
+        return invalid("invalid processor successor");
+      const int To = IDs.at(*Target);
+      B.Succs.push_back(To);
+      F.Blocks[To].Preds.push_back(B.Id);
+    }
+  }
+  F.DecodedInstructionCount = Instructions.size();
+  S.clearPipelineResult();
+  S.PipeResult.LowFuncs.push_back(std::move(F));
+  Image.Instructions = std::move(Instructions);
+  return llvm::Error::success();
 }
 
 // Transfers are properties of the checked operations, never of their text.
@@ -204,8 +319,13 @@ loadProcessorImage(Session &S, const std::filesystem::path &Path,
 
   auto Pending = std::make_shared<ProcessorImage>();
   Pending->Lift = Root->getBoolean("lift").value_or(false);
+  Pending->GraphOnly = Root->getBoolean("graph_only").value_or(false);
+  if (auto *Reports = Root->getObject("reports"))
+    Pending->Reports = std::move(*Reports);
   Pending->BigEndian = Root->getString("byte_order") == "big";
   if (auto Error = mapFunctions(*Root, Image, *Pending))
+    return Error;
+  if (auto Error = mapData(*Root, Image))
     return Error;
   // Only the immutable callback context survives mapping.
   std::string().swap(Mapping->Code);
@@ -221,6 +341,15 @@ bool prepareProcessorView(Session &S, va_t Entry, llvm::StringRef Stage) {
   if (!S.PM.processor(S.LoadedChoice.ProcessorPlugin.c_str())) {
     S.setError(S.PM.lastError());
     return false;
+  }
+  if (Image.GraphOnly && Stage == "cfg" && Image.Ranges.contains(Entry)) {
+    if (S.findLowFunc(Entry))
+      return true;
+    if (auto Error = prepareStructuralGraph(S, Image, Entry)) {
+      S.setError(llvm::toString(std::move(Error)));
+      return false;
+    }
+    return true;
   }
   if (!Image.Lift) {
     S.setError(S.LoadedChoice.Processor + " is disassembly-only");
@@ -308,7 +437,7 @@ processorDisassembly(Session &S, va_t Start, int Limit, unsigned Options,
         {"next_address", At == Image.Instructions.end()
                              ? llvm::json::Value(nullptr)
                              : llvm::json::Value(vaHex(At->first))},
-        {"lift_complete", true}};
+        {"lift_complete", Image.Lift}};
   }
   if (!S.PM.processor(S.LoadedChoice.ProcessorPlugin.c_str()))
     return invalid(S.PM.lastError());

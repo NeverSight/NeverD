@@ -133,15 +133,16 @@ def _json_bytes(value: Any, label: str) -> bytes:
     return text
 
 
-def _cfg(rows: Any, count: int) -> tuple[BytecodeBlock, ...]:
+def _cfg(rows: Any, count: int, functions: Sequence[Mapping[str, Any]]) -> tuple[BytecodeBlock, ...]:
     if not isinstance(rows, list) or len(rows) != count:
         raise NeverDError("invalid bytecode CFG block count")
+    starts = {f["entry"]: f.get("start", f["entry"]) for f in functions}
     blocks = []
     for row in rows:
         if (not isinstance(row, dict) or not isinstance(row.get("successors"), list)
                 or any(type(pc) is not int or not 0 <= pc < 1 << 64 for pc in
                        (row.get("function"), row.get("start"), row.get("end"), *row["successors"]))
-                or not row["function"] <= row["start"] < row["end"]):
+                or not starts.get(row["function"], row["function"]) <= row["start"] < row["end"]):
             raise NeverDError("invalid bytecode CFG block")
         blocks.append(BytecodeBlock(row["function"], row["start"], row["end"],
                                     tuple(row["successors"])))
@@ -278,7 +279,7 @@ def _recover(
         selected_context,
         cast(int, evidence_counts[0]), cast(int, evidence_counts[1]),
         cast(int, contract_counts[0]), cast(int, contract_counts[1]), cast(int, contract_counts[2]),
-        _cfg(result.get("cfg"), result["blocks"]) if include_cfg else (),
+        _cfg(result.get("cfg"), result["blocks"], functions) if include_cfg else (),
     )
 
 

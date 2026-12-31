@@ -8397,6 +8397,14 @@ Destino original: %1</translation>
         <translation> [complemento de procesador]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Opciones del procesador</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Pulsa Espacio para abrir el grafo de flujo de control. El pseudocódigo no está disponible.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>Valor del procesador</translation>
     </message>

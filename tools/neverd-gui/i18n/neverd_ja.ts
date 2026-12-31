@@ -8390,6 +8390,14 @@ Original target: %1</source>
         <translation> [プロセッサープラグイン]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>プロセッサのオプション</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>スペースキーで制御フローグラフを開きます。疑似コードは表示できません。</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>プロセッサーの既定値</translation>
     </message>

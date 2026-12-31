@@ -741,9 +741,11 @@ const char *neverd_sections_json(neverd_session_t Sess) {
     Obj["size"] = static_cast<int64_t>(Sec.Size);
     Obj["file_off"] = static_cast<int64_t>(Sec.FileOff);
     Obj["file_sz"] = static_cast<int64_t>(Sec.FileSz);
-    // Analysis sections own initialized bytes without original-file backing.
+    // Analysis sections and decoded processor mirrors own initialized
+    // bytes without original-file backing.
     // Keep file_sz zero and state their materialization independently.
-    if (std::any_of(S->AnalysisSections.begin(), S->AnalysisSections.end(),
+    if ((S->Processor && !Sec.FileSz) ||
+        std::any_of(S->AnalysisSections.begin(), S->AnalysisSections.end(),
                     [&](const auto &Record) {
                       return Record.getAsObject()->getString("name") ==
                              Sec.Name;
@@ -1335,6 +1337,9 @@ const char *neverd_headers_json(neverd_session_t Sess) {
   if (S->Processor) {
     Root["processor_plugin"] = S->LoadedChoice.ProcessorPlugin;
     Root["processor_lift"] = S->Processor->Lift;
+    Root["processor_graph_only"] = S->Processor->GraphOnly;
+    if (!S->Processor->Reports.empty())
+      Root["processor_reports"] = llvm::json::Object(S->Processor->Reports);
     Root["endian"] = S->Processor->BigEndian ? "BE" : "LE";
   }
   if (const auto Subsystem = S->Img.DynInfo.PESubsystem) {

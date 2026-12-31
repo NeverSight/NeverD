@@ -8390,6 +8390,14 @@ Original target: %1</source>
         <translation> [處理器外掛程式]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>處理器選項</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>按空白鍵開啟控制流程圖。不支援虛擬碼。</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>使用處理器預設值</translation>
     </message>

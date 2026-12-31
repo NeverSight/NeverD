@@ -188,23 +188,29 @@ Python の `plugin.analyze(data, view="report", ...)` は辞書を返します�
 <!-- i18n-section: zenella -->
 ## Zenella の対応範囲と制限
 
-[zenella.py](../../pluginsdk/python/examples/zenella.py) は
-[Kaya Ercihan 氏の Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)（GPL-3.0-only）の形式と命令の研究を参照し、
-NeverD 用に独自に作成した例です。Binary Ninja 版の実装をインポートしたり再配布したりしません。
+アダプター [zenella.py](../../pluginsdk/python/examples/zenella.py) は同梱の [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) デコーダー（GPL-3.0-only）を使います。Python SDK では [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) を `examples` と同じ階層に置きます。登録するのはアダプターだけです。Binary Ninja は不要です。
 
-- `amd_zen1_ucode` と `amd_zen2_ucode`：0x8004 形式、0xc80 バイト。
-  0x380 から 64 パッケージが並び、各パッケージは 64 ビット演算 4 個と 32 ビットの
-  シーケンスワード 1 個から成ります。`uc_1fc0` から `uc_1fff` は各先頭の ROM 名です。
-  転送、MOVXY の端点、整数演算、桁上がりと借り、論理演算、範囲を限定した即値シフトと回転、
-  一部のセグメント読み書き、フラグ検査、範囲内直接分岐、シーケンス操作を扱います。
-  状態は 8 バイトのレジスタ 32 個とセグメントベース 6 個、1 バイトの真偽フラグ 4 個が 2 組で
-  計 312 バイトです。SF/OF は入力で、書き込みは推測しません。フラグへの影響や回数が不明な場合、
-  条件付き MOVXY 選択、未対応の修飾、範囲外の ROM 転送では変換を停止します。
-- `amd_zen5_ucode`：0x3820 バイト。第 2 ヘッダーの 0x322 により 0x420 の 0x8015
-  一致／マスク表示、または 0x418 の 0x8010 直列化候補表示を選択します。推定フィールドと
-  格納されたシーケンスワードのみを示し、制御フローや疑似コードは推定しません。
-- `amd_prezen_ucode`：K8/K10 の 28 バイトのトライアドとハンドラー情報。逆アセンブルのみ。
-  論理アドレスの先頭は 0x15000 で、ファイルオフセットの 0x40 ではありません。
+生成したファイルは **ファイル → 開く** で読み込みます。埋め込みデータではヘッダーのファイルオフセットを指定します。**プラグイン → Zenella** で現在のセッションの読み取り専用レポートを開けます。表はデータとしてマップされ、ファイルを切り替えるとレポートは消えます。
 
-指定位置から 1 レコードを読み取ります。切り詰め、ISA の不一致、暗号化された新形式の本体は拒否します。
-更新の認証、変更、インストール、実行はしません。テストは合成データを使用し、実機の適合試験ではありません。
+- `amd_zen1_ucode`、`amd_zen2_ucode`：関数一覧で 64 個のパッケージのいずれかを選びます。Space と F5 は前のパッケージへの分岐もたどります。`listing` は ZenUtils のディレクティブと論理マッチレジスター 44 個を表示します。392 バイトの状態にはレジスター 32 個、セグメントベース 16 個とフラグ 2 組があります。条件付き MOVXY、可変シフトと回転は LowIR に変換します。効果が不明な命令、SCL/SCR や外部 ROM への分岐では復元を停止します。
+- `amd_prezen_ucode`：K8/K10 の格納済みトライアド（`0x40`）とデコード済みのミラー（`0x15000`）を比較します。Space で分岐とハンドラーを表示します。データ操作の意味が不明なため F5 は使えません。
+- `amd_zen5_ucode`：`layout` と `structure` で CPUID、マッチとマスクの表、推定オペランド、NOP 列、終了処理を確認します。`flow` と `flow-detail` は実験的な実行順レポートで、CFG や疑似コードではありません。暗号化された本体は解釈しません。
+
+「プロセッサのオプション」を空にすると既定の配置になります（0x8015 は 31+31 ワードで本体は 0x420、0x8010 は等分位置を探索）。別の仮説を試すには以下の設定で開き直します。CLI ではアーキテクチャ ID とコロンの後に同じ文字列を指定します。合成サンプルで更新をインストールしたり実行したりすることはありません。
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+独自プラグインでは、共通領域の入口は `roots`、格納データは `data_base`、名前付きテキストは `reports` で指定します。`graph_only=True` のとき `transfers` の省略は次へ進み、`()` は停止、ペアは分岐先と次の命令を表します。`configuration` のヒントで `load_configured` が有効になります。

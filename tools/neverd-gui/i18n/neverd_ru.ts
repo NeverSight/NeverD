@@ -8404,6 +8404,14 @@ Original target: %1</source>
         <translation> [модуль процессора]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Параметры процессора</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Нажмите пробел, чтобы открыть граф потока управления. Псевдокод недоступен.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>По умолчанию для процессора</translation>
     </message>

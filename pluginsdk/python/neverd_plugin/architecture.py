@@ -128,10 +128,15 @@ class Architecture:
     registers: tuple[Register, ...] = ()
     byte_order: Literal["little", "big"] = "little"
     description: str = ""
+    # Optional syntax hint for the plugin-owned suffix in "id:configuration".
+    configuration: str = ""
+    graph_only: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", self.name):
             raise ValueError("invalid architecture identifier")
+        if self.graph_only and self.registers:
+            raise ValueError("graph-only processors cannot advertise a semantic register bank")
         if self.byte_order not in ("little", "big"):
             raise ValueError("invalid architecture byte order")
         end = 0
@@ -188,6 +193,17 @@ class ArchitectureImage:
     # Offset of an exact, contiguous copy of code in the input to load().
     # Leave unset for transformed images; a logical PC is not a file offset.
     file_offset: int | None = None
+    # Independently selectable entry points sharing one code extent. Unlike
+    # functions these are not disjoint: the selected root can reach any other.
+    roots: tuple[int, ...] = ()
+    # Explicit logical base for stored regions. Omit when file offsets do
+    # not describe a second readable address space.
+    data_base: int | None = None
+    # Structural control only: absent = fall through, () = stop. Targets
+    # precede the optional fallthrough. This never authorizes a LowIR lift.
+    transfers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    reports: Mapping[str, str] = field(default_factory=dict)
+    report_data: Callable[[str], Mapping[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.code, bytes) or not 0 < len(self.code) <= MAX_BYTECODE_RECOVERY_INPUT_BYTES:
@@ -196,6 +212,12 @@ class ArchitectureImage:
             raise ValueError("invalid architecture address range")
         if any(not self.base <= pc < self.end for pc in self.labels):
             raise ValueError("label outside mapped code")
+        if self.roots and (self.functions or self.roots[0] != self.base
+                           or tuple(sorted(set(self.roots))) != self.roots
+                           or not set(self.roots).issubset(self.labels)):
+            raise ValueError("expected ordered, labeled roots starting at the image base")
+        if self.transfers and not self.architecture.graph_only:
+            raise ValueError("structural transfers require a graph-only processor")
 
     @property
     def end(self) -> int:
@@ -249,15 +271,58 @@ class ArchitectureImage:
                 raise ValueError(f"no declared function at {entry:#x}")
         return functions, bindings
 
+    def _declarations(self) -> list[dict[str, Any]]:
+        if not self.roots:
+            return [asdict(f) for f in self.functions]
+        # Disjoint extents are for the function browser only, never recovery.
+        return [dict(entry=pc, end=end, name=self.labels[pc])
+                for pc, end in zip(self.roots, (*self.roots[1:], self.end))]
+
+    def _ranges(self, functions: tuple[FunctionRange, ...]) -> list[dict[str, Any]]:
+        return [dict(asdict(f), start=self.base) if self.roots and f.entry != self.base
+                else asdict(f) for f in functions]
+
+    def _graph(self, entry: int) -> list[dict[str, Any]]:
+        """Group structural edges only. No data operations or implicit returns."""
+        rows = {r["address"]: r for r in self._listing(self.base)}
+        leaders = {entry}
+        for pc, targets in self.transfers.items():
+            if (pc not in rows or len(targets) > 2 or any(t not in rows for t in targets)
+                    or (len(targets) == 2 and targets[1] != pc + rows[pc]["size"])):
+                raise ValueError(f"invalid structural transfer at {pc:#x}")
+            leaders.update(targets)
+        if entry not in rows:
+            raise ValueError("graph entry is not an instruction boundary")
+        blocks: dict[int, dict[str, Any]] = {}
+        pending = [entry]
+        while pending:
+            start = pc = pending.pop()
+            if pc in blocks:
+                continue
+            while True:
+                end = pc + rows[pc]["size"]
+                if pc in self.transfers:
+                    edges = self.transfers[pc]
+                    break
+                if end == self.end or end in leaders:
+                    edges = () if end == self.end else (end,)
+                    break
+                pc = end
+            blocks[start] = dict(function=entry, start=start, end=end, successors=list(edges))
+            pending.extend(reversed(edges))
+        return list(blocks.values())
+
     def _layout(self) -> dict[str, Any]:
         return {"version": 1, "register_bytes": self.architecture.register_bytes,
                 "byte_order": self.architecture.byte_order}
 
     def _session_request(self, entry: int, output: str) -> str:
         """Select a single function with the same call bindings as a CLI query."""
+        if output == "graph" and self.architecture.graph_only:
+            return json.dumps(self._graph(entry), separators=(",", ":"))
         functions, bindings = self._select(entry)
         request = dict(schemaVersion=1, layout=self._layout(), output=output,
-                       base=self.base, functions=[asdict(f) for f in functions],
+                       base=self.base, functions=self._ranges(functions),
                        bindings=[{"address": pc, "name": name} for pc, name in bindings.items()])
         if output == "pseudocode":
             request["registers"] = [asdict(r) for r in self.architecture.registers]
@@ -276,6 +341,12 @@ class ArchitectureImage:
     def _recover(self, view: str, entry: int | None, optimize: bool,
                  api: HostAPI | None) -> dict[str, Any]:
         arch = self.architecture
+        if view == "cfg" and arch.graph_only:
+            blocks = self._graph(self.base if entry is None else entry)
+            return dict(scope="structural", cfg=blocks, blocks=len(blocks), functions=1,
+                        text="\n".join(f"[{b['start']:#x}, {b['end']:#x}) -> "
+                                       f"{', '.join(map(hex, b['successors'])) or 'stop'}"
+                                       for b in blocks))
         if not arch.registers:
             raise ValueError(f"{arch.name} is disassembly-only; use info or disasm")
         functions, bindings = self._select(entry)
@@ -303,7 +374,7 @@ class ArchitectureImage:
             raise ValueError(f"unknown architecture view: {view}")
         result = recover_bytecode_with_decoder(
             self.code, self._layout(),
-            [asdict(f) for f in functions], decode, base=self.base, output=output,
+            self._ranges(functions), decode, base=self.base, output=output,
             bindings=[{"address": pc, "name": name} for pc, name in bindings.items()],
             registers=[asdict(reg) for reg in arch.registers] if output == "pseudocode" else None,
             optimize=optimize, include_cfg=view in ("cfg", "report"), api=api,
@@ -380,14 +451,24 @@ class ArchitecturePlugin(ABC):
             raise ValueError("empty or duplicate architecture registration")
         return available
 
+    def load_configured(self, data: bytes, architecture: str, configuration: str) -> ArchitectureImage:
+        """Optional, explicit loader setting; never forwarded to another plugin."""
+        raise ValueError(f"{architecture} does not support configuration")
+
     def _map(self, data: bytes, architecture: str | None, offset: int,
              entry: int | None) -> ArchitectureImage:
         available = self._architectures()
+        configuration = ""
+        if isinstance(architecture, str) and ":" in architecture:
+            architecture, _, configuration = architecture.partition(":")
+            if not configuration or architecture not in available or not available[architecture].configuration:
+                raise ValueError(f"invalid processor configuration for {architecture}")
         if architecture is not None and (not isinstance(architecture, str) or architecture not in available):
             raise ValueError(f"unregistered architecture: {architecture}")
         if not 0 <= offset < len(data):
             raise ValueError("empty input or offset outside input")
-        image = self.load(data[offset:], architecture)
+        image = (self.load_configured(data[offset:], architecture, configuration)
+                 if configuration and architecture else self.load(data[offset:], architecture))
         arch = image.architecture
         if available.get(arch.name) != arch or (architecture is not None and arch.name != architecture):
             raise ValueError("loader returned an unregistered or different architecture")
@@ -427,13 +508,15 @@ class ArchitecturePlugin(ABC):
                     raise ValueError("probe returned an unregistered architecture")
                 return {"view": view, "match": match,
                         "architectures": [{"name": a.name, "description": a.description,
-                                           "lift": bool(a.registers)} for a in self.architectures]}
+                                           "configuration": a.configuration,
+                                           "graph_only": a.graph_only, "lift": bool(a.registers)} for a in self.architectures]}
             return {"view": view, "architectures": [asdict(a) for a in self.architectures],
                     "text": "\n".join(
-                        f"{a.name}  {a.byte_order}  {'lift' if a.registers else 'disasm'}  {a.description}"
+                        f"{a.name}  {a.byte_order}  {'lift' if a.registers else 'cfg' if a.graph_only else 'disasm'}  {a.description}"
                         for a in self.architectures)}
-        if view not in ("info", "disasm", "lowir", "cfg", "xrefs", "check",
-                        "pseudocode", "highc", "llvmc", "report"):
+        if not view.startswith("plugin:") and view not in (
+                "info", "disasm", "lowir", "cfg", "xrefs", "check",
+                "pseudocode", "highc", "llvmc", "report"):
             raise ValueError(f"unknown architecture view: {view}")
         image = self._map(data, architecture, offset, entry)
         arch = image.architecture
@@ -448,8 +531,19 @@ class ArchitecturePlugin(ABC):
             report.update(byte_order=arch.byte_order, registers=[asdict(r) for r in arch.registers],
                           regions=[dict(asdict(r), offset=offset + r.offset) for r in image.regions],
                           labels={hex(pc): name for pc, name in image.labels.items()},
-                          functions=[asdict(f) for f in image.functions])
+                          functions=image._declarations())
+            if image.reports:
+                report["reports"] = list(image.reports)
+            if arch.graph_only:
+                report["graph_only"] = True
             report["text"] = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
+        elif view.startswith("plugin:"):
+            key = view.removeprefix("plugin:")
+            if entry is not None or key not in image.reports:
+                raise ValueError(f"unknown image report or unexpected entry: {key}")
+            report["text"] = image.reports[key]
+            if image.report_data:
+                report["data"] = dict(image.report_data(key))
         elif view == "disasm":
             rows = image._listing(image.base if entry is None else entry)
             lines = []
@@ -478,11 +572,22 @@ def _open_processor(plugin: object, data: bytes, request: bytes) -> tuple[bytes,
     start = image.file_offset
     if start is None and image.code == data[offset:]:
         start = 0
-    description = dict(base=image.base, byte_order=image.architecture.byte_order,
+    regions = []
+    if image.data_base is not None:
+        for r in image.regions:
+            address = image.data_base + r.offset
+            if address == image.base and r.size == len(image.code) and r.offset == start:
+                continue  # Already mapped as the executable segment.
+            if address < image.end and image.base < address + r.size:
+                raise ValueError(f"stored region overlaps processor code: {r.name}")
+            regions.append(dict(asdict(r), address=address, offset=offset + r.offset))
+    description = dict(base=image.base, regions=regions, byte_order=image.architecture.byte_order,
                        lift=bool(image.architecture.registers),
                        file_offset=None if start is None else offset + start,
                        entry=functions[0].entry,
-                       functions=[asdict(f) for f in image.functions or functions],
+                       functions=image._declarations() or [asdict(f) for f in functions],
+                       graph_only=image.architecture.graph_only,
+                       reports=dict(image.reports),
                        labels={hex(pc): label for pc, label in image.labels.items()})
     return image.code, json.dumps(description, separators=(",", ":")), image
 

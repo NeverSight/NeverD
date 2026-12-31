@@ -3583,10 +3583,13 @@ Json Engine::metadata() const {
     if (formatDisplay.empty())
       formatDisplay = "UEFI (" + std::string(peDisplayProcessor(arch)) + ")";
   }
+  auto reports = headers.value("processor_reports", Json::object());
   return {{"path", ownedString(neverd_session_file_path(session_))},
           {"architecture", arch},
           {"format", format},
           {"format_display", std::move(formatDisplay)},
+          {"processor_plugin", headers.value("processor_plugin", "")},
+          {"processor_reports", std::move(reports)},
           {"bitness", neverd_session_bitness(session_)},
           {"file_size", std::to_string(neverd_session_file_size(session_))},
           // The input's identity, which links name it by.

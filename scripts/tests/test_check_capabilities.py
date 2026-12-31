@@ -3688,6 +3688,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "ArchitectureImage.end",
                     "ArchitecturePlugin.analyze",
                     "ArchitecturePlugin.load",
+                    "ArchitecturePlugin.load_configured",
                     "ArchitecturePlugin.probe",
                     "Operation.as_dict",
                     "Register.view",

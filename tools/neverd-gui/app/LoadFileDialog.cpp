@@ -136,8 +136,9 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
     QString text =
         row.value("format_display").toString(row.value("text").toString());
     if (loader == QLatin1String("plugin") && row.value("loadable").toBool())
-      text += row.value("lift").toBool() ? tr(" [processor plugin]")
-                                         : tr(" [disassembly only]");
+      text += (row.value("lift").toBool() || row.value("graph_only").toBool())
+                  ? tr(" [processor plugin]")
+                  : tr(" [disassembly only]");
     else if (loader != QLatin1String("binary"))
       text += QStringLiteral(" [%1]").arg(loader);
     const auto glyph = loader == QLatin1String("binary")
@@ -242,6 +243,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   placement_->addRow(tr("File &offset"), offset_);
   placement_->addRow(tr("Loading si&ze"), size_);
   placement_->addRow(tr("E&ntry point"), entry_);
+  configuration_ = field("processorConfiguration", {}, {});
+  placement_->addRow(tr("Processor options"), configuration_);
   // The conventions the code follows, read from the code unless chosen.
   platform_ = new QComboBox(this);
   platform_->setObjectName(QStringLiteral("platform"));
@@ -392,6 +395,10 @@ LoadOptions LoadFileDialog::options() const {
       options.loader = QStringLiteral("plugin");
       options.plugin = picked.value("plugin").toString();
       options.processor = picked.value("processor").toString();
+      if (configuration_->isEnabled() &&
+          !configuration_->text().trimmed().isEmpty())
+        options.processor +=
+            QLatin1Char(':') + configuration_->text().trimmed();
       options.offset = number(offset_, 0).value_or(0);
       options.entry = number(entry_);
       options.analysis = false;
@@ -454,7 +461,8 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
         (loader != QLatin1String("plugin") ||
          (row.value("plugin") == load.value("plugin") &&
-          row.value("processor") == load.value("processor"))) &&
+          row.value("processor").toString() ==
+              load.value("processor").toString().section(':', 0, 0))) &&
         (!member.isUndefined() ? row.value("archive_member") == member
          : !view.isUndefined() ? row.value("hybrid_view") == view
                                : row.value("loader").toString() == loader)) {
@@ -477,6 +485,8 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
   const auto size = load.value("size").toString();
   size_->setText(size == QLatin1String("0x0") ? QString() : size);
   entry_->setText(load.value("entry").toString());
+  if (loader == QLatin1String("plugin"))
+    configuration_->setText(load.value("processor").toString().section(':', 1));
   const int platform = platform_->findData(
       chosen("platform_source") ? load.value("platform").toString()
                                 : QString());
@@ -520,6 +530,15 @@ void LoadFileDialog::select() {
   }
   entry_->setPlaceholderText(registered ? tr("Processor default")
                                         : tr("The image base"));
+  const auto syntax =
+      registered ? rows_[chosen].toObject().value("configuration").toString()
+                 : QString();
+  if (configuration_->placeholderText() != syntax)
+    configuration_->clear();
+  configuration_->setPlaceholderText(syntax);
+  configuration_->setToolTip(syntax);
+  configuration_->setEnabled(!syntax.isEmpty());
+  placement_->setRowVisible(configuration_, !syntax.isEmpty());
   debugInfo_->setEnabled(!registered);
   analysis_->setEnabled(!registered);
   platform_->setEnabled(raw);
@@ -660,6 +679,9 @@ void LoadFileDialog::update() {
       note = rows_[chosen].toObject().value("lift").toBool()
                  ? tr("Processor plugin: open the graph with Space and "
                       "pseudocode with F5.")
+             : rows_[chosen].toObject().value("graph_only").toBool()
+                 ? tr("Open the control flow graph with Space. Pseudocode is "
+                      "unavailable.")
                  : tr("This processor provides disassembly only, without a "
                       "graph or pseudocode.");
     }

@@ -64,7 +64,7 @@ private:
   QLabel *processorHeading_, *processorSummary_;
   QFormLayout *placement_;
   QTreeWidget *processors_;
-  QLineEdit *base_, *offset_, *size_, *entry_, *armModes_;
+  QLineEdit *base_, *offset_, *size_, *entry_, *armModes_, *configuration_;
   QComboBox *platform_;
   QLabel *note_;
   IconLabel *noteIcon_;

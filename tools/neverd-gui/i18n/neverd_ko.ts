@@ -8390,6 +8390,14 @@ Original target: %1</source>
         <translation> [프로세서 플러그인]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>프로세서 옵션</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>스페이스바로 제어 흐름 그래프를 엽니다. 의사 코드는 지원하지 않습니다.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>프로세서 기본값</translation>
     </message>

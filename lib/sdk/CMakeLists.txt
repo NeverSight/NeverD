@@ -739,6 +739,8 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/tiny_arch.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/zenella.py")
+  # Private, separately licensed decoder package used only by examples/zenella.py.
+  set(NEVERD_ZENELLA_DIR "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_zenella")
   add_custom_target(neverd-python-plugin-sdk
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${NEVERD_STAGED_SDK_DIRECTORY}/python"
@@ -760,6 +762,18 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${NEVERD_PYTHON_SDK_EXAMPLE_FILES}
         "${NEVERD_STAGED_SDK_DIRECTORY}/python/examples"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${NEVERD_STAGED_SDK_DIRECTORY}/python/neverd_zenella"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${NEVERD_ZENELLA_DIR}/__init__.py"
+        "${NEVERD_ZENELLA_DIR}/zenella_core.py"
+        "${NEVERD_ZENELLA_DIR}/prezen_core.py"
+        "${NEVERD_ZENELLA_DIR}/opcodes.py"
+        "${NEVERD_ZENELLA_DIR}/reports.py"
+        "${NEVERD_ZENELLA_DIR}/cpuid_descriptions.json"
+        "${NEVERD_ZENELLA_DIR}/LICENSE"
+        "${NEVERD_ZENELLA_DIR}/NOTICE"
+        "${NEVERD_STAGED_SDK_DIRECTORY}/python/neverd_zenella"
     COMMENT "Copying Python plugin SDK next to libneverd")
   add_dependencies(neverd_shared neverd-python-plugin-sdk)
 endif()

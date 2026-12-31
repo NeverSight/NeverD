@@ -148,6 +148,8 @@ void identifyProcessors(const fs::path &input, Json &rows) {
                  {"text", plugin + " — " + id},
                  {"description", arch.at("description")},
                  {"lift", arch.at("lift")},
+                 {"graph_only", arch.value("graph_only", false)},
+                 {"configuration", arch.value("configuration", "")},
                  {"manual", !match},
                  {"loadable", true}};
         (match ? matches : rows).push_back(std::move(row));

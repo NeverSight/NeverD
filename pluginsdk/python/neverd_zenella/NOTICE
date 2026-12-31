@@ -1,0 +1,13 @@
+Zenella v2.2.0 — Kaya Ercihan
+Source: https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5
+License: GPL-3.0-only (see LICENSE). No warranty.
+This directory is a separately licensed part of the bundled processor example;
+it is not imported by NeverD itself or part of the neverd-plugin wheel.
+
+2026-12-31, NeverD contributors: adapted the dependency-free decoders for
+read-only use, extracted the opcode/field tables from amd_zen_ucode.py and
+the report formatters from zenella_inspect.py. Omitted the Binary Ninja
+bindings, encoder and CLI drivers. Preserved cpuid_descriptions.json.
+See also the original attribution and upstream sources in prezen_core.py
+(including the GPL-2.0-or-later amd-ucode-patch contribution), and the
+ZenUtils, zentool and GhidraAmdMicrocode references in these modules.

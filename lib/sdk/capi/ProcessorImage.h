@@ -34,6 +34,8 @@ struct ProcessorImage {
   };
   std::unique_ptr<ProcessorMapping> Mapping;
   bool Lift = false;
+  bool GraphOnly = false;
+  llvm::json::Object Reports;
   bool BigEndian = false;
   std::map<va_t, va_t> Ranges;
   /// Spelling and boundaries from the very callbacks that built the

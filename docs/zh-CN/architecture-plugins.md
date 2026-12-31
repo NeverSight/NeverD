@@ -182,22 +182,29 @@ Python 直接调用 `plugin.analyze(data, view="report", ...)` 得到字典。
 <!-- i18n-section: zenella -->
 ## Zenella 的覆盖范围
 
-[zenella.py](../../pluginsdk/python/examples/zenella.py) 是为 NeverD 独立编写的示例，
-格式和指令研究参考了 [Kaya Ercihan 的 Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5)
-（GPL-3.0-only），不导入或分发其 Binary Ninja 实现。
+适配器 [zenella.py](../../pluginsdk/python/examples/zenella.py) 使用随附的 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 解码器（GPL-3.0-only）。保留 Python SDK 中与 `examples` 同级的 [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) 目录。只注册适配器，无需安装 Binary Ninja。
 
-- `amd_zen1_ucode` 和 `amd_zen2_ucode`：0x8004 布局，记录长 0xc80。
-  0x380 起有 64 个包，每包 4 条 64 位微操作加 1 个 32 位序列字，
-  用 `uc_1fc0` 至 `uc_1fff` 标记。支持移动、MOVXY 两端、整数运算、进位与借位、
-  逻辑运算、已知范围内的立即数移位和旋转、部分分段访存、条件测试、映射内跳转和序列控制。
-  状态区共 312 字节：32 个八字节寄存器、6 个段基址和两组各 4 个一字节布尔标志。
-  SF/OF 作为输入，不推测其写入。未知标志效果、不能证明范围的移位量、条件 MOVXY、
-  未建模的修饰位和映射外 ROM 跳转都拒绝提升。
-- `amd_zen5_ucode`：记录长 0x3820。按 0x322 处的选择字段区分 0x8015
-  （匹配表和掩码表后从 0x420 开始）与 0x8010（候选区从 0x418 开始）。
-  仅展示推断字段和原始序列字，不推测控制流或伪代码。
-- `amd_prezen_ucode`：K8/K10 的 28 字节三元组及处理入口信息，仅反汇编。
-  逻辑起点为 0x15000，不是文件偏移 0x40。
+用**文件 → 打开**载入生成的样本。若更新嵌在其他文件内，在“文件偏移”填入头部所在位置。**插件 → Zenella** 显示当前会话的只读报告。表格按数据映射，切换文件会清空旧报告。
 
-每次从指定偏移读一条记录。拒绝截断、架构冲突和标记为加密的现代载荷。
-不验证签名，不修改、安装或运行更新。测试使用合成样本，没有验证真实硬件。
+- `amd_zen1_ucode`、`amd_zen2_ucode`：在函数列表任选 64 个包的入口。空格和 F5 都按可达路径分析，包括跳到更早的包。`listing` 列出 ZenUtils 指令和 44 个逻辑匹配寄存器。392 字节状态区包含 32 个寄存器、16 个段基址和两组标志。条件 MOVXY、变量移位和循环移位都生成 LowIR。遇到未知效果、SCL/SCR 或跳出映射的 ROM 目标，会停止恢复，不猜伪代码。
+- `amd_prezen_ucode`：K8/K10。比较 `0x40` 的原始三元组与 `0x15000` 的解码镜像。按空格看分支和处理程序路径。数据运算语义未知，不提供 F5。
+- `amd_zen5_ucode`：在 `layout` 和 `structure` 看 CPUID、匹配表、掩码表、推测的操作数、NOP 连续区和收尾区。`flow` 和 `flow-detail` 是实验性的序列顺序报告，不是 CFG 或伪代码。加密内容只保留原始结构。
+
+“处理器选项”留空即按加载器选择布局（0x8015：31+31 个字，主体从 0x420 开始；0x8010：搜索等分边界）。要比较其他假设，重新打开时填下方的选项。命令行把同一字符串放在架构 ID 和冒号后。这些合成样本不会安装或执行更新。
+
+`layout=auto|loader|exact|scan|tail|sample-420|zentool|raw` ·
+`layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
+
+```sh
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
+"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
+"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+```
+
+编写自己的插件时，`roots` 声明共享同一代码范围的带标签入口，`data_base` 映射文件数据，`reports` 提供命名文本。`graph_only=True` 时填写 `transfers`：省略表示顺序执行，`()` 表示停止，二元组依次给出跳转目标和顺序后继。声明 `configuration` 提示即可启用 `load_configured`。

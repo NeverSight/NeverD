@@ -230,24 +230,29 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       ::neverd::limits::pipeline::kBytecodeRecoveryRemainingInstructions;
   for (const auto &Item : *Ranges) {
     const auto *O = Item.getAsObject();
-    if (!O || O->size() != 3)
-      return invalid("each function needs exactly entry, end and name");
+    if (!O || O->size() != (O->get("start") ? 4u : 3u))
+      return invalid(
+          "each function needs entry, end and name and optionally start");
     auto Entry = unsignedField(*O, "entry");
     auto End = unsignedField(*O, "end");
     auto Name = O->getString("name");
     if (!Entry || !End || *End <= *Entry || !Name || !identifier(*Name) ||
         !Names.insert(Name->str()).second)
       return invalid("invalid or duplicate function declaration");
-    auto Next = Intervals.lower_bound(*Entry);
+    auto Start = O->get("start") ? unsignedField(*O, "start") : Entry;
+    if (!Start || *Start < Base || *Start > *Entry)
+      return invalid("invalid function start");
+    auto Next = Intervals.lower_bound(*Start);
     if ((Next != Intervals.end() && *End > Next->first) ||
-        (Next != Intervals.begin() && std::prev(Next)->second > *Entry))
+        (Next != Intervals.begin() && std::prev(Next)->second > *Start))
       return invalid("overlapping function declarations");
-    Intervals.emplace(*Entry, *End);
+    Intervals.emplace(*Start, *End);
     BytecodeDecodeLimits Limits;
     Limits.MaxInstructions =
         std::min(Limits.MaxInstructions, RemainingInstructions);
     Limits.MaxOperations = std::min(Limits.MaxOperations, RemainingOperations);
-    auto F = (*Decoder)->function(Code, Base, *Entry, *End, *Name, Limits);
+    auto F =
+        (*Decoder)->function(Code, Base, *Entry, *End, *Name, Limits, *Start);
     if (!F)
       return invalid(*Name + ": " + llvm::toString(F.takeError()));
     Bytes += F->DecodedBytes;

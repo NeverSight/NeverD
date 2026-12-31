@@ -8397,6 +8397,14 @@ Original target: %1</translation>
         <translation> [processor plugin]</translation>
     </message>
     <message>
+        <source>Processor options</source>
+        <translation>Processor options</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Open the control flow graph with Space. Pseudocode is unavailable.</translation>
+    </message>
+    <message>
         <source>Processor default</source>
         <translation>Processor default</translation>
     </message>

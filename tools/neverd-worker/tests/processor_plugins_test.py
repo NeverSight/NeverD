@@ -111,7 +111,8 @@ def main(executable, sdk, root):
         assert ok(owner, "open", path=str(direct))["architecture"] == options["processor"]
         meta = ok(owner, "open", path=str(sample), **options)
         assert meta["architecture"] == options["processor"] and meta["format"] == "Plugin", meta
-        assert int(meta["entry_address"], 16) == 0x380 and meta["function_count"] == 1
+        assert int(meta["entry_address"], 16) == 0x380 and meta["function_count"] == 64
+        assert ".match_reg 43 " in meta["processor_reports"]["listing"]
         saved = json.loads((root / "Zen 2.bin.neverd/load.json").read_text(encoding="utf-8"))
         assert saved == dict(options, offset="0x0"), saved
         assert str(plugin) not in json.dumps(saved)
@@ -119,6 +120,7 @@ def main(executable, sdk, root):
         assert functions[0]["name"] == "uc_1fc0", functions
         pc = "0x380"
         assert ok(owner, "bytes", address=pc, size=8)["data"] == original[0x380:0x388].hex()
+        assert ok(owner, "bytes", address="0x8", size=2)["data"] == "0480"
         listing = ok(owner, "listing", address=pc, before=0, after=28)
         lines = "\n".join(line["text"] for line in listing["lines"])
         assert "mov.q" in lines and "rcx" in lines and "uc_1fc1" in lines, lines
@@ -142,6 +144,9 @@ def main(executable, sdk, root):
         assert mapped and mapped <= {0x380, 0x388, 0x390, 0x398, 0x3a0,
                                      0x3a4, 0x3ac, 0x3b4, 0x3bc, 0x3c4}, mapped
         assert "#include" not in text
+        assert "uc_1fc1(" in source(owner, "0x3a4")[0]
+        assert len(ok(owner, "cfg", address="0x3a4")["nodes"]) == 1
+        assert "uc_1fc0(" in source(owner, pc)[0]
         snapshot = ok(owner, "analysis_snapshot")
         assert snapshot["open"]["processor"] == options["processor"]
         assert str(plugin) not in json.dumps(snapshot["open"])
@@ -206,19 +211,40 @@ def main(executable, sdk, root):
             assert name + "(" in body and value in body, body
             assert addresses == {pc_here}, addresses
             assert len(ok(client, "cfg", address=hex(pc_here))["nodes"]) == 1
-        old = bytearray(0x40 + 28)
-        old[8:11] = bytes.fromhex("00 80 01")
         old_file = root / "legacy.bin"
-        old_file.write_bytes(old)
+        modern = root / "zen5.bin"
+        for fixture, profile in ((old_file, "prezen"), (modern, "zen5")):
+            subprocess.run([sys.executable, str(sdk / "fixtures/architecture_demo.py"),
+                            "--profile", profile, str(fixture)], check=True)
         legacy = ok(client, "open", path=str(old_file), loader="plugin",
                     processor="amd_prezen_ucode", plugin="Zenella")
         start = legacy["entry_address"]
         assert len(ok(client, "disasm", address=start, limit=4)["items"]) == 4
-        linear = ok(client, "listing", address=start, before=0, after=20)["lines"]
-        assert sum(row["kind"] == "insn" for row in linear) == 4, linear
-        for operation, request in (("cfg", {}), ("decompile", dict(representation="source"))):
-            refused = client.call(operation, dict(address=start, **request))
-            assert refused["status"] != "ok" and "disassembly-only" in str(refused), refused
+        # The page budget counts segment comments and both function headers.
+        linear = ok(client, "listing", address=start, before=0, after=40)["lines"]
+        assert [int(row["address"], 16) for row in linear if row["kind"] == "insn"] == [
+            0x15000, 0x15008, 0x15010, 0x15018, 0x1501c, 0x15024, 0x1502c, 0x15034], linear
+        assert legacy["function_count"] == 2
+        assert ok(client, "bytes", address=start, size=8)["data"] == "010c000000000028"
+        assert ok(client, "bytes", address="0x40", size=8)["data"] == "fef3ffffffffffaf"
+        g = ok(client, "cfg", address=start)
+        assert len(g["nodes"]) == 3 and len(g["edges"]) == 2, g
+        assert {e["type"] for e in g["edges"]} == {"true", "false"}, g
+        assert "uc_0c01" in json.dumps(g)
+        refused = client.call("decompile", dict(address=start, representation="source"))
+        assert refused["status"] != "ok" and "disassembly-only" in str(refused), refused
+        modern_info = ok(client, "open", path=str(modern))
+        assert modern_info["architecture"] == "amd_zen5_ucode"
+        assert "flow-detail" in modern_info["processor_reports"]
+        assert int(modern_info["entry_address"], 16) == 0x420
+        assert "AMD_ZEN_REG_SUB" in json.dumps(ok(client, "disasm", address="0x420", limit=1))
+        assert client.call("cfg", dict(address="0x420"))["status"] != "ok"
+        custom = "amd_zen5_ucode:layout=exact,base=none"
+        exact = ok(client, "open", path=str(modern), loader="plugin", plugin="Zenella",
+                   processor=custom)
+        assert int(exact["entry_address"], 16) == 0x418
+        assert "patch base: none" in exact["processor_reports"]["flow-detail"]
+        assert int(ok(client, "open", path=str(modern))["entry_address"], 16) == 0x418
         bad = root / "bad.project"
         bad.write_bytes(original)
         storage = root / "bad.project.neverd"
