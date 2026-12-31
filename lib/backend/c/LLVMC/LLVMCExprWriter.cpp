@@ -2956,7 +2956,8 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
   const llvm::Type *Value = SI.getValueOperand()->getType();
   auto Access =
       typedRecordAccess(SI.getPointerOperand(), llvmAccessSize(Value),
-                        /*EnterNestedAtZero=*/true, accessClassOf(Value));
+                        /*EnterNestedAtZero=*/true, accessClassOf(Value),
+                        /*Store=*/true);
   // Nor does C assign an array as one value.
   if (Access && Access->Type && Access->Type->Kind == NdTypeKind::Array)
     return std::nullopt;
@@ -2965,8 +2966,8 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
-                               bool EnterNestedAtZero,
-                               NdAccessClass Class) const {
+                               bool EnterNestedAtZero, NdAccessClass Class,
+                               bool Store) const {
   if (!Ptr)
     return std::nullopt;
   const auto Peeled = peelPointerOffset(Ptr);
@@ -3033,7 +3034,8 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
         return std::nullopt;
       Rec = TyIt->second->Pointee;
       if (Text != ValueTexts.end() && !Text->second.empty()) {
-        BaseName = Text->second;
+        BaseName = Store ? writableDisplayBase(Text->second, TyIt->second)
+                         : Text->second;
       } else {
         // A member read into its temporary (readCrossesItsStore). The
         // temporary keeps the scalar carrier; the typed view of what it

@@ -148,6 +148,23 @@ public:
         Pointee = NdType::makeVoid();
       TypeRef Pointer = NdType::makePtr(Pointee);
       Pointer->Size = uint16_t(Type.PointerBytes);
+      // A library record can be reached through both const and writable
+      // pointers. Follow aliases only as far as the immediate pointee.
+      if (Pointee->Kind == NdTypeKind::Struct && !Pointee->IsEnum) {
+        const auto *Target = Type.Element.get();
+        for (unsigned Level = Depth + 1;
+             Target && Level <= kMaxLocalTypeConversionDepth; ++Level) {
+          Pointer->DisplayPointeeConst |= Target->Const;
+          Pointer->DisplayPointeeVolatile |= Target->Volatile;
+          if (Target->Kind != types::TypeExprKind::Named ||
+              Target->NamedKind != types::TypeKind::Typedef)
+            break;
+          const auto *Alias = Library.find(Target->Name);
+          if (!Alias || Alias->Kind != types::TypeKind::Typedef)
+            break;
+          Target = Alias->Target.get();
+        }
+      }
       return Pointer;
     }
     case types::TypeExprKind::Array: {

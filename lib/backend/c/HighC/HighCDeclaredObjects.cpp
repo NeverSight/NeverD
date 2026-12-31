@@ -874,7 +874,7 @@ HighCWriter::declaredElementAddress(const HighExpr &Addr,
 std::optional<HighCWriter::AssignedPlace>
 HighCWriter::assignedPlace(const HighExpr &Addr, uint16_t AccessSize,
                            NdAccessClass Class) {
-  if (auto Member = renderMemberAccess(Addr, AccessSize, Class))
+  if (auto Member = renderMemberAccess(Addr, AccessSize, Class, /*Store=*/true))
     return AssignedPlace{std::move(*Member),
                          typedMemberType(Addr, AccessSize, Class),
                          memberOfDefinedRecord(Addr)};

@@ -9128,9 +9128,10 @@ HighCWriter::recordChoiceText(const HighExpr &Choice, const TypeRef &Pointer) {
   return condStr(*Test) + " ? " + L + " : " + R;
 }
 
-std::optional<std::string>
-HighCWriter::renderMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
-                                NdAccessClass Class) {
+std::optional<std::string> HighCWriter::renderMemberAccess(const HighExpr &Addr,
+                                                           uint16_t AccessSize,
+                                                           NdAccessClass Class,
+                                                           bool Store) {
   auto RenderChoice = [&](const HighExpr &Choice,
                           const HighPointerLocation &Location) {
     if (const auto Text = recordChoiceText(Choice, Location.Type))
@@ -9138,7 +9139,7 @@ HighCWriter::renderMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
     return recordBaseText(typeToC(Location.Type), exprStr(Choice),
                           Location.ByteOffset);
   };
-  return typedMemberAccess(Addr, AccessSize, true, Class, RenderChoice);
+  return typedMemberAccess(Addr, AccessSize, true, Class, RenderChoice, Store);
 }
 
 std::optional<HighCWriter::DeclaredPart>
@@ -9291,7 +9292,8 @@ std::optional<std::string> HighCWriter::typedMemberAccess(
     NdAccessClass Class,
     llvm::function_ref<std::string(const HighExpr &,
                                    const HighPointerLocation &)>
-        RenderChoice) const {
+        RenderChoice,
+    bool Store) const {
   // An object the unit declares is reached by its name.
   if (const auto Address = declaredObjectAddress(
           Addr, /*AsValue=*/!AccessSize && !EnterNestedAtZero)) {
@@ -9331,7 +9333,7 @@ std::optional<std::string> HighCWriter::typedMemberAccess(
   auto Path = canonicalizeDisplayPath(*Field);
   if (!Path)
     return std::nullopt;
-  auto Access = recordMemberAccess(*Base, *Path);
+  auto Access = recordMemberAccess(*Base, *Path, Store);
   if (RenderChoice && Base->Kind == ExprKind::Cast && Base->SourcePointerType)
     Access = RenderChoice(*Base, {Base->SourcePointerType, 0}) + "->" + *Path;
   if (RenderChoice && Base->Kind == ExprKind::BinOp && Base->Op == NdOp::SELECT)
@@ -9383,20 +9385,29 @@ std::optional<std::string> HighCWriter::typedMemberAccess(
 
 std::optional<std::string>
 HighCWriter::recordMemberAccess(const HighExpr &Expression,
-                                llvm::StringRef Path) const {
+                                llvm::StringRef Path, bool Store) const {
   const HighExpr *Base = &Expression;
   std::string BaseName;
   if (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi) {
     const std::string Raw = varName(Base->Var);
+    // A forwarded load still names the original member. Its pointer
+    // qualifiers belong to that member, not to the temporary register.
+    auto MemberText = [&](const auto &Field) {
+      if (Store)
+        if (auto Type = FieldForwardTypes.find(Field->first);
+            Type != FieldForwardTypes.end())
+          return writableDisplayBase(Field->second, Type->second);
+      return Field->second;
+    };
     BaseName = Raw;
     if (auto It = FieldForward.find(Raw); It != FieldForward.end())
-      BaseName = It->second;
+      BaseName = MemberText(It);
     else {
       const std::string Cf = copyForwardName(Raw);
       const bool TypedCursor = FieldForwardTypes.count(Raw);
       if (auto It = FieldForward.find(Cf); It != FieldForward.end()) {
         if (!TypedCursor)
-          BaseName = It->second;
+          BaseName = MemberText(It);
       } else if (!TypedCursor) {
         BaseName = Cf;
         if (auto It = ValueForward.find(Raw);
@@ -9405,7 +9416,7 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
              It->second->Kind == ExprKind::Phi)) {
           BaseName = copyForwardName(varName(It->second->Var));
           if (auto Fwd = FieldForward.find(BaseName); Fwd != FieldForward.end())
-            BaseName = Fwd->second;
+            BaseName = MemberText(Fwd);
         }
       }
     }
@@ -9451,7 +9462,10 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
       auto Inner = loadedMemberAccess(*Base);
       if (!Inner)
         return std::nullopt;
-      BaseName = *Inner;
+      BaseName = std::move(*Inner);
+      if (Store)
+        BaseName = writableDisplayBase(std::move(BaseName),
+                                       typedMemberType(*Base->Operands[0]));
     }
   } else
     return std::nullopt;
@@ -9506,17 +9520,16 @@ HighCWriter::bitFieldUpdate(const HighExpr &Address,
   if (!llvm::isShiftedMask_64(Mask))
     return std::nullopt;
   const unsigned Shift = llvm::countr_zero(Mask);
-  const auto Member =
-      bitFieldAccess(Address, Bytes, Shift, llvm::popcount(Mask));
+  const auto Member = bitFieldAccess(Address, Bytes, Shift,
+                                     llvm::popcount(Mask), /*Store=*/true);
   if (!Member)
     return std::nullopt;
   return *Member + " = " + std::to_string(Set ? Mask >> Shift : 0);
 }
 
-std::optional<std::string> HighCWriter::bitFieldAccess(const HighExpr &Address,
-                                                       unsigned Bytes,
-                                                       unsigned First,
-                                                       unsigned Count) const {
+std::optional<std::string>
+HighCWriter::bitFieldAccess(const HighExpr &Address, unsigned Bytes,
+                            unsigned First, unsigned Count, bool Store) const {
   if (!archLittleEndian(Opts.TheArch) || !Count || First + Count > Bytes * 8)
     return std::nullopt;
   if (const auto At = declaredObjectAddress(Address, /*AsValue=*/false)) {
@@ -9551,7 +9564,7 @@ std::optional<std::string> HighCWriter::bitFieldAccess(const HighExpr &Address,
   const auto Path = Field ? canonicalizeDisplayPath(*Field) : std::nullopt;
   if (!Path)
     return std::nullopt;
-  return recordMemberAccess(*Peeled->first, *Path);
+  return recordMemberAccess(*Peeled->first, *Path, Store);
 }
 
 std::optional<std::string>

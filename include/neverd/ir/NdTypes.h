@@ -90,6 +90,10 @@ struct NdType {
   bool IsSigned = false;
   bool IsUnion = false;
 
+  /// Display qualifiers of the object a pointer member refers to. These
+  /// belong to the pointer's spelling, never to the shared record layout.
+  bool DisplayPointeeConst = false;
+  bool DisplayPointeeVolatile = false;
   /// For Ptr
   std::shared_ptr<NdType> Pointee;
 

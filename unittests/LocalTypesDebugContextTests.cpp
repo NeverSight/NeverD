@@ -1840,6 +1840,51 @@ TEST(LocalTypesDebugContext, GivesTheDebugInformationsRecordsTheirMembers) {
   EXPECT_EQ(Own->FieldDisplayOffsets, std::vector<uint16_t>{0});
 }
 
+TEST(LocalTypesDebugContext, PointeeQualifiersBelongToTheIndividualView) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>();
+  ASSERT_TRUE(types::parseCTypes(R"(
+    struct Slot { unsigned serial; unsigned state; };
+    typedef const struct Slot ReadSlot;
+    struct Views {
+      const struct Slot *shown;
+      struct Slot *edit;
+      const volatile struct Slot *status;
+      ReadSlot *saved;
+      struct Slot *const fixed;
+    };
+  )",
+                                 *Library)
+                  .ok());
+  NamesOnlyDebugContext Names;
+  const TypeRef Record = NdType::makeNamedRecord("Views", 40);
+  {
+    sdk::LocalTypesDebugContext Context(Names, Library);
+    Context.completeType(Record);
+    ASSERT_EQ(Record->FieldDisplayTypes.size(), 5u);
+    for (const auto &Type : Record->FieldDisplayTypes) {
+      ASSERT_TRUE(Type && Type->Kind == NdTypeKind::Ptr);
+      ASSERT_TRUE(Type->Pointee);
+      EXPECT_EQ(Type->Pointee->SourceName, "Slot");
+    }
+    const auto &Views = Record->FieldDisplayTypes;
+    EXPECT_TRUE(Views[0]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[0]->DisplayPointeeVolatile);
+    EXPECT_FALSE(Views[1]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[1]->DisplayPointeeVolatile);
+    EXPECT_TRUE(Views[2]->DisplayPointeeConst);
+    EXPECT_TRUE(Views[2]->DisplayPointeeVolatile);
+    EXPECT_TRUE(Views[3]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[4]->DisplayPointeeConst);
+    const auto Text = Context.definitions({Record}).Text;
+    EXPECT_NE(Text.find("const struct Slot *shown"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("const volatile struct Slot *status"),
+              std::string::npos)
+        << Text;
+  }
+  EXPECT_TRUE(Record->FieldDisplayTypes.empty());
+}
+
 TEST(LocalTypesDebugContext, MatchingNamesStillCompleteTheMemberTypes) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>();

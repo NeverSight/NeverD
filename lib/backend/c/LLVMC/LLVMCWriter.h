@@ -431,7 +431,8 @@ public:
   std::optional<TypedAccess>
   typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
                     bool EnterNestedAtZero = true,
-                    NdAccessClass Class = NdAccessClass::Unknown) const;
+                    NdAccessClass Class = NdAccessClass::Unknown,
+                    bool Store = false) const;
   /// The member \p LI reads, and the member \p SI writes, as wide as the
   /// value and of its class.
   std::optional<TypedAccess> typedLoadAccess(const llvm::LoadInst &LI) const;

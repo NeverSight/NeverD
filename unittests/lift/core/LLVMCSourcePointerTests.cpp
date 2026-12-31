@@ -14,6 +14,7 @@
 
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
+#include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/loader/BinaryImage.h"
@@ -350,6 +351,142 @@ int main(void) {
 )c";
     for (llvm::StringRef Level : {"-O0", "-O2"})
       source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
+TEST(LLVMCSourcePointers, AStoreThroughAConstRecordViewKeepsTheReadType) {
+  // The object is writable, but its owner exposes only a read-only view.
+  // Only the machine store needs a writable address. The other member
+  // remains readable through the original pointer.
+  auto Word = NdType::makeInt(8, false);
+  auto Slot = NdType::makeNamedRecord("Slot", 16);
+  Slot->FieldDisplayNames = {"serial", "state"};
+  Slot->FieldDisplayOffsets = {0, 8};
+  Slot->FieldDisplayTypes = {Word, Word};
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  auto View = NdType::makePtr(Slot);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "update_slot";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Slot { uint64_t serial, state; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Slot *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Slot", false}, {"Window", false}};
+      return Definitions;
+    };
+    enum class Access { Direct, Forwarded, Increment, LLVM };
+    for (Access Mode :
+         {Access::Direct, Access::Forwarded, Access::Increment, Access::LLVM}) {
+      SCOPED_TRACE(static_cast<int>(Mode));
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      if (Mode == Access::LLVM) {
+        llvm::LLVMContext Context;
+        llvm::SMDiagnostic Error;
+        auto Module = llvm::parseAssemblyString(R"(
+        target datalayout = "e-p:64:64"
+        define i64 @update_slot(ptr %window) {
+          %field = getelementptr i8, ptr %window, i64 8
+          %shown = load ptr, ptr %field
+          %state = getelementptr i8, ptr %shown, i64 8
+          store i64 29, ptr %state
+          %again = load ptr, ptr %field
+          %serial = load i64, ptr %again
+          ret i64 %serial
+        }
+      )",
+                                                Error, Context);
+        ASSERT_TRUE(Module) << Error.getMessage().str();
+        rewrite_source::setOriginalVA(*Module->getFunction("update_slot"),
+                                      0x1000);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+      } else {
+        HighFunc Function;
+        Function.Name = Signature.Name;
+        Function.Entry = Signature.Addr;
+        Function.Params = {{"arg0", Word}};
+        Function.ReturnType = Word;
+        MedVar Arg;
+        Arg.Kind = MedVar::Param;
+        Arg.Id = 0;
+        Arg.Size = 8;
+        Arg.TheArch = Arch::X64;
+        auto Field =
+            HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeVar(Arg, Word),
+                                HighExpr::makeConst(8, 8));
+        auto Shown = HighExpr::makeLoad(Field, Word);
+        auto Base = Shown;
+        if (Mode == Access::Forwarded) {
+          MedVar Cursor;
+          Cursor.Kind = MedVar::Temp;
+          Cursor.Id = 1;
+          Cursor.Size = 8;
+          Cursor.TheArch = Arch::X64;
+          Base = HighExpr::makeVar(Cursor, Word);
+          HighStmt Read;
+          Read.Kind = StmtKind::Assign;
+          Read.Dst = Base;
+          Read.Val = Shown;
+          Function.Body.push_back(std::move(Read));
+        }
+        HighStmt Store;
+        Store.Kind = StmtKind::Store;
+        Store.StoreAddr =
+            HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(8, 8));
+        if (Mode == Access::Increment)
+          Store.StoreVal = HighExpr::makeBinop(
+              NdOp::INT_ADD, HighExpr::makeLoad(Store.StoreAddr, Word),
+              HighExpr::makeConst(21, 8));
+        else
+          Store.StoreVal = HighExpr::makeConst(29, 8);
+        Function.Body.push_back(std::move(Store));
+        HighStmt Return;
+        Return.Kind = StmtKind::Return;
+        Return.RetVal = HighExpr::makeLoad(Shown, Word);
+        Function.Body.push_back(std::move(Return));
+        ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+      }
+      EXPECT_NE(Source.find(Qualifiers + "struct Slot *shown;"),
+                std::string::npos)
+          << Source;
+      if (View->DisplayPointeeConst)
+        EXPECT_EQ(Source.find("->shown->state"), std::string::npos) << Source;
+      else
+        EXPECT_NE(Source.find("->shown->state"), std::string::npos) << Source;
+      if (View->DisplayPointeeConst && View->DisplayPointeeVolatile)
+        EXPECT_NE(Source.find("volatile Slot*"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("->shown->serial"), std::string::npos) << Source;
+      const std::string Program = Source + R"c(
+int main(void) {
+  struct Slot slot = {13, 8};
+  struct Window window = {1, &slot};
+  uint64_t result = update_slot(&window);
+  return result != 13 || slot.state != 29 || slot.serial != 13 ||
+         window.shown != &slot || window.count != 1;
+}
+)c";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(Program, {Level});
+    }
   }
 }
 

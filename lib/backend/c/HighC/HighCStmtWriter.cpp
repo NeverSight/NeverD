@@ -4905,7 +4905,8 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
   const std::string Imm = std::to_string(Abs);
   if (auto Member =
           typedMemberAccess(Addr, Ty ? Ty->Size : 0, /*EnterNestedAtZero=*/true,
-                            Ty ? Ty->accessClass() : NdAccessClass::Unknown);
+                            Ty ? Ty->accessClass() : NdAccessClass::Unknown,
+                            /*RenderChoice=*/nullptr, /*Store=*/true);
       Member && !namedFrameSlot(Addr))
     return *Member + Op + Imm;
   if (const auto Element =

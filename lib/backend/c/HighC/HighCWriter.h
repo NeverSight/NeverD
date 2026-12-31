@@ -1160,7 +1160,8 @@ public:
                                               const TypeRef &Pointer);
   std::optional<std::string> renderMemberAccess(const HighExpr &Addr,
                                                 uint16_t AccessSize,
-                                                NdAccessClass Class);
+                                                NdAccessClass Class,
+                                                bool Store = false);
   /// The member at \p Addr an access of \p AccessSize bytes reads or
   /// writes; of a union's alternatives of that width, the one its \p Class
   /// holds (NdType::scalarOfClassAt). Only a real read or write supplies
@@ -1171,15 +1172,18 @@ public:
                     NdAccessClass Class = NdAccessClass::Unknown,
                     llvm::function_ref<std::string(const HighExpr &,
                                                    const HighPointerLocation &)>
-                        RenderChoice = nullptr) const;
+                        RenderChoice = nullptr,
+                    bool Store = false) const;
   std::optional<std::string> recordMemberAccess(const HighExpr &Base,
-                                                llvm::StringRef Path) const;
+                                                llvm::StringRef Path,
+                                                bool Store) const;
   /// An ordinary read/modify/write which sets or clears one whole bitfield.
   std::optional<std::string> bitFieldUpdate(const HighExpr &Address,
                                             const HighExpr &Value) const;
   std::optional<std::string> bitFieldAccess(const HighExpr &Address,
                                             unsigned Bytes, unsigned First,
-                                            unsigned Count) const;
+                                            unsigned Count,
+                                            bool Store = false) const;
   std::optional<std::string> bitFieldRead(const HighExpr &Value);
   void collectBitFieldStatements(const HighFunc &Function);
   std::map<const HighStmt *, std::string> BitFieldStatements;
