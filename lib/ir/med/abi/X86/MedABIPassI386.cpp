@@ -25,9 +25,159 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
+
 namespace neverd {
+
+namespace {
+
+/// A callee pop can leave just the alignment adjustment for the caller.
+/// Require the caller's own additions (including POP) to restore the entire
+/// frame from the exact ESP used at the call.
+bool releasesI386Frame(const AbiCallContext &C, const MedVar &SP) {
+  const auto &Ops = C.Blk.Ops;
+  if (Ops.back().Opcode != NdOp::RETURN)
+    return false;
+  // Only the last indirect call in a block can scan the epilogue backwards.
+  const auto Tail = llvm::ArrayRef(Ops).drop_front(C.CallIdx + 1).drop_back();
+  for (const auto &Op : Tail)
+    if (Op.Opcode == NdOp::INDIR_CALL ||
+        (Op.Opcode != NdOp::CALL && isAbiRecoveryBarrier(Op)))
+      return false;
+  auto Left = static_cast<uint64_t>(C.Func.FrameSize);
+  std::optional<MedVar> Need;
+  for (const auto &Op : llvm::reverse(Tail)) {
+    const bool WritesSP =
+        Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == C.TRI.StackPointer;
+    if (!WritesSP && (!Need || Op.Output != *Need))
+      continue;
+    if (Op.Dead || Op.Output.Size != SP.Size || (Need && Op.Output != *Need) ||
+        !Op.NumInputs || Op.Inputs[0].Size != SP.Size)
+      return false;
+    const auto &From = Op.Inputs[0];
+    if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+        (From.Kind == MedVar::Temp ||
+         (From.Kind == MedVar::Reg && From.RegOff == C.TRI.StackPointer)) &&
+        Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal <= Left)
+      Left -= Op.Inputs[1].ConstVal;
+    else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+             From.Kind != MedVar::Temp)
+      return false;
+    Need = From;
+  }
+  return !Left && Need == SP;
+}
+
+} // namespace
+
+void settleI386StackAddressCall(const AbiCallContext &C, MedCallInfo &Info) {
+  const int64_t Word = C.TRI.PointerSize;
+  const auto &Ops = C.Blk.Ops;
+  const auto &Call = Ops[C.CallIdx];
+  if (C.Func.SkippedSSA || !C.Func.CompleteLiftCoverage ||
+      !C.Blk.ExceptionalSuccs.empty() || Call.DoesNotReturn ||
+      C.Func.FrameSize < 2 * Word || Call.Dead || Call.IsTailCall ||
+      Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+      Call.CalleeRegisterArgs >= 0 || Call.SourceCallHint ||
+      Call.ExactArguments || Info.TargetAddr || Info.SourceCallHint ||
+      Info.SourceCalleeType || Info.ArgumentsInCalleeRegisterOrder ||
+      Info.ArgumentsFromPrototype || Info.StackArgumentsCounted ||
+      Info.VarArgFixedCount >= 0 || Info.IntegerRegisterArgCount != 0 ||
+      Info.FloatingRegisterArgCount != 0 || Info.Args.size() != 2 ||
+      !Info.ArgReadBytes.empty() || Info.StackArgumentSlotBytes != Word ||
+      Info.StackArgumentOffsets.size() != 2 ||
+      Info.StackArgumentOffsets[0] != 0 || Info.StackArgumentOffsets[1] != Word)
+    return;
+
+  // Look through only the operations constructing the two store addresses.
+  // In reverse order the words must be at ESP and ESP + sizeof(word).
+  const int Begin = std::max(0, C.CallIdx - limits::kCallArgStoreScanWindow);
+  int I = C.CallIdx;
+  int SecondStore = -1;
+  size_t K = 0;
+  for (; I > Begin; --I) {
+    const auto &Op = Ops[I - 1];
+    if (Op.Dead || Op.Addr == InvalidVA)
+      return;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.Size)
+      break;
+    if (Op.Opcode == NdOp::STORE) {
+      if (K == Info.Args.size() || Op.NumInputs != 2 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          C.CallStackOffset(Op.Inputs[0]) != Info.StackArgumentOffsets[K] ||
+          Op.Inputs[1].Size != Word || Info.Args[K].Size != Word ||
+          Op.Inputs[1] != Info.Args[K])
+        return;
+      if (K == 1)
+        SecondStore = I - 1;
+      ++K;
+    } else if (Op.Output.Kind != MedVar::Temp ||
+               (Op.Opcode != NdOp::INT_ZEXT && Op.Opcode != NdOp::INT_ADD &&
+                Op.Opcode != NdOp::COPY))
+      return;
+  }
+  if (I == Begin || K != Info.Args.size())
+    return;
+  const auto &Base = Ops[--I];
+  if (Base.Opcode != NdOp::COPY || Base.NumInputs != 1 ||
+      Base.Output.RegOff != x86reg::RCX || Base.Output.Size != Word)
+    return;
+  const auto &SP = Base.Inputs[0];
+  if (SP.Kind != MedVar::Reg || SP.RegOff != C.TRI.StackPointer ||
+      SP.Size != Word || C.CallStackOffset(SP) != 0 ||
+      !releasesI386Frame(C, SP))
+    return;
+
+  // EDX forwarded into the second word is scratch. A fresh load into EDX
+  // used nowhere in the setup is an independent register input. In that
+  // case the words initialize the object the call receives through ECX.
+  while (I > Begin) {
+    const auto &Def = Ops[--I];
+    if (Def.Dead || Def.Addr == InvalidVA || isAbiRecoveryBarrier(Def) ||
+        Def.Opcode == NdOp::STORE)
+      return;
+    if (Def.Output.Kind != MedVar::Reg || !Def.Output.Size)
+      continue;
+    if (Def.Output.RegOff != x86reg::RDX || Def.Output.Size != Word ||
+        Def.Opcode != NdOp::COPY || Def.NumInputs != 1 ||
+        Def.Inputs[0].Size != Word)
+      return;
+    const MedVar &Value = Def.Inputs[0];
+    if (Value.Kind != MedVar::Temp && Value.Kind != MedVar::Param &&
+        Value.Kind != MedVar::Reg)
+      return;
+    // In particular, EDX can hold the target or the base of a target
+    // load. An equal store alone does not establish argument order.
+    const bool Forwarded = Info.Args[1] == Value;
+    for (int J = I + 1; J <= C.CallIdx; ++J)
+      for (unsigned N = 0; N < Ops[J].NumInputs; ++N)
+        if (!(Forwarded && J == SecondStore && N == 1) &&
+            (Ops[J].Inputs[N] == Value || Ops[J].Inputs[N] == Def.Output))
+          return;
+    if (Forwarded) {
+      Info.StackAddressSetup = true;
+      return;
+    }
+    if (Value.Kind != MedVar::Temp || I == Begin)
+      return;
+    const auto &Load = Ops[I - 1];
+    if (Load.Dead || Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+        Load.Addr != Def.Addr || Load.Output != Value ||
+        Load.Output.Size != Word ||
+        Load.MemoryOrdering != NdMemoryOrdering::None ||
+        Load.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return;
+    Info.Args = {SP, Value};
+    Info.StackArgumentOffsets.clear();
+    Info.IntegerRegisterArgCount = 2;
+    Info.StackAddressSetup = true;
+    return;
+  }
+}
 
 bool recoverI386RegistrationCookieCall(const MedFunc &Func,
                                        const MedBlock &Block, size_t CallIndex,

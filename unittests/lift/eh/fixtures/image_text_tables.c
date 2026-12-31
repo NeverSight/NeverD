@@ -1,8 +1,10 @@
 /* The linked image has no sizes for these tables. Their first bytes alone
    would read as L"A", "ab" and "one". */
+#include <stddef.h>
+
 extern int printf(const char *Format, ...);
 extern void exit(int);
-extern void *memcpy(void *, const void *, unsigned long long);
+extern void *memcpy(void *, const void *, size_t);
 
 #define APART __declspec(noinline)
 struct Entry {

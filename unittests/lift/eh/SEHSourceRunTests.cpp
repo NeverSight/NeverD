@@ -486,15 +486,18 @@ TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
 /// pointer returned or saved separately sees a later change through either
 /// alias, including when the reader is the external printf.
 TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal(
-        {{"image_text_tables.c", "image_address_roots.c"},
-         "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo\n"
-         "roots kept 863 16 13\nindex 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
-         "index 3 t 68 1 1",
-         Level});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal(
+          {{"image_text_tables.c", "image_address_roots.c"},
+           "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo\n"
+           "roots kept 863 16 13\nindex 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
+           "index 3 t 68 1 1",
+           Level,
+           For});
+    }
 }
 
 /// A byte result can follow a call that did not define RAX. The same byte

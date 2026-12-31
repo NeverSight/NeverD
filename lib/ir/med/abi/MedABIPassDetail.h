@@ -180,6 +180,10 @@ struct AbiCallContext {
 /// store the corresponding pair of words. The value must be read at the call.
 std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C);
 
+/// Separate an outgoing area addressed through ECX from a local passed
+/// in ECX with an independent EDX input at an untyped Win32 call.
+void settleI386StackAddressCall(const AbiCallContext &C, MedCallInfo &Info);
+
 /// An original scalar or an index into CallSetupStackJoins::Nodes. Plans use
 /// no SSA identity until a required argument actually consumes them.
 using CallSetupStackValue = std::variant<MedVar, size_t>;

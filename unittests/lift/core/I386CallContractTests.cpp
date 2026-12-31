@@ -332,6 +332,163 @@ TEST(I386CallContract, AReservedArgumentAreaCanBeAddressedThroughEBP) {
   }
 }
 
+// Both calls set ECX to ESP and write two words there. One writes the
+// EDX input into the second word. The other passes EDX independently,
+// along with the address of the two initialized fields.
+std::vector<uint8_t> stackAddressCall(uint8_t Bytes, bool Receiver) {
+  std::vector<uint8_t> Code = {0x8b, 0x44, 0x24,  4, // mov eax, [esp+4]
+                               0x83, 0xec, Bytes,    // sub esp, Bytes
+                               0x8b, 0x50, 4,        // mov edx, [eax+4]
+                               0x8b, 0x00,           // mov eax, [eax]
+                               0x89, 0xe1};          // mov ecx, esp
+  if (Receiver)
+    Code.insert(Code.end(), {0xc7, 0x41, 4, 11, 0, 0, 0, // mov [ecx+4], 11
+                             0xc7, 1, 5, 0, 0, 0});      // mov [ecx], 5
+  else
+    Code.insert(Code.end(), {0x89, 0x51, 4,          // mov [ecx+4], edx
+                             0xc7, 1, 47, 0, 0, 0}); // mov [ecx], 47
+  Code.insert(Code.end(), {0xff, 0xd0,               // call eax
+                           0x83, 0xc4, Bytes,        // add esp, Bytes
+                           0xc3});
+  return Code;
+}
+
+void checkStackAddressCall(bool Receiver) {
+  for (uint8_t Bytes : {8, 16}) {
+    const auto Code = stackAddressCall(Bytes, Receiver);
+    auto Image = makeImage(Code, {});
+    addTextSection(Image);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(testing::Message() << unsigned(Bytes) << ':' << LLVM);
+      llvm::LLVMContext Context;
+      PipelineOptions Opts;
+      Opts.EmitDumpOutput = false;
+      Opts.OnlyFunctionEntries = {Text};
+      Opts.LiftMode = LLVM;
+      Opts.SourceProjection = true;
+      const auto Result = Pipeline().run(Image, Context, Opts);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      const auto &Calls = Result.MedFuncs.front().CallInfos;
+      ASSERT_EQ(Calls.size(), 1u);
+      const auto &Info = Calls.front();
+      EXPECT_TRUE(Info.StackAddressSetup);
+      ASSERT_EQ(Info.Args.size(), 2u);
+      if (Receiver) {
+        EXPECT_TRUE(Info.StackArgumentOffsets.empty());
+        EXPECT_EQ(Info.IntegerRegisterArgCount, 2);
+      } else {
+        EXPECT_EQ(Info.StackArgumentOffsets, (std::vector<int64_t>{0, 4}));
+        EXPECT_TRUE(Info.Args.front().isConst() &&
+                    Info.Args.front().ConstVal == 47);
+      }
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      CEmitterOptions C;
+      C.TheArch = Image.Arch;
+      C.Format = Image.Format;
+      C.Image = &Image;
+      if (LLVM) {
+        ASSERT_TRUE(Result.LlvmModule);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, C));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+      }
+      source_call_execution_test::checkSyntax(
+          Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+      // Execute the very bytes lifted above with a callback taking the
+      // original physical inputs. The C projection uses an ordinary call.
+      Out << "\n__asm__(\".text\\nmachine_wrap:\\n.byte ";
+      for (size_t I = 0; I < Code.size(); ++I)
+        Out << (I ? "," : "") << unsigned(Code[I]);
+      Out << "\\n\");\nextern uint32_t machine_wrap(uint32_t *);\n";
+      Out << "#define RECEIVER " << unsigned(Receiver) << '\n';
+      Out << R"(
+static uint32_t consume(uint32_t first, uint32_t n) {
+#if RECEIVER
+  const uint32_t *self = (const uint32_t *)(uintptr_t)first;
+  return self[1] == 11 ? n - self[0] : n;
+#else
+  return first - n;
+#endif
+}
+#if RECEIVER
+__attribute__((fastcall))
+#endif
+__attribute__((force_align_arg_pointer))
+static uint32_t native_consume(uint32_t first, uint32_t n) {
+  return consume(first, n);
+}
+int main(void) {
+  const uint32_t inputs[] = {0, 1, 5, 47, 0x80000000u, UINT32_MAX};
+  for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
+    uint32_t n = inputs[i];
+    uint32_t record[] = {(uintptr_t)native_consume, n};
+    uint32_t expected = machine_wrap(record);
+    if (expected != (RECEIVER ? n - 5 : 47 - n)) return 1;
+    record[0] = (uintptr_t)consume;
+    if ((uint32_t)wrap()"
+          << (LLVM ? "(uintptr_t)" : "") << R"(record) != expected)
+      return 2;
+  }
+  return 0;
+}
+)";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Source, {"-m32", Level, "-fno-strict-aliasing"});
+#else
+      testing::Test::RecordProperty("native_i386_execution",
+                                    "requires Linux x86");
+#endif
+    }
+  }
+}
+
+TEST(I386CallContract, AStackAddressUsedToWriteBothWordsIsNotAReceiver) {
+  checkStackAddressCall(false);
+}
+
+TEST(I386CallContract, FreeingAStackReceiverKeepsAnIndependentEDX) {
+  checkStackAddressCall(true);
+}
+
+TEST(I386CallContract, StackAddressSetupRequiresCompleteEvidence) {
+  const auto Check = [](std::vector<uint8_t> Load, uint8_t Release,
+                        uint8_t CallTarget, bool Narrow = false) {
+    std::vector<uint8_t> Code = {0x8b, 0x44, 0x24, 4, // mov eax, [esp+4]
+                                 0x83, 0xec, 8};      // sub esp, 8
+    Code.insert(Code.end(), Load.begin(), Load.end());
+    Code.insert(Code.end(), {0x89, 0xe1}); // mov ecx, esp
+    if (Narrow)
+      Code.push_back(0x66);
+    Code.insert(Code.end(), {0x89, 0x51, 4,        // mov [ecx+4], edx/dx
+                             0xc7, 1, 47, 0, 0, 0, // mov [ecx], 47
+                             0xff, CallTarget,     // call eax/edx
+                             0x83, 0xc4, Release,  // add esp, Release
+                             0xc3});
+    auto Image = makeImage(Code, {});
+    addTextSection(Image);
+    llvm::LLVMContext Context;
+    PipelineOptions Opts;
+    Opts.OnlyFunctionEntries = {Text};
+    Opts.EmitDumpOutput = false;
+    const auto Result = Pipeline().run(Image, Context, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    EXPECT_FALSE(Calls.front().StackAddressSetup);
+  };
+  const std::vector<uint8_t> Fields = {0x8b, 0x50, 4, // mov edx, [eax+4]
+                                       0x8b, 0x00};   // mov eax, [eax]
+  Check(Fields, 4, 0xd0);                      // the callee can pop a word
+  Check(Fields, 8, 0xd0, true);                // partial second field
+  Check({0x8b, 0x10}, 8, 0xd2);                // EDX is itself the target
+  Check({0x8b, 0x50, 4, 0x8b, 0x02}, 8, 0xd0); // EDX addresses the target
+}
+
 void checkIndirectReceiver(const BinaryImage &Image) {
   llvm::LLVMContext Context;
   PipelineOptions Opts;
@@ -377,6 +534,21 @@ TEST(I386CallContract, FreeingPaddingKeepsAnIndirectCallsReceiver) {
                           0x83, 0xc4, 0x04,       // add esp, 4
                           0xc3},
                          {});
+  checkIndirectReceiver(Image);
+}
+
+TEST(I386CallContract, FreeingTwoLocalsKeepsTheSeparateRegisterInputs) {
+  auto Image = makeImage({0x8b, 0x4c, 0x24, 0x04,          // mov ecx, [esp+4]
+                          0x83, 0xec, 8,                   // sub esp, 8
+                          0x8b, 0x51, 4,                   // mov edx, [ecx+4]
+                          0x8b, 0x01,                      // mov eax, [ecx]
+                          0x89, 0x54, 0x24, 4,             // mov [esp+4], edx
+                          0xc7, 4,    0x24, 9,    0, 0, 0, // mov dword [esp], 9
+                          0xff, 0xd0,                      // call eax
+                          0x83, 0xc4, 8,                   // add esp, 8
+                          0xc3},
+                         {});
+  addTextSection(Image);
   checkIndirectReceiver(Image);
 }
 

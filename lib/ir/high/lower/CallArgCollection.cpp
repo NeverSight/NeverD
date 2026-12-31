@@ -1796,7 +1796,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // already describe the entire call. A stack-only rescan would
       // discard that prefix, including any address-taken frame input.
       const bool CompleteSetup =
-          CI->ArgumentsFromPrototype ||
+          CI->ArgumentsFromPrototype || CI->StackAddressSetup ||
           (TargetArch == Arch::X86 && !ResolvedSlot &&
            call_args_detail::callerCleansI386Pushes(
                Scan, *CI,

@@ -22695,8 +22695,16 @@ For an unresolved Win32 pointer call, HighIR uses MedIR's stack argument
 list as complete when the matching pushes start at entry ESP and the caller
 immediately undoes all of them (`callerCleansI386Pushes`). This keeps the
 target or its base in ECX out of the argument list. Cleanup of padding
-beside a callee-popped argument does not meet these conditions. Known
-imports and declared calls retain their own contracts.
+beside a callee-popped argument does not meet these conditions.
+
+A caller can also set ECX to ESP and write two whole words in a reserved
+area. `settleI386StackAddressCall` follows the caller's stack adjustments
+through the return. When the only use of the value prepared in EDX is
+the second store, the two words are arguments. When a fresh load into EDX
+is independent of both stores and the target, ECX and EDX pass the address
+of an initialized local and a separate value. MedIR records the choice
+before frame analysis so both C outputs keep the same arguments and any
+reachable stores. Known imports and declarations retain their own contracts.
 For a separate x86 cold entry, a leading JNE can use the ZF from a
 parent's adjacent accumulator CMP and JBE. The taken unsigned bound is
 not an equality test. Rebuild the equality comparison from the entry AX

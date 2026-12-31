@@ -30079,6 +30079,14 @@ checks one and two pushed arguments with ECX holding the record or the
 callee. Both C projections compile for Win32 and run on Linux x86 at
 -O0 and -O2. `FreeingPaddingKeepsAnIndirectCallsReceiver` keeps ECX
 when the same cleanup frees only padding.
+`AStackAddressUsedToWriteBothWordsIsNotAReceiver` checks that a caller
+writing through ECX passes both stack words in order, with and without
+extra space in the frame. `FreeingAStackReceiverKeepsAnIndependentEDX`
+instead reads both fields through the passed address. On Linux x86,
+each test executes the input bytes and both C projections at two
+optimization levels. `StackAddressSetupRequiresCompleteEvidence` covers
+a callee pop, a narrow store and two uses of EDX to obtain the target.
+The Win32 image table test also reuses the outgoing area for other calls.
 `AFrameSlotCallKeepsAllThreePushedWordsInOrder` calls a pointer stored in
 the local immediately above three pushes. ECX and EDX hold two of the
 pushed words in reverse order. The call must also receive the zero-extended

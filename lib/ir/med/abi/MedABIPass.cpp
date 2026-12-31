@@ -7956,6 +7956,11 @@ void recoverCallAbi(
               V.Provenance = ConstantAddressProvenance::DataAddress;
           }
       }
+      if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF && CI.IsIndirect &&
+          !IsIndirectImport && !IsTailJump && HaveCallSpDelta &&
+          Func.FrameSize > 0 && CallSpDelta == -Func.FrameSize &&
+          CallLaneOps.empty())
+        settleI386StackAddressCall(Ctx, CI);
       RecordCall();
     }
   }
