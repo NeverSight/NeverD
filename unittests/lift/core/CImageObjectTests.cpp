@@ -766,13 +766,13 @@ TEST(CImageObjects, AReadOnlyWordABackingHoldsReadsAsItsValue) {
   EXPECT_EQ(RelocatedBody.find("0x9796959493929190"), NotFound) << Source;
 }
 
-TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
+void checkRuntimeSlotInReadOnlyBacking(BinaryFormat Format) {
   // The loader supplies the callback after mapping the read-only bytes.
   // A null file initializer has no relocation to identify that write.
   BinaryImage Img;
   Img.Arch = Arch::X64;
   Img.Bits = Bitness::Bits64;
-  Img.Format = BinaryFormat::COFF;
+  Img.Format = Format;
   constexpr va_t Slot = RodataVA + 16;
   std::vector<uint8_t> Bytes(32);
   Bytes[24] = 63;
@@ -823,6 +823,10 @@ TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
   ASSERT_NO_FATAL_FAILURE(Emit(Source));
   EXPECT_EQ(Source.find(ReadOnly), NotFound) << Source;
   EXPECT_NE(Source.find("return 0x3F;"), NotFound) << Source;
+  EXPECT_NE(Source.find("unsigned char g_2000_bytes[32]"), NotFound) << Source;
+  EXPECT_EQ(Source.find("const unsigned char g_2000_bytes"), NotFound)
+      << Source;
+  EXPECT_EQ(Source.find("neverd.ro."), NotFound) << Source;
   const std::string Program = Source + R"(
 int main(void) {
   if (read_slot() || read_tail() || read_across()) return 1;
@@ -835,6 +839,14 @@ int main(void) {
 )";
   for (const char *Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
+  checkRuntimeSlotInReadOnlyBacking(BinaryFormat::COFF);
+}
+
+TEST(CImageObjects, ALoaderInitializedTableIsNotSharedAsImmutable) {
+  checkRuntimeSlotInReadOnlyBacking(BinaryFormat::ELF);
 }
 
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
