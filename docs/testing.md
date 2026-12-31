@@ -27089,6 +27089,24 @@ the reservation and marks only the committed bytes initialized.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
 
+## Win64 callback and variadic forwarding
+
+Build `NeverDSEHSourceRunTests` and run both fixtures together.
+
+```sh
+build/bin/NeverDSEHSourceRunTests \
+  --gtest_filter='SEHSourceRuns.PassingWordsToALocalVariadicRoutine:SEHSourceRuns.SavingTheResultKeepsTheArgumentsOfTheCallback'
+```
+
+Each fixture builds three originals at `-O0`, `-O1` and `-O2`. Compare each
+one to its own six rebuilds. Changing only the optimization of the
+recompiled C misses the difference between a callback wrapper that spills
+its inputs and one that passes them directly in registers. Check both
+halves of the result when the wrapper reuses an argument register after
+the call. For the variadic jumps, a correct register prefix can still
+hide a missing stack word. The longer calls include distinct values in
+the upper and lower halves of each stack word.
+
 ## Linking named Win64 import thunks
 
 When a whole HighC unit defines a named import thunk, the ordinary SDK

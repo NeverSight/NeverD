@@ -501,16 +501,34 @@ TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
 /// The caller or wrapper may prepare words before a block boundary.
 /// Updates to DL, R8B and R8W leave the high bytes of the words live.
 TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
-  expectExportsRunAsOriginal(
-      {{"seh_variadic_words.c", "seh_variadic_jumps.s"},
-       "111 484 3306 17\n476 239 23\n149 1916 734\n492 "
-       "111\n1185092 23 10661156 239\n10785572 239\n10661156 239"});
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_variadic_words.c", "seh_variadic_jumps.s"},
+         "111 484 3306 17\n"
+         "476 239 23\n"
+         "149 1916 734\n"
+         "492 111\n"
+         "1185092 23 10661156 239\n"
+         "10785572 239\n"
+         "10661156 239",
+         Level});
+  }
 }
 
+/// Unoptimized wrappers can save and reload every argument. An optimized
+/// wrapper can use the incoming registers directly, then reuse one for a
+/// different purpose as soon as the callback returns.
 TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
-  expectExportsRunAsOriginal({{"seh_saved_result.c"},
-                              "64 59 59 59 349 344 84 84\n105 58 2147483648 "
-                              "112\n168 77 158 76\n106 56 14 8 33"});
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_saved_result.c"},
+                                "64 59 59 59 349 344 84 84\n"
+                                "105 58 2147483648 112\n"
+                                "168 77 158 76\n"
+                                "106 56 14 8 33",
+                                Level});
+  }
 }
 
 /// Tables a function reaches at their distance from the base of the image,
