@@ -199,6 +199,13 @@ llvm::Expected<BinaryImage> loadScalarProgram(ImageFile &File) {
   return Image;
 }
 
+void addFunction(BinaryImage &Image, va_t Start, unsigned Bytes,
+                 const char *Name) {
+  auto S = Symbol::makeFunc(Start, Bytes);
+  S.Name = Name;
+  Image.Symbols.push_back(std::move(S));
+}
+
 void checkSource(const BinaryImage &Image, PipelineResult &R, bool LLVM,
                  const char *Driver) {
   CEmitterOptions Emit;
@@ -309,18 +316,13 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
   File.instructions(Code);
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  auto Add = [&](va_t Start, unsigned Bytes, const char *Name) {
-    auto S = Symbol::makeFunc(Start, Bytes);
-    S.Name = Name;
-    Image->Symbols.push_back(std::move(S));
-  };
-  Add(0, 8, "reduce_words");
-  Add(8, 8, "second_word");
-  Add(16, 12, "mixed");
-  Add(28, 12, "sum_words");
-  Add(40, 12, "discarded");
-  Add(52, 12, "discarded_packed");
-  Add(64, 12, "gap");
+  addFunction(*Image, 0, 8, "reduce_words");
+  addFunction(*Image, 8, 8, "second_word");
+  addFunction(*Image, 16, 12, "mixed");
+  addFunction(*Image, 28, 12, "sum_words");
+  addFunction(*Image, 40, 12, "discarded");
+  addFunction(*Image, 52, 12, "discarded_packed");
+  addFunction(*Image, 64, 12, "gap");
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     PipelineOptions Options;
@@ -415,6 +417,62 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, BranchesAndLoopsReturnWordsFromPackedArguments) {
+  ImageFile File;
+  File.instructions({// brz $3,other; rotqbyi $3,$4,4; br join
+                     // other: rotqbyi $3,$5,8; join: ai $3,$3,-5; bi $0
+                     0x20000183, 0x3f810203, 0x32000100, 0x3f820283, 0x1cfec183,
+                     0x35000000,
+                     // andi $3,$3,7; brz $3,done
+                     // loop: rotqbyi $4,$4,4; ai $3,$3,-1; brnz $3,loop
+                     // done: ori $3,$4,0; bi $0
+                     0x1401c183, 0x20000203, 0x3f810204, 0x1cffc183, 0x217fff03,
+                     0x04000203, 0x35000000,
+                     // biz $4,$0; rotqbyi $3,$3,4; bi $0
+                     0x25000004, 0x3f810183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "merge_words");
+  addFunction(*Image, 24, 28, "rotate_words");
+  addFunction(*Image, 52, 12, "guard_word");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), F.Name == "merge_words" ? 3u : 2u) << F.Name;
+      for (unsigned I = 0; I < F.Params.size(); ++I) {
+        const bool Packed = F.Name == "guard_word" ? I == 0 : I != 0;
+        EXPECT_EQ(F.Params[I].Size,
+                  Packed ? spu::kQuadwordBytes : spu::kWordBytes)
+            << F.Name;
+      }
+    }
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    typedef unsigned __int128 quad;
+    quad a = (quad)0xaaff3300u << 96 | (quad)0x80000001u << 64 |
+             (quad)0x23456789u << 32 | 0x12345678u;
+    quad b = (quad)9 << 32;
+    for (unsigned i = 0; i != 16; ++i) {
+        uint32_t r = a >> (32 * (3 - (i & 3)));
+        if ((uint32_t)merge_words(i,a,b) != (i ? 0x7ffffffcu : 4u) ||
+            (uint32_t)rotate_words(i,a) != r ||
+            (uint32_t)guard_word(a,i) != (i ? 0x80000001u : 0xaaff3300u))
+            return 1;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
   ImageFile File;
   File.instructions({// rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
@@ -431,17 +489,12 @@ TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
                      0x21a00e03, 0x00000102, 0x01a04000});
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  auto Add = [&](va_t Start, unsigned Bytes, const char *Name) {
-    auto S = Symbol::makeFunc(Start, Bytes);
-    S.Name = Name;
-    Image->Symbols.push_back(std::move(S));
-  };
-  Add(0, 16, "forward_event");
-  Add(16, 12, "discard_event");
-  Add(28, 12, "replace_status");
-  Add(40, 16, "update_status");
-  Add(56, 16, "check_twice");
-  Add(72, 12, "send_and_stop");
+  addFunction(*Image, 0, 16, "forward_event");
+  addFunction(*Image, 16, 12, "discard_event");
+  addFunction(*Image, 28, 12, "replace_status");
+  addFunction(*Image, 40, 16, "update_status");
+  addFunction(*Image, 56, 16, "check_twice");
+  addFunction(*Image, 72, 12, "send_and_stop");
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     PipelineOptions Options;
