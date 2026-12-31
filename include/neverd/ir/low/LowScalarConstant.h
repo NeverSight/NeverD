@@ -92,7 +92,8 @@ std::map<const LowOp *, uint64_t> lowIntrinsicRegisterConstants(
     llvm::function_ref<bool(const LowBlock &)> EquivalentDetour = {});
 
 /// Exact register-call values established locally or along a bounded unique
-/// direct-predecessor chain. The keys retain the original indirect occurrences.
+/// direct-predecessor chain. A conditional predecessor must show both
+/// decoded successors. The keys retain the original indirect occurrences.
 /// Joins, independent roots, exceptional edges and cycles provide no inherited
 /// facts. Calls, opaque effects, loads and literal memory-call slots provide
 /// none. These are numeric values, not function ownership or ABI evidence.

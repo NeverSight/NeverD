@@ -601,8 +601,9 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
   // scope-table pointer for a function.  The thunks are code of the function
   // that installed the record, as FuncDetector treats them: a guess goes, and
   // a stated symbol stays as a label.
-  const std::set<va_t> Thunks = Img.ExceptionMetadata.registrationScopeThunks();
   const auto PointerRoles = getCheckedX86RegistrationPointerRoles(Img);
+  const auto Thunks = Img.ExceptionMetadata.registrationScopeThunks(
+      PointerRoles ? &PointerRoles->OutOfLineCallbacks : nullptr);
   llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
     return Sym.IsFunc && Sym.Origin == NameOrigin::Synthesized &&
            (Thunks.count(Sym.Addr) ||

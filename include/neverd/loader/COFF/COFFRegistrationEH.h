@@ -113,15 +113,16 @@ std::optional<std::pair<va_t, va_t>>
 getCheckedX86CxxHandlerPointerSource(const BinaryImage &Img,
                                      const ExceptionFunction &Function);
 
-/// Image-wide runtime pointer roles, reconstructed from the checked FuncInfo,
-/// registration prefix and SafeSEH parsers. These sources name runtime code or
-/// table storage, not ordinary function entries. RuntimeOnlyPointerTargets have
-/// no independent relocated code-pointer source. Exports, stated symbols and
-/// ordinary calls retain their separate function-entry roles.
+/// Image-wide runtime pointer roles, reconstructed from checked FuncInfo,
+/// scope tables, registration prefixes and SafeSEH. These sources name runtime
+/// code or table storage, not ordinary function entries.
+/// RuntimeOnlyPointerTargets have no independent relocated code-pointer source.
+/// Exports, stated symbols and ordinary calls retain their separate
+/// function-entry roles.
 struct X86RegistrationPointerRoles {
   std::map<va_t, va_t> Sources;
   std::set<va_t> RuntimeOnlyPointerTargets;
-  /// Checked C++ callbacks outside the installing code range. They bound
+  /// Checked callbacks outside the installing code range. They bound
   /// local labels even when the runtime is their only caller.
   std::set<va_t> OutOfLineCallbacks;
 };

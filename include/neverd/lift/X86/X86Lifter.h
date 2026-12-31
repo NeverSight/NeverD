@@ -53,6 +53,11 @@ public:
             LowInstructionPreservedState *PreservedState = nullptr,
             X86UD0FetchTail UD0Tail = {});
 
+  /// Check the instruction for a discovery walk. Only transfers and
+  /// their inputs may be inspected in the resulting operations.
+  void liftForControlFlow(const cs_insn *Insn, std::vector<LowOp> &Ops,
+                          X86UD0FetchTail UD0Tail);
+
   /// Consume the same undefined-output audit during this instruction's
   /// transfer, without serializing an operation-span identity.
   void
@@ -253,6 +258,7 @@ public:
     /// reads them through the same operandRead/computeEA path as dynamic
     /// addresses.
     bool LoadMemoryControlTarget = false;
+    bool ControlFlowOnly = false;
 
     void emitIntrinsic(Intrinsic Id, NdVar Out = NdVar::reg(x86reg::RAX, 8),
                        std::initializer_list<NdVar> Extra = {},
@@ -325,11 +331,11 @@ public:
                          std::initializer_list<std::pair<int, NdVar>> Flags);
 
 private:
+  enum class LiftMode { Full, MemoryControlTarget, ControlFlow };
   void liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
                 llvm::ArrayRef<RelocatedAddressOperand> Relocs,
                 llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
-                bool LoadMemoryControlTarget,
-                LowInstructionUndefinedEffects *UndefinedEffects,
+                LiftMode Mode, LowInstructionUndefinedEffects *UndefinedEffects,
                 LowInstructionPreservedState *PreservedState,
                 LowUndefinedTransfer *Transfer = nullptr,
                 X86UD0FetchTail UD0Tail = {});

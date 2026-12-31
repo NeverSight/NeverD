@@ -375,6 +375,109 @@ int main(void) {
   verifySource(*Img, 0, 1, "next(", false, GuardCheck::None, Driver);
 }
 
+TEST(M68KObject, LoopCallsRequireEveryTargetRegisterToSurviveTheBody) {
+  // The preheader loads A3 = turn and A2 = flip. Each iteration passes
+  // the result of turn to flip, then repeats with the new word in D0.
+  // Replacing ROL.L #7,D0 with MOVEA.L D0,A2 changes even the first
+  // target of JSR (A2), despite A2 normally being callee-saved.
+  // MOVEA.L D0,A3 instead changes the target on the backedge. Without
+  // the selected leaves neither address has a preservation proof.
+  const auto Check = [](llvm::StringRef Word, bool Raw,
+                        bool CallerOnly = false) {
+    const bool Unproven = CallerOnly || Word != "ef98";
+    SCOPED_TRACE(Word.str());
+    SCOPED_TRACE(CallerOnly);
+    SCOPED_TRACE(Raw);
+    const auto YAML = llvm::formatv(R"(--- !ELF
+FileHeader: {{ Class: ELFCLASS32, Data: ELFDATA2MSB, Type: ET_EXEC, Machine: EM_68K, Entry: 0x1014 }
+ProgramHeaders:
+  - {{ Type: PT_LOAD, Flags: [ PF_R, PF_X ], VAddr: 0x1000, FirstSec: .text, LastSec: .text }
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x1000
+    AddressAlign: 2
+    Content: "202f00040a80812345674e75202f0004{0}4e7548e73030202f0014760fc6af0018671e740047f90000100c45f9000010002f004e932f004e925282508fb68266f04cdf0c0c4e75"
+Symbols:
+  - {{ Name: flip, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1000, Size: 12 }
+  - {{ Name: turn, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x100c, Size: 8 }
+  - {{ Name: start, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1014, Size: 52 }
+)",
+                                    Word)
+                          .str();
+    auto Img = loadObject(YAML);
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    if (Raw) {
+      // Use exactly the linked bytes, with the same entry points and ABI
+      // but no ELF container, symbols or relocation records.
+      constexpr size_t Bytes = 12 + 8 + 52;
+      const auto *Code = Img->readVA(0x1000, Bytes);
+      ASSERT_NE(Code, nullptr);
+      RawLoadOptions RawOptions;
+      RawOptions.TheArch = Arch::M68K;
+      RawOptions.Platform = BinaryFormat::ELF;
+      RawOptions.Base = 0x1000;
+      RawOptions.Entry = 0x1014;
+      RawOptions.AdditionalEntries = {0x1000, 0x100c};
+      Img =
+          RawLoader(RawOptions)
+              .loadBuffer(llvm::MemoryBufferRef(
+                  llvm::toStringRef(llvm::ArrayRef(Code, Bytes)), "loop.bin"));
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    }
+    for (bool LLVM : {false, true}) {
+      if (LLVM && Unproven)
+        continue;
+      SCOPED_TRACE(LLVM);
+      PipelineOptions Options;
+      if (CallerOnly)
+        Options.OnlyFunctionEntries = {0x1014};
+      Options.LiftMode = LLVM;
+      Options.SourceProjection = true;
+      Options.EmitDumpOutput = false;
+      llvm::LLVMContext Ctx;
+      auto R = Pipeline().run(*Img, Ctx, Options);
+      ASSERT_TRUE(R.Success) << R.Error;
+      unsigned Direct = 0, Indirect = 0;
+      for (const auto &F : R.MedFuncs)
+        if (F.Entry == 0x1014)
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (!Op.Dead) {
+                Direct += Op.Opcode == NdOp::CALL;
+                Indirect += Op.Opcode == NdOp::INDIR_CALL;
+              }
+      ASSERT_EQ(Direct + Indirect, 2u);
+      if (Unproven) {
+        EXPECT_EQ(Direct, 0u);
+        continue;
+      }
+      ASSERT_EQ(Direct, 2u);
+      std::string Text;
+      ASSERT_NO_FATAL_FAILURE(render(R, *Img, LLVM, Text));
+      source_call_execution_test::compileAndRun(Text + R"c(
+int main(void) {
+    uint32_t x = UINT32_C(0x9ABCDEF0), y = x;
+    for (unsigned i = 0; i < 32; ++i) {
+        if ((uint32_t)start(x, i) != y)
+            return 1;
+        y = (i & 15) == 15 ? x : ((y << 7) | (y >> 25)) ^ UINT32_C(0x81234567);
+    }
+    return 0;
+}
+)c",
+                                                {"-O2"});
+    }
+  };
+  for (bool Raw : {false, true}) {
+    Check("ef98", Raw);
+    Check("2440", Raw);
+    Check("2640", Raw);
+    Check("ef98", Raw, /*CallerOnly=*/true);
+  }
+}
+
 TEST(M68KObject, CallerRecoversThreeStackWordsAroundDirectTransfer) {
   Object File;
   File.Code = "9ffc0000000c202f00142f400004202f00182e804eba0000"
