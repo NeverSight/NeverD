@@ -212,6 +212,17 @@ bool endsHandlerOnly(const HighStmt &S) {
   return Ends;
 }
 
+/// A straight-line catch can continue with ordinary code after its
+/// release. Keep the release as a label for leaving the C++ handler.
+struct CatchExit {
+  va_t Site = 0;
+  size_t Cut = 0;
+  va_t BodyPad = 0;
+  va_t EndPad = 0;
+  HighStmt *End = nullptr;
+  std::vector<HighStmt> Continuation;
+};
+
 /// One clause's run through a landing pad.
 class PadRun {
 public:
@@ -232,6 +243,10 @@ public:
       return std::nullopt;
     return Out;
   }
+
+  bool projectCatchExit(HighFunc &Func, const std::vector<va_t> &CleanupPads,
+                        std::vector<HighStmt> &Handler, CatchExit &Exit,
+                        std::vector<HighStmt> &Actions) const;
 
   /// Where the run decided its first selector test: the statements of the
   /// run before that index are the pad's own, whatever the selector, and the
@@ -974,7 +989,8 @@ void dropAt(std::vector<HighStmt> &Body, const std::set<size_t> &Indices,
 const char *makeHandler(std::vector<HighStmt> &Body, bool CatchAll,
                         const std::set<size_t> &SelectorWrites,
                         size_t PrefixEnd = 0,
-                        std::vector<HighStmt> *Prefix = nullptr) {
+                        std::vector<HighStmt> *Prefix = nullptr,
+                        CatchExit *Exit = nullptr) {
   dropAt(Body, SelectorWrites, PrefixEnd);
   if (!Prefix)
     PrefixEnd = 0;
@@ -1095,7 +1111,11 @@ const char *makeHandler(std::vector<HighStmt> &Body, bool CatchAll,
       [&](std::vector<HighStmt> &Stmts) {
         std::vector<HighStmt> Kept;
         for (HighStmt &S : Stmts) {
-          if (runtimeCall(S, "__cxa_end_catch")) {
+          if (const HighExpr *End = runtimeCall(S, "__cxa_end_catch")) {
+            if (Exit && &Stmts == &Handler && End->Operands.empty()) {
+              Exit->Site = End->CallSiteAddr;
+              Exit->Cut = Kept.size();
+            }
             ++Ends;
             continue;
           }
@@ -1107,6 +1127,8 @@ const char *makeHandler(std::vector<HighStmt> &Body, bool CatchAll,
         Stmts = std::move(Kept);
       };
   DropEnds(Handler);
+  if (Exit && Ends != 1)
+    Exit->Site = 0;
   // A handler that rethrows leaves through the rethrow, whose own landing
   // pad ends the handler: C++'s `throw;` does both.
   const bool Rethrows =
@@ -1426,6 +1448,133 @@ void forEachCallSite(const HighExpr *E, llvm::function_ref<void(va_t)> Fn,
   E->forEachChildExpr([&](const ExprPtr &Child) {
     forEachCallSite(Child.get(), Fn, Depth + 1);
   });
+}
+
+/// A call in a catch can unwind through an end-catch call and then the
+/// same cleanup that protects the normal end-catch. C++ ends the catch
+/// implicitly on both exits. Only the common actions belong outside it.
+bool PadRun::projectCatchExit(HighFunc &Func,
+                              const std::vector<va_t> &CleanupPads,
+                              std::vector<HighStmt> &Handler, CatchExit &Exit,
+                              std::vector<HighStmt> &Actions) const {
+  const va_t Site = Exit.Site;
+  const size_t Cut = Exit.Cut;
+  const auto &LSDA = *Func.ExceptionMetadata->Itanium;
+  const auto Label = G.LabelAt.find(Site);
+  if (!Site || Label == G.LabelAt.end() || Cut == 0 || Cut >= Handler.size() ||
+      Handler.back().Kind != StmtKind::Return)
+    return false;
+  // Both implicit releases must be standalone. No temporary receiving
+  // their machine result may survive in the projected code.
+  auto Release = [](const HighStmt &S, const std::vector<HighStmt> &Stmts) {
+    const HighExpr *Call = runtimeCall(S, "__cxa_end_catch");
+    if (!Call || !Call->Operands.empty() || !Call->CallSiteAddr)
+      return false;
+    if (S.Kind != StmtKind::Assign)
+      return true;
+    if (!isVariable(S.Dst.get()))
+      return false;
+    bool Used = false;
+    walkStmts(Stmts, [&](const HighStmt &Other) {
+      if (&Other != &S)
+        forEachStatementExpr(Other, [&](const HighExpr *E) {
+          Used |= readsVariable(E, S.Dst->Var);
+        });
+    });
+    return !Used;
+  };
+  const HighStmt *End = G.Nodes[Label->second].Statement;
+  auto At = Positions.find(End);
+  if (!Copied.count(End) || At == Positions.end() ||
+      At->second.first != &Func.Body || !Release(*End, Handler) ||
+      (*callOf(*End))->CallSiteAddr != Site || !SelectorSpills.empty() ||
+      !SelectorWrites.empty() || !DroppedPads.empty())
+    return false;
+  const va_t EndPad = Exit.EndPad;
+
+  // One straight-line handler. Every potentially throwing call up to
+  // the release must reach the same pad. The continuation is outside it.
+  va_t BodyPad = 0;
+  bool Unknown = false;
+  for (size_t I = 0; I < Handler.size(); ++I) {
+    const HighStmt &Stmt = Handler[I];
+    if (I + 1 != Handler.size() && Stmt.Kind != StmtKind::Assign &&
+        Stmt.Kind != StmtKind::Call && Stmt.Kind != StmtKind::ExprStmt &&
+        Stmt.Kind != StmtKind::Store)
+      return false;
+    forEachStatementExpr(Stmt, [&](const HighExpr *E) {
+      forEachCallSite(E, [&](va_t Address) {
+        const va_t Pad = padAt(LSDA, Address);
+        if (I < Cut && !BodyPad)
+          BodyPad = Pad;
+        Unknown |= !Address || (I < Cut ? !Pad || BodyPad != Pad : Pad != 0);
+      });
+    });
+  }
+  if (Unknown || BodyPad == EndPad || !llvm::is_contained(CleanupPads, BodyPad))
+    return false;
+  // Neither pad can be taken away from a call elsewhere in the function.
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Unknown || Copied.count(&S))
+      return;
+    forEachStatementExpr(S, [&](const HighExpr *E) {
+      forEachCallSite(E, [&](va_t Address) {
+        const va_t Pad = padAt(LSDA, Address);
+        Unknown |= !Address || Pad == BodyPad || Pad == EndPad;
+      });
+    });
+  });
+  if (Unknown)
+    return false;
+
+  auto Cleanup = [&](va_t Pad, bool EndsCatch, std::vector<HighStmt> &Out) {
+    auto Entry = G.LabelAt.find(Pad);
+    if (Entry == G.LabelAt.end() || Normal.count(Entry->second))
+      return false;
+    const std::vector<HighStmt> Empty;
+    PadRun Run(G, Normal, Positions, Empty, false, 0);
+    auto Body = Run.run(Entry->second);
+    if (!Body || Body->empty() || !Run.SelectorWrites.empty() ||
+        !Run.DroppedPads.empty())
+      return false;
+    if (EndsCatch) {
+      if (!Release(Body->front(), *Body) ||
+          padAt(LSDA, (*callOf(Body->front()))->CallSiteAddr))
+        return false;
+      Body->erase(Body->begin());
+    }
+    std::vector<HighStmt> Prefix;
+    return !makeCleanup(*Body, {}, 0, Prefix, Out) && !Out.empty();
+  };
+  std::vector<HighStmt> BodyActions, EndActions;
+  if (!Cleanup(BodyPad, true, BodyActions) ||
+      !Cleanup(EndPad, false, EndActions))
+    return false;
+  const auto Same = [](const HighStmt &A, const HighStmt &B) {
+    if (A.Kind != StmtKind::Assign || B.Kind != StmtKind::Assign)
+      return sameCleanupStatement(A, B);
+    return A.Dst && B.Dst && A.Dst->structuralEq(*B.Dst) && callOf(A) &&
+           callOf(B) && A.Val->CallSiteAddr &&
+           A.Val->CallSiteAddr == B.Val->CallSiteAddr &&
+           A.Val->structuralEq(*B.Val);
+  };
+  if (!std::equal(BodyActions.begin(), BodyActions.end(), EndActions.begin(),
+                  EndActions.end(), Same))
+    return false;
+
+  // A jump out of the catch releases its exception before the continuation
+  // runs. Keep the release's label outside the try and reuse its place.
+  Exit.BodyPad = BodyPad;
+  Exit.End = &Func.Body[At->second.second];
+  for (size_t I = Cut; I < Handler.size(); ++I)
+    Exit.Continuation.push_back(std::move(Handler[I]));
+  Handler.resize(Cut);
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Site;
+  Handler.push_back(std::move(Jump));
+  Actions = std::move(EndActions);
+  return true;
 }
 
 /// The runs of statements the scopes of one cleanup-only landing pad wrap.
@@ -1795,10 +1944,12 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
     /// that outlive it.
     std::vector<HighStmt> Inner;
     std::vector<HighStmt> Outer;
+    CatchExit Exit;
   };
   std::set<const HighStmt *> Consumed;
   std::vector<Plan> Done;
   std::set<va_t> KeptPads;
+  std::set<va_t> HandlerCleanups;
   std::set<va_t> DroppedPads;
   for (HighStmt *Region : Regions) {
     std::set<va_t> Pads;
@@ -1868,6 +2019,9 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
       auto Body = Run.run(Pad->second);
       const bool CatchAll =
           Clause.TypeName.empty() && Clause.TypeDescriptorVA == 0;
+      const bool SingleCatch = !Cleanup && CatchAll && Regions.size() == 1 &&
+                               Region->EHClauses.size() == 1 &&
+                               !CleanupPads.empty();
       std::vector<HighStmt> Shared;
       if (!Body)
         Why = Run.Reason;
@@ -1875,12 +2029,24 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
                (Run.Decision != Decision || Run.DispatchAt != DispatchAt))
         Why = "the clauses part before the pad tests the selector";
       else
-        Why =
-            makeHandler(*Body, CatchAll, Run.SelectorWrites,
-                        Cleanup ? DispatchAt : 0, Cleanup ? &Shared : nullptr);
+        Why = makeHandler(*Body, CatchAll, Run.SelectorWrites,
+                          Cleanup ? DispatchAt : 0, Cleanup ? &Shared : nullptr,
+                          SingleCatch ? &P.Exit : nullptr);
       if (Why)
         break;
       dropSelectorSpills(*Body, Run.SelectorSpills);
+      if (P.Exit.Site)
+        P.Exit.EndPad = padAt(LSDA, P.Exit.Site);
+      if (P.Exit.EndPad && llvm::is_contained(CleanupPads, P.Exit.EndPad)) {
+        if (!Run.projectCatchExit(Func, CleanupPads, *Body, P.Exit, P.Outer)) {
+          Why = "the catch exits do not prove a common cleanup";
+          break;
+        }
+        for (va_t ExitPad : {P.Exit.BodyPad, P.Exit.EndPad}) {
+          Dropped.insert(ExitPad);
+          HandlerCleanups.insert(ExitPad);
+        }
+      }
       Copied.insert(Run.Copied.begin(), Run.Copied.end());
       Dropped.insert(Run.DroppedPads.begin(), Run.DroppedPads.end());
       P.Bodies.push_back(std::move(*Body));
@@ -1922,6 +2088,8 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
       }
     }
   for (va_t Pad : CleanupPads) {
+    if (HandlerCleanups.count(Pad))
+      continue;
     const char *Why = nullptr;
     const auto Entry = G.LabelAt.find(Pad);
     if (Entry == G.LabelAt.end() || Normal.count(Entry->second))
@@ -1993,6 +2161,9 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
   for (va_t Kept : KeptPads)
     PadCode(Kept, [&](const HighStmt *S) { Consumed.erase(S); });
   // A statement goes with its parent only when nothing of it stays.
+  for (const Plan &P : Done)
+    if (P.Exit.End)
+      Consumed.erase(P.Exit.End);
   std::set<const HighStmt *> Gone;
   std::function<bool(const HighStmt &)> AllGone = [&](const HighStmt &S) {
     if (!Consumed.count(&S))
@@ -2042,7 +2213,15 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
       Region.Body.push_back(std::move(Inner));
     }
     if (!P.Outer.empty()) {
-      HighStmt Outer = Cleanup({}, std::move(P.Outer), P.Pad, Region);
+      if (P.Exit.End) {
+        HighStmt Continuation;
+        Continuation.Kind = StmtKind::Block;
+        Continuation.Addr = P.Exit.Site;
+        Continuation.Body = std::move(P.Exit.Continuation);
+        *P.Exit.End = std::move(Continuation);
+      }
+      HighStmt Outer = Cleanup({}, std::move(P.Outer),
+                               P.Exit.End ? P.Exit.BodyPad : P.Pad, Region);
       Outer.Body.push_back(std::move(Region));
       *P.Region = std::move(Outer);
     } else {
@@ -2058,7 +2237,7 @@ void attachItaniumHandlerBodies(HighFunc &Func) {
   removeStatements(Func.Body, Gone, Opens);
   // Only the completed C++ view may use call-point frame facts. A raw pad
   // still represents the full machine range, including non-call faults.
-  std::set<va_t> Converted;
+  std::set<va_t> Converted = std::move(HandlerCleanups);
   for (const Plan &P : Done)
     Converted.insert(P.Pad);
   for (const CleanupPlan &P : Cleanups)
