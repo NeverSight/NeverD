@@ -1166,18 +1166,35 @@ struct BinaryImage {
     return false;
   }
 
+  /// Prefix of a mapped range up to the first ELF file or program header
+  /// byte. Program headers can follow ordinary data in the same segment.
+  uint64_t bytesBeforeELFHeaders(const Segment &Seg, va_t Addr,
+                                 uint64_t Size) const {
+    if (!ELFMetadata || Addr < Seg.VA || Addr - Seg.VA >= Seg.FileSz)
+      return Size;
+    const uint64_t Delta = Addr - Seg.VA;
+    if (Delta > UINT64_MAX - Seg.FileOff)
+      return 0;
+    const uint64_t Offset = Seg.FileOff + Delta;
+    if (Offset < ELFMetadata->HeaderSize)
+      return 0;
+    const auto &ELF = *ELFMetadata;
+    if (!ELF.ProgramHeaderEntrySize || ELF.ProgramHeaders.empty())
+      return Size;
+    if (Offset >= ELF.ProgramHeaderFileOffset)
+      return (Offset - ELF.ProgramHeaderFileOffset) /
+                         ELF.ProgramHeaderEntrySize <
+                     ELF.ProgramHeaders.size()
+                 ? 0
+                 : Size;
+    const uint64_t Until = ELF.ProgramHeaderFileOffset - Offset;
+    return Until < Seg.FileSz - Delta ? std::min(Size, Until) : Size;
+  }
+
   /// True when \p Addr in \p Seg holds the ELF file header or program
   /// header table, which a load segment maps but no object data occupies.
   bool isELFHeaderByte(const Segment &Seg, va_t Addr) const {
-    if (!ELFMetadata || Addr < Seg.VA || Addr - Seg.VA >= Seg.FileSz)
-      return false;
-    const uint64_t Offset = Seg.FileOff + (Addr - Seg.VA);
-    if (Offset < ELFMetadata->HeaderSize)
-      return true;
-    const uint64_t TableSize = uint64_t(ELFMetadata->ProgramHeaderEntrySize) *
-                               ELFMetadata->ProgramHeaders.size();
-    return Offset >= ELFMetadata->ProgramHeaderFileOffset &&
-           Offset - ELFMetadata->ProgramHeaderFileOffset < TableSize;
+    return !bytesBeforeELFHeaders(Seg, Addr, 1);
   }
 
   /// True when \p Addr is backed by format-native object data, rather than
@@ -1188,11 +1205,12 @@ struct BinaryImage {
   bool hasObjectDataProvenance(va_t Addr) const {
     const Segment *Seg = getSegmentFor(Addr);
     if (!Seg || Seg->Data.empty() || Addr < Seg->VA ||
-        Addr - Seg->VA >= Seg->Data.size() || !Seg->isReadable())
+        Addr - Seg->VA >= Seg->Data.size() || !Seg->isReadable() ||
+        isELFHeaderByte(*Seg, Addr))
       return false;
 
     if (Sections.empty())
-      return !Seg->isExecutable() && !isELFHeaderByte(*Seg, Addr);
+      return !Seg->isExecutable();
     if (const Section *Sec = getSectionFor(Addr))
       return Sec->isReadable() &&
              (isMachO() ? !isCodeAddress(Addr) : !Sec->isExecutable());

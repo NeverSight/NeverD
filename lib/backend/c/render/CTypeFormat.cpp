@@ -332,9 +332,12 @@ readImageLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   const uint8_t *Base = Seg->Data.data() + Off;
   if (!AllowEmpty && !*Base)
     return std::nullopt;
-  const size_t Remain =
+  // A mapped ELF header can follow the text. It cannot supply even
+  // the terminating byte of a literal.
+  const size_t Remain = Img->bytesBeforeELFHeaders(
+      *Seg, Addr,
       std::min(Seg->Data.size() - static_cast<size_t>(Off),
-               ::neverd::limits::backend::kCTypeFormatStringWindow);
+               ::neverd::limits::backend::kCTypeFormatStringWindow));
   // A sized data object that holds the bytes must be the string itself.  A
   // literal shorter than its object would leave the bytes past it unread: a
   // struct of a short number and a null pointer reads as a one-character
@@ -628,6 +631,7 @@ readableDataBytes(const BinaryImage *Img, va_t Addr, size_t Window) {
   // Do not borrow a terminator from the next section or an alignment gap.
   if (const Section *Sec = Img->getSectionFor(Addr))
     Window = std::min<uint64_t>(Window, Sec->Size - (Addr - Sec->VA));
+  Window = Img->bytesBeforeELFHeaders(*Seg, Addr, Window);
   return llvm::ArrayRef<uint8_t>(
       Seg->Data.data() + Off,
       std::min<size_t>(Window, Seg->Data.size() - static_cast<size_t>(Off)));

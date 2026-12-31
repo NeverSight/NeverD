@@ -450,6 +450,60 @@ TEST(CSourcePresentation, IndexedDataSizesPreserveEveryContainingSymbol) {
   EXPECT_FALSE(Sizes.permitsLiteral(Image, 25, 3));
 }
 
+TEST(CSourcePresentation, MappedELFHeadersCannotSupplyText) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  auto &ELF = Image.ELFMetadata.emplace();
+  ELF.HeaderSize = 52;
+  ELF.ProgramHeaderFileOffset = 64;
+  ELF.ProgramHeaderEntrySize = 32;
+  ELF.ProgramHeaders.resize(2);
+  Segment Data;
+  Data.Flags = SegmentFlags::Readable;
+  Data.VA = 0x2000;
+  Data.FileOff = 16;
+  Data.Size = Data.FileSz = 128;
+  Data.Data.resize(Data.Size);
+  auto Put = [&](unsigned FileOffset, const char *Text) {
+    auto *Dest = Data.Data.data() + (FileOffset - Data.FileOff);
+    while (*Text)
+      *Dest++ = *Text++;
+  };
+  Put(32, "file");
+  Put(52, "safe");
+  Put(60, "ends");
+  Put(68, "4");
+  Put(96, "header");
+  Put(128, "after");
+  Image.Segments.push_back(std::move(Data));
+  // A separate text mapping gives the image sections, yet none cover
+  // the segment containing just the headers and a few unnamed bytes.
+  Section Text;
+  Text.VA = 0x10000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.FileSz = Text.Size = 16;
+  Image.Sections.push_back(Text);
+  auto VA = [](unsigned Offset) { return 0x2000 + Offset - 16; };
+  for (bool Sections : {true, false}) {
+    SCOPED_TRACE(Sections);
+    if (!Sections)
+      Image.Sections.clear();
+    for (unsigned Off : {32u, 68u, 96u}) {
+      SCOPED_TRACE(Off);
+      EXPECT_FALSE(Image.hasObjectDataProvenance(VA(Off)));
+      EXPECT_FALSE(imageStringLiteral(&Image, VA(Off)));
+      EXPECT_FALSE(imageStringComment(&Image, VA(Off)));
+    }
+    EXPECT_EQ(imageStringLiteral(&Image, VA(52)), "\"safe\"");
+    EXPECT_EQ(imageStringLiteral(&Image, VA(128)), "\"after\"");
+    // The terminator itself is a byte of the program header table.
+    EXPECT_FALSE(imageStringLiteral(&Image, VA(60)));
+    EXPECT_FALSE(imageStringComment(&Image, VA(60)));
+  }
+}
+
 TEST(CSourcePresentation, IndexedLiteralsKeepTheWholeObjectAndTheTerminator) {
   BinaryImage Image;
   Image.Format = BinaryFormat::ELF;
