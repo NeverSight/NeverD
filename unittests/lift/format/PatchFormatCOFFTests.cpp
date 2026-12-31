@@ -1838,6 +1838,7 @@ TEST_F(PatchCOFF_X64, GuardedCallsGoThroughTheLoadConfigurationSlot) {
     const std::string Diagnostic = testing::internal::GetCapturedStderr();
     if (!C.HasSlot) {
       EXPECT_FALSE(Result.Success) << Diagnostic;
+      EXPECT_FALSE(fs::exists(Output));
       EXPECT_NE(Diagnostic.find("calls through __guard_dispatch_icall_fptr, "
                                 "but the image's load configuration names "
                                 "no such slot"),
