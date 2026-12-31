@@ -23448,6 +23448,78 @@ TEST(X86LinuxKernelSource, SelectedFormatsForwardStringChoices) {
   }
 }
 
+TEST(X86LinuxKernelSource, FormattedStringOffsetUsesItsLinkedBase) {
+  enum Case {
+    Match,
+    Integer,
+    Overwritten,
+    Missing,
+    WrongField,
+    Duplicate,
+    Edited
+  };
+  for (auto K :
+       {Match, Integer, Overwritten, Missing, WrongField, Duplicate, Edited}) {
+    SCOPED_TRACE(K);
+    // snprintf(buf, size, "[%-*s", 12, rows + index * 13).
+    // The offset is computed before the format replaces the index register.
+    std::vector<uint8_t> B{0x4c, 0x6b, 0xc2, 0x0d,           // imul r8,rdx,13
+                           0x48, 0xc7, 0xc2, 0,    0, 0, 0,  // mov rdx,format
+                           0xb9, 12,   0,    0,    0,        // mov ecx,12
+                           0x49, 0x81, 0xc0, 0,    0, 0, 0}; // add r8,rows
+    constexpr auto Rows = SiteTable + 32;
+    llvm::support::endian::write32le(B.data() + 7, SiteTable);
+    llvm::support::endian::write32le(B.data() + 19, Rows);
+    if (K == Overwritten)
+      B.insert(B.end(), {0x49, 0x89, 0xf8}); // mov r8,rdi
+    B.insert(B.end(), {0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+    const auto Helper = B.size() - 1;
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".rodata", 96);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = Helper;
+    I.addSymbol("snprintf", Entry + Helper, 1, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("name_rows", Rows, 52).Origin = NameOrigin::Stated;
+    I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+    auto &RO = I.Segments.back();
+    RO.Flags = SegmentFlags::Readable;
+    const char *Format = K == Integer ? "[%-*llu" : "[%-*s";
+    std::memcpy(RO.Data.data(), Format, std::strlen(Format) + 1);
+    std::memcpy(RO.Data.data() + 32, "entry", 6);
+    auto R = linkedAssemblyReference(true, Entry + (K == WrongField ? 18 : 19),
+                                     SiteTable, 0, ".rodata");
+    R.ELF->Symbol->Type = llvm::ELF::STT_SECTION;
+    R.ELF->Symbol->SectionIndex = 2;
+    R.Addend = Rows - SiteTable;
+    if (K != Missing)
+      I.Relocations.push_back(R);
+    if (K == Duplicate)
+      I.Relocations.push_back(R);
+    if (K == Edited)
+      I.BytePatchRanges.emplace_back(Entry + 19, 1);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Address = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INT_ADD)
+            for (unsigned J = 0; J < Op.NumInputs; ++J)
+              if (const auto &V = Op.Inputs[J];
+                  V.isConst() && V.ConstVal == Rows)
+                Address |= isDataAddressProvenance(V.Provenance);
+      EXPECT_EQ(Address, K == Match) << C.str();
+      if (K == Match) {
+        const auto Use = C.rsplit("snprintf").second.split(';').first;
+        ASSERT_FALSE(Use.empty()) << C.str();
+        EXPECT_FALSE(Use.contains("0x" + llvm::utohexstr(Rows)) ||
+                     Use.contains(std::to_string(Rows)))
+            << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RetainedCallbackInFormattedPrefix) {
   for (Arch A : {Arch::X86, Arch::X64}) {
     const bool Wide = A == Arch::X64;

@@ -23606,6 +23606,13 @@ unpatched pointer-sized word must contain that exact target. Rebase the
 compared address in MedIR, not other uses of its numeric value. Keep the
 load: the slot can point to a different object by the time the branch runs.
 
+An amd64 formatter can take a string selected from an array by adding
+its linked base to a register holding a byte offset. Only rebase the ADD
+operand when the immediate's retained relocation matches the data and
+the next direct call's validated format consumes that full register as a
+pointer. An integer conversion, a register rewrite or an overlapping
+relocation supplies no such evidence.
+
 Some writable i386 tables pair flags with string pointers but have no
 callbacks. Check the entire named extent, each REL field and the bounded
 literal it names. An iterator can add the relocated table base to an index;
