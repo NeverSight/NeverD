@@ -19,6 +19,7 @@
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNoWrite.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/SPUCode.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -2774,11 +2775,22 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
 
   // The address it goes to, without a mask the machine applies anyway.
   const Value Destination = jumpTarget(Values, Registers, S.A);
-  if (Values.isConstant(Destination) &&
-      Values.node(Destination).Aux == ValueGraph::IsAddress &&
-      Image.isCodeRange(Values.constantBits(Destination), 1)) {
-    ContinueAt(Values.constantBits(Destination));
-    return;
+  if (Values.isConstant(Destination)) {
+    const auto &Node = Values.node(Destination);
+    const auto At = Values.constantBits(Destination);
+    // SPU indirect transfers consume a masked offset in a fixed local
+    // store. The offset may come from integer arithmetic, including
+    // ILA. Follow only a complete instruction in executable storage.
+    const bool Code =
+        Image.Arch == Arch::SPU
+            ? Node.Size == spu::kWordBytes &&
+                  Node.Aux != ValueGraph::NegatedAddress &&
+                  spu::mappedInstruction(Image, At)
+            : Node.Aux == ValueGraph::IsAddress && Image.isCodeRange(At, 1);
+    if (Code) {
+      ContinueAt(At);
+      return;
+    }
   }
   if (throughTable(S, Destination, S.Block, FrameGivenBack, Jump)) {
     if (Jump.Kind == JumpKind::Table)

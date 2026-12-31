@@ -650,6 +650,112 @@ int main(void) {
   }
 }
 
+bool hasDynamicTransferAt(const LowFunc &F, va_t At) {
+  // A final indirect branch can already be an indirect tail call.
+  for (const auto &Block : F.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Addr == At &&
+          (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) &&
+          Op.NumInputs && !Op.Inputs[0].isConst())
+        return true;
+  return false;
+}
+
+TEST(SPUImage, IndirectBranchesRequireACompleteLocalProof) {
+  // il $4,0; ai $4,$4,19; bi $4; <unreachable>; bi $0
+  ImageFile File;
+  File.instructions(
+      {0x40800004, 0x1c04c204, 0x35000200, 0xffffffff, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 20, "local");
+  Decoder D;
+  ASSERT_TRUE(D.init(*Image));
+  auto F = CFGBuilder().build(*Image, D, 0, "local");
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  ASSERT_EQ(F.Blocks.size(), 2u);
+  EXPECT_EQ(F.Blocks.back().StartAddr, 16u);
+  ASSERT_FALSE(F.Blocks.back().Ops.empty());
+  EXPECT_EQ(F.Blocks.back().Ops.back().Opcode, NdOp::RETURN);
+
+  // Truncate the file inside the destination instruction. Reading zeroes
+  // from the segment's in-memory extent must not manufacture a STOP.
+  Image->Segments.front().FileSz = 17;
+  auto Short = CFGBuilder().build(*Image, D, 0, "local");
+  ASSERT_EQ(Short.Blocks.size(), 1u);
+  EXPECT_TRUE(hasDynamicTransferAt(Short, 8));
+}
+
+TEST(SPUImage, AClobberedLocalAddressDoesNotAddAnEdge) {
+  // ila $4,19; <clobber>; bi $4; <unreachable>; bi $0; bi $0
+  // Clobbers are ai $4,$3,0, lqa $4,128 and brsl $0,.+16 respectively.
+  for (uint32_t Clobber : {0x1c000184, 0x30801004, 0x33000200}) {
+    SCOPED_TRACE(Clobber);
+    ImageFile File;
+    File.instructions(
+        {0x42000984, Clobber, 0x35000200, 0xffffffff, 0x35000000, 0x35000000});
+    llvm::support::endian::write32be(File.Data.data(), 16);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    addFunction(*Image, 0, 20, "indirect");
+    addFunction(*Image, 20, 4, "callee");
+    Decoder D;
+    ASSERT_TRUE(D.init(*Image));
+    auto F = CFGBuilder().build(*Image, D, 0, "indirect");
+    ASSERT_TRUE(F.hasCompleteLiftCoverage());
+    for (const auto &Block : F.Blocks)
+      EXPECT_NE(Block.StartAddr, 16u);
+    EXPECT_TRUE(hasDynamicTransferAt(F, 8));
+  }
+}
+
+TEST(SPUImage, EventDispatchKeepsBothLocalSuccessors) {
+  // ila $4,19; bislede $4,$4; ai $3,$3,9; bi $0
+  // at 16: ai $3,$3,-17; bi $0. The event reads the old $4.
+  ImageFile File;
+  File.instructions(
+      {0x42000984, 0x35640204, 0x1c024183, 0x35000000, 0x1cfbc183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "dispatch");
+  Decoder D;
+  ASSERT_TRUE(D.init(*Image));
+  auto F = CFGBuilder().build(*Image, D, 0, "dispatch");
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  std::set<va_t> Starts;
+  for (const auto &Block : F.Blocks)
+    Starts.insert(Block.StartAddr);
+  ASSERT_TRUE(Starts.count(8));
+  ASSERT_TRUE(Starts.count(16));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned pending, reads, mode;
+unsigned neverd_spu_external_event(void) {
+    reads++;
+    return pending;
+}
+void neverd_spu_set_interrupts(unsigned value) { mode = mode * 10 + value; }
+int main(void) {
+    if (dispatch(25) != 34 || mode || reads != 1)
+        return 1;
+    pending = 0x80000000;
+    if (dispatch(25) != 8 || mode != 1 || reads != 2)
+        return 2;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, TailRecoveryPreservesInterruptAndLinkWrites) {
   // bie $4, bid $3, bisld $3,$3, bisle $5,$3, brsl $3,8.
   // A link outside $0 is an explicit register definition.

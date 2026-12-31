@@ -402,6 +402,41 @@ TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
   EXPECT_EQ(Out.find("r74"), std::string::npos) << Out;
 }
 
+TEST(FastSPU, EventBranchCanReachACodeWordInTheLocalStore) {
+  // ila $4,19; bislede $5,$4; or $3,$5,$5; bi $0
+  // at 16: ai $3,$5,9; bi $0
+  const auto Image = spuWords(
+      {0x42000984, 0x35640205, 0x08214283, 0x35000000, 0x1c024283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "choose"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 6u) << Out;
+  EXPECT_NE(Out.find("neverd_spu_external_event("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("neverd_spu_set_interrupts(1)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("runtime target"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("jumps there"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ALocalStoreOffsetNeedsCodeAtTheDestination) {
+  // ila $4,16; bi $4. No mapping at 16.
+  const auto Image = spuWords({0x42000804, 0x35000200});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "outside"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_EQ(Out.find("jumps there"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, LocalStoreBranchCannotTargetZeroFill) {
+  // ila $4,8; bi $4. Only the first byte of the word at 8 is in the file.
+  auto Image = spuWords({0x42000404, 0x35000200, 0});
+  Image.Segments.front().FileSz = 9;
+  Image.Sections.front().FileSz = 9;
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "short_file"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_stop("), std::string::npos) << Out;
+}
+
 TEST(FastSPU, InterruptEventUsesTheTargetFromBeforeTheLink) {
   for (uint32_t Word : {0x35600183u, 0x35640183u, 0x35680183u}) {
     SCOPED_TRACE(Word);
