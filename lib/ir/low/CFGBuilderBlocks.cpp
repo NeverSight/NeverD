@@ -292,13 +292,12 @@ void CFGBuilder::prepareRelativeRelocationRootSourceCache() {
   RelativeRelocationRootSourceCache = std::move(Sources);
 }
 
-void CFGBuilder::rebuildBlocks(LowFunc &Func) {
-  Func.Blocks.clear();
-  // Function temporaries belong to the normalized blocks, not to the decoded
-  // instruction map from which this graph is rebuilt.
-  Func.FunctionTemporaries.clear();
-  Func.JumpTables.clear();
-  Func.ValueDispatches.clear();
+std::set<va_t> CFGBuilder::provisionalTableOwners(LowFunc &Func) {
+  // Only a resolved table can gain ownership here. The instruction walk
+  // in rebuildBlocks still handles every root and decides which blocks
+  // survive, even when no table was resolved.
+  if (ResolvedTableInfo.empty())
+    return {};
 
   // A boundary can name an address recursive descent never decoded: the end of
   // a guarded range an exception table declared, or the fall-through of a
@@ -366,14 +365,11 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
         }
     }
   };
-  std::set<va_t> CurrentReachableInsns;
-  auto RefreshReachableInsns = [&] {
-    CurrentReachableInsns.clear();
-    for (const auto &[InsnAddr, BlockId] : InsnToBlock)
-      if (BlockId >= 0 && BlockId < static_cast<int>(Reachable.size()) &&
-          Reachable[BlockId])
-        CurrentReachableInsns.emplace_hint(CurrentReachableInsns.end(),
-                                           InsnAddr);
+  auto IsReachableInsn = [&](va_t Addr) {
+    auto It = InsnToBlock.find(Addr);
+    return It != InsnToBlock.end() && It->second >= 0 &&
+           static_cast<size_t>(It->second) < Reachable.size() &&
+           Reachable[It->second];
   };
   // Resolve conditional code roots and inline-table ownership together.  A
   // purely additive closure is order-dependent: adding a code root can make a
@@ -384,11 +380,9 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   // therefore rejected conservatively instead of oscillating or depending on
   // map key order.
   std::set<va_t> ActiveTableOwners;
-  std::set<va_t> CurrentAnalysisRoots;
   for (;;) {
     std::fill(Reachable.begin(), Reachable.end(), false);
     Worklist = std::queue<int>();
-    CurrentAnalysisRoots.clear();
     auto RelocationRootSuppressed = [&](va_t Root) {
       if (DurableCFGRoots.count(Root))
         return false;
@@ -417,7 +411,6 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
         continue;
       Reachable[It->second] = true;
       Worklist.push(It->second);
-      CurrentAnalysisRoots.insert(Root);
     }
     Flood();
 
@@ -431,21 +424,15 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
         if (TargetBlock == AddrToBlock.end() || Reachable[TargetBlock->second])
           continue;
         const bool HasReachableSource =
-            std::any_of(Sources.begin(), Sources.end(), [&](va_t Source) {
-              auto SourceBlock = InsnToBlock.find(Source);
-              return SourceBlock != InsnToBlock.end() &&
-                     Reachable[SourceBlock->second];
-            });
+            std::any_of(Sources.begin(), Sources.end(), IsReachableInsn);
         if (!HasReachableSource)
           continue;
         Reachable[TargetBlock->second] = true;
         Worklist.push(TargetBlock->second);
-        CurrentAnalysisRoots.insert(Target);
         Added = true;
       }
       Flood();
     }
-    RefreshReachableInsns();
 
     bool OwnerAdded = false;
     // Preserve the ordinary growth path. A published joint group needs an
@@ -460,7 +447,7 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
       (void)Info;
       auto Rec = Insns.find(BranchAddr);
       if (Rec == Insns.end() || Rec->second.JumpTableTargets.empty() ||
-          !CurrentReachableInsns.count(BranchAddr))
+          !IsReachableInsn(BranchAddr))
         continue;
       OwnerAdded |= NextOwners.insert(BranchAddr).second;
     }
@@ -474,6 +461,18 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   }
 
   Func.Blocks.clear();
+  return ActiveTableOwners;
+}
+
+void CFGBuilder::rebuildBlocks(LowFunc &Func) {
+  Func.Blocks.clear();
+  // Function temporaries belong to the normalized blocks, not to the decoded
+  // instruction map from which this graph is rebuilt.
+  Func.FunctionTemporaries.clear();
+  Func.JumpTables.clear();
+  Func.ValueDispatches.clear();
+
+  auto ActiveTableOwners = provisionalTableOwners(Func);
 
   // Relative code relocations carry S+A-P in each physical slot.  During
   // speculative table recovery the relocation coordinate P+(S+A-P) can be
@@ -683,7 +682,7 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   EffectiveCFGView FinalView;
   const std::set<va_t> FinalSuppressionOwners =
       detail::refineRelocationRootSuppressionOwners(
-          ActiveTableOwners, [&](const std::set<va_t> &Owners) {
+          std::move(ActiveTableOwners), [&](const std::set<va_t> &Owners) {
             FinalView = BuildEffectiveCFGView(Owners);
             std::set<va_t> ReachableOwners;
             for (va_t BranchAddr : Owners) {
@@ -752,7 +751,7 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
       continue;
     EffectiveStarts.push_back(Start);
   }
-  Func.Blocks.clear();
+  Func.Blocks.reserve(EffectiveStarts.size());
   std::map<va_t, int> EffectiveAddrToBlock;
   for (size_t I = 0; I < EffectiveStarts.size(); ++I) {
     LowBlock Block;
@@ -779,13 +778,11 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   }
   linkSuccessors(Func, EffectiveAddrToBlock);
   PublishedBlockStarts = std::move(EffectiveStarts);
-  CurrentReachableInsns = std::move(FinalView.ReachableInsns);
-  CurrentAnalysisRoots = std::move(FinalView.AnalysisRoots);
 
   normalizeEntryBlock(Func);
-  PublishedReachableInsns = std::move(CurrentReachableInsns);
+  PublishedReachableInsns = std::move(FinalView.ReachableInsns);
   Func.ModuleAnalysisRoots.clear();
-  for (va_t Root : CurrentAnalysisRoots)
+  for (va_t Root : FinalView.AnalysisRoots)
     if (PublishedReachableInsns.count(Root))
       Func.ModuleAnalysisRoots.insert(Root);
 

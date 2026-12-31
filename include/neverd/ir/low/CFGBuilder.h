@@ -1649,6 +1649,10 @@ private:
   /// in address order; only their public vector/ID order is normalized.
   void normalizeEntryBlock(LowFunc &Func);
 
+  /// Find jump tables reachable from persistent roots before relocation
+  /// suppression. Borrows Func.Blocks as scratch and leaves it empty.
+  std::set<va_t> provisionalTableOwners(LowFunc &Func);
+
   /// (Re)build Func.Blocks from the current Insns/BlockStarts, then link
   /// successors and extract jump tables.  Shared by the initial build, the
   /// multi-stage re-resolution, and the indirect-tail-call conversion.
