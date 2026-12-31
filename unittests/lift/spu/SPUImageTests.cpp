@@ -533,6 +533,45 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
+  ImageFile File;
+  // Save link and stack. bisled $0,$4 can leave $3 unchanged.
+  // ai $3,$3,7 must see either that input or the call result.
+  File.instructions({0x24004080, 0x24ff8081, 0x1cf80081, 0x35600200, 0x1c01c183,
+                     0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 32, "on_event");
+  PipelineOptions Options;
+  Options.SourceProjection = true;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  auto R = Pipeline().run(*Image, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  ASSERT_EQ(R.MedFuncs.size(), 1u);
+  bool Event = false, Frame = false, Joined = false;
+  for (const auto &B : R.MedFuncs.front().Blocks) {
+    Joined |= B.Preds.size() == 2 && !B.Phis.empty();
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
+          !Op.Inputs[0].isConst())
+        continue;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+      if (Id == Intrinsic::SPUExternalEvent) {
+        EXPECT_EQ(B.Succs.size(), 2u);
+        Event = true;
+      }
+      if (Id == Intrinsic::SPUEnterFrame) {
+        EXPECT_EQ(B.Role, MedBlockRole::PredicatedEffect);
+        Frame = true;
+      }
+    }
+  }
+  EXPECT_TRUE(Event);
+  EXPECT_TRUE(Frame);
+  EXPECT_TRUE(Joined);
+}
+
 TEST(SPUImage, AForwardedLinkSaveCanStillBeUsedAsData) {
   ImageFile File;
   File.instructions({// stqd $0,16($1); lqd $3,16($1); orx $3,$3; bi $0.
