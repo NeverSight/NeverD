@@ -4304,15 +4304,20 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       }
     }
   }
+  // A value that prints as a member some load reads has that load's type, not
+  // the member's.
+  const auto AsRead = [&](std::string Text) {
+    const llvm::LoadInst *Read = reprintedRead(V);
+    if (!Read || ValueTexts.find(Read)->second != Text)
+      return Text;
+    const auto Member = ValueTypes.find(Read);
+    return Member == ValueTypes.end()
+               ? Text
+               : memberAsAccessed(*Read, std::move(Text), Member->second);
+  };
   if (auto Text = ValueTexts.find(V);
       Text != ValueTexts.end() && !Text->second.empty()) {
     const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V);
-    const TypeRef Member = [&]() -> TypeRef {
-      if (!LI)
-        return nullptr;
-      const auto Type = ValueTypes.find(LI);
-      return Type != ValueTypes.end() ? Type->second : nullptr;
-    }();
     // Cached field/index spellings still evaluate the original memory load.
     // A cached variable name does not: never attribute that reference as an
     // emitted memory operation.
@@ -4321,8 +4326,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       if (!Access)
         Access = typedIndexAccess(LI->getPointerOperand());
       if (Access && Access->Text == Text->second)
-        return SourceRecorder->expression(
-            *LI, memberAsAccessed(*LI, Text->second, Member));
+        return SourceRecorder->expression(*LI, AsRead(Text->second));
     }
     // A PHI whose incoming values all read one member prints as that read
     // (markRedundantPhiCopies), which evaluates memory as each load does: the
@@ -4337,8 +4341,8 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
             const auto Cached = Read ? ValueTexts.find(Read) : ValueTexts.end();
             return Cached != ValueTexts.end() && Cached->second == Text->second;
           }))
-        return SourceRecorder->expression(*Phi, Text->second);
-    return LI ? memberAsAccessed(*LI, Text->second, Member) : Text->second;
+        return SourceRecorder->expression(*Phi, AsRead(Text->second));
+    return AsRead(Text->second);
   }
   if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
     if (auto Acc = typedLoadAccess(*LI)) {
@@ -4347,7 +4351,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
     }
   }
   if (std::string Text = composedReprintText(V); !Text.empty())
-    return Text;
+    return AsRead(std::move(Text));
   if (const auto *BO = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
     if (BO->getOpcode() == llvm::Instruction::URem ||
         BO->getOpcode() == llvm::Instruction::SRem) {

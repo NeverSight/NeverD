@@ -2215,6 +2215,11 @@ HighC also keeps an unclassified integer narrower than the target pointer as
 literal bits. Coinciding with readable image text cannot turn a byte, halfword
 or word occurrence into a string pointer. Explicit address provenance and
 actual memory-address contexts retain their separate object projection.
+An unclassified integer of pointer width is literal bits too where the loader
+moves the image (`relocatesItsAddresses`, which both C routes ask): code there
+computes every address it uses and the lifter says so, so 0x4c8 is a size or an
+offset, not the string the file has at that place. Only the code of an image
+that stays where it was linked may name an object by a plain number.
 Integer selects share one projection for assignments, inline expressions and
 known conditions. Pointer spellings of frame addresses convert back to the
 integer carrier before either arm enters the C conditional expression.
@@ -5615,7 +5620,10 @@ name members share, as Go's blank fields `_` do, is numbered past the first
 local types do not hold, such as a virtual base, is left out with the reason
 (`DWARFTypeImportStats::Skipped`), as is one whose members cannot sit where
 they say. A base type local types do not spell, such as a complex number,
-holds its bytes.
+holds its bytes. The importer and the debug context read an array's bounds by
+one rule (`DWARFArrayBound.h`): only `DW_FORM_sdata` says that a bound has a
+sign, so the byte 0xff ends 256 elements, and a dimension that states no first
+index begins at its language's, which is one in Ada and Fortran.
 
 A whole-unit type import uses a separate, callback-scoped LLVM DWARF reader.
 Its expanded DIE arrays are released after the import; published type facts
@@ -6233,6 +6241,11 @@ records:
 - A type the system's header library declares, and lays out as the program
   does, comes from its header: the unit includes the header and checks the
   layout with `static_assert` instead of defining the type (`systemsOwn`).
+  glibc and musl hide the members a standard does not list from a program
+  compiled for that standard alone: debug information then calls
+  `tm_gmtoff` `__tm_gmtoff`. Joining the header library gives such members
+  the names the header has for the unit (`mergeHeaderTypes`), as the record
+  is the header's in all else.
   A record such a header names by a typedef alone (bionic's
   `typedef struct {...} pthread_mutex_t;`, glibc's `fd_set`) has no tag. The
   unit spells it by that name in its checks and its records, and neither
@@ -7812,6 +7825,13 @@ A local the unit declares an integer that holds the pointer, as the join
 of `modules.array` and zero Go's `itabsinit` keeps, is indexed through the
 pointer it is (`((runtime_moduledata**)(uintptr_t)v6)[i]`): C subscripts
 no integer.
+A cursor over a list whose link shares its place with a number, as a
+string's does with its length (`union { size_t length; struct node *next;
+}`), reads that place as either. It stays a pointer to the record its first
+definition loads (`collectFieldLoadForward`): it is declared so, reads its
+members by name, and an assignment converts the number. Where nothing but a
+use tells the record of a local the unit declares an integer, the member is
+read through a pointer the local is converted to.
 
 A register's views share no variable: X7, W7 and the byte the code reads
 with `ubfx x10, x7, #0, #8` are three, and `fixupSubRegisters` keeps them in
@@ -17280,7 +17300,11 @@ use this graph. Bounded partitions track repeated equality tests between scalar
 locals or against zero. Swapped operands and unchanged-width integer views
 share the same fact; writing either operand invalidates it. Escaped locals stay
 unknown, inconsistent widths are rejected, and partition exhaustion
-falls back to the conservative graph. A PHI copy is removed only when its scalar
+falls back to the conservative graph. A one-byte flag that several places
+write, as the source region planner uses to join separate ways, is followed
+through its writes: a number, another flag or its negation, a comparison that
+is tested elsewhere. A comparison saved in a boolean stands for its operands
+only until one of them is written. A PHI copy is removed only when its scalar
 value is dead in every feasible context. Calls, loads, and stores keep their
 observable behavior; source labels survive removal. Adjacent byte slices of
 the same local are simplified in HighIR before this analysis, preserving their
@@ -26281,7 +26305,7 @@ callable and registration-owned storage keep their original-image contracts.
 
 `LLVMCStorage` shares explicit over-alignment across local and global objects and their declarations. String definitions retain the complete LLVM array extent, including trailing zero bytes. LLVM global values denote addresses in expressions and initializers; only object declarations and direct loads/stores use bare C names. Imported data bindings retain their existing address representation.
 
-The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
+The lifted stack frame prints as the byte array `frame0`. A header's function that takes the address of these bytes takes it as `void *`, because C converts a pointer to an array to no other type by itself (`LLVMCWriter::headerFrameArgument`). Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
 
 An instruction that moves an object's bytes through a register of the other
 class moves its bits. C converts a value it assigns, so an access of another
@@ -26361,6 +26385,13 @@ load in its block leaves the read where it was, and so does a read whose value
 is also stored to a local, which may print as the member wherever it is read.
 A PHI has no statement but its copies, so the source map
 records its occurrences there.
+A value that prints as such a read again has the type of its load, not the
+member's: a pointer member converts to the integer the load gives wherever the
+value is used (`LLVMCWriter::reprintedRead`).
+
+A function's first parameter names the members reached through its argument
+where it is one pointer to a record. Behind a `T **` lies a `T *`, which is no
+member of a `T`.
 
 A read of a frame place that has a name (`slotReadAtUses`) prints at its uses
 where no write to the frame can run between the load and the last statement that

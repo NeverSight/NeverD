@@ -482,6 +482,9 @@ public:
           std::pair<const llvm::CallBase *, const llvm::AllocaInst *>>
           Uses);
   std::string composedReprintText(const llvm::Value *V);
+  /// The load whose own text composedReprintText gives for \p V: \p V itself,
+  /// the one its local home holds, or one of those a PHI joins.
+  const llvm::LoadInst *reprintedRead(const llvm::Value *V) const;
   bool isNamedParamValue(const llvm::Value *V) const;
   bool allocaOnlyHoldsImmediates(const llvm::AllocaInst *Slot) const;
   bool allocaLoadsComposeImmediate(const llvm::AllocaInst *Slot) const;

@@ -42,6 +42,7 @@ BinaryImage stringImage() {
   Img.Arch = Arch::X64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
   std::vector<uint8_t> Rodata(0x100, 0);
   // "中文字符" in GBK.
   put(Rodata, Gbk, {0xD6, 0xD0, 0xCE, 0xC4, 0xD7, 0xD6, 0xB7, 0xFB});

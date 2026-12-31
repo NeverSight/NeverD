@@ -24,6 +24,7 @@
 #include "llvm/Support/SourceMgr.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -326,6 +327,176 @@ TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
     )",
                                               {"-O2", "-fno-strict-aliasing"});
   }
+}
+
+// A program of list nodes that prints as C with its records defined.
+struct NodeProgram {
+  llvm::LLVMContext Context;
+  std::unique_ptr<llvm::Module> Module;
+  PointerContext Debug;
+  TypeRef Word = NdType::makeInt(8, true);
+  TypeRef Node = NdType::makeNamedRecord("Node", 16);
+  TypeRef State = NdType::makeNamedRecord("State", 16);
+  static constexpr const char *Definitions =
+      "struct Node { struct Node *next; int64_t value; };\n"
+      "struct State { struct State *global; struct Node *open; };\n";
+
+  explicit NodeProgram(const char *Assembly) {
+    llvm::SMDiagnostic Error;
+    Module = llvm::parseAssemblyString(Assembly, Error, Context);
+    EXPECT_TRUE(Module) << Error.getMessage().str();
+    Node->FieldDisplayNames = {"next", "value"};
+    Node->FieldDisplayOffsets = {0, 8};
+    Node->FieldDisplayTypes = {NdType::makePtr(Node), Word};
+    State->FieldDisplayNames = {"global", "open"};
+    State->FieldDisplayOffsets = {0, 8};
+    State->FieldDisplayTypes = {NdType::makePtr(State), NdType::makePtr(Node)};
+  }
+  ~NodeProgram() {
+    // The records name themselves.
+    Node->FieldDisplayTypes.clear();
+    State->FieldDisplayTypes.clear();
+  }
+
+  // The C of the function, declared to take one pointer and return a word.
+  std::string print(const char *Name, const char *Parameter, TypeRef Pointer) {
+    llvm::Function *Function = Module->getFunction(Name);
+    rewrite_source::setOriginalVA(*Function, 0x1000);
+    FunctionSym &Signature = Debug.Functions[0x1000];
+    Signature.Addr = 0x1000;
+    Signature.Name = Name;
+    Signature.Params = {{Parameter, std::move(Pointer)}};
+    Signature.ReturnType = Word;
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Written;
+      Written.Text = Definitions;
+      Written.Records = {{"Node", false}, {"State", false}};
+      Written.Tags = {{"Node", false}, {"State", false}};
+      return Written;
+    };
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr));
+    return Text;
+  }
+
+  static void run(const std::string &Program) {
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-fno-strict-aliasing", "-Werror=int-conversion",
+                    "-Werror=incompatible-pointer-types"});
+  }
+};
+
+// Behind a pointer to a record's pointer lies that pointer. It is no member
+// of the record, which would be read one pointer too early.
+TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @first_value(ptr %link) {
+      %node = load ptr, ptr %link
+      %address = getelementptr i8, ptr %node, i64 8
+      %value = load i64, ptr %address
+      store ptr null, ptr %link
+      ret i64 %value
+    }
+  )");
+  const std::string Text = Program.print(
+      "first_value", "link", NdType::makePtr(NdType::makePtr(Program.Node)));
+  EXPECT_EQ(Text.find("link->"), std::string::npos) << Text;
+  NodeProgram::run(Text + R"(
+    int main(void) {
+      Node only = {0, 73}, *list = &only;
+      return first_value(&list) != 73 || list;
+    }
+  )");
+}
+
+// A value that every way before it reads from one member prints as that read.
+// The member is a pointer, the value the integer the loads gave.
+TEST(LLVMCSourcePointers, AMemberReadOnEveryWayKeepsItsLoadsType) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    declare void @note(i64)
+    define i64 @last_value(ptr %state) {
+    entry:
+      %global = load i64, ptr %state
+      %base = inttoptr i64 %global to ptr
+      %place = getelementptr i8, ptr %base, i64 8
+      %same = icmp eq ptr %base, %state
+      store ptr null, ptr %state
+      br i1 %same, label %own, label %other
+    own:
+      call void @note(i64 1)
+      %first = load i64, ptr %place
+      br label %join
+    other:
+      call void @note(i64 2)
+      %second = load i64, ptr %place
+      br label %join
+    join:
+      %open = phi i64 [ %first, %own ], [ %second, %other ]
+      br label %walk
+    walk:
+      %node = phi i64 [ %open, %join ], [ %next, %walk ]
+      %pointer = inttoptr i64 %node to ptr
+      %next = load i64, ptr %pointer
+      %end = icmp eq i64 %next, 0
+      br i1 %end, label %done, label %walk
+    done:
+      %address = add i64 %node, 8
+      %field = inttoptr i64 %address to ptr
+      %value = load i64, ptr %field
+      ret i64 %value
+    }
+  )");
+  const std::string Text =
+      Program.print("last_value", "state", NdType::makePtr(Program.State));
+  EXPECT_NE(Text.find("->open"), std::string::npos) << Text;
+  NodeProgram::run(Text + R"(
+    static int64_t noted;
+    void note(uint64_t which) { noted = noted * 10 + which; }
+    int main(void) {
+      struct Node last = {0, 73}, first = {&last, 5};
+      State own = {&own, &first}, other = {&own, 0};
+      if (last_value(&other) != 73 || noted != 2)
+        return 1;
+      return last_value(&own) != 73 || noted != 21;
+    }
+  )");
+}
+
+// The bytes of a frame print as an array, whose address C converts to void *
+// alone. A header's parameter may point to anything.
+TEST(LLVMCSourcePointers, AHeadersPointerTakesTheBytesOfAFrame) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    declare double @strtod(ptr, ptr)
+    define i64 @number_length(ptr %text) {
+      %whole = alloca [8 x i8], align 8
+      %parts = alloca [16 x i8], align 8
+      %one = call double @strtod(ptr %text, ptr %whole)
+      %end = load i64, ptr %whole
+      %rest = inttoptr i64 %end to ptr
+      %second = getelementptr i8, ptr %parts, i64 8
+      %two = call double @strtod(ptr %rest, ptr %second)
+      %last = load i64, ptr %second
+      %begin = ptrtoint ptr %text to i64
+      %length = sub i64 %last, %begin
+      ret i64 %length
+    }
+  )");
+  const std::string Text = Program.print(
+      "number_length", "text", NdType::makePtr(NdType::makeInt(1, true)));
+  NodeProgram::run(Text + R"(
+    int main(void) {
+      static char text[] = "12.5 -7e1x";
+      return number_length((void *)text) != 9;
+    }
+  )");
 }
 
 TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {

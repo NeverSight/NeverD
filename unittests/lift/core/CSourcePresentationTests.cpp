@@ -665,6 +665,7 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
     Image.Arch = Architecture;
     Image.Format = BinaryFormat::ELF;
     Image.Bits = Bitness::Bits64;
+    Image.LoadsAtLinkAddress = true;
     Segment Data;
     Data.VA = 0x2000;
     // A one-character C string followed immediately by another string.

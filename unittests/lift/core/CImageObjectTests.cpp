@@ -1876,6 +1876,7 @@ TEST(CImageObjects, AnObjectWrittenAtAVariableOffsetIsDeclaredWhole) {
   // reloaded GOT base that is zero: both reach the one object, which a
   // number in the write would miss.
   BinaryImage Img = dataImage({}, std::vector<uint8_t>(0x10));
+  Img.LoadsAtLinkAddress = true;
   Img.Segments.erase(Img.Segments.begin() + 1);
   Img.Symbols = {dataSymbol("count", DataVA, 4)};
   const TypeRef U64 = NdType::makeInt(8, false);

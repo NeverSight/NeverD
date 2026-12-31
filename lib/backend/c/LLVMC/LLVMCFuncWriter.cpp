@@ -3578,9 +3578,10 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       }
       if (FirstAddress && !DebugFn->Params.empty() &&
           DebugFn->Params[0].second) {
-        TypeRef Ty = DebugFn->Params[0].second;
-        TypeRef Rec = Ty;
-        while (Rec && Rec->Kind == NdTypeKind::Ptr)
+        // One pointer reaches a record. Behind a pointer to such a pointer
+        // lies the pointer, not the record's first member.
+        TypeRef Rec = DebugFn->Params[0].second;
+        if (Rec->Kind == NdTypeKind::Ptr)
           Rec = Rec->Pointee;
         if (Rec && Rec->Kind == NdTypeKind::Struct &&
             !Rec->SourceName.empty()) {
@@ -5654,6 +5655,25 @@ std::string LLVMCWriter::composedReprintText(const llvm::Value *V) {
     return {};
   };
   return Rec(V);
+}
+
+const llvm::LoadInst *LLVMCWriter::reprintedRead(const llvm::Value *V) const {
+  llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
+  while (V && Seen.insert(V).second && !MaterializedExpressions.count(V)) {
+    if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(V)) {
+      // Every way gives one text (markRedundantPhiCopies).
+      V = Phi->getNumIncomingValues() ? Phi->getIncomingValue(0) : nullptr;
+      continue;
+    }
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V);
+    if (!Load)
+      return nullptr;
+    if (const auto Text = ValueTexts.find(Load);
+        Text != ValueTexts.end() && !Text->second.empty())
+      return Load;
+    V = allocaStoredValueBefore(Load);
+  }
+  return nullptr;
 }
 
 void LLVMCWriter::forwardDeadNullFieldArg(

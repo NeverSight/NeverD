@@ -1138,6 +1138,61 @@ TEST_F(DataSymbolBindingTest, DataWordsStartAtTheSymbolsTheyAreBoundTo) {
   }
 }
 
+// The loader moves a shared library, so its code computes the addresses it
+// uses, and a plain number stands for a size or a flag. Here it is the offset
+// of a string, returned and added to a pointer: neither names the string.
+TEST_F(DataSymbolBindingTest, NumbersOfAMovedLibraryAreNumbers) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  auto Loaded = loadBinary(assembledLibrary(
+      "x86_64-linux-gnu", "numbers",
+      ".text\n.globl flags, name, tenth, after\n"
+      ".type flags,@function\nflags: movl $0x5000, %eax\n ret\n"
+      ".size flags, .-flags\n"
+      ".type name,@function\nname: leaq text(%rip), %rax\n ret\n"
+      ".size name, .-name\n"
+      ".type tenth,@function\ntenth: movzbl 0x5000(%rdi), %eax\n ret\n"
+      ".size tenth, .-tenth\n"
+      ".type after,@function\nafter: leaq 0x5000(%rdi), %rax\n ret\n"
+      ".size after, .-after\n"
+      ".section .names,\"a\",@progbits\ntext: .asciz \"named\"\n",
+      {"--section-start=.names=0x5000"}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  ASSERT_FALSE(Loaded->LoadsAtLinkAddress);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto C = source(*Loaded, LLVM, {"flags", "name", "tenth", "after"});
+    for (const char *Name : {"flags", "tenth", "after"}) {
+      const std::string Body = functionBody(C, Name);
+      EXPECT_TRUE(llvm::StringRef(Body).contains("20480") ||
+                  llvm::StringRef(Body).contains_insensitive("0x5000"))
+          << C;
+      EXPECT_FALSE(llvm::StringRef(Body).contains("named")) << C;
+    }
+    if (!CanRunX64ELF)
+      continue;
+    const auto Output = tmpFile(LLVM ? "numbers-l.c" : "numbers-h.c");
+    std::ofstream(Output) << C;
+    const auto Harness = tmpFile("numbers-main.c");
+    std::ofstream(Harness)
+        << "static unsigned char room[0x5001];\n"
+           "long flags(void); long name(void);\n"
+           "long tenth(void *); long after(void *);\n"
+           "int main(void) {\n"
+           "  room[0x5000] = 10;\n"
+           "  if ((int)flags() != 0x5000 || (int)tenth(room) != 10) return 1;\n"
+           "  if (after(room) != (long)room + 0x5000) return 2;\n"
+           "  return __builtin_strcmp((const char *)name(), \"named\") != 0;\n"
+           "}\n";
+    const auto Program = tmpFile(LLVM ? "numbers-l" : "numbers-h");
+    const auto Compile =
+        exec(NEVERD_TEST_CLANG, {"-O2", "-fno-strict-aliasing", Output.string(),
+                                 Harness.string(), "-o", Program.string()});
+    ASSERT_TRUE(Compile.ok()) << Compile.err << C;
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  }
+}
+
 // A type_info begins with the address of its kind's virtual table, which the
 // C++ runtime defines: an absolute relocation, `vtable for
 // __cxxabiv1::__class_type_info + 16`, over a word the file leaves zero. A

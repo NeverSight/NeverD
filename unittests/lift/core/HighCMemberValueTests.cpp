@@ -121,3 +121,34 @@ int extensions(int N) {
                             {"extensions", "scaled", "signedBits", "extended"},
                             {0, 1, -3, 200, 0x8765, -12345, -2147483647});
 }
+
+// glibc names what a bare standard does not list by names reserved to it, and
+// a program compiled so describes its struct tm with them.  The unit includes
+// <time.h> for the call and must not define the record a second time.
+TEST_F(HighCMemberValues, ARecordOfTheCLibraryIsItsHeaders) {
+  std::vector<std::string> Strict = Flags;
+  Strict.push_back("-std=c11");
+  for (const bool Route : {false, true}) {
+    LLVMC = Route;
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    expectHighCRunsLikeSource(Strict, R"C(
+#include <time.h>
+__attribute__((noinline)) int dayOf(struct tm *When, int Days) {
+  When->tm_mday += Days;
+  if (mktime(When) == (time_t)-1)
+    return -1;
+  return When->tm_yday * 100 + When->tm_wday * 10 + When->tm_mon;
+}
+int dayAfter(int N) {
+  struct tm When = {0};
+  When.tm_year = 101;
+  When.tm_mon = 1;
+  When.tm_mday = 3;
+  When.tm_hour = 12;
+  return dayOf(&When, N & 0xFFF);
+}
+)C",
+                              "dayAfter", {"dayAfter", "dayOf"},
+                              {0, 1, 30, 400, 4095});
+  }
+}

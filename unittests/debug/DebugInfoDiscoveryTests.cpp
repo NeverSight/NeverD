@@ -1252,9 +1252,10 @@ struct StatedArray {
 };
 
 /// A variable of each of \p Arrays, the first one at 0x2000 and the others 16
-/// bytes apart.
+/// bytes apart, in a unit of \p Language, which is C unless stated.
 std::vector<uint8_t>
-makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
+makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays,
+                          uint16_t Language = llvm::dwarf::DW_LANG_C99) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev, Info;
   const auto declare =
@@ -1268,7 +1269,7 @@ makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
         appendULEB(Abbrev, 0);
         appendULEB(Abbrev, 0);
       };
-  declare(1, DW_TAG_compile_unit, true, {});
+  declare(1, DW_TAG_compile_unit, true, {{DW_AT_language, DW_FORM_data2}});
   declare(2, DW_TAG_base_type, false,
           {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_encoding, DW_FORM_data1}});
   declare(3, DW_TAG_structure_type, false, {{DW_AT_byte_size, DW_FORM_data4}});
@@ -1288,6 +1289,7 @@ makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
   appendU32LE(Info, 0);
   Info.push_back(8);
   appendULEB(Info, 1);
+  appendU16LE(Info, Language);
   uint32_t Place = 0x2000;
   for (const StatedArray &Array : Arrays) {
     auto Type = static_cast<uint32_t>(Info.size());
@@ -3159,6 +3161,30 @@ TEST(DWARFSourceTypes, AnArrayHasEveryDimensionAndNoCutSize) {
     ASSERT_TRUE(Object->second.Type);
     EXPECT_EQ(Shape(Object->second.Type), Case.Shape);
     EXPECT_EQ(Object->second.Size, Case.Bytes);
+  }
+}
+
+TEST(DWARFSourceTypes, AnArrayBeginsAtTheFirstIndexOfItsLanguage) {
+  // The inner dimension states its last index alone, 3. C and Rust count to it
+  // from zero, Ada and Fortran from one.
+  using namespace llvm::dwarf;
+  const std::pair<uint16_t, uint32_t> Cases[] = {{DW_LANG_C99, 4},
+                                                 {DW_LANG_Rust, 4},
+                                                 {DW_LANG_Ada95, 3},
+                                                 {DW_LANG_Fortran90, 3}};
+  for (const auto &[Language, Elements] : Cases) {
+    SCOPED_TRACE(Language);
+    const std::vector<uint8_t> Bytes =
+        makeELFDWARFArraysFixture({StatedArray{4, {3, 4}}}, Language);
+    ScratchDir Dir;
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("arrays.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context);
+    const auto Object = Context->resolveDataObject(0x2000);
+    ASSERT_TRUE(Object && Object->Type && Object->Type->ElemType);
+    EXPECT_EQ(Object->Type->ElemType->ArrayCount, Elements);
+    EXPECT_EQ(Object->Size, 3u * Elements * 4u);
   }
 }
 

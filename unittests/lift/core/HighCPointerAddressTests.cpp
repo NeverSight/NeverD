@@ -1746,6 +1746,9 @@ BinaryImage makeImageObjectFixture(va_t Addr, std::vector<uint8_t> Bytes,
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::COFF;
   Img.Base = 0x140000000;
+  // The tests write an address as the number it is, which only the code of an
+  // image that stays where it was linked may do.
+  Img.LoadsAtLinkAddress = true;
   Segment Seg;
   Seg.Name = Writable ? ".data" : ".rdata";
   Seg.VA = Addr;
@@ -2864,6 +2867,64 @@ TEST(HighCPointerAddresses, ScalarCollidingWithImageStringStaysNumeric) {
   EXPECT_EQ(Source.find("\"hi\""), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, NumbersOfAMovedImageAreNoAddresses) {
+  // Code its loader moves computes every address it uses, and the lifter says
+  // so. A number nothing says that of is a size, an offset or a flag, also
+  // where the image has a string or a table at that offset; the code of an
+  // image that stays where it was linked may name them by it.
+  constexpr va_t Value = 0x4c8;
+  using P = ConstantAddressProvenance;
+  const auto Word = NdType::makeInt(8, false);
+  const auto Returns = [&](const char *Name, ExprPtr Result) {
+    HighFunc Func;
+    Func.Name = Name;
+    Func.ReturnType = Word;
+    Func.Params = {{"arg0", Word}};
+    returnValue(Func, std::move(Result));
+    return Func;
+  };
+  const auto BodyOf = [](const std::string &Source, const std::string &Name) {
+    const auto Start = Source.find(Name + "(uint64_t arg0) {");
+    return Start == std::string::npos
+               ? std::string()
+               : Source.substr(Start, Source.find("\n}", Start) - Start);
+  };
+  for (const BinaryFormat Format :
+       {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+    for (const bool Fixed : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << unsigned(Format) << ':' << Fixed);
+      BinaryImage Img =
+          makeImageObjectFixture(Value, {'G', 'N', 'U', 0, 1, 2, 3, 0}, false);
+      Img.Format = Format;
+      Img.Base = 0;
+      Img.LoadsAtLinkAddress = Fixed;
+      std::vector<HighFunc> Functions = {
+          Returns("size", HighExpr::makeConst(Value, 8)),
+          Returns("passes", HighExpr::makeCall(
+                                "keep", 0, {HighExpr::makeConst(Value, 8)})),
+          Returns("names", HighExpr::makeConst(Value, 8, P::DataAddress))};
+      // Where the image may be named by the number, this reads its table.
+      if (!Fixed)
+        Functions.push_back(Returns(
+            "member", HighExpr::makeLoad(
+                          HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
+                                              HighExpr::makeConst(Value, 8)),
+                          Word)));
+      const std::string Source = emitFunctions(Functions, Arch::X64, &Img);
+      for (const char *Name : {"size", "passes"}) {
+        const std::string Body = BodyOf(Source, Name);
+        EXPECT_EQ(Body.find("0x4C8") != std::string::npos, !Fixed) << Source;
+        EXPECT_EQ(Body.find("\"GNU\"") != std::string::npos, Fixed) << Source;
+      }
+      EXPECT_NE(BodyOf(Source, "names").find("\"GNU\""), std::string::npos)
+          << Source;
+      if (!Fixed)
+        EXPECT_NE(BodyOf(Source, "member").find("arg0 + 0x4C8"),
+                  std::string::npos)
+            << Source;
+    }
+}
+
 TEST(HighCPointerAddresses, NarrowConstantsDoNotBecomeImageStringPointers) {
   for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
     const auto PointerBytes = getTargetRegInfo(Architecture).PointerSize;
@@ -3955,6 +4016,119 @@ struct itab *get_tab(void) { return &tab; }
 int main(void) {
   struct holder h = {&type};
   return second_word(&h, 1) == 42 && second_word(&h, 0) == (uintptr_t)&type
+             ? 0
+             : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AMemberReadsThroughAnIntegerLocalsPointer) {
+  // The definitions of a cursor over a list may be plain integers, which
+  // declares it one, and a single use tell which record it points to.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Node =
+      record("node", {"next", "value"},
+             {NdType::makePtr(NdType::makeVoid()), NdType::makeInt(8, false)});
+  ASSERT_TRUE(Node);
+  FunctionsDbg Dbg;
+  HighFunc Behind = machineFunction("value_behind", 0x401000, 2);
+  Behind.ReturnType = U64;
+  const auto assign = [](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    return Assign;
+  };
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, word(1),
+                                    HighExpr::makeConst(0, 8));
+  Branch.Body = {assign(1, HighExpr::makeBinop(NdOp::INT_AND, word(0),
+                                               HighExpr::makeConst(-8, 8)))};
+  Branch.ElseBody = {
+      assign(1, HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                    HighExpr::makeConst(15, 8)))};
+  Behind.Body.push_back(std::move(Branch));
+  auto Cursor = temp(1);
+  Cursor->Type = NdType::makePtr(Node);
+  Behind.Body.push_back(assign(
+      2, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, Cursor,
+                                                HighExpr::makeConst(8, 8)),
+                            U64)));
+  returnValue(Behind, temp(2));
+  const std::string Source =
+      emit({Behind}, Dbg, "struct node { void *next; uint64_t value; };\n",
+           {"node"});
+  EXPECT_NE(Source.find("->value"), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  static struct node nodes[2] = {{0, 42}, {0, 73}};
+  const uint64_t tagged = (uintptr_t)nodes + 1;
+  return value_behind(tagged, 1) == 42 && value_behind(tagged, 0) == 73 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ACursorStaysARecordsPointer) {
+  // A list's link that shares its place with a number, as that of a string
+  // with its length (`union { size_t length; struct node *next; }`), is read
+  // as either. The cursor that takes it still points to the record: it is
+  // declared so, and converts the number.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Node = record("node", {"id", "length"}, {U64, U64});
+  ASSERT_TRUE(Node);
+  const TypeRef List = record("list", {"first"}, {NdType::makePtr(Node)});
+  ASSERT_TRUE(List);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("node_before", 0x401000, U64,
+               {{"l", NdType::makePtr(List)}, {"stop", U64}});
+  HighFunc Before = machineFunction("node_before", 0x401000, 2);
+  Before.ReturnType = U64;
+  const auto assign = [](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    return Assign;
+  };
+  const auto link = [&] {
+    return HighExpr::makeLoad(
+        HighExpr::makeBinop(NdOp::INT_ADD, temp(1), HighExpr::makeConst(8, 8)),
+        U64);
+  };
+  HighStmt Leave;
+  Leave.Kind = StmtKind::Break;
+  HighStmt Found;
+  Found.Kind = StmtKind::If;
+  Found.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, link(), word(1));
+  Found.Body = {Leave};
+  HighStmt Walk;
+  Walk.Kind = StmtKind::While;
+  Walk.Cond = HighExpr::makeConst(1, 1);
+  Walk.Body = {Found, assign(2, link()), assign(1, temp(2))};
+  Before.Body = {assign(1, HighExpr::makeLoad(word(0), U64)), Walk};
+  returnValue(Before, temp(1));
+  const std::string Source = emit({Before}, Dbg, R"c(
+struct node { uint64_t id; uint64_t length; };
+struct list { struct node *first; };
+)c",
+                                  {"node", "list"});
+  EXPECT_NE(Source.find("->length == "), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct node last = {3, 0}, middle = {2, (uintptr_t)&last},
+              first = {1, (uintptr_t)&middle};
+  struct list l = {&first};
+  return node_before(&l, (uintptr_t)&last) == (uintptr_t)&middle &&
+                 node_before(&l, (uintptr_t)&middle) == (uintptr_t)&first
              ? 0
              : 1;
 }

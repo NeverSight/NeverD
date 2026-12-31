@@ -1653,6 +1653,36 @@ TEST(TypeRender, UnitsSpellHeaderTypedefRecordsByTheirNames) {
   EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypes, "fd_set"));
 }
 
+TEST(TypeRender, ARecordWithHiddenMembersStillComesFromItsHeader) {
+  // A program compiled for a bare standard has glibc's struct tm with two
+  // members under reserved names.  Its header declares no second one beside
+  // the unit's, so the unit takes the header's.
+  TypeLibrary Library(DataModel::LP64);
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(Glibc, nullptr);
+  ParseOptions Stated;
+  Stated.Origin = TypeOrigin::DWARF;
+  ASSERT_TRUE(parseCTypes("struct tm { int tm_sec, tm_min, tm_hour, tm_mday, "
+                          "tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; "
+                          "long __tm_gmtoff; const char *__tm_zone; };\n"
+                          "struct event { struct tm when; int kind; };\n",
+                          Library, Stated)
+                  .ok());
+  mergeHeaderTypes(Library, *Glibc);
+  RenderOptions Options = in(Language::C);
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  Options.Asserts = true;
+  const EmbeddedC Embedded =
+      renderEmbeddedC(Library, {Library.find("event")}, Options);
+  EXPECT_TRUE(contains(Embedded.Text, "#include <time.h>\n")) << Embedded.Text;
+  EXPECT_TRUE(contains(Embedded.Text, "offsetof(struct tm, tm_gmtoff) == 0x28"))
+      << Embedded.Text;
+  EXPECT_TRUE(contains(Embedded.Text, "struct tm when;")) << Embedded.Text;
+  EXPECT_FALSE(contains(Embedded.Text, "\nstruct tm\n")) << Embedded.Text;
+  EXPECT_FALSE(contains(Embedded.Text, "__tm_")) << Embedded.Text;
+  EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypes, "tm"));
+}
+
 TEST(TypeRender, HeaderRecordsNamedLikeTheirFunctionsKeepTheirTags) {
   // glibc's <sys/sysinfo.h> declares struct sysinfo and the function that
   // fills it, sysinfo: the name is an ordinary identifier of the text, so a

@@ -988,8 +988,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // names, never as its number: `{a, b}` stored as one 64-bit pair.
     auto Number = [&](const HighExpr &C) {
       return C.Kind == ExprKind::Const &&
-             (C.ConstProvenance == ConstantAddressProvenance::Scalar ||
-              C.ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+             (isPlainNumber(C) ||
               (C.ConstProvenance == ConstantAddressProvenance::Unknown &&
                !ImageObjects.count(C.ConstVal)));
     };

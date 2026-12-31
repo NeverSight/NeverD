@@ -2502,6 +2502,156 @@ TEST(HighControlFlowSemantics, ReassignedScalarCopyInvalidatesEquality) {
   EXPECT_EQ(Report.Items[0].Issue, HighSourceFlowIssue::DefiniteAssignment);
 }
 
+namespace {
+/// A local of one byte, as structured code saves a decision in.
+ExprPtr flag(int Id) {
+  auto E = local(Id);
+  E->Type = NdType::makeInt(1, false);
+  E->Var.Size = 1;
+  return E;
+}
+HighStmt saveFlag(va_t Address, int Id, ExprPtr Value) {
+  auto S = assign(Address, Id, 0);
+  S.Dst = flag(Id);
+  S.Val = std::move(Value);
+  return S;
+}
+/// Whether one bit of the function's parameter is set.
+ExprPtr parameterBit(unsigned Bit) {
+  MedVar Parameter;
+  Parameter.Kind = MedVar::Param;
+  Parameter.Id = 0;
+  Parameter.Size = 8;
+  return HighExpr::makeBinop(
+      NdOp::INT_NOTEQUAL,
+      HighExpr::makeBinop(NdOp::INT_AND, HighExpr::makeVar(Parameter),
+                          HighExpr::makeConst(uint64_t{1} << Bit, 8)),
+      HighExpr::makeConst(0, 8));
+}
+HighStmt choose(va_t Address, ExprPtr Condition, std::vector<HighStmt> Yes,
+                std::vector<HighStmt> No = {}) {
+  HighStmt S;
+  S.Kind = No.empty() ? StmtKind::If : StmtKind::IfElse;
+  S.Addr = Address;
+  S.Cond = std::move(Condition);
+  S.Body = std::move(Yes);
+  S.ElseBody = std::move(No);
+  return S;
+}
+} // namespace
+
+// Three ways meet, each saves which it was in a flag, and a test of the flag
+// then reads a local that some of the ways define. Every combination of what
+// they save is accepted exactly when no input reads the local undefined.
+TEST(HighControlFlowSemantics, AFlagWrittenOnEveryWayTellsWhichWasTaken) {
+  constexpr unsigned Inputs = 16, Ways = 3, Forms = 5;
+  const auto Saved = [](unsigned Form) -> ExprPtr {
+    switch (Form) {
+    case 0:
+      return HighExpr::makeConst(0, 1);
+    case 1:
+      return HighExpr::makeConst(1, 1);
+    case 2:
+      return flag(6);
+    case 3:
+      return HighExpr::makeUnary(NdOp::BOOL_NOT, flag(6));
+    default:
+      return parameterBit(3);
+    }
+  };
+  unsigned Accepted = 0, Refused = 0;
+  for (unsigned Case = 0; Case != Forms * Forms * Forms * 16; ++Case) {
+    unsigned Rest = Case;
+    std::array<std::vector<HighStmt>, Ways> Arms;
+    for (unsigned Way = 0; Way != Ways; ++Way, Rest /= Forms)
+      Arms[Way].push_back(
+          saveFlag(0x1100 + Way * 0x100, 5, Saved(Rest % Forms)));
+    for (unsigned Way = 0; Way != Ways; ++Way, Rest /= 2)
+      if (Rest % 2)
+        Arms[Way].push_back(assign(0x1110 + Way * 0x100, 9, Way + 7));
+    auto Test = flag(5);
+    if (Rest % 2)
+      Test = HighExpr::makeUnary(NdOp::BOOL_NOT, Test);
+    HighFunc F;
+    F.Body = {choose(0x1000, parameterBit(2),
+                     {saveFlag(0x1004, 6, HighExpr::makeConst(1, 1))},
+                     {saveFlag(0x1008, 6, HighExpr::makeConst(0, 1))}),
+              choose(0x1010, parameterBit(0), Arms[0],
+                     {choose(0x1014, parameterBit(1), Arms[1], Arms[2])}),
+              choose(0x2000, Test, {result(0x2004, local(9))}),
+              result(0x2008, HighExpr::makeConst(0, 8))};
+    bool ReadsUndefined = false;
+    for (uint64_t Input = 0; Input != Inputs; ++Input)
+      try {
+        execute(F, Input);
+      } catch (const std::runtime_error &) {
+        ReadsUndefined = true;
+      }
+    const auto Report = analyzeHighSourceFlow(F, true);
+    ASSERT_TRUE(Report.Complete);
+    ASSERT_EQ(Report.Items.empty(), !ReadsUndefined) << Case;
+    ++(ReadsUndefined ? Refused : Accepted);
+  }
+  EXPECT_GT(Accepted, 0u);
+  EXPECT_GT(Refused, 0u);
+}
+
+// The number a flag is given counts as the flag's own bytes hold it.
+TEST(HighControlFlowSemantics, AFlagHoldsOnlyTheLowByteOfANumber) {
+  for (const uint64_t Number : {uint64_t{0x100}, uint64_t{0x101}}) {
+    HighFunc F;
+    F.Body = {choose(0x1000, parameterBit(0),
+                     {saveFlag(0x1004, 5, HighExpr::makeConst(Number, 1))},
+                     {saveFlag(0x1008, 5, HighExpr::makeConst(0, 1)),
+                      assign(0x100c, 9, 7)}),
+              choose(0x1010, flag(5), {result(0x1014, local(8))}),
+              result(0x1018, local(9))};
+    const auto Report = analyzeHighSourceFlow(F, true);
+    ASSERT_TRUE(Report.Complete);
+    // Either the first test reads local 8, which nothing defines, or the last
+    // return is reached from the way that leaves local 9 undefined.
+    ASSERT_EQ(Report.Items.size(), 1u);
+    EXPECT_EQ(Report.Items[0].StatementAddress,
+              Number == 0x100 ? 0x1018u : 0x1014u);
+  }
+}
+
+// A saved comparison tells how its operands compared when it was stored. It
+// says nothing of an operand that is assigned before the saved value is read.
+TEST(HighControlFlowSemantics, ASavedComparisonEndsWithAWriteOfItsOperand) {
+  for (const bool Reassign : {false, true}) {
+    SCOPED_TRACE(Reassign);
+    MedVar Parameter;
+    Parameter.Kind = MedVar::Param;
+    Parameter.Id = 0;
+    Parameter.Size = 8;
+    const auto Equal = [] {
+      return HighExpr::makeBinop(NdOp::INT_EQUAL, local(1), local(2));
+    };
+    auto Operand = assign(0x1000, 1, 0);
+    Operand.Val = HighExpr::makeVar(Parameter);
+    HighFunc F;
+    F.Body = {Operand, assign(0x1004, 2, 1), saveFlag(0x1008, 5, Equal())};
+    if (Reassign)
+      F.Body.push_back(assign(0x100c, 1, 3));
+    F.Body.push_back(choose(0x1010,
+                            HighExpr::makeUnary(NdOp::BOOL_NOT, flag(5)),
+                            {assign(0x1014, 9, 7)}));
+    F.Body.push_back(saveFlag(0x1018, 6, Equal()));
+    F.Body.push_back(choose(0x101c,
+                            HighExpr::makeUnary(NdOp::BOOL_NOT, flag(6)),
+                            {result(0x1020, local(9))}));
+    F.Body.push_back(result(0x1024, HighExpr::makeConst(0, 8)));
+    const auto Report = analyzeHighSourceFlow(F, true);
+    ASSERT_TRUE(Report.Complete);
+    EXPECT_EQ(Report.Items.empty(), !Reassign);
+    if (Reassign)
+      EXPECT_THROW(execute(F, 1), std::runtime_error);
+    else
+      EXPECT_EQ(execute(F, 1), 0u);
+  }
+}
+
 TEST(HighControlFlowSemantics, SourceFlowSharedSwitchLabelsReachTheirBody) {
   MedVar Selector;
   Selector.Kind = MedVar::Param;

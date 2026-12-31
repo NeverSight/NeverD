@@ -102,6 +102,7 @@
 #include "neverd/libc/LibCResult.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -5152,8 +5153,7 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   std::optional<va_t> Target;
   if (Inner->Kind == ExprKind::Const) {
     // A number is no address, and a literal shows its text itself.
-    if (Inner->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        Inner->ConstProvenance == ConstantAddressProvenance::AddressFragment)
+    if (isPlainNumber(*Inner))
       return {};
     if (auto Text = stringLiteral(Inner->ConstVal);
         Text && !objectOutgrowsLiteral(Inner->ConstVal, *Text))
@@ -5236,9 +5236,7 @@ bool HighCWriter::printsPointer(const HighExpr &Value,
     // same pointer type as the literal, even when the machine value and
     // its destination are integers. Match the actual spelling so a cast
     // of this address is not converted a second time.
-    if (Shown->Kind == ExprKind::Const &&
-        Shown->ConstProvenance != ConstantAddressProvenance::Scalar &&
-        Shown->ConstProvenance != ConstantAddressProvenance::AddressFragment)
+    if (Shown->Kind == ExprKind::Const && !isPlainNumber(*Shown))
       if (const auto Interior = literalInterior(Shown->ConstVal);
           Interior && Text == *Interior)
         return true;
@@ -8866,15 +8864,18 @@ std::optional<std::string> HighCWriter::typedMemberAccess(
       Access = RenderChoice(*Base, *Location) + "->" + *Path;
   // A local the unit declares a pointer to another record, as Go's itab
   // and its type share an interface's first word, reads this record's
-  // member through a pointer to it: its declaration does not have it.
+  // member through a pointer to it: its declaration does not have it.  Nor
+  // does that of an integer, as a cursor over a list can be of which only
+  // some uses tell the record.
   if (Access && (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi)) {
     const std::string Name = copyForwardName(varName(Base->Var));
     const auto Declared = DeclaredCTypes.find(Name);
     if (Declared != DeclaredCTypes.end() && Declared->second &&
-        Declared->second->Kind == NdTypeKind::Ptr &&
-        Declared->second->Pointee &&
-        Declared->second->Pointee->Kind == NdTypeKind::Struct &&
-        Declared->second->Pointee->SourceName != Record->SourceName &&
+        (Declared->second->Kind == NdTypeKind::Int ||
+         (Declared->second->Kind == NdTypeKind::Ptr &&
+          Declared->second->Pointee &&
+          Declared->second->Pointee->Kind == NdTypeKind::Struct &&
+          Declared->second->Pointee->SourceName != Record->SourceName)) &&
         llvm::StringRef(*Access).starts_with(Name + "->"))
       Access = "((" + typeToC(NdType::makePtr(Record)) + ")(uintptr_t)" + Name +
                ")" + Access->substr(Name.size());
@@ -11163,11 +11164,10 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       }
     }
     // Numeric equality with a collected global or string is not pointer
-    // provenance. Explicit scalar/fragment occurrences must stay numeric even
-    // when another memory use materializes an object at the same image VA.
+    // provenance. A number stays one even when another memory use materializes
+    // an object at the same image VA.
     // LOAD/STORE addresses use addrStr() separately to project actual memory.
-    if (E.ConstProvenance == ConstantAddressProvenance::Scalar ||
-        E.ConstProvenance == ConstantAddressProvenance::AddressFragment)
+    if (isPlainNumber(E))
       return constStr(E.ConstVal, E.Type);
     // Another function can materialize a shared backing at zero. Neither
     // null nor a number that coincides with a per-CPU offset names that
@@ -12334,6 +12334,19 @@ bool HighCWriter::isImageDataAddress(va_t Addr) const {
          isImageDataAt(*Opts.Image, Addr);
 }
 
+bool HighCWriter::isPlainNumber(const HighExpr &Const) const {
+  switch (Const.ConstProvenance) {
+  case ConstantAddressProvenance::Scalar:
+  case ConstantAddressProvenance::AddressFragment:
+    return true;
+  case ConstantAddressProvenance::Unknown:
+    return Const.AddressOwnerVA == InvalidVA && Opts.Image &&
+           relocatesItsAddresses(*Opts.Image);
+  default:
+    return false;
+  }
+}
+
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
@@ -12415,9 +12428,8 @@ const HighExpr *HighCWriter::indexedImageBase(const HighExpr &Address) const {
       Varies = true;
       continue;
     }
-    if (Term->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        Term->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
-        !isImageDataAddress(Term->ConstVal) || !indexedObjectAt(Term->ConstVal))
+    if (isPlainNumber(*Term) || !isImageDataAddress(Term->ConstVal) ||
+        !indexedObjectAt(Term->ConstVal))
       continue;
     if (Base)
       return nullptr;
@@ -12448,8 +12460,12 @@ HighCWriter::sizedObjectAt(va_t Addr) const {
   return Outermost;
 }
 
-std::optional<HighCWriter::DataStretch>
-HighCWriter::dataStretchAt(va_t Addr) const {
+std::optional<std::pair<va_t, uint64_t>>
+HighCWriter::indexedObjectAt(va_t Addr) const {
+  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
+    return std::nullopt;
+  if (auto Object = sizedObjectAt(Addr))
+    return Object;
   if (!Opts.Image)
     return std::nullopt;
   const Section *Sec = Opts.Image->getSectionFor(Addr);
@@ -12496,24 +12512,17 @@ HighCWriter::dataStretchAt(va_t Addr) const {
   // public does: the table runs from the nearest one at or before it to the
   // next, as a disassembler bounds an item, not across every unsized object
   // in the section.
-  bool Stated = false;
-  const auto BeginsAt = [&](va_t Start) {
-    if (Start < Begin)
-      return;
-    Begin = Start;
-    Stated = true;
-  };
   const auto NextSymbol = llvm::upper_bound(DataSymbolStarts, Addr);
   if (NextSymbol != DataSymbolStarts.end() && *NextSymbol < End)
     End = *NextSymbol;
-  if (NextSymbol != DataSymbolStarts.begin())
-    BeginsAt(*std::prev(NextSymbol));
+  if (NextSymbol != DataSymbolStarts.begin() && *std::prev(NextSymbol) > Begin)
+    Begin = *std::prev(NextSymbol);
   if (Dbg) {
     const auto [Before, After] = Dbg->dataSymbolsAround(Addr);
     if (After && *After > Addr && *After < End)
       End = *After;
-    if (Before && *Before <= Addr)
-      BeginsAt(*Before);
+    if (Before && *Before <= Addr && *Before > Begin)
+      Begin = *Before;
   }
   // Among code, the object starts where the image says, and the next function
   // ends it as a next object would.  A literal pool is its mapping interval:
@@ -12521,36 +12530,21 @@ HighCWriter::dataStretchAt(va_t Addr) const {
   if (Pool) {
     Begin = std::max(Begin, Pool->Start);
     End = std::min(End, Pool->End);
-    Stated = true;
   } else if (AmongCode) {
     Begin = std::max(Begin, Addr);
-    Stated = true;
     const auto &CodeStarts = dataObjects().CodeSymbolStarts;
     const auto NextCode = llvm::upper_bound(CodeStarts, Addr);
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
-  if (Begin > Addr || End <= Addr)
-    return std::nullopt;
-  return DataStretch{Begin, End, Stated};
-}
-
-std::optional<std::pair<va_t, uint64_t>>
-HighCWriter::indexedObjectAt(va_t Addr) const {
-  if (Opts.Image && Opts.Image->imageBaseOffset(Addr))
-    return std::nullopt;
-  if (auto Object = sizedObjectAt(Addr))
-    return Object;
-  const auto Stretch = dataStretchAt(Addr);
-  if (!Stretch)
-    return std::nullopt;
-  va_t Begin = Stretch->Begin, End = Stretch->End;
   // C writes an initializer only up to the last nonzero byte: the bound
   // is on those bytes, however long the zeros after them.
   const auto Holds = [&](uint64_t Longest) {
     return End - Begin <= Longest ||
            imageBytesEnd(Begin, End) - Begin <= Longest;
   };
+  if (Begin > Addr || End <= Addr)
+    return std::nullopt;
   if (Holds(limits::kMaxSingleGlobalEmbedLen))
     return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
   // A unit of selected functions defines no longer an object. A whole

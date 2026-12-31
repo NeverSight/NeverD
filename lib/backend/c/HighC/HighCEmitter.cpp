@@ -5233,9 +5233,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   auto NoteTextAddress = [&](const ExprPtr &Value) {
     if (!Value || Value->Kind != ExprKind::Const || !Value->Type ||
         Value->Type->Size != pointerBytes(Opts.TheArch) ||
-        Value->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        Value->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
-        !isImageDataAddress(Value->ConstVal))
+        isPlainNumber(*Value) || !isImageDataAddress(Value->ConstVal))
       return;
     if (!stringLiteral(Value->ConstVal)) {
       // A merged one-character string or its terminator may only be
@@ -5537,6 +5535,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
     if (WalkAddresses.count(Constant))
+      continue;
+    // A number of a program its loader moves names nothing here, whatever
+    // symbol its value meets; what is accessed at one is noted where it is.
+    if (E.ConstProvenance == ConstantAddressProvenance::Unknown &&
+        isPlainNumber(E))
       continue;
     const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
     // A linker table can have a distinct symbol for every pointer.

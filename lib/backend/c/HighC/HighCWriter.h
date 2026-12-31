@@ -348,6 +348,12 @@ public:
   /// the distance to it, as an integer.
   std::optional<std::string> anchoredOwnerAddress(const HighExpr &Const) const;
   bool isImageDataAddress(va_t Addr) const;
+  /// Whether the constant \p Const is a number that names no object of the
+  /// image, whatever lies at that place: the code says so, or nothing says
+  /// that it is an address where the image relocates every one it holds
+  /// (relocatesItsAddresses). What a load or a store accesses is an address by
+  /// its use, which addrStr() spells.
+  bool isPlainNumber(const HighExpr &Const) const;
   void noteImageObject(va_t Addr, const TypeRef &Ty, bool Written,
                        bool MemoryAccess = false);
   /// Notes an object the code reaches only by its address so far.

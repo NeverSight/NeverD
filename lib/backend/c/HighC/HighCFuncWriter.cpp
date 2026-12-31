@@ -3185,6 +3185,18 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
     return readsAsDeclared(
         Copy, Var, Type == FieldForwardTypes.end() ? nullptr : Type->second);
   };
+  // A local that several definitions give a value has the type of the last,
+  // but one that loads a record's pointer stays a pointer where another reads
+  // an integer of its size: the walk of a list whose link shares its place
+  // with a number (`union { size_t length; struct node *next; }`) reads that
+  // place as either, and an assignment converts what it takes.
+  const auto NoteType = [&](const std::string &Dest, TypeRef Type) {
+    TypeRef &Known = FieldForwardTypes[Dest];
+    if (AssignCount[Dest] > 1 && spellsRecordPointer(Known) &&
+        Type->Kind == NdTypeKind::Int && Type->Size == Known->Size)
+      return;
+    Known = std::move(Type);
+  };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (stmtHiddenFromC(S) && !Analysis.DeadStmts.count(&S)) {
       const HighExpr *HiddenVal = S.Kind == StmtKind::Assign
@@ -3228,7 +3240,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
           FieldForwardSources[DestName] = S.Val.get();
         }
         if (Ty)
-          FieldForwardTypes[DestName] = std::move(Ty);
+          NoteType(DestName, std::move(Ty));
       } else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
                                                accessClassOf(Val))) {
         if (ForwardName && readsAsDeclared(*S.Val, *Val, Index->ElemType)) {
@@ -3236,7 +3248,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
           FieldForwardSources[DestName] = S.Val.get();
         }
         if (Index->ElemType)
-          FieldForwardTypes[DestName] = Index->ElemType;
+          NoteType(DestName, Index->ElemType);
       }
       return;
     }
@@ -3252,8 +3264,8 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
         }
       }
       if (auto TypeIt = FieldForwardTypes.find(Src);
-          TypeIt != FieldForwardTypes.end())
-        FieldForwardTypes[DestName] = TypeIt->second;
+          TypeIt != FieldForwardTypes.end() && TypeIt->second)
+        NoteType(DestName, TypeIt->second);
     }
   });
   // A later `v1 = t22` may be the first time FieldForwardTypes reaches the
