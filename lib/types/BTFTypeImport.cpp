@@ -25,6 +25,7 @@
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -1037,13 +1038,25 @@ public:
         return std::nullopt;
       const auto Tail = Input.Strings.drop_front(Off).take_front(
           limits::types::kBTFMaxParameterNameBytes + 1);
-      const auto Len = Tail.find('\0');
-      if (Len == llvm::StringRef::npos || !Len || llvm::isDigit(Tail.front()))
+      // Find the terminator and validate the ASCII spelling in one pass.
+      // Stopping on an invalid byte or at the length limit rejects the name.
+      static constexpr auto Identifier = [] {
+        std::array<bool, 256> Allowed{};
+        for (unsigned C = 0; C < Allowed.size(); ++C)
+          Allowed[C] = (C >= '0' && C <= '9') || (C >= 'A' && C <= 'Z') ||
+                       (C >= 'a' && C <= 'z') || C == '_';
+        return Allowed;
+      }();
+      if (llvm::isDigit(Tail.front()))
+        return std::nullopt;
+      size_t Len = 0;
+      while (Len < Tail.size() &&
+             Identifier[static_cast<unsigned char>(Tail[Len])])
+        ++Len;
+      if (!Len || Len == Tail.size() || Tail[Len])
         return std::nullopt;
       const auto Param = Tail.take_front(Len);
-      if (!llvm::all_of(Param,
-                        [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
-          llvm::any_of(D.Parameters,
+      if (llvm::any_of(D.Parameters,
                        [&](const auto &Arg) { return Arg.Name == Param; }))
         return std::nullopt;
       D.Parameters.push_back({*Type, Param.str()});

@@ -9,13 +9,16 @@
 
 #include "neverd/types/BTFKernelInfo.h"
 #include "neverd/types/BTFTypeImport.h"
+#include "neverd/types/Limits.h"
 #include "neverd/types/LocalTypes.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -964,6 +967,47 @@ TEST(BTFTypeImport, ScalarDeclarationsRequireNamedFixedArguments) {
         EXPECT_EQ(Def->Result.Bytes, 4);
         EXPECT_TRUE(Def->Result.Signed);
       }
+}
+
+TEST(BTFTypeImport, ParameterNamesUseBoundedAsciiAndOwnTheirStorage) {
+  const auto Check = [](const std::string &Name, bool Valid) {
+    SCOPED_TRACE(::testing::PrintToString(Name));
+    constexpr char Prefix[] = "\0int\0code\0next";
+    std::string Strings(Prefix, sizeof(Prefix));
+    Strings += Name;
+    Strings += '\0';
+    const std::initializer_list<uint32_t> Words{
+        1, 0x01000000,     4, 0x01000020, // 1 int
+        0, 0x0d000002,     1, 10,
+        1, sizeof(Prefix), 1, // 2 two int parameters
+        5, 0x0c000000,     2, // 3 code
+    };
+    auto Data = section(Words, Strings);
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    const auto Def = btfScalarDefinitionByID(**Index, 3, 8);
+    ASSERT_EQ(bool(Def), Valid);
+    if (!Def)
+      return;
+    Index->reset();
+    std::fill(Data.begin(), Data.end(), 0);
+    ASSERT_EQ(Def->Parameters.size(), 2u);
+    EXPECT_EQ(Def->Parameters.front().Name, "next");
+    EXPECT_EQ(Def->Parameters.back().Name, Name);
+  };
+  for (unsigned Byte = 1; Byte < 256; ++Byte) {
+    const char C = static_cast<char>(Byte);
+    Check(std::string(1, C), llvm::isAlpha(C) || C == '_');
+    Check(std::string("a") + C, llvm::isAlnum(C) || C == '_');
+  }
+  Check("_Z9_a", true);
+  Check("Next", true);
+  Check("next", false);
+  Check("", false);
+  Check("x.y", false);
+  constexpr auto Max = neverd::limits::types::kBTFMaxParameterNameBytes;
+  Check(std::string(Max, 'x'), true);
+  Check(std::string(Max + 1, 'x'), false);
 }
 
 TEST(BTFTypeImport, UnflaggedSignedCharKeepsItsExplicitSign) {
