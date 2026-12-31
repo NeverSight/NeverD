@@ -575,7 +575,9 @@ private:
   ExprPtr sourceFloatValue(const MedVar &Value, uint16_t Bytes);
   ExprPtr sourceScalarValue(const MedVar &Value, const TypeRef &Type);
   ExprPtr inlineableDefinition(VarKey Key) const;
-  ExprPtr forceInlineExpr(const ExprPtr &E);
+  /// Address checks borrow unchanged nodes and leave no source occurrences.
+  enum class InlineUse { Output, FrameAddress };
+  ExprPtr forceInlineExpr(const ExprPtr &E, InlineUse Use = InlineUse::Output);
   /// Like \ref forceInlineExpr, but a unique Load / add / copy may inline
   /// even when the dest is a memory-read output.  Used for `INDIR_CALL`
   /// callees so HighC prints `(*(*p))(...)` instead of an undeclared temp.
