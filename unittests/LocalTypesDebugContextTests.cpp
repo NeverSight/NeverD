@@ -880,6 +880,44 @@ TEST(LocalTypesDebugContext, NewTypesNoPrototypeReachesKeepABISignatures) {
   ASSERT_TRUE(Context.library().find("Unrelated"));
 }
 
+TEST(LocalTypesDebugContext, SourcePointerFieldsCoverTheWholeInterval) {
+  using namespace neverd;
+  types::TypeLibrary Library(types::DataModel::LLP64);
+  ASSERT_TRUE(types::parseCTypes(R"(
+    typedef void *Address;
+    struct Pair { unsigned tag; Address first; const char *second; };
+    struct Gap { void *a; int flags; void *b; };
+    struct Fixed { Address const a; void *b; };
+    struct Watched { Address a; volatile Address b; };
+    struct Bits { unsigned flag : 1; void *a; void *b; };
+    struct Array { Address data[2]; };
+    union Either { Address a; Address b; };
+    #pragma pack(push, 1)
+    struct Packed { void *a; void *b; };
+    #pragma pack(pop)
+  )",
+                                 Library)
+                  .ok());
+  const auto Fields = [&](const char *Name, uint64_t Size, uint64_t Offset,
+                          uint64_t Bytes = 16) {
+    return sdk::sourcePointerFields(Library, Name, Size, Offset, Bytes);
+  };
+  EXPECT_EQ(Fields("Pair", 24, 8),
+            (std::vector<std::string>{"first", "second"}));
+  EXPECT_TRUE(Fields("Pair", 24, 0).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 4).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 8, 12).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 16).empty());
+  EXPECT_TRUE(Fields("Pair", 32, 8).empty());
+  EXPECT_TRUE(Fields("Gap", 24, 0, 24).empty());
+  EXPECT_TRUE(Fields("Bits", 24, 8).empty());
+  EXPECT_TRUE(Fields("Either", 8, 0, 8).empty());
+  for (const auto *Name : {"Fixed", "Watched", "Packed", "Array"}) {
+    ASSERT_TRUE(Library.find(Name)) << Name;
+    EXPECT_TRUE(Fields(Name, 16, 0).empty()) << Name;
+  }
+}
+
 TEST(LocalTypesDebugContext, SourceCallDeclarationsRetainCompleteValueLayouts) {
   using namespace neverd;
   types::TypeLibrary Library(types::DataModel::LP64);

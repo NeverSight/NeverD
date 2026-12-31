@@ -8841,6 +8841,14 @@ Compile the compact file too. A unit with several functions cannot borrow
 a single function's separation proof. `SourceFrameAlignment.*` checks whole
 objects, register and stack arguments, bounded byte transfers and rejection
 of escapes, invalid bindings, misaligned displacements and stack reloads.
+`SeparateWordsRequireIndependentFixedBounds` checks the stronger per-word
+proof. `independentWordsRetainAllBytesAndPartialAccesses` checks byte
+offsets, retained capacity and use rows. `aNamedTailCanBelongToOneProvedAddressOnlyArray`
+requires a uniform element proof, not just an address of the first field.
+For nested fills run `AZeroCarriesOnlyItsActualContainingMember`,
+`SourcePointerFieldsCoverTheWholeInterval` and
+`nestedZeroNeedsTheMatchingCompletePointerRun` together. They check the
+recorded member, the actual local type and the projected statement.
 `wholeFrameEvidenceCanRelaxButNeverSeparate`,
 `wholeFrameKeepsRelativeAddresses` and
 `aCheckedOffsetArgumentStillUsesTheWholeFrame` exercise the shared reading

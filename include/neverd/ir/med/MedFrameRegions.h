@@ -66,18 +66,30 @@ struct SourceFrameAlignment {
   unsigned ElementBytes;
 };
 
-std::optional<SourceFrameAlignment>
-sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
-                     llvm::function_ref<const MedFunc *(va_t)> Lookup);
-
 /// One proven start in a single settled record, in ascending byte order.
 /// A wide view is an interior address of the preceding wide storage, not
 /// permission to shorten the latter at this offset.
 struct SourceFrameObject {
-  enum class Kind { Handle, UnicodeString, WideBuffer, WideView };
+  enum class Kind {
+    Handle,
+    UnicodeString,
+    WideBuffer,
+    WideView,
+    PointerOutput,
+    ByteOutput,
+    Word
+  };
   Kind Type;
   int64_t Offset;
 };
+
+/// The same walk can separately prove independent address-taken words.
+/// When requested, emit starts only if every use and every transport fits.
+/// Neither an alignment nor a single observed width permits a partition.
+std::optional<SourceFrameAlignment>
+sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
+                     llvm::function_ref<const MedFunc *(va_t)> Lookup,
+                     std::vector<SourceFrameObject> *Words = nullptr);
 
 /// A partition for the reading view only. Empty means no separation proof.
 std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,

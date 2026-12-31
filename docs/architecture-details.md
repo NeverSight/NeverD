@@ -17363,27 +17363,47 @@ pointer handed back or otherwise read. A verified void byte-copy import can
 bound an access but does not raise the minimum or imply an element type.
 An address-only byte array may use the corresponding unsigned word array
 if every non-copy access has that width, the capacity is an exact multiple
-and no use observes the element type. Keep offsets, aliases and any member
+and no use observes the element type. This includes the equivalent spelling
+as a first unsigned scalar and an otherwise unreferenced named byte tail.
+Neither spelling may lose any capacity. Keep offsets, aliases and any member
 alignment used to place a field. A verified offset argument still pins
 the whole record. Unknown consumers retain the guarantee.
 
 The optional `frame_views` describes a single settled record (`bytes`).
 Its two permissions are independent. For `objects`, each ordered start
 has a byte `offset` and a `kind`. The next start or record end bounds its
-storage. `sourceFrameObjects` checks Win64 import slots, register bindings,
+storage. A nonzero first offset still counts from the region start;
+only an exact unused leading gap can precede that object.
+`sourceFrameObjects` checks Win64 import slots, register bindings,
 immutable wide formats and all address uses before separating handle
 outputs, Unicode descriptors and retained buffers. A write count does not
 bound a subsequent scan. If termination within that count is unproved,
 `wide_view` keeps the next start inside the same array. Neither a second
 load from the same address nor one observed caller proves a value range.
 
+On a forward-only path, earlier definitions in the same block or the
+entry block can supply descriptor inputs. Check the exact import slot or
+executable thunk, not just a prototype, and verify hidden argument stores
+relative to the SP at the call. `pointer_output` preserves the declared
+carrier, `byte_output` requires byte reads, and `word` denotes an independent
+eight-byte start. For fixed direct borrows the alignment walk can separately
+emit a run of `word` objects. Each start needs its own full-width scalar
+access; a byte count is not a type. Every consumer must stay inside its word,
+even when its address is a stack argument. The last object retains the
+entire unused tail. A byte offset may then select a local only if the
+complete access is within the same verified word.
+
 Each `zeros` entry matches adjacent ordinary stores in MedIR to a
 nonvolatile LLVM zero fill at the same record offset and byte count.
 The LLVMC recorder publishes its half-open UTF-8 statement span only
 when removing the markers reproduces the original C byte for byte.
 The shared reading plan checks the declaration and complete statement,
-then spells the covered unsigned scalars as separate assignments. It
-never infers an intrinsic from a call name. All projected lines refer
+then spells the covered unsigned scalars as separate assignments. Inside
+a Win64 record, optional `slot`, `record` and `pointers` identify a complete
+run of ordinary pointer members. This needs both the declared containing
+member and a matching natural layout from the emitted unit's local types.
+Keep that record even when expanding this run. The plan never infers
+an intrinsic from a call name. All projected lines refer
 to the original row; storage may remain a record. No new IR objects,
 analysis facts, SDK text edits or code generation changes follow.
 

@@ -1054,6 +1054,72 @@ void f(void) {
     QVERIFY(view.text().contains("memset(&frame.var_m90, 0, 0x10);"));
   }
 
+  void nestedZeroNeedsTheMatchingCompletePointerRun() {
+    const QString source = QString::fromUtf8(R"(// 共享记录
+#include <stdint.h>
+#include <string.h>
+typedef struct Pair Pair;
+struct Pair { uint64_t tag; void *input, *output; };
+void observe(void *);
+void f(void) {
+    _Alignas(16) struct {
+        uint64_t var_m38;
+        Pair var_m30;
+    } frame7;
+    memset(&frame7.var_m30.input, 0, 16);
+    observe(&frame7.var_m38);
+    observe((uint8_t *)&frame7 + 4);
+}
+)");
+    const auto bytes = source.toUtf8();
+    const int begin = int(bytes.indexOf("memset("));
+    const int end = int(bytes.indexOf(';', begin)) + 1;
+    const int row = int(bytes.left(begin).count('\n'));
+    const QVariantList rows{QVariantMap{{"line", row}, {"address", "0x123"}}};
+    const QJsonObject zero{{"begin", begin},
+                           {"end", end},
+                           {"offset", 16},
+                           {"bytes", 16},
+                           {"slot", "var_m30"},
+                           {"record", "Pair"},
+                           {"pointers", QJsonArray{"input", "output"}}};
+    LibraryCodeView view;
+    const auto reset = [&](const QJsonObject &fill) {
+      const QJsonObject facts{{"bytes", 32},
+                              {"objects", QJsonArray{}},
+                              {"zeros", QJsonArray{fill}}};
+      view.reset(source, rows, {}, 0, false, true, {}, {}, facts);
+    };
+    reset(zero);
+    const auto shown = view.text();
+    QVERIFY2(shown.contains("frame.var_m30.input = 0;\n"
+                            "    frame.var_m30.output = 0;"),
+             qPrintable(shown));
+    QVERIFY(shown.contains("} frame;"));
+    QCOMPARE(view.sourceLineAt(int(shown.indexOf("frame.var_m30.output"))),
+             row);
+    QCOMPARE(view.mappings().size(), 2);
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    compileSource(shown, false);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    view.setStackLayoutVisible(false);
+    for (const auto &key : zero.keys()) {
+      auto bad = zero;
+      bad.remove(key);
+      reset(bad);
+      QVERIFY(view.text().contains("memset("));
+    }
+    for (const auto &names :
+         {QJsonArray{"input"}, QJsonArray{"output", "input"},
+          QJsonArray{"input", "input"}, QJsonArray{"input", "out[1]"}}) {
+      auto bad = zero;
+      bad["pointers"] = names;
+      reset(bad);
+      QVERIFY(view.text().contains("memset("));
+    }
+  }
+
   void borrowedObjectsKeepOnlyTheUnboundedWideTail() {
     const QString source = R"(#include <stddef.h>
 #include <stdint.h>
@@ -1116,6 +1182,130 @@ void f(void* arg0) {
     QVERIFY(view.text().contains("} frame;"));
   }
 
+  void verifiedDescriptorConsumersAndPointerOutputs() {
+    const QString source = R"(#include <stddef.h>
+#include <stdint.h>
+typedef struct _UNICODE_STRING _UNICODE_STRING;
+struct _UNICODE_STRING { uint64_t a, b; };
+typedef struct _DEVICE_OBJECT _DEVICE_OBJECT;
+int _snwprintf(wchar_t *, size_t, const wchar_t *, ...);
+void RtlInitUnicodeString(struct _UNICODE_STRING *, const void *);
+int IoCreateDevice(void *, unsigned, struct _UNICODE_STRING *, unsigned, unsigned, unsigned, struct _DEVICE_OBJECT **);
+int IoCreateSymbolicLink(struct _UNICODE_STRING *, struct _UNICODE_STRING *);
+int IoDeleteSymbolicLink(struct _UNICODE_STRING *);
+void f(uint64_t n) {
+    _Alignas(16) struct {
+        _DEVICE_OBJECT* var_m78;
+        _UNICODE_STRING var_m70;
+        _UNICODE_STRING var_m60;
+        uint64_t var_m50;
+        uint8_t var_m48[56];
+    } frame1;
+    _snwprintf((wchar_t *)(uintptr_t)(&frame1.var_m50), 16, L"%d", n);
+    RtlInitUnicodeString((struct _UNICODE_STRING *)&frame1.var_m70, (const uint16_t *)&frame1.var_m50);
+    IoCreateDevice(0, (unsigned)(1), (struct _UNICODE_STRING *)&frame1.var_m70, 0, 0, 0, (struct _DEVICE_OBJECT **)&frame1.var_m78);
+    RtlInitUnicodeString((struct _UNICODE_STRING *)&frame1.var_m60, (const uint16_t *)&frame1.var_m50);
+    IoCreateSymbolicLink((struct _UNICODE_STRING *)&frame1.var_m60, (struct _UNICODE_STRING *)&frame1.var_m70);
+    IoDeleteSymbolicLink((struct _UNICODE_STRING *)(uintptr_t)(&frame1.var_m60));
+}
+)";
+    const auto part = [](int offset, const char *kind) {
+      return QJsonObject{{"offset", offset}, {"kind", kind}};
+    };
+    const QJsonArray parts{part(0, "pointer_output"), part(8, "unicode"),
+                           part(24, "unicode"), part(40, "wide")};
+    const QJsonObject facts{
+        {"bytes", 104}, {"objects", parts}, {"zeros", QJsonArray{}}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    const auto text = view.text();
+    QVERIFY2(text.contains("_DEVICE_OBJECT* var_m78;"), qPrintable(text));
+    QVERIFY2(text.contains("wchar_t var_m50[32];"), qPrintable(text));
+    QVERIFY(text.contains("L\"%d\", (int32_t)n);"));
+    QVERIFY(text.contains("IoCreateSymbolicLink(&var_m60, &var_m70);"));
+    QVERIFY(text.contains("IoDeleteSymbolicLink(&var_m60);"));
+    QVERIFY(!text.contains("_Alignas") && !text.contains("frame"));
+    QCOMPARE(view.originalSelection(0, text.size()), source);
+    compileSource(text, false);
+    // A named signed int already has the type consumed by %d.
+    auto promoted = source;
+    promoted.replace("uint64_t n", "int32_t n");
+    view.reset(promoted, {}, {}, 0, false, true, {}, {}, facts);
+    QVERIFY2(view.text().contains("L\"%d\", n);"), qPrintable(view.text()));
+    QVERIFY(view.text().contains("_snwprintf(var_m50, "));
+    // The proof is relative to the original record even if the first
+    // addressed object is preceded by unused padding.
+    auto padded = source;
+    padded.insert(padded.indexOf("        _DEVICE_OBJECT*"),
+                  "        uint8_t gap0[16];\n");
+    const QJsonArray shifted{part(16, "pointer_output"), part(24, "unicode"),
+                             part(40, "unicode"), part(56, "wide")};
+    const QJsonObject prefix{
+        {"bytes", 120}, {"objects", shifted}, {"zeros", QJsonArray{}}};
+    view.reset(padded, {}, {}, 0, false, true, {}, {}, prefix);
+    QCOMPARE(view.text(), text);
+    QCOMPARE(view.originalSelection(0, text.size()), padded);
+    for (const auto &replacement : {"gap0[8]", "var_m88[16]"}) {
+      auto other = padded;
+      other.replace("gap0[16]", replacement);
+      view.reset(other, {}, {}, 0, false, true, {}, {}, prefix);
+      QVERIFY(view.text().contains("} frame;"));
+    }
+    padded.insert(padded.lastIndexOf('}'), "    frame1.gap0[1] = 7;\n");
+    view.reset(padded, {}, {}, 0, false, true, {}, {}, prefix);
+    QVERIFY(view.text().contains("} frame;"));
+    auto qualified = source;
+    qualified.replace("_DEVICE_OBJECT* var_m78;",
+                      "_DEVICE_OBJECT* const var_m78;");
+    view.reset(qualified, {}, {}, 0, false, true, {}, {}, facts);
+    QVERIFY(view.text().contains("} frame;"));
+    for (const auto &change : {"IoDeleteSymbolicLink(", "IoCreateDevice(",
+                               "IoCreateSymbolicLink("}) {
+      auto other = source;
+      other.replace(change, "unknown(");
+      view.reset(other, {}, {}, 0, false, true, {}, {}, facts);
+      QVERIFY2(view.text().contains("} frame;"), qPrintable(view.text()));
+    }
+  }
+
+  void distinctNarrowAndFullOutputsKeepOnlyTheAccessedTypes() {
+    const QString source = R"(#include <stdint.h>
+void HalGetInterruptVector(int, int, int, int, uintptr_t, uintptr_t);
+uint64_t f(void) {
+    _Alignas(16) struct {
+        uint64_t var_m38;
+        uint64_t var_m30;
+    } frame2;
+    uint8_t a;
+    uint64_t b;
+    HalGetInterruptVector(1, 0, 2, 3, (uint64_t)(uintptr_t)(&frame2.var_m38), (uint64_t)(uintptr_t)(&frame2.var_m30));
+    a = *(uint8_t *)&frame2.var_m38;
+    b = frame2.var_m30;
+    return a + b;
+}
+)";
+    QJsonArray objects{QJsonObject{{"offset", 0}, {"kind", "byte_output"}},
+                       QJsonObject{{"offset", 8}, {"kind", "word"}}};
+    const QJsonObject facts{
+        {"bytes", 16}, {"objects", objects}, {"zeros", QJsonArray{}}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    const auto text = view.text();
+    QVERIFY2(text.contains("uint8_t var_m38;"), qPrintable(text));
+    QVERIFY(text.contains("uint64_t var_m30;"));
+    QVERIFY(text.contains("a = var_m38;"));
+    QVERIFY(!text.contains("_Alignas") && !text.contains("frame"));
+    QCOMPARE(view.originalSelection(0, text.size()), source);
+    compileSource(text, false);
+    for (const auto &bad : {"var_m38", "*(uint32_t *)&frame2.var_m38",
+                            "*(uint8_t *)(&frame2.var_m38 + 1)"}) {
+      auto other = source;
+      other.replace("*(uint8_t *)&frame2.var_m38", bad);
+      view.reset(other, {}, {}, 0, false, true, {}, {}, facts);
+      QVERIFY(!view.text().contains("uint8_t var_m38;"));
+    }
+  }
+
   void wholeFrameEvidenceCanRelaxButNeverSeparate() {
     const QString bytes =
         QStringLiteral("#include <stdint.h>\n"
@@ -1164,6 +1354,113 @@ void f(void* arg0) {
       other.insert(other.lastIndexOf('}'), QStringLiteral("  ") + use + "\n");
       view.reset(other, {}, {}, 0, false, true, {}, proof);
       QVERIFY(view.text().contains("uint8_t var_m78[40];"));
+    }
+  }
+
+  void independentWordsRetainAllBytesAndPartialAccesses() {
+    const QString source = R"(#include <stdint.h>
+void consume(uintptr_t, uintptr_t, uintptr_t);
+uint64_t f(uint32_t n) {
+    _Alignas(16) struct {
+        int64_t var_m58;
+        uint8_t var_m50[8];
+        uint64_t var_m48;
+        uint8_t var_m40[16];
+    } frame4;
+    uint64_t v;
+    *(uint32_t *)((char*)&frame4 + 8) = n;
+    *(uint32_t *)((char*)&frame4 + 12) = 0;
+    consume((uintptr_t)(&frame4.var_m58), (uintptr_t)(((char*)&frame4 + 8)), (uintptr_t)(&frame4.var_m48));
+    v = *(uint64_t *)((char*)&frame4 + 8);
+    return v;
+}
+)";
+    QJsonArray objects;
+    for (int offset : {0, 8, 16})
+      objects.append(QJsonObject{{"offset", offset}, {"kind", "word"}});
+    QJsonObject facts{
+        {"bytes", 40}, {"objects", objects}, {"zeros", QJsonArray{}}};
+    LibraryCodeView view;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    const auto text = view.text();
+    QVERIFY2(text.contains("int64_t var_m58;"), qPrintable(text));
+    QVERIFY2(text.contains("uint64_t var_m50;"), qPrintable(text));
+    QVERIFY(text.contains("uint64_t var_m48[3];"));
+    QVERIFY(text.contains("*(uint32_t *)&var_m50 = n;"));
+    QVERIFY(text.contains("*(uint32_t *)((char*)&var_m50 + 4) = 0;"));
+    QVERIFY(text.contains("v = var_m50;"));
+    QVERIFY(!text.contains("frame") && !text.contains("_Alignas"));
+    QCOMPARE(view.stackUses("var_m50"),
+             (std::optional{QVector<int>{10, 11, 12, 13}}));
+    QCOMPARE(view.originalSelection(0, text.size()), source);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), text);
+    compileSource(text, false);
+    for (const auto &bad :
+         {"(void)sizeof(frame4);", "frame4.var_m40[0] = 0;",
+          "(void)frame4.var_m50[0];",
+          "(void)((uintptr_t)(&frame4.var_m48 + 1));",
+          "(void)((uintptr_t)(&frame4.var_m58 + 1));",
+          "(void)((uintptr_t)(&frame4.var_m58) + 8);",
+          "v = *(uint64_t *)((uint8_t *)&frame4.var_m58 + 4);",
+          "v = *(uint64_t *)((char*)&frame4 + 12);",
+          "v = *(uint32_t *)((char*)&frame4 + 24);"}) {
+      auto other = source;
+      other.insert(other.indexOf("    return v;"),
+                   QStringLiteral("    ") + bad + "\n");
+      view.reset(other, {}, {}, 0, false, true, {}, {}, facts);
+      QVERIFY2(!view.text().contains("uint64_t var_m50;"),
+               qPrintable(view.text()));
+    }
+    objects.removeAt(1);
+    facts["objects"] = objects;
+    view.reset(source, {}, {}, 0, false, true, {}, {}, facts);
+    QVERIFY(view.text().contains("} frame;"));
+  }
+
+  void aNamedTailCanBelongToOneProvedAddressOnlyArray() {
+    const QString source =
+        QStringLiteral("#include <stdint.h>\n"
+                       "void consume(uintptr_t);\n"
+                       "void f(void) {\n"
+                       "  _Alignas(16) struct {\n"
+                       "    uint64_t var_m68;\n"
+                       "    uint8_t var_m60[32];\n"
+                       "  } frame3;\n"
+                       "  consume((uintptr_t)(&frame3.var_m68));\n"
+                       "}\n");
+    LibraryCodeView view;
+    const QJsonObject proof{
+        {"bytes", 40}, {"alignment", 4}, {"element_bytes", 4}};
+    view.reset(source, {}, {}, 0, false, true, {}, proof);
+    const auto text = view.text();
+    QVERIFY2(text.contains("  uint32_t var_m68[10];"), qPrintable(text));
+    QVERIFY(!text.contains("frame") && !text.contains("var_m60"));
+    const int use = int(text.lastIndexOf("var_m68"));
+    QCOMPARE(view.originalSelection(use, use + 7), "var_m68");
+    QCOMPARE(view.originalSelection(0, text.size()), source);
+    view.setStackLayoutVisible(true);
+    QCOMPARE(view.text(), source);
+    view.setStackLayoutVisible(false);
+    QCOMPARE(view.text(), text);
+    compileSource(text, false);
+    for (const auto &bad :
+         {QJsonObject{}, QJsonObject{{"bytes", 40}, {"alignment", 4}},
+          QJsonObject{{"bytes", 32}, {"alignment", 4}, {"element_bytes", 4}}}) {
+      view.reset(source, {}, {}, 0, false, true, {}, bad);
+      QVERIFY(view.text().contains("var_m60[32];"));
+    }
+    for (const auto &use : {"(void)frame3.var_m68;", "frame3.var_m60[3] = 0;",
+                            "(void)sizeof(frame3.var_m60);",
+                            "(void)((uintptr_t)(&frame3.var_m68 + 1));",
+                            "(void)*(uint32_t *)((char*)&frame3 + 4);"}) {
+      auto other = source;
+      other.insert(other.lastIndexOf('}'), QStringLiteral("  ") + use + "\n");
+      view.reset(other, {}, {}, 0, false, true, {}, proof);
+      QVERIFY2(!view.text().contains("uint32_t var_m68[10];"),
+               qPrintable(view.text()));
     }
   }
 
