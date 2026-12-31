@@ -2475,6 +2475,16 @@ bool isX64IntegerResult(const NdVar &Value, const TargetRegInfo &TRI) {
          (Value.Size == TRI.PointerSize || Value.Size == sizeof(uint32_t));
 }
 
+/// The x86 lifter accumulates the displacement in the instruction's
+/// address temporary. Neither an index register nor an address relocation
+/// is a scalar displacement.
+bool addsDisplacement(const LowOp &Op, NdVar Address, va_t At) {
+  return Op.Addr == At && Op.Opcode == NdOp::INT_ADD && Address.isTemp() &&
+         Op.Output == Address && Op.NumInputs == 2 && Op.Inputs[0] == Address &&
+         Op.Inputs[1].isConst() && Op.Inputs[1].Size == Address.Size &&
+         Op.Inputs[1].Provenance == ConstantAddressProvenance::Scalar;
+}
+
 /// A direct memory operand in image data needs no argument register.
 /// Keep the access itself, including a read of data the callback changed.
 bool fixedResultAccess(const BinaryImage &Img, const TargetRegInfo &TRI,
@@ -2504,10 +2514,7 @@ bool fixedResultAccess(const BinaryImage &Img, const TargetRegInfo &TRI,
     auto Before = AfterCall.drop_back();
     if (!Before.empty() && Before.back().Opcode == NdOp::INT_ADD) {
       const LowOp &Add = Before.back();
-      if (Add.Addr != Access.Addr || Add.Output != Base || Add.NumInputs != 2 ||
-          Add.Inputs[0] != Base || !Add.Inputs[1].isConst() ||
-          Add.Inputs[1].Size != TRI.PointerSize ||
-          Add.Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+      if (!addsDisplacement(Add, Base, Access.Addr))
         return false;
       Displacement = Add.Inputs[1].Offset;
       Before = Before.drop_back();
@@ -2587,6 +2594,12 @@ bool adjustsFromLoad(llvm::ArrayRef<LowOp> Ops, size_t &I,
   return false;
 }
 
+bool zeroExtendsEAX(const LowOp &Op, const TargetRegInfo &TRI) {
+  return Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
+         Op.Inputs[0] == NdVar::reg(TRI.IntReturnReg, sizeof(uint32_t)) &&
+         Op.Output == NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+}
+
 /// A straight-line part of a return sequence can save or adjust the
 /// callback's integer result. Check each part up to its terminator.
 bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
@@ -2620,10 +2633,8 @@ bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
       continue;
     // The lifter records the clearing of RAX's upper half after a
     // 32-bit adjustment as a separate operation.
-    if (Op.Opcode == NdOp::INT_ZEXT && Img.Arch == Arch::X64 &&
-        Img.abiFormat() == BinaryFormat::COFF && Op.NumInputs == 1 &&
-        Op.Inputs[0] == NdVar::reg(TRI.IntReturnReg, sizeof(uint32_t)) &&
-        Op.Output == NdVar::reg(TRI.IntReturnReg, TRI.PointerSize))
+    if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
+        zeroExtendsEAX(Op, TRI))
       continue;
     // Any other register it writes is the stack pointer or a flag.
     if (Op.Output.isReg() &&
@@ -2652,10 +2663,13 @@ class CallbackFrame {
            Op.MemoryOrdering == NdMemoryOrdering::None;
   }
 
-  static bool wordLoad(const LowOp &Op) {
+  static bool plainLoad(const LowOp &Op) {
     return Op.Opcode == NdOp::LOAD && plain(Op) && Op.NumInputs == 1 &&
-           wholeWord(Op.Inputs[0]) && Op.Output.isTemp() &&
-           wholeWord(Op.Output);
+           wholeWord(Op.Inputs[0]) && Op.Output.isTemp();
+  }
+
+  static bool wordLoad(const LowOp &Op) {
+    return plainLoad(Op) && wholeWord(Op.Output);
   }
 
   static bool move(const LowOp &Op, const NdVar &Out, const NdVar &In) {
@@ -2794,6 +2808,26 @@ class CallbackFrame {
     return true;
   }
 
+  // A four-byte access can accompany a 32-bit result. Check the actual
+  // adjustment and its implicit clearing of the upper half together,
+  // including when the lifter records flag updates in between.
+  bool adjustsEAX(llvm::ArrayRef<LowOp> Ops) const {
+    const LowOp *Write = nullptr;
+    for (const auto &Op : Ops) {
+      if (!sharesBytes(Op.Output, Result)) {
+        if (!localEffect(Op))
+          return false;
+        continue;
+      }
+      if (Write)
+        return Write->Addr == Op.Addr && zeroExtendsEAX(Op, TRI);
+      if (!adjustsX64Result(Op, TRI) || Op.Output.Size != sizeof(uint32_t))
+        return false;
+      Write = &Op;
+    }
+    return false;
+  }
+
   bool access(llvm::ArrayRef<LowOp> &Ops) {
     if (Ops.empty())
       return false;
@@ -2808,16 +2842,21 @@ class CallbackFrame {
           !move(Ops.front(), Address, Pointer))
         return false;
       ++I;
+      if (I < Ops.size() && addsDisplacement(Ops[I], Address, Ops.front().Addr))
+        ++I;
     }
     if (I == Ops.size() || Ops[I].Addr != Ops.front().Addr)
       return false;
     const auto &Access = Ops[I];
     if (Access.Opcode == NdOp::STORE) {
       if (!plain(Access) || Access.Output.Size || Access.NumInputs != 2 ||
-          Access.Inputs[0] != Address || Access.Inputs[1] != Result)
+          Access.Inputs[0] != Address ||
+          !isX64IntegerResult(Access.Inputs[1], TRI) ||
+          (Access.Inputs[1] != Result && !adjustsEAX(Ops.drop_front(I + 1))))
         return false;
-    } else if (!wordLoad(Access) || Access.Inputs[0] != Address ||
-               !adjustsFromLoad(Ops, I, TRI))
+    } else if (!plainLoad(Access) || Access.Inputs[0] != Address ||
+               !adjustsFromLoad(Ops, I, TRI) ||
+               (!wholeWord(Access.Output) && !adjustsEAX(Ops.drop_front(I))))
       return false;
     Ops = Ops.drop_front(I + 1);
     return true;

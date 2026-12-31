@@ -2579,6 +2579,28 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   };
   EXPECT_TRUE(Forwards([](auto &) {}));
   EXPECT_TRUE(Forwards([&](auto &O) { O[Update].Opcode = NdOp::INT_SUB; }));
+  const auto ReadsField = [&](auto Change) {
+    return Forwards([&](auto &O) {
+      LowOp Add{.Opcode = NdOp::INT_ADD,
+                .Output = A,
+                .Inputs = {A, Word},
+                .NumInputs = 2,
+                .Addr = O[Read].Addr};
+      Change(Add);
+      O.insert(O.begin() + Read, Add);
+    });
+  };
+  EXPECT_TRUE(ReadsField([](auto &) {}));
+  EXPECT_TRUE(ReadsField(
+      [](auto &Op) { Op.Inputs[1] = NdVar::scalar(uint64_t(-8), 8); }));
+  EXPECT_FALSE(ReadsField([](auto &Op) { ++Op.Addr; }));
+  EXPECT_FALSE(ReadsField([&](auto &Op) { Op.Output = B; }));
+  EXPECT_FALSE(ReadsField([&](auto &Op) { Op.Inputs[0] = RSI; }));
+  EXPECT_FALSE(ReadsField([&](auto &Op) { Op.Inputs[1] = RCX; }));
+  EXPECT_FALSE(ReadsField([](auto &Op) { Op.Inputs[1].Size = 4; }));
+  EXPECT_FALSE(
+      ReadsField([](auto &Op) { Op.Inputs[1] = NdVar::dataAddress(8, 8); }));
+  EXPECT_FALSE(ReadsField([](auto &Op) { Op.NumInputs = 1; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Inputs[1] = RCX; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Inputs[0] = A; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Address].Inputs[1] = Home; }));
@@ -2590,6 +2612,34 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   EXPECT_FALSE(Forwards([&](auto &O) { O.back().Inputs[0] = RCX; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Pointer].Inputs[0].Size = 4; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Pointer].Output.Size = 4; }));
+  // The pointer is still a full stack word. The pointed-to value and
+  // the addition can both be 32-bit. ADD EAX, [RSI] also defines RAX.
+  const auto EAX = NdVar::reg(x86reg::RAX, 4);
+  const auto Low = NdVar::tmp(B.Offset, 4);
+  const auto AddLow = [&](auto &O, NdVar Value) {
+    O[Read + 1] = {.Opcode = NdOp::INT_ADD,
+                   .Output = EAX,
+                   .Inputs = {EAX, Value},
+                   .NumInputs = 2,
+                   .Addr = O[Read].Addr};
+    O[Read + 2] = {.Opcode = NdOp::INT_ZEXT,
+                   .Output = RAX,
+                   .Inputs = {EAX},
+                   .NumInputs = 1,
+                   .Addr = O[Read].Addr};
+  };
+  const auto ReadsLow = [&](auto Change) {
+    return Forwards([&](auto &O) {
+      O[Read].Output = Low;
+      AddLow(O, Low);
+      Change(O);
+    });
+  };
+  EXPECT_TRUE(ReadsLow([](auto &) {}));
+  EXPECT_FALSE(ReadsLow([&](auto &O) { O[Read].Output = B; }));
+  EXPECT_FALSE(ReadsLow([&](auto &O) { O[Read + 2].Addr++; }));
+  EXPECT_FALSE(ReadsLow([&](auto &O) { O[Read + 2].Inputs[0] = Low; }));
+  EXPECT_FALSE(ReadsLow([&](auto &O) { O.erase(O.begin() + Read + 2); }));
   EXPECT_FALSE(Forwards([&](auto &O) {
     O[Pointer].MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
   }));
@@ -2699,6 +2749,19 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[0].Size = 4; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[1] = RCX; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[1].Size = 4; }));
+  const auto SavesLow = [&](auto Change) {
+    return Forwards([&](auto &O) {
+      O[Read].Inputs[1] = EAX;
+      O.insert(O.begin() + Read + 1, LowOp{});
+      AddLow(O, NdVar::scalar(1, 4));
+      O[Read + 1].Addr = O[Read + 2].Addr = Text + 17;
+      Change(O);
+    });
+  };
+  EXPECT_TRUE(SavesLow([](auto &) {}));
+  EXPECT_FALSE(SavesLow([&](auto &O) { O[Read].Inputs[1].Size = 2; }));
+  EXPECT_FALSE(SavesLow([&](auto &O) { O[Read + 1].Inputs[1] = Low; }));
+  EXPECT_FALSE(SavesLow([&](auto &O) { O[Read + 2].Output = RCX; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Output = B; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].NumInputs = 1; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Addr++; }));
@@ -2775,6 +2838,18 @@ TEST(Win64CallContract, AResultTestCanGuardTheLoadOfThePointerItself) {
   EXPECT_TRUE(Forwards([](auto &) {}));
   EXPECT_TRUE(Forwards([&](auto &O) {
     O.resize(5);
+    O.emplace_back() = {.Opcode = NdOp::STORE,
+                        .Inputs = {A, RAX},
+                        .NumInputs = 2,
+                        .Addr = Step.StartAddr + 5};
+  }));
+  EXPECT_TRUE(Forwards([&](auto &O) {
+    O.resize(5);
+    O.emplace_back() = {.Opcode = NdOp::INT_ADD,
+                        .Output = A,
+                        .Inputs = {A, NdVar::scalar(8, 8)},
+                        .NumInputs = 2,
+                        .Addr = Step.StartAddr + 5};
     O.emplace_back() = {.Opcode = NdOp::STORE,
                         .Inputs = {A, RAX},
                         .NumInputs = 2,

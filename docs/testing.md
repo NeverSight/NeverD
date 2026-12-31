@@ -27158,8 +27158,12 @@ the call. Pass both a global changed by the callback and a caller's
 local as the sixth argument. Check the word read after the call and,
 for the output pointer, distinguish the stored value from the incremented
 return value. On a path that skips the load or store, the test passes
-a null pointer. For the variadic jumps, a correct register prefix can still
-hide a missing stack word. The longer calls include distinct values in
+a null pointer. Two wrappers read or update the second word and check
+that the first word keeps its initial value. A 32-bit write must leave
+the next four bytes intact.
+
+For the variadic jumps, a correct register prefix can still hide a
+missing stack word. The longer calls include distinct values in
 the upper and lower halves of each stack word. One pair of paths
 sets the last word before the branch. Only the path with a later
 store may replace it. `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
