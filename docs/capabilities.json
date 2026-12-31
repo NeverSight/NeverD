@@ -2182,6 +2182,7 @@
           "Session.function_at",
           "Session.function_by_name",
           "Session.function_count",
+          "Session.function_disasm",
           "Session.functions",
           "Session.headers",
           "Session.hex_dump",
@@ -2768,13 +2769,37 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_keep_native_json_and_report_errors",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_reject_invalid_abi_arguments_before_dispatch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
           "neverd_ir_view_json"
         ],
-        "python": [],
+        "python": [
+          "Session.ir_view"
+        ],
         "cli": [],
         "json": [
           "neverd_ir_view_json"
