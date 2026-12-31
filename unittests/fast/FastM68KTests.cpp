@@ -612,6 +612,8 @@ TEST(FastM68K, StatedBytesRespectTheActualStackAccess) {
     ASSERT_EQ(Output.Functions.size(), 1u);
     const auto &Text = Output.Functions.front().Text;
     EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
+    if (!llvm::StringRef(Heading).contains("stack_4"))
+      EXPECT_EQ(Text.find("stack_4"), std::string::npos) << Text;
   };
   // moveq #0,d0; move.b 7(sp),d0; rts
   Check({0x70, 0, 0x10, 0x2f, 0, 7, 0x4e, 0x75}, 1, 7,
@@ -622,6 +624,32 @@ TEST(FastM68K, StatedBytesRespectTheActualStackAccess) {
   // move.l 4(sp),d0; rts. The body needs the whole word.
   Check({0x20, 0x2f, 0, 4, 0x4e, 0x75}, 1, 7,
         "work(uint32_t stack_4, uint32_t stack_8)");
+  // move.l 4(sp),d0; andi.l #255,d0; rts. Only the low byte escapes.
+  Check({0x20, 0x2f, 0, 4, 0x02, 0x80, 0, 0, 0, 0xff, 0x4e, 0x75}, 1, 7,
+        "work(uint8_t stack_7, uint32_t stack_8)");
+  // One more bit also needs the next byte of the incoming word.
+  Check({0x20, 0x2f, 0, 4, 0x02, 0x80, 0, 0, 1, 0xff, 0x4e, 0x75}, 1, 7,
+        "work(uint32_t stack_4, uint32_t stack_8)");
+  Check({0x20, 0x2f, 0, 4, 0x02, 0x80, 0, 0, 1, 0xff, 0x4e, 0x75}, 2, 6,
+        "work(uint16_t stack_6, uint32_t stack_8)");
+  // A store to the whole argument needs all four bytes of storage.
+  Check({0x20, 0x2f, 0, 4, 0x02, 0x80, 0, 0, 0, 0xff, 0x2f, 0x40, 0, 4, 0x4e,
+         0x75},
+        1, 7, "work(uint32_t stack_4, uint32_t stack_8)");
+  // move.l 4(sp),d0; tst.l 8(sp); beq.s out; andi.l #255,d0; out: rts
+  // One path still returns the entire word.
+  Check({0x20, 0x2f, 0, 4, 0x4a, 0xaf, 0, 8, 0x67, 6, 0x02, 0x80, 0, 0, 0, 0xff,
+         0x4e, 0x75},
+        1, 7, "work(uint32_t stack_4, uint32_t stack_8)");
+  // With the mask at the join, both paths discard the high bytes.
+  // move.l 4(sp),d0; tst.l 8(sp); beq.s mask; addq.l #1,d0
+  Check({0x20, 0x2f, 0,    4,    0x4a, 0xaf, 0, 8,    0x67, 2,
+         0x52, 0x80, 0x02, 0x80, 0,    0,    0, 0xff, 0x4e, 0x75},
+        1, 7, "work(uint8_t stack_7, uint32_t stack_8)");
+  // lea 4(sp),a0; move.l a0,8(sp). The parameter address escapes.
+  Check({0x41, 0xef, 0,    4,    0x2f, 0x48, 0, 8,    0x20, 0x2f,
+         0,    4,    0x02, 0x80, 0,    0,    0, 0xff, 0x4e, 0x75},
+        1, 7, "work(uint32_t stack_4, uint32_t stack_8)");
   // A field at the beginning of a slot still starts there. Neither
   // an interior nor a straddling halfword is a valid scalar placement.
   Check({0x70, 3, 0x4e, 0x75}, 1, 4, "work(uint8_t stack_4, uint32_t stack_8)");

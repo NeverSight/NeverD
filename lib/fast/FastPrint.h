@@ -433,6 +433,9 @@ private:
   /// Sets ParameterBytes to the widths \p Told states, as far as the text
   /// keeps to them.
   void stateParameters(const ArgumentShape &Told);
+  /// Keep a right-aligned declaration where only the low bytes of an
+  /// incoming whole word reach a use.
+  void stateStackParameters(const ArgumentShape &Told);
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
   /// What the callers of the function printed show of its parameters.
@@ -997,6 +1000,8 @@ private:
   struct SlotUse {
     /// The bytes of every read and write of it; zero where they differ.
     uint8_t Bytes = 0;
+    /// A read-only whole word named by its declared low bytes.
+    uint8_t ArgumentInset = 0;
     /// The bytes of the widest one.
     uint8_t Widest = 0;
     /// A read or write at a different offset touches some of its bytes.

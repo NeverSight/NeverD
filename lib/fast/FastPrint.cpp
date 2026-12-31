@@ -676,6 +676,11 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
+    if (Slot != SlotBytes.end() && Slot->second.ArgumentInset) {
+      const unsigned Inset = Slot->second.ArgumentInset;
+      slot(Offset + Inset);
+      return typed(Size - Inset, PrecPrimary);
+    }
     // Bytes of an array of slots that overlap.
     if (Slot != SlotBytes.end() && Slot->second.Array) {
       const uint64_t Into =
@@ -7635,7 +7640,55 @@ void FunctionPrinter::narrowParameters() {
   }
 }
 
+void FunctionPrinter::stateStackParameters(const ArgumentShape &Told) {
+  // A compiler can fetch a narrow scalar as a word and discard the
+  // padding later. Every read must discard it, and the word must have
+  // no other use as storage.
+  const unsigned Word = Registers.stackWord();
+  llvm::ArrayRef<uint64_t> Read;
+  for (unsigned K = 0; K < Told.Stack; ++K) {
+    const unsigned Bytes = stackArgumentBytes(Told, K, Word);
+    if (Bytes >= Word || stackWordSkipped(Told, K))
+      continue;
+    const unsigned Inset = statedStackInset(Registers, *Stated, K, Bytes);
+    if (!Inset)
+      continue;
+    const int64_t At = Registers.StackArgumentsAtEntry + int64_t(K) * Word;
+    const auto Slot = SlotBytes.find(At);
+    if (Slot == SlotBytes.end())
+      continue;
+    auto &Use = Slot->second;
+    if (Use.Overlaps || Use.Span || Use.Bytes != Word ||
+        Use.FirstLoad == UINT32_MAX)
+      continue;
+    if (Read.empty()) {
+      Read = Flow->stackLoadBytes(*Graph, *Body);
+      if (Read.empty())
+        return;
+    }
+    Use.ArgumentInset = static_cast<uint8_t>(Inset);
+  }
+  if (Read.empty())
+    return;
+  for (const Statement &S : Body->Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A))
+      SlotBytes.find(Values.stackOffset(S.A))->second.ArgumentInset = 0;
+
+  for (Value V = 1; V < Values.size(); ++V) {
+    const auto &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || N.Aux || !Values.isStack(N.A))
+      continue;
+    auto &Use = SlotBytes.find(Values.stackOffset(N.A))->second;
+    if (Use.ArgumentInset &&
+        (!Read[V] || (Read[V] >> (Word - Use.ArgumentInset)) ||
+         (V < FloatOf.size() && FloatOf[V])))
+      Use.ArgumentInset = 0;
+  }
+}
+
 void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
+  if (Told.Stack && !Registers.LittleEndian)
+    stateStackParameters(Told);
   for (unsigned P = 0; P < Registers.IntegerArguments.size() &&
                        P < Told.Integers && P < Told.RegisterBytes.size();
        ++P) {
@@ -8801,7 +8854,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         // A read before a right-aligned parameter needs the whole
         // containing word, including the bytes the declaration omits.
         for (unsigned Byte = 0; Byte < Inset; ++Byte)
-          if (SlotBytes.contains(At + Byte)) {
+          if (const auto Part = SlotBytes.find(At + Byte);
+              Part != SlotBytes.end() && !Part->second.ArgumentInset) {
             Bytes = Word;
             break;
           }
