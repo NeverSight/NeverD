@@ -35,6 +35,7 @@
 #include "neverd/ir/low/LowArchitecturalValue.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
+#include "neverd/ir/low/M68K/FieldByte.h"
 #include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
@@ -908,6 +909,31 @@ bool NdOpEmulator::stepWithState(
     // its eventual return are outside this interpreter's execution model.
     if (Id == Intrinsic::M68KInstructionException)
       return false;
+    if (m68k::isFieldByte(Id)) {
+      if (!m68k::validFieldByte(Op, Img.Arch) ||
+          !knownOperandBytes(Op.Inputs[2], 0, 1))
+        return false;
+      const bool Load = Id == Intrinsic::M68KLoadFieldByte;
+      if (!readOperand(Op.Inputs[2])) {
+        if (Load)
+          writeOutput(Op.Output, 0);
+        return true;
+      }
+      if (!knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size))
+        return false;
+      const auto Addr = resolveMemoryAddress(Op, readOperand(Op.Inputs[1]));
+      if (!Addr)
+        return false;
+      if (!Load)
+        return knownOperandBytes(Op.Inputs[3], 0, 1) &&
+               canWriteMemoryBytes(*Addr, 1) &&
+               storeMemory(*Addr, 1, readOperand(Op.Inputs[3]));
+      const auto Byte = loadMemory(*Addr, 1);
+      if (!Byte)
+        return false;
+      writeOutput(Op.Output, *Byte);
+      return true;
+    }
     if (Id == Intrinsic::M68KTestAndSet) {
       const auto Memory = lowIntrinsicMemoryOperands(Op);
       if (Img.Arch != Arch::M68K || !Memory.Complete ||

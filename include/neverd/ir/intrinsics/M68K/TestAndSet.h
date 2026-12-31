@@ -22,11 +22,6 @@ inline constexpr auto kTestAndSetOrder =
     NdMemoryOrdering::SequentiallyConsistent;
 inline constexpr const char *MalformedTestAndSet = "malformed M68K TAS access";
 
-// Never silently truncate an incomplete address to a different locked byte.
-constexpr bool validTestAndSetAddress(uint64_t Value, bool IsFragment) {
-  return !IsFragment && Value <= UINT32_MAX;
-}
-
 constexpr bool testAndSetShape(unsigned ResultBytes, unsigned AddressBytes,
                                uint64_t Mask, uint64_t Width,
                                NdMemoryOrdering Order,

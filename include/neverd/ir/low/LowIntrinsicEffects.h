@@ -18,6 +18,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/low/LowIR.h"
 
@@ -341,7 +342,7 @@ inline LowMemoryOperandView lowIntrinsicMemoryOperands(const LowOp &Op) {
         isAddressProvenance(Mask.Provenance) || !Width.isConst() ||
         Width.Size != 2 || isAddressProvenance(Width.Provenance) ||
         (Address.isConst() &&
-         !m68k::validTestAndSetAddress(
+         !m68k::validConstantAddress(
              Address.Offset, Address.Provenance ==
                                  ConstantAddressProvenance::AddressFragment)) ||
         !m68k::testAndSetShape(Op.Output.Size, Address.Size, Mask.Offset,

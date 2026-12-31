@@ -615,45 +615,73 @@ struct State : IntegerLiftState {
     NdVar Aligned;
     NdVar Rotation;
     uint16_t Head;
-    bool HasTail;
+    unsigned TailBytes;
+    struct {
+      NdVar Address;
+      NdVar Active;
+    } Tail[Long]{};
   };
 
-  FieldMemory readMemoryField(const Operand &O, NdVar Offset) {
-    const auto &M = O.mem;
-    // With a register offset, only widths 1, 9, 17 and 25 have the
-    // same byte count at every bit position. Other cases need guarded
-    // memory operations so they cannot touch an unselected byte.
-    if (M68K_BF_IS_REG(M.width) ||
-        (!Offset.isConst() && (M.width - 1) % kBitsPerByte != 0))
-      refuse();
-    // A 32-bit field may touch five bytes. Read exactly the covered
-    // bytes, using one native width and at most one trailing byte.
+  FieldMemory readMemoryField(const Operand &O, NdVar Offset, NdVar Shift) {
     constexpr uint16_t Wide = sizeof(uint64_t);
+    constexpr unsigned Bits = Long * kBitsPerByte;
+    constexpr unsigned LastBit = kBitsPerByte - 1;
+    const auto &M = O.mem;
+    const bool Variable = M68K_BF_IS_REG(M.width);
     const unsigned First = Offset.isConst() ? M.offset % kBitsPerByte : 0;
-    const unsigned Bytes = (First + M.width + kBitsPerByte - 1) / kBitsPerByte;
-    const uint16_t Head = std::bit_floor(Bytes);
+    const unsigned Last = Offset.isConst() ? First : LastBit;
+    const auto BytesFor = [](unsigned Bits) {
+      return (Bits + kBitsPerByte - 1) / kBitsPerByte;
+    };
+    const unsigned MinBytes = BytesFor(First + (Variable ? 1 : M.width));
+    const unsigned Bytes = BytesFor(Last + (Variable ? Bits : M.width));
+    const uint16_t Head = std::bit_floor(MinBytes);
     auto EA = addressOf(O);
-    auto Rotation = literal((Wide - Bytes) * kBitsPerByte + First, Wide);
+    auto Bit = imm(First);
     if (Offset.isConst()) {
       EA = add(EA, M.offset / kBitsPerByte);
     } else {
       // Offset -1 names bit seven of the preceding byte.
       const auto ByteOffset = op(NdOp::INT_ASHR, Offset,
                                  imm(std::countr_zero(unsigned{kBitsPerByte})));
-      const auto Bit = op(NdOp::INT_AND, Offset, imm(kBitsPerByte - 1));
+      Bit = op(NdOp::INT_AND, Offset, imm(LastBit));
       EA = op(NdOp::INT_ADD, EA, ByteOffset);
-      Rotation = op(NdOp::INT_ADD, Rotation, resize(Bit, Wide));
     }
+
+    // Always read the largest native prefix guaranteed to be covered.
+    // A field can span five bytes. Inactive suffix bytes contribute zero
+    // to the window without touching their addresses, even at a page end.
     auto Window = resize(load(EA, Head), Wide);
-    if (Bytes > Head) {
-      const auto Tail = resize(load(add(EA, Head), 1), Wide);
-      Window =
-          op(NdOp::INT_OR,
-             op(NdOp::INT_LEFT, Window, literal(kBitsPerByte, Wide)), Tail);
+    const auto Padding = (Wide - Bytes) * kBitsPerByte;
+    const auto Rotation =
+        Bit.isConst()
+            ? literal(Padding + First, Wide)
+            : op(NdOp::INT_ADD, literal(Padding, Wide), resize(Bit, Wide));
+    FieldMemory Result{EA, {}, Rotation, Head, Bytes - Head};
+    NdVar End;
+    if (MinBytes != Bytes) {
+      const auto Length =
+          Variable ? op(NdOp::INT_SUB, imm(Bits), Shift) : imm(M.width);
+      End = op(NdOp::INT_ADD, Bit, Length);
     }
-    // Move the first field bit to the MSB. Keep the other half for the
-    // inverse rotation when the bit operation updates the original bytes.
-    return {EA, rotate(Window, Rotation), Rotation, Head, Bytes > Head};
+    for (unsigned I = Head; I < Bytes; ++I) {
+      auto &Tail = Result.Tail[I - Head];
+      Tail.Address = add(EA, I);
+      NdVar Byte;
+      if (I < MinBytes) {
+        Byte = load(Tail.Address, 1);
+      } else {
+        Tail.Active = op(NdOp::INT_LESS, imm(I * kBitsPerByte), End, 1);
+        Byte = makeTemp(1);
+        emitIntrinsic(Intrinsic::M68KLoadFieldByte, Byte,
+                      {Tail.Address, Tail.Active});
+      }
+      Window = op(NdOp::INT_OR,
+                  op(NdOp::INT_LEFT, Window, literal(kBitsPerByte, Wide)),
+                  resize(Byte, Wide));
+    }
+    Result.Aligned = rotate(Window, Rotation);
+    return Result;
   }
 
   void writeMemoryField(const FieldMemory &M, NdVar Updated) {
@@ -661,12 +689,20 @@ struct State : IntegerLiftState {
     const auto Aligned =
         op(NdOp::CONCAT, Updated, resize(M.Aligned, Long), Wide);
     const auto Window = rotate(Aligned, M.Rotation, true);
-    const auto Head =
-        M.HasTail ? op(NdOp::INT_RIGHT, Window, literal(kBitsPerByte, Wide))
-                  : Window;
+    const auto Head = M.TailBytes
+                          ? op(NdOp::INT_RIGHT, Window,
+                               literal(M.TailBytes * kBitsPerByte, Wide))
+                          : Window;
     emit(NdOp::STORE, {}, {M.Address, resize(Head, M.Head)});
-    if (M.HasTail)
-      emit(NdOp::STORE, {}, {add(M.Address, M.Head), resize(Window, 1)});
+    for (unsigned I = 0; I < M.TailBytes; ++I) {
+      const auto &Tail = M.Tail[I];
+      const auto Byte = op(NdOp::SUBBYTES, Window, imm(M.TailBytes - I - 1), 1);
+      if (Tail.Active.Size)
+        emitIntrinsic(Intrinsic::M68KStoreFieldByte, {},
+                      {Tail.Address, Tail.Active, Byte});
+      else
+        emit(NdOp::STORE, {}, {Tail.Address, Byte});
+    }
   }
 
   void bitField() {
@@ -698,7 +734,7 @@ struct State : IntegerLiftState {
     std::optional<FieldMemory> Window;
     NdVar Rotated;
     if (Memory) {
-      Window = readMemoryField(Field, Offset);
+      Window = readMemoryField(Field, Offset, Shift);
       Rotated = op(NdOp::SUBBYTES, Window->Aligned, imm(Long), Long);
     } else {
       Rotated = rotate(full(Field.reg), Offset);

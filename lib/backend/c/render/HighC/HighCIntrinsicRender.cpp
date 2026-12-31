@@ -17,6 +17,7 @@
 
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/ir/high/M68K/FieldByte.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
@@ -80,6 +81,13 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
     DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
+  if (Call.IntrinsicId == Intrinsic::M68KStoreFieldByte) {
+    if (PrimaryDst || !m68k::validFieldByte(Call, TheArch))
+      throw std::invalid_argument(m68k::MalformedFieldByte);
+    return "if ((uint8_t)(" + ExprFn(*Call.Operands[1]) +
+           "))\n    *(uint8_t *)(uintptr_t)(" + ExprFn(*Call.Operands[0]) +
+           ") = (uint8_t)(" + ExprFn(*Call.Operands[2]) + ");\n";
+  }
   if (Call.Kind == ExprKind::Call && m68k::isIntegerTrap(Call.IntrinsicId)) {
     const HighExpr *P =
         Call.Operands.size() == 1 ? Call.Operands.front().get() : nullptr;

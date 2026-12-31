@@ -659,6 +659,10 @@ enum class Intrinsic : uint16_t {
   // One locked byte read-modify-write. Returns the byte before setting bit 7.
   M68KTestAndSet = 18162,
 
+  // Access a byte only if a variable-length 68020 field reaches it.
+  M68KLoadFieldByte = 18164,
+  M68KStoreFieldByte = 18165,
+
   _Count = 21000
 };
 

@@ -40,6 +40,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/M68K/FieldByte.h"
 #include "neverd/ir/med/M68K/IntegerTrap.h"
 #include "neverd/ir/med/M68K/TestAndSet.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
@@ -507,6 +508,44 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
             Op.NumInputs > 3 ? Op.Inputs[3].Size : 0))
       llvm::report_fatal_error(
           "segmented-memory intrinsic has an invalid operand/output shape");
+  }
+
+  if (m68k::isFieldByte(IC)) {
+    if (!m68k::validFieldByte(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedFieldByte);
+    auto *Active = getVar(Op.Inputs[2], Builder);
+    if (!Active->getType()->isIntegerTy())
+      llvm::report_fatal_error(m68k::MalformedFieldByte);
+    auto *Before = Builder.GetInsertBlock();
+    auto *Function = Before->getParent();
+    auto *Access = llvm::BasicBlock::Create(*Ctx, "m68k.field.byte", Function);
+    auto *Continue =
+        llvm::BasicBlock::Create(*Ctx, "m68k.field.next", Function);
+    Builder.CreateCondBr(Builder.CreateIsNotNull(Active), Access, Continue);
+    Builder.SetInsertPoint(Access);
+    // The address can be unmapped on the inactive arm. A load followed
+    // by select would already have accessed the byte.
+    auto *Address =
+        resolveAtomicMemoryPtr(Op.Inputs[1], 1, Builder.getInt8Ty(), Builder);
+    llvm::Value *Byte = nullptr;
+    if (IC == I::M68KLoadFieldByte) {
+      Byte = Builder.CreateLoad(Builder.getInt8Ty(), Address);
+    } else {
+      auto *Value = getVar(Op.Inputs[3], Builder);
+      if (!Value->getType()->isIntegerTy())
+        llvm::report_fatal_error(m68k::MalformedFieldByte);
+      Builder.CreateStore(Builder.CreateZExtOrTrunc(Value, Builder.getInt8Ty()),
+                          Address);
+    }
+    auto *After = Builder.GetInsertBlock();
+    Builder.CreateBr(Continue);
+    Builder.SetInsertPoint(Continue);
+    if (!Byte)
+      return nullptr;
+    auto *Result = Builder.CreatePHI(Builder.getInt8Ty(), 2);
+    Result->addIncoming(Builder.getInt8(0), Before);
+    Result->addIncoming(Byte, After);
+    return Result;
   }
 
   if (IC == I::M68KTestAndSet) {

@@ -155,6 +155,10 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
     ASSERT_NO_FATAL_FAILURE(render(R, Img, LLVM, Text));
     EXPECT_NE(Text.find(Expect.str()), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("neverd_m68k_load_field_byte"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("neverd_m68k_store_field_byte"), std::string::npos)
+        << Text;
     EXPECT_EQ(Text.find("__builtin_trap") != std::string::npos,
               Check == GuardCheck::Pointer || Check == GuardCheck::Arithmetic)
         << Text;
@@ -727,6 +731,21 @@ TEST(M68KObject, AlignmentChecksDoNotExposeStackArgumentAddresses) {
     ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
     verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::StackOnly);
   }
+}
+
+TEST(M68KObject, VariableMemoryFieldsReachBothSourceRoutes) {
+  // MOVEA.L 4(SP),A0 / MOVE.L 8(SP),D1 / BFCHG (A0){0:D1}
+  // BFEXTU (A0){0:D1},D0 / RTS
+  const uint8_t Code[] = {0x20, 0x6f, 0,    4,    0x22, 0x2f, 0,    8,    0xea,
+                          0xd0, 0,    0x21, 0xe9, 0xd0, 0,    0x21, 0x4e, 0x75};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Mode = InstructionMode::M68020;
+  Options.Platform = BinaryFormat::ELF;
+  Options.Base = 0x1000;
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::StackOnly);
 }
 
 TEST(M68KObject, CompareSwapKeepsAnAtomicUpdateAndTheObservedByte) {

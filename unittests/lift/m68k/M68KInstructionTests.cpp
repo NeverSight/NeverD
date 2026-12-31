@@ -517,13 +517,82 @@ TEST_F(M68KInstruction, NegativeFieldOffsetUsesThePreviousByte) {
 
 TEST_F(M68KInstruction, VariableMemoryExtentCannotSpeculateAnExtraRead) {
   ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
-  DecodedInsn Insn;
-  for (const uint16_t Extension : {0x0848, 0x0021}) {
-    const uint8_t Code[] = {0xe8, 0xd0, uint8_t(Extension >> 8),
-                            uint8_t(Extension)};
-    ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
-    EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
-    EXPECT_TRUE(Ops.empty());
+  auto &Data = Image.Segments.front().Data;
+  Data.back() = 0x81;
+  CPU.setRegister(A0, Base + 63);
+  CPU.setRegister(D1, 0);
+  ASSERT_TRUE(execute({0xe8, 0xd0, 8, 0x48})); // BFTST (A0){D1:8}
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  CPU.setRegister(D1, 1);
+  EXPECT_FALSE(execute({0xe8, 0xd0, 8, 0x48}));
+  ASSERT_TRUE(execute({0xe8, 0xd0, 0, 0x21})); // BFTST (A0){0:D1}
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  CPU.setRegister(D1, 0);
+  EXPECT_FALSE(execute({0xe8, 0xd0, 0, 0x21}));
+  CPU.setRegister(D1, 8);
+  ASSERT_TRUE(execute({0xec, 0xd0, 0, 0x21})); // BFCLR (A0){0:D1}
+  EXPECT_EQ(read(NdVar::dataAddress(Base + 63, 4), 1), 0u);
+  CPU.setRegister(D1, 9);
+  EXPECT_FALSE(execute({0xee, 0xd0, 0, 0x21}));
+  EXPECT_EQ(read(NdVar::dataAddress(Base + 63, 4), 1), 0u);
+}
+
+TEST_F(M68KInstruction, DisabledFieldBytesSkipAccessButStillValidateOperands) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  ASSERT_NO_FATAL_FAILURE(lift({0xec, 0xd0, 0, 0x21}));
+  unsigned Loads = 0, Stores = 0;
+  for (auto Op : Ops) {
+    if (Op.Opcode != NdOp::INTRINSIC)
+      continue;
+    const bool Load =
+        Op.Inputs[0].Offset == uint64_t(Intrinsic::M68KLoadFieldByte);
+    if (Load)
+      ++Loads;
+    else
+      ++Stores;
+    Op.Inputs[1] = NdVar::dataAddress(Base + 64, 4);
+    Op.Inputs[2] = NdVar::scalar(0, 1);
+    if (!Load)
+      Op.Inputs[3] = NdVar::scalar(0x55, 1);
+    ASSERT_TRUE(CPU.step(Op));
+    Op.Inputs[2] = NdVar::scalar(1, 1);
+    EXPECT_FALSE(CPU.step(Op));
+    Op.Inputs[2] = NdVar::scalar(2, 1);
+    EXPECT_FALSE(CPU.step(Op));
+    Op.Inputs[2] = NdVar::scalar(0, 1);
+    Op.Inputs[1] = NdVar::addressFragment(Base, 4);
+    EXPECT_FALSE(CPU.step(Op));
+    Op.Inputs[1] = NdVar::dataAddress(Base, 8);
+    EXPECT_FALSE(CPU.step(Op));
+    EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 1), 0u);
+  }
+  EXPECT_EQ(Loads, 3u);
+  EXPECT_EQ(Stores, 3u);
+}
+
+TEST_F(M68KInstruction, VariableFieldsPreserveEveryBitOutsideTheSelectedRange) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  const auto D2 = m68k::data(2);
+  CPU.setRegister(A0, Base + 1);
+  for (unsigned Bit = 0; Bit < 8; ++Bit) {
+    for (unsigned Width = 1; Width <= 32; ++Width) {
+      const unsigned Shift = 64 - Bit - Width;
+      const uint64_t Mask = (UINT64_C(1) << Width) - 1;
+      const uint64_t Original = UINT64_C(0xF10121416181A1C1);
+      llvm::support::endian::write64be(Data.data(), Original);
+      CPU.setRegister(D1, uint32_t(Bit - 8));
+      CPU.setRegister(D2, 32 + Width);
+      ASSERT_TRUE(execute({0xe9, 0xd0, 8, 0x62})); // BFEXTU (A0){D1:D2},D0
+      EXPECT_EQ(CPU.getRegister(D0), (Original >> Shift) & Mask);
+      CPU.setRegister(m68k::X, 1);
+      ASSERT_TRUE(execute({0xea, 0xd0, 8, 0x62})); // BFCHG (A0){D1:D2}
+      EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+      EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 8),
+                Original ^ (Mask << Shift));
+      ASSERT_TRUE(execute({0xea, 0xd0, 8, 0x62}));
+      EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 8), Original);
+    }
   }
 }
 

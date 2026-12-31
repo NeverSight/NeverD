@@ -112,6 +112,8 @@ struct CNameTable {
     C(Intrinsic::PPCTrap, "__builtin_trap");
     C(Intrinsic::M68KInstructionException, "neverd_m68k_instruction_exception");
     C(Intrinsic::M68KTestAndSet, "neverd_m68k_test_and_set");
+    C(Intrinsic::M68KLoadFieldByte, "neverd_m68k_load_field_byte");
+    C(Intrinsic::M68KStoreFieldByte, "neverd_m68k_store_field_byte");
 #define NEVERD_M68K_INTEGER_TRAP(Name, Value, Vector, Spelling)                \
   C(Intrinsic::Name, Spelling);
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
@@ -266,6 +268,8 @@ struct SideEffectTable {
     SIDEEFFECT(Intrinsic::PPCTrap);
     SIDEEFFECT(Intrinsic::M68KInstructionException);
     SIDEEFFECT(Intrinsic::M68KTestAndSet);
+    SIDEEFFECT(Intrinsic::M68KLoadFieldByte);
+    SIDEEFFECT(Intrinsic::M68KStoreFieldByte);
 #define NEVERD_M68K_INTEGER_TRAP(Name, ...) SIDEEFFECT(Intrinsic::Name);
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
     SIDEEFFECT(Intrinsic::X86LinuxStackPointer);

@@ -11,6 +11,7 @@
 #define NEVERD_IR_MED_M68K_TESTANDSET_H
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/med/MedIR.h"
 
@@ -33,9 +34,9 @@ inline bool validTestAndSet(const MedOp &Op, Arch Target) {
       isAddressProvenance(Op.Inputs[0].Provenance))
     return false;
   if (Address.isConst()) {
-    if (!validTestAndSetAddress(Address.ConstVal,
-                                Address.Provenance ==
-                                    ConstantAddressProvenance::AddressFragment))
+    if (!validConstantAddress(Address.ConstVal,
+                              Address.Provenance ==
+                                  ConstantAddressProvenance::AddressFragment))
       return false;
   } else if ((Address.Kind != MedVar::Reg && Address.Kind != MedVar::Temp &&
               Address.Kind != MedVar::Param && Address.Kind != MedVar::Stack) ||

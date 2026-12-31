@@ -79,11 +79,13 @@
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
+#include "neverd/ir/high/M68K/FieldByte.h"
 #include "neverd/ir/high/X86/X86ShadowStackShape.h"
 #include "neverd/ir/high/X86/X87ConstantShape.h"
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
 #include "neverd/ir/high/X86/X87ValueShape.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -3732,6 +3734,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // Operands added for the intrinsic's spelling have no width.
     if (OpBytes.size() != OpStrs.size())
       OpBytes.clear();
+    if (E.IntrinsicId == Intrinsic::M68KLoadFieldByte) {
+      if (!m68k::validFieldByte(E, Opts.TheArch) || OpStrs.size() != 2)
+        throw std::invalid_argument(m68k::MalformedFieldByte);
+      return "((uint8_t)((" + OpStrs[1] + ") ? *(const uint8_t *)(uintptr_t)(" +
+             OpStrs[0] + ") : 0))";
+    }
     if (E.IntrinsicId == Intrinsic::M68KTestAndSet) {
       if (Opts.TheArch != Arch::M68K || E.Operands.size() != 3 ||
           OpStrs.size() != 3 || !E.Type || !E.Operands[0] || !E.Operands[1] ||
@@ -3740,7 +3748,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           isAddressProvenance(E.Operands[0]->ConstProvenance) ||
           isAddressProvenance(E.Operands[2]->ConstProvenance) ||
           (E.Operands[1]->Kind == ExprKind::Const &&
-           !m68k::validTestAndSetAddress(
+           !m68k::validConstantAddress(
                E.Operands[1]->ConstVal,
                E.Operands[1]->ConstProvenance ==
                    ConstantAddressProvenance::AddressFragment)) ||
