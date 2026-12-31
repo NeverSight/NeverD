@@ -476,7 +476,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
           SelectedArm, availabilityInArm(E, Taken));
       const auto &Value = *E.Operands[Taken ? 1 : 2];
-      return Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      auto Text = Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      Text += selectedAddressNote(Value);
+      return Text;
     };
     // C converts both arms to the type their printed types share, which an
     // unsigned local would make unsigned under a signed select: each integer

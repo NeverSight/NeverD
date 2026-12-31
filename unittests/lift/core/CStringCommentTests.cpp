@@ -173,6 +173,57 @@ TEST(CStringComments, ShortTextCanAnnotateAnEscapingAddress) {
   }
 }
 
+TEST(CStringComments, AChoiceShowsTheTextAtEachRetainedAddress) {
+  auto Img = stringImage();
+  put(Img.Segments.front().Data, 0, {'%', 'd', '\n', 0, '*', '/', 0, 0xB4});
+  using Role = ConstantAddressProvenance;
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "choose";
+  F.Entry = TextVA;
+  F.ReturnType = NdType::makeVoid();
+  F.Params = {{"which", Word}};
+  MedVar Param;
+  Param.Kind = MedVar::Param;
+  Param.Id = 0;
+  Param.Size = Word->Size;
+  Param.TheArch = Img.Arch;
+  for (Role First : {Role::DataAddress, Role::Scalar}) {
+    auto Choice =
+        HighExpr::makeBinop(NdOp::SELECT, HighExpr::makeVar(Param, Word),
+                            HighExpr::makeConst(RodataVA, 8, First));
+    Choice->Operands.push_back(
+        HighExpr::makeConst(RodataVA + 4, 8, Role::DataAddress));
+    Choice->Type = Word;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall("inspect", 0x1100, {Choice});
+    F.Body.push_back(std::move(Call));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  for (bool Comments : {true, false}) {
+    Options.EmitComments = Comments;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_NE(Source.find("_bytes[0]"), NotFound) << Source;
+    EXPECT_NE(Source.find("_bytes[4]"), NotFound) << Source;
+    const std::string First = " /* \"%d\\n\" */";
+    const std::string Second = " /* \"* /\" */";
+    EXPECT_EQ(Source.find("_bytes[0]" + First) != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find("_bytes[4]" + Second) != NotFound, Comments)
+        << Source;
+    // The equal-valued scalar in the second choice is still a number.
+    EXPECT_EQ(Source.find(First), Source.rfind(First)) << Source;
+    EXPECT_EQ(Source.find(Second) != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find(Second) != Source.rfind(Second), Comments) << Source;
+    EXPECT_EQ(Source.find("/* \"*/"), NotFound) << Source;
+  }
+}
+
 TEST(CStringComments, ANumberArgumentReadsNoString) {
   // In an image loaded at zero a count such as 0x1000 lies among the image's
   // sections. An argument that prints as a number names no string, whatever

@@ -1510,6 +1510,9 @@ public:
   /// How many arguments the plain declaration of the external function \p E
   /// calls gives it (writeForwardDecls), when its arity is known.
   std::optional<size_t> plainDeclarationArity(const HighExpr &E) const;
+  /// The text at one incoming address of a choice. The address still
+  /// names the original storage, even when it holds a short string.
+  std::string selectedAddressNote(const HighExpr &Value) const;
   /// A comment showing the string the call argument \p Arg points to, as an
   /// address or as a pointer the image holds; empty when it points to none
   /// or prints as a literal already.  With \p Count, the string is that many

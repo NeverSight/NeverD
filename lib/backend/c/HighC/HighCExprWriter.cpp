@@ -5233,6 +5233,34 @@ bool HighCWriter::takesPointerArgument(const HighExpr &E, size_t Index,
   return !plainDeclarationArity(E);
 }
 
+// The object keeps its address. Its first string may be shorter than
+// the normal discovery threshold. Quote only the bytes preceding its
+// terminator, with the same escaping as for a counted argument.
+static std::string
+storedTextNote(const BinaryImage *Image, va_t Address,
+               const RelocationProvenanceIndex *Relocations) {
+  if (const auto Stored = imageCString(Image, Address, Relocations);
+      Stored && Stored->UnitBytes == 1 && Stored->Bytes > 1)
+    if (auto Text =
+            imageCountedStringComment(Image, Address, Stored->Bytes - 1))
+      return " /* " + *Text + " */";
+  return {};
+}
+
+std::string HighCWriter::selectedAddressNote(const HighExpr &Value) const {
+  if (Value.Kind != ExprKind::Const || !Opts.Image || !Opts.EmitComments ||
+      Value.ConstProvenance != ConstantAddressProvenance::DataAddress ||
+      !Value.Type || Value.Type->Size != Opts.Image->getPointerSize())
+    return {};
+  const auto Object = ImageObjects.find(Value.ConstVal);
+  if (Object == ImageObjects.end() || !Object->second.NeedsEnclosingStorage)
+    return {};
+  const auto Literal = stringLiteral(Value.ConstVal);
+  if (!Literal || Literal->empty() || Literal->front() != '"')
+    return {};
+  return storedTextNote(Opts.Image, Value.ConstVal, SharedRelocations);
+}
+
 std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
                                             llvm::StringRef External,
                                             size_t Index,
@@ -5284,16 +5312,8 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   if (auto Text = Count ? imageCountedStringComment(Opts.Image, *Target, *Count)
                         : imageStringComment(Opts.Image, *Target))
     return " /* " + *Text + " */";
-  // The complete object still owns the address. Its known first string
-  // may be too short for discovery ("%d\n"). Quote only the stored text,
-  // keeping comment delimiters escaped and explicit counts authoritative.
   if (HeldNarrowLiteral && !Count)
-    if (const auto Stored =
-            imageCString(Opts.Image, *Target, SharedRelocations);
-        Stored && Stored->UnitBytes == 1 && Stored->Bytes > 1)
-      if (auto Text =
-              imageCountedStringComment(Opts.Image, *Target, Stored->Bytes - 1))
-        return " /* " + *Text + " */";
+    return storedTextNote(Opts.Image, *Target, SharedRelocations);
   return {};
 }
 

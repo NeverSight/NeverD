@@ -1931,6 +1931,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       OS << DestS << " = " << ValS;
     }
+    if (Stmt.IsPhiCopy)
+      OS << selectedAddressNote(*Stmt.Val);
     OS << ";\n";
     if (PointerInitializer == &Stmt)
       OS << "\n";
