@@ -4210,31 +4210,33 @@ namespace neverd::fast {
 
 using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
 
+/// A thunk discovered while walking reuses one of the original import names.
+static std::optional<llvm::DenseSet<llvm::StringRef>>
+importSpellings(const ImageImports *Queries, size_t Entries, size_t Exports) {
+  // For one body it can be cheaper to keep every alias than to collect
+  // all possible import spellings.
+  if (!Queries || (Entries == 1 && Exports < Queries->Imports.size()))
+    return std::nullopt;
+  llvm::DenseSet<llvm::StringRef> Wanted;
+  Wanted.reserve(Queries->Imports.size());
+  for (const auto &Import : Queries->Imports)
+    Wanted.insert(Import.second);
+  return Wanted;
+}
+
 /// Match each spelling to its first listed entry. Export aliases only fill
 /// names the listing did not claim.
 static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
                                         const ListedNames &Names,
                                         llvm::ArrayRef<Export> Exports,
                                         const ImageImports *Queries = nullptr) {
-  // For a local body with few possible aliases, index its names
-  // directly. Avoid collecting the entire import list on every read.
-  if (Queries && Entries.size() == 1 &&
-      Exports.size() < Queries->Imports.size())
-    Queries = nullptr;
-  // Only import spellings are queried. Thunks discovered during a walk
-  // reuse a spelling from the original slots.
-  llvm::DenseSet<llvm::StringRef> Wanted;
-  if (Queries) {
-    Wanted.reserve(Queries->Imports.size());
-    for (const auto &Import : Queries->Imports)
-      Wanted.insert(Import.second);
-  }
+  const auto Wanted = importSpellings(Queries, Entries.size(), Exports.size());
   const auto Need = [&](llvm::StringRef Name) {
-    return !Queries || Wanted.contains(Name);
+    return !Wanted || Wanted->contains(Name);
   };
   DefinitionIndex Definitions;
-  Definitions.reserve(Queries ? std::min<size_t>(Entries.size(), Wanted.size())
-                              : Entries.size());
+  Definitions.reserve(Wanted ? std::min<size_t>(Entries.size(), Wanted->size())
+                             : Entries.size());
   const bool All = Entries.size() == Names.Spellings.size();
   for (size_t I = 0; I < Entries.size(); ++I) {
     const llvm::StringRef Name =
@@ -4383,6 +4385,26 @@ struct NativeFunctionIndex {
     return Visible[Names.Index.find(Entry)->second];
   }
 
+  /// A local read can bind an import only to the selected body. Keep all
+  /// matching aliases, even static ones and ones shared by several bodies.
+  llvm::ArrayRef<llvm::StringRef>
+  aliasesFor(va_t Entry, const ImageImports &Queries) const {
+    if (Exports.empty())
+      return {};
+    std::call_once(AliasesOnce, [&] {
+      const auto Wanted = importSpellings(&Queries, 1, Exports.size());
+      for (const Export &E : Exports)
+        if (!E.Name.empty() && (!Wanted || Wanted->contains(E.Name)) &&
+            isAddressKey(E.Addr) && Names.count(E.Addr))
+          Aliases[E.Addr].push_back(E.Name);
+      for (auto &Group : Aliases)
+        llvm::sort(Group.second);
+    });
+    if (auto It = Aliases.find(Entry); It != Aliases.end())
+      return It->second;
+    return {};
+  }
+
   /// Bounded pages match import slots against the complete inventory.
   const DefinitionIndex &definitions() const {
     std::call_once(DefinitionsOnce, [&] {
@@ -4450,6 +4472,8 @@ private:
   llvm::ArrayRef<Export> Exports;
   mutable std::once_flag VisibleOnce;
   mutable std::vector<bool> Visible;
+  mutable std::once_flag AliasesOnce;
+  mutable llvm::DenseMap<va_t, llvm::SmallVector<llvm::StringRef, 1>> Aliases;
   mutable std::once_flag DefinitionsOnce;
   mutable DefinitionIndex Definitions;
   mutable std::once_flag NamesOnce, DeclarationsOnce, DoubleWordsOnce;
@@ -5152,7 +5176,19 @@ llvm::Error run(const BinaryImage &Image,
   const llvm::ArrayRef<va_t> NamedEntries = Entries;
   std::optional<DefinitionIndex> LocalDefinitions;
   const DefinitionIndex *ByName = nullptr;
+  const std::string *BodyName = nullptr;
+  llvm::ArrayRef<llvm::StringRef> Aliases;
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
+    if (Only && !CalledFunctions) {
+      if (!BodyName) {
+        BodyName = &SpellingAtIndex(0);
+        Aliases = Prepared->aliasesFor(*Only, Names.Bound);
+      }
+      if (Name == *BodyName ||
+          std::binary_search(Aliases.begin(), Aliases.end(), Name))
+        return *Only;
+      return std::nullopt;
+    }
     if (!ByName)
       ByName = CalledFunctions ? &Prepared->definitions()
                                : &LocalDefinitions.emplace(indexDefinitions(
