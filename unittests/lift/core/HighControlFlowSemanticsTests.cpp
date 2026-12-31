@@ -16586,6 +16586,107 @@ TEST(HighControlFlowDAG, SharedPurePrefixCannotHideAnEffectfulSibling) {
   EXPECT_TRUE(containsVariable(Body));
 }
 
+TEST(HighControlFlowSemantics, StoreEntryMayBypassThePrecedingLoad) {
+  // On the taken edge the write stores the earlier value of the local.
+  // Only the fallthrough path writes back the bytes it read.
+  for (bool MemoryDestination : {false, true}) {
+    SCOPED_TRACE(MemoryDestination);
+    auto Read = assign(0x100c, 1, 0);
+    Read.Val = loadSlot();
+    auto Write = storeSlot(0x1010, local(1));
+    if (MemoryDestination) {
+      Write = assign(0x1010, 1, 0);
+      Write.Dst = loadSlot();
+      Write.Val = local(1);
+    }
+    HighFunc F;
+    F.Body = {storeSlot(0x1000, HighExpr::makeConst(7, 8)),
+              assign(0x1004, 1, 29),
+              conditional(0x1008, Write.Addr),
+              Read,
+              Write,
+              result(0x1014, loadSlot())};
+    ASSERT_EQ(execute(F, 0, true), 7u);
+    ASSERT_EQ(execute(F, 1, true), 29u);
+    eliminateUnusedValues(F);
+    EXPECT_EQ(execute(F, 0, true), 7u);
+    EXPECT_EQ(execute(F, 1, true), 29u);
+  }
+}
+
+TEST(HighControlFlowSemantics, EqualAddressCallsStillExecuteTwice) {
+  const auto Address = [] {
+    auto E = HighExpr::makeCall("next_address", 0x4000, {});
+    E->Type = NdType::makeInt(8);
+    return E;
+  };
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = HighExpr::makeLoad(Address(), NdType::makeInt(8));
+  auto Write = storeSlot(0x1004, local(1));
+  Write.StoreAddr = Address();
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Store);
+  EXPECT_EQ(F.Body[1].StoreAddr, Write.StoreAddr);
+}
+
+TEST(HighControlFlowSemantics, UninterruptedStoreBackKeepsOnlyTheRead) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = loadSlot();
+  HighFunc F;
+  F.Body = {Read, storeSlot(0x1004, local(1)), storeSlot(0x1008, local(1)),
+            result(0x100c, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body.front().Val, Read.Val);
+  EXPECT_EQ(F.Body.back().Kind, StmtKind::Return);
+}
+
+TEST(HighControlFlowSemantics, StoreEntryCanAlsoBeAnExceptionHandler) {
+  HighStmt Try;
+  Try.Kind = StmtKind::SEHTry;
+  Try.Addr = 0x1000;
+  Try.EHRange = {0x1000, 0x1004};
+  auto &Clause = Try.EHClauses.emplace_back();
+  Clause.Kind = HighEHClauseKind::SEHExcept;
+  Clause.HandlerVA = 0x1008;
+  auto Read = assign(0x1004, 1, 0);
+  Read.Val = loadSlot();
+  HighFunc F;
+  F.Body = {Try, Read, storeSlot(0x1008, local(1)), result(0x100c, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[2].Kind, StmtKind::Store);
+}
+
+TEST(HighControlFlowSemantics, NarrowViewDoesNotRestoreTheLoadedWord) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = loadSlot();
+  auto Write = assign(0x1004, 1, 0);
+  Write.Dst = loadSlot();
+  Write.Val = local(1);
+  Write.Val->Type = NdType::makeInt(4);
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Dst, Write.Dst);
+}
+
+TEST(HighControlFlowDAG, StoreBackBoundsSharedAddressComparison) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = HighExpr::makeLoad(sharedConstant(30), NdType::makeInt(8));
+  auto Write = storeSlot(0x1004, local(1));
+  Write.StoreAddr = sharedConstant(30);
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Store);
+}
+
 TEST(HighControlFlowSemantics, PlainAssignmentsInACatchStillNeedLiveness) {
   // No top-level assignment and no complex RHS to classify for effects.
   // Only the second of the two catch-local definitions reaches a read.
