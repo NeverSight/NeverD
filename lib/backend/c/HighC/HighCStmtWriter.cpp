@@ -1347,6 +1347,48 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       return Text;
     };
   };
+  // Discarding a call's primary result can leave an expression statement.
+  // Its other outputs still have the same definitions as in an assignment.
+  const auto WriteIntrinsic = [&](const HighExpr &Call,
+                                  const HighExpr *Primary) {
+    auto Name = [this](const MedVar &V) { return varName(V); };
+    auto Live = [this](const MedVar &V) {
+      return !Analysis.DeadVars.count(varName(V));
+    };
+    auto Rendered = renderMemoryIntrinsicStatement(
+        Opts.TheArch, Call, Primary, MemoryOperand(Call), Name,
+        [&](const MedVar &V) {
+          const bool OmittedPrimary = Primary &&
+                                      (Primary->Kind == ExprKind::Var ||
+                                       Primary->Kind == ExprKind::Phi) &&
+                                      Primary->Var == V &&
+                                      Analysis.OmittedCallResults.count(&Stmt);
+          return !OmittedPrimary && Live(V);
+        },
+        [this](const HighExpr &E, uint16_t Width) {
+          return isSameWidthUnsigned(E, Width);
+        },
+        Opts.Format == BinaryFormat::COFF,
+        [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
+          return disjointMemory(A, B, Bytes);
+        },
+        X86DivideErrorHelper);
+    if (Rendered.empty() && !Call.IntrinsicOutputs.empty()) {
+      Rendered = reconstructedStackMemoryStatement(Call);
+      if (Rendered.empty()) {
+        Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
+            Opts.TheArch, Call.IntrinsicId, Call.IntrinsicOutputs,
+            Call.Operands, [this](const HighExpr &E) { return exprStr(E); },
+            Name, Live);
+        if (!Rendered.empty())
+          HasCIntrinsics = true;
+      }
+    }
+    if (Rendered.empty())
+      return false;
+    writeCIndentedSnippet(OS, Rendered, Indent);
+    return true;
+  };
   // C++ spells the Itanium runtime's rethrow of the caught exception.
   if (Opts.StructuredExceptionSyntax &&
       (Stmt.Kind == StmtKind::Call || Stmt.Kind == StmtKind::ExprStmt ||
@@ -1415,51 +1457,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       OS << ";\n";
       break;
     }
-    if (Stmt.Val->Kind == ExprKind::Call) {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.Val, Stmt.Dst.get(), MemoryOperand(*Stmt.Val),
-          [this](const MedVar &V) { return varName(V); },
-          [this, &Stmt](const MedVar &V) {
-            const bool OmittedPrimary =
-                Analysis.OmittedCallResults.count(&Stmt) && Stmt.Dst &&
-                (Stmt.Dst->Kind == ExprKind::Var ||
-                 Stmt.Dst->Kind == ExprKind::Phi) &&
-                Stmt.Dst->Var == V;
-            return !OmittedPrimary && !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
     if (Stmt.Val->Kind == ExprKind::Call &&
-        !Stmt.Val->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.Val);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.Val->IntrinsicId, Stmt.Val->IntrinsicOutputs,
-          Stmt.Val->Operands, [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+        WriteIntrinsic(*Stmt.Val, Stmt.Dst.get()))
+      break;
     if (Stmt.Val->Kind == ExprKind::Call &&
         (Stmt.Val->IntrinsicId == Intrinsic::Svc ||
          Stmt.Val->IntrinsicId == Intrinsic::ArmSvc)) {
@@ -2306,46 +2306,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // The ABI or the projected frame proves this check always passes.
     if (frameStorageAlignmentHolds(*Stmt.CallExpr))
       break;
-    {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.CallExpr, nullptr, MemoryOperand(*Stmt.CallExpr),
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
-    if (!Stmt.CallExpr->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.CallExpr);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.CallExpr->IntrinsicId,
-          Stmt.CallExpr->IntrinsicOutputs, Stmt.CallExpr->Operands,
-          [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+    if (WriteIntrinsic(*Stmt.CallExpr, nullptr))
+      break;
     emitIndent(Indent);
     OS << callStatementText(*Stmt.CallExpr) << "\n";
     break;
@@ -2853,6 +2815,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << ";\n";
         break;
       }
+      if (Stmt.Val->Kind == ExprKind::Call &&
+          !Stmt.Val->IntrinsicOutputs.empty() &&
+          WriteIntrinsic(*Stmt.Val, nullptr))
+        break;
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
           Stmt.Val->SourceObservedLoad) {
         writeActingParts(*Stmt.Val, Indent);

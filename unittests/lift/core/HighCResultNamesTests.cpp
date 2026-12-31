@@ -256,6 +256,41 @@ TEST(HighCResultNames, AJumpNowhereMayGoAnywhere) {
   }
 }
 
+TEST(HighCResultNames, DroppingThePrimaryResultKeepsTheCounterOutputs) {
+  // A dead primary result can leave an expression statement whose register
+  // outputs are still read. Both halves must come from the same read.
+  Function F;
+  const ExprPtr Lo = local(1, Half), Hi = local(2, Half);
+  HighStmt Effect;
+  Effect.Kind = StmtKind::ExprStmt;
+  Effect.Val = Function::called("", {}, NdType::makeVoid());
+  Effect.Val->IntrinsicId = Intrinsic::Rdtsc;
+  Effect.Val->IntrinsicOutputs = {Lo->Var, Hi->Var};
+  F.add(std::move(Effect)).returns(Function::step(NdOp::INT_SUB, Lo, Hi, Half));
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.EmitIncludes = false;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F.F}, OS, Options));
+  ASSERT_EQ(llvm::StringRef(Source).count("__rdtsc()"), 1u) << Source;
+
+  // Use a deterministic counter on every host.
+  Source.replace(Source.find("__rdtsc()"), sizeof("__rdtsc()") - 1, "sample()");
+  const std::string Program = R"(
+    #include <stdint.h>
+    static int reads;
+    static uint64_t sample(void) { ++reads; return UINT64_C(0x12345678abcdefff); }
+  )" + Source + R"(
+    int main(void) { return f(0, 0) != 0x99999987u || reads != 1; }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-std=gnu17", "-Werror=uninitialized"});
+}
+
 TEST(HighCResultNames, AnIntrinsicsOutputKeepsItsName) {
   for (const bool Output : {false, true}) {
     Function F;
