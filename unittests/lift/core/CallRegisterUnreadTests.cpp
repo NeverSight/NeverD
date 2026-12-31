@@ -17,6 +17,7 @@
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
@@ -28,6 +29,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -1584,6 +1586,97 @@ TEST(CallRegisterUnread, ARegisterRestoredForATailCallNeedsAnUnreadProof) {
     EXPECT_EQ(Result.EntryReads.at(Caller)[Scratch], C == Unused ? 0 : 8);
     // Argument inference cannot erase the physical read used by other proofs.
     EXPECT_FALSE(unread(Result.Unread, Caller));
+  }
+}
+
+TEST(CallRegisterUnread, RestoredSlotsUseCurrentEvidenceInRetainedReads) {
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned Restored = x86reg::RCX / 8;
+  RegisterStep Save, Restore, Tail;
+  Save.SlotRead = 0;
+  Restore.Kills = GPRFamilyMask{1} << Restored;
+  Tail.Callee = Callee;
+  Tail.TailCallee = true;
+  auto Source =
+      std::make_shared<LocalRegisterEffect>(body({Save, Restore, Tail}));
+  Source->Callees.insert(Callee);
+  auto &Slot = Source->SlotReads.emplace_back();
+  Slot.Family = Scratch;
+  Slot.Width = 8;
+  Slot.Observers = {{Callee, 0, Restored}};
+
+  // Revisit the same caller with a different proof at its destination.
+  // The intermediate solve can omit published stack bounds but still
+  // needs the unread proof for restored arguments.
+  enum Case { Unused, Byte, Opaque, Variadic };
+  RetainedCallReads Previous;
+  for (Case C : {Unused, Byte, Unused, Opaque, Variadic, Unused}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    RegisterStep Use;
+    if (C == Byte)
+      Use.Reads[Restored] = 1;
+    auto Target = std::make_shared<LocalRegisterEffect>(body({Use}));
+    Target->UnknownObservers = C == Opaque;
+    if (C == Variadic)
+      Target->VariadicFrom = 0;
+    LocalRegisterEffectRefs Refs{{Caller, Source.get()},
+                                 {Callee, Target.get()}};
+    RetainedCallReads Next;
+    Next.Entries[Caller].Owner = Source;
+    Next.Entries[Callee].Owner = Target;
+    const auto Kept =
+        solveRetainingCallReads(Refs, ScratchBit, ScratchBit, &Previous, Next,
+                                CallRegisterOutput::ReadsAndWrites);
+    const auto Fresh = solveCallRegisterEffects(Refs, ScratchBit, ScratchBit);
+    EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+    ASSERT_TRUE(Kept.EntryReads.contains(Caller));
+    EXPECT_EQ(Kept.EntryReads.at(Caller)[Scratch], C == Unused ? 0 : 8);
+    Previous = std::move(Next);
+  }
+}
+
+TEST(CallRegisterUnread, ALocalByteCanEscapeThroughAnEarlierBlock) {
+  constexpr unsigned Dest = x86reg::RBX / 8;
+  constexpr auto Bit = GPRFamilyMask{1} << Dest;
+  RegisterStep Copy, Overwrite;
+  Copy.Reads[Scratch] = 8;
+  Copy.Kills = Bit;
+  Copy.LocalByte = RegisterStep::ByteTransfer{Scratch, Dest};
+  Overwrite.Kills = Bit;
+  // Block 2 can return through block 1, which has not been visited yet
+  // on the first backward sweep. No explicit read names the saved family.
+  for (bool Killed : {false, true}) {
+    LocalRegisterEffect Effect;
+    Effect.ByteTransferTargets = Bit;
+    Effect.Blocks = {
+        {{Copy}, {2}}, {{Killed ? Overwrite : RegisterStep{}}, {}}, {{}, {1}}};
+    const auto Result =
+        solveCallRegisterEffects({{0x1000, Effect}}, ScratchBit, ScratchBit);
+    ASSERT_TRUE(Result.EntryReads.contains(0x1000));
+    EXPECT_EQ(Result.EntryReads.at(0x1000)[Scratch], Killed ? 0 : 8);
+  }
+}
+
+TEST(CallRegisterUnread, RejectedNumbersFollowOnlyReturnedValuesInACycle) {
+  constexpr va_t Outer = 0x1000, Inner = 0x2000, Source = 0x3000;
+  auto A = body({}), B = body({}), C = body({});
+  A.Number.Possible = B.Number.Possible = true;
+  A.Callees = A.Number.From = {Inner};
+  B.Callees = {Outer, Source};
+  C.Writes = kFPReturnWriteBit;
+  C.Number.Possible = false;
+  for (bool Returned : {true, false}) {
+    B.Number.From = {Outer};
+    if (Returned)
+      B.Number.From.insert(Source);
+    const LocalRegisterEffectRefs Refs{{Outer, &A}, {Inner, &B}, {Source, &C}};
+    const auto Result = solveCallRegisterEffects(Refs, ScratchBit, ScratchBit);
+    for (va_t Entry : {Outer, Inner, Source}) {
+      ASSERT_TRUE(Result.MayWrite.contains(Entry));
+      auto Writes = Result.MayWrite.at(Entry);
+      EXPECT_TRUE(Writes & kFPReturnWriteBit);
+      EXPECT_EQ(bool(Writes & kNumberResultBit), !Returned && Entry != Source);
+    }
   }
 }
 
