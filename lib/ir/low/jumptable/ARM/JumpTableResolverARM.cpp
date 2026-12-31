@@ -24,6 +24,9 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/support/ISAEncoding.h"
+
+#include "llvm/Support/MathExtras.h"
 
 #include <optional>
 
@@ -651,7 +654,18 @@ bool CFGBuilder::tryCompactTable(const BinaryImage &Img, const InsnRecord &Rec,
   // Compact byte/halfword offsets use a code anchor. Word-relative offsets
   // may instead be relative to the data table itself; every decoded target
   // still passes the common exact code-owner and target-role proofs.
-  if (LoadWidth != kAddressMemoryWordBytes &&
+  // On A32 a byte table can begin immediately after ADD pc, pc, Rn,
+  // lsl #2. The instruction's PC then names the second word of storage.
+  // Only the sums need to be code. readTableEntries also excludes sums
+  // that would land inside the recovered byte range.
+  const bool InlineARMBytes =
+      Img.Arch == Arch::ARM && Rec.Mode == InstructionMode::ARM &&
+      LoadWidth == sizeof(uint8_t) && !Signed &&
+      Shift == llvm::Log2_32(arm::kInsnSize) && TargetReg == armreg::PC &&
+      AnchorValue.isReg() && AnchorValue.Offset == armreg::PC &&
+      Ops[AddIdx].Addr == Rec.Addr && *TableBase == Rec.Addr + arm::kInsnSize &&
+      *Anchor == Rec.Addr + branch::ArmPCOffset;
+  if (LoadWidth != kAddressMemoryWordBytes && !InlineARMBytes &&
       !Img.hasExecutableCodeOwnerAt(*Anchor, ExecutableCodeOwners))
     return false;
 

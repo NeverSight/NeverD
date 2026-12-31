@@ -4773,6 +4773,120 @@ _start:
   }
 }
 
+TEST_F(ELFARM32ModeTest, CompactPCAnchorMayLieInsideTheByteTable) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM byte table requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  // The ADD reads PC at the second word of data. Slot zero must add
+  // at least one instruction to reach code. A literal can provide the
+  // same base as ADR, including when there are no section headers.
+  for (bool Literal : {false, true}) {
+    for (bool IntoData : {false, true}) {
+      const std::string Name = std::string(Literal ? "pool" : "adr") +
+                               (IntoData ? "_invalid" : "_valid");
+      SCOPED_TRACE(Name);
+      const auto Source = std::string(".set literal, ") +
+                          (Literal ? "1" : "0") + "\n.set first, " +
+                          (IntoData ? "0" : "1") + R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+.if literal
+  ldr r2, .Lptr
+.endif
+  cmp r0, #5
+  bhi .Ldefault
+.if !literal
+  adr r2, .Ltable
+.endif
+  ldrb r1, [r2, r0]
+  add pc, pc, r1, lsl #2
+.Ltable:
+  .byte first, 4, 4, 4, 1, 4
+  .balign 4, 0
+.Lfirst:
+  push {r4, lr}
+  bl .Lhidden
+  pop {r4, pc}
+.Lother:
+  add r0, r0, #20
+  bx lr
+.Ldefault:
+  mov r0, #3
+  bx lr
+.size _start,.-_start
+.Lhidden:
+  mov r0, #42
+  bx lr
+.if literal
+.Lptr:
+  .word .Ltable
+.endif
+)";
+      auto Stripped = loadStrippedLinkedAssembly(Name, Source);
+      ASSERT_TRUE(static_cast<bool>(Stripped))
+          << llvm::toString(Stripped.takeError());
+      auto Linked = ELFLoader().load(tmpFile(Name + "-linked.elf"));
+      ASSERT_TRUE(static_cast<bool>(Linked))
+          << llvm::toString(Linked.takeError());
+      for (const auto *Image : {&*Linked, &*Stripped}) {
+        SCOPED_TRACE(Image->Sections.empty() ? "segments" : "sections");
+        Decoder Dec;
+        ASSERT_TRUE(Dec.init(*Image));
+        auto F = CFGBuilder().build(*Image, Dec, Image->Entry);
+        if (IntoData) {
+          EXPECT_TRUE(F.JumpTables.empty());
+          EXPECT_TRUE(F.ValueDispatches.empty());
+          continue;
+        }
+        EXPECT_EQ(F.JumpTables.size(), 1u);
+        if (F.JumpTables.empty())
+          continue;
+        const auto &Table = F.JumpTables.front();
+        EXPECT_TRUE(Table.IndexDomainAuthenticated);
+        EXPECT_EQ(Table.EntrySize, 1u);
+        ASSERT_EQ(Table.Targets.size(), 6u);
+        EXPECT_EQ(Table.Targets.front(), Image->Entry + 28);
+        EXPECT_EQ(Table.Targets.back(), Image->Entry + 40);
+      }
+      if (IntoData)
+        continue;
+      const auto Entry = "sub_" + llvm::utohexstr(Stripped->Entry);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+        std::vector<std::string> Args{"decompile",
+                                      tmpFile(Name + "-stripped.elf").string()};
+        if (LLVM)
+          Args.push_back("--llvm");
+        const auto C = exec(ndBin(), Args);
+        ASSERT_TRUE(C.ok()) << C.err;
+        EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+        const auto File = tmpFile(Name + (LLVM ? "-llvm.c" : "-high.c"));
+        {
+          std::ofstream Output(File);
+          Output << C.out << "\nint main(void) { return " << Entry
+                 << "(0) != 42 || " << Entry << "(4) != 42 || " << Entry
+                 << "(1) != 21 || " << Entry << "(5) != 25 || " << Entry
+                 << "(6) != 3 || " << Entry << "(-1) != 3; }\n";
+        }
+        const auto Binary = tmpExecutable(Name + (LLVM ? "-llvm" : "-high"));
+        const auto Built = exec(NEVERD_TEST_CLANG,
+                                {"-std=c11", "-Werror=int-conversion",
+                                 "-Werror=implicit-function-declaration", "-O0",
+                                 File.string(), "-o", Binary.string()});
+        EXPECT_TRUE(Built.ok()) << Built.err << C.out;
+        if (Built.ok() && C.out.find("__builtin_trap") == std::string::npos)
+          EXPECT_TRUE(exec(Binary.string(), {}).ok()) << C.out;
+      }
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, DecompilesCallsAcrossARMAndThumbRegions) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";

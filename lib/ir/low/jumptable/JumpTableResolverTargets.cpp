@@ -27,6 +27,7 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -368,6 +369,15 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
   va_t PrevTarget = InvalidVA;
   int DuplicateRun = 0;
   uint32_t NullSlots = 0;
+  // Sectionless ARM images have no data mapping symbols. A PC-relative
+  // branch may count from inside its table, but cannot execute a slot.
+  const bool InlineARMBytes =
+      Img.Arch == Arch::ARM && Info.IsRelative && Info.HasTargetBase &&
+      !Info.IsSigned && Info.EntrySize == sizeof(uint8_t) &&
+      EntryStride == Info.EntrySize && Info.EntryScale == arm::kInsnSize &&
+      Info.TargetBase == Info.BaseAddr + arm::kInsnSize;
+  va_t FirstCode = InvalidVA;
+  va_t LastByte = 0;
 
   for (uint32_t Position = 0; Position < Limit; ++Position) {
     const uint32_t I =
@@ -453,6 +463,12 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
       PrevTarget = Target;
     }
 
+    if (InlineARMBytes) {
+      LastByte = std::max(LastByte, EntryVA);
+      FirstCode = std::min(FirstCode, Target);
+      if (FirstCode <= LastByte)
+        return {};
+    }
     Targets.push_back(Target);
     if (KeptIndices)
       KeptIndices->push_back(I);

@@ -835,6 +835,68 @@ TEST(ImmutableScalar, AFixedImageKeepsTheAddressesItStoresForBranches) {
   EXPECT_FALSE(readImmutableBranchScalar(Image, TextVA + 0x40, 8));
 }
 
+TEST(ImmutableScalar, SectionlessARMPoolWordsOnlySupplyFixedBranches) {
+  auto Image = codeImage();
+  Image.BaseRelocations.clear();
+  Image.Sections.clear();
+  Image.Arch = Arch::ARM;
+  Image.Format = BinaryFormat::ELF;
+  Image.ARMReachabilityConstrained = true;
+  Image.ARMCodeModeEntries.emplace(TextVA, InstructionMode::ARM);
+  constexpr va_t Pool = TextVA + 0x40;
+  auto &Text = Image.Segments.front();
+  writeLE<uint32_t>(Text.Data.data() + (Pool - TextVA), TextVA);
+  auto Word = [&] {
+    return readImmutableBranchScalar(Image, Pool, sizeof(uint32_t));
+  };
+  EXPECT_FALSE(Word());
+  Image.LoadsAtLinkAddress = true;
+  EXPECT_EQ(Word(), TextVA);
+  EXPECT_FALSE(readImmutableImageScalar(Image, Pool, sizeof(uint32_t)));
+  EXPECT_FALSE(readImmutableCodeBytes(Image, Pool, sizeof(uint32_t)));
+  EXPECT_FALSE(readImmutableBranchScalar(Image, Pool + 1, sizeof(uint32_t)));
+  EXPECT_FALSE(readImmutableBranchScalar(Image, Pool, sizeof(uint16_t)));
+  size_t Budget = 1;
+  EXPECT_FALSE(
+      readImmutableBranchScalar(Image, Pool, sizeof(uint32_t), &Budget));
+  EXPECT_EQ(Budget, 1u);
+
+  Image.BytePatchRanges.emplace_back(Pool + 3, 1);
+  EXPECT_FALSE(Word());
+  Image.BytePatchRanges.clear();
+  auto &ELF = Image.ELFMetadata.emplace();
+  ELF.ProgramHeaderFileOffset = Pool - TextVA + 3;
+  ELF.ProgramHeaderEntrySize = 32;
+  ELF.ProgramHeaders.emplace_back();
+  EXPECT_FALSE(Word());
+  ++ELF.ProgramHeaderFileOffset;
+  EXPECT_EQ(Word(), TextVA);
+  Image.IndirectFunctionSlots.insert(Pool + 3);
+  EXPECT_FALSE(Word());
+  Image.IndirectFunctionSlots.clear();
+  Image.RuntimeCallablePointerSlots.push_back({Pool - 3});
+  EXPECT_FALSE(Word());
+  Image.RuntimeCallablePointerSlots.clear();
+  Image.BaseRelocations.push_back({Pool - 1, 3});
+  EXPECT_FALSE(Word());
+  Image.BaseRelocations.clear();
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  EXPECT_FALSE(Word());
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.FileSz = Pool - TextVA + 3;
+  EXPECT_FALSE(Word());
+  Text.FileSz = Text.Size;
+  EXPECT_EQ(Word(), TextVA);
+  Segment Alias;
+  Alias.VA = Pool + 3;
+  Alias.Size = Alias.FileSz = 1;
+  Alias.Flags = SegmentFlags::Readable;
+  Alias.Data.resize(1);
+  Image.Segments.push_back(std::move(Alias));
+  EXPECT_FALSE(Word());
+}
+
 TEST(ImmutableScalar, BudgetChargesTheInventoryBeforeARead) {
   auto Image = codeImage();
   Image.BaseRelocations.clear();

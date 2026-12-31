@@ -593,6 +593,32 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
   return !Compatible || (ExactPEPointer && !SawExact);
 }
 
+/// A sectionless ARM executable can keep a literal pool among the
+/// instructions without mapping symbols. Discovery marks only reachable
+/// instructions. Following a loaded address does not make the word an
+/// instruction, a named object or a constant valid in a relinked image.
+std::optional<uint64_t> readARMBranchWord(const BinaryImage &Image,
+                                          va_t Address, uint32_t Size) {
+  if (Image.Arch != Arch::ARM || !Image.isELF() ||
+      !Image.numbersAreAddresses() || !Image.Sections.empty() ||
+      !Image.ARMReachabilityConstrained || Size != sizeof(uint32_t) ||
+      !Address || Address % Size || Address > UINT32_MAX - (Size - 1) ||
+      Image.instructionModeAt(Address))
+    return std::nullopt;
+  const auto *Segment = Image.getSegmentFor(Address);
+  if (!Segment || !rangeInBounds(Address - Segment->VA, Size, Segment->Size) ||
+      !rangeInBounds(Address - Segment->VA, Size, Segment->FileSz) ||
+      Image.bytesBeforeELFHeaders(*Segment, Address, Size) != Size ||
+      Image.hasBytePatchIn(Address, Size))
+    return std::nullopt;
+  for (const auto &Other : Image.Segments)
+    if (&Other != Segment && overlaps(Address, Size, Other.VA, Other.Size))
+      return std::nullopt;
+  if (hasConflictingFixups(Image, Address, Size, false))
+    return std::nullopt;
+  return Image.readImmutableARMLiteral(Address, Size);
+}
+
 std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
                                                va_t Address, uint64_t Size) {
   if (!Image.isELF() || Image.IsRelocatable || !Size)
@@ -611,12 +637,7 @@ std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
       !rangeInBounds(Address - S->VA, Size, S->FileSz) ||
       !rangeInBounds(Address - S->VA, Size, S->Data.size()))
     return std::nullopt;
-  const auto &ELF = *Image.ELFMetadata;
-  const uint64_t FileOffset = S->FileOff + (Address - S->VA);
-  if (FileOffset < ELF.HeaderSize ||
-      overlaps(FileOffset, Size, ELF.ProgramHeaderFileOffset,
-               uint64_t(ELF.ProgramHeaderEntrySize) *
-                   ELF.ProgramHeaders.size()))
+  if (Image.bytesBeforeELFHeaders(*S, Address, Size) != Size)
     return std::nullopt;
   for (const Segment &Other : Image.Segments)
     if (&Other != S && overlaps(Address, Size, Other.VA, Other.Size))
@@ -819,6 +840,7 @@ std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
           Image.ELFMetadata ? Image.ELFMetadata->ProgramHeaders.size()
                             : size_t{0},
           Image.ARMCodeRegions.size(),
+          Image.Arch == Arch::ARM ? Image.BytePatchRanges.size() : size_t{0},
           Image.Relocations.size(),
           Image.BaseRelocations.size(),
           Image.RuntimeCallablePointerSlots.size(),
@@ -861,7 +883,8 @@ std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
   if (!Bytes)
     Bytes = readImmutableCodeBytes(Image, Address, Size);
   if (!Bytes)
-    return std::nullopt;
+    return KeepAddresses ? readARMBranchWord(Image, Address, Size)
+                         : std::nullopt;
   uint64_t Bits = 0;
   for (unsigned I = 0; I < Size; ++I)
     Bits |= uint64_t{(*Bytes)[I]} << (I * 8);
