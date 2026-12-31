@@ -16,6 +16,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedDCE.h"
 #include "neverd/ir/med/MedRegisterRecord.h"
@@ -23,6 +24,7 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <bitset>
@@ -200,22 +202,90 @@ void recoverLeaf(MedFunc &Func) {
 
 } // namespace
 
-void bindLocalStackPointer(MedFunc &Func) {
+void bindLocalRegisters(MedFunc &Func) {
   auto &Ops = Func.Blocks.front().Ops;
   const auto End = llvm::find_if_not(Ops, entryWord);
-  auto Position = std::find_if(Ops.begin(), End, [](const MedOp &Op) {
-    return Op.Output.RegOff == word(kStackRegister);
-  });
-  if (Position == End)
+  const auto OtherWord = [](uint64_t At, unsigned R) {
+    return At > word(R) && At < word(R + 1);
+  };
+  bool Link = false, Stack = false;
+  // Lane-wise arithmetic defines four words even when only the preferred
+  // stack offset reaches a local access. Avoid requiring a full register
+  // read just because unused lanes have not been deleted yet.
+  const auto Entries = llvm::make_range(Ops.begin(), End);
+  if (llvm::any_of(Entries, [&](const MedOp &Op) {
+        return OtherWord(Op.Output.RegOff, kLinkRegister) ||
+               OtherWord(Op.Output.RegOff, kStackRegister);
+      })) {
+    const auto &TRI = getTargetRegInfo(Arch::SPU);
+    MedByteDemand Demand(TRI, false);
+    visitReturnedRegisters(
+        Func, TRI, [&](const MedVar &V) { Demand.need(V, medBytesOf(V)); });
+    Demand.settle(Func, Ops.size());
+    for (const auto &Op : Entries) {
+      if (!Demand.reads(Op.Output))
+        continue;
+      Link |= OtherWord(Op.Output.RegOff, kLinkRegister);
+      Stack |= OtherWord(Op.Output.RegOff, kStackRegister);
+    }
+  }
+  // Leave incoming argument definitions contiguous for ABI recovery.
+  // An ordinary return using only the link word needs no device read.
+  const auto Start =
+      std::stable_partition(Ops.begin(), End, [&](const MedOp &Op) {
+        const auto At = Op.Output.RegOff;
+        return At < word(Link ? kLinkRegister : kStackRegister) ||
+               At >= word(kStackRegister + 1) ||
+               (!Stack && At > word(kStackRegister));
+      });
+  if (Start == End)
     return;
-  Position->Opcode = NdOp::INTRINSIC;
-  Position->Inputs[0] =
-      MedVar::makeConst(static_cast<uint64_t>(Intrinsic::SPUStackPointer),
-                        sizeof(Intrinsic), ConstantAddressProvenance::Scalar);
-  // The preferred word of r1 now holds a device offset. Preserve its
-  // SSA identity, but stop treating it as the base of a host stack.
-  auto Local = [](MedVar &V) {
-    if (V.Kind == MedVar::Reg && V.RegOff == word(kStackRegister)) {
+
+  auto Scalar = [](uint64_t Bits, uint16_t Size) {
+    return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
+  };
+  // Preserve all entry words before arithmetic, including a uniform
+  // adjustment of r1 before the first observable save.
+  llvm::SmallVector<MedOp, 2> Reads;
+  auto Next = Link || Stack ? freshMedIdentities(Func).first : 0;
+  auto Read = [&](unsigned R) {
+    if (Next == std::numeric_limits<int>::max())
+      throw LowToMedConversionError("SPU register identity overflow");
+    auto &Op = Reads.emplace_back();
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Addr = Func.Entry;
+    Op.Output.Id = Next++;
+    Op.Output.Size = kQuadwordBytes;
+    Op.Output.TheArch = Arch::SPU;
+    Op.addInput(Scalar(static_cast<uint64_t>(Intrinsic::SPUEntryRegister),
+                       sizeof(Intrinsic)));
+    Op.addInput(Scalar(R, kWordBytes));
+    return Op.Output;
+  };
+  const auto LR = Link ? Read(kLinkRegister) : MedVar{};
+  const auto SP = Stack ? Read(kStackRegister) : MedVar{};
+  for (auto &Op : llvm::make_range(Start, End)) {
+    const auto At = Op.Output.RegOff;
+    if (At == word(kStackRegister) && !Stack) {
+      Op.Opcode = NdOp::INTRINSIC;
+      Op.Inputs[0] = Scalar(static_cast<uint64_t>(Intrinsic::SPUStackPointer),
+                            sizeof(Intrinsic));
+      continue;
+    }
+    const bool IsLink = At < word(kStackRegister);
+    const auto Offset = At - word(IsLink ? kLinkRegister : kStackRegister);
+    Op.Opcode = NdOp::SUBBYTES;
+    Op.Inputs[0] = IsLink ? LR : SP;
+    Op.addInput(Scalar(kQuadwordBytes - kWordBytes - Offset, kWordBytes));
+  }
+  Ops.insert(Start, Reads.begin(), Reads.end());
+
+  // The device's local offset and link must not be rebound to the host
+  // stack or host return address. Keep every SSA edge unchanged.
+  auto Local = [Link](MedVar &V) {
+    if (V.Kind == MedVar::Reg &&
+        V.RegOff >= word(Link ? kLinkRegister : kStackRegister) &&
+        V.RegOff < word(kStackRegister + 1)) {
       V.Kind = MedVar::Temp;
       V.StackOff = 0;
     }
@@ -232,8 +302,6 @@ void bindLocalStackPointer(MedFunc &Func) {
         Local(Op.Inputs[I]);
     }
   }
-  // Leave the copies of incoming argument words together at the start.
-  std::rotate(Position, Position + 1, End);
 }
 
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions) {

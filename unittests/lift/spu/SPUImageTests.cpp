@@ -287,7 +287,14 @@ TEST(SPUImage, KeepFrameWhenTheCalleeCanObserveItOrTheViewIsPhysical) {
       if (F.Entry == 40)
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops)
-            Saves += Op.Opcode == NdOp::STORE && !Op.Dead && !Op.PrologueSave;
+            if (!Op.Dead && !Op.PrologueSave)
+              Saves += Options.MedAnalysisOnly
+                           ? Op.Opcode == NdOp::STORE
+                           : Op.Opcode == NdOp::INTRINSIC &&
+                                 Op.NumInputs == 3 && Op.Inputs[0].isConst() &&
+                                 Op.Inputs[0].ConstVal ==
+                                     static_cast<uint64_t>(
+                                         Intrinsic::SPUStoreQuadword);
     EXPECT_EQ(Saves, 2u);
   }
 }
@@ -441,6 +448,85 @@ int main(void) {
     for (offset = 0; offset < 0x40000; offset += 16)
         if ((unsigned)read_header() != (((offset + 16) & 0x3fff0u) ^ 0x8172u))
             return 1;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, CallerSlotsAndBackChainsKeepEveryWord) {
+  ImageFile File;
+  File.instructions(
+      {// stqd $3,0($1); lqd $5,16($1); orx $3,$5; bi $0
+       0x24000083, 0x34004085, 0x3e000283, 0x35000000,
+       // Save the link and back chain. lqa $5,-16 can read either save.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x30fffe05, 0x3e000283, 0x3400c080,
+       0x1c080081, 0x35000000,
+       // ai $1,$1,-48; stqd $1,32($1); lqa $5,0; orx $3,$5; restore
+       0x1cf40081, 0x24008081, 0x30800005, 0x3e000283, 0x1c0c0081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "caller_slots");
+  addFunction(*Image, 16, 32, "back_chain");
+  addFunction(*Image, 48, 24, "shifted");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static quad cells[16384], entry[2];
+static unsigned sp, trace;
+unsigned neverd_spu_sp(void) { return sp; }
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return entry[r];
+}
+quad neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    trace = 10 * trace + 1;
+    return cells[a >> 4];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    trace = 10 * trace + 2;
+    cells[a >> 4] = v;
+}
+int main(void) {
+    quad v = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    entry[0] = ((quad)0x9874 << 96) | (v << 4);
+    for (sp = 0; sp < 0x40000; sp += 16) {
+        unsigned link = ((sp + 16) & 0x3fff0) >> 4;
+        unsigned chain = ((sp - 32) & 0x3fff0) >> 4;
+        entry[1] = ((quad)sp << 96) | (v >> 32);
+        cells[link] = v;
+        trace = 0;
+        if (caller_slots(~v) != 15 || trace != 21 ||
+            cells[sp >> 4] != ~v || cells[link] != v) return 1;
+        cells[16383] = v;
+        trace = 0;
+        unsigned r = back_chain();
+        quad t = cells[16383];
+        if (r != (unsigned)(t | t >> 32 | t >> 64 | t >> 96) ||
+            trace != 2211 || cells[link] != entry[0] ||
+            cells[chain] != entry[1]) return 2;
+        unsigned slot = ((sp - 16) & 0x3fff0) >> 4;
+        quad adjusted = 0;
+        for (unsigned k = 0; k < 128; k += 32)
+            adjusted |= (quad)((unsigned)(entry[1] >> k) - 48u) << k;
+        cells[0] = v;
+        trace = 0;
+        r = shifted();
+        t = cells[0];
+        if (r != (unsigned)(t | t >> 32 | t >> 64 | t >> 96) ||
+            trace != 21 || cells[slot] != adjusted) return 3;
+    }
     return 0;
 }
 )c");

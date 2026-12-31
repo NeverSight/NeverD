@@ -77,7 +77,6 @@ const MedOp *definition(const Definitions &Defs, const MedVar &V, NdOp Code) {
 
 struct Access {
   MedOp *Op;
-  MedVar Base;
   int64_t Offset;
 };
 
@@ -104,7 +103,7 @@ std::optional<Access> frameAccess(MedOp &Op, const Definitions &Defs,
   const auto At = Proof.offset(Mask->Inputs[0]);
   if (!At || !inFrame(*At, FrameBytes))
     return std::nullopt;
-  return Access{&Op, Mask->Inputs[0], *At};
+  return Access{&Op, *At};
 }
 
 const MedVar *savedWord(const Definitions &Defs, const MedVar &Value,
@@ -129,6 +128,10 @@ bool linkSave(const MedFunc &Func, const Definitions &Defs,
       return false;
   }
   return true;
+}
+
+MedVar scalar(uint64_t Bits, uint16_t Size) {
+  return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
 }
 
 // Prove every memory access belongs to the same straight-line frame
@@ -235,64 +238,54 @@ bool projectMemory(MedFunc &Func, const Functions *Callees) {
           Local.push_back(&Op);
       }
   }
-  // A computed address can select a slot in this very frame. Keep
-  // both sides in the same address space whenever this is possible.
-  if (!Local.empty() || llvm::none_of(Accesses, [](const Access &A) {
-        return A.Op->Opcode == NdOp::STORE;
-      })) {
+  if (Local.empty() && Accesses.empty())
+    return false;
+  // An unproved spill, an incoming slot, or a callee can observe the
+  // same storage as a computed address. Keep all transfers on the device
+  // unless every reload is accounted for in the private frame.
+  MedValueMap<MedVar> Reloads;
+  if (!Local.empty() ||
+      !privateTransfers(Func, Defs, Accesses, Callees, Reloads)) {
     for (const auto &A : Accesses)
       Local.push_back(A.Op);
-    Accesses.clear();
-  }
-  for (auto *Op : Local)
-    if (!Op->IntrinsicOutputs.empty() ||
-        !projectLocalAccess(
-            *Op, [](const MedVar &V) { return V.ConstVal; },
-            [](uint64_t Bits, uint16_t Size) {
-              return MedVar::makeConst(Bits, Size,
-                                       ConstantAddressProvenance::Scalar);
-            }))
-      throw LowToMedConversionError("invalid SPU quadword transfer");
-  if (!Local.empty()) {
-    bindLocalStackPointer(Func);
+    for (auto *Op : Local) {
+      if (!Op->IntrinsicOutputs.empty() ||
+          !projectLocalAccess(
+              *Op, [](const MedVar &V) { return V.ConstVal; }, scalar))
+        throw LowToMedConversionError("invalid SPU quadword transfer");
+    }
+    bindLocalRegisters(Func);
     return true;
   }
-  if (Accesses.empty())
-    return false;
-  MedValueMap<MedVar> Reloads;
-  const bool Private = privateTransfers(Func, Defs, Accesses, Callees, Reloads);
   for (const Access &A : Accesses) {
     auto &Op = *A.Op;
-    Op.Inputs[0] = A.Base;
-    if (Private && Op.Opcode == NdOp::LOAD) {
+    if (Op.Opcode == NdOp::LOAD) {
       Op.Opcode = NdOp::COPY;
       Op.Inputs[0] = Reloads.lookup(medValueKey(Op.Output));
     }
   }
-  if (Private)
-    for (auto &B : Func.Blocks)
-      for (auto &Op : B.Ops) {
-        if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
-            Op.Output.Size != kWordBytes || !Op.Inputs[1].isConst() ||
-            Op.Inputs[0].Kind != MedVar::Temp)
-          continue;
-        const uint64_t At = Op.Inputs[1].ConstVal;
-        const auto It = Reloads.find(medValueKey(Op.Inputs[0]));
-        if (It == Reloads.end() || At >= kQuadwordBytes || At % kWordBytes)
-          continue;
-        if (const auto *V = savedWord(
-                Defs, It->second, kWordsPerRegister - 1 - At / kWordBytes)) {
-          Op.Opcode = NdOp::COPY;
-          Op.NumInputs = 1;
-          Op.Inputs[0] = *V;
-        }
+  for (auto &B : Func.Blocks)
+    for (auto &Op : B.Ops) {
+      if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+          Op.Output.Size != kWordBytes || !Op.Inputs[1].isConst() ||
+          Op.Inputs[0].Kind != MedVar::Temp)
+        continue;
+      const uint64_t At = Op.Inputs[1].ConstVal;
+      const auto It = Reloads.find(medValueKey(Op.Inputs[0]));
+      if (It == Reloads.end() || At >= kQuadwordBytes || At % kWordBytes)
+        continue;
+      if (const auto *V = savedWord(Defs, It->second,
+                                    kWordsPerRegister - 1 - At / kWordBytes)) {
+        Op.Opcode = NdOp::COPY;
+        Op.NumInputs = 1;
+        Op.Inputs[0] = *V;
       }
+    }
   // The complete access proof applies to every store. Remove them only
   // after resolving all uses of the definitions in these blocks.
-  if (Private)
-    for (auto &B : Func.Blocks)
-      std::erase_if(B.Ops,
-                    [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  for (auto &B : Func.Blocks)
+    std::erase_if(B.Ops,
+                  [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
   return true;
 }
 

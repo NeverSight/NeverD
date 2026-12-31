@@ -48,4 +48,5 @@ NEVERD_SPU_EFFECT(SPUSetInterrupts, 18198, "neverd_spu_set_interrupts", 0, true,
 NEVERD_SPU_EFFECT(SPULoadQuadword, 18199, "neverd_spu_lq", 16, false, 0)
 NEVERD_SPU_EFFECT(SPUStoreQuadword, 18200, "neverd_spu_stq", 0, false, 1)
 NEVERD_SPU_EFFECT(SPUStackPointer, 18201, "neverd_spu_sp", 4, false, 0)
+NEVERD_SPU_EFFECT(SPUEntryRegister, 18202, "neverd_spu_entry_register", 16, true, 0)
 #undef NEVERD_SPU_EFFECT

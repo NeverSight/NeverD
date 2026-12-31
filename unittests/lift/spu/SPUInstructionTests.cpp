@@ -373,6 +373,31 @@ TEST_F(SPUInstruction, LocalEffectsKeepAllBytesAndCheckTheOffset) {
   expect(4, Value);
 }
 
+TEST_F(SPUInstruction, EntryRegisterNeedsKnownWordsInArchitecturalOrder) {
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output = NdVar::reg(spu::word(3), spu::kQuadwordBytes);
+  Op.addInput(NdVar::scalar(static_cast<uint64_t>(Intrinsic::SPUEntryRegister),
+                            sizeof(Intrinsic)));
+  Op.addInput(NdVar::scalar(spu::kStackRegister, spu::kWordBytes));
+  CPU.setRegister(spu::word(1), 0x76543fff);
+  EXPECT_FALSE(CPU.step(Op));
+  const Words Value{0x76543fff, 0x12345678, 0x81234567, 0xabcdefff};
+  set(1, Value);
+  ASSERT_TRUE(CPU.step(Op));
+  const auto Bytes = CPU.getRegisterBytes(spu::word(3));
+  ASSERT_TRUE(Bytes);
+  ASSERT_EQ(Bytes->size(), spu::kQuadwordBytes);
+  for (unsigned I = 0; I < Value.size(); ++I)
+    EXPECT_EQ(
+        llvm::support::endian::read32le(Bytes->data() + I * spu::kWordBytes),
+        Value[Value.size() - I - 1]);
+  Op.Inputs[1] = NdVar::scalar(spu::kRegisterCount, spu::kWordBytes);
+  EXPECT_FALSE(CPU.step(Op));
+  Op.Inputs[1] = NdVar::reg(spu::word(1), spu::kWordBytes);
+  EXPECT_FALSE(CPU.step(Op));
+}
+
 TEST_F(SPUInstruction, LocalStackPointerReadsTheWholePreferredWord) {
   LowOp Op;
   Op.Opcode = NdOp::INTRINSIC;

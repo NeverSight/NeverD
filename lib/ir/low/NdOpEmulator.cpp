@@ -50,6 +50,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -819,6 +820,23 @@ bool NdOpEmulator::stepWithState(
             !knownOperandBytes(SP, 0, spu::kWordBytes))
           return false;
         writeOutput(Op.Output, static_cast<uint32_t>(readOperand(SP)));
+        return true;
+      }
+      if (Id == Intrinsic::SPUEntryRegister) {
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
+            isAddressProvenance(Op.Inputs[1].Provenance))
+          return false;
+        const unsigned R = Op.Inputs[1].Offset;
+        spu::Quadword Bytes{};
+        for (unsigned I = 0; I < spu::kWordsPerRegister; ++I) {
+          auto V = NdVar::reg(spu::word(R, I), spu::kWordBytes);
+          if (!knownOperandBytes(V, 0, spu::kWordBytes))
+            return false;
+          llvm::support::endian::write32le(
+              Bytes.data() + (spu::kWordsPerRegister - 1 - I) * spu::kWordBytes,
+              static_cast<uint32_t>(readOperand(V)));
+        }
+        writeOutputBytes(Op.Output, Bytes);
         return true;
       }
       if (E->accessesLocalStore()) {
