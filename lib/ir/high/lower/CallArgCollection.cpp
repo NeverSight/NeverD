@@ -381,17 +381,10 @@ void collectFullBankStackArgs(const CallArgScan &Scan,
 void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
                               std::vector<std::optional<MedVar>> &FoundSource) {
   std::vector<ExprPtr> &Found = C.Found;
-  for (int J = static_cast<int>(Pred.Ops.size()) - 1; J >= 0; --J) {
-    const MedOp &Prev = Pred.Ops[static_cast<size_t>(J)];
-    if (endsCallSetup(Prev))
-      break;
-    if (isNoopRegisterCopy(Prev) || isLandingPadEntryState(Prev, Pred))
-      continue;
-    if (Prev.Output.Kind != MedVar::Reg || Prev.Output.Size == 0)
-      continue;
+  forEachSetupWrite(Pred, [&](const MedOp &Prev, int J) {
     const int ArgIdx = C.IntegerSlot(Prev.Output.RegOff);
     if (ArgIdx < 0 || ArgIdx >= C.MaxArgs || Found[ArgIdx])
-      continue;
+      return;
     if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1) {
       FoundSource[ArgIdx] = Prev.Inputs[0];
       Found[ArgIdx] = C.FromWindowValue(Prev.Inputs[0], Pred.Ops, J - 1);
@@ -401,7 +394,7 @@ void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
     }
     if (!Found[ArgIdx] || Found[ArgIdx]->Kind == ExprKind::Undef)
       Found[ArgIdx] = C.FromWindowValue(Prev.Output, Pred.Ops, J - 1);
-  }
+  });
 }
 
 } // namespace call_args_detail
@@ -415,14 +408,23 @@ int MedToHighConverter::forwardedParameterCount(
       callArgumentConvention(TargetArch, Image->abiFormat());
   if (Convention && Convention->ArgumentsFromCallSetup)
     return 0;
-  // A jump, by its own provenance: a call a return follows sets what it
-  // passes.
   const MedOp &Call = Ops[CallIdx];
-  if (Call.Opcode != NdOp::CALL || !Call.IsTailCall || Call.NumInputs < 1 ||
+  if (Call.Opcode != NdOp::CALL || Call.NumInputs < 1 ||
       !Call.Inputs[0].isConst() || Call.CalleeRegisterArgs >= 0 ||
       Call.SourceCallHint || Call.IntegerCallSignature ||
       Call.ScalarCallSignature)
     return 0;
+  if (!Call.IsTailCall) {
+    if (TargetArch != Arch::X64 || !Image->isELF() || CurMed->Params.empty() ||
+        !CurMed->CallInfos.empty() ||
+        !call_args_detail::unboundRegisterCall(Call) ||
+        !Image->findImportStubAt(Call.Inputs[0].ConstVal))
+      return 0;
+    ParamRegs = ParamRegs.take_front(detail::protectedArgumentPrefix(
+        *registerWalks(), Call.Inputs[0].ConstVal, ParamRegs));
+    if (ParamRegs.empty())
+      return 0;
+  }
   // No summary, binding or declaration says what the callee reads, and the
   // C library's tables do not know its name.
   const va_t Target = Call.Inputs[0].ConstVal;
@@ -1034,15 +1036,13 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // says whether to read it there. An Itanium call-site row GCC starts at
   // the call itself draws such a boundary under every convention: the setup
   // before it falls through to the call.
+  const bool AtBoundary =
+      ReachedBlockStart && CallIdx == 0 && CurBlock.Preds.size() == 1;
   const bool RowStartsAtCall =
-      CurMed && CurMed->ExceptionMetadata &&
+      AtBoundary && CurMed && CurMed->ExceptionMetadata &&
       CurMed->ExceptionMetadata->Itanium &&
-      CurMed->ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
-      llvm::any_of(CurMed->ExceptionMetadata->Itanium->CallSites,
-                   [&](const ItaniumCallSite &Site) {
-                     return Site.GuardedRange.Begin == CurBlock.StartAddr;
-                   });
-  if (ReachedBlockStart && CallIdx == 0 && CurBlock.Preds.size() == 1 &&
+      detail::startsCallSite(*registerWalks(), CurBlock.StartAddr);
+  if (AtBoundary &&
       ((Policy && Policy->ReadsPredecessorWindow) || RowStartsAtCall)) {
     for (int PredId : CurBlock.Preds) {
       const MedBlock *Pred = blockById(PredId);
@@ -1118,17 +1118,15 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           std::max(FillLast, std::min(static_cast<int>(Fixed),
                                       static_cast<int>(ParamRegs.size())) -
                                  1);
-    // A jump to an import nothing describes hands it the registers as they
-    // are.  The leading register parameters of this function that still hold
-    // their incoming value there are passed on, in order from the first, as
-    // MedIR's call recovery passes them (MedABIPass) and LLVM C prints them.
-    // A call that returns sets what it passes; a convention whose arguments
-    // come from that recovery, or that fills unwritten positions by its own
-    // rule, keeps them.
-    const int Forwarded =
-        Fixed || (Policy && Policy->FillUnwrittenParams)
-            ? 0
-            : forwardedParameterCount(CallIdx, Ops, ParamRegs);
+    // A jump can hand on the incoming registers. A returning PLT call
+    // isolated by an exception table needs independent setup evidence:
+    // a parameter untouched at this site alone says nothing about arity.
+    const bool ProtectedInput =
+        RowStartsAtCall && MaxRegArg < 0 && !CurBlock.ExceptionalSuccs.empty();
+    int Forwarded = 0;
+    if (!Fixed && !(Policy && Policy->FillUnwrittenParams) &&
+        CallIdx < Ops.size() && (Ops[CallIdx].IsTailCall || ProtectedInput))
+      Forwarded = forwardedParameterCount(CallIdx, Ops, ParamRegs);
     FillLast = std::max(FillLast, std::min(Forwarded, MaxArgs) - 1);
     // Whether \p Value is what the register at \p RegOff held when this
     // function was entered: its parameter, or the copy of it the entry makes.

@@ -6,6 +6,7 @@
 
 #include "VariadicStackArguments.h"
 
+#include "CallArgCollectionDetail.h"
 #include "HighEntryStackOffsets.h"
 
 #include "neverd/Limits.h"
@@ -18,6 +19,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallBitVector.h"
 
 #include <algorithm>
 #include <functional>
@@ -48,6 +50,8 @@ public:
   explicit FunctionLookups(const MedFunc &Func) : Func(Func) {}
 
   const MedFunc &Func;
+  std::vector<va_t> CallSiteStarts;
+  std::unique_ptr<std::map<va_t, unsigned>> ProtectedPrefixes;
 
   /// The first block with \p Id, as blockOf finds it.
   const MedBlock *block(int Id) {
@@ -186,6 +190,61 @@ private:
 
 std::shared_ptr<FunctionLookups> functionLookups(const MedFunc &Func) {
   return std::make_shared<FunctionLookups>(Func);
+}
+
+bool startsCallSite(FunctionLookups &Lookups, va_t Address) {
+  auto &Starts = Lookups.CallSiteStarts;
+  if (Starts.empty()) {
+    const auto &EH = Lookups.Func.ExceptionMetadata;
+    if (!EH || !EH->Itanium || !EH->Itanium->IsCallSiteAddressForm)
+      return false;
+    const auto &Rows = EH->Itanium->CallSites;
+    Starts.reserve(Rows.size());
+    for (const auto &Site : Rows)
+      Starts.push_back(Site.GuardedRange.Begin);
+    // A cold part can contribute rows out of address order.
+    if (!std::is_sorted(Starts.begin(), Starts.end()))
+      std::sort(Starts.begin(), Starts.end());
+  }
+  return std::binary_search(Starts.begin(), Starts.end(), Address);
+}
+
+unsigned protectedArgumentPrefix(FunctionLookups &Lookups, va_t Target,
+                                 llvm::ArrayRef<uint64_t> Registers) {
+  // Only a selection without call bindings needs these sites. Index them
+  // once, using the same setup window as takePredecessorRegisters.
+  auto &Prefixes = Lookups.ProtectedPrefixes;
+  if (!Prefixes) {
+    Prefixes = std::make_unique<std::map<va_t, unsigned>>();
+    llvm::SmallBitVector Written(Registers.size());
+    for (const MedBlock &B : Lookups.Func.Blocks) {
+      if (B.ExceptionalSuccs.empty() || B.Ops.empty() || B.Preds.size() != 1)
+        continue;
+      const MedOp &Call = B.Ops.front();
+      if (!call_args_detail::unboundRegisterCall(Call) ||
+          !startsCallSite(Lookups, B.StartAddr))
+        continue;
+      const MedBlock *Pred = Lookups.block(B.Preds.front());
+      if (!Pred || Pred->Succs.size() != 1 || Pred->EndAddr != B.StartAddr)
+        continue;
+      Written.reset();
+      call_args_detail::forEachSetupWrite(*Pred, [&](const MedOp &Op, int) {
+        auto Slot =
+            std::find(Registers.begin(), Registers.end(), Op.Output.RegOff);
+        if (Slot != Registers.end())
+          Written.set(Slot - Registers.begin());
+      });
+      unsigned Count = 0;
+      while (Count < Registers.size() && Written.test(Count))
+        ++Count;
+      if (Count) {
+        auto &Prefix = (*Prefixes)[Call.Inputs[0].ConstVal];
+        Prefix = std::max(Prefix, Count);
+      }
+    }
+  }
+  auto It = Prefixes->find(Target);
+  return It == Prefixes->end() ? 0 : It->second;
 }
 
 namespace {

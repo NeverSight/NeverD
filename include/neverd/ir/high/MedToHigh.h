@@ -613,11 +613,9 @@ private:
   unsigned importFixedArgCount(size_t CallIdx, const std::vector<MedOp> &Ops,
                                va_t ResolvedSlot) const;
 
-  /// How many leading register parameters of the function being converted
-  /// call \p CallIdx of \p Ops may pass on, positions of \p ParamRegs from
-  /// the first: every one it has where the call is a jump to an import that
-  /// no summary, source binding, declaration or C library table describes,
-  /// under a convention whose arguments the register scan recovers; else 0.
+  /// Leading parameters a jump to an unprototyped import can pass through
+  /// unchanged. A returning call also needs a matching explicit setup at a
+  /// different call to that import.
   int forwardedParameterCount(size_t CallIdx, const std::vector<MedOp> &Ops,
                               llvm::ArrayRef<uint64_t> ParamRegs) const;
 
