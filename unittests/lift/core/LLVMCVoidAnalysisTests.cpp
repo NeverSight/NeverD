@@ -349,6 +349,41 @@ int main(void) {
 )");
 }
 
+TEST(LLVMCVoidAnalysis, ImmediateShiftCountsDoNotNeedWideModuloExpressions) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("wide-shifts", Context);
+  auto *Wide = llvm::Type::getInt128Ty(Context);
+  auto *Type = llvm::FunctionType::get(Wide, {Wide}, false);
+  auto Shift = [&](const char *Name, llvm::Instruction::BinaryOps Op,
+                   unsigned Count) {
+    auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                     Name, Module);
+    llvm::IRBuilder<> B(llvm::BasicBlock::Create(Context, "entry", F));
+    B.CreateRet(B.CreateBinOp(Op, F->getArg(0), B.getIntN(128, Count)));
+  };
+  Shift("upper_word", llvm::Instruction::LShr, 96);
+  Shift("top_bit", llvm::Instruction::Shl, 127);
+  Shift("copy_sign", llvm::Instruction::AShr, 127);
+
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}));
+  EXPECT_EQ(Source.find("% 128"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(" >> 96"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(" << 127"), std::string::npos) << Source;
+  Source += R"(
+int main(void) {
+    __uint128_t high = (__uint128_t)0xa1728394u << 96;
+    if (upper_word(high | 7) != 0xa1728394u ||
+        top_bit(3) != ((__uint128_t)1 << 127) ||
+        copy_sign(high) != ~(__uint128_t)0 || copy_sign(7) != 0)
+        return 1;
+    return 0;
+}
+)";
+  compileAndRun(Source, {"-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
 TEST(LLVMCVoidAnalysis, FreezeOfEveryShiftCountHasAStableDefinedProjection) {
   for (bool SingleUse : {false, true}) {
     for (unsigned Opcode : {llvm::Instruction::Shl, llvm::Instruction::LShr,

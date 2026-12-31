@@ -4484,6 +4484,11 @@ std::string LLVMCWriter::binopStr(unsigned Opcode, const std::string &LHS,
     uint64_t Constant = 0;
     if (!llvm::StringRef(RHS).getAsInteger(0, Constant) && Constant < Width)
       return RHS;
+    // Wide constants are printed as several limbs, so their C spelling
+    // need not be a literal. Check all bits before narrowing the count.
+    if (const auto *C = llvm::dyn_cast_or_null<llvm::ConstantInt>(Right);
+        C && C->getValue().ult(Width))
+      return std::to_string(C->getZExtValue());
     // Oversized LLVM shifts produce poison. A bounded count is one stable
     // refinement of that value, allowing an enclosing freeze to materialize
     // it without first executing undefined C. Both operands are read once.
