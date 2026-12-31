@@ -411,20 +411,32 @@ const char *neverd_function_chunks_json(neverd_session_t Sess) {
   return dupStr(jsonToString(llvm::json::Value(std::move(Arr))));
 }
 
-extern "C" int nd_find_kernel_text_export(neverd_session_t Sess,
-                                          const char *Name,
-                                          neverd_va_t *Entry) {
+template <typename Query>
+static int findKernelText(neverd_session_t Sess, const char *Name,
+                          neverd_va_t *Entry, Query Read) {
   const auto *S = toSession(Sess);
   if (!S || !S->Loaded || !Entry)
     return 0;
   if (!Name)
-    return !linuxArm64TextExports(S->Img, *Entry).empty();
-  for (const auto &Export : linuxArm64TextExports(S->Img))
-    if (Export.Name == Name) {
-      *Entry = Export.Address;
+    return !Read(S->Img, *Entry).empty();
+  for (const auto &Label : Read(S->Img, std::nullopt))
+    if (Label.Name == Name) {
+      *Entry = Label.Address;
       return 1;
     }
   return 0;
+}
+
+extern "C" int nd_find_kernel_text_export(neverd_session_t Sess,
+                                          const char *Name,
+                                          neverd_va_t *Entry) {
+  return findKernelText(Sess, Name, Entry, linuxArm64TextExports);
+}
+
+extern "C" int nd_find_kernel_text_definition(neverd_session_t Sess,
+                                              const char *Name,
+                                              neverd_va_t *Entry) {
+  return findKernelText(Sess, Name, Entry, linuxArm64TextDefinitions);
 }
 
 const char *neverd_exports_json(neverd_session_t Sess) {

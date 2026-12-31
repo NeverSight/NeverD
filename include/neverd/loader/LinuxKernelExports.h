@@ -58,11 +58,12 @@ struct LinuxKernelTextDefinition {
   va_t Address;
 };
 std::vector<LinuxKernelTextDefinition>
-linuxArm64TextDefinitions(const BinaryImage &Image);
+linuxArm64TextDefinitions(const BinaryImage &Image,
+                          std::optional<va_t> Address = std::nullopt);
 
 /// Replace a synthetic display name for a single explicitly selected
-/// function only when one corroborated kernel export names that address.
-/// This neither adds a function to the image nor changes its symbols.
+/// function. Prefer a unique verified export. In its absence require a
+/// unique corroborated definition. Leave the image and symbols unchanged.
 void nameSelectedKernelFunction(const BinaryImage &Image, va_t Address,
                                 std::string &Name);
 

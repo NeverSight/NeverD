@@ -467,13 +467,50 @@ linuxArm64TextExports(const BinaryImage &Image, std::optional<va_t> Address) {
   return Entries;
 }
 
+// A restricted load of an EFI-stub kernel omits the second, flat copy of
+// the file. Borrow the original bytes of its mapped segments instead. A
+// table must be entirely file-backed and unique across all the mappings.
+static llvm::Expected<std::shared_ptr<const types::BTFIntegerCallIndex>>
+arm64DefinitionTypes(const BinaryImage &Image) {
+  if (!Image.Raw.empty())
+    return types::indexEmbeddedBTFIntegerCalls(Image.Raw, 8);
+  if (!Image.isCOFF() || Image.LoadOnlyFunctionEntries.empty())
+    return nullptr;
+  std::shared_ptr<const types::BTFIntegerCallIndex> Index;
+  for (const auto &Segment : Image.Segments) {
+    if (!Segment.FileSz)
+      continue;
+    if (Segment.FileSz > Segment.Data.size())
+      return nullptr;
+    auto Candidate = types::indexEmbeddedBTFIntegerCalls(
+        llvm::ArrayRef(Segment.Data).take_front(Segment.FileSz), 8);
+    if (!Candidate)
+      return Candidate.takeError();
+    if (!*Candidate)
+      continue;
+    if (Index)
+      return nullptr;
+    Index = std::move(*Candidate);
+  }
+  return Index;
+}
+
 std::vector<LinuxKernelTextDefinition>
-linuxArm64TextDefinitions(const BinaryImage &Image) {
+linuxArm64TextDefinitions(const BinaryImage &Image, std::optional<va_t> Only) {
   const auto &K = Image.AArch64LinuxKernel;
   if (!K || Image.isELF() || !Image.Exports.empty() ||
       Image.Arch != Arch::AArch64 || !K->EmbeddedTextNames)
     return {};
-  auto Index = types::indexEmbeddedBTFIntegerCalls(Image.Raw, 8);
+  if (Only) {
+    const auto &Starts = K->EmbeddedTextStarts;
+    const auto It = llvm::lower_bound(Starts, *Only);
+    if (It == Starts.end() || *It != *Only ||
+        !K->EmbeddedTextNames->anyTextName(
+            static_cast<size_t>(It - Starts.begin()),
+            [](llvm::StringRef S) { return S.front() == 'T'; }))
+      return {};
+  }
+  auto Index = arm64DefinitionTypes(Image);
   if (!Index) {
     // Supplemental evidence must not invalidate an independent export.
     llvm::consumeError(Index.takeError());
@@ -502,7 +539,8 @@ linuxArm64TextDefinitions(const BinaryImage &Image) {
 
   std::vector<LinuxKernelTextDefinition> Result;
   for (const auto &[Name, Address] : Locations)
-    if (Address != InvalidVA && usableArm64Text(Image, Address, Name))
+    if (Address != InvalidVA && (!Only || *Only == Address) &&
+        usableArm64Text(Image, Address, Name))
       Result.push_back({Name, Address});
   llvm::sort(Result,
              [](const auto &L, const auto &R) { return L.Name < R.Name; });
@@ -513,9 +551,17 @@ void nameSelectedKernelFunction(const BinaryImage &Image, va_t Address,
                                 std::string &Name) {
   if (!Image.AArch64LinuxKernel || !isSynthesizedFuncName(Name))
     return;
+  if (!Image.statedFunctionNameAt(Address).empty())
+    return;
   const auto Entries = linuxArm64TextExports(Image, Address);
-  if (Entries.size() == 1 && Image.statedFunctionNameAt(Address).empty())
-    Name = Entries.front().Name.str();
+  if (!Entries.empty()) {
+    if (Entries.size() == 1)
+      Name = Entries.front().Name.str();
+    return;
+  }
+  const auto Definitions = linuxArm64TextDefinitions(Image, Address);
+  if (Definitions.size() == 1)
+    Name = Definitions.front().Name.str();
 }
 
 std::vector<LinuxKernelExport>

@@ -142,7 +142,7 @@ std::optional<neverd_va_t> namedFunctionEntry(neverd_session_t Sess,
     return neverd_func_entry(Sess, Index);
   neverd_va_t Entry = 0;
   if (!Text.empty() && !StringRef(Text).starts_with_insensitive("0x") &&
-      nd_find_kernel_text_export(Sess, Text.c_str(), &Entry))
+      nd_find_kernel_text_entry(Sess, Text.c_str(), &Entry))
     return Entry;
   return std::nullopt;
 }
@@ -297,12 +297,12 @@ int runCfg(neverd_session_t Sess) {
       FuncIdx >= 0) {
     Entry = neverd_func_entry(Sess, FuncIdx);
   } else if (!StringRef(FuncId).starts_with_insensitive("0x") &&
-             nd_find_kernel_text_export(Sess, FuncId.c_str(), &Entry)) {
+             nd_find_kernel_text_entry(Sess, FuncId.c_str(), &Entry)) {
     // The label need not be the LowIR function's display name.
     FuncId = "0x" + utohexstr(Entry);
   } else if (!parseHexAddress(FuncId, Entry) ||
              (neverd_func_find_by_addr(Sess, Entry) < 0 &&
-              !nd_find_kernel_text_export(Sess, nullptr, &Entry))) {
+              !nd_find_kernel_text_entry(Sess, nullptr, &Entry))) {
     WithColor::error() << "cfg failed: function not found\n";
     return 1;
   }

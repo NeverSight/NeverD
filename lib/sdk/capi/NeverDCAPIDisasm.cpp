@@ -1150,7 +1150,7 @@ const char *neverd_disasm_text(neverd_session_t Sess,
       Function = S->Functions[*Index];
     neverd_va_t KernelEntry = 0;
     if (!Function && !Sym && !FN.empty() &&
-        nd_find_kernel_text_export(Sess, FN.c_str(), &KernelEntry))
+        nd_find_kernel_text_entry(Sess, FN.c_str(), &KernelEntry))
       Function = FuncInfo{KernelEntry, 0, FN};
     // A named PE export can point at a leaf with no unwind or symbol
     // metadata. Admit only an unambiguous, executable function entry.

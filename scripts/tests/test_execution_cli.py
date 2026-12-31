@@ -3847,6 +3847,49 @@ class ExecutionCLI(unittest.TestCase):
                 self.assertFalse(result.stdout)
                 self.assertIn(b"function not found", result.stderr)
 
+    def test_arm64_kernel_definition_outside_the_export_table(self):
+        image, exported, _ = arm64_text_export_image()
+        entry = exported + 12
+        types = btf([0, 13 << 24, 0, 1, 12 << 24, 1], b"\0second_body\0")
+        image[0x3a00:0x3a00 + len(types)] = types
+        payload = self.root / "trimmed"
+        payload.write_bytes(image)
+        session = self.image_session()
+        session.load(payload)
+        self.assertEqual(session.exports, [
+            {"addr": f"0x{exported:X}", "name": "step_result", "ordinal": 0}])
+        self.assertIsNone(session.function_by_name("second_body"))
+        self.assertIsNone(session.function_at(entry))
+
+        def inspect(*args):
+            return subprocess.check_output([self.cli, *args, payload], timeout=60)
+
+        name = "second_body"
+        graph = json.loads(inspect("cfg", "--json", "--func", name))
+        self.assertEqual(int(graph["entry"], 16), entry)
+        self.assertEqual(graph, json.loads(inspect("cfg", "--json", "--func", hex(entry))))
+        listing = json.loads(inspect("disasm", "--json", "--func", name))
+        self.assertEqual(int(listing[0]["addr"], 16), entry)
+        self.assertEqual(listing[0]["mnemonic"], "add")
+        self.assertEqual(json.loads(inspect("hex", "--addr", name, "--size", "4", "--json"))["bytes"],
+                         image[entry:entry + 4].hex())
+        self.assertEqual(json.loads(inspect("xrefs", "--addr", name, "--json")),
+                         json.loads(inspect("xrefs", "--addr", hex(entry), "--json")))
+        for mode in (("decompile",), ("decompile", "--llvm"), ("fast-decompile",)):
+            with self.subTest(mode=mode):
+                by_name = inspect(*mode, "--func", name)
+                self.assertIn(b"second_body(", by_name)
+                self.assertEqual(by_name, inspect(*mode, "--func", hex(entry)))
+        config = {"environment": {"kind": "linux-kernel", "module_id": "core",
+                                  "cpu": {"backend": "unicorn"},
+                                  "symbol": name, "arguments": [31]}}
+        modules = {"modules": [{"id": "core", "image": str(payload)}]}
+        with Execution(config, modules=modules, host=self.api) as guest:
+            self.assertEqual(guest.command("run")["state"], "completed")
+            report = guest.command("inspect")["environment_report"]
+            self.assertEqual(report["return_value"], "0x2A")
+        self.assertEqual(payload.read_bytes(), image)
+
     def test_arm64_kernel_ambiguous_export_keeps_the_address_name(self):
         image, entry, _ = arm64_text_export_image(aliases=True)
         payload = self.root / "aliases"

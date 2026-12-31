@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/sdk/capi/KernelTextExport.h"
 #include "../../common/reading/Reading.h"
 #include "../../common/reading/StackLayout.h"
 #include "../NeverDCLI.h"
@@ -555,6 +556,9 @@ std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
       return neverd_func_entry(Sess, Index);
     if (auto Address = exportedAddress(Sess, Name))
       return Address;
+    neverd_va_t Entry = 0;
+    if (nd_find_kernel_text_definition(Sess, Name.c_str(), &Entry))
+      return Entry;
   }
   const std::optional<uint64_t> Address = parseAddrArg(Name);
   if (Address)

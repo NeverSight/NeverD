@@ -16,4 +16,16 @@ extern "C" NEVERD_API int nd_find_kernel_text_export(neverd_session_t Sess,
                                                      const char *Name,
                                                      neverd_va_t *Entry);
 
+/// Same query against unique BTF definitions with a global text label.
+/// This must never supply records to the export list or import resolver.
+extern "C" NEVERD_API int nd_find_kernel_text_definition(neverd_session_t Sess,
+                                                         const char *Name,
+                                                         neverd_va_t *Entry);
+
+inline bool nd_find_kernel_text_entry(neverd_session_t Sess, const char *Name,
+                                      neverd_va_t *Entry) {
+  return nd_find_kernel_text_export(Sess, Name, Entry) ||
+         nd_find_kernel_text_definition(Sess, Name, Entry);
+}
+
 #endif

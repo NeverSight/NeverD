@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -374,6 +375,15 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
     ASSERT_EQ(Definitions.size(), 1u);
     EXPECT_EQ(Definitions.front().Name, "guest");
     EXPECT_EQ(Definitions.front().Address, Entry);
+    EXPECT_EQ(linuxArm64TextDefinitions(Image, Entry).size(), 1u);
+    EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry + 4).empty());
+    EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry + 8).empty());
+    std::string Display = "sub_100";
+    nameSelectedKernelFunction(Image, Entry, Display);
+    EXPECT_EQ(Display, "guest");
+    Display = "known";
+    nameSelectedKernelFunction(Image, Entry, Display);
+    EXPECT_EQ(Display, "known");
     EXPECT_TRUE(linuxArm64TextExports(Image).empty());
     EXPECT_TRUE(linuxKernelExports(Image).empty());
     EXPECT_TRUE(Image.Symbols.empty());
@@ -410,6 +420,31 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
   S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
   Image.Exports.push_back({"native", 1, Entry});
   EXPECT_TRUE(linuxArm64TextDefinitions(Image).empty());
+  Image.Exports.clear();
+
+  // Restricted Fast reads of EFI-stub Images have mapped bytes but no
+  // duplicate of the whole input. Do not index virtual tails or pick
+  // arbitrarily between multiple file-backed tables.
+  Image.Format = BinaryFormat::COFF;
+  Image.LoadOnlyFunctionEntries.insert(Entry);
+  const auto Table = std::exchange(Image.Raw, {});
+  auto Map = [&](va_t Address) -> Segment & {
+    auto &Data = Image.addSegment("types", Address, Table.size());
+    Data.Flags = SegmentFlags::Readable;
+    Data.FileOff = Address - ARMBase;
+    Data.FileSz = Table.size();
+    Data.Data = Table;
+    return Data;
+  };
+  auto &First = Map(ARMBase + 0x1000);
+  --First.FileSz;
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry).empty());
+  ++First.FileSz;
+  std::string Display = "sub_100";
+  nameSelectedKernelFunction(Image, Entry, Display);
+  EXPECT_EQ(Display, "guest");
+  Map(ARMBase + 0x2000);
+  EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry).empty());
 }
 
 TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {

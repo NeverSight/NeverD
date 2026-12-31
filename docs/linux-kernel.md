@@ -699,6 +699,13 @@ and mapping checks apply. Local, weak, repeated or declaration-only names
 cannot establish an entry. This lookup uses the Image alone. It adds no
 export, module import binding or automatic analysis entry.
 
+You can use the verified name with `cfg --func`, `disasm --func`,
+`hex --addr`, `xrefs --addr` and the normal and fast decompilers.
+For an explicitly requested entry with no stated name, a unique verified
+export takes precedence. Only when there is no such export does a single
+verified definition supply the display name. Ambiguous exports still
+retain the address-based name.
+
 ## Run a function
 
 Build with `NEVERD_ENABLE_CPU_EMULATION=ON`. The C SDK, Python execution
