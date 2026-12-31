@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -646,6 +647,59 @@ int main(void) {
     return 0;
 }
 )c");
+  }
+}
+
+TEST(SPUImage, TailRecoveryPreservesInterruptAndLinkWrites) {
+  // bie $4, bid $3, bisld $3,$3, bisle $5,$3, brsl $3,8.
+  // A link outside $0 is an explicit register definition.
+  struct Case {
+    uint32_t Word;
+    unsigned Interrupt, Link;
+  };
+  constexpr Case Cases[] = {{0x35040200, 1, 0},
+                            {0x35080180, 2, 0},
+                            {0x35280183, 2, 3},
+                            {0x35240185, 1, 5},
+                            {0x33000103, 0, 3}};
+  for (auto [Word, Interrupt, Reg] : Cases) {
+    SCOPED_TRACE(Word);
+    ImageFile File;
+    File.instructions({Word, 0x35000000, 0x35000000});
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Decoder D;
+    ASSERT_TRUE(D.init(*Image));
+    const std::set<va_t> Entries{0, 8};
+    CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    const auto F = Builder.build(*Image, D, 0, "forward");
+    ASSERT_TRUE(F.hasCompleteLiftCoverage());
+    ASSERT_EQ(F.Blocks.size(), 1u);
+    bool Transfer = false;
+    unsigned Mode = 0, Writes = 0;
+    for (const auto &Op : F.Blocks.front().Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::INDIR_BR) {
+        Transfer = true;
+        break;
+      }
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        ASSERT_EQ(Op.NumInputs, 2u);
+        EXPECT_EQ(Mode, 0u);
+        Mode = Op.Inputs[1].Offset;
+      }
+      if (Op.Opcode == NdOp::COPY && Op.Output.isReg() && Reg) {
+        ASSERT_LT(Writes, 4u);
+        EXPECT_EQ(Op.Output.Offset, spu::word(Reg, Writes));
+        EXPECT_TRUE(Op.Inputs[0].isConst());
+        EXPECT_EQ(Op.Inputs[0].Offset, Writes ? 0u : 4u);
+        ++Writes;
+      }
+    }
+    EXPECT_TRUE(Transfer);
+    EXPECT_EQ(Mode, Interrupt);
+    EXPECT_EQ(Writes, Reg ? 4u : 0u);
   }
 }
 
