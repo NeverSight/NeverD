@@ -17603,10 +17603,12 @@ unit does.
 A Win64 wrapper can leave the entire unnamed register suffix in place.
 For example, `return collect(4, a, b, c, d + 1);` may only set ECX and a
 stack word. An exact read from the incoming stack establishes the earlier
-argument positions. For a single-block wrapper, `settleX64HomeSpills` checks
-that every observed direct caller has written the whole suffix in the
-calling block since its last call. This includes handler blocks entered by
-the runtime. A low-byte write alone does not establish a word. Where the
+argument positions. `settleX64HomeSpills` checks that every observed direct
+caller has written the whole suffix on every path since its last call.
+At a join it intersects the sets of fully written registers. For callers
+with independent entries or exception edges only writes in the calling
+block count. This includes handler blocks entered by the runtime. A
+low-byte write alone does not establish a word. Where the
 entry values still reach the local variadic routine, the call reads the
 words that the routine will home. Lowering checks the entry reads and
 register origins before including them in the setup.

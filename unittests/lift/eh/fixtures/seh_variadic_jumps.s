@@ -46,3 +46,45 @@ relay_words:
 six:
 	movl	$6, %ecx
 	jmp	relay_words
+
+# The caller prepares the three register words in the preceding block.
+	.globl	split_setup
+	.p2align	4
+split_setup:
+	.seh_proc split_setup
+	subq	$40, %rsp
+	.seh_stackalloc 40
+	.seh_endprologue
+	movl	$11, %edx
+	movl	$13, %r8d
+	movl	$17, %r9d
+	jmp	.Lsetup
+	.p2align	4
+.Lsetup:
+	movq	$19, 32(%rsp)
+	xorl	%ecx, %ecx
+	call	adjust
+	addq	$40, %rsp
+	retq
+	.seh_endproc
+
+# Here the wrapper itself spans two blocks.
+	.globl	split_wrap
+	.p2align	4
+split_wrap:
+	.seh_proc split_wrap
+	subq	$40, %rsp
+	.seh_stackalloc 40
+	.seh_endprologue
+	movq	80(%rsp), %rax
+	incq	%rax
+	movq	%rax, 32(%rsp)
+	movl	$4, %ecx
+	jmp	.Lsend
+	.p2align	4
+.Lsend:
+	call	collect
+	addq	$7, %rax
+	addq	$40, %rsp
+	retq
+	.seh_endproc

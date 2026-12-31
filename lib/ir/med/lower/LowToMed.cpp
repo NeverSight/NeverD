@@ -3111,9 +3111,17 @@ MedFunc LowToMedConverter::convertFunction(
       Fmt == BinaryFormat::COFF && CallVariadicFrom &&
       CallVariadicFrom->count(Low.Entry))
     VariadicTail = x64VariadicTailTarget(CallRegisterBodyView(Low), Low.Entry);
+  const bool TraceVariadicInputs =
+      TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && CallVariadicFrom &&
+      !CallVariadicFrom->empty() && Low.Blocks.size() > 1 &&
+      lowBlocksShowEveryEntry(CallRegisterBodyView(Low)) &&
+      llvm::none_of(Low.Blocks, [](const LowBlock &B) {
+        return !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty();
+      });
   const auto KeepVariadicArguments = [&](va_t Target, bool Tail,
                                          const CallSetupState &State) {
-    if (Low.Blocks.size() != 1 && (!Tail || VariadicTail != Target))
+    if (Low.Blocks.size() != 1 &&
+        (Tail ? VariadicTail != Target : !TraceVariadicInputs))
       return;
     const auto From = CallVariadicFrom->find(Target);
     if (From == CallVariadicFrom->end() || From->second <= 0 ||

@@ -157,6 +157,90 @@ TEST(CallRegisterUnread, AVariadicHomeNeedsTheWholeIncomingWord) {
   EXPECT_FALSE(Settle().count(Wrapper));
 }
 
+TEST(CallRegisterUnread, EveryPathMustPrepareTheVariadicWords) {
+  constexpr va_t Caller = 0x1000, Wrapper = 0x2000, Target = 0x3000;
+  constexpr unsigned First = x86reg::RDX / 8, Middle = x86reg::R8 / 8,
+                     Last = x86reg::R9 / 8;
+  constexpr GPRFamilyMask Words = (GPRFamilyMask{1} << First) |
+                                  (GPRFamilyMask{1} << Middle) |
+                                  (GPRFamilyMask{1} << Last);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  X64ArgumentReads Reads(Image, {});
+  LocalRegisterEffect Calls, HandsOn, Homes;
+  Calls.BodyUnknown = HandsOn.BodyUnknown = false;
+  Calls.Blocks.resize(4);
+  auto &Blocks = Calls.Blocks;
+  Blocks[0].Succs = {1, 2};
+  Blocks[1].Succs = Blocks[2].Succs = {3};
+  Blocks[1].Steps.resize(1);
+  Blocks[2].Steps.resize(2);
+  Blocks[1].Steps[0].Kills = Blocks[2].Steps[0].Kills = Words;
+  Blocks[3].Steps.resize(1);
+  Blocks[3].Steps[0].Callee = Wrapper;
+  auto &Body = HandsOn.Blocks;
+  Body.resize(2);
+  Body[0].Succs = {1};
+  Body[0].Steps.resize(1);
+  Body[1].Steps.resize(1);
+  Body[1].Steps[0].Callee = Target;
+  HandsOn.Callees.insert(Target);
+  HandsOn.StackArgs = HandsOn.ExactStackArgs = 5;
+  Homes.VariadicFrom = 1;
+  const LocalRegisterEffectRefs Effects{
+      {Caller, &Calls}, {Wrapper, &HandsOn}, {Target, &Homes}};
+  const auto Settle = [&] { return settleX64HomeSpills(Effects, Reads); };
+  const auto Settled = Settle();
+  ASSERT_TRUE(Settled.count(Wrapper));
+  const auto &Result = Settled.at(Wrapper).Blocks;
+  for (const unsigned Family : {First, Middle, Last}) {
+    EXPECT_EQ(Result[1].Steps[0].Reads[Family], 8);
+    EXPECT_EQ(Result[0].Steps[0].Reads[Family], 0);
+    EXPECT_EQ(Body[1].Steps[0].Reads[Family], 0);
+  }
+  Blocks[2].Steps[0].Kills &= ~(GPRFamilyMask{1} << Middle);
+  Blocks[2].Steps[1].LowWrites[Middle] = 1;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Blocks[2].Steps[0].Kills = Words;
+  EXPECT_TRUE(Settle().count(Wrapper));
+  Blocks[2].Steps[1].UnknownCall = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  // A call on a backedge invalidates a setup on the first iteration.
+  Blocks[0].Succs = {1};
+  Blocks[0].Steps = Blocks[1].Steps;
+  Blocks[1].Steps.clear();
+  Blocks[1].Succs = {3, 2};
+  Blocks[2].Steps[0].Kills = 0;
+  Blocks[2].Succs = {1};
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Blocks[2].Steps[1].UnknownCall = false;
+  EXPECT_TRUE(Settle().count(Wrapper));
+  Calls.UnknownObservers = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Calls.UnknownObservers = false;
+  HandsOn.BodyUnknown = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  HandsOn.BodyUnknown = false;
+  Body[0].Steps[0].LowWrites[First] = 1;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  Body[0].Steps[0].LowWrites[First] = 0;
+  Body[0].Steps[0].UnknownCall = true;
+  EXPECT_FALSE(Settle().count(Wrapper));
+  // The wrapper can call the same prologue in either arm. Record both
+  // sites, and never reuse entry words after a call on the same arm.
+  Body[0].Steps[0].UnknownCall = false;
+  Body[0].Succs = {1, 2};
+  Body.push_back(Body[1]);
+  Body[1].Steps.push_back(Body[2].Steps.front());
+  const auto Fork = Settle();
+  ASSERT_TRUE(Fork.count(Wrapper));
+  const auto &Arms = Fork.at(Wrapper).Blocks;
+  EXPECT_EQ(Arms[1].Steps[0].Reads[First], 8);
+  EXPECT_EQ(Arms[1].Steps[1].Reads[First], 0);
+  EXPECT_EQ(Arms[2].Steps[0].Reads[First], 8);
+}
+
 TEST(CallRegisterUnread, I386HighResultNeedsAFullWriteOnEveryPath) {
   // Branch after a call. Both arms write EDX, but neither a DX write nor
   // a read of the high byte on the other arm proves the incoming word dead.

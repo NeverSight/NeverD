@@ -34,11 +34,16 @@ enum ArgumentOrigin : uint8_t {
 /// The origins of each register, in the order it was asked for.
 using ArgumentOrigins = llvm::SmallVector<uint8_t, 8>;
 
-/// For each direct call, report the families redefined in full in its own
-/// block since the preceding call. This also covers blocks entered by the
-/// runtime, where no ordinary predecessor need supply a register.
+/// Independent entries and exceptional transfers can bypass ordinary edges.
+inline bool canTraceRegisterSetups(const LocalRegisterEffect &Effect) {
+  return !Effect.Incomplete && !Effect.BodyUnknown && !Effect.UnknownObservers;
+}
+
+/// For each direct call, report the families redefined in full since the
+/// preceding call on every path. Count only writes in the calling block
+/// when the runtime could enter it independently.
 void visitWholeRegisterSetups(
-    llvm::ArrayRef<RegisterBlock> Blocks,
+    const LocalRegisterEffect &Effect,
     llvm::function_ref<void(const RegisterStep &, GPRFamilyMask)> Visit);
 
 /// Tells \p Visit each step of \p Blocks some way from their entry reaches,

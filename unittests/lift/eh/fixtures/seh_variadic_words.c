@@ -14,6 +14,8 @@ extern Word short_chain(unsigned Unused, Word A);
 extern Word relay_words(unsigned Count, ...);
 extern Word six(unsigned Unused, Word A, Word B, Word C, Word D, Word E,
                 Word F);
+extern Word split_setup(void);
+extern Word split_wrap(unsigned Unused, Word A, Word B, Word C, Word D);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -63,6 +65,9 @@ int main(void) {
   Word Deep = six(0, 0x100000003ULL, 0x300000007ULL, 0x50000000dULL,
                   0x700000013ULL, 0xb00000017ULL, 0x110000001dULL);
   printf("%u %u %u\n", Direct, (unsigned)Deep, (unsigned)(Deep >> 32));
+  unsigned Prepared = (unsigned)split_setup();
+  unsigned Passed = (unsigned)split_wrap(0, 2, 3, 5, 7);
+  printf("%u %u\n", Prepared, Passed);
   return 0;
 }
 

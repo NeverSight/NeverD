@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -513,8 +514,8 @@ public:
     return false;
   }
 
-  struct HomeCall {
-    size_t Step;
+  struct HomeCalls {
+    llvm::SmallPtrSet<const RegisterStep *, 2> Sites;
     llvm::ArrayRef<unsigned> Families;
   };
 
@@ -522,11 +523,12 @@ public:
   /// an incoming stack argument takes all earlier positions. When it leaves
   /// the entire unnamed register suffix in place and its own callers prepare
   /// those words, the prologue reads them on the wrapper's behalf.
-  std::optional<HomeCall> handedToHomes(va_t Entry,
-                                        const LocalRegisterEffect &Effect) {
+  std::optional<HomeCalls> handedToHomes(va_t Entry,
+                                         const LocalRegisterEffect &Effect) {
     if (Effect.Incomplete || Effect.UnknownEntryReads ||
         Effect.UnknownStackReads || Effect.ExactStackArgs <= 0 ||
-        Effect.VariadicFrom >= 0 || Effect.Blocks.size() != 1 ||
+        Effect.VariadicFrom >= 0 ||
+        (Effect.Blocks.size() != 1 && !canTraceRegisterSetups(Effect)) ||
         Effect.Callees.size() != 1)
       return std::nullopt;
     const auto Target = Effects.find(*Effect.Callees.begin());
@@ -542,7 +544,8 @@ public:
           return !((Known.Prepared >> Family) & 1);
         }))
       return std::nullopt;
-    std::optional<HomeCall> Call;
+    HomeCalls Found;
+    Found.Families = Suffix;
     visitArgumentOrigins(
         Effect.Blocks, Families,
         [](const RegisterStep &) { return ~GPRFamilyMask{0}; },
@@ -550,12 +553,12 @@ public:
           if (Step.Callee == Target->first && !Step.FixedArguments &&
               !Step.TailCallee &&
               llvm::all_of(llvm::ArrayRef(Origins).drop_front(First),
-                           [](uint8_t O) { return O == EntryValue; })) {
-            const auto &Steps = Effect.Blocks.front().Steps;
-            Call = HomeCall{static_cast<size_t>(&Step - Steps.data()), Suffix};
-          }
+                           [](uint8_t O) { return O == EntryValue; }))
+            Found.Sites.insert(&Step);
         });
-    return Call;
+    if (Found.Sites.empty())
+      return std::nullopt;
+    return Found;
   }
 
 private:
@@ -568,7 +571,7 @@ private:
     if (Callers.empty())
       for (const auto &[Caller, Effect] : Effects)
         visitWholeRegisterSetups(
-            Effect->Blocks, [&](const RegisterStep &Step, GPRFamilyMask Set) {
+            *Effect, [&](const RegisterStep &Step, GPRFamilyMask Set) {
               auto &Known = Callers[Step.Callee];
               Known.Prepared &= Effect->Incomplete || Step.FixedArguments
                                     ? GPRFamilyMask{0}
@@ -636,11 +639,14 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
   ArgumentRegisterCalls Calls(Effects);
   for (const auto &[Entry, Effect] : Effects) {
     LocalRegisterEffect *Changed = nullptr;
-    if (auto Call = Calls.handedToHomes(Entry, *Effect)) {
+    if (auto Homes = Calls.handedToHomes(Entry, *Effect)) {
       Changed = &Settled.emplace(Entry, *Effect).first->second;
-      auto &Step = Changed->Blocks.front().Steps[Call->Step];
-      for (unsigned Family : Call->Families)
-        Step.Reads[Family] = getTargetRegInfo(Arch::X64).FullRegWidth;
+      for (auto [B, Block] : llvm::enumerate(Effect->Blocks))
+        for (auto [I, Step] : llvm::enumerate(Block.Steps))
+          if (Homes->Sites.contains(&Step))
+            for (unsigned Family : Homes->Families)
+              Changed->Blocks[B].Steps[I].Reads[Family] =
+                  getTargetRegInfo(Arch::X64).FullRegWidth;
     }
     for (size_t I = 0; I < Effect->SlotReads.size(); ++I) {
       const StackSlotArgumentRead &Slot = Effect->SlotReads[I];
