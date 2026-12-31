@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <utility>
 #if defined(__x86_64__) || defined(_M_X64)
+#include <smmintrin.h>
 #include <tmmintrin.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -65,6 +66,13 @@ RegisterValue scalarResult(Operation Op, const Input &I, unsigned Control) {
   const llvm::APInt Right(VectorBytes * CHAR_BIT, llvm::ArrayRef(I.Right));
   auto Result = Right;
   switch (Op) {
+  case Operation::PBLENDW:
+    for (unsigned Lane = 0; Lane < VectorBytes / sizeof(uint16_t); ++Lane)
+      if (!(Control & (1u << Lane))) {
+        const unsigned Bits = sizeof(uint16_t) * CHAR_BIT;
+        Result.insertBits(Left.extractBits(Bits, Lane * Bits), Lane * Bits);
+      }
+    break;
   case Operation::PSHUFB:
     for (unsigned Lane = 0; Lane < VectorBytes; ++Lane) {
       const auto Mask = Right.extractBitsAsZExtValue(CHAR_BIT, Lane * CHAR_BIT);
@@ -141,6 +149,22 @@ __attribute__((target("ssse3")))
 __m128i shuffleBytes(__m128i Left, __m128i Right) {
   return _mm_shuffle_epi8(Left, Right);
 }
+bool hasNativeWordBlend() {
+#if defined(_MSC_VER)
+  int Registers[4]{};
+  __cpuid(Registers, 1);
+  return (Registers[2] & (1 << 19)) != 0;
+#else
+  return __builtin_cpu_supports("sse4.1");
+#endif
+}
+template <size_t Control>
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((target("sse4.1")))
+#endif
+__m128i blendWords(__m128i Left, __m128i Right) {
+  return _mm_blend_epi16(Left, Right, Control);
+}
 template <size_t Control>
 RegisterValue nativeResult(Operation Op, const Input &I) {
   const auto Left =
@@ -149,6 +173,9 @@ RegisterValue nativeResult(Operation Op, const Input &I) {
       _mm_loadu_si128(reinterpret_cast<const __m128i *>(I.Right.data()));
   __m128i Result{};
   switch (Op) {
+  case Operation::PBLENDW:
+    Result = blendWords<Control>(Left, Right);
+    break;
   case Operation::PSHUFB:
     Result = shuffleBytes(Left, Right);
     break;
@@ -202,7 +229,8 @@ TEST(X64ShuffleOracle, AllControlsMatchScalarLaneSelection) {
   constexpr auto Functions =
       nativeFunctions(std::make_index_sequence<unsigned(UINT8_MAX) + 1>{});
   for (const auto &S : Shuffles) {
-    if (S.Kind == Operation::PSHUFB && !hasNativeByteShuffle())
+    if ((S.Kind == Operation::PSHUFB && !hasNativeByteShuffle()) ||
+        (S.Kind == Operation::PBLENDW && !hasNativeWordBlend()))
       continue;
     for (const auto &I : Inputs)
       for (unsigned Control = 0;
@@ -232,6 +260,8 @@ std::vector<uint8_t> instruction(const Shuffle &S, unsigned Control,
   Bytes.push_back(OpcodeMap);
   if (S.Kind == Operation::PSHUFB)
     Bytes.push_back(ByteShuffleMap);
+  if (S.Kind == Operation::PBLENDW)
+    Bytes.push_back(WordBlendMap);
   Bytes.push_back(S.Opcode);
   Bytes.push_back(
       ((Destination & RegisterFieldMask) << RegisterFieldBits) |
