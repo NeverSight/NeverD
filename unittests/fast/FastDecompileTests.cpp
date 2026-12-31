@@ -11711,6 +11711,7 @@ TEST(FastDecompile, PaddedCarryChainUsesTheDecodedInstructionLength) {
   const auto &Page = Out.Functions.front();
   ASSERT_EQ(Page.Instructions.size(), 4u);
   EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 9);
+  EXPECT_FALSE(Page.Partial);
   EXPECT_EQ(Page.Text.find("Partial listing"), std::string::npos) << Page.Text;
   EXPECT_NE(Page.Text.find("rcx"), std::string::npos) << Page.Text;
   EXPECT_EQ(Page.Text.find("__unknown_after"), std::string::npos) << Page.Text;
@@ -11742,6 +11743,7 @@ TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
   ASSERT_EQ(Out.Functions.size(), 1u);
   const auto &Page = Out.Functions.front();
   EXPECT_EQ(Out.Heading + Page.Text, Text);
+  EXPECT_TRUE(Page.Partial);
   EXPECT_TRUE(Page.LeftOut.empty());
   ASSERT_EQ(Page.Instructions.size(), 4u);
   llvm::SmallVector<llvm::StringRef, 16> Lines;

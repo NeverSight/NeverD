@@ -673,6 +673,7 @@ TEST(FastX86Windows, KeepsOnlyTheDecodedUnsupportedEntryInstruction) {
   ASSERT_EQ(View.Functions.size(), 2u);
   const auto &Page = View.Functions.front();
   ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_TRUE(Page.Partial);
   EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos);
   EXPECT_NE(Page.Text.find("__asm__(\".byte 0xF, 0x1, 0xC1\")"),
             std::string::npos)
@@ -681,6 +682,7 @@ TEST(FastX86Windows, KeepsOnlyTheDecodedUnsupportedEntryInstruction) {
   EXPECT_EQ(Page.Text.find("return "), std::string::npos);
   ASSERT_EQ(Page.Instructions.size(), 1u);
   EXPECT_EQ(Page.Instructions.front().first, Text);
+  EXPECT_FALSE(View.Functions.back().Partial);
   EXPECT_FALSE(View.Functions.back().LeftOut.empty());
   std::string Walk;
   llvm::raw_string_ostream OS(Walk);
@@ -2853,6 +2855,14 @@ TEST(FastX86Windows, TracksDuplicatedTopAndReportsAMissingInputOnlyInListings) {
       << Partial;
   EXPECT_EQ(Partial.find("nd_fixture_27(long double"), std::string::npos)
       << Partial;
+  // The missing argument belongs to the caller. Its callee still has
+  // a complete listing, even when both appear on the same output stream.
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  EXPECT_TRUE(View.Functions.front().Partial);
+  EXPECT_FALSE(View.Functions.back().Partial);
   std::string Walk;
   llvm::raw_string_ostream OS(Walk);
   ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));

@@ -8023,6 +8023,7 @@ llvm::Error run(const BinaryImage &Image,
             (*Maps)[I].Positions.clear();
           }
           Page->LeftOut.clear();
+          Page->Partial = false;
         }
         std::string &Output = Page ? Page->Text : Text[I];
         // However the function's turn ends, its text is finished for now.
@@ -8082,7 +8083,10 @@ llvm::Error run(const BinaryImage &Image,
           AssemblyExits.fetch_add(1, std::memory_order_relaxed);
         if (First && (W.hasRuntimeJump() || W.function().AssemblyExit))
           RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
-        if (First && W.needsPartialListingNote())
+        const bool IsPartial = W.needsPartialListingNote();
+        if (Page)
+          Page->Partial = IsPartial;
+        if (First && IsPartial)
           Partial.fetch_add(1, std::memory_order_relaxed);
         Insns +=
             W.function().Instructions.size() - W.function().MissingInstructions;

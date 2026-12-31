@@ -76,6 +76,9 @@ struct FastFunctionText {
   std::vector<std::pair<va_t, uint32_t>> Instructions;
   /// Why the function is left out; empty where it is written.
   std::string LeftOut;
+  /// This listing contributes to the partial count in the heading. A
+  /// function left out entirely has a reason in LeftOut instead.
+  bool Partial = false;
 };
 
 /// What fastDecompile() writes, function by function.

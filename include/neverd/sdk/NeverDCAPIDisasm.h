@@ -551,8 +551,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// facts. The fast-preview representation tries a single native body under
 /// an instruction limit, returning function_only true on a preview or
 /// "needs_full_fast_analysis" and no rows if unavailable. Neither local
-/// representation supplies the whole-program cache. A line too large for
-/// one page fails the request instead of repeating the offset. Each
+/// representation supplies the whole-program cache. Each page of a partial
+/// fast listing reports partial:true, even on the last page. The complete
+/// flag refers only to pagination. A function with no listing reports
+/// left_out with the reason. A line too large for one page fails the
+/// request instead of repeating the offset. Each
 /// row of a line that starts a statement has kind "statement", mapping_status
 /// "instruction_anchor", and first the address of the instruction the
 /// statement was made from, then those of the function's other instructions

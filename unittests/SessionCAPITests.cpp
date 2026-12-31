@@ -4141,6 +4141,37 @@ TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
       Whole);
 }
 
+TEST_F(SessionCAPITest, FastPagesDistinguishPartialRecoveryFromPagination) {
+  // A complete move followed by the first byte of a two-byte opcode.
+  constexpr std::string_view Code("\xb8\x07\0\0\0\x0f", 6);
+  const auto Input =
+      write("short-tail.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Check = [&](const char *Stage) {
+    SCOPED_TRACE(Stage);
+    for (size_t Offset : {0u, 1u}) {
+      SCOPED_TRACE(Offset);
+      const auto Page = takeString(
+          neverd_ir_view_json(Session, Entry, Stage, Offset, Offset ? 32 : 1));
+      auto Parsed = llvm::json::parse(Page);
+      ASSERT_TRUE(bool(Parsed)) << Page;
+      const auto *Object = Parsed->getAsObject();
+      ASSERT_TRUE(Object);
+      EXPECT_EQ(Object->getBoolean("complete"), Offset != 0);
+      EXPECT_EQ(Object->getBoolean("partial"), true);
+      EXPECT_FALSE(Object->get("left_out"));
+    }
+  };
+  Check("fast-preview");
+  Check("fast-local");
+  ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
+  EXPECT_FALSE(neverd::sdk::toSession(Session)->FastView->Complete);
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  Check("fast");
+  Check("fast-bounded");
+}
+
 TEST_F(SessionCAPITest, FastPreviewDoesNotAnswerExactReads) {
   const auto Input = write("preview.elf", makeNativeELF(false));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
@@ -4156,6 +4187,7 @@ TEST_F(SessionCAPITest, FastPreviewDoesNotAnswerExactReads) {
   ASSERT_TRUE(bool(Parsed)) << Preview;
   const auto *Object = Parsed->getAsObject();
   ASSERT_TRUE(Object);
+  EXPECT_FALSE(Object->get("partial"));
   EXPECT_EQ(Object->getBoolean("function_only"), true);
   EXPECT_NE(Preview.find("return 7;"), std::string::npos);
   EXPECT_NE(Page("fast-preview", 1).find("return 7;"), std::string::npos);

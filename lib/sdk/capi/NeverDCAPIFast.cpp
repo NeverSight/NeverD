@@ -545,6 +545,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     else
       J.attribute("next_offset", static_cast<int64_t>(End));
     J.attribute("offset", static_cast<int64_t>(Offset));
+    if (Function.Partial)
+      J.attribute("partial", true);
     J.attribute("provenance_complete", false);
     J.attribute("representation", "fast");
     J.attributeArray("rows", [&] {
