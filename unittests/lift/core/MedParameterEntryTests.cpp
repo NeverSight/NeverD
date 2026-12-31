@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -227,4 +228,97 @@ TEST(MedParameterEntry, UnmaterializedForwardersKeepDistinctSlots) {
                     Bytes == 8 ? Types[I]->Pointee->SourceName : "");
         }
     }
+}
+
+TEST(MedParameterEntry, ACheckedTableIndexIsNotTheBaseOfTheByteRead) {
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  MedVar Index;
+  Index.Kind = MedVar::Reg;
+  Index.RegOff = TRI.IntParamRegs[0];
+  Index.Id = 1;
+  Index.Size = TRI.PointerSize;
+  Index.TheArch = Arch::ARM;
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.Params = {Index};
+  F.Params.front().Kind = MedVar::Param;
+  auto &B = F.Blocks.emplace_back();
+  B.Id = 0;
+  MedOp Add;
+  Add.Addr = 0x1010;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output.Kind = MedVar::Temp;
+  Add.Output.Size = Index.Size;
+  Add.Output.Id = 2;
+  Add.addInput(MedVar::makeConst(0x1018, Index.Size));
+  Add.addInput(Index);
+  MedOp Load;
+  Load.Addr = Add.Addr;
+  Load.Opcode = NdOp::LOAD;
+  Load.OriginSeq = 3;
+  Load.Output.Kind = MedVar::Temp;
+  Load.Output.Id = 3;
+  Load.Output.Size = 1;
+  Load.addInput(Add.Output);
+  MedOp Branch;
+  Branch.Addr = 0x1014;
+  Branch.Opcode = NdOp::INDIR_BR;
+  Branch.addInput(Load.Output);
+  B.Ops = {Add, Load, Branch};
+  auto &Table = F.JumpTables.emplace_back();
+  Table.InsnAddr = Branch.Addr;
+  Table.HasBaseAddr = true;
+  Table.BaseAddr = 0x1018;
+  Table.IndexDomainAuthenticated = true;
+  Table.Targets = {0x101c, 0x1028, 0x1028};
+  Table.TableLoadAddr = Load.Addr;
+  Table.EntrySize = Table.EntryStride = Load.Output.Size;
+  Table.AuthenticatedTableLoads.push_back(
+      {Load.Addr, Load.OriginSeq, Load.Output.Size});
+  F.SwitchSelectorPlans[{Branch.Addr, B.Id}].Selector = Index;
+
+  auto Check = [&](auto Change, NdTypeKind Expected = NdTypeKind::Ptr) {
+    auto Copy = F;
+    Change(Copy);
+    refreshInferredMedParameters(Copy, Arch::ARM);
+    ASSERT_EQ(Copy.TypedParams.size(), 1u);
+    EXPECT_EQ(Copy.TypedParams.front().Type->Kind, Expected);
+    EXPECT_EQ(detectPtrParamRegs(Copy).count(Index.RegOff),
+              Expected == NdTypeKind::Ptr ? 1u : 0u);
+    // The HighIR converter can see either entry registers or already
+    // materialized parameters. Keep the same operand identity in both.
+    for (auto &Op : Copy.Blocks.front().Ops)
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I] == Index)
+          Op.Inputs[I].Kind = MedVar::Param;
+    for (auto &[Key, Plan] : Copy.SwitchSelectorPlans)
+      Plan.Selector.Kind = MedVar::Param;
+    EXPECT_EQ(detectPtrParamIds(Copy).count(Index.Id),
+              Expected == NdTypeKind::Ptr ? 1u : 0u);
+  };
+  Check([](MedFunc &) {}, NdTypeKind::Int);
+  Check([](MedFunc &C) {
+    C.JumpTables.front().IndexDomainAuthenticated = false;
+  });
+  Check([](MedFunc &C) { C.JumpTables.front().MutatedUnsafe = true; });
+  Check([](MedFunc &C) { C.JumpTables.front().AnalysisOnly = true; });
+  Check([](MedFunc &C) { C.SwitchSelectorPlans.clear(); });
+  Check([](MedFunc &C) {
+    ++C.SwitchSelectorPlans.begin()->second.Selector.SSAVer;
+  });
+  Check([](MedFunc &C) { ++C.Blocks.front().Ops[1].OriginSeq; });
+  Check([&](MedFunc &C) {
+    auto &Ops = C.Blocks.front().Ops;
+    Ops.insert(Ops.begin(), Load);
+  });
+  // A separate dereference of the same incoming register still has a
+  // pointer operand, even if the dispatch uses it as an integer too.
+  Check([&](MedFunc &C) {
+    auto Other = Load;
+    Other.Addr = 0x1000;
+    Other.Output.Id = 4;
+    Other.Inputs[0] = Index;
+    auto &Ops = C.Blocks.front().Ops;
+    Ops.insert(Ops.begin(), Other);
+  });
 }

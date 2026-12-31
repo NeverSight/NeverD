@@ -13,11 +13,13 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/med/MedDispatchSlots.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86AddressIndex.h"
 #include "neverd/ir/med/X86/X86NativeMemory.h"
 
 #include <functional>
+#include <optional>
 #include <set>
 #include <unordered_set>
 
@@ -84,6 +86,10 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
   for (auto &S : Func.Body)
     ScanStmt(S);
 
+  std::optional<MedByteTableIndices> TableIndices;
+  if (CurMed && !CurMed->SwitchSelectorPlans.empty())
+    TableIndices.emplace(*CurMed);
+
   std::set<int> AddrParams;
   std::set<uint64_t> PhysicalAddressRegisters;
   std::set<int> PhysicalAddressParams;
@@ -139,8 +145,14 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Load &&
         !S.Dst->Operands.empty())
       NoteAddress(S.Dst->Operands[0]);
-    if (S.Val && S.Val->Kind == ExprKind::Load && !S.Val->Operands.empty())
-      NoteAddress(S.Val->Operands[0]);
+    if (S.Val && S.Val->Kind == ExprKind::Load && !S.Val->Operands.empty()) {
+      // The switch takes its index directly. Until the now unused load is
+      // dropped, its table address must not retype the index as a pointer.
+      if (!TableIndices || S.Kind != StmtKind::Assign || !S.Dst ||
+          S.Dst->Kind != ExprKind::Var ||
+          !TableIndices->isReadResult(S.Addr, S.Dst->Var))
+        NoteAddress(S.Val->Operands[0]);
+    }
     for (const HighStmt &Inner : S.Body)
       NoteStmt(Inner);
     for (const HighStmt &Inner : S.ElseBody)
@@ -239,7 +251,8 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
   for (const auto &Value : x86PhysicalAddressInputValues(Med))
     if (Value.Kind == MedVar::Reg && Value.Id >= 0 && Value.SSAVer == 0)
       RawAddressRegs.insert(Value.RegOff);
-  auto recordAddressRegs = [&](const MedVar &AddrVar,
+  const MedByteTableIndices TableIndices(Med);
+  auto recordAddressRegs = [&](const MedOp &Read, const MedVar &AddrVar,
                                std::set<uint64_t> &Roles) {
     if (AddrVar.Kind == MedVar::Reg && AddrVar.Id >= 0 && AddrVar.SSAVer == 0)
       Roles.insert(AddrVar.RegOff);
@@ -251,13 +264,14 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
       return;
     for (uint8_t I = 0; I < DIt->second->NumInputs; ++I)
       if (DIt->second->Inputs[I].Kind == MedVar::Reg &&
+          !TableIndices.isIndex(Read, DIt->second->Inputs[I]) &&
           DIt->second->Inputs[I].SSAVer == 0)
         Roles.insert(DIt->second->Inputs[I].RegOff);
   };
   for (auto &Blk : Med.Blocks) {
     for (auto &Op : Blk.Ops) {
       if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressRegs(Address, PtrRegs);
+            recordAddressRegs(Op, Address, PtrRegs);
           }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
@@ -281,7 +295,7 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
                    static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
         MemoryAddress = &Op.Inputs[1];
       if (MemoryAddress) {
-        recordAddressRegs(*MemoryAddress,
+        recordAddressRegs(Op, *MemoryAddress,
                           Op.MemoryAddressSpace ==
                                       NdMemoryAddressSpace::Default &&
                                   !x86NativeMemoryHasSegmentOffset(Op)
@@ -310,7 +324,8 @@ std::set<int> detectPtrParamIds(const MedFunc &Med) {
   for (const auto &Value : x86PhysicalAddressInputValues(Med))
     if (Value.Kind == MedVar::Param && Value.SSAVer == 0)
       PhysicalAddressParams.insert(Value.Id);
-  auto recordAddressParams = [&](const MedVar &AddrVar) {
+  const MedByteTableIndices TableIndices(Med);
+  auto recordAddressParams = [&](const MedOp &Read, const MedVar &AddrVar) {
     if (AddrVar.Kind == MedVar::Param && AddrVar.SSAVer == 0)
       PtrParams.insert(AddrVar.Id);
     if (AddrVar.Kind != MedVar::Temp || AddrVar.Id < 0)
@@ -322,12 +337,15 @@ std::set<int> detectPtrParamIds(const MedFunc &Med) {
     if (Def.Opcode != NdOp::INT_ADD && Def.Opcode != NdOp::COPY)
       return;
     for (uint8_t I = 0; I < Def.NumInputs; ++I)
-      if (Def.Inputs[I].Kind == MedVar::Param && Def.Inputs[I].SSAVer == 0)
+      if (Def.Inputs[I].Kind == MedVar::Param && Def.Inputs[I].SSAVer == 0 &&
+          !TableIndices.isIndex(Read, Def.Inputs[I]))
         PtrParams.insert(Def.Inputs[I].Id);
   };
   for (const MedBlock &Blk : Med.Blocks) {
     for (const MedOp &Op : Blk.Ops) {
-      if (visitOriginalMemoryPointerInputs(Op, recordAddressParams))
+      if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
+            recordAddressParams(Op, Address);
+          }))
         continue;
       const MedVar *MemoryAddress = nullptr;
       if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||
@@ -343,7 +361,7 @@ std::set<int> detectPtrParamIds(const MedFunc &Med) {
       if (MemoryAddress &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           !x86NativeMemoryHasSegmentOffset(Op))
-        recordAddressParams(*MemoryAddress);
+        recordAddressParams(Op, *MemoryAddress);
     }
   }
   for (int Id : PhysicalAddressParams)

@@ -26,6 +26,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
+#include "neverd/ir/med/MedDispatchSlots.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
@@ -2314,7 +2315,8 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
   for (const auto &Value : x86AddressIndexValues(Func))
     if (auto Index = EntryValues.parameterIndex(Value))
       IndexParameters.insert(*Index);
-  auto recordAddressLiveIns = [&](const MedVar &AddrVar,
+  const MedByteTableIndices TableIndices(Func);
+  auto recordAddressLiveIns = [&](const MedOp &Read, const MedVar &AddrVar,
                                   std::set<size_t> &Roles) {
     if (auto Index = EntryValues.parameterIndex(AddrVar))
       Roles.insert(*Index);
@@ -2324,14 +2326,18 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     if (Dit == DefMap.end() || Dit->second->Opcode != NdOp::INT_ADD ||
         Dit->second->NumInputs < 2)
       return;
-    for (uint8_t I = 0; I < Dit->second->NumInputs; ++I)
-      if (auto Index = EntryValues.parameterIndex(Dit->second->Inputs[I]))
+    for (uint8_t I = 0; I < Dit->second->NumInputs; ++I) {
+      const auto &Input = Dit->second->Inputs[I];
+      if (TableIndices.isIndex(Read, Input))
+        continue;
+      if (auto Index = EntryValues.parameterIndex(Input))
         Roles.insert(*Index);
+    }
   };
   for (const auto &Blk : Func.Blocks) {
     for (const auto &Op : Blk.Ops) {
       if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressLiveIns(Address, PtrParameters);
+            recordAddressLiveIns(Op, Address, PtrParameters);
           }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
@@ -2353,7 +2359,7 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                    static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
         MemoryAddress = &Op.Inputs[1];
       if (MemoryAddress) {
-        recordAddressLiveIns(*MemoryAddress,
+        recordAddressLiveIns(Op, *MemoryAddress,
                              Op.MemoryAddressSpace ==
                                          NdMemoryAddressSpace::Default &&
                                      !x86NativeMemoryHasSegmentOffset(Op)

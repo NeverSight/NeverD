@@ -122,6 +122,89 @@ static bool isAArch64SlotLoad(const JumpTable &Table, const MedOp &Op,
              JumpTableOpOccurrence{Op.Addr, Op.OriginSeq, Op.Output.Size}) == 1;
 }
 
+// In a byte table the selector can reach the address addition without
+// a scale. Only the matched load consumes that operand as an index.
+// An unrelated dereference of the same value is still a pointer use.
+MedByteTableIndices::MedByteTableIndices(const MedFunc &Func) {
+  if (Func.SwitchSelectorPlans.empty())
+    return;
+  struct Candidate {
+    va_t Branch;
+    const MedOp *Read = nullptr;
+    const MedVar *Index = nullptr;
+  };
+  std::map<JumpTableOpOccurrence, Candidate> Candidates;
+  for (const auto &Table : Func.JumpTables) {
+    if (Table.AnalysisOnly || !Table.IndexDomainAuthenticated ||
+        Table.MutatedUnsafe || Table.OriginalAddressSelector ||
+        !Table.HasBaseAddr || Table.EntrySize != sizeof(uint8_t) ||
+        Table.EntryStride != Table.EntrySize ||
+        Table.AuthenticatedTableLoads.size() != 1 ||
+        Func.UnsafeIndirectBranchAddresses.count(Table.InsnAddr))
+      continue;
+    const auto &Load = Table.AuthenticatedTableLoads.front();
+    if (Load.Addr == InvalidVA || Load.Addr != Table.TableLoadAddr ||
+        Load.Seq < 0 || Load.Size != Table.EntrySize)
+      continue;
+    auto [It, Added] = Candidates.try_emplace(Load, Candidate{Table.InsnAddr});
+    if (!Added)
+      It->second.Branch = InvalidVA;
+  }
+  if (Candidates.empty())
+    return;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::LOAD)
+        continue;
+      auto It = Candidates.find({Op.Addr, Op.OriginSeq, Op.Output.Size});
+      if (It == Candidates.end())
+        continue;
+      auto &Match = It->second;
+      if (Match.Read) {
+        Match.Index = nullptr;
+        continue;
+      }
+      Match.Read = &Op;
+      const auto &Branch = Block.Ops.back();
+      if (Op.Dead || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Branch.Dead || Branch.Opcode != NdOp::INDIR_BR ||
+          Match.Branch == InvalidVA || Branch.Addr != Match.Branch)
+        continue;
+      auto Plan = Func.SwitchSelectorPlans.find({Match.Branch, Block.Id});
+      if (Plan != Func.SwitchSelectorPlans.end() &&
+          Plan->second.PlanKind == MedSwitchSelectorPlan::Kind::Direct)
+        Match.Index = &Plan->second.Selector;
+    }
+  for (const auto &[Load, Match] : Candidates) {
+    if (!Match.Index)
+      continue;
+    auto [It, Added] =
+        Indices.try_emplace(Load.Addr, Binding{Match.Read, Match.Index});
+    if (!Added)
+      It->second = {};
+  }
+}
+
+bool MedByteTableIndices::isIndex(const MedOp &Read,
+                                  const MedVar &Input) const {
+  const auto It = Indices.find(Read.Addr);
+  if (It == Indices.end() || It->second.Read != &Read)
+    return false;
+  const auto &Index = *It->second.Index;
+  return Input == Index && Input.Size == Index.Size &&
+         Input.RegOff == Index.RegOff;
+}
+
+bool MedByteTableIndices::isReadResult(va_t Address,
+                                       const MedVar &Output) const {
+  const auto It = Indices.find(Address);
+  if (It == Indices.end() || !It->second.Read || Output.Id < 0)
+    return false;
+  const auto &Value = It->second.Read->Output;
+  return Output == Value && Output.Size == Value.Size &&
+         Output.RegOff == Value.RegOff;
+}
+
 /// The address instruction survives a switch as a separate machine read.
 /// Only a dense run indexed directly in slots gives that read a byte extent
 /// starting at the same constant base. A target count alone is not a bound.
