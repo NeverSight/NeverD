@@ -1047,6 +1047,9 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
                 PP.Output.SSAVer == ResVar.SSAVer && PP.NumInputs >= 2) {
               SelCmp.A = PP.Inputs[0];
               SelCmp.B = PP.Inputs[1];
+              SelCmp.FlagOpIndex = J;
+              SelCmp.SourceOpIndex = K;
+              SelCmp.Result = PP.Output;
               SelAndResult = PP.Output;
               SelIsTst = (PP.Opcode == NdOp::INT_AND);
               SelCmp.Valid = true;
@@ -1071,6 +1074,13 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
                                TRI))
         continue;
       if (condReadsConditionalFlag(Blk.Ops, static_cast<int>(I) - 1, CC, TRI))
+        continue;
+
+      // A later instruction may update just the flag used by this
+      // selection. Dead zero and sign results can leave an older
+      // comparison as the last visible subtraction.
+      if (!condFlagsComeFromCmp(Blk.Ops, static_cast<int>(I) - 1, CC, SelCmp,
+                                TRI))
         continue;
 
       MedVar CmpA, CmpB;
