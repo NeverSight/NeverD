@@ -31,6 +31,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
 #include "neverd/debug/UserPrototype.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -4309,6 +4310,38 @@ TEST(Win64CallContract, OpenDeclarationsRequireIntegerUsesAtEveryCall) {
     EXPECT_FALSE(C.contains(", typed_word)"));
     EXPECT_TRUE(C.contains("typed_word(uint32_t value)"));
   }
+}
+
+TEST(Win64CallContract, OpenCallsUseAttributesWithoutClangIdentity) {
+  auto Image =
+      makeImage({0xc3, 0xc3}, {{Text, "caller"}, {Text + 1, "open_words"}}, {});
+  HighFunc Caller;
+  Caller.Entry = Text;
+  Caller.Name = "caller";
+  Caller.ReturnType = NdType::makeVoid();
+  for (unsigned Count : {0u, 1u, 5u}) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "open_words", Text + 1,
+        std::vector<ExprPtr>(Count, HighExpr::makeConst(1, 4)));
+    Caller.Body.push_back(std::move(Call));
+  }
+
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  ASSERT_TRUE(llvm::StringRef(Source).contains(", open_words) __asm__("))
+      << Source;
+  // A compatible front end can advertise both attributes without defining
+  // Clang's identity macro. Open integer calls must still compile as C17.
+  source_call_execution_test::checkAssembly(
+      Source, {"--target=x86_64-pc-windows-msvc", "-ffreestanding", "-std=c17",
+               "-U__clang__", "-Werror=deprecated-non-prototype"});
 }
 
 TEST(Win64CallContract, MissingInteriorStackSlotCannotDiscardLaterArguments) {
@@ -11741,8 +11774,10 @@ TEST(Win64CallContract, ASmallRecordByReferenceBindsItsResultPointer) {
 }
 
 /// The C source of both views of the functions at \p Entries of \p Img.
+/// Check the caller's objects before a view chooses names or forwards loads.
 std::vector<std::pair<const char *, std::string>>
-bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
+bothViews(const BinaryImage &Img, const std::set<va_t> &Entries,
+          const std::vector<FrameRegion> &Objects = {}) {
   std::vector<std::pair<const char *, std::string>> Views;
   for (const bool LLVM : {false, true}) {
     llvm::LLVMContext Ctx;
@@ -11753,6 +11788,15 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
     Opts.SourceProjection = LLVM;
     const PipelineResult Lifted = Pipeline().run(Img, Ctx, Opts);
     EXPECT_TRUE(Lifted.Success) << Lifted.Error;
+    if (!Objects.empty()) {
+      SCOPED_TRACE(LLVM);
+      const auto Caller = llvm::find_if(
+          Lifted.MedFuncs, [](const MedFunc &F) { return F.Entry == Text; });
+      if (Caller == Lifted.MedFuncs.end() || !Caller->ObjectRegions)
+        ADD_FAILURE() << "Expected caller frame objects";
+      else
+        EXPECT_EQ(Caller->ObjectRegions->Regions, Objects);
+    }
     std::string Source;
     llvm::raw_string_ostream Out(Source);
     CEmitterOptions COptions;
@@ -11768,6 +11812,378 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
     Views.emplace_back(LLVM ? "LLVM-C" : "HighC", std::move(Source));
   }
   return Views;
+}
+
+/// A pushed nonvolatile, then a fixed allocation. The save bounds the
+/// locals only if both the unwind information and the hidden store agree.
+void describeSavedFrame(BinaryImage &Image, va_t Limit, unsigned Bytes) {
+  ExceptionFunction EH;
+  EH.CodeRange = {Text, Limit};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.UnwindVersion = 1;
+  EH.PrologueSize = 5;
+  UnwindOperation Allocation, Save;
+  Allocation.Kind = UnwindOperationKind::AllocateSmall;
+  Allocation.CodeOffset = 5;
+  Allocation.StackOffset = Bytes;
+  Save.Kind = UnwindOperationKind::PushNonVolatile;
+  Save.CodeOffset = 1;
+  Save.Register = 3;
+  EH.UnwindOperations = {Allocation, Save};
+  Image.ExceptionMetadata.Functions.push_back(std::move(EH));
+  Image.ExceptionMetadata.rebuildIndex();
+}
+
+TEST(Win64CallContract, FrameStorageDoesNotImplementTheSameArgumentTwice) {
+  // A borrowed two-field record after a fifth argument. Its first word
+  // and last word must stay 24 bytes apart. Either the caller or a callee
+  // can also read the slot through memory independently of that argument.
+  constexpr va_t Reader = Text + 0x50;
+  enum Shape { Argument, Reload, Borrow, StackRecord, StackBorrow };
+  for (Shape Kind : {Argument, Reload, Borrow, StackRecord, StackBorrow}) {
+    SCOPED_TRACE(int(Kind));
+    std::vector<uint8_t> Code(0x80, 0xCC);
+    std::vector<uint8_t> Caller{
+        0x53, 0x48, 0x83, 0xEC, 0x60,          // push rbx; sub rsp,60h
+        0xC7, 0x44, 0x24, 0x30, 11,   0, 0, 0, // record[0] = 11
+        0xC7, 0x44, 0x24, 0x48, 19,   0, 0, 0, // record[6] = 19
+        0x48, 0x8D, 0x4C, 0x24, 0x30,          // rcx = &record
+        0xBA, 1,    0,    0,    0,             // edx = 1
+        0x41, 0xB8, 2,    0,    0,    0,       // r8d = 2
+        0x41, 0xB9, 3,    0,    0,    0,       // r9d = 3
+        0xC7, 0x44, 0x24, 0x20, 7,    0, 0, 0, // fifth argument = 7
+        0xE8};
+    if (Kind == StackRecord || Kind == StackBorrow)
+      Caller.insert(Caller.end() - 1, {0x48, 0x89, 0x4C, 0x24, 0x28});
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    if (Kind == Reload)
+      Caller.insert(Caller.end(), {0x03, 0x44, 0x24, 0x20});
+    Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x60, 0x5B, 0xC3});
+    put(Code, Text, Caller);
+    std::vector<uint8_t> Sum{
+        0x8B, 0x01, 0x03, 0x41, 0x18, // eax = [rcx] + [rcx+24]
+        0x01, 0xD0, 0x44, 0x01, 0xC0, 0x44, 0x01, 0xC8, // + edx, r8d, r9d
+        0x03, 0x44, 0x24, 0x28};                        // add eax,[rsp+28h]
+    if (Kind == Borrow)
+      Sum.insert(Sum.end(), {0x03, 0x41, 0xF0}); // add eax,[rcx-16]
+    if (Kind == StackRecord || Kind == StackBorrow)
+      Sum.insert(Sum.end(), {0x4C, 0x8B, 0x54, 0x24, 0x30, // r10 = sixth
+                             0x41, 0x03, 0x42,
+                             uint8_t(Kind == StackBorrow ? 0xF0 : 0x18)});
+    Sum.push_back(0xC3);
+    put(Code, Reader, Sum);
+    auto Image =
+        makeImage(Code, {{Text, "send_record"}, {Reader, "sum_record"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x60);
+    // A caller reload needs the complete word in MedIR. Once it is separate
+    // from the borrowed record, LLVM can forward the stored value across
+    // the call. Check the regions here and the result below, not whether
+    // optimization kept a name for the temporary.
+    std::vector<FrameRegion> Objects;
+    if (Kind == Reload)
+      Objects = {{-72, -68}, {-56, -8}};
+    else if (Kind == Argument)
+      Objects = {{-56, -8}};
+    for (const auto &[Route, Source] :
+         bothViews(Image, {Text, Reader}, Objects)) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m38"), std::string::npos) << Source;
+      if (Kind == Argument || Kind == StackRecord) {
+        EXPECT_EQ(Source.find("var_m48"), std::string::npos) << Source;
+        EXPECT_EQ(Source.find("gap0["), std::string::npos) << Source;
+      } else if (Kind == Borrow || Kind == StackBorrow)
+        ASSERT_NE(Source.find("var_m48"), std::string::npos) << Source;
+      const int Expected = Kind == Argument      ? 43
+                           : Kind == StackRecord ? 62
+                                                 : 50;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)send_record() != " +
+              std::to_string(Expected) + "; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, FrameStorageIsIndependentOfListingAnImportStub) {
+  // The fifth argument points to the object above the outgoing word.
+  // Decompiling the veneer as well does not give it another reader.
+  constexpr va_t Thunk = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  std::vector<uint8_t> Body = {
+      0x48, 0x83, 0xEC, 0x38,       // sub rsp,38h
+      0x48, 0x8D, 0x44, 0x24, 0x28, // lea rax,[rsp+28h]
+      0x48, 0x89, 0x44, 0x24, 0x20, // mov [rsp+20h],rax
+      0xE8};                        // call Thunk
+  for (uint8_t B : rel32(Text + Body.size() + 4, Thunk))
+    Body.push_back(B);
+  Body.insert(Body.end(), {0x8B, 0x44, 0x24, 0x28, // mov eax,[rsp+28h]
+                           0x48, 0x83, 0xC4, 0x38, 0xC3});
+  put(Code, Text, Body);
+  put(Code, Thunk, throughSlot(Thunk, slot(0), /*Jump=*/true));
+  auto Image = makeImage(Code, {{Text, "wrap"}, {Thunk, "crt_thunk"}},
+                         {"__getmainargs"});
+  ASSERT_TRUE(Image.recordImportStub(Thunk, 0));
+  // Whole-file discovery lists the stub in HighC; lift mode skips
+  // import stubs and would reject requesting one as a lift root.
+  for (bool Whole : {false, true}) {
+    SCOPED_TRACE(Whole);
+    std::set<va_t> Entries;
+    if (!Whole)
+      Entries.insert(Text);
+    for (const auto &[Route, Source] :
+         bothViews(Image, Entries, {{-16, 0, 16}}))
+      EXPECT_NE(body(Source, "wrap").find("__getmainargs("), std::string::npos)
+          << Route << "\n"
+          << Source;
+  }
+}
+
+TEST(Win64CallContract, AByteTransferCanEndBeforeTheTopOfTheFrame) {
+  // Only half of the destination, or none of it, is read back. Keep
+  // all four transferred bytes, not everything up to the return address.
+  enum Use { Above, Below, TransferOnly };
+  for (Use Which : {Above, Below, TransferOnly}) {
+    SCOPED_TRACE(Which);
+    const bool Reverse = Which == Below;
+    const uint8_t From = Reverse ? 0x48 : 0x20;
+    const uint8_t To = Reverse ? 0x20 : 0x48;
+    std::vector<uint8_t> Code{0x48, 0x83, 0xEC, 0x78,     // sub rsp,78h
+                              0x89, 0x4C, 0x24, From,     // source = ecx
+                              0x48, 0x8D, 0x4C, 0x24, To, // rcx = &destination
+                              0x48, 0x8D, 0x54, 0x24, From, // rdx = &source
+                              0x41, 0xB8, 4,    0,    0,
+                              0}; // r8d = sizeof(source)
+    const auto Copy = throughSlot(Text + Code.size(), slot(0));
+    Code.insert(Code.end(), Copy.begin(), Copy.end());
+    if (Which == TransferOnly)
+      Code.insert(Code.end(), {0x8B, 0x44, 0x24, From}); // mov eax,[source]
+    else
+      Code.insert(Code.end(),
+                  {0x0F, 0xB7, 0x44, 0x24, To}); // movzx eax,word [destination]
+    Code.insert(Code.end(), {0x48, 0x83, 0xC4, 0x78, 0xC3});
+    auto Image = makeImage(Code, {{Text, "transfer"}}, {"memmove"});
+    // As in the PE loader, bind the pointer word as well as naming
+    // the import. The name alone is not a callable storage identity.
+    ASSERT_TRUE(Image.recordImportStorageSlot(
+        slot(0), "memmove", 0, ImportStorageEvidence::ImportDirectory));
+    // Both operands bind to the byte transfer, its return is dead and
+    // neither address has another reader. Preserve the entire copy but
+    // don't impose an address-value constraint on either operand.
+    for (const auto &[Route, Source] :
+         bothViews(Image, {Text}, {{-88, -44, 0}})) {
+      SCOPED_TRACE(Route);
+      // A pointer to the source is not a pointer-sized memory access.
+      // An eight-byte member would round the 44-byte record up to 48.
+      EXPECT_NE(Source.find(Reverse ? "int32_t var_m30;" : "int32_t var_m58;"),
+                std::string::npos)
+          << Source;
+      const std::string Object =
+          llvm::StringRef(Route) == "HighC" ? "stack_storage" : "frame0";
+      if (Which == TransferOnly) {
+        // The copy is the only access. Its byte member is still named
+        // at the call, not left behind a cast of the entire record.
+        EXPECT_NE(Source.find("uint8_t var_m30[4];"), std::string::npos)
+            << Source;
+        EXPECT_NE(Source.find(Object + ".var_m30"), std::string::npos)
+            << Source;
+      }
+      const std::string End = "} " + Object + ";";
+      const auto At = Source.find(End);
+      ASSERT_NE(At, std::string::npos) << Source;
+      std::string Checked = Source;
+      Checked.insert(At + End.size(), "\n    _Static_assert(sizeof(" + Object +
+                                          ") == 44, \"transfer record\");");
+      const std::string Expected =
+          Which == TransferOnly ? "0x12345678" : "0x5678";
+      source_call_execution_test::compileAndRun(
+          Checked +
+              "\nint main(void) { return (uint32_t)transfer(0x12345678) != " +
+              Expected + "; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, LastIndexedByteCanEndImmediatelyBeforeASave) {
+  // Same eight bytes, walked in each direction. A cursor into the last
+  // byte doesn't make it a pointer-width read of the following save.
+  constexpr va_t Reader = Text + 0x40;
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    std::vector<uint8_t> Code(0x50, 0xCC);
+    std::vector<uint8_t> Caller{
+        0x53, 0x48, 0x83, 0xEC, 0x60, // push rbx; sub rsp,60h
+        0x48, 0xBA, 1,    2,    3,
+        4,    5,    6,    7,    8,    // bytes in increasing order
+        0x48, 0x89, 0x54, 0x24, 0x58, // [rsp+58h] = rdx
+        0xE8};
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    const uint8_t Start = Reverse ? 0x5F : 0x58;
+    const uint8_t Step = Reverse ? 0xFF : 1;
+    const uint8_t Loop[] = {
+        0xB9, 8,    0,    0,    0,     0x31, 0xC0, // ecx = 8; eax = 0
+        0x48, 0x8D, 0x54, 0x24, Start,             // rdx = first byte visited
+        0x44, 0x0F, 0xB6, 0x02,                    // movzx r8d,byte ptr [rdx]
+        0x44, 0x01, 0xC0,                          // add eax,r8d
+        0x48, 0x83, 0xC2, Step,                    // advance one byte
+        0x48, 0xFF, 0xC9, 0x75, 0xF0,              // dec rcx; jnz
+        0x48, 0x83, 0xC4, 0x60, 0x5B,  0xC3};
+    Caller.insert(Caller.end(), std::begin(Loop), std::end(Loop));
+    put(Code, Text, Caller);
+    put(Code, Reader, {0x89, 0xC8, 0xC3}); // mov eax,ecx; ret
+    auto Image =
+        makeImage(Code, {{Text, "sum_bytes"}, {Reader, "identity"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x60);
+    for (const auto &[Route, Source] : bothViews(Image, {Text, Reader})) {
+      SCOPED_TRACE(Route);
+      EXPECT_EQ(Source.find("gap0[104]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("gap40[8]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("frame0[120]"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("frame0[72]"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return sum_bytes(0) != 36; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, FrameStorageKeepsInteriorPointersAndObservedHomes) {
+  // The argument points between the words the callee reads. Keep their
+  // distance and the address's low bits. Include two different uses of the
+  // register home area, one not on a full alignment boundary.
+  constexpr va_t Reader = Text + 0x40;
+  for (const uint8_t First : {0x20, 0x10, 0x08}) {
+    SCOPED_TRACE(unsigned(First));
+    std::vector<uint8_t> Code(0x60, 0xCC);
+    std::vector<uint8_t> Caller = {0x53,
+                                   0x48,
+                                   0x83,
+                                   0xEC,
+                                   0x50, // push rbx; sub rsp,50h
+                                   0xC7,
+                                   0x44,
+                                   0x24,
+                                   First,
+                                   19,
+                                   0,
+                                   0,
+                                   0, // first = 19
+                                   0xC7,
+                                   0x44,
+                                   0x24,
+                                   uint8_t(First + 36),
+                                   23,
+                                   0,
+                                   0,
+                                   0,
+                                   0x48,
+                                   0x8D,
+                                   0x4C,
+                                   0x24,
+                                   uint8_t(First + 8), // rcx = &first + 8
+                                   0xE8};
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x50, 0x5B, 0xC3});
+    put(Code, Text, Caller);
+    put(Code, Reader,
+        {0x8B, 0x41, 0xF8,   // mov eax,[rcx-8]
+         0x03, 0x41, 0x1C,   // add eax,[rcx+28]
+         0x83, 0xE1, 0x0F,   // and ecx,15
+         0x01, 0xC8, 0xC3}); // add eax,ecx; ret
+    auto Image =
+        makeImage(Code, {{Text, "use_record"}, {Reader, "read_record"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x50);
+    const FrameRegion Object{First - 0x58, -8, 16};
+    for (const auto &[Route, Source] :
+         bothViews(Image, {Text, Reader}, {Object})) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("_Alignas(16)"), std::string::npos) << Source;
+      if (First == 8)
+        EXPECT_NE(Source.find("gap0[8]"), std::string::npos) << Source;
+      else
+        EXPECT_EQ(Source.find("gap0["), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)use_record() != " +
+              std::to_string(42 + ((First + 8) & 15)) + "; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, FrameStorageRequiresABoundedCursor) {
+  // The same cursor walks two arrays. A negative stride, a different
+  // origin or an unguarded wide decrement admits no such lower bound.
+  constexpr va_t Count = Text + 0x50;
+  enum Shape { Forward, Backward, OtherOrigin, ZeroEntry };
+  for (const Shape Kind : {Forward, Backward, OtherOrigin, ZeroEntry}) {
+    SCOPED_TRACE(int(Kind));
+    std::vector<uint8_t> Code(0x60, 0xCC);
+    put(Code, Text, {0x53, 0x48, 0x83,
+                     0xEC, 0x60,       // push rbx; sub rsp,60h
+                     0x48, 0x89, 0xCB, // mov rbx,rcx
+                     0x89, 0x54, 0x24,
+                     0x20, // save index
+                     0xC7, 0x44, 0x24,
+                     0x38, 0x15, 0x14,
+                     0x13, 0x12, 0x48,
+                     0x8D, 0x4C, 0x24,
+                     0x20, // lea rcx,[rsp+20h]
+                     0xE8, 0x32, 0,
+                     0,    0, // call get_count
+                     0x85, 0xC0, uint8_t(Kind == ZeroEntry ? 0x75 : 0x74),
+                     0x21, 0x44, 0x8B,
+                     0x4C, 0x24, 0x20, // mov r9d,[rsp+20h]
+                     0x49, 0x01, 0xD9, // add r9,rbx
+                     0x4C, 0x8D, 0x44,
+                     0x24, 0x38,       // lea r8,[rsp+38h]
+                     0x49, 0x29, 0xD8, // sub r8,rbx
+                     0x89, 0xC2,       // mov edx,eax
+                     0x43, 0x8A, 0x0C,
+                     0x08,             // mov cl,[r8+r9]
+                     0x41, 0x88, 0x09, // mov [r9],cl
+                     0x49, 0xFF, uint8_t(Kind == Backward ? 0xC9 : 0xC1),
+                     0x48, 0xFF, 0xCA,
+                     0x75, 0xF1, // dec rdx; jnz loop
+                     0x8B, 0x44, 0x24,
+                     0x20, // mov eax,[rsp+20h]
+                     0x48, 0x83, 0xC4,
+                     0x60, 0x5B, 0xC3});
+    if (Kind == OtherOrigin)
+      put(Code, Text + 0x2F, {0x4D, 0x29, 0xC8}); // sub r8,r9
+    put(Code, Count, {0x8B, 0x01, 0x83, 0xE0, 0x03, 0xC3});
+    auto Image =
+        makeImage(Code, {{Text, "bounded_record"}, {Count, "get_count"}}, {});
+    describeSavedFrame(Image, Text + 0x4D, 0x60);
+    // The lower bound excludes the home slots. The count alone does not
+    // narrow the upper margin, which ends where the saved register starts.
+    std::vector<FrameRegion> Objects;
+    if (Kind == Forward)
+      Objects.push_back({-72, -8});
+    for (const auto &[Route, Source] :
+         bothViews(Image, {Text, Count}, Objects)) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("gap0[") == std::string::npos, Kind == Forward)
+          << Source;
+      if (Kind != Forward)
+        continue;
+      source_call_execution_test::compileAndRun(
+          Source + R"C(
+int main(void) {
+  uint8_t out[6] = {0};
+  for (unsigned i = 0; i <= 2; ++i)
+    if (bounded_record((uintptr_t)out, i) != i) return 1;
+  return out[0] || out[1] != 0x14 || out[2] != 0x13 || out[3] != 0x12 ||
+         out[4] || out[5];
+}
+)C",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
 }
 
 TEST(Win64CallContract, APointerCallTakesTheWordsAboveItsOwnStackPointer) {

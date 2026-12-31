@@ -179,6 +179,33 @@ void markUnobservedBorrowedFrameStores(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees);
 
+/// What a call does with the frame addresses it takes. A memory-only
+/// borrow can still reach back into a word also passed by value. An
+/// unknown use can additionally inspect the low bits of the address.
+enum class FrameBorrow : uint8_t {
+  None,
+  Forward,
+  Memory,
+  Unknown,
+  /// An actual import has an external object's boundary, not a body
+  /// proving the direction of its accesses.
+  Import
+};
+
+/// The executable stub (direct) or address slot (indirect) through which
+/// a call borrows frame storage, or zero for no proved import. A listed
+/// stub is still an import, not the body that uses the storage.
+va_t frameBorrowImport(
+    const MedFunc &Func, const BinaryImage &Image, const MedOp &Site,
+    llvm::function_ref<const MedOp *(const MedVar &)> Lookup);
+
+/// Classify the borrows before the region pass starts changing the
+/// bodies. The summary follows Func.CallInfos, or is empty when there
+/// are no candidates.
+std::vector<FrameBorrow>
+collectFrameBorrows(const MedFunc &Func, const BinaryImage &Image,
+                    const std::map<va_t, const MedFunc *> &Callees);
+
 /// With the unit's bodies known, mark each save of a callee-saved register
 /// that stayed a store only because a direct call receives the address of its
 /// slot, where the body of that callee proves the bytes it reaches through the
