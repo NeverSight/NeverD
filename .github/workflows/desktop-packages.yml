@@ -69,10 +69,12 @@ jobs:
           else
             # Match the version resolved by the distribution's ELF loader.
             args+=(-DPython3_EXECUTABLE=/usr/bin/python3 -DPython3_ROOT_DIR=/usr)
-            export CFLAGS="-ffile-prefix-map=$GITHUB_WORKSPACE=."
+            # Qt headers live under RUNNER_TEMP, outside the checkout.
+            # Map both roots before the release audit checks the entire home.
+            export CFLAGS="-ffile-prefix-map=$HOME=."
             export CXXFLAGS="$CFLAGS"
           fi
-          cmake -S . -B build-package -G Ninja \
+          cmake -S . -B build-package -G Ninja -DCPACK_THREADS=4 \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
