@@ -124,6 +124,33 @@ HighFunc variadicFrame(const Frame &X) {
   return F;
 }
 
+TEST(HighEntryScratchStores, AnUnnamedWordIsSavedOnlyInItsOwnPlainSlot) {
+  const Frame X(Arch::X64);
+  HighFunc F = variadicFrame(X);
+  F.VaListDisplacement.reset();
+  F.Params.push_back({"", NdType::makeInt(8, false), x86reg::RCX});
+  auto &S = F.Body.front();
+  S.StoreVal->Var.Kind = MedVar::Param;
+  auto Save = [&] { return variadicIntegerRegisterSave(F, X.A, 3); };
+  EXPECT_EQ(Save(), &S);
+  recognizeVaStartForwarder(F, X.A);
+  EXPECT_FALSE(F.VaStart);
+  F.VaNamedIntegerRegisters = 4;
+  EXPECT_EQ(Save(), nullptr);
+  F.VaNamedIntegerRegisters = 3;
+  S.ObservedStore = true;
+  EXPECT_EQ(Save(), nullptr);
+  S.ObservedStore = false;
+  S.StoreAddr = X.slot(160);
+  EXPECT_EQ(Save(), nullptr);
+  S.StoreAddr = X.slot(168);
+  F.Params[3].RegOff = x86reg::R8;
+  EXPECT_EQ(Save(), nullptr);
+  F.Params[3].RegOff = x86reg::RCX;
+  F.VaRegisterSaveArea.reset();
+  EXPECT_EQ(Save(), nullptr);
+}
+
 TEST(HighEntryScratchStores, VariadicForwarderSavesIncomingRegisters) {
   const Frame X(Arch::X64);
   HighFunc F = variadicFrame(X);

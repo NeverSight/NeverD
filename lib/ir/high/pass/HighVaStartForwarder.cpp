@@ -157,6 +157,58 @@ bool passesLocalBuffer(
 
 } // namespace
 
+const HighStmt *variadicIntegerRegisterSave(const HighFunc &Func,
+                                            Arch Architecture, size_t Index) {
+  if (Architecture != Arch::X64 || !Func.IsVariadic ||
+      !Func.VaRegisterSaveArea || *Func.VaRegisterSaveArea > -kSaveAreaBytes ||
+      Func.VaNamedIntegerRegisters < 0 ||
+      Index < static_cast<size_t>(Func.VaNamedIntegerRegisters) ||
+      Index >= Func.Params.size())
+    return nullptr;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  if (Index >= TRI.IntParamRegs.size())
+    return nullptr;
+  for (size_t I = 0; I <= Index; ++I)
+    if (Func.Params[I].RegOff != TRI.IntParamRegs[I])
+      return nullptr;
+  const int64_t Slot =
+      *Func.VaRegisterSaveArea + static_cast<int64_t>(Index) * TRI.PointerSize;
+  // Only the straight-line prologue can prove this spill. Track its entry
+  // stack adjustments in order, so an overwritten base proves no address.
+  size_t Budget = limits::ir::kHighVaStartForwarderAddressBudget;
+  std::map<HighSourceLocalIdentity, int64_t> Offsets;
+  auto Offset = [&](const ExprPtr &Address) {
+    return high_detail::frameAddressOffsetFrom(
+        Address, Func, Architecture, Budget, 0,
+        [&](const MedVar &V, unsigned) -> std::optional<int64_t> {
+          const auto It = Offsets.find(highSourceLocalIdentity(V));
+          return It != Offsets.end() ? std::optional(It->second) : std::nullopt;
+        });
+  };
+  for (const HighStmt &S : Func.Body) {
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+        (S.Dst->Var.Kind == MedVar::Reg || S.Dst->Var.Kind == MedVar::Temp)) {
+      const auto Key = highSourceLocalIdentity(S.Dst->Var);
+      if (auto At = Offset(S.Val))
+        Offsets[Key] = *At;
+      else
+        Offsets.erase(Key);
+      continue;
+    }
+    if (S.Kind != StmtKind::Store)
+      break;
+    const auto &V = S.StoreVal;
+    if (V && V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Param &&
+        V->Var.Id == static_cast<int>(Index) && V->Type &&
+        V->Type->Size == TRI.PointerSize && !S.ObservedStore &&
+        S.MemoryOrdering == NdMemoryOrdering::None &&
+        S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        Offset(S.StoreAddr) == Slot)
+      return &S;
+  }
+  return nullptr;
+}
+
 void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture) {
   Func.VaStart.reset();
   if (Architecture != Arch::X64 || !Func.IsVariadic ||

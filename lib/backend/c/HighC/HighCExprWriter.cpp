@@ -80,6 +80,7 @@
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/M68K/FieldByte.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/high/X86/X86ShadowStackShape.h"
 #include "neverd/ir/high/X86/X87ConstantShape.h"
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
@@ -4099,10 +4100,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   // Whether the code of \p Callee, a definition this unit prints, reads its
   // parameter \p Index anywhere, or may hand it to a callee no operation
   // names.
-  const auto ReadsParameter = [](const HighFunc &Callee, size_t Index) {
+  const auto ReadsParameter = [&](const HighFunc &Callee, size_t Index) {
     bool Reads = false;
+    const HighStmt *Save =
+        variadicIntegerRegisterSave(Callee, Opts.TheArch, Index);
     HighExprSet Seen;
     walkStmts(Callee.Body, [&](const HighStmt &Stmt) {
+      if (&Stmt == Save)
+        return;
       forEachExprAndFilter(Stmt, [&](const ExprPtr &Root) {
         std::vector<const HighExpr *> Pending{Root.get()};
         while (!Reads && !Pending.empty()) {
@@ -4238,6 +4243,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // (`v_known ? v : unknown`).  Where the callee's code never reads the
     // parameter, nothing observes the others: it passes the value where it
     // has one, and zero as an unread parameter does where it has none.
+    // Saving an unnamed argument alone has the same rule as an unset
+    // variadic register above. Other reads, including indirect calls, count.
     llvm::SaveAndRestore<bool> Unobserved(ReadingDeferredPayload,
                                           ReadingDeferredPayload);
     if (const HighExpr *Value = peelIntegerViewOps(Op);

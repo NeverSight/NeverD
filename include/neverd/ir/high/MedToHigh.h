@@ -272,6 +272,11 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func,
 /// address reaches nothing but call arguments, and no saved parameter is read
 /// elsewhere.
 void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture);
+
+/// The prologue store that copies an unnamed System V parameter into its
+/// own va_list register slot. Saving it does not consume a variable argument.
+const HighStmt *variadicIntegerRegisterSave(const HighFunc &Func,
+                                            Arch Architecture, size_t Index);
 /// `if (a) {..} else { ..; jump; X: S.. }` followed by `if (c) goto X;`
 /// becomes `while (c) { S.. }` in place of the test.
 bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,

@@ -919,8 +919,10 @@ struct MedFunc {
   /// System V x86-64 va_start, where the prologue initializes one va_list:
   /// the va_list's and the register save area's displacements from the entry
   /// stack pointer, and how many integer argument registers carry named
-  /// parameters (gp_offset / 8).  Only the C writer reads them, to print the
-  /// function with `...`; call recovery and the LLVM route keep taking the
+  /// parameters (gp_offset / 8). A moving overflow cursor can leave the
+  /// register save area and count known without VaListDisplacement. Only
+  /// the full geometry can prove a forwarder that C prints with `...`.
+  /// Call recovery and the LLVM route keep taking the
   /// saved registers as parameters (VariadicFirstRegister stays unset).
   std::optional<int64_t> VaListDisplacement;
   std::optional<int64_t> VaRegisterSaveArea;

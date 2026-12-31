@@ -295,6 +295,48 @@ TEST(MedVariadic, DefinitionLookupIsFreshForEachFunctionAndEdit) {
   }
 }
 
+TEST(MedVariadic, AnAdvancingOverflowPointerDoesNotMoveTheRegisterSaves) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  enum Case { Forward, Advance, ChangedSave, MissingStart, TwoLists };
+  for (Case C : {Forward, Advance, ChangedSave, MissingStart, TwoLists}) {
+    SCOPED_TRACE(C);
+    MedFunc F;
+    F.Blocks.resize(1);
+    auto &Ops = F.Blocks.front().Ops;
+    const MedVar SP = reg(100, 0, 8, TRI.StackPointer);
+    const auto Address = [&](int Id, int64_t At) {
+      MedVar V = temp(Id);
+      Ops.push_back(op(NdOp::INT_ADD, V, {SP, MedVar::makeConst(At, 8)}));
+      return V;
+    };
+    const auto Store = [&](MedVar At, MedVar Value) {
+      Ops.push_back(op(NdOp::STORE, {}, {At, Value}));
+    };
+    const auto Word = MedVar::makeConst((uint64_t{48} << 32) | 8, 8);
+    Store(Address(1, -184), reg(20, 0, 8, TRI.IntParamRegs[1]));
+    Store(Address(2, -224), Word);
+    const auto Overflow = Address(3, -216);
+    const auto Save = Address(4, -208);
+    if (C != MissingStart)
+      Store(Overflow, Address(5, 8));
+    Store(Save, Address(6, -192));
+    if (C != Forward)
+      Store(Overflow, C == MissingStart ? reg(21, 0, 8, TRI.IntParamRegs[2])
+                                        : Address(7, 16));
+    if (C == ChangedSave)
+      Store(Save, Address(8, -200));
+    if (C == TwoLists)
+      Store(Address(9, -256), Word);
+    classify(F, Arch::X64);
+    ASSERT_TRUE(F.IsVariadic);
+    EXPECT_EQ(F.VaStartNamedGPRs, 1);
+    EXPECT_EQ(F.VaListDisplacement.has_value(), C == Forward);
+    EXPECT_EQ(F.VaRegisterSaveArea.has_value(), C == Forward || C == Advance);
+    if (F.VaRegisterSaveArea)
+      EXPECT_EQ(*F.VaRegisterSaveArea, -192);
+  }
+}
+
 // A System V va_start stores gp_offset, eight for each integer register that
 // carries a named parameter, into its va_list's first field: that store
 // alone counts them (MedFunc::VaStartNamedGPRs), the word whole or its two
