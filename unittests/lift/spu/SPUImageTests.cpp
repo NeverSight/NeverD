@@ -630,6 +630,62 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, PreservedWordsAreDeviceInputsAndNotCallParameters) {
+  ImageFile File;
+  File.instructions(
+      {// Save the first and last nonvolatile registers. Read r80 twice.
+       0x20804650, 0x2080487f, 0x20804a50, 0x3e003f83, 0x35000000,
+       // A definition before the first read needs no incoming r80.
+       0x408026d0, 0x20804c50, 0x3e002803, 0x35000000,
+       // a $3,$3,$81 still has a single word parameter.
+       0x18144183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 20, "save_pair");
+  addFunction(*Image, 20, 16, "assigned");
+  addFunction(*Image, 36, 8, "add_saved");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs)
+      EXPECT_EQ(F.Params.size(), F.Entry == 36 ? 1u : 0u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned reads, writes;
+static quad saved[128];
+quad neverd_spu_entry_register(unsigned r) {
+    if (r != 80 && r != 81 && r != 127) __builtin_trap();
+    ++reads;
+    return saved[r];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a != 0x230 + 16 * writes) __builtin_trap();
+    if (writes < 3 && v != saved[writes == 1 ? 127 : 80]) __builtin_trap();
+    if (writes == 3)
+        for (unsigned k = 0; k < 128; k += 32)
+            if ((unsigned)(v >> k) != 77) __builtin_trap();
+    ++writes;
+}
+int main(void) {
+    saved[80] = ((quad)0x80000000u << 96) | 0xff;
+    saved[81] = (quad)13 << 96;
+    saved[127] = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    if (save_pair() != 15 || writes != 3 || reads != 2) return 1;
+    if (assigned() != 77 || writes != 4 || reads != 2) return 2;
+    if (add_saved(9) != 22 || reads != 3) return 3;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
   ImageFile File;
   // Save link and stack. bisled $0,$4 can leave $3 unchanged.
