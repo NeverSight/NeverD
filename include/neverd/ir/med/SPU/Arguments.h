@@ -18,6 +18,8 @@
 namespace neverd {
 struct MedFunc;
 namespace spu {
+/// Read the entry stack offset from device state before local-store accesses.
+void bindLocalStackPointer(MedFunc &Func);
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions);
 } // namespace spu
 } // namespace neverd

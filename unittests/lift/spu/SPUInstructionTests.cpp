@@ -15,6 +15,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
@@ -315,6 +316,64 @@ TEST_F(SPUInstruction, QuadwordTransfersAlignAndWrapTheLocalAddress) {
   set(5, {0xffffffc3, 0, 0, 0});
   execute(0x38814204); // lqx $4,$4,$5
   expect(4, {0x89abcdef, 0x12345678, 0, 0xff00ff00});
+}
+
+TEST_F(SPUInstruction, LocalEffectsKeepAllBytesAndCheckTheOffset) {
+  auto &M = Image.addSegment(".data", 0x3fff0, 16,
+                             SegmentFlags::Readable | SegmentFlags::Writable);
+  M.Data.resize(M.Size);
+  const Words Value{0x89abcdef, 0x12345678, 0, 0xff00ff00};
+  set(3, Value);
+  unsigned Count = 0;
+  // stqa $3,-16; lqa $4,-16
+  for (uint32_t Word : {0x20fffe03u, 0x30fffe04u}) {
+    ASSERT_NO_FATAL_FAILURE(translate(Word));
+    for (auto &Op : Ops) {
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        ++Count;
+        auto Bad = Op;
+        Bad.Inputs[0] = NdVar::codeAddress(0, spu::kWordBytes);
+        EXPECT_FALSE(spu::projectLocalAccess(Bad));
+        Bad = Op;
+        Bad.Inputs[0].AddressOwnerVA = 0;
+        EXPECT_FALSE(spu::projectLocalAccess(Bad));
+        ASSERT_TRUE(spu::projectLocalAccess(Op));
+        EXPECT_EQ(Op.Inputs[1], NdVar::scalar(0x3fff0, spu::kWordBytes));
+        Bad = Op;
+        Bad.Inputs[1] = NdVar::address(0x3fff0, spu::kWordBytes);
+        EXPECT_FALSE(CPU.step(Bad));
+        Bad = Op;
+        Bad.Inputs[1].Size = 2;
+        EXPECT_FALSE(CPU.step(Bad));
+        Bad = Op;
+        Bad.Inputs[1] = NdVar::reg(spu::word(5), spu::kWordBytes);
+        for (uint32_t Offset : {0x3fff1u, 0x40000u}) {
+          set(5, {Offset, 0, 0, 0});
+          EXPECT_FALSE(CPU.step(Bad));
+          auto Immediate = Op;
+          Immediate.Inputs[1] = NdVar::scalar(Offset, spu::kWordBytes);
+          EXPECT_FALSE(CPU.step(Immediate));
+        }
+      }
+      ASSERT_TRUE(CPU.step(Op));
+    }
+  }
+  EXPECT_EQ(Count, 2u);
+  expect(4, Value);
+}
+
+TEST_F(SPUInstruction, LocalStackPointerReadsTheWholePreferredWord) {
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output = NdVar::reg(spu::word(3), spu::kWordBytes);
+  Op.addInput(NdVar::scalar(static_cast<uint64_t>(Intrinsic::SPUStackPointer),
+                            sizeof(Intrinsic)));
+  EXPECT_FALSE(CPU.step(Op));
+  set(1, {0x76543fff, 5, 6, 7});
+  ASSERT_TRUE(CPU.step(Op));
+  EXPECT_EQ(CPU.getRegister(spu::word(3)), 0x76543fffu);
+  Op.Output = NdVar::cst(0, spu::kWordBytes);
+  EXPECT_FALSE(CPU.step(Op));
 }
 
 TEST_F(SPUInstruction, TransfersUseTheLinkAndPreferredWord) {

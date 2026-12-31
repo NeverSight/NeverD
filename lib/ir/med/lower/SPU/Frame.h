@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Prove local-store stack accesses before replacing them by frame storage.
+/// Separate proven frame storage from device local-store accesses.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -21,8 +21,8 @@ struct MedFunc;
 struct LowFunc;
 
 namespace spu {
-bool projectFrame(MedFunc &Func,
-                  const std::map<va_t, const LowFunc *> *Callees);
+bool projectMemory(MedFunc &Func,
+                   const std::map<va_t, const LowFunc *> *Callees);
 }
 } // namespace neverd
 

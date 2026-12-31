@@ -5834,9 +5834,9 @@ MedFunc LowToMedConverter::convertFunction(
     }
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
         SourceReturnProjectionEnabled &&
-        spu::projectFrame(Func, SourceCalleeFunctions)) {
+        spu::projectMemory(Func, SourceCalleeFunctions)) {
       runDce(Func);
-      debugVerifyMedFunc(Func, "projectSPUFrame");
+      debugVerifyMedFunc(Func, "projectSPUMemory");
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

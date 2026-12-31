@@ -16,6 +16,7 @@
 #include "neverd/Common.h"
 #include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/LowIR.h"
 
 #include <cstdint>
 #include <optional>
@@ -34,10 +35,14 @@ struct Effect {
            Id == Intrinsic::SPUStopD;
   }
 
-  // A halt predicate is a computed word. Unlike a channel number or
-  // signal code, its value need not be known at translation time.
+  constexpr bool accessesLocalStore() const {
+    return Id == Intrinsic::SPULoadQuadword ||
+           Id == Intrinsic::SPUStoreQuadword;
+  }
+
+  // Halt predicates and local-store offsets can be computed words.
   constexpr bool takesWord() const {
-    return Selector || Id == Intrinsic::SPUHaltIf;
+    return Selector || Id == Intrinsic::SPUHaltIf || accessesLocalStore();
   }
 
   // STOP has a 14-bit signal. Channel and special register numbers
@@ -64,6 +69,11 @@ struct Effect {
         Bits(Op.Inputs[0]) != static_cast<uint64_t>(Id))
       return false;
     if (takesWord() && Op.Inputs[1].Size != kWordBytes)
+      return false;
+    if (accessesLocalStore() && Op.Inputs[1].isConst() &&
+        (isAddressProvenance(Op.Inputs[1].Provenance) ||
+         Op.Inputs[1].AddressOwnerVA != InvalidVA ||
+         (Bits(Op.Inputs[1]) & ~uint64_t{kQuadwordMask})))
       return false;
     if (Selector &&
         (!Op.Inputs[1].isConst() || !acceptsSelector(Bits(Op.Inputs[1]))))

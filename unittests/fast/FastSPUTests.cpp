@@ -665,6 +665,45 @@ TEST(FastSPU, DoesNotHideAFrameThatCanBeReadByTheCallee) {
   EXPECT_NE(Caller.find("observe("), std::string::npos) << Out;
 }
 
+TEST(FastSPU, QuadwordsUseLocalOffsetsIncludingZero) {
+  // lqa $5,0; stqa $5,-32; orx $3,$5; bi $0
+  // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
+  const auto Image = spuWords({0x30800005, 0x20fffc05, 0x3e000283, 0x35000000,
+                               0x24004184, 0x34ff4185, 0x3e000283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{0, "absolute"}, {16, "indexed"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  for (auto Name : {"absolute", "indexed"}) {
+    const auto Text = fasttest::functionText(Out, Name);
+    EXPECT_NE(Text.find("__neverd_spu_lq("), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__neverd_spu_stq("), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("*(uint128_t *)"), std::string::npos) << Text;
+  }
+}
+
+TEST(FastSPU, LocalOffsetsAndStackSlotsUseOneDevice) {
+  const auto Image = spuWords(
+      {// stqd $3,32($1); lqx $5,$1,$4
+       0x1cf40081, 0x24008083, 0x38810085, 0x3e000283, 0x1c0c0081, 0x35000000,
+       // stqx $3,$1,$4; lqd $5,32($1)
+       0x1cf40081, 0x28810083, 0x34008085, 0x3e000283, 0x1c0c0081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(
+      Image, {{0, "mixed_read"}, {24, "mixed_write"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  for (auto Name : {"mixed_read", "mixed_write"}) {
+    const auto Text = fasttest::functionText(Out, Name);
+    auto Write = Text.find("__neverd_spu_stq(");
+    auto Read = Text.find("__neverd_spu_lq(");
+    EXPECT_NE(Read, std::string::npos) << Text;
+    EXPECT_LT(Write, Read) << Text;
+    EXPECT_NE(Text.find("__spu_entry_word(1, 0)"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("(uint32_t)local_"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("*(uint128_t *)"), std::string::npos) << Text;
+  }
+}
+
 TEST(FastSPU, TwoLiveSavesHaveIndependentValues) {
   // Save r3 and r4 to different offsets in one frame. Reload in the
   // other order after overwriting both source registers.

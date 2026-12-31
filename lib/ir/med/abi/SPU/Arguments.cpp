@@ -200,6 +200,42 @@ void recoverLeaf(MedFunc &Func) {
 
 } // namespace
 
+void bindLocalStackPointer(MedFunc &Func) {
+  auto &Ops = Func.Blocks.front().Ops;
+  const auto End = llvm::find_if_not(Ops, entryWord);
+  auto Position = std::find_if(Ops.begin(), End, [](const MedOp &Op) {
+    return Op.Output.RegOff == word(kStackRegister);
+  });
+  if (Position == End)
+    return;
+  Position->Opcode = NdOp::INTRINSIC;
+  Position->Inputs[0] =
+      MedVar::makeConst(static_cast<uint64_t>(Intrinsic::SPUStackPointer),
+                        sizeof(Intrinsic), ConstantAddressProvenance::Scalar);
+  // The preferred word of r1 now holds a device offset. Preserve its
+  // SSA identity, but stop treating it as the base of a host stack.
+  auto Local = [](MedVar &V) {
+    if (V.Kind == MedVar::Reg && V.RegOff == word(kStackRegister)) {
+      V.Kind = MedVar::Temp;
+      V.StackOff = 0;
+    }
+  };
+  for (auto &Block : Func.Blocks) {
+    for (auto &Phi : Block.Phis) {
+      Local(Phi.Output);
+      for (auto &[From, Value] : Phi.Args)
+        Local(Value);
+    }
+    for (auto &Op : Block.Ops) {
+      Local(Op.Output);
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        Local(Op.Inputs[I]);
+    }
+  }
+  // Leave the copies of incoming argument words together at the start.
+  std::rotate(Position, Position + 1, End);
+}
+
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions) {
   // Calls still bind scalar words. A wider interface needs agreement
   // from every caller in this projection.

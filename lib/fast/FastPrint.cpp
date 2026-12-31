@@ -1727,7 +1727,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       }
       return typed(N.Size, PrecPrimary);
     }
-    if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU) {
+    if (Image.Arch == Arch::SPU) {
       if (Offset)
         Out->push_back('(');
       Out->append("__spu_entry_word(");

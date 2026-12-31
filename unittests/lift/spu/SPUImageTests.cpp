@@ -291,6 +291,119 @@ TEST(SPUImage, KeepFrameWhenTheCalleeCanObserveItOrTheViewIsPhysical) {
   }
 }
 
+TEST(SPUImage, LocalStoreOffsetsAreNotHostPointers) {
+  ImageFile File;
+  File.instructions({// lqa $5,-16; stqa $5,-32; orx $3,$5; bi $0
+                     0x30fffe05, 0x20fffc05, 0x3e000283, 0x35000000,
+                     // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
+                     0x24004184, 0x34ff4185, 0x3e000283, 0x35000000,
+                     // lqa $5,0; orx $3,$5; bi $0
+                     0x30800005, 0x3e000283, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "copy_last");
+  addFunction(*Image, 16, 16, "indexed");
+  addFunction(*Image, 32, 12, "read_zero");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead) {
+            ASSERT_NE(Op.Opcode, NdOp::LOAD) << F.Name;
+            ASSERT_NE(Op.Opcode, NdOp::STORE) << F.Name;
+          }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace, from, to;
+static quad sent, received;
+quad neverd_spu_lq(unsigned offset) {
+    trace = trace * 10 + 1;
+    from = offset;
+    return sent;
+}
+void neverd_spu_stq(unsigned offset, quad value) {
+    trace = trace * 10 + 2;
+    to = offset;
+    received = value;
+}
+int main(void) {
+    sent = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    if (copy_last() != 15 || trace != 12 || from != 0x3fff0 ||
+        to != 0x3ffe0 || received != sent)
+        return 1;
+    if (indexed(0x4002f, ~sent) != 15 || trace != 1221 ||
+        from != 0x3fff0 || to != 0x30 || received != ~sent)
+        return 2;
+    if (read_zero() != 15 || trace != 12211 || from)
+        return 3;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, IndexedTransferCanNameTheVerySameFrameSlot) {
+  // Allocate 48 bytes. SP+32 can also be reached through SP+r4.
+  ImageFile File;
+  File.instructions(
+      {// stqd $3,32($1); lqx $5,$1,$4
+       0x1cf40081, 0x24008083, 0x38810085, 0x3e000283, 0x1c0c0081, 0x35000000,
+       // stqx $3,$1,$4; lqd $5,32($1)
+       0x1cf40081, 0x28810083, 0x34008085, 0x3e000283, 0x1c0c0081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "mixed_read");
+  addFunction(*Image, 24, 24, "mixed_write");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static quad cells[16384];
+static unsigned sp;
+unsigned neverd_spu_sp(void) { return sp; }
+quad neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    return cells[a >> 4];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    cells[a >> 4] = v;
+}
+int main(void) {
+    quad v = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    for (sp = 0; sp < 0x40000; sp += 16) {
+        unsigned slot = ((sp - 16) & 0x3fff0) >> 4;
+        unsigned other = ((sp - 32) & 0x3fff0) >> 4;
+        cells[other] = 16;
+        if (mixed_read(v, 47) != 15 || cells[slot] != v) return 1;
+        if (mixed_read(v, 16) != 16 || cells[slot] != v) return 2;
+        cells[slot] = 32;
+        if (mixed_write(v, 16) != 32 || cells[other] != v) return 3;
+        if (mixed_write(v, 32) != 15 || cells[slot] != v) return 4;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, FrameProofIsBoundedByBothHeadersAndTheLocalStore) {
   EXPECT_TRUE(spu::inFrame(-48, 48));
   EXPECT_TRUE(spu::inFrame(16, 48));

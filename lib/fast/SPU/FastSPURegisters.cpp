@@ -22,6 +22,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/SPU/Effects.h"
+#include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
@@ -246,19 +247,18 @@ void projectInsertions(ExploredFunction &Function, const FunctionGraph &Graph,
   }
 }
 
-bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
-               const BinaryImage &Image, std::string &) {
-  projectInsertions(Function, Graph, Image);
+void projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
+                  const BinaryImage &Image) {
   // Ordinary leaf arithmetic needs no frame analysis.
   if (!llvm::any_of(Function.Instructions, [&](const auto &I) {
         return !I.Template && llvm::any_of(Function.Ops[I], [](const auto &Op) {
           return Op.Opcode == NdOp::STORE;
         });
       }))
-    return true;
+    return;
   llvm::SmallVector<Access, 8> Seq;
   if (!collectFrame(Function, Graph, Image, Seq))
-    return true;
+    return;
   for (size_t I = 0; I < Seq.size(); ++I) {
     const auto &A = Seq[I];
     auto &Insn = *A.Insn;
@@ -280,7 +280,61 @@ bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
     }
     Insn.Count = spu::kWordsPerRegister;
   }
+}
+
+bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
+  llvm::SmallVector<LowOp, 8> Ops;
+  const auto Transfer = [](const auto &Op) {
+    return Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE;
+  };
+  // A computed offset can also name a stack slot. Use a single
+  // device view for every remaining transfer in that function.
+  bool Device = false;
+  for (const auto &I : Function.Instructions) {
+    if (!llvm::any_of(Function.Ops[I], Transfer))
+      continue;
+    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes)
+      return false;
+    const auto *Raw = Image.readVA(I.Address, I.Size);
+    if (!Raw)
+      return false;
+    const spu::Instruction D(llvm::support::endian::read32be(Raw));
+    if ((D.opcode() != spu::Opcode::STQD && D.opcode() != spu::Opcode::LQD) ||
+        D.ra() != spu::kStackRegister) {
+      Device = true;
+      break;
+    }
+  }
+  if (!Device)
+    return true;
+  for (auto &I : Function.Instructions) {
+    if (!llvm::any_of(Function.Ops[I], Transfer))
+      continue;
+    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes)
+      return false;
+    Ops.clear();
+    for (const auto &W : Function.Ops[I]) {
+      if (W.Elements)
+        return false;
+      auto Op = W.expand();
+      if (Transfer(Op) && !spu::projectLocalAccess(Op))
+        return false;
+      Ops.push_back(Op);
+    }
+    if (!Function.Ops.fuse({&I, 1}, Ops))
+      return false;
+  }
   return true;
+}
+
+bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
+               const BinaryImage &Image, std::string &Reason) {
+  projectInsertions(Function, Graph, Image);
+  projectFrame(Function, Graph, Image);
+  if (projectLocalStore(Function, Image))
+    return true;
+  Reason = "invalid SPU local-store transfer";
+  return false;
 }
 
 } // namespace

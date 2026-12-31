@@ -13,10 +13,14 @@
 #include "Frame.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
@@ -207,7 +211,7 @@ bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
 
 } // namespace
 
-bool projectFrame(MedFunc &Func, const Functions *Callees) {
+bool projectMemory(MedFunc &Func, const Functions *Callees) {
   if (Func.SkippedSSA || Func.AnalysisOnly || Func.Blocks.empty())
     return false;
   Definitions Defs;
@@ -217,13 +221,39 @@ bool projectFrame(MedFunc &Func, const Functions *Callees) {
           !Defs.try_emplace(medValueKey(Op.Output), &Op).second)
         return false;
   llvm::SmallVector<Access, 8> Accesses;
+  llvm::SmallVector<MedOp *> Local;
   {
     EntryStackOffsetProof Proof(Func, Arch::SPU, BinaryFormat::ELF,
                                 Func.EntryKind);
     for (auto &B : Func.Blocks)
-      for (auto &Op : B.Ops)
+      for (auto &Op : B.Ops) {
+        if (Op.Dead || (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE))
+          continue;
         if (auto A = frameAccess(Op, Defs, Proof, Func.FrameSize))
           Accesses.push_back(*A);
+        else
+          Local.push_back(&Op);
+      }
+  }
+  // A computed address can select a slot in this very frame. Keep
+  // both sides in the same address space whenever this is possible.
+  if (!Local.empty()) {
+    for (const auto &A : Accesses)
+      Local.push_back(A.Op);
+    Accesses.clear();
+  }
+  for (auto *Op : Local)
+    if (!Op->IntrinsicOutputs.empty() ||
+        !projectLocalAccess(
+            *Op, [](const MedVar &V) { return V.ConstVal; },
+            [](uint64_t Bits, uint16_t Size) {
+              return MedVar::makeConst(Bits, Size,
+                                       ConstantAddressProvenance::Scalar);
+            }))
+      throw LowToMedConversionError("invalid SPU quadword transfer");
+  if (!Local.empty()) {
+    bindLocalStackPointer(Func);
+    return true;
   }
   if (Accesses.empty())
     return false;

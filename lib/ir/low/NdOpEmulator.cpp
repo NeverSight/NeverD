@@ -812,6 +812,27 @@ bool NdOpEmulator::stepWithState(
       if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
+      if (Id == Intrinsic::SPUStackPointer) {
+        auto Value = getRegister(spu::word(spu::kStackRegister));
+        if (!Value || (!Op.Output.isReg() && !Op.Output.isTemp()))
+          return false;
+        writeOutput(Op.Output, static_cast<uint32_t>(*Value));
+        return true;
+      }
+      if (E->accessesLocalStore()) {
+        const auto &Offset = Op.Inputs[1];
+        if (!knownOperandBytes(Offset, 0, spu::kWordBytes) ||
+            (readOperand(Offset) & ~uint64_t{spu::kQuadwordMask}))
+          return false;
+        LowOp Access = Op;
+        const bool Store = Id == Intrinsic::SPUStoreQuadword;
+        Access.Opcode = Store ? NdOp::STORE : NdOp::LOAD;
+        Access.NumInputs = 0;
+        Access.addInput(Offset);
+        if (Store)
+          Access.addInput(Op.Inputs[2]);
+        return Store ? executeStore(Access) : executeLoad(Access);
+      }
       if (Id == Intrinsic::SPUHaltIf) {
         const auto &Halt = Op.Inputs[1];
         return !isAddressProvenance(Halt.Provenance) &&
