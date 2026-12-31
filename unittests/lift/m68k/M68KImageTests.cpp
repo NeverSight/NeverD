@@ -382,10 +382,12 @@ TEST(M68KObject, LoopCallsRequireEveryTargetRegisterToSurviveTheBody) {
   // target of JSR (A2), despite A2 normally being callee-saved.
   // MOVEA.L D0,A3 instead changes the target on the backedge. Without
   // the selected leaves neither address has a preservation proof.
-  const auto Check = [](llvm::StringRef Word, bool CallerOnly = false) {
+  const auto Check = [](llvm::StringRef Word, bool Raw,
+                        bool CallerOnly = false) {
     const bool Unproven = CallerOnly || Word != "ef98";
     SCOPED_TRACE(Word.str());
     SCOPED_TRACE(CallerOnly);
+    SCOPED_TRACE(Raw);
     const auto YAML = llvm::formatv(R"(--- !ELF
 FileHeader: {{ Class: ELFCLASS32, Data: ELFDATA2MSB, Type: ET_EXEC, Machine: EM_68K, Entry: 0x1014 }
 ProgramHeaders:
@@ -400,12 +402,30 @@ Sections:
 Symbols:
   - {{ Name: flip, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1000, Size: 12 }
   - {{ Name: turn, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x100c, Size: 8 }
-  - {{ Name: chain, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1014, Size: 52 }
+  - {{ Name: start, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1014, Size: 52 }
 )",
                                     Word)
                           .str();
     auto Img = loadObject(YAML);
     ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    if (Raw) {
+      // Use exactly the linked bytes, with the same entry points and ABI
+      // but no ELF container, symbols or relocation records.
+      constexpr size_t Bytes = 12 + 8 + 52;
+      const auto *Code = Img->readVA(0x1000, Bytes);
+      ASSERT_NE(Code, nullptr);
+      RawLoadOptions RawOptions;
+      RawOptions.TheArch = Arch::M68K;
+      RawOptions.Platform = BinaryFormat::ELF;
+      RawOptions.Base = 0x1000;
+      RawOptions.Entry = 0x1014;
+      RawOptions.AdditionalEntries = {0x1000, 0x100c};
+      Img =
+          RawLoader(RawOptions)
+              .loadBuffer(llvm::MemoryBufferRef(
+                  llvm::toStringRef(llvm::ArrayRef(Code, Bytes)), "loop.bin"));
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    }
     for (bool LLVM : {false, true}) {
       if (LLVM && Unproven)
         continue;
@@ -440,7 +460,7 @@ Symbols:
 int main(void) {
     uint32_t x = UINT32_C(0x9ABCDEF0), y = x;
     for (unsigned i = 0; i < 32; ++i) {
-        if ((uint32_t)chain(x, i) != y)
+        if ((uint32_t)start(x, i) != y)
             return 1;
         y = (i & 15) == 15 ? x : ((y << 7) | (y >> 25)) ^ UINT32_C(0x81234567);
     }
@@ -450,10 +470,12 @@ int main(void) {
                                                 {"-O2"});
     }
   };
-  Check("ef98");
-  Check("2440");
-  Check("2640");
-  Check("ef98", /*CallerOnly=*/true);
+  for (bool Raw : {false, true}) {
+    Check("ef98", Raw);
+    Check("2440", Raw);
+    Check("2640", Raw);
+    Check("ef98", Raw, /*CallerOnly=*/true);
+  }
 }
 
 TEST(M68KObject, CallerRecoversThreeStackWordsAroundDirectTransfer) {

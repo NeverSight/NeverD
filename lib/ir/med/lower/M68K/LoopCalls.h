@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// A linked ELF loop can reuse addresses loaded once in its preheader.
+/// A System V loop can reuse addresses loaded once in its preheader.
 /// Prove the values at every iteration from the original selected bodies.
 /// A calling convention alone cannot establish register preservation.
 ///
@@ -34,8 +34,8 @@ using LoopTargets = std::map<uint64_t, va_t>;
 inline LoopTargets loopRegisterTargets(
     const BinaryImage &Image, const LowFunc &F, const LowBlock &Loop,
     const std::map<va_t, const LowFunc *> &Bodies, size_t &Remaining) {
-  if (Image.Arch != Arch::M68K || !Image.isELF() || Image.IsRelocatable ||
-      Loop.Preds.size() != 2 || Loop.Succs.size() != 2 ||
+  if (Image.Arch != Arch::M68K || Image.abiFormat() != BinaryFormat::ELF ||
+      Image.IsRelocatable || Loop.Preds.size() != 2 || Loop.Succs.size() != 2 ||
       !Loop.hasSucc(Loop.Id) || Loop.Succs[0] == Loop.Succs[1] ||
       !Loop.ExceptionalPreds.empty() || !Loop.ExceptionalSuccs.empty() ||
       Loop.StartAddr == F.Entry || F.Blocks.empty() ||
