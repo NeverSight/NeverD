@@ -2957,9 +2957,14 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
                                const std::set<va_t> &DispatcherEntries) {
   const LabelStarts Labels(Body, DispatcherEntries);
   const auto &Targets = Labels.entered();
+  if (Targets.empty())
+    return false;
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
+        // Look up each loop's possible incoming jumps in the same suffix
+        // index. The first successful move ends the scan of this list.
+        std::optional<std::map<va_t, size_t>> LastJump;
         for (size_t K = 0; K + 1 < L.size(); ++K) {
           // `while (1) { ..break..; X: .. } T...` where T never falls through
           // and jumps back to X: the break is T's only way in, so T can run
@@ -2976,20 +2981,26 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
               });
           if (Last == L.rend() - (K + 1) || !endsItsBlock(*Last))
             continue;
-          std::vector<HighStmt> Tail(L.begin() + K + 1, L.end());
-          if (hasLooseBreakOrContinue(Tail))
-            continue;
-          std::set<va_t> LoopLabels;
-          walkStmts(Loop.Body, [&](const HighStmt &S) {
-            if (Targets.count(S.Addr))
-              LoopLabels.insert(S.Addr);
-          });
+          // A loop in a long sequence often has no jump back from its
+          // tail. Inspect the original statements, including nested arms.
+          if (!LastJump) {
+            LastJump.emplace();
+            for (size_t I = K + 1; I < L.size(); ++I)
+              walkStmt(L[I], [&](const HighStmt &S) {
+                if (S.Kind == StmtKind::Goto)
+                  (*LastJump)[S.GotoTarget] = I;
+              });
+          }
           bool JumpsBack = false;
-          walkStmts(Tail, [&](const HighStmt &S) {
-            JumpsBack |=
-                S.Kind == StmtKind::Goto && LoopLabels.count(S.GotoTarget);
+          walkStmts(Loop.Body, [&](const HighStmt &S) {
+            if (JumpsBack || !Targets.count(S.Addr))
+              return;
+            const auto It = LastJump->find(S.Addr);
+            JumpsBack = It != LastJump->end() && It->second > K;
           });
-          if (!JumpsBack || hasSharedEntry(Tail, Labels))
+          const auto Tail = llvm::ArrayRef(L).drop_front(K + 1);
+          if (!JumpsBack || hasLooseBreakOrContinue(Tail) ||
+              hasSharedEntry(Tail, Labels))
             continue;
           unsigned Breaks = 0;
           HighStmt *Break = findOnlyLoopBreak(Loop.Body, Breaks);
@@ -3001,7 +3012,8 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
           // Entering the break originally continued at the tail. The block
           // now owns that same entry, including jumps from outside the loop.
           Moved.Addr = Break->Addr;
-          Moved.Body = std::move(Tail);
+          Moved.Body.assign(std::make_move_iterator(L.begin() + K + 1),
+                            std::make_move_iterator(L.end()));
           *Break = std::move(Moved);
           L.erase(L.begin() + K + 1, L.end());
           Changed = true;
