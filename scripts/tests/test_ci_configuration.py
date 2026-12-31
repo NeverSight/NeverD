@@ -1279,9 +1279,11 @@ find() { return 0; }
                 text = guide.read_text(encoding="utf-8")
                 self.assertNotIn("prebuilt-llvm.md", text)
                 self.assertNotIn("NEVERD_LLVM_PREBUILT", text)
-        testing = (ROOT / "docs/testing.md").read_text(encoding="utf-8")
-        self.assertIn("NeverDSBFSolanaModelTests NeverDSBFIntegrationTests", testing)
-        self.assertNotIn("-E 'SBFIntegration'", testing)
+        overview = (ROOT / "docs/testing.md").read_text(encoding="utf-8")
+        details = (ROOT / "docs/testing-details.md").read_text(encoding="utf-8")
+        self.assertIn("NeverDSBFSolanaModelTests NeverDSBFIntegrationTests", details)
+        self.assertNotIn("-E 'SBFIntegration'", overview)
+        self.assertNotIn("-E 'SBFIntegration'", details)
 
     def test_native_exception_source_dispatch_requires_each_applicable_fixture(self):
         source = WORKFLOW.read_text(encoding="utf-8")
