@@ -15,6 +15,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -2563,6 +2564,66 @@ void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
 
+namespace {
+
+using WordReads = llvm::DenseMap<int64_t, unsigned>;
+
+/// For each aligned local word outside every outgoing argument area, the
+/// low bytes covering all its reloads. Include reads on every path, even
+/// those before a store. stackLoadBytes separately rejects escaping frame
+/// addresses. Only a complete call layout can bound the outgoing area.
+WordReads privateWordReads(const FunctionBody &Body,
+                           const RegisterModel &Registers,
+                           const ValueGraph &Values, const CallFacts *Facts) {
+  const unsigned Word = Registers.stackWord();
+  if (Registers.LittleEndian || !Registers.ListsStackArguments ||
+      !llvm::isPowerOf2_32(Word) || !Body.Unknowns.empty())
+    return WordReads();
+  int64_t First = INT64_MIN;
+  for (const Statement &S : Body.Statements) {
+    if (S.Kind == StatementKind::Store || S.Kind == StatementKind::Branch ||
+        S.Kind == StatementKind::Return)
+      continue;
+    if (S.Kind != StatementKind::Call || S.A != NoValue || S.ThroughSlot ||
+        !Facts || S.MissingStackInput)
+      return WordReads();
+    const auto *Callee = Facts->find(S.Target, S.ThroughSlot);
+    const auto Args = Body.operands(S);
+    if (!Callee || !Callee->Stated || !Callee->ArgumentsKnown ||
+        Callee->Variadic || S.StackArguments < Callee->Arguments.Stack ||
+        Args.size() <= S.StackArguments)
+      return WordReads();
+    const Value Top = Args[Args.size() - S.StackArguments - 1];
+    const int64_t Size =
+        Registers.StackArgumentsFrom + int64_t(S.StackArguments) * Word;
+    if (!Values.isStack(Top) || Values.stackOffset(Top) > -Size)
+      return WordReads();
+    First = std::max(First, Values.stackOffset(Top) + Size);
+  }
+
+  WordReads Read;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const auto &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || !Values.isStackRelative(N.A))
+      continue;
+    if (N.Aux || !Values.isStack(N.A))
+      return WordReads();
+    const int64_t At = Values.stackOffset(N.A);
+    if (At >= 0)
+      continue;
+    const unsigned Inset = uint64_t(At) % Word;
+    if (N.Size > Word - Inset)
+      return WordReads();
+    if (At - Inset >= First) {
+      auto &Bytes = Read[At - Inset];
+      Bytes = std::max(Bytes, Word - Inset);
+    }
+  }
+  return Read;
+}
+
+} // namespace
+
 template <bool StackLoads>
 uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
                                      const FunctionBody &Body, bool AnyResult,
@@ -2644,6 +2705,9 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     else
       Operand(V, Mask);
   };
+  WordReads Reloads;
+  if constexpr (StackLoads)
+    Reloads = privateWordReads(Body, Registers, Values, Facts);
   // What transfers to later functions pass is counted last, where it is to
   // be told from the rest.
   bool Deferring = Itself != nullptr, Deferred = false;
@@ -2652,7 +2716,16 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     switch (S.Kind) {
     case StatementKind::Store:
       if (StackLoads && !S.Space && Values.isStack(S.A)) {
-        Operand(S.B, byteMask(S.Size));
+        // Saving an incoming word across a call need not make its
+        // padding observable. Keep the store itself at its original size.
+        unsigned Bytes = S.Size;
+        const auto &Stored = Values.node(S.B);
+        if (Bytes == Registers.stackWord() && Stored.Kind == ValueKind::Load &&
+            !Stored.Aux && Stored.Size == Bytes && Values.isStack(Stored.A) &&
+            Values.stackOffset(Stored.A) >= Registers.StackArgumentsAtEntry)
+          if (const unsigned Read = Reloads.lookup(Values.stackOffset(S.A)))
+            Bytes = Read;
+        Operand(S.B, byteMask(Bytes));
         return;
       }
       if (!storesForNothing(I))

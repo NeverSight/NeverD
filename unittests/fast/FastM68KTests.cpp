@@ -657,15 +657,24 @@ TEST(FastM68K, StatedBytesRespectTheActualStackAccess) {
   Check({0x70, 3, 0x4e, 0x75}, 2, 7, "work()");
 }
 
+BinaryImage savedWord(uint8_t Width, uint8_t Offset, bool Expose = false) {
+  // subq.l #4,sp; move.l 12(sp),(sp); move.l 8(sp),-(sp)
+  // bsr.s work; moveq #0,d1; move.b 7(sp),d1 (or move.w)
+  // add.l d1,d0; addq.l #8,sp; rts
+  std::vector<uint8_t> Code = {0x59, 0x8f, 0x2e, 0xaf, 0, 12};
+  if (Expose)
+    // move.l sp,-(sp); nop. Pass the address of the saved word instead.
+    Code.insert(Code.end(), {0x2f, 0x0f, 0x4e, 0x71});
+  else
+    Code.insert(Code.end(), {0x2f, 0x2f, 0, 8});
+  Code.insert(Code.end(), {0x61, 12, 0x72, 0, Width, 0x2f, 0, Offset, 0xd0,
+                           0x81, 0x50, 0x8f, 0x4e, 0x75, 0x70, 5, 0x4e, 0x75});
+  return image(Code);
+}
+
 TEST(FastM68K, ReloadingTheLowPartOfALocalKeepsItOutOfTheCall) {
   const auto Check = [](uint8_t Width, uint8_t Offset, bool Saved) {
-    // subq.l #4,sp; move.l 12(sp),(sp); move.l 8(sp),-(sp)
-    // bsr.s work; moveq #0,d1; move.b 7(sp),d1 (or move.w)
-    // add.l d1,d0; addq.l #8,sp; rts
-    const auto Image =
-        image({0x59, 0x8f, 0x2e, 0xaf, 0,     12,   0x2f, 0x2f,   0,    8,
-               0x61, 12,   0x72, 0,    Width, 0x2f, 0,    Offset, 0xd0, 0x81,
-               0x50, 0x8f, 0x4e, 0x75, 0x70,  5,    0x4e, 0x75});
+    const auto Image = savedWord(Width, Offset);
     fast::FastDecompileOutput Output;
     if (auto E = fast::fastDecompileFunction(
             Image, {{Image.Entry, "caller"}, {Image.Entry + 24, "work"}},
@@ -680,6 +689,52 @@ TEST(FastM68K, ReloadingTheLowPartOfALocalKeepsItOutOfTheCall) {
   Check(0x32, 6, true);
   // Byte three belongs to the pushed word.
   Check(0x12, 3, false);
+}
+
+TEST(FastM68K, APrivateWordMayOnlyCarryTheLowBytesOfAnArgument) {
+  const auto Check = [](uint8_t Width, uint8_t Offset, unsigned Bytes,
+                        unsigned Taken, const char *Argument,
+                        bool Expose = false) {
+    SCOPED_TRACE(Offset);
+    SCOPED_TRACE(Taken);
+    SCOPED_TRACE(Expose);
+    const auto Image = savedWord(Width, Offset, Expose);
+    const va_t Target = Image.Entry + 24;
+    const auto Int = NdType::makeInt(4);
+    auto Caller = fast::statedFunction(Image.Arch, Image.Format, Int,
+                                       {Int, NdType::makeInt(Bytes)});
+    ASSERT_TRUE(Caller);
+    fast::StatedFunctions Stated;
+    Stated.add(Image.Entry, std::move(*Caller));
+    if (Taken) {
+      auto Work =
+          Taken == 1
+              ? fast::statedFunction(Image.Arch, Image.Format, Int, {Int})
+              : fast::statedFunction(Image.Arch, Image.Format, Int, {Int, Int});
+      ASSERT_TRUE(Work);
+      Stated.add(Target, std::move(*Work));
+    }
+    fast::FastViewReader Reader(
+        Image, {{Image.Entry, "caller"}, {Target, "work"}}, &Stated);
+    fast::FastDecompileOutput Output;
+    if (auto E = Reader.readLocal(Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(
+        Text.find(std::string("caller(uint32_t stack_4, ") + Argument + ")"),
+        std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("work("), std::string::npos) << Text;
+  };
+  Check(0x12, 7, 1, 1, "uint8_t stack_b");
+  Check(0x32, 6, 2, 1, "uint16_t stack_a");
+  // Reading a padding byte or passing the saved word to work needs it whole.
+  Check(0x12, 6, 1, 1, "uint32_t stack_8");
+  Check(0x32, 6, 1, 1, "uint32_t stack_8");
+  Check(0x12, 7, 1, 2, "uint32_t stack_8");
+  Check(0x12, 7, 1, 0, "uint32_t stack_8");
+  Check(0x12, 7, 1, 1, "uint32_t stack_8", /*Expose=*/true);
 }
 
 TEST(FastM68K, TailStorePassesTheWordAfterReadingItsIncomingByte) {
