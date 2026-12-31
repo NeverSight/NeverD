@@ -29,7 +29,7 @@ from neverd_plugin.ffi import HostAPI
 from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
-from verify_linux_kernel import (check_bit_counts, check_calendar, check_memory_ops,
+from verify_linux_kernel import (KERNEL_ABI, check_bit_counts, check_calendar, check_memory_ops,
                                  check_mount_options, check_ticks, check_unary_source)
 
 if __package__:
@@ -816,6 +816,51 @@ class ExecutionCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr.strip(), b"duplicate JSON field module_id")
+
+    def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa, arch in (("I386", "x86"), ("X64", "x86_64"), ("AArch64", "aarch64")):
+            for level in ("O0", "O2"):
+                with self.subTest(isa=isa, level=level):
+                    path = directory / f"{isa}-calendar-{level}.ko"
+                    modules = {"modules": [{"id": "core", "image": str(path)}]}
+                    cfg = {"environment": {"kind": "linux-kernel", "module_id": "core",
+                                           "cpu": {"backend": "unicorn"}, "symbol": "guest_calendar"},
+                           "run": {"pause_stages": ["loaded"]}}
+                    with Execution(cfg, modules=modules, host=self.api) as guest:
+                        self.assertEqual(guest.command("run")["stage"], "loaded")
+
+                        def wrapper(op, **params):
+                            if op == "lookup":
+                                params["symbol"] = "guest_" + params["symbol"]
+                            return guest.command(op, **params)
+
+                        self.assertEqual(check_calendar(wrapper, arch), {
+                            "mktime64": 16, "time64_to_tm": 48, "rtc_time64_to_tm": 12,
+                            "rtc_tm_to_time64": 12, "rtc_valid_tm": 19,
+                            "rtc_month_days": 12, "rtc_year_days": 12})
+                        for rtc in (True, False):
+                            symbol = "rtc_time64_to_tm" if rtc else "time64_to_tm"
+                            entry = wrapper("lookup", instance_id="core", symbol=symbol)["address"]
+                            args = [{"u64": "0xffffffffffffffff"}]
+                            if not rtc:
+                                args.append({"value": "0x0"})
+                            args.append({"buffer": 0})
+                            wrapper("invoke", invocation={
+                                "entry": entry, "abi": KERNEL_ABI[arch], "arguments": args,
+                                "buffers": [{"size": 48, "input_hex": "a5" * 48, "capture": True}]})
+                            event = wrapper("run")
+                            self.assertEqual(event["reason"], "invocation_complete")
+                            data = bytes.fromhex(event["invocation"]["buffers"][0]["bytes_hex"])
+                            fmt = "<9i" if rtc else ("<8i" if arch == "x86" else "<5i4xqii")
+                            self.assertEqual(struct.unpack_from(fmt, data),
+                                             (59, 59, 23, 31, 11, 69, 3) + ((365, 0) if rtc else (364,)))
+                            if fmt == "<5i4xqii":
+                                self.assertEqual(data[20:24], b"\xa5" * 4)
+                            size = struct.calcsize(fmt)
+                            self.assertEqual(data[size:], b"\xa5" * (48 - size))
 
     def test_driver_trace_binds_kernels_and_runs_selected_dependencies(self):
         if not OPTIONS.kernel_fixtures:

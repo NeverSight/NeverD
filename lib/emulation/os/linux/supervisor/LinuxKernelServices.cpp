@@ -97,7 +97,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "get_jiffies_64" || Name.starts_with("ktime_get") ||
       Name == "__ktime_get_real_seconds" || Name == "ns_to_timespec64" ||
       Name.starts_with("jiffies_to_") || Name.ends_with("_to_jiffies") ||
-      Name == "nsecs_to_jiffies64";
+      Name == "nsecs_to_jiffies64" || Name == "mktime64" ||
+      Name == "time64_to_tm" || Name == "rtc_time64_to_tm" ||
+      Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm" ||
+      Name == "rtc_month_days" || Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));

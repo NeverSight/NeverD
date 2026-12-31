@@ -242,6 +242,7 @@ protected:
   void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
+  void checkCalendar();
   void checkFixedTime();
   void checkTimeErrors();
   void checkRoundedJiffies();
@@ -11409,6 +11410,48 @@ TEST_P(LinuxKernelExecution, DelaysValidateTheWholeSequenceBeforeExecution) {
   ASSERT_FALSE(bool(Conflict));
   EXPECT_NE(llvm::toString(Conflict.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxKernelExecution, CalendarUsesTime64AndSeparateRTCFields) {
+  checkCalendar();
+}
+TEST_P(LinuxI386Execution, CalendarUsesTime64AndSeparateRTCFields) {
+  checkCalendar();
+}
+
+void LinuxKernelExecution::checkCalendar() {
+  for (auto Fixture : {"calendar-O0.ko", "calendar-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, R"(,"symbol":"guest_calendar")");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_NE(Calls, nullptr);
+    EXPECT_EQ(Calls->getString("mktime64"), "0x2");
+    EXPECT_EQ(Calls->getString("rtc_valid_tm"), "0x2");
+    for (auto Name : {"time64_to_tm", "rtc_time64_to_tm", "rtc_tm_to_time64",
+                      "rtc_month_days", "rtc_year_days"})
+      EXPECT_EQ(Calls->getString(Name), "0x1") << Name;
+  }
+  for (auto [Call, Why] :
+       {std::pair{R"(,"symbol":"guest_rtc_month_days","arguments":[12,2024])",
+                  "invalid RTC month"},
+        {R"(,"symbol":"guest_rtc_year_days","arguments":[1,13,2024])",
+         "invalid RTC month"},
+        {R"(,"symbol":"guest_rtc_valid_tm","arguments":[0])",
+         "rtc_time is not readable"}}) {
+    SCOPED_TRACE(Call);
+    auto Scene = create("calendar-O2.ko", Call);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(E.State, ExecutionRunState::Failed);
+    EXPECT_NE(E.Diagnostic.find(Why), std::string::npos) << E.Diagnostic;
+    EXPECT_EQ(report(*Scene).getAsObject()->getString("helper_bytes"), "0x0");
+  }
 }
 
 TEST_P(LinuxKernelExecution, FixedTimeUsesObservedClocksAndLP64Ticks) {

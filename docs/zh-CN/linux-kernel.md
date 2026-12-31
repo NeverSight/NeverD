@@ -4128,6 +4128,12 @@ request["bytes_hex"] = page.hex()
 
 单调、实时、开机和 TAI 时钟的 `_seconds` 形式舍去小数部分。`__ktime_get_real_seconds` 与 `ktime_get_real_seconds` 取同一份观测。i386 的 64 位标量结果通过 EDX:EAX 返回。[timespec64](https://github.com/torvalds/linux/blob/v6.12/include/linux/time64.h) 在 i386 上占 12 字节，在 x86-64 和 arm64 上占 16 字节。i386 的 `ns_to_timespec64` 用 EAX 传结果地址、ECX:EDX 传带符号纳秒值。本例在 i386 上写入六个结构，在两种 64 位架构上写入三个，其余三个通过寄存器返回。
 
+单独运行模块时，日历导入无需提供时钟样本或 `tick_hz`。`mktime64` 接受六个无符号字段，年用完整年份，月从 1 开始。`time64_to_tm` 接受有符号的 64 位 Unix 秒数、有符号的秒偏移和输出指针。[`struct tm`](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h) 在 i386 上占 32 字节，在 LP64 上占 40 字节。年用来宾 `long` 表示相对 1900 年的年数，月份和年内天数从 0 开始。LP64 的年份字段前有 4 字节填充，写入时会保留。
+
+[RTC 接口](https://github.com/torvalds/linux/blob/v6.12/drivers/rtc/lib.c)的 `rtc_time` 有九个 32 位字段。`rtc_time64_to_tm` 写入从 1 开始的年内天数，并把夏令时字段清零。`rtc_year_days` 返回从 0 开始的年内天数。它和 `rtc_month_days` 都使用从 0 开始的月份和完整年份。`rtc_valid_tm` 对 1970 年以前或字段无效的日期返回 `-EINVAL`。`rtc_tm_to_time64` 直接换算，不调用校验函数。两者都不读取星期、年内天数和夏令时。
+
+单独运行模块时，`rtc_time64_to_tm` 采用 [Linux 6.12 稳定分支](https://github.com/gregkh/linux/blob/linux-6.12.y/drivers/rtc/lib.c)中对负余数与星期进行归一化的实现。旧构建对 1970 年以前的时间可能返回不同字段。极大时间戳的计算也随内核版本而异。要复现某份构建的具体结果，可以直接调用该内核镜像里的函数。
+
 i386 按来宾字宽处理节拍和饱和边界，非整数比例采用内核生成的 32 位乘数。300 Hz 时，i386 用的比值略大于 10/3，三个节拍向上取整得到 11 毫秒，x86-64 和 arm64 得到 10 毫秒。时间换算使用 `tick_hz`，即 12 至 12287 之间的 `CONFIG_HZ`。`__msecs_to_jiffies` 和 `__usecs_to_jiffies` 取低 32 位，`nsecs_to_jiffies` 和 `nsecs_to_jiffies64` 取完整 64 位。`jiffies_to_msecs` 向上取整，`jiffies_to_usecs` 向下取整。`jiffies_to_clock_t` 和 `clock_t_to_jiffies` 使用 USER_HZ 100。缺少对应观测时调用停止。
 
 ### 回放驱动等待

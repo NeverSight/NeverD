@@ -10,11 +10,13 @@
 
 #include "../LinuxTicks.h"
 #include "LinuxKernelImage.h"
+#include "LinuxKernelReader.h"
 
 #include "neverd/emulation/CPU.h"
 
 #include "llvm/Support/Endian.h"
 
+#include <chrono>
 #include <numeric>
 
 namespace neverd::emulation::linux_supervisor {
@@ -157,6 +159,97 @@ llvm::Expected<uint64_t> sample(const KernelTime &Time, llvm::StringRef Name,
     return Read(Time.RawNS, "raw_ns");
   return failure("unmodeled kernel import: " + Name);
 }
+
+// Calendar fields in the module ABI are unsigned ints for mktime64 and
+// signed ints in rtc_time. Keep the original 32-bit intermediate widths
+// in kernel/time/time.c, including normalization of a leap second.
+uint64_t calendarSeconds(uint32_t Year, uint32_t Month, uint32_t Day,
+                         uint32_t Hour, uint32_t Minute, uint32_t Second) {
+  Month -= 2;
+  if (int32_t(Month) <= 0) {
+    Month += 12;
+    --Year;
+  }
+  const uint32_t Extra =
+      Year / 4 - Year / 100 + Year / 400 + (367 * Month) / 12 + Day;
+  const int64_t Days = int64_t(Extra) + Year * 365 - 719499;
+  return uint64_t(((Days * 24 + Hour) * 60 + Minute) * 60 + Second);
+}
+
+// Zero-based month, including the sentinel for the end of December.
+uint32_t beforeMonth(uint32_t Month, uint32_t Year) {
+  constexpr uint16_t Starts[] = {0,   31,  59,  90,  120, 151, 181,
+                                 212, 243, 273, 304, 334, 365};
+  const bool Leap = Year % 4 == 0 && (Year % 100 != 0 || Year % 400 == 0);
+  return Starts[Month] + uint32_t(Month > 1 && Leap);
+}
+
+uint32_t monthDays(uint32_t Month, uint32_t Year) {
+  return beforeMonth(Month + 1, Year) - beforeMonth(Month, Year);
+}
+
+llvm::Error storeCalendar(KernelServices &Services, ExecutionBackend &CPU,
+                          bool I386, bool RTC, int64_t Seconds, int32_t Offset,
+                          uint64_t Address) {
+  constexpr int64_t Day = 86400;
+  // Split before adding the offset, so even INT64_MIN/MAX are defined.
+  // time64_to_tm uses long for both temporaries. The RTC day is an int.
+  int64_t Days = Seconds / Day;
+  int64_t Within = Seconds % Day + Offset;
+  if (I386)
+    Within = int32_t(Within);
+  Days += Within / Day;
+  Within %= Day;
+  if (Within < 0) {
+    Within += Day;
+    --Days;
+  }
+  const bool Narrow = RTC || I386;
+  if (Narrow)
+    Days = int32_t(Days);
+  const int64_t Week = Narrow ? int32_t(Days + 4) : Days + 4;
+  const auto Weekday = uint32_t((Week % 7 + 7) % 7);
+
+  // The 6.12.y RTC path in drivers/rtc/lib.c keeps 4 * (days + 719468) + 3
+  // in u32. The weekday above still refers to the original day count.
+  if (RTC)
+    Days = int64_t(uint32_t(Days + 719468) & 0x3fffffffU) - 719468;
+  // Keep std::chrono's year in range by removing entire Gregorian cycles.
+  constexpr int64_t Cycle = 146097;
+  const std::chrono::year_month_day Date{
+      std::chrono::sys_days{std::chrono::days{Days % Cycle}}};
+  const int64_t Year = int(Date.year()) + 400 * (Days / Cycle);
+  const uint32_t Month = unsigned(Date.month()) - 1;
+  const uint32_t DateDay = unsigned(Date.day());
+  const uint32_t YearDay = beforeMonth(Month, unsigned(int(Date.year()))) +
+                           DateDay - (RTC ? 0u : 1u);
+
+  using namespace llvm::support::endian;
+  uint8_t Output[40] = {};
+  write32le(Output, uint32_t(Within % 60));
+  write32le(Output + 4, uint32_t(Within / 60 % 60));
+  write32le(Output + 8, uint32_t(Within / 3600));
+  write32le(Output + 12, DateDay);
+  write32le(Output + 16, Month);
+  if (Narrow) {
+    write32le(Output + 20, uint32_t(Year - 1900));
+    write32le(Output + 24, Weekday);
+    write32le(Output + 28, YearDay);
+    // rtc_time adds tm_isdst = 0 after the eight common fields.
+    return Services.store(CPU, Address,
+                          llvm::ArrayRef(Output).take_front(RTC ? 36 : 32));
+  }
+  // LP64 struct tm has a long year and four bytes of padding before it.
+  // Leave that padding alone and commit both writes together.
+  if (Address > UINT64_MAX - 39)
+    return failure("kernel calendar destination overflow");
+  write64le(Output + 24, uint64_t(Year - 1900));
+  write32le(Output + 32, Weekday);
+  write32le(Output + 36, YearDay);
+  return Services.storePatches(
+      CPU, {{Address, llvm::ArrayRef(Output).take_front(20)},
+            {Address + 24, llvm::ArrayRef(Output).drop_front(24)}});
+}
 } // namespace
 
 uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const {
@@ -185,6 +278,71 @@ llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
     return store(CPU, Args[0],
                  llvm::ArrayRef(Bytes).take_front(8 + Info.WordSize));
   };
+  if (Name == "mktime64") {
+    auto SP = CPU.readRegister(Info.StackPointer);
+    if (!SP)
+      return SP.takeError();
+    uint32_t Clock[3];
+    for (unsigned I = 0; I < 3; ++I) {
+      auto Part = ABI.readArgument(CPU, (*SP)[0], 3 + I);
+      if (!Part)
+        return Part.takeError();
+      Clock[I] = uint32_t(*Part);
+    }
+    return Return64(calendarSeconds(uint32_t(Args[0]), uint32_t(Args[1]),
+                                    uint32_t(Args[2]), Clock[0], Clock[1],
+                                    Clock[2]));
+  }
+  if (Name == "time64_to_tm" || Name == "rtc_time64_to_tm") {
+    const bool RTC = Name == "rtc_time64_to_tm";
+    if (I386)
+      Argument |= Args[1] << 32;
+    const int32_t Offset = RTC ? 0 : int32_t(Args[I386 ? 2 : 1]);
+    uint64_t Address = Args[I386 || !RTC ? 2 : 1];
+    if (I386 && !RTC) {
+      // regparm(3) exhausts EAX, EDX and ECX before the output pointer.
+      auto SP = CPU.readRegister(Info.StackPointer);
+      if (!SP)
+        return SP.takeError();
+      auto Dest = ABI.readArgument(CPU, (*SP)[0], 3);
+      if (!Dest)
+        return Dest.takeError();
+      Address = *Dest;
+    }
+    return storeCalendar(*this, CPU, I386, RTC, int64_t(Argument), Offset,
+                         Address);
+  }
+  if (Name == "rtc_month_days" || Name == "rtc_year_days") {
+    const bool Count = Name == "rtc_month_days";
+    const uint32_t Month = uint32_t(Args[Count ? 0 : 1]);
+    if (Month > 12 || (Count && Month == 12))
+      return failure("invalid RTC month index");
+    const uint32_t Value =
+        Count ? monthDays(Month, uint32_t(Args[1]))
+              : beforeMonth(Month, uint32_t(Args[2])) + uint32_t(Args[0]) - 1;
+    return CPU.writeRegister(Info.Result, {Value, 0});
+  }
+  if (Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm") {
+    // Neither function consults weekday, day of year or daylight saving.
+    if (Args[0] > Info.wordMax() - 23)
+      return failure("kernel RTC input overflow");
+    uint32_t Fields[6];
+    for (unsigned I = 0; I < 6; ++I) {
+      auto Part = readKernelWord<uint32_t>(CPU, Args[0] + 4 * I, Transferred,
+                                           "rtc_time");
+      if (!Part)
+        return Part.takeError();
+      Fields[I] = *Part;
+    }
+    const auto &[Second, Minute, Hour, Day, Month, Year] = Fields;
+    if (Name == "rtc_tm_to_time64")
+      return Return64(
+          calendarSeconds(Year + 1900, Month + 1, Day, Hour, Minute, Second));
+    const bool Valid = Year >= 70 && Year <= INT32_MAX - 1900 && Month < 12 &&
+                       Day >= 1 && Day <= monthDays(Month, Year + 1900) &&
+                       Hour < 24 && Minute < 60 && Second < 60;
+    return CPU.writeRegister(Info.Result, {Valid ? 0u : uint32_t(-22), 0});
+  }
   if (Name == "get_jiffies_64") {
     if (!Time.Jiffies)
       return failure("get_jiffies_64 requires jiffies");

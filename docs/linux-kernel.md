@@ -1521,6 +1521,8 @@ functions never service a call.
 | `__x86_indirect_thunk_<reg>` | x86-64 register jump on the checked CPU for a call or tail transfer, excluding RSP |
 | `ktime_get` and selected `ktime_get_*` variants | Independent fixed samples, including LP64 `timespec64` writes |
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
+| `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
+| `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [LP64 packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
@@ -7071,6 +7073,30 @@ occupies 12 bytes on i386 and 16 on x86-64 and arm64. In an i386
 `ns_to_timespec64` call EAX points to the result and ECX:EDX holds the
 signed nanosecond argument. This example writes six structures on i386
 and three on LP64, where the other three results return in registers.
+
+A standalone module can import the calendar helpers without a clock
+sample or `tick_hz`. `mktime64` takes six unsigned fields starting with the
+full year and a one-based month. `time64_to_tm` takes signed seconds, a
+signed offset in seconds and an output pointer. Linux
+[`struct tm`](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)
+is 32 bytes on i386 and 40 bytes on LP64. Its year is a guest `long`
+counted from 1900. The month and day of year start at zero. The LP64
+padding before the year stays intact.
+
+The [RTC helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/rtc/lib.c)
+use nine 32-bit fields in `rtc_time`. `rtc_time64_to_tm` counts the day
+of year from one and clears the DST field. `rtc_year_days` returns a
+zero-based count. Both day-count helpers use a zero-based month and
+the full year. `rtc_valid_tm` returns `-EINVAL` for a date before 1970 or
+invalid input fields. `rtc_tm_to_time64` performs conversion without
+calling the validator. Neither reads weekday, day of year or DST.
+
+The standalone `rtc_time64_to_tm` follows the
+[Linux 6.12 stable implementation](https://github.com/gregkh/linux/blob/linux-6.12.y/drivers/rtc/lib.c)
+that normalizes a negative remainder and weekday. Older builds can
+report different fields before 1970. The arithmetic also differs across
+kernel releases for extremely large timestamps. To reproduce one build,
+invoke the function in that kernel image.
 
 The [tick conversions](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
 use the kernel's `CONFIG_HZ` value in `tick_hz`, from 12 to 12287.
