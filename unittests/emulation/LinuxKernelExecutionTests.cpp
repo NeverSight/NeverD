@@ -237,6 +237,9 @@ protected:
   void checkTargetFabrics();
   void checkIRQDomains();
   void checkTimerWheel();
+  void checkDynamicDebug();
+  void checkManagedDevice();
+  void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
   void checkFixedTime();
@@ -5674,6 +5677,13 @@ TEST_P(LinuxKernelExecution, SeqFileRejectsInvalidBuffersAndFormats) {
 }
 
 TEST_P(LinuxKernelExecution, DynamicDebugPreservesSiteAndDeviceIdentities) {
+  checkDynamicDebug();
+}
+TEST_P(LinuxI386Execution, DynamicDebugPreservesSiteAndDeviceIdentities) {
+  checkDynamicDebug();
+}
+
+void LinuxKernelExecution::checkDynamicDebug() {
   for (const char *Fixture : {"device-O0.ko", "device-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(
@@ -5702,7 +5712,10 @@ TEST_P(LinuxKernelExecution, DynamicDebugPreservesSiteAndDeviceIdentities) {
     EXPECT_EQ((*Rows)[2].getAsObject()->getString("device"), "0x0");
     EXPECT_EQ((*Rows)[2].getAsObject()->getBoolean("newline"), false);
   }
-  for (const char *Site : {"0", R"("0xffffffffffffffff")"}) {
+  const char *InvalidSite = GetParam().ISA == GuestArchitecture::X86
+                                ? R"("0xffffffff")"
+                                : R"("0xffffffffffffffff")";
+  for (const char *Site : {"0", InvalidSite}) {
     auto Scene = create(
         "device-O2.ko",
         std::string(R"(,"symbol":"guest_debug","arguments":[)") + Site + ",1]");
@@ -5714,6 +5727,13 @@ TEST_P(LinuxKernelExecution, DynamicDebugPreservesSiteAndDeviceIdentities) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceAllocationsAndMessagesKeepTheirOwner) {
+  checkManagedDevice();
+}
+TEST_P(LinuxI386Execution, DeviceAllocationsAndMessagesKeepTheirOwner) {
+  checkManagedDevice();
+}
+
+void LinuxKernelExecution::checkManagedDevice() {
   for (auto *Fixture : {"device-O0.ko", "device-O2.ko"}) {
     auto Scene = create(
         Fixture,
@@ -5750,14 +5770,23 @@ TEST_P(LinuxKernelExecution, DeviceAllocationsAndMessagesKeepTheirOwner) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceReleaseAndLoggingFailuresRetainStorage) {
-  for (auto [Arguments, Diagnostic] :
-       {std::pair{"0,0", "device identity"},
-        {R"("0xffffffffffffffff",0)", "device identity"},
-        {"1,0", "original device"},
-        {"1,1", "original device"},
-        {"1,2", "original device"},
-        {"1,3", "kernel level"},
-        {"1,4", "format conversion"}}) {
+  checkDeviceErrors();
+}
+TEST_P(LinuxI386Execution, DeviceReleaseAndLoggingFailuresRetainStorage) {
+  checkDeviceErrors();
+}
+
+void LinuxKernelExecution::checkDeviceErrors() {
+  const char *InvalidDevice = GetParam().ISA == GuestArchitecture::X86
+                                  ? R"("0xfffff001",0)"
+                                  : R"("0xffffffffffffffff",0)";
+  for (auto [Arguments, Diagnostic] : {std::pair{"0,0", "device identity"},
+                                       {InvalidDevice, "device identity"},
+                                       {"1,0", "original device"},
+                                       {"1,1", "original device"},
+                                       {"1,2", "original device"},
+                                       {"1,3", "kernel level"},
+                                       {"1,4", "format conversion"}}) {
     auto Scene = create(
         "device-O2.ko",
         std::string(
@@ -5775,6 +5804,45 @@ TEST_P(LinuxKernelExecution, DeviceReleaseAndLoggingFailuresRetainStorage) {
     EXPECT_EQ(H->getString("frees"), "0x0");
     EXPECT_EQ(H->getString("live"), Arguments[0] == '1' ? "0x1" : "0x0");
   }
+}
+
+TEST_P(LinuxI386Execution, DeviceCopyConsumesFourthArgumentOnStack) {
+  for (auto *Fixture : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    const std::string Fields = R"(,"symbol":"guest_device_copy",
+      "heap":{"size":4096,"fill":165},"arguments":["0xfffff000",)";
+    auto Scene = create(Fixture, Fields + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x0");
+    const auto *Heap = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_NE(Heap, nullptr);
+    EXPECT_EQ(Heap->getString("managed_allocations"), "0x1");
+    EXPECT_EQ(Heap->getString("live"), "0x0");
+
+    auto DMA = create(Fixture, Fields + "1]");
+    ASSERT_TRUE(bool(DMA)) << llvm::toString(DMA.takeError());
+    auto Failed = llvm::cantFail(DMA->Run->run());
+    EXPECT_EQ(Failed.State, ExecutionRunState::Failed);
+    EXPECT_NE(Failed.Diagnostic.find("zone or no-fail"), std::string::npos)
+        << Failed.Diagnostic;
+  }
+}
+
+TEST_P(LinuxI386Execution, DeviceLogRejectsGuestErrorPointers) {
+  auto Scene = create("device-O0.ko", R"(,"symbol":"guest_debug",
+    "arguments":[4096,"0xfffff001"])");
+  ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+  auto E = llvm::cantFail(Scene->Run->run());
+  EXPECT_EQ(E.State, ExecutionRunState::Failed);
+  EXPECT_NE(E.Diagnostic.find("invalid device pointer"), std::string::npos)
+      << E.Diagnostic;
+  auto Snapshot = report(*Scene);
+  const auto *Rows = Snapshot.getAsObject()->getArray("printk");
+  ASSERT_TRUE(Rows && Rows->size() == 1);
+  EXPECT_FALSE((*Rows)[0].getAsObject()->get("device"));
 }
 
 TEST_P(LinuxKernelExecution, CacheSlotsAreSharedReadonlyAllocationIdentities) {

@@ -187,8 +187,12 @@ llvm::Expected<uint64_t>
 KernelHeap::allocate(ExecutionBackend &CPU, uint64_t Count, uint32_t Flags,
                      uint64_t &Transferred, std::optional<uint64_t> Device,
                      Allocator Source, uint64_t Minimum) {
-  if (Device && (!*Device || *Device > UINT64_MAX - 4095))
-    return failure("managed allocation needs a valid guest device identity");
+  if (Device) {
+    const uint64_t Max =
+        CPU.architecture() == GuestArchitecture::X86 ? UINT32_MAX : UINT64_MAX;
+    if (!*Device || *Device > Max - 4095)
+      return failure("managed allocation needs a valid guest device identity");
+  }
   if (!Count)
     return ZeroSizePtr;
   if (!Size)

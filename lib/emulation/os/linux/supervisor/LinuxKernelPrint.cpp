@@ -629,7 +629,7 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       R.DRMCategory = Category;
     } else {
       // The caller's dynamic debug branch has selected the site.
-      if (!*Descriptor || *Descriptor > UINT64_MAX - 4095)
+      if (!*Descriptor || *Descriptor > ABI.info().wordMax() - 4095)
         return failure("invalid dynamic debug descriptor");
       R.DebugDescriptor = *Descriptor;
     }
@@ -644,7 +644,7 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     auto Device = Next();
     if (!Device)
       return Device.takeError();
-    if (*Device > UINT64_MAX - 4095)
+    if (*Device > ABI.info().wordMax() - 4095)
       return failure("invalid device pointer in kernel formatting");
     R.Device = *Device;
   }

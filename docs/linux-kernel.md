@@ -1830,6 +1830,29 @@ iterate callbacks or allocate replacement buffers.
 
 ### Device resources and diagnostics
 
+Bind `I386-device-O2.ko`, `X64-device-O2.ko` or `AArch64-device-O2.ko`
+as `demo`. This example copies a sensor value and formats a label. Four
+of its five successful allocations belong to device `0x1230`. The driver
+frees all five and returns zero. Inspect `printk` for four messages at
+levels 6, 3, 4 and 0. The last message has a null device.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "cpu": {"backend": "unicorn"},
+    "module_id": "demo",
+    "symbol": "guest_device",
+    "arguments": ["0x1230"],
+    "heap": {"size": 4096, "fill": 165}
+  }
+}
+```
+
+On i386 the fourth fixed argument to `devm_kmemdup` is a stack word.
+The variadic formatting and logging helpers read every argument from
+the stack. Device and dynamic debug addresses use the guest pointer width.
+
 For [device-managed allocation](https://github.com/torvalds/linux/blob/v6.12/drivers/base/devres.c),
 the first argument identifies the device. Supply a non-null guest value
 outside the error-pointer range. The arena tracks its ownership across

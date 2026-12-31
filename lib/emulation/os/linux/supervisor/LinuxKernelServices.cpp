@@ -101,6 +101,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));
+  const bool DeviceLog = Name.starts_with("_dev_") ||
+                         Name == "__dynamic_pr_debug" ||
+                         Name == "__dynamic_dev_dbg";
   const bool USB = Name == "usb_control_msg" ||
                    Name == "usb_control_msg_send" ||
                    Name == "usb_control_msg_recv";
@@ -151,8 +154,11 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Cases({"_printk", "printk", "snprintf", "scnprintf", "sprintf",
                    "sscanf", "__request_module", "__symbol_get", "___drm_dbg",
-                   "__drm_dev_dbg"},
+                   "__drm_dev_dbg", "kasprintf", "devm_kasprintf"},
                   true)
+           .Cases(
+               {"devm_kmalloc", "devm_kfree", "devm_kmemdup", "devm_kstrdup"},
+               true)
            .Cases({"__kmalloc_node", "__kmalloc_node_noprof", "kvmalloc_node",
                    "kvmalloc_node_noprof", "__kvmalloc_node_noprof", "kvfree",
                    "kvfree_sensitive"},
@@ -228,7 +234,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !TimeHelper && !Delay && !KernelDMI::handles(Name) &&
+      !TimeHelper && !Delay && !DeviceLog && !KernelDMI::handles(Name) &&
       !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
       !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
@@ -275,10 +281,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return Return(*DriverPolicy->FirmwareDriversOnly);
   }
   // These helpers return void. In particular, do not publish a byte count.
-  if (Name.starts_with("_dev_") || Name == "__dynamic_pr_debug" ||
-      Name == "__dynamic_dev_dbg" || Name == "___drm_dbg" ||
-      Name == "__drm_dev_dbg" || Name == "seq_printf" || Name == "seq_puts" ||
-      Name == "__seq_puts" || Name == "seq_putc")
+  if (DeviceLog || Name == "___drm_dbg" || Name == "__drm_dev_dbg" ||
+      Name == "seq_printf" || Name == "seq_puts" || Name == "__seq_puts" ||
+      Name == "seq_putc")
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
@@ -758,10 +763,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     uint32_t Flags = Args[2];
     std::optional<uint64_t> Device;
     if (Managed) {
-      auto V = CPU.readRegister(Info.Arguments[3]);
+      // devm_kmemdup has four fixed arguments. Its flags are on the
+      // stack with i386 regparm(3) and in a register on LP64.
+      auto SP = CPU.readRegister(Info.StackPointer);
+      if (!SP)
+        return SP.takeError();
+      auto V = ABI.readArgument(CPU, (*SP)[0], 3);
       if (!V)
         return V.takeError();
-      Flags = (*V)[0];
+      Flags = *V;
       Device = Args[0];
     } else {
       Source = Args[0];

@@ -615,6 +615,23 @@ arm64 还可以用 `environment.per_cpu_offset` 指定来宾 `TPIDR_EL1` 的初�
 
 ### 驱动内存与设备日志
 
+将 `I386-device-O2.ko`、`X64-device-O2.ko` 或 `AArch64-device-O2.ko` 绑定为 `demo`。这个示例复制传感器数据并格式化标签，成功分配五次，其中四次归设备 `0x1230` 所有。驱动释放全部五个缓冲区并返回零。`printk` 包含四条日志，级别依次为 6、3、4 和 0，最后一条的设备指针为空。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "cpu": {"backend": "unicorn"},
+    "module_id": "demo",
+    "symbol": "guest_device",
+    "arguments": ["0x1230"],
+    "heap": {"size": 4096, "fill": 165}
+  }
+}
+```
+
+i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参数的格式化和日志函数从栈上读取所有参数。设备指针和动态调试描述符地址按来宾指针宽度检查。
+
 在 `environment` 里用 `"heap":{"size":65536,"fill":165}` 启用来宾分配区。`devm_kmalloc`、`devm_kmemdup`、`devm_kstrdup` 和 `devm_kasprintf` 用第一个参数标识设备。设备地址不能为零或错误指针。调用 `devm_kfree` 时必须提供原设备。错误设备或混用普通 `kfree` 会在释放前停止。普通 `kasprintf` 返回的缓冲区用 `kfree` 释放。报告里的 `managed_allocations` 和 `managed_live` 分别表示累计分配数和当前存活数。模型不执行真实设备的解绑回调，未释放的内存保留到会话结束。
 
 [蓝牙日志函数](https://github.com/torvalds/linux/blob/v6.1/net/bluetooth/lib.c#L201-L245) `bt_info`、`bt_warn` 与 `bt_err` 分别记录级别 6、4、3，并为消息添加 `Bluetooth: ` 前缀。

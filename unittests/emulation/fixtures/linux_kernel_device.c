@@ -71,6 +71,15 @@ int guest_device(struct Device *Dev) {
   return 0;
 }
 
+int guest_device_copy(struct Device *Dev, unsigned flags) {
+  const unsigned value = 0x12345678;
+  unsigned *copy = devm_kmemdup(Dev, &value, sizeof(value), flags);
+  if (!copy || *copy != value)
+    return 1;
+  devm_kfree(Dev, copy);
+  return 0;
+}
+
 int guest_bad_device(struct Device *Dev, Word Mode) {
   char *p = Mode == 2 ? kasprintf(0, "plain") : devm_kmalloc(Dev, 8, 0);
   if (!p)
