@@ -57,6 +57,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1945,22 +1946,65 @@ void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {
     boundRecoveredArguments(Call, *Bound);
 }
 
-/// A Windows ARM64 caller can carry a W argument through a full X-register
-/// PHI. The entry edge of a loop can have just the incoming word, while the
-/// back edge has a zero-extended result. Ask the callee's entry reads for
-/// the width only after argument recovery has identified the positions.
-/// A read of Xn on any path rules out a Wn view.
-void bindWindowsArm64WordReads(const BinaryImage &Image,
-                               PipelineResult &Result) {
+/// An ARM64 caller can carry a W argument through a full X-register PHI.
+/// Ask the callee's entry reads for the width only after argument recovery
+/// has identified the positions. A read of Xn on any path rules out Wn.
+void bindArm64WordReads(const BinaryImage &Image, PipelineResult &Result,
+                        llvm::ArrayRef<const MedFunc *> Bodies) {
   const auto &EntryReads = Result.CallEntryReadGPRs.get();
-  if (Image.Arch != Arch::AArch64 || Image.abiFormat() != BinaryFormat::COFF ||
+  const bool Kernel =
+      Image.AArch64LinuxKernel && Image.abiFormat() == BinaryFormat::ELF;
+  if (Image.Arch != Arch::AArch64 ||
+      (!Kernel && Image.abiFormat() != BinaryFormat::COFF) ||
       EntryReads.empty() || Image.ExceptionMetadata.GoModule)
     return;
   const auto Registers =
       getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  // Entry reads describe argument use, not every possible observation.
+  // A nested call may leave Xn live even when it sometimes writes Xn.
+  // Limit the kernel proof to complete leaves with an ordinary return.
+  llvm::SmallDenseSet<va_t, 8> Leaves;
+  if (Kernel) {
+    for (const auto *Body : Bodies) {
+      if (!Body->CompleteLiftCoverage || Body->AnalysisOnly ||
+          Body->Blocks.size() != 1 || Body->IsVariadic ||
+          !Body->CallInfos.empty())
+        continue;
+      const auto &Ops = Body->Blocks.front().Ops;
+      if (!Ops.empty() && Ops.back().Opcode == NdOp::RETURN &&
+          llvm::none_of(Ops, [](const MedOp &Op) {
+            return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+                   Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INTRINSIC;
+          }))
+        Leaves.insert(Body->Entry);
+    }
+    if (Leaves.empty())
+      return;
+  }
   for (auto &F : Result.MedFuncs) {
-    if (F.SkippedSSA)
+    if (F.SkippedSSA || F.CallInfos.empty())
       continue;
+    // A kernel slow path can save and restore Wn across a call while
+    // another edge carries the unmodified incoming Xn. Different callees
+    // downstream of that join need not read the same number of bytes.
+    llvm::SmallDenseMap<std::pair<int, int>, const PhiNode *, 8> Incoming;
+    if (Kernel) {
+      for (const auto &B : F.Blocks)
+        for (const auto &Phi : B.Phis) {
+          const auto &Out = Phi.Output;
+          if (Out.Kind != MedVar::Reg || Out.Size != sizeof(uint64_t) ||
+              Phi.ExceptionalEntry || Phi.Args.size() != B.Preds.size())
+            continue;
+          if (llvm::any_of(Phi.Args, [&](const auto &Edge) {
+                const auto &V = Edge.second;
+                return V.Kind == MedVar::Reg && V.RegOff == Out.RegOff &&
+                       V.Size == Out.Size && V.SSAVer < 0;
+              }))
+            Incoming.try_emplace(std::make_pair(Out.Id, Out.SSAVer), &Phi);
+        }
+      if (Incoming.empty())
+        continue;
+    }
     for (auto &Call : F.CallInfos) {
       if (Call.IsIndirect || Call.SourceCallHint || Call.SourceCalleeType ||
           Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
@@ -1971,7 +2015,8 @@ void bindWindowsArm64WordReads(const BinaryImage &Image,
           Result.CallEntryFloatingArguments.count(Call.TargetAddr))
         continue;
       const auto &Block = F.Blocks[Call.BlockId];
-      if (Block.Id != Call.BlockId || Block.Phis.empty())
+      if (Block.Id != Call.BlockId ||
+          (Kernel ? !Leaves.contains(Call.TargetAddr) : Block.Phis.empty()))
         continue;
       const auto Reads = EntryReads.find(Call.TargetAddr);
       if (Reads == EntryReads.end() || Image.findImportAt(Call.TargetAddr))
@@ -1983,11 +2028,24 @@ void bindWindowsArm64WordReads(const BinaryImage &Image,
             Arg.RegOff != Registers[I] || Arg.SSAVer < 0)
           continue;
         const auto Family = gprFamilyOf(Image.Arch, Arg.RegOff);
-        if (Family && Reads->second[*Family] == sizeof(uint32_t) &&
-            llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
-              return Phi.Output == Arg && !Phi.ExceptionalEntry &&
-                     Phi.Args.size() == Block.Preds.size();
-            }))
+        if (!Family || Reads->second[*Family] != sizeof(uint32_t))
+          continue;
+        if (Kernel) {
+          const auto *Phi = Incoming.lookup({Arg.Id, Arg.SSAVer});
+          // X0 and X1 may also carry an unchanged return value.
+          if (I < 2 || !Phi || Phi->Output.RegOff != Arg.RegOff ||
+              Call.IntegerRegisterArgCount <= static_cast<int>(I) ||
+              (I < Call.ArgReadBytes.size() && Call.ArgReadBytes[I]))
+            continue;
+          // Keep the X definition for other observers. This call alone
+          // reads its low word, even with a pointer-sized C declaration.
+          if (Call.ArgReadBytes.size() < Call.Args.size())
+            Call.ArgReadBytes.resize(Call.Args.size());
+          Call.ArgReadBytes[I] = sizeof(uint32_t);
+        } else if (llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+                     return Phi.Output == Arg && !Phi.ExceptionalEntry &&
+                            Phi.Args.size() == Block.Preds.size();
+                   }))
           Arg.Size = sizeof(uint32_t);
       }
     }
@@ -4604,7 +4662,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
-  bindWindowsArm64WordReads(Img, Result);
+  bindArm64WordReads(Img, Result, SignatureBodies);
   readReturnedArguments(Img, Result, AllFuncNames,
                         Memo ? &Memo->functionNames() : nullptr, Dbg);
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&

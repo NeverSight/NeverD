@@ -2471,6 +2471,60 @@ def kernel_sources(neverd, opts, entry, output):
         yield output.read_text()
 
 
+def word_argument_joins():
+    # Only the cold predecessor saves W2/W3 around a BL. The hot one still
+    # has the incoming low word, not proof of the rest of X2. The two
+    # calls after the join must each use their own entry-read evidence.
+    def routine(pc, target):
+        return [
+            0xA9BE7BFD, 0xA9015BF5, 0x34000202,  # save frame/x21/x22; cbz w2,slow
+            0x5AC00048, 0x5AC01108,              # rbit; clz (count trailing zeros)
+            0x1AC82068, 0x0A020103, 0x340000A3,  # join: w3 = (w3 << w8) & w2; cbz
+            0x52800060, 0x528000A1, branch(pc + 40, target) | 0x80000000, 0x14000004,
+            0x52800080, 0x528000C1, branch(pc + 56, 0x600) | 0x80000000,
+            0xA9415BF5, 0xA8C27BFD, RET,
+            0x2A0203F5, 0x2A0303F6, 0xAA0003E2,  # slow: save w2/w3; mov x2,x0
+            branch(pc + 84, 0x500) | 0x80000000,
+            0x2A1603E3, 0x2A1503E2, 0x2A1F03E8, branch(pc + 100, pc + 20),
+        ]
+
+    return [
+        (0x500, "replace_word", [0x52802AC2, RET]),
+        (0x600, "sum_words", [0x0B010000, 0x0B020000, 0x0B030000, RET]),
+        (0x640, "take_double", [0x0B010000, 0x8B020000, 0x8B030000, RET]),
+        (0x680, "combine_words", [0x0B010000, 0x4A020000, 0x0B030000, RET]),
+        (0x700, "join_low", routine(0x700, 0x680)),
+        (0x800, "join_high", routine(0x800, 0x640)),
+        (0x900, "join_nested", routine(0x900, 0xA00)),
+        # May-write is not must-write: when W0 is zero the last add
+        # consumes the original X2, not just the W2 read before the BL.
+        (0xA00, "take_after_call", [
+            PUSH_LR, 0x0B010000, 0x0B020000, 0x0B030000,
+            branch(0xA10, 0xA60) | 0x80000000, 0x8B020000, POP_LR, RET]),
+        (0xA60, "maybe_replace", [0x34000040, 0xD28000E2, RET]),
+    ]
+
+
+def check_word_argument_joins(neverd, folder):
+    def call(text, name, target):
+        line, = re.findall(rf"(?mi)^ +[^\n;]*\b(?:{name}|sub_{target:X})\([^\n]+", text)
+        return line
+
+    for opts, base in kernel_body_pairs(folder, "word-join", word_argument_joins()):
+        for caller in (0x700, 0x800, 0x900):
+            for text in kernel_sources(neverd, opts, base + caller, folder / "word-join.c"):
+                narrow = [call(text, "sum_words", base + 0x600)]
+                if caller == 0x700:
+                    narrow.append(call(text, "combine_words", base + 0x680))
+                else:
+                    wide = (call(text, "take_double", base + 0x640) if caller == 0x800
+                            else call(text, "take_after_call", base + 0xA00))
+                    assert "__builtin_trap" in wide, text
+                for line in narrow:
+                    assert "__builtin_trap" not in line or "_known_bytes >= 4" in line, text
+                    assert "_known_bytes >= 8" not in line, text
+
+
 def check_bit_reverse_setup(neverd, folder):
     # Schedule RBIT between two ready arguments and the last one, just
     # as a compiler can do while computing a bitfield or a count.
@@ -10216,6 +10270,7 @@ def check_calls(neverd):
         check_cold_entry_evidence(neverd, Path(directory))
         check_split_frames(neverd, Path(directory))
         check_split_calls(neverd, Path(directory))
+        check_word_argument_joins(neverd, Path(directory))
         check_bit_reverse_setup(neverd, Path(directory))
         check_stripped_host_calls(neverd, Path(directory))
         check_stripped_nvhe(neverd, Path(directory), 0x140)

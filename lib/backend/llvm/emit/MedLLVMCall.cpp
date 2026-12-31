@@ -2302,12 +2302,22 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         // type-mismatch block so a same-width (i64==i64) pointer arg is
         // symbolized too.
         const int SourceIndex = ArgumentIndices[AI];
-        if (unsigned PtrSz = getTargetRegInfo(TargetArch).PointerSize;
-            Want->isIntegerTy() && AV->getType()->isIntegerTy() && CI &&
-            SourceIndex >= 0 &&
-            static_cast<size_t>(SourceIndex) < CI->Args.size() && PtrSz &&
-            FixedKind != libc::VarArgFixedParamKind::Integer &&
-            Want->getIntegerBitWidth() == PtrSz * 8)
+        // A fixed, omitted callee can have an i64 declaration for a
+        // proven W-register read. Observe only those bits before widening
+        // to the declared carrier, not a pointer-sized address.
+        if (TargetArch == Arch::AArch64 && CI && !CalleeTy->isVarArg() &&
+            CI->FloatingRegisterArgCount == 0 && SourceIndex >= 0 &&
+            SourceIndex < CI->IntegerRegisterArgCount &&
+            static_cast<size_t>(SourceIndex) < CI->ArgReadBytes.size() &&
+            CI->ArgReadBytes[SourceIndex] == sizeof(uint32_t) &&
+            AV->getType()->isIntegerTy(64) && Want->isIntegerTy(64))
+          AV = Builder.CreateTrunc(AV, I32Ty, "read_word");
+        else if (unsigned PtrSz = getTargetRegInfo(TargetArch).PointerSize;
+                 Want->isIntegerTy() && AV->getType()->isIntegerTy() && CI &&
+                 SourceIndex >= 0 &&
+                 static_cast<size_t>(SourceIndex) < CI->Args.size() && PtrSz &&
+                 FixedKind != libc::VarArgFixedParamKind::Integer &&
+                 Want->getIntegerBitWidth() == PtrSz * 8)
           if (llvm::Value *Sym = tryResolvePointerArg(
                   CI->Args[SourceIndex], /*FailClosed=*/false, Builder))
             AV = Builder.CreatePtrToInt(Sym, Want);

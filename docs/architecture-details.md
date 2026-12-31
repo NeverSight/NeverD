@@ -7806,6 +7806,17 @@ leaves out in `materializeKnownStructReturnCallSites`, a routine it holds in
 translated Rust payload and `extern "C"` fixtures trapped after the panic hook
 in LLVM C and faulted in HighC on macOS arm64 and Linux arm64.
 
+In an arm64 Linux kernel, a slow path can save and restore Wn across a
+call while its sibling carries the incoming Xn to the same PHI. For a
+fixed direct call using that PHI in the original X2–X7 position,
+a complete single-block leaf's entry reads may prove it observes just Wn.
+X0 and X1 can carry an unchanged result, and a nested call's possible
+write need not overwrite all paths. Exclude both cases. Record that
+width on the call argument, not the PHI: HighC and LLVM both take the
+low word before converting it to the declared carrier. A different
+consumer that reads Xn still needs all eight bytes. A missing read
+summary or a four-byte source type alone does not establish this fact.
+
 For a direct AArch64 tail, keep CALL and RETURN adjacent through argument
 recovery. Record the call site and the proven X0:X1 shape of the callee
 beforehand. Even an omitted target needs a two-word declaration and call
