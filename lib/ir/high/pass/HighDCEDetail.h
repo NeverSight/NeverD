@@ -39,8 +39,6 @@ void resolveCopyChains(VarKeyMap<ExprPtr> &Map);
 void eliminateGotoToLoop(std::vector<HighStmt> &Stmts);
 void rewriteRhsVars(std::vector<HighStmt> &Stmts,
                     const VarKeyMap<ExprPtr> &Map);
-void countExprVarUses(const ExprPtr &E, VarKeyMap<int> &Uses,
-                      HighExprSet &Seen);
 /// Reads and effects belong to their original statement. Without an ordering
 /// proof, expression propagation cannot move or duplicate them at a use.
 bool containsNonMovableEffect(const ExprPtr &E);

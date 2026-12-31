@@ -18,7 +18,7 @@
 ///   Phase 11 — eliminateRegAliasCopies
 ///   Phase 12 — eliminateLoopAliases
 ///
-/// Shared helpers: resolveCopyChains, rewriteRhsVars, countExprVarUses,
+/// Shared helpers: resolveCopyChains, rewriteRhsVars, countExprVarUsesUpToTwo,
 /// inlineSingleDefs.
 ///
 /// See also:
@@ -313,16 +313,6 @@ void rewriteRhsVars(std::vector<HighStmt> &Stmts,
   walkStmts(Stmts, [&](HighStmt &S) { forEachRhsExpr(S, Rewrite); });
 }
 
-void countExprVarUses(const ExprPtr &E, VarKeyMap<int> &Uses,
-                      HighExprSet &Seen) {
-  if (!E || !Seen.insert(E.get()).second)
-    return;
-  if (E->Kind == ExprKind::Var)
-    Uses[VK(E->Var)]++;
-  E->forEachChildExpr(
-      [&](const ExprPtr &Op) { countExprVarUses(Op, Uses, Seen); });
-}
-
 void countExprVarUsesUpToTwo(const ExprPtr &E, VarKeyMap<int> &Uses,
                              HighExprUseVisits &Visits) {
   std::vector<const HighExpr *> Work;
@@ -504,51 +494,66 @@ void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
 //===----------------------------------------------------------------------===//
 
 void foldMultiUseCopies(std::vector<HighStmt> &Stmts) {
-  VarKeyMap<int> MultiDefCount;
-  VarKeyMap<int> TotalUseCount;
-  VarKeyMap<int> CopyUseCount;
-  VarKeyMap<ExprPtr> MultiDefValue;
-  VarKeyMap<bool> DefIsCall;
+  struct Local {
+    ExprPtr Definition;
+    bool Copied = false;
+    bool Excluded = false;
+  };
+  VarKeyMap<Local> Locals;
+  llvm::SmallVector<ExprPtr *, 16> Copies;
   HighExprSet Seen;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
-        S.Val) {
-      auto Key = VK(S.Dst->Var);
-      MultiDefCount[Key]++;
-      MultiDefValue[Key] = S.Val;
-      DefIsCall[Key] = (S.Val->Kind == ExprKind::Call);
-      if (S.Val->Kind == ExprKind::Var)
-        CopyUseCount[VK(S.Val->Var)]++;
+  llvm::SmallVector<const HighExpr *, 16> Pending;
+  auto Read = [&](const ExprPtr &E) { Pending.push_back(E.get()); };
+  walkStmts(Stmts, [&](HighStmt &S) {
+    const bool AssignsLocal =
+        S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var;
+    if (AssignsLocal) {
+      auto &Info = Locals[VK(S.Dst->Var)];
+      if (Info.Definition || !S.Val)
+        Info.Excluded = true;
+      else
+        Info.Definition = S.Val;
+    } else if (S.Dst) {
+      if (S.Dst->Kind == ExprKind::Phi)
+        Locals[VK(S.Dst->Var)].Excluded = true;
+      else if (S.Dst->Kind != ExprKind::Var)
+        Read(S.Dst);
     }
-    forEachRhsExpr(
-        S, [&](const ExprPtr &E) { countExprVarUses(E, TotalUseCount, Seen); });
-  });
-  VarKeyMap<ExprPtr> PropMap;
-  for (auto &[Key, NumDefs] : MultiDefCount) {
-    if (NumDefs != 1 || DefIsCall[Key])
-      continue;
-    auto Val = MultiDefValue[Key];
-    if (!Val)
-      continue;
-    auto TotalIt = TotalUseCount.find(Key);
-    auto CopyIt = CopyUseCount.find(Key);
-    if (TotalIt == TotalUseCount.end() || TotalIt->second == 0)
-      continue;
-    if (CopyIt == CopyUseCount.end())
-      continue;
-    if (TotalIt->second == CopyIt->second && !containsNonMovableEffect(Val))
-      PropMap[Key] = Val;
-  }
-  filterStableCopyCandidates(Stmts, PropMap);
-  if (!PropMap.empty()) {
-    walkStmts(Stmts, [&](HighStmt &S) {
-      if (S.Kind == StmtKind::Assign && S.Val && S.Val->Kind == ExprKind::Var) {
-        auto It = PropMap.find(VK(S.Val->Var));
-        if (It != PropMap.end())
-          S.Val = It->second;
-      }
+
+    // A shared variable node can be a copy here and a read elsewhere.
+    // Classify the assignment slot before deduplicating the other reads.
+    forEachRhsExpr(S, [&](ExprPtr &E) {
+      if (AssignsLocal && &E == &S.Val && E->Kind == ExprKind::Var &&
+          E->Operands.empty() && !E->IndirectTarget &&
+          E->IntrinsicOutputs.empty()) {
+        Locals[VK(E->Var)].Copied = true;
+        Copies.push_back(&E);
+      } else
+        Read(E);
     });
-  }
+    while (!Pending.empty()) {
+      const HighExpr *E = Pending.pop_back_val();
+      if (!Seen.insert(E).second)
+        continue;
+      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
+        Locals[VK(E->Var)].Excluded = true;
+      for (const MedVar &Output : E->IntrinsicOutputs)
+        Locals[VK(Output)].Excluded = true;
+      E->forEachChildExpr(Read);
+    }
+  });
+  if (Copies.empty())
+    return;
+  VarKeyMap<ExprPtr> PropMap;
+  for (const auto &[Key, Info] : Locals)
+    if (Info.Copied && !Info.Excluded && Info.Definition &&
+        !containsNonMovableEffect(Info.Definition))
+      PropMap.emplace(Key, Info.Definition);
+  filterStableCopyCandidates(Stmts, PropMap);
+  // No statement moves during the proof. Rewrite only the slots it checked.
+  for (ExprPtr *Copy : Copies)
+    if (auto It = PropMap.find(VK((*Copy)->Var)); It != PropMap.end())
+      *Copy = It->second;
 }
 
 //===----------------------------------------------------------------------===//
