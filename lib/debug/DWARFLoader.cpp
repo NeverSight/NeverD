@@ -2655,7 +2655,7 @@ bool DWARFDebugContext::Impl::visitIntegerParameters(
         (Dim.find(DW_AT_count) && Dim.find(DW_AT_upper_bound)))
       return false;
     if (auto Lower = Dim.find(DW_AT_lower_bound);
-        Lower && boundValue(*Lower) != 0)
+        Lower && types::dwarfArrayBound(Dim, *Lower) != 0)
       return false;
     const auto Element = resolveDeclaredType(Array);
     if (Element.TheStatus != Status::Found)
