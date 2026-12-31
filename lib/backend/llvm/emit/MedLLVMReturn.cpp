@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/IR/Constants.h"
@@ -527,7 +528,11 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return;
   }
 
-  llvm::Value *RetVal = nullptr;
+  // The temporary parent signature also covers the filter blocks until
+  // SEH recovery splits them out. No part of EDX belongs to a filter.
+  llvm::Value *RetVal = FilterResult && RetTy->isIntegerTy(64)
+                            ? Builder.CreateZExt(FilterResult, RetTy)
+                            : nullptr;
   // A Thumb catch returns a mode-tagged address in R0. Its source bridge
   // dispatches on the numeric continuation proved for this particular
   // return. A surviving MOVW/MOVT pair must not override that projection.
@@ -613,9 +618,20 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
       const bool I386Pair = WantPair && TargetArch == Arch::X86 &&
                             TargetFormat == BinaryFormat::ELF;
-      const bool FollowPair =
-          I386Pair || (WantPair && TargetArch == Arch::ARM &&
-                       TargetFormat == BinaryFormat::ELF);
+      // Removing a Win32 registration record can separate a pair from
+      // its return. Follow the reaching words through that epilogue only
+      // for the parent. A filter has its own scalar result in EAX.
+      const bool ParentPair =
+          WantPair && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::COFF && !CurMedFunc->SkippedSSA &&
+          CurMedFunc->ExceptionMetadata &&
+          CurMedFunc->ExceptionMetadata->Registration &&
+          CurMedFunc->RegistrationStates &&
+          CurMedFunc->RegistrationStates->Display &&
+          !isRegistrationDisplayRuntimeReturn(*CurMedFunc, Op.Addr);
+      const bool FollowPair = I386Pair || ParentPair ||
+                              (WantPair && TargetArch == Arch::ARM &&
+                               TargetFormat == BinaryFormat::ELF);
       bool CanInheritPair = FollowPair;
       std::set<int> Seen;
       size_t End = RetVar           ? 0
@@ -745,8 +761,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // A shared exit can join just EDX. EAX is then the single SSA
       // operand of RETURN, not a local write or a second PHI. Recover it
       // before combining the pair, not in the later scalar fallback.
-      if (I386Pair && HiVar && !SawReturnView && !RetVar && CanInheritPair &&
-          !CurMedFunc->SkippedSSA &&
+      if ((I386Pair || ParentPair) && HiVar && !SawReturnView && !RetVar &&
+          CanInheritPair && !CurMedFunc->SkippedSSA &&
           hasExplicitIntegerReturnValue(Op, TargetArch, WordBytes)) {
         const MedVar &Low = Op.Inputs[0];
         if (hasPropagatedIntegerReturnWord(Op, TargetArch) ||

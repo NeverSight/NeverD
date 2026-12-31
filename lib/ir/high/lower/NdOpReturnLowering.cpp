@@ -22,6 +22,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -677,7 +678,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       (WordBytes == 4 || isMIPS(TargetArch) || isAVR(TargetArch) ||
        ProvenPair) &&
       HighRegister && RetVal && RetVal->Type &&
-      RetVal->Type->Size == WordBytes) {
+      RetVal->Type->Size == WordBytes &&
+      !isRegistrationDisplayRuntimeReturn(Med, CurOp.Addr)) {
     // A call after the high register's last write leaves what its callee
     // put there, which this function computed none of.
     ExprPtr High;

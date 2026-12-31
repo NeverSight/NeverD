@@ -4412,6 +4412,80 @@ int main(void) {
   }
 }
 
+TEST(ReturnContract, AWin32FilterHasNoSayInItsParentsSecondWord) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedVar High = inRegister(TRI.IntReturnReg2, 4, 1, 1);
+  High.TheArch = Arch::X86;
+  const auto Low = MedVar::makeConst(29, 4);
+  const auto Write = operation(NdOp::COPY, High, {MedVar::makeConst(17, 4)});
+  MedFunc F =
+      function(CalleeEntry, {block({Write, returning(Low)}),
+                             block({returning(MedVar::makeConst(1, 4))})});
+  const va_t Filter = F.Entry + 16;
+  F.Blocks[0].Ops.back().Addr = F.Entry + 4;
+  F.Blocks[1].Ops.back().Addr = Filter + 3;
+  auto &Chain = F.ExceptionMetadata.emplace().Registration.emplace();
+  Chain.Scopes.emplace_back().FilterVA = Filter;
+  auto &Display = F.RegistrationStates.emplace().Display.emplace();
+  auto &Code = Display.Stretches.emplace_back();
+  Code.Range = {Filter, Filter + 4};
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+  Code.Owner = Filter;
+  EXPECT_TRUE(returnsRegisterPairI64(F, TRI));
+  // A handler that shares the parent's exit still owes its second word.
+  Code.Owner = Filter + 8;
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+  Display.FinallyReturns.insert(Filter + 3);
+  EXPECT_TRUE(returnsRegisterPairI64(F, TRI));
+  // A callback writing EDX cannot establish the parent's result on its own.
+  Display.FinallyReturns.insert(F.Entry + 4);
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+}
+
+TEST(ReturnContract, BothWordsReachTheWin32RegistrationEpilogue) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedVar Low = inRegister(TRI.IntReturnReg, 4, 1, 1);
+  MedVar High = inRegister(TRI.IntReturnReg2, 4, 2, 1);
+  High.TheArch = Low.TheArch = Arch::X86;
+  const auto First = MedVar::makeConst(0x89abcdef, 4);
+  const auto Second = MedVar::makeConst(0x12345678, 4);
+  for (bool Propagated : {false, true}) {
+    SCOPED_TRACE(Propagated);
+    auto Body = block({operation(NdOp::COPY, High, {Second})}, {}, {1});
+    if (!Propagated)
+      Body.Ops.push_back(operation(NdOp::COPY, Low, {First}));
+    Body.StartAddr = CalleeEntry;
+    auto Exit = block({returning(Propagated ? First : Low)}, {0});
+    Exit.Ops.back().Addr = Exit.StartAddr = CalleeEntry + 16;
+    MedFunc F = function(CalleeEntry, {Body, Exit});
+    F.Name = "return_words";
+    F.ExceptionMetadata.emplace().Registration.emplace();
+    F.RegistrationStates.emplace().Display.emplace();
+    ASSERT_TRUE(returnsRegisterPairI64(F, TRI));
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    Emitter.setPreserveUnknownSourceValues(true);
+    auto Module = Emitter.emit({F}, Context, "pair", Arch::X86, {}, nullptr,
+                               BinaryFormat::COFF);
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+    Out.flush();
+    Source += R"(
+int main(void) {
+  return return_words() != UINT64_C(0x1234567889abcdef);
+}
+)";
+    for (const char *Opt : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source, {Opt});
+  }
+}
+
 TEST(ReturnContract, PropagatedFirstWordSurvivesAnIntegerPairReturn) {
   // Copy propagation turns mov rax,rdi; xor edx,edx; ret into RETURN RDI.
   // Do not fall back to the entry RAX, or substitute a partial register.

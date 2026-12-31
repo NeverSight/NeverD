@@ -32681,7 +32681,14 @@ instruction; private SSA temporaries stay private to each filter invocation.
 The helper initializes the recovered exception-pointer cell and preserves the
 filter's memory writes and signed i32 disposition. A parent's void or wider
 return type does not erase or widen that disposition: a source-only result
-bundle retains it until outlining. Both C routes use `RegistrationDisplay.h`
+bundle retains it until outlining. When checking a Win32 EDX:EAX return,
+the pipeline excludes exits proved to return to the dispatcher. An ordinary
+handler resuming the parent's epilogue still has to supply both words. The
+LLVM backend follows the words independently through a registration unlink,
+stopping at a join without the required PHI, an exceptional predecessor
+or a clobbering call.
+
+Both C routes use `RegistrationDisplay.h`
 for the exception-pointer cell's frame coordinate. The catchpad carries the
 helper and capture allocas, which LLVMC
 prints as a call inside `__except`. Selected-source emission includes these
