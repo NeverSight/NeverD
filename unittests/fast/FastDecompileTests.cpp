@@ -337,6 +337,41 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, ForegroundWalkStopsWhenTheReturnSpendsTheBudget) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {0xb8, 7, 0, 0, 0, 0xc3}; // mov eax, 7; ret
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  fast::ExploredFunction Function;
+  using neverd::fast::ViewRead;
+  for (auto Read :
+       {ViewRead::Preview, ViewRead::Independent, ViewRead::Callees}) {
+    SCOPED_TRACE(static_cast<int>(Read));
+    size_t Budget = 2;
+    Explorer.setReadBudget(&Budget, nullptr, Read);
+    Explorer.explore(Entry, Function);
+    EXPECT_EQ(Budget, 0u);
+    EXPECT_NE(Function.Refusal.find("instruction budget"), std::string::npos);
+    EXPECT_TRUE(Function.Instructions.empty());
+
+    Budget = 3;
+    Explorer.explore(Entry, Function);
+    EXPECT_EQ(Budget, 1u);
+    EXPECT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    EXPECT_EQ(Function.Instructions.size(), 2u);
+  }
+}
+
 TEST(FastDecompile, IndependentWalkStopsAtTheFirstCall) {
   constexpr va_t Entry = 0x401000;
   constexpr uint8_t Code[] = {
