@@ -6057,6 +6057,53 @@ TEST_F(SessionCAPITest, DataAccessWidthsKeepAddressAndExtentEvidence) {
       std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
 }
 
+TEST_F(SessionCAPITest, UnsizedWidthsFollowBranchesPastANoReturnPath) {
+  using namespace neverd;
+  using Access = sdk::SessionTestAccess;
+  auto &State = *sdk::toSession(Session);
+  auto &Img = State.Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Entry = 0x1000;
+  Segment Text;
+  Text.VA = Img.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {0x75, 0x0c,                      // jne 0x100e
+               0xe8, 0x19, 0,    0,    0,       // call abort
+               0x8b, 0x05, 0,    0x30, 0,    0, // unreachable dword load
+               0xc3, 0x0f, 0xb6, 0x05, 0,    0x40, 0, 0, // byte load
+               0x75, 0xe9,                               // jne 0x1000
+               0x66, 0x89, 0x05, 0,    0x50, 0,    0,    // word store
+               0xc3, 0xcc, 0xc3};
+  Text.Size = Text.FileSz = Text.Data.size();
+  Img.Segments.push_back(std::move(Text));
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, 0));
+  auto Stop = Symbol::makeFunc(0x1020, 1);
+  Stop.Name = "abort";
+  Img.Symbols.push_back(std::move(Stop));
+  State.Loaded = true;
+  Access::resetFunctions(State);
+  State.Functions = {{Img.Entry, 0, "reader"}, {0x1020, 1, "abort"}};
+  // Only a stated extent includes the load following the non-returning
+  // call. With no extent the taken arm and its loop are still reachable.
+  for (unsigned Size : {0u, 0x1fu, 0u}) {
+    State.Functions.front().Size = Size;
+    const auto *Widths = Access::dataAccessWidths(State);
+    ASSERT_NE(Widths, nullptr);
+    if (Size)
+      EXPECT_EQ(Widths->at(0x400d), 4u);
+    else
+      EXPECT_FALSE(Widths->at(0x400d));
+    EXPECT_EQ(Widths->at(0x5015), 1u);
+    EXPECT_EQ(Widths->at(0x601e), 2u);
+    const auto Full = Access::collectDataAccessWidths(State);
+    ASSERT_TRUE(Full);
+    EXPECT_TRUE(
+        std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
+  }
+}
+
 TEST_F(SessionCAPITest, DataAccessWidthsRespectCode32Transition) {
   using namespace neverd;
   auto &State = *sdk::toSession(Session);
