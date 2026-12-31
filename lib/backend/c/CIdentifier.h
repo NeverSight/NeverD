@@ -139,6 +139,18 @@ inline llvm::StringRef stripImportSymbolPrefix(llvm::StringRef Raw) {
 inline std::string msvcDecorationStem(llvm::StringRef Raw) {
   if (!Raw.starts_with("?"))
     return {};
+  // The full demangler has already declined this spelling. A template
+  // name can end after its arguments in debug information. Only its
+  // initial identifier is a function name, never the type codes after it.
+  if (Raw.consume_front("??$")) {
+    const auto End = Raw.find('@');
+    if (End == llvm::StringRef::npos || End == 0 || llvm::isDigit(Raw.front()))
+      return {};
+    const auto Name = Raw.take_front(End);
+    if (llvm::all_of(Name.bytes(), isCProjectionIdentifierByte))
+      return Name.str();
+    return {};
+  }
   Raw = Raw.drop_front();
   // Only `??` introduces an operator or special member code; after a single
   // `?` the name itself starts, so `?BTreeSearch` is not `operator` +
@@ -644,6 +656,12 @@ inline std::string makeSyntheticGlobalName(uint64_t Addr) {
 
 class CProjectionIdentifierAllocator {
 public:
+  /// Reserve an existing name once, however many uses refer to it. Only
+  /// allocating a new name may consume a numbered variant.
+  void reserveName(llvm::StringRef Raw) {
+    Used.try_emplace(canonicalizeCProjectionIdentifier(Raw), 2);
+  }
+
   std::string allocate(llvm::StringRef Raw,
                        llvm::StringRef Fallback = "nd_symbol") {
     return allocateVerbatim(canonicalizeCProjectionIdentifier(Raw, Fallback));

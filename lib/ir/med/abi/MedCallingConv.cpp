@@ -932,6 +932,34 @@ void detectRegisterParams(
   }
 }
 
+// A Win64 wrapper can pass an incoming scalar on without reading it. The
+// summary still keeps its position, sometimes as an integer gap before a
+// later argument. Only a fixed declaration can name that unused slot's
+// register and scalar width. Never replace a live-in from either bank.
+void restorePositionalScalars(MedFunc &Func, const FloatingCallArguments &Args,
+                              llvm::ArrayRef<uint64_t> Integers,
+                              llvm::ArrayRef<uint64_t> Vectors,
+                              const std::set<uint64_t> &Used) {
+  if (Args.FixedCount || !Args.ParameterElements.empty())
+    return;
+  const size_t Count = std::min({Args.Scalars.size(), Func.Params.size(),
+                                 Integers.size(), Vectors.size()});
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &S = Args.Scalars[I];
+    auto &P = Func.Params[I];
+    if (!S.Floating || S.Kind != SourceABICarrierKind::FloatingRegister ||
+        S.Register != Vectors[I] ||
+        (S.Bytes != sizeof(float) && S.Bytes != sizeof(double)) ||
+        P.Kind != MedVar::Param || P.Id != -1 ||
+        (P.RegOff != Integers[I] && P.RegOff != Vectors[I]) ||
+        Used.count(Integers[I]) || Used.count(Vectors[I]))
+      continue;
+    P.RegOff = S.Register;
+    P.Size = S.Bytes;
+    Func.FPParamScalarBytes[P.RegOff] = P.Size;
+  }
+}
+
 //===----------------------------------------------------------------------===//
 // Common: stack locals and frame size computation
 //===----------------------------------------------------------------------===//
@@ -2413,6 +2441,12 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           Summary && Summary == OwnReads &&
           Convention->VectorArgumentsFromCalleeSummary &&
           !summaryListsNoParameters(*Convention, *Summary, GoRegisterArguments);
+      if (ListsVectors && Convention->PositionalArgumentSlots &&
+          SummaryVariadicFrom < 0 && CallEntryFloatingArguments)
+        if (const auto It = CallEntryFloatingArguments->find(Func.Entry);
+            It != CallEntryFloatingArguments->end())
+          restorePositionalScalars(Func, It->second, IntegerRegs,
+                                   TRI.floatingParamRegs(Fmt), UsedRegs);
       const auto ListedBytes =
           [&](uint64_t Register) -> std::optional<uint8_t> {
         const auto Vectors =

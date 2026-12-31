@@ -1731,14 +1731,14 @@ public:
   /// Whether the alignment precondition \p Call tests a fixed address of a
   /// linked image that is aligned there, and so wherever the image is loaded.
   bool imageAddressAlignmentHolds(const HighExpr &Call) const;
-  /// The va_start forwarder \p Func is, as C prints it (`T f(named, ...)`):
-  /// none where a source or debug signature declares its parameters.
+  /// Whether the proven va_start forwarder can use a native C va_list in
+  /// both its definition and its callers.
   const HighFunc::VaStartForwarder *
   vaStartForwarder(const HighFunc &Func) const;
+  mutable std::map<const HighFunc *, bool> VaStartForwarders;
   /// Whether a call of \p Func, a va_start forwarder, passes an operand
   /// that holds one of va_start's areas (HighFunc::VaStartForwarder::Junk).
   bool vaStartJunkPassed(const HighFunc &Func) const;
-  mutable std::map<const HighFunc *, bool> VaStartJunkPassedCache;
   /// CurrentFunc's, where it is one.
   const HighFunc::VaStartForwarder *currentVaStart() const {
     return CurrentFunc ? vaStartForwarder(*CurrentFunc) : nullptr;
@@ -1750,6 +1750,8 @@ public:
   /// The parameter `va_start` names: CurrentFunc's last named one, as its
   /// header spells it.
   std::string VaStartLastNamed;
+  /// Identifier of the native va_list in this definition.
+  std::string VaListName;
   /// The operands a call \p E of the va_start forwarder \p Callee passes:
   /// its named parameters, then the integer, vector and stack arguments.
   /// \p Printed, for the call CurrentFunc prints, takes each kind up to the

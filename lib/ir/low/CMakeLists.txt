@@ -159,6 +159,7 @@ add_neverd_component_library(NeverDIRLow
   CallStackOffsets.cpp
   StackAddressFlow.cpp
   CallRegisterUnread.cpp
+  NumberResult.cpp
   CircleRange.cpp
   FuncDetector.cpp
   FuncDetectorMIPS.cpp

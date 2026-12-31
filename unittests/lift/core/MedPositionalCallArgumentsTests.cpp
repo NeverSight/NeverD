@@ -151,6 +151,36 @@ TEST(MedPositionalCallArguments, SysVRetainsIndependentRegisterBanks) {
   }
 }
 
+MedVar startFrame(MedFunc &F, const TargetRegInfo &TRI) {
+  F.FrameSize = 0x60;
+  auto EntrySP = reg(90, TRI.StackPointer, 8);
+  EntrySP.SSAVer = 0;
+  MedOp Adjust;
+  Adjust.Opcode = NdOp::INT_SUB;
+  Adjust.Output = reg(90, TRI.StackPointer, 8);
+  Adjust.addInput(EntrySP);
+  Adjust.addInput(MedVar::makeConst(F.FrameSize, 8));
+  F.Blocks[0].Ops.push_back(Adjust);
+  return Adjust.Output;
+}
+
+MedVar storeStackArgument(MedBlock &B, const MedVar &SP, unsigned K) {
+  auto Address = reg(200 + K, 0, 8);
+  Address.Kind = MedVar::Temp;
+  MedOp Add;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = Address;
+  Add.addInput(SP);
+  Add.addInput(MedVar::makeConst(0x20 + 8 * K, 8));
+  B.Ops.push_back(Add);
+  MedOp Store;
+  Store.Opcode = NdOp::STORE;
+  Store.addInput(Address);
+  Store.addInput(MedVar::makeConst(0x200 + K, 8));
+  B.Ops.push_back(Store);
+  return Store.Inputs[1];
+}
+
 TEST(MedPositionalCallArguments, StackArgumentsFollowFourSharedPositions) {
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto GPR = TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
@@ -158,45 +188,94 @@ TEST(MedPositionalCallArguments, StackArgumentsFollowFourSharedPositions) {
   const auto Image = image(BinaryFormat::COFF);
   for (bool Indirect : {false, true}) {
     auto F = function();
-    F.FrameSize = 0x60;
+    const auto SP = startFrame(F, TRI);
     auto &B = F.Blocks[0];
-    auto EntrySP = reg(90, TRI.StackPointer, 8);
-    EntrySP.SSAVer = 0;
-    const auto SP = reg(90, TRI.StackPointer, 8);
-    MedOp Adjust;
-    Adjust.Opcode = NdOp::INT_SUB;
-    Adjust.Output = SP;
-    Adjust.addInput(EntrySP);
-    Adjust.addInput(MedVar::makeConst(0x60, 8));
-    B.Ops.push_back(Adjust);
     std::vector<MedVar> Expected;
     for (unsigned K = 0; K != 4; ++K) {
       B.Ops.push_back(copy(reg(K, GPR[K], 8), 0x100 + K));
       B.Ops.push_back(copy(reg(10 + K, FP[K], 16), 0xABC + K));
       Expected.push_back(MedVar::makeConst(0x100 + K, 8));
     }
-    for (unsigned K = 0; K != 3; ++K) {
-      auto Address = reg(200 + K, 0, 8);
-      Address.Kind = MedVar::Temp;
-      MedOp Add;
-      Add.Opcode = NdOp::INT_ADD;
-      Add.Output = Address;
-      Add.addInput(SP);
-      Add.addInput(MedVar::makeConst(0x20 + 8 * K, 8));
-      B.Ops.push_back(Add);
-      MedOp Store;
-      Store.Opcode = NdOp::STORE;
-      Store.addInput(Address);
-      Store.addInput(MedVar::makeConst(0x200 + K, 8));
-      B.Ops.push_back(Store);
-      Expected.push_back(Store.Inputs[1]);
-    }
+    for (unsigned K = 0; K != 3; ++K)
+      Expected.push_back(storeStackArgument(B, SP, K));
     auto C = call(Indirect);
     C.CalleeStackArgs = 7;
     B.Ops.push_back(C);
     recoverCallAbi(F, Arch::X64, {}, &Image);
     ASSERT_EQ(F.CallInfos.size(), 1u);
     EXPECT_EQ(F.CallInfos[0].Args, Expected);
+  }
+}
+
+TEST(MedPositionalCallArguments, OnlyAnUnchangedDeclaredLaneFillsAnOpenSlot) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto GPR = TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
+  const auto FP = TRI.floatingParamRegs(BinaryFormat::COFF);
+  const auto Image = image(BinaryFormat::COFF);
+  enum Case {
+    Forward,
+    Integer,
+    Vector,
+    EarlierCall,
+    Short,
+    NoWidth,
+    WrongWidth
+  };
+  for (auto C :
+       {Forward, Integer, Vector, EarlierCall, Short, NoWidth, WrongWidth}) {
+    SCOPED_TRACE(C);
+    auto F = function();
+    const auto SP = startFrame(F, TRI);
+    auto &B = F.Blocks[0];
+    if (C == EarlierCall) {
+      auto Other = call(false);
+      Other.Addr = F.Entry;
+      Other.CallSiteId = 2;
+      Other.Output.Id = 99;
+      B.Ops.push_back(Other);
+    }
+    for (unsigned K = 0; K < 4; ++K) {
+      auto P = reg(-1, K == 3 ? FP[K] : GPR[K], K == 3 ? 4 : 8);
+      P.Kind = MedVar::Param;
+      P.SSAVer = 0;
+      F.Params.push_back(P);
+      if (K != 3 || C == Integer)
+        B.Ops.push_back(copy(reg(K, GPR[K], 8), 0x100 + K));
+    }
+    if (C != NoWidth)
+      F.FPParamScalarBytes[FP[3]] = C == WrongWidth ? 8 : 4;
+    if (C == Vector)
+      B.Ops.push_back(copy(reg(13, FP[3], 16), 0xABC));
+    if (C != Short)
+      storeStackArgument(B, SP, 0);
+    B.Ops.push_back(call(true));
+    recoverCallAbi(F, Arch::X64, {}, &Image);
+    ASSERT_FALSE(F.CallInfos.empty());
+    const auto &Info = F.CallInfos.back();
+    ASSERT_TRUE(Info.IsIndirect);
+    EXPECT_EQ(hasPositionalScalarProjection(Info, Arch::X64, Image.Format),
+              C == Forward);
+    if (C == Forward) {
+      ASSERT_EQ(Info.Args.size(), 5u);
+      EXPECT_EQ(Info.Args[3].Kind, MedVar::Param);
+      EXPECT_EQ(Info.Args[3].RegOff, FP[3]);
+      EXPECT_EQ(Info.ArgReadBytes, (std::vector<uint16_t>{0, 0, 0, 4, 0}));
+      auto Altered = Info;
+      Altered.ArgReadBytes[3] = 8;
+      EXPECT_FALSE(
+          hasPositionalScalarProjection(Altered, Arch::X64, Image.Format));
+      Altered = Info;
+      Altered.Args[3].RegOff = FP[1];
+      EXPECT_FALSE(
+          hasPositionalScalarProjection(Altered, Arch::X64, Image.Format));
+    } else {
+      for (const auto &Arg : Info.Args)
+        EXPECT_FALSE(Arg.Kind == MedVar::Param && Arg.RegOff == FP[3]);
+      if (C == Integer) {
+        ASSERT_EQ(Info.Args.size(), 5u);
+        EXPECT_EQ(Info.Args[3], MedVar::makeConst(0x103, 8));
+      }
+    }
   }
 }
 

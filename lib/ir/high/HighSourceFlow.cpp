@@ -1,9 +1,14 @@
-//===- HighSourceFlow.cpp - Source flow analysis
-//---------------------------===//
+//===- HighSourceFlow.cpp - Source flow analysis --------------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Check control flow and definite assignment in the recovered source.
+///
+//===----------------------------------------------------------------------===//
+
 #include "neverd/ir/high/HighSourceFlow.h"
 
 #include "pass/HighRuntimeEntries.h"
@@ -786,13 +791,24 @@ class SourceFlow {
         }
     std::map<std::pair<size_t, size_t>, bool> Dominance;
     size_t DominanceWork = 0;
+    // The walks are independent and share one budget. Mark their stops and
+    // visits by walk number so a short walk need not clear the whole graph.
+    std::vector<size_t> Visited, Pending;
+    size_t Walk = 0;
+    const auto BeginWalk = [&] {
+      if (Visited.empty())
+        Visited.resize(Nodes.size());
+      ++Walk;
+      Pending.clear();
+    };
     auto Dominates = [&](size_t Definition, size_t Use) {
       const auto Key = std::pair{Definition, Use};
       if (auto It = Dominance.find(Key); It != Dominance.end())
         return It->second;
       bool Result = Definition != Use;
-      std::vector<uint8_t> Seen(Nodes.size());
-      std::vector<size_t> Pending{Entry};
+      BeginWalk();
+      Pending.push_back(Entry);
+      Visited[Definition] = Walk;
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -802,13 +818,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Current == Definition || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -867,11 +883,11 @@ class SourceFlow {
       const auto Key = std::pair{Local, Use};
       if (auto It = CopyDominance.find(Key); It != CopyDominance.end())
         return It->second;
-      std::vector<uint8_t> Stops(Nodes.size()), Seen(Nodes.size());
+      BeginWalk();
       for (size_t Definition : Definitions)
-        Stops[Definition] = 1;
+        Visited[Definition] = Walk;
       bool Result = true;
-      std::vector<size_t> Pending{Entry};
+      Pending.push_back(Entry);
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -881,13 +897,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Stops[Current] || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -976,21 +992,23 @@ class SourceFlow {
           !Definition->Cases.empty() || !Definition->DefaultBody.empty())
         return std::nullopt;
       const auto Relation = predicate(Definition->Val);
-      if (!Relation)
+      // The store itself may overwrite one operand, as in P = (P == 0).
+      if (!Relation || Relation->Local == Local || Relation->Other == Local)
         return std::nullopt;
-      std::vector<uint8_t> Seen(Nodes.size());
-      std::vector<size_t> Pending = Nodes[Use].Previous;
+      BeginWalk();
+      Visited[At] = Walk;
+      Pending = Nodes[Use].Previous;
       while (!Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
-        if (Current == At || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Entry ||
             ++DominanceWork >
                 ::neverd::limits::ir::
                     kHighSourceFlowRefineDominatesDominanceWorkLimit)
           return std::nullopt;
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         for (const size_t Written : Nodes[Current].Writes)
           if (Written == Relation->Local || Written == Relation->Other)
             return std::nullopt;

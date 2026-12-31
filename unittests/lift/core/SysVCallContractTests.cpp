@@ -16,6 +16,7 @@
 
 #include "../../../lib/pipeline/PipelineLowIRDetail.h"
 #include "LocalTypesDebugContext.h"
+#include "PointerCallText.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -2756,6 +2757,201 @@ int main(void) {
   return 0;
 }
 )c");
+}
+
+TEST(SysVCallContract, PassingALocalByAddressKeepsItsInitializerOffTheList) {
+  // Initialise a local at the call SP, then pass either its address or a
+  // disjoint address. The latter leaves a separate candidate stack word.
+  for (const std::vector<uint8_t> &Store : std::vector<std::vector<uint8_t>>{
+           {0xC6, 4, 0x24, 87},               // byte
+           {0x66, 0xC7, 4, 0x24, 87, 0},      // word
+           {0xC7, 4, 0x24, 87, 0, 0, 0},      // dword
+           {0x48, 0xC7, 4, 0x24, 87, 0, 0, 0} // qword
+       }) {
+    SCOPED_TRACE(Store.size());
+    for (uint8_t Offset : {0, 8}) {
+      SCOPED_TRACE(unsigned(Offset));
+      std::vector<uint8_t> Code = {0x48, 0x83, 0xEC, 24}; // sub rsp,24
+      Code.insert(Code.end(), Store.begin(), Store.end());
+      Code.insert(Code.end(),
+                  {
+                      0x48, 0x89, 0xF8,               // mov rax,rdi
+                      0x48, 0x8B, 0x78, 8,            // mov rdi,[rax+8]
+                      0x48, 0x8D, 0x74, 0x24, Offset, // lea rsi,[rsp+off]
+                      0xBA, 1,    0,    0,    0,      // mov edx,1
+                      0xB9, 2,    0,    0,    0,      // mov ecx,2
+                      0xFF, 0x10,                     // call [rax]
+                      0x48, 0x83, 0xC4, 24,   0xC3    // add rsp,24; ret
+                  });
+      const auto Image = makeImportImage(Code, {{Text, "send_item"}}, {});
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        const auto Source = liftWhole(Image, LLVM);
+        const auto Caller = body(Source, "send_item");
+        ASSERT_FALSE(Caller.empty()) << Source;
+        EXPECT_EQ(pointer_call_text_test::pointerCallArguments(Caller),
+                  Offset ? 5 : 4)
+            << Caller;
+        EXPECT_EQ(Caller.find("__builtin_trap"), std::string::npos) << Caller;
+        if (!Offset && Store.front() == 0xC6)
+          compileAndRun(Source + R"c(
+static uint64_t receive_item(uint64_t context, uint64_t address,
+                             uint64_t count, uint64_t kind) {
+  return context == 31 && count == 1 && kind == 2 &&
+         *(const uint8_t *)(uintptr_t)address == 87;
+}
+int main(void) {
+  uint64_t table[] = {(uintptr_t)receive_item, 31};
+  return send_item(table) != 1;
+}
+)c");
+      }
+    }
+  }
+}
+
+TEST(SysVCallContract, ACallbackTakesTheLengthComputedAcrossALoop) {
+  // Two arguments are set right before the call. An otherwise unused
+  // counter in ECX also passes the string in RDX below it. A countdown
+  // that controls the scan gives no such evidence.
+  for (bool Length : {false, true}) {
+    SCOPED_TRACE(Length);
+    const uint8_t Start = Length ? 1 : 17;
+    const uint8_t Exit = Length ? 7 : 9, Back = Length ? 0xF3 : 0xF1;
+    std::vector<uint8_t> Code = {0x48, 0x83,  0xEC, 8,    // sub rsp,8
+                                 0x48, 0x89,  0xF8,       // mov rax,rdi
+                                 0x48, 0x89,  0xF2,       // mov rdx,rsi
+                                 0xB9, Start, 0,    0, 0, // mov ecx,count
+                                 0x4C, 0x8D,  0x52, 1,    // lea r10,[rdx+1]
+                                 0x41, 0x80,  0x3A, 0, // loop: cmp byte [r10],0
+                                 0x74, Exit};          // je finish
+    if (Length)
+      Code.insert(Code.end(), {0xFF, 0xC1}); // inc ecx
+    else
+      Code.insert(Code.end(), {0xFF, 0xC9, 0x74, 5}); // dec ecx; je finish
+    Code.insert(Code.end(), {
+                                0x49, 0xFF, 0xC2,    // inc r10
+                                0xEB, Back,          // jmp loop
+                                0x48, 0x8B, 0x78, 8, // finish: mov rdi,[rax+8]
+                                0xBE, 7,    0,    0, 0,   // mov esi,7
+                                0xFF, 0x10,               // call [rax]
+                                0x48, 0x83, 0xC4, 8, 0xC3 // add rsp,8; ret
+                            });
+    const auto Image = makeImportImage(Code, {{Text, "scan_item"}}, {});
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto Source = liftWhole(Image, LLVM);
+      const auto Caller = body(Source, "scan_item");
+      ASSERT_FALSE(Caller.empty()) << Source;
+      ASSERT_EQ(pointer_call_text_test::pointerCallArguments(Caller),
+                Length ? 4 : 2)
+          << Caller;
+      EXPECT_EQ(Caller.find("__builtin_trap"), std::string::npos) << Caller;
+      if (Length)
+        compileAndRun(Source + R"c(
+static const char *expected;
+static uint64_t visit_item(uint64_t context, uint64_t kind,
+                           uint64_t text, uint64_t length) {
+  return context == 31 && kind == 7 && text == (uintptr_t)expected
+             ? length : 0;
+}
+int main(void) {
+  uint64_t table[] = {(uintptr_t)visit_item, 31};
+  char a[] = "x", b[] = "longer";
+  expected = a;
+  if (scan_item(table, (uintptr_t)a) != 1) return 1;
+  expected = b;
+  return scan_item(table, (uintptr_t)b) != 6;
+}
+)c");
+    }
+  }
+}
+
+TEST(SysVCallContract, AJoinedLoadForTheOtherExitIsNotAParameter) {
+  // Either field may be returned instead of making the call. R8 joins
+  // at the test but neither path computes a fifth callback argument.
+  const std::vector<uint8_t> Code = {
+      0x85, 0xD2,               // test edx,edx
+      0x74, 6,                  // je left
+      0x4C, 0x8B, 0x47, 16,     // mov r8,[rdi+16]
+      0xEB, 4,                  // jmp both
+      0x4C, 0x8B, 0x47, 24,     // left: mov r8,[rdi+24]
+      0x85, 0xF6,               // both: test esi,esi
+      0x74, 30,                 // je done
+      0x48, 0x83, 0xEC, 8,      // sub rsp,8
+      0x48, 0x89, 0xF8,         // mov rax,rdi
+      0x48, 0x8B, 0x78, 8,      // mov rdi,[rax+8]
+      0xBE, 11,   0,    0,   0, // mov esi,11
+      0xBA, 13,   0,    0,   0, // mov edx,13
+      0x31, 0xC9,               // xor ecx,ecx
+      0xFF, 0x10,               // call [rax]
+      0x48, 0x83, 0xC4, 8,      // add rsp,8
+      0xC3,                     // ret
+      0x4C, 0x89, 0xC0, 0xC3    // done: mov rax,r8 and return
+  };
+  const auto Image = makeImportImage(Code, {{Text, "visit_or_read"}}, {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = liftWhole(Image, LLVM);
+    const auto Caller = body(Source, "visit_or_read");
+    ASSERT_FALSE(Caller.empty()) << Source;
+    EXPECT_EQ(pointer_call_text_test::pointerCallArguments(Caller), 4)
+        << Caller;
+  }
+}
+
+TEST(SysVCallContract, ATableBaseDoesNotBridgeAClobberedArgument) {
+  // One edge calls a hook that can change RDX. The other sets EDX.
+  // RCX used to index the callback table does not establish four
+  // arguments. A separate setup of ECX still fixes the earlier slots.
+  for (bool Fourth : {false, true}) {
+    SCOPED_TRACE(Fourth);
+    std::vector<uint8_t> Code = {
+        0x53,                   // push rbx
+        0x48, 0x89, 0xFB,       // mov rbx,rdi
+        0x85, 0xF6,             // test esi,esi
+        0x74, 7,                // je hook
+        0xBA, 42,   0,    0, 0, // mov edx,42
+        0xEB, 3,                // jmp join
+        0xFF, 0x53, 16,         // hook: call [rbx+16]
+        0x48, 0x8B, 0x7B, 8,    // join: mov rdi,[rbx+8]
+        0xBE, 13,   0,    0, 0, // mov esi,13
+        0x8B, 0x43, 24          // mov eax,[rbx+24]
+    };
+    if (Fourth)
+      Code.insert(Code.end(), {0x4C, 0x8B, 0x13,         // mov r10,[rbx]
+                               0xB9, 23, 0, 0, 0,        // mov ecx,23
+                               0x41, 0xFF, 0x14, 0xC2}); // call [r10+8*rax]
+    else
+      Code.insert(Code.end(), {0x48, 0x8B, 0x0B,   // mov rcx,[rbx]
+                               0xFF, 0x14, 0xC1}); // call [rcx+8*rax]
+    Code.insert(Code.end(), {0x5B, 0xC3});         // pop rbx and return
+    auto Image = makeImportImage(Code, {{Text, "visit_slot"}}, {});
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto Source = liftWhole(Image, LLVM);
+      const auto Caller = body(Source, "visit_slot");
+      const auto Hook = Caller.find("(*)(");
+      ASSERT_NE(Hook, std::string::npos) << Source;
+      const auto AfterHook = Caller.substr(Hook + sizeof("(*)(") - 1);
+      ASSERT_EQ(pointer_call_text_test::pointerCallArguments(AfterHook),
+                Fourth ? 4 : 2)
+          << Caller;
+      if (!Fourth)
+        compileAndRun(Source + R"c(
+static unsigned seen;
+static uint64_t mark(void) { ++seen; return 0; }
+static uint64_t visit(uint64_t a, uint64_t b) { return 3*a + b; }
+int main(void) {
+  uint64_t callbacks[] = {0, (uintptr_t)visit};
+  uint64_t slot[] = {(uintptr_t)callbacks, 11, (uintptr_t)mark, 1};
+  if (visit_slot(slot, 1) != 46 || seen != 0) return 1;
+  return visit_slot(slot, 0) != 46 || seen != 1;
+}
+)c");
+    }
+  }
 }
 
 TEST(SysVCallContract, AVariadicImportTakesTheParameterPassedThroughToIt) {

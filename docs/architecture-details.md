@@ -1367,6 +1367,14 @@ that keep a stack argument's place are not printed. Before, every such call
 printed the padding, eight `0.0` among it: jq's calls of its own
 `jv_string_fmt`, lua's `lua_pushfstring`, gawk's and bash's error reporters,
 sqlite's `sqlite3_mprintf` family and cgo's `fatalf`.
+A debug declaration can name the fixed prefix of a System V x86-64
+forwarder when it is variadic and the ABI places each named parameter
+whole in the corresponding saved integer register. The register save
+area, list initializer and forwarding uses still need the same HighIR
+proof. HighC checks the declaration once for both the definition and its
+callers, then gives the list and any result saved across `va_end` distinct
+local names.
+
 An ELF image's pointer slot that a single RELATIVE relocation starts at one
 of its function entries, inside PT_GNU_RELRO, holds that function once the
 dynamic linker has relocated it, and no instruction of the image can change
@@ -8713,7 +8721,10 @@ a parameter of its own left in place, up to the last register it reads
 it stores through). A function that sets no register for the call and leaves
 those below in place, as `SeCompareSigningLevels` does below the R8 it loads
 its pointer through, may hand them on. Nothing says how many, so its call
-stops in both views. A verifier thunk sets none: its
+stops in both views. A number a position's vector register holds is that
+position's argument as it is for a call through a variable: a virtual call
+with a `double` second argument passes RCX and XMM1, whatever RDX was left
+with. A verifier thunk sets none: its
 call passed nothing, or, where it copied stack arguments, the wrong registers
 beside them. Call recovery hands on the registers the thunk's own read
 summary names and takes the stack arguments from what the thunk stores,
@@ -18219,10 +18230,17 @@ arguments are only the fewest the call passes: a table of handlers often starts
 at a stub that ignores them all. `CallArgumentSetups` then tells what the
 caller sets up for this one call, in both banks, and the call passes that too,
 of a register behind another call only the byte where `setae cl` sets no more.
+A register one way sets and another leaves as the function was entered with it
+is set up too: `if (tagged) p &= ~3; hook(p);` writes RCX on one way only.
+Arithmetic on a register goes on with what it held, so a pointer that a loop
+reads through and advances was not set for the call behind the loop, and flags
+nothing reads are no use of the register they are computed from.
 A register set for the call alone proves the positions below it; one that
 served something else first, as the table of a switch does, counts only right
 behind the others. A float an earlier call returned counts only where that
-callee may write one. A slot only the loader fills, and one that starts at an
+callee may return one (`numberResult`): one that copies memory through XMM0, or
+writes it on some ways only, leaves nothing there for the next call. A slot only
+the loader fills, and one that starts at an
 import with a known declaration, keep that one contract. The key of the
 evidence in `PipelineResult::CallArgumentSources` is the variable's address:
 register-effect summaries read it in their fixed point

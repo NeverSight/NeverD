@@ -7,11 +7,13 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <vector>
 
 namespace neverd {
@@ -26,6 +28,67 @@ void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
 namespace {
 
 using namespace neverd;
+
+TEST(MedVariadic, EveryIterationMustSetTheOptionalArgument) {
+  // The first trip passes a second argument. On the next trip the call
+  // either receives a new value or finds only what it clobbered itself.
+  const auto &Regs = getTargetRegInfo(Arch::X64);
+  const auto Result = NdVar::reg(Regs.IntReturnReg, 8);
+  const std::map<va_t, std::vector<uint16_t>> Named{{0x2000, {8}}};
+  for (auto Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    const auto Args = Regs.integerParamRegs(Format);
+    for (bool Renew : {false, true}) {
+      SCOPED_TRACE(unsigned(Format));
+      SCOPED_TRACE(Renew);
+      LowFunc Low;
+      Low.Entry = 0x1000;
+      Low.Blocks.resize(4);
+      for (size_t I = 0; I < Low.Blocks.size(); ++I) {
+        auto &Block = Low.Blocks[I];
+        Block.Id = I;
+        Block.StartAddr = Low.Entry + I * 0x10;
+        Block.EndAddr = Block.StartAddr + 0x10;
+      }
+      const auto Add = [&](size_t I, NdOp Opcode, NdVar Out,
+                           std::initializer_list<NdVar> Inputs) {
+        auto &Block = Low.Blocks[I];
+        LowOp &Op = Block.Ops.emplace_back();
+        Op.Addr = Block.StartAddr + Block.Ops.size() - 1;
+        Op.Opcode = Opcode;
+        Op.Output = Out;
+        for (NdVar V : Inputs)
+          Op.addInput(V);
+      };
+      Low.Blocks[0].Succs = {1};
+      Low.Blocks[1].Preds = {0, 3};
+      Low.Blocks[1].Succs = {3, 2};
+      Low.Blocks[2].Preds = {1};
+      Low.Blocks[3].Preds = {1};
+      Low.Blocks[3].Succs = {1};
+      Add(0, NdOp::COPY, NdVar::reg(Args[1], 8), {NdVar::cst(23, 8)});
+      Add(1, NdOp::COPY, NdVar::reg(Args[0], 8), {NdVar::cst(7, 8)});
+      Add(1, NdOp::CALL, Result, {NdVar::cst(0x2000, 8)});
+      Add(1, NdOp::INT_NOTEQUAL, NdVar::tmp(0, 1), {Result, NdVar::cst(0, 8)});
+      Add(1, NdOp::COND_BR, {}, {NdVar::cst(0x1030, 8), NdVar::tmp(0, 1)});
+      Add(2, NdOp::RETURN, {}, {Result});
+      if (Renew)
+        Add(3, NdOp::COPY, NdVar::reg(Args[1], 8), {NdVar::cst(29, 8)});
+      Add(3, NdOp::BRANCH, {}, {NdVar::cst(0x1010, 8)});
+      LowToMedConverter Converter;
+      Converter.setCallEntryVariadicArguments(&Named);
+      const auto Function = Converter.convert(Low, Arch::X64, Format);
+      const MedOp *Call = nullptr;
+      for (const auto &Block : Function.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL)
+            Call = &Op;
+      ASSERT_NE(Call, nullptr);
+      EXPECT_EQ(Call->CalleeVariadicFrom, 1);
+      EXPECT_EQ(Call->CalleeRegisterArgs, Renew ? 2 : 1);
+      EXPECT_EQ(Call->NumInputs, Renew ? 3 : 2);
+    }
+  }
+}
 
 MedVar reg(int Id, int Version, uint16_t Size, uint64_t Offset) {
   MedVar V;

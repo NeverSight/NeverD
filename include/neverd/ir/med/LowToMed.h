@@ -568,6 +568,8 @@ private:
   /// passes the first one's arguments at least, and what its caller sets
   /// (VariableCallSetup).
   bool MayCallAnotherRoutine = false;
+  /// That of the call being converted, for one through such a variable.  For a
+  /// dispatcher's only Vectors count: the positions that pass a number.
   CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);

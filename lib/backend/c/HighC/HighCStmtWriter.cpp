@@ -2367,21 +2367,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                             MissingLocal(Stmt.RetVal->Var));
       if (IndirectReturnName.empty() && !InferredVoid && !Unknown) {
         const std::string Value = formatReturnExpr(*Stmt.RetVal);
-        if (Value.find("arguments") != std::string::npos) {
+        if (Value.find(VaListName) != std::string::npos) {
+          const std::string Result = MemoryIdentifiers.allocate("va_result");
           emitIndent(Indent);
           OS << "{\n";
           emitIndent(Indent + 1);
-          OS << declaredAs(FuncReturnType, "va_result") << " = " << Value
-             << ";\n";
+          OS << declaredAs(FuncReturnType, Result) << " = " << Value << ";\n";
           emitIndent(Indent + 1);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent + 1);
-          OS << "return va_result;\n";
+          OS << "return " << Result << ";\n";
           emitIndent(Indent);
           OS << "}\n";
         } else {
           emitIndent(Indent);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
           OS << "return " << Value << ";\n";
         }
@@ -2389,7 +2389,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       if (!InferredVoid || !Stmt.RetVal || !returnedCall(*Stmt.RetVal)) {
         emitIndent(Indent);
-        OS << "va_end(arguments);\n";
+        OS << "va_end(" << VaListName << ");\n";
       }
     }
     emitIndent(Indent);
@@ -2407,7 +2407,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << callStatementText(*Call) << "\n";
         emitIndent(Indent);
         if (currentVaStart()) {
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
         }
       }

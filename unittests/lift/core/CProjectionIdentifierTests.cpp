@@ -43,6 +43,29 @@ TEST(CProjectionIdentifiers, CanonicalizationSharesTheCollisionDomain) {
   EXPECT_EQ(Names.allocate("", "alpha_beta"), "alpha_beta_5");
 }
 
+TEST(CProjectionIdentifiers, RepeatedUsesDoNotReserveNewSpellings) {
+  CProjectionIdentifierAllocator Names;
+  Names.reserveName("va.result");
+  Names.reserveName("va_result");
+  EXPECT_FALSE(Names.holds("va_result_2"));
+  EXPECT_EQ(Names.allocate("va_result"), "va_result_2");
+  Names.reserveName("va_result_2");
+  Names.reserveName("va_result_4");
+  EXPECT_EQ(Names.allocate("va_result"), "va_result_3");
+  EXPECT_EQ(Names.allocate("va_result"), "va_result_5");
+}
+
+TEST(CProjectionIdentifiers, PartialTemplateNamesRetainTheFunctionStem) {
+  // A debug record can end after the template arguments. Preserve the
+  // identifier without treating the decoration as a full signature.
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("??$select_key@V?$Index@H@@@"),
+            "select_key");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("??$select_key@H@table@@YAHH@Z"),
+            "table_select_key");
+  EXPECT_TRUE(msvcDecorationStem("??$@H@").empty());
+  EXPECT_TRUE(msvcDecorationStem("??$unclosed").empty());
+}
+
 TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
   // The function and the static object inside it take different names; the
   // object once took the function's.

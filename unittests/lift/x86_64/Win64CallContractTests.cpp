@@ -1184,6 +1184,111 @@ PipelineResult run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   return Result;
 }
 
+TEST(Win64CallContract, ATableCallForwardsAnUntouchedScalarInItsOwnSlot) {
+  // The fifth argument establishes all four register positions. There
+  // is no instruction that reads the floating input before the call.
+  class Declaration final : public NullDebugContext {
+  public:
+    FunctionSym F;
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t At) const override {
+      if (At == F.Addr)
+        return F;
+      return std::nullopt;
+    }
+    std::optional<FunctionSym> resolveCallSignature(va_t At) const override {
+      return resolveFunction(At);
+    }
+  };
+  for (bool First : {false, true}) {
+    SCOPED_TRACE(First);
+    const char *Name = First ? "pass_first" : "pass_last";
+    const unsigned Position = First ? 0 : 3;
+    const auto Word = NdType::makeInt(8, false);
+    const auto Table = NdType::makePtr(NdType::makeVoid());
+    const auto Scalar = NdType::makeFloat(First ? 8 : 4);
+    Declaration Debug;
+    Debug.F.Name = Name;
+    Debug.F.Addr = Text;
+    Debug.F.StatesCall = true;
+    Debug.F.ReturnType = Word;
+    Debug.F.Params = {{"", First ? Scalar : Table},
+                      {"", First ? Table : Word},
+                      {"", Word},
+                      {"", First ? Word : Scalar}};
+    std::vector<uint8_t> Code = {0x48, 0x83, 0xEC, 56}; // sub rsp,56
+    if (First)
+      Code.insert(Code.end(), {0x48, 0x8B, 0x02,          // mov rax,[rdx]
+                               0x41, 0xB9, 29, 0, 0, 0}); // mov r9d,29
+    else
+      Code.insert(Code.end(), {0x48, 0x8B, 0x01,           // mov rax,[rcx]
+                               0xBA, 7, 0, 0, 0});         // mov edx,7
+    Code.insert(Code.end(), {0x41, 0xB8, 17,   0,  0,   0, // mov r8d,17
+                             0xC7, 0x44, 0x24, 32, 37,  0, 0, 0, // [rsp+32]=37
+                             0xFF, 0x50, 8,                      // call [rax+8]
+                             0x48, 0x83, 0xC4, 56, 0xC3}); // add rsp,56; ret
+    const auto Img = makeImage(Code, {{Text, Name}}, {});
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Ctx;
+      PipelineOptions Opts;
+      Opts.EmitDumpOutput = false;
+      Opts.LiftMode = Opts.SourceProjection = LLVM;
+      auto Result = Pipeline().run(Img, Ctx, Opts, &Debug);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_TRUE(Result.CallEntryFloatingArguments.count(Text));
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      const auto &F = Result.MedFuncs.front();
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Call = F.CallInfos.front();
+      ASSERT_EQ(Call.Args.size(), 5u);
+      EXPECT_EQ(Call.Args[Position].Kind, MedVar::Param);
+      EXPECT_EQ(
+          Call.Args[Position].RegOff,
+          getTargetRegInfo(Img.Arch).floatingParamRegs(Img.Format)[Position]);
+      ASSERT_EQ(Call.ArgReadBytes.size(), 5u);
+      EXPECT_EQ(Call.ArgReadBytes[Position], Scalar->Size);
+      CEmitterOptions C;
+      C.TheArch = Img.Arch;
+      C.Format = Img.Format;
+      C.Image = &Img;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      if (LLVM)
+        ASSERT_TRUE(
+            LLVMCEmitter().emit(*Result.LlvmModule, Out, C, &Debug, &Img));
+      else
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C, &Debug));
+      Out.flush();
+      const char *Check = First ? R"C(
+static uint64_t check(double value, uint64_t self, uint64_t k,
+                      uint64_t n, uint32_t last) {
+  return value == -13.25 && self && k == 17 && n == 29 && last == 37;
+}
+int main(void) {
+  uint64_t callbacks[] = {0, (uintptr_t)check};
+  uint64_t *table = callbacks;
+  return pass_first(-13.25, &table, 0, 0) != 1;
+}
+)C"
+                                : R"C(
+static uint64_t check(uint64_t self, uint64_t n, uint64_t k,
+                      float value, uint32_t last) {
+  return self && n == 7 && k == 17 && value == 3.125f && last == 37;
+}
+int main(void) {
+  uint64_t callbacks[] = {0, (uintptr_t)check};
+  uint64_t *table = callbacks;
+  return pass_last(&table, 0, 0, 3.125f) != 1;
+}
+)C";
+      for (const char *Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Source + Check, {Level, "-fno-strict-aliasing"});
+    }
+  }
+}
+
 TEST(Win64CallContract, AMathImportNoHeaderDeclaresTakesItsFloat) {
   // An MSVC image's UCRT math names `log` by its import alone, and no
   // header NeverD reads declares it for COFF: each call passed it no
@@ -13308,8 +13413,7 @@ TEST(Win64CallContract, WhatServedSomethingElseIsNoDispatchersArgument) {
   // its own object.  stale()'s second call no longer has its second parameter
   // in RDX, below the count it added; own() still does.  proved() sets RDX for
   // the call alone, so the call takes the RCX below too, which is lost, and
-  // stops for it.  In mixed() a double holds that position: until the call
-  // takes one, it stops as well.
+  // stops for it.  In mixed() a double holds that position.
   // features() is FsRtlGetSupportedFeatures: it writes through its second
   // parameter and hands on both, the first of which it never reads.  handed()
   // is SeCompareSigningLevels: whether it hands on the two registers below its
@@ -13464,19 +13568,16 @@ TEST(Win64CallContract, WhatServedSomethingElseIsNoDispatchersArgument) {
   Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
   Img.CodePtrRelocSlots.insert(Slot);
   Img.Segments.push_back(std::move(Data));
-  for (const auto &[View, Source] :
-       bothViews(Img, {Handed, Spoil, Proved, Mixed}))
-    for (const auto &[Name, Arguments] :
-         {std::pair("handed", 3), std::pair("proved", 3),
-          std::pair("mixed", 2)}) {
+  for (const auto &[View, Source] : bothViews(Img, {Handed, Spoil, Proved}))
+    for (const char *Name : {"handed", "proved"}) {
       const std::string Call = body(Source, Name);
       EXPECT_NE(Call.find("__builtin_trap"), std::string::npos)
           << View << Source;
-      EXPECT_EQ(pointerCallArguments(Call), Arguments) << View << Source;
+      EXPECT_EQ(pointerCallArguments(Call), 3) << View << Source;
     }
   for (const auto &[View, Source] :
        bothViews(Img, {Reads, Port, Method, Stale, ForCall, Features, Maybe,
-                       Behind, Own})) {
+                       Behind, Own, Spoil, Mixed})) {
     SCOPED_TRACE(View);
     EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
     EXPECT_EQ(pointerCallArguments(body(Source, "port")), 1) << Source;
@@ -13484,6 +13585,7 @@ TEST(Win64CallContract, WhatServedSomethingElseIsNoDispatchersArgument) {
     EXPECT_EQ(pointerCallArguments(body(Source, "for_call")), 3) << Source;
     EXPECT_EQ(pointerCallArguments(body(Source, "maybe")), 0) << Source;
     EXPECT_EQ(pointerCallArguments(body(Source, "own")), 3) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "mixed")), 2) << Source;
     source_call_execution_test::compileAndRun(
         Source + R"(
 static uint64_t sum(uint32_t a, uint32_t b) { return a * 10u + b; }
@@ -13514,5 +13616,275 @@ int main(void) {
 }
 )",
         {"-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
+TEST(Win64CallContract, ADispatchersCallPassesWhatOneWaySetsForIt) {
+  // masked() is the kernel's KseHookMmMapIoSpace: it clears two bits of its
+  // parameter on one way and hands it on to a hook that starts at nothing.
+  // later() changes its third parameter so, below which the second lies as it
+  // arrived.  spent() stores what one way sets, and passes nothing.  handler()
+  // is masked() through a variable that starts at a routine of no parameters.
+  // checked() leaves where nothing of its parameter is left, and walks() reads
+  // a table through R9, which it advances and does not pass.
+  constexpr va_t Hook = 0x140004000, Flag = Hook + 8, Handlers = Hook + 16;
+  constexpr va_t Dispatch = Text, Masked = Text + 0x10, Later = Text + 0x40,
+                 Spent = Text + 0x70, Install = Text + 0xA0,
+                 Handler = Text + 0xC0, Ignores = Text + 0xE0,
+                 Checked = Text + 0xF0, Walks = Text + 0x120;
+  std::vector<uint8_t> Code(0x150, 0xCC);
+  put(Code, Dispatch, {0xFF, 0xE0});      // jmp rax
+  put(Code, Ignores, {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+  const auto Append = [&](va_t At, std::vector<uint8_t> &Body,
+                          std::vector<uint8_t> Instruction, va_t Address) {
+    Body.insert(Body.end(), Instruction.begin(), Instruction.end());
+    for (uint8_t B : rel32(At + Body.size() + 4, Address))
+      Body.push_back(B);
+  };
+  const auto Finish = [&](va_t At, std::vector<uint8_t> &Body) {
+    Append(At, Body, {0x48, 0x8B, 0x05}, Hook); // mov rax, [Hook]
+    Append(At, Body, {0xE8}, Dispatch);
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+  };
+  std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28,  // sub rsp, 28h
+                               0xF6, 0xC1, 0x03,        // test cl, 3
+                               0x74, 0x04,              // je past the mask
+                               0x48, 0x83, 0xE1, 0xFC}; // and rcx, -4
+  Finish(Masked, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28,                // sub rsp, 28h
+          0x4D, 0x85, 0xC0,                      // test r8, r8
+          0x79, 0x04,                            // jns past the bit
+          0x49, 0x83, 0xC8, 0x01};               // or r8, 1
+  Append(Later, Body, {0x48, 0x8B, 0x0D}, Flag); // mov rcx, [Flag]
+  Finish(Later, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28};                // sub rsp, 28h
+  Append(Spent, Body, {0x44, 0x8B, 0x0D}, Flag);  // mov r9d, [Flag]
+  Body.insert(Body.end(), {0x45, 0x85, 0xC9,      // test r9d, r9d
+                           0x74, 0x0A,            // je past the store
+                           0x41, 0x8D, 0x49, 1}); // lea ecx, [r9+1]
+  Append(Spent, Body, {0x89, 0x0D}, Flag);        // mov [Flag], ecx
+  Finish(Spent, Body);
+  Body.clear();
+  Append(Install, Body, {0x48, 0x89, 0x0D}, Hook); // mov [Hook], rcx
+  Append(Install, Body, {0x48, 0x89, 0x15}, Flag); // mov [Flag], rdx
+  Append(Install, Body, {0x48, 0x89, 0x0D}, Handlers);
+  Body.push_back(0xC3);
+  put(Code, Install, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28,  // sub rsp, 28h
+          0xF6, 0xC1, 0x03,        // test cl, 3
+          0x74, 0x04,              // je past the mask
+          0x48, 0x83, 0xE1, 0xFC}; // and rcx, -4
+  const auto Call = throughSlot(Handler + Body.size(), Handlers);
+  Body.insert(Body.end(), Call.begin(), Call.end());
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Handler, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+          0xF6, 0xC1, 0x03,       // test cl, 3
+          0x74, 0x06,             // je to the call
+          0x48, 0x83, 0xE1, 0xFC, // and rcx, -4
+          0x74, 0x0C};            // je past it
+  Finish(Checked, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28};               // sub rsp, 28h
+  Append(Walks, Body, {0x4C, 0x8D, 0x0D}, Flag); // lea r9, [Flag]
+  Body.insert(Body.end(), {0x31, 0xC0,           // xor eax, eax
+                           0x41, 0x03, 0x01,     // add eax, [r9]
+                           0x49, 0x83, 0xC1, 4,  // add r9, 4
+                           0xFF, 0xC9,           // dec ecx
+                           0x75, 0xF5});         // jne to the load
+  Append(Walks, Body, {0x89, 0x05}, Flag);       // mov [Flag], eax
+  Finish(Walks, Body);
+  BinaryImage Img = makeImage(Code,
+                              {{Dispatch, "_guard_dispatch_icall"},
+                               {Masked, "masked"},
+                               {Later, "later"},
+                               {Spent, "spent"},
+                               {Install, "install"},
+                               {Handler, "handler"},
+                               {Ignores, "ignores"},
+                               {Checked, "checked"},
+                               {Walks, "walks"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Hook;
+  Data.Data.assign(24, 0);
+  writeLE<uint64_t>(Data.Data.data() + 16, Ignores);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.CodePtrRelocSlots.insert(Handlers);
+  Img.Segments.push_back(Data);
+  for (const auto &[View, Source] :
+       bothViews(Img, {Masked, Later, Spent, Install, Handler, Ignores, Checked,
+                       Walks})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "masked")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "handler")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "checked")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "walks")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "later")), 3) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "spent")), 0) << Source;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    source_call_execution_test::compileAndRun(
+        Source + R"(
+static uint64_t same(uint64_t a) { return a; }
+static uint64_t join(uint64_t a, uint64_t b, uint64_t c) {
+  return a * 10000 + b * 100 + (c & 63);
+}
+#define ASK(F, ...) (uint64_t)((uint64_t (*)())(void *)F)(__VA_ARGS__)
+int main(void) {
+  ((void (*)())(void *)install)(same, (uint64_t)0);
+  if (ASK(masked, (uint64_t)0x1003) != 0x1000) return 1;
+  if (ASK(masked, (uint64_t)0x1004) != 0x1004) return 2;
+  if (ASK(handler, (uint64_t)0x1006) != 0x1004) return 5;
+  if (ASK(checked, (uint64_t)0x1007) != 0x1004) return 6;
+  if (ASK(checked, (uint64_t)0x1008) != 0x1008) return 7;
+  ((void (*)())(void *)install)(join, (uint64_t)5);
+  if (ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)8) != 50708) return 3;
+  return ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)-8) == 50757 ? 0 : 4;
+}
+)",
+        {"-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
+TEST(Win64CallContract, ADispatchersCallPassesNumbersInTheirPositions) {
+  // Control Flow Guard's dispatcher jumps to what RAX names with every other
+  // register as it is, those of floating arguments too.  Each number holds one
+  // of the four positions, whatever the integer register of that is left with:
+  // the caller's own parameter, or what an earlier call left there.  Of two set
+  // in passing the pointer is the argument, and a vector copied through XMM0 is
+  // none.  Nor does a routine that only copies one through it return a number:
+  // kept() passes the pointer that routine left in RCX.
+  constexpr va_t Slot = 0x140004000, Half = Slot + 8;
+  constexpr va_t Reads = Text, Dispatch = Text + 0x10, Install = Text + 0x20,
+                 Alone = Text + 0x30, Later = Text + 0x60, Below = Text + 0x90,
+                 Single = Text + 0xC0, Last = Text + 0xF0, Owner = Text + 0x130,
+                 Copies = Text + 0x160, Returns = Text + 0x190,
+                 Result = Text + 0x1A0, Moves = Text + 0x1D0,
+                 Kept = Text + 0x1F0;
+  std::vector<uint8_t> Code(0x220, 0xCC);
+  // Appends an instruction that names Address at its end.
+  const auto Append = [&](va_t At, std::vector<uint8_t> &Body,
+                          std::vector<uint8_t> Instruction, va_t Address) {
+    Body.insert(Body.end(), Instruction.begin(), Instruction.end());
+    for (uint8_t B : rel32(At + Body.size() + 4, Address))
+      Body.push_back(B);
+  };
+  // sub rsp, 28h; the setup; mov rax, [Slot]; call Dispatch; add rsp, 28h; ret
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup,
+                         va_t First = 0) {
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28};
+    if (First)
+      Append(At, Body, {0xE8}, First);
+    Body.insert(Body.end(), Setup.begin(), Setup.end());
+    Append(At, Body, {0x48, 0x8B, 0x05}, Slot);
+    Append(At, Body, {0xE8}, Dispatch);
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+  };
+  put(Code, Reads, {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+  put(Code, Dispatch, {0xFF, 0xE0});    // jmp rax
+  std::vector<uint8_t> Body;
+  Append(Install, Body, {0x48, 0x89, 0x0D}, Slot); // mov [Slot], rcx; ret
+  Body.push_back(0xC3);
+  put(Code, Install, Body);
+  Calls(Alone, {0xF2, 0x0F, 0x10, 0x01}); // movsd xmm0, [rcx]
+  // movsd xmm1, [rcx]; mov ecx, 7
+  Calls(Later, {0xF2, 0x0F, 0x10, 0x09, 0xB9, 7, 0, 0, 0});
+  // movsd xmm0, [rcx]; mov edx, 7
+  Calls(Below, {0xF2, 0x0F, 0x10, 0x01, 0xBA, 7, 0, 0, 0});
+  // movss xmm0, [rcx]; mov edx, 3
+  Calls(Single, {0xF3, 0x0F, 0x10, 0x01, 0xBA, 3, 0, 0, 0});
+  // movsd xmm3, [rcx]; mov r8d, 3; mov edx, 2; mov ecx, 1
+  Calls(Last, {0xF2, 0x0F, 0x10, 0x19, 0x41, 0xB8, 3, 0, 0, 0,
+               0xBA, 2,    0,    0,    0,    0xB9, 1, 0, 0, 0});
+  // mov rcx, [rcx]; movsd xmm0, [rcx+8]; movsd [rcx], xmm0
+  Calls(Owner, {0x48, 0x8B, 0x09, 0xF2, 0x0F, 0x10, 0x41, 0x08, 0xF2, 0x0F,
+                0x11, 0x01});
+  // movups xmm0, [rdx]; movups [rcx], xmm0
+  Calls(Copies, {0x0F, 0x10, 0x02, 0x0F, 0x11, 0x01});
+  Body.clear();
+  Append(Returns, Body, {0xF2, 0x0F, 0x10, 0x05}, Half); // movsd xmm0, [Half]
+  Body.push_back(0xC3);
+  put(Code, Returns, Body);
+  Calls(Result, {0xBA, 9, 0, 0, 0}, Returns); // call Returns; mov edx, 9
+  put(Code, Moves,
+      {0x48, 0x85, 0xD2,                  // test rdx, rdx
+       0x74, 0x07,                        // je to the return
+       0x0F, 0x10, 0x02,                  // movups xmm0, [rdx]
+       0x0F, 0x11, 0x42, 0x10,            // movups [rdx+10h], xmm0
+       0xC3});                            // ret
+  Calls(Kept, {0xBA, 9, 0, 0, 0}, Moves); // call Moves; mov edx, 9
+  BinaryImage Img = makeImage(Code,
+                              {{Reads, "reads"},
+                               {Dispatch, "_guard_dispatch_icall"},
+                               {Install, "install"},
+                               {Alone, "alone"},
+                               {Later, "later"},
+                               {Below, "below"},
+                               {Single, "single"},
+                               {Last, "last"},
+                               {Owner, "owner"},
+                               {Copies, "copies"},
+                               {Returns, "returns"},
+                               {Result, "result"},
+                               {Moves, "moves"},
+                               {Kept, "kept"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 16;
+  Data.Data.resize(16);
+  writeLE<uint64_t>(Data.Data.data(), Reads);
+  writeLE<uint64_t>(Data.Data.data() + 8, llvm::bit_cast<uint64_t>(0.5));
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.CodePtrRelocSlots.insert(Slot);
+  Img.Segments.push_back(std::move(Data));
+  for (const auto &[View, Source] :
+       bothViews(Img, {Reads, Install, Alone, Later, Below, Single, Last, Owner,
+                       Copies, Returns, Result, Moves, Kept})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    for (const auto &[Name, Arguments] :
+         {std::pair("alone", 1), std::pair("later", 2), std::pair("below", 2),
+          std::pair("single", 2), std::pair("last", 4), std::pair("owner", 1),
+          std::pair("copies", 0), std::pair("result", 2), std::pair("kept", 2)})
+      EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
+          << Name << Source;
+    // HighC's pointer has no prototype, so its calls pass a floating argument
+    // as the integer its register holds.
+    if (View != std::string("LLVM-C"))
+      continue;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t alone1(double a) { return a * 4; }
+static uint64_t later1(uint32_t a, double b) { return a * 100 + b * 4; }
+static uint64_t below1(double a, uint32_t b) { return a * 4 + b * 100; }
+static uint64_t single1(float a, uint32_t b) { return a * 4 + b * 100; }
+static uint64_t last1(uint32_t a, uint32_t b, uint32_t c, double d) {
+  return a * 1000 + b * 100 + c * 10 + d * 2;
+}
+static uint64_t owner1(const double *a) { return a[0] * 100 + a[1] * 2; }
+static uint64_t kept1(const double *a, uint32_t b) { return a[1] * 2 + b; }
+#define ASK(F, ROUTINE, ...)                                                   \
+  (((void (*)(void *))(void *)install)((void *)ROUTINE),                       \
+   (uint32_t)((uint64_t (*)())(void *)F)(__VA_ARGS__))
+int main(void) {
+  double number = 2.5, own[2] = {0.5, 3.5}, *where = own;
+  float narrow = 1.5f;
+  if (ASK(alone, alone1, &number) != 10) return 1;
+  if (ASK(later, later1, &number) != 710) return 2;
+  if (ASK(below, below1, &number) != 710) return 3;
+  if (ASK(single, single1, &narrow) != 306) return 4;
+  if (ASK(last, last1, &number) != 1235) return 5;
+  if (ASK(owner, owner1, &where) != 357) return 6;
+  if (ASK(kept, kept1, own, (void *)0) != 16) return 8;
+  return ASK(result, below1) != 902 ? 7 : 0;
+}
+)",
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
   }
 }

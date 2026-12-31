@@ -8,6 +8,8 @@
 
 #include "../CallbackReturnPath.h"
 #include "ArgumentRegisterOrigins.h"
+#include "BodyBlockIndex.h"
+#include "NumberResult.h"
 #include "StackAddressFlow.h"
 
 #include "neverd/Limits.h"
@@ -223,46 +225,6 @@ struct Spill {
   size_t Block = 0;
   size_t Op = 0;
   Slot Address;
-};
-
-// CFGBuilder normally numbers blocks in storage order. In that case an
-// edge needs only a bounds check. Keep the last position for each ID in
-// other bodies, including a malformed body with duplicate IDs.
-class BodyBlockIndex {
-  std::map<int, size_t> Positions;
-  llvm::SmallVector<va_t, 16> Starts;
-
-public:
-  explicit BodyBlockIndex(llvm::ArrayRef<LowBlock> Blocks) {
-    Starts.reserve(Blocks.size());
-    bool Sequential = true;
-    for (const auto &B : Blocks) {
-      Sequential &= static_cast<size_t>(B.Id) == Starts.size();
-      Starts.push_back(B.StartAddr);
-    }
-    if (!Sequential)
-      for (size_t I = 0; I < Blocks.size(); ++I)
-        Positions.insert_or_assign(Blocks[I].Id, I);
-    if (!llvm::is_sorted(Starts))
-      llvm::sort(Starts);
-  }
-
-  bool uniqueIDs() const {
-    return Positions.empty() || Positions.size() == Starts.size();
-  }
-
-  std::optional<size_t> indexOf(int Id) const {
-    if (Positions.empty()) {
-      if (static_cast<size_t>(Id) < Starts.size())
-        return static_cast<size_t>(Id);
-    } else if (auto It = Positions.find(Id); It != Positions.end())
-      return It->second;
-    return std::nullopt;
-  }
-
-  bool startsAt(va_t Address) const {
-    return llvm::binary_search(Starts, Address);
-  }
 };
 
 /// The stores of \p F, a System V function, that spill the incoming argument
@@ -3624,6 +3586,14 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   summarizeIncomingStackReads(Img, F, Blocks, ArgumentSources, StackProbes,
                               Effect);
   joinPlainSteps(Effect);
+  if (!Effect.Unknown && !Effect.Incomplete &&
+      ((Effect.Writes & kFPReturnWriteBit) || !Effect.Callees.empty())) {
+    if (auto Number =
+            numberResult(F.Blocks, getTargetRegInfo(Img.Arch), Blocks))
+      Effect.Number = std::move(*Number);
+    else
+      Effect.Unknown = true;
+  }
   if (ScalarLeaf && !Effect.BodyUnknown && !Effect.UnknownObservers)
     Effect.WrittenBeforeArgumentReads =
         guardedLeafArgumentWrites(Img, F, Effect);
@@ -4188,6 +4158,54 @@ static void solveWrites(llvm::ArrayRef<OrderedEffect> Funcs,
   }
 }
 
+/// Keep a floating result only if every return can leave a number.
+/// A callee can disprove this only where the caller returns its result.
+/// A rejected bit stays clear, including on recursive paths.
+static void solveNumberResults(const LocalRegisterEffectRefs &Funcs,
+                               GPRFamilyMask Arguments,
+                               CallRegisterSummaries &Result) {
+  auto &Writes = Result.MayWrite;
+  llvm::DenseMap<va_t, llvm::SmallVector<va_t, 1>> Users;
+  llvm::SmallVector<va_t, 16> Rejected;
+  const auto MayReturnNumber = [&](va_t Entry, const NumberResult &Number) {
+    if (!Number.Possible || !Number.Entered || !(Arguments & kFPReturnWriteBit))
+      return Number.Possible;
+    // The function's own parameter is a number only where it reads it.
+    const auto Own = Result.EntryReads.find(Entry);
+    return Own == Result.EntryReads.end() || Own->second[kX64VectorFamilyBase];
+  };
+  for (auto &[Entry, Mask] : Writes) {
+    if (Mask & kFPReturnWriteBit) {
+      const LocalRegisterEffect &F = *Funcs.at(Entry);
+      if (MayReturnNumber(Entry, F.Number)) {
+        Mask |= kNumberResultBit;
+        for (va_t Callee : F.Number.From)
+          if (F.Callees.count(Callee))
+            Users[Callee].push_back(Entry);
+        continue;
+      }
+    }
+    Mask &= ~kNumberResultBit;
+  }
+  // Only a callee supplying some candidate can start a rejection chain.
+  for (const auto &User : Users)
+    if (const auto W = Writes.find(User.first);
+        W != Writes.end() && !(W->second & kNumberResultBit))
+      Rejected.push_back(W->first);
+  while (!Rejected.empty()) {
+    const auto Found = Users.find(Rejected.pop_back_val());
+    if (Found == Users.end())
+      continue;
+    for (va_t Caller : Found->second) {
+      auto &Mask = Writes.at(Caller);
+      if (Mask & kNumberResultBit) {
+        Mask &= ~kNumberResultBit;
+        Rejected.push_back(Caller);
+      }
+    }
+  }
+}
+
 static CallRegisterSummaries
 solveEffects(const LocalRegisterEffectRefs &Funcs,
              GPRFamilyMask VolatileFamilies, GPRFamilyMask ArgumentFamilies,
@@ -4595,6 +4613,7 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
         Own != Reads.end() && !FixedEntryReads.count(Entry))
       joinReads(Own->second, Known.Parameters);
 
+  solveNumberResults(Funcs, ArgumentFamilies, Result);
   return Result;
 }
 

@@ -881,6 +881,77 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
   }
 }
 
+TEST(CallRegisterUnread, NumberReturnsFollowBlockIdsAndRejectAmbiguousPaths) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  LowFunc Function;
+  Function.Entry = 0x1000;
+  Function.Blocks.resize(2);
+  auto &First = Function.Blocks.front();
+  auto &Last = Function.Blocks.back();
+  First.Id = 41;
+  First.StartAddr = Function.Entry;
+  First.Succs = {73};
+  Last.Id = 73;
+  Last.StartAddr = 0x1008;
+  Last.Preds = {41};
+  LowOp Load;
+  Load.Addr = First.StartAddr;
+  Load.Opcode = NdOp::LOAD;
+  Load.addInput(NdVar::reg(x86reg::RCX, 8));
+  Load.Output = NdVar::reg(x86reg::XMM0, 8);
+  LowOp Branch;
+  Branch.Addr = First.StartAddr + 4;
+  Branch.Opcode = NdOp::BRANCH;
+  Branch.addInput(NdVar::address(Last.StartAddr, 8));
+  First.Ops = {Load, Branch};
+  LowOp Return;
+  Return.Addr = Last.StartAddr;
+  Return.Opcode = NdOp::RETURN;
+  Last.Ops = {Return};
+  const auto Scalar = localRegisterEffect(Image, Function);
+  EXPECT_TRUE(Scalar.Number.Possible);
+  EXPECT_FALSE(Scalar.Number.Entered);
+  EXPECT_TRUE(Scalar.Number.From.empty());
+  First.Ops.front().Output.Size = 16;
+  EXPECT_FALSE(localRegisterEffect(Image, Function).Number.Possible);
+  // Neither a missing nor a multiply defined predecessor proves what the
+  // return register holds. Do not publish a definite negative result either.
+  Last.Preds.push_back(85);
+  EXPECT_TRUE(localRegisterEffect(Image, Function).Unknown);
+  Last.Preds.pop_back();
+  Last.Id = First.Id;
+  EXPECT_TRUE(localRegisterEffect(Image, Function).Unknown);
+}
+
+TEST(CallRegisterUnread, OnlyForwardedResultsPropagateThroughCycles) {
+  std::map<va_t, LocalRegisterEffect> Bodies;
+  for (va_t I : {1, 2, 3, 4, 5}) {
+    auto &F = Bodies[I];
+    F = body({});
+    F.Writes = kFPReturnWriteBit | ScratchBit;
+    F.Number.Possible = true;
+  }
+  Bodies[1].Callees = Bodies[1].Number.From = {2};
+  Bodies[2].Callees = Bodies[2].Number.From = {1, 3};
+  // This call does not forward its callee's result.
+  Bodies[4].Callees = {1};
+  Bodies[5].Callees = Bodies[5].Number.From = {4};
+  for (bool Possible : {false, true}) {
+    Bodies[3].Number.Possible = Possible;
+    const auto Summary =
+        solveCallRegisterEffects(Bodies, kFPReturnWriteBit, kFPReturnWriteBit);
+    ASSERT_EQ(Summary.MayWrite.size(), Bodies.size());
+    for (const auto &[Entry, Mask] : Summary.MayWrite) {
+      SCOPED_TRACE(Entry);
+      EXPECT_EQ(bool(Mask & kNumberResultBit), Possible || Entry > 3);
+      EXPECT_EQ(Mask & ~kNumberResultBit, kFPReturnWriteBit | ScratchBit);
+    }
+  }
+}
+
 TEST(CallRegisterUnread, CpuidVendorLeafKeepsThePhysicalSubleafObservation) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

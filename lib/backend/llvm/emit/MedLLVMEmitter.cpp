@@ -37,6 +37,7 @@
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
 #include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
+#include "neverd/backend/llvm/LLVMFloatingCall.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceCallValue.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
@@ -784,6 +785,15 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
         continue;
       }
       const auto Scalar = Func.FPParamScalarBytes.find(P.RegOff);
+      // A declared Win64 placeholder has no physical vector read. Pass its
+      // scalar unchanged, including when a wrapper merely forwards it.
+      if (TargetArch == Arch::X64 && TargetFormat == BinaryFormat::COFF &&
+          P.Id == -1 && Scalar != Func.FPParamScalarBytes.end() &&
+          Scalar->second == P.Size &&
+          (P.Size == sizeof(float) || P.Size == sizeof(double))) {
+        ParamTypes.push_back(floatingCallElementType(*Ctx, P.Size));
+        continue;
+      }
       ParamTypes.push_back(
           fpAbiType((TargetArch == Arch::AArch64 || isMIPS(TargetArch)) &&
                             Scalar != Func.FPParamScalarBytes.end()

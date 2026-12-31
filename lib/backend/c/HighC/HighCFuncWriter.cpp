@@ -7352,9 +7352,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   WiderMemberTexts.clear();
   DeclaredResultTexts.clear();
   for (const auto &Param : Func.Params)
-    MemoryIdentifiers.allocate(Param.Name);
+    MemoryIdentifiers.reserveName(Param.Name);
   for (const auto &Local : Func.Locals)
-    MemoryIdentifiers.allocate(Local.Name);
+    MemoryIdentifiers.reserveName(Local.Name);
   bool UsesEntryStack = false;
   HighExprSet MemorySeen;
   std::function<void(const ExprPtr &)> ReserveNames = [&](const ExprPtr &E) {
@@ -7367,7 +7367,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
             !SourceVariableTypes::compatible(E->Type, E->Var.Size) ? 4u
             : E->Type->Kind == NdTypeKind::Float                   ? 1u
                                                                    : 2u;
-      MemoryIdentifiers.allocate(varName(E->Var));
+      MemoryIdentifiers.reserveName(varName(E->Var));
       if (Opts.SourceMap) {
         const auto Key =
             std::make_pair(Func.Entry, highSourceVariableId(E->Var));
@@ -7408,6 +7408,16 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
       isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format))
     IndirectReturnName = "result";
   PrintedIndirectReturn = false;
+  // The list can occur in a forwarded expression before we emit local
+  // declarations. Reserve its identifier along with the other frame names.
+  VaListName.clear();
+  if (const auto *Va = currentVaStart()) {
+    for (size_t I = 0; I < Va->NamedParams; ++I)
+      if (const std::string Name = debugParamName(Func, I); !Name.empty())
+        MemoryIdentifiers.reserveName(Name);
+    const std::string Name = debugNameForDisplacement(Func, Va->VaList);
+    VaListName = MemoryIdentifiers.allocate(Name, "arguments");
+  }
   Analysis = {};
   // The passes below ask which statements C hides, and a copy of a frame
   // address into a name that is an alias of it is one.  They run before this
@@ -8625,11 +8635,11 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   }
   emitLocalDecls(Func, ParamNames);
   for (const auto &Name : DeclaredCNames)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   for (const auto &[Name, Decl] : DeferredDecls)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   for (const auto &Name : ParamNames)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   if (EmitFunctionWrapper && hasWin32HandlerContinuation(Func))
     c_stub::preserveWin32HandlerRegisters(OS);
   collectDeferredUnknowns(Func);
@@ -8734,9 +8744,9 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   // A va_start forwarder's va_list is C's own.
   if (currentVaStart() && !VaStartLastNamed.empty()) {
     emitIndent(1);
-    OS << "va_list arguments;\n";
+    OS << "va_list " << VaListName << ";\n";
     emitIndent(1);
-    OS << "va_start(arguments, " << VaStartLastNamed << ");\n";
+    OS << "va_start(" << VaListName << ", " << VaStartLastNamed << ");\n";
   }
   // A Go function's claim and activation begin as it is entered.
   writeGoEntry(Func, GoFrameBase);

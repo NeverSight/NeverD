@@ -397,6 +397,15 @@ struct MedOp {
   /// is not sufficient evidence.
   bool IsTailCall = false;
 
+  /// Bit K marks an integer register updated for this indirect call, with a
+  /// value available in every position through K on every incoming path.
+  /// This guides the search for a reaching definition, never a callee bound.
+  uint8_t IndirectArgumentUpdates = 0;
+
+  /// The first integer slot after the prefix left clobbered on some
+  /// path to an untyped indirect call. Zero if no such suffix is proven.
+  uint8_t IndirectArgumentGap = 0;
+
   void addInput(MedVar V) {
     if (NumInputs < 65) {
       if (NumInputs == Inputs.size())

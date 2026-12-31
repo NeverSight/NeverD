@@ -2493,6 +2493,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // and shift every slot the callee reads off its va_list, so
     // `dsum(n, 1.5, 2.5, ...)` would read 1.5, 0, 2.5, 0, ...).
     const bool IsVariadicCall = CI && CI->VarArgFixedCount >= 0;
+    const bool PositionalScalars =
+        CI && CI->Args.size() == Args.size() &&
+        hasPositionalScalarProjection(*CI, TargetArch, TargetFormat);
     std::vector<llvm::Type *> ParamTys;
     for (size_t AI = 0; AI < Args.size(); ++AI) {
       bool IsFP = CI && AI < CI->Args.size() &&
@@ -2504,8 +2507,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                     CI->Args[AI] == Op.Inputs[AI + 1]));
       bool IsVariadicTail =
           IsVariadicCall && AI >= static_cast<size_t>(CI->VarArgFixedCount);
-      if (CI &&
-          recoveredVariadicVectorArgument(*CI, AI, TargetArch, TargetFormat)) {
+      if (PositionalScalars && CI->ArgReadBytes[AI]) {
+        ParamTys.push_back(floatingCallElementType(*Ctx, CI->ArgReadBytes[AI]));
+        ++FPSeen;
+      } else if (CI && recoveredVariadicVectorArgument(*CI, AI, TargetArch,
+                                                       TargetFormat)) {
         ParamTys.push_back(Vec2);
         ++FPSeen;
       } else if (IsFP) {

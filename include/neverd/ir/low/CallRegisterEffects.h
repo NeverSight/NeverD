@@ -89,6 +89,12 @@ constexpr uint8_t kX64VectorFamilyBytes = 16;
 constexpr GPRFamilyMask kFPReturnWriteBit = GPRFamilyMask(1)
                                             << kX64VectorFamilyBase;
 
+/// In a may-write mask beside kFPReturnWriteBit, behind the families: the
+/// routine may return a number there.  One that copies memory through the
+/// register, or writes it on some ways only, returns none (NumberResult).
+constexpr GPRFamilyMask kNumberResultBit = kFPReturnWriteBit
+                                           << kX64VectorArgumentFamilies;
+
 /// The mask of the first \p Count vector argument families.
 constexpr GPRFamilyMask vectorArgumentFamilies(unsigned Count) {
   return ((GPRFamilyMask(1) << Count) - 1) << kX64VectorFamilyBase;
@@ -260,10 +266,21 @@ struct RegisterBlock {
   std::vector<size_t> Succs;
 };
 
+/// What the floating-point return register holds where a body returns.
+struct NumberResult {
+  /// No way leaves a whole vector there that it loaded from memory.
+  bool Possible = false;
+  /// Some way leaves what the function was entered with.
+  bool Entered = false;
+  /// The direct callees whose result some way hands on.
+  std::set<va_t> From;
+};
+
 /// Direct call targets of \p F (including rewritten tail calls), and whether
 /// \p F has an effect this summary cannot describe.
 struct LocalRegisterEffect {
   GPRFamilyMask Writes = 0;
+  NumberResult Number;
   /// Integer argument families read only after a full write on every feasible
   /// path in a bounded scalar leaf. This refines ABI liveness, while the
   /// original steps retain their physical register reads and writes.
@@ -419,7 +436,7 @@ void joinPlainSteps(LocalRegisterEffect &Effect);
 
 struct CallRegisterSummaries {
   /// Families a call may change, for functions whose whole call tree is
-  /// known.
+  /// known, and whether it may return a number (kNumberResultBit).
   std::map<va_t, GPRFamilyMask> MayWrite;
   /// GPR writes over complete original bodies and their complete callees.
   /// No ABI-only preservation, vector, stack-pointer or save/restore proof.

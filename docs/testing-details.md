@@ -11448,6 +11448,11 @@ routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the
 image's calls recover their arguments module-wide. Each call passes what it
 sets and no `0.0`, the one with stack arguments as HighC prints it too.
+`DebugVariadicForwarderKeepsTheNamedPrefix` compiles and runs the HighC
+projection of a System V x86-64 forwarder with debug information and empty,
+register and stack argument lists. `AVariadicDeclarationMustFitTheSavedRegisters`
+checks colliding names, a fixed signature, a different prefix length, a
+floating parameter and permuted integer registers.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.

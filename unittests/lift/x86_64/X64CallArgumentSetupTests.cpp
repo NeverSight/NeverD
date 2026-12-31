@@ -94,6 +94,7 @@ TEST(CallArgumentSetups, IntegerRegistersSetForTheCall) {
     const char *Name;
     Bytes Body;
     unsigned Held, Set;
+    unsigned Updated = 0;
   };
   const Shape Shapes[] = {
       {"both set",
@@ -113,7 +114,37 @@ TEST(CallArgumentSetups, IntegerRegistersSetForTheCall) {
                  0xBA, 1, 0, 0, 0,       // mov edx, 1
                  0x41, 0xB8, 2, 0, 0, 0} // mov r8d, 2
            + CallAndLeave,
-       All, R8},
+       All, RDX | R8},
+      {"set on one way and read there",
+       Frame +
+           Bytes{0x85, 0xC9,       // test ecx, ecx
+                 0x74, 0x08,       // je past the write
+                 0xBA, 1, 0, 0, 0, // mov edx, 1
+                 0x41, 0x89, 0xD2} // mov r10d, edx
+           + CallAndLeave,
+       All, 0},
+      {"set on one way, left by a call on the other",
+       callsOther(Frame) +
+           Bytes{0x85, 0xC0,       // test eax, eax
+                 0x74, 0x05,       // je past the write
+                 0xBA, 1, 0, 0, 0} // mov edx, 1
+           + CallAndLeave,
+       0, 0},
+      {"read as it arrived, changed on one way",
+       Frame +
+           Bytes{0xF6, 0xC1, 0x03,       // test cl, 3
+                 0x74, 0x04,             // je past the mask
+                 0x48, 0x83, 0xE1, 0xFC} // and rcx, -4
+           + CallAndLeave,
+       All, RCX, RCX},
+      {"flags of what sets it are no use, a comparison is",
+       Frame +
+           Bytes{0x48, 0x83, 0xC2, 0x01, // add rdx, 1
+                 0x49, 0x83, 0xC0, 0x01, // add r8, 1
+                 0x4D, 0x85, 0xC0,       // test r8, r8
+                 0x74, 0x00}             // je to the next
+           + CallAndLeave,
+       All, RDX, RDX},
       {"set on both",
        Frame +
            Bytes{0x85, 0xC9,       // test ecx, ecx
@@ -129,7 +160,47 @@ TEST(CallArgumentSetups, IntegerRegistersSetForTheCall) {
                  0xFF, 0xC9,             // dec ecx
                  0x75, 0xFC}             // jne to the decrement
            + CallAndLeave,
-       All, RCX | R9},
+       All, R9},
+      {"read through and advanced by a loop",
+       Frame +
+           Bytes{0x48, 0x8B, 0x02,       // mov rax, [rdx]
+                 0x48, 0x83, 0xC2, 0x08, // add rdx, 8
+                 0x41, 0xFF, 0xC8,       // dec r8d
+                 0x75, 0xF4}             // jne to the load
+           + CallAndLeave,
+       All, 0},
+      {"advanced by a loop that does not read it",
+       Frame +
+           Bytes{0x48, 0x83, 0xC2, 0x08, // add rdx, 8
+                 0x41, 0xFF, 0xC8,       // dec r8d
+                 0x75, 0xF7}             // jne to the addition
+           + CallAndLeave,
+       All, RDX, RDX},
+      {"walked to the end of its list",
+       Frame +
+           Bytes{0x48, 0x8B, 0x12, // mov rdx, [rdx]
+                 0x48, 0x85, 0xD2, // test rdx, rdx
+                 0x75, 0xF8}       // jne to the load
+           + CallAndLeave,
+       All, 0},
+      {"loaded through itself",
+       Frame + Bytes{0x48, 0x8B, 0x52, 0x08} // mov rdx, [rdx+8]
+           + CallAndLeave,
+       All, RDX},
+      {"computed in steps",
+       callsOther(Frame) +
+           Bytes{0x44, 0x8B, 0x03,       // mov r8d, [rbx]
+                 0x41, 0x83, 0xC0, 0x04, // add r8d, 4
+                 0x41, 0xC1, 0xE0, 0x03} // shl r8d, 3
+           + CallAndLeave,
+       R8, R8, R8},
+      {"stored between its steps",
+       callsOther(Frame) +
+           Bytes{0x44, 0x8B, 0x03,       // mov r8d, [rbx]
+                 0x44, 0x89, 0x03,       // mov [rbx], r8d
+                 0x41, 0x83, 0xC0, 0x04} // add r8d, 4
+           + CallAndLeave,
+       R8, 0},
       {"a byte keeps what lies above it",
        callsOther(Frame) + Bytes{0xB2, 1} // mov dl, 1
            + CallAndLeave,
@@ -150,6 +221,57 @@ TEST(CallArgumentSetups, IntegerRegistersSetForTheCall) {
     ASSERT_TRUE(Setup);
     EXPECT_EQ(Setup->Held & All, S.Held);
     EXPECT_EQ(Setup->SetForCall & All, S.Set);
+    EXPECT_EQ(Setup->UpdatedForCall & All, S.Updated);
+  }
+}
+
+TEST(CallArgumentSetups, AParameterChangedInItsRegister) {
+  // test ecx, ecx; je past the next N bytes
+  const auto Skips = [](uint8_t N) { return Bytes{0x85, 0xC9, 0x74, N}; };
+  struct Shape {
+    const char *Name;
+    Bytes Body;
+    unsigned Entered;
+  };
+  const Shape Shapes[] = {
+      {"untouched", Frame + CallAndLeave, All},
+      {"masked and tested on one way",
+       Frame + Skips(6) +
+           Bytes{0x48, 0x83, 0xE2, 0xFC, // and rdx, -4
+                 0x74, 0x02} +           // je past the call
+           CallAndLeave,
+       All},
+      {"advanced by a loop that reads it",
+       Frame +
+           Bytes{0x48, 0x8B, 0x02,       // mov rax, [rdx]
+                 0x48, 0x83, 0xC2, 0x08, // add rdx, 8
+                 0x41, 0xFF, 0xC8,       // dec r8d
+                 0x75, 0xF4} +           // jne to the load
+           CallAndLeave,
+       All},
+      {"set on one way",
+       Frame + Skips(5) + Bytes{0xBA, 1, 0, 0, 0} + CallAndLeave, // mov edx, 1
+       All & ~RDX},
+      {"loaded through itself on one way",
+       Frame + Skips(4) + Bytes{0x48, 0x8B, 0x52, 0x08} + // mov rdx, [rdx+8]
+           CallAndLeave,
+       All & ~RDX},
+      {"a byte merged into it on one way",
+       Frame + Skips(3) + Bytes{0x0F, 0x93, 0xC2} + CallAndLeave, // setae dl
+       All & ~RDX},
+      {"cleared on one way",
+       Frame + Skips(2) + Bytes{0x31, 0xD2} + CallAndLeave, // xor edx, edx
+       All & ~RDX},
+      {"changed behind a call on one way",
+       callsOther(Frame + Skips(5)) + Bytes{0x48, 0x83, 0xE2, 0xFC} +
+           CallAndLeave,
+       0},
+  };
+  for (const Shape &S : Shapes) {
+    SCOPED_TRACE(S.Name);
+    const auto Setup = setupOf(S.Body);
+    ASSERT_TRUE(Setup);
+    EXPECT_EQ(Setup->Entered & All, S.Entered);
   }
 }
 
@@ -202,6 +324,43 @@ TEST(CallArgumentSetups, NothingIsKnownBehindAnUnseenWay) {
     ASSERT_TRUE(Setup);
     EXPECT_EQ(Setup->Held & All, 0u);
     EXPECT_EQ(Setup->SetForCall & All, 0u);
+    EXPECT_EQ(Setup->Entered & All, 0u);
+  }
+}
+
+TEST(CallArgumentSetups, EveryPredecessorMustIdentifyOneBlock) {
+  // movsd xmm0, [rcx]; mov edx, 1; test ecx, ecx; je to the next instruction
+  const Bytes Before = Frame + Bytes{0xF2, 0x0F, 0x10, 0x01, 0xBA, 1,   0,
+                                     0,    0,    0x85, 0xC9, 0x74, 0x00};
+  const auto Seen = setupOf(Before + CallAndLeave);
+  ASSERT_TRUE(Seen);
+  EXPECT_EQ(Seen->SetForCall & All, RDX);
+  EXPECT_EQ(Seen->Vectors[0], 8u);
+  EXPECT_TRUE(Seen->FirstVectorMayBeResult);
+  for (const bool Duplicate : {false, true}) {
+    SCOPED_TRACE(Duplicate);
+    const auto Change = [Duplicate](LowFunc &F) {
+      LowBlock &Call = F.Blocks.at(1);
+      if (Duplicate)
+        Call.Id = F.Blocks.front().Id;
+      else
+        Call.Preds.push_back(-1);
+    };
+    const auto Setup = setupOf(Before + CallAndLeave, Change);
+    ASSERT_TRUE(Setup);
+    EXPECT_EQ(Setup->Held & All, 0u);
+    EXPECT_EQ(Setup->SetForCall & All, 0u);
+    EXPECT_EQ(Setup->Entered & All, 0u);
+    EXPECT_EQ(Setup->Vectors[0], 0u);
+    EXPECT_EQ(Setup->VectorsForCall, 0u);
+    EXPECT_FALSE(Setup->FirstVectorMayBeResult);
+    // A complete definition after the join still answers that register.
+    const auto After =
+        setupOf(Before + Bytes{0xB9, 3, 0, 0, 0} + CallAndLeave, Change);
+    ASSERT_TRUE(After);
+    EXPECT_EQ(After->Held & All, RCX);
+    EXPECT_EQ(After->SetForCall & All, RCX);
+    EXPECT_EQ(After->HeldBytes[0], 4u);
   }
 }
 

@@ -4147,7 +4147,13 @@ TEST(HighCPointerAddresses, AHeadersRecordIsPassedAsTheMemberItIs) {
   using namespace typed_conversion_test;
   const auto I32 = NdType::makeInt(4);
   const TypeRef Mutex = NdType::makeNamedRecord("pthread_mutex_t", 40);
-  const TypeRef Lock = record("lock", {"mutex", "held"}, {Mutex, I32});
+  // The system header owns the opaque member's layout. The debug record
+  // describes the two members and their offsets without laying out a copy
+  // of the system type for a by-value call.
+  const TypeRef Lock = NdType::makeNamedRecord("lock", 48);
+  Lock->FieldDisplayNames = {"mutex", "held"};
+  Lock->FieldDisplayOffsets = {0, Mutex->Size};
+  Lock->FieldDisplayTypes = {Mutex, I32};
   const TypeRef Bytes = record("block", {"words"},
                                {NdType::makeArray(NdType::makeInt(8), 5, 40)});
   ASSERT_TRUE(Mutex && Lock && Bytes);
@@ -26704,23 +26710,23 @@ TEST(HighCPointerAddresses, SingleQuestionMarkNameIsNotASpecialMember) {
 }
 
 TEST(HighCPointerAddresses, CalleeNamedLikeThisFunctionIsNotARecursion) {
-  // `SMKM_STORE_MGR<...>::SmPageRead` renders to the same identifier as the
-  // function being printed; the call must name a different function.
+  // The qualified template name renders to the definition's identifier.
+  // The call must still name a different function.
   HighFunc Func;
-  Func.Name = "SmPageRead";
+  Func.Name = "store_Shelf_sum";
   Func.Entry = 0x140001000;
   Func.ReturnType = NdType::makeInt(8);
   Func.Params = {{"arg0", NdType::makeInt(8)}};
   HighStmt Ret;
   Ret.Kind = StmtKind::Return;
-  Ret.RetVal = HighExpr::makeCall(
-      "?SmPageRead@?$SMKM_STORE_MGR@USM_TRAITS@@@@SAJPEAU1@@Z", 0x140002000,
-      {parameter(0)});
+  Ret.RetVal = HighExpr::makeCall("?sum@?$Shelf@H@store@@QEAAHXZ", 0x140002000,
+                                  {parameter(0)});
   Func.Body = {Ret};
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("SmPageRead_140002000(arg0)"), std::string::npos)
+  EXPECT_NE(Source.find("store_Shelf_sum_140002000(arg0)"), std::string::npos)
       << Source;
-  EXPECT_EQ(Source.find("return SmPageRead("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return store_Shelf_sum("), std::string::npos)
+      << Source;
 }
 
 TEST(HighCPointerAddresses, AtlUnaryThisPrototypesAreTyped) {
@@ -54493,6 +54499,76 @@ TEST(HighCPointerAddresses, ForwardedVaListsPassToPointerParameters) {
             std::string::npos)
       << Source;
   expectCSyntax(Source);
+}
+
+TEST(HighCPointerAddresses, AVariadicDeclarationMustFitTheSavedRegisters) {
+  const auto Int = NdType::makeInt(4);
+  HighFunc Consume;
+  Consume.Name = "consume";
+  Consume.Entry = 0x2000;
+  Consume.ReturnType = Int;
+  Consume.Params = {{"n", Int}, {"list", NdType::makePtr(NdType::makeVoid())}};
+  returnValue(Consume, parameter(0, Int));
+  HighFunc Relay;
+  Relay.Name = "relay";
+  Relay.Entry = 0x1000;
+  Relay.ReturnType = Int;
+  Relay.Params = {{"arg0", Int, x86reg::RDI, 0}, {"arg1", Int, x86reg::RSI, 1}};
+  HighFunc::VaStartForwarder Va;
+  Va.NamedParams = 2;
+  Va.Passes = {{0x1010, 1}};
+  Relay.VaStart = Va;
+  auto Call = HighExpr::makeCall(
+      "consume", 0x2000, {parameter(1, Int), HighExpr::makeConst(0, 8)});
+  Call->Type = Int;
+  Call->CallSiteAddr = 0x1010;
+  returnValue(Relay, std::move(Call));
+
+  class Declaration : public NullDebugContext {
+  public:
+    FunctionSym Signature;
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr == Signature.Addr)
+        return Signature;
+      return std::nullopt;
+    }
+  } Debug;
+  auto &Signature = Debug.Signature;
+  Signature.Name = Relay.Name;
+  Signature.Addr = Relay.Entry;
+  Signature.ReturnType = Int;
+  Signature.Params = {{"va_result", Int}, {"arguments", Int}};
+  const auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    EXPECT_TRUE(HighCEmitter().emit({Consume, Relay}, OS, Options, &Debug));
+    OS.flush();
+    return Source;
+  };
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.IsVariadic = true;
+  // Neither the list nor the temporary that keeps the call ahead of va_end
+  // can hide a parameter in the call expression.
+  const std::string Source = Emit();
+  EXPECT_NE(Source.find("va_start(arguments_2, arguments);"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("va_result_2 = consume(arguments, arguments_2)"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("va_end(arguments_2);"), std::string::npos) << Source;
+  expectCSyntax(Source);
+
+  Signature.Params.pop_back();
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.Params.emplace_back("other", NdType::makeFloat(8));
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.Params.back().second = Int;
+  std::swap(Relay.Params[0].RegOff, Relay.Params[1].RegOff);
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
 }
 
 TEST(HighCPointerAddresses, AAPCS64VaListCallsReadTheIndirectRecordOnce) {

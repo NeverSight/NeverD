@@ -1453,7 +1453,7 @@ std::string HighCWriter::frameAddressText(const HighExpr &E, int64_t Disp) {
   // A va_start forwarder's va_list is C's own: its address is the list.
   if (const HighFunc::VaStartForwarder *Va = currentVaStart();
       Va && Disp == Va->VaList)
-    return typedText(E, "(uintptr_t)arguments", sizeof(uint64_t),
+    return typedText(E, "(uintptr_t)" + VaListName, sizeof(uint64_t),
                      /*Signed=*/false);
   // The rebuilt storage has the host's pointer width, which a 64-bit
   // target's source is compiled with: a frame address is a uint64_t already.
@@ -4345,9 +4345,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                                 Expected->Pointee->Kind != NdTypeKind::Void &&
                                 Expected->Pointee->Kind != NdTypeKind::Func;
       S += Expected && Expected->Kind == NdTypeKind::Int
-               ? "(" + typeToC(Expected) + ")(uintptr_t)arguments"
-           : OtherPointer ? "(" + declaredAs(Expected, "") + ")arguments"
-                          : std::string("arguments");
+               ? "(" + typeToC(Expected) + ")(uintptr_t)" + VaListName
+           : OtherPointer ? "(" + declaredAs(Expected, "") + ")" + VaListName
+                          : VaListName;
       continue;
     }
     // A recovered machine word does not have the C header's va_list type.
@@ -11142,18 +11142,37 @@ bool HighCWriter::imageAddressAlignmentHolds(const HighExpr &Call) const {
 
 const HighFunc::VaStartForwarder *
 HighCWriter::vaStartForwarder(const HighFunc &Func) const {
-  if (!Func.VaStart || Func.SourceTypeHint || (Dbg && debugFunction(Func)))
+  if (!Func.VaStart || Func.SourceTypeHint)
     return nullptr;
-  if (!Func.VaStart->Junk.empty()) {
-    // Decided once; a call back into the function while it is decided
-    // counts as passing one.
-    auto [It, Inserted] = VaStartJunkPassedCache.emplace(&Func, true);
-    if (Inserted)
-      It->second = vaStartJunkPassed(Func);
-    if (It->second)
+  const auto &Va = *Func.VaStart;
+  if (!Dbg && Va.Junk.empty())
+    return &Va;
+
+  // The decision is shared by declarations, definitions and calls. A cycle
+  // through the calls checked by vaStartJunkPassed cannot prove the list safe.
+  const auto [It, Inserted] = VaStartForwarders.try_emplace(&Func, false);
+  if (!Inserted)
+    return It->second ? &Va : nullptr;
+  if (const auto Declared = debugFunction(Func)) {
+    // gp_offset counts integer registers. A hidden result pointer, a record
+    // split across registers or a floating parameter can make that count
+    // differ from the position of the last named parameter in C.
+    if (!Declared->IsVariadic || !Declared->takesParamsInOrder() ||
+        Declared->Params.size() != Va.NamedParams)
       return nullptr;
+    bindParams(Func);
+    if (!ParamsPlaced)
+      return nullptr;
+    for (size_t I = 0; I < Va.NamedParams; ++I) {
+      const auto Bound = debugParamBinding(Func, I);
+      if (Bound.Index != static_cast<int>(I) || !Bound.Whole)
+        return nullptr;
+    }
   }
-  return &*Func.VaStart;
+  if (!Va.Junk.empty() && vaStartJunkPassed(Func))
+    return nullptr;
+  It->second = true;
+  return &Va;
 }
 
 bool HighCWriter::vaStartJunkPassed(const HighFunc &Func) const {

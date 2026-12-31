@@ -37,9 +37,19 @@ struct CallArgumentSetup {
   /// How many low bytes of each of those the function computes: 4 where every
   /// way sets a zero-extended 32-bit value.
   std::array<uint8_t, kRegisters> HeldBytes{};
-  /// Bit K: every way sets the Kth integer register after any earlier call,
-  /// and nothing before this call reads it there.
+  /// Bit K: every way sets the Kth integer register after any earlier call and
+  /// reads it nowhere before this one.  A way may also leave there what the
+  /// function was entered with, where another sets it: `if (tagged) p &= ~3;
+  /// hook(p)` clears the bits where p arrived.  Arithmetic on the register
+  /// goes on with what it held, so a pointer a loop reads through and advances
+  /// was not set for the call.
   uint8_t SetForCall = 0;
+  /// The subset of SetForCall computed in place on at least one path,
+  /// such as an accumulated length that the loop itself never tests.
+  uint8_t UpdatedForCall = 0;
+  /// Bit K: every way leaves in the Kth integer register what the function was
+  /// entered with, or what arithmetic made of that.
+  uint8_t Entered = 0;
   /// How many low bytes of each vector register every way sets for the call,
   /// 0 for none.  Storing a whole vector is a copy of memory that passes
   /// nothing, but a scalar may be passed and kept as well.  A floating result

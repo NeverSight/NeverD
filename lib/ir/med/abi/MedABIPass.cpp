@@ -2087,6 +2087,53 @@ findReachingStackPtr(const MedFunc &Func, const TargetRegInfo &TRI, int BlockId,
     Result.Delta = CommonDelta;
   return Result;
 }
+
+// Project an unbound Win64 call only when every position survived assembly.
+// An unprototyped C call promotes float to double. Keep the other carriers
+// at their recovered widths and leave the native target unbound.
+void projectPositionalScalars(MedCallInfo &Call, const MedOp &Op,
+                              const TargetRegInfo &TRI,
+                              llvm::ArrayRef<uint64_t> Vectors,
+                              llvm::ArrayRef<int64_t> StackOffsets) {
+  if (Call.SourceCalleeType || Call.SourceCallHint ||
+      Call.VarArgFixedCount >= 0 || Call.ArgumentsFromPrototype ||
+      Call.IndirectResultArgument || StackOffsets.empty() ||
+      Call.Args.size() != Vectors.size() + StackOffsets.size() ||
+      (Op.Output.Size &&
+       (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != TRI.IntReturnReg ||
+        Op.Output.Size > TRI.PointerSize ||
+        !llvm::isPowerOf2_32(Op.Output.Size))))
+    return;
+  for (size_t I = 0; I < StackOffsets.size(); ++I)
+    if (StackOffsets[I] != int64_t(I * TRI.PointerSize))
+      return;
+  std::vector<TypeRef> Parameters;
+  std::vector<uint16_t> Widths(Call.Args.size());
+  for (size_t I = 0; I < Call.Args.size(); ++I) {
+    const MedVar &V = Call.Args[I];
+    if (V.Kind == MedVar::Unspecified || V.Size > TRI.PointerSize ||
+        !llvm::isPowerOf2_32(V.Size))
+      return;
+    if ((V.Kind == MedVar::Param || V.Kind == MedVar::Reg) &&
+        TRI.isVectorReg(V.RegOff)) {
+      if (I >= Vectors.size() || V.Kind != MedVar::Param || V.Id != -1 ||
+          V.RegOff != Vectors[I] ||
+          (V.Size != sizeof(float) && V.Size != sizeof(double)))
+        return;
+      Widths[I] = V.Size;
+      Parameters.push_back(NdType::makeFloat(V.Size));
+    } else {
+      Parameters.push_back(NdType::makeInt(V.Size, false));
+    }
+  }
+  if (llvm::none_of(Widths, [](uint16_t W) { return W != 0; }))
+    return;
+  Call.ArgReadBytes = std::move(Widths);
+  Call.SourceCalleeType =
+      NdType::makeFunc(Op.Output.Size ? NdType::makeInt(Op.Output.Size, false)
+                                      : NdType::makeVoid(),
+                       std::move(Parameters));
+}
 } // namespace
 
 extern const AbiCallPolicy Win64AbiCallPolicy;
@@ -2323,6 +2370,34 @@ boundFloatingCallArguments(const MedOp &Op, Arch A, BinaryFormat F) {
       return std::nullopt;
   return floatingCallTypes(A, F, Signature) ? std::optional(Signature)
                                             : std::nullopt;
+}
+
+bool hasPositionalScalarProjection(const MedCallInfo &Call, Arch A,
+                                   BinaryFormat F) {
+  if (!Call.SourceCalleeType || A != Arch::X64 || F != BinaryFormat::COFF ||
+      !Call.IsIndirect || Call.SourceCallHint || Call.ArgumentsFromPrototype ||
+      Call.VarArgFixedCount >= 0 || Call.SourceCalleeType->FunctionVariadic ||
+      Call.SourceCalleeType->ParamTypes.size() != Call.Args.size() ||
+      Call.ArgReadBytes.size() != Call.Args.size())
+    return false;
+  const auto Vectors = getTargetRegInfo(A).floatingParamRegs(F);
+  bool HasScalar = false;
+  for (size_t I = 0; I < Call.Args.size(); ++I) {
+    const auto &Type = Call.SourceCalleeType->ParamTypes[I];
+    const auto &Arg = Call.Args[I];
+    const uint16_t W = Call.ArgReadBytes[I];
+    if (!Type || Type->Size != Arg.Size ||
+        Type->Kind != (W ? NdTypeKind::Float : NdTypeKind::Int))
+      return false;
+    if (W) {
+      if (I >= Vectors.size() || Arg.Kind != MedVar::Param ||
+          Arg.RegOff != Vectors[I] || Arg.Size != W ||
+          (W != sizeof(float) && W != sizeof(double)))
+        return false;
+      HasScalar = true;
+    }
+  }
+  return HasScalar;
 }
 
 bool recoveredVariadicVectorArgument(const MedCallInfo &Call, size_t Index,
@@ -4905,16 +4980,43 @@ void recoverCallAbi(
                 Value == Op.Inputs[0]) ||
                (TargetLoadBase && Value == *TargetLoadBase);
       };
+      const bool UseIndirectSetup =
+          (Op.IndirectArgumentUpdates || Op.IndirectArgumentGap) &&
+          UnboundIndirect && Op.NumInputs == 1 && !Op.Inputs[0].isConst() &&
+          !Func.SkippedSSA && !IntegerSummary && !Op.SourceCallHint &&
+          !Op.IntegerCallSignature && !Op.ScalarCallSignature &&
+          !CI.ArgumentsInCalleeRegisterOrder && !OpenVariadicArity &&
+          !GoRegisterCall && Convention &&
+          Convention->IndirectCallsTakePrecedingSetup && BlockIds.unique() &&
+          Blk.ExceptionalPreds.empty();
+      // A System V callback may take a length accumulated by a loop
+      // immediately before it. Only extend its setup for an update in
+      // the register itself. A join of two reloads can instead supply
+      // a different exit.
+      const MedBlock *UpdateJoin = nullptr;
+      if (UseIndirectSetup && Op.IndirectArgumentUpdates) {
+        const auto *Join =
+            Blk.Preds.size() == 1 ? BlockIds.first(Blk.Preds.front()) : &Blk;
+        if (Join && Join->Preds.size() > 1 && Join->ExceptionalPreds.empty())
+          UpdateJoin = Join;
+      }
       // The call's block need not write an argument's register: where the ways
       // to the call set it before they meet, a join brings it there.  The last
       // register each of them sets is an argument, and so are those below it.
-      if (OpenStackWords && IntRegArgsApply)
+      if ((OpenStackWords || UpdateJoin) && IntRegArgsApply)
         for (int K = std::min(NumIntParamRegs, MaxArgs);
              K-- > 0 && !FoundMask[K];) {
-          const auto V =
-              findReachingArgReg(Func, TRI, TheArch, Blk.Id, K, IntegerLayout,
-                                 /*AllowUnknownLiveIn=*/false, nullptr, nullptr,
-                                 static_cast<int>(OI), Fmt, &BlockIds);
+          std::optional<MedVar> V;
+          if (OpenStackWords)
+            V = findReachingArgReg(Func, TRI, TheArch, Blk.Id, K, IntegerLayout,
+                                   /*AllowUnknownLiveIn=*/false, nullptr,
+                                   nullptr, static_cast<int>(OI), Fmt,
+                                   &BlockIds);
+          else if ((Op.IndirectArgumentUpdates >> K) & 1) {
+            if (const auto *Phi = selectAuthoritativeArgPhi(
+                    Func, *UpdateJoin, TRI, K, IntegerLayout))
+              V = Phi->Output;
+          }
           if (!V || ServesTarget(K, *V) || !PreparedOnEveryPath(K, *V))
             continue;
           Found[K] = *V;
@@ -6082,6 +6184,7 @@ void recoverCallAbi(
       // Win64's integer and floating registers share argument positions.
       const bool PositionalFP =
           PositionalSlots && !CI.ArgumentsInCalleeRegisterOrder;
+      bool ForwardedScalar = false;
       // The pre-SSA read summary already proves a complete scalar register
       // prefix with no vector inputs. Missing omitted-callee FP metadata
       // cannot turn residual vector state into another argument. A count-only
@@ -6099,8 +6202,8 @@ void recoverCallAbi(
                                !PrototypeArguments && !CoreRegisterFloats;
       const va_t FPEntry = LocalFPStub ? VariableEntry : CI.TargetAddr;
       const bool NoVectorArguments =
-          BaseVariadic ||
-          (SummarizedIntegerOperands && Op.CalleeVectorArgs == 0);
+          BaseVariadic || ((SummarizedIntegerOperands || BoundPositions) &&
+                           Op.CalleeVectorArgs == 0);
       if (RegArgsApply && !FPParamRegs.empty() && DarwinVarArgBase < 0 &&
           !CoreRegisterFloats && !HeaderVariadic &&
           !SummarizedVariadicVectors && !BoundVectorOperands &&
@@ -6340,6 +6443,25 @@ void recoverCallAbi(
               (!isScalarValue(*V, DefSites) ||
                !setOnEveryWay(Func, *V, callLeftovers(), DefSites)))
             V.reset();
+          // A real outgoing stack word establishes every preceding position.
+          // A declared but otherwise unread scalar can reach its own position
+          // untouched. A write, a clobber or a join invalidates that proof.
+          if (!V && !Clobber && !KnownFPCallee && Win64Stack && PositionalFP &&
+              UnboundIndirect && OpenStackWords && HasStackArg &&
+              Op.NumInputs == 1 && !Op.ScalarCallSignature &&
+              !Op.IntegerCallSignature &&
+              size_t(Position) < Func.Params.size()) {
+            const MedVar &P = Func.Params[Position];
+            if (P.Kind == MedVar::Param && P.Id == -1 && P.RegOff == Reg &&
+                (P.Size == sizeof(float) || P.Size == sizeof(double))) {
+              const auto Lane = Func.FPParamScalarBytes.find(Reg);
+              if (Lane != Func.FPParamScalarBytes.end() &&
+                  Lane->second == P.Size && incomingFPArgument(Blk, OI, Reg)) {
+                V = P;
+                ForwardedScalar = true;
+              }
+            }
+          }
           if (!V && !Clobber && KnownFPCallee &&
               incomingFPArgument(Blk, OI, Reg)) {
             // The callee's scalar lane width is independent of its return
@@ -7052,6 +7174,9 @@ void recoverCallAbi(
           // or a declared input still owns its slot.
           const bool PartialSetup =
               I >= PartialTail ||
+              (UseIndirectSetup && Op.IndirectArgumentGap &&
+               IntPartSlots[I] >= Op.IndirectArgumentGap &&
+               !HandedOnRegisters && FoundFP.empty()) ||
               ((TheArch == Arch::AArch64 ||
                 (TheArch == Arch::ARM && IntPartSlots[I] > 0)) &&
                !SetInBlock[IntPartSlots[I]] &&
@@ -7205,14 +7330,16 @@ void recoverCallAbi(
               MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize));
         }
       }
-      // An initializer at the call SP can belong to a local out parameter.
+      // An initializer at the call SP can belong to a local object, even
+      // when the caller writes just a byte of the first stack slot.
       // If the callback receives that very address in a GPR before the
       // integer bank fills, it is not a separate overflow word. Keep the
       // store itself, disjoint slots and all declared argument layouts.
       if (UnboundIndirect && TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
           !IntegerSummary && !Op.SourceCallHint && !Op.IntegerCallSignature &&
           Op.NumInputs == 1 && Op.CalleeStackArgs < 0 && FoundFP.empty() &&
-          StackPart.size() == 1 && StackPart.front().Size == TRI.PointerSize &&
+          StackPart.size() == 1 && StackPart.front().Size &&
+          StackPart.front().Size <= TRI.PointerSize &&
           StackPartOffsets.front() == 0 && !IntPart.empty() &&
           IntPartSlots.back() + 1 < NumIntParamRegs &&
           llvm::any_of(
@@ -7930,6 +8057,8 @@ void recoverCallAbi(
           CI.VarArgFixedCount = static_cast<int>(Fixed);
       if (Op.X87ArgumentInput && Op.X87ArgumentInput < Op.NumInputs)
         CI.Args.push_back(Op.Inputs[Op.X87ArgumentInput]);
+      if (ForwardedScalar)
+        projectPositionalScalars(CI, Op, TRI, FPParamRegs, StackPartOffsets);
       if (!CI.IsIndirect && !IsRelocExtern && CalleeFPScalarBytes)
         if (auto It = CalleeFPScalarBytes->find(FPEntry);
             It != CalleeFPScalarBytes->end()) {

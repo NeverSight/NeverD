@@ -2652,6 +2652,35 @@ TEST(HighControlFlowSemantics, ASavedComparisonEndsWithAWriteOfItsOperand) {
   }
 }
 
+// In P = (P == 0), the assignment itself changes the operand. Testing the
+// saved boolean and comparing the new P with zero take opposite branches.
+TEST(HighControlFlowSemantics, AComparisonMayOverwriteItsOwnOperand) {
+  MedVar Parameter;
+  Parameter.Kind = MedVar::Param;
+  Parameter.Id = 0;
+  Parameter.Size = 1;
+  const auto P = HighExpr::makeVar(Parameter, NdType::makeInt(1, false));
+  const auto IsZero = [&] {
+    return HighExpr::makeBinop(NdOp::INT_EQUAL, P, HighExpr::makeConst(0, 1));
+  };
+  HighStmt Save;
+  Save.Kind = StmtKind::Assign;
+  Save.Addr = 0x1000;
+  Save.Dst = P;
+  Save.Val = IsZero();
+  HighFunc F;
+  F.Body = {Save, choose(0x1004, P, {assign(0x1008, 9, 7)}),
+            choose(0x100c, IsZero(), {result(0x1010, local(9))}),
+            result(0x1014, HighExpr::makeConst(0, 8))};
+  EXPECT_EQ(execute(F, 0), 0u);
+  EXPECT_THROW(execute(F, 1), std::runtime_error);
+  const auto Report = analyzeHighSourceFlow(F, true);
+  ASSERT_TRUE(Report.Complete);
+  ASSERT_EQ(Report.Items.size(), 1u);
+  EXPECT_EQ(Report.Items[0].Issue, HighSourceFlowIssue::DefiniteAssignment);
+  EXPECT_EQ(Report.Items[0].StatementAddress, 0x1010u);
+}
+
 TEST(HighControlFlowSemantics, SourceFlowSharedSwitchLabelsReachTheirBody) {
   MedVar Selector;
   Selector.Kind = MedVar::Param;
