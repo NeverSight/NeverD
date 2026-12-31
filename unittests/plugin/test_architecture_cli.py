@@ -16,13 +16,13 @@ class ArchitectureCLITests(unittest.TestCase):
     def setUpClass(cls):
         cls.cli = Path(os.environ["NEVERD_TEST_CLI"]).resolve(strict=True)
         cls.sdk = Path(os.environ.get("NEVERD_TEST_PYTHON_SDK", cls.cli.parent / "sdk/python"))
-        cls.zenella = cls.sdk / "examples/zenella.py"
+        cls.bundle = cls.sdk.parents[1] / "plugins/architectures/zenella"
         cls.tiny = cls.sdk / "examples/tiny_arch.py"
         temporary = tempfile.TemporaryDirectory(prefix="neverd architecture ")
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
         cls.sample = cls.root / "synthetic zen2.bin"
-        subprocess.run([sys.executable, str(cls.sdk / "fixtures/architecture_demo.py"),
+        subprocess.run([sys.executable, str(cls.bundle / "architecture_demo.py"),
                         str(cls.sample)], check=True)
         cls.original = cls.sample.read_bytes()
 
@@ -30,8 +30,9 @@ class ArchitectureCLITests(unittest.TestCase):
         environment = os.environ.copy()
         environment.pop("PYTHONPATH", None)
         environment["NEVERD_PLUGIN_PATH"] = str(self.root)
-        result = subprocess.run([str(self.cli), "arch", "--plugin", str(plugin or self.zenella),
-                                 *map(str, args)], env=environment, cwd=self.root,
+        selection = [] if plugin is None else ["--plugin", str(plugin)]
+        result = subprocess.run([str(self.cli), "arch", *selection, *map(str, args)],
+                                env=environment, cwd=self.root,
                                 capture_output=True, text=True, encoding="utf-8", timeout=25)
         self.assertEqual(result.returncode == 0, success, result.stderr or result.stdout[:500])
         self.assertEqual(self.sample.read_bytes(), self.original)
@@ -43,6 +44,20 @@ class ArchitectureCLITests(unittest.TestCase):
         self.assertEqual(report["schemaVersion"], 1)
         self.assertTrue(report["ok"])
         return report
+
+    def test_official_default_ignores_other_files(self):
+        marker = self.root / "not-official"
+        for relative in ("zenella.py", "plugins/architectures/zenella/zenella.py",
+                         "decoder/__init__.py"):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n",
+                            encoding="utf-8")
+        default = self.invoke("--list").stdout
+        self.assertIn("amd_zen2_ucode", default)
+        self.assertEqual(self.invoke("--list", plugin=self.bundle / "zenella.py").stdout, default)
+        self.assertFalse(marker.exists())
+        self.invoke("--plugin=", "--list", success=False)
 
     def test_independent_external_plugin_no_discovery_or_binary_loader(self):
         sentinel = self.root / "not-loaded"
@@ -90,7 +105,7 @@ class ArchitectureCLITests(unittest.TestCase):
         listing = self.invoke("--view", "plugin:listing", self.sample).stdout
         self.assertEqual(listing.count(".match_reg "), 44)
         fixture = self.root / "zen5.bin"
-        subprocess.run([sys.executable, str(self.sdk / "fixtures/architecture_demo.py"),
+        subprocess.run([sys.executable, str(self.bundle / "architecture_demo.py"),
                         "--profile", "zen5", str(fixture)], check=True)
         flow = self.report("plugin:flow-detail", "--arch", "amd_zen5_ucode:base=none", fixture)
         self.assertEqual(flow["data"]["flow_chains"][0]["quads"], [0, 1])

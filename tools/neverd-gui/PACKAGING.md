@@ -279,7 +279,10 @@ A joint CMake install with Harness enabled places `NeverD Harness.app` and
 plugin inside the workbench bundle. The public `bin/neverd-harness` loads Qt
 from `NeverD Harness.app/Contents/Frameworks`. The engine CLI, worker and MCP
 load the shared engine from `NeverD.app/Contents/Frameworks`. Its Python
-plugin SDK lives in `NeverD.app/Contents/Resources/sdk/python`. Move the whole directory
+plugin SDK lives in `NeverD.app/Contents/Resources/sdk/python` and the official
+Zenella processor in `NeverD.app/Contents/Resources/plugins/architectures/zenella`.
+Windows places both under `bin`; Linux places both beside the engine library.
+Move the whole directory
 together. The distribution audit checks the installed files for embedded build
 paths and records runtime dependencies relative to the application.
 From the new prefix, run

@@ -14,3 +14,7 @@ if(IS_DIRECTORY "${origin}/sdk/python")
   file(COPY "${origin}/sdk/python" DESTINATION "${destination}/sdk"
     PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 endif()
+if(IS_DIRECTORY "${origin}/plugins/architectures/zenella")
+  file(COPY "${origin}/plugins/architectures/zenella" DESTINATION "${destination}/plugins/architectures"
+    PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+endif()

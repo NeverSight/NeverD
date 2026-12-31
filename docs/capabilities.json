@@ -16253,7 +16253,7 @@
         "docs/gui.md"
       ],
       "limitations": [
-        "Requires a Python-enabled host and a trusted processor plugin. Enabled local scripts can run during file identification. Saved projects select an installed processor by name and ISA; they cannot supply a script path.",
+        "Requires a Python-enabled host. The bundled Zenella processor is enabled by default; third-party scripts require explicit trust and may run during file identification. Saved projects select an installed processor by name and ISA; they cannot supply a script path.",
         "The plugin defines mapping, instruction boundaries and semantics. Only processors with checked LowIR operations support reachable graphs and pseudocode. Unknown semantics stop recovery rather than inventing a result.",
         "The state ABI does not imply a native calling convention, native fast decompilation or assembly patching. The Zenella example is a read-only subset tested with synthetic inputs, not a hardware conformance claim."
       ],

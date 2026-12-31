@@ -119,6 +119,25 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def test_cli_relocates_only_the_bundled_processor_with_the_sdk(self):
+        for folder in ("bin", "lib", "lib64", "NeverD.app/Contents/Resources"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                resources = root / "install" / folder
+                files = ("sdk/python/neverd_plugin/__init__.py",
+                         "plugins/architectures/zenella/zenella.py",
+                         "plugins/architectures/zenella/decoder/zenella_core.py",
+                         "plugins/architectures/zenella/LICENSE")
+                for relative in (*files, "plugins/architectures/unregistered.py",
+                                 "plugins/architectures/zenella/__pycache__/old.pyc"):
+                    path = resources / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(relative)
+                pack.copy_python_support(root / "install", root / "cli")
+                target = root / "cli/bin"
+                self.assertEqual({p.relative_to(target).as_posix() for p in target.rglob("*")
+                                  if p.is_file()}, set(files))
+
     def test_cli_packages_keep_available_services_but_not_retired_programs(self):
         services = ("neverd-worker", "neverd-mcp", "neverd-web-mcp", "neverd-plugin-host")
         excluded = ("neverd-harness", "ndh", "neverd-wasm", "neverd-cil",

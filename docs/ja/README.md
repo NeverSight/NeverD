@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 520bc659738c1349723eabfe724fa226420c6ad70bd1954b15238f83382fb540 -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -56,7 +56,7 @@ Linux または macOS では `curl -fsSL https://raw.githubusercontent.com/Never
 | [Java 成果物の復元](jvm-recovery.md) | JVM クラスファイルのバージョン、JAR 内の選択、型付き IR、メソッド単位の Java 復元 |
 | [Python 成果物の復元](python-recovery.md) | CPython のバージョン別対応状況、PyInstaller の構成要素、ネイティブ解析、ソースの検証 |
 | [Python プラグイン](python-plugins.md) | プラグイン作成、セッション／イベント API、分離、テスト、公開 |
-| [アーキテクチャプラグイン](architecture-plugins.md) | Tiny8 と Zenella を例に、プロセッサーの登録、ファイルの読み込み、逆アセンブル、制御フロー、F5 での疑似コード表示を解説 |
+| [アーキテクチャプラグイン](architecture-plugins.md) | 同梱の Zenella でファイルを開く方法と Tiny8 の登録方法、逆アセンブル、制御フローグラフ、F5 での疑似コード表示 |
 | [モバイル対応の概要](mobile.md) | Android / iOS の入力、ソース出力、CLI の流れと制限 |
 | [Android の Java 復元](android.md) | APK（multidex）・DEX・smali ファイル／ディレクトリ → Java。CLI 手順、実行環境、オプション、JSON レポート、エラー処理、検証の限界 |
 | [iOS ソース復元](ios.md) | IPA・`.app`・Mach-O → ネイティブ C と対応する Objective-C / Swift ソース。入力選択、メソッド本体と配置、CLI/export、JSON カバレッジレポート、制限と実行検証 |

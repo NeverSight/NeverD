@@ -17,9 +17,10 @@ reachable coverage and optional state-ABI C. See the
 
 For a processor that also owns its file format, disassembly and named
 registers, see [architecture plugins](architecture-plugins.md).
-Register Tiny8 or Zenella from **Plugins → Plugin manager… → Register
-processor…**, open the file, then use **Space** for the CFG and **F5**
-for pseudocode. The `neverd arch` command also runs either example.
+Zenella ships enabled: open the sample, press **Space** for the CFG and
+**F5** for pseudocode. Use **Plugins → Plugin manager…** to disable it or
+**Register processor…** to confirm a trusted script such as Tiny8.
+`neverd arch` uses Zenella unless you explicitly select `--plugin`.
 
 ## Build and runtime requirements
 

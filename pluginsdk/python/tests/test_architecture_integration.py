@@ -4,11 +4,14 @@ from __future__ import annotations
 import ctypes
 import os
 from pathlib import Path
+import sys
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
 from examples.tiny_arch import TinyPlugin
-from examples.zenella import Zenella
-from fixtures.architecture_demo import zen2_example
+from plugins.architectures.zenella.zenella import Zenella
+from plugins.architectures.zenella.architecture_demo import zen2_example
 from neverd_plugin import (
     Architecture, ArchitectureImage, ArchitecturePlugin, FunctionRange, Instruction,
     NeverDError, Register,

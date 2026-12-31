@@ -9,10 +9,7 @@ instructions, le désassemblage et la sémantique LowIR. Inutile d’ajouter un 
 cœur de NeverD. Enregistrez le plugin une fois, puis ouvrez vos fichiers dans l’atelier
 habituel. Passez du désassemblage au graphe avec Espace et au pseudo-code avec F5.
 
-En ligne de commande, `neverd arch` ne charge que le fichier Python désigné par `--plugin`.
-Il ne parcourt pas le répertoire des plugins et n’ouvre pas les données comme un exécutable
-natif. **Vérifiez le code avant de lui faire confiance** : même `--list` importe le module
-avec vos droits.
+`neverd arch` utilise par défaut le plugin officiel Zenella. Pour changer de processeur, indiquez explicitement un fichier Python de confiance avec `--plugin`. Même `--list` exécute le code avec vos droits. Aucun répertoire n’est parcouru.
 
 <!-- i18n-section: examples -->
 ## Essayer les deux exemples
@@ -28,22 +25,22 @@ et adaptez `nd` et `sdk` à l’exécutable et au SDK Python de la même distrib
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) place 41 dans `acc`, ajoute 1 puis revient.
-[Le second exemple](../../pluginsdk/python/fixtures/architecture_demo.py) est **un jeu de données
+[Le second exemple](../../plugins/architectures/zenella/architecture_demo.py) est **un jeu de données
 synthétique pour l’analyseur, pas une mise à jour du processeur**. Dans `uc_1fc0`, l’opération
 `rdx = rax - 42` met à jour `uc_zf` selon que le résultat est nul ou non. S’il est nul,
 `rcx = rax ^ 0x55` ; sinon, `rcx = rax + 1`. Les opérations se font modulo 2⁶⁴. La fonction
@@ -61,10 +58,7 @@ La liste linéaire compte 320 enregistrements, emplacements inutilisés compris.
 <!-- i18n-section: workbench -->
 ## Ouvrir l’exemple dans l’atelier
 
-1. Dans la même version de NeverD, choisissez **Plugins → Gestionnaire de plugins… →
-   Enregistrer un processeur…**. Sélectionnez `sdk/python/examples/zenella.py`, vérifiez le
-   chemin et confirmez votre confiance. Il ne s’agit pas d’un manifeste de processus pour
-   l’interface graphique. Le fichier généré suffit, sans rapport CLI ni visionneuse distincte.
+1. Avec la prise en charge de Python, NeverD charge automatiquement Zenella lors de l’identification du fichier. Aucun enregistrement ni visualiseur distinct n’est nécessaire. Désactivez ou réactivez le plugin dans **Plugins → Gestionnaire de plugins…**. Le changement prend effet à la prochaine ouverture.
 2. Ouvrez `zen2-demo.bin` avec **Fichier → Ouvrir**. L’en-tête sélectionne
    **Zenella — amd_zen2_ucode**. Gardez le décalage et le point d’entrée par défaut. Dans
    « Fonctions », ouvrez `uc_1fc0` et repérez `mov.q rcx, rax` à l’adresse `0x380`.
@@ -73,8 +67,11 @@ La liste linéaire compte 320 enregistrements, emplacements inutilisés compris.
    branche et un XOR avec `0x55` sur l’autre. Le graphe et le pseudo-code reposent sur les
    opérations validées, pas sur le texte du désassemblage. Placez le curseur sur le XOR et
    appuyez sur **Tab** pour revenir à l’instruction située à `0x3a4`.
-4. Enregistrez aussi `examples/tiny_arch.py`. À l’ouverture de `tiny8.bin`, choisissez
+4. Pour un processeur tiers, choisissez **Plugins → Gestionnaire de plugins… → Enregistrer un processeur…**. Essayez `sdk/python/examples/tiny_arch.py`. Vérifiez le contenu et le chemin avant de confirmer votre confiance. Si vous annulez, rien n’est enregistré.
+   À l’ouverture de `tiny8.bin`, choisissez
    **Tiny8 — tiny8** manuellement. Le PC `0x0` est valide. F5 montre que `state->acc` vaut `0x2A`.
+
+**Enregistrement des plugins tiers**
 
 L’enregistrement mémorise un **chemin local**. Un script activé peut s’exécuter dès
 l’identification du fichier dans le processus d’analyse, sans bac à sable. La désactivation ou
@@ -197,7 +194,7 @@ jusqu’à la fin des requêtes.
 <!-- i18n-section: zenella -->
 ## Exemple Zenella et limites
 
-L’adaptateur [zenella.py](../../pluginsdk/python/examples/zenella.py) utilise le décodeur [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) fourni (GPL-3.0-only). Conservez le répertoire [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) à côté de `examples` dans le SDK Python. Seul l’adaptateur doit être enregistré. Binary Ninja n’est pas nécessaire.
+L’adaptateur [zenella.py](../../plugins/architectures/zenella/zenella.py) utilise le décodeur [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) fourni (GPL-3.0-only). Gardez le dossier [decoder](../../plugins/architectures/zenella/NOTICE) avec l’adaptateur dans `plugins/architectures/zenella`. Binary Ninja n’est pas nécessaire. Pour une installation existante, faites pointer `zen` sur ce chemin à côté du SDK.
 
 Ouvrez les exemples par **Fichier → Ouvrir**. Pour une mise à jour intégrée, indiquez le décalage de son en-tête. **Extensions → Zenella** affiche les rapports en lecture seule de la session. Les tables sont des données. Changer de fichier efface le rapport.
 
@@ -211,15 +208,15 @@ Laissez les options du processeur vides pour suivre le chargeur (0x8015 : 31+31 
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 Dans votre extension, `roots` indique les entrées nommées d’une plage partagée, `data_base` les données stockées et `reports` les textes nommés. Avec `graph_only=True`, une entrée absente de `transfers` continue, `()` arrête, une paire donne la cible puis la suite. L’indication `configuration` active `load_configured`.

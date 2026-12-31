@@ -17,8 +17,12 @@
 
 namespace neverd::worker {
 
-/// Only the launching user's registry may name executable code. Neither
-/// project metadata nor a worker RPC is a plugin installation mechanism.
+/// Return the built-in installation path without importing any Python.
+std::string bundledProcessor();
+
+/// Only the installation and the user's registry may name executable code.
+/// Neither project metadata nor a worker RPC is a plugin installation
+/// mechanism.
 void identifyProcessors(const std::filesystem::path &input, Json &rows);
 /// The same positive, unambiguous match for a path opened without a dialog.
 std::string automaticProcessor(const std::filesystem::path &input,

@@ -9,10 +9,7 @@
 通常のワークベンチでファイルを開き、逆アセンブルを確認し、スペースキーで制御フローグラフ、
 F5 で疑似コードを表示できます。
 
-CLI の `neverd arch` は `--plugin` で明示した Python ファイルだけを読み込みます。
-プラグインディレクトリの検索やネイティブ実行形式としての読み込みは行いません。
-`--list` でも現在のユーザー権限でコードをインポートします。**内容を確認し、
-信頼できるプラグインだけを使用してください。**
+`neverd arch` は既定で公式プラグイン Zenella を使用します。別のプロセッサーを使う場合は、信頼できる Python ファイルを `--plugin` で明示します。`--list` だけでもユーザーの権限でコードが実行されます。ディレクトリは走査しません。
 
 <!-- i18n-section: examples -->
 ## 2 つのサンプルを試す
@@ -28,22 +25,22 @@ CPython 3.10 以降の開発用ファイルを用意します。ワークベン�
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) は `acc` に 41 を入れ、1 を足して戻ります。
-[もう一方のサンプル](../../pluginsdk/python/fixtures/architecture_demo.py)は
+[もう一方のサンプル](../../plugins/architectures/zenella/architecture_demo.py)は
 **パーサー用の合成データであり、CPU の更新ファイルではありません**。
 `uc_1fc0` で `rdx = rax - 42` を計算し、結果がゼロかどうかを `uc_zf` に記録します。
 ゼロなら `rcx = rax ^ 0x55`、それ以外なら `rcx = rax + 1` です。
@@ -61,10 +58,7 @@ zen="$sdk/examples/zenella.py"
 <!-- i18n-section: workbench -->
 ## ワークベンチで開く
 
-1. 同じビルドの NeverD で **プラグイン → プラグインマネージャー… → プロセッサーを登録…**
-   を選択します。`sdk/python/examples/zenella.py` を選び、パスを確認してから信頼を承認します。
-   GUI プロセス用のマニフェストではありません。生成したサンプルがあれば、CLI のレポートも
-   別のビューアーも不要です。
+1. Python 対応版の NeverD はファイルの識別時に同梱の Zenella を自動で読み込みます。登録や別のビューアーは不要です。**プラグイン → プラグインマネージャー…** で無効化・再有効化すると、次にファイルを開くときから反映されます。
 2. **ファイル → 開く** で `zen2-demo.bin` を指定します。ヘッダーから
    **Zenella — amd_zen2_ucode** が選択されます。オフセットとエントリは既定値のままにします。
    「関数」で `uc_1fc0` を開き、`0x380` に `mov.q rcx, rax` があることを確認します。
@@ -73,8 +67,11 @@ zen="$sdk/examples/zenella.py"
    もう一方で `0x55` との XOR を取ることを確認します。グラフも疑似コードも、逆アセンブル文字列
    ではなく検証済みの演算に基づきます。XOR の行にカーソルを置いて **Tab** を押すと
    `0x3a4` の命令に戻ります。
-4. `examples/tiny_arch.py` も登録します。`tiny8.bin` を開く際は **Tiny8 — tiny8** を
+4. サードパーティー製プロセッサーの登録を試すには **プラグイン → プラグインマネージャー… → プロセッサーを登録…** で `sdk/python/examples/tiny_arch.py` を選びます。内容とパスを確認し、信頼できる場合のみ承認してください。キャンセルすると登録されません。
+   `tiny8.bin` を開く際は **Tiny8 — tiny8** を
    手動で選択します。`0x0` は有効な PC です。F5 で `state->acc` が `0x2A` になります。
+
+**サードパーティー製プラグインの登録**
 
 登録されるのは**ローカルのパス**です。有効なスクリプトはファイルの判別時点から解析プロセスで
 実行される場合があり、サンドボックスではありません。無効化や登録解除をしてもファイルは残ります。
@@ -188,7 +185,7 @@ Python の `plugin.analyze(data, view="report", ...)` は辞書を返します�
 <!-- i18n-section: zenella -->
 ## Zenella の対応範囲と制限
 
-アダプター [zenella.py](../../pluginsdk/python/examples/zenella.py) は同梱の [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) デコーダー（GPL-3.0-only）を使います。Python SDK では [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) を `examples` と同じ階層に置きます。登録するのはアダプターだけです。Binary Ninja は不要です。
+アダプター [zenella.py](../../plugins/architectures/zenella/zenella.py) は同梱の [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) デコーダー（GPL-3.0-only）を使います。[decoder](../../plugins/architectures/zenella/NOTICE) ディレクトリはアダプターと一緒に `plugins/architectures/zenella` に置いてください。Binary Ninja は不要です。インストール版では SDK と同じ階層にあるこのプラグインのパスを `zen` に指定します。
 
 生成したファイルは **ファイル → 開く** で読み込みます。埋め込みデータではヘッダーのファイルオフセットを指定します。**プラグイン → Zenella** で現在のセッションの読み取り専用レポートを開けます。表はデータとしてマップされ、ファイルを切り替えるとレポートは消えます。
 
@@ -202,15 +199,15 @@ Python の `plugin.analyze(data, view="report", ...)` は辞書を返します�
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 独自プラグインでは、共通領域の入口は `roots`、格納データは `data_base`、名前付きテキストは `reports` で指定します。`graph_only=True` のとき `transfers` の省略は次へ進み、`()` は停止、ペアは分岐先と次の命令を表します。`configuration` のヒントで `load_configured` が有効になります。

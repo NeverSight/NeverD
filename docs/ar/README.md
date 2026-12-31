@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 520bc659738c1349723eabfe724fa226420c6ad70bd1954b15238f83382fb540 -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← مشروع NeverD](project.md)
 
@@ -56,7 +56,7 @@
 | [استعادة ملفات Java](jvm-recovery.md) | إصدارات ملفات JVM class واختيار JAR والتمثيل الوسيط المنمّط واستعادة طرق Java |
 | [استعادة ملفات Python](python-recovery.md) | إصدارات CPython ومكوّنات PyInstaller وتحليل الشيفرة الأصلية والتحقق من الشيفرة المصدرية |
 | [إضافات Python](python-plugins.md) | تأليف الإضافات، وواجهة الجلسة والأحداث، والعزل، والاختبارات، والنشر |
-| [إضافات المعماريات](architecture-plugins.md) | تسجيل معالج وفتح عينتي Tiny8 وZenella وعرض التفكيك ومخطط تدفق التحكم والشيفرة شبه البرمجية باستخدام F5 |
+| [إضافات المعماريات](architecture-plugins.md) | افتح ملفًا بإضافة Zenella المرفقة أو سجّل Tiny8 لعرض التفكيك ومخطط تدفق التحكم والشيفرة شبه البرمجية باستخدام F5 |
 | [نظرة عامة على mobile](mobile.md) | واجهة سطر الأوامر التجريبية لـAndroid وiOS، والمدخلات والمخرجات والتقارير والقيود |
 | [استعادة Java من Android](android.md) | APK (بما فيه multidex) وDEX وملفات/مجلدات smali → Java؛ المحرك الأصلي المدمج بلغة C++20، وواجهة سطر الأوامر، وتقارير JSON، والقيود والتحقق |
 | [استعادة مصادر iOS](ios.md) | IPA/.app/Mach-O ‏(arm64/x86_64) → شيفرة C أصلية ومصادر Objective-C/Swift المدعومة؛ التخطيطات وCLI/export وتغطية JSON والقيود والتحقق بالتنفيذ |

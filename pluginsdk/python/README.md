@@ -177,35 +177,24 @@ available to third-party plugins.
 
 Start with `examples/tiny_arch.py` to define an ISA, register bank, file
 mapping, disassembly and scalar instruction semantics in a standalone Python
-file. `examples/zenella.py` implements an AMD research example. Use the
-matching Python-enabled NeverD CLI; only load trusted Python files.
+file. To try it, choose **Plugins → Plugin manager… → Register processor…**,
+review the path and confirm trust. Only approve code you have inspected:
+identifying files can already execute it.
+
+The official [Zenella plugin](https://github.com/NeverSight/NeverD/tree/dev/plugins/architectures/zenella)
+is a complete example, separate from the SDK. A Python-enabled installation
+loads it by default. Use the plugin manager to disable or re-enable it.
+From the root of a matching NeverD checkout with a Release build:
 
 ```sh
-python3 fixtures/architecture_demo.py zen2-demo.bin
-neverd arch --plugin examples/zenella.py --list
-neverd arch --plugin examples/zenella.py zen2-demo.bin
-neverd arch --plugin examples/zenella.py --view report --json zen2-demo.bin
+python3 plugins/architectures/zenella/architecture_demo.py zen2-demo.bin
+build-release/bin/neverd arch --list
+build-release/bin/neverd arch zen2-demo.bin
+build-release/bin/neverd arch --view report --json zen2-demo.bin
 ```
 
-For the same workflow in NeverD, use **Plugins → Plugin manager… → Register
-processor…** to register `examples/zenella.py`, then **File → Open** the
-sample. Press **Space** for the CFG and **F5** for pseudocode. Registering
-`examples/tiny_arch.py` adds `tiny8` as a manual loader for headerless input.
-The synthetic fixture is not a CPU update. See the
+In **File → Open**, select the generated sample. Press **Space** for the CFG
+and **F5** for pseudocode. The synthetic fixture is not a CPU update. See the
 [architecture plugin guide](https://github.com/NeverSight/NeverD/blob/dev/docs/architecture-plugins.md)
-for the supported instruction subset, file offsets, individual views and
-workbench integration. The examples and fixture ship beside the host SDK,
-not inside the standalone Python wheel.
-
-## Requirements and license
-
-Python 3.10 or newer is supported. This package and NeverD are licensed under
-the [GNU Affero General Public License, version 3 only](LICENSE).
-When sharing copied or adapted NeverD material, preserve its author credit,
-source attribution, and applicable legal notices, including the [NOTICE](NOTICE),
-and comply with the AGPL's source and modification-notice requirements. These
-obligations also apply when AI/LLM assistance or LLVM transformations produce a
-copy or adaptation of covered NeverD material. See the
-[attribution guide](https://github.com/NeverSight/NeverD/blob/dev/ATTRIBUTION.md)
-for source-credit examples and the distinction between covered material and
-independent output.
+for the supported instruction subset and the explicit CLI `--plugin` option.
+The standalone Python wheel contains neither examples nor bundled processors.

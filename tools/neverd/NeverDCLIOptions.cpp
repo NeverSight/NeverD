@@ -1945,9 +1945,10 @@ cl::opt<bool> JsonOutput(
 
 cl::opt<std::string> ArchitectureFile(cl::Positional, cl::desc("[input]"),
                                       cl::sub(ArchitectureCmd));
-cl::opt<std::string>
-    ArchitecturePlugin("plugin", cl::desc("Trusted processor plugin (.py)"),
-                       cl::Required, cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitecturePlugin(
+    "plugin",
+    cl::desc("Trust and run one processor (.py) instead of bundled Zenella"),
+    cl::sub(ArchitectureCmd));
 cl::opt<std::string> ArchitectureName(
     "arch",
     cl::desc("Select a registered architecture (default: plugin detection)"),

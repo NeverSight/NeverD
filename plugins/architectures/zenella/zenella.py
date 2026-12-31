@@ -3,7 +3,7 @@
 Format and research ISA reference: https://github.com/amd-zenith/zenella
 revision 687d821f7670761a7512ee3bbe2d5e51b849a8d5 (v2.2.0, GPL-3.0-only).
 NeverD adapter using the bundled GPL-3.0-only Zenella decoder modules.
-See ../neverd_zenella/NOTICE for sources and modifications. No Binary Ninja.
+See NOTICE for sources and modifications. No Binary Ninja.
 No firmware execution, authentication, decryption or update generation.
 """
 
@@ -11,19 +11,42 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from functools import lru_cache
+import importlib.util
 import json
 from pathlib import Path
 import struct
+import sys
 from typing import Any
-
-from neverd_zenella import prezen_core as legacy, reports, zenella_core as zen
-from neverd_zenella.opcodes import ZEN5_UOP_FIELDS
 
 from neverd_plugin import (
     Architecture, ArchitectureImage, ArchitecturePlugin, FileRegion, Instruction, Operation,
     Plugin, PluginType, Register,
 )
 from neverd_plugin.architecture import Value, const, op, temp
+
+# The host loads the entry point as an isolated file, not a package. Resolve
+# its private decoder relative to this file, never via cwd or sys.path.
+def _load_decoder() -> Any:
+    path = Path(__file__).resolve().with_name("decoder") / "__init__.py"
+    name = f"_neverd_zenella_{hash(path):x}"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load Zenella decoder: {path}")
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[name] = package
+    try:
+        spec.loader.exec_module(package)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return package
+
+
+_decoder = _load_decoder()
+legacy, reports, zen = _decoder.prezen_core, _decoder.reports, _decoder.zenella_core
+ZEN5_UOP_FIELDS = _decoder.opcodes.ZEN5_UOP_FIELDS
 
 # The state is a caller-owned byte bank, not the native NeverD x86 register file.
 _REGS = tuple(Register(name, i * 8, 8) for i, name in enumerate(zen.REGISTERS))

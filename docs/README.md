@@ -58,7 +58,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [Java artifact recovery](jvm-recovery.md) | JVM class versions, JAR selection, typed IR and method-level Java recovery |
 | [Python artifact recovery](python-recovery.md) | CPython version matrix, PyInstaller components, native routing and source qualification |
 | [Python plugins](python-plugins.md) | Typed authoring SDK, embedded host, lifecycle, loading, safety, tests, and publishing |
-| [Architecture plugins](architecture-plugins.md) | Register a processor and open Tiny8 or Zenella in the workbench for disassembly, control flow and F5 pseudocode |
+| [Architecture plugins](architecture-plugins.md) | Open a file with bundled Zenella or register Tiny8 for disassembly, control flow and F5 pseudocode |
 | [Mobile overview](mobile.md) | Android and iOS support, input/output formats, quick start, and links to platform guides |
 | [Android Java recovery](android.md) | Supports APK (including multidex), DEX, and smali → Java; CLI options, JSON reports, verification, and recovery limits |
 | [iOS source recovery](ios.md) | Supports IPA/.app/Mach-O → native C and supported Objective-C/Swift sources; artifact selection, JSON coverage reports, verification, and recovery limits |

@@ -6,12 +6,10 @@
 
 插件负责文件格式、寄存器、指令边界、反汇编文本和每条指令的 LowIR 语义。
 NeverD 负责验证、可达性分析、控制流图和伪代码生成。新增架构不需要改核心的
-`Arch` 枚举，也不依赖 Binary Ninja。注册一次后，直接在工作台打开文件，
+`Arch` 枚举，也不依赖 Binary Ninja。自行开发的处理器注册一次即可。直接在工作台打开文件，
 用空格键切换控制流图，按 F5 看当前函数的伪代码。
 
-`neverd arch` 只加载 `--plugin` 指定的一个 Python 文件，不扫描其他插件，
-也不会先把数据当作原生可执行文件打开。**只加载可信插件**：即使是 `--list`
-也会导入 Python 代码，权限与当前用户相同。
+`neverd arch` 默认使用官方插件 Zenella。要换用其他处理器，请用 `--plugin` 显式指定可信 Python 文件。即使只用 `--list`，脚本也会以你的权限运行。命令行不会扫描插件目录。
 
 <!-- i18n-section: examples -->
 ## 先跑两个例子
@@ -19,28 +17,28 @@ NeverD 负责验证、可达性分析、控制流图和伪代码生成。新增�
 在仓库根目录运行。使用已配置好的 [Release 构建](../../CONTRIBUTING.md#choose-a-build-profile)，
 需要 `NEVERD_BUILD_SHARED=ON`、`NEVERD_ENABLE_PYTHON_PLUGINS=ON` 和 CPython 3.10 或更高版本的开发文件。
 使用工作台时还需 `NEVERD_BUILD_GUI=ON`。只用命令行可去掉下面的 `neverd-gui` 和 `neverd-worker`。
-使用安装版时跳过构建，把 `nd` 和 `sdk` 改成相互匹配的程序与 SDK 路径。示例文件名应尚未被占用。
+使用安装版时跳过构建，把 `nd`、`sdk` 和 `zen` 分别改为程序、SDK 和 Zenella 目录的实际路径。示例文件名应尚未被占用。
 
 ```sh
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) 把 41 写入 `acc`，加 1 后返回。
-[Zen 2 样本](../../pluginsdk/python/fixtures/architecture_demo.py) 是**合成测试数据，
+[Zen 2 样本](../../plugins/architectures/zenella/architecture_demo.py) 是**合成测试数据，
 不是可安装的 CPU 更新**。入口 `uc_1fc0` 的效果是：`rdx = rax - 42`，
 `uc_zf` 记录结果是否为零。若为零，`rcx = rax ^ 0x55`；否则 `rcx = rax + 1`。
 运算按 64 位回绕。函数返回值是状态接口的完成码，不是 `rcx`。
@@ -57,10 +55,7 @@ zen="$sdk/examples/zenella.py"
 <!-- i18n-section: workbench -->
 ## 在主工作台打开
 
-1. 启动同一构建的 NeverD，选择 **插件 → 插件管理器… → 注册处理器…**
-   （**Plugins → Plugin manager… → Register processor…**）。选中
-   `sdk/python/examples/zenella.py`，检查路径后确认信任。这是处理器注册，不是导入
-   GUI 进程插件。只需要上面生成的 `zen2-demo.bin`，不需要命令行报告或查看器。
+1. 启用 Python 支持的 NeverD 在识别文件时自动加载随附的官方插件 Zenella。无需注册，也不需要单独的查看器。在 **插件 → 插件管理器…** 可停用或重新启用它，下次打开文件时生效。
 2. **文件 → 打开** 选择 `zen2-demo.bin`。文件头匹配时会选中
    **Zenella — amd_zen2_ucode**。保留默认偏移和入口。函数列表中打开
    `uc_1fc0`，在 `0x380` 看到 `mov.q rcx, rax`。
@@ -68,8 +63,11 @@ zen="$sdk/examples/zenella.py"
    按 **F5** 查看当前函数。伪代码里的 `state->rcx` 是架构寄存器，分支分别执行
    加一和异或 `0x55`。图和伪代码使用同一份指令语义，不从反汇编文本猜测分支。
    在伪代码中把光标移到异或语句，按 **Tab** 可回到 `0x3a4` 的指令。
-4. 也可注册 `examples/tiny_arch.py`。打开 `tiny8.bin` 时手动选择
+4. 要试用第三方处理器的注册流程，选择 **插件 → 插件管理器… → 注册处理器…**，选中 `sdk/python/examples/tiny_arch.py`。检查脚本内容和路径，确认可信后再同意；取消不会注册。
+   打开 `tiny8.bin` 时手动选择
    **Tiny8 — tiny8**。入口 `0x0` 有效；F5 应得到 `state->acc` 为 `0x2A`。
+
+**第三方插件注册**
 
 注册的是本机 Python 源文件的路径。启用的脚本在识别文件时就可能被分析进程导入，
 并非沙箱。可在管理器中停用或移除注册；不会删除脚本。项目的 `load.json`
@@ -182,7 +180,7 @@ Python 直接调用 `plugin.analyze(data, view="report", ...)` 得到字典。
 <!-- i18n-section: zenella -->
 ## Zenella 的覆盖范围
 
-适配器 [zenella.py](../../pluginsdk/python/examples/zenella.py) 使用随附的 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 解码器（GPL-3.0-only）。保留 Python SDK 中与 `examples` 同级的 [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) 目录。只注册适配器，无需安装 Binary Ninja。
+适配器 [zenella.py](../../plugins/architectures/zenella/zenella.py) 使用随附的 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 解码器（GPL-3.0-only）。请把 [decoder](../../plugins/architectures/zenella/NOTICE) 目录与适配器一起保留在 `plugins/architectures/zenella`，无需安装 Binary Ninja。使用安装版时，可在 SDK 所在的资源目录下找到这条插件路径。
 
 用**文件 → 打开**载入生成的样本。若更新嵌在其他文件内，在“文件偏移”填入头部所在位置。**插件 → Zenella** 显示当前会话的只读报告。表格按数据映射，切换文件会清空旧报告。
 
@@ -196,15 +194,15 @@ Python 直接调用 `plugin.analyze(data, view="report", ...)` 得到字典。
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 编写自己的插件时，`roots` 声明共享同一代码范围的带标签入口，`data_base` 映射文件数据，`reports` 提供命名文本。`graph_only=True` 时填写 `transfers`：省略表示顺序执行，`()` 表示停止，二元组依次给出跳转目标和顺序后继。声明 `configuration` 提示即可启用 `load_configured`。

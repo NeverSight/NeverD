@@ -1,8 +1,11 @@
 Zenella v2.2.0 — Kaya Ercihan
 Source: https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5
 License: GPL-3.0-only (see LICENSE). No warranty.
-This directory is a separately licensed part of the bundled processor example;
-it is not imported by NeverD itself or part of the neverd-plugin wheel.
+The decoder/ directory is a separately licensed part of NeverD's bundled
+Zenella processor. Neither the adapter nor the decoder is part of the
+neverd-plugin wheel. The adapter is original NeverD code (AGPL-3.0-only).
+2026-12-31, NeverD contributors: moved the adapter, private decoder and
+synthetic fixture together and enabled the shipped plugin by default.
 
 2026-12-31, NeverD contributors: adapted the dependency-free decoders for
 read-only use, extracted the opcode/field tables from amd_zen_ucode.py and

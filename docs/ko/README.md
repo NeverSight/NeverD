@@ -1,6 +1,6 @@
 **언어**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 520bc659738c1349723eabfe724fa226420c6ad70bd1954b15238f83382fb540 -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← NeverD 프로젝트](project.md)
 
@@ -56,7 +56,7 @@ Linux 또는 macOS에서는 `curl -fsSL https://raw.githubusercontent.com/NeverS
 | [Java 산출물 복원](jvm-recovery.md) | JVM 클래스 파일 버전, JAR 항목 선택, 타입이 지정된 IR 및 Java 메서드 복원 |
 | [Python 산출물 복원](python-recovery.md) | CPython 버전별 지원, PyInstaller 구성 요소, 네이티브 분석, 소스 검증 |
 | [Python 플러그인](python-plugins.md) | 플러그인 작성, 세션·이벤트 API, 격리, 테스트 및 배포 |
-| [아키텍처 플러그인](architecture-plugins.md) | Tiny8과 Zenella로 프로세서 등록, 파일 열기, 디스어셈블리, 제어 흐름 그래프 및 F5 의사 코드 확인 |
+| [아키텍처 플러그인](architecture-plugins.md) | 기본 제공 Zenella로 파일을 열거나 Tiny8을 등록하여 디스어셈블리, 제어 흐름 그래프 및 F5 의사 코드 확인 |
 | [모바일 지원 개요](mobile.md) | Android / iOS 입력, 소스 출력, CLI 흐름 및 제한 |
 | [Android Java 복구](android.md) | APK(multidex)·DEX·smali 파일/디렉터리 → Java. CLI 흐름, 실행 환경, 옵션, JSON 보고서, 오류 처리 및 검증 제한 |
 | [iOS 소스 복원](ios.md) | IPA·`.app`·Mach-O → 네이티브 C 및 지원되는 Objective-C / Swift 소스. 입력 선택, 메서드 본문과 배치, CLI/export, JSON 커버리지 보고서, 제한 및 실행 검증 |

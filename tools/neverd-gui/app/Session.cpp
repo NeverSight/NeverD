@@ -355,6 +355,12 @@ void Session::receive(const QJsonObject &incoming) {
     }
     connected_ = true;
     starting_ = false;
+    const auto zenella = incoming.value("bundled_processors")
+                             .toObject()
+                             .value("Zenella")
+                             .toString();
+    if (pluginServices_ || !zenella.isEmpty())
+      pluginServices().setBundledZenella(zenella);
     capabilities_.clear();
     for (const auto &value : incoming.value("capabilities").toArray())
       capabilities_.insert(value.toString());

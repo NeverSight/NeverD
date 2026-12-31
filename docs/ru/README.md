@@ -1,6 +1,6 @@
 **Языки**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 520bc659738c1349723eabfe724fa226420c6ad70bd1954b15238f83382fb540 -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← Проект NeverD](project.md)
 
@@ -56,7 +56,7 @@
 | [Восстановление артефактов Java](jvm-recovery.md) | Версии файлов классов JVM, выбор вариантов в JAR, типизированное IR и восстановление методов Java |
 | [Восстановление артефактов Python](python-recovery.md) | Версии CPython, компоненты PyInstaller, анализ машинного кода и проверка исходного текста |
 | [Плагины Python](python-plugins.md) | Разработка, API сессий и событий, изоляция, тестирование и публикация |
-| [Плагины архитектур](architecture-plugins.md) | Регистрация процессора, открытие Tiny8 и Zenella, дизассемблирование, граф потока управления и псевдокод по F5 |
+| [Плагины архитектур](architecture-plugins.md) | Открытие файла с помощью встроенного плагина Zenella или регистрация Tiny8, дизассемблирование, граф потока управления и псевдокод по F5 |
 | [Обзор поддержки мобильных платформ](mobile.md) | Входы Android / iOS, исходники на выходе, работа CLI и ограничения |
 | [Восстановление Java для Android](android.md) | APK (multidex), DEX, файл или каталог smali → Java. Встроенный нативный движок на C++20, CLI, отчёты JSON, ограничения и проверка |
 | [Восстановление исходников iOS](ios.md) | IPA, `.app`, Mach-O → нативный C и поддерживаемые исходники Objective-C / Swift. Выбор входа, тела методов и раскладки, CLI/export, отчёты о покрытии JSON, ограничения и проверки выполнения |

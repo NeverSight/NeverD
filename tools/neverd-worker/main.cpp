@@ -3,6 +3,7 @@
 #include "EngineSymbols.h"
 #include "LineageService.h"
 #include "LoadProgress.h"
+#include "ProcessorPlugins.h"
 #include "Protocol.h"
 #include "ResourceLimits.h"
 #include "ScriptRecovery.h"
@@ -526,6 +527,8 @@ Json hello() {
       result["capabilities"].push_back(operation);
   if (Engine::recoversInterpreterSource())
     result["capabilities"].push_back("interpreter_recovery");
+  if (const auto path = bundledProcessor(); !path.empty())
+    result["bundled_processors"] = {{"Zenella", path}};
   result["web"] = WebEngine::capabilities();
   return result;
 }

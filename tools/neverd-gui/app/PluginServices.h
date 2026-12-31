@@ -40,6 +40,8 @@ public:
   explicit PluginServices(Session &Session);
   ~PluginServices() override;
   PluginJobs &jobs() { return Jobs; }
+  const QString &bundledZenella() const { return BundledZenella; }
+  void setBundledZenella(const QString &Path);
   void restorePlugins(const QString &BundledHarnessManifest = {});
   QList<PluginInstallation> pluginInstallations() const;
   bool installPlugin(const QString &Path, QString &Error);
@@ -75,7 +77,7 @@ private:
   Session &Project;
   PluginJobs Jobs;
   std::function<QJsonObject()> Selection, Document;
-  QString DocumentId;
+  QString DocumentId, BundledZenella;
   bool PluginsRestored = false;
   QHash<QString, QObject *> QueryOwners;
   QSet<QString> Pending;

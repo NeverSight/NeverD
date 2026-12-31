@@ -114,7 +114,8 @@ QString matchingAlias(const QString &Text, const QString &Id,
   return Path.mid(Start, End < 0 ? -1 : End - Start);
 }
 
-std::optional<QJsonArray> readProcessors(const QString &Path) {
+std::optional<QJsonArray> readProcessors(const QString &Path,
+                                         const QString &Bundled) {
   QFile File(Path);
   if (!File.exists())
     return QJsonArray{};
@@ -125,13 +126,31 @@ std::optional<QJsonArray> readProcessors(const QString &Path) {
   if (Registry.value("version").toInt() != 1 ||
       !Registry.value("plugins").isArray())
     return std::nullopt;
-  const auto Entries = Registry.value("plugins").toArray();
-  for (const auto &Value : Entries) {
+  QJsonArray Entries;
+  // Older installations manually registered the now-retired SDK example.
+  const auto Previous = Bundled.isEmpty()
+                            ? QString()
+                            : QDir::cleanPath(QFileInfo(Bundled).dir().filePath(
+                                  "../../../sdk/python/examples/zenella.py"));
+  for (const auto &Value : Registry.value("plugins").toArray()) {
     const auto Entry = Value.toObject();
     const auto Name = Entry.value("path").toString();
-    if (!QDir::isAbsolutePath(Name) || !Name.endsWith(QLatin1String(".py")) ||
-        !Entry.value("enabled").isBool())
+    if (!Entry.value("enabled").isBool())
       return std::nullopt;
+    if (Entry.contains("bundled")) {
+      if (Entry.contains("path") ||
+          Entry.value("bundled").toString() != QLatin1String("Zenella"))
+        return std::nullopt;
+    } else if (!QDir::isAbsolutePath(Name) ||
+               !Name.endsWith(QLatin1String(".py")) ||
+               Name.contains(QChar::Null)) {
+      return std::nullopt;
+    } else if (Name == Bundled || Name == Previous) {
+      Entries.append(QJsonObject{{"bundled", "Zenella"},
+                                 {"enabled", Entry.value("enabled")}});
+      continue;
+    }
+    Entries.append(Entry);
   }
   return Entries;
 }
@@ -345,6 +364,11 @@ void PluginManagerDialog::registerProcessor() {
     Status->setText(tr("Choose an existing Python processor file."));
     return;
   }
+  if (Path == Services.bundledZenella()) {
+    Filter->clear();
+    changeProcessor(Path, true);
+    return;
+  }
   QMessageBox Trust(QMessageBox::Warning, tr("Trust this processor?"),
                     tr("NeverD will run this Python file in analysis workers "
                        "when identifying and opening files. It can read and "
@@ -364,7 +388,8 @@ void PluginManagerDialog::changeProcessor(const QString &Path, bool Enabled,
   const auto File = processorRegistryFile();
   // Another window may have changed the list. Never replace unreadable
   // settings or a newer registry format with an empty list.
-  const auto Processors = readProcessors(File);
+  const auto &Bundled = Services.bundledZenella();
+  const auto Processors = readProcessors(File, Bundled);
   if (!Processors) {
     Status->setText(tr("Cannot read processor settings: %1").arg(File));
     return;
@@ -377,10 +402,16 @@ void PluginManagerDialog::changeProcessor(const QString &Path, bool Enabled,
     return;
   }
   QJsonArray Updated;
-  for (const auto &Item : *Processors)
-    if (Item.toObject().value("path").toString() != Path)
+  const bool Official = Path == Bundled;
+  for (const auto &Item : *Processors) {
+    const auto Row = Item.toObject();
+    if (Official ? !Row.contains("bundled")
+                 : Row.value("path").toString() != Path)
       Updated.append(Item);
-  if (!Remove)
+  }
+  if (Official && !Enabled)
+    Updated.append(QJsonObject{{"bundled", "Zenella"}, {"enabled", false}});
+  else if (!Official && !Remove)
     Updated.append(QJsonObject{{"path", Path}, {"enabled", Enabled}});
   const auto Bytes =
       QJsonDocument(QJsonObject{{"version", 1}, {"plugins", Updated}})
@@ -424,20 +455,18 @@ void PluginManagerDialog::refresh() {
     Item->setData(0, Qt::AccessibleDescriptionRole, Source);
   }
   const auto File = processorRegistryFile();
-  const auto Processors = readProcessors(File);
+  const auto &Bundled = Services.bundledZenella();
+  const auto Processors = readProcessors(File, Bundled);
   if (!Processors)
     Status->setText(tr("Cannot read processor settings: %1").arg(File));
-  for (const auto &Value : Processors.value_or(QJsonArray{})) {
-    const auto Row = Value.toObject();
-    const auto Path = Row.value("path").toString();
-    const auto Enabled = Row.value("enabled").toBool();
-    auto *Item = new QTreeWidgetItem(Plugins, {QFileInfo(Path).fileName(),
-                                               {},
-                                               Enabled ? tr("Yes") : tr("No"),
-                                               !QFileInfo::exists(Path)
-                                                   ? tr("Unavailable")
-                                               : Enabled ? tr("On file open")
-                                                         : tr("Inactive")});
+  auto AddProcessor = [&](const QString &Path, bool Enabled) {
+    const auto Name = Path == Bundled ? QStringLiteral("Zenella")
+                                      : QFileInfo(Path).fileName();
+    auto *Item = new QTreeWidgetItem(
+        Plugins, {Name, QStringLiteral("—"), Enabled ? tr("Yes") : tr("No"),
+                  !QFileInfo::exists(Path) ? tr("Unavailable")
+                  : Enabled                ? tr("On file open")
+                                           : tr("Inactive")});
     Item->setData(0, Qt::UserRole, Path);
     Item->setData(0, Qt::UserRole + 1, Path);
     Item->setData(0, Qt::UserRole + 2, Path);
@@ -448,7 +477,18 @@ void PluginManagerDialog::refresh() {
                          : icon(QStringLiteral("message_warning")));
     Item->setToolTip(0, Qt::convertFromPlainText(leftToRight(Path)));
     Item->setData(0, Qt::AccessibleDescriptionRole, leftToRight(Path));
+  };
+  bool Active = true;
+  for (const auto &Value : Processors.value_or(QJsonArray{})) {
+    const auto Row = Value.toObject();
+    const bool Enabled = Row.value("enabled").toBool();
+    if (Row.contains("bundled"))
+      Active = Enabled;
+    else
+      AddProcessor(Row.value("path").toString(), Enabled);
   }
+  if (Processors && !Bundled.isEmpty())
+    AddProcessor(Bundled, Active);
   // Filtering to zero must not move the field while the user types.
   const bool HasPlugins = Plugins->topLevelItemCount() != 0;
   for (auto *Button : {Toggle, Retry, Uninstall, Location})
@@ -511,14 +551,21 @@ void PluginManagerDialog::selectPlugin() {
     Toggle->setIcon(
         icon(Enabled ? QStringLiteral("undefine") : QStringLiteral("entry")));
     Toggle->setText(Enabled ? tr("Disable") : tr("Enable"));
-    Details->setRecord(tr("Plugin: %1").arg(QFileInfo(Path).fileName()), {},
-                       QLatin1Char('\n') +
-                           tr("Type: Python processor\nFile: %1\n"
-                              "Registered architectures appear in Open file. "
-                              "The processor supplies disassembly and, when "
-                              "supported, the graph and F5 pseudocode.")
-                               .arg(leftToRight(Path)),
-                       {});
+    const bool Official = Path == Services.bundledZenella();
+    Uninstall->setEnabled(!Official);
+    if (Official)
+      Uninstall->setToolTip(
+          tr("This plugin ships with NeverD. Use Disable to turn it off."));
+    Details->setRecord(
+        tr("Plugin: %1").arg(Plugins->currentItem()->text(0)),
+        Official ? QLatin1Char('\n') + tr("Source: Bundled with NeverD")
+                 : QString(),
+        QLatin1Char('\n') + tr("Type: Python processor\nFile: %1\n"
+                               "Registered architectures appear in Open file. "
+                               "The processor supplies disassembly and, when "
+                               "supported, the graph and F5 pseudocode.")
+                                .arg(leftToRight(Path)),
+        {});
     return;
   }
   for (const auto &Installation : Services.pluginInstallations()) {

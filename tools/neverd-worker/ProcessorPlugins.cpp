@@ -7,6 +7,7 @@
 #include "ProcessorPlugins.h"
 
 #include "EngineSymbols.h"
+#include "common/BundledProcessor.h"
 
 #include "neverd/pipeline/Limits.h"
 #include "neverd/sdk/NeverDCAPIPlugin.h"
@@ -57,27 +58,45 @@ fs::path registryFile() {
 
 std::vector<std::string> registeredPaths() {
   const auto settings = registryFile();
-  if (settings.empty())
-    return {};
-  const auto data = readFile(settings, MaxFrameBytes);
-  if (data.empty())
-    return {};
-  const auto registry = parseJson(data, MaxFrameBytes);
-  if (!registry.is_object() || registry.value("version", 0) != 1 ||
-      !registry.contains("plugins") || !registry["plugins"].is_array())
-    throw Error("invalid_request", "Invalid local processor plugin registry");
+  const auto bundled = bundledProcessor();
+  bool enabled = !bundled.empty();
   std::vector<std::string> paths;
-  for (const auto &item : registry["plugins"]) {
-    if (!item.is_object() || !item.value("enabled", false))
-      continue;
-    auto path = stringField(
-        item, "path", {},
-        limits::worker::kEngineExecuteImplOpenPathTextPathStringFieldMax);
-    const fs::path file(std::u8string(path.begin(), path.end()));
-    if (file.is_absolute() && file.extension() == ".py" &&
-        path.find('\0') == std::string::npos)
-      paths.push_back(std::move(path));
+  std::error_code ec;
+  if (!settings.empty() && (fs::exists(settings, ec) || ec)) {
+    const auto data = readFile(settings, MaxFrameBytes);
+    const auto registry = parseJson(data, MaxFrameBytes);
+    if (!registry.is_object() || registry.value("version", 0) != 1 ||
+        !registry.contains("plugins") || !registry["plugins"].is_array())
+      throw Error("invalid_request", "Invalid local processor plugin registry");
+    const fs::path entry(std::u8string(bundled.begin(), bundled.end()));
+    const auto previous =
+        (entry.parent_path() / "../../../sdk/python/examples/zenella.py")
+            .lexically_normal();
+    for (const auto &item : registry["plugins"]) {
+      if (!item.is_object() || !item.contains("enabled") ||
+          !item["enabled"].is_boolean())
+        throw Error("invalid_request", "Invalid processor registration");
+      if (item.contains("bundled")) {
+        if (item.contains("path") || item["bundled"] != "Zenella")
+          throw Error("invalid_request", "Unknown bundled processor");
+        enabled = !bundled.empty() && item["enabled"].get<bool>();
+        continue;
+      }
+      auto path = stringField(
+          item, "path", {},
+          limits::worker::kEngineExecuteImplOpenPathTextPathStringFieldMax);
+      const fs::path file(std::u8string(path.begin(), path.end()));
+      if (!file.is_absolute() || file.extension() != ".py" ||
+          path.find('\0') != std::string::npos)
+        throw Error("invalid_request", "Invalid processor path");
+      if (!bundled.empty() && (file == entry || file == previous))
+        enabled = item["enabled"].get<bool>();
+      else if (item["enabled"].get<bool>())
+        paths.push_back(std::move(path));
+    }
   }
+  if (enabled)
+    paths.insert(paths.begin(), bundled);
   return paths;
 }
 
@@ -111,6 +130,10 @@ Json probe(const ProcessorAPI &api, const std::string &path,
   return reply;
 }
 } // namespace
+
+std::string bundledProcessor() {
+  return ProcessorAPI{} ? tools::bundledZenella() : std::string{};
+}
 
 void identifyProcessors(const fs::path &input, Json &rows) {
   const ProcessorAPI api;
@@ -201,9 +224,6 @@ std::string automaticProcessor(const fs::path &input,
 bool hasProcessorSelection(const fs::path &settings) {
   // Avoid importing scripts on a native project's ordinary reopen. The
   // engine remains responsible for validating the entire saved selection.
-  std::error_code ec;
-  if (!fs::exists(registryFile(), ec))
-    return false;
   const auto text = readFile(settings, MaxFrameBytes);
   if (text.empty())
     return false;

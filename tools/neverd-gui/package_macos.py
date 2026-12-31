@@ -418,6 +418,10 @@ def main() -> None:
     if python_sdk.is_dir():
         shutil.copytree(python_sdk, resources / "sdk/python",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    zenella = Path("plugins/architectures/zenella")
+    if (args.engine.parent / zenella).is_dir():
+        shutil.copytree(args.engine.parent / zenella, resources / zenella,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for dependency in dependencies(args.engine):
         if dependency.startswith("/") and "/Python.framework/" in dependency:
             relative = Path(framework_relative(dependency))

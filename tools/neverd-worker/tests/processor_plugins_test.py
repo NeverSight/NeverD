@@ -78,21 +78,44 @@ def source(client, address):
 
 
 def main(executable, sdk, root):
-    plugin = sdk / "examples/zenella.py"
+    bundle = sdk.parents[1] / "plugins/architectures/zenella"
+    plugin = bundle / "zenella.py"
+    assert plugin.is_file() and (bundle / "decoder/zenella_core.py").is_file()
     tiny = root / "第三方 raw decoder.py"
     shutil.copyfile(sdk / "examples/tiny_arch.py", tiny)
     sample = root / "Zen 2.bin"
-    subprocess.run([sys.executable, str(sdk / "fixtures/architecture_demo.py"),
+    subprocess.run([sys.executable, str(bundle / "architecture_demo.py"),
                     str(sample)], check=True)
     original = sample.read_bytes()
     registry = root / "trusted processors.json"
     os.environ["NEVERD_PROCESSOR_REGISTRY"] = str(registry)
     marker = root / "not-imported"
-    adjacent = root / "other.py"
+    adjacent = root / "zenella.py"
     adjacent.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n",
                         encoding="utf-8")
     options = dict(loader="plugin", plugin="Zenella", processor="amd_zen2_ucode")
     with worker(executable) as owner:
+        assert Path(owner.hello["bundled_processors"]["Zenella"]).samefile(plugin)
+        rows = ok(owner, "identify", path=str(sample))["rows"]
+        assert [row["processor"] for row in rows if row.get("plugin") == "Zenella"
+                and not row.get("manual")] == [options["processor"]], rows
+        assert not marker.exists() and not registry.exists()
+        direct = root / "direct.bin"
+        direct.write_bytes(original)
+        assert ok(owner, "open", path=str(direct))["architecture"] == options["processor"]
+        assert not registry.exists()
+        previous = sdk / "examples/zenella.py"
+        for override in (dict(bundled="Zenella"), dict(path=str(previous))):
+            registry.write_text(json.dumps(dict(version=1, plugins=[
+                dict(override, enabled=False)])), encoding="utf-8")
+            rows = ok(owner, "identify", path=str(sample))["rows"]
+            assert not any(row.get("plugin") == "Zenella" for row in rows), rows
+            assert owner.call("open", dict(path=str(sample), **options))["status"] != "ok"
+        registry.write_text(json.dumps(dict(version=1, plugins=[
+            dict(bundled="Zenella", path=str(adjacent), enabled=True)])), encoding="utf-8")
+        rows = ok(owner, "identify", path=str(sample))["rows"]
+        assert not any(row.get("plugin") == "Zenella" for row in rows) and not marker.exists()
+        registry.unlink()
         # No path from an RPC or a file beside the project is an installation.
         rejected = owner.call("open", dict(path=str(sample), plugin_path=str(adjacent), **options))
         assert rejected["status"] != "ok" and not marker.exists(), rejected
@@ -100,15 +123,14 @@ def main(executable, sdk, root):
         pair.write_text(PAIR, encoding="utf-8")
         registry.write_text(json.dumps(dict(version=1, plugins=[
             dict(path=str(file), enabled=file != adjacent)
-            for file in (tiny, adjacent, plugin, pair)])), encoding="utf-8")
+            for file in (tiny, adjacent, previous, pair)])), encoding="utf-8")
         rows = ok(owner, "identify", path=str(sample))["rows"]
         chosen = next(row for row in rows if row["loadable"] and not row.get("manual")
                       and not row.get("by_name"))
         assert all(chosen.get(k) == v for k, v in options.items()), rows
         assert any(row.get("processor") == "tiny8" and row["manual"] for row in rows)
-        direct = root / "direct.bin"
-        direct.write_bytes(original)
-        assert ok(owner, "open", path=str(direct))["architecture"] == options["processor"]
+        assert sum(row.get("plugin") == "Zenella" for row in rows) == 4
+        assert not any(row.get("loader") == "plugin" and not row["loadable"] for row in rows)
         meta = ok(owner, "open", path=str(sample), **options)
         assert meta["architecture"] == options["processor"] and meta["format"] == "Plugin", meta
         assert int(meta["entry_address"], 16) == 0x380 and meta["function_count"] == 64
@@ -214,7 +236,7 @@ def main(executable, sdk, root):
         old_file = root / "legacy.bin"
         modern = root / "zen5.bin"
         for fixture, profile in ((old_file, "prezen"), (modern, "zen5")):
-            subprocess.run([sys.executable, str(sdk / "fixtures/architecture_demo.py"),
+            subprocess.run([sys.executable, str(bundle / "architecture_demo.py"),
                             "--profile", profile, str(fixture)], check=True)
         legacy = ok(client, "open", path=str(old_file), loader="plugin",
                     processor="amd_prezen_ucode", plugin="Zenella")
@@ -264,8 +286,15 @@ def main(executable, sdk, root):
         assert ok(client, "open", path=str(native))["architecture"] == "x86_64"
         assert not marker.exists()
         registry.unlink()
-        refused = client.call("open", {"path": str(sample)})
+        assert ok(client, "open", path=str(sample))["architecture"] == options["processor"]
+        assert not marker.exists() and not registry.exists()
+        # Saved third-party selections are not authorization to import scripts.
+        refused = client.call("open", {"path": str(raw)})
         assert refused["status"] != "ok" and not marker.exists(), refused
+    del os.environ["NEVERD_PROCESSOR_REGISTRY"]
+    with worker(executable) as fresh:
+        assert ok(fresh, "open", path=str(sample))["architecture"] == options["processor"]
+        assert "uc_1fc0(" in source(fresh, "0x380")[0]
 
 
 if __name__ == "__main__":

@@ -715,14 +715,21 @@ def copy_python_runtime(destination_bin: Path, libraries: list[Path]) -> None:
                 shutil.copy2(library, target)
 
 
-def copy_sdk(prefix: Path, payload: Path) -> None:
-    for relative in (Path("bin") / "sdk", Path("sdk"), Path("share") / "neverd" / "sdk"):
-        source = prefix / relative
-        if source.is_dir():
-            target = payload / "bin" / "sdk" if relative.name == "sdk" else payload / relative
-            if not target.exists():
-                shutil.copytree(source, target, symlinks=True)
-            return
+def copy_python_support(prefix: Path, payload: Path) -> None:
+    """Relocate the SDK and its sibling official processor with the CLI engine."""
+    for root in (bin_dir(prefix), prefix / "lib", prefix / "lib64",
+                 prefix / "NeverD.app/Contents/Resources", prefix, prefix / "share/neverd"):
+        if not (root / "sdk").is_dir():
+            continue
+        destination = payload / "bin"
+        if not (destination / "sdk").exists():
+            shutil.copytree(root / "sdk", destination / "sdk", symlinks=True)
+        # Never ship the rest of a user's plugin directory with the CLI.
+        plugin = Path("plugins/architectures/zenella")
+        if (root / plugin / "zenella.py").is_file():
+            shutil.copytree(root / plugin, destination / plugin,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        return
 
 
 def bundled_loader_path(binary: Path, dep: str, payload_bin: Path) -> str | None:
@@ -864,7 +871,7 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                 or is_gui_name(entry.name) or is_qt_name(entry.name)):
             continue
         if entry.is_dir():
-            if entry.name in {"sdk", "licenses"}:
+            if entry.name == "licenses":
                 shutil.copytree(entry, dest_bin / entry.name, symlinks=True)
             continue
         if is_cli_executable(entry) or entry.suffix.lower() in {".dylib", ".so", ".dll"}:
@@ -915,7 +922,8 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
     if python_libs:
         copy_python_runtime(dest_bin, python_libs)
-        copy_sdk(prefix, payload)
+    if python_libs or (source_bin / "sdk").is_dir():
+        copy_python_support(prefix, payload)
 
     licenses = prefix / "bin" / "licenses"
     if licenses.is_dir() and not (dest_bin / "licenses").exists():

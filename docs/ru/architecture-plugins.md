@@ -10,10 +10,7 @@
 в обычной рабочей среде, смотрите дизассемблированный код, нажимайте Пробел
 для перехода к графу потока управления и F5 для получения псевдокода.
 
-В командной строке `neverd arch` загружает только файл Python, указанный через `--plugin`.
-Команда не просматривает каталог плагинов и не открывает входные данные как нативный
-исполняемый файл. **Проверяйте код и используйте только доверенные плагины**:
-даже `--list` импортирует модуль с вашими правами.
+По умолчанию `neverd arch` использует официальный плагин Zenella. Для другого процессора явно укажите доверенный файл Python через `--plugin`. Даже `--list` выполняет код с вашими правами. Поиска по каталогам нет.
 
 <!-- i18n-section: examples -->
 ## Запуск двух примеров
@@ -30,22 +27,22 @@ CPython 3.10 или новее. Для графической среды вкл�
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) записывает 41 в `acc`, прибавляет 1
-и возвращает управление. [Второй пример](../../pluginsdk/python/fixtures/architecture_demo.py) —
+и возвращает управление. [Второй пример](../../plugins/architectures/zenella/architecture_demo.py) —
 **синтетические данные для проверки парсера, а не обновление процессора**. В `uc_1fc0`
 вычисляется `rdx = rax - 42`. Флаг `uc_zf` показывает, равен ли результат нулю.
 Если да, то `rcx = rax ^ 0x55`, иначе `rcx = rax + 1`. Арифметика ведётся по модулю 2⁶⁴.
@@ -64,10 +61,7 @@ zen="$sdk/examples/zenella.py"
 <!-- i18n-section: workbench -->
 ## Открытие примера в рабочей среде
 
-1. Запустите ту же сборку NeverD. Выберите **Плагины → Менеджер плагинов… →
-   Зарегистрировать процессор…**. Укажите `sdk/python/examples/zenella.py`, проверьте
-   путь и подтвердите доверие. Это не манифест отдельного процесса для GUI.
-   Нужен только созданный файл, без отчёта CLI и отдельной программы просмотра.
+1. NeverD с поддержкой Python автоматически загружает встроенный плагин Zenella при распознавании файла. Регистрация и отдельная программа просмотра не нужны. Отключить и снова включить плагин можно в меню **Плагины → Менеджер плагинов…**. Изменения вступят в силу при следующем открытии файла.
 2. Через **Файл → Открыть** выберите `zen2-demo.bin`. По заголовку будет выбран
    **Zenella — amd_zen2_ucode**. Оставьте смещение и точку входа по умолчанию.
    В списке «Функции» откройте `uc_1fc0` и найдите `mov.q rcx, rax` по адресу `0x380`.
@@ -76,9 +70,12 @@ zen="$sdk/examples/zenella.py"
    на другой — XOR с `0x55`. Граф и псевдокод строятся по проверенным операциям,
    а не по тексту дизассемблера. Поставьте курсор на XOR и нажмите **Tab**,
    чтобы вернуться к инструкции по адресу `0x3a4`.
-4. Зарегистрируйте также `examples/tiny_arch.py`. При открытии `tiny8.bin` вручную
+4. Для стороннего процессора выберите **Плагины → Менеджер плагинов… → Зарегистрировать процессор…**. Попробуйте `sdk/python/examples/tiny_arch.py`. Проверьте содержимое и путь, прежде чем подтвердить доверие. При отмене файл не регистрируется.
+   При открытии `tiny8.bin` вручную
    выберите **Tiny8 — tiny8**. Значение PC `0x0` допустимо. F5 покажет,
    что `state->acc` принимает значение `0x2A`.
+
+**Регистрация сторонних плагинов**
 
 При регистрации сохраняется **локальный путь**. Включённый скрипт может выполняться
 в процессе анализа уже на этапе распознавания файла, без песочницы. Отключение или
@@ -204,7 +201,7 @@ NeverD проверяет разрядности, потоки временны�
 <!-- i18n-section: zenella -->
 ## Пример Zenella и ограничения
 
-Адаптер [zenella.py](../../pluginsdk/python/examples/zenella.py) использует прилагаемый декодер [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) (GPL-3.0-only). Оставьте каталог [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) рядом с `examples` в Python SDK. Зарегистрируйте только адаптер. Binary Ninja не нужен.
+Адаптер [zenella.py](../../plugins/architectures/zenella/zenella.py) использует прилагаемый декодер [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) (GPL-3.0-only). Оставьте каталог [decoder](../../plugins/architectures/zenella/NOTICE) рядом с адаптером в `plugins/architectures/zenella`. Binary Ninja не требуется. Если NeverD уже установлен, задайте в `zen` этот путь к плагину рядом с SDK.
 
 Откройте примеры через **Файл → Открыть**. Для встроенного обновления укажите смещение заголовка в файле. **Плагины → Zenella** открывает отчёты текущего сеанса только для чтения. Таблицы отображаются как данные. При смене файла отчёт очищается.
 
@@ -218,15 +215,15 @@ NeverD проверяет разрядности, потоки временны�
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 В своём плагине укажите именованные входы общей области в `roots`, базу данных файла в `data_base`, тексты в `reports`. При `graph_only=True` пропуск в `transfers` означает продолжение, `()` — остановку, пара — цель перехода и следующий адрес. Подсказка `configuration` включает `load_configured`.

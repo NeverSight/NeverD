@@ -1,10 +1,14 @@
 """Offline fixtures only. No CPU update or Binary Ninja installation required."""
 from __future__ import annotations
 
+from pathlib import Path
+import sys
 import unittest
 
-from examples.zenella import PREZEN, ZEN1, ZEN2, ZEN5, Zenella
-from fixtures.architecture_demo import prezen_example, zen2_example, zen5_example
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from plugins.architectures.zenella.zenella import PREZEN, ZEN1, ZEN2, ZEN5, Zenella
+from plugins.architectures.zenella.architecture_demo import prezen_example, zen2_example, zen5_example
 
 
 def replace(data, offset, value, width):

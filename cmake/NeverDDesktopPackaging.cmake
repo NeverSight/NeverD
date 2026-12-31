@@ -83,6 +83,10 @@ else()
 endif()
 install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/sdk/python/" DESTINATION "${_neverd_sdk_dir}/python"
   OPTIONAL PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+cmake_path(GET _neverd_sdk_dir PARENT_PATH _neverd_resource_dir)
+install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/plugins/architectures/zenella"
+  DESTINATION "${_neverd_resource_dir}/plugins/architectures"
+  OPTIONAL PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 if(TARGET neverd)
   install(TARGETS neverd RUNTIME DESTINATION bin)
   if(TARGET neverd-cli)

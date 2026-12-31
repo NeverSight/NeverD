@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -39,6 +40,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QWindow>
 
 using namespace neverd::gui;
@@ -121,25 +123,20 @@ private slots:
     QCOMPARE(edit->text(), QStringLiteral("split=7:8"));
   }
 
-  void registeredProcessorUsesTheWorkbench() {
+  void bundledAndTrustedProcessorsUseTheWorkbench() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QDir sdk(QString::fromUtf8(TEST_PROCESSOR_SDK));
     const auto path = directory.filePath(QStringLiteral("synthetic zen2.bin"));
-    QCOMPARE(QProcess::execute(
-                 QString::fromUtf8(TEST_PROCESSOR_PYTHON),
-                 {sdk.filePath("fixtures/architecture_demo.py"), path}),
-             0);
+    QCOMPARE(
+        QProcess::execute(
+            QString::fromUtf8(TEST_PROCESSOR_PYTHON),
+            {sdk.filePath(
+                 "../../plugins/architectures/zenella/architecture_demo.py"),
+             path}),
+        0);
     const auto registration = directory.filePath("processors.json");
-    QFile registry(registration);
-    QVERIFY(registry.open(QIODevice::WriteOnly));
-    const QJsonArray plugins{QJsonObject{
-        {"path", sdk.filePath("examples/tiny_arch.py")}, {"enabled", true}}};
-    const auto bytes =
-        QJsonDocument(QJsonObject{{"version", 1}, {"plugins", plugins}})
-            .toJson();
-    QCOMPARE(registry.write(bytes), bytes.size());
-    registry.close();
+    QVERIFY(!QFile::exists(registration));
     qputenv("NEVERD_PROCESSOR_REGISTRY", registration.toUtf8());
     // This preference must never send a processor through a native fast pass.
     SourceDefaults::instance().setFast(true);
@@ -164,40 +161,6 @@ private slots:
       if (!folder.isEmpty())
         QVERIFY(widget->grab().save(QDir(folder).filePath(name + ".png")));
     };
-    // The worker can already be running when the user imports a processor.
-    // Registration in the plugin manager must not require a restart.
-    {
-      auto *manage = window->actions().action(ActionId::OptionsPlugins);
-      QVERIFY(manage && manage->isEnabled());
-      manage->trigger();
-      auto *manager = window->findChild<PluginManagerDialog *>();
-      QVERIFY(manager && QTest::qWaitForWindowExposed(manager));
-      const auto zenella = sdk.filePath("examples/zenella.py");
-      auto *add = manager->findChild<QPushButton *>("pluginManagerProcessor");
-      QVERIFY(add);
-      bool trusted = false;
-      QTimer choose;
-      connect(&choose, &QTimer::timeout, manager, [&] {
-        auto *modal = QApplication::activeModalWidget();
-        if (auto *file = qobject_cast<QFileDialog *>(modal)) {
-          chooseFile(file, zenella);
-        } else if (auto *question = qobject_cast<QMessageBox *>(modal)) {
-          trusted = question->informativeText().endsWith("zenella.py");
-          question->button(trusted ? QMessageBox::Yes : QMessageBox::Cancel)
-              ->click();
-        }
-      });
-      choose.start(10);
-      add->click();
-      choose.stop();
-      QVERIFY(trusted);
-      auto *toggle = manager->findChild<QPushButton *>("pluginManagerToggle");
-      QVERIFY(toggle && toggle->isEnabled());
-      toggle->click();
-      toggle->click();
-      capture(manager, "registration");
-      manager->close();
-    }
     LoadOptions selected;
     QStringList loaders;
     QString requestedFile = path;
@@ -237,7 +200,8 @@ private slots:
     QCOMPARE(selected.loader, QStringLiteral("plugin"));
     QCOMPARE(selected.plugin, QStringLiteral("Zenella"));
     QCOMPARE(selected.processor, QStringLiteral("amd_zen2_ucode"));
-    QVERIFY(loaders.join(' ').contains("tiny8"));
+    QVERIFY(!loaders.join(' ').contains("tiny8"));
+    QVERIFY(!QFile::exists(registration));
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
     QCOMPARE(session.architecture(), selected.processor);
     QCOMPARE(session.format(), QStringLiteral("Plugin"));
@@ -293,6 +257,76 @@ private slots:
     QTest::keyClick(code, Qt::Key_Tab);
     QTRY_COMPARE(assembly->currentAddress(), std::optional<Address>(0x3a4));
 
+    // The worker can already be running when the user imports a processor.
+    // Registration in the plugin manager must not require a restart.
+    {
+      auto *manage = window->actions().action(ActionId::OptionsPlugins);
+      QVERIFY(manage && manage->isEnabled());
+      manage->trigger();
+      auto *manager = window->findChild<PluginManagerDialog *>();
+      QVERIFY(manager && QTest::qWaitForWindowExposed(manager));
+      auto *list = manager->findChild<QTreeWidget *>("pluginManagerList");
+      auto *toggle = manager->findChild<QPushButton *>("pluginManagerToggle");
+      auto *remove =
+          manager->findChild<QPushButton *>("pluginManagerUninstall");
+      QVERIFY(list && toggle && remove);
+      const auto matches = list->findItems("Zenella", Qt::MatchExactly);
+      QCOMPARE(matches.size(), 1);
+      list->setCurrentItem(matches.front());
+      QVERIFY(toggle->isEnabled() && !remove->isEnabled());
+      QVERIFY(!QFile::exists(registration));
+      auto *details =
+          manager->findChild<QPlainTextEdit *>("pluginManagerDetails");
+      QVERIFY(details &&
+              details->toPlainText().section('\n', 0, 0).endsWith("Zenella"));
+      capture(manager, "bundled");
+      auto entries = [&] {
+        QFile settings(registration);
+        if (!settings.open(QIODevice::ReadOnly))
+          return QJsonArray{};
+        return QJsonDocument::fromJson(settings.readAll())
+            .object()["plugins"]
+            .toArray();
+      };
+      toggle->click();
+      QCOMPARE(entries(), QJsonArray({QJsonObject{{"bundled", "Zenella"},
+                                                  {"enabled", false}}}));
+      toggle->click();
+      QVERIFY(entries().isEmpty());
+      const auto thirdParty = sdk.filePath("examples/tiny_arch.py");
+      auto *add = manager->findChild<QPushButton *>("pluginManagerProcessor");
+      QVERIFY(add);
+      bool confirmed = false, prompted = false;
+      QTimer choose;
+      connect(&choose, &QTimer::timeout, manager, [&] {
+        auto *modal = QApplication::activeModalWidget();
+        if (auto *file = qobject_cast<QFileDialog *>(modal)) {
+          chooseFile(file, thirdParty);
+        } else if (auto *question = qobject_cast<QMessageBox *>(modal)) {
+          prompted = question->informativeText() ==
+                     QFileInfo(thirdParty).canonicalFilePath();
+          question
+              ->button(prompted && confirmed ? QMessageBox::Yes
+                                             : QMessageBox::Cancel)
+              ->click();
+        }
+      });
+      choose.start(10);
+      add->click();
+      QVERIFY(prompted);
+      QVERIFY(entries().isEmpty());
+      prompted = false;
+      confirmed = true;
+      add->click();
+      choose.stop();
+      QVERIFY(prompted);
+      QCOMPARE(entries().size(), 1);
+      QCOMPARE(entries().first().toObject().value("path").toString(),
+               QFileInfo(thirdParty).canonicalFilePath());
+      QVERIFY(remove->isEnabled());
+      capture(manager, "registration");
+      manager->close();
+    }
     // Same window and worker, no header match. Select a completely different
     // file/ISA from the loader list. Address zero must not mean "no function".
     requestedFile = directory.filePath("tiny.bin");

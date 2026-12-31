@@ -8,9 +8,7 @@
 不必修改 NeverD 核心。註冊一次，就能在原來的工作台開檔、看反組譯、
 按空白鍵切換控制流程圖，再用 F5 產生虛擬碼。
 
-`neverd arch` 只載入您用 `--plugin` 指定的 Python 檔案，不會掃描外掛目錄，
-也不會先把輸入當成原生執行檔載入。**只使用信任的程式碼**：
-即使執行 `--list` 也會匯入外掛，使用的權限和您相同。
+`neverd arch` 預設使用官方外掛 Zenella。如要改用其他處理器，請透過 `--plugin` 明確指定可信任的 Python 檔案。即使只用 `--list`，指令碼也會以您的權限執行。命令列不會掃描外掛目錄。
 
 <!-- i18n-section: examples -->
 ## 試用兩個範例
@@ -26,22 +24,22 @@
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) 將 41 寫入 `acc`，加 1 後返回。
-[第二個範例](../../pluginsdk/python/fixtures/architecture_demo.py) 是**合成的剖析測試資料，
+[第二個範例](../../plugins/architectures/zenella/architecture_demo.py) 是**合成的剖析測試資料，
 不是 CPU 更新檔**。從 `uc_1fc0` 開始，`rdx = rax - 42`，`uc_zf` 記錄結果是否為零。
 若為零則 `rcx = rax ^ 0x55`，否則 `rcx = rax + 1`。運算結果取低 64 位元。
 回傳值表示狀態 ABI 的完成狀態，並非 `rcx`。
@@ -58,9 +56,7 @@ zen="$sdk/examples/zenella.py"
 <!-- i18n-section: workbench -->
 ## 在工作台開啟範例
 
-1. 啟動同一版本的 NeverD，選擇 **外掛 → 外掛管理員… → 註冊處理器…**。
-   選取 `sdk/python/examples/zenella.py`，核對路徑後確認信任。這不是匯入 GUI
-   行程外掛的資訊清單。只需產生的樣本，不用先匯出報告或另開檢視器。
+1. 支援 Python 的 NeverD 會在辨識檔案時自動載入隨附的官方外掛 Zenella。無須註冊或另開檢視器。可在 **外掛 → 外掛管理員…** 停用或重新啟用，下次開啟檔案時生效。
 2. 透過 **檔案 → 開啟** 選取 `zen2-demo.bin`。檔頭會讓 NeverD 選用
    **Zenella — amd_zen2_ucode**。保留預設位移和進入點。在「函式」中開啟
    `uc_1fc0`，確認 `0x380` 顯示 `mov.q rcx, rax`。
@@ -68,8 +64,11 @@ zen="$sdk/examples/zenella.py"
    按 **F5**，檢查兩條路徑上的加一和與 `0x55` 互斥或運算。圖與虛擬碼都使用
    已驗證的指令語意，不是剖析反組譯文字。將游標移至 XOR 敘述，按 **Tab**
    可回到 `0x3a4` 的指令。
-4. 也可以註冊 `examples/tiny_arch.py`，開啟 `tiny8.bin` 時手動選擇
+4. 若要試用第三方處理器的註冊流程，請選擇 **外掛 → 外掛管理員… → 註冊處理器…**，選取 `sdk/python/examples/tiny_arch.py`。檢查內容與路徑，確認可信任後才同意。取消就不會註冊。
+   開啟 `tiny8.bin` 時手動選擇
    **Tiny8 — tiny8**。`0x0` 是有效的 PC。F5 應顯示 `state->acc` 變成 `0x2A`。
+
+**第三方外掛註冊**
 
 註冊項目記住的是**本機路徑**。分析行程在辨識檔案時就可能執行已啟用的腳本，
 沒有沙箱隔離。停用或移除註冊不會刪除檔案。修改外掛後請重新開檔。
@@ -173,7 +172,7 @@ Python 的 `plugin.analyze(data, view="report", ...)` 回傳字典。`list`、`p
 <!-- i18n-section: zenella -->
 ## Zenella 範例與限制
 
-介面卡 [zenella.py](../../pluginsdk/python/examples/zenella.py) 使用隨附的 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 解碼器（GPL-3.0-only）。保留 Python SDK 中與 `examples` 同層的 [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) 目錄。只需註冊介面卡，不必安裝 Binary Ninja。
+介面卡 [zenella.py](../../plugins/architectures/zenella/zenella.py) 使用隨附的 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 解碼器（GPL-3.0-only）。請將 [decoder](../../plugins/architectures/zenella/NOTICE) 目錄與介接程式一併保留在 `plugins/architectures/zenella`。無須安裝 Binary Ninja。若使用安裝版，請將 `zen` 設為與 SDK 目錄同層的這個外掛路徑。
 
 用**檔案 → 開啟**載入產生的範例。若更新嵌在另一個檔案中，在檔案偏移欄輸入標頭位置。**外掛程式 → Zenella** 顯示目前工作階段的唯讀報告。表格對應到資料，切換檔案時清除報告。
 
@@ -187,15 +186,15 @@ Python 的 `plugin.analyze(data, view="report", ...)` 回傳字典。`list`、`p
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 撰寫外掛時，`roots` 宣告共用程式碼範圍的標記入口，`data_base` 對應檔案資料，`reports` 提供具名文字。`graph_only=True` 時填寫 `transfers`：省略代表依序執行，`()` 代表停止，二元組依序指定跳轉目標及下一指令。`configuration` 提示可啟用 `load_configured`。

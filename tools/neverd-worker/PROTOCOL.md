@@ -889,12 +889,17 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 With a Python-enabled engine, `identify` can add `loader:"plugin"` rows.
 Loadable rows include `plugin`, `processor` (an ISA ID), `description`,
 `lift` and `manual`. A positive file probe sets `manual:false`. Disabled or
-broken registrations do not prevent native loading. Only local startup
-configuration can authorize plugins: `NEVERD_PROCESSOR_REGISTRY` names an
-absolute JSON file, e.g.
-`{"version":1,"plugins":[{"path":"/trusted/zenella.py","enabled":true}]}`.
-The desktop application supplies this file. Python runs with the user's
-privileges, including on `identify`; do not register untrusted scripts.
+broken registrations do not prevent native loading. The worker advertises the
+installed entry point in `hello.bundled_processors.Zenella` without importing
+it. The official plugin is enabled even without a registry. Its path is fixed
+relative to the loaded engine, never taken from an RPC, project or search path.
+
+The desktop supplies an absolute `NEVERD_PROCESSOR_REGISTRY` path. For example,
+`{"version":1,"plugins":[{"bundled":"Zenella","enabled":false},{"path":"/trusted/custom.py","enabled":true}]}`
+disables Zenella and enables one explicitly trusted processor. Omit the
+bundled override to restore the default. Registering a third-party script
+requires confirmation in the manager; Python runs with the user's privileges,
+including on `identify`. Project files cannot grant trust.
 
 Use `open` with `path`, `loader:"plugin"`, `plugin:"Zenella"` and
 `processor:"amd_zen2_ucode"`. Optional `offset` names the first byte of the

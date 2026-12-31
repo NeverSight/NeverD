@@ -9,9 +9,7 @@
 مرة واحدة، ثم افتح الملف في بيئة العمل المعتادة. من عرض التفكيك اضغط مفتاح المسافة
 لعرض مخطط تدفق التحكم، أو F5 للحصول على الشيفرة شبه البرمجية.
 
-في سطر الأوامر يحمّل `neverd arch` ملف Python الذي تحدده صراحةً عبر `--plugin` فقط.
-لا يبحث في مجلد الإضافات ولا يفتح البيانات كملف تنفيذي أصلي. **راجع الشيفرة ولا تستخدم
-إلا إضافات تثق بها**، فحتى الخيار `--list` يستورد الوحدة بصلاحيات المستخدم الحالي.
+يستخدم `neverd arch` إضافة Zenella الرسمية افتراضيًا. لتشغيل معالج آخر حدّد ملف Python موثوقًا صراحةً عبر `--plugin`. حتى `--list` ينفّذ الشيفرة بصلاحياتك. لا تُفحص المجلدات بحثًا عن إضافات.
 
 <!-- i18n-section: examples -->
 ## تجربة المثالين
@@ -28,22 +26,22 @@
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 يضع [Tiny8](../../pluginsdk/python/examples/tiny_arch.py) العدد 41 في `acc` ثم يضيف 1 ويعود.
-أما [المثال الثاني](../../pluginsdk/python/fixtures/architecture_demo.py) فهو
+أما [المثال الثاني](../../plugins/architectures/zenella/architecture_demo.py) فهو
 **بيانات اصطناعية لاختبار المحلّل، وليس تحديثًا للمعالج**. عند `uc_1fc0` تُحسب
 `rdx = rax - 42` ويسجّل `uc_zf` ما إذا كانت النتيجة صفرًا. إذا كانت صفرًا تصبح
 `rcx = rax ^ 0x55`، وإلا تصبح `rcx = rax + 1`. تحتفظ العمليات بأقل 64 بت من النتيجة.
@@ -61,10 +59,7 @@ zen="$sdk/examples/zenella.py"
 <!-- i18n-section: workbench -->
 ## فتح المثال في بيئة العمل
 
-1. شغّل النسخة نفسها من NeverD. من قائمة **الإضافات** افتح **مدير الإضافات…**
-   ثم اختر **تسجيل معالج…**. حدّد `sdk/python/examples/zenella.py` وتحقق من المسار
-   ثم أكّد ثقتك بالملف. هذا ليس ملف تعريف لعملية تابعة للواجهة الرسومية.
-   يكفي ملف العينة الذي أنشأته، ولا يلزم تقرير من سطر الأوامر أو عارض مستقل.
+1. يحمّل NeverD المزود بدعم Python إضافة Zenella المرفقة تلقائيًا عند التعرّف على الملف. لا حاجة إلى تسجيلها أو فتح عارض منفصل. يمكنك تعطيلها وإعادة تفعيلها من **الإضافات ← مدير الإضافات…**. يسري التغيير عند فتح ملف في المرة التالية.
 2. من قائمة **ملف** اختر **فتح** وحدّد `zen2-demo.bin`. يختار البرنامج
    **Zenella — amd_zen2_ucode** من ترويسة الملف. اترك الإزاحة ونقطة الدخول
    على القيم الافتراضية. في قائمة «الدوال» افتح `uc_1fc0` وابحث عن
@@ -74,8 +69,11 @@ zen="$sdk/examples/zenella.py"
    وإجراء XOR مع `0x55` في الآخر. يعتمد المخطط والشيفرة شبه البرمجية على العمليات
    التي تم التحقق منها، لا على تحليل نص التفكيك. ضع المؤشر على عبارة XOR واضغط
    **Tab** للعودة إلى التعليمة عند `0x3a4`.
-4. سجّل كذلك `examples/tiny_arch.py`. عند فتح `tiny8.bin` اختر **Tiny8 — tiny8** يدويًا.
+4. لتجربة تسجيل معالج خارجي اختر **الإضافات ← مدير الإضافات… ← تسجيل معالج…** وحدّد `sdk/python/examples/tiny_arch.py`. راجع المحتوى والمسار ولا تؤكد إلا إذا وثقت بالملف. الإلغاء لا يسجّله.
+   عند فتح `tiny8.bin` اختر **Tiny8 — tiny8** يدويًا.
    العنوان `0x0` صالح لعداد البرنامج. يعرض F5 أن قيمة `state->acc` أصبحت `0x2A`.
+
+**تسجيل إضافات الأطراف الخارجية**
 
 يحفظ التسجيل **مسارًا محليًا**. قد يعمل النص البرمجي المفعّل داخل عملية التحليل منذ
 مرحلة التعرّف على الملف، من دون بيئة معزولة. يمكنك تعطيله أو إلغاء تسجيله من المدير
@@ -193,7 +191,7 @@ python3 -c 'open("tiny-sub.bin", "xb").write(bytes.fromhex("10 29 21 01 ff"))'
 <!-- i18n-section: zenella -->
 ## مثال Zenella وحدوده
 
-يستخدم المحوّل [zenella.py](../../pluginsdk/python/examples/zenella.py) مفكك الترميز المرفق من [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) ‏(GPL-3.0-only). أبقِ المجلد [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) بجوار `examples` في حزمة Python SDK. سجّل المحوّل فقط، فلا حاجة إلى Binary Ninja.
+يستخدم المحوّل [zenella.py](../../plugins/architectures/zenella/zenella.py) مفكك الترميز المرفق من [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) ‏(GPL-3.0-only). أبقِ مجلد [decoder](../../plugins/architectures/zenella/NOTICE) بجانب المهايئ في `plugins/architectures/zenella`. لا حاجة إلى Binary Ninja. عند استخدام نسخة مثبّتة، اضبط `zen` على مسار الإضافة هذا بجوار مجلد SDK.
 
 افتح الأمثلة عبر **ملف ← فتح**. للتحديث المضمّن أدخل إزاحة الترويسة داخل الملف. افتح تقارير الجلسة للقراءة فقط من **الإضافات ← Zenella**. تُعرض الجداول كبيانات ويُمسح التقرير عند تغيير الملف.
 
@@ -207,15 +205,15 @@ python3 -c 'open("tiny-sub.bin", "xb").write(bytes.fromhex("10 29 21 01 ff"))'
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 في إضافتك تحدّد `roots` المداخل المسمّاة في نطاق مشترك و`data_base` أساس البيانات المخزّنة و`reports` النصوص. عند `graph_only=True` يعني غياب المدخل في `transfers` الاستمرار، وتعني `()` التوقف، ويحدّد الزوج هدف القفزة ثم عنوان المتابعة. يفعّل التلميح `configuration` الدالة `load_configured`.

@@ -9,10 +9,7 @@ LowIR 의미를 정의합니다. NeverD 코어에 새 CPU를 추가하지 않아
 한 번 등록하면 기존 워크벤치에서 파일을 열고 디스어셈블리를 보면서
 스페이스바로 제어 흐름 그래프를, F5로 의사 코드를 확인할 수 있습니다.
 
-CLI에서 `neverd arch`는 `--plugin`으로 지정한 Python 파일 하나만 불러옵니다.
-플러그인 디렉터리를 검색하거나 입력을 네이티브 실행 파일로 열지 않습니다.
-`--list`도 현재 사용자 권한으로 모듈을 가져옵니다. **코드를 먼저 검토하고
-신뢰하는 플러그인만 사용하세요.**
+`neverd arch`는 기본적으로 공식 플러그인 Zenella를 사용합니다. 다른 프로세서는 `--plugin`으로 신뢰하는 Python 파일 경로를 직접 지정하세요. `--list`만 사용해도 사용자 권한으로 코드가 실행됩니다. 디렉터리를 검색하지 않습니다.
 
 <!-- i18n-section: examples -->
 ## 두 예제 실행하기
@@ -28,22 +25,22 @@ CLI에서 `neverd arch`는 `--plugin`으로 지정한 Python 파일 하나만 �
 python3 scripts/build.py build-release --target neverd neverd-gui neverd-worker --parallel 4
 nd=build-release/bin/neverd
 sdk=build-release/bin/sdk/python
+zen=build-release/bin/plugins/architectures/zenella
 
 python3 -c 'open("tiny8.bin", "xb").write(bytes.fromhex("10 29 20 01 ff"))'
 "$nd" arch --plugin "$sdk/examples/tiny_arch.py" tiny8.bin
 
-python3 "$sdk/fixtures/architecture_demo.py" zen2-demo.bin
-zen="$sdk/examples/zenella.py"
-"$nd" arch --plugin "$zen" --list
-"$nd" arch --plugin "$zen" --view disasm zen2-demo.bin
-"$nd" arch --plugin "$zen" --view lowir zen2-demo.bin
-"$nd" arch --plugin "$zen" --view cfg zen2-demo.bin
-"$nd" arch --plugin "$zen" zen2-demo.bin
-"$nd" arch --plugin "$zen" --view report --json -o report.json zen2-demo.bin
+python3 "$zen/architecture_demo.py" zen2-demo.bin
+"$nd" arch --list
+"$nd" arch --view disasm zen2-demo.bin
+"$nd" arch --view lowir zen2-demo.bin
+"$nd" arch --view cfg zen2-demo.bin
+"$nd" arch zen2-demo.bin
+"$nd" arch --view report --json -o report.json zen2-demo.bin
 ```
 
 [Tiny8](../../pluginsdk/python/examples/tiny_arch.py)은 `acc`에 41을 넣고 1을 더한 뒤 반환합니다.
-[두 번째 예제](../../pluginsdk/python/fixtures/architecture_demo.py)는 **파서 테스트용 합성 데이터이며
+[두 번째 예제](../../plugins/architectures/zenella/architecture_demo.py)는 **파서 테스트용 합성 데이터이며
 CPU 업데이트 파일이 아닙니다**. `uc_1fc0`에서 `rdx = rax - 42`를 계산하고 결과가 0인지
 `uc_zf`에 기록합니다. 0이면 `rcx = rax ^ 0x55`, 아니면 `rcx = rax + 1`이 됩니다.
 계산 결과는 하위 64비트만 유지합니다. 반환값은 `rcx`가 아니라 상태 ABI의 완료 상태입니다.
@@ -60,10 +57,7 @@ CPU 업데이트 파일이 아닙니다**. `uc_1fc0`에서 `rdx = rax - 42`를 �
 <!-- i18n-section: workbench -->
 ## 워크벤치에서 예제 열기
 
-1. 같은 빌드의 NeverD에서 **플러그인 → 플러그인 관리자… → 프로세서 등록…**을 선택합니다.
-   `sdk/python/examples/zenella.py`를 골라 경로를 확인한 후 신뢰를 승인합니다.
-   GUI 프로세스 플러그인 매니페스트가 아닙니다. 생성한 샘플 파일만 있으면 됩니다.
-   별도 뷰어나 CLI 보고서는 필요 없습니다.
+1. Python을 지원하는 NeverD는 파일 형식을 식별할 때 함께 제공되는 Zenella를 자동으로 불러옵니다. 등록하거나 별도 뷰어를 열 필요가 없습니다. **플러그인 → 플러그인 관리자…**에서 끄거나 다시 켜면 다음에 파일을 열 때 반영됩니다.
 2. **파일 → 열기**에서 `zen2-demo.bin`을 선택합니다. 헤더에 따라
    **Zenella — amd_zen2_ucode**가 선택됩니다. 오프셋과 진입점은 기본값으로 둡니다.
    함수 목록에서 `uc_1fc0`을 열고 `0x380`의 `mov.q rcx, rax`를 확인합니다.
@@ -71,8 +65,11 @@ CPU 업데이트 파일이 아닙니다**. `uc_1fc0`에서 `rdx = rax - 42`를 �
    `0x3a4`로 분기합니다. **F5**로 현재 함수를 열면 한 경로에서 1을 더하고 다른 경로에서
    `0x55`와 XOR 연산을 합니다. 그래프와 의사 코드는 디스어셈블리 문자열을 해석하지 않고
    검증된 연산을 사용합니다. XOR 문에 커서를 놓고 **Tab**을 누르면 `0x3a4` 명령어로 돌아갑니다.
-4. `examples/tiny_arch.py`도 등록합니다. `tiny8.bin`을 열 때는 **Tiny8 — tiny8**을 직접
+4. 타사 프로세서 등록을 연습하려면 **플러그인 → 플러그인 관리자… → 프로세서 등록…**에서 `sdk/python/examples/tiny_arch.py`를 선택합니다. 파일 내용과 경로를 검토하고 신뢰할 수 있을 때만 승인하세요. 취소하면 등록되지 않습니다.
+   `tiny8.bin`을 열 때는 **Tiny8 — tiny8**을 직접
    선택합니다. `0x0`도 유효한 PC입니다. F5를 누르면 `state->acc`가 `0x2A`로 바뀝니다.
+
+**타사 플러그인 등록**
 
 등록 시 **로컬 경로**를 기억합니다. 활성화한 스크립트는 파일 식별 단계부터 분석 프로세스에서
 실행될 수 있으며 샌드박스로 격리되지 않습니다. 관리자에서 비활성화하거나 등록을 해제해도
@@ -186,7 +183,7 @@ Python에서 `plugin.analyze(data, view="report", ...)`는 사전을 반환합�
 <!-- i18n-section: zenella -->
 ## Zenella 예제의 범위와 한계
 
-어댑터 [zenella.py](../../pluginsdk/python/examples/zenella.py) 는 함께 제공되는 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 디코더(GPL-3.0-only)를 사용합니다. Python SDK에서 [neverd_zenella](../../pluginsdk/python/neverd_zenella/NOTICE) 디렉터리를 `examples`와 같은 위치에 두세요. 어댑터만 등록하면 되며 Binary Ninja는 필요 없습니다.
+어댑터 [zenella.py](../../plugins/architectures/zenella/zenella.py) 는 함께 제공되는 [Kaya Ercihan · Zenella v2.2.0](https://github.com/amd-zenith/zenella/tree/687d821f7670761a7512ee3bbe2d5e51b849a8d5) 디코더(GPL-3.0-only)를 사용합니다.[decoder](../../plugins/architectures/zenella/NOTICE) 폴더는 어댑터와 함께 `plugins/architectures/zenella`에 두세요. Binary Ninja는 필요하지 않습니다. 설치 버전에서는 SDK 디렉터리와 같은 위치에서 시작하는 이 플러그인 경로를 `zen`으로 지정하세요.
 
 **파일 → 열기**로 생성한 예제를 엽니다. 다른 파일에 포함되어 있다면 헤더의 파일 오프셋을 입력합니다. **플러그인 → Zenella**에서 현재 세션의 읽기 전용 보고서를 엽니다. 테이블은 데이터로 매핑하며 파일을 바꾸면 보고서가 지워집니다.
 
@@ -200,15 +197,15 @@ Python에서 `plugin.analyze(data, view="report", ...)`는 사전을 반환합�
 `layout=manual,split=31:31` · `base=auto|none|0x1f00` · `diagnostics=off`
 
 ```sh
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen1 zen1-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile prezen prezen-demo.bin
-python3 "$sdk/fixtures/architecture_demo.py" --profile zen5 zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:listing zen1-demo.bin
-"$nd" arch --plugin "$zen" --view cfg prezen-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:structure --json -o zen5.json zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:scan-boundary zen5-demo.bin
-"$nd" arch --plugin "$zen" --view plugin:flow zen5-demo.bin
-"$nd" arch --plugin "$zen" --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen1 zen1-demo.bin
+python3 "$zen/architecture_demo.py" --profile prezen prezen-demo.bin
+python3 "$zen/architecture_demo.py" --profile zen5 zen5-demo.bin
+"$nd" arch --view plugin:listing zen1-demo.bin
+"$nd" arch --view cfg prezen-demo.bin
+"$nd" arch --view plugin:structure --json -o zen5.json zen5-demo.bin
+"$nd" arch --view plugin:scan-boundary zen5-demo.bin
+"$nd" arch --view plugin:flow zen5-demo.bin
+"$nd" arch --arch amd_zen5_ucode:layout=manual,split=31:31,base=none --view plugin:flow-detail zen5-demo.bin
 ```
 
 직접 플러그인을 작성할 때 공유 영역의 진입점은 `roots`, 저장 데이터는 `data_base`, 이름이 있는 텍스트는 `reports`에 지정합니다. `graph_only=True`이면 `transfers` 생략은 순차 진행, `()`는 중단, 쌍은 분기 대상과 다음 명령을 뜻합니다. `configuration` 힌트는 `load_configured`를 활성화합니다.

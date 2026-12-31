@@ -5,10 +5,12 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Query one explicitly selected processor plugin before native image loading.
+/// Query the bundled or explicitly selected processor plugin before native
+/// image loading.
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../common/BundledProcessor.h"
 #include "../NeverDCLI.h"
 
 #include "neverd/pipeline/Limits.h"
@@ -30,8 +32,13 @@ int runArchitecture() {
     WithColor::error() << Message << '\n';
     return 1;
   };
-  if (!sys::path::extension(ArchitecturePlugin.getValue())
-           .equals_insensitive(".py"))
+  const auto Plugin = ArchitecturePlugin.getNumOccurrences()
+                          ? ArchitecturePlugin.getValue()
+                          : tools::bundledZenella();
+  if (Plugin.empty() && !ArchitecturePlugin.getNumOccurrences())
+    return fail("Bundled Zenella is unavailable; use --plugin with a trusted "
+                "processor (.py)");
+  if (!sys::path::extension(Plugin).equals_insensitive(".py"))
     return fail("--plugin must name one trusted Python processor (.py)");
   if (ArchitectureList &&
       (!ArchitectureFile.empty() || ArchitectureView.getNumOccurrences() ||
@@ -76,7 +83,7 @@ int runArchitecture() {
   // Do not discover or execute any sibling or user-directory plugins.
   auto Session = neverd_session_create();
   SessionGuard Guard(Session);
-  if (!neverd_plugins_load_file(Session, ArchitecturePlugin.getValue().c_str()))
+  if (!neverd_plugins_load_file(Session, Plugin.c_str()))
     return fail(takeLastError(Session));
   neverd_plugins_init(Session);
   if (auto Error = takeLastError(Session); !Error.empty())

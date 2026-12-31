@@ -3183,7 +3183,7 @@ SYNCHRONIZED_GUIDES = (
 )
 GUIDE_SECTION_CONTRACTS = {
     ("architecture-plugins", "workbench"): (
-        "sdk/python/examples/zenella.py", "zen2-demo.bin", "uc_1fc0", "0x3a4", "tiny8.bin",
+        "sdk/python/examples/tiny_arch.py", "zen2-demo.bin", "uc_1fc0", "0x3a4", "tiny8.bin",
     ),
     ("architecture-plugins", "authoring"): (
         "ArchitecturePlugin", "probe(data)", "load(data, architecture)", "decode(window, pc)",
@@ -3193,6 +3193,7 @@ GUIDE_SECTION_CONTRACTS = {
         "neverd_function_disasm_json", "neverd_cfg_json", "neverd_decompile",
     ),
     ("architecture-plugins", "zenella"): (
+        "plugins/architectures/zenella",
         "amd_zen1_ucode", "amd_zen2_ucode", "amd_zen5_ucode", "amd_prezen_ucode",
     ),
     ("source-patching", "compiler"): (

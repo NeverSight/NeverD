@@ -43,6 +43,13 @@ std::filesystem::path manifestPath(const QString &Path) {
 }
 } // namespace
 
+void PluginServices::setBundledZenella(const QString &Path) {
+  if (BundledZenella == Path)
+    return;
+  BundledZenella = Path;
+  emit pluginsChanged();
+}
+
 PluginServices::PluginServices(Session &Session)
     : Project(Session), Jobs(QDir(QStandardPaths::writableLocation(
                                       QStandardPaths::AppLocalDataLocation))

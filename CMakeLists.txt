@@ -198,6 +198,9 @@ endif()
 
 if(NEVERD_BUILD_SHARED)
     add_subdirectory(lib/sdk)
+    if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
+        add_subdirectory(plugins/architectures/zenella)
+    endif()
 endif()
 
 # --- Tools ---
