@@ -5791,7 +5791,10 @@ MedLLVMEmitter::traceTableBaseConst(const MedVar &V, int Depth, bool *SawLoad,
       return std::nullopt;
     auto Addr = traceTableBaseConst(Def->Inputs[0], Depth + 1, SawLoad,
                                     OriginSize, SawArithmetic);
-    if (!Addr)
+    // A PE header read observes the running image. Even when the loader
+    // maps the file headers read-only, folding e_lfanew here would rebase
+    // __ImageBase plus that offset onto a copy of the input headers.
+    if (!Addr || Img->imageBaseOffset(*Addr))
       return std::nullopt;
     const auto *Seg = Img->getSegmentFor(*Addr);
     if (!Seg || Seg->isWritable() || Seg->Data.empty())
