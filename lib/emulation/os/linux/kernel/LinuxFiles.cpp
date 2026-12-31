@@ -98,6 +98,9 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return renameFile(AtCurrentDirectory, A0, AtCurrentDirectory, A1, Result);
   case ServiceKind::RenameAt:
     return renameFile(A0, A1, A2, A3, Result);
+  case ServiceKind::Truncate:
+  case ServiceKind::Ftruncate:
+    return truncateFile(Kind, A0, A1, Result);
   case ServiceKind::Close:
     return close(A0, Result);
   case ServiceKind::CloseRange:

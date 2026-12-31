@@ -411,17 +411,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
       return unsupported(Result,
                          "memory-file write requires an explicit reservation");
     auto &Object = mutableFile(*Identity);
-    if (Flags & OpenTruncate) {
-      if (!touchWrite(Object, Result))
-        return std::optional<uint64_t>();
-      Object.Bytes.clear();
-      Object.Changed = true;
-      Object.AllocatedPages.clear();
-      if (Object.Metadata) {
-        Object.Metadata->Size = 0;
-        Object.Metadata->Blocks = 0;
-      }
-    }
+    if ((Flags & OpenTruncate) && !resizeFile(Object, 0, Result))
+      return std::optional<uint64_t>();
   }
   llvm::ArrayRef<uint8_t> Bytes;
   const LinuxFileMetadata *Metadata = nullptr;

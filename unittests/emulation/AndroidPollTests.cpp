@@ -203,6 +203,27 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
+  selectFixture("truncate");
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c',
+                                                    'd', 'e', 'f'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("truncate_io", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    if (Route >= 2) {
+      for (auto Name : {Route == 2 ? "truncate" : "truncate64",
+                        Route == 2 ? "ftruncate" : "ftruncate64"})
+        EXPECT_TRUE(std::any_of(R.NativeCalls.begin(), R.NativeCalls.end(),
+                                [&](const auto &C) { return C.Name == Name; }));
+    }
+  }
+}
+
 TEST_P(AndroidPoll, ResourceAndPolicyQueriesPreserveBionicErrno) {
   selectFixture("system");
   Options.StackSize = 524288;

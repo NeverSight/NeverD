@@ -269,6 +269,10 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 属性值每个字节对应的两位十六进制字符，以及查询和列表中名称的 UTF-8 字节，计入 Linux 文件数据预算。引号、转义开销和空白仍计入 64 KiB 的元数据限额。
 
+[`truncate` 和 `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196) 可按路径或可写描述符设置普通来宾文件的字节长度。调用号在 x86-64 上为 76 和 77，在 arm64 上为 45 和 46。两种架构的 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 也支持 `truncate64` 和 `ftruncate64`。缩短会丢弃尾部数据，再次扩展时读到零。所有已打开的文件都保留原游标，即使游标已经越过文件尾。
+
+负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
+
 对普通来宾文件，`pread64`、`pwrite64` 使用一个缓冲区，`preadv`、`pwritev` 使用与 `readv`、`writev` 相同的向量导入规则。显式偏移以字节为单位，部分传输也不会移动通过 `dup` 共享的文件游标。以 `O_APPEND` 打开的文件仍从文件尾写入。写入需要 `write_limit`。负偏移会在查询描述符前返回 `EINVAL`，管道返回 `ESPIPE`。
 
 [`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 目前仅支持零标志。偏移为 `-1` 时使用普通 `readv`、`writev`，传输后会更新普通文件的共享游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。非零标志会以 `unsupported_service` 停止。[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。

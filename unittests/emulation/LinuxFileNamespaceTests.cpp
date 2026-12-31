@@ -2119,6 +2119,103 @@ TEST_P(LinuxFileNamespace, VectoredWritesShareObjectBytesAndAppendCursors) {
   EXPECT_NE(Report.Diagnostic.find("invalidated"), std::string::npos);
 }
 
+TEST_P(LinuxFileNamespace, TruncateSharesSparseExtentsAndWriteMetadata) {
+  trackWrites();
+  const auto FD = open("/files/data", 2), Reader = open("/files/data");
+  auto Expected = stat(Reader);
+  auto Check = [&](uint64_t Size, uint64_t Blocks, uint64_t Seconds) {
+    llvm::support::endian::write64le(Expected.data() + 48, Size);
+    llvm::support::endian::write64le(Expected.data() + 64, Blocks);
+    for (unsigned Offset : {88u, 104u}) {
+      llvm::support::endian::write64le(Expected.data() + Offset, Seconds);
+      llvm::support::endian::write64le(Expected.data() + Offset + 8, 123);
+    }
+    EXPECT_EQ(stat(Reader), Expected);
+  };
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 8189, 0), 8189u);
+  ASSERT_EQ(call(ServiceKind::Truncate, Base, 8192), 0u);
+  Check(8192, 8, 100);
+  llvm::cantFail(cpu().write(Base + 512, {'Z'}));
+  ASSERT_EQ(call(ServiceKind::PWrite, FD, Base + 512, 1, 4096), 1u);
+  Check(8192, 16, 100);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 4097), 0u);
+  Check(4097, 16, 100);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 4096), 0u);
+  Check(4096, 8, 100);
+  Options.LinuxTime->Clocks[0] = {101, 123};
+  ASSERT_EQ(call(ServiceKind::Truncate, Base, 4096), 0u);
+  Check(4096, 8, 101);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 8192), 0u);
+  ASSERT_EQ(call(ServiceKind::PRead, Reader, Base + 512, 1, 4096), 1u);
+  EXPECT_EQ(bytes(Base + 512, 1), (std::vector<uint8_t>{0}));
+  Check(8192, 8, 101);
+  ASSERT_EQ(call(ServiceKind::Truncate, Base, 0), 0u);
+  Check(0, 0, 101);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 8189u);
+}
+
+TEST_P(LinuxFileNamespace, TruncateRefusalsLeaveTheInodeAndCursorIntact) {
+  trackWrites();
+  const auto FD = open("/files/data", 2);
+  const auto Before = stat(FD);
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 1, 0), 1u);
+  EXPECT_FALSE(call(ServiceKind::Truncate, Base, 8193));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::Ftruncate, FD, UINT64_C(1) << 32));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  Options.LinuxTime.reset();
+  EXPECT_FALSE(call(ServiceKind::Ftruncate, FD, 0));
+  EXPECT_NE(Report.Diagnostic.find("clock"), std::string::npos);
+  EXPECT_EQ(stat(FD), Before);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 1u);
+  ASSERT_EQ(call(ServiceKind::PRead, FD, Base + 512, 3, 0), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
+TEST_P(LinuxFileNamespace, TruncateRequiresAnExplicitReservation) {
+  Options.LinuxFiles->WriteLimits.clear();
+  const auto FD = open("/files/data");
+  const auto Before = stat(FD);
+  EXPECT_FALSE(call(ServiceKind::Truncate, Base, 0));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Ftruncate, FD, 0), uint64_t(-22));
+  EXPECT_EQ(stat(FD), Before);
+}
+
+TEST_P(LinuxFileNamespace, TruncateSeparatesARenamedFileFromItsReplacement) {
+  enableFileCreation(Options, "/files/data", 8);
+  llvm::cantFail(linux_model::validateFileOptions(*Options.LinuxFiles));
+  const auto Old = open("/files/data", 2);
+  const char Backup[] = "/files/backup";
+  llvm::cantFail(cpu().write(
+      Base + 128,
+      llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(Backup),
+                              sizeof(Backup))));
+  ASSERT_EQ(call(ServiceKind::Rename, Base, Base + 128), 0u);
+  EXPECT_EQ(call(ServiceKind::Truncate, Base, 0), uint64_t(-2));
+  ASSERT_EQ(call(ServiceKind::OpenAt, uint64_t(-100), Base, 0102, 0400), 4u);
+  EXPECT_EQ(call(ServiceKind::Truncate, Base, 1), uint64_t(-13));
+  // Creation already granted write access to this open description.
+  ASSERT_EQ(call(ServiceKind::Ftruncate, 4, 7), 0u);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, Old, 2), 0u);
+  ASSERT_EQ(call(ServiceKind::Read, Old, Base + 512, 8), 2u);
+  EXPECT_EQ(bytes(Base + 512, 2), (std::vector<uint8_t>{'a', 'b'}));
+  ASSERT_EQ(call(ServiceKind::Read, 4, Base + 512, 8), 7u);
+  EXPECT_EQ(bytes(Base + 512, 7), (std::vector<uint8_t>(7, 0)));
+}
+
+TEST_P(LinuxFileNamespace, TruncateDistinguishesPipesFromUnspecifiedStreams) {
+  EXPECT_EQ(call(ServiceKind::Ftruncate, 0, 2), uint64_t(-22));
+  EXPECT_FALSE(call(ServiceKind::Ftruncate, 1, 2));
+  auto &Pipe = Options.LinuxFiles->StreamMetadata[1];
+  Pipe.Mode = 0010600;
+  Pipe.BlockSize = 4096;
+  llvm::cantFail(linux_model::validateFileOptions(*Options.LinuxFiles));
+  auto Alias = call(ServiceKind::Dup, 1);
+  ASSERT_TRUE(Alias);
+  EXPECT_EQ(call(ServiceKind::Ftruncate, *Alias, 0), uint64_t(-22));
+}
+
 TEST_P(LinuxFileNamespace, VectoredPayloadFaultsRetainPrefixAndLiveMetadata) {
   trackWrites();
   const auto FD = open("/files/data", 2), Alias = *call(ServiceKind::Dup, FD),

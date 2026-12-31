@@ -69,6 +69,93 @@ bool LinuxFiles::touchWrite(MutableFile &File, ProcessResult &Result) {
   File.Metadata->ChangeTime = *Now;
   return true;
 }
+
+// File length belongs to the inode. Leave every open description's cursor
+// unchanged, even if it now points past EOF. Growth creates a sparse hole.
+bool LinuxFiles::resizeFile(MutableFile &File, uint64_t Length,
+                            ProcessResult &Result) {
+  if (!touchWrite(File, Result))
+    return false;
+  File.Bytes.resize(Length, 0);
+  File.Changed = true;
+  if (File.Metadata) {
+    auto &Pages = File.AllocatedPages;
+    Pages.erase(Pages.lower_bound((Length + 4095) / 4096), Pages.end());
+    File.Metadata->Size = Length;
+    File.Metadata->Blocks = Pages.size() * 8;
+  }
+  return true;
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
+                         ProcessResult &Result) {
+  using Reply = std::optional<uint64_t>;
+  if (Length > MaxSignedIOSize)
+    return Reply(uint64_t(0) - InvalidArgument);
+
+  const std::string *Identity = nullptr;
+  if (Kind == ServiceKind::Ftruncate) {
+    auto I = Descriptors.find(uint32_t(Target));
+    if (I == Descriptors.end())
+      return Reply(uint64_t(0) - BadDescriptor);
+    if (const auto *S = std::get_if<Stream>(I->second.get())) {
+      if (*S == Stream::Input || streamMetadata(*S))
+        return Reply(uint64_t(0) - InvalidArgument);
+      return unsupported(Result, "ftruncate requires a modeled file type");
+    }
+    const auto *F = std::get_if<OpenFile>(I->second.get());
+    if (!F || !(F->Flags & 3))
+      return Reply(uint64_t(0) - InvalidArgument);
+    Identity = &F->Path;
+  } else {
+    auto Imported = readPath(Target);
+    if (!Imported)
+      return Imported.takeError();
+    if (const auto *Error = std::get_if<uint32_t>(&*Imported))
+      return Reply(uint64_t(0) - *Error);
+    auto [Path, Error] =
+        walkPath(std::get<std::string>(*Imported), AtCurrentDirectory, Result);
+    if (!Path)
+      return Error;
+    Path->Name = procPath(Path->Name);
+    switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
+    case PathKind::Missing:
+      return Reply(uint64_t(0) - NoEntry);
+    case PathKind::NotDirectory:
+      return Reply(uint64_t(0) - NotDirectory);
+    case PathKind::Directory:
+      return Reply(uint64_t(0) - IsDirectory);
+    case PathKind::Device:
+      return Reply(uint64_t(0) - InvalidArgument);
+    case PathKind::SymbolicLink:
+    case PathKind::LinkTraversal:
+      return unsupported(Result, FileLinkTraversal);
+    case PathKind::ProcFile:
+    case PathKind::UnmodeledProc:
+      return unsupported(Result, "proc truncation is unmodeled");
+    case PathKind::File:
+      break;
+    }
+    Identity = fileIdentity(Path->Name);
+    assert(Identity && "resolved regular file lost its identity");
+    if (CreatedFileLimits.contains(*Identity) &&
+        !(metadataPermissions(*fileMetadata(*Identity)) & 2))
+      return Reply(uint64_t(0) - AccessDenied);
+  }
+
+  const auto Limit = fileWriteLimit(*Identity);
+  if (!Limit)
+    return unsupported(Result,
+                       "memory-file write requires an explicit reservation");
+  if (Length > *Limit)
+    return unsupported(Result,
+                       "memory-file truncation exceeds explicit reservation");
+  if (!resizeFile(mutableFile(*Identity), Length, Result))
+    return Reply();
+  return Reply(0);
+}
+
 void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
                                       uint64_t Size) {
   if (!File.Metadata || !Size)

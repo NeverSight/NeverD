@@ -383,6 +383,11 @@ private:
   bool tracksFileMetadata(const std::string &Identity) const;
   const LinuxFileMetadata *fileMetadata(const std::string &Path) const;
   bool touchWrite(MutableFile &File, ProcessResult &Result);
+  bool resizeFile(MutableFile &File, uint64_t Length, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> truncateFile(ServiceKind Kind,
+                                                       uint64_t Target,
+                                                       uint64_t Length,
+                                                       ProcessResult &Result);
   void allocateWrittenPages(MutableFile &File, uint64_t Begin, uint64_t Size);
   llvm::ArrayRef<uint8_t> fileBytes(const OpenFile &File) const;
   std::optional<std::string> descriptorPath(uint32_t FD) const;

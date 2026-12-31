@@ -1291,12 +1291,24 @@ EEXIST before truncation. Creating absent objects requires the separate grant
 below. `O_CREAT | O_DIRECTORY` also stops
 explicitly because its behavior depends on the Linux release.
 
+Use [`truncate` and `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196)
+to set the byte length of a regular guest file by path or writable descriptor.
+The raw numbers are 76 and 77 on x86-64, 45 and 46 on arm64. Both
+[API 28 Bionic profiles](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
+also accept the names with and without the `64` suffix. The signed length
+must be nonnegative and fit the file's `write_limit`. Growth reads as zeroes.
+Shrinking discards bytes, including when the file is extended again. All open
+descriptions retain their offsets, even beyond the new end. A negative length
+returns `EINVAL` before looking up the path or descriptor. A read-only
+descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
+directory path returns `EISDIR`. Exceeding the reserved extent stops with
+`unsupported_service` before changing bytes or metadata.
+
 Without an explicit `track_write_metadata` provider, any write or truncation
 invalidates captured stat observations. A later stat
 stops rather than returning stale size, block counts or timestamps. The known
-filesystem block size remains usable for stdio buffer selection. Vectored
-mutable-file writes, regular file mappings, truncate syscalls and general
-permission changes remain unmodeled. An explicit
+filesystem block size remains usable for stdio buffer selection. Mappings
+of mutable files and general permission changes remain unmodeled. An explicit
 [metadata provider](linux-live-proc.md#metadata-after-regular-file-writes) can
 maintain complete size, sparse allocation and virtual timestamps after writes.
 Captured stdout/stderr keep their existing bounded output semantics.

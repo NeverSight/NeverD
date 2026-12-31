@@ -654,6 +654,19 @@ TEST_P(LinuxPIDFDProcess, PositionedFileIOPreservesSharedCursors) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c',
+                                                    'd', 'e', 'f'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('x', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, ResourceAndPolicyQueriesUseTheLP64ABI) {
   Options.StackSize = 524288;
   Options.LinuxFiles->DescriptorLimit = 19;

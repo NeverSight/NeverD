@@ -250,8 +250,11 @@ before a write or truncation needs its timestamp.
 Successful writes update size and count only allocated 4 KiB pages. A seek past
 EOF followed by a write creates zero-filled holes without charging their pages;
 overwriting an allocated page does not charge it twice. O_TRUNC clears content
-and allocation, updates mtime/ctime and leaves other open cursors intact. All
-opens, dup aliases, fstat and pathname fstatat observe the same complete object.
+and allocation, updates mtime/ctime and leaves other open cursors intact.
+`truncate` and `ftruncate` use the same size and timestamp tracking. Growth
+allocates no pages, and shrinking drops only pages entirely beyond the new
+end. A successful request for the current length still updates mtime/ctime.
+All opens, dup aliases, fstat and pathname fstatat observe the same object.
 Device/inode, mode, ownership, link count, block-size and noatime atime are kept;
 mtime/ctime use the same virtual realtime owner as clock_gettime.
 
