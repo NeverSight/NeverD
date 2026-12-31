@@ -2019,11 +2019,38 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
   // is not its only way in.  Moving the pad's code to that jump would leave
   // its address with no code.
   const std::set<va_t> DispatcherEntries = dispatcherEntries();
-  bool Dirty = hoistTryExitJumps(Func.Body, DispatcherEntries);
+  // Most functions need only a few of the late rewrites. Look for their
+  // prerequisites together before building each pass's label and use maps.
+  // A rewrite can introduce another kind of statement. Once one succeeds,
+  // run the rest of that round unconditionally and inspect the new body at
+  // the start of the next round.
+  const auto Inspect = [&] {
+    struct Kinds {
+      bool Jump = false;
+      bool Loop = false;
+      bool Switch = false;
+      bool Block = false;
+      bool Try = false;
+    } Has;
+    walkStmts(std::as_const(Func.Body), [&](const HighStmt &S) {
+      Has.Jump |= S.Kind == StmtKind::Goto;
+      Has.Loop |= S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile ||
+                  S.Kind == StmtKind::For;
+      Has.Switch |= S.Kind == StmtKind::Switch;
+      Has.Block |= S.Kind == StmtKind::Block;
+      Has.Try |= S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
+                 S.Kind == StmtKind::ItaniumTry;
+    });
+    return Has;
+  };
+  auto Has = Inspect();
+  bool Dirty = Has.Try && hoistTryExitJumps(Func.Body, DispatcherEntries);
   // Cases that only jump to the same tail become one case first; copying
   // the tail into each of them would multiply it.
-  Dirty |= groupSwitchCases(Func.Body, DispatcherEntries);
-  Dirty |= duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
+  Dirty |=
+      (Dirty || Has.Switch) && groupSwitchCases(Func.Body, DispatcherEntries);
+  Dirty |= (Dirty || Has.Jump) &&
+           duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
                                      DispatcherEntries);
   // Region splices nest whole multi-block regions, so they run only after
   // the local rewrites have settled.  The late rewrites can leave new jumps
@@ -2037,20 +2064,26 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
     if (Phase != 0 && Dirty) {
       RunDCE();
       Dirty = false;
+      Has = Inspect();
     }
     if (Phase >= 2) {
-      bool Rewritten;
+      bool Rewritten = false;
       if (Phase == 3)
-        Rewritten = loopifyBackwardGotos(Func.Body);
+        Rewritten = Has.Jump && loopifyBackwardGotos(Func.Body);
       else if (Phase == 5) {
         // A switch first takes the exit most of its jumps go to as what
         // follows it, so those jumps become its breaks.
-        Rewritten = busiestExitFollowsTheSwitch(Func.Body, DispatcherEntries);
-        Rewritten |= breakToTheLoopFollow(Func.Body, DispatcherEntries);
-      } else
+        if (Has.Switch)
+          Rewritten = busiestExitFollowsTheSwitch(Func.Body, DispatcherEntries);
+        // An arm jumping past the rest of a list can form an else even
+        // without a containing loop or switch.
+        if (Has.Jump || Has.Switch || Has.Loop)
+          Rewritten |= breakToTheLoopFollow(Func.Body, DispatcherEntries);
+      } else if (Has.Jump) {
         Rewritten = duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
-                                              DispatcherEntries) |
-                    duplicateSmallJumpTails(Func.Body, DispatcherEntries);
+                                              DispatcherEntries);
+        Rewritten |= duplicateSmallJumpTails(Func.Body, DispatcherEntries);
+      }
       // The last phase always runs its rounds: the dead-code cleanup above
       // can leave a jump that now just falls through.
       if (!Rewritten && Phase != 5)
@@ -2061,28 +2094,31 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
          Round < ::neverd::limits::ir::
                      kMedToHighMedToHighConverterReduceLateGotosRoundLimit;
          ++Round) {
-      const bool Grouped =
-          groupSwitchCases(Func.Body, DispatcherEntries) |
-          dropJumpsToTheNextStatement(Func.Body, DispatcherEntries) |
-          hoistTryExitJumps(Func.Body, DispatcherEntries) |
-          (Phase != 0 &&
-           rotateLoopsToTheirEntry(Func.Body, DispatcherEntries)) |
-          (Phase != 0 && hoistLoopExitTests(Func.Body, DispatcherEntries)) |
-          (Phase != 0 &&
-           moveLoopTailsToTheirBreak(Func.Body, DispatcherEntries)) |
-          (Phase != 0 &&
-           moveSwitchTailsToTheirExit(Func.Body, DispatcherEntries)) |
-          (Phase != 0 &&
-           absorbSwitchRangeGuards(Func.Body, DispatcherEntries)) |
-          (Phase != 0 &&
-           unwrapLoopsThatNeverRepeat(Func.Body, DispatcherEntries)) |
-          (Phase != 0 && LateJoinSink &&
-           sinkJoinDefaultsLate(Func, DispatcherEntries)) |
-          (Phase != 0 && hoistLoopEntryLabels(Func.Body)) |
-          (Phase != 0 && flattenBlocks(Func.Body, DispatcherEntries)) |
-          (Phase != 0 &&
-           loopifyTrailingArmBodies(Func.Body, DispatcherEntries)) |
-          (Phase != 0 && hoistSharedArmTails(Func.Body, DispatcherEntries));
+      if (Dirty)
+        Has = Inspect();
+      bool Grouped = false;
+      const auto Apply = [&](bool Possible, auto Rewrite) {
+        if (Grouped || Possible)
+          Grouped |= Rewrite(Func.Body, DispatcherEntries);
+      };
+      Apply(Has.Switch, groupSwitchCases);
+      Apply(Has.Jump, dropJumpsToTheNextStatement);
+      Apply(Has.Try, hoistTryExitJumps);
+      if (Phase != 0) {
+        Apply(Has.Loop, rotateLoopsToTheirEntry);
+        Apply(Has.Loop, hoistLoopExitTests);
+        Apply(Has.Loop, moveLoopTailsToTheirBreak);
+        Apply(Has.Switch, moveSwitchTailsToTheirExit);
+        Apply(Has.Switch, absorbSwitchRangeGuards);
+        Apply(Has.Loop, unwrapLoopsThatNeverRepeat);
+        if (LateJoinSink)
+          Grouped |= sinkJoinDefaultsLate(Func, DispatcherEntries);
+        if (Grouped || Has.Loop)
+          Grouped |= hoistLoopEntryLabels(Func.Body);
+        Apply(Has.Block, flattenBlocks);
+        Apply(Has.Jump, loopifyTrailingArmBodies);
+        Apply(Has.Jump, hoistSharedArmTails);
+      }
       if (!reduceSingleUseGotos(Func.Body, /*SpliceRegions=*/Phase != 0,
                                 DispatcherEntries) &&
           !Grouped)
