@@ -17,6 +17,7 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
+#include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -853,16 +854,14 @@ struct InlineDispatch {
       }
       return false;
     }
-    if (Insn.id == ARM_INS_CMP && Src.type == ARM_OP_IMM &&
-        Src.imm >= static_cast<int>(limits::kMinJumpTableEntries - 1) &&
-        Src.imm < static_cast<int>(limits::kMaxJumpTableEntries)) {
+    if (const auto Guard = armIndexGuard(Insn)) {
       const bool Spilled = Previous == Step::Compare && Dst.reg == Index;
       Mode = State;
       Kind = Slots::Relative;
       if (!Spilled)
         Begin = At;
       Index = Dst.reg;
-      Count = static_cast<unsigned>(Src.imm) + 1;
+      Count = Guard->Count;
       Expected = State == InstructionMode::ARM && !Spilled ? Step::IndexGuard
                                                            : Step::Guard;
     } else if (Previous == Step::Address && Insn.id == ARM_INS_ADR &&
@@ -1174,7 +1173,112 @@ struct ThumbFrame {
   }
 };
 
+// The guard and the default must still describe the same immutable
+// table. An ADD enters instructions at the indexed slots, an LDR reads
+// data there. Validate the whole batch before retaining either evidence.
+bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
+                  std::vector<ModeAt> &Cases,
+                  const RelocationProvenanceIndex *Relocations,
+                  llvm::function_ref<bool(va_t)> Literal) {
+  const va_t End = D.Table + D.Count * sizeof(uint32_t);
+  const auto Bytes = End - D.Begin;
+  constexpr auto Overhang = sizeof(uint32_t) - 1;
+  const auto First = D.Begin < Overhang ? 0 : D.Begin - Overhang;
+  const auto *Sec = Img.getSectionFor(D.Begin);
+  const auto *Seg = Img.getSegmentFor(D.Begin);
+  if (End - 1 > UINT32_MAX || !Seg || Img.getSectionFor(End - 1) != Sec ||
+      !Img.readOnlyAfterRelocations(D.Begin, Bytes) ||
+      hasRelocationProvenanceIn(Img, First, End, Relocations) ||
+      overlapsRuntimeCallablePointerSlot(Img, D.Begin, Bytes, Relocations))
+    return false;
+  // A literal pool cannot displace an independently known code entry.
+  if (D.Kind == InlineDispatch::Slots::Addresses) {
+    const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
+    if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
+      return false;
+  }
+  const auto *Data = Img.readVA(D.Begin, Bytes);
+  if (!Data)
+    return false;
+  auto ValidTarget = [&](va_t Address) {
+    return (Address < D.Begin || Address >= End) &&
+           armExchangeTarget(Img, Address, D.Mode) &&
+           Img.getSegmentFor(Address) == Seg &&
+           Img.getSectionFor(Address) == Sec &&
+           Img.isCodeRange(Address, arm::kInsnSize) &&
+           Img.readVA(Address, arm::kInsnSize) && !Literal(Address);
+  };
+  auto Jump = [&](va_t Slot) {
+    if (Img.instructionModeAt(Slot, D.Mode) != D.Mode ||
+        !Img.isCodeRange(Slot, arm::kInsnSize) || Literal(Slot))
+      return false;
+    const auto B =
+        decodeDirectBranch(Arch::ARM, D.Mode, Data + (Slot - D.Begin),
+                           arm::kInsnSize, Slot, {.Jumps = true});
+    const auto Target = B ? B->target() : std::nullopt;
+    return Target && ValidTarget(*Target);
+  };
+  if (!Jump(D.Table - arm::kInsnSize))
+    return false;
+  for (va_t At = D.Table; At < End; At += sizeof(uint32_t)) {
+    va_t Target = At;
+    if (D.Kind == InlineDispatch::Slots::Branches) {
+      if (!Jump(At))
+        return false;
+    } else {
+      Target = readLE<uint32_t>(Data + (At - D.Begin));
+      if (!ValidTarget(Target))
+        return false;
+    }
+    Cases.emplace_back(Target, D.Mode);
+  }
+  return true;
+}
+
 } // namespace
+
+std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
+  if (!Compare.detail || Compare.id != ARM_INS_CMP)
+    return std::nullopt;
+  const auto &Arm = Compare.detail->arm;
+  if (Arm.cc < ARMCC_AL || Arm.op_count != 2 ||
+      Arm.operands[0].type != ARM_OP_REG || Arm.operands[1].type != ARM_OP_IMM)
+    return std::nullopt;
+  const auto Limit = Arm.operands[1].imm;
+  if (Limit < static_cast<int>(limits::kMinJumpTableEntries - 1) ||
+      Limit >= static_cast<int>(limits::kMaxJumpTableEntries))
+    return std::nullopt;
+  return ARMIndexGuard{Compare.address,
+                       static_cast<unsigned>(Arm.operands[0].reg),
+                       static_cast<unsigned>(Limit) + 1};
+}
+
+std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
+                                    const ARMIndexGuard &Guard,
+                                    const cs_insn &Transfer) {
+  if (Img.Arch != Arch::ARM || !Img.isELF() || Img.IsRelocatable ||
+      !Transfer.detail || Transfer.size != arm::kInsnSize ||
+      Guard.Address > UINT32_MAX || Guard.Address % arm::kInsnSize ||
+      Transfer.address != Guard.Address + arm::kInsnSize ||
+      Guard.Count < limits::kMinJumpTableEntries ||
+      Guard.Count > limits::kMaxJumpTableEntries)
+    return {};
+  InlineDispatch D;
+  D.Begin = Guard.Address;
+  D.Mode = InstructionMode::ARM;
+  D.Index = Guard.Register;
+  D.Count = Guard.Count;
+  if (!D.indexedPC(Transfer))
+    return {};
+  std::vector<ModeAt> Slots;
+  if (!indexedCases(Img, D, Slots, Img.ARMRelocations.get(),
+                    [](va_t) { return false; }))
+    return {};
+  std::vector<va_t> Targets;
+  for (auto [Address, Mode] : Slots)
+    Targets.push_back(Address);
+  return Targets;
+}
 
 struct ARMModeDiscovery::State {
   BinaryImage &Img;
@@ -1487,61 +1591,12 @@ struct ARMModeDiscovery::State {
                                                &*Relocations);
   }
 
-  // The guard and the default must still describe the same immutable
-  // table. An ADD enters instructions at the indexed slots, an LDR reads
-  // data there. Validate the whole batch before retaining either evidence.
-  bool indexedCases(const InlineDispatch &D, size_t Size,
-                    std::vector<ModeAt> &Cases) {
-    const va_t End = D.Table + Size;
-    const auto *Sec = Img.getSectionFor(D.Begin);
-    const auto *Seg = Img.getSegmentFor(D.Begin);
-    if (End - 1 > UINT32_MAX || !Seg || Img.getSectionFor(End - 1) != Sec ||
-        !fixedBytes(D.Begin, End - D.Begin))
-      return false;
-    // A literal pool cannot displace an independently known code entry.
-    if (D.Kind == InlineDispatch::Slots::Addresses) {
-      const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
-      if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
-        return false;
-    }
-    const auto *Data = Img.readVA(D.Begin, End - D.Begin);
-    if (!Data)
-      return false;
-    auto ValidTarget = [&](va_t Address) {
-      return (Address < D.Begin || Address >= End) &&
-             armExchangeTarget(Img, Address, D.Mode) &&
-             Img.getSegmentFor(Address) == Seg &&
-             Img.getSectionFor(Address) == Sec &&
-             Img.isCodeRange(Address, arm::kInsnSize) &&
-             Img.readVA(Address, arm::kInsnSize) &&
-             !Literals.overlaps(Address, Address + arm::kInsnSize);
-    };
-    auto Jump = [&](va_t Slot) {
-      if (Img.instructionModeAt(Slot, D.Mode) != D.Mode ||
-          !Img.isCodeRange(Slot, arm::kInsnSize) ||
-          Literals.overlaps(Slot, Slot + arm::kInsnSize))
-        return false;
-      const auto B =
-          decodeDirectBranch(Arch::ARM, D.Mode, Data + (Slot - D.Begin),
-                             arm::kInsnSize, Slot, {.Jumps = true});
-      const auto Target = B ? B->target() : std::nullopt;
-      return Target && ValidTarget(*Target);
-    };
-    if (!Jump(D.Table - arm::kInsnSize))
-      return false;
-    for (va_t At = D.Table; At < End; At += sizeof(uint32_t)) {
-      va_t Target = At;
-      if (D.Kind == InlineDispatch::Slots::Branches) {
-        if (!Jump(At))
-          return false;
-      } else {
-        Target = readLE<uint32_t>(Data + (At - D.Begin));
-        if (!ValidTarget(Target))
-          return false;
-      }
-      Cases.emplace_back(Target, D.Mode);
-    }
-    return true;
+  bool modeIndexedCases(const InlineDispatch &D, std::vector<ModeAt> &Cases) {
+    if (!Relocations)
+      Relocations.emplace(Img);
+    return indexedCases(Img, D, Cases, &*Relocations, [&](va_t At) {
+      return Literals.overlaps(At, At + arm::kInsnSize);
+    });
   }
 
   bool relativeCases(const InlineDispatch &D, size_t Size,
@@ -1572,7 +1627,7 @@ struct ARMModeDiscovery::State {
     Cases.reserve(D.Count);
     const bool Valid = D.Kind == InlineDispatch::Slots::Relative
                            ? relativeCases(D, Size, Cases)
-                           : indexedCases(D, Size, Cases);
+                           : modeIndexedCases(D, Cases);
     if (!Valid)
       return;
     if (D.Kind != InlineDispatch::Slots::Branches)

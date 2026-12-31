@@ -7,13 +7,17 @@
 /// Recovers constant and finite scalar targets before tail-call conversion.
 /// Unknown live-ins, mutable loads and partial writes never invent facts.
 
+#include "ARM/ARMIndexedTransfer.h"
 #include "LowScalarExpression.h"
 #include "LowScalarTargets.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -39,38 +43,91 @@ bool hasDeferredScalarRoots(const LowFunc &Func, Arch Architecture) {
 bool CFGBuilder::recoverComputedScalarBranches(const BinaryImage &Img,
                                                Decoder &Dec, LowFunc &Func,
                                                size_t &RemainingWork) {
-  if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+  const bool ARM = Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable;
+  if ((!ARM && Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
       hasDeferredScalarRoots(Func, Img.Arch))
     return false;
-  if (std::none_of(Insns.begin(), Insns.end(), [](const auto &Entry) {
+  auto Applicable = [ARM](const InsnRecord &R) {
+    return ARM ? R.Mode == InstructionMode::ARM && R.IsInstructionGuard &&
+                     R.IsCond && R.Size == arm::kInsnSize &&
+                     R.BranchTarget == R.Addr + arm::kInsnSize
+               : !R.IsCond;
+  };
+  if (std::none_of(Insns.begin(), Insns.end(), [&](const auto &Entry) {
         const auto &R = Entry.second;
         return R.ComputedScalarTargets ||
-               (R.IsBranch && R.IsIndirect && !R.IsCall && !R.IsCond &&
+               (R.IsBranch && R.IsIndirect && !R.IsCall && Applicable(R) &&
                 !R.IsRet && !R.RejectedComputedTargets &&
                 !R.RejectedScalarBranch && !R.ScalarBranchInput &&
                 R.JumpTableTargets.empty());
       }))
     return false;
-  const auto Targets = finiteScalarBranchTargets(Func, RemainingWork);
+  // Only an edge through the immediately preceding comparison can read
+  // its flags. Recheck the block boundary on every round as new entries
+  // can revoke that proof.
+  auto Indexed = [&](const InsnRecord &Rec) -> std::vector<va_t> {
+    const va_t At = Rec.Addr;
+    if (At < arm::kInsnSize || BlockStarts.count(At) || At == Func.Entry ||
+        PersistentCFGRoots.count(At) || RelocationCFGRootSources.count(At))
+      return {};
+    const va_t Before = At - arm::kInsnSize;
+    const auto It = Insns.find(Before);
+    if (It == Insns.end() || It->second.Mode != InstructionMode::ARM ||
+        It->second.Size != arm::kInsnSize || It->second.IsBranch ||
+        It->second.IsCall || It->second.IsInstructionGuard)
+      return {};
+    const auto *Bytes = Img.readVA(Before, 2 * arm::kInsnSize);
+    DecodedInsn Inst;
+    if (!Bytes || !Dec.selectMode(Img, Before, InstructionMode::ARM) ||
+        Dec.decodeOne(Bytes, arm::kInsnSize, Before, Inst) != arm::kInsnSize ||
+        !Inst.Raw)
+      return {};
+    const auto Guard = armIndexGuard(*Inst.Raw);
+    if (!Guard ||
+        Dec.decodeOne(Bytes + arm::kInsnSize, arm::kInsnSize, At, Inst) !=
+            arm::kInsnSize ||
+        !Inst.Raw)
+      return {};
+    const LowOp *Shift = detail::armIndexShift(Rec.Ops);
+    if (!Shift || Shift->Addr != At)
+      return {};
+    const auto Index = mapCapstoneReg(static_cast<arm_reg>(Guard->Register));
+    if (Index.Offset != Shift->Inputs[0].Offset ||
+        Index.Size != Shift->Inputs[0].Size)
+      return {};
+    if (Guard->Count > RemainingWork) {
+      RemainingWork = 0;
+      return {};
+    }
+    RemainingWork -= Guard->Count;
+    // Keep one entry per index. CFG construction coalesces shared edges.
+    return armIndexedTargets(Img, *Guard, *Inst.Raw);
+  };
+  const auto Targets =
+      ARM ? std::nullopt : finiteScalarBranchTargets(Func, RemainingWork);
   bool Changed = false;
   std::vector<va_t> Explore;
   for (auto &[Address, Rec] : Insns) {
-    if (!Rec.IsBranch || !Rec.IsIndirect || Rec.IsCall || Rec.IsCond ||
+    if (!Rec.IsBranch || !Rec.IsIndirect || Rec.IsCall || !Applicable(Rec) ||
         Rec.IsRet || Rec.RejectedComputedTargets || Rec.RejectedScalarBranch ||
         Rec.ScalarBranchInput ||
         (!Rec.ComputedScalarTargets && !Rec.JumpTableTargets.empty()))
       continue;
     std::vector<va_t> Values;
-    if (Targets)
+    if (ARM)
+      Values = Indexed(Rec);
+    else if (Targets)
       if (const auto Found = Targets->find(Address); Found != Targets->end())
         Values = Found->second;
-    // Singleton transfers belong to exact-branch recovery. This owner
-    // publishes switches with a runtime selector, not constant selectors
-    // whose code identity needs a different downstream binding.
+    // A singleton scalar belongs to exact-branch recovery. A guarded
+    // table can have multiple indices even when they share a label.
     const bool Valid =
         Values.size() > 1 &&
         std::all_of(Values.begin(), Values.end(), [&](va_t T) {
-          return T != InvalidVA && !isTailCallTarget(T) &&
+          // A case that saves LR for a nested call can resemble an
+          // entry. A symbol or an independently known callee still wins.
+          return T != InvalidVA &&
+                 !isTailCallTarget(T, /*IncludeBoundaryGuesses=*/!ARM) &&
                  Img.hasExecutableCodeOwnerRange(T, getInsnAlignment()) &&
                  Img.readVA(T, getInsnAlignment());
         });

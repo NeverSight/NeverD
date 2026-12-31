@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ARM/ARMIndexedTransfer.h"
 #include "JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
@@ -775,6 +776,24 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     if ((Rec.ScalarBranchInput || Rec.ComputedScalarTargets ||
          Rec.ValueDispatch) &&
         Rec.IsIndirect) {
+      if (Rec.ComputedScalarTargets && Rec.Mode == InstructionMode::ARM &&
+          Rec.IsInstructionGuard) {
+        // Only the taken path is in range. Compare the index instead of
+        // loading an address from the original image in generated code.
+        const auto *Shift = detail::armIndexShift(Rec.Ops);
+        if (!Shift) {
+          Func.AnalysisOnly = true;
+          continue;
+        }
+        JT.SelectorUseRefs.push_back({Shift->Addr, Shift->Seq, Shift->Opcode,
+                                      JumpTableSelectorUseRef::ValueRole::Input,
+                                      0, Shift->Inputs[0].Size});
+        JT.IndexDomainAuthenticated = true;
+        for (size_t I = 0; I < JT.Targets.size(); ++I)
+          JT.CaseLabels.push_back(static_cast<int64_t>(I));
+        Func.JumpTables.push_back(std::move(JT));
+        continue;
+      }
       JT.OriginalAddressSelector = Rec.ScalarBranchInput.has_value();
       JT.ValueDispatch = JT.MutatedUnsafe = Rec.ValueDispatch;
       // A jump through a relative table of this function's code adds the

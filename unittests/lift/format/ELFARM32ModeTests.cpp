@@ -4690,6 +4690,89 @@ alone:
   EXPECT_EQ(Functions[1]->Addr, Image->Entry + 8);
 }
 
+TEST_F(ELFARM32ModeTest, IndexedPCTransfersRetainTheDefaultAndSharedCases) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM mode fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  // The first case is the only path to the nested call. Two indices
+  // reach the same addition, which still consumes the original index.
+  for (bool Branches : {false, true}) {
+    const std::string Name = Branches ? "branches" : "addresses";
+    SCOPED_TRACE(Name);
+    const std::string Source =
+        std::string(".set branches, ") + (Branches ? "1" : "0") + R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+  cmp r0, #2
+.if branches
+  addls pc, pc, r0, lsl #2
+.else
+  ldrls pc, [pc, r0, lsl #2]
+.endif
+  b .Ldefault
+.if branches
+  b .Lfirst
+  b .Lother
+  b .Lother
+.else
+  .word .Lfirst, .Lother, .Lother
+.endif
+.Lfirst:
+  push {r4, lr}
+  bl .Lhidden
+  pop {r4, pc}
+.Lother:
+  add r0, r0, #20
+  bx lr
+.Ldefault:
+  mov r0, #3
+  bx lr
+.size _start,.-_start
+.type .Lhidden,%function
+.Lhidden:
+  mov r0, #42
+  bx lr
+.size .Lhidden,.-.Lhidden
+)";
+    auto Image = loadStrippedLinkedAssembly(Name, Source);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(Image->Sections.empty());
+    const auto Entry = "sub_" + llvm::utohexstr(Image->Entry);
+    const auto Binary = tmpFile(Name + "-stripped.elf");
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+      std::vector<std::string> Args{"decompile", Binary.string()};
+      if (LLVM)
+        Args.push_back("--llvm");
+      const auto C = exec(ndBin(), Args);
+      ASSERT_TRUE(C.ok()) << C.err;
+      ASSERT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+      const auto Output = tmpFile(Name + (LLVM ? "-llvm.c" : "-high.c"));
+      {
+        std::ofstream File(Output);
+        File << C.out << "\nint main(void) {\n  return " << Entry
+             << "(0) != 42 || " << Entry << "(1) != 21 || " << Entry
+             << "(2) != 22 || " << Entry << "(3) != 3 || " << Entry
+             << "(-1) != 3;\n}\n";
+      }
+      const auto Executable = tmpExecutable(Name + (LLVM ? "-llvm" : "-high"));
+      const auto Compiled =
+          exec(NEVERD_TEST_CLANG,
+               {"-std=c11", "-Werror=implicit-function-declaration", "-O0",
+                Output.string(), "-o", Executable.string()});
+      ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << C.out;
+      const auto Ran = exec(Executable.string(), {});
+      EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << C.out;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, DecompilesCallsAcrossARMAndThumbRegions) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";

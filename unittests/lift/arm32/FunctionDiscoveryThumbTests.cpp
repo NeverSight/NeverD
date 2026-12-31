@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -536,6 +537,119 @@ TEST(FunctionDiscoveryARM, IndexedARMTransfersNeedTheGuardAndEverySlot) {
     auto Thumb = indexedARMImage(OtherMode);
     Thumb.ARMCodeModeEntries.emplace(0x1024, InstructionMode::Thumb);
     Check("Thumb", std::move(Thumb));
+  }
+}
+
+TEST(FunctionDiscoveryARM, IndexedCasesUseOnlyTheTakenPath) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    auto Img = indexedARMImage(indexedARMCode(Branches));
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+    ASSERT_TRUE(F.DecodeFailureAddresses.empty());
+    ASSERT_EQ(F.JumpTables.size(), 1u);
+    const auto &Table = F.JumpTables.front();
+    EXPECT_EQ(Table.InsnAddr, 0x1004u);
+    EXPECT_FALSE(Table.ValueDispatch);
+    EXPECT_EQ(Table.Targets, Branches
+                                 ? std::vector<va_t>({0x100c, 0x1010, 0x1014})
+                                 : std::vector<va_t>({0x1018, 0x1024, 0x1024}));
+    EXPECT_EQ(Table.CaseLabels, std::vector<int64_t>({0, 1, 2}));
+    ASSERT_EQ(Table.SelectorUseRefs.size(), 1u);
+    EXPECT_EQ(Table.SelectorUseRefs.front().ExpectedOpcode, NdOp::INT_LEFT);
+    EXPECT_EQ(Table.SelectorUseRefs.front().InputNo, 0);
+    EXPECT_TRUE(Table.IndexDomainAuthenticated);
+    EXPECT_TRUE(Table.StorageRanges.empty());
+    EXPECT_TRUE(
+        std::any_of(F.Blocks.begin(), F.Blocks.end(),
+                    [](const auto &B) { return B.StartAddr == 0x1008; }));
+    EXPECT_TRUE(
+        std::any_of(F.Blocks.begin(), F.Blocks.end(),
+                    [](const auto &B) { return B.StartAddr == 0x1028; }));
+  }
+}
+
+TEST(FunctionDiscoveryARM, AddressSlotsKeepEveryIndexEvenWithOneDestination) {
+  auto Code = indexedARMCode(false);
+  Code[3] = Code[4];
+  auto Img = indexedARMImage(Code);
+  Img.Mode = InstructionMode::ARM;
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, 0x30));
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+  ASSERT_TRUE(F.DecodeFailureAddresses.empty());
+  ASSERT_EQ(F.JumpTables.size(), 1u);
+  const auto &Table = F.JumpTables.front();
+  EXPECT_EQ(Table.Targets, std::vector<va_t>({0x1024, 0x1024, 0x1024}));
+  EXPECT_EQ(Table.CaseLabels, std::vector<int64_t>({0, 1, 2}));
+  EXPECT_EQ(Table.SelectorUseRefs.size(), 1u);
+  EXPECT_TRUE(Table.IndexDomainAuthenticated);
+}
+
+TEST(FunctionDiscoveryARM, AddressSlotsRespectIndependentFunctionEntries) {
+  for (bool Guess : {false, true}) {
+    SCOPED_TRACE(Guess);
+    auto Img = indexedARMImage(indexedARMCode(false));
+    Img.Mode = InstructionMode::ARM;
+    auto &Symbol = Img.Symbols.emplace_back();
+    Symbol.Addr = 0x1018;
+    Symbol.IsFunc = true;
+    Symbol.IsBoundaryGuess = Guess;
+    Symbol.Name = Guess ? "sub_1018" : "another_function";
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+    EXPECT_EQ(F.JumpTables.size(), Guess ? 1u : 0u);
+    EXPECT_TRUE(F.ValueDispatches.empty());
+  }
+}
+
+TEST(FunctionDiscoveryARM, ABypassWithdrawsTheIndexedTargets) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    for (bool FromCase : {false, true}) {
+      SCOPED_TRACE(FromCase);
+      auto Code = indexedARMCode(Branches);
+      if (FromCase)
+        Code[9] = 0xeafffff6; // b 0x1004 from a newly discovered case
+      auto Img = indexedARMImage(Code);
+      Img.Mode = InstructionMode::ARM;
+      if (!FromCase) {
+        auto &Seg = Img.Segments.front();
+        Seg.VA -= sizeof(uint32_t);
+        Seg.Size += sizeof(uint32_t);
+        Seg.Data.insert(Seg.Data.begin(), sizeof(uint32_t), 0);
+        writeLE<uint32_t>(Seg.Data.data(), 0x1a000000); // bne 0x1004
+        Img.Entry = Img.Base = Seg.VA;
+        Img.ARMCodeModeEntries.emplace(Img.Entry, InstructionMode::ARM);
+      }
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+      EXPECT_TRUE(F.JumpTables.empty());
+      EXPECT_TRUE(F.ValueDispatches.empty());
+    }
+  }
+}
+
+TEST(FunctionDiscoveryARM, IndexedARMTransfersRejectOverlappingRelocations) {
+  for (bool Branches : {false, true}) {
+    for (va_t At : {0xffd, 0x1004, 0x1008, 0x1014}) {
+      SCOPED_TRACE(At);
+      auto Img = indexedARMImage(indexedARMCode(Branches));
+      Img.Mode = InstructionMode::ARM;
+      Img.Relocations.emplace_back().Address = At;
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+      EXPECT_TRUE(F.JumpTables.empty());
+      EXPECT_TRUE(F.ValueDispatches.empty());
+    }
   }
 }
 
