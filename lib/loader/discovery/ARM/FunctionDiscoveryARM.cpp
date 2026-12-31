@@ -17,6 +17,7 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
@@ -736,6 +737,7 @@ struct InlineDispatch {
   enum class Step {
     Idle,
     Compare,
+    IndexGuard,
     Guard,
     Reload,
     Address,
@@ -743,12 +745,46 @@ struct InlineDispatch {
     Add,
     Exchange
   };
+  enum class Slots { Relative, Addresses, Branches };
+  Slots Kind = Slots::Relative;
   Step Expected = Step::Idle;
   InstructionMode Mode = InstructionMode::Default;
   va_t Next = InvalidVA;
   va_t Begin = 0, Default = 0, Table = 0;
   unsigned Index = 0, Base = 0, Count = 0;
   int32_t SpillOffset = 0;
+
+  static bool wordScale(const cs_arm_op &Operand) {
+    return Operand.shift.type == ARM_SFT_LSL &&
+           Operand.shift.value == llvm::Log2_32(sizeof(uint32_t));
+  }
+
+  // A32 reads PC two words ahead. The word after the transfer is the
+  // default branch. On LS the value just compared selects a word at PC.
+  bool indexedPC(const cs_insn &Insn) {
+    const auto &Arm = Insn.detail->arm;
+    if (Arm.cc != ARMCC_LS || Arm.update_flags || Insn.detail->writeback ||
+        Arm.op_count < 2 || Arm.operands[0].type != ARM_OP_REG ||
+        Arm.operands[0].reg != ARM_REG_PC || Index == ARM_REG_PC ||
+        Index == ARM_REG_SP)
+      return false;
+    const auto &Src = Arm.operands[1];
+    if (Insn.id == ARM_INS_LDR && Arm.op_count == 2 && Src.type == ARM_OP_MEM &&
+        Src.mem.base == ARM_REG_PC && Src.mem.index == Index &&
+        !Src.subtracted && Src.mem.scale >= 0 && !Src.mem.disp &&
+        wordScale(Src)) {
+      Kind = Slots::Addresses;
+    } else if (Insn.id == ARM_INS_ADD && Arm.op_count == 3 &&
+               Src.type == ARM_OP_REG && Src.reg == ARM_REG_PC &&
+               Arm.operands[2].type == ARM_OP_REG &&
+               Arm.operands[2].reg == Index && wordScale(Arm.operands[2])) {
+      Kind = Slots::Branches;
+    } else {
+      return false;
+    }
+    Table = Insn.address + branch::ArmPCOffset;
+    return true;
+  }
 
   bool observe(const cs_insn &Insn, const InstructionFacts &F,
                InstructionMode State) {
@@ -759,7 +795,11 @@ struct InlineDispatch {
     const auto Previous = At == Next && Mode == State ? Expected : Step::Idle;
     Expected = Step::Idle;
     Next = At + Insn.size;
-    if (Previous == Step::Guard) {
+    if (Previous == Step::Guard || Previous == Step::IndexGuard) {
+      if (State == InstructionMode::ARM && indexedPC(Insn))
+        return true;
+      if (Previous == Step::IndexGuard)
+        return false;
       if (Insn.id == ARM_INS_B && Arm.cc == ARMCC_HI && F.Target != InvalidVA &&
           F.Target > Next) {
         Default = F.Target;
@@ -814,16 +854,17 @@ struct InlineDispatch {
       return false;
     }
     if (Insn.id == ARM_INS_CMP && Src.type == ARM_OP_IMM &&
-        (State == InstructionMode::Thumb ||
-         (Previous == Step::Compare && Dst.reg == Index)) &&
         Src.imm >= static_cast<int>(limits::kMinJumpTableEntries - 1) &&
         Src.imm < static_cast<int>(limits::kMaxJumpTableEntries)) {
+      const bool Spilled = Previous == Step::Compare && Dst.reg == Index;
       Mode = State;
-      if (Mode == InstructionMode::Thumb)
+      Kind = Slots::Relative;
+      if (!Spilled)
         Begin = At;
       Index = Dst.reg;
       Count = static_cast<unsigned>(Src.imm) + 1;
-      Expected = Step::Guard;
+      Expected = State == InstructionMode::ARM && !Spilled ? Step::IndexGuard
+                                                           : Step::Guard;
     } else if (Previous == Step::Address && Insn.id == ARM_INS_ADR &&
                Src.type == ARM_OP_IMM && Dst.reg != Index) {
       Base = Dst.reg;
@@ -833,8 +874,7 @@ struct InlineDispatch {
                !Insn.detail->writeback && Dst.reg == Index &&
                Src.type == ARM_OP_MEM && Src.mem.base == Base &&
                Src.mem.index == Index && !Src.subtracted &&
-               Src.mem.scale >= 0 && !Src.mem.disp &&
-               Src.shift.type == ARM_SFT_LSL && Src.shift.value == 2) {
+               Src.mem.scale >= 0 && !Src.mem.disp && wordScale(Src)) {
       Expected = Step::Add;
     } else if (Previous == Step::Add && Insn.id == ARM_INS_ADD &&
                Dst.reg == Base && Src.type == ARM_OP_REG && Src.reg == Index &&
@@ -1442,31 +1482,101 @@ struct ARMModeDiscovery::State {
     if (!Relocations)
       Relocations.emplace(Img);
     return !hasRelocationProvenanceIn(Img, Source, Source + Size,
-                                      &*Relocations);
+                                      &*Relocations) &&
+           !overlapsRuntimeCallablePointerSlot(Img, Source, Size,
+                                               &*Relocations);
+  }
+
+  // The guard and the default must still describe the same immutable
+  // table. An ADD enters instructions at the indexed slots, an LDR reads
+  // data there. Validate the whole batch before retaining either evidence.
+  bool indexedCases(const InlineDispatch &D, size_t Size,
+                    std::vector<ModeAt> &Cases) {
+    const va_t End = D.Table + Size;
+    const auto *Sec = Img.getSectionFor(D.Begin);
+    const auto *Seg = Img.getSegmentFor(D.Begin);
+    if (End - 1 > UINT32_MAX || !Seg || Img.getSectionFor(End - 1) != Sec ||
+        !fixedBytes(D.Begin, End - D.Begin))
+      return false;
+    // A literal pool cannot displace an independently known code entry.
+    if (D.Kind == InlineDispatch::Slots::Addresses) {
+      const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
+      if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
+        return false;
+    }
+    const auto *Data = Img.readVA(D.Begin, End - D.Begin);
+    if (!Data)
+      return false;
+    auto ValidTarget = [&](va_t Address) {
+      return (Address < D.Begin || Address >= End) &&
+             armExchangeTarget(Img, Address, D.Mode) &&
+             Img.getSegmentFor(Address) == Seg &&
+             Img.getSectionFor(Address) == Sec &&
+             Img.isCodeRange(Address, arm::kInsnSize) &&
+             Img.readVA(Address, arm::kInsnSize) &&
+             !Literals.overlaps(Address, Address + arm::kInsnSize);
+    };
+    auto Jump = [&](va_t Slot) {
+      if (Img.instructionModeAt(Slot, D.Mode) != D.Mode ||
+          !Img.isCodeRange(Slot, arm::kInsnSize) ||
+          Literals.overlaps(Slot, Slot + arm::kInsnSize))
+        return false;
+      const auto B =
+          decodeDirectBranch(Arch::ARM, D.Mode, Data + (Slot - D.Begin),
+                             arm::kInsnSize, Slot, {.Jumps = true});
+      const auto Target = B ? B->target() : std::nullopt;
+      return Target && ValidTarget(*Target);
+    };
+    if (!Jump(D.Table - arm::kInsnSize))
+      return false;
+    for (va_t At = D.Table; At < End; At += sizeof(uint32_t)) {
+      va_t Target = At;
+      if (D.Kind == InlineDispatch::Slots::Branches) {
+        if (!Jump(At))
+          return false;
+      } else {
+        Target = readLE<uint32_t>(Data + (At - D.Begin));
+        if (!ValidTarget(Target))
+          return false;
+      }
+      Cases.emplace_back(Target, D.Mode);
+    }
+    return true;
+  }
+
+  bool relativeCases(const InlineDispatch &D, size_t Size,
+                     std::vector<ModeAt> &Cases) {
+    const auto *Sec = Img.getSectionFor(D.Begin);
+    if (!Sec || !Sec->isExecutable() || !Sec->contains(D.Default) ||
+        D.Table + Size >= D.Default || !fixedBytes(D.Table, Size))
+      return false;
+    const auto *Data = Img.readVA(D.Table, Size);
+    if (!Data)
+      return false;
+    // Every slot must select same-mode code between the table and the default.
+    // A single contrary word withdraws the whole batch.
+    for (size_t I = 0; I < Size; I += sizeof(uint32_t)) {
+      const auto Target =
+          armExchangeTarget(Img, D.Table + readLE<uint32_t>(Data + I), D.Mode);
+      if (!Target || *Target < D.Table + Size || *Target >= D.Default)
+        return false;
+      Cases.emplace_back(*Target, D.Mode);
+    }
+    return true;
   }
 
   void followDispatch(const InlineDispatch &D, va_t Branch,
                       std::deque<ModeAt> &Pending) {
     const size_t Size = D.Count * sizeof(uint32_t);
-    const auto *Sec = Img.getSectionFor(D.Begin);
-    if (!Sec || !Sec->isExecutable() || !Sec->contains(D.Default) ||
-        D.Table + Size >= D.Default || !fixedBytes(D.Table, Size))
-      return;
-    const auto *Data = Img.readVA(D.Table, Size);
-    if (!Data)
-      return;
-    // Every slot must select same-mode code between the table and the default.
-    // A single contrary word withdraws the whole batch.
     std::vector<ModeAt> Cases;
     Cases.reserve(D.Count);
-    for (size_t I = 0; I < Size; I += sizeof(uint32_t)) {
-      const auto Target =
-          armExchangeTarget(Img, D.Table + readLE<uint32_t>(Data + I), D.Mode);
-      if (!Target || *Target < D.Table + Size || *Target >= D.Default)
-        return;
-      Cases.emplace_back(*Target, D.Mode);
-    }
-    FoundLiterals |= Literals.insert(D.Table, D.Table + Size);
+    const bool Valid = D.Kind == InlineDispatch::Slots::Relative
+                           ? relativeCases(D, Size, Cases)
+                           : indexedCases(D, Size, Cases);
+    if (!Valid)
+      return;
+    if (D.Kind != InlineDispatch::Slots::Branches)
+      FoundLiterals |= Literals.insert(D.Table, D.Table + Size);
     for (const auto &Case : Cases)
       if (Origins.try_emplace(Case, Branch).second)
         Pending.push_back(Case);
@@ -1682,9 +1792,9 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
   }
   const bool Continuing =
       Dispatch.Expected != InlineDispatch::Step::Idle && Cur == Dispatch.Next;
-  const bool Starting = Mode == InstructionMode::Thumb
-                            ? Insn->id == ARM_INS_CMP
-                            : Insn->id == ARM_INS_STR;
+  const bool Starting =
+      Insn->id == ARM_INS_CMP ||
+      (Mode == InstructionMode::ARM && Insn->id == ARM_INS_STR);
   if ((Starting || Continuing) && FollowTables && Img.isELF() &&
       !Img.IsRelocatable && Dispatch.observe(*Insn, F, Mode))
     Dispatches.try_emplace(Cur, Dispatch);
