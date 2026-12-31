@@ -1051,6 +1051,163 @@ bool containsNode(const ExprPtr &E, const ExprPtr &Needle) {
   return false;
 }
 
+TEST(HighExprSimplify, TruthConversionTestsEveryInputBit) {
+  for (uint16_t Bytes : {1, 2, 4, 8}) {
+    SCOPED_TRACE(Bytes);
+    const auto X = HighExpr::makeVar(tempOfSize(1, Bytes));
+    auto Not = [](const ExprPtr &A) {
+      return HighExpr::makeUnary(NdOp::BOOL_NOT, A);
+    };
+    const auto Truth = basicSimplified(Not(Not(X)));
+    ASSERT_EQ(Truth->Type->Size, 1);
+    for (uint64_t Input : {0ull, 1ull, 2ull, 255ull, 256ull, 0x10000ull,
+                           0x8000000000000000ull, ~0ull})
+      EXPECT_EQ(integerValue(Truth, Input),
+                uint64_t(!llvm::APInt(Bytes * 8, Input, false, true).isZero()));
+    for (uint64_t Bits : {0ull, 1ull, 2ull, 256ull, ~0ull}) {
+      const auto Literal =
+          HighExpr::makeConst(Bits, Bytes, ConstantAddressProvenance::Scalar);
+      const auto Inverted = basicSimplified(Not(Literal));
+      ASSERT_EQ(Inverted->Kind, ExprKind::Const);
+      EXPECT_EQ(Inverted->Type->Size, 1);
+      EXPECT_EQ(Inverted->ConstVal,
+                llvm::APInt(Bytes * 8, Bits, false, true).isZero());
+      EXPECT_EQ(Inverted->ConstProvenance, ConstantAddressProvenance::Scalar);
+    }
+  }
+}
+
+TEST(HighExprSimplify, TruthIdentitiesKeepReadsCallsAndTraps) {
+  auto X = HighExpr::makeVar(tempOfSize(1, 2));
+  auto Call = std::make_shared<HighExpr>();
+  Call->Kind = ExprKind::Call;
+  Call->Type = NdType::makeInt(2, false);
+  Call->CallTarget = "observe";
+  auto Load = std::make_shared<HighExpr>();
+  Load->Kind = ExprKind::Load;
+  Load->Type = Call->Type;
+  Load->Operands = {X};
+  auto Div = HighExpr::makeBinop(NdOp::INT_DIV, X, X);
+  auto Ordered = HighExpr::makeUnary(NdOp::INT_NOT, X);
+  Ordered->MemoryOrdering = NdMemoryOrdering::Acquire;
+  auto C = [](uint64_t Value, unsigned Bytes) {
+    return HighExpr::makeConst(Value, Bytes, ConstantAddressProvenance::Scalar);
+  };
+  for (const auto &Effect : {Call, Load, Div, Ordered}) {
+    const auto Flag = HighExpr::makeBinop(NdOp::INT_EQUAL, Effect, C(1, 2));
+    for (const auto &Expression :
+         {HighExpr::makeBinop(NdOp::INT_LESS, Effect, C(0, 2)),
+          HighExpr::makeBinop(NdOp::INT_EQUAL, Flag, C(255, 1)),
+          HighExpr::makeBinop(NdOp::INT_NOTEQUAL, C(255, 1), Flag),
+          HighExpr::makeBinop(NdOp::BOOL_AND, Flag, C(0, 1)),
+          HighExpr::makeBinop(NdOp::BOOL_OR, Flag, C(1, 1))}) {
+      const auto After = basicSimplified(Expression);
+      EXPECT_TRUE(containsNode(After, Effect)) << After->str();
+    }
+  }
+  for (uint64_t Address : {0u, 1u, 255u}) {
+    auto Pointer =
+        HighExpr::makeConst(Address, 1, ConstantAddressProvenance::DataAddress);
+    auto Flag = HighExpr::makeUnary(NdOp::BOOL_NOT, X);
+    for (NdOp Op : {NdOp::INT_LESS, NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL,
+                    NdOp::BOOL_OR, NdOp::BOOL_AND, NdOp::BOOL_XOR})
+      EXPECT_TRUE(containsNode(
+          basicSimplified(HighExpr::makeBinop(Op, Flag, Pointer)), Pointer));
+    EXPECT_TRUE(containsNode(
+        basicSimplified(HighExpr::makeUnary(NdOp::BOOL_NOT, Pointer)),
+        Pointer));
+  }
+}
+
+TEST(HighExprSimplify, TruthCombinationsUseTheLiteralWidthAndOperandOrder) {
+  for (uint16_t Bytes : {1, 2, 4, 8}) {
+    SCOPED_TRACE(Bytes);
+    auto X = HighExpr::makeVar(tempOfSize(1, Bytes));
+    auto Y = HighExpr::makeVar(tempOfSize(2, Bytes));
+    for (NdOp Op : {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL, NdOp::BOOL_OR,
+                    NdOp::BOOL_AND, NdOp::BOOL_XOR}) {
+      SCOPED_TRACE(static_cast<unsigned>(Op));
+      for (bool Left : {false, true})
+        for (unsigned Bits : {0u, 1u, 2u, 255u, 256u, 257u}) {
+          SCOPED_TRACE(Bits);
+          auto P = HighExpr::makeBinop(NdOp::INT_LESS, X, Y);
+          auto K =
+              HighExpr::makeConst(Bits, 1, ConstantAddressProvenance::Scalar);
+          auto E = HighExpr::makeBinop(Op, Left ? K : P, Left ? P : K);
+          const auto After = basicSimplified(E);
+          ASSERT_EQ(After->Type->Size, 1);
+          EXPECT_NE(After->Op, Op) << After->str();
+          for (unsigned A : {0u, 1u, 2u, 0xffu, 0x100u, 0xffffu})
+            for (unsigned B : {0u, 1u, 0xffu, 0x100u}) {
+              const bool V = llvm::APInt(Bytes * 8, A, false, true)
+                                 .ult(llvm::APInt(Bytes * 8, B, false, true));
+              const auto Byte = static_cast<uint8_t>(Bits);
+              const bool Expected = Op == NdOp::INT_EQUAL      ? V == Byte
+                                    : Op == NdOp::INT_NOTEQUAL ? V != Byte
+                                    : Op == NdOp::BOOL_AND     ? V && Byte
+                                    : Op == NdOp::BOOL_OR ? V || Byte
+                                                          : V != (Byte != 0);
+              EXPECT_EQ(integerValue(After, A, B), uint64_t(Expected));
+            }
+        }
+    }
+  }
+}
+
+TEST(HighExprSimplify, TruthRewritesKeepRelocatableOperands) {
+  using P = ConstantAddressProvenance;
+  for (uint16_t Bytes : {1, 2, 4, 8}) {
+    SCOPED_TRACE(Bytes);
+    const auto X = HighExpr::makeVar(tempOfSize(1, Bytes));
+    const auto A = HighExpr::makeConst(1, Bytes, P::DataAddress);
+    const auto K = HighExpr::makeConst(3, Bytes, P::Scalar);
+    const auto Other = HighExpr::makeConst(4, Bytes, P::Scalar);
+    const auto Test = HighExpr::makeBinop(NdOp::INT_LESS, X, K);
+    auto Inverted =
+        HighExpr::makeUnary(NdOp::INT_NOT, extendInteger(Test, Bytes));
+    for (const auto &Expression :
+         {integerSelect(A, K, Other),
+          HighExpr::makeBinop(NdOp::INT_AND, Inverted, A),
+          HighExpr::makeBinop(NdOp::INT_EQUAL,
+                              HighExpr::makeBinop(NdOp::INT_ADD, X, A), K),
+          HighExpr::makeBinop(NdOp::INT_NOTEQUAL,
+                              HighExpr::makeBinop(NdOp::INT_ADD, K, X), A)}) {
+      const auto After = basicSimplified(Expression);
+      EXPECT_TRUE(containsNode(After, A)) << After->str();
+    }
+    auto Incremented = HighExpr::makeBinop(NdOp::INT_ADD, X, K);
+    auto Same = basicSimplified(
+        HighExpr::makeBinop(NdOp::INT_EQUAL, Incremented, Other));
+    EXPECT_EQ(Incremented->Operands[1], K);
+    ASSERT_EQ(Same->Operands.size(), 2u);
+    EXPECT_EQ(Same->Operands[1]->ConstVal, 1u);
+    EXPECT_EQ(Same->Operands[1]->ConstProvenance, P::Scalar);
+    const auto Condition = HighExpr::makeConst(256, 1, P::Scalar);
+    EXPECT_EQ(basicSimplified(integerSelect(Condition, K, Other)), Other);
+  }
+}
+
+TEST(HighExprSimplify, TruthWithOneConstantNormalizesTheOtherOperand) {
+  for (uint16_t Bytes : {1, 2, 4, 8}) {
+    const auto X = HighExpr::makeVar(tempOfSize(1, Bytes));
+    const auto N =
+        HighExpr::makeConst(0, Bytes, ConstantAddressProvenance::Scalar);
+    const auto P =
+        HighExpr::makeConst(2, Bytes, ConstantAddressProvenance::Scalar);
+    for (bool Left : {false, true})
+      for (NdOp Op : {NdOp::BOOL_AND, NdOp::BOOL_OR, NdOp::BOOL_XOR})
+        for (const auto &K : {N, P}) {
+          auto E = HighExpr::makeBinop(Op, Left ? K : X, Left ? X : K);
+          const auto After = basicSimplified(E);
+          EXPECT_NE(After->Op, Op);
+          ASSERT_EQ(After->Type->Size, 1);
+          for (uint64_t Bits :
+               {0ull, 1ull, 2ull, 255ull, 256ull, 0x8000000000000000ull, ~0ull})
+            EXPECT_EQ(integerValue(After, Bits), integerValue(E, Bits));
+        }
+  }
+}
+
 TEST(HighExprSimplify, MaskedStatusBitsDoNotEvaluateUnknownIncomingBits) {
   auto Unknown = std::make_shared<HighExpr>();
   Unknown->Kind = ExprKind::Undef;
