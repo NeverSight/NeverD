@@ -55,6 +55,25 @@ __declspec(noinline) static unsigned guarded(volatile unsigned *P,
   return Result;
 }
 
+/* The dispatcher reads just EAX. The parent returns EDX:EAX after it
+   unlinks the registration record, on either path through the handler. */
+typedef unsigned long long Word;
+
+__declspec(noinline) static Word pair(volatile unsigned *P,
+                                      volatile unsigned High) {
+  unsigned Low = 0;
+  __try {
+    __try {
+      Low = read_word(P);
+    } __except (((volatile unsigned char *)&High)[1] = 0xee, 0) {
+      Low = 1;
+    }
+  } __except (accept(_exception_info(), High)) {
+    Low = 0x55667788;
+  }
+  return ((Word)High << 32) | Low;
+}
+
 int main(void) {
   unsigned Good = 17;
   unsigned Selected = first((volatile unsigned *)16, 5);
@@ -64,6 +83,11 @@ int main(void) {
   printf("good %u %u %u\n", First, Seen, Cleaned);
   unsigned Second = guarded((volatile unsigned *)16, 0x11223344);
   printf("caught %x %x %x\n", Second, Seen, Cleaned);
+  Seen = 0;
+  Word Normal = pair(&Good, 0x11223344);
+  printf("plain %x %x %x\n", (unsigned)Normal, (unsigned)(Normal >> 32), Seen);
+  Word Handled = pair((volatile unsigned *)16, 0x44332211);
+  printf("pair %x %x %x\n", (unsigned)Handled, (unsigned)(Handled >> 32), Seen);
   return 0;
 }
 

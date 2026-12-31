@@ -131,6 +131,100 @@ MedVar stackPointer(Arch TheArch) {
   return SP;
 }
 
+TEST(MedFrameRegions, OutgoingWordsBelowARealignment) {
+  enum Change {
+    None,
+    LaterByte,
+    EarlierBase,
+    PassedAddress,
+    Observed,
+    Indexed,
+    SecondMask,
+    ReturnsTwice,
+    UnknownLoad,
+    IdleLoad,
+    PartialPointer,
+    MissingWord,
+    BeyondMask,
+    AlignedLocal,
+    ChangedOrigin,
+    SegmentStore,
+    OrderedStore,
+    LowWord
+  };
+  BinaryImage Image = image(BinaryFormat::COFF);
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  for (auto Edit : {None, LaterByte, EarlierBase, PassedAddress, Observed,
+                    Indexed, SecondMask, ReturnsTwice, UnknownLoad, IdleLoad,
+                    PartialPointer, MissingWord, BeyondMask, AlignedLocal,
+                    ChangedOrigin, SegmentStore, OrderedStore, LowWord}) {
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.Func.CC = CallingConv::CDECL;
+    F.SP = stackPointer(Arch::X86);
+    F.add(NdOp::COPY, F.SP, {F.SP});
+    F.moveStack(-8);
+    const auto Saved = F.SP;
+    const auto Mask = [&](uint32_t Alignment) {
+      auto Next = F.SP;
+      Next.SSAVer = F.Versions++;
+      F.SP = F.add(NdOp::INT_AND, Next, {F.SP, F.distance(-Alignment)});
+    };
+    Mask(8);
+    if (Edit == SecondMask)
+      Mask(16);
+    F.moveStack(-40);
+    const auto Out = F.add(NdOp::COPY, F.value(4), {F.SP});
+    const auto First = F.add(NdOp::INT_ZEXT, F.value(), {Out});
+    const auto Value = F.distance(19);
+    const size_t Write = F.Func.Blocks.front().Ops.size();
+    F.store(First, Value);
+    F.Func.Blocks.front().Ops.back().SourceObserved = Edit == Observed;
+    if (Edit == OrderedStore)
+      F.Func.Blocks.front().Ops.back().MemoryOrdering =
+          NdMemoryOrdering::Release;
+    if (Edit == SegmentStore)
+      F.Func.Blocks.front().Ops.back().MemoryAddressSpace =
+          NdMemoryAddressSpace::X86GS;
+    auto Local = Edit == PassedAddress    ? Out
+                 : Edit == PartialPointer ? F.place(-38)
+                 : Edit == BeyondMask     ? F.place(-4)
+                                          : F.place(-12);
+    if (Edit == ChangedOrigin)
+      Local = F.add(NdOp::INT_XOR, F.value(4), {Out, F.distance(1)});
+    if (Edit == LowWord) {
+      const auto Wide = F.add(NdOp::INT_ZEXT, F.value(), {Local});
+      Local = F.add(NdOp::SUBBYTES, F.value(4), {Wide, F.distance(0)});
+    }
+    F.store(F.place(-36), Local);
+    F.pass({Value, Local}, 0, Edit == ReturnsTwice ? "setjmp" : "sink");
+    F.Func.CallInfos.back().StackArgumentOffsets = {0, 4};
+    if (Edit == MissingWord)
+      F.Func.CallInfos.back().StackArgumentOffsets = {4};
+    if (Edit == IdleLoad)
+      F.load(F.place(-39), 1);
+    // Read through the original base. With no padding -32 reaches the
+    // outgoing word. The saved register at 0 never does.
+    const auto Old = F.add(NdOp::INT_ADD, F.value(4),
+                           {Saved, F.distance(Edit == EarlierBase ? -32 : 0)});
+    MedVar Read = Old;
+    if (Edit == LaterByte)
+      Read = F.place(-37);
+    if (Edit == AlignedLocal)
+      Read = F.place(-36);
+    if (Edit == Indexed)
+      Read = F.add(NdOp::INT_ADD, F.value(4), {Out, F.value(4)});
+    if (Edit == UnknownLoad)
+      Read = F.value(4);
+    F.store(F.place(-16), F.load(Read, 1));
+    EXPECT_FALSE(settled(F, Image));
+    const auto &Op = F.Func.Blocks.front().Ops[Write];
+    EXPECT_EQ(Op.PrologueSave,
+              Edit == None || Edit == AlignedLocal || Edit == LowWord);
+  }
+}
+
 TEST(MedFrameRegions, WhatTheCompilerAllocatesAgainHoldsNoObject) {
   // The home slots a call leaves its callee, a saved register, the return
   // address.

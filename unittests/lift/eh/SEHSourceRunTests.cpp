@@ -392,7 +392,8 @@ TEST(SEHSourceRuns, OutOfLineFiltersReadOnlyTheirInstallersFrame) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
         {{"seh_filter_entry.c"},
-         "first 6 5\ngood 17 0 0\ncaught 1122a744 1122a744 1122a744",
+         "first 6 5\ngood 17 0 0\ncaught 1122a744 1122a744 1122a744\n"
+         "plain 11 11223344 0\npair 55667788 4433ee11 4433ee11",
          Level,
          Machine::X86});
   }

@@ -27322,6 +27322,19 @@ The program also calls that function without a fault. At O0 the entry code
 precedes filters of another frame. Folding them into the entry can turn a
 stack allocation into a read of an undefined register.
 
+The same program returns a pair of 32-bit words through the registration
+epilogue. Check the nonzero high word on both the direct and faulting
+paths. During a search the inner filter changes one byte of that word and
+returns zero. The outer filter and the caller must see the same update.
+`NeverDReturnContractTests` checks the reaching pair with and without
+copy propagation and distinguishes a handler from a dispatcher exit.
+At O0 the caller realigns ESP before preparing its arguments. Both outputs
+must link without a second reference to the addresses of format strings.
+`MedFrameRegions.OutgoingWordsBelowARealignment` checks that a byte load,
+an escaped argument address, a hole in a call's stack slots or a read
+through an older stack pointer keeps the relevant store. None of the
+cases may publish an exact frame layout.
+
 ## Copying part of an incoming word
 
 Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`

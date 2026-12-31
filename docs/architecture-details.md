@@ -16833,6 +16833,15 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   later and may reach over it. Where a call leaves its return address in a
   register, the word that saves it is reserved too, unless something takes the
   frame record it lies in, as an unwinder does.
+- In a straight-line Win32 caller a single stack realignment can leave the
+  distance from entry unknown even when each outgoing word has an exact
+  position relative to the aligned stack pointer. `settleFrameRegions` can
+  still recognize stores that the call already represents. All aligned
+  accesses must start at or below that origin and every entry-relative
+  address must stay at or above the stack pointer before rounding. The
+  argument area ends below the entry side for every possible padding.
+  A read or an escaped address can still keep a store. This proof gives
+  neither an entry displacement nor a layout for the remaining objects.
 - The words a call passes are its callee's as far as the callee is known to take
   them (`MedCallInfo::StackArgumentsCounted`): by its own body, a declaration or
   a format. Behind that, and for a pointer that may lead anywhere, they are the

@@ -23,6 +23,7 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/libc/LibCNames.h"
@@ -189,7 +190,13 @@ private:
   bool derives();
   bool simplifyAddresses();
   std::optional<int64_t> at(const MedVar &V) {
-    return V.isConst() ? std::nullopt : Entry.offset(V);
+    if (V.isConst())
+      return std::nullopt;
+    if (Aligned.empty())
+      return Entry.offset(V);
+    const auto It = Aligned.find(medValueKey(V));
+    return It == Aligned.end() ? std::nullopt
+                               : std::optional<int64_t>(It->second);
   }
   bool derived(const MedVar &V) const {
     return !V.isConst() && V.Id >= 0 && Derived.contains(medValueKey(V));
@@ -203,6 +210,7 @@ private:
   bool keptForCaller(const MedVar &V) const;
   bool pushes(const MedOp &Store) const;
   bool collectReserved();
+  void settleRealignedArguments();
   bool madeByMicrosoft() const;
   bool collectTouches();
   void collectUse(const MedOp &Op, unsigned Input);
@@ -261,6 +269,7 @@ private:
   BinaryFormat Format;
   IntegerArgumentLayout Layout;
   EntryStackOffsetProof Entry;
+  MedValueMap<int64_t> Aligned;
   size_t Budget = limits::ir::kFrameRegionWork;
 
   MedValueMap<llvm::SmallVector<Use, 2>> Uses;
@@ -913,7 +922,7 @@ void RegionFinder::collectArgumentWords() {
           ArgumentWords.push_back({&Op, &Block, I, *Slot, *Slot + Bytes});
         continue;
       }
-      if (Op.Opcode != NdOp::LOAD ||
+      if (Op.Opcode != NdOp::LOAD || !Aligned.empty() ||
           !Arguments.contains(medValueKey(Op.Output)))
         continue;
       const auto Slot = at(Op.Inputs[0]);
@@ -1573,6 +1582,122 @@ static bool returnsAgain(const MedCallInfo &Call, const BinaryImage &Image) {
          (Call.TargetAddr && Resumes(importCalleeName(Image, Call.TargetAddr)));
 }
 
+/// Below a single stack mask the outgoing area can still be exact. Count
+/// from the aligned SP and keep the entry side wholly above that boundary.
+/// Removing the unknown padding preserves disjointness across the boundary,
+/// but does not give an entry displacement for any aligned local. Use this
+/// order only for deciding which stores the call already accounts for.
+void RegionFinder::settleRealignedArguments() {
+  if (Image.Arch != Arch::X86 || Format != BinaryFormat::COFF ||
+      Func.ExceptionMetadata || !HandlerReads || !HandlerReads->empty() ||
+      Func.Blocks.size() != 1 || Func.CallInfos.empty() || !Passed.empty() ||
+      Layout.CallStackBase || Layout.SlotBytes != TRI.PointerSize)
+    return;
+  const auto &Block = Func.Blocks.front();
+  if (!Block.Phis.empty() || !Block.Succs.empty() ||
+      !Block.ExceptionalSuccs.empty() || Block.Ops.size() > Budget)
+    return;
+  const auto Roots = entryStackRealignmentRoots(Func, Image.Arch, Format);
+  if (Roots.size() != 1)
+    return;
+  const auto Root = Definitions.find(medValueKey(Roots.front()));
+  if (Root == Definitions.end())
+    return;
+  const auto &Mask = *Root->second;
+  const auto Before =
+      Entry.offset(Mask.Inputs[Mask.Inputs[0].isConst() ? 1 : 0]);
+  if (!Before || *Before > 0 || !llvm::isInt<32>(*Before))
+    return;
+
+  // Require exact stack addresses throughout. In particular a saved EBP
+  // may reach back below the mask and read an otherwise unused argument.
+  std::vector<MedVar> Values;
+  const auto Note = [&](const MedVar &V) {
+    if (derived(V))
+      Values.push_back(V);
+  };
+  for (const MedOp &Op : Block.Ops) {
+    if (Op.Dead)
+      continue;
+    if (Op.NumInputs + 1u > Budget)
+      return;
+    Budget -= Op.NumInputs + 1;
+    if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Output.Kind == MedVar::Stack || !Op.IntrinsicOutputs.empty() ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return;
+    if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::LOAD) {
+      const bool Store = Op.Opcode == NdOp::STORE;
+      if (Op.NumInputs != (Store ? 2 : 1) ||
+          !(Store ? Op.Inputs[1].Size : Op.Output.Size) ||
+          (!Op.Inputs[0].isConst() && !derived(Op.Inputs[0])))
+        return;
+    }
+    Note(Op.Output);
+    for (unsigned I = 0; I < Op.NumInputs; ++I) {
+      if (Op.Inputs[I].Kind == MedVar::Stack ||
+          (derived(Op.Inputs[I]) && mixesAddress(Op.Opcode)))
+        return;
+      Note(Op.Inputs[I]);
+    }
+  }
+  for (const MedCallInfo &Call : Func.CallInfos) {
+    if (returnsAgain(Call, Image) || Call.Args.size() > Budget ||
+        Call.StackArgumentOffsets.size() > Call.Args.size())
+      return;
+    Budget -= Call.Args.size();
+    // An end offset alone does not say that a hole below it is passed.
+    int64_t Next = 0;
+    for (const auto Slot : Call.StackArgumentOffsets) {
+      if (Slot != Next)
+        return;
+      Next += Layout.SlotBytes;
+    }
+    for (const MedVar &Arg : Call.Args) {
+      if (Arg.Kind == MedVar::Stack)
+        return;
+      Note(Arg);
+    }
+  }
+  const auto Relative =
+      stackOffsetsRelativeToDefinition(Func, Values, Mask, Image.Arch, Format);
+  for (size_t I = 0; I < Values.size(); ++I) {
+    auto Offset = Relative[I];
+    if (Offset) {
+      if (*Offset > 0 || !llvm::isInt<32>(*Offset))
+        return;
+    } else {
+      const auto Incoming = Entry.offset(Values[I]);
+      if (!Incoming || *Incoming < *Before || !llvm::isInt<32>(*Incoming))
+        return;
+      Offset = *Incoming - *Before;
+    }
+    const auto [It, New] = Aligned.try_emplace(medValueKey(Values[I]), *Offset);
+    if (!New && It->second != *Offset)
+      return;
+  }
+  Reserved.clear();
+  LowestStack = 0;
+  if (Aligned.empty() || !collectReserved() ||
+      Passed.size() != Func.CallInfos.size())
+    return;
+  for (const auto &[Call, Area] : Passed)
+    if (Area.Stack >= 0 || Area.End > 0)
+      return;
+  // Reads of a passed word, even an unused reload, and accesses already
+  // claimed by the prologue must not be hidden by the argument proof.
+  for (const MedOp &Op : Block.Ops)
+    if (!Op.Dead && (Op.Opcode == NdOp::LOAD ||
+                     (Op.Opcode == NdOp::STORE && Op.PrologueSave)))
+      if (const auto Slot = at(Op.Inputs[0]))
+        touch(*Slot,
+              Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size);
+  if (!collectTouches() || Indexed)
+    return;
+  settleArgumentWords();
+}
+
 FrameRegions RegionFinder::settle() {
   // The catch handlers and cleanups of Microsoft C++ run in this frame, and
   // nothing here follows what they do with it.
@@ -1597,8 +1722,10 @@ FrameRegions RegionFinder::settle() {
     if (!derives())
       return std::nullopt;
   }
-  if (!collectReserved())
+  if (!collectReserved()) {
+    settleRealignedArguments();
     return std::nullopt;
+  }
   collectGuards();
   ByNumber = addressesByNumber();
   if (!collectTouches())
