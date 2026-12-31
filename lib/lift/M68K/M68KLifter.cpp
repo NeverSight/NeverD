@@ -638,6 +638,48 @@ struct State : IntegerLiftState {
           {Ops.size() - OpsStart, flag(Offset), 0, 1, When});
   }
 
+  struct LongRegisters {
+    NdVar Low;
+    NdVar High;
+    bool Pair;
+  };
+
+  LongRegisters longRegisters(const Operand &Dest) {
+    if (CPU != Core::M68020 ||
+        (Dest.type != M68K_OP_REG && Dest.type != M68K_OP_REG_PAIR))
+      refuse();
+    const bool Pair = Dest.type == M68K_OP_REG_PAIR;
+    const auto Low = Pair ? Dest.reg_pair.reg_1 : Dest.reg;
+    const auto High = Pair ? Dest.reg_pair.reg_0 : Low;
+    if (!isData(Low) || !isData(High))
+      refuse();
+    return {full(Low), full(High), Pair};
+  }
+
+  void multiplyLong(const Operand &A, const Operand &B, bool Signed) {
+    const auto Dest = longRegisters(B);
+    // Writing both halves to the same register is undefined for MULx.L.
+    if (Dest.Pair && Dest.High == Dest.Low)
+      refuse();
+    constexpr uint16_t Wide = sizeof(uint64_t);
+    const auto R = resize(source(A, Long), Wide, Signed);
+    const auto L = resize(Dest.Low, Wide, Signed);
+    const auto Product = op(NdOp::INT_MULT, L, R);
+    const auto Low = resize(Product, Long);
+    if (Dest.Pair) {
+      logic(Product);
+      emit(NdOp::SUBBYTES, Dest.High, {Product, imm(Long)});
+    } else {
+      signs(Low);
+      assign(flag(C), literal(0, 1));
+      // A truncated product overflows if extending it back cannot
+      // reproduce the exact 64-bit signed or unsigned product.
+      emit(NdOp::INT_NOTEQUAL, flag(V), {Product, resize(Low, Wide, Signed)});
+    }
+    assign(Dest.Low, Low);
+    Audited = true;
+  }
+
   void divideWord(const Operand &A, m68k_reg Register, bool Signed) {
     const auto Divisor = source(A, Word);
     const auto Dest = full(Register);
@@ -791,9 +833,11 @@ struct State : IntegerLiftState {
       return divideWord(A, B.reg, I.id == M68K_INS_DIVS);
     }
     if (I.id == M68K_INS_MULS || I.id == M68K_INS_MULU) {
+      const bool Signed = I.id == M68K_INS_MULS;
+      if (Bytes == Long)
+        return multiplyLong(A, B, Signed);
       if (Bytes != Word || B.type != M68K_OP_REG || !isData(B.reg))
         refuse();
-      const bool Signed = I.id == M68K_INS_MULS;
       auto R = resize(source(A, Word), Long, Signed);
       auto L = resize(source(B, Word), Long, Signed);
       auto Value = op(NdOp::INT_MULT, L, R);

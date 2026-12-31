@@ -303,6 +303,51 @@ TEST_F(M68KInstruction, LongLinkAndCheckKeepTheUpperWord) {
   EXPECT_FALSE(execute({0x41, 1}));
 }
 
+TEST_F(M68KInstruction, LongProductsUseTheReturnedWidthForTheirFlags) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  CPU.setRegister(m68k::X, 1);
+  CPU.setRegister(D0, 0x10000);
+  CPU.setRegister(D1, 0x10000);
+  ASSERT_TRUE(execute({0x4c, 1, 0, 0})); // MULU.L D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  CPU.setRegister(D0, 0x10000);
+  ASSERT_TRUE(execute({0x4c, 1, 4, 2})); // MULU.L D1,D2:D0
+  EXPECT_EQ(CPU.getRegister(m68k::data(2)), 1u);
+  EXPECT_EQ(CPU.getRegister(D0), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+
+  CPU.setRegister(D0, 0xffffffff);
+  CPU.setRegister(D1, 3);
+  ASSERT_TRUE(execute({0x4c, 1, 8, 0})); // MULS.L D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfffffffdu);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  CPU.setRegister(D0, 0x80000000);
+  CPU.setRegister(D1, 0xffffffff);
+  ASSERT_TRUE(execute({0x4c, 1, 8, 0}));
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  ASSERT_TRUE(execute({0x4c, 1, 0x0c, 1})); // MULS.L D1,D1:D0
+  EXPECT_EQ(CPU.getRegister(D1), 0u);
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+}
+
+TEST_F(M68KInstruction, AmbiguousProductDestinationLeavesNoPartialEffects) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  // MULU.L (A0)+,D0:D0 has an architecturally undefined result.
+  const uint8_t Code[] = {0x4c, 0x18, 4, 0};
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_TRUE(Ops.empty());
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
