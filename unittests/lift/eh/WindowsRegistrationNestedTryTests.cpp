@@ -10,6 +10,7 @@
 #include "RegistrationSourceReceiptTestUtils.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/codegen/COFF/COFFPatch.h"
 #include "neverd/backend/codegen/COFF/COFFRegistrationPatch.h"
 #include "neverd/backend/codegen/CodeGen.h"
@@ -22,6 +23,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/loader/COFF/COFFLoader.h"
 
@@ -37,11 +39,139 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 
 using namespace neverd;
 
 namespace {
+/// The CRT takes two stack words even on a rethrow. A call bound by the
+/// import declaration has these operands on the surviving CALL as well.
+TEST(WindowsRegistrationNestedTry, ADeclaredThrowRequiresBothCurrentWords) {
+  MedFunc Med;
+  auto &EH = Med.ExceptionMetadata.emplace();
+  EH.CodeRange = {0x1000, 0x1005};
+  EH.Registration.emplace();
+  EH.Encoding = ExceptionEncoding::X86CxxFuncInfo;
+  EH.ParseStatus = ExceptionParseStatus::Complete;
+  Med.Entry = EH.CodeRange.Begin;
+  auto &Block = Med.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Med.Entry;
+  Block.EndAddr = EH.CodeRange.End;
+  auto &State = Med.RegistrationStates.emplace();
+  State.Complete = State.CallFrameEffectsComplete = true;
+  auto &Callee = State.CalleeContracts.emplace_back();
+  Callee.CalleeKind = RegistrationCalleeFrameContract::Kind::RuntimeThrow;
+  Callee.Target = 0x2100;
+  Callee.DoesNotReturn = true;
+  auto &Effect = State.CallFrameEffects.emplace_back();
+  Effect.Address = Block.StartAddr;
+  Effect.EndAddress = Block.EndAddr;
+  Effect.OpSeq = 0;
+  Effect.Target = Callee.Target;
+  Effect.DoesNotReturn = true;
+  Effect.RuntimeThrow.emplace();
+
+  auto &Op = Block.Ops.emplace_back();
+  Op.Opcode = NdOp::CALL;
+  Op.Addr = Effect.Address;
+  Op.OriginSeq = Effect.OpSeq;
+  Op.DoesNotReturn = true;
+  Op.addInput(MedVar::makeConst(Callee.Target, 4));
+  ASSERT_TRUE(registrationCallABI(Med, Block, Op));
+  const auto Word = NdType::makeInt(4, false);
+  const auto Signature = fixedIntegerCallArguments(
+      Arch::X86, BinaryFormat::COFF, NdType::makeVoid(), {Word, Word});
+  ASSERT_TRUE(Signature);
+  Op.IntegerCallSignature =
+      std::make_shared<FixedIntegerCallArguments>(*Signature);
+  Op.CalleeRegisterArgs = Op.CalleeVectorArgs = 0;
+  Op.CalleeStackArgs = 2;
+  Op.addInput(MedVar::makeConst(0, 4));
+  Op.addInput(MedVar::makeConst(0, 4));
+  recoverCallAbi(Med, Arch::X86, {});
+  const auto &Bound = Med.Blocks.front();
+  ASSERT_EQ(Bound.Ops.size(), 1u);
+  const auto ABI = registrationCallABI(Med, Bound, Bound.Ops.front());
+  ASSERT_TRUE(ABI && ABI->RuntimeThrow);
+  ASSERT_EQ(Med.CallInfos.size(), 1u);
+  size_t Work = limits::kMaxRegistrationEHStateWork - 1;
+  EXPECT_FALSE(registrationCallABI(Med, Bound, Bound.Ops.front(), Work));
+  Work = 0;
+  EXPECT_TRUE(registrationCallABI(Med, Bound, Bound.Ops.front(), Work));
+  EXPECT_GT(Work, 0u);
+
+  for (unsigned Change = 0; Change != 13; ++Change) {
+    SCOPED_TRACE(Change);
+    auto Edited = Med;
+    auto &Current = Edited.Blocks.front().Ops.front();
+    if (Change == 0)
+      Current.IntegerCallSignature.reset();
+    if (Change == 1)
+      --Current.NumInputs;
+    if (Change == 2)
+      Current.Inputs[1].Size = 2;
+    if (Change == 3)
+      Current.Inputs[2] = MedVar::makeConst(1, 4);
+    if (Change == 4) {
+      auto Wrong = *Current.IntegerCallSignature;
+      Wrong.Parameters[1].StackOffset = Wrong.Parameters[0].StackOffset;
+      Current.IntegerCallSignature =
+          std::make_shared<FixedIntegerCallArguments>(Wrong);
+    }
+    if (Change == 5)
+      Edited.CallInfos.clear();
+    if (Change == 6)
+      Current.CalleeRegisterArgs = 1;
+    if (Change == 7)
+      ++Current.OriginSeq;
+    if (Change == 8)
+      Edited.CallInfos.push_back(Med.CallInfos.front());
+    if (Change == 9)
+      Edited.CallInfos.front().Args.front() = MedVar::makeConst(1, 4);
+    if (Change == 10)
+      Current.IsTailCall = true;
+    if (Change == 11)
+      Current.addInput(MedVar::makeConst(0, 4));
+    if (Change == 12)
+      Edited.RegistrationStates->CallFrameEffects.front().RuntimeThrow.reset();
+    EXPECT_FALSE(registrationCallABI(Edited, Edited.Blocks.front(), Current));
+  }
+}
+
 #ifdef LLVM_NEVERD_X86_CXX_CATCH_SUBFIELDS
+/// A full module has the import declaration before SSA. Also run the
+/// original undeclared path to check that neither depends on the other.
+void checkDeclaredRuntimeThrows(const BinaryImage &Image, const LowFunc &Low) {
+  const auto &State = *Low.RegistrationStates;
+  const auto Word = NdType::makeInt(4, false);
+  const auto Signature = fixedIntegerCallArguments(
+      Arch::X86, BinaryFormat::COFF, NdType::makeVoid(), {Word, Word});
+  ASSERT_TRUE(Signature);
+  std::map<va_t, FixedIntegerCallArguments> Imports;
+  for (const auto &Effect : State.CallFrameEffects)
+    if (Effect.RuntimeThrow)
+      Imports.emplace(Effect.Target, *Signature);
+  if (Imports.empty())
+    return;
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Image);
+  Converter.setCallEntryIntegerArguments(&Imports);
+  auto Med = Converter.convert(Low, Arch::X86, BinaryFormat::COFF);
+  recoverCallAbi(Med, Arch::X86, {}, &Image);
+  inferMedTypes(Med, Arch::X86);
+  EXPECT_TRUE(llvm::any_of(Med.Blocks, [&](const auto &Block) {
+    return llvm::any_of(Block.Ops, [&](const auto &Op) {
+      return !Op.Dead && Op.Opcode == NdOp::CALL && Op.NumInputs == 3 &&
+             Op.IntegerCallSignature && Op.Inputs[0].isConst() &&
+             Imports.count(Op.Inputs[0].ConstVal);
+    });
+  }));
+  const auto High = MedToHighConverter().convert(Med, Arch::X86);
+  EXPECT_EQ(High.StructuredExceptionRegions, 2u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+}
+
 void reconstructNestedSearch(bool Secondary, bool Rethrow = false,
                              bool InlineRethrow = false,
                              bool DirectThrow = false) {
@@ -117,6 +247,7 @@ void reconstructNestedSearch(bool Secondary, bool Rethrow = false,
   }
   EXPECT_EQ(SecondaryCalls, unsigned(Secondary));
   ASSERT_TRUE(hasCallerCleanupRegistrationABI(Low, *Image));
+  checkDeclaredRuntimeThrows(*Image, Low);
   LowToMedConverter Converter;
   Converter.setBinaryImage(&*Image);
   auto Med = Converter.convert(Low, Arch::X86, BinaryFormat::COFF);

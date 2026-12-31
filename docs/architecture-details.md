@@ -13669,7 +13669,13 @@ a preserved helper, rather than authorizing a rewritten parent.
 The separate x86 throw-import ABI owner authenticates the runtime, IAT and
 transparent jump stub for both helpers and direct calls. The source state
 solver admits a direct rethrow only with a live catch and two initialized null
-words in its actual argument-stack coordinate. The LLVM call adapter checks
+words in its actual argument-stack coordinate. A declared import can bind
+the object and ThrowInfo operands before SSA. For this form
+`registrationCallABI` checks the PE32 stack positions and widths against
+the fixed integer call layout and binds the two operands to the current
+call record. A callback ending in that call and a terminal try use the
+same check. A declaration alone cannot establish a throw or its target.
+The LLVM call adapter checks
 current arguments before projecting the two-pointer stdcall ABI. COFF control
 and frame consumers independently replay the source and generated call contract.
 For direct scalar throws the import owns only the physical ABI. A bounded,

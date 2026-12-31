@@ -21712,7 +21712,11 @@ The C++ test rejects changed prologue saves,
 personality argument reads, search edges, handler order, continuation ownership,
 and emitted try/unwind state rows. Secondary-search mutations also reject
 searching the exited inner try or losing the active catch token. HighIR must
-contain every try and callback body; C and C++ output receive syntax checks.
+contain every try and callback body. C and C++ output receive syntax checks.
+For a direct CRT throw or rethrow, the nested-search tests also supply
+the two-word import declaration before SSA. They require both try regions
+with and without that declaration. A changed word, width, stack position,
+binding or call identity must invalidate the declared call contract.
 The catch-internal profile has three tries and four catches. Its inner catch
 updates the still-live outer reference, then resumes the suspended outer stack.
 `RegistrationCxxCallEffects` changes original image reads/writes, caller-PC
