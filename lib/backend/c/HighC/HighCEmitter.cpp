@@ -327,6 +327,10 @@ namespace {
 /// or the instruction as inline assembly, as LLVM C spells llvm.trap: no
 /// header declares either.
 bool intrinsicCNameNeedsHeader(Intrinsic Id) {
+  // The scalar adapter owns the spelling. Neither the builtin nor the
+  // assembly needs a SIMD header; x86UsesMsvcIntrinsicHeader covers MSVC.
+  if (isX86ScalarSystemIntrinsic(Id))
+    return false;
   const char *Name = intrinsicCName(Id);
   return Name && llvm::StringRef(Name) != "__builtin_trap";
 }
@@ -1958,9 +1962,6 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
            Ex.Operands[0] && Ex.Operands[0]->Type &&
            Ex.Operands[0]->Type->Size == 2))
         NeedsX86Flags16Dispatch = true;
-      if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
-          isX86ScalarSystemIntrinsic(Ex.IntrinsicId))
-        NeedsX86ScalarSystemDispatch = true;
       if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
           x86VirtualizationContract(Ex.IntrinsicId).Mnemonic)
         NeedsX86VirtualizationDispatch = true;
@@ -6147,11 +6148,12 @@ void HighCWriter::writeImageObjects() {
   if (ImageObjects.empty())
     return;
   // Two separately translated functions may return pointers into the
-  // same anonymous table. Give complete, immutable ELF byte arrays one
+  // same anonymous table. Give complete, immutable ELF and Mach-O arrays one
   // link identity. A fragment, named object or relocated slot can have a
   // different storage contract in another unit.
   const auto ShareBytes = [&](const ImageBacking &Backing) {
-    if (Opts.WholeProgram || Opts.Format != BinaryFormat::ELF ||
+    if (Opts.WholeProgram ||
+        (Opts.Format != BinaryFormat::ELF && !Opts.Image->isMachO()) ||
         Backing.Align != 1 || Opts.Image->IsRelocatable)
       return false;
     const auto First = ImageObjects.find(Backing.Base);
@@ -6970,6 +6972,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   };
   bool NeedsWin64CallStackInput = false;
   bool NeedsVmgexit = false;
+  X86ScalarSystemUses ScalarSystem;
   std::set<Intrinsic> Transfers;
   UnitExpressions Helpers;
   const auto CollectHelper = [&](const HighExpr *E) {
@@ -6979,6 +6982,9 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
       NeedsWin64CallStackInput = true;
     if (E->IntrinsicId == Intrinsic::X86SevVmgexit)
       NeedsVmgexit = true;
+    if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+        isX86ScalarSystemIntrinsic(E->IntrinsicId))
+      ScalarSystem.add(highX86ScalarSystemPlan(Opts.TheArch, *E));
     if (E->IntrinsicId == Intrinsic::Retf ||
         E->IntrinsicId == Intrinsic::Iret ||
         E->IntrinsicId == Intrinsic::Sysexitq ||
@@ -7034,8 +7040,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     OS << X86BoundCompilerDispatch;
   if (NeedsX86Flags16Dispatch)
     OS << X86Flags16CompilerDispatch;
-  if (NeedsX86ScalarSystemDispatch)
-    OS << X86ScalarSystemCompilerDispatch;
+  ScalarSystem.writeBegin(OS);
   if (NeedsX86VirtualizationDispatch)
     OS << X86VirtualizationCompilerDispatch;
   if (NeedsX86SystemStateDispatch)
@@ -7094,6 +7099,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     }
   recordSourceNames(Funcs);
   WindowsConstants.writeEnd(OS);
+  ScalarSystem.writeEnd(OS);
   if (WritesMISA)
     OS << riscv::MISACEnd;
   if (PreserveDSPControl || AvoidMSA)

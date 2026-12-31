@@ -179,11 +179,11 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
     };
     switch (Def->Opcode) {
     case NdOp::COPY:
-      // The decompile view prints a handler in its function's frame, so what a
-      // handler alone reads of the incoming arguments is a parameter too.
-      if (Func.AnalysisOnly &&
-          Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
-        return registrationRootEntryStackOffset(*Def);
+      // The decompile view includes its handler's reads of the parent's
+      // arguments. Only a proven parent coordinate can name one: the
+      // runtime's COPY is not a copy of the function's incoming register.
+      if (Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
+        return Func.AnalysisOnly ? Places->offset(V) : std::nullopt;
       if (Def->NumInputs == 1) {
         const MedVar &In = Def->Inputs[0];
         if (In.Kind == MedVar::Reg && In.RegOff == SpOff && In.Id == V.Id &&

@@ -560,6 +560,61 @@ TEST(MedStackDelta, CallbackStackIsNotACopyOfTheIncomingStack) {
   }
 }
 
+TEST(MedStackDelta, RuntimeStackCopiesDoNotInheritTheEntryPointer) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedFunc F;
+  F.Entry = 0x1000;
+  MedVar SP = rsp(0);
+  SP.TheArch = Arch::X86;
+  SP.RegOff = TRI.StackPointer;
+  SP.Size = 4;
+  MedOp LiveIn;
+  LiveIn.Opcode = NdOp::COPY;
+  LiveIn.Output = SP;
+  LiveIn.addInput(SP);
+  auto &Entry = F.Blocks.emplace_back();
+  Entry.Id = 0;
+  Entry.StartAddr = F.Entry;
+  Entry.Ops.push_back(LiveIn);
+
+  auto &Runtime = F.Blocks.emplace_back();
+  Runtime.Id = 1;
+  Runtime.StartAddr = 0x1100;
+  MedOp Callback = LiveIn;
+  Callback.Output.SSAVer = 1;
+  Callback.RegistrationRoot = MedOp::RegistrationRootKind::CallbackStackPointer;
+  Runtime.Ops.push_back(Callback);
+  MedOp Resume = LiveIn;
+  Resume.Output.SSAVer = 2;
+  Resume.RegistrationRoot = MedOp::RegistrationRootKind::RestoredStackPointer;
+  Resume.RegistrationStackOffset = -28;
+  Runtime.Ops.push_back(Resume);
+  MedOp Slot;
+  Slot.Opcode = NdOp::INT_ADD;
+  Slot.Output = SP;
+  Slot.Output.SSAVer = 3;
+  Slot.addInput(Resume.Output);
+  Slot.addInput(MedVar::makeConst(8, 4));
+  Runtime.Ops.push_back(Slot);
+
+  // The same SSA index can serve several queries, but does not know the
+  // format. Only the entry proof can bind a restored pointer to its frame.
+  MedDefSiteIndex Defs(F);
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF,
+                              BinaryFormat::Unknown, BinaryFormat::COFF}) {
+    MedStackDeltaCache Cache(F, TRI, Format);
+    for (const auto &V : {Callback.Output, Resume.Output, Slot.Output}) {
+      const auto Expected = entryStackOffset(F, V, Arch::X86, Format);
+      EXPECT_EQ(stackPtrDelta(F, TRI, V, 0, &Defs, Format), Expected);
+      EXPECT_EQ(Cache.query(V), Expected);
+    }
+  }
+  EXPECT_FALSE(
+      entryStackOffset(F, Callback.Output, Arch::X86, BinaryFormat::COFF));
+  EXPECT_EQ(entryStackOffset(F, Slot.Output, Arch::X86, BinaryFormat::COFF),
+            -24);
+}
+
 TEST(MedStackDelta, FallbackIndexKeepsFreshProofsAcrossQueryOrder) {
   MedFunc F;
   const MedVar Last = joinChain(F, 65, {16, 16});

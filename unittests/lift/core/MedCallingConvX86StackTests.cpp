@@ -56,6 +56,54 @@ MedOp binary(NdOp Opcode, MedVar Output, MedVar Left, MedVar Right) {
   return Op;
 }
 
+TEST(MedCallingConvX86Stack, ACallbackStackIsNotTheCallersArgumentList) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  using Root = MedOp::RegistrationRootKind;
+  const auto Count = [&](Root Kind, BinaryFormat Format, bool AnalysisOnly,
+                         bool Renamed = false) {
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.AnalysisOnly = AnalysisOnly;
+    auto &Entry = F.Blocks.emplace_back();
+    Entry.StartAddr = F.Entry;
+    Entry.Id = 0;
+    const auto SP = reg(1, 0, 4, TRI.StackPointer, Arch::X86);
+    Entry.Ops.push_back(unary(NdOp::COPY, SP, SP));
+    auto &Runtime = F.Blocks.emplace_back();
+    Runtime.StartAddr = 0x1100;
+    Runtime.Id = 1;
+    auto Base = reg(1, 1, 4, TRI.StackPointer, Arch::X86);
+    auto Restore = unary(NdOp::COPY, Base, SP);
+    Restore.RegistrationRoot = Kind;
+    const bool Resumed = Kind == Root::RestoredStackPointer;
+    if (Resumed)
+      Restore.RegistrationStackOffset = -28;
+    Runtime.Ops.push_back(Restore);
+    if (Renamed)
+      ++Base.RenameTag;
+    const auto Addr = temp(2, 0, 4, Arch::X86);
+    Runtime.Ops.push_back(
+        binary(NdOp::INT_ADD, Addr, Base, MedVar::makeConst(36, 4)));
+    Runtime.Ops.push_back(unary(NdOp::LOAD, temp(3, 0, 4, Arch::X86), Addr));
+    detectCdeclStackParams(F, Arch::X86, Format);
+    return F.Params.size();
+  };
+  for (bool AnalysisOnly : {false, true}) {
+    EXPECT_EQ(
+        Count(Root::CallbackStackPointer, BinaryFormat::COFF, AnalysisOnly),
+        0u);
+    EXPECT_EQ(
+        Count(Root::RestoredStackPointer, BinaryFormat::COFF, AnalysisOnly),
+        AnalysisOnly ? 1u : 0u);
+    EXPECT_EQ(
+        Count(Root::RestoredStackPointer, BinaryFormat::ELF, AnalysisOnly), 0u);
+    EXPECT_EQ(Count(Root::RestoredStackPointer, BinaryFormat::COFF,
+                    AnalysisOnly,
+                    /*Renamed=*/true),
+              0u);
+  }
+}
+
 TEST(MedCallingConvX86Stack, ForwardedAddressesRequireAProvenOutput) {
   const auto &TRI = getTargetRegInfo(Arch::X86);
   for (auto Opcode : {NdOp::COPY, NdOp::INT_ADD, NdOp::INT_SUB, NdOp::SUBBYTES,

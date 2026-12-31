@@ -2017,13 +2017,12 @@ sourceFunctionView(Session &S, va_t Entry,
       Origins.erase(*Primary);
     }
     Addresses.insert(Addresses.end(), Origins.begin(), Origins.end());
-    // A single original instruction, not a region or one of several
-    // origins surviving a fold. The raw source and its byte offsets stay
-    // unchanged; only a pseudocode reader chooses a spelling.
-    if (InstructionAnchor && Addresses.size() == 1 &&
+    // Only a pseudocode reader chooses a spelling. Pass all origins so
+    // the reader can require an unambiguous instruction after folding.
+    if (InstructionAnchor &&
         (S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64))
       if (auto Spelling =
-              Assembly.spell(S, *Primary, Full.slice(Start, End),
+              Assembly.spell(S, Addresses, Full.slice(Start, End),
                              Source.Route == Session::SourceRoute::Partial))
         View->Assembly.emplace(View->Rows.size(), std::move(*Spelling));
     View->Rows.push_back({Start,

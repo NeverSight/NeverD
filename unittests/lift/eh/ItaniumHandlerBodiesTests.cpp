@@ -1016,6 +1016,9 @@ TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
   const auto Close = Source(true, 3);
   EXPECT_EQ(llvm::StringRef(Close).count("goto L_401050;"), 1u) << Close;
   EXPECT_EQ(llvm::StringRef(Close).count("between("), 3u) << Close;
+  EXPECT_LT(Close.find('}', Close.find("if (eh_landed) break;")),
+            Close.find("between("))
+      << Close;
   const auto Apart = Source(true, 4);
   EXPECT_EQ(llvm::StringRef(Apart).count("goto L_401050;"), 2u) << Apart;
   EXPECT_EQ(Apart.find("eh_landed"), std::string::npos) << Apart;
@@ -1094,6 +1097,13 @@ TEST(ItaniumHandlerBodies, StraightCallsShareOnlyTheFailureTransfer) {
   EXPECT_EQ(Text.count("eh_landed = neverd_eh_invoke("), 3u) << C;
   EXPECT_EQ(Text.count(", &eh_object, &eh_kind);"), 3u) << C;
   EXPECT_EQ(Text.count("if (eh_landed) {"), 1u) << C;
+  // Only the landing values span calls. A void call releases its record
+  // after the test; a returning one first copies out the result.
+  const auto First = C.find("if (eh_landed) break;");
+  const auto Result = C.find(".result;", First);
+  ASSERT_NE(Result, std::string::npos) << C;
+  EXPECT_LT(C.find('}', First), C.find("struct ", First)) << C;
+  EXPECT_LT(C.find('}', Result), C.find("struct ", Result)) << C;
   EXPECT_EQ(Text.count(" = (intptr_t)eh_object;"), 1u) << C;
   EXPECT_LT(C.find("} while (0);"), C.find(" = (intptr_t)eh_object;")) << C;
   EXPECT_LT(C.find(" = (intptr_t)eh_object;"), C.find("goto L_401050;")) << C;
@@ -1249,6 +1259,8 @@ TEST(ItaniumHandlerBodies, AReturnBeforeThePadNeedsNoSavedStatus) {
   EXPECT_EQ(Code.count("if (neverd_eh_invoke("), 3u) << Text;
   EXPECT_EQ(Code.count(")) break;"), 3u) << Text;
   EXPECT_EQ(Code.count("void *eh_object;"), 1u) << Text;
+  EXPECT_LT(Text.find('}', Text.rfind(")) break;")), Text.find("return 7;"))
+      << Text;
   EXPECT_LT(Text.rfind("break;"), Text.find("return 7;")) << Text;
   EXPECT_LT(Text.find("return 7;"), Text.find("} while (0);")) << Text;
   EXPECT_LT(Text.find("} while (0);"), Text.rfind("eh_object;")) << Text;
