@@ -337,6 +337,53 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "straight");
+    std::vector<uint8_t> Code;
+    for (size_t I = 1; I < Count; ++I) {
+      if (I % 2)
+        Code.insert(Code.end(), {0x48, 0x8d, 0x47, 1}); // lea rax, [rdi+1]
+      else
+        Code.insert(Code.end(), {0x48, 0x31, 0xf0}); // xor rax, rsi
+    }
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".straight", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Before = Reader.preview(AddOne);
+    ASSERT_TRUE(bool(Before)) << llvm::toString(Before.takeError());
+    ASSERT_TRUE(Before->has_value());
+
+    auto Page = Reader.preview(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    ASSERT_EQ(Page->has_value(), Count < Half);
+    fast::setKeptBound(0);
+    auto Fresh = Reader.preview(Entry);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+    ASSERT_EQ(Fresh->has_value(), Page->has_value());
+    if (*Page) {
+      EXPECT_EQ((**Page).Text, (**Fresh).Text);
+      EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+      EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+    }
+
+    auto After = Reader.preview(AddOne);
+    ASSERT_TRUE(bool(After)) << llvm::toString(After.takeError());
+    ASSERT_TRUE(After->has_value());
+    EXPECT_EQ((**After).Text, (**Before).Text);
+    EXPECT_EQ((**After).Lines, (**Before).Lines);
+    EXPECT_EQ((**After).Instructions, (**Before).Instructions);
+  }
+}
+
 TEST(FastDecompile, ForegroundWalkStopsWhenTheReturnSpendsTheBudget) {
   constexpr va_t Entry = 0x401000;
   constexpr uint8_t Code[] = {0xb8, 7, 0, 0, 0, 0xc3}; // mov eax, 7; ret

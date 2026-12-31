@@ -472,6 +472,31 @@ private:
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
 
+// A foreground page that reads only its own x64 body can account for a
+// repeated walk before it evaluates that body.
+static bool singleBodyPage(Arch A, ViewRead Request) {
+  return A == Arch::X64 &&
+         (Request == ViewRead::Preview || Request == ViewRead::Independent);
+}
+
+// The text must walk the same unbroken path from entry through return.
+// Require one charge per instruction and exclude extra entries and runs.
+static bool straightReturn(const ExploredFunction &Function, size_t Spent) {
+  const auto &Insns = Function.Instructions;
+  if (Insns.empty() || Insns.size() != Spent ||
+      Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
+      !Function.WalkPlaces::empty())
+    return false;
+  va_t Next = Function.Entry;
+  for (const auto &Insn : Insns) {
+    if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
+        (Insn.Leaves != Transfer::None && &Insn != &Insns.back()))
+      return false;
+    Next += Insn.Size;
+  }
+  return true;
+}
+
 /// What one worker thread holds: everything is reused from one function to
 /// the next.
 class Worker {
@@ -484,6 +509,8 @@ public:
          ViewRead Request = ViewRead::None)
       : Image(Image), Entries(Entries), Registers(Model), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
+        PageBudget(singleBodyPage(Image.Arch, Request) ? InstructionBudget
+                                                       : nullptr),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
@@ -915,6 +942,7 @@ private:
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
+  size_t *const PageBudget;
   /// The program is of a language that has numbers narrower than an int of
   /// its own, truth values first, and returns them as such.
   const bool ReturnsNarrow;
@@ -1399,7 +1427,18 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     FollowedEnds = Walk->FollowedEnds;
     CaseTargets = Walk->Cases;
   } else if (!(Guess && std::exchange(JustWalked, false))) {
+    const size_t Before = PageBudget ? *PageBudget : 0;
     Explorer.explore(Entry, Function);
+    // The page needs a positive balance after the listing too. Stop a
+    // proved miss before building a graph or evaluating either pass.
+    if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
+        straightReturn(Function, Before - *PageBudget)) {
+      *PageBudget = 0;
+      Function.Refusal =
+          "the foreground FAST instruction budget cannot cover the listing";
+      WalkFailed = true;
+      return false;
+    }
     // As the walk that is not kept did.
     if (Guess && !onlyJumpsOn())
       FollowedEnds = walkOn(Entry, Facts).Followed;
@@ -2081,6 +2120,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (Kept)
     Kept->dropBody(I);
   Walked = Kept && !Known ? Kept->walk(I) : nullptr;
+  const size_t Before = PageBudget ? *PageBudget : 0;
   const bool Read = read(Entry, Facts, Purpose::Summary, Known);
   Walked = nullptr;
   if (Kept)
@@ -2088,7 +2128,8 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
-    if (Kept && listsAlike()) {
+    if (Kept && listsAlike() &&
+        (!PageBudget || straightReturn(Function, Before - *PageBudget))) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }
@@ -5848,7 +5889,7 @@ llvm::Error run(const BinaryImage &Image,
   // still charge every walk, and a walk of operations needs the lifts.
   const size_t KeptBytes = keptBound(CodeBytes);
   KeptReadings Readings(
-      Budget || Walk ? 0 : Count,
+      (Budget && !singleBodyPage(Image.Arch, View)) || Walk ? 0 : Count,
       Only ? std::min(KeptBytes, fast::limits::kLocalKeptReadingBytes)
            : KeptBytes);
   // The register cells below 64 each function or what it calls may write.
@@ -8109,6 +8150,15 @@ llvm::Error run(const BinaryImage &Image,
         // A caller revisited after refinement can be read again.
         if (Apart && Earlier)
           Readings.dropBody(I);
+        if (Restored && Budget) {
+          // The same walk still counts against the foreground limit.
+          const size_t Cost = W.function().Instructions.size();
+          if (Cost >= *Budget) {
+            *Budget = 0;
+            continue;
+          }
+          *Budget -= Cost;
+        }
         if (!Reuse && !Restored &&
             !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
