@@ -22,6 +22,7 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -52,26 +54,18 @@ thread_local const PhysicalRegistrationGraphRequest *CurrentPhysicalGraph =
 /// straight-line epilogue that gives back the entire range read proves
 /// these ordinary loads restore already allocated storage. Every other
 /// memory access keeps the exceptional edge.
-bool raisesNothing(const LowBlock &Block, const StackFrameModel &Model) {
-  if (Block.Ops.empty())
-    return false;
-  bool Loads = false;
-  for (const LowOp &Op : Block.Ops) {
-    if (Op.Opcode == NdOp::LOAD)
-      Loads = true;
-    else if (opcodeMayRaise(Op.Opcode))
-      return false;
-  }
-  if (!Loads)
-    return true;
-  if (Block.Ops.back().Opcode != NdOp::RETURN || !Model.Width)
+template <typename OpsT>
+bool restoresStack(const OpsT &Ops, const StackFrameModel &Model,
+                   size_t &Work) {
+  if (!Model.Width)
     return false;
   StackOffsetState State{{Model.StackPointer, {}}};
   int64_t Top = 0, End = 0;
-  size_t Work = limits::kMaxItaniumRestoreWork;
-  for (const LowOp &Op : Block.Ops) {
-    if (State.size() > Work)
+  for (const LowOp &Op : Ops) {
+    if (State.size() > Work) {
+      Work = 0;
       return false;
+    }
     Work -= State.size();
     if (Op.Opcode == NdOp::LOAD) {
       if (Op.NumInputs != 1 || Op.Inputs[0].Size != Model.Width ||
@@ -96,7 +90,88 @@ bool raisesNothing(const LowBlock &Block, const StackFrameModel &Model) {
   }
   return End <= Top;
 }
+
+bool raisesNothing(const LowBlock &Block, const StackFrameModel &Model) {
+  if (Block.Ops.empty())
+    return false;
+  bool Loads = false;
+  for (const LowOp &Op : Block.Ops) {
+    if (Op.Opcode == NdOp::LOAD)
+      Loads = true;
+    else if (opcodeMayRaise(Op.Opcode))
+      return false;
+  }
+  if (!Loads)
+    return true;
+  size_t Work = limits::kMaxItaniumRestoreWork;
+  return Block.Ops.back().Opcode == NdOp::RETURN &&
+         restoresStack(Block.Ops, Model, Work);
+}
 } // namespace
+
+// A fault and a normal epilogue can occupy the same call-site row and
+// even the same basic block. The pad needs the registers at the fault.
+// Separate the earliest proven restore suffix at an instruction boundary
+// before the CFG acquires block identities.
+void CFGBuilder::splitLandingPadRestore(va_t Return) {
+  if (!CurrentImg || BlockStarts.count(Return))
+    return;
+  auto After = BlockStarts.upper_bound(Return);
+  if (After == BlockStarts.begin())
+    return;
+  const va_t Start = *std::prev(After);
+  llvm::SmallVector<const LowOp *, 32> Ops;
+  llvm::SmallVector<std::pair<va_t, size_t>, 8> Candidates;
+  Candidates.emplace_back(Start, 0);
+  size_t LastLoad = 0;
+  va_t Next = Start;
+  size_t Scan = limits::kMaxItaniumRestoreWork;
+  for (auto I = Insns.lower_bound(Start); I != Insns.end(); ++I) {
+    const auto &[Addr, Rec] = *I;
+    if (Addr != Next || !Scan || Rec.Ops.size() > Scan || Rec.DelaySlot ||
+        DecodeFailureAddresses.count(Addr) ||
+        UnsupportedInstructionAddresses.count(Addr))
+      return;
+    Scan -= std::max<size_t>(1, Rec.Ops.size());
+    Next = Addr + Rec.Size;
+    bool Raises = false;
+    for (const LowOp &Op : Rec.Ops) {
+      Ops.push_back(&Op);
+      if (Op.Opcode == NdOp::LOAD) {
+        LastLoad = Ops.size();
+        Raises = true;
+      } else if (opcodeMayRaise(Op.Opcode)) {
+        // No stack proof can explain this instruction.
+        Candidates.clear();
+        Raises = true;
+      }
+    }
+    if (Addr == Return)
+      break;
+    if (Rec.IsBranch || Rec.IsCall || Rec.IsRet)
+      return;
+    if (Raises)
+      Candidates.emplace_back(Next, Ops.size());
+  }
+  if (!LastLoad || Ops.back()->Opcode != NdOp::RETURN)
+    return;
+
+  // Try the complete block first when all its potential faults are loads.
+  // Every candidate shares the same budget. Failure to prove a suffix
+  // leaves the original exceptional edge intact.
+  const StackFrameModel Model(*CurrentImg, CurrentFuncEntry);
+  size_t Work = limits::kMaxItaniumRestoreWork;
+  for (auto [Address, Begin] : Candidates) {
+    if (Begin >= LastLoad || !Work)
+      break;
+    const auto Tail = llvm::ArrayRef(Ops).drop_front(Begin);
+    if (restoresStack(llvm::make_pointee_range(Tail), Model, Work)) {
+      if (Address != Start)
+        BlockStarts.insert(Address);
+      break;
+    }
+  }
+}
 
 LowFunc registration_abi::buildPhysicalRegistrationGraph(
     const BinaryImage &Image, Decoder &Decode, va_t Entry,

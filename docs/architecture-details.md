@@ -11519,7 +11519,12 @@ An Itanium call-site row can cover calls, faulting operations and a return
 sequence. A personality name alone does not identify the compiler's fault
 policy. The low CFG keeps potential fault edges, including loads or division
 beside a call in the same row. A register restore can be excluded when the
-epilogue releases the entire range it reads. If no operation explains a row,
+epilogue releases the entire range it reads. When a faulting instruction
+precedes those restores in one block, the CFG splits off the proven
+return sequence at an instruction boundary. The exceptional edge stays
+with the fault, so the pad sees the registers before the restores. All
+candidate boundaries share the same stack analysis budget.
+If no operation explains a row,
 the CFG keeps every covered block connected to the pad. Source passes
 preserve the values visible before a possible transfer, including frame
 bytes a later store overwrites.

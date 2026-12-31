@@ -25967,6 +25967,13 @@ each call of the inner try, `FrozenUndefinedEdgePrints` requires a frozen pad
 value with an undefined edge to print, and
 `AggregatePadValueRefusesTheFunction` requires a pad value of aggregate type to
 leave its function out with that reason.
+`ExceptionCFGEdge.AGuardedFaultKeepsTheFrameBeforeItsReturn` checks that a
+load, store or division reaches its pad before the return sequence restores
+RBX. `OnlyTheReleasedBytesLeaveTheProtectedBlock` moves a stack read one
+byte past the released range and checks the end of the protected block.
+Run `ItaniumSourceEH.APadSeesNoRegisterAWayOutRestored*` with Clang and
+GCC to check both C outputs against the original program.
+
 `NeverDItaniumSourceEHTests` (`ItaniumSourceEHTests.cpp`) covers C++ landing
 pads in translated C. `PadReadsTakeTheValuesTheLandingPadDelivers` requires a
 handler's reads of the exception and the selector to load the slots the landing

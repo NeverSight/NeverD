@@ -127,6 +127,9 @@ void CFGBuilder::splitBlocks() {
       if (Insns.count(Addr + Rec.Size))
         BlockStarts.insert(Addr + Rec.Size);
     }
+    if (Rec.IsRet && !Rec.IsCond && !CurrentLandingPadRanges.empty() &&
+        unwindsIntoCurrentLandingPadBefore(Addr))
+      splitLandingPadRestore(Addr);
     // A link-producing transfer can publish the next instruction as a code
     // pointer. Like a conditional fallthrough, it needs a block identity.
     if ((Rec.IsBranch && Rec.IsCond) ||
