@@ -168,7 +168,15 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
       EXPECT_EQ(Text.find("stack_storage"), std::string::npos) << Text;
       EXPECT_EQ(Text.find("frame_base"), std::string::npos) << Text;
     }
-    EXPECT_EQ(Text.find(">> 32"), std::string::npos) << Text;
+    // The callees in these examples return one word. A 64-bit shift
+    // elsewhere can be part of a memory bit-field operation.
+    for (const auto &Block : R.MedFuncs.front().Blocks)
+      for (const auto &Op : Block.Ops)
+        if (!Op.Dead &&
+            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
+          EXPECT_EQ(Op.Output.Size,
+                    getTargetRegInfo(Img.Arch).integerReturnWordBytes())
+              << Text;
     EXPECT_EQ(Text.find("(uint32_t)((uint64_t)(uintptr_t)"), std::string::npos)
         << Text;
     if (!Driver.empty()) {
@@ -350,7 +358,21 @@ TEST(M68KObject, StackArgumentsAndCalleeSavesSurviveTheCallLoop) {
   EXPECT_EQ(Regs.IntReturnReg2, m68k::data(1));
   EXPECT_EQ(Regs.integerReturnWordOffset(0), 4u);
   EXPECT_TRUE(Regs.isCallPreserved(m68k::data(2), 4));
-  verifySource(*Img, 0, 1, "next(");
+  const auto Driver = R"c(
+typedef __typeof__(SUBJECT(0)) word;
+word next(word accumulator, uint32_t remaining) {
+    return accumulator * remaining;
+}
+int main(void) {
+    uint32_t expected = 1;
+    for (unsigned n = 0; n <= 12; ++n) {
+        if (n) expected *= n;
+        if ((uint32_t)SUBJECT(n) != expected) return 1;
+    }
+    return 0;
+}
+)c";
+  verifySource(*Img, 0, 1, "next(", false, GuardCheck::None, Driver);
 }
 
 TEST(M68KObject, CallerRecoversThreeStackWordsAroundDirectTransfer) {
@@ -771,7 +793,26 @@ TEST(M68KObject, VariableMemoryFieldsReachBothSourceRoutes) {
   Options.Base = 0x1000;
   auto Img = RawLoader(Options).loadBuffer(buffer(Code));
   ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
-  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::StackOnly);
+  // A field confined to its first byte needs no target-width address
+  // arithmetic, so this also runs with a 64-bit host pointer.
+  const auto Driver = R"c(
+int main(void) {
+    for (unsigned width = 1; width <= 8; ++width) {
+        unsigned shift = 8 - width;
+        for (unsigned value = 0; value <= UINT8_MAX; ++value) {
+            uint8_t bytes[] = {0x52, value, 0x71};
+            uint8_t changed = value ^ (UINT8_MAX << shift);
+            uint32_t field = SUBJECT(bytes + 1, width);
+            if (field != (uint32_t)(changed >> shift) ||
+                bytes[0] != 0x52 || bytes[1] != changed || bytes[2] != 0x71)
+                return 1;
+        }
+    }
+    return 0;
+}
+)c";
+  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::StackOnly,
+               Driver);
 }
 
 TEST(M68KObject, CompareSwapKeepsAnAtomicUpdateAndTheObservedByte) {
