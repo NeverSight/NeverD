@@ -2636,11 +2636,11 @@ bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
 }
 
 /// A Win64 wrapper can keep a pointer argument in a nonvolatile register,
-/// then read through it only after the callback has run. The ordinary
+/// then use it only after the callback has run. The ordinary
 /// return check rejects the POP as an unrelated load. Check the matching
-/// save, frame and restore as well as the use of the loaded word.
-bool adjustsThroughSavedArgument(const BinaryImage &Img, CallRegisterBodyView F,
-                                 const LowBlock &Block, size_t Call) {
+/// save, frame and restore as well as the access through the pointer.
+bool usesSavedArgument(const BinaryImage &Img, CallRegisterBodyView F,
+                       const LowBlock &Block, size_t Call) {
   if (F.Blocks.size() != 1 || !detail::isolatedWin64Return(Img, Block) ||
       !lowBlocksShowEveryEntry(F) || Call < 2 ||
       Block.Ops[Call].Opcode != NdOp::INDIR_CALL)
@@ -2706,9 +2706,15 @@ bool adjustsThroughSavedArgument(const BinaryImage &Img, CallRegisterBodyView F,
       return false;
     ++I;
   }
-  if (I == Update.size() || Update[I].Addr != Update.front().Addr ||
-      !WordLoad(Update[I]) || Update[I].Inputs[0] != Address ||
-      !adjustsFromLoad(Update, I, TRI))
+  if (I == Update.size() || Update[I].Addr != Update.front().Addr)
+    return false;
+  const auto &Access = Update[I];
+  if (Access.Opcode == NdOp::STORE) {
+    if (!Plain(Access) || Access.Output.Size || Access.NumInputs != 2 ||
+        Access.Inputs[0] != Address || Access.Inputs[1] != Result)
+      return false;
+  } else if (!WordLoad(Access) || Access.Inputs[0] != Address ||
+             !adjustsFromLoad(Update, I, TRI))
     return false;
 
   // Neither the callback's home area nor another store can consume the
@@ -2780,7 +2786,7 @@ bool returnsAfterArgumentCall(const BinaryImage &Img, CallRegisterBodyView F,
   const LowOp &Last = Tail.back();
   if (Last.Opcode == NdOp::RETURN)
     return onlyResultEffects(Img, Tail.drop_back()) ||
-           adjustsThroughSavedArgument(Img, F, Block, Call);
+           usesSavedArgument(Img, F, Block, Call);
   if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
       Last.Opcode != NdOp::COND_BR || !Blocks.uniqueIDs() ||
       !onlyResultEffects(Img, Tail.drop_back()))

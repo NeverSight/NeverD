@@ -27103,7 +27103,10 @@ one to its own six rebuilds. Changing only the optimization of the
 recompiled C misses the difference between a callback wrapper that spills
 its inputs and one that passes them directly in registers. Check both
 halves of the result when the wrapper reuses an argument register after
-the call. For the variadic jumps, a correct register prefix can still
+the call. Pass both a global changed by the callback and a caller's
+local as the sixth argument. Check the word read after the call and,
+for the output pointer, distinguish the stored value from the incremented
+return value. For the variadic jumps, a correct register prefix can still
 hide a missing stack word. The longer calls include distinct values in
 the upper and lower halves of each stack word.
 

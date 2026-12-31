@@ -8440,9 +8440,10 @@ the same branch and return still surround the update after SSA.
 A single-block Win64 wrapper can also save a nonvolatile register,
 load it from an incoming stack argument and use that pointer after
 the callback. LowIR checks the save and restore, outgoing allocation,
-entry argument and full-width load that feeds the adjustment. The
-pointer can name a word the callback changed. Both C paths must read
-that word after the callback, even if it points into the caller's frame.
+entry argument and one full-width access through that pointer. A load
+feeds the result adjustment. A store must copy the callback's RAX before
+any adjustment. The pointer can name a word the callback changed or a
+local in the caller. Both C paths must keep the access after the callback.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of

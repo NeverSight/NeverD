@@ -65,6 +65,13 @@ NOINLINE Word through(Word A, Word B, Word C, Word D, Routine Fn,
   return Value + *Address;
 }
 
+NOINLINE Word send(Word A, Word B, Word C, Word D, Routine Fn,
+                   volatile Word *Out) {
+  Word Value = Fn(A, B, C, D);
+  *Out = Value;
+  return Value + 1;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -120,6 +127,14 @@ int main(void) {
   Word FromStack = through(11, 7, 5, 3, change, &Local);
   printf("%u %u %u %u %u\n", (unsigned)FromGlobal, (unsigned)(FromGlobal >> 32),
          (unsigned)FromStack, (unsigned)(FromStack >> 32), (unsigned)Saved);
+  Word SentBack = send(13, 0x300000007ULL, 0x50000000bULL, 17, change, &Saved);
+  Word Written = Saved;
+  volatile Word Slot = 0;
+  Word AlsoSent = send(11, 7, 5, 3, change, &Slot);
+  printf("%u %u %u %u %u %u %u\n", (unsigned)SentBack,
+         (unsigned)(SentBack >> 32), (unsigned)Written,
+         (unsigned)(Written >> 32), (unsigned)AlsoSent, (unsigned)Slot,
+         (unsigned)Saved);
   return 0;
 }
 

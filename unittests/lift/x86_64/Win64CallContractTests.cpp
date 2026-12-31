@@ -2621,6 +2621,39 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   }));
   Block.ExceptionalSuccs.emplace_back();
   EXPECT_FALSE(Forwards([](auto &) {}));
+  Block.ExceptionalSuccs.clear();
+
+  // The same saved pointer can receive the callback's result. Replace
+  // MOV RCX, [RSI] and ADD RAX, RCX with MOV [RSI], RAX and INC RAX.
+  auto &Ops = Block.Ops;
+  auto &Write = Ops[Read];
+  Write.Opcode = NdOp::STORE;
+  Write.Output = {};
+  Write.addInput(RAX);
+  Ops[Update].Inputs[1] = NdVar::scalar(1, 8);
+  Ops.erase(Ops.begin() + Read + 1);
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_TRUE(Forwards([&](auto &O) {
+    O[Read].Inputs[0] = RSI;
+    O.erase(O.begin() + Base);
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[0] = SP; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[0].Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[1] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[1].Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Output = B; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].NumInputs = 1; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Addr++; }));
+  EXPECT_FALSE(Forwards(
+      [&](auto &O) { O[Read].MemoryOrdering = NdMemoryOrdering::Relaxed; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    O[Read].MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Opcode = NdOp::ATOMIC_XCHG; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    auto Extra = O[Read];
+    O.insert(O.begin() + Read, Extra);
+  }));
 }
 
 TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
