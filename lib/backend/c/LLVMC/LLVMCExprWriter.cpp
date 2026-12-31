@@ -4040,9 +4040,15 @@ static std::string typedUnknownValue(const llvm::Value *V, std::string Text) {
 std::string LLVMCWriter::deferredValueText(const llvm::Value *V) {
   if (ReadingDeferredPayload || deferredValueAvailable(V))
     return getName(V);
+  const auto Missing =
+      typedUnknownValue(V, unknownValueText("no recovered machine state"));
+  // A transport of a missing word only clears its flag. It has no
+  // payload, even for the untaken arm of a C conditional. Keep the
+  // carrier type when a larger expression observes that word.
+  if (isDeferredUnknownInput(V))
+    return "((" + typeToCLLVM(V->getType()) + ")" + Missing + ")";
   return "(" + DeferredUnknownFlags.at(V) + " ? " + getName(V) + " : " +
-         typedUnknownValue(V, unknownValueText("no recovered machine state")) +
-         ")";
+         Missing + ")";
 }
 
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {

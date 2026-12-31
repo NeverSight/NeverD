@@ -10361,6 +10361,54 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+TEST(LLVMCValues, AMaskedMissingWordTrapsOnlyOnTheObservingPath) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @observe_mask(i32 %take, ptr %out) {
+entry:
+  %word = call i32 @missing()
+  %masked = and i32 %word, -16
+  %skip = icmp eq i32 %take, 0
+  br i1 %skip, label %done, label %write
+write:
+  store i32 %masked, ptr %out, align 4
+  br label %done
+done:
+  ret i32 37
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("no recovered machine state"), std::string::npos)
+      << Source;
+  Source += R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void expected_trap(int code) { (void)code; _Exit(0); }
+int main(void) {
+  uint32_t value = 19;
+  if (observe_mask(0, &value) != 37 || value != 19) return 1;
+  if (signal(SIGILL, expected_trap) == SIG_ERR) return 2;
+#ifdef SIGTRAP
+  if (signal(SIGTRAP, expected_trap) == SIG_ERR) return 3;
+#endif
+  (void)observe_mask(1, &value);
+  return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 // Three ways to one join: the first test's true arm, and two arms of the test
 // in its else. The last of them is laid out behind the join, so that test
 // jumps to it. Before, nothing printed it, and its label was missing.
