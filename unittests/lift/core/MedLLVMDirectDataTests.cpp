@@ -788,6 +788,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     Phi,
     Direct,
     CopiedAddress,
+    Optional,
     Predecessor,
     Indexed,
     Scaled,
@@ -804,10 +805,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
       for (bool Numeric : {false, true})
         for (Choice Form :
              {Choice::Select, Choice::Copies, Choice::Phi, Choice::Direct,
-              Choice::CopiedAddress, Choice::Predecessor, Choice::Indexed,
-              Choice::Scaled, Choice::Backwards, Choice::RowAndColumn,
-              Choice::ReverseColumn, Choice::SelectedRow, Choice::PhiIndex,
-              Choice::Distance}) {
+              Choice::CopiedAddress, Choice::Optional, Choice::Predecessor,
+              Choice::Indexed, Choice::Scaled, Choice::Backwards,
+              Choice::RowAndColumn, Choice::ReverseColumn, Choice::SelectedRow,
+              Choice::PhiIndex, Choice::Distance}) {
           SCOPED_TRACE(static_cast<int>(A));
           SCOPED_TRACE(static_cast<int>(Format));
           SCOPED_TRACE(Numeric);
@@ -857,7 +858,11 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           Arg.RegOff = TRI.integerParamRegs(Format)[0];
           F.Params.push_back(Arg);
           const auto Left = Arm(1, DataVA + 0x20);
-          const auto Right = Arm(2, DataVA + 0x50);
+          const auto Right =
+              Form == Choice::Optional
+                  ? MedVar::makeConst(0, Size,
+                                      ConstantAddressProvenance::Scalar)
+                  : Arm(2, DataVA + 0x50);
           MedVar Result = Value(4);
           Result.Kind = MedVar::Reg;
           Result.RegOff = TRI.IntReturnReg;
@@ -965,11 +970,16 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
             bool FoundStorage = false;
             bool FoundIndex = false;
+            bool FoundNull = false;
             while (!Work.empty()) {
               const auto *V = Work.pop_back_val();
               if (!Seen.insert(V).second)
                 continue;
               FoundIndex |= llvm::isa<llvm::Argument>(V);
+              if (auto *Sel = llvm::dyn_cast<llvm::SelectInst>(V))
+                if (auto *C =
+                        llvm::dyn_cast<llvm::Constant>(Sel->getFalseValue()))
+                  FoundNull |= C->isNullValue();
               if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(V)) {
                 FoundStorage |= GV->getName().starts_with("__nd_codeptr_");
                 continue;
@@ -984,8 +994,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 Form != Choice::Direct || TRI.ReturnOperandIsValue;
             EXPECT_EQ(FoundStorage,
                       !Numeric && HasValue && Form != Choice::Distance);
-            if (Indexed || Form == Choice::PhiIndex)
+            if (Indexed || Form == Choice::PhiIndex || Form == Choice::Optional)
               EXPECT_TRUE(FoundIndex);
+            if (Form == Choice::Optional)
+              EXPECT_TRUE(FoundNull);
             if (Form == Choice::Distance) {
               const auto *Number =
                   llvm::dyn_cast<llvm::ConstantInt>(Return->getReturnValue());

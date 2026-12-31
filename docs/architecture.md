@@ -15167,10 +15167,14 @@ The base can itself be an indexed row or a selection between arrays.
 For another full-width offset, the table resolver checks the complete
 expression, including each possible base and the sign of each offset.
 Subtracting two addresses gives a number and does not select a table.
-A choice needs address provenance on every arm. An explicit integer with
-the same bits keeps its value. On targets where the return operand names
-the control destination, the result still comes from the ABI register.
-An occurrence that still remains numeric cannot mix with a runtime pointer.
+Each static arm of a choice needs its own address provenance. When an
+arm is a pointer-width scalar zero it stays null. A full-width result
+of a direct or indirect call keeps the SSA value produced by that call.
+Only the arm naming the image object moves with it. An explicit nonzero
+integer with the same bits as an address keeps its value. On targets
+where the return operand names the control destination, the result
+still comes from the ABI register. An occurrence that still remains
+numeric cannot mix with a runtime pointer.
 The opt-in first-fatal snapshot captures this refusal's post-ABI graph and
 selected mirror run.
 

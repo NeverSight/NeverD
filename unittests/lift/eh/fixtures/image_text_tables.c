@@ -125,6 +125,22 @@ APART void show_spilled(void) {
   printf("spilled %u %u %u %u\n", A == values() + 1, *A, B == A + 1, *B);
 }
 
+extern const char *optional_text(unsigned Present);
+extern unsigned queries(void);
+extern const unsigned *optional_values(unsigned Present);
+
+APART void show_optional(unsigned Present) {
+  const char *Text = optional_text(Present);
+  const unsigned *Word = optional_values(Present);
+  printf("optional %s %u %u %u\n", Text ? Text : "none", Word ? *Word : 0,
+         Text == label() + 1, Word == values() + 1);
+}
+
+APART void show_indirect(const char *(*Read)(unsigned), unsigned Present) {
+  const char *Text = Read(Present);
+  printf("chosen %s %u\n", Text ? Text : "other", queries());
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -151,6 +167,11 @@ int main(void) {
   show_slots(0);
   show_slots(2);
   show_spilled();
+  show_optional(0);
+  show_optional(3);
+  show_indirect(optional_text, 0);
+  show_indirect(optional_text, 1);
+  printf("queries %u\n", queries());
   show_index(0);
   show_index(2);
   show_index(3);

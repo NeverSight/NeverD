@@ -27219,6 +27219,12 @@ that a caller reading the result still keeps it. A missing caller,
 an escaping slot or an inconsistent unwind record also blocks the
 inference from the allocation.
 
+An optional text or word pointer is either null or an interior address.
+The caller tests both outcomes, checks the pointer against an independent
+call and substitutes a static string for missing text. A counter checks
+that the direct and indirect calls each run once, even when their result
+selects the fallback string.
+
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on

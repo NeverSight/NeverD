@@ -47,3 +47,13 @@ const unsigned *spilled_value(unsigned Index) {
   const unsigned *volatile P = Values + 2;
   return P + (Index & 1);
 }
+
+static volatile unsigned Queries;
+unsigned queries(void) { return Queries; }
+const char *optional_text(unsigned Present) {
+  ++Queries;
+  return Present ? Label + 1 : 0;
+}
+const unsigned *optional_values(unsigned Present) {
+  return Present ? Values + 2 : 0;
+}
