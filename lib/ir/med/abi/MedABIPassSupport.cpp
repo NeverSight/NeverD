@@ -440,16 +440,53 @@ bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
          Seg->contains(Address.ConstVal + Bytes - 1);
 }
 
+/// Two arms can prepare different-length argument lists for the same
+/// variadic call. Require a separate value of the first named parameter
+/// from each arm. Its value need not say how many arguments follow.
+static bool separateVariadicLists(const AbiCallContext &C) {
+  const auto &B = C.Blk;
+  if (C.CallIdx || B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
+      !B.ExceptionalSuccs.empty() || B.Preds[0] == B.Preds[1] ||
+      B.isFunctionEntry(C.Func.Entry) || !C.Blocks || !C.Blocks->unique() ||
+      C.Layout.Registers.empty() ||
+      B.Phis.size() > limits::kMaxCallSetupStackProofWork)
+    return false;
+  for (int Id : B.Preds) {
+    const auto *Pred = C.Blocks->first(Id);
+    if (!Pred || Pred->Succs.size() != 1 || Pred->Succs.front() != B.Id ||
+        !Pred->ExceptionalPreds.empty() || !Pred->ExceptionalSuccs.empty())
+      return false;
+  }
+  return llvm::any_of(B.Phis, [&](const PhiNode &Phi) {
+    if (Phi.Output.Kind != MedVar::Reg ||
+        Phi.Output.RegOff != C.Layout.Registers.front() ||
+        Phi.ExceptionalEntry || Phi.Args.size() != B.Preds.size())
+      return false;
+    const auto &[LeftPred, Left] = Phi.Args[0];
+    const auto &[RightPred, Right] = Phi.Args[1];
+    return LeftPred != RightPred && llvm::is_contained(B.Preds, LeftPred) &&
+           llvm::is_contained(B.Preds, RightPred) &&
+           Left.Kind != MedVar::Unspecified &&
+           Right.Kind != MedVar::Unspecified && Left != Right;
+  });
+}
+
 std::map<int64_t, MedVar>
 callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                      size_t *SharedWork, bool *Incomplete,
                      std::map<int64_t, CallSetupStackLane> *WideSlots,
-                     const BinaryImage *FrameImage, bool *ReusedStreamSlot) {
+                     const BinaryImage *FrameImage, bool *ReusedStreamSlot,
+                     bool JoinVariadicWords) {
   if (ReusedStreamSlot)
     *ReusedStreamSlot = false;
   using Stores = std::map<int64_t, CallSetupStackValue>;
   if (Joins)
     *Joins = {};
+  const bool VariableLists =
+      JoinVariadicWords && Joins && !Incomplete && separateVariadicLists(C);
+  bool Partial = false;
+  if (VariableLists)
+    Incomplete = &Partial;
   if (Incomplete)
     *Incomplete = false;
   if (WideSlots)
@@ -483,6 +520,41 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     markIncomplete();
     return {};
   }
+  using Arms =
+      std::map<int64_t, std::vector<std::pair<int, CallSetupStackValue>>>;
+  // A shorter call receives the same trailing padding as it would at
+  // a separate call site (finalizeVariadicCallees). A gap or partial
+  // store anywhere in either list prevents this proof.
+  const auto PadShorter = [&](const Stores &First, Stores &Second,
+                              Arms &Inputs) {
+    const auto Full = [&](const Stores &List) {
+      int64_t Next = Base;
+      for (const auto &[Offset, Value] : List) {
+        const auto *V = std::get_if<MedVar>(&Value);
+        if (Offset != Next || !V || V->Size != Word ||
+            V->Kind == MedVar::Unspecified)
+          return false;
+        Next += Word;
+      }
+      return !List.empty();
+    };
+    if (First.size() == Second.size() || !Full(First) || !Full(Second))
+      return;
+    const size_t Longer = std::max(First.size(), Second.size());
+    const size_t Shorter = std::min(First.size(), Second.size());
+    if (Longer - Shorter >= Remaining)
+      return;
+    Remaining -= Longer - Shorter;
+    const auto Padding = MedVar::makeConst(0, C.Layout.SlotBytes,
+                                           ConstantAddressProvenance::Scalar);
+    for (size_t K = Shorter; K < Longer; ++K) {
+      const int64_t Offset = Base + int64_t(K) * Word;
+      if (K >= First.size())
+        Inputs[Offset].emplace_back(C.Blk.Preds.front(), Padding);
+      else
+        Second.emplace(Offset, Padding);
+    }
+  };
   std::set<int> Active;
   const auto bytes = [&](const CallSetupStackValue &Value) {
     if (const auto *Scalar = std::get_if<MedVar>(&Value))
@@ -667,8 +739,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     if (Overwritten.size() == SlotCount)
       Inherit = false;
     Stores Common;
-    std::map<int64_t, std::vector<std::pair<int, CallSetupStackValue>>>
-        IncomingJoins;
+    Arms IncomingJoins;
     const bool JoinHere = Joins && B.Preds.size() > 1;
     if (Incomplete && Inherit &&
         ((!B.isFunctionEntry(C.Func.Entry) &&
@@ -704,6 +775,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
           Common = std::move(Incoming);
           First = false;
         } else {
+          if (!Depth && VariableLists && !Partial)
+            PadShorter(Common, Incoming, IncomingJoins);
           if (Incomplete && (Common.size() != Incoming.size() ||
                              llvm::any_of(Common, [&](const auto &Item) {
                                const auto Other = Incoming.find(Item.first);

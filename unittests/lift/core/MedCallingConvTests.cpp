@@ -5900,6 +5900,152 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
   }
 }
 
+TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
+  enum Setup {
+    Left,
+    Right,
+    TwoTrailing,
+    Empty,
+    SameNamed,
+    UnknownNamed,
+    OtherSuccessor,
+    OtherEntry,
+    OutOfWork,
+    Narrow,
+    EarlierCall,
+    UnknownStore,
+    Independent,
+    Exceptional,
+    Scratch,
+    Reused,
+    SameFirst,
+    Gap,
+    Unspecified
+  };
+  for (Setup Mode : {Left, Right, TwoTrailing, Empty, SameNamed, UnknownNamed,
+                     OtherSuccessor, OtherEntry, OutOfWork, Narrow, EarlierCall,
+                     UnknownStore, Independent, Exceptional, Scratch, Reused,
+                     SameFirst, Gap, Unspecified}) {
+    SCOPED_TRACE(Mode);
+    CallStackProofCase C(Arch::X64);
+    const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
+    const auto Frame = C.setSP(NdOp::INT_SUB, C.EntrySP, C.constant(56));
+    const auto First =
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase));
+    const auto Second =
+        C.arithmetic(NdOp::INT_ADD, First, C.constant(Layout.SlotBytes));
+    const auto Third =
+        C.arithmetic(NdOp::INT_ADD, Second, C.constant(Layout.SlotBytes));
+    if (Mode == EarlierCall)
+      C.call();
+    C.F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      C.F.Blocks[I].Id = I;
+      C.F.Blocks[I].StartAddr = C.F.Entry + 16 * I;
+      C.F.Blocks[I].EndAddr = C.F.Blocks[I].StartAddr + 16;
+    }
+    C.F.Blocks[0].Succs = {1, 2};
+    C.block().Preds = {1, 2};
+    if (Mode == Independent)
+      C.F.ModuleAnalysisRoots.insert(C.F.Blocks[2].StartAddr);
+    if (Mode == OtherEntry)
+      C.F.ModuleAnalysisRoots.insert(C.block().StartAddr);
+    if (Mode == OutOfWork) {
+      auto &Entry = C.F.Blocks.front().Ops;
+      Entry.insert(Entry.end(), limits::kMaxCallSetupStackProofWork, MedOp{});
+    }
+    if (Mode == Exceptional)
+      C.F.Blocks[2].ExceptionalPreds.emplace_back();
+    const int Long = Mode == Right || Mode == TwoTrailing ? 2 : 1;
+    for (size_t K = 0; K < Layout.Registers.size(); ++K) {
+      PhiNode Phi;
+      Phi.Output = reg(30 + K, 3, 8, Layout.Registers[K], C.A);
+      for (int I : {1, 2}) {
+        auto V = reg(30 + K, I, 8, Layout.Registers[K], C.A);
+        C.F.Blocks[I].Ops.push_back(
+            unary(NdOp::COPY, V, C.constant(100 * I + K)));
+        if (!K && Mode == SameNamed)
+          V = C.constant(4);
+        if (!K && Mode == UnknownNamed && I != Long)
+          V = MedVar::makeUnspecified(8, C.A);
+        Phi.Args.emplace_back(I, V);
+      }
+      C.block().Phis.push_back(Phi);
+    }
+    for (int I : {1, 2}) {
+      auto &Path = C.F.Blocks[I];
+      Path.Preds = {0};
+      Path.Succs = {3};
+      if (Mode == OtherSuccessor && I != Long)
+        Path.Succs.push_back(1);
+      auto Store = [&](MedVar Address, MedVar Value) {
+        MedOp Op;
+        Op.Opcode = NdOp::STORE;
+        Op.addInput(Address);
+        Op.addInput(Value);
+        Path.Ops.push_back(Op);
+      };
+      if (Mode == UnknownStore && I != Long)
+        Store(reg(20, 0, 8, x86reg::RAX, C.A), C.constant(7));
+      if (Mode != Empty || I == Long)
+        Store(First, C.constant(Mode == SameFirst ? 11 : 10 + I));
+      if (I == Long) {
+        auto Value = C.constant(29);
+        if (Mode == Scratch)
+          Value = reg(20, 0, 8, x86reg::RAX, C.A);
+        if (Mode == Unspecified)
+          Value = MedVar::makeUnspecified(8, C.A);
+        Store(Second, Value);
+        if (Mode == TwoTrailing)
+          Store(Third, C.constant(31));
+      } else if (Mode == Narrow) {
+        auto Part = C.constant(7);
+        Part.Size = 4;
+        Store(Second, Part);
+      } else if (Mode == Gap)
+        Store(Third, C.constant(17));
+    }
+    C.call();
+    if (Mode == Reused)
+      C.block().Ops.push_back(
+          unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A), Second));
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = C.Callee;
+    Text.Size = 0x100;
+    Text.Flags = SegmentFlags::Executable | SegmentFlags::Readable;
+    std::map<va_t, int> Registers{{C.Callee, 1}}, Total{{C.Callee, 10}};
+    std::map<va_t, bool> Variadic{{C.Callee, true}};
+    recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
+                   &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
+    const auto *Info = C.F.findCall(C.block().Id, 0);
+    ASSERT_NE(Info, nullptr);
+    if (Mode != Left && Mode != Right && Mode != SameFirst &&
+        Mode != TwoTrailing) {
+      EXPECT_LE(Info->Args.size(), 5u);
+      continue;
+    }
+    ASSERT_EQ(Info->Args.size(), Mode == TwoTrailing ? 7u : 6u);
+    for (size_t K = 5; K < Info->Args.size(); ++K) {
+      const auto &Phis = C.block().Phis;
+      const auto Joined = llvm::find_if(Phis, [&](const PhiNode &Phi) {
+        return Phi.Output == Info->Args[K];
+      });
+      ASSERT_NE(Joined, Phis.end());
+      ASSERT_EQ(Joined->Args.size(), 2u);
+      for (const auto &[Pred, Value] : Joined->Args) {
+        ASSERT_TRUE(Value.isConst());
+        EXPECT_EQ(Value.Size, Layout.SlotBytes);
+        const uint64_t Word = K == 5 ? 29 : 31;
+        EXPECT_EQ(Value.ConstVal, Pred == Long ? Word : 0u);
+      }
+    }
+  }
+}
+
 TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

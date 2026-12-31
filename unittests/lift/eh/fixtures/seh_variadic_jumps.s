@@ -198,3 +198,33 @@ overwriting:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+# The left call passes five words. The right call needs only four.
+# Both reach exactly the same physical instruction.
+	.globl	varying
+	.p2align	4
+varying:
+	.seh_proc varying
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lshort
+	movl	$5, %ecx
+	movl	$2, %edx
+	movabsq	$0x300000005, %r8
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	movq	$29, 40(%rsp)
+	jmp	.Lsendvarying
+.Lshort:
+	movl	$4, %ecx
+	movl	$13, %edx
+	movabsq	$0x700000007, %r8
+	movl	$19, %r9d
+	movq	$23, 32(%rsp)
+.Lsendvarying:
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

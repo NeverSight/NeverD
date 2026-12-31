@@ -27125,6 +27125,10 @@ the upper and lower halves of each stack word. One pair of paths
 sets the last word before the branch. Only the path with a later
 store may replace it. `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
 also checks the effect of a narrow overwrite and an intervening call.
+`ALocalVariadicCallCanJoinDifferentLengthLists` checks both orders of
+an unequal pair. `PassingWordsToALocalVariadicRoutine` calls the same
+instruction with one and two stack words. The longer path has to pass
+both halves of its own final word.
 
 ## Returning addresses into a linked image
 

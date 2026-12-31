@@ -4434,7 +4434,7 @@ void recoverCallAbi(
                   CalleeArgs > 0
               ? Img
               : nullptr,
-          &ReusedStreamSlot);
+          &ReusedStreamSlot, JoinVariadicWords);
       // The two pushes share the outer call's SP. The local slot scan
       // can miss the deeper word across the nested call. Reserve it only
       // with an absolute entry-SP proof, never a relative argument index.
@@ -4533,8 +4533,8 @@ void recoverCallAbi(
         });
       }
       if (JoinVariadicWords && !StackJoins.Slots.empty()) {
-        // Every path must supply the whole word. An incoming scratch
-        // register can be an alignment save, even on just one edge.
+        // Check the whole word on each path, including any padding
+        // of a shorter list. A scratch register can be an alignment save.
         const auto WholeWord = [&](const MedVar &Value) {
           return Value.Size == CallLayout.SlotBytes &&
                  Value.Kind != MedVar::Unspecified &&
