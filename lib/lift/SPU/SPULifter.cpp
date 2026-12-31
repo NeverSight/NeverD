@@ -807,6 +807,103 @@ struct State : IntegerLiftState {
     write(D.rt(), Result);
   }
 
+  // FRDS first rounds to 24 bits of precision as if the exponent were
+  // unbounded. Align tiny values farther to the right to allow gradual
+  // underflow. At 54 discarded bits even the leading bit is below half an
+  // ulp. Larger counts have the same rounding decision in every mode.
+  NdVar roundSignificand(NdVar Mantissa, NdVar Shift, NdVar Nearest, NdVar Away,
+                         NdVar &Inexact) {
+    const auto One = NdVar::scalar(1, Mantissa.Size);
+    const auto Unit = op(NdOp::INT_LEFT, One, Shift);
+    const auto Half = op(NdOp::INT_RIGHT, Unit, imm(1));
+    const auto Rest = op(NdOp::INT_AND, Mantissa, op(NdOp::INT_SUB, Unit, One));
+    const auto Kept = resize(op(NdOp::INT_RIGHT, Mantissa, Shift), kWordBytes);
+    Inexact = op(NdOp::INT_NOTEQUAL, Rest, NdVar::scalar(0, Rest.Size), 1);
+
+    const auto Odd = op(NdOp::INT_NOTEQUAL, bit(Kept, 0), imm(0), 1);
+    const auto Tie = op(NdOp::INT_EQUAL, Rest, Half, 1);
+    const auto Above = op(NdOp::INT_LESS, Half, Rest, 1);
+    const auto RoundUp = op(NdOp::BOOL_OR, Above, op(NdOp::BOOL_AND, Tie, Odd));
+    const auto Increment =
+        select(Nearest, RoundUp, op(NdOp::BOOL_AND, Away, Inexact));
+    return op(NdOp::INT_ADD, Kept, resize(Increment, kWordBytes));
+  }
+
+  NdVar roundDouble(NdVar High, NdVar Low, NdVar Mode, NdVar &Flags) {
+    constexpr unsigned MinExponent = 1023 - 126;
+    constexpr unsigned MaxExponent = 1023 + 127;
+    constexpr unsigned Drop = 52 - 23;
+    const auto Sign = op(NdOp::INT_AND, High, imm(0x80000000u));
+    const auto Bits = op(NdOp::INT_AND, High, imm(0x7fffffffu));
+    const auto Exponent = op(NdOp::INT_RIGHT, Bits, imm(20));
+    const auto Fraction = op(NdOp::INT_AND, High, imm(0xfffff));
+    const auto Mantissa = join(op(NdOp::INT_OR, Fraction, imm(0x100000)), Low);
+    const auto Tiny = op(NdOp::INT_LESS, Exponent, imm(MinExponent), 1);
+    const auto Distance = op(NdOp::INT_SUB, imm(MinExponent + Drop), Exponent);
+    const auto Shift = select(
+        Tiny,
+        select(op(NdOp::INT_LESS, Distance, imm(54), 1), Distance, imm(54)),
+        imm(Drop));
+
+    // RN = 2 rounds positive magnitudes up and RN = 3 rounds negative
+    // magnitudes up. Neither direction increments an exact result.
+    const auto Nearest = op(NdOp::INT_EQUAL, Mode, imm(0), 1);
+    const auto Away =
+        op(NdOp::INT_EQUAL, Mode, op(NdOp::INT_ADD, imm(2), bit(High, 31)), 1);
+    NdVar Inexact;
+    const auto Rounded =
+        roundSignificand(Mantissa, Shift, Nearest, Away, Inexact);
+    // The implicit leading one contributes the first exponent unit.
+    // Addition carries a rounded fraction into the next exponent.
+    const auto Base =
+        select(Tiny, imm(0), op(NdOp::INT_SUB, Exponent, imm(MinExponent)));
+    const auto Magnitude =
+        op(NdOp::INT_ADD, op(NdOp::INT_LEFT, Base, imm(23)), Rounded);
+    const auto Infinity = imm(0x7f800000u);
+    const auto Overflow =
+        op(NdOp::BOOL_OR, op(NdOp::INT_LESS, imm(MaxExponent), Exponent, 1),
+           op(NdOp::INT_LESSEQUAL, Infinity, Magnitude, 1));
+    const auto Limit =
+        select(op(NdOp::BOOL_OR, Nearest, Away), Infinity, imm(0x7f7fffffu));
+    auto Value = select(Overflow, Limit, Magnitude);
+    // SPU ISA 9.2.2 measures tininess before rounding and only raises
+    // underflow for inexact results. Overflow always implies inexact.
+    Flags =
+        select(Overflow, imm(0x2800),
+               select(Inexact, select(Tiny, imm(0x1800), imm(0x800)), imm(0)));
+
+    // Replace the finite computation for zeros, subnormal inputs,
+    // infinities and NaNs using the same Cell/B.E. profile as FESD.
+    const auto ZeroExp = op(NdOp::INT_EQUAL, Exponent, imm(0), 1);
+    const auto MaxExp = op(NdOp::INT_EQUAL, Exponent, imm(0x7ff), 1);
+    const auto HasPayload =
+        op(NdOp::INT_NOTEQUAL, op(NdOp::INT_OR, Fraction, Low), imm(0), 1);
+    const auto NaN = op(NdOp::BOOL_AND, MaxExp, HasPayload);
+    const auto Signaling = op(NdOp::INT_LESS, Fraction, imm(0x80000), 1);
+    Value = select(ZeroExp, imm(0), select(MaxExp, Infinity, Value));
+    Flags = select(ZeroExp, select(HasPayload, imm(0x100), imm(0)),
+                   select(MaxExp, imm(0), Flags));
+    Flags = select(NaN, select(Signaling, imm(0x600), imm(0x200)), Flags);
+    return select(NaN, imm(0x7fc00000u), op(NdOp::INT_OR, Sign, Value));
+  }
+
+  void narrowDouble() {
+    NdVar Status = makeTemp(kQuadwordBytes);
+    emitIntrinsic(Intrinsic::SPUReadFPSCR, Status);
+    const auto Control = slice(Status, kQuadwordBytes - kWordBytes, kWordBytes);
+    Words Result;
+    Words Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto Mode = op(
+          NdOp::INT_AND, op(NdOp::INT_RIGHT, Control, imm(10 - 2 * I)), imm(3));
+      Result[2 * I] = roundDouble(lane(D.ra(), 2 * I), lane(D.ra(), 2 * I + 1),
+                                  Mode, Flags[I + 1]);
+      Result[2 * I + 1] = imm(0);
+    }
+    emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
@@ -949,6 +1046,10 @@ struct State : IntegerLiftState {
     }
     if (D.opcode() == Opcode::SHUFB) {
       write(D.rt(), shuffle());
+      return true;
+    }
+    if (D.opcode() == Opcode::FRDS) {
+      narrowDouble();
       return true;
     }
     if (D.opcode() == Opcode::FESD) {

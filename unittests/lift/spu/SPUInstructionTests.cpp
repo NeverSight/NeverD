@@ -409,6 +409,94 @@ TEST_F(SPUInstruction, ExtendAccumulatesExceptionsInTheDoublePrecisionSlots) {
   expect(5, {0xc00, 0x1300, 0x702, 7});
 }
 
+TEST_F(SPUInstruction, RoundDoubleUsesEachSlicesRoundingMode) {
+  set(4, {0, 1, 2, 3});
+  execute(0x77400200); // fscrwr $0,$4
+  // At a midpoint, keep an even low bit and carry through an odd one.
+  set(3, {0x3ff00000, 0x10000000, 0xbff00000, 0x30000000});
+  execute(0x77200183); // frds $3,$3
+  expect(3, {0x3f800000, 0, 0xbf800002, 0});
+  execute(0x73000005); // fscrrd $5
+  expect(5, {0, 0x801, 0x802, 3});
+
+  set(4, {0xb00, 0, 0, 0}); // Up in slice 0, down in slice 1.
+  execute(0x77400200);
+  set(4, {0x3ff00000, 1, 0xbff00000, 1});
+  execute(0x77200203); // frds $3,$4
+  expect(3, {0x3f800001, 0, 0xbf800001, 0});
+  set(4, {0xbff00000, 1, 0x3ff00000, 1});
+  execute(0x77200203);
+  expect(3, {0xbf800000, 0, 0x3f800000, 0});
+  execute(0x73000005);
+  expect(5, {0xb00, 0x800, 0x800, 0});
+}
+
+TEST_F(SPUInstruction, RoundDoubleDetectsTininessBeforeRounding) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x36a00000, 0, 0x380fffff, 0xe0000000});
+  execute(0x77200203);
+  // An exact subnormal is valid. The second result rounds up to the
+  // smallest normal but the unrounded value was tiny and lost precision.
+  expect(3, {1, 0, 0x00800000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0, 0x1800, 0});
+
+  set(4, {0x36900000, 0, 0xb6900000, 1});
+  execute(0x77200203);
+  expect(3, {0, 0, 0x80000001, 0});
+  execute(0x73000005);
+  expect(5, {0, 0x1800, 0x1800, 0});
+
+  set(4, {0xe00, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x80100000, 0, 0x00100000, 0});
+  execute(0x77200203);
+  expect(3, {0x80000001, 0, 1, 0});
+  execute(0x73000005);
+  expect(5, {0xe00, 0x1800, 0x1800, 0});
+}
+
+TEST_F(SPUInstruction, RoundDoubleChecksOverflowAfterPrecisionRounding) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x47efffff, 0xe0000000, 0xc7efffff, 0xf0000000});
+  execute(0x77200203);
+  expect(3, {0x7f7fffff, 0, 0xff800000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0, 0x2800, 0});
+
+  set(4, {0x500, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x47efffff, 0xffffffff, 0xc7f00000, 0});
+  execute(0x77200203);
+  expect(3, {0x7f7fffff, 0, 0xff7fffff, 0});
+  execute(0x73000005);
+  expect(5, {0x500, 0x800, 0x2800, 0});
+}
+
+TEST_F(SPUInstruction, RoundDoubleDistinguishesSpecialInputs) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x80000000, 0, 0xfff00000, 0});
+  execute(0x77200203);
+  expect(3, {0x80000000, 0, 0xff800000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+
+  set(4, {0, 1, 0x800fffff, 0xffffffff});
+  execute(0x77200203);
+  expect(3, {0, 0, 0x80000000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0x100, 0x100, 0});
+
+  set(4, {0xfff80000, 0, 0x7ff00000, 1});
+  execute(0x77200203);
+  expect(3, {0x7fc00000, 0, 0x7fc00000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0x300, 0x700, 0});
+}
+
 TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
   set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
   execute(0x762b4203); // cflts $3,$4,0
@@ -564,7 +652,7 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0x77200203u, 0xffffffffu, 0x35080000u, 0x35640182u,
+  for (uint32_t Word : {0x58814203u, 0xffffffffu, 0x35080000u, 0x35640182u,
                         0x35400200u, 0x7f800200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
