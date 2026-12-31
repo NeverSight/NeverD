@@ -33,15 +33,18 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <set>
 #include <unordered_set>
+#include <utility>
 
 namespace neverd {
 
@@ -50,7 +53,7 @@ namespace neverd {
 //===----------------------------------------------------------------------===//
 
 bool containsNonMovableEffect(const ExprPtr &E) {
-  std::vector<const HighExpr *> Worklist;
+  llvm::SmallVector<const HighExpr *, 8> Worklist;
   if (E)
     Worklist.push_back(E.get());
   HighExprSet Seen;
@@ -63,7 +66,8 @@ bool containsNonMovableEffect(const ExprPtr &E) {
         Current->Kind == ExprKind::Call ||
         Current->Kind == ExprKind::EntryRegister ||
         Current->IntrinsicId != Intrinsic::None ||
-        Current->Op == NdOp::ATOMIC_ADD || Current->Op == NdOp::ATOMIC_XCHG ||
+        !Current->IntrinsicOutputs.empty() || Current->Op == NdOp::ATOMIC_ADD ||
+        Current->Op == NdOp::ATOMIC_XCHG ||
         Current->Op == NdOp::ATOMIC_CMPXCHG ||
         Current->MemoryOrdering != NdMemoryOrdering::None ||
         Current->MemoryAddressSpace != NdMemoryAddressSpace::Default)
@@ -163,36 +167,50 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
                                 VarKeyMap<ExprPtr> &Candidates) {
   if (Candidates.empty())
     return;
+  constexpr size_t NoDependency = ~size_t{0};
+  struct User {
+    size_t Index;
+    size_t Next;
+  };
   struct Node {
-    llvm::SmallVector<size_t, 2> Users;
+    size_t FirstUser = NoDependency;
+    bool Defined = false;
     bool Unstable = false;
   };
   struct Variable {
     size_t Node;
-    unsigned Definitions = 0;
+    const HighExpr *Original = nullptr;
+    size_t Replacement = NoDependency;
   };
   llvm::SmallVector<Node, 16> Nodes;
-  VarKeyMap<Variable> Variables;
-  llvm::DenseMap<const HighExpr *, size_t> Expressions;
+  // Only the propagation step reads these edges, in no particular order.
+  // Store them together instead of growing a vector on each node.
+  llvm::SmallVector<User, 16> Users;
+  auto AddUser = [&](size_t Input, size_t Index) {
+    if (Input == NoDependency)
+      return;
+    Users.push_back({Index, Nodes[Input].FirstUser});
+    Nodes[Input].FirstUser = Users.size() - 1;
+  };
+  // Wide ids keep both DenseMap sentinels outside the int id range,
+  // including a local with the maximum id and SSA version.
+  llvm::SmallDenseMap<std::pair<int64_t, int>, Variable, 8> Variables;
+  llvm::SmallDenseMap<const HighExpr *, size_t, 8> Expressions;
   llvm::SmallVector<std::pair<const HighExpr *, size_t>, 16> ExpressionsToVisit;
-  llvm::SmallVector<std::pair<VarKey, const HighExpr *>, 16> Definitions;
+  struct Definition {
+    VarKey Key;
+    size_t Index;
+    const HighExpr *Value;
+  };
+  llvm::SmallVector<Definition, 16> Definitions;
   llvm::SmallVector<size_t, 16> Work;
+  // Each candidate gets a variable node even when it lacks a definition.
+  Variables.reserve(Candidates.size());
+  Nodes.reserve(Candidates.size());
   auto InternVariable = [&](VarKey Key) -> Variable & {
     auto [It, Added] = Variables.try_emplace(Key, Variable{Nodes.size()});
     if (Added)
       Nodes.emplace_back();
-    return It->second;
-  };
-  constexpr size_t NoDependency = ~size_t{0};
-  auto InternExpression = [&](const HighExpr *E) {
-    if (E->Operands.empty())
-      return E->Kind == ExprKind::Var ? InternVariable(VK(E->Var)).Node
-                                      : NoDependency;
-    auto [It, Added] = Expressions.try_emplace(E, Nodes.size());
-    if (Added) {
-      Nodes.emplace_back();
-      ExpressionsToVisit.emplace_back(E, It->second);
-    }
     return It->second;
   };
   auto MarkUnstable = [&](size_t Index) {
@@ -201,49 +219,115 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
       Work.push_back(Index);
     }
   };
+  auto IsLocal = [](const HighExpr *E) {
+    return E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi;
+  };
+  // An intrinsic may write a local without a separate assignment. An
+  // address exposes the storage itself, even when no write is visible.
+  auto RecordWrites = [&](const HighExpr *E) {
+    for (const MedVar &Out : E->IntrinsicOutputs)
+      MarkUnstable(InternVariable(VK(Out)).Node);
+    if (E->Kind == ExprKind::Addr)
+      for (const auto &Op : E->Operands)
+        if (Op && IsLocal(Op.get()))
+          MarkUnstable(InternVariable(VK(Op->Var)).Node);
+  };
+  auto IsLeaf = [](const HighExpr *E) {
+    return E->Operands.empty() && !E->IndirectTarget;
+  };
+  auto InternLeaf = [&](const HighExpr *E) {
+    RecordWrites(E);
+    return IsLocal(E) ? InternVariable(VK(E->Var)).Node : NoDependency;
+  };
+  auto InternExpression = [&](const HighExpr *E) {
+    if (IsLeaf(E))
+      return InternLeaf(E);
+    // An operation on a leaf and a constant has at most one dependency.
+    // Use that input directly without changing the expression itself.
+    if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+        !E->IndirectTarget) {
+      const auto *L = E->Operands[0].get();
+      const auto *R = E->Operands[1].get();
+      if (L && R && IsLeaf(L) && IsLeaf(R) &&
+          (L->Kind == ExprKind::Const || R->Kind == ExprKind::Const)) {
+        RecordWrites(E);
+        const size_t First = InternLeaf(L);
+        const size_t Second = InternLeaf(R);
+        return First == NoDependency ? Second : First;
+      }
+    }
+    auto [It, Added] = Expressions.try_emplace(E, Nodes.size());
+    if (Added) {
+      Nodes.emplace_back();
+      ExpressionsToVisit.emplace_back(E, It->second);
+    }
+    return It->second;
+  };
+  // A non-assignment may expose storage or produce an extra output, but it
+  // adds no dependency between locals. Inspect its DAG without building
+  // users for every operand or extending the self-read checks.
+  HighExprSet Checked;
+  llvm::SmallVector<const HighExpr *, 8> Other;
+  auto Queue = [&](const ExprPtr &E) {
+    if (IsLeaf(E.get()))
+      RecordWrites(E.get());
+    else if (firstVisitThroughOwner(E, Checked))
+      Other.push_back(E.get());
+  };
   walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var)
+    if (S.Kind != StmtKind::Assign || !S.Dst || !IsLocal(S.Dst.get())) {
+      forEachExpr(S, Queue);
+      while (!Other.empty()) {
+        const HighExpr *E = Other.pop_back_val();
+        RecordWrites(E);
+        E->forEachChildExpr(Queue);
+      }
       return;
+    }
     const auto Key = VK(S.Dst->Var);
+    const size_t Input = S.Val ? InternExpression(S.Val.get()) : NoDependency;
     auto &V = InternVariable(Key);
+    V.Original = S.Val.get();
+    V.Replacement = Input;
     const size_t Index = V.Node;
-    if (++V.Definitions > 1 || S.IsPhiCopy)
+    if (Nodes[Index].Defined || S.IsPhiCopy || S.Dst->Kind == ExprKind::Phi)
       MarkUnstable(Index);
-    if (S.Val) {
-      const size_t Input = InternExpression(S.Val.get());
-      if (Input != NoDependency)
-        Nodes[Input].Users.push_back(Index);
-      if (S.Val->Kind == ExprKind::Var && VK(S.Val->Var) == Key)
+    Nodes[Index].Defined = true;
+    if (Input != NoDependency) {
+      AddUser(Input, Index);
+      if (Input == Index)
         MarkUnstable(Index);
-      else if (!S.Val->Operands.empty())
-        Definitions.emplace_back(Key, S.Val.get());
+      else if (!IsLeaf(S.Val.get()))
+        Definitions.push_back({Key, Index, S.Val.get()});
     }
   });
   for (const auto &[Key, Value] : Candidates) {
-    InternVariable(Key);
-    if (Value)
-      InternExpression(Value.get());
+    // Only a resolved chain needs a separate input. Interning that
+    // expression may grow Variables, so reacquire the entry afterwards.
+    if (InternVariable(Key).Original != Value.get()) {
+      const size_t Input = Value ? InternExpression(Value.get()) : NoDependency;
+      Variables.find(Key)->second.Replacement = Input;
+    }
   }
   // Connect shared expressions once. An unstable read taints the expression
   // containing it and every local assigned that expression; no expanded set
   // of all transitive variable dependencies is needed for each assignment.
   for (size_t I = 0; I < ExpressionsToVisit.size(); ++I) {
     const auto [E, Index] = ExpressionsToVisit[I];
-    if (E->Kind == ExprKind::Var)
-      Nodes[InternVariable(VK(E->Var)).Node].Users.push_back(Index);
-    for (const auto &Operand : E->Operands)
-      if (Operand) {
-        const size_t Input = InternExpression(Operand.get());
-        if (Input != NoDependency)
-          Nodes[Input].Users.push_back(Index);
-      }
+    RecordWrites(E);
+    if (IsLocal(E))
+      AddUser(InternVariable(VK(E->Var)).Node, Index);
+    E->forEachChildExpr([&](const ExprPtr &Operand) {
+      AddUser(InternExpression(Operand.get()), Index);
+    });
   }
   auto Propagate = [&] {
     while (!Work.empty()) {
       const size_t Index = Work.back();
       Work.pop_back();
-      for (size_t User : Nodes[Index].Users)
-        MarkUnstable(User);
+      for (size_t I = Nodes[Index].FirstUser; I != NoDependency;
+           I = Users[I].Next)
+        MarkUnstable(Users[I].Index);
     }
   };
   Propagate();
@@ -255,9 +339,8 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
   // need no further traversal. Leaf self-reads were classified when interned.
   llvm::SmallVector<const HighExpr *, 32> Pending;
   HighExprSet Seen;
-  for (const auto &[Key, Value] : Definitions) {
-    const size_t Index = Variables.find(Key)->second.Node;
-    if (Nodes[Index].Unstable || Nodes[Index].Users.empty())
+  for (const auto &[Key, Index, Value] : Definitions) {
+    if (Nodes[Index].Unstable || Nodes[Index].FirstUser == NoDependency)
       continue;
     Pending.clear();
     Seen.clear();
@@ -266,20 +349,19 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
       const HighExpr *E = Pending.pop_back_val();
       if (!E || !Seen.insert(E).second)
         continue;
-      if (E->Kind == ExprKind::Var && VK(E->Var) == Key) {
+      if (IsLocal(E) && VK(E->Var) == Key) {
         MarkUnstable(Index);
         Propagate();
         break;
       }
-      for (const auto &Operand : E->Operands)
-        Pending.push_back(Operand.get());
+      E->forEachChildExpr(
+          [&](const ExprPtr &Operand) { Pending.push_back(Operand.get()); });
     }
   }
   for (auto I = Candidates.begin(); I != Candidates.end();) {
     const Variable &V = Variables.find(I->first)->second;
-    const size_t Input =
-        I->second ? InternExpression(I->second.get()) : NoDependency;
-    if (V.Definitions != 1 || Nodes[V.Node].Unstable ||
+    const size_t Input = V.Replacement;
+    if (!Nodes[V.Node].Defined || Nodes[V.Node].Unstable ||
         (Input != NoDependency && Nodes[Input].Unstable))
       I = Candidates.erase(I);
     else
