@@ -22,6 +22,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/SPU/Effects.h"
+#include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
@@ -76,7 +77,7 @@ bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
       return false;
     Budget -= Ops.size();
     for (const auto &Op : Ops) {
-      if (!spu::independentOfCallerFrame(Op))
+      if (!spu::independentOfCallerFrame(Op, &Ops.back()))
         return false;
       if (Op.Opcode == NdOp::RETURN)
         return &Op == &Ops.back() && Dec.returnsToCaller(I) == true;
@@ -246,19 +247,18 @@ void projectInsertions(ExploredFunction &Function, const FunctionGraph &Graph,
   }
 }
 
-bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
-               const BinaryImage &Image, std::string &) {
-  projectInsertions(Function, Graph, Image);
+void projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
+                  const BinaryImage &Image) {
   // Ordinary leaf arithmetic needs no frame analysis.
   if (!llvm::any_of(Function.Instructions, [&](const auto &I) {
         return !I.Template && llvm::any_of(Function.Ops[I], [](const auto &Op) {
           return Op.Opcode == NdOp::STORE;
         });
       }))
-    return true;
+    return;
   llvm::SmallVector<Access, 8> Seq;
   if (!collectFrame(Function, Graph, Image, Seq))
-    return true;
+    return;
   for (size_t I = 0; I < Seq.size(); ++I) {
     const auto &A = Seq[I];
     auto &Insn = *A.Insn;
@@ -280,7 +280,130 @@ bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
     }
     Insn.Count = spu::kWordsPerRegister;
   }
+}
+
+// Pin the current stack before a callee can observe it. The extra
+// operands belong to this occurrence, never to the shared instruction.
+bool projectCallFrames(ExploredFunction &Function, const BinaryImage &Image,
+                       bool &Device) {
+  size_t Budget = neverd::limits::ir::kSourceEntrySpillWork;
+  llvm::SmallVector<LowOp, 16> Ops;
+  for (size_t Index = 0; Index < Function.Instructions.size(); ++Index) {
+    auto &I = Function.Instructions[Index];
+    if (!I.Calls)
+      continue;
+    if (I.Template || I.SlotAt)
+      return false;
+    va_t PC = I.Address;
+    // The walk represents BISLED as the event test and a guarded call.
+    // Only the latter changes the device frame. Its synthetic address
+    // is one byte into the same four-byte instruction.
+    if (Index && Function.Instructions[Index - 1].GuardsNext) {
+      const auto &Guard = Function.Instructions[Index - 1];
+      if (Guard.Address + Guard.Size != I.Address ||
+          Guard.Size + I.Size != spu::kInstructionBytes)
+        return false;
+      PC = Guard.Address;
+    } else if (I.Size != spu::kInstructionBytes) {
+      return false;
+    }
+    if (!spu::validPC(PC))
+      return false;
+    const auto Body = Function.Ops[I];
+    auto Call = llvm::find_if(Body, [](const WalkOp &Op) {
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+    });
+    if (Call == Body.end())
+      continue;
+    if (Call->Opcode == NdOp::CALL && Call->NumInputs == 1 &&
+        Call->Inputs[0].isConst() && !I.CallNeverReturns &&
+        independentLeaf(Image, Call->Inputs[0].Offset, Budget))
+      continue;
+    Device = true;
+    Ops.clear();
+    uint64_t Next = 0;
+    for (const auto &Op : Body) {
+      if (Op.Elements)
+        return false;
+      if (Op.Output.isTemp())
+        Next = std::max(Next, Op.Output.Offset + 1);
+    }
+    auto Temp = [&](uint16_t Size) { return NdVar::tmp(Next++, Size); };
+    for (const auto &Op : Body) {
+      if (&Op == Call)
+        spu::enterFrame(
+            Ops, PC, [](NdVar V) { return V; }, Temp, NdVar::scalar);
+      Ops.push_back(Function.Ops.expand(I, Op));
+      if (&Op == Call && !I.CallNeverReturns)
+        spu::leaveFrame(Ops, PC, NdVar::scalar);
+    }
+    I.First = 0;
+    I.Count = Ops.size();
+    Function.Ops.append(I, Ops);
+  }
   return true;
+}
+
+bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
+  llvm::SmallVector<LowOp, 8> Ops;
+  const auto Transfer = [](const auto &Op) {
+    return Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE;
+  };
+  // A computed offset can also name a stack slot. Use a single
+  // device view for every remaining transfer in that function.
+  bool Device = false, Saves = false, ReadsHeader = false;
+  if (!projectCallFrames(Function, Image, Device))
+    return false;
+  for (const auto &I : Function.Instructions) {
+    if (!llvm::any_of(Function.Ops[I], Transfer))
+      continue;
+    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes)
+      return false;
+    const auto *Raw = Image.readVA(I.Address, I.Size);
+    if (!Raw)
+      return false;
+    const spu::Instruction D(llvm::support::endian::read32be(Raw));
+    if ((D.opcode() != spu::Opcode::STQD && D.opcode() != spu::Opcode::LQD) ||
+        D.ra() != spu::kStackRegister) {
+      Device = true;
+      break;
+    }
+    Saves |= D.opcode() == spu::Opcode::STQD;
+    ReadsHeader |=
+        D.opcode() == spu::Opcode::LQD && spu::inFrame(D.displacement(), 0);
+  }
+  // Stack-only saves still carry the physical register entry contract.
+  // A load with no such save reads existing device bytes.
+  if (!Device && Saves && !ReadsHeader)
+    return true;
+  for (auto &I : Function.Instructions) {
+    if (!llvm::any_of(Function.Ops[I], Transfer))
+      continue;
+    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes)
+      return false;
+    Ops.clear();
+    for (const auto &W : Function.Ops[I]) {
+      if (W.Elements)
+        return false;
+      auto Op = W.expand();
+      if (Transfer(Op) && !spu::projectLocalAccess(Op))
+        return false;
+      Ops.push_back(Op);
+    }
+    if (!Function.Ops.fuse({&I, 1}, Ops))
+      return false;
+  }
+  return true;
+}
+
+bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
+               const BinaryImage &Image, std::string &Reason) {
+  projectInsertions(Function, Graph, Image);
+  projectFrame(Function, Graph, Image);
+  if (projectLocalStore(Function, Image))
+    return true;
+  Reason = "invalid SPU local-store transfer";
+  return false;
 }
 
 } // namespace
@@ -391,7 +514,12 @@ SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
         return SPUEntryView::Unavailable;
       WritesStack |= spu::usesStackRegister(Op.Output.expand());
-      if (Op.Opcode == NdOp::STORE) {
+      const bool DirectStore = Op.Opcode == NdOp::STORE;
+      if (DirectStore ||
+          (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+           Op.Inputs[0].isConst() &&
+           Op.Inputs[0].Offset ==
+               static_cast<uint64_t>(Intrinsic::SPUStoreQuadword))) {
         // A register save area can include unused argument slots. Keep
         // each store and read the register state without claiming a
         // fixed count or a quadword parameter for every saved register.
@@ -401,11 +529,12 @@ SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
         if (!Raw)
           return SPUEntryView::Unavailable;
         const spu::Instruction D(llvm::support::endian::read32be(Raw));
-        if (D.opcode() != spu::Opcode::STQD || D.ra() != spu::kStackRegister ||
-            D.displacement() >= 0 || D.rt() < spu::kFirstArgument ||
-            D.rt() > spu::kLastArgument)
+        if (D.opcode() == spu::Opcode::STQD && D.ra() == spu::kStackRegister &&
+            D.displacement() < 0 && D.rt() >= spu::kFirstArgument &&
+            D.rt() <= spu::kLastArgument)
+          SavesRegisters = true;
+        else if (DirectStore)
           return SPUEntryView::Unavailable;
-        SavesRegisters = true;
       }
       // SPU state accesses consume only their declared operands. They
       // cannot call a function with an unknown argument list.

@@ -31,6 +31,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
@@ -65,6 +66,14 @@ public:
                                     const MedFunc &Func, uint64_t Value) {
     Emitter.CurMedFunc = &Func;
     return Emitter.constUsedAsPointer(Value);
+  }
+
+  static size_t callClobberHashCount(const MedLLVMEmitter &Emitter) {
+    using Key = decltype(Emitter.CallClobberIndex)::key_type;
+    std::set<unsigned> Hashes;
+    for (const auto &Entry : Emitter.CallClobberIndex)
+      Hashes.insert(llvm::DenseMapInfo<Key>::getHashValue(Entry.first));
+    return Hashes.size();
   }
 
   static const MedCallClobber *callClobber(MedLLVMEmitter &Emitter,
@@ -287,6 +296,12 @@ public:
     Emitter.TargetArch = TargetArch;
     Emitter.TargetFormat = Format;
     Emitter.CurMedFunc = &Func;
+  }
+
+  static bool codeIdentity(MedLLVMEmitter &Emitter, llvm::Module &Module,
+                           const MedVar &Value, bool IncludeLayout) {
+    Emitter.Mod = &Module;
+    return Emitter.codeIdentityOccurrenceMayRelocate(Value, IncludeLayout);
   }
 
   static bool frameReloadIsInitializedOnAllPaths(MedLLVMEmitter &Emitter,
@@ -512,7 +527,7 @@ public:
 
   static std::pair<bool, size_t> frameAddressWalk(MedLLVMEmitter &Emitter,
                                                   const MedVar &Value) {
-    llvm::DenseSet<std::pair<int64_t, int>> Visited;
+    llvm::DenseSet<MedLLVMEmitter::SSAValueKey> Visited;
     const bool Result = Emitter.frameAddressRec(Value, Visited);
     return {Result, Visited.size()};
   }
@@ -24478,6 +24493,43 @@ TEST(LLVMCodePointerInvariantBoundary,
 }
 
 TEST(LLVMCodePointerInvariantBoundary,
+     KeepsLayoutAndScalarRolesSeparateAcrossACachedCycle) {
+  const BinaryImage Image = makeChainedImage();
+  ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(CodeVA));
+  llvm::LLVMContext Context;
+  llvm::Module Module("occurrences", Context);
+  for (bool LayoutFirst : {true, false}) {
+    SCOPED_TRACE(LayoutFirst);
+    MedFunc Func = makeLongExactIdentityRecurrence(
+        Arch::AArch64, LongExactIdentitySink::Return);
+    ASSERT_EQ(Func.Blocks.size(), 3u);
+    ASSERT_EQ(Func.Blocks[1].Phis.size(), 1u);
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    ASSERT_EQ(Phi.Args.size(), 2u);
+    const MedVar &Seed = Phi.Args.front().second;
+    const MedVar &Backedge = Phi.Args.back().second;
+    MedVar Scalar = Seed;
+    Scalar.Provenance = ConstantAddressProvenance::Scalar;
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, Func, Image,
+                                                    Image.Arch, Image.Format);
+    auto Query = [&](const MedVar &Value, bool Layout) {
+      return MedLLVMProvenanceTestPeer::codeIdentity(Emitter, Module, Value,
+                                                     Layout);
+    };
+    for (bool Layout : {LayoutFirst, !LayoutFirst, LayoutFirst}) {
+      // Give the cycle a cached leaf and query it from both directions.
+      // Only the broad role can use an executable mapping as evidence.
+      EXPECT_FALSE(Query(Scalar, Layout));
+      EXPECT_EQ(Query(Seed, Layout), Layout);
+      EXPECT_EQ(Query(Backedge, Layout), Layout);
+      EXPECT_EQ(Query(Phi.Output, Layout), Layout);
+      EXPECT_FALSE(Query(Scalar, Layout));
+    }
+  }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
      PreservesExactIdentityThroughLongPureForwardRecurrenceAcrossFormats) {
   for (BinaryFormat Format :
        {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF})
@@ -29504,6 +29556,9 @@ TEST(LLVMCallClobberIndex, RepeatedQueriesVisitEachRecordOnce) {
     EXPECT_EQ(MedLLVMProvenanceTestPeer::callClobberRecordsIndexed(Emitter),
               Records);
   }
+  // All records use version one. Dropping the ID while hashing still gives
+  // the right answers, but turns the repeated probes into linear scans.
+  EXPECT_GT(MedLLVMProvenanceTestPeer::callClobberHashCount(Emitter), 1u);
 }
 
 TEST(LLVMCallClobberIndex, KeepsViewsDuplicatesAndFullWidthCallIds) {

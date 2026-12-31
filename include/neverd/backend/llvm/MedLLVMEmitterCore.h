@@ -1789,6 +1789,17 @@ private:
   /// both models stay internally consistent.
   bool constIsWritableRunEndPointer(uint64_t Val) const;
 
+  // LLVM's DenseMapInfo for signed 64-bit integers can drop the high
+  // 32 bits. Keep the packed value unsigned so same-version temporaries
+  // with different IDs do not all start probing the same bucket. The
+  // kind remains separate and cannot equal either int sentinel.
+  using SSAValueKey = std::pair<uint64_t, int>;
+  static SSAValueKey ssaValueKey(const MedVar &V) {
+    const uint64_t Id = static_cast<uint32_t>(V.Id);
+    return {(Id << 32) | static_cast<uint32_t>(V.SSAVer),
+            static_cast<int>(V.Kind)};
+  }
+
   /// Lazily (re)build the per-function (Kind,Id,SSAVer)->defining-op and ->phi
   /// indexes when \ref CurMedFunc changes.  Lets the const-classification
   /// backward walks resolve a variable's definition in O(1) instead of scanning
@@ -1818,13 +1829,13 @@ private:
   /// \ref lookupDef / \ref lookupPhi index rather than rescanning every op in
   /// the function.
   bool frameDerivedRec(const MedVar &V,
-                       llvm::DenseSet<std::pair<int64_t, int>> &Visited) const;
+                       llvm::DenseSet<SSAValueKey> &Visited) const;
 
   /// Recursive worker for \ref varMayBeFrameAddress.  This intentionally
   /// includes both the stack pointer and a live-in frame pointer, unlike the
   /// SP-specific varIsFrameDerived predicate used by address lowering.
   bool frameAddressRec(const MedVar &V,
-                       llvm::DenseSet<std::pair<int64_t, int>> &Visited) const;
+                       llvm::DenseSet<SSAValueKey> &Visited) const;
 
   /// Per-function memoization for the two const classifiers below.  Both are
   /// pure functions of (CurMedFunc, Val), but each call is O(ops^2) and getVar
@@ -2613,16 +2624,10 @@ private:
   std::map<std::tuple<unsigned, int, int>, AggregateCallResult>
       AggregateCallResults;
 
-  // Per-function (Kind,Id,SSAVer)->definition indexes, rebuilt lazily when
-  // CurMedFunc changes (see ensureDefPhiIndex / lookupDef / lookupPhi).  The
-  // key is {(Id<<32)|SSAVer, Kind}: lossless for the 32-bit Id/SSAVer, and the
-  // small Kind enum in .second never collides with DenseMap's int
-  // empty/tombstone sentinels.  Replaces the O(ops) linear def scans the
-  // const-pointer classifier previously ran inside its per-access backward
-  // walks.
+  // Built together on the first definition or PHI lookup in CurMedFunc.
   mutable const MedFunc *DefPhiIndexFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, const MedOp *> DefIndex;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, const PhiNode *> PhiIndex;
+  mutable llvm::DenseMap<SSAValueKey, const MedOp *> DefIndex;
+  mutable llvm::DenseMap<SSAValueKey, const PhiNode *> PhiIndex;
   mutable llvm::DenseMap<const PhiNode *, const MedBlock *> PhiBlocks;
   mutable std::map<int, const MedBlock *> UniqueBlockIndex;
   mutable bool UniqueBlockIds = true;
@@ -2634,8 +2639,7 @@ private:
     const MedCallClobber *First = nullptr;
     bool Ambiguous = false;
   };
-  mutable llvm::DenseMap<std::pair<int64_t, int>, IndexedCallClobber>
-      CallClobberIndex;
+  mutable llvm::DenseMap<SSAValueKey, IndexedCallClobber> CallClobberIndex;
   mutable llvm::DenseMap<uint64_t, std::vector<const MedCallClobber *>>
       CallSiteClobberIndex;
   mutable llvm::DenseMap<uint64_t, const MedOp *> CallOperationIndex;
@@ -2659,7 +2663,10 @@ private:
   mutable const MedFunc *IndexConstraintScope = nullptr;
   mutable std::shared_ptr<index_constraint::FunctionIndex> IndexConstraintView;
   std::shared_ptr<index_constraint::FunctionIndex> *indexConstraintView() const;
-  mutable std::map<std::pair<AddressProvenanceVarKey, bool>, bool>
+  // Only exact lookups consume these answers. Include the occurrence's
+  // full provenance and the layout role, even for cached negative results.
+  mutable std::unordered_map<std::pair<AddressProvenanceVarKey, bool>, bool,
+                             detail::ProvenanceKeyHash>
       CodeIdentityOccurrenceCache;
 
   // Conservative feasible CFG edges after pruning only statically proven
@@ -2697,14 +2704,13 @@ private:
   // reached at), so a top-level query for a given (Kind,Id,SSAVer) is cached
   // and reused across the many per-operand queries the op emitter makes — the
   // emit hot path (frameDerivedRec dominated MedLLVMEmitter::emit on large
-  // functions).  Same {(Id<<32)|SSAVer, Kind} key scheme as DefIndex.
+  // functions).
   mutable const MedFunc *FrameDerivedCacheFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, bool> FrameDerivedCache;
+  mutable llvm::DenseMap<SSAValueKey, bool> FrameDerivedCache;
   mutable const MedFunc *FrameAddressCacheFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, bool> FrameAddressCache;
+  mutable llvm::DenseMap<SSAValueKey, bool> FrameAddressCache;
   mutable const MedFunc *FrameDependencyIndexFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, size_t>
-      FrameDependencyComponents;
+  mutable llvm::DenseMap<SSAValueKey, size_t> FrameDependencyComponents;
   bool mayCloseFrameRecurrence(const MedVar &Dependency,
                                const MedVar &Anchor) const;
   mutable const MedFunc *FrameReloadCacheFor = nullptr;

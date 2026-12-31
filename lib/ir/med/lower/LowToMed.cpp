@@ -6403,7 +6403,7 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
               Image->PPC32PLTGOTDisplacements.contains(Op.Inputs[0].ConstVal))
             throw LowToMedConversionError("PPC32 PIC PLT call requires SSA");
     Func.SkippedSSA = true;
-    if (isPowerPC(TheArch) || TheArch == Arch::AArch64)
+    if (isPowerPC(TheArch) || TheArch == Arch::AArch64 || TheArch == Arch::SPU)
       materializePredicatedEffects(Func, Low);
     if (isMIPS(TheArch))
       requireMIPSSourceAccumulators(Func);
@@ -6647,8 +6647,8 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
     simplifyCfg(Func);
     debugVerifyMedFunc(Func, "simplifyCfg");
 
-    // ARM predication, MIPS annulled slots, PowerPC conditional transfers
-    // and AArch64 Linux alternatives use execution-unit guards.
+    // ARM predication, MIPS annulled slots, PowerPC conditional transfers,
+    // SPU event calls and AArch64 Linux alternatives use execution-unit guards.
     // Materialize that micro-CFG before SSA so the skip path keeps the incoming
     // architectural registers while the effect path receives the new
     // definitions.  Doing this in the LLVM emitter would be too late: SSA would
@@ -6670,6 +6670,11 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
     modelArmDivModCalls(Func);
     debugVerifyMedFunc(Func, "modelArmDivModCalls");
+
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      spu::prepareFrameCalls(Func, SourceCalleeFunctions, NextVarId,
+                             [&](const NdVar &V) { return ndVarToMedVar(V); });
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
@@ -7312,9 +7317,9 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
       preserveAArch64KernelStores(Func);
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
         SourceReturnProjectionEnabled &&
-        spu::projectFrame(Func, SourceCalleeFunctions)) {
+        spu::projectMemory(Func, SourceCalleeFunctions)) {
       runDce(Func);
-      debugVerifyMedFunc(Func, "projectSPUFrame");
+      debugVerifyMedFunc(Func, "projectSPUMemory");
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

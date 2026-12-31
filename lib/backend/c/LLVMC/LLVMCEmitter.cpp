@@ -167,6 +167,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -5169,7 +5170,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     W.writeModule(*Projection, ProjectionOnly);
     return true;
   }
-  std::string Ordinary, Annotated;
+  std::string Ordinary;
+  std::set<const llvm::CallBase *> SettledCalls;
   std::optional<std::set<std::string>> AllowedRecords;
   for (;;) {
     llvm::raw_string_ostream OS(Ordinary);
@@ -5177,8 +5179,13 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
                       Relocations);
     Plain.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Plain.writeModule(*Projection, ProjectionOnly);
-    if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size())
+    if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size()) {
+      // Only a single selected definition owns the writer's final call set.
+      // Keep it for the same function in this projection, never across units.
+      if (Opts.SourceMap && Plain.SelectedFunctions.selected().size() == 1)
+        SettledCalls = std::move(Plain.StatementCalls);
       break;
+    }
     // Only the completed body reveals which records the unit will define.
     // Each retry admits a strictly smaller set of named member views.
     AllowedRecords = std::move(Plain.DefinedAccessedRecords);
@@ -5192,34 +5199,37 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     Out << Ordinary;
     return true;
   }
-  llvm::raw_string_ostream AnnotatedOS(Annotated);
-  CSourceRecorder Recorder(*Opts.SourceMap, Ordinary);
-  try {
-    if (Sources)
-      Recorder.prepareLLVMSources(*Sources);
-    LLVMCWriter Marked(AnnotatedOS, EditedOpts, Dbg, Img, true, &Recorder,
-                       &SourceAddresses, Relocations);
-    Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
-    Marked.writeModule(*Projection, ProjectionOnly);
-    Recorder.finish(Annotated, Ordinary);
-  } catch (const std::exception &) {
-    // A mapping failure leaves the successful ordinary source intact, with
-    // unknown spans. Errors in the ordinary emission still propagate.
-  }
-  CSourceRecorder Instructions(*Opts.SourceMap, Ordinary,
-                               CSourceRecorder::Recording::Instructions);
-  try {
-    if (Sources)
-      Instructions.prepareLLVMSources(*Sources);
-    std::string Annotated;
-    llvm::raw_string_ostream OS(Annotated);
-    LLVMCWriter Marked(OS, EditedOpts, Dbg, Img, true, &Instructions,
-                       &SourceAddresses, Relocations);
-    Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
-    Marked.writeModule(*Projection, ProjectionOnly);
-    Instructions.finish(Annotated, Ordinary);
-  } catch (const std::exception &) {
-    // Navigation evidence does not authorize changes to source/library mapping.
+  using Recording = CSourceRecorder::Recording;
+  const auto Record = [&](Recording Mode) {
+    CSourceRecorder Recorder(*Opts.SourceMap, Ordinary, Mode);
+    try {
+      if (Sources)
+        Recorder.prepareLLVMSources(*Sources);
+      std::string Annotated;
+      llvm::raw_string_ostream OS(Annotated);
+      LLVMCWriter Marked(OS, EditedOpts, Dbg, Img, true, &Recorder,
+                         &SourceAddresses, Relocations);
+      Marked.AllowedAccessedRecords =
+          AllowedRecords ? &*AllowedRecords : nullptr;
+      // The combined proof can start at the placement the ordinary text
+      // required. Independent retries still start from scratch.
+      if (Mode == Recording::DefinitionsAndInstructions)
+        Marked.StatementCalls = std::move(SettledCalls);
+      Marked.writeModule(*Projection, ProjectionOnly);
+      return Recorder.finish(Annotated, Ordinary);
+    } catch (const std::exception &) {
+      // Optional navigation cannot invalidate the successful ordinary render.
+      return false;
+    }
+  };
+  // Without library evidence a single byte-exact render can establish
+  // definitions, instruction spans and frame clears together. If it fails,
+  // either independent recording may still prove its own locations.
+  if ((Opts.SourceMap->Recognitions &&
+       !Opts.SourceMap->Recognitions->empty()) ||
+      !Record(Recording::DefinitionsAndInstructions)) {
+    Record(Recording::LibraryRegions);
+    Record(Recording::Instructions);
   }
   Out << Ordinary;
   return true;

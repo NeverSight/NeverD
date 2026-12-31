@@ -50,6 +50,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -812,6 +813,49 @@ bool NdOpEmulator::stepWithState(
       if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
+      if (Id == Intrinsic::SPUStackPointer) {
+        const auto SP =
+            NdVar::reg(spu::word(spu::kStackRegister), spu::kWordBytes);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
+            !knownOperandBytes(SP, 0, spu::kWordBytes))
+          return false;
+        writeOutput(Op.Output, static_cast<uint32_t>(readOperand(SP)));
+        return true;
+      }
+      if (Id == Intrinsic::SPUEntryRegister) {
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
+            isAddressProvenance(Op.Inputs[1].Provenance))
+          return false;
+        const unsigned R = Op.Inputs[1].Offset;
+        spu::Quadword Bytes{};
+        for (unsigned I = 0; I < spu::kWordsPerRegister; ++I) {
+          auto V = NdVar::reg(spu::word(R, I), spu::kWordBytes);
+          if (!knownOperandBytes(V, 0, spu::kWordBytes))
+            return false;
+          llvm::support::endian::write32le(
+              Bytes.data() + (spu::kWordsPerRegister - 1 - I) * spu::kWordBytes,
+              static_cast<uint32_t>(readOperand(V)));
+        }
+        writeOutputBytes(Op.Output, Bytes);
+        return true;
+      }
+      if (E->accessesLocalStore()) {
+        const auto &Offset = Op.Inputs[1];
+        if (!knownOperandBytes(Offset, 0, spu::kWordBytes) ||
+            (readOperand(Offset) & ~uint64_t{spu::kQuadwordMask}))
+          return false;
+        const bool Store = Id == Intrinsic::SPUStoreQuadword;
+        if (Store ? !knownOperandBytes(Op.Inputs[2], 0, spu::kQuadwordBytes)
+                  : (!Op.Output.isReg() && !Op.Output.isTemp()))
+          return false;
+        LowOp Access = Op;
+        Access.Opcode = Store ? NdOp::STORE : NdOp::LOAD;
+        Access.NumInputs = 0;
+        Access.addInput(Offset);
+        if (Store)
+          Access.addInput(Op.Inputs[2]);
+        return Store ? executeStore(Access) : executeLoad(Access);
+      }
       if (Id == Intrinsic::SPUHaltIf) {
         const auto &Halt = Op.Inputs[1];
         return !isAddressProvenance(Halt.Provenance) &&

@@ -645,6 +645,8 @@ TEST(FastSPU, PrivateLinkAndBackChainDoNotBecomeFreeVariables) {
   EXPECT_NE(Caller.find("return add(r3, r4) + 1;"), std::string::npos) << Out;
   EXPECT_EQ(Caller.find("r0_1"), std::string::npos) << Out;
   EXPECT_EQ(Caller.find("r1_1"), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("__neverd_spu_enter_frame("), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("__neverd_spu_leave_frame("), std::string::npos) << Out;
   EXPECT_FALSE(fasttest::namesFrameSlot(Caller)) << Out;
 }
 
@@ -661,8 +663,168 @@ TEST(FastSPU, DoesNotHideAFrameThatCanBeReadByTheCallee) {
       << Out;
   EXPECT_NE(Caller.find("r1_3 = __spu_entry_word(1, 3);"), std::string::npos)
       << Out;
-  EXPECT_NE(Caller.find("*(uint128_t *)"), std::string::npos) << Out;
-  EXPECT_NE(Caller.find("observe("), std::string::npos) << Out;
+  const auto Link = Caller.find("__neverd_spu_stq(");
+  ASSERT_NE(Link, std::string::npos) << Out;
+  const auto Chain = Caller.find("__neverd_spu_stq(", Link + 1);
+  const auto Enter = Caller.find("__neverd_spu_enter_frame(0x18,");
+  const auto Call = Caller.find("observe(");
+  const auto Leave = Caller.find("__neverd_spu_leave_frame()");
+  const auto Restore = Caller.find("__neverd_spu_lq(");
+  EXPECT_LT(Chain, Enter) << Out;
+  EXPECT_LT(Enter, Call) << Out;
+  EXPECT_LT(Call, Leave) << Out;
+  EXPECT_LT(Leave, Restore) << Out;
+  EXPECT_NE(Restore, std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("__spu_local_store("), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ALinkReadIsObservableEvenWithoutMemoryAccesses) {
+  for (uint32_t First : {0x08200003u, 0x3e000003u}) {
+    // or $3,$0,$0 or orx $3,$0
+    const auto Image = callFromSPUFrame(First);
+    fast::FastDecompileStats Stats;
+    const auto Out =
+        fasttest::decompile(Image, {{0, "link_value"}, {8, "caller"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Caller = fasttest::functionText(Out, "caller");
+    const auto Call = Caller.find("link_value(");
+    const auto Leave = Caller.find("__neverd_spu_leave_frame()");
+    EXPECT_LT(Caller.find("__neverd_spu_enter_frame(0x18,"), Call) << Out;
+    EXPECT_LT(Call, Leave) << Out;
+    EXPECT_NE(Leave, std::string::npos) << Out;
+  }
+}
+
+TEST(FastSPU, AHeaderStoreAndReadMayReferToDifferentSlots) {
+  // stqd $3,0($1); lqd $5,16($1); orx $3,$5; bi $0
+  const auto Image = spuWords({0x24000083, 0x34004085, 0x3e000283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "caller_slots"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Store = Out.find("__neverd_spu_stq(");
+  const auto Load = Out.find("__neverd_spu_lq(");
+  EXPECT_LT(Store, Load) << Out;
+  EXPECT_NE(Load, std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r3_in"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__spu_local_store("), std::string::npos) << Out;
+}
+
+TEST(FastSPU, DeviceOffsetsStayNumericWhenTheirValuesNameImageObjects) {
+  // lqa $5,0x16b50; stqa $5,0x16b60; ila $3,0x16b50; bi $0
+  // brsl $0,stopper; bi $0; stop 0x102
+  const uint8_t Code[] = {0x30, 0xad, 0x6a, 0x05, 0x20, 0xad, 0x6c,
+                          0x05, 0x42, 0xb5, 0xa8, 0x03, 0x35, 0x00,
+                          0x00, 0x00, 0x33, 0x00, 0x01, 0x00, 0x35,
+                          0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02};
+  const uint8_t Data[32]{};
+  auto Image = spuImage(Code);
+  Image.LoadsAtLinkAddress = true;
+  Image.Base = Image.Entry = 0x16540;
+  Image.Segments.front().VA = Image.Sections.front().VA = Image.Entry;
+  fasttest::mapBytes(Image, ".data", 0x16b50,
+                     SegmentFlags::Readable | SegmentFlags::Writable, Data,
+                     Data + sizeof(Data));
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image,
+                                       {{0x16540, "mapped_offset"},
+                                        {0x16550, "marked_link"},
+                                        {0x16554, "neighbor"},
+                                        {0x16558, "stopper"}},
+                                       &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_lq(0x16b50)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_stq(0x16b60,"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("return &g_16b50;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_enter_frame(0x16554,"), std::string::npos)
+      << Out;
+}
+
+TEST(FastSPU, AGuardedCallUsesTheLinkOfTheWholeInstruction) {
+  // Save link and stack, adjust all four words, then bisled $0,$4
+  // or bisled $0,$0. The event check and the call share one PC.
+  for (uint32_t Branch : {0x35600200u, 0x35600000u}) {
+    const auto Image =
+        spuWords({0x24004080, 0x24ff8081, 0x1cf80081, Branch, 0x1c01c183,
+                  0x3400c080, 0x1c080081, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "on_event"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Event = Out.find("__neverd_spu_external_event()");
+    const auto Enter = Out.find("__neverd_spu_enter_frame(0x10,");
+    const auto Leave = Out.find("__neverd_spu_leave_frame()");
+    EXPECT_LT(Event, Enter) << Out;
+    EXPECT_LT(Enter, Leave) << Out;
+    EXPECT_NE(Leave, std::string::npos) << Out;
+  }
+}
+
+TEST(FastSPU, QuadwordsUseLocalOffsetsIncludingZero) {
+  // lqa $5,0; stqa $5,-32; orx $3,$5; bi $0
+  // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
+  const auto Image = spuWords({0x30800005, 0x20fffc05, 0x3e000283, 0x35000000,
+                               0x24004184, 0x34ff4185, 0x3e000283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{0, "absolute"}, {16, "indexed"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  for (auto Name : {"absolute", "indexed"}) {
+    const auto Text = fasttest::functionText(Out, Name);
+    EXPECT_NE(Text.find("__neverd_spu_lq("), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__neverd_spu_stq("), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("*(uint128_t *)"), std::string::npos) << Text;
+  }
+}
+
+TEST(FastSPU, LocalOffsetsAndStackSlotsUseOneDevice) {
+  const auto Image = spuWords(
+      {// stqd $3,32($1); lqx $5,$1,$4
+       0x1cf40081, 0x24008083, 0x38810085, 0x3e000283, 0x1c0c0081, 0x35000000,
+       // stqx $3,$1,$4; lqd $5,32($1)
+       0x1cf40081, 0x28810083, 0x34008085, 0x3e000283, 0x1c0c0081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(
+      Image, {{0, "mixed_read"}, {24, "mixed_write"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  for (auto Name : {"mixed_read", "mixed_write"}) {
+    const auto Text = fasttest::functionText(Out, Name);
+    auto Write = Text.find("__neverd_spu_stq(");
+    auto Read = Text.find("__neverd_spu_lq(");
+    EXPECT_NE(Read, std::string::npos) << Text;
+    EXPECT_LT(Write, Read) << Text;
+    EXPECT_NE(Text.find("__spu_entry_word(1, 0)"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("(uint32_t)local_"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("*(uint128_t *)"), std::string::npos) << Text;
+  }
+}
+
+TEST(FastSPU, LocalStoreReadKeepsThePhysicalRegisterSaveArea) {
+  // stqd $4,-32($1); stqd $5,-16($1); lqa $6,0; orx $3,$6; bi $0
+  const auto Image =
+      spuWords({0x24ff8084, 0x24ffc085, 0x30800006, 0x3e000303, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "publish"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Save = fasttest::functionText(Out, "publish");
+  EXPECT_NE(Save.find("Prototype unknown"), std::string::npos) << Out;
+  EXPECT_EQ(Save.find("_in)"), std::string::npos) << Out;
+  EXPECT_NE(Save.find("__spu_entry_word(5, 3)"), std::string::npos) << Out;
+  auto A = Save.find("__neverd_spu_stq(");
+  ASSERT_NE(A, std::string::npos) << Out;
+  auto B = Save.find("__neverd_spu_stq(", A + 1);
+  auto C = Save.find("__neverd_spu_lq(0)");
+  EXPECT_NE(C, std::string::npos) << Out;
+  EXPECT_LT(B, C) << Out;
+}
+
+TEST(FastSPU, AHeaderReadIsNotAHostDereference) {
+  // lqd $5,16($1); orx $3,$5; bi $0
+  const auto Image = spuWords({0x34004085, 0x3e000283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "read_header"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("__spu_entry_word(1, 0)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_lq("), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("*(uint128_t *)"), std::string::npos) << Out;
 }
 
 TEST(FastSPU, TwoLiveSavesHaveIndependentValues) {
@@ -701,7 +863,10 @@ TEST(FastSPU, AStackClobberOrIndirectContinuationIsNotAnIndependentLeaf) {
         fasttest::decompile(Image, {{0, "change"}, {8, "caller"}}, &Stats);
     if (!Stats.LeftOut) {
       const auto Caller = fasttest::functionText(Out, "caller");
-      EXPECT_NE(Caller.find("*(uint128_t *)"), std::string::npos) << Out;
+      EXPECT_NE(Caller.find("__neverd_spu_stq("), std::string::npos) << Out;
+      EXPECT_NE(Caller.find("__neverd_spu_enter_frame(0x18,"),
+                std::string::npos)
+          << Out;
       EXPECT_NE(Caller.find("__spu_entry_word(0, 0)"), std::string::npos)
           << Out;
     }

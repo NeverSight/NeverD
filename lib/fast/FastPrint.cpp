@@ -22,6 +22,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
@@ -675,7 +676,7 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     else
       type(Size);
   };
-  if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU && !Space) {
+  if (Image.Arch == Arch::SPU && !Space) {
     // Addresses are offsets in the SPU local store. Separate host
     // objects for adjacent saves would discard their common base.
     Out->append("*(");
@@ -1727,7 +1728,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       }
       return typed(N.Size, PrecPrimary);
     }
-    if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU) {
+    if (Image.Arch == Arch::SPU) {
       if (Offset)
         Out->push_back('(');
       Out->append("__spu_entry_word(");
@@ -4289,6 +4290,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     for (size_t I = 0; I < Operands.size(); ++I) {
       if (I)
         Out->append(", ");
+      // A mapped address can also be a device offset or the next SPU
+      // PC. Keep this use numeric without changing other uses of the
+      // same constant, such as a pointer passed to a function.
+      if (I == 0 && Image.Arch == Arch::SPU &&
+          Values.node(Operands[I]).Kind == ValueKind::Constant) {
+        if (const auto Effect = spu::effect(Which);
+            Effect && Effect->takesWord()) {
+          literal(Values.constantBits(Operands[I]));
+          continue;
+        }
+      }
       if (I == 0 && AsWide)
         pointerTo(Operands[0], Values.node(Operands[1]).Size, S.Space);
       else if (Values.node(Operands[I]).Size == 10)

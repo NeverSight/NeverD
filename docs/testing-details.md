@@ -27788,11 +27788,24 @@ Win32 local of eight bytes through a filter. A second path hands it to
 a leaf inside the protected body first. The filter computes a new byte
 from the byte that leaf wrote and the handler changes a third. Another
 filter takes two addresses and copies a modified byte from one local
-into the other. Compare the whole result after normal returns and
-faults at all three levels.
-`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` checks pushes,
+into the other. A call in the protected body copies the same byte before
+an operation that can fault. In both cases the leaf records the byte in
+writable image storage. Compare the whole result and the recorded byte
+after normal returns and faults at all three levels.
+Another case reloads a local pointer for a byte store on each path and
+a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
+checks the recorded offsets of the pointer and its target. A partial
+overwrite, a filter write into the pointer, a change after activation
+or a later use of the address by a call or handler prevents conversion.
+
+`X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
+absolute store encodings. An ambiguous or incomplete destination,
+read-only storage, an import slot, an indirect store or a surviving
+part of a parent pointer prevents the frame change.
+`X86SEHDisplay.AProtectedCallKeepsTheOrderOfBorrowedWords` and
+`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` check pushes,
 reserved slots, reversed pointers and aliases. A gap, a partial write,
-an out-of-bounds access, an unmatched cleanup or a pointer reload
+an out-of-bounds access, an unmatched cleanup or an outgoing argument reload
 prevents the frame change.
 `X86SEHDisplay.OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame`
 checks both a push and a reserved slot. A short address, a mismatched

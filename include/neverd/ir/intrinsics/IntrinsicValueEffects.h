@@ -83,6 +83,7 @@ constexpr bool intrinsicWritesOnlyItsOutput(Intrinsic Id) {
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
   case Intrinsic::X86LinuxJumpLabel:
   case Intrinsic::A64_LinuxAlternativeApplied:
+  case Intrinsic::SPUExternalEvent:
   case Intrinsic::Mrs:
   case Intrinsic::ArmMrs:
   case Intrinsic::ArmMrc:

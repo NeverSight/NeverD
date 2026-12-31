@@ -3907,7 +3907,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
             },
             "analysis.ir-view.instruction-anchors": {
                 "c": ["neverd_ir_view_json"],
-                "python": [],
+                "python": ["Session.ir_view"],
                 "cli": [],
                 "json": ["neverd_ir_view_json"],
             },

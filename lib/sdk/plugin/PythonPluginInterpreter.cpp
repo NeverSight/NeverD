@@ -44,11 +44,16 @@ std::string initializeInterpreter() {
     Config.install_signal_handlers = 0;
     Config.write_bytecode = 0;
     PyStatus Status = PyStatus_Ok();
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     // The default program name is "python3", not the installed worker. When
     // shipped, use only the private standard library beside this engine.
     const fs::path Engine = currentLibraryPath();
+#ifdef __APPLE__
+    const auto Home =
+        Engine.parent_path() / "Python.framework" / "Versions" / "Current";
+#else
     const auto Home = Engine.parent_path() / "python";
+#endif
     std::error_code EC;
     if (Engine.is_absolute() && fs::is_directory(Home / "lib", EC)) {
       Config.isolated = 1;

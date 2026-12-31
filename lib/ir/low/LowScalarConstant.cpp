@@ -11,6 +11,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -322,6 +323,14 @@ void visitScalarValues(const LowBlock &Block, RegisterConstants &Registers,
                 Op.Inputs[0].Offset < static_cast<uint64_t>(Intrinsic::_Count)
             ? static_cast<Intrinsic>(Op.Inputs[0].Offset)
             : Intrinsic::None;
+    // A taken BISL or BISLED may update interrupt mode between sampling
+    // its target and using it. This leaves the captured word and GPRs
+    // intact. Keep malformed effects as barriers.
+    if (IntrinsicId == Intrinsic::SPUSetInterrupts &&
+        spu::effect(IntrinsicId)->matches(Arch::SPU, Op, [](const NdVar &V) {
+          return V.Offset;
+        }))
+      continue;
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
         (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
          !onlyChecksForAFault(IntrinsicId) &&

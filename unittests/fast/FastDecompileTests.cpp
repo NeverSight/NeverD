@@ -337,6 +337,88 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "straight");
+    std::vector<uint8_t> Code;
+    for (size_t I = 1; I < Count; ++I) {
+      if (I % 2)
+        Code.insert(Code.end(), {0x48, 0x8d, 0x47, 1}); // lea rax, [rdi+1]
+      else
+        Code.insert(Code.end(), {0x48, 0x31, 0xf0}); // xor rax, rsi
+    }
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".straight", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Before = Reader.preview(AddOne);
+    ASSERT_TRUE(bool(Before)) << llvm::toString(Before.takeError());
+    ASSERT_TRUE(Before->has_value());
+
+    auto Page = Reader.preview(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    ASSERT_EQ(Page->has_value(), Count < Half);
+    fast::setKeptBound(0);
+    auto Fresh = Reader.preview(Entry);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+    ASSERT_EQ(Fresh->has_value(), Page->has_value());
+    if (*Page) {
+      EXPECT_EQ((**Page).Text, (**Fresh).Text);
+      EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+      EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+    }
+
+    auto After = Reader.preview(AddOne);
+    ASSERT_TRUE(bool(After)) << llvm::toString(After.takeError());
+    ASSERT_TRUE(After->has_value());
+    EXPECT_EQ((**After).Text, (**Before).Text);
+    EXPECT_EQ((**After).Lines, (**Before).Lines);
+    EXPECT_EQ((**After).Instructions, (**Before).Instructions);
+  }
+}
+
+TEST(FastDecompile, ForegroundWalkStopsWhenTheReturnSpendsTheBudget) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {0xb8, 7, 0, 0, 0, 0xc3}; // mov eax, 7; ret
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  fast::ExploredFunction Function;
+  using neverd::fast::ViewRead;
+  for (auto Read :
+       {ViewRead::Preview, ViewRead::Independent, ViewRead::Callees}) {
+    SCOPED_TRACE(static_cast<int>(Read));
+    size_t Budget = 2;
+    Explorer.setReadBudget(&Budget, nullptr, Read);
+    Explorer.explore(Entry, Function);
+    EXPECT_EQ(Budget, 0u);
+    EXPECT_NE(Function.Refusal.find("instruction budget"), std::string::npos);
+    EXPECT_TRUE(Function.Instructions.empty());
+
+    Budget = 3;
+    Explorer.explore(Entry, Function);
+    EXPECT_EQ(Budget, 1u);
+    EXPECT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    EXPECT_EQ(Function.Instructions.size(), 2u);
+  }
+}
+
 TEST(FastDecompile, IndependentWalkStopsAtTheFirstCall) {
   constexpr va_t Entry = 0x401000;
   constexpr uint8_t Code[] = {
@@ -3560,6 +3642,36 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
   Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
   EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
             std::string::npos);
+}
+
+TEST(FastDecompile, LocalListingsMatchFreshReadsWhenBodiesCannotBeKept) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  for (const auto &[Entry, Name] : Listed) {
+    SCOPED_TRACE(Name);
+    fast::FastDecompileOutput Kept, Fresh;
+    fast::FastDecompileStats A, B;
+    auto Error = fast::fastDecompileFunction(Image, Listed, Entry, Kept, &A);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    fast::setKeptBound(0);
+    Error = fast::fastDecompileFunction(Image, Listed, Entry, Fresh, &B);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Kept.Functions.size(), 1u);
+    ASSERT_EQ(Fresh.Functions.size(), 1u);
+    EXPECT_EQ(Kept.Heading, Fresh.Heading);
+    const auto &Left = Kept.Functions.front();
+    const auto &Right = Fresh.Functions.front();
+    EXPECT_EQ(Left.Text, Right.Text);
+    EXPECT_EQ(Left.LeftOut, Right.LeftOut);
+    EXPECT_EQ(Left.Partial, Right.Partial);
+    EXPECT_EQ(Left.Lines, Right.Lines);
+    EXPECT_EQ(Left.Instructions, Right.Instructions);
+    EXPECT_EQ(A.Instructions, B.Instructions);
+    EXPECT_EQ(A.Operations, B.Operations);
+    EXPECT_EQ(A.Evaluated, B.Evaluated);
+    EXPECT_EQ(A.Rewritten, B.Rewritten);
+  }
 }
 
 TEST(FastDecompile, ReaderKeepsNamesAfterTheInputListChanges) {

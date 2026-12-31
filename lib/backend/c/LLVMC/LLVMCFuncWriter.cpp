@@ -11515,16 +11515,20 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
 }
 
 namespace {
-/// How often \p Text prints \p Call, whole: a longer name that ends in its
-/// name is another call.
-size_t printedOccurrences(llvm::StringRef Text, llvm::StringRef Call) {
+/// Whether \p Text prints \p Call just once. A longer name that ends in
+/// the same spelling is another call.
+bool printedOnce(llvm::StringRef Text, llvm::StringRef Call) {
   const auto Identifier = [](char C) { return llvm::isAlnum(C) || C == '_'; };
-  size_t Count = 0;
+  bool Seen = false;
   for (size_t At = Text.find(Call); At != llvm::StringRef::npos;
-       At = Text.find(Call, At + 1))
-    if (At == 0 || !Identifier(Text[At - 1]))
-      ++Count;
-  return Count;
+       At = Text.find(Call, At + 1)) {
+    if (At && Identifier(Text[At - 1]))
+      continue;
+    if (Seen)
+      return false;
+    Seen = true;
+  }
+  return Seen;
 }
 
 // Optimization can append a split precondition block containing try.begin
@@ -12151,8 +12155,11 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
   // `test eax, eax`) runs it twice, and text that drops the use loses it.
   // The text decides, so a function whose text prints such a call other than
   // once is rendered again with those calls as statements.  Both of a source
-  // map's renders count the same plain text.
-  StatementCalls.clear();
+  // map's renders count the same plain text. A marked render of just
+  // this body may already have the calls its ordinary render kept.
+  if (!SourceRecorder || OnlyFunction != &Fn ||
+      SelectedFunctions.selected().size() != 1)
+    StatementCalls.clear();
   for (unsigned Render = 1;; ++Render) {
     std::string Text;
     llvm::raw_string_ostream TextOS(Text);
@@ -12169,9 +12176,7 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
     bool Misprinted = false;
     if (Render < limits::kMaxLLVMCFunctionRenders) {
       std::string Storage;
-      const llvm::StringRef Plain = SourceRecorder
-                                        ? SourceRecorder->plain(Text, Storage)
-                                        : llvm::StringRef(Text);
+      std::optional<llvm::StringRef> Plain;
       for (const llvm::Value *Value : Analysis.Inlinable) {
         const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value);
         if (!Call || llvm::isa<llvm::IntrinsicInst>(Call) ||
@@ -12184,7 +12189,12 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
             : SourceRecorder
                 ? SourceRecorder->plain(Printed->second, CallStorage)
                 : llvm::StringRef(Printed->second);
-        if (CallText.empty() || printedOccurrences(Plain, CallText) != 1)
+        // Most statements need no occurrence check. Strip navigation
+        // markers only when a printed call needs the plain body.
+        if (!CallText.empty() && !Plain)
+          Plain = SourceRecorder ? SourceRecorder->plain(Text, Storage)
+                                 : llvm::StringRef(Text);
+        if (CallText.empty() || !printedOnce(*Plain, CallText))
           Misprinted |= StatementCalls.insert(Call).second;
       }
     }

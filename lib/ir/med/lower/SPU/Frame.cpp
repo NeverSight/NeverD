@@ -13,10 +13,14 @@
 #include "Frame.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
@@ -26,7 +30,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace neverd::spu {
 namespace {
@@ -52,7 +59,7 @@ bool independentLeaf(const MedOp &Call, const Functions *Callees,
   Budget -= Ops.size();
   for (const auto &Op : Ops)
     if ((&Op != &Ops.back() && Op.Opcode == NdOp::RETURN) ||
-        !independentOfCallerFrame(Op))
+        !independentOfCallerFrame(Op, &Ops.back()))
       return false;
   return true;
 }
@@ -73,7 +80,6 @@ const MedOp *definition(const Definitions &Defs, const MedVar &V, NdOp Code) {
 
 struct Access {
   MedOp *Op;
-  MedVar Base;
   int64_t Offset;
 };
 
@@ -100,7 +106,7 @@ std::optional<Access> frameAccess(MedOp &Op, const Definitions &Defs,
   const auto At = Proof.offset(Mask->Inputs[0]);
   if (!At || !inFrame(*At, FrameBytes))
     return std::nullopt;
-  return Access{&Op, Mask->Inputs[0], *At};
+  return Access{&Op, *At};
 }
 
 const MedVar *savedWord(const Definitions &Defs, const MedVar &Value,
@@ -125,6 +131,10 @@ bool linkSave(const MedFunc &Func, const Definitions &Defs,
       return false;
   }
   return true;
+}
+
+MedVar scalar(uint64_t Bits, uint16_t Size) {
+  return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
 }
 
 // Prove every memory access belongs to the same straight-line frame
@@ -207,7 +217,51 @@ bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
 
 } // namespace
 
-bool projectFrame(MedFunc &Func, const Functions *Callees) {
+// Capture the register uses before SSA can discard words that only
+// the callee observes. A proven independent leaf needs no device frame.
+void prepareFrameCalls(MedFunc &Func, const Functions *Callees, int &Next,
+                       llvm::function_ref<MedVar(const NdVar &)> Bind) {
+  if (Func.AnalysisOnly || Func.SkippedSSA)
+    return;
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  auto Call = [](const MedOp &Op) {
+    return !Op.Dead && !Op.IsTailCall &&
+           (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL);
+  };
+  auto Temp = [&](uint16_t Size) {
+    if (Next == std::numeric_limits<int>::max())
+      throw LowToMedConversionError("SPU call frame identity overflow");
+    MedVar V;
+    V.Id = Next++;
+    V.Size = Size;
+    V.TheArch = Arch::SPU;
+    return V;
+  };
+  for (auto &B : Func.Blocks) {
+    if (llvm::none_of(B.Ops, Call))
+      continue;
+    std::vector<MedOp> Result;
+    Result.reserve(B.Ops.size());
+    for (auto &Op : B.Ops) {
+      if (!Call(Op) ||
+          (Op.Opcode == NdOp::CALL && independentLeaf(Op, Callees, Budget))) {
+        Result.push_back(std::move(Op));
+        continue;
+      }
+      const auto Address = Op.Addr;
+      if (!validPC(Address))
+        throw LowToMedConversionError("invalid SPU call address");
+      const bool Returns = !Op.DoesNotReturn;
+      enterFrame(Result, Address, Bind, Temp, scalar);
+      Result.push_back(std::move(Op));
+      if (Returns)
+        leaveFrame(Result, Address, scalar);
+    }
+    B.Ops = std::move(Result);
+  }
+}
+
+bool projectMemory(MedFunc &Func, const Functions *Callees) {
   if (Func.SkippedSSA || Func.AnalysisOnly || Func.Blocks.empty())
     return false;
   Definitions Defs;
@@ -217,50 +271,71 @@ bool projectFrame(MedFunc &Func, const Functions *Callees) {
           !Defs.try_emplace(medValueKey(Op.Output), &Op).second)
         return false;
   llvm::SmallVector<Access, 8> Accesses;
+  llvm::SmallVector<MedOp *> Local;
   {
     EntryStackOffsetProof Proof(Func, Arch::SPU, BinaryFormat::ELF,
                                 Func.EntryKind);
     for (auto &B : Func.Blocks)
-      for (auto &Op : B.Ops)
+      for (auto &Op : B.Ops) {
+        if (Op.Dead || (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE))
+          continue;
         if (auto A = frameAccess(Op, Defs, Proof, Func.FrameSize))
           Accesses.push_back(*A);
+        else
+          Local.push_back(&Op);
+      }
   }
-  if (Accesses.empty())
-    return false;
+  if (Local.empty() && Accesses.empty())
+    return bindLocalRegisters(Func);
+  // An unproved spill, an incoming slot, or a callee can observe the
+  // same storage as a computed address. Keep all transfers on the device
+  // unless every reload is accounted for in the private frame.
   MedValueMap<MedVar> Reloads;
-  const bool Private = privateTransfers(Func, Defs, Accesses, Callees, Reloads);
+  if (!Local.empty() ||
+      !privateTransfers(Func, Defs, Accesses, Callees, Reloads)) {
+    for (const auto &A : Accesses)
+      Local.push_back(A.Op);
+    for (auto *Op : Local) {
+      if (!Op->IntrinsicOutputs.empty() ||
+          !projectLocalAccess(
+              *Op, [](const MedVar &V) { return V.ConstVal; }, scalar))
+        throw LowToMedConversionError("invalid SPU quadword transfer");
+    }
+    bindLocalRegisters(Func);
+    return true;
+  }
   for (const Access &A : Accesses) {
     auto &Op = *A.Op;
-    Op.Inputs[0] = A.Base;
-    if (Private && Op.Opcode == NdOp::LOAD) {
+    if (Op.Opcode == NdOp::LOAD) {
       Op.Opcode = NdOp::COPY;
       Op.Inputs[0] = Reloads.lookup(medValueKey(Op.Output));
     }
   }
-  if (Private)
-    for (auto &B : Func.Blocks)
-      for (auto &Op : B.Ops) {
-        if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
-            Op.Output.Size != kWordBytes || !Op.Inputs[1].isConst() ||
-            Op.Inputs[0].Kind != MedVar::Temp)
-          continue;
-        const uint64_t At = Op.Inputs[1].ConstVal;
-        const auto It = Reloads.find(medValueKey(Op.Inputs[0]));
-        if (It == Reloads.end() || At >= kQuadwordBytes || At % kWordBytes)
-          continue;
-        if (const auto *V = savedWord(
-                Defs, It->second, kWordsPerRegister - 1 - At / kWordBytes)) {
-          Op.Opcode = NdOp::COPY;
-          Op.NumInputs = 1;
-          Op.Inputs[0] = *V;
-        }
+  for (auto &B : Func.Blocks)
+    for (auto &Op : B.Ops) {
+      if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+          Op.Output.Size != kWordBytes || !Op.Inputs[1].isConst() ||
+          Op.Inputs[0].Kind != MedVar::Temp)
+        continue;
+      const uint64_t At = Op.Inputs[1].ConstVal;
+      const auto It = Reloads.find(medValueKey(Op.Inputs[0]));
+      if (It == Reloads.end() || At >= kQuadwordBytes || At % kWordBytes)
+        continue;
+      if (const auto *V = savedWord(Defs, It->second,
+                                    kWordsPerRegister - 1 - At / kWordBytes)) {
+        Op.Opcode = NdOp::COPY;
+        Op.NumInputs = 1;
+        Op.Inputs[0] = *V;
       }
+    }
   // The complete access proof applies to every store. Remove them only
   // after resolving all uses of the definitions in these blocks.
-  if (Private)
-    for (auto &B : Func.Blocks)
-      std::erase_if(B.Ops,
-                    [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  for (auto &B : Func.Blocks)
+    std::erase_if(B.Ops,
+                  [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  // Forwarding a saved link can expose its original words as data.
+  // Compute entry demand only after removing the private transfers.
+  bindLocalRegisters(Func);
   return true;
 }
 

@@ -83,9 +83,10 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
                                                      const LowFunc &Low) {
   const bool PPC = isPowerPC(TargetArch);
   const bool AArch64 = TargetArch == Arch::AArch64;
+  const bool SPU = TargetArch == Arch::SPU;
   // MIPS's likely branches and SPARC's annulled ones guard their slots.
   const bool Delayed = isMIPS(TargetArch) || isSPARC(TargetArch);
-  if ((TargetArch != Arch::ARM && !Delayed && !PPC && !AArch64) ||
+  if ((TargetArch != Arch::ARM && !Delayed && !PPC && !AArch64 && !SPU) ||
       Func.Blocks.empty())
     return;
 
@@ -177,8 +178,25 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
         continue;
 
       const auto Slot = GuardedSlots.find(Guard.Addr);
-      // These instruction-local guards were validated at the LowIR boundary.
-      if (AArch64) {
+      if (SPU) {
+        // BISLED sets the link on both paths. Only the callback and
+        // any interrupt update after the event test are conditional.
+        const auto &Last = GuardBlock.Ops.back();
+        if (Last.Addr != Guard.Addr ||
+            (Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::INDIR_CALL))
+          continue;
+        if (GuardIndex < 2)
+          continue;
+        const auto &Read = GuardBlock.Ops[GuardIndex - 2];
+        if (Read.Opcode != NdOp::INTRINSIC || !Read.NumInputs ||
+            !Read.Inputs[0].isConst() ||
+            static_cast<Intrinsic>(Read.Inputs[0].ConstVal) !=
+                Intrinsic::SPUExternalEvent)
+          continue;
+        if (Func.SkippedSSA)
+          throw LowToMedConversionError(
+              "SPU event call with guarded effects requires SSA");
+      } else if (AArch64) {
         // A supplied error register and W/X projections insert operations
         // between the fault result and the branch. Match the producer in
         // this instruction, not a particular distance from the branch.
