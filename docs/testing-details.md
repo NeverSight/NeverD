@@ -18537,7 +18537,13 @@ ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MI
 big-endian stack argument, a partial result write, a direct call with a
 frame and a tail jump. A word read at an odd stack offset keeps its
 alignment check on the 68000. A pointer loaded from an aligned stack
-slot still needs its own check.
+slot still needs its own check. Check the low bytes of declared scalars
+in both the caller and the callee. Compare single-body and whole-image
+readings of tail calls, delayed releases and multiple calls sharing one
+release. Include a postincrement read, a partially overlapping load and
+a saved local overwritten before its next read. A branch that selects
+between two return values and a branch guarding only a store exercise
+different result decisions.
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the
@@ -27259,11 +27265,17 @@ the call. Pass both a global changed by the callback and a caller's
 local as the sixth argument. Check the word read after the call and,
 for the output pointer, distinguish the stored value from the incremented
 return value. On a path that skips the load or store, the test passes
-a null pointer. For the variadic jumps, a correct register prefix can still
-hide a missing stack word. The longer calls include distinct values in
+a null pointer. Two wrappers read or update the second word and check
+that the first word keeps its initial value. A 32-bit write must leave
+the next four bytes intact.
+
+For the variadic jumps, a correct register prefix can still hide a
+missing stack word. The longer calls include distinct values in
 the upper and lower halves of each stack word. One pair of paths
 sets the last word before the branch. Only the path with a later
-store may replace it. `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
+store may replace it. Another pair sets the last register and the first stack
+word at the join. Only the longer path supplies the second stack word.
+`MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
 also checks the effect of a narrow overwrite and an intervening call.
 `ALocalVariadicCallCanJoinDifferentLengthLists` checks both orders of
 an unequal pair. `PassingWordsToALocalVariadicRoutine` calls the same
@@ -27281,11 +27293,15 @@ reads three words, updates one through a returned pointer and checks
 the update and its neighbor through fresh calls. For a runtime index
 it compares returned addresses against the corresponding elements,
 reads the indexed word and prints the string starting at that byte.
+It also checks the same column from both ends of a row and applies a
+byte offset after choosing one of two strings. Check address equality
+as well as the bytes read through each pointer.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on
-x64 and AArch64. A difference between two addresses stays numeric.
+x64 and AArch64. The index can follow a row offset, SELECT or PHI.
+A difference between two addresses stays numeric.
 
 ## Linking named Win64 import thunks
 

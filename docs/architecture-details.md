@@ -8526,14 +8526,19 @@ the same branch and return still surround the update after SSA.
 A Win64 wrapper can also save a nonvolatile register,
 load it from an incoming stack argument and use that pointer after
 the callback. LowIR checks the save and restore, outgoing allocation,
-entry argument and one full-width access through that pointer. A load
-feeds the result adjustment. A store must copy the callback's RAX before
-any adjustment. The pointer can name a word the callback changed or a
-local in the caller. A result test can skip the access if both paths
-reach the same stack release and restore. A wrapper can also wait until
-after the call or the result test to load the pointer from its incoming
-stack slot. The load may then reuse an argument register. Both C paths
-keep the access after the callback and on the path that uses the pointer.
+entry argument and the memory operand. That operand may add a scalar
+displacement to the pointer in the same instruction. A load feeds
+the result adjustment. A store copies the callback's result before
+any adjustment. The pointer occupies a full stack slot even for a
+32-bit access. In that case the adjustment writes EAX and clears the
+upper half of RAX.
+
+The pointer can name a word the callback changed or a local in the
+caller. A result test can skip the access if both paths reach the same
+stack release and restore. A wrapper can also wait until after the call
+or the test to load the pointer from its incoming stack slot. The load
+may then reuse an argument register. Both C paths keep the width of the
+access and leave it after the callback on the path that uses the pointer.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of
@@ -15223,6 +15228,9 @@ The LLVM emitter resolves the returned occurrence against the read-only
 object it names, including an interior address passed through copies.
 When a runtime index adjusts one deferred base, the same table lookup
 used for a load checks the index and computes the returned byte offset.
+The base can itself be an indexed row or a selection between arrays.
+For another full-width offset, the table resolver checks the complete
+expression, including each possible base and the sign of each offset.
 Subtracting two addresses gives a number and does not select a table.
 A choice needs address provenance on every arm. An explicit integer with
 the same bits keeps its value. On targets where the return operand names
@@ -17753,11 +17761,14 @@ on every incoming edge. The open arity is only a search bound. Call
 recovery joins the values of whole words in order above the home area
 and below the entry stack pointer. A gap, a narrow write, an undefined
 scratch register or a slot the caller uses itself stops these joins.
-When two arms prepare distinct values of the first named argument
-and call immediately at the join, their lists can also differ in
-length. Each must have a consecutive stack prefix. The same scan must
-prove that the shorter arm never set the remaining slots, all the way
-back to entry. Only that arm takes the usual trailing zero padding.
+When two arms prepare distinct values of the first named argument,
+their lists can also differ in length. Each must have a consecutive
+stack prefix. The join may set later argument registers and write
+leading stack words common to both lists. Each such word must be
+written once in full and precede every word supplied on either arm.
+The same scan must prove that the shorter arm never set the remaining
+slots, all the way back to entry. Only that arm takes the usual trailing
+zero padding.
 No value in the named argument is assumed to be a count.
 The existing fixed-argument rules still own declared calls.
 
@@ -19407,6 +19418,26 @@ identified or selected at load time. Raw M68K code needs an explicit
 first integer argument starts four bytes above the entry stack pointer.
 A byte read at the start of that argument takes its most significant byte.
 The route keeps the enclosing word and the byte offset in the expression.
+A declaration can place a smaller scalar at the low end of a big-endian
+stack word. The declaration determines the byte offset in the function
+and at the call. If the body reads earlier bytes too, the function still
+needs the enclosing word.
+
+When M68K calls pass integer arguments on the stack, single-function
+analysis can use the words the caller stores and releases. Arithmetic on the result can
+precede the release. Calls that share a release are separated by the whole
+words pushed between them. A separate entry allocation can be excluded
+when its stores and later reads show that it holds locals across calls.
+A release at a join must start the sole successor of the calling block.
+A postincrement that reads the saved word provides no such evidence.
+
+At a direct tail jump with its frame restored, a caller can show outgoing
+arguments by replacing consecutive incoming words. When the calling convention
+disallows gaps, promoting a scalar in its own slot can also establish that
+earlier untouched words are arguments. A bare jump to
+another entry gives no count by itself. Whole-image analysis can use
+that entry's body, and a view reader can use an explicit declaration.
+
 For a relocatable object, the loader supplies the mapped sections and
 relocation evidence. An unresolved instruction operand affects its own
 function. EVM and Solana SBF use their VM instruction semantics and C
@@ -21691,6 +21722,11 @@ from it to another function is written as a call of that function followed
 by `return;`. The `return;` a function's text ends with is not written
 where the function returns nothing or where no way out of it returns a
 value: the function ends where its text does.
+
+An ordered comparison may select the return value. One path keeps the
+compared value in the result register and the other copies the opposite
+operand into it before the two paths rejoin. Reading the result register
+for this comparison still allows the function to return that value.
 
 A function's heading opens with the type it returns, so the text names a
 function as C does and a C parser reads its parameters and declarations.
