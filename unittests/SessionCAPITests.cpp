@@ -7840,6 +7840,58 @@ TEST_F(SessionCAPITest, BinaryFilesReadTheirProcessorFromTheirBytes) {
             std::string::npos);
 }
 
+TEST_F(SessionCAPITest, M68KVectorsAndAdditionalEntriesSurviveReopening) {
+  for (
+      const auto *Invalid :
+      {R"({"vectors":true})",
+       R"({"loader":"binary","processor":"x86","vectors":true})",
+       R"({"loader":"binary","processor":"m68k","platform":"windows"})",
+       R"({"loader":"binary","processor":"m68k","vectors":"true"})",
+       R"({"loader":"binary","processor":"m68k","additional_entries":3})",
+       R"({"loader":"binary","processor":"m68k","additional_entries":[-1]})",
+       R"({"loader":"binary","processor":"m68k","additional_entries":["oops"]})"})
+    EXPECT_EQ(neverd_session_set_load_options(Session, Invalid), -1) << Invalid;
+  std::string Bytes(0x106, '\0');
+  llvm::support::endian::write32be(Bytes.data(), 0xfffe00);
+  llvm::support::endian::write32be(Bytes.data() + 4, 0x400100);
+  for (auto At : {0x100, 0x102, 0x104})
+    llvm::support::endian::write16be(Bytes.data() + At, 0x4e75);
+  const auto Path = write("vectors.bin", Bytes);
+  const char *Options = R"({"loader":"binary","processor":"m68k",)"
+                        R"("base":"400000","vectors":true,)"
+                        R"("additional_entries":[4194562,"0x400104"]})";
+  ASSERT_EQ(neverd_session_set_load_options(Session, Options), 0);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_EQ(neverd_session_entry_addr(Session), 0x400100u);
+  const auto Saved = takeString(neverd_session_load_options_json(Session));
+  auto Load = llvm::json::parse(Saved);
+  ASSERT_TRUE(bool(Load));
+  const auto *Mapping = Load->getAsObject();
+  ASSERT_TRUE(Mapping);
+  EXPECT_EQ(Mapping->getBoolean("vectors"), true);
+  EXPECT_EQ(Mapping->getString("platform"), "auto");
+  ASSERT_TRUE(Mapping->getArray("additional_entries"));
+  ASSERT_EQ(Mapping->getArray("additional_entries")->size(), 2u);
+  ASSERT_EQ(neverd_session_set_load_options(Session, Saved.c_str()), 0);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_EQ(takeString(neverd_session_load_options_json(Session)), Saved);
+  ASSERT_EQ(neverd_session_set_load_options(
+                Session, R"({"loader":"binary","processor":"m68k",)"
+                         R"("base":"400000","vectors":true,"platform":"sysv",)"
+                         R"("entry":"0x400104"})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_EQ(neverd_session_entry_addr(Session), 0x400104u);
+  auto Chosen =
+      llvm::json::parse(takeString(neverd_session_load_options_json(Session)));
+  ASSERT_TRUE(bool(Chosen));
+  EXPECT_EQ(Chosen->getAsObject()->getString("platform"), "sysv");
+  EXPECT_EQ(Chosen->getAsObject()->getString("platform_source"), "user");
+}
+
 TEST_F(SessionCAPITest, BinaryFilesLoadAsAskedAndDecompile) {
   // nop; nop; mov eax, 7; ret: x86-64 code no header describes, named as EVM
   // bytecode often is.

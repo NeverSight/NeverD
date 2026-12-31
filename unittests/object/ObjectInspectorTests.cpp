@@ -848,6 +848,36 @@ TEST_F(ObjectInspector, RawMappingRequiresAnExplicitSupportedAddressSpace) {
   EXPECT_EQ(Target[1].getAsObject()->getString("start"), "0x8000");
 }
 
+TEST_F(ObjectInspector, RawM68KMappingUsesTheSelectedVectorTable) {
+  std::string Bytes(3 + 0x104, '\0');
+  llvm::support::endian::write32be(Bytes.data() + 3, 0xfffe00);
+  llvm::support::endian::write32be(Bytes.data() + 7, 0x800102);
+  llvm::support::endian::write16be(Bytes.data() + 3 + 0x102, 0x4e75);
+  write("vector-table", Bytes);
+  const auto Inspect = [&](json::Value Vectors, json::Array Entries) {
+    return query(
+        "vector-table",
+        json::Object{{"input_kind", "raw"},
+                     {"table", "segments"},
+                     {"mapping", json::Object{{"architecture", "m68k"},
+                                              {"file_offset", 3},
+                                              {"base", "0x800000"},
+                                              {"vectors", std::move(Vectors)},
+                                              {"additional_entries",
+                                               std::move(Entries)}}}});
+  };
+  const auto Report = Inspect(true, json::Array{"0x800100"});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  ASSERT_NE(Report.getObject("summary"), nullptr);
+  EXPECT_EQ(Report.getObject("summary")->getString("entry_va"), "0x800102");
+  EXPECT_EQ(Report.getObject("summary")->getString("code_start_va"),
+            "0x800100");
+  EXPECT_EQ(code(Inspect("true", {})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x8000fe"})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x800101"})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x800104"})), "invalid_mapping");
+}
+
 TEST_F(ObjectInspector, SBFReportsRawRelocationsAndSectionlessStrictImages) {
   const auto Strict = sbf::test::buildStrictELF();
   write("strict.so", toStringRef(Strict));

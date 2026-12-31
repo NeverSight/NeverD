@@ -258,11 +258,16 @@ NEVERD_API const char *neverd_map_reference_json(const char *Path);
 NEVERD_API const char *neverd_symbol_table_reference_json(const char *Path);
 /// Read the input of the next neverd_session_load() as \p OptionsJson says
 /// instead of by its header: {"loader":"binary","processor":"x86"|"x86_64"|
-/// "arm"|"thumb"|"aarch64","base","offset","size","entry"?,"platform"?}
+/// "arm"|"thumb"|"aarch64"|"m68k","base","offset","size","entry"?,"platform"?}
 /// reads it as a binary file -- the bytes from offset on (size 0 for the
 /// rest of the file) as that processor's code at base, starting at entry
-/// (base when absent); numbers are integers or hexadecimal strings.  The
-/// platform whose conventions the code follows decides how it decompiles:
+/// (base when absent). Numbers are integers or hexadecimal strings.
+/// With "m68k", "vectors":true reads the 64 system vectors at the start
+/// of the selected bytes. The reset PC is the default entry for this layout
+/// and for a recognized Mega Drive cartridge. "additional_entries" supplies
+/// an array of further 68000 code addresses. Use "platform":"sysv" for
+/// the System V calling convention when the raw program follows it.
+/// The platform whose conventions the code follows decides how it decompiles:
 /// "sysv" (System V and AAPCS), "windows" or "darwin"; "auto", the default,
 /// reads it from the code -- where calls put their first argument, what
 /// prologues preserve, the thread block and system calls the code reaches --

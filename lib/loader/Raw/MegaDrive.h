@@ -16,7 +16,6 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
-#include <map>
 #include <optional>
 
 namespace neverd::mega_drive {
@@ -33,10 +32,6 @@ struct Header {
 /// No match means no system signature. Preserve the reason a recognized
 /// cartridge cannot be mapped, without advertising a usable entry for it.
 std::optional<Header> readHeader(llvm::ArrayRef<uint8_t> Bytes);
-
-/// The first assigned vector naming each aligned program address. An unused
-/// exception slot cannot invalidate an otherwise bootable cartridge.
-std::map<va_t, unsigned> readHandlers(llvm::ArrayRef<uint8_t> Bytes);
 
 } // namespace neverd::mega_drive
 

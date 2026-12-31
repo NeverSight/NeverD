@@ -16,7 +16,9 @@ LLVM 调用类型与具名函数声明不同时，LLVM C 通过标量复合字�
 
 [System V 调用约定](https://m680x0.github.io/doc/abi.html)的首个栈槽位于入口 SP + 4。窄标量放在四字节槽的低位，64 位整数占连续两槽。D0 和 D1 分别传递整数结果的高、低字。通过包装函数恢复双字结果需要证明每条返回路径都定义了两字，且调用者读取了两字。有固定指针返回声明时使用 A0。单独的复位向量无法提供这项类型证据。
 
-裸映像可用 `neverd info --loader=binary --processor=m68k image.bin` 分析。自动识别核对 [Mega Drive 系统字段和 ROM 范围](https://www.plutiedev.com/rom-header)、初始栈对齐和复位向量。线性映射从零开始，末地址为文件长度减一，最大 4 MiB。程序区从 0x200 开始。自定义入口保留有效的 `Reset_Handler`。仅采纳指向完整、对齐程序字的已分配向量，共用处理函数只登记一次。此映射用于静态分析，不模拟 RAM、外设或分组切换。
+裸映像可用 `neverd info --loader=binary --processor=m68k image.bin` 分析。假如从地址 0x400000 开始映射的内容以 68000 系统向量表开头，追加 `--load-base=0x400000 --load-vectors`。前 0x100 字节按数据读取。即使通过文件偏移选取向量表，表中仍是客体绝对地址。复位地址必须指向代码。可用 `--load-entry` 选择其他入口，并重复该选项列出更多函数起点。第一个选项决定主入口，复位处理函数仍然保留。裸映像本身无法确定 C 调用约定。符合 System V 约定的代码可指定 `--platform=sysv`。
+
+自动识别核对 [Mega Drive 系统字段和 ROM 范围](https://www.plutiedev.com/rom-header)、初始栈对齐和复位向量。线性映射从零开始，末地址为文件长度减一，最大 4 MiB。程序区从 0x200 开始。自定义入口保留有效的 `Reset_Handler`。仅采纳指向完整、对齐程序字的已分配向量，共用处理函数只登记一次。此映射用于静态分析，不模拟 RAM、外设或分组切换。
 
 ## 入口栈值的源码恢复
 

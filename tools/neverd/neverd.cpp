@@ -413,7 +413,7 @@ static int realMain(int Argc, char *Argv[]) {
   // the member --archive-member names.
   if (!LoadLoader.empty() || !LoadCacheImage.empty() ||
       !LoadMachOSlice.empty() || !ArchiveMember.empty() ||
-      !LoadHybridView.empty()) {
+      !LoadHybridView.empty() || LoadVectors || LoadEntries.size() > 1) {
     json::Object Options;
     if (!LoadLoader.empty() || !LoadCacheImage.empty())
       Options[macho_loader::cache_load::kLoaderKey] =
@@ -433,9 +433,19 @@ static int realMain(int Argc, char *Argv[]) {
       Options["platform"] = LoadPlatform.getValue();
     for (const auto &[Key, Flag] :
          {std::pair{"base", &LoadBase}, std::pair{"offset", &LoadOffset},
-          std::pair{"size", &LoadSize}, std::pair{"entry", &LoadEntry}})
+          std::pair{"size", &LoadSize}})
       if (!Flag->empty())
         Options[Key] = Flag->getValue();
+    if (!LoadEntries.empty())
+      Options["entry"] = LoadEntries[0];
+    if (LoadEntries.size() > 1) {
+      json::Array Entries;
+      for (size_t I = 1; I < LoadEntries.size(); ++I)
+        Entries.push_back(LoadEntries[I]);
+      Options["additional_entries"] = std::move(Entries);
+    }
+    if (LoadVectors)
+      Options["vectors"] = true;
     const std::string Text =
         formatv("{0}", json::Value(std::move(Options))).str();
     if (neverd_session_set_load_options(Sess, Text.c_str()) != 0) {

@@ -194,6 +194,7 @@ add_neverd_component_library(NeverDLoader
   EVM/EVMLoader.cpp
   Raw/CortexM.cpp
   Raw/ISAIdentify.cpp
+  Raw/M68KVectorTable.cpp
   Raw/MegaDrive.cpp
   Raw/RawFingerprints.cpp
   Raw/RawLoader.cpp

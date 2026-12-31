@@ -29784,6 +29784,15 @@ pointer-returning declaration selects A0. A raw reset vector alone gives
 no evidence for that declaration. See the [M68K ABI](https://m680x0.github.io/doc/abi.html).
 
 For a flat image, run `neverd info --loader=binary --processor=m68k image.bin`.
+Use `--load-base=0x400000 --load-vectors` when the bytes begin with a
+68000 system vector table mapped at 0x400000. The first 0x100 bytes are
+data. The loader reads absolute guest addresses from them, even when a
+file offset selects the table. The reset PC must point to code. To start
+elsewhere, supply `--load-entry` and repeat it for further function starts.
+The first option selects the main entry. The reset handler remains visible.
+A raw image alone does not establish a C calling convention. Select
+`--platform=sysv` for code that uses the System V convention.
+
 Automatic identification checks the [Mega Drive system field and ROM range](https://www.plutiedev.com/rom-header)
 along with the initial stack alignment and reset vector. The supported
 linear layout starts at zero, ends at the last file byte and fits in 4 MiB.

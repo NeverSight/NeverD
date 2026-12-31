@@ -15,7 +15,9 @@
 
 ## Motorola 68000
 
-运行 `NeverDELFIntegerTargetTests` 和 `NeverDMedStackAlignmentTests`。M68K 样例覆盖截断指令、寄存器部分写入、条件码、有效地址更新、移位、MOVEP、MOVEM、ELF 重定位和裸映像边界。栈测试分别检查槽地址和槽内指针的对齐要求。声明测试让 D0 和 A0 持有不同值，验证调用双方选取同一指针结果。源码测试验证 LLVM IR，并对两种 C 输出检查带扩展位的减法和经调用或尾跳转传递的双字结果。
+运行 `NeverDELFIntegerTargetTests` 和 `NeverDMedStackAlignmentTests`。M68K 样例覆盖截断指令、寄存器部分写入、条件码、有效地址更新、移位、MOVEP、MOVEM、ELF 重定位和裸映像边界。更改裸映像映射时也运行 `NeverDObjectInspectorTests` 和 `NeverDSessionCAPITests`。测试使用非零客体基址、文件偏移和重复的入口地址，检查对象查看、加载和重新打开时读取的复位向量是否一致，并拒绝落在数据区或选定范围外的入口。
+
+栈测试分别检查槽地址和槽内指针的对齐要求。声明测试让 D0 和 A0 持有不同值，验证调用双方选取同一指针结果。源码测试验证 LLVM IR，并对两种 C 输出检查带扩展位的减法和经调用或尾跳转传递的双字结果。
 
 字除法测试覆盖商、余数、向零截断、溢出和最小 32 位有符号整数除以负一。商溢出时只核对有定义的条件位，不约束 N、Z。解释器还会分别验证每个异常判断的两种结果。
 

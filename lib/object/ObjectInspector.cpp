@@ -156,13 +156,16 @@ Error inspectRaw(llvm::StringRef File, const json::Object &Request,
                              "Raw input requires an explicit mapping");
   const auto Arch = Options->getString("architecture");
   const auto Processor = Arch ? parseRawProcessor(*Arch) : std::nullopt;
+  const auto Number = [](const json::Value &Field) {
+    if (const auto N = Field.getAsString())
+      return parseUnsignedDecimalOrHex(*N);
+    return Field.getAsUINT64();
+  };
   const auto parse = [&](StringRef Key,
                          uint64_t Default) -> std::optional<uint64_t> {
-    if (!Options->get(Key))
-      return Default;
-    if (const auto N = Options->getString(Key))
-      return parseUnsignedDecimalOrHex(*N);
-    return Options->get(Key)->getAsUINT64();
+    if (const auto *Field = Options->get(Key))
+      return Number(*Field);
+    return Default;
   };
   const auto Base = parse("base", 0);
   const auto Offset = parse("file_offset", 0);
@@ -179,8 +182,29 @@ Error inspectRaw(llvm::StringRef File, const json::Object &Request,
   Config.Base = *Base;
   Config.Offset = *Offset;
   Config.Size = *Size;
-  Config.Entry = *Entry;
-  auto Mapping = resolveRawMapping(Config, File.size());
+  if (Options->get("entry"))
+    Config.Entry = *Entry;
+  if (const auto *Field = Options->get("vectors")) {
+    const auto Vectors = Field->getAsBoolean();
+    if (!Vectors)
+      return createStringError(errc::invalid_argument,
+                               "vectors must be a boolean");
+    Config.Vectors = *Vectors;
+  }
+  if (const auto *Field = Options->get("additional_entries")) {
+    const auto *Entries = Field->getAsArray();
+    if (!Entries)
+      return createStringError(errc::invalid_argument,
+                               "additional_entries must be an array");
+    for (const auto &Item : *Entries) {
+      const auto Address = Number(Item);
+      if (!Address)
+        return createStringError(errc::invalid_argument,
+                                 "expected an unsigned entry address");
+      Config.AdditionalEntries.push_back(*Address);
+    }
+  }
+  auto Mapping = resolveRawMapping(Config, arrayRefFromStringRef(File));
   if (!Mapping)
     return Mapping.takeError();
   Out.Summary["format"] = "raw";
@@ -188,6 +212,8 @@ Error inspectRaw(llvm::StringRef File, const json::Object &Request,
   Out.Summary["architecture"] = Arch->str();
   Out.Summary["file_kind"] = "image";
   Out.Summary["entry_va"] = hex(Mapping->Entry);
+  if (Mapping->CodeOffset)
+    Out.Summary["code_start_va"] = hex(Config.Base + Mapping->CodeOffset);
   Out.tables({{"segments", "Declared Mapping"}});
   if (Out.wants("segments")) {
     Field Row{"raw.mapping", "Raw Image Mapping", hex(Mapping->Size),

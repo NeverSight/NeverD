@@ -31767,7 +31767,13 @@ the completed child's one-unit reuse and the unfinished sibling's remaining work
 Run `NeverDELFIntegerTargetTests` and `NeverDMedStackAlignmentTests`. The
 M68K fixtures cover instruction truncation, flags and partial register
 writes, effective-address updates, shifts, MOVEP and MOVEM, ELF relocations
-and raw cartridge boundaries. Stack checks distinguish a proven slot
+and raw cartridge boundaries. Run `NeverDObjectInspectorTests` and
+`NeverDSessionCAPITests` as well when changing raw mapping. The tests use
+a nonzero guest base, a file offset and repeated entry addresses. They
+check that inspection, loading and reopening agree on the reset vector
+and reject entry addresses in data or outside the selected bytes.
+
+Stack checks distinguish a proven slot
 address from the pointer it contains. The declaration tests use different
 values in D0 and A0 to check that the caller and callee agree on a pointer
 result. The source tests verify LLVM IR and exercise both C outputs for

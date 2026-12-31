@@ -1864,15 +1864,11 @@ llvm::Error loadOptionsError(const llvm::Twine &Message) {
 }
 
 /// A number of the load options: an integer, or hexadecimal digits with or
-/// without 0x; \p Missing when the key is absent.
-std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
-                                     llvm::StringRef Key, uint64_t Missing) {
-  const llvm::json::Value *Value = Object.get(Key);
-  if (!Value)
-    return Missing;
-  if (auto Integer = Value->getAsUINT64())
+/// without 0x. Apply the same syntax to a single address and to each list item.
+std::optional<uint64_t> optionNumber(const llvm::json::Value &Value) {
+  if (auto Integer = Value.getAsUINT64())
     return *Integer;
-  if (auto Text = Value->getAsString()) {
+  if (auto Text = Value.getAsString()) {
     llvm::StringRef Digits = *Text;
     if (!Digits.consume_front("0x"))
       Digits.consume_front("0X");
@@ -1881,6 +1877,13 @@ std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
       return Result;
   }
   return std::nullopt;
+}
+
+std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
+                                     llvm::StringRef Key, uint64_t Missing) {
+  if (const auto *Value = Object.get(Key))
+    return optionNumber(*Value);
+  return Missing;
 }
 
 } // namespace
@@ -1895,6 +1898,10 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     return loadOptionsError("load options are not a JSON object");
   const auto Loader = Object->getString("loader");
   LoaderChoice Choice;
+  if ((Object->get("vectors") || Object->get("additional_entries")) &&
+      Loader != getLoadRowLoader(LoadRow::Binary))
+    return loadOptionsError(
+        "vectors and additional entries require the binary loader");
   if (Loader == "plugin" || Object->get("plugin")) {
     const auto Plugin = Object->getString("plugin");
     const auto Processor = Object->getString("processor");
@@ -2001,6 +2008,23 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     Options.ProcessorEvidence =
         Object->getString("processor_evidence").value_or("").str();
   }
+  if (const auto *Field = Object->get("vectors")) {
+    const auto Vectors = Field->getAsBoolean();
+    if (!Vectors)
+      return loadOptionsError("vectors must be a boolean");
+    Options.Vectors = *Vectors;
+  }
+  if (const auto *Field = Object->get("additional_entries")) {
+    const auto *Entries = Field->getAsArray();
+    if (!Entries)
+      return loadOptionsError("additional_entries must be an array");
+    for (const auto &Item : *Entries) {
+      const auto Address = optionNumber(Item);
+      if (!Address)
+        return loadOptionsError("expected an unsigned entry address");
+      Options.AdditionalEntries.push_back(*Address);
+    }
+  }
   const auto Base = optionNumber(*Object, "base", 0);
   const auto Offset = optionNumber(*Object, "offset", 0);
   const auto Size = optionNumber(*Object, "size", 0);
@@ -2027,6 +2051,8 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     Options.PlatformEvidence =
         Object->getString("platform_evidence").value_or("").str();
   }
+  if (auto Error = Options.validateProcessorOptions())
+    return std::move(Error);
   return Choice;
 }
 
@@ -2081,6 +2107,14 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
     Object["size"] = vaHex(Raw.Size);
     if (Raw.Entry)
       Object["entry"] = vaHex(*Raw.Entry);
+    if (Raw.Vectors)
+      Object["vectors"] = true;
+    if (!Raw.AdditionalEntries.empty()) {
+      llvm::json::Array Entries;
+      for (const auto Address : Raw.AdditionalEntries)
+        Entries.push_back(vaHex(Address));
+      Object["additional_entries"] = std::move(Entries);
+    }
     if (Raw.Platform) {
       Object["platform"] = getRawPlatformName(*Raw.Platform);
       Object["platform_source"] =
@@ -2193,6 +2227,10 @@ void neverd::sdk::settleBinaryFilePlatform(BinaryImage &Img,
                                            LoaderChoice &Choice) {
   if (!Choice.ProcessorPlugin.empty() || Img.Format != BinaryFormat::Raw ||
       Img.ConventionFormat != BinaryFormat::Unknown)
+    return;
+  // The platform probe reads x86 or ARM instructions and desktop strings.
+  // A raw 68000 board or cartridge supplies no C calling convention.
+  if (Img.Arch == Arch::M68K)
     return;
   Decoder Dec;
   PlatformEvidence Evidence;

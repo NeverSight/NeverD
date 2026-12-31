@@ -685,6 +685,110 @@ TEST(M68KObject, AStackArgumentDoesNotGuaranteeAnAlignedPointee) {
   verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::Pointer);
 }
 
+TEST(M68KRaw, ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots) {
+  constexpr va_t Base = 0x400000;
+  constexpr size_t Prefix = 5;
+  std::vector<uint8_t> Bytes(Prefix + 0x110);
+  const auto Put = [&](unsigned Slot, uint32_t Value) {
+    llvm::support::endian::write32be(Bytes.data() + Prefix + 4 * Slot, Value);
+  };
+  Put(0, 0xfffe00);
+  Put(1, Base + 0x100);
+  Put(2, Base + 0x104);
+  Put(3, Base + 0x104);
+  Put(4, Base + 0x101);
+  Put(5, Base - 2);
+  Put(6, Base + 0x80);
+  Put(7, Base + 0x10c);
+  Put(12, Base + 0x108);
+  Put(47, Base + 0x102);
+  Put(48, Base + 0x10a);
+  for (size_t At = Prefix + 0x100; At < Bytes.size(); At += 2)
+    llvm::support::endian::write16be(Bytes.data() + At, 0x4e75);
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Base = Base;
+  Options.Offset = Prefix;
+  Options.Size = 0x10c;
+  auto Flat = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(bool(Flat)) << llvm::toString(Flat.takeError());
+  EXPECT_EQ(Flat->Entry, Base);
+  ASSERT_EQ(Flat->Segments.size(), 1u);
+  Options.Vectors = true;
+  auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, Base + 0x100);
+  EXPECT_EQ(Image->ConventionFormat, BinaryFormat::Unknown);
+  ASSERT_EQ(Image->Segments.size(), 2u);
+  EXPECT_FALSE(Image->Segments[0].isExecutable());
+  EXPECT_EQ(Image->Segments[0].FileOff, Prefix);
+  EXPECT_EQ(Image->Segments[0].Size, 0x100u);
+  EXPECT_TRUE(Image->Segments[1].isExecutable());
+  EXPECT_EQ(Image->Segments[1].FileOff, Prefix + 0x100);
+  EXPECT_EQ(Image->Segments[1].Size, 0xcu);
+  EXPECT_EQ(Image->Segments[1].VA, Base + 0x100);
+  ASSERT_TRUE(Image->findSymbolAt(Base + 0x104));
+  EXPECT_EQ(Image->findSymbolAt(Base + 0x104)->Name, "Vector_2_Handler");
+  EXPECT_TRUE(Image->findSymbolAt(Base + 0x102));
+  for (auto Offset : {0x80, 0x101, 0x108, 0x10a, 0x10c})
+    EXPECT_FALSE(Image->findSymbolAt(Base + Offset));
+  Options.Entry = Base + 0x106;
+  Options.AdditionalEntries = {Base + 0x108, Base + 0x104, Base + 0x108};
+  auto Extra = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(bool(Extra)) << llvm::toString(Extra.takeError());
+  EXPECT_EQ(Extra->Entry, *Options.Entry);
+  ASSERT_TRUE(Extra->findSymbolAt(Base + 0x100));
+  EXPECT_EQ(Extra->findSymbolAt(Base + 0x100)->Name, "Reset_Handler");
+  for (auto Offset : {0x100, 0x102, 0x104, 0x106, 0x108}) {
+    EXPECT_EQ(
+        std::count_if(Extra->Symbols.begin(), Extra->Symbols.end(),
+                      [&](const Symbol &S) { return S.Addr == Base + Offset; }),
+        1);
+  }
+}
+
+TEST(M68KRaw, InvalidVectorsAndExplicitEntriesNeverFallBackToCode) {
+  std::vector<uint8_t> Bytes(0x105);
+  llvm::support::endian::write32be(Bytes.data(), 0xfffe00);
+  llvm::support::endian::write32be(Bytes.data() + 4, 0x100);
+  llvm::support::endian::write16be(Bytes.data() + 0x100, 0x4e75);
+  RawLoadOptions Good;
+  Good.TheArch = Arch::M68K;
+  Good.Vectors = true;
+  const auto Reject = [&](RawLoadOptions Options) {
+    auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+    ASSERT_FALSE(bool(Image));
+    EXPECT_FALSE(llvm::toString(Image.takeError()).empty());
+  };
+  auto Broken = Good;
+  Broken.TheArch = Arch::X86;
+  Reject(Broken);
+  Broken = Good;
+  Broken.Size = 0x101;
+  Reject(Broken);
+  for (const va_t Address : {0xfe, 0x101, 0x104, 0x106}) {
+    Broken = Good;
+    Broken.Entry = Address;
+    Reject(Broken);
+    Broken = Good;
+    Broken.AdditionalEntries = {0x102, Address};
+    Reject(Broken);
+    Broken = Good;
+    Broken.Entry = 0x102;
+    llvm::support::endian::write32be(Bytes.data() + 4, Address);
+    Reject(Broken);
+    llvm::support::endian::write32be(Bytes.data() + 4, 0x100);
+  }
+  llvm::support::endian::write32be(Bytes.data(), 0xfffe01);
+  Reject(Good);
+  Bytes = cartridge("SEGA GENESIS");
+  Broken = Good;
+  Broken.AdditionalEntries = {0x100};
+  Reject(Broken);
+  Bytes.resize(0x203);
+  Reject(Good);
+}
+
 TEST(M68KCartridge, MapsOnlyTheProgramAsExecutable) {
   for (auto System :
        {"SEGA MEGA DRIVE ", "SEGA GENESIS    ", "SEGA MEGADRIVE  "}) {
