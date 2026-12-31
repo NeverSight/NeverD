@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -1780,6 +1781,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
+            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+              Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;

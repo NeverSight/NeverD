@@ -2236,12 +2236,13 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
       const char *Result = E.ResultBytes == 0   ? "void"
                            : E.ResultBytes == 4 ? "unsigned int"
                                                 : "unsigned __int128";
-      OS << "extern " << Result << " " << Name << "(";
-      if (E.Channel)
+      OS << (E.terminates() ? "extern _Noreturn " : "extern ") << Result << " "
+         << Name << "(";
+      if (E.Selector)
         OS << "unsigned int";
       if (E.DataBytes)
-        OS << (E.Channel ? ", " : "") << "unsigned __int128";
-      if (!E.Channel && !E.DataBytes)
+        OS << (E.Selector ? ", " : "") << "unsigned __int128";
+      if (!E.Selector && !E.DataBytes)
         OS << "void";
       OS << ");\n";
     }

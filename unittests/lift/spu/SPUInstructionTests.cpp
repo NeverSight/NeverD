@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPULifter.h"
@@ -491,6 +492,28 @@ TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
   }
 }
 
+TEST_F(SPUInstruction, ControlEffectsNeedAnEnvironment) {
+  set(3, {1, 2, 3, 4});
+  for (uint32_t Word : {0x00600000u, 0x00400000u, 0x00500000u, 0x01800283u,
+                        0x21800283u, 0x00000102u, 0x28014203u}) {
+    SCOPED_TRACE(Word);
+    translate(Word);
+    const bool Ends = Word == 0x00000102u || Word == 0x28014203u;
+    unsigned Effects = 0;
+    for (const LowOp &Op : Ops) {
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        ++Effects;
+        EXPECT_EQ(isArchitecturalNoReturn(Op), Ends);
+        EXPECT_FALSE(CPU.step(Op));
+      } else if (!Effects) {
+        ASSERT_TRUE(CPU.step(Op));
+      }
+    }
+    EXPECT_EQ(Effects, 1u);
+    expect(3, {1, 2, 3, 4});
+  }
+}
+
 TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
   for (uint32_t Word : {0u, 0x102u, 0x28014203u}) {
     std::array<uint8_t, 4> Code;
@@ -504,9 +527,8 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0u, 0x00000102u, 0x00600000u, 0x77000203u, 0xffffffffu,
-                        0x35080000u, 0x35640182u, 0x35400200u, 0x7f800200u,
-                        0x00400000u, 0x00500000u, 0x28014203u, 0x21800283u}) {
+  for (uint32_t Word : {0x77000203u, 0xffffffffu, 0x35080000u, 0x35640182u,
+                        0x35400200u, 0x7f800200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
     llvm::support::endian::write32be(Code.data(), Word);

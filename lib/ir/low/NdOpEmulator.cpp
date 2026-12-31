@@ -828,8 +828,10 @@ bool NdOpEmulator::stepWithState(
       if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
-      // Device readiness and data cannot be inferred from the image.
-      if (E->Channel)
+      // No environment is available for external registers, device
+      // transactions, synchronization or stop signals.
+      if (Id != Intrinsic::SPUReadFPSCR && Id != Intrinsic::SPUWriteFPSCR &&
+          Id != Intrinsic::SPURaiseFPSCR)
         return false;
       if (Id == Intrinsic::SPUReadFPSCR) {
         const auto Bytes = getRegisterBytes(spu::kFPSCR);

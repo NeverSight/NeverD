@@ -331,8 +331,7 @@ bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
   if (G.Blocks.size() != 1 || F.Instructions.empty() || !F.Gaps.empty() ||
       !F.RuntimeNotes.empty() || !F.ExceptionEntries.empty() ||
       !F.FrameEntries.empty() || !F.LandingRanges.empty() ||
-      F.Instructions.front().Address != F.Entry ||
-      F.Instructions.back().Leaves != Transfer::Return)
+      F.Instructions.front().Address != F.Entry)
     return false;
   for (const auto &I : F.Instructions) {
     if (I.Calls || I.Gap || I.FallsIntoEntry || I.Threaded ||
@@ -351,8 +350,11 @@ bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
         if (!E || !E->matches(Arch::SPU, Op.expand(),
                               [](const NdVar &V) { return V.Offset; }))
           return false;
+        if (E->terminates())
+          return &I == &F.Instructions.back() && I.Leaves == Transfer::Stop &&
+                 I.Count == 1;
       }
     }
   }
-  return true;
+  return F.Instructions.back().Leaves == Transfer::Return;
 }

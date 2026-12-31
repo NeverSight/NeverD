@@ -182,6 +182,20 @@ struct State : IntegerLiftState {
 
   bool stateAccess() {
     switch (D.opcode()) {
+    case Opcode::STOP:
+      emitVoidIntrinsic(Intrinsic::SPUStop, {imm(D.signal())});
+      return true;
+    case Opcode::STOPD:
+      // The encoded registers constrain scheduling only.
+      emitVoidIntrinsic(Intrinsic::SPUStopD);
+      return true;
+    case Opcode::SYNC:
+      emitVoidIntrinsic(D.synchronizesChannels() ? Intrinsic::SPUChannelSync
+                                                 : Intrinsic::SPUSync);
+      return true;
+    case Opcode::DSYNC:
+      emitVoidIntrinsic(Intrinsic::SPUDataSync);
+      return true;
     case Opcode::FSCRWR:
       // RT is only a scheduling hint. It receives no value.
       emitVoidIntrinsic(Intrinsic::SPUWriteFPSCR, {quadword(D.ra())});
@@ -198,13 +212,19 @@ struct State : IntegerLiftState {
       write(D.rt(), Result);
       return true;
     }
+    case Opcode::MTSPR:
     case Opcode::WRCH:
-      emitVoidIntrinsic(Intrinsic::SPUWriteChannel,
+      emitVoidIntrinsic(D.opcode() == Opcode::MTSPR
+                            ? Intrinsic::SPUWriteSpecial
+                            : Intrinsic::SPUWriteChannel,
                         {imm(D.ra()), quadword(D.rt())});
       return true;
+    case Opcode::MFSPR:
     case Opcode::RDCH: {
       NdVar V = makeTemp(kQuadwordBytes);
-      emitIntrinsic(Intrinsic::SPUReadChannel, V, {imm(D.ra())});
+      emitIntrinsic(D.opcode() == Opcode::MFSPR ? Intrinsic::SPUReadSpecial
+                                                : Intrinsic::SPUReadChannel,
+                    V, {imm(D.ra())});
       write(D.rt(), unpack(V));
       return true;
     }

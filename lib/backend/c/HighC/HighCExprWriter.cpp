@@ -3534,11 +3534,11 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     if (const auto Effect = spu::effect(E.IntrinsicId)) {
       if (Opts.TheArch != Arch::SPU || !E.IntrinsicOutputs.empty() ||
           E.Operands.size() !=
-              unsigned(Effect->Channel) + (Effect->DataBytes != 0) ||
+              unsigned(Effect->Selector) + (Effect->DataBytes != 0) ||
           (E.Type ? E.Type->Size : 0) != Effect->ResultBytes ||
-          (Effect->Channel &&
+          (Effect->Selector &&
            (!E.Operands[0] || E.Operands[0]->Kind != ExprKind::Const ||
-            E.Operands[0]->ConstVal > 0x7f)) ||
+            !Effect->acceptsSelector(E.Operands[0]->ConstVal))) ||
           (Effect->DataBytes &&
            (!E.Operands.back() || !E.Operands.back()->Type ||
             E.Operands.back()->Type->Size != Effect->DataBytes)))

@@ -10,11 +10,18 @@
 ///
 //===----------------------------------------------------------------------===//
 
-// ID, stable value, source name, result bytes, channel selector, data bytes.
+// ID, stable value, source name, result bytes, selector, data bytes.
 NEVERD_SPU_EFFECT(SPUReadFPSCR, 18166, "neverd_spu_fscrrd", 16, false, 0)
 NEVERD_SPU_EFFECT(SPUWriteFPSCR, 18167, "neverd_spu_fscrwr", 0, false, 16)
 NEVERD_SPU_EFFECT(SPURaiseFPSCR, 18168, "neverd_spu_raise_fpscr", 0, false, 16)
 NEVERD_SPU_EFFECT(SPUReadChannel, 18169, "neverd_spu_rdch", 16, true, 0)
 NEVERD_SPU_EFFECT(SPUWriteChannel, 18170, "neverd_spu_wrch", 0, true, 16)
 NEVERD_SPU_EFFECT(SPUChannelCount, 18171, "neverd_spu_rchcnt", 4, true, 0)
+NEVERD_SPU_EFFECT(SPUReadSpecial, 18172, "neverd_spu_mfspr", 16, true, 0)
+NEVERD_SPU_EFFECT(SPUWriteSpecial, 18173, "neverd_spu_mtspr", 0, true, 16)
+NEVERD_SPU_EFFECT(SPUSync, 18174, "neverd_spu_sync", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUChannelSync, 18175, "neverd_spu_syncc", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUDataSync, 18176, "neverd_spu_dsync", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUStop, 18177, "neverd_spu_stop", 0, true, 0)
+NEVERD_SPU_EFFECT(SPUStopD, 18178, "neverd_spu_stopd", 0, false, 0)
 #undef NEVERD_SPU_EFFECT

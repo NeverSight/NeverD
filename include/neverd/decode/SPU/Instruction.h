@@ -196,10 +196,13 @@ public:
   constexpr bool prefetch() const {
     return ID == Opcode::HBR && (Word & (1u << 20));
   }
+  constexpr bool synchronizesChannels() const {
+    return ID == Opcode::SYNC && (Word & (1u << 20));
+  }
   constexpr const char *suffix() const {
     if (prefetch())
       return "p";
-    if (ID == Opcode::SYNC && (Word & (1u << 20)))
+    if (synchronizesChannels())
       return "c";
     switch (interruptBits()) {
     case 1:

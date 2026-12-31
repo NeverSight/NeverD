@@ -101,6 +101,57 @@ TEST(FastSPU, StatusAccessSurvivesEvenIfOnlyOneWordIsReturned) {
       << Out;
 }
 
+TEST(FastSPU, ControlEffectsKeepDistinctSynchronizationsAndRegisterNumbers) {
+  // mfspr $3,$sp5; sync; syncc; dsync; mtspr $sp5,$3; bi $0
+  const auto Image = spuWords(
+      {0x01800283, 0x00400000, 0x00500000, 0x00600000, 0x21800283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "transfer"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Read = Out.find("neverd_spu_mfspr(5)");
+  const auto Sync = Out.find("neverd_spu_sync()");
+  const auto WithChannels = Out.find("neverd_spu_syncc()");
+  const auto Data = Out.find("neverd_spu_dsync()");
+  const auto Write = Out.find("neverd_spu_mtspr(5, ");
+  EXPECT_LT(Read, Sync) << Out;
+  EXPECT_LT(Sync, WithChannels) << Out;
+  EXPECT_LT(WithChannels, Data) << Out;
+  EXPECT_LT(Data, Write) << Out;
+  EXPECT_NE(Write, std::string::npos) << Out;
+}
+
+TEST(FastSPU, ControlEffectsStopBeforeAnUnreachableInstruction) {
+  for (uint32_t Word : {0x00000102u, 0x28014203u}) {
+    // The second word is illegal and must never enter this function.
+    const auto Image = spuWords({Word, 0x01a04000u, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const std::string Out =
+        fasttest::decompile(Image, {{0, "stopped"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    EXPECT_EQ(Stats.Instructions, 1u) << Out;
+    EXPECT_NE(Out.find(Word == 0x00000102u ? "neverd_spu_stop(0x102)"
+                                           : "neverd_spu_stopd()"),
+              std::string::npos)
+        << Out;
+    EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+  }
+}
+
+TEST(FastSPU, AChannelWriteBeforeAStopConsumesTheWholeRegister) {
+  // wrch $ch28,$3; stop 0x102; invalid encoding
+  const auto Image = spuWords({0x21a00e03, 0x00000102, 0x01a04000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "finish"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 2u) << Out;
+  EXPECT_NE(Out.find("finish(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  const auto End = Out.find("neverd_spu_stop(0x102)");
+  ASSERT_NE(End, std::string::npos) << Out;
+  EXPECT_LT(Out.find("neverd_spu_wrch("), End) << Out;
+  EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+}
+
 TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {
   // cg $3,$3,$4; bi $0
   const uint8_t Code[] = {0x18, 0x41, 0x01, 0x83, 0x35, 0, 0, 0};

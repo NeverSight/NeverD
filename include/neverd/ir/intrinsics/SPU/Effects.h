@@ -24,33 +24,43 @@ namespace neverd::spu {
 struct Effect {
   Intrinsic Id;
   unsigned ResultBytes;
-  bool Channel;
+  bool Selector;
   unsigned DataBytes;
+
+  constexpr bool terminates() const {
+    return Id == Intrinsic::SPUStop || Id == Intrinsic::SPUStopD;
+  }
+
+  // STOP has a 14-bit signal. Channel and special register numbers
+  // occupy the 7-bit RA field instead.
+  constexpr bool acceptsSelector(uint64_t Value) const {
+    return Selector && Value <= (Id == Intrinsic::SPUStop ? 0x3fff : 0x7f);
+  }
 
   // Low and Med variables use different fields for constant bits.
   template <typename Operation, typename ReadConstant>
   bool matches(Arch A, const Operation &Op, ReadConstant Bits) const {
     if (A != Arch::SPU || Op.Opcode != NdOp::INTRINSIC ||
-        Op.NumInputs != 1u + Channel + (DataBytes != 0) ||
+        Op.NumInputs != 1u + Selector + (DataBytes != 0) ||
         Op.Output.Size != ResultBytes ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
         Bits(Op.Inputs[0]) != static_cast<uint64_t>(Id))
       return false;
-    if (Channel &&
+    if (Selector &&
         (!Op.Inputs[1].isConst() || Op.Inputs[1].Size != sizeof(uint32_t) ||
-         Bits(Op.Inputs[1]) > 0x7f))
+         !acceptsSelector(Bits(Op.Inputs[1]))))
       return false;
-    return !DataBytes || Op.Inputs[1 + Channel].Size == DataBytes;
+    return !DataBytes || Op.Inputs[1 + Selector].Size == DataBytes;
   }
 };
 
 constexpr std::optional<Effect> effect(Intrinsic Id) {
   switch (Id) {
-#define NEVERD_SPU_EFFECT(Name, Value, Text, Result, Channel, Data)            \
+#define NEVERD_SPU_EFFECT(Name, Value, Text, Result, Selector, Data)           \
   case Intrinsic::Name:                                                        \
-    return Effect{Id, Result, Channel, Data};
+    return Effect{Id, Result, Selector, Data};
 #include "neverd/ir/intrinsics/SPU/Effects.def"
   default:
     return std::nullopt;

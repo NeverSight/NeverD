@@ -383,10 +383,10 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     // visible as a single effectful runtime call, even for a dead result.
     llvm::SmallVector<llvm::Type *, 2> Types;
     llvm::SmallVector<llvm::Value *, 2> Args;
-    if (E->Channel)
+    if (E->Selector)
       Args.push_back(Builder.getInt32(Op.Inputs[1].ConstVal));
     if (E->DataBytes) {
-      const auto &Data = Op.Inputs[1 + E->Channel];
+      const auto &Data = Op.Inputs[1 + E->Selector];
       rejectEscapingAddressFragment(Data, "SPU state");
       auto *V = getVar(Data, Builder);
       if (!V->getType()->isIntegerTy(E->DataBytes * 8))
@@ -413,6 +413,8 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
       Helper = llvm::Function::Create(Ty, llvm::GlobalValue::ExternalLinkage,
                                       Name, M);
       Helper->addFnAttr(Marker);
+      if (E->terminates())
+        Helper->setDoesNotReturn();
     }
     return Builder.CreateCall(Helper, Args);
   }
