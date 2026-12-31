@@ -674,7 +674,7 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
   const auto Registers =
       TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
   for (const auto &[Entry, E] : Effects) {
-    if (E->StackTailCallees.size() != 1 || E->Incomplete ||
+    if (E->StackTailCallees.size() != 1 || E->Incomplete || E->BodyUnknown ||
         E->UnknownEntryReads || E->Blocks.size() != 1 || E->VariadicFrom >= 0 ||
         E->CallsFixedContract)
       continue;
@@ -696,7 +696,10 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
         llvm::any_of(Steps, [&](const RegisterStep &S) {
           for (uint64_t Register : Registers.drop_front(First)) {
             const unsigned K = *gprFamilyOf(Arch::X64, Register);
-            if (S.Reads[K] || S.LowWrites[K] || ((S.Kills >> K) & 1))
+            // Writing DH changes RDX without killing the family or
+            // writing its low byte. BodyWrites records that change too.
+            if (S.Reads[K] || S.LowWrites[K] ||
+                (((S.Kills | E->BodyWrites) >> K) & 1))
               return true;
           }
           return false;

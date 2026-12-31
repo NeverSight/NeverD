@@ -48,6 +48,51 @@ bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   return It != Proof.end() && (It->second & ScratchBit);
 }
 
+TEST(CallRegisterUnread, AHighByteWriteChangesTheVariadicWord) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  constexpr va_t Target = 0x2000;
+  LocalRegisterEffect Homes;
+  Homes.VariadicFrom = 1;
+  LowFunc Jump;
+  Jump.Entry = 0x1000;
+  auto &Block = Jump.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Jump.Entry;
+  Block.Ops = directTailCallOperations(Arch::X64, Jump.Entry + 2, Target);
+  LowOp Move;
+  Move.Opcode = NdOp::COPY;
+  Move.Addr = Jump.Entry;
+  Move.addInput(NdVar::cst(7, 1));
+  Block.Ops.insert(Block.Ops.begin(), Move);
+  Block.InstructionBoundaries = {
+      {Jump.Entry, 2, 0, 1, InstructionMode::Default},
+      {Jump.Entry + 2, 5, 1, 2, InstructionMode::Default,
+       LowInstructionControl::TailCall}};
+
+  // CH is part of the named count. Both DL and DH belong to the first
+  // unnamed word, even though only DL contributes to LowWrites.
+  for (const auto Byte : {x86reg::RCX + 1, x86reg::RDX, x86reg::RDX + 1}) {
+    SCOPED_TRACE(Byte);
+    Block.Ops.front().Output = NdVar::reg(Byte, 1);
+    auto Effect = localRegisterEffect(Image, Jump);
+    ASSERT_TRUE(Effect.StackTailCallees.count(Target));
+    const auto Forwards = [&] {
+      return !x64VariadicTails({{Jump.Entry, &Effect}, {Target, &Homes}},
+                               [&](va_t Entry, auto Visit) {
+                                 EXPECT_EQ(Entry, Jump.Entry);
+                                 Visit(CallRegisterBodyView(Jump));
+                               })
+                  .empty();
+    };
+    EXPECT_EQ(Forwards(), Byte == x86reg::RCX + 1);
+    Effect.BodyUnknown = true;
+    EXPECT_FALSE(Forwards());
+  }
+}
+
 TEST(CallRegisterUnread, AVariadicHomeNeedsTheWholeIncomingWord) {
   constexpr va_t Caller = 0x1000, Wrapper = 0x2000, Target = 0x3000;
   constexpr unsigned First = x86reg::RDX / 8, Middle = x86reg::R8 / 8,
