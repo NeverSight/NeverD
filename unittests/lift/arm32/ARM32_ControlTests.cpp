@@ -125,6 +125,51 @@ TEST(ARM32Control, OnlyTheAPCSFrameLayoutReturnsThroughFP) {
   }
 }
 
+TEST(ARM32Control, APCSReturnPreservesConditionAndTransferKind) {
+  using namespace neverd;
+  using Kind = ARMLifter::ControlKind;
+  using Mode = LowInstructionTargetMode;
+  struct Example {
+    std::array<uint8_t, 4> Bytes;
+    Kind Expected;
+    bool Conditional;
+  };
+  const Example Cases[] = {
+      {{0x00, 0xa8, 0x1b, 0x19},
+       Kind::Return,
+       true}, // ldmdbne fp, {fp, sp, pc}
+      {{0x00, 0xa8, 0x3b, 0xe9}, Kind::IndirectBranch, false},  // writeback
+      {{0x00, 0xe8, 0x1b, 0xe9}, Kind::IndirectBranch, false},  // extra LR
+      {{0x00, 0xa8, 0x5b, 0xe9}, Kind::ExceptionReturn, false}, // restores SPSR
+  };
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::ARM));
+  for (const auto &C : Cases) {
+    DecodedInsn Insn;
+    ASSERT_EQ(
+        Dec.decodeOneForLift(C.Bytes.data(), C.Bytes.size(), 0x1000, Insn), 4);
+    const auto Control =
+        ARMLifter::classifyControl(Insn.Raw, InstructionMode::ARM);
+    EXPECT_EQ(Control.Kind, C.Expected);
+    EXPECT_EQ(Control.IsConditional, C.Conditional);
+    EXPECT_EQ(Dec.isFunctionTerminator(Insn), !C.Conditional);
+    if (C.Expected != Kind::ExceptionReturn)
+      EXPECT_EQ(Control.TargetMode, Mode::FromTargetBit0);
+    if (C.Conditional) {
+      std::vector<LowOp> Ops;
+      ARMLifter L(Arch::ARM, InstructionMode::ARM);
+      ASSERT_NO_THROW(L.lift(Insn.Raw, Ops));
+      ASSERT_FALSE(Ops.empty());
+      EXPECT_EQ(Ops.back().Opcode, NdOp::RETURN);
+      EXPECT_EQ(Ops.back().Inputs[0], NdVar::reg(armreg::PC, 4));
+      unsigned Guards = 0;
+      for (const auto &Op : Ops)
+        Guards += Op.Opcode == NdOp::COND_BR;
+      EXPECT_EQ(Guards, 1u);
+    }
+  }
+}
+
 TEST(ARM32ThumbControl, LoadingPCOffTheStackReturns) {
   // MSVC returns from a function that homed r0-r3 with `ldr pc, [sp], #N`:
   // it pops the saved LR into PC and releases the home area with it.  A load
