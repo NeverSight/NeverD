@@ -7,6 +7,7 @@
 #include "../../../lib/backend/c/CSourceRecorder.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -656,6 +657,42 @@ TEST(CSourceDefinitions, LLVMSourceNamesKeepCollidingSymbolsAndSkipHelpers) {
   EXPECT_EQ(Render(), Ordinary);
   EXPECT_EQ(Map.Names, Expected);
   EXPECT_NE(Ordinary.find("z_next_2("), std::string::npos);
+}
+
+TEST(CSourceDefinitions,
+     LLVMCalleeDeclarationsFollowOnlyAddressPreservingUses) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    @read_record = external global i8
+    @active_slot = external global ptr
+    @record_buffer = external global i8
+    declare void @observe(ptr)
+    define i64 @inspect_records() {
+      %forward = getelementptr i8, ptr @read_record, i64 0
+      %direct = call i64 %forward()
+      %through = load ptr, ptr @active_slot
+      %indirect = call i64 %through()
+      call void @observe(ptr @record_buffer)
+      %sum = add i64 %direct, %indirect
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (auto &Global : Module->globals())
+    data_symbol::mark(Global);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  EXPECT_NE(Text.find("extern uint64_t read_record("), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd_data_read_record"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("neverd_data_active_slot[]"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("observe(neverd_data_record_buffer)"), std::string::npos)
+      << Text;
 }
 
 TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {

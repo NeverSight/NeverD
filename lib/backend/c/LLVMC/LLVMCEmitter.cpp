@@ -142,6 +142,7 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
 #include "llvm/IR/IntrinsicsX86.h"
+#include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/Debug.h"
@@ -179,6 +180,31 @@ namespace {
 /// image's, which a single function's output declares rather than defines.
 bool mirrorsImageStorage(const llvm::GlobalValue &Global) {
   return parseNdCodePtrSymbol(Global.getName()).has_value();
+}
+
+/// The declarations called as code take routine identifiers. Follow only
+/// possible pointer cast chains out of an object, then let stripPointerCasts
+/// decide at the call as it does when printing the callee.
+bool calledAsRoutine(const llvm::GlobalVariable &Global) {
+  llvm::SmallVector<const llvm::Value *, 4> Work{&Global};
+  while (!Work.empty()) {
+    const llvm::Value *Address = Work.pop_back_val();
+    for (const llvm::User *User : Address->users()) {
+      if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User)) {
+        if (Call->getCalledOperand() == Address && Call->getParent() &&
+            Call->getFunction() && Call->getModule() == Global.getParent() &&
+            Address->stripPointerCasts() == &Global)
+          return true;
+        continue;
+      }
+      // Both instructions and constant expressions have one pointer
+      // operand here. Loads through a slot never call the slot itself.
+      if (llvm::isa<llvm::BitCastOperator, llvm::AddrSpaceCastOperator,
+                    llvm::GEPOperator>(User))
+        Work.push_back(User);
+    }
+  }
+  return false;
 }
 
 // A selected body also owns the constants it addresses, including globals
@@ -587,13 +613,10 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
         !Fn.use_empty())
       VoidMembers.push_back(&Fn);
   }
-  for (const auto &Function : Mod)
-    for (const auto &Block : Function)
-      for (const auto &Instruction : Block)
-        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Instruction))
-          if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
-                  Call->getCalledOperand()->stripPointerCasts()))
-            CallableGlobalDeclarations.insert(Global);
+  for (const auto &Global : Mod.globals())
+    if (Global.isDeclaration() && !Global.use_empty() &&
+        calledAsRoutine(Global))
+      CallableGlobalDeclarations.insert(&Global);
   for (const auto &Global : Mod.globals())
     if (isImageBaseDeclaration(Global))
       allocateImageBaseIdentifier(Global);
