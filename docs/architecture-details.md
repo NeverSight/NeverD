@@ -19575,6 +19575,12 @@ function at is read as one the user made for that run, as
 `function-edits --create` makes one, and nothing is saved; an address
 inside a listed function says so first, as `decompile --func` does.
 
+A native `FastViewReader` places catalog declarations for import slots once
+per image index. Each reading checks which stubs are bodies in its own set
+of entries. A reading that refines a slot copies its declaration before
+changing it. Both positive and negative queries still record dependencies,
+including when a declaration is shared across concurrent readers.
+
 The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It

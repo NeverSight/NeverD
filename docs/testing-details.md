@@ -18196,6 +18196,10 @@ and reaching load. They check that an unproven transfer stays explicit.
 the store. `PE64KeepsAFarJumpInAssemblyAtItsInstruction` checks the
 raw bytes, SDK line mapping, strict walk refusal and truncated input.
 
+`FastLibraryRecords` checks that readers of the same image borrow unmodified
+slot declarations, keep edits private and record missing slots as dependencies.
+It also compares concurrent first reads against independent local calls.
+
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text

@@ -12,14 +12,17 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/fast/FastImageNames.h"
+#include "../../lib/fast/FastSummary.h"
 #include "FastTestImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <string>
 #include <utility>
@@ -399,6 +402,73 @@ TEST(FastLibraryRecords, IndependentReadsBorrowOnlyBoundSpellings) {
   EXPECT_EQ(Two.importAt(Base), Other);
   EXPECT_EQ(One.importAt(Base), Original);
   EXPECT_EQ(Bound.Imports.size(), 2u);
+}
+
+TEST(FastLibraryRecords, OnlyTheRefiningReaderEditsAnImportSlot) {
+  llvm::DenseMap<va_t, fast::CalleeFacts> Catalog;
+  auto &Original = Catalog[Slots];
+  Original.Declared = true;
+  Original.Arguments.Integers = 2;
+  Original.Parameters[0].Uses = fast::ParameterFact::IsString;
+
+  fast::CallFacts First, Second;
+  First.DeclaredSlots = Second.DeclaredSlots = &Catalog;
+  fast::FunctionDependencies Seen;
+  First.Dependencies = &Seen;
+  EXPECT_EQ(First.find(Slots, true), &Original);
+  EXPECT_EQ(First.find(Slots, false), nullptr);
+  EXPECT_EQ(First.find(Slots + 8, true), nullptr);
+  EXPECT_TRUE(Seen.Functions.contains(Slots));
+  EXPECT_TRUE(Seen.Slots.contains(Slots));
+  EXPECT_TRUE(Seen.Slots.contains(Slots + 8));
+
+  auto &Local = First.editSlot(Slots);
+  EXPECT_NE(&Local, &Original);
+  EXPECT_TRUE(Local.Declared);
+  EXPECT_EQ(Local.Arguments.Integers, 2u);
+  EXPECT_EQ(static_cast<unsigned>(Local.Parameters[0].Uses),
+            fast::ParameterFact::IsString);
+  Local.Arguments.Integers = 1;
+  First.editSlot(Slots).Variadic = true;
+  First.editSlot(Slots + 8).Declared = true;
+  ASSERT_NE(First.find(Slots, true), nullptr);
+  EXPECT_EQ(First.find(Slots, true)->Arguments.Integers, 1u);
+  EXPECT_TRUE(First.find(Slots, true)->Variadic);
+  EXPECT_EQ(First.find(Slots, false), nullptr);
+  EXPECT_EQ(Second.find(Slots, true), &Original);
+  EXPECT_EQ(Original.Arguments.Integers, 2u);
+  EXPECT_FALSE(Original.Variadic);
+  EXPECT_EQ(Second.find(Slots + 8, true), nullptr);
+  EXPECT_EQ(Catalog.size(), 1u);
+}
+
+TEST(FastLibraryRecords, ConcurrentFirstReadsUseTheirOwnImportResults) {
+  const BinaryImage Image = linuxImage(Linux, Arch::X64);
+  const fast::FastViewReader Reader(Image, LinuxAt);
+  // Two callers of different slots start from the same image declarations.
+  constexpr va_t Opens = Base, FirstName = Base + 0x170;
+  fast::FastDecompileOutput File, Directory;
+  auto First = std::async(std::launch::async,
+                          [&] { return Reader.readLocal(Opens, File); });
+  auto Second = std::async(std::launch::async, [&] {
+    return Reader.readLocal(FirstName, Directory);
+  });
+  auto Error = llvm::joinErrors(First.get(), Second.get());
+  ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+  const auto Check = [&](va_t Entry, const fast::FastDecompileOutput &Read) {
+    fast::FastDecompileOutput Single;
+    auto Failure = fast::fastDecompileFunction(Image, LinuxAt, Entry, Single);
+    ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+    ASSERT_EQ(Single.Functions.size(), 1u);
+    ASSERT_EQ(Read.Functions.size(), 1u);
+    const auto &Body = Read.Functions.front();
+    EXPECT_TRUE(Body.LeftOut.empty());
+    EXPECT_EQ(Body.Text, Single.Functions.front().Text);
+    EXPECT_EQ(Body.Instructions, Single.Functions.front().Instructions);
+    EXPECT_EQ(Body.Lines, Single.Functions.front().Lines);
+  };
+  Check(FirstName, Directory);
+  Check(Opens, File);
 }
 
 TEST(FastLibraryRecords, OnlyDeclaredPairsPersistAcrossLocalReads) {

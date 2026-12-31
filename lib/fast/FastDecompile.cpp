@@ -4640,6 +4640,15 @@ struct NamedImport {
   bool FloatingEnvironment = false;
 };
 
+/// Per-image catalog facts. A view only needs to bind the declared stubs
+/// and the few names with additional effects to its own set of entries.
+struct ImportDeclarations {
+  llvm::DenseMap<va_t, CalleeFacts> Slots;
+  std::vector<va_t> Stubs;
+  std::vector<va_t> StackResults;
+  std::vector<va_t> FloatingEnvironment;
+};
+
 struct NativeFunctionIndex {
   NativeFunctionIndex(
       const BinaryImage &Image,
@@ -4714,14 +4723,22 @@ struct NativeFunctionIndex {
 
   /// Store only what the image and catalog say. Which stubs are bodies of
   /// the requested view, and which declarations win, depend on the read.
-  llvm::ArrayRef<std::pair<va_t, NamedImport>> declaredImports(
+  const ImportDeclarations &declaredImports(
       const ImageImports &Initial,
       llvm::function_ref<const NamedImport &(llvm::StringRef)> Lookup) const {
     std::call_once(DeclarationsOnce, [&] {
       for (const auto &[Address, Name] : Initial.Imports) {
         const NamedImport &Import = Lookup(Name);
-        if (Import.Known || Import.ReturnsOnStack || Import.FloatingEnvironment)
-          Declarations.emplace_back(Address, Import);
+        if (Import.FloatingEnvironment)
+          Declarations.FloatingEnvironment.push_back(Address);
+        if (Import.ReturnsOnStack)
+          Declarations.StackResults.push_back(Address);
+        if (Import.Known) {
+          Declarations.Slots.try_emplace(Address, *Import.Known);
+          if (std::binary_search(Initial.ImportStubs.begin(),
+                                 Initial.ImportStubs.end(), Address))
+            Declarations.Stubs.push_back(Address);
+        }
       }
     });
     return Declarations;
@@ -4760,7 +4777,7 @@ private:
   mutable std::once_flag NamesOnce, DeclarationsOnce, DoubleWordsOnce;
   mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
-  mutable std::vector<std::pair<va_t, NamedImport>> Declarations;
+  mutable ImportDeclarations Declarations;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
@@ -5395,31 +5412,25 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Import;
   };
-  const auto Apply = [&](va_t Address, const NamedImport &Import) {
-    if (Import.FloatingEnvironment)
-      Facts.FloatingEnvironment.insert(Address);
-    if (!Import.ReturnsOnStack && !Import.Known)
-      return;
+  const auto &ImportFacts = Prepared->declaredImports(Names.Bound, ImportNamed);
+  Facts.DeclaredSlots = &ImportFacts.Slots;
+  Facts.FloatingEnvironment.insert(ImportFacts.FloatingEnvironment.begin(),
+                                   ImportFacts.FloatingEnvironment.end());
+  for (va_t Address : ImportFacts.StackResults) {
     const bool IsStub =
         !HasEntry(Address) &&
         std::binary_search(Names.Bound.ImportStubs.begin(),
                            Names.Bound.ImportStubs.end(), Address);
-    if (Import.ReturnsOnStack)
-      (IsStub ? Facts.StackResults : Facts.SlotStackResults).insert(Address);
-    if (Import.Known) {
-      Facts.Slots.try_emplace(Address, *Import.Known);
-      if (IsStub && !Facts.stated(Address))
-        Facts.Functions.try_emplace(Address, *Import.Known);
-    }
-  };
-  if (LocalIndex) {
-    for (const auto &[Address, Name] : Names.Bound.Imports)
-      Apply(Address, ImportNamed(Name));
-  } else {
-    for (const auto &[Address, Import] :
-         Prepared->declaredImports(Names.Bound, ImportNamed))
-      Apply(Address, Import);
+    (IsStub ? Facts.StackResults : Facts.SlotStackResults).insert(Address);
   }
+  // The same code address may be a body in one read and an import stub
+  // in another. A declaration of the body still wins over the catalog.
+  if (Only)
+    Facts.Functions.reserve(Facts.Functions.size() + ImportFacts.Stubs.size());
+  for (va_t Address : ImportFacts.Stubs)
+    if (!HasEntry(Address) && !Facts.stated(Address))
+      Facts.Functions.try_emplace(Address,
+                                  ImportFacts.Slots.find(Address)->second);
   Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
                                    Prepared->FloatingEnvironment.end());
   const auto HweightEntry = Prepared->I386HweightEntry;
@@ -6931,7 +6942,7 @@ llvm::Error run(const BinaryImage &Image,
         Known.Arguments = Shape[I];
         Known.ResultAddressKnown = true;
         Known.Variadic = SavesAll[SameName[I]];
-        CalleeFacts &Slot = Facts.Slots[Summaries[I].ThunkSlot];
+        CalleeFacts &Slot = Facts.editSlot(Summaries[I].ThunkSlot);
         Slot.Arguments = Known.Arguments;
         Slot.ResultAddressKnown = true;
         Slot.Variadic = Known.Variadic;
@@ -7123,7 +7134,7 @@ llvm::Error run(const BinaryImage &Image,
         Facts.Functions[Entries[I]].Parameters = Settled(I);
     for (const auto &[Slot, Own] : NamedSlots)
       if (Tells(Own))
-        Facts.Slots[Slot].Parameters = Settled(Own);
+        Facts.editSlot(Slot).Parameters = Settled(Own);
     for (const auto &[Stub, Own] : StubsOfOwn)
       if (Tells(Own))
         Facts.Functions[Stub].Parameters = Settled(Own);
@@ -7343,7 +7354,7 @@ llvm::Error run(const BinaryImage &Image,
         Shape[T] = Told;
         Facts.Functions[Entries[T]].Arguments = Told;
         if (Summaries[T].ThunkSlot != InvalidVA)
-          Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
+          Facts.editSlot(Summaries[T].ThunkSlot).Arguments = Told;
       }
       for (va_t Stub : OwnStubsOf(I))
         Facts.Functions[Stub].Arguments = Told;
@@ -7970,7 +7981,7 @@ llvm::Error run(const BinaryImage &Image,
       Known(Facts.Functions[Entries[Of]]);
       Told(Entries[Of], /*Slot=*/false);
       if (const va_t Slot = Calls[Of].ThunkSlot; Slot != InvalidVA) {
-        Known(Facts.Slots[Slot]);
+        Known(Facts.editSlot(Slot));
         Told(Slot, /*Slot=*/true);
       }
     };
