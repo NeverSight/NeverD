@@ -30,6 +30,12 @@ bool editableMessage(const QJsonObject &message);
 /// answer in storage order, not to a row number in the rendered list.
 bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,
                  bool allowLive = false);
+/// The workbench receives only non-editable navigation handles, never a
+/// persistent message ID. Reply versions keep separate follow-up histories.
+QString passageHandle(const QString &id);
+QString passageSlot(const QString &id, int version);
+QJsonObject passageReference(QJsonObject anchor, const QString &title);
+bool validPassageThreads(const QJsonObject &conversation);
 QVariantList visibleMessages(const QJsonObject &conversation, bool side);
 struct ConversationInput {
   QString Id, Text, ObjectId, CreatedAt;

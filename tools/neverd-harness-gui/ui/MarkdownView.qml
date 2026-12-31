@@ -16,6 +16,8 @@ TextEdit {
     property var fileLinkClient: null
     property bool canReference: false
     property bool canAskSide: false
+    property bool canFollowUp: false
+    signal followUpRequested(string text, int start)
     signal referenceRequested(string text, int start)
     signal sideQuestionRequested(string text)
     readOnly: true
@@ -78,6 +80,7 @@ TextEdit {
     function outline() { return renderer.outline() }
     function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n"), selectionStart) }
     function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
+    function followUp() { followUpRequested(selectedText.replace(/\u2029/g, "\n"), selectionStart) }
     function findSelection(row) {
         const text = selectedText
         if (!text.trim() || /[\r\n\u2028\u2029]/.test(text)) return null
@@ -331,6 +334,13 @@ TextEdit {
             text: qsTr("Attach as reference")
             enabled: view.selectedText.length > 0
             onTriggered: view.attachSelection()
+        }
+        ThemedMenuItem {
+            visible: view.canFollowUp && messageMenu.showSelection
+            text: qsTr("Ask about this passage")
+            glyph: "comment"
+            enabled: visible && !!view.selectedText.trim()
+            onTriggered: view.followUp()
         }
         ThemedMenuItem {
             visible: view.canAskSide && messageMenu.showSelection

@@ -72,6 +72,8 @@ NEVERD_CHROME_COLOR(IconAnalysis, "#924643", "#F5A49F", "#8F091A", "#FFCFC9")
 NEVERD_CHROME_COLOR(IconLibrary, "#1A666E", "#77CED5", "#005B73", "#6DE2FF")
 // Supporting commands next to the document name, not a status indicator.
 NEVERD_CHROME_COLOR(IconInline, "#4E6071", "#ADBBC8", "#292929", "#FFFFFF")
+// A row of peer modes reads as one group until the user chooses a mode.
+NEVERD_CHROME_COLOR(IconMode, "#4D687B", "#99B6CA", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(IconSettings, "#246386", "#86C4E6", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconWarning, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
 // Long diagnostics in Output and Harness stay quieter than a stop or removal.

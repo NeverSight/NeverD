@@ -21,6 +21,7 @@
 #include "ChatFind.h"
 #include "ChatImages.h"
 #include "ChatModelField.h"
+#include "ChatPassage.h"
 #include "ChatPicker.h"
 #include "ChatPrompts.h"
 #include "ChatQueue.h"
@@ -78,6 +79,7 @@
 #include <QSaveFile>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QSet>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleHints>
@@ -191,6 +193,7 @@ QString chatStyle(const Colors &color) {
           ? QString()
           : QStringLiteral(R"css(
 QPlainTextEdit#NeverDHarnessEvidenceText,
+QPlainTextEdit#NeverDHarnessPassagePrompt, QTextBrowser#NeverDHarnessPassageAnswer,
 QTextBrowser#NeverDHarnessMessageText, QPlainTextEdit#NeverDHarnessPrompt,
 QPlainTextEdit#NeverDHarnessInstructions, QPlainTextEdit#NeverDHarnessTaskText, QLineEdit#NeverDHarnessFind,
 QLineEdit#NeverDHarnessFilter, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
@@ -218,22 +221,32 @@ QLabel#NeverDHarnessEditing, QLabel#NeverDHarnessStatus, QLabel#NeverDHarnessSpe
 QLabel#NeverDHarnessExecutionLatest, QLabel#NeverDHarnessTeachingText {
   color: %4;
 }
-QFrame#NeverDHarnessEvidence {
+QFrame#NeverDHarnessPassage, QFrame#NeverDHarnessSelectionBar, QFrame#NeverDHarnessEvidence {
   background: %8; border: 1px solid %2; border-radius: 10px;
 }
-QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
+QLabel#NeverDHarnessPassageQuestion, QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
 QLabel#NeverDHarnessEvidenceHint, QLabel#NeverDHarnessAnswerVersion {
   color: %4; font-size: %12px;
 }
-QPlainTextEdit#NeverDHarnessEvidenceText {
+QPlainTextEdit#NeverDHarnessPassagePrompt, QPlainTextEdit#NeverDHarnessEvidenceText {
   background: transparent; border: none; color: %13; padding: 0;
 }
+QFrame#NeverDHarnessPassage QToolButton, QFrame#NeverDHarnessSelectionBar QToolButton,
+QWidget#NeverDHarnessQuotes QToolButton, QToolButton#NeverDHarnessResumePassage,
 QFrame#NeverDHarnessEvidence QToolButton {
   background: transparent; border: 1px solid transparent;
   border-radius: 6px; padding: 0 3px; color: %13;
 }
-QFrame#NeverDHarnessEvidence QToolButton:hover { background: %7; }
-QFrame#NeverDHarnessEvidence QToolButton:focus { border-color: %15; }
+QWidget#NeverDHarnessQuotes QToolButton#NeverDHarnessJumpQuote {
+  background: %5; border-color: %9; color: %13;
+}
+QFrame#NeverDHarnessSelectionBar QToolButton { min-width: 24px; min-height: 24px; padding: 0 7px; }
+QFrame#NeverDHarnessPassage QToolButton:enabled:hover, QFrame#NeverDHarnessSelectionBar QToolButton:enabled:hover,
+QWidget#NeverDHarnessQuotes QToolButton:enabled:hover, QToolButton#NeverDHarnessResumePassage:hover,
+QWidget#NeverDHarnessQuotes QToolButton#NeverDHarnessJumpQuote:hover, QFrame#NeverDHarnessEvidence QToolButton:hover { background: %7; }
+QFrame#NeverDHarnessPassage QToolButton:focus, QFrame#NeverDHarnessSelectionBar QToolButton:focus,
+QWidget#NeverDHarnessQuotes QToolButton:focus, QToolButton#NeverDHarnessResumePassage:focus,
+QWidget#NeverDHarnessQuotes QToolButton#NeverDHarnessJumpQuote:focus, QFrame#NeverDHarnessEvidence QToolButton:focus { border-color: %15; }
 QLabel#NeverDHarnessWelcomeTitle { color: %13; }
 QLabel#NeverDHarnessTitle { color: %13; font-size: %11px; font-weight: 600; }
 QLabel#NeverDHarnessSpeaker { font-size: %12px; font-weight: 600; }
@@ -265,6 +278,7 @@ QToolButton#NeverDHarnessFailures:checked { background: %14; color: %17; }
 QToolButton#NeverDHarnessCopyFailures:focus, QToolButton#NeverDHarnessFailures:focus,
 QToolButton#NeverDHarnessExecutionToggle:focus { border-color: %15; }
 QLabel#NeverDHarnessCallFailure { color: %19; padding: 3px 6px; font-size: %12px; }
+QScrollArea#NeverDHarnessPassageHistory, QWidget#NeverDHarnessPassageTurns,
 QScrollArea#NeverDHarnessTranscript, QWidget#NeverDHarnessMessages,
 QScrollArea#NeverDHarnessTaskArea, QWidget#NeverDHarnessTaskForm,
 QScrollArea#NeverDHarnessWelcomeArea, QWidget#NeverDHarnessWelcome {
@@ -277,7 +291,7 @@ QFrame#NeverDHarnessUserMessage[editingSource="true"] { border-color: %21; }
 QFrame#NeverDHarnessReply {
   background: transparent; border: 1px solid %9; border-radius: %3px;
 }
-QTextBrowser#NeverDHarnessMessageText {
+QTextBrowser#NeverDHarnessPassageAnswer, QTextBrowser#NeverDHarnessMessageText {
   background: transparent; border: none; padding: 0; font: %10;
 }
 QTreeWidget#NeverDHarnessExecutionRows {
@@ -396,6 +410,9 @@ QWidget#NeverDHarnessFollowUps QToolButton:focus, QToolButton#NeverDHarnessSaveE
 }
 /* Local hover fills cover the host's pressed face. Keep a separate step
    while the pointer is still over the tool, without replacing its focus edge. */
+QFrame#NeverDHarnessPassage QToolButton:pressed, QFrame#NeverDHarnessSelectionBar QToolButton:pressed,
+QWidget#NeverDHarnessQuotes QToolButton:pressed, QToolButton#NeverDHarnessResumePassage:pressed,
+QWidget#NeverDHarnessQuotes QToolButton#NeverDHarnessJumpQuote:pressed,
 QFrame#NeverDHarnessEvidence QToolButton:pressed,
 QToolButton#NeverDHarnessTurnDetails:enabled:pressed,
 QToolButton#NeverDHarnessCopyFailures:pressed, QToolButton#NeverDHarnessFailures:pressed,
@@ -2086,6 +2103,32 @@ private:
           invoke("locateEvidence", {ActiveChat, EvidenceId}))
         LocateRequest = RequestId;
     });
+    Passage = new ChatPassage(Appearance, Body);
+    body->addWidget(Passage, 2);
+    History->AskPassage = [this](const QJsonObject &anchor) {
+      openPassage(anchor);
+    };
+    History->ShowQuote = [this](const QJsonObject &anchor) {
+      jumpToQuote(anchor);
+    };
+    History->QuotePassage = [this](const QJsonObject &anchor) {
+      if (!Prompt->isReadOnly() && Editing == Edit::None) {
+        closePassage();
+        Quotes->append(anchor);
+        Prompt->setFocus(Qt::ShortcutFocusReason);
+      }
+    };
+    connect(Passage, &ChatPassage::jump, this, &FloatingChat::jumpToQuote);
+    connect(Passage, &ChatPassage::request, this,
+            &FloatingChat::passageRequest);
+    connect(Passage, &ChatPassage::dismiss, this, [this] { closePassage(); });
+    connect(Passage, &ChatPassage::quote, this, [this](const QString &text) {
+      if (Editing == Edit::None && !Prompt->isReadOnly()) {
+        closePassage();
+        messageCommand(Tool::Quote, {}, text);
+      }
+    });
+    Body->installEventFilter(this);
     Status = new QLabel(Body);
     Status->setObjectName("NeverDHarnessStatus");
     Status->setTextFormat(Qt::PlainText);
@@ -2199,6 +2242,9 @@ private:
     }
     compose->addLayout(attachments);
 
+    Quotes = new ChatQuotes(Appearance, true, composer);
+    compose->addWidget(Quotes);
+    connect(Quotes, &ChatQuotes::jump, this, &FloatingChat::jumpToQuote);
     Images = new ChatImages(composer);
     Images->setObjectName("NeverDHarnessImages");
     compose->addWidget(Images);
@@ -2306,6 +2352,10 @@ private:
     };
     keys->bind(Preferences, QKeySequence::Save,
                [this] { Preferences->save(); });
+    keys->bind(Passage, QKeySequence::Save, [this] { Passage->flush(); });
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter})
+      keys->bind(Passage->editor(), QKeySequence(key),
+                 [this] { Passage->submit(); });
     keys->bind(Evidence, QKeySequence::Copy,
                [this] { Evidence->copyShortcut(); });
     // Register before the broader Ctrl+F binding in the chat picker.
@@ -2333,6 +2383,8 @@ private:
         closePreferences();
       else if (Picker->isVisible())
         Picker->dismiss();
+      else if (!Passage->isHidden())
+        closePassage();
       else if (!EvidenceId.isEmpty()) {
         if (!Evidence->closeFind())
           closeEvidence();
@@ -2340,6 +2392,8 @@ private:
         closeCommand();
       else if (Editing != Edit::None)
         endEdit();
+      else if (History->hasPassageMark())
+        History->returnToReading();
       else
         hidePanel();
     });
@@ -2348,6 +2402,9 @@ private:
       // prompt scope or restart an in-progress search to change its icons.
       Preferences->refreshIcons();
       Task->refreshIcons();
+      Quotes->refresh();
+      if (!Passage->isHidden())
+        Passage->refresh();
       updateGoalButton();
       if (!Evidence->isHidden())
         Evidence->refresh();
@@ -2545,13 +2602,18 @@ private:
     bool Attach = true;
     std::optional<QString> Effort;
     ChatPictures Pictures;
-    bool empty() const { return Text.isEmpty() && Pictures.isEmpty(); }
+    QJsonArray Passages;
+    bool empty() const {
+      return Text.isEmpty() && Pictures.isEmpty() && Passages.isEmpty();
+    }
   };
 
   Draft draft() const {
     const auto cursor = Prompt->textCursor();
-    return {Prompt->toPlainText(),       cursor.anchor(), cursor.position(),
-            IncludeContext->isChecked(), SelectedEffort,  Images->pictures()};
+    return {Prompt->toPlainText(), cursor.anchor(),
+            cursor.position(),     IncludeContext->isChecked(),
+            SelectedEffort,        Images->pictures(),
+            Quotes->quotes()};
   }
 
   void restoreDraft(const Draft &saved) {
@@ -2560,6 +2622,7 @@ private:
     SelectedEffort = saved.Effort;
     updateModelLabels();
     IncludeContext->setChecked(saved.Attach);
+    Quotes->setQuotes(saved.Passages);
     Images->setPictures(saved.Pictures);
     Prompt->setPlainText(saved.Text);
     auto cursor = Prompt->textCursor();
@@ -2590,8 +2653,8 @@ private:
       QGuiApplication::clipboard()->setText(source);
       return;
     }
-    if (Editing != Edit::None || !PendingChat.isEmpty() || Running ||
-        QueueRequest || !Queue->empty())
+    if (Editing != Edit::None || !PendingChat.isEmpty() || QueueRequest ||
+        (action != Tool::Quote && (Running || !Queue->empty())))
       return;
     if (!CommandBar->isHidden())
       closeCommand();
@@ -2604,6 +2667,7 @@ private:
       if (!ChatControls || id.isEmpty())
         return;
       BeforeEdit = draft();
+      Quotes->setQuotes({});
       Images->setPictures({});
       EditingKey = id;
       Editing = action == Tool::SendFromHere ? Edit::Resend : Edit::Message;
@@ -2712,6 +2776,9 @@ private:
     hint(MoreButton, tr("More actions"));
     Preferences->retranslate();
     Task->retranslate();
+    Quotes->refresh();
+    if (!Passage->isHidden())
+      Passage->refresh();
     updateGoalButton();
     if (!Evidence->isHidden())
       Evidence->refresh();
@@ -2809,6 +2876,9 @@ private:
         return true;
       }
     }
+    if (object == Body && Prompt && !Passage->isHidden() &&
+        event->type() == QEvent::Resize)
+      fitPassage();
     if (object == Title && (event->type() == QEvent::Resize ||
                             event->type() == QEvent::FontChange))
       updateTitle();
@@ -3220,6 +3290,7 @@ private:
   // quick chat returns to the editor.
   void hidePanel() {
     UsageRequest = 0;
+    closePassage();
     closeEvidence();
     const bool hadFocus = Panel->isAncestorOf(QApplication::focusWidget());
     Panel->hide();
@@ -3302,6 +3373,7 @@ private:
     if (!ChatControls || !Ready || !HasProject || Running || QueueRequest ||
         !Queue->empty() || !PendingChat.isEmpty())
       return;
+    Passage->flush();
     PendingChat = action;
     ChatApplied = std::move(applied);
     updateControls();
@@ -3649,7 +3721,8 @@ private:
           [this](const QString &) { saveLocalDraft(); });
       if (HasSavedDraft) {
         add("loaddraft",
-            consumesInput || (Prompt->document()->isEmpty() && Images->empty())
+            consumesInput || (Prompt->document()->isEmpty() &&
+                              Images->empty() && Quotes->quotes().isEmpty())
                 ? tr("Load local draft")
                 : tr("Append local draft"),
             {"file_load"}, {}, available, [this](const QString &) {
@@ -3700,10 +3773,14 @@ private:
           History->browseQuestions(*Picker, arg, true);
         },
         true);
-    add("outline",
+    add(
+        "outline",
         QCoreApplication::translate("ChatTranscript", "Reply outline"),
         {"view_list"}, "Ctrl+Shift+J", reading,
-        [this](const QString &) { History->browseOutline(*Picker); });
+        [this](const QString &query) {
+          History->browseOutline(*Picker, query);
+        },
+        true);
     add(
         "fork",
         QCoreApplication::translate("ChatTranscript", "Fork into a new chat"),
@@ -3869,7 +3946,8 @@ private:
   QString draftLabel(bool consumesInput = false) const {
     if (!Stashed.contains(ActiveChat))
       return QCoreApplication::translate("ChatComposer", "Stash draft");
-    if (consumesInput || (Prompt->document()->isEmpty() && Images->empty()))
+    if (consumesInput || (Prompt->document()->isEmpty() && Images->empty() &&
+                          Quotes->quotes().isEmpty()))
       return QCoreApplication::translate("ChatComposer", "Restore draft");
     return QCoreApplication::translate("ChatComposer", "Swap drafts");
   }
@@ -3884,6 +3962,7 @@ private:
     if (!saved.empty()) {
       restoreDraft(saved);
     } else if (!current.empty()) {
+      Quotes->setQuotes({});
       Images->setPictures({});
       Prompt->clear();
       Prompt->setFocus(Qt::ShortcutFocusReason);
@@ -3919,7 +3998,8 @@ private:
     if (action != "restoreChatDraft")
       return;
     const auto text = message["text"].toString();
-    if (Prompt->document()->isEmpty() && Images->empty()) {
+    if (Prompt->document()->isEmpty() && Images->empty() &&
+        Quotes->quotes().isEmpty()) {
       const int cursor = message["cursor"].toInt();
       restoreDraft({text, cursor, cursor, false, SelectedEffort, {}});
     } else {
@@ -4077,9 +4157,10 @@ private:
         action("usage");
       action("export");
     }
-    const bool showDraft = Editing == Edit::None &&
-                           (!Prompt->document()->isEmpty() ||
-                            !Images->empty() || Stashed.contains(ActiveChat));
+    const bool showDraft =
+        Editing == Edit::None &&
+        (!Prompt->document()->isEmpty() || !Images->empty() ||
+         !Quotes->quotes().isEmpty() || Stashed.contains(ActiveChat));
     const bool local =
         DraftControls && Editing == Edit::None && (showDraft || HasSavedDraft);
     if (local) {
@@ -4400,7 +4481,9 @@ private:
         action == "selectReplyVersion") {
       // A different continuation can remove the evidence being previewed,
       // even though the workbench session and the file stayed the same.
+      closePassage();
       closeEvidence();
+      History->clearPassage();
       UsageRequest = 0;
     }
     if (next != ActiveChat) {
@@ -4793,12 +4876,16 @@ private:
                                .isEmpty());
     History->setCommandState(idle,
                              Editing == Edit::Resend ? EditingKey : QString{});
+    const bool canQuote = body && !pending && !editing && !renaming;
+    History->setQuoteEnabled(canQuote);
+    Passage->setQuoteEnabled(canQuote);
     Prompt->setReadOnly(pending);
     const bool supportsImages = HasProject && Ready && ImageInputs && !editing;
     AddImages->setVisible(supportsImages);
     Prompt->ImagesEnabled = supportsImages && !pending && !renaming;
     AddImages->setEnabled(Prompt->ImagesEnabled);
     Images->setEnabled(!pending && !renaming);
+    Quotes->setEnabled(!pending && !renaming);
     IncludeContext->setVisible(!editing && HasProject);
     NoBinary->setVisible(!editing && !HasProject);
     EditingLabel->setVisible(editing);
@@ -4807,7 +4894,8 @@ private:
     CancelEdit->setEnabled(!pending);
     const bool saved = !editing && Stashed.contains(ActiveChat);
     const bool local = !saved && !editing && DraftControls && HasSavedDraft &&
-                       Prompt->document()->isEmpty() && Images->empty();
+                       Prompt->document()->isEmpty() && Images->empty() &&
+                       Quotes->quotes().isEmpty();
     if (saved || local) {
       RestoreDraft->setEnabled(saved ? !pending && !renaming : idle);
       const auto label = local ? tr("Load local draft") : draftLabel();
@@ -4925,7 +5013,9 @@ private:
         (!Images->empty() && mode != "queue") || ChatPicker::isCommand(text) ||
         (mode == "steer" && !Running))
       return;
-    const auto context = questionContext();
+    auto context = questionContext();
+    if (!Quotes->quotes().isEmpty())
+      context["quotedPassages"] = Quotes->quotes();
     if (!context.value("loaded").toBool())
       return;
     if (!Images->empty()) {
@@ -4952,6 +5042,7 @@ private:
     if (text.isEmpty() || !Queue->paused())
       return;
     BeforeEdit = draft();
+    Quotes->setQuotes({});
     Images->setPictures({});
     Editing = Edit::Queue;
     EditingKey = key;
@@ -4978,7 +5069,9 @@ private:
 
   void stageInput(const QString &text, bool steering) {
     OutgoingDraft = draft();
-    History->stageInput(text, steering, OutgoingDraft.Pictures);
+    History->stageInput(text, steering, OutgoingDraft.Pictures,
+                        OutgoingDraft.Passages);
+    Quotes->setQuotes({});
     Images->setPictures({});
     showConversation(true);
     Prompt->clear();
@@ -5020,6 +5113,7 @@ private:
       finishInput(message["result"].toBool());
     if (message["result"].toBool()) {
       if (action == "queue") {
+        Quotes->setQuotes({});
         Images->setPictures({});
         Prompt->clear();
       } else if (action == "edit")
@@ -5126,9 +5220,11 @@ private:
     const auto attachment =
         Host.attachSession(Pending.value("context").toObject(), error);
     if (attachment.isEmpty()) {
-      const bool task = Pending.contains("task");
+      const auto task = Pending["task"].toString();
       Pending = {};
-      if (task) {
+      if (task == "passageThread")
+        Passage->receive({}, error);
+      else if (!task.isEmpty()) {
         Task->showAnswer({}, error);
       } else {
         Running = false;
@@ -5157,7 +5253,9 @@ private:
           current["document"] != bound["document"] ||
           current["sha256"] != bound["sha256"] || Running || !Queue->empty()) {
         const auto error = tr("The question could not be delivered.");
-        if (request.contains("task"))
+        if (request["task"] == "passageThread")
+          Passage->receive({}, error);
+        else if (request.contains("task"))
           Task->showAnswer({}, error);
         else
           setStatus(error);
@@ -5167,6 +5265,12 @@ private:
       if (request.contains("task")) {
         auto values = request["values"].toObject();
         const auto action = request["task"].toString();
+        if (action == "passageThread") {
+          setStatus({});
+          issuePassage(values);
+          updateControls();
+          return;
+        }
         if (action == "askAdvisor") {
           AdvisorRequest = QUuid::createUuid().toString(QUuid::WithoutBraces);
           values["requestId"] = AdvisorRequest;
@@ -5177,7 +5281,10 @@ private:
       requestChat("editAndResend", {ActiveChat, EditingKey, request["text"]});
       return;
     }
-    QJsonArray arguments{request.value("text"), request.value("context")};
+    auto context = request.value("context").toObject();
+    if (!OutgoingDraft.Passages.isEmpty())
+      context["quotedPassages"] = OutgoingDraft.Passages;
+    QJsonArray arguments{request.value("text"), context};
     if (SelectedEffort) {
       if (!ModelOptions.value("levels").toArray().contains(*SelectedEffort)) {
         // Settings changed between the preview and the binding. Let the
@@ -5222,6 +5329,7 @@ private:
       AdvisorControls = message.value("advisorControls").toBool();
       EvidencePreview = message.value("evidencePreview").toBool();
       Meter->setAvailable(UsageControls);
+      History->setPassageControls(message.value("passageThreads").toBool());
       History->setThreadControls(message.value("threadControls").toBool());
       History->setReplyControls(message.value("replyControls").toBool());
       QueueControls = message.value("queueControls").toBool();
@@ -5259,6 +5367,29 @@ private:
       Picker->refreshCommands();
       if (Picker->completing())
         updateControls();
+    } else if (type == "passage_updated") {
+      const auto thread = message["thread"].toObject();
+      if (!Passage->isHidden() && !Passage->id().isEmpty() &&
+          thread["id"] == Passage->id())
+        Passage->receive(thread);
+    } else if (type == "response" &&
+               PassageSaves.remove(message["id"].toInteger())) {
+      // Saving does not load a draft. More keystrokes may already be visible.
+      const auto error = message["error"].toString(
+          message["result"].toObject()["error"].toString());
+      if (!error.isEmpty())
+        setStatus(error);
+    } else if (type == "response" && PassageRequest &&
+               message["id"].toInteger() == PassageRequest) {
+      PassageRequest = 0;
+      const bool opening = Passage->id().isEmpty();
+      Passage->receive(message["result"].toObject(),
+                       message["error"].toString(
+                           message["result"].toObject()["error"].toString()));
+      if (opening && !Passage->id().isEmpty()) {
+        Body->layout()->activate();
+        History->jumpToPassage(Passage->anchor(), true);
+      }
     } else if (type == "response" && TaskRequest &&
                message["id"].toInteger() == TaskRequest) {
       receiveTask(message);
@@ -5350,6 +5481,12 @@ private:
       if (!Pending.isEmpty()) {
         if (type == "state")
           return;
+        if (Pending["task"] == "passageThread") {
+          Pending = {};
+          Passage->receive({}, message.value("text").toString());
+          updateControls();
+          return;
+        }
         if (Ready && Editing != Edit::Resend &&
             !message.value("fatal").toBool()) {
           setStatus(message.value("text").toString());
@@ -5393,6 +5530,87 @@ private:
     }
   }
 
+  void fitPassage() {
+    // Keep both fields visible whenever possible. In a short card, yield
+    // the main composer rather than obscuring the follow-up or its Stop.
+    auto *composer = Prompt->parentWidget();
+    const int needed = composer->sizeHint().height() +
+                       Passage->minimumSizeHint().height() +
+                       5 * History->fontMetrics().lineSpacing() +
+                       2 * Body->layout()->spacing();
+    composer->setVisible(Body->height() >= needed || Running);
+  }
+
+  void openPassage(const QJsonObject &anchor, bool archived = false) {
+    if (!Ready || !PendingChat.isEmpty() || !Pending.isEmpty())
+      return;
+    closeEvidence();
+    if (Passage->isHidden())
+      PassageFocus = QApplication::focusWidget();
+    History->closePassagePreview();
+    Passage->flush();
+    PassageRequest = 0;
+    if (archived)
+      Passage->archive(anchor);
+    else
+      Passage->open(anchor);
+    fitPassage();
+  }
+
+  void closePassage() {
+    if (Passage->isHidden())
+      return;
+    const bool focused = Passage->isAncestorOf(QApplication::focusWidget());
+    Passage->flush();
+    PassageRequest = 0;
+    History->closePassagePreview();
+    Passage->hide();
+    Prompt->parentWidget()->show();
+    if (focused) {
+      if (PassageFocus && PassageFocus->isVisible())
+        PassageFocus->setFocus(Qt::ShortcutFocusReason);
+      else
+        Prompt->setFocus(Qt::ShortcutFocusReason);
+    }
+    PassageFocus.clear();
+  }
+
+  void jumpToQuote(const QJsonObject &anchor) {
+    closeEvidence();
+    if (!History->jumpToPassage(anchor))
+      openPassage(anchor, true);
+  }
+
+  void issuePassage(const QJsonObject &values) {
+    if (!invoke("passageThread", {ActiveChat, values})) {
+      Passage->receive({}, tr("The question could not be delivered."));
+      return;
+    }
+    if (values["action"] == "save")
+      PassageSaves.insert(RequestId);
+    else if (!Passage->isHidden())
+      PassageRequest = RequestId;
+  }
+
+  void passageRequest(const QJsonObject &values) {
+    if (values["action"] != "send")
+      return issuePassage(values);
+    if (AwaitingSettings)
+      settingsReturned();
+    if (AnalysisReady && (Running || !RefreshModel))
+      return issuePassage(values);
+    if (!Pending.isEmpty() || !PendingChat.isEmpty() || Running) {
+      Passage->receive({}, tr("The question could not be delivered."));
+      return;
+    }
+    // Only an explicit send prepares the CLI. Never capture the current
+    // workbench selection, main prompt, attachments, or effort override.
+    Pending = {
+        {"context", Binding}, {"task", "passageThread"}, {"values", values}};
+    updateControls();
+    preparePending();
+  }
+
   void closeEvidence() {
     PreviewRequest = LocateRequest = 0;
     EvidenceId.clear();
@@ -5407,6 +5625,7 @@ private:
   }
 
   void previewEvidence(const QUrl &url, QTextBrowser *source) {
+    closePassage();
     const auto id = url.host();
     if (!EvidencePreview) {
       invoke("evidence", {id});
@@ -5554,6 +5773,13 @@ private:
     OpenEffort = false;
     AwaitingSettings = RefreshModel = false;
     if (Panel) {
+      PassageRequest = 0;
+      PassageSaves.clear();
+      Passage->reset();
+      History->clearPassage();
+      Prompt->parentWidget()->show();
+      PassageFocus.clear();
+      History->setPassageControls(false);
       History->setThreadControls(false);
       History->setReplyControls(false);
       Picker->dismiss(false);
@@ -5640,6 +5866,11 @@ private:
   CaptionClose *CloseButton = nullptr;
   ChatTranscript *History = nullptr;
   ChatEvidence *Evidence = nullptr;
+  ChatPassage *Passage = nullptr;
+  ChatQuotes *Quotes = nullptr;
+  QPointer<QWidget> PassageFocus;
+  qint64 PassageRequest = 0;
+  QSet<qint64> PassageSaves;
   bool EvidencePreview = false;
   qint64 PreviewRequest = 0, LocateRequest = 0;
   QString EvidenceId, EvidenceRevision, EvidenceAddress;

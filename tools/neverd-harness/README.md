@@ -1015,12 +1015,25 @@ keeps an unfinished name; on a narrow panel, the paging buttons can show
 icons instead of text. In research and review, short reference labels
 expand when two IDs begin alike. Hover for the full ID.
 
-Select text in a question, reply or code block. **Quote** attaches the
-passage to the current draft without replacing what you typed. **Ask in
-side chat** opens a new side draft about it, leaving the main draft alone.
-In a side chat, you can quote or copy, not open a nested chat. Nothing is
-sent until you send the draft. **Tab** moves to the actions and **Esc**
-dismisses them. If the selection fills the pane, use the right-click menu.
+Select text in a question, reply or code block. **Tab** moves to the
+actions and **Esc** dismisses them. For a selection that fills the pane,
+use the right-click menu. Selecting text does not send a request.
+
+- **Quote** attaches the passage to the main draft without replacing it.
+- **Ask separately** opens **Follow-ups** in the sidebar. Send a question
+  without interrupting the main task. Only this quote, the question and
+  earlier turns of this follow-up go to the model. It gets no tools, main
+  draft or other chat history. Use **Quote** on an answer to explicitly
+  bring it back to the main draft.
+- **Ask in side chat** still starts a new side draft. A side chat supports
+  copying and quoting, not nested chats.
+
+Each message version has one follow-up thread. Select another passage on
+that version to continue, or click its follow-up count or draft indicator
+to resume. If a question is unfinished, **Use this selection** changes the
+quote without losing the question. Switching versions switches the thread;
+switch back to see the earlier one. Drafts and completed answers survive
+reopening the project. Stopping a follow-up keeps its question as a draft.
 
 Click a new quoted passage above the composer or a sent question to see the
 original words briefly highlighted. **Back to reading** takes you back.
@@ -1028,6 +1041,15 @@ If the original is unavailable or no longer matches, the saved text opens
 instead. Right-click a quote (or focus it and press **Shift+F10**) to read
 the saved text directly. Older selections without a location still open as
 text. The model receives the excerpt, not its local navigation coordinates.
+The lookup uses the rendered words, nearby text and answer version. It can
+follow a passage past changes to preceding text or whitespace. It shows
+the saved quote instead of guessing between indistinguishable matches.
+
+**Conversation map** (**Ctrl+Shift+L** or **⇧⌘L**) searches the current
+chat's questions, updates, headings, quotes, follow-ups and evidence links,
+along with research steps and open questions. Search for a step's title
+to find citations of its recorded evidence. Selecting a citation opens the
+evidence and marks the occurrence. Navigation does not submit a question.
 
 **JSON** switches between a readable excerpt and its full reference. File
 references also open as text. Other references show their full records.
@@ -1447,10 +1469,19 @@ offers Markdown for the clipboard or a file; it excludes the execution log.
 Use `/export Review notes.md` to prefill the filename. Unlike the standalone
 project, the workbench takes only the filename, not its directory, and
 always asks where to save it. Cancel leaves the file untouched.
+Select message text and choose **Quote** for a clickable reference, or
+**Ask separately** for an inline follow-up in this window. It has its own
+draft and stop button, just like **Follow-ups** in standalone Harness.
+**Esc** returns to the chat. Resume from the message's follow-up indicator.
+If the original passage cannot be located, the saved quote opens in place.
+Quoting a follow-up answer back into the main editor is an explicit action.
+
 Use **⋯ → Navigate chat** to revisit questions, the reply outline,
 execution entries and evidence. **Back to reading** (`/back`) returns
 to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
+Use `/outline` to find a heading, quote, follow-up or citation under its
+question, and `/evidence` to browse distinct linked evidence.
 
 When the workbench chat is idle, open a question or accepted update with
 its pencil or **Send from here** arrow. A thin outline marks the message

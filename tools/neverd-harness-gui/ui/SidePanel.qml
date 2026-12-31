@@ -16,6 +16,8 @@ Surface {
     radius: Theme.radius
     required property var backend
     property var views: []
+    property var transcript: null
+    readonly property alias passage: passageView
     property int currentView: 0
     readonly property var activeView: views[currentView] || {kind: "files", objectId: ""}
     required property string fileSearchHint
@@ -42,6 +44,7 @@ Surface {
         case "review": return qsTr("Changes")
         case "research": return qsTr("Research")
         case "chat": return qsTr("Chat")
+        case "passage": return qsTranslate("ChatTranscript", "Follow-ups")
         case "files": return qsTr("Files")
         case "progress": return qsTr("Progress")
         case "evidence": {
@@ -58,6 +61,7 @@ Surface {
         case "research": return qsTr("Research log")
         case "evidence": return view.title || qsTr("Function evidence")
         case "chat": return qsTr("Side chat")
+        case "passage": return qsTranslate("ChatTranscript", "Follow-ups")
         case "files": return qsTr("Project files")
         case "progress": return view.objectName ? qsTr("%1 · Progress").arg(view.objectName) : qsTr("Progress")
         default: return view.objectName ? qsTr("%1 · Memory").arg(view.objectName) : qsTr("Memory")
@@ -411,6 +415,16 @@ Surface {
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh memory"); onClicked: panel.backend.refreshMemory() }
             }
         }
+        PassageThread {
+            id: passageView
+            objectName: "passageThread"
+            visible: panel.activeView.kind === "passage"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            backend: panel.backend
+            transcript: panel.transcript
+            onDismissed: panel.viewDismissed(panel.currentView)
+            onSourceLocated: if (panel.floating) panel.closeRequested()
+        }
         SideChatView {
             shortcutGuide: panel.shortcutGuide
             id: sideConversation
@@ -425,7 +439,8 @@ Surface {
         }
     }
     function focusChat() { sideConversation.focusComposer() }
-    readonly property bool canLeaveChat: !sideConversation.visible || sideConversation.canLeave
+    readonly property bool canLeaveChat: (!sideConversation.visible || sideConversation.canLeave)
+                                         && (!passageView.visible || !passageView.composing)
     function findInFocusedView() {
         for (let item = Window.activeFocusItem; item; item = item.parent) {
             if (item === inspector && inspector.visible && inspector.scriptMode) {

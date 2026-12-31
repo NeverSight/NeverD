@@ -15,6 +15,7 @@
 #include <QFont>
 #include <QTextDocument>
 #include <QVariantList>
+#include <QVariantMap>
 
 namespace neverd::harness {
 class MarkdownDocument : public QObject {
@@ -44,10 +45,14 @@ public:
   // for a normal Qt parse (including on every structural change).
   Q_INVOKABLE bool extendStream(const QString &source, QColor codeText,
                                 const QVariantMap &syntax);
+  Q_INVOKABLE QVariantMap selectPassage(const QString &messageId, int version,
+                                        int start, const QString &text) const;
+  Q_INVOKABLE QVariantMap locatePassage(const QVariantMap &anchor) const;
   Q_INVOKABLE void copySource() const;
   Q_INVOKABLE void copyText(const QString &text) const;
   Q_INVOKABLE QVariantList copyParts() const;
   Q_INVOKABLE QVariantList codePanels() const;
+  Q_INVOKABLE QVariantList evidenceLinks() const;
   Q_INVOKABLE QVariantList outline() const;
   Q_INVOKABLE QVariantList quoteBars() const;
   Q_INVOKABLE QVariantList inlineCodeRects() const;

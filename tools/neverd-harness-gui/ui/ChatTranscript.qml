@@ -148,6 +148,12 @@ ListView {
     signal linkRequested(string link)
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
+    signal passageRequested(var anchor, Item origin)
+    signal archivedQuoteRequested(var reference)
+    signal researchRequested()
+    readonly property bool canOpenMap: !sideContext && count > 0 && !editingId
+                                       && typeof backend?.passageThread === "function"
+    function openMap() { if (canOpenMap) conversationMap.browse() }
     signal reuseRequested(string prompt)
     function previewBranch(id, rewind = false, thread = false) {
         const preview = thread ? backend.previewThread(id, sideContext) : backend.previewBranch(id, sideContext)
@@ -394,6 +400,8 @@ ListView {
         versionJump = null
         messageMenu.reset()
         outlinePicker.close()
+        conversationMap.close()
+        dockPoint = null
         readingPoint = null
         destination = null
         flash.clear()
@@ -409,6 +417,28 @@ ListView {
     }
     function rememberReading() {
         if (!readingPoint) readingPoint = visibleLine()
+    }
+    // Docking a follow-up changes the line breaks, not the reading location.
+    // This temporary alignment is independent of Back to reading.
+    property var dockPoint: null
+    function keepReadingLine(closing = false) {
+        const previous = dockPoint
+        dockPoint = null
+        if (editingId || !visible) return
+        stopReadingMotion()
+        let point = visibleLine()
+        if (closing && previous && messages[previous.row]?.id === previous.id) {
+            // Reuse the original character across both reflows unless the
+            // reader deliberately navigated away in the meantime.
+            const body = itemAtIndex(previous.row)?.messageBody
+            if (body && previous.start <= body.length
+                    && Math.abs(lineY(body, previous.start) - previous.y) < bodyMetrics.lineSpacing)
+                point = previous
+        }
+        if (!point || (destination && !destination.docking)) return
+        if (!closing) dockPoint = point
+        followTail = false
+        destination = {row: point.row, point, docking: true, returning: closing}
     }
     // Persistent selections can outlive focus. Only a passage in this
     // pane's focused message (or its selection toolbar) belongs to Find.
@@ -439,6 +469,7 @@ ListView {
         destination = {row, point: {id}, prompt: true}
     }
     function moveToRow(row) {
+        dockPoint = null
         stopReadingMotion()
         flash.clear()
         selection.dismiss()
@@ -478,25 +509,37 @@ ListView {
         }
         return []
     }
-    function matchesPassage(body, start, text) {
-        const end = start + text.length
-        return start >= 0 && end <= body.length && body.getText(start, end).replace(/\u2029/g, "\n") === text
+    // Reuse the rendered answer where possible. An offscreen candidate
+    // needs a probe only while building the map, not on every keystroke.
+    // The renderer decides what is a heading or link (never code samples).
+    function navigationParts(index, entry) {
+        const cached = itemAtIndex(index)?.messageBody
+        if (!cached && !/(?:nd-evidence:|^[ \t]*(?:#|[=-]+[ \t]*$))/im.test(entry.text)) return []
+        const probe = cached?.source === entry.text ? cached : reader.createObject(messageList, {source: entry.text})
+        const parts = probe.outline().filter(item => item.level)
+        for (const ref of probe.documentModel.evidenceLinks())
+            parts.push({text: ref.context || ref.title || ref.link, link: ref.link, label: ref.title,
+                        position: ref.start, end: ref.start + ref.title.length})
+        if (probe !== cached) probe.destroy()
+        return parts.sort((a, b) => a.position - b.position)
     }
     function goToPassage(reference) {
-        const id = reference.passage.messageId
+        const anchor = Object.assign({}, reference.passage, {text: reference.text})
+        const id = anchor.messageId
         const row = messages.findIndex(entry => entry.id === id)
-        if (row < 0) return false
+        if (row < 0 || !visible || editingId === id) return false
+        const entry = messages[row]
+        if (anchor.version && anchor.version !== (entry.replyVersion || 1)) return false
         const cached = itemAtIndex(row)?.messageBody
-        const probe = cached || reader.createObject(messageList, {source: messages[row].text})
-        const matches = matchesPassage(probe, reference.passage.start, reference.text)
-        if (!cached) probe.destroy()
-        if (!matches) return false
-        const start = reference.passage.start
-        const text = reference.text
+        const probe = cached?.source === entry.text ? cached : reader.createObject(messageList, {source: entry.text})
+        const range = probe.documentModel.locatePassage(anchor)
+        if (probe !== cached) probe.destroy()
+        if (range.start === undefined) return false
         rememberReading()
         moveToRow(row)
-        destination = {row: row, point: {id: id, start: start, y: height / 3}, text: text}
-        if (cached) settleJump()
+        destination = {row, point: {id, start: range.start, y: height / 3}, end: range.end,
+                       source: entry.text, version: entry.replyVersion}
+        if (probe === cached) settleJump()
         return true
     }
     function settleJump() {
@@ -511,11 +554,12 @@ ListView {
         }
         const body = itemAtIndex(target.row)?.messageBody
         if (!body) return
+        if (target.source !== undefined && (body.source !== target.source
+                || messages[target.row].replyVersion !== target.version)) return
         const start = Math.min(body.length, target.point.start)
         followTail = false
         alignLine(body, start, target.point.y)
-        if (target.text && matchesPassage(body, start, target.text))
-            flash.show(body, start, start + target.text.length)
+        if (target.end !== undefined) flash.show(body, start, target.end)
         else if (target.returning) followTail = atYEnd
     }
     Timer {
@@ -589,9 +633,11 @@ ListView {
         const jump = reset && versionJump && items[versionJump.row]?.role === "user"
                      && items[versionJump.row].id !== versionJump.id ? versionJump.row : -1
         if (reset) {
+            dockPoint = null
             versionJump = null
             readingWheel.stop()
             messageMenu.reset()
+            conversationMap.close()
             destination = null
             flash.clear()
             if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
@@ -621,6 +667,8 @@ ListView {
                     || old.replyQuestionId !== items[i].replyQuestionId
                     || old.replyVersion !== items[i].replyVersion
                     || old.replyVersionCount !== items[i].replyVersionCount
+                    || old.followUpCount !== items[i].followUpCount
+                    || old.hasFollowUpDraft !== items[i].hasFollowUpDraft
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
                     || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
                     || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
@@ -830,6 +878,10 @@ ListView {
             messageList.focusComposerRequested()
         }
     }
+    ConversationMap {
+        id: conversationMap
+        transcript: messageList
+    }
     Row {
         id: jumpStrip
         parent: messageList.navigationDock || messageList
@@ -843,6 +895,18 @@ ListView {
                                        && (messageList.sideContext || parent.width < 520)
         readonly property real available: (compact ? 0 : messageList.navigationDock ? parent.width / 2 : messageList.width)
                                           - 2 * spacing - (outlineButton.visible ? outlineButton.width + spacing : 0)
+                                          - (mapButton.visible ? mapButton.width + spacing : 0)
+        ActionButton {
+            id: mapButton
+            objectName: "conversationMap"
+            visible: !!messageList.navigationDock && messageList.canOpenMap
+            glyph: "link"
+            glyphColor: Theme.workbenchInk
+            hint: qsTr("Conversation map") + (Qt.platform.os === "osx" ? " · ⇧⌘L" : " · Ctrl+Shift+L")
+            implicitHeight: Theme.navigationHeight
+            focusPolicy: Qt.TabFocus
+            onClicked: messageList.openMap()
+        }
         ActionButton {
             id: outlineButton
             objectName: "replyOutline"
@@ -1290,9 +1354,26 @@ ListView {
                         visible: messageRow.fromUser || source.length > 0
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
+                        canFollowUp: canAskSide && !messageList.editingId && !messageRow.entry.inherited
+                                     && !!messageRow.entry.id && typeof messageList.backend.passageThread === "function"
+                                     && (messageRow.entry.status === "saved" || messageRow.entry.status === "succeeded"
+                                         || messageRow.entry.status === "partial")
+                        function passage(text, start) {
+                            return documentModel.selectPassage(messageRow.entry.id, messageRow.entry.replyVersion || 1,
+                                                               start, text)
+                        }
+                        onFollowUpRequested: (text, start) => {
+                            const anchor = passage(text, start)
+                            if (canFollowUp && anchor.text) messageList.passageRequested(anchor, messageText)
+                        }
                         onReferenceRequested: (text, start) => {
-                            messageList.backend.attachPassage(text, qsTr("Conversation selection"), messageList.sideContext,
-                                                              messageRow.entry.id, start)
+                            const title = qsTr("Conversation selection")
+                            const client = messageList.backend
+                            if (typeof client.attachAnchoredPassage === "function") {
+                                const anchor = passage(text, start)
+                                if (anchor.text) client.attachAnchoredPassage(anchor, title, messageList.sideContext)
+                                else client.attachSelection(text, title, messageList.sideContext)
+                            } else client.attachPassage(text, title, messageList.sideContext, messageRow.entry.id, start)
                             messageList.focusComposerRequested()
                         }
                         // TextEdit finalizes the selection on release. Wait for it,
@@ -1515,6 +1596,7 @@ ListView {
                             // "Edited" to half a translated receipt in a narrow chat.
                             const tools = copyButton.implicitWidth + editButton.implicitWidth
                                         + (resendTool.visible ? resendTool.implicitWidth : 0) + moreButton.implicitWidth
+                                    + (followUps.visible ? followUps.implicitWidth : 0)
                             const time = postedTime.visible ? postedTime.implicitWidth
                                 + postedTime.Layout.leftMargin + postedTime.Layout.rightMargin : 0
                             return Math.max(0, messageColumn.width - footer.Layout.rightMargin
@@ -1584,6 +1666,22 @@ ListView {
                         hint: qsTr("Quote in the main conversation draft")
                         opacity: actions.showTools ? 1 : 0
                         onClicked: messageList.quoteRequested(messageRow.entry.id)
+                    }
+                    ActionButton {
+                        id: followUps
+                        objectName: "resumePassage:" + messageRow.entry.id
+                        visible: messageText.canFollowUp && (!!messageRow.entry.followUpCount || !!messageRow.entry.hasFollowUpDraft)
+                        glyph: "comment"
+                        glyphSize: Theme.iconSize - 2
+                        glyphColor: messageRow.entry.hasFollowUpDraft ? Theme.draftInk : Theme.activityInk
+                        clipGlyph: actions.clipped
+                        text: messageRow.entry.followUpCount ? String(messageRow.entry.followUpCount) : ""
+                        hint: (text ? qsTr("Follow-ups: %1").arg(text) : qsTr("Follow-ups"))
+                              + (messageRow.entry.hasFollowUpDraft ? " · " + qsTranslate("ConversationPicker", "Draft") : "")
+                        font.pointSize: Theme.smallPointSize
+                        implicitHeight: Theme.iconFaceSize + Theme.spaceTiny
+                        onClicked: messageList.passageRequested({messageId: messageRow.entry.id,
+                                                               version: messageRow.entry.replyVersion || 1}, followUps)
                     }
                     MessageTool {
                         id: moreButton

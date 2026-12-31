@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 مللي ثانية</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>اسأل بشكل منفصل</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>أسئلة المتابعة</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>أسئلة المتابعة: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>متابعة مسودة السؤال</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -1476,6 +1492,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>بلغ الهدف حد ميزانيته أو جولاته. عدّل إعدادات الهدف أولًا.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>اسأل عن هذا المقطع…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>إغلاق (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>يُرسل الاقتباس والمتابعة فقط. تبقى المحادثة الرئيسية منفصلة.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>الأصل غير متاح · الاقتباس المحفوظ</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>اقتباس آخر إجابة في المحادثة الرئيسية</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>إرسال سؤال المتابعة</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>إيقاف المتابعة</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>جارٍ إعداد الإجابة…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>استخدام هذا التحديد</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>الاقتباس التالي</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>الاقتباس السابق</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>إزالة الاقتباس</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>عرض المقطع الأصلي</translation>
     </message>
 </context>
 </TS>

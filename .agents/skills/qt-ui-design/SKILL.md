@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.162"
+  version: "1.164"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish default actions from hover, preserve meaningful suffixes in tabs and jump history, and make navigation and command previews reversible."
+  changelog: "Keep popups anchored, make F5 modes distinct by shape before color, and keep independent follow-ups with the quoted answer version."
 ---
 # Qt UI Design
 
@@ -23,7 +23,10 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
-Check what Return will do while hovering a different row. In narrow panes,
+Check what Return will do while hovering a different row. Follow a
+popup from hover to open to dismissal. If it takes window activation,
+its origin should still be legible. Check the shortcut against the
+field behind it, not the window. In narrow panes,
 compare two long titles that differ only at the end. After browsing a
 preview and backing out, check the original cursor and selection, not
 just the text.

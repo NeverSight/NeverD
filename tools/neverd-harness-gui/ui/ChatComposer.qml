@@ -502,6 +502,11 @@ TextArea {
             if (!event.isAutoRepeat) copyReply("", true)
             return
         }
+        if (transcript?.canOpenMap && event.key === Qt.Key_L && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) transcript.openMap()
+            return
+        }
         if (transcript?.longReply && event.key === Qt.Key_J && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) transcript.openOutline()

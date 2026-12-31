@@ -54,6 +54,8 @@ QColor iconColor(const QString &role, IconUse ink) {
   const Theme &theme = Theme::instance();
   if (ink == IconUse::Quiet)
     return theme.chrome(QStringLiteral("IconInline"));
+  if (ink == IconUse::Mode)
+    return theme.chrome(QStringLiteral("IconMode"));
   const auto tone = theme.chrome(
       ink == IconUse::Jump ? QStringLiteral("IconNavigation") : role);
   if (!tone.isValid())
@@ -148,6 +150,8 @@ public:
 
 private:
   IconUse inkFor(QIcon::State state) const {
+    if (use_ == IconUse::Mode)
+      return state == QIcon::On ? IconUse::Command : IconUse::Mode;
     // Hover changes the face, not the symbol. Only a latched tool takes
     // back its command color, sharing the command's rendered pixmap.
     if (use_ != IconUse::Command && use_ != IconUse::Row &&

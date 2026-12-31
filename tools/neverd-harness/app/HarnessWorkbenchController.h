@@ -34,6 +34,7 @@ struct WorkbenchConversation {
 private:
   friend class HarnessController;
   std::optional<Project> Snapshot;
+  QJsonObject PassageThreads;
   QJsonObject SavedDraft;
 };
 

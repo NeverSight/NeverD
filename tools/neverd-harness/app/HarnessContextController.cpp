@@ -74,6 +74,14 @@ void HarnessController::attachPassage(const QString &text, const QString &title,
        {"passage", QJsonObject{{"messageId", messageId}, {"start", start}}}},
       side);
 }
+void HarnessController::attachAnchoredPassage(const QVariantMap &anchor,
+                                              const QString &title, bool side) {
+  if (!findProject(ActiveId) ||
+      anchor.value("text").toString().trimmed().isEmpty())
+    return;
+  appendContext(passageReference(QJsonObject::fromVariantMap(anchor), title),
+                side);
+}
 void HarnessController::attachEvidence(const QString &id, bool side) {
   const auto *project = findProject(ActiveId);
   if (!project)

@@ -151,6 +151,11 @@ HarnessWorkspace::HarnessWorkspace(
                    {"models", models},
                    {"text", error}});
       });
+  connect(&Controller, &HarnessController::passageUpdated, this,
+          [this](const QVariantMap &thread) {
+            postEvent({{"type", "passage_updated"},
+                       {"thread", QJsonObject::fromVariantMap(thread)}});
+          });
   connect(&Controller, &HarnessController::advisorResolved, this,
           [this](const QString &request, const QString &answer,
                  const QString &error) {

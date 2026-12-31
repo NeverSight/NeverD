@@ -866,7 +866,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   if (hasReplies)
     value["version"] = kStorageVersion;
   if (value.value("version").toInt(-1) != kStorageVersion ||
-      value.contains("replyVersions") ||
+      !validPassageThreads(value) || value.contains("replyVersions") ||
       value.contains("replyIndex") != hasReplies ||
       value.contains("messageSegments") || !value.value("draft").isString() ||
       !value.value("messages").isArray() ||

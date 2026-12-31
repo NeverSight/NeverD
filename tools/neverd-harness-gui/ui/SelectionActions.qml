@@ -94,9 +94,26 @@ Pane {
             }
         }
         ActionButton {
+            objectName: "askPassage"
+            visible: !!bar.source?.canFollowUp
+            glyph: "comment"
+            glyphColor: Theme.activityInk
+            groupedTool: !bar.showLabels
+            glyphSize: Theme.iconSize - 2
+            text: bar.showLabels ? qsTr("Ask separately") : ""
+            hint: qsTranslate("MarkdownView", "Ask about this passage")
+            implicitHeight: Theme.navigationHeight
+            focusPolicy: Qt.TabFocus
+            onClicked: {
+                const body = bar.source
+                bar.dismiss()
+                body.followUp()
+            }
+        }
+        ActionButton {
             objectName: "askSelected"
             visible: bar.withSide
-            glyph: "comment"
+            glyph: bar.source?.canFollowUp ? "chats" : "comment"
             glyphColor: Theme.workspaceInk(glyph)
             groupedTool: !bar.showLabels
             glyphSize: Theme.iconSize - 2
