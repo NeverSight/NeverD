@@ -102,6 +102,29 @@ APART void show_cell(unsigned Row, unsigned Col) {
   printf("cell %u %u %d %d\n", *P, *Q, P == Base + Col, Q == Base + 3 - Col);
 }
 
+extern void save_readonly(unsigned Index);
+extern const char *load_text(void);
+extern const unsigned *load_words(void);
+extern void publish_readonly(const char **Text, const unsigned **Words);
+
+APART void show_slots(unsigned Index) {
+  const char *Text;
+  const unsigned *Words;
+  save_readonly(Index);
+  publish_readonly(&Text, &Words);
+  printf("slot %s %u %d %d %s %u %d %d\n", load_text(), *load_words(),
+         load_text() == text_at(Index), load_words() == word_at(Index), Text,
+         *Words, Text == label() + 1, Words == values() + 1);
+}
+
+extern const unsigned *spilled_value(unsigned Index);
+
+APART void show_spilled(void) {
+  const unsigned *A = spilled_value(0);
+  const unsigned *B = spilled_value(1);
+  printf("spilled %u %u %u %u\n", A == values() + 1, *A, B == A + 1, *B);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -125,6 +148,9 @@ int main(void) {
   show_cell(1, 2);
   show_cell(2, 1);
   show_cell(3, 0);
+  show_slots(0);
+  show_slots(2);
+  show_spilled();
   show_index(0);
   show_index(2);
   show_index(3);

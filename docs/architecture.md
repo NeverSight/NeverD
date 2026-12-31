@@ -7172,8 +7172,17 @@ intrinsic, a stored value or an argument register takes leaves the frame.
 (`push rax; mov rdi, rsp; call get; mov rax, [rsp]`), and what `get` wrote
 there is the function's result. Such a path may end at a join a written path also reaches, where SSA
 names the register's entry value at version -1, a function that takes no
-parameter in the register having no entry seed to define version 0. MSVC
-ARM's `__security_init_cookie` hands back what `QueryPerformanceCounter` left
+parameter in the register having no entry seed to define version 0.
+
+Win64 sometimes uses the upper half of a pushed RAX for a local.
+If the single unwind operation identifies the entry push as the
+entire allocation, a pop after writes confined to that half restores
+entry EAX. Even a wide inferred result can then be ignored if the
+slot stays private and all known callers discard the result. At
+least one caller must be known. A reader of any return byte keeps
+the value, as does any store overlapping EAX.
+
+MSVC ARM's `__security_init_cookie` hands back what `QueryPerformanceCounter` left
 only where it seeds the cookie, and `_initterm` what its last initializer
 left only past a nonempty table: 300 functions that return none returned a
 value that way, 168 in the EH corpus's ARM images, 16 in its ARM ELF ones,

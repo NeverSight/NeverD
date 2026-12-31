@@ -27203,6 +27203,14 @@ It also checks the same column from both ends of a row and applies a
 byte offset after choosing one of two strings. Check address equality
 as well as the bytes read through each pointer.
 
+The same test checks addresses spilled to a volatile pointer, saved in
+two globals and published through two output parameters. The Win64
+O0 writer can allocate its index with a push of RAX and pop it on
+return. `ReturnContracts.ALocalAboveTheResultDoesNotDefineIt` checks
+that a caller reading the result still keeps it. A missing caller,
+an escaping slot or an inconsistent unwind record also blocks the
+inference from the allocation.
+
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on

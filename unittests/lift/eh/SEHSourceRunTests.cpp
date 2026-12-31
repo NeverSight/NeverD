@@ -504,6 +504,9 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
            "cell 12 9 1 1\n"
            "cell 33 44 1 1\n"
            "cell 80 128 1 1\n"
+           "slot kept 65 1 1 ept 67 1 1\n"
+           "slot pt 67 1 1 ept 67 1 1\n"
+           "spilled 1 67 1 68\n"
            "index 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
            "index 3 t 68 1 1",
            Level,

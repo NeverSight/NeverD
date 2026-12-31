@@ -29,3 +29,21 @@ const unsigned *back(unsigned Row, unsigned Col) {
   const unsigned *End = Grid + (Row & 3) * 4 + 3;
   return End - (Col & 3);
 }
+
+static const char *SavedText;
+static const unsigned *SavedWords;
+void save_readonly(unsigned Index) {
+  SavedText = Label + (Index & 3);
+  SavedWords = Values + (Index & 3);
+}
+const char *load_text(void) { return SavedText; }
+const unsigned *load_words(void) { return SavedWords; }
+void publish_readonly(const char **Text, const unsigned **Words) {
+  *Text = Label + 1;
+  *Words = Values + 2;
+}
+
+const unsigned *spilled_value(unsigned Index) {
+  const unsigned *volatile P = Values + 2;
+  return P + (Index & 1);
+}
