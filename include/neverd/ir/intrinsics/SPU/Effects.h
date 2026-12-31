@@ -27,6 +27,7 @@ struct Effect {
   unsigned ResultBytes;
   bool Selector;
   unsigned Quadwords;
+  unsigned LaneBytes = 0;
 
   constexpr bool terminates() const {
     return Id == Intrinsic::SPUStop || Id == Intrinsic::SPUStopD;
@@ -62,9 +63,9 @@ struct Effect {
 
 constexpr std::optional<Effect> effect(Intrinsic Id) {
   switch (Id) {
-#define NEVERD_SPU_EFFECT(Name, Value, Text, Result, Selector, Data)           \
+#define NEVERD_SPU_EFFECT(Name, Value, Text, ...)                              \
   case Intrinsic::Name:                                                        \
-    return Effect{Id, Result, Selector, Data};
+    return Effect{Id, __VA_ARGS__};
 #include "neverd/ir/intrinsics/SPU/Effects.def"
   default:
     return std::nullopt;

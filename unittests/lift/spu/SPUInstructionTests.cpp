@@ -620,6 +620,58 @@ TEST_F(SPUInstruction, DoubleEffectsRequireAllOperandsAndKnownRounding) {
   expect(5, {0, 0, 0, 0});
 }
 
+TEST_F(SPUInstruction, SinglePrecisionIncludesExponent255AndTruncates) {
+  set(4, {0xf00, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x7fffffff, 0x7f800000, 0x3f800000, 0x80000000});
+  set(5, {0x00800000, 0x3f800000, 0x80800000, 0x80000000});
+  execute(0x58814203); // fa $3,$4,$5
+  expect(3, {0x7fffffff, 0x7f800000, 0x3f7fffff, 0});
+  execute(0x58a14203); // fs $3,$4,$5
+  expect(3, {0x7ffffffe, 0x7f7fffff, 0x3f800000, 0});
+  execute(0x73000005);
+  expect(5, {0xf05, 1, 0, 0});
+
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x80800000, 0xff800000, 0x80000001, 0x3f800001});
+  set(5, {0x3f000000, 0x40000000, 0x3f800000, 0x3f7ffffe});
+  execute(0x58c14204); // fm $4,$4,$5
+  expect(4, {0, 0xffffffff, 0, 0x3f7fffff});
+  execute(0x73000005);
+  expect(5, {3, 5, 1, 0});
+}
+
+TEST_F(SPUInstruction, SingleMultiplyAddUsesTheFourthRegisterWithoutRounding) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x3f800001, 0x3f800001, 0x40000000, 0x80000000});
+  set(5, {0x3f7ffffe, 0x3f7ffffe, 0x40400000, 0x3f800000});
+  set(6, {0xbf800000, 0x3f800000, 0x40800000, 0});
+  execute(0xe0614206); // fma $3,$4,$5,$6
+  expect(3, {0xa8800000, 0x3fffffff, 0x41200000, 0});
+  execute(0xf0614206); // fms $3,$4,$5,$6
+  expect(3, {0x3fffffff, 0xa8800000, 0x40000000, 0});
+  execute(0xd0614206); // fnms $3,$4,$5,$6
+  expect(3, {0xbfffffff, 0x28800000, 0xc0000000, 0});
+  set(127, {0x3f800000, 0x40000000, 0x40400000, 0});
+  execute(0xffffffff); // fms $127,$127,$127,$127
+  expect(127, {0, 0x40000000, 0x40c00000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+}
+
+TEST_F(SPUInstruction, InterpolationUsesTheStepAndLowNineteenBits) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x3f87ffff, 0x3f800001, 0x3f801fff, 0x3f800000});
+  set(5, {0x3f8003ff, 0x80800001, 0xbf9003fc, 0x7ff80400});
+  execute(0x7a814203); // fi $3,$4,$5
+  expect(3, {0x3f600803, 0, 0xbf8fc041, 0x7ff80400});
+  execute(0x73000005);
+  expect(5, {0, 3, 0, 1});
+}
+
 TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
   set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
   execute(0x762b4203); // cflts $3,$4,0
@@ -775,7 +827,7 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0x58814203u, 0xffffffffu, 0x35080000u, 0x35640182u,
+  for (uint32_t Word : {0x37000203u, 0x37200203u, 0x35080000u, 0x35640182u,
                         0x35400200u, 0x7f800200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;

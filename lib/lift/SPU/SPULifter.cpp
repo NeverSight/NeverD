@@ -181,14 +181,17 @@ struct State : IntegerLiftState {
     return Result;
   }
 
-  // Each operation reads its two rounding modes and updates sticky flags.
-  // Keep both slices in one effect even if a later word write kills RT.
-  bool doubleArithmetic(Intrinsic Id) {
+  // Keep the entire operation and its FPSCR update together even when
+  // a later write kills RT. Single precision uses RC as the addend,
+  // whereas double precision uses the incoming value of RT.
+  bool floatingArithmetic(Intrinsic Id) {
     const auto A = quadword(D.ra());
     const auto B = quadword(D.rb());
     NdVar Result = makeTemp(kQuadwordBytes);
     if (effect(Id)->Quadwords == 3)
-      emitIntrinsic(Id, Result, {A, B, quadword(D.rt())});
+      emitIntrinsic(
+          Id, Result,
+          {A, B, quadword(D.format() == Format::RRR ? D.rc() : D.rt())});
     else
       emitIntrinsic(Id, Result, {A, B});
     write(D.rt(), unpack(Result));
@@ -211,20 +214,34 @@ struct State : IntegerLiftState {
     case Opcode::DSYNC:
       emitVoidIntrinsic(Intrinsic::SPUDataSync);
       return true;
+    case Opcode::FA:
+      return floatingArithmetic(Intrinsic::SPUSingleAdd);
+    case Opcode::FS:
+      return floatingArithmetic(Intrinsic::SPUSingleSubtract);
+    case Opcode::FM:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiply);
+    case Opcode::FMA:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiplyAdd);
+    case Opcode::FMS:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiplySubtract);
+    case Opcode::FNMS:
+      return floatingArithmetic(Intrinsic::SPUSingleNegativeMultiplySubtract);
+    case Opcode::FI:
+      return floatingArithmetic(Intrinsic::SPUSingleInterpolate);
     case Opcode::DFA:
-      return doubleArithmetic(Intrinsic::SPUDoubleAdd);
+      return floatingArithmetic(Intrinsic::SPUDoubleAdd);
     case Opcode::DFS:
-      return doubleArithmetic(Intrinsic::SPUDoubleSubtract);
+      return floatingArithmetic(Intrinsic::SPUDoubleSubtract);
     case Opcode::DFM:
-      return doubleArithmetic(Intrinsic::SPUDoubleMultiply);
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiply);
     case Opcode::DFMA:
-      return doubleArithmetic(Intrinsic::SPUDoubleMultiplyAdd);
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiplyAdd);
     case Opcode::DFMS:
-      return doubleArithmetic(Intrinsic::SPUDoubleMultiplySubtract);
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiplySubtract);
     case Opcode::DFNMA:
-      return doubleArithmetic(Intrinsic::SPUDoubleNegativeMultiplyAdd);
+      return floatingArithmetic(Intrinsic::SPUDoubleNegativeMultiplyAdd);
     case Opcode::DFNMS:
-      return doubleArithmetic(Intrinsic::SPUDoubleNegativeMultiplySubtract);
+      return floatingArithmetic(Intrinsic::SPUDoubleNegativeMultiplySubtract);
     case Opcode::FSCRWR:
       // RT is only a scheduling hint. It receives no value.
       emitVoidIntrinsic(Intrinsic::SPUWriteFPSCR, {quadword(D.ra())});
