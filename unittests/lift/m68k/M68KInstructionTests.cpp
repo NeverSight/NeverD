@@ -492,6 +492,40 @@ TEST_F(M68KInstruction, MemoryFieldsCountFromTheOriginalOperand) {
   EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
 }
 
+TEST_F(M68KInstruction, NegativeFieldOffsetUsesThePreviousByte) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const auto D2 = m68k::data(2);
+  auto &Data = Image.Segments.front().Data;
+  Data[62] = 1;
+  Data[63] = 0x5a;
+  CPU.setRegister(A0, Base + 63);
+  CPU.setRegister(D1, 0xffffffff);
+  // (A0){D1:9} starts at the low bit of byte 62, then covers byte 63.
+  ASSERT_TRUE(execute({0xe9, 0xd0, 0x28, 0x49}));
+  EXPECT_EQ(CPU.getRegister(D2), 0x15au);
+  ASSERT_TRUE(execute({0xed, 0xd0, 0x28, 0x49}));
+  EXPECT_EQ(CPU.getRegister(D2), 0xffffffffu);
+  ASSERT_TRUE(execute({0xec, 0xd0, 8, 0x41}));
+  EXPECT_EQ(read(NdVar::cst(Base + 62, 4), 2), 0x005au);
+  ASSERT_TRUE(execute({0xed, 0xd0, 0x28, 0x49}));
+  EXPECT_EQ(CPU.getRegister(D2), 1u);
+  CPU.setRegister(D1, 7);
+  ASSERT_TRUE(execute({0xee, 0xd0, 8, 0x41}));
+  EXPECT_EQ(read(NdVar::cst(Base + 63, 4), 1), 0x5bu);
+}
+
+TEST_F(M68KInstruction, VariableMemoryExtentCannotSpeculateAnExtraRead) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  DecodedInsn Insn;
+  for (const uint16_t Extension : {0x0848, 0x0021}) {
+    const uint8_t Code[] = {0xe8, 0xd0, uint8_t(Extension >> 8),
+                            uint8_t(Extension)};
+    ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+    EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+    EXPECT_TRUE(Ops.empty());
+  }
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

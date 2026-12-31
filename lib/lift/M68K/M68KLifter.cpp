@@ -561,17 +561,32 @@ struct State : IntegerLiftState {
     bool HasTail;
   };
 
-  FieldMemory readMemoryField(const Operand &O) {
+  FieldMemory readMemoryField(const Operand &O, NdVar Offset) {
     const auto &M = O.mem;
-    if (M68K_BF_IS_REG(M.offset) || M68K_BF_IS_REG(M.width))
+    // With a register offset, only widths 1, 9, 17 and 25 have the
+    // same byte count at every bit position. Other cases need guarded
+    // memory operations so they cannot touch an unselected byte.
+    if (M68K_BF_IS_REG(M.width) ||
+        (!Offset.isConst() && (M.width - 1) % kBitsPerByte != 0))
       refuse();
     // A 32-bit field may touch five bytes. Read exactly the covered
     // bytes, using one native width and at most one trailing byte.
     constexpr uint16_t Wide = sizeof(uint64_t);
-    const unsigned First = M.offset % kBitsPerByte;
+    const unsigned First = Offset.isConst() ? M.offset % kBitsPerByte : 0;
     const unsigned Bytes = (First + M.width + kBitsPerByte - 1) / kBitsPerByte;
     const uint16_t Head = std::bit_floor(Bytes);
-    const auto EA = add(addressOf(O), M.offset / kBitsPerByte);
+    auto EA = addressOf(O);
+    auto Rotation = literal((Wide - Bytes) * kBitsPerByte + First, Wide);
+    if (Offset.isConst()) {
+      EA = add(EA, M.offset / kBitsPerByte);
+    } else {
+      // Offset -1 names bit seven of the preceding byte.
+      const auto ByteOffset = op(NdOp::INT_ASHR, Offset,
+                                 imm(std::countr_zero(unsigned{kBitsPerByte})));
+      const auto Bit = op(NdOp::INT_AND, Offset, imm(kBitsPerByte - 1));
+      EA = op(NdOp::INT_ADD, EA, ByteOffset);
+      Rotation = op(NdOp::INT_ADD, Rotation, resize(Bit, Wide));
+    }
     auto Window = resize(load(EA, Head), Wide);
     if (Bytes > Head) {
       const auto Tail = resize(load(add(EA, Head), 1), Wide);
@@ -581,7 +596,6 @@ struct State : IntegerLiftState {
     }
     // Move the first field bit to the MSB. Keep the other half for the
     // inverse rotation when the bit operation updates the original bytes.
-    const auto Rotation = literal((Wide - Bytes) * kBitsPerByte + First, Wide);
     return {EA, rotate(Window, Rotation), Rotation, Head, Bytes > Head};
   }
 
@@ -627,7 +641,7 @@ struct State : IntegerLiftState {
     std::optional<FieldMemory> Window;
     NdVar Rotated;
     if (Memory) {
-      Window = readMemoryField(Field);
+      Window = readMemoryField(Field, Offset);
       Rotated = op(NdOp::SUBBYTES, Window->Aligned, imm(Long), Long);
     } else {
       Rotated = rotate(full(Field.reg), Offset);
