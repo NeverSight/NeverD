@@ -583,6 +583,19 @@ struct State : IntegerLiftState {
     }
   }
 
+  NdVar readCCR() {
+    // Unimplemented bits read as zeros. MOVE from CCR does not update flags.
+    auto Value = literal(0, Word);
+    unsigned Index = 0;
+    for (const auto Offset : {C, V, Z, N, X}) {
+      const auto Bit = op(NdOp::INT_AND, flag(Offset), literal(1, 1));
+      const auto Mask =
+          op(NdOp::INT_LEFT, resize(Bit, Word), literal(Index++, Word));
+      Value = op(NdOp::INT_OR, Value, Mask);
+    }
+    return Value;
+  }
+
   void writeCCR(const Operand &A, uint16_t Bytes) {
     // MOVE to CCR reads a word. Only its low five bits are implemented
     // on the 68000. The immediate logical forms operate on a byte.
@@ -656,10 +669,10 @@ struct State : IntegerLiftState {
     Audited = true;
   }
 
-  void checkBounds(const Operand &A, m68k_reg Register) {
-    const auto Upper = source(A, Word);
-    const auto Value = resize(full(Register), Word);
-    const auto Negative = op(NdOp::INT_SLESS, Value, literal(0, Word), 1);
+  void checkBounds(const Operand &A, m68k_reg Register, uint16_t Bytes) {
+    const auto Upper = source(A, Bytes);
+    const auto Value = resize(full(Register), Bytes);
+    const auto Negative = op(NdOp::INT_SLESS, Value, literal(0, Bytes), 1);
     const auto Above = op(NdOp::INT_SLESS, Upper, Value, 1);
     assign(flag(N), Negative);
     emitIntrinsic(Intrinsic::M68KCheckBounds, {},
@@ -679,6 +692,14 @@ struct State : IntegerLiftState {
     const Operand &A = D.operands[0], &B = D.operands[1];
     if (B.type == M68K_OP_REG && B.reg == M68K_REG_CCR)
       return writeCCR(A, Bytes);
+    if (I.id == M68K_INS_MOVE && A.type == M68K_OP_REG &&
+        A.reg == M68K_REG_CCR) {
+      if (CPU == Core::M68000 || Bytes != Word)
+        refuse();
+      const auto Dest = locate(B, Word);
+      write(Dest, readCCR());
+      return;
+    }
     if (I.id == M68K_INS_MOVEP)
       return movePeripheral(Bytes);
     if (I.id == M68K_INS_MOVEM) {
@@ -694,13 +715,16 @@ struct State : IntegerLiftState {
       return;
     }
     if (I.id == M68K_INS_LINK) {
-      if (Bytes != Word || A.type != M68K_OP_REG || !isAddress(A.reg) ||
-          A.reg == M68K_REG_A7 || B.type != M68K_OP_IMM)
+      if ((Bytes != Word && !(CPU == Core::M68020 && Bytes == Long)) ||
+          A.type != M68K_OP_REG || !isAddress(A.reg) || A.reg == M68K_REG_A7 ||
+          B.type != M68K_OP_IMM)
         refuse();
       const auto Frame = full(A.reg), Stack = full(M68K_REG_A7);
       push(Frame);
       assign(Frame, Stack);
-      emit(NdOp::INT_ADD, Stack, {Stack, imm(int16_t(B.imm))});
+      const int32_t Displacement =
+          Bytes == Word ? int16_t(B.imm) : int32_t(B.imm);
+      emit(NdOp::INT_ADD, Stack, {Stack, imm(Displacement)});
       return;
     }
     if (I.id == M68K_INS_EXG) {
@@ -757,11 +781,13 @@ struct State : IntegerLiftState {
       refuse();
     if (I.id == M68K_INS_DIVS || I.id == M68K_INS_DIVU ||
         I.id == M68K_INS_CHK) {
-      if (Bytes != Word || B.type != M68K_OP_REG || !isData(B.reg) ||
-          (A.type == M68K_OP_REG && !isData(A.reg)))
+      const bool LongCheck =
+          CPU == Core::M68020 && Bytes == Long && I.id == M68K_INS_CHK;
+      if ((!LongCheck && Bytes != Word) || B.type != M68K_OP_REG ||
+          !isData(B.reg) || (A.type == M68K_OP_REG && !isData(A.reg)))
         refuse();
       if (I.id == M68K_INS_CHK)
-        return checkBounds(A, B.reg);
+        return checkBounds(A, B.reg, Bytes);
       return divideWord(A, B.reg, I.id == M68K_INS_DIVS);
     }
     if (I.id == M68K_INS_MULS || I.id == M68K_INS_MULU) {
@@ -883,6 +909,12 @@ struct State : IntegerLiftState {
       return;
     case M68K_INS_NOT:
       Value = op(NdOp::INT_NOT, read(Dest));
+      break;
+    case M68K_INS_EXTB:
+      if (CPU != Core::M68020 || Bytes != Long || A.type != M68K_OP_REG ||
+          !isData(A.reg))
+        refuse();
+      Value = resize(resize(full(A.reg), 1), Long, true);
       break;
     case M68K_INS_EXT:
       if (A.type != M68K_OP_REG || !isData(A.reg) || Bytes < Word)

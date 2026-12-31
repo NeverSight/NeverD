@@ -249,6 +249,60 @@ TEST_F(M68KInstruction, PostincrementPrecedesIndirectDestinationEvaluation) {
   EXPECT_EQ(read(NdVar::cst(Base + 32, 4), 4), 0u);
 }
 
+TEST_F(M68KInstruction, ReadConditionCodesZeroExtendsFiveBitsToAWord) {
+  const uint64_t Flags[] = {m68k::C, m68k::V, m68k::Z, m68k::N, m68k::X};
+  for (auto Mode : {InstructionMode::M68010, InstructionMode::M68020}) {
+    ASSERT_TRUE(Dec.init(Arch::M68K, Mode));
+    for (unsigned Bits = 0; Bits < 32; ++Bits) {
+      CPU.setRegister(D0, 0x1234ffff);
+      CPU.setRegister(m68k::address(1), Base);
+      for (unsigned I = 0; I < 5; ++I)
+        CPU.setRegister(Flags[I], (Bits >> I) & 1);
+      ASSERT_TRUE(execute({0x42, 0xc0})); // MOVE.W CCR,D0
+      EXPECT_EQ(CPU.getRegister(D0), 0x12340000u + Bits);
+      ASSERT_TRUE(execute({0x42, 0xd9})); // MOVE.W CCR,(A1)+
+      EXPECT_EQ(read(NdVar::cst(Base, 4), 2), Bits);
+      EXPECT_EQ(CPU.getRegister(m68k::address(1)), Base + 2);
+      for (unsigned I = 0; I < 5; ++I)
+        EXPECT_EQ(CPU.getRegister(Flags[I]), (Bits >> I) & 1);
+    }
+  }
+}
+
+TEST_F(M68KInstruction, ExtbAndLongTestsUseTheSelectedOperandWidth) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  CPU.setRegister(D0, 0x12340080);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0x49, 0xc0})); // EXTB.L D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xffffff80u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  CPU.setRegister(A0, 0x7fff8000);
+  ASSERT_TRUE(execute({0x4a, 0x88})); // TST.L A0
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  ASSERT_TRUE(execute({0x4a, 0x48})); // TST.W A0
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  ASSERT_TRUE(execute({0x4a, 0xbc, 0, 0, 0, 0}));
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+}
+
+TEST_F(M68KInstruction, LongLinkAndCheckKeepTheUpperWord) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  CPU.setRegister(A0, 0x81234567);
+  CPU.setRegister(m68k::SP, Base + 32);
+  ASSERT_TRUE(execute({0x48, 8, 0xff, 0xfe, 0xff, 0xfc}));
+  EXPECT_EQ(CPU.getRegister(A0), Base + 28);
+  EXPECT_EQ(CPU.getRegister(m68k::SP), uint32_t(Base + 28 - 65540));
+  EXPECT_EQ(read(NdVar::cst(Base + 28, 4), 4), 0x81234567u);
+  CPU.setRegister(D0, 0x18000);
+  CPU.setRegister(D1, 0x18000);
+  ASSERT_TRUE(execute({0x41, 1})); // CHK.L D1,D0
+  CPU.setRegister(D0, 0x20001);
+  EXPECT_FALSE(execute({0x41, 1}));
+  CPU.setRegister(D0, 0x80000001);
+  EXPECT_FALSE(execute({0x41, 1}));
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
