@@ -48,10 +48,11 @@ struct Effect {
   // STOP has a 14-bit signal. Channel and special register numbers
   // occupy the 7-bit RA field instead.
   constexpr bool acceptsSelector(uint64_t Value) const {
-    // The D:E field is applied only on a taken branch. Zero leaves
-    // the state unchanged and setting both bits is reserved.
+    // The link is a local byte offset, including zero after wrapping.
     if (Id == Intrinsic::SPUEnterFrame)
       return validPC(Value);
+    // The D:E field is applied only on a taken branch. Zero leaves
+    // the state unchanged and setting both bits is reserved.
     if (Id == Intrinsic::SPUInterruptReturn)
       return Value <= 2;
     if (Id == Intrinsic::SPUSetInterrupts)
@@ -62,23 +63,26 @@ struct Effect {
   // Low and Med variables use different fields for constant bits.
   template <typename Operation, typename ReadConstant>
   bool matches(Arch A, const Operation &Op, ReadConstant Bits) const {
+    auto Scalar = [](const auto &V) {
+      return V.isConst() && !isAddressProvenance(V.Provenance) &&
+             V.AddressOwnerVA == InvalidVA;
+    };
     if (A != Arch::SPU || Op.Opcode != NdOp::INTRINSIC ||
         Op.NumInputs != 1u + takesWord() + Quadwords ||
         Op.Output.Size != ResultBytes ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Op.MemoryOrdering != NdMemoryOrdering::None ||
-        !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
+        Op.MemoryOrdering != NdMemoryOrdering::None || !Scalar(Op.Inputs[0]) ||
+        Op.Inputs[0].Size != sizeof(Intrinsic) ||
         Bits(Op.Inputs[0]) != static_cast<uint64_t>(Id))
       return false;
     if (takesWord() && Op.Inputs[1].Size != kWordBytes)
       return false;
     if (accessesLocalStore() && Op.Inputs[1].isConst() &&
-        (isAddressProvenance(Op.Inputs[1].Provenance) ||
-         Op.Inputs[1].AddressOwnerVA != InvalidVA ||
+        (!Scalar(Op.Inputs[1]) ||
          (Bits(Op.Inputs[1]) & ~uint64_t{kQuadwordMask})))
       return false;
     if (Selector &&
-        (!Op.Inputs[1].isConst() || !acceptsSelector(Bits(Op.Inputs[1]))))
+        (!Scalar(Op.Inputs[1]) || !acceptsSelector(Bits(Op.Inputs[1]))))
       return false;
     for (unsigned I = 0; I < Quadwords; ++I)
       if (Op.Inputs[1 + takesWord() + I].Size != kQuadwordBytes)

@@ -15,6 +15,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/SPU/LocalStore.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/NdOpEmulator.h"
@@ -371,6 +372,47 @@ TEST_F(SPUInstruction, LocalEffectsKeepAllBytesAndCheckTheOffset) {
   }
   EXPECT_EQ(Count, 2u);
   expect(4, Value);
+}
+
+TEST(SPUInstructionShape, CallContextRequiresADevicePCAndFourStackWords) {
+  const auto Enter = spu::effect(Intrinsic::SPUEnterFrame);
+  const auto Leave = spu::effect(Intrinsic::SPULeaveFrame);
+  ASSERT_TRUE(Enter && Leave);
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.addInput(
+      NdVar::scalar(static_cast<uint64_t>(Enter->Id), sizeof(Intrinsic)));
+  Op.addInput(NdVar::scalar(spu::kInstructionMask, spu::kWordBytes));
+  Op.addInput(NdVar::tmp(0, spu::kQuadwordBytes));
+  const auto Bits = [](const NdVar &V) { return V.Offset; };
+  const auto Valid = [&]() { return Enter->matches(Arch::SPU, Op, Bits); };
+  EXPECT_TRUE(Valid());
+  EXPECT_FALSE(Enter->matches(Arch::AArch64, Op, Bits));
+  Op.Inputs[0].AddressOwnerVA = 4;
+  EXPECT_FALSE(Valid());
+  Op.Inputs[0].AddressOwnerVA = InvalidVA;
+  Op.Inputs[1] = NdVar::scalar(0, spu::kWordBytes);
+  EXPECT_TRUE(Valid());
+  for (auto Link :
+       {NdVar::address(0, spu::kWordBytes), NdVar::scalar(2, spu::kWordBytes),
+        NdVar::scalar(spu::kLocalStoreBytes, spu::kWordBytes),
+        NdVar::scalar(4, 2), NdVar::tmp(1, spu::kWordBytes)}) {
+    Op.Inputs[1] = Link;
+    EXPECT_FALSE(Valid());
+  }
+  Op.Inputs[1] = NdVar::scalar(4, spu::kWordBytes);
+  Op.Inputs[1].AddressOwnerVA = 0;
+  EXPECT_FALSE(Valid());
+  Op.Inputs[1] = NdVar::scalar(4, spu::kWordBytes);
+  Op.Inputs[2].Size = spu::kWordBytes;
+  EXPECT_FALSE(Valid());
+  Op.Inputs[0] =
+      NdVar::scalar(static_cast<uint64_t>(Leave->Id), sizeof(Intrinsic));
+  EXPECT_FALSE(Leave->matches(Arch::SPU, Op, Bits));
+  Op.NumInputs = 1;
+  EXPECT_TRUE(Leave->matches(Arch::SPU, Op, Bits));
+  Op.Output = NdVar::tmp(2, spu::kWordBytes);
+  EXPECT_FALSE(Leave->matches(Arch::SPU, Op, Bits));
 }
 
 TEST_F(SPUInstruction, EntryRegisterNeedsKnownWordsInArchitecturalOrder) {
