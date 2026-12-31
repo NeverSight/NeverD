@@ -50,6 +50,77 @@ std::vector<ScalarSystemEncoding> scalarSystemEncodings() {
 }
 } // namespace
 
+TEST(X86ScalarSystemSource, TheBodyUsesOneShortCallPerEffect) {
+  // The same selector is consumed twice. Keep both reads even though
+  // only the second result reaches the return.
+  for (auto Format :
+       {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+    SCOPED_TRACE(unsigned(Format));
+    auto Image =
+        image(Arch::X64, Format,
+              {0xba, 0xfe, 0x81, 0, 0, 0xec, 0xec, 0x0f, 0xb6, 0xc0, 0xc3});
+    std::string High, LLVM;
+    sourceRoutes(Image, false, Entry + 5, {}, &High, &LLVM);
+    ASSERT_FALSE(::testing::Test::HasFailure());
+    for (llvm::StringRef Source :
+         {llvm::StringRef(High), llvm::StringRef(LLVM)}) {
+      const auto Body = Source.split("virtualization_test(").second;
+      ASSERT_FALSE(Body.empty()) << Source.str();
+      EXPECT_EQ(Body.count("__inbyte("), 2u) << Source.str();
+      EXPECT_FALSE(Body.contains("NEVERD_X86_SCALAR_SYSTEM(")) << Source.str();
+      EXPECT_FALSE(Body.contains("__asm__")) << Source.str();
+      EXPECT_FALSE(Source.contains("__builtin_ia32_inword")) << Source.str();
+      EXPECT_FALSE(Source.contains("#include <immintrin.h>")) << Source.str();
+      EXPECT_EQ(Source.contains("#include <intrin.h>"),
+                Format == BinaryFormat::COFF)
+          << Source.str();
+      EXPECT_TRUE(Source.contains("\"memory\"")) << Source.str();
+    }
+  }
+}
+
+TEST(X86ScalarSystemSource, ADiscardedReadStillReachesTheObserver) {
+  auto Image =
+      image(Arch::X64, BinaryFormat::ELF,
+            {0xba, 0xfe, 0x81, 0, 0, 0xec, 0xec, 0x0f, 0xb6, 0xc0, 0xc3});
+  std::string High, LLVM;
+  sourceRoutes(Image, false, Entry + 5, {}, &High, &LLVM);
+  ASSERT_FALSE(::testing::Test::HasFailure());
+  for (llvm::StringRef Source :
+       {llvm::StringRef(High), llvm::StringRef(LLVM)}) {
+    // Exercise the generated adapters and the generated body on any host.
+    // Replace x86 headers with recorders; reject any native asm at compile
+    // time.
+    const auto Start =
+        Source.find("#pragma push_macro(\"NEVERD_X86_SCALAR_SYSTEM\")");
+    ASSERT_NE(Start, llvm::StringRef::npos);
+    for (const auto *Choice : {"native", "msvc"}) {
+      SCOPED_TRACE(Choice);
+      std::string Test = R"(
+#include <stdint.h>
+#include <stdbool.h>
+static unsigned count, failed;
+static uint8_t observe(uint16_t port) {
+    failed |= port != 0x81fe;
+    return (uint8_t)(0x80 + ++count);
+}
+#define __asm__ unexpected_assembly
+#define __inbyte observe
+#define __builtin_ia32_inbyte observe
+#define NEVERD_X86_SCALAR_SYSTEM(native, msvc, ...) )";
+      Test += Choice;
+      Test += "\n" + Source.substr(Start).str();
+      Test += R"(
+int main(void) {
+    unsigned result = virtualization_test();
+    return result != 0x82 || count != 2 || failed;
+}
+)";
+      source_call_execution_test::compileAndRun(Test, {});
+    }
+  }
+}
+
 TEST_P(X86SystemRegisterAccess,
        ScalarMsrAndPortEffectsSurviveBothSourceRoutes) {
   const auto A = GetParam().TheArch;

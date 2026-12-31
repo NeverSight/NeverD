@@ -948,8 +948,15 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   // here reaches past one. A run-time index may start outside its object.
   std::vector<FrameRegion> Runs =
       Regions ? Regions->Regions : std::vector<FrameRegion>{};
-  if (Indexed && Runs.size() > 1 && !Regions->Indexed)
-    Runs = {{Runs.front().Begin, Runs.back().End}};
+  if (Indexed && Runs.size() > 1 && !Regions->Indexed) {
+    // The merged storage must preserve every borrowed address's residue.
+    FrameRegion &Whole = Runs.front();
+    Whole.End = Runs.back().End;
+    for (const FrameRegion &Run : llvm::drop_begin(Runs))
+      Whole.BorrowAlignment =
+          std::max(Whole.BorrowAlignment, Run.BorrowAlignment);
+    Runs.resize(1);
+  }
   const auto RunHolding = [&](int64_t Begin, int64_t End) {
     return llvm::find_if(Runs, [&](const FrameRegion &Run) {
       return Run.Begin <= Begin && End <= Run.End;
@@ -4595,6 +4602,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // bits as its unsigned carrier, unless a prototype widens it.
     const TypeRef DefinedParam =
         Defined ? emittedParamTypeAt(*Defined, I) : nullptr;
+    const bool OpenInteger = !PointerArgument && !DefinedParam &&
+                             (!Prototype || I >= Prototype->ParamCount) &&
+                             Op->Type && Op->Type->Kind == NdTypeKind::Int;
     // No prototype converts this argument to the machine word the IR carries.
     // A bare -1 is an int; default argument promotions cannot make it a
     // 64-bit all-ones value. Keep the complete expression, including any
@@ -4602,9 +4612,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // Small non-negative literals need the same carrier: an int stack
     // argument need not initialize the upper bytes a word-sized callee reads.
     // Strings and addresses already pass as pointers and keep their spelling.
-    if (Imm && !PointerArgument && !DefinedParam &&
-        (!Prototype || I >= Prototype->ParamCount) && Op->Type &&
-        Op->Type->Kind == NdTypeKind::Int && Op->Type->Size > 4) {
+    if (Imm && OpenInteger && Op->Type->Size > 4) {
       // An image constant may already print as a pointer or uintptr_t,
       // whose width is the machine word's. Preserve that representation.
       const bool PointerCarrier =
@@ -4626,6 +4634,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Op->Type->Size == pointerBytes(Opts.TheArch))))
       if (auto Carrier = unsignedCarrierText(*Op, 0))
         Arg = *Carrier;
+    // Forwarding a stack argument can remove the assignment that narrowed
+    // it. A wider C name would pass the whole word, moving later arguments
+    // on ABIs that pack the stack. Restore the read before C promotes it.
+    if (!Imm && OpenInteger && isPlainInteger(Op->Type))
+      if (auto Printed = printedIntegerType(*Op);
+          Printed && Printed->first > Op->Type->Size)
+        Arg = "(" + typeToC(Op->Type) + ")" + castOperand(Arg);
     // An integer narrower than a pointer widens before it converts to one, as
     // does the int an unknown value prints as.
     const bool WidensToPointer =

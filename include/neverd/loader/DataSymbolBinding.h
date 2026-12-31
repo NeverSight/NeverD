@@ -60,6 +60,10 @@ void recordBoundObjectCells(BinaryImage &Image);
 /// from the executable's pre-relocation file bytes.
 std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image);
 
+/// An Itanium virtual table or VTT, including a local class's. The
+/// pointer used to describe one in debug information is not its extent.
+bool isItaniumTableSymbol(llvm::StringRef Name);
+
 /// Whether \p Name names an object whose address the Itanium C++ ABI
 /// compares and other objects can name: the type_info (`_ZTI`), its name
 /// (`_ZTS`), the virtual table (`_ZTV`) or the VTT (`_ZTT`) of a type with

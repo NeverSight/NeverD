@@ -38,7 +38,8 @@ public:
   InlineAssemblyView &operator=(const InlineAssemblyView &) = delete;
   ~InlineAssemblyView();
 
-  std::optional<AssemblySpelling> spell(Session &S, va_t Address,
+  std::optional<AssemblySpelling> spell(Session &S,
+                                        llvm::ArrayRef<va_t> Addresses,
                                         llvm::StringRef Line, bool Partial);
 
   /// Same instruction in AT&T syntax, borrowed until the next call.

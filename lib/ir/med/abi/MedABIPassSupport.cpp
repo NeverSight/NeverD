@@ -2074,9 +2074,8 @@ std::optional<int64_t> stackPtrDelta(const MedFunc &Func,
   const auto Delta = stackPtrDeltaAt(Func, TRI, V, Depth, Defs, Memo).Delta;
   if (Delta || Depth)
     return Delta;
-  // Reuse the entry-offset owner's complete loop proof when the local ABI
-  // walk cannot resolve mutually dependent stack PHIs. Calls and outgoing
-  // stores must share that origin instead of losing later stack arguments.
+  // Calls and outgoing stores share the entry proof for mutually dependent
+  // stack PHIs and for coordinates established by the runtime.
   return EntryOffsets
              ? EntryOffsets->query(V)
              : entryStackOffset(Func, V, TRI.TheArch, Format, Func.EntryKind);
