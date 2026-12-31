@@ -464,7 +464,29 @@ LowMemoryOperandView referenceMemoryOperands(const LowOp &Op, Arch Target) {
           .Complete = true};
 }
 
-enum class FlowUse { Complete, DataAccesses };
+llvm::ArrayRef<LowOp> dataAccessPrefix(llvm::ArrayRef<LowOp> Ops, Arch Target) {
+  // Only a memory access or an indirect transfer can publish a read or
+  // write. Keep all computations leading to it, including partially known
+  // addresses. Keep the complete lift available to operations().
+  llvm::ArrayRef<LowOp> Needed(Ops);
+  while (!Needed.empty()) {
+    const LowOp &Last = Needed.back();
+    if (Last.Opcode == NdOp::INDIR_CALL || Last.Opcode == NdOp::INDIR_BR ||
+        referenceMemoryOperands(Last, Target).Complete)
+      break;
+    Needed = Needed.drop_back();
+  }
+  return Needed;
+}
+
+InstructionFlow unliftedFlow() {
+  InstructionFlow Flow;
+  Flow.Kind = UnliftedFlow;
+  Flow.Stack.Unknown = true;
+  return Flow;
+}
+
+enum class FlowUse { Complete, DataAccesses, DataTraversal };
 
 template <FlowUse Use = FlowUse::Complete>
 InstructionFlow
@@ -569,21 +591,11 @@ InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
   const auto Slot = lift(Img, Dec, DI, nullptr);
   if (!Slot)
     return {};
-  // Only a memory access or an indirect transfer can publish a read or
-  // write. Keep all computations leading to it, including partially known
-  // addresses, and leave the complete lift available to operations().
-  llvm::ArrayRef<LowOp> Needed(Ops);
-  while (!Needed.empty()) {
-    const LowOp &Last = Needed.back();
-    if (Last.Opcode == NdOp::INDIR_CALL || Last.Opcode == NdOp::INDIR_BR ||
-        referenceMemoryOperands(Last, Img.Arch).Complete)
-      break;
-    Needed = Needed.drop_back();
-  }
+  const auto Needed = dataAccessPrefix(Ops, Img.Arch);
   if (Needed.empty())
     return {};
   // This scan consumes neither code references nor no-return proofs.
-  // Unsized traversal still uses summarize() for its control flow.
+  // Unsized traversal also keeps the transfers that delimit a body.
   ReferenceValues Values;
   return {summarizeLowFlow<FlowUse::DataAccesses>(
               Img, Needed, DI.Addr + DI.Size + *Slot, InvalidVA, Values)
@@ -658,22 +670,32 @@ InstructionFlowScratch::lift(const BinaryImage &Img, Decoder &Dec,
   return DelaySlotBytes;
 }
 
+InstructionFlow InstructionFlowScratch::x86DataFlow(const BinaryImage &Img,
+                                                    Decoder &Dec,
+                                                    const DecodedInsn &DI) {
+  assert(Img.Arch == Arch::X86 || Img.Arch == Arch::X64);
+  const auto Slot = lift(Img, Dec, DI, nullptr);
+  if (!Slot)
+    return unliftedFlow();
+  assert(!*Slot && "x86 has no delay slot");
+  ReferenceValues Values;
+  return summarizeLowFlow<FlowUse::DataTraversal>(
+      Img, Ops, DI.Addr + DI.Size, InvalidVA, Values, NoReturnTargets);
+}
+
 InstructionFlow InstructionFlowScratch::summarize(
     const BinaryImage &Img, Decoder &Dec, const DecodedInsn &DI,
     const TargetRegInfo *StackRegisters, LowUndefinedTransfer *Undefined) {
-  InstructionFlow Flow;
   const auto Slot = lift(Img, Dec, DI, Undefined);
-  if (!Slot) {
-    Flow.Kind = UnliftedFlow;
-    Flow.Stack.Unknown = true;
-    return Flow;
-  }
+  if (!Slot)
+    return unliftedFlow();
   ReferenceValues Values;
   const auto DelaySlotBytes = *Slot;
-  Flow = summarizeLowFlow(Img, Ops, DI.Addr + DI.Size + DelaySlotBytes,
-                          Dec.pcRelCodeRefTarget(DI), Values, NoReturnTargets,
-                          Undefined ? llvm::ArrayRef(Undefined->Effects)
-                                    : llvm::ArrayRef<LowUndefinedEffect>());
+  auto Flow =
+      summarizeLowFlow(Img, Ops, DI.Addr + DI.Size + DelaySlotBytes,
+                       Dec.pcRelCodeRefTarget(DI), Values, NoReturnTargets,
+                       Undefined ? llvm::ArrayRef(Undefined->Effects)
+                                 : llvm::ArrayRef<LowUndefinedEffect>());
   Flow.DelaySlotBytes = DelaySlotBytes;
   if (DelaySlotBytes && Flow.Kind == "jump" &&
       llvm::any_of(Ops,
@@ -691,7 +713,13 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
                  va_t CodeReference, ReferenceValues &Values,
                  const libc::NoReturnTargetIndex *NoReturnTargets,
                  llvm::ArrayRef<LowUndefinedEffect> Undefined) {
-  constexpr bool DataOnly = Use == FlowUse::DataAccesses;
+  constexpr bool DataOnly = Use != FlowUse::Complete;
+  // A traversal still consumes all transfers, including a conditional
+  // transfer after a call. The last memory reference is the last use of
+  // the local values. No register state flows to the next instruction.
+  const size_t Needed = Use == FlowUse::DataTraversal
+                            ? dataAccessPrefix(Ops, Img.Arch).size()
+                            : Ops.size();
   InstructionFlow Flow;
   Values.beginInstruction();
   llvm::SmallVector<va_t, 2> Offsets;
@@ -766,8 +794,11 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
     }
     // The inventory discards these values after the final access. Other
     // scans still need offset references and the outgoing register state.
-    if (DataOnly && &Op == &Ops.back())
-      return Flow;
+    if (DataOnly && Completed + 1 >= Needed) {
+      if constexpr (Use == FlowUse::DataAccesses)
+        return Flow;
+      continue;
+    }
     Values.advance(Img.Arch, Op);
     Values.forgetUndefined(Undefined, ++Completed);
     // An address the instruction puts in a register, as `mov eax, offset X`.
@@ -897,7 +928,9 @@ std::vector<va_t> unsizedBody(
           }
           Terminated = Dec.isFunctionTerminator(DI);
           if (FollowsJumps || isMIPS(Img.Arch)) {
-            const InstructionFlow Flow = Scratch.summarize(Img, Dec, DI);
+            const InstructionFlow Flow = VisitRefs
+                                             ? Scratch.x86DataFlow(Img, Dec, DI)
+                                             : Scratch.summarize(Img, Dec, DI);
             if (VisitRefs) {
               VisitRefs(Flow.Refs);
               ++Status.Instructions;

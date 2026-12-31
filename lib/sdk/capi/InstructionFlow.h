@@ -181,7 +181,11 @@ public:
   /// References needed by the width inventory.
   DataAccesses dataAccesses(const BinaryImage &Img, Decoder &Dec,
                             const DecodedInsn &DI);
-  /// The most recent lift, borrowed until the next summarize/dataAccesses.
+  /// X86 width scans with no stated function size still need transfers
+  /// and no-return evidence to find the next instruction.
+  InstructionFlow x86DataFlow(const BinaryImage &Img, Decoder &Dec,
+                              const DecodedInsn &DI);
+  /// The last lift, borrowed until the next flow or data query.
   /// Only a successfully lifted instruction supplies operations to a sweep.
   llvm::ArrayRef<LowOp> operations() const { return Ops; }
 
