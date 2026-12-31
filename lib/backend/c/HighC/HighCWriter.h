@@ -1529,6 +1529,7 @@ public:
   void forgetProvedFlagsWrittenBy(const HighStmt &Stmt);
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
+  const HighExpr *wholeTransferInput(const HighExpr *Op) const;
   bool isDeferredUnknownInput(const HighExpr *Op) const;
   const HighExpr *deferredLowPart(const HighExpr &Value,
                                   bool RequireIntegerPayload = true) const;

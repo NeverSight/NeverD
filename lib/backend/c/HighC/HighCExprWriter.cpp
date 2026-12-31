@@ -116,6 +116,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -128,6 +129,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace neverd {
@@ -5931,25 +5933,29 @@ void HighCWriter::collectUnknownOnlyNames(const HighFunc &Func) {
     (void)HandlerVA;
     AssignedNames.insert(Name);
   }
-  // Each assignment the rounds read, by the number of its name: unknown
-  // whatever UnknownOnlyNames holds, or else as the one name its operand
-  // reads that set for is in it (unknownCallOperand).  Each round reads the
-  // set the one before left.
-  constexpr size_t NoName = std::numeric_limits<size_t>::max();
-  struct Definition {
-    size_t Name;
-    bool Unknown;
-    size_t Decisive;
+  // A name has no payload only if every definition is missing. Count
+  // the definitions still capable of providing one. Each copy loses
+  // that possibility once, when its input becomes known to be absent.
+  constexpr size_t NoUse = std::numeric_limits<size_t>::max();
+  struct State {
+    const std::string *Name;
+    size_t FirstUse = NoUse;
+    size_t Pending = 0;
+    bool Defined = false;
+  };
+  struct Use {
+    size_t Destination;
+    size_t Next;
   };
   std::unordered_map<std::string, size_t> Ids;
-  std::vector<const std::string *> Names;
+  std::vector<State> States;
+  std::vector<Use> Uses;
   const auto Id = [&](const std::string &Name) {
-    const auto [It, Added] = Ids.try_emplace(Name, Names.size());
+    const auto [It, Added] = Ids.try_emplace(Name, States.size());
     if (Added)
-      Names.push_back(&It->first);
+      States.push_back({&It->first});
     return It->second;
   };
-  std::vector<Definition> Definitions;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
       return;
@@ -5962,40 +5968,40 @@ void HighCWriter::collectUnknownOnlyNames(const HighFunc &Func) {
     const std::string Name = varName(S.Dst->Var);
     if (Name.empty())
       return;
-    Definition D{Id(Name), true, NoName};
-    if (S.Val->Kind != ExprKind::Call || !knownVoidCall(*S.Val))
-      D.Unknown =
-          unknownCallOperand(S.Val.get(), [&](const std::string &Decisive) {
-            D.Decisive = Id(Decisive);
-            return false;
-          });
-    Definitions.push_back(D);
+    const size_t Destination = Id(Name);
+    States[Destination].Defined = true;
+    if (S.Val->Kind == ExprKind::Call && knownVoidCall(*S.Val))
+      return;
+    std::optional<size_t> Source;
+    if (unknownCallOperand(wholeTransferInput(S.Val.get()),
+                           [&](const std::string &Input) {
+                             Source = Id(Input);
+                             return false;
+                           }))
+      return;
+    ++States[Destination].Pending;
+    if (Source) {
+      auto &Head = States[*Source].FirstUse;
+      Uses.push_back({Destination, Head});
+      Head = Uses.size() - 1;
+    }
   });
-  std::vector<char> UnknownOnly(Names.size()), Next(Names.size());
-  std::vector<char> HasUnknown(Names.size()), HasKnown(Names.size());
-  bool Changed = true;
-  unsigned Guard = 0;
-  while (Changed &&
-         Guard++ <
-             ::neverd::limits::backend::
-                 kHighCExprWriterHighCWriterCollectUnknownOnlyNamesGuardLimit) {
-    Changed = false;
-    std::fill(HasUnknown.begin(), HasUnknown.end(), 0);
-    std::fill(HasKnown.begin(), HasKnown.end(), 0);
-    for (const Definition &D : Definitions)
-      (D.Unknown || (D.Decisive != NoName && UnknownOnly[D.Decisive])
-           ? HasUnknown
-           : HasKnown)[D.Name] = 1;
-    for (size_t I = 0; I < Names.size(); ++I)
-      Next[I] = HasUnknown[I] && !HasKnown[I];
-    if (Next != UnknownOnly) {
-      UnknownOnly.swap(Next);
-      Changed = true;
+
+  // Parameters and cycles with no proof of absence must keep their values.
+  llvm::SmallVector<size_t> Work;
+  for (size_t I = 0; I < States.size(); ++I)
+    if (States[I].Defined && !States[I].Pending)
+      Work.push_back(I);
+  while (!Work.empty()) {
+    const State &S = States[Work.pop_back_val()];
+    UnknownOnlyNames.insert(*S.Name);
+    for (size_t I = S.FirstUse; I != NoUse; I = Uses[I].Next) {
+      const size_t To = Uses[I].Destination;
+      --States[To].Pending;
+      if (!States[To].Pending)
+        Work.push_back(To);
     }
   }
-  for (size_t I = 0; I < Names.size(); ++I)
-    if (UnknownOnly[I])
-      UnknownOnlyNames.insert(*Names[I]);
   collectCtorSourceNames(Func);
 }
 
@@ -6459,13 +6465,19 @@ bool HighCWriter::isUnknownCallOperand(const HighExpr *Op) const {
   });
 }
 
+// XOR with a literal preserves availability. Classify that input the
+// same way when finding names with no payload and when writing a flag.
+// A concatenation with a missing high part may still have useful low bytes.
+const HighExpr *HighCWriter::wholeTransferInput(const HighExpr *Op) const {
+  if (Op && Op->Kind == ExprKind::BinOp && Op->Op == NdOp::INT_XOR)
+    if (const auto *Source = deferredScalarSource(*Op))
+      return Source;
+  return Op;
+}
+
 bool HighCWriter::isDeferredUnknownInput(const HighExpr *Op) const {
-  if (isUnknownCallOperand(Op))
+  if (isUnknownCallOperand(wholeTransferInput(Op)))
     return true;
-  if (Op->Kind == ExprKind::BinOp && Op->Op == NdOp::INT_XOR)
-    if (const auto *Source = deferredScalarSource(*Op);
-        Source && Source != Op && isUnknownCallOperand(Source))
-      return true;
   return deferredLowPart(*Op, /*RequireIntegerPayload=*/false) != nullptr;
 }
 

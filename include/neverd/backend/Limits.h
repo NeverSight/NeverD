@@ -742,8 +742,6 @@ inline constexpr int kHighSwiftEmitterBlockDepthLimit = 200;
 
 // lib/backend/c/HighC/HighCExprWriter.cpp
 inline constexpr int
-    kHighCExprWriterHighCWriterCollectUnknownOnlyNamesGuardLimit = 8;
-inline constexpr int
     kHighCExprWriterHighCWriterCollectCtorSourceNamesGuardLimit = 8;
 
 // lib/backend/c/HighC/X86/HighCCallSetup.cpp

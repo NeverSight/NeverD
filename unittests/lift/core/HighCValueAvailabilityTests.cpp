@@ -165,6 +165,74 @@ TEST(HighCValueAvailability, AClearedFlagTrapsWithoutReadingItsPayload) {
                   {Level, "-Werror=uninitialized"});
 }
 
+TEST(HighCValueAvailability, MissingPayloadsStayAbsentAcrossADiamond) {
+  for (bool Copy : {false, true}) {
+    auto F = diamond();
+    const auto X = local(100), Y = local(101);
+    auto Masked = HighExpr::makeBinop(NdOp::INT_XOR, HighExpr::makeUndef(1),
+                                      HighExpr::makeConst(7, 1));
+    Masked->Type = X->Type;
+    auto Choice = condition(param(1), {assign(X, Masked)});
+    Choice.Kind = StmtKind::IfElse;
+    Choice.ElseBody = {assign(X, HighExpr::makeUndef(1))};
+    F.Body = {condition(param(0), {result(HighExpr::makeConst(37, 1))}),
+              Choice};
+    if (Copy)
+      F.Body.push_back(assign(Y, X));
+    F.Body.push_back(result(Copy ? Y : X, 0x1030));
+    const auto Source = emit(F);
+    ASSERT_TRUE(hasGuard(Source)) << Source;
+    for (const char *Args : {"0, 0", "0, 1"})
+      for (const char *Level : {"-O0", "-O2"})
+        compileAndRun(Source + trapHarness(Args, "1, 0"),
+                      {Level, "-Werror=uninitialized"});
+  }
+}
+
+TEST(HighCValueAvailability, LongCopyChainsKeepEveryReachingDefinition) {
+  for (bool HasValue : {false, true}) {
+    auto F = diamond();
+    auto Prev = local(100);
+    F.Body = {condition(param(0), {result(HighExpr::makeConst(37, 1))}),
+              assign(Prev, HasValue ? HighExpr::makeConst(37, 1)
+                                    : HighExpr::makeUndef(1))};
+    for (int I = 1; I <= 12; ++I) {
+      auto Next = local(100 + I);
+      auto Choice = condition(param(1), {assign(Next, Prev)});
+      Choice.Kind = StmtKind::IfElse;
+      Choice.ElseBody = {assign(Next, HighExpr::makeUndef(1))};
+      F.Body.push_back(std::move(Choice));
+      Prev = Next;
+    }
+    F.Body.push_back(result(Prev, 0x1030));
+    const auto Source = emit(F);
+    ASSERT_TRUE(hasGuard(Source)) << Source;
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Source + trapHarness(HasValue ? "0, 0" : "0, 1",
+                                         HasValue ? "0, 1" : "1, 0"),
+                    {Level, "-Werror=uninitialized"});
+  }
+}
+
+TEST(HighCValueAvailability, ACopyCycleKeepsItsKnownEntryValue) {
+  auto F = diamond();
+  auto X = local(100), Y = local(101);
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = param(1);
+  Loop.Body = {
+      assign(Y, X), assign(X, Y),
+      assign(param(1), HighExpr::makeBinop(NdOp::INT_SUB, param(1),
+                                           HighExpr::makeConst(1, 1)))};
+  F.Body = {assign(X, param(0)), assign(Y, HighExpr::makeUndef(1)), Loop,
+            result(Y)};
+  const auto Source = emit(F);
+  ASSERT_TRUE(hasGuard(Source)) << Source;
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source + trapHarness("37, 0", "37, 3"),
+                  {Level, "-Werror=uninitialized"});
+}
+
 TEST(HighCValueAvailability, NestedEntryBypassesAFlagWriteBeforeTheIf) {
   for (const bool JumpHasValue : {true, false}) {
     auto F = diamond();
