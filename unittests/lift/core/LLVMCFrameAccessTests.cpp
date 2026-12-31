@@ -124,6 +124,52 @@ TEST(LLVMCFrameAccess, EqualWidthIntegerAccessesPreserveFrameRecordBytes) {
                                               {Level, "-fno-strict-aliasing"});
 }
 
+TEST(LLVMCFrameAccess, OrdinaryStoresAfterACallUseTheTestedValue) {
+  // The two outputs are independent of any frame slot. A zero test on
+  // the preceding call's adjusted result must not turn either store into
+  // a copy of the call or suppress it on the taken path.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i32 @next_word(i32)
+    define i32 @fill_words(ptr %out, i32 %seed) {
+      %raw = call i32 @next_word(i32 %seed)
+      %old = load i32, ptr %out
+      %sum = xor i32 %raw, %old
+      %zero = icmp eq i32 %sum, 0
+      br i1 %zero, label %done, label %write
+    write:
+      %second = getelementptr i32, ptr %out, i32 1
+      %next = add i32 %sum, 1
+      store i32 %sum, ptr %out
+      store i32 %next, ptr %second
+      br label %done
+    done:
+      ret i32 %sum
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  const std::string Program = Source + R"(
+    uint32_t next_word(uint32_t seed) { return seed ^ 7u; }
+    int main(void) {
+      uint32_t out[] = { 5, 19 };
+      if (fill_words(out, 2) || out[0] != 5 || out[1] != 19)
+        return 1;
+      return fill_words(out, 8) != 10 || out[0] != 10 || out[1] != 11;
+    }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-fno-strict-aliasing"});
+}
+
 TEST(LLVMCFrameAccess, CallKeepsMaterializedStackCursor) {
   // A long chain of pushes can put the callback argument exactly at an
   // expression split. Synthesizing a frame field must not drop its producer.
