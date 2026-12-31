@@ -156,6 +156,7 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
     ASSERT_NO_FATAL_FAILURE(render(R, Img, LLVM, Text));
     EXPECT_NE(Text.find(Expect.str()), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("no recovered semantics"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd_m68k_load_field_byte"), std::string::npos)
         << Text;
     EXPECT_EQ(Text.find("neverd_m68k_store_field_byte"), std::string::npos)
