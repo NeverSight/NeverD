@@ -69,6 +69,12 @@ const unsigned *requested(unsigned Fetch) {
   return Word;
 }
 
+/* Both paths call request_word. Only one returns the call result. */
+const unsigned *after_request(unsigned UseResult) {
+  const unsigned *Word = request_word();
+  return UseResult ? Word : Values + 2;
+}
+
 extern unsigned replace_word(const unsigned **Slot, unsigned Pick);
 const unsigned *before_replace(const unsigned **Slot, unsigned Pick) {
   const unsigned *Saved = *Slot;

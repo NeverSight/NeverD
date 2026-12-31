@@ -17069,6 +17069,13 @@ word, an earlier read, partial replacement, an escape or an exceptional
 edge. A mapped absolute address can occupy four or eight bytes. A
 truncated address, an out-of-range address and a numeric coincidence
 cannot establish separate storage.
+
+`UnreadPushes.Win32ASelectorMayReturnEitherImageWord` keeps the pushed
+word separate from a counted argument, a leaf call and a read through
+either returned address. Unknown layouts, shifted slots, an overlapping
+argument, an incomplete object, and a different register or extension
+must keep the original store.
+
 `SysVCallContract.AWordPushedToAlignTheStackReadsNoResult` runs the C of a
 function that pushes what a `void` routine left in RAX, with a word that is
 popped and returned as the negative control. Where the pushed word is the room
@@ -27526,6 +27533,15 @@ identity and value of each after the slot has changed. The direct IR
 checks require a single load for both a select and a PHI. They also
 cover a nonzero initializer and a relocation beginning just before the
 slot. Neither establishes a program-filled cell.
+
+Compare the conditional call in `requested` with the unconditional one
+in `after_request`. Both select between the returned pointer and a
+read-only default. Check the call count on both paths, change the
+callee's word, then compare each pointer and the value it now reads.
+`MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` checks
+the same SSA call result on a select or PHI. Return an integer equal
+to the original address, keep the single call, and distinguish the
+truncated result from a whole pointer.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,

@@ -658,7 +658,10 @@ private:
   bool isBoundEntryWord(const MedVar &V) const;
   /// Strip only full-width SSA copies when proving a returned choice.
   const MedVar *returnedWordSource(const MedVar &V) const;
-  /// A bound argument or a word loaded from caller or program storage.
+  /// The complete SSA result of a call, with the width of a pointer.
+  bool isPointerSizedCallResult(const MedVar &V, const MedOp *Def) const;
+  /// An argument, a call result or a word loaded from caller or program
+  /// storage.
   bool isRuntimeReturnWord(const MedVar &Source) const;
   struct ReturnedDataPhi {
     llvm::AllocaInst *Original = nullptr;

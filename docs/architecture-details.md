@@ -15331,9 +15331,13 @@ cell before returning it.
 
 Full-width SSA copies of a select or PHI can carry the choice to the
 return register. Follow those copies back to the choice for this use.
-Stop at a clobber, a width change or a mismatched definition. When the
-branches join at a PHI, a call result or an argument can already be a
-runtime pointer. For a full-width return, the ordinary edges
+Stop at a clobber, a width change or a mismatched definition. The
+runtime arm can be an argument or a call result. For a direct or
+indirect call, require the exact SSA output and a whole pointer-sized
+word. Reuse the value computed at the original call site, even when
+the other arm is selected.
+
+For a full-width return through a PHI, the ordinary edges
 also supply the return value. Each static edge uses its own verified
 read-only object. A runtime edge uses the exact word written by the
 parallel PHI copies. Other consumers retain the original PHI, even if a
@@ -18562,6 +18566,15 @@ word allocated at the call. An empty argument list alone proves neither
 fact. Absolute operands stored as a full `va_t` still have to name
 complete objects within the 32-bit address space. The call, any reads
 of image data and all later writes stay in place.
+
+A Win32 caller can also pass a single word to a function that chooses
+between a fixed image address and the address returned by such a leaf.
+Require a counted stack argument at offset zero and keep its entire
+extent below the pushed word. Check the selector's body and both targets
+of the subsequent read. Follow the call's EAX value through an exact
+zero extension. A scalar increment of a mapped word can intervene when
+the load and store refer to the same object. Storing a frame address
+or reading through an unrelated register still ends the proof.
 
 `PipelineWideIntReturnEvidence` checks the high-word carrier on every return
 before the shared pipeline widens an x86/ARM32 function to a register-pair

@@ -381,21 +381,31 @@ const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
   return Word;
 }
 
+bool MedLLVMEmitter::isPointerSizedCallResult(const MedVar &V,
+                                              const MedOp *Def) const {
+  return Def && !Def->Dead && !Def->DoesNotReturn && !Def->IsTailCall &&
+         (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
+         Def->NumInputs && V.Size == getTargetRegInfo(TargetArch).PointerSize &&
+         addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V);
+}
+
 bool MedLLVMEmitter::isRuntimeReturnWord(const MedVar &Source) const {
   if (isBoundEntryWord(Source))
     return true;
-  const auto *Load = lookupDef(Source);
-  if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
-      Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Load->MemoryOrdering != NdMemoryOrdering::None ||
-      Load->RegistrationRoot != MedOp::RegistrationRootKind::None ||
-      Load->ReturnAddressRead || Load->Dead ||
+  const auto *Def = lookupDef(Source);
+  if (isPointerSizedCallResult(Source, Def))
+    return true;
+  if (!Def || Def->Opcode != NdOp::LOAD || Def->NumInputs != 1 ||
+      Def->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Def->MemoryOrdering != NdMemoryOrdering::None ||
+      Def->RegistrationRoot != MedOp::RegistrationRootKind::None ||
+      Def->ReturnAddressRead || Def->Dead ||
       Source.Size != getTargetRegInfo(TargetArch).PointerSize ||
-      addressProvenanceVarKey(Load->Output) != addressProvenanceVarKey(Source))
+      addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(Source))
     return false;
   // Check the origin of the slot. Keep the SSA value of the load, as
   // another store or a call may have replaced the contents by the join.
-  const auto *Slot = returnedWordSource(Load->Inputs[0]);
+  const auto *Slot = returnedWordSource(Def->Inputs[0]);
   if (!Slot || !Slot->isConst())
     return Slot && isBoundEntryWord(*Slot);
 
@@ -467,12 +477,7 @@ MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
     const auto *C = returnedWordSource(Arg);
     if (!C)
       return {};
-    const auto *Def = lookupDef(*C);
-    if (isRuntimeReturnWord(*C) ||
-        (Def &&
-         (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
-         Def->NumInputs &&
-         addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(*C))) {
+    if (isRuntimeReturnWord(*C)) {
       Runtime = true;
       continue;
     }
@@ -2134,11 +2139,7 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       } else {
         // The result of a call is already a runtime value. Get its SSA
         // value below without replaying the call or relocating its bits.
-        const bool CallResult =
-            Def &&
-            (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
-            Def->NumInputs && V.Size == PointerSize &&
-            addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V);
+        const bool CallResult = isPointerSizedCallResult(V, Def);
         if (findPhi(V) || (Def && Def->Opcode != NdOp::LOAD && !CallResult) ||
             walk(V, 0, {}) != BaseProof::NoBase || AuditIncomplete ||
             SawInvalidPointerExpression || SawUnprovedFrameReload)
