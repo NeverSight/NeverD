@@ -7,6 +7,7 @@
 /// Source presentation retains storage widths and decodes image text.
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/backend/c/OriginalImageSlotNotes.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -29,6 +30,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -3521,6 +3523,90 @@ TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
         EXPECT_FALSE(Global->second.Ambiguous);
       }
     }
+}
+
+TEST(CSourcePresentation, APartialCodeSlotCanFitTheNextImageRange) {
+  constexpr va_t Slot = 0x8000;
+  constexpr unsigned Word = 8;
+  constexpr va_t Reach =
+      va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords;
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Section Table;
+  Table.VA = Slot - Reach;
+  Table.Size = Table.FileSz = Reach + 2 * Word;
+  Table.Flags = SegmentFlags::Readable;
+  Img.Sections.push_back(Table);
+  Segment Data;
+  Data.VA = Table.VA;
+  Data.Size = Data.FileSz = Table.Size;
+  Data.Flags = Table.Flags;
+  Data.Data.resize(Data.Size);
+  writePtr(Data.Data.data() + Reach, 0x1000, true);
+  writePtr(Data.Data.data() + Reach + Word, 0x2000, true);
+  Img.Segments.push_back(std::move(Data));
+  Img.CodePtrRelocSlots = {Slot, Slot + Word};
+  Symbol Next;
+  Next.Addr = Slot + Word;
+  Img.Symbols.push_back(Next);
+
+  const std::map<va_t, std::string> Definitions = {{0x1000, "visit_table"},
+                                                   {0x2000, "other_table"}};
+  const va_t Start = Table.VA;
+  EXPECT_TRUE(originalImageCodeSlotsNote(
+                  Img, nullptr, {Start, Start + Word - 1}, Word, Definitions)
+                  .empty());
+  // The third range holds exactly the first slot. The fourth would also
+  // include the second, but another object starts there.
+  EXPECT_EQ(originalImageCodeSlotsNote(
+                Img, nullptr,
+                {Start, Start + Word - 1, Start + Word, Start + 2 * Word}, Word,
+                Definitions),
+            "/* neverd.image-code: 0x8000=visit_table */\n");
+  // A final address near the top must not wrap the search window and
+  // hide the boundary between these objects.
+  Img.CodePtrRelocSlots.insert(InvalidVA - Word);
+  EXPECT_EQ(originalImageCodeSlotsNote(Img, nullptr,
+                                       {Start + 2 * Word, InvalidVA - Word},
+                                       Word, Definitions),
+            "/* neverd.image-code: 0x8000=visit_table */\n");
+
+  Img.CodePtrRelocSlots.erase(InvalidVA - Word);
+
+  // Both slots now fit. A section label can be skipped, but a first
+  // non-function symbol shadows any later function at the same address.
+  Symbol First = Symbol::makeFunc(0x1000, Word);
+  First.Name = "first_choice";
+  Symbol Marker = First;
+  Marker.Name = "section_label";
+  Marker.IsSection = true;
+  Symbol Alias = First;
+  Alias.Name = "later_choice";
+  Symbol Second = Symbol::makeFunc(0x2000, Word);
+  Second.Name = "second_choice";
+  Symbol Object;
+  Object.Addr = Second.Addr;
+  Img.Symbols = {Marker, First, Alias, Object, Second};
+  EXPECT_EQ(originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+            "/* neverd.image-code: 0x8000=first_choice */\n");
+  Img.Symbols = {Second, Marker, First, Alias};
+  EXPECT_EQ(
+      originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+      "/* neverd.image-code: 0x8000=first_choice 0x8008=second_choice */\n");
+  EXPECT_EQ(originalImageCodeSlotsNote(
+                Img, nullptr, {Slot}, Word,
+                {{First.Addr, ""}, {Second.Addr, "override_name"}}),
+            "/* neverd.image-code: 0x8008=override_name */\n");
+  // A relocation word can also contain a value at the top of the
+  // address space. Look it up like any other target.
+  First.Addr = InvalidVA - 1;
+  writePtr(Img.Segments.front().Data.data() + Reach, First.Addr, true);
+  Img.Symbols = {Second, First};
+  EXPECT_EQ(
+      originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+      "/* neverd.image-code: 0x8000=first_choice 0x8008=second_choice */\n");
 }
 
 TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
