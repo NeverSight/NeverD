@@ -15,6 +15,7 @@
 #include "FastImageBytes.h"
 #include "FastImageNames.h"
 #include "FastOperation.h"
+#include "FastPrototype.h"
 #include "FastVectors.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
@@ -2223,6 +2224,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   unsigned Taken = 0;
   // Whose shape says how wide each word's argument is.
   const ArgumentShape *Widths = nullptr;
+  const StatedFunction *Stated = nullptr;
   if (Pushed && Leaves && Facts)
     if (const CalleeFacts *Own = Facts->find(Function->Entry, false)) {
       Count = Own->Arguments.Stack;
@@ -2235,6 +2237,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
           Callee && Callee->ArgumentsKnown) {
         Taken = Callee->Arguments.Stack;
         Widths = &Callee->Arguments;
+        Stated = Callee->Stated;
         // A partial register write can leave an unrelated incoming value
         // in the high bytes. Keep the full cell for subsequent instructions
         // and take only the declared part for this call.
@@ -2279,6 +2282,9 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
         Values.operation(NdOp::INT_ADD, Address, Top,
                          Values.constant(uint64_t(K) * Word, Address));
     unsigned Bytes = Widths ? stackArgumentBytes(*Widths, K, Word) : Word;
+    unsigned Inset = Stated && Bytes < Word && !Registers.LittleEndian
+                         ? statedStackInset(Registers, *Stated, K, Bytes)
+                         : 0;
     // A word the block stored as wide as the callee reads it or wider, as
     // a push stores a whole word for a narrower argument, is passed as it
     // was stored: what the callee reads of it is that value's.
@@ -2287,10 +2293,16 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
               storedInFrame(Values.stackOffset(At), Values.stackAfter(At));
           V != NoValue) {
         const unsigned Stored = Values.node(V).Size;
-        if (Stored > Bytes && Stored <= Word)
+        if (Stored > Bytes && Stored <= Word && Stored >= Inset + Bytes) {
           Bytes = Stored;
+          Inset = 0;
+        }
       }
-    Body->Operands.push_back(loadAt(At, Bytes, 0));
+    const Value Start = Inset
+                            ? Values.operation(NdOp::INT_ADD, Address, At,
+                                               Values.constant(Inset, Address))
+                            : At;
+    Body->Operands.push_back(loadAt(Start, Bytes, 0));
   }
   Statement &S = Body->Statements[Id];
   S.StackArguments = static_cast<uint8_t>(Count);

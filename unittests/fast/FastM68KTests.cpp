@@ -9,6 +9,9 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/FastPrototype.h"
+#include "neverd/ir/NdTypes.h"
+
 #include "llvm/ADT/ArrayRef.h"
 
 #include <cstdint>
@@ -530,6 +533,75 @@ TEST(FastM68K, CallsCanShareAReleaseInTheirOnlySuccessor) {
   ASSERT_EQ(Output.Functions.size(), 1u);
   const auto &Text = Output.Functions.front().Text;
   EXPECT_NE(Text.find("work()"), std::string::npos) << Text;
+}
+
+TEST(FastM68K, ADeclaredCalleeCanReceiveUnmodifiedTailWords) {
+  // bra.s work; nop; moveq #3,d0; rts
+  const auto Image = image({0x60, 2, 0x4e, 0x71, 0x70, 3, 0x4e, 0x75});
+  const auto Target = Image.Entry + 4;
+  const auto Int = NdType::makeInt(4);
+  for (const auto Bytes : {4, 2, 1}) {
+    SCOPED_TRACE(Bytes);
+    auto Proto = fast::statedFunction(Image.Arch, Image.Format, Int,
+                                      {NdType::makeInt(Bytes), Int});
+    ASSERT_TRUE(Proto);
+    ASSERT_EQ(Proto->Arguments.size(), 2u);
+    EXPECT_EQ(Proto->Arguments[0].At, unsigned(8 - Bytes));
+    EXPECT_EQ(Proto->Arguments[1].At, 8u);
+    fast::StatedFunctions Stated;
+    Stated.add(Target, std::move(*Proto));
+    fast::FastViewReader Reader(
+        Image, {{Image.Entry, "caller"}, {Target, "work"}}, &Stated);
+    for (auto Entry : {Image.Entry, Target}) {
+      fast::FastDecompileOutput Output;
+      if (auto E = Reader.readLocal(Entry, Output))
+        FAIL() << llvm::toString(std::move(E));
+      ASSERT_EQ(Output.Functions.size(), 1u);
+      const auto &Text = Output.Functions.front().Text;
+      EXPECT_NE(Text.find("stack_8"), std::string::npos) << Text;
+      if (Entry == Target) {
+        const auto Decl = "work(uint" + std::to_string(Bytes * 8) +
+                          "_t stack_" + std::to_string(8 - Bytes) +
+                          ", uint32_t stack_8)";
+        EXPECT_NE(Text.find(Decl), std::string::npos) << Text;
+      }
+    }
+  }
+}
+
+TEST(FastM68K, StatedBytesRespectTheActualStackAccess) {
+  const auto Check = [](llvm::ArrayRef<uint8_t> Bytes, unsigned Width,
+                        unsigned Offset, const char *Heading) {
+    const auto Image = image(Bytes);
+    const auto Int = NdType::makeInt(4);
+    auto Proto = fast::statedFunction(Image.Arch, Image.Format, Int,
+                                      {NdType::makeInt(Width), Int});
+    ASSERT_TRUE(Proto);
+    Proto->Arguments[0].At = Offset;
+    fast::StatedFunctions Stated;
+    Stated.add(Image.Entry, std::move(*Proto));
+    fast::FastViewReader Reader(Image, {{Image.Entry, "work"}}, &Stated);
+    fast::FastDecompileOutput Output;
+    if (auto E = Reader.readLocal(Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
+  };
+  // moveq #0,d0; move.b 7(sp),d0; rts
+  Check({0x70, 0, 0x10, 0x2f, 0, 7, 0x4e, 0x75}, 1, 7,
+        "work(uint8_t stack_7, uint32_t stack_8)");
+  // moveq #0,d0; move.w 6(sp),d0; rts
+  Check({0x70, 0, 0x30, 0x2f, 0, 6, 0x4e, 0x75}, 2, 6,
+        "work(uint16_t stack_6, uint32_t stack_8)");
+  // move.l 4(sp),d0; rts. The body needs the whole word.
+  Check({0x20, 0x2f, 0, 4, 0x4e, 0x75}, 1, 7,
+        "work(uint32_t stack_4, uint32_t stack_8)");
+  // A field at the beginning of a slot still starts there. Neither
+  // an interior nor a straddling halfword is a valid scalar placement.
+  Check({0x70, 3, 0x4e, 0x75}, 1, 4, "work(uint8_t stack_4, uint32_t stack_8)");
+  Check({0x70, 3, 0x4e, 0x75}, 2, 5, "work()");
+  Check({0x70, 3, 0x4e, 0x75}, 2, 7, "work()");
 }
 
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {

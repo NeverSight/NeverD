@@ -13,6 +13,7 @@
 
 #include "FastFixedAddresses.h"
 #include "FastImageBytes.h"
+#include "FastPrototype.h"
 
 #include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
@@ -8793,8 +8794,20 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!First)
         Text.append(", ");
       First = false;
-      const int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
+      int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
       unsigned Bytes = stackArgumentBytes(Known->Arguments, K, Word);
+      if (Stated && Bytes < Word && !Registers.LittleEndian) {
+        const unsigned Inset = statedStackInset(Registers, *Stated, K, Bytes);
+        // A read before a right-aligned parameter needs the whole
+        // containing word, including the bytes the declaration omits.
+        for (unsigned Byte = 0; Byte < Inset; ++Byte)
+          if (SlotBytes.contains(At + Byte)) {
+            Bytes = Word;
+            break;
+          }
+        if (Bytes < Word)
+          At += Inset;
+      }
       // As wide as the text reads it, where that is wider than is stated.
       if (Stated)
         if (const auto Use = SlotBytes.find(At); Use != SlotBytes.end())
